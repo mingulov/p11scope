@@ -5997,15 +5997,15 @@
     "--pid",
     "run"
    ],
-   "sentence": "**Status: PROPOSED; pending independent privacy and implementation review, except [Inventory caller identity](#inventory-caller-identity-owner-ruling-fb-priv), which is IMPLEMENTED in v0.2.0 by owner ruling FB-PRIV (2026-10-03), and [offline inventory diff re-projection](#offline-inventory-diff-re-projection), which describes the implemented offline report and grants no capture authority, and [inline inventory identity](#inline-inventory-identity-p5u-2026-10-09), which implements the reviewed compact re-projection with no new capture, and [inspect presentation identity](#inspect-presentation-identity-p5u-2026-10-09), a reviewed scan-local presentation contract whose PID/system implementation and installed qualification are tracked separately, and [trace executable labels](#trace-executable-labels-p5u-2026-10-09), which permits the reviewed bounded trace publication below while its installed and cgroup P4 qualification gates remain open, and [cgroup trace sampling](#p4-cgroup-trace-sample-attempt-authority), which describes its reviewed development implementation with installed gates still open, and [inventory diagnostics](#inventory-diagnostics-v04), which defines the optional userspace decision export without additional target reads, and [DR04 caller metadata](#dr04-caller-metadata-2026-10-18), whose opt-in source contract is described below and whose installed qualification passed on Fedora 7.2 with Docker, synthetic pod cgroups and real kind pods watched from the host in v0.7.0 (in-node kind cells blocked: nested-observer cgroup refusal and unbound system passes; migration acceptance remains open; tracked separately), and [object producer activation](#object-producer-activation-h7-slice-d-2026-10-14), which implements the reviewed finite producer below with no public object projection, and [H7-E4 attribute capture](#h7-e4-attribute-capture-2026-10-20): the H7-E4 read set, the six attribute rows (seven with F16), the finite vocabulary, the GetAttributeValue result rules, the output/retention table and the [H9 publication section](#object-observations-publication-h9) are APPROVED (owner decision OD11, 2026-10-24), and [extensive-mode executable dependency hints](#extensive-mode-executable-dependency-hints-614-option-b-d-transitive), which implements the ratified D-transitive hint contract below, as widened by 7.10b, and [unregistered mechanism id publication](#unregistered-mechanism-id-publication-owner-2026-11-03), which publishes unregistered mechanism ids with counts only, and [standard-layout mechanism attribution](#standard-layout-mechanism-attribution-controller-ruling-2026-11-11), which attributes registered mechanism ids through standard-layout scan tables without a manifest and counts every other value without its number, and [pre-arm mapping-instant witness](#pre-arm-mapping-instant-witness-v060), which loads the short-lived kernel witness behind `--prearm-module` and publishes no new field, and [reload-disclosure linkage publication](#reload-disclosure-linkage-publication-b17-leg-2-2026-11-04), which names the `instance_reload_not_excluded` labels-and-counts projection, and [gap-admission prefix publication](#gap-admission-prefix-publication-jk-22a), which names the admitted-prefix counts in module gaps, and [detach-quarantine refusal publication](#detach-quarantine-refusal-publication-ruling-jk-22a-2026-11-05), which names refused slots with their recorded detach reason and no new capture, and [unpublished mechanism approval count](#unpublished-mechanism-approval-count-ruling-jk-22a-2026-11-05), which gaps shed approval ids by count only, and [legacy collection gaps](#legacy-collection-gaps-v060), which names the `legacy_collection` counts-and-reasons projection, and [counter bank gaps](#counter-bank-gaps-v060), which names the `bank_gaps` counts-and-flags projection, and [derived count projections](#derived-count-projections-v060), which are derived counts with no new capture, and [PQC parameter-set metadata](#pqc-parameter-set-metadata-f16-2026-11-06), which reads `CKA_PARAMETER_SET` with its PQC key-type qualifier and publishes the finite eighteen-label vocabulary below, and [per-provider mechanism counts](#per-provider-mechanism-counts-owner-ruling-kg-1kg-2-2026-11-03), which partitions each mechanism row's calls/errors by provider module, and [short-lived tracking widened to trace, metrics, `--pid` and owned run (7.10b)](#short-lived-tracking-widened-to-trace-metrics---pid-and-owned-run-710b), which approves the widened read/retention contract below, and [offline CBOM export re-projection](#offline-cbom-export-re-projection-v070), which describes the implemented offline report and grants no capture authority, and [app identity hints](#app-identity-hints-owner-ruling-2026-11-08), which is IMPLEMENTED since v0.7.0 by the owner ruling cited there, and [copy-up layer publication](#copy-up-layer-publication-f11-2026-11-07), which attributes a witness-proven pre-copy-up lower file as its own module row with the finite `pre_copy_up` marker, and [caller launcher chain](#caller-launcher-chain-v070), which publishes the implemented per-caller parentage below, and [pid-scope caller executable](#pid-scope-caller-executable-v070), which names the pid-scope target exe in profile/metrics below, and [foreign target root path in gap reasons](#foreign-target-root-path-in-gap-reasons-v070), which documents the implemented chroot/container gap publication below; owner approval pending, and [learned provider file first loader](#learned-provider-file-first-loader-v070), which names the fanotify-learned file's first loading program below (owner direction 2026-11-11: program paths publish).** The [New-site key metadata (2026-11-13)](#new-site-key-metadata-2026-11-13) section below (re-proposed with the per-field `source` refinement) is APPROVED and IMPLEMENTED (owner/Opus privacy reviews `opus-rv-v080-keymeta-t0-privacy` + `t0-fix1`, 2026-11-14, plus the controller KEYMETA-T1 rulings 2026-11-16; Opus tier 3 is the final privacy review and no separate re-review is outstanding).",
-   "sha256": "fbee78a04a25daba110f83e631f77b1fe9104ffff6d1327eb4382ac5a509be83",
+   "sentence": "**Status: PROPOSED; pending independent privacy and implementation review, except [Inventory caller identity](#inventory-caller-identity-owner-ruling-fb-priv), which is IMPLEMENTED in v0.2.0 by owner ruling FB-PRIV (2026-10-03), and [offline inventory diff re-projection](#offline-inventory-diff-re-projection), which describes the implemented offline report and grants no capture authority, and [inline inventory identity](#inline-inventory-identity-p5u-2026-10-09), which implements the reviewed compact re-projection with no new capture, and [inspect presentation identity](#inspect-presentation-identity-p5u-2026-10-09), a reviewed scan-local presentation contract whose PID/system implementation and installed qualification are tracked separately, and [trace executable labels](#trace-executable-labels-p5u-2026-10-09), which permits the reviewed bounded trace publication below while its installed and cgroup P4 qualification gates remain open, and [cgroup trace sampling](#p4-cgroup-trace-sample-attempt-authority), which describes its reviewed development implementation with installed gates still open, and [inventory diagnostics](#inventory-diagnostics-v04), which defines the optional userspace decision export without additional target reads, and [DR04 caller metadata](#dr04-caller-metadata-2026-10-18), whose opt-in source contract is described below and whose installed qualification passed on Fedora 7.2 with Docker, synthetic pod cgroups and real kind pods watched from the host in v0.7.0 (in-node kind cells blocked: nested-observer cgroup refusal and unbound system passes; migration acceptance remains open; tracked separately), and [object producer activation](#object-producer-activation-h7-slice-d-2026-10-14), which implements the reviewed finite producer below with no public object projection, and [H7-E4 attribute capture](#h7-e4-attribute-capture-2026-10-20): the H7-E4 read set, the six attribute rows (seven with F16), the finite vocabulary, the GetAttributeValue result rules, the output/retention table and the [H9 publication section](#object-observations-publication-h9) are APPROVED (owner decision OD11, 2026-10-24), and [extensive-mode executable dependency hints](#extensive-mode-executable-dependency-hints-614-option-b-d-transitive), which implements the ratified D-transitive hint contract below, as widened by 7.10b, and [unregistered mechanism id publication](#unregistered-mechanism-id-publication-owner-2026-11-03), which publishes unregistered mechanism ids with counts only, and [standard-layout mechanism attribution](#standard-layout-mechanism-attribution-maintainer-ruling-2026-11-11), which attributes registered mechanism ids through standard-layout scan tables without a manifest and counts every other value without its number, and [pre-arm mapping-instant witness](#pre-arm-mapping-instant-witness-v060), which loads the short-lived kernel witness behind `--prearm-module` and publishes no new field, and [reload-disclosure linkage publication](#reload-disclosure-linkage-publication-b17-leg-2-2026-11-04), which names the `instance_reload_not_excluded` labels-and-counts projection, and [gap-admission prefix publication](#gap-admission-prefix-publication-jk-22a), which names the admitted-prefix counts in module gaps, and [detach-quarantine refusal publication](#detach-quarantine-refusal-publication-ruling-jk-22a-2026-11-05), which names refused slots with their recorded detach reason and no new capture, and [unpublished mechanism approval count](#unpublished-mechanism-approval-count-ruling-jk-22a-2026-11-05), which gaps shed approval ids by count only, and [legacy collection gaps](#legacy-collection-gaps-v060), which names the `legacy_collection` counts-and-reasons projection, and [counter bank gaps](#counter-bank-gaps-v060), which names the `bank_gaps` counts-and-flags projection, and [derived count projections](#derived-count-projections-v060), which are derived counts with no new capture, and [PQC parameter-set metadata](#pqc-parameter-set-metadata-f16-2026-11-06), which reads `CKA_PARAMETER_SET` with its PQC key-type qualifier and publishes the finite eighteen-label vocabulary below, and [per-provider mechanism counts](#per-provider-mechanism-counts-owner-ruling-kg-1kg-2-2026-11-03), which partitions each mechanism row's calls/errors by provider module, and [short-lived tracking widened to trace, metrics, `--pid` and owned run (7.10b)](#short-lived-tracking-widened-to-trace-metrics---pid-and-owned-run-710b), which approves the widened read/retention contract below, and [offline CBOM export re-projection](#offline-cbom-export-re-projection-v070), which describes the implemented offline report and grants no capture authority, and [app identity hints](#app-identity-hints-owner-ruling-2026-11-08), which is IMPLEMENTED since v0.7.0 by the owner ruling cited there, and [copy-up layer publication](#copy-up-layer-publication-f11-2026-11-07), which attributes a witness-proven pre-copy-up lower file as its own module row with the finite `pre_copy_up` marker, and [caller launcher chain](#caller-launcher-chain-v070), which publishes the implemented per-caller parentage below, and [pid-scope caller executable](#pid-scope-caller-executable-v070), which names the pid-scope target exe in profile/metrics below, and [foreign target root path in gap reasons](#foreign-target-root-path-in-gap-reasons-v070), which documents the implemented chroot/container gap publication below; owner approval pending, and [learned provider file first loader](#learned-provider-file-first-loader-v070), which names the fanotify-learned file's first loading program below (owner direction 2026-11-11: program paths publish).** The [New-site key metadata (2026-11-13)](#new-site-key-metadata-2026-11-13) section below (re-proposed with the per-field `source` refinement) is APPROVED and IMPLEMENTED (reviewed and approved by the maintainer, 2026-11-14, with follow-up rulings 2026-11-16; no separate re-review is outstanding).",
+   "sha256": "96479179f4f465b79456f082d08bb0e0c13a298a1e51f6b9a9d80ac6d561328f",
    "category": "describes-a-mode",
    "reason": "documents scope/mode/command behavior, syntax, errors, examples, or measurements",
    "count": 1
   },
   {
    "file": "docs/privacy/allowlist-v3.md",
-   "line": 200,
+   "line": 199,
    "triggers": [
     "run"
    ],
@@ -6017,7 +6017,7 @@
   },
   {
    "file": "docs/privacy/allowlist-v3.md",
-   "line": 219,
+   "line": 218,
    "triggers": [
     "narrow"
    ],
@@ -6029,7 +6029,7 @@
   },
   {
    "file": "docs/privacy/allowlist-v3.md",
-   "line": 338,
+   "line": 337,
    "triggers": [
     "narrow"
    ],
@@ -6041,7 +6041,7 @@
   },
   {
    "file": "docs/privacy/allowlist-v3.md",
-   "line": 343,
+   "line": 342,
    "triggers": [
     "overlap"
    ],
@@ -6053,7 +6053,7 @@
   },
   {
    "file": "docs/privacy/allowlist-v3.md",
-   "line": 343,
+   "line": 342,
    "triggers": [
     "overlap"
    ],
@@ -6065,7 +6065,7 @@
   },
   {
    "file": "docs/privacy/allowlist-v3.md",
-   "line": 343,
+   "line": 342,
    "triggers": [
     "overlap"
    ],
@@ -6077,7 +6077,7 @@
   },
   {
    "file": "docs/privacy/allowlist-v3.md",
-   "line": 343,
+   "line": 342,
    "triggers": [
     "overlap"
    ],
@@ -6089,7 +6089,7 @@
   },
   {
    "file": "docs/privacy/allowlist-v3.md",
-   "line": 343,
+   "line": 342,
    "triggers": [
     "overlap"
    ],
@@ -6101,7 +6101,7 @@
   },
   {
    "file": "docs/privacy/allowlist-v3.md",
-   "line": 343,
+   "line": 342,
    "triggers": [
     "overlap"
    ],
@@ -6113,7 +6113,7 @@
   },
   {
    "file": "docs/privacy/allowlist-v3.md",
-   "line": 462,
+   "line": 461,
    "triggers": [
     "overlap"
    ],
@@ -6125,7 +6125,7 @@
   },
   {
    "file": "docs/privacy/allowlist-v3.md",
-   "line": 552,
+   "line": 551,
    "triggers": [
     "overlap",
     "concurrency"
@@ -6138,7 +6138,7 @@
   },
   {
    "file": "docs/privacy/allowlist-v3.md",
-   "line": 585,
+   "line": 584,
    "triggers": [
     "narrow"
    ],
@@ -6150,7 +6150,7 @@
   },
   {
    "file": "docs/privacy/allowlist-v3.md",
-   "line": 727,
+   "line": 726,
    "triggers": [
     "--pid"
    ],
@@ -6162,7 +6162,7 @@
   },
   {
    "file": "docs/privacy/allowlist-v3.md",
-   "line": 741,
+   "line": 740,
    "triggers": [
     "--pid"
    ],
@@ -6174,7 +6174,7 @@
   },
   {
    "file": "docs/privacy/allowlist-v3.md",
-   "line": 741,
+   "line": 740,
    "triggers": [
     "--cgroup"
    ],
@@ -6186,7 +6186,7 @@
   },
   {
    "file": "docs/privacy/allowlist-v3.md",
-   "line": 741,
+   "line": 740,
    "triggers": [
     "--pid"
    ],
@@ -6198,7 +6198,7 @@
   },
   {
    "file": "docs/privacy/allowlist-v3.md",
-   "line": 822,
+   "line": 821,
    "triggers": [
     "run"
    ],
@@ -6210,7 +6210,7 @@
   },
   {
    "file": "docs/privacy/allowlist-v3.md",
-   "line": 871,
+   "line": 870,
    "triggers": [
     "narrow"
    ],
@@ -6222,7 +6222,7 @@
   },
   {
    "file": "docs/privacy/allowlist-v3.md",
-   "line": 1121,
+   "line": 1120,
    "triggers": [
     "overlap"
    ],
@@ -6234,7 +6234,7 @@
   },
   {
    "file": "docs/privacy/allowlist-v3.md",
-   "line": 1121,
+   "line": 1120,
    "triggers": [
     "narrow"
    ],
@@ -6246,7 +6246,7 @@
   },
   {
    "file": "docs/privacy/allowlist-v3.md",
-   "line": 1121,
+   "line": 1120,
    "triggers": [
     "concurrency"
    ],
@@ -6258,7 +6258,7 @@
   },
   {
    "file": "docs/privacy/allowlist-v3.md",
-   "line": 1121,
+   "line": 1120,
    "triggers": [
     "overlap"
    ],
@@ -6270,7 +6270,7 @@
   },
   {
    "file": "docs/privacy/allowlist-v3.md",
-   "line": 1132,
+   "line": 1131,
    "triggers": [
     "narrow"
    ],
@@ -6282,7 +6282,7 @@
   },
   {
    "file": "docs/privacy/allowlist-v3.md",
-   "line": 1285,
+   "line": 1284,
    "triggers": [
     "narrow"
    ],
@@ -6294,7 +6294,7 @@
   },
   {
    "file": "docs/privacy/allowlist-v3.md",
-   "line": 1307,
+   "line": 1306,
    "triggers": [
     "narrow"
    ],
@@ -6306,7 +6306,7 @@
   },
   {
    "file": "docs/privacy/allowlist-v3.md",
-   "line": 1509,
+   "line": 1508,
    "triggers": [
     "overlap"
    ],
@@ -6318,7 +6318,7 @@
   },
   {
    "file": "docs/privacy/allowlist-v3.md",
-   "line": 1516,
+   "line": 1515,
    "triggers": [
     "overlap"
    ],
@@ -6330,7 +6330,7 @@
   },
   {
    "file": "docs/privacy/allowlist-v3.md",
-   "line": 1530,
+   "line": 1529,
    "triggers": [
     "--cgroup"
    ],
@@ -6342,7 +6342,7 @@
   },
   {
    "file": "docs/privacy/allowlist-v3.md",
-   "line": 1576,
+   "line": 1575,
    "triggers": [
     "overlap"
    ],
@@ -6354,7 +6354,7 @@
   },
   {
    "file": "docs/privacy/allowlist-v3.md",
-   "line": 1590,
+   "line": 1589,
    "triggers": [
     "quiet"
    ],
@@ -6366,7 +6366,7 @@
   },
   {
    "file": "docs/privacy/allowlist-v3.md",
-   "line": 1642,
+   "line": 1641,
    "triggers": [
     "narrow"
    ],
@@ -6378,7 +6378,7 @@
   },
   {
    "file": "docs/privacy/allowlist-v3.md",
-   "line": 1732,
+   "line": 1731,
    "triggers": [
     "--pid",
     "run",
@@ -6392,7 +6392,7 @@
   },
   {
    "file": "docs/privacy/allowlist-v3.md",
-   "line": 1732,
+   "line": 1731,
    "triggers": [
     "run"
    ],
@@ -6404,7 +6404,7 @@
   },
   {
    "file": "docs/privacy/allowlist-v3.md",
-   "line": 1732,
+   "line": 1731,
    "triggers": [
     "narrow"
    ],
@@ -6416,7 +6416,7 @@
   },
   {
    "file": "docs/privacy/allowlist-v3.md",
-   "line": 1732,
+   "line": 1731,
    "triggers": [
     "narrow"
    ],
@@ -6428,7 +6428,7 @@
   },
   {
    "file": "docs/privacy/allowlist-v3.md",
-   "line": 1773,
+   "line": 1772,
    "triggers": [
     "run"
    ],
@@ -6440,7 +6440,7 @@
   },
   {
    "file": "docs/privacy/allowlist-v3.md",
-   "line": 1773,
+   "line": 1772,
    "triggers": [
     "run"
    ],
@@ -6452,7 +6452,7 @@
   },
   {
    "file": "docs/privacy/allowlist-v3.md",
-   "line": 1787,
+   "line": 1786,
    "triggers": [
     "--cgroup"
    ],
@@ -6464,7 +6464,7 @@
   },
   {
    "file": "docs/privacy/allowlist-v3.md",
-   "line": 1794,
+   "line": 1793,
    "triggers": [
     "run"
    ],
@@ -6476,7 +6476,7 @@
   },
   {
    "file": "docs/privacy/allowlist-v3.md",
-   "line": 1869,
+   "line": 1868,
    "triggers": [
     "--pid",
     "--cgroup"
@@ -6489,7 +6489,7 @@
   },
   {
    "file": "docs/privacy/allowlist-v3.md",
-   "line": 1869,
+   "line": 1868,
    "triggers": [
     "run"
    ],
@@ -6501,7 +6501,7 @@
   },
   {
    "file": "docs/privacy/allowlist-v3.md",
-   "line": 1880,
+   "line": 1879,
    "triggers": [
     "--pid"
    ],
@@ -6513,7 +6513,7 @@
   },
   {
    "file": "docs/privacy/allowlist-v3.md",
-   "line": 1880,
+   "line": 1879,
    "triggers": [
     "--pid",
     "--cgroup"
@@ -6526,7 +6526,7 @@
   },
   {
    "file": "docs/privacy/allowlist-v3.md",
-   "line": 1880,
+   "line": 1879,
    "triggers": [
     "--pid",
     "--cgroup"
@@ -6539,7 +6539,7 @@
   },
   {
    "file": "docs/privacy/allowlist-v3.md",
-   "line": 1880,
+   "line": 1879,
    "triggers": [
     "--cgroup"
    ],
@@ -6551,7 +6551,7 @@
   },
   {
    "file": "docs/privacy/allowlist-v3.md",
-   "line": 1971,
+   "line": 1970,
    "triggers": [
     "run"
    ],
@@ -6563,7 +6563,7 @@
   },
   {
    "file": "docs/privacy/allowlist-v3.md",
-   "line": 2034,
+   "line": 2033,
    "triggers": [
     "--pid",
     "run"
@@ -6576,7 +6576,7 @@
   },
   {
    "file": "docs/privacy/allowlist-v3.md",
-   "line": 2036,
+   "line": 2035,
    "triggers": [
     "narrow"
    ],
@@ -6588,7 +6588,7 @@
   },
   {
    "file": "docs/privacy/allowlist-v3.md",
-   "line": 2054,
+   "line": 2053,
    "triggers": [
     "--pid",
     "--cgroup",
@@ -6602,7 +6602,7 @@
   },
   {
    "file": "docs/privacy/allowlist-v3.md",
-   "line": 2061,
+   "line": 2060,
    "triggers": [
     "--pid",
     "run"
@@ -6615,7 +6615,7 @@
   },
   {
    "file": "docs/privacy/allowlist-v3.md",
-   "line": 2061,
+   "line": 2060,
    "triggers": [
     "--cgroup"
    ],
@@ -6627,7 +6627,7 @@
   },
   {
    "file": "docs/privacy/allowlist-v3.md",
-   "line": 2061,
+   "line": 2060,
    "triggers": [
     "--pid",
     "run"
@@ -6640,7 +6640,7 @@
   },
   {
    "file": "docs/privacy/allowlist-v3.md",
-   "line": 2080,
+   "line": 2079,
    "triggers": [
     "--cgroup"
    ],
@@ -6652,7 +6652,7 @@
   },
   {
    "file": "docs/privacy/allowlist-v3.md",
-   "line": 2080,
+   "line": 2079,
    "triggers": [
     "run"
    ],
@@ -6664,7 +6664,7 @@
   },
   {
    "file": "docs/privacy/allowlist-v3.md",
-   "line": 2101,
+   "line": 2100,
    "triggers": [
     "--pid",
     "--cgroup",
@@ -6678,7 +6678,7 @@
   },
   {
    "file": "docs/privacy/allowlist-v3.md",
-   "line": 2101,
+   "line": 2100,
    "triggers": [
     "--pid"
    ],
@@ -6690,7 +6690,7 @@
   },
   {
    "file": "docs/privacy/allowlist-v3.md",
-   "line": 2112,
+   "line": 2111,
    "triggers": [
     "--pid",
     "run"
@@ -6703,7 +6703,7 @@
   },
   {
    "file": "docs/privacy/allowlist-v3.md",
-   "line": 2167,
+   "line": 2166,
    "triggers": [
     "narrow"
    ],
@@ -6715,7 +6715,7 @@
   },
   {
    "file": "docs/privacy/allowlist-v3.md",
-   "line": 2178,
+   "line": 2177,
    "triggers": [
     "--module"
    ],
@@ -6727,7 +6727,7 @@
   },
   {
    "file": "docs/privacy/allowlist-v3.md",
-   "line": 2178,
+   "line": 2177,
    "triggers": [
     "--module"
    ],
@@ -6739,7 +6739,7 @@
   },
   {
    "file": "docs/privacy/allowlist-v3.md",
-   "line": 2206,
+   "line": 2205,
    "triggers": [
     "--pid"
    ],
@@ -6751,7 +6751,7 @@
   },
   {
    "file": "docs/privacy/allowlist-v3.md",
-   "line": 2223,
+   "line": 2222,
    "triggers": [
     "fewer"
    ],
@@ -6763,7 +6763,7 @@
   },
   {
    "file": "docs/privacy/allowlist-v3.md",
-   "line": 2223,
+   "line": 2222,
    "triggers": [
     "--pid"
    ],
@@ -6775,7 +6775,7 @@
   },
   {
    "file": "docs/privacy/allowlist-v3.md",
-   "line": 2256,
+   "line": 2255,
    "triggers": [
     "run"
    ],
@@ -6787,7 +6787,7 @@
   },
   {
    "file": "docs/privacy/allowlist-v3.md",
-   "line": 2294,
+   "line": 2293,
    "triggers": [
     "run"
    ],
@@ -6799,7 +6799,7 @@
   },
   {
    "file": "docs/privacy/allowlist-v3.md",
-   "line": 2294,
+   "line": 2293,
    "triggers": [
     "run"
    ],
@@ -6811,7 +6811,7 @@
   },
   {
    "file": "docs/privacy/allowlist-v3.md",
-   "line": 2294,
+   "line": 2293,
    "triggers": [
     "run"
    ],
@@ -6823,7 +6823,7 @@
   },
   {
    "file": "docs/privacy/allowlist-v3.md",
-   "line": 2294,
+   "line": 2293,
    "triggers": [
     "run"
    ],
@@ -6835,7 +6835,7 @@
   },
   {
    "file": "docs/privacy/allowlist-v3.md",
-   "line": 2294,
+   "line": 2293,
    "triggers": [
     "run"
    ],
@@ -6847,7 +6847,7 @@
   },
   {
    "file": "docs/privacy/allowlist-v3.md",
-   "line": 2393,
+   "line": 2390,
    "triggers": [
     "run"
    ],
@@ -6859,7 +6859,7 @@
   },
   {
    "file": "docs/privacy/allowlist-v3.md",
-   "line": 2482,
+   "line": 2479,
    "triggers": [
     "overlap"
    ],
@@ -6871,7 +6871,7 @@
   },
   {
    "file": "docs/privacy/allowlist-v3.md",
-   "line": 2522,
+   "line": 2519,
    "triggers": [
     "run"
    ],
@@ -6883,7 +6883,7 @@
   },
   {
    "file": "docs/privacy/allowlist-v3.md",
-   "line": 2546,
+   "line": 2543,
    "triggers": [
     "narrow"
    ],
@@ -15664,7 +15664,7 @@
   },
   {
    "file": "tests/fixtures/t11-package-acceptance/README.md",
-   "line": 74,
+   "line": 73,
    "triggers": [
     "quiet"
    ],
@@ -15676,7 +15676,7 @@
   },
   {
    "file": "tests/fixtures/t11-package-acceptance/README.md",
-   "line": 81,
+   "line": 80,
    "triggers": [
     "run"
    ],

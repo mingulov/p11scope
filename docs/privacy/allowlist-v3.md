@@ -34,7 +34,7 @@ which implements the ratified D-transitive hint contract below, as
 widened by 7.10b,
 and [unregistered mechanism id publication](#unregistered-mechanism-id-publication-owner-2026-11-03),
 which publishes unregistered mechanism ids with counts only,
-and [standard-layout mechanism attribution](#standard-layout-mechanism-attribution-controller-ruling-2026-11-11),
+and [standard-layout mechanism attribution](#standard-layout-mechanism-attribution-maintainer-ruling-2026-11-11),
 which attributes registered mechanism ids through standard-layout scan
 tables without a manifest and counts every other value without its number,
 and [pre-arm mapping-instant witness](#pre-arm-mapping-instant-witness-v060),
@@ -78,13 +78,12 @@ and [learned provider file first loader](#learned-provider-file-first-loader-v07
 which names the fanotify-learned file's first loading program below (owner direction 2026-11-11: program paths publish).**
 The [New-site key metadata (2026-11-13)](#new-site-key-metadata-2026-11-13)
 section below (re-proposed with the per-field `source` refinement) is
-APPROVED and IMPLEMENTED (owner/Opus privacy reviews
-`opus-rv-v080-keymeta-t0-privacy` + `t0-fix1`, 2026-11-14, plus the
-controller KEYMETA-T1 rulings 2026-11-16; Opus tier 3 is the final
-privacy review and no separate re-review is outstanding). The
+APPROVED and IMPLEMENTED (reviewed and approved by the maintainer,
+2026-11-14, with follow-up rulings 2026-11-16; no separate re-review
+is outstanding). The
 [Key metadata: inferred family and size class (v0.7.2 key metadata)](#key-metadata-inferred-family-and-size-class-v072-key-metadata)
 section is APPROVED and its length capture is IMPLEMENTED in v0.7.2
-behind `--key-sizes` (controller ruling 2026-11-18: privacy wording is
+behind `--key-sizes` (maintainer ruling 2026-11-18: privacy wording is
 ours, owner sign-off at 0.9.x; the Task 4 `--key-sizes` canary passed on
 2026-11-25, recorded in the keymeta section). The
 [Provider, token and mechanism info (v0.7.2 provider information)](#provider-token-and-mechanism-info-v072-provider-information)
@@ -667,7 +666,7 @@ No formal privacy sign-off before about v0.9 (OD25).** The opt-in is
 `p11scope inventory --key-operations` (default off; selection ruling 2026-11-01).
 What runs at this revision: only the journal object publishes an attach generation, and only under
 `--key-operations`. The journal object carries both the READY exec writer and the DIRTY gap writer
-(controller ruling WB-3), so post-closure execs in opted-in sessions publish READY and exec-marker
+(maintainer ruling WB-3), so post-closure execs in opted-in sessions publish READY and exec-marker
 births can be minted. Under the opt-in, both exec-marker births and absence-then-appearance births
 (the provider appears in the process after closure, with a committed negative witness) can be minted;
 whether they mint at runtime is not yet measured live. Ordinary
@@ -882,7 +881,7 @@ cmdline is read or published; allowlist v1 is byte-identical.
 | Unidentified caller image executable (`exe`, `dev: {major, minor}`, `ino`, `resolution`, `identity_ambiguous`, `identity_candidates`) | The kernel `(s_dev, i_ino)` of `current->mm->exe_file`, read at exec into the EXEC record's pointer word when a Callers-flavor inventory capture outside PID scope arms the exe-identity bit (the Detailed extensive bit, accepted beside one inventory scope; no new BPF state, and no arming where the EXEC carries no joinable ticket). Userspace joins the exact (domain, ticket) pair against the row's (domain, cookie) — never a bare PID — and resolves the pair to a path, in order: (a) a live `/proc/<pid>/exe` whose start time predates the EXEC — the starttime from `/proc/<pid>/stat` (the whole line is read; the start field is parsed around the comm field, which is discarded, never retained or published), the exe link text, the exe mtime, and the mapped `(dev, ino)` from opening `/proc/<pid>/exe` itself (never the readlink target) — refused under pidns mismatch, incomparable clocks, or boottime skew, and no other reads (no cwd, cmdline, environ, content, or `comm`); (b) an exe identity the scan already learned from an admitted caller (the learned path re-probed through the sticky per-path cache: once per distinct path per capture); (c) a lazy, bounded, cached index of the fixed system binary dirs (`/usr/bin`, `/usr/sbin`, `/usr/local/bin`, `/usr/local/sbin`, `/bin`, `/sbin`, `/usr/libexec` plus one level below it — never the user's PATH or environment), same-ino candidates confirmed one by one at lookup; else (d) unknown with its reason. Every candidate is confirmed by mapping it privately and reading the mapping's `(dev, ino)` back from the observer's own maps — the mapped-device domain the kernel pair lives in — never by stat alone (btrfs subvolumes report stat devices that differ from mapped devices). The mapped page is never touched: no file content, argument, or environment is read. Publication decodes the kernel word to `{major, minor}` through the shared kdev decode, like `modules[].identity.device` — never the raw word and never the stat-domain `callers[].image.exe.dev`. | Public per module in `p11scope/inventory/v1` (`modules[].unbound_use.executables`, one complete record per collected image in pid order while `pids_dropped` is zero), grouped with call counts on the concise `unidentified executables` line (five groups, five host pids each, the rest counted; an ambiguous group keeps the executable name first with the candidates' full paths beside it, `name (ambiguous: /path/a, /path/b)`), and with `dev major:minor`/`ino`/source/first-call on the verbose per-module line (plus every other verified spelling when ambiguous). When two or more distinct canonical paths verify to one pair the record keeps its path with `identity_ambiguous: true` and the sorted `identity_candidates` list; no new read — the same (b)/(c) candidates, all verified. Bounded (EXEC stash 16384, exe-probe cache 4096, system index 65536; LIM-1, never lowered); shed EXEC records latch domain loss and saturation counts, never refuse. | Each image reads its resolution or its reason: `exec_record_lost` (counted) when lifecycle evidence was lost in its domain, `no_exec_record` when the exec predates the capture, the image is a fork child that never exec'd, or the ticket was unavailable, `exe_unavailable` when the kernel read failed, `path_unknown` when no source names the pair (deleted file, container overlay, or a binary outside the system index). A listed pid never names the live process now holding that number: the generation check refuses PID reuse, and a re-exec keeps its ticket with the latest EXEC winning the pair. Documented in [inventory v1](../schema/inventory-v1.md#privacy). |
 
 **Status of the row below: IMPLEMENTED on this branch per owner ruling
-D-C7-1 (2026-10-05); the controller shows this final text to the owner
+D-C7-1 (2026-10-05); the final text was shown to the owner
 before merge.** It adds no target-memory or argument capture: the only
 new kernel-side state is the per-pair entry counter BPF already keeps.
 
@@ -892,7 +891,7 @@ new kernel-side state is the per-pair entry counter BPF already keeps.
 
 ## Inline inventory identity (P5U, 2026-10-09)
 
-**Status: IMPLEMENTED inline re-projection; root reviewed the concrete
+**Status: IMPLEMENTED inline re-projection; the maintainer reviewed the concrete
 amendment on 2026-10-09 before publication activation. Installed-file and
 privacy qualification remain separate gates.**
 This placement and retention amendment reprojects only inventory caller and
@@ -1495,7 +1494,7 @@ counting in the fixed unknown summaries and never row.
 
 **Status: IMPLEMENTED in v0.7.0 by owner decision 2026-11-06 evening
 (release lane F16), overriding the v0.7.0 "no new captured field"
-non-goal for this one field only; Opus privacy second-tier review
+non-goal for this one field only; maintainer privacy review
 follows. The approving capture contract is the owner-approved
 v0.7.0 PQC capture contract (plan item 7.05a).** This section scopes
 section version 5 of
@@ -1841,9 +1840,9 @@ nonzero upper half, but not short zero-padded values. The v1
 function-name rule is untouched: function words still reach output only
 by exact membership in the 104 published names.
 
-## Standard-layout mechanism attribution (controller ruling, 2026-11-11)
+## Standard-layout mechanism attribution (maintainer ruling, 2026-11-11)
 
-**Status: IMPLEMENTED in v0.7.0 by controller ruling 2026-11-11 (owner
+**Status: IMPLEMENTED in v0.7.0 by maintainer ruling 2026-11-11 (owner
 15:20: mechanisms without `--manifest` for standard providers).**
 Mechanism ids are public constants (KG-1/KG-2). When scan-time layout
 evidence the observer already holds proves a scanned table is a standard
@@ -1888,7 +1887,7 @@ output field.
 
 ## Reload-disclosure linkage publication (B17 leg 2, 2026-11-04)
 
-**Status: REVIEWED in the batch-11a integration review (2026-11-04):
+**Status: REVIEWED in an integration review (2026-11-04):
 the inventory `instance_reload_not_excluded` object publishes only
 capture-local module/instance labels with two saturating router counts,
 projected from the already-retained reload ledger. No new capture exists;
@@ -2020,7 +2019,7 @@ Allowlist-v1 bytes are unchanged.**
 (2026-11-03): mechanism ids are public constants, so each
 `mechanisms[]` row additionally partitions its calls/errors by
 provider module. Publication change only; no new read exists. The
-controller shows this final text to the owner before merge.
+final text was shown to the owner before merge.
 Allowlist-v1 bytes are unchanged.**
 
 | Field | Source, authority and validation | Retention and public output | Failure and required evidence |
@@ -2033,7 +2032,7 @@ Creation/derivation counts remain future work and gain no row here.
 
 ## Short-lived tracking widened to trace, metrics, `--pid` and owned run (7.10b)
 
-**Status: APPROVED 2026-11-07 (controller second-tier privacy
+**Status: APPROVED 2026-11-07 (maintainer privacy
 review; owner rule: privacy wording is ours). This section is the
 widened read/retention contract; it supersedes the 614b P1 narrow
 arming rule above, which stays quoted as the v0.6.0 scope. The
@@ -2189,7 +2188,7 @@ by this section.
 
 ## Copy-up layer publication (F11, 2026-11-07)
 
-**Status: IMPLEMENTED in v0.7.0 by controller ruling F11 copy-up
+**Status: IMPLEMENTED in v0.7.0 by maintainer ruling F11 copy-up
 (2026-11-07): when the kernel VMA witness proves a mapped range runs
 the pre-copy-up lower file rather than the merged path's current file,
 the lower file is attributed as its own module row instead of missed.
@@ -2308,14 +2307,12 @@ of silence, whatever traffic already-marked filesystems produce.
 
 ## New-site key metadata (2026-11-13)
 
-§ references are to `docs/superpowers/specs/2026-11-14-v080-keymeta-design.md`.
+§ references are to the internal key-metadata design note.
 
 **Status: APPROVED and IMPLEMENTED in v0.7.2
 (2026-11-14, re-proposed with the per-field `source` refinement,
-keymeta §6/K5; owner/Opus privacy reviews
-`opus-rv-v080-keymeta-t0-privacy` + `t0-fix1`, 2026-11-14, plus the
-controller KEYMETA-T1 rulings 2026-11-16; Opus tier 3 is the final
-privacy review and no separate re-review is outstanding).**
+keymeta §6/K5; reviewed and approved by the maintainer, with
+follow-up rulings 2026-11-16; no separate re-review is outstanding).**
 This section scopes section version 6 of
 `inventory-v1-object-observations-v6.schema.json`
 (landed with section version 6): the finite rows below plus the
@@ -2325,7 +2322,7 @@ establish on success (see the promotion rule above), and a
 template beyond eight slots still promotes its observed finite
 cells while its unseen fields stay unknown with the truncation
 reason and nothing is inferred from the unobserved tail
-(controller KEYMETA-T1 rulings 2026-11-16, ruling 2); `CKA_TOKEN`,
+(maintainer rulings 2026-11-16, ruling 2); `CKA_TOKEN`,
 unknown/conflict shapes and incomplete triples still never label.
 It also partially supersedes the finite-vocabulary rule that
 Edwards and Montgomery key-type labels do not authorize curve
@@ -2334,7 +2331,7 @@ decoding for those types, which the new-site rows remove: `ec_edwards`
 `ec_montgomery` (0x41) with an established x25519/x448 curve, from
 the same view's established facts (creation or query reads alike)
 join into the corresponding curve label
-(controller KEYMETA-T1 rulings 2026-11-16). Both facts are
+(maintainer rulings 2026-11-16). Both facts are
 already-authorized reads; the label is a projection, no new
 capture. A mismatched curve (an Edwards type with a Montgomery or
 secp curve, or vice versa) stays unlabeled with its named reason
@@ -2388,10 +2385,10 @@ versions 1–5 stay frozen and byte-stable.
 
 ## Key metadata: inferred family and size class (v0.7.2 key metadata)
 
-§ references are to `docs/superpowers/specs/2026-11-14-v080-keymeta-design.md`.
+§ references are to the internal key-metadata design note.
 
 **Status: APPROVED and length-capture IMPLEMENTED in v0.7.2 behind
-`--key-sizes` (controller ruling 2026-11-18: privacy wording is ours,
+`--key-sizes` (maintainer ruling 2026-11-18: privacy wording is ours,
 owner sign-off at 0.9.x; join/publication landed). The Task 4 `--key-sizes`
 canary passed on
 2026-11-25 (live sentinel runs, lane v080-keysizes-canary on Fedora

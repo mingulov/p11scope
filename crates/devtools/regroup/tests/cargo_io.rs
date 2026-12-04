@@ -270,6 +270,107 @@ fn second_engine_type_alias_refuses() {
     );
 }
 
+fn nested_tree(name: &str, engine_src: &str, other_src: Option<&str>) -> std::path::PathBuf {
+    let spec = spec_text("trace", "TraceState", "src/engine.rs", &["ta"]);
+    let hdr = "//! SPDX-License-Identifier: GPL-3.0-or-later\n//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>\n";
+    let owned: Vec<(String, String)> = {
+        let mut owned = vec![
+            ("spec.toml".to_string(), spec),
+            (
+                "src/engine.rs".to_string(),
+                format!("{hdr}{engine_src}"),
+            ),
+        ];
+        if let Some(other) = other_src {
+            owned.push(("src/other.rs".to_string(), format!("{hdr}{other}")));
+        }
+        owned
+    };
+    let refs: Vec<(&str, &str)> = owned
+        .iter()
+        .map(|(rel, content)| (rel.as_str(), content.as_str()))
+        .collect();
+    fixture_tree(name, &refs)
+}
+
+fn assert_nested_refuses(name: &str, engine_src: &str, other_src: Option<&str>, label: &str) {
+    let tree = nested_tree(name, engine_src, other_src);
+    let spec = p11scope_regroup::spec::load(&tree.join("spec.toml")).expect("spec");
+    let err = match p11scope_regroup::cargo::prove_engine_unique(&tree, &spec) {
+        Err(err) => err,
+        Ok(_) => panic!("nested Engine ({label}) must refuse"),
+    };
+    assert_eq!(err.kind, "engine_identity");
+    assert!(
+        err.detail.contains("2 types"),
+        "count names both: {}",
+        err.detail
+    );
+    assert!(err.detail.contains(label), "kind named: {}", err.detail);
+}
+
+const NESTED_ENGINE: &str = "pub struct Engine {\n    keep: u32,\n    ta: u32,\n}\n";
+
+#[test]
+fn nested_engine_in_target_file_refuses() {
+    assert_nested_refuses(
+        "cargo-io-nest-target",
+        &format!("{NESTED_ENGINE}\nmod hidden {{\n    pub struct Engine;\n}}\n"),
+        None,
+        "struct",
+    );
+}
+
+#[test]
+fn nested_engine_in_other_file_refuses() {
+    assert_nested_refuses(
+        "cargo-io-nest-other",
+        NESTED_ENGINE,
+        Some("mod hidden {\n    pub struct Engine;\n}\n"),
+        "struct",
+    );
+}
+
+#[test]
+fn nested_engine_in_function_refuses() {
+    assert_nested_refuses(
+        "cargo-io-nest-fn",
+        NESTED_ENGINE,
+        Some("pub fn build() {\n    struct Engine;\n    let _ = Engine;\n}\n"),
+        "struct",
+    );
+}
+
+#[test]
+fn nested_engine_impl_assoc_refuses() {
+    assert_nested_refuses(
+        "cargo-io-nest-impl",
+        NESTED_ENGINE,
+        Some("pub struct Holder;\nimpl Holder {\n    pub type Engine = u32;\n}\n"),
+        "assoc type",
+    );
+}
+
+#[test]
+fn nested_engine_trait_assoc_refuses() {
+    assert_nested_refuses(
+        "cargo-io-nest-trait",
+        NESTED_ENGINE,
+        Some("pub trait Holder {\n    type Engine;\n}\n"),
+        "assoc type",
+    );
+}
+
+#[test]
+fn nested_engine_extern_type_refuses() {
+    assert_nested_refuses(
+        "cargo-io-nest-extern",
+        NESTED_ENGINE,
+        Some("extern \"C\" {\n    type Engine;\n}\n"),
+        "extern type",
+    );
+}
+
 #[test]
 fn single_type_alias_engine_refuses() {
     // A lone `type Engine` is inadmissible as the engine, like a

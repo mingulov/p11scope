@@ -54,7 +54,7 @@ below are OUT rows.
 ## Serving shapes (no behaviour deltas)
 
 Behaviour is identical everywhere; the crate differs from the in-tree
-code in eight serving shapes only, each pinned by a differential test:
+code in nine serving shapes only, each pinned by a differential test:
 
 | ID | What | Where the value lives |
 |----|------|------------------------|
@@ -66,6 +66,7 @@ code in eight serving shapes only, each pinned by a differential test:
 | S6 | Lease judgments take `LeasePolicy { headroom, workers, retained, immediate_fds }` instead of the census `SegmentPolicy`. | Reserves stay app-side (design 6.5): the app passes `IMMEDIATE_FDS`; the envelope floor is derived from behavior (`ENVELOPE flip=3`), not transcribed. Sound for `immediate_fds >= 3` (max immediate spend); below, the ledger invariant fires fail-closed (see `lease.rs`, `immediate_envelope_below_floor_fires_invariant`). |
 | S7 | `ReservationOwner::snapshot()` supersedes the `cfg(test)` tuple readers (`state_for_test`, `examined_for_test`). | One typed snapshot (14 fields) serves differential replay and future app tests; same lock semantics as `state_for_test` (panics on poison). |
 | S8 | `FdLease::is_immediate_io()` exposes the routing flag. | Serves the staying `ProofPools::for_lease`; pinned by a construction-matrix unit test plus the byte-diff (the flag is module-private in-tree). |
+| S9 | `userns::classify_outcome` takes the parsed inode outcome plus the escaped link text instead of reading, parsing and escaping. | Grammar (procfs) and escaper (`render`) stay out; the verdict construction and evidence formats move exactly (`recorded_classify_matches`). |
 
 ## 1. `RLIMIT_NOFILE` raise
 
@@ -294,15 +295,16 @@ code in eight serving shapes only, each pinned by a differential test:
 | `src/userns.rs:25` `INIT_USER_NS_INODE` | `PROC_USER_INIT_INO` | PORTED (`userns::INIT_USER_NS_INODE`) |
 | `src/userns.rs:49` `src/userns.rs:59` `src/userns.rs:61` `src/userns.rs:71` `src/userns.rs:81` `ObserverUserNs` + `label`, `as_bool`, `is_nested_proven` | the verdict type | PORTED (`userns::ObserverUserNs`; `label`/`is_nested_proven` have no production callers today and stay as the type's contract) |
 | `src/userns.rs:107` `src/userns.rs:108` `parse_user_ns_link` | `user:[N]` grammar | OUT (procfs owns ns-link parsing; hostenv keeps no copy) |
-| `src/userns.rs:91` `src/userns.rs:94` `src/userns.rs:97` `src/userns.rs:98` `src/userns.rs:99` `src/userns.rs:100` `classify` | verdict + evidence strings via `render::escape_controls` | STAYS (evidence formatting is message text; parse call re-points to procfs at switch-over) |
-| `src/userns.rs:117` `src/userns.rs:118` `read_own_userns_link` | reads `/proc/self/ns/user` | STAYS (observer singleton reader) |
-| `src/userns.rs:123` `src/userns.rs:124` `src/userns.rs:125` `observer` | the process singleton | STAYS (observer singleton over the staying `classify`) |
-| `src/userns.rs:130` `src/userns.rs:131` `in_init_user_ns` | `Option<bool>` query | STAYS (observer singleton query) |
-| `src/userns.rs:29` `src/userns.rs:37` `src/userns.rs:43` `CAUSE_CODE`, `CAUSE_LINE`, `NEXT_STEP` | the cause vocabulary | STAYS (message text) |
+| `src/userns.rs:94` `src/userns.rs:97` `src/userns.rs:98` `src/userns.rs:99` `src/userns.rs:100` `classify` decision arms | verdict from read/parse outcome | PORTED (`userns::classify_outcome`; escaper stays app-side, passed in) |
+| `src/userns.rs:91` `classify` signature | composer over read + procfs parse + ported decision | SHAPE (composer until wave 3; parse re-points to procfs, decision calls the crate) |
+| `src/userns.rs:117` `src/userns.rs:118` `read_own_userns_link` | reads `/proc/self/ns/user` | PORTED (`userns::read_own_userns_link`) |
+| `src/userns.rs:123` `src/userns.rs:124` `src/userns.rs:125` `observer` | the process singleton | SHAPE (moves at wave 3 step 0 with the procfs edge; caching policy app-side per review) |
+| `src/userns.rs:130` `in_init_user_ns` | `Option<bool>` query (one-line body delegates to the singleton) | SHAPE (moves with the singleton at wave 3 step 0) |
+| `src/userns.rs:29` `src/userns.rs:37` `src/userns.rs:43` `CAUSE_CODE`, `CAUSE_LINE`, `NEXT_STEP` | the cause vocabulary | STAYS (message text; moves app-side with the cause vocabulary when `src/userns.rs` is replaced whole) |
 | `src/uretprobe_hazard.rs:142` `src/uretprobe_hazard.rs:144` | `parse_user_ns_link` on the thread-self link | OUT (procfs serves the parse at switch-over) |
-| `src/uretprobe_hazard.rs:635` | `classify(user_ns).as_bool()` in `PrivilegeFacts` | SERVED (through the staying `classify`) |
+| `src/uretprobe_hazard.rs:635` | `classify(user_ns).as_bool()` in `PrivilegeFacts` | SHAPE (composes `classify_outcome` + procfs parse at switch-over) |
 | `src/doctor.rs:206` `src/doctor.rs:529` `src/doctor.rs:532` `src/doctor.rs:535` `src/doctor.rs:536` `user_namespace_check` | row over `&ObserverUserNs` | SERVED (type re-point; cause text stays) |
-| `src/doctor.rs:941` `src/doctor.rs:1021` `src/doctor.rs:1114` `src/caps.rs:225` `src/attach/multi_host.rs:224` `src/inventory/mod.rs:9297` | `in_init_user_ns()` consumers | SERVED (through the staying singleton) |
+| `src/doctor.rs:941` `src/doctor.rs:1021` `src/doctor.rs:1114` `src/caps.rs:225` `src/attach/multi_host.rs:224` `src/inventory/mod.rs:9297` | `in_init_user_ns()` consumers | SERVED (through the singleton; singleton moves at wave 3) |
 | `src/doctor.rs:1079` `src/doctor.rs:2153` `src/doctor.rs:2341` `src/attach/multi_host.rs:170` | `CAUSE_*` consumers | STAYS (message text) |
 | `src/doctor.rs:6148` `src/doctor.rs:6201` `src/attach/multi_host.rs:612` `src/attach/multi_host.rs:614` `src/attach/multi_host.rs:638` `src/inventory/mod.rs:13729` | cause-code assertions in tests | TEST (stays) |
 

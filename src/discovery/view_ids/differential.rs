@@ -364,6 +364,22 @@ fn differential_rowless_release_ignores_stale_named() {
     ]);
 }
 
+/// A duplicate retirement re-applies the holdback verdict: an ID
+/// listed while rowless is held once a row names it again, exactly
+/// like the old tail, whose dedup skips only the push. The old side
+/// diverges from a verdict-skipping port at the second `Retire(7)`.
+#[test]
+fn differential_duplicate_release_reapplies_holdback_after_rowless_stale_named() {
+    run_trace(&[
+        Ev::SetModules(vec![7]),
+        Ev::Refresh,
+        Ev::SetModules(Vec::new()),
+        Ev::Retire(7),
+        Ev::SetModules(vec![7]),
+        Ev::Retire(7),
+    ]);
+}
+
 /// A zero ceiling refuses every mint and retain while retired IDs
 /// still recycle, because the pick runs before the ceiling check.
 #[test]

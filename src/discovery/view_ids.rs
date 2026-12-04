@@ -25,7 +25,8 @@
 //!
 //! Interface map (the plan's `mint`, `reuse`, `retire_checked` trio):
 //! `retire_checked` is the free-list tail of `release_view_id` where
-//! rows exist (dedup push plus the named-set holdback verdict), and
+//! rows exist (dedup push; the named-set holdback verdict applies on
+//! every call, duplicate or not), and
 //! `retire_rowless` is the same tail where no rows exist (dedup push,
 //! no verdict — the old code skips it entirely there); `allocate`
 //! chains the private peek to the private handout and falls through to
@@ -207,21 +208,24 @@ impl ViewIdAllocator {
     ///
     /// This is the free-list tail of `release_view_id` for a capture
     /// that has committed rows (`engine.rs:18845-18864`): the push
-    /// skips when present, so a double release is a silent no-op, and
-    /// an ID the maintained named set still names stays held until a
-    /// refresh frees it. The caller maintains the named set (the lazy
-    /// refresh stays at the call site with the module table); the
-    /// per-release table cleanup stays on `Engine` too. A capability
-    /// is issued only when the ID is immediately reusable: a duplicate
-    /// or held retirement lists (or keeps listed) the ID but yields no
-    /// token.
+    /// skips when present, so a double release never lists the ID
+    /// twice — but the holdback verdict still applies on every call,
+    /// duplicate or not, so an ID listed while rowless is held once a
+    /// row names it again. The caller maintains the named set (the
+    /// lazy refresh stays at the call site with the module table);
+    /// the per-release table cleanup stays on `Engine` too. A
+    /// capability is issued only for a fresh, unheld retirement: a
+    /// duplicate or held retirement lists (or keeps listed) the ID
+    /// but yields no token.
     pub(crate) fn retire_checked(&mut self, id: ProcessViewId) -> Option<RetiredId> {
-        if self.retired.contains(&id.0) {
-            return None;
+        let already_retired = self.retired.contains(&id.0);
+        if !already_retired {
+            self.retired.push(id.0);
         }
-        self.retired.push(id.0);
         if self.named.contains(&id.0) {
             self.held.insert(id.0);
+        }
+        if already_retired || self.held.contains(&id.0) {
             return None;
         }
         Some(RetiredId(id.0))
@@ -636,6 +640,32 @@ mod tests {
         );
         assert_eq!(alloc.retired, vec![6, 7]);
         assert_eq!(alloc.held, BTreeSet::from([7]));
+    }
+
+    /// A duplicate retirement still applies the holdback verdict: an ID
+    /// listed while no row named it is held once a row names it again,
+    /// exactly like the old tail, whose dedup skips only the push.
+    #[test]
+    fn twin_duplicate_retire_reapplies_holdback_verdict() {
+        let mut alloc = ViewIdAllocator::new();
+        assert!(alloc.retire_checked(ProcessViewId(7)).is_some());
+        assert_eq!(alloc.held_count(), 0);
+        alloc.named.insert(7);
+        assert!(
+            alloc.retire_checked(ProcessViewId(7)).is_none(),
+            "the duplicate retirement yields no token"
+        );
+        assert_eq!(
+            alloc.retired,
+            vec![7],
+            "the duplicate retirement lists nothing twice"
+        );
+        assert_eq!(alloc.held_count(), 1, "the duplicate verdict holds the ID");
+        assert_eq!(
+            alloc.allocate(MAX_SCAN_PIDS).unwrap(),
+            ProcessViewId(0),
+            "allocation skips the newly held ID"
+        );
     }
 
     /// The rowless path of `release_view_id`: with no committed rows no

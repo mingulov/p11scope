@@ -31,6 +31,7 @@ import os
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -149,7 +150,7 @@ def run_mutant(mutant: dict, logdir: str) -> dict:
         "verdict": verdict,
         "returncode": returncode,
         "elapsed_secs": round(elapsed, 1),
-        "log": os.path.relpath(log_path, HERE),
+        "log": log_path,
     }
 
 
@@ -227,8 +228,8 @@ def cmd_run(selection: list[dict]) -> int:
             print(f"  {line}")
         print("commit or stash first; the sweep restores mechanically.")
         return 2
-    logdir = os.path.join(HERE, "logs")
-    os.makedirs(logdir, exist_ok=True)
+    logdir = tempfile.mkdtemp(prefix="mutation-sweep-logs-")
+    print(f"logs: {logdir}")
     rows = []
     for mutant in selection:
         status, _ = validate_mutant(mutant)

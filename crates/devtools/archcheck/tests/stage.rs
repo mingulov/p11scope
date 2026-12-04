@@ -342,9 +342,10 @@ fn stage_occupied_alias_stays_unlinked() {
 
 #[test]
 fn stage_two_declarations_link() {
-    // Two declarations in one file each link: fixups apply back to
-    // front so offsets stay valid, inside an inline stack (where a
-    // bare declaration could not resolve natively).
+    // Two declarations in one file each link inside an inline stack
+    // (where a bare declaration could not resolve natively); probe
+    // aliases carry these links, so fixup order is unobservable
+    // here (see stage_two_top_level_fixups_apply_back_to_front).
     let homes = homes_of(&[
         ("parent.rs", "mod x {\n    mod a;\n    mod b;\n}\n"),
         ("a.rs", "pub fn af() -> u32 {\n    1\n}\n"),
@@ -642,6 +643,33 @@ fn stage_syntax_error_is_typed() {
         }
         other => panic!("expected Parse, got {other:?}"),
     }
+}
+
+#[test]
+fn stage_two_top_level_fixups_apply_back_to_front() {
+    // Two top-level declarations need no aliases, so their fixups
+    // are essential: back-to-front application keeps the second
+    // offset valid.
+    let homes = homes_of(&[
+        ("parent.rs", "mod a;\nmod b;\n"),
+        ("a.rs", "pub fn af() -> u32 {\n    1\n}\n"),
+        ("b.rs", "pub fn bf() -> u32 {\n    2\n}\n"),
+    ]);
+    assert_eq!(
+        homes,
+        vec![
+            (
+                "a.rs".to_owned(),
+                vec![vec!["parent_0".to_owned(), "a".to_owned()]]
+            ),
+            (
+                "b.rs".to_owned(),
+                vec![vec!["parent_0".to_owned(), "b".to_owned()]]
+            ),
+            ("parent.rs".to_owned(), vec![vec!["parent_0".to_owned()]]),
+        ],
+        "two top-level homes"
+    );
 }
 
 #[test]

@@ -1,6 +1,6 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
-//! Baseline ledger checks (v0.7.3 M0.1, fix2).
+//! Baseline ledger checks (v0.7.3 M0.1, fix3).
 //!
 //! `tests/baselines/` holds exactly one record set: a test-name ledger plus
 //! golden, BPF-object and privacy-allowlist hashes, each file named by the
@@ -10,11 +10,21 @@
 //!
 //! BPF objects compare by semantic content through well-known parsers, never
 //! hand-rolled ones. Per object the canonical bytes feed one SHA-256:
-//! - ELF sections via the `object` crate, sorted by name: (name, kind,
-//!   address, size, align, bytes), except `.debug*`, `.BTF`, `.BTF.ext`,
-//!   symbol tables and string stores (see below), plus relocation sections
-//!   whose target is dropped. The full section-name list is pinned too, so
-//!   an added or removed section reds.
+//! - ELF header identity: full ident plus type, machine, version, entry
+//!   and flags. Program headers must be absent (relocatable input);
+//!   section-table geometry is layout (sections pin by name instead).
+//! - ELF sections via the `object` crate, sorted by name: raw type and
+//!   flags for every section (the interpreted `SectionKind` drops flag
+//!   detail), plus (kind, address, size, align, bytes) for kept
+//!   sections. `.debug*`, `.symtab` and `.strtab` pin headers only
+//!   (debug/path-derived content the loader ignores); `.BTF` and
+//!   `.BTF.ext` route to their dedicated comparisons; `.license`
+//!   compares as an explicit present/absent+bytes record.
+//! - Relocation entries for every `SHT_REL` section: sorted (offset,
+//!   raw type, symtab-resolved target) with section symbols rendered
+//!   as their section; only relocs onto dropped debug/symbol sections
+//!   are skipped with their target. Raw entry access is forced:
+//!   `object` 0.39.1 decodes BPF r_types 2/3/4 as `Unknown`.
 //! - Symbols via `object`, sorted: (name, address, size, kind, scope,
 //!   weak, section, flags). v0 crate-hash substrings (`Cs<11>_`) are
 //!   redacted: they embed the source path (proven across checkouts),
@@ -23,8 +33,11 @@
 //!   check-gate0-identity algorithm: drop ids, resolve type refs,
 //!   sort). Any absolute path inside BTF types fails closed: current
 //!   objects carry paths only in line-info strings, never in types.
-//! - `.BTF.ext` is not compared: line info holds debug file paths and
-//!   func info is derived from the pinned functions and types.
+//! - `.BTF.ext` func-info as sorted (section, insn_off, type_id)
+//!   triples and core-relos as sorted (section, record) pairs, section
+//!   names resolved through `.BTF` strings; relocation bindings pin
+//!   through the relocation entries above. Line info is excluded:
+//!   debug file/line strings (proven path-bearing) the loader ignores.
 //!
 //! Exception: the journal object, whose codegen varies with the source
 //! path (proven: one function's optimization choice differs across
@@ -322,11 +335,438 @@ fn redact_symbol_hash(name: &str) -> String {
     out
 }
 
-/// Canonical ELF envelope of one object via the `object` crate: full
-/// section list plus (name, kind, address, size, align, bytes) per kept
-/// section and (name, address, size, kind, scope, weak, section, flags)
-/// per symbol. Relocation sections compare as bytes; their targets are
-/// pinned by the symbol table.
+/// Fixed-offset little-endian readers for validated object bytes
+/// (endianness pinned 64-bit LE by the header record).
+fn u16le(object_name: &str, bytes: &[u8], off: usize) -> u16 {
+    u16::from_le_bytes(
+        bytes
+            .get(off..off + 2)
+            .unwrap_or_else(|| panic!("{object_name}: read past end at {off}"))
+            .try_into()
+            .expect("u16 width"),
+    )
+}
+
+fn u32le(object_name: &str, bytes: &[u8], off: usize) -> u32 {
+    u32::from_le_bytes(
+        bytes
+            .get(off..off + 4)
+            .unwrap_or_else(|| panic!("{object_name}: read past end at {off}"))
+            .try_into()
+            .expect("u32 width"),
+    )
+}
+
+fn u64le(object_name: &str, bytes: &[u8], off: usize) -> u64 {
+    u64::from_le_bytes(
+        bytes
+            .get(off..off + 8)
+            .unwrap_or_else(|| panic!("{object_name}: read past end at {off}"))
+            .try_into()
+            .expect("u64 width"),
+    )
+}
+
+/// Canonical ELF header identity: full ident plus type, machine,
+/// version, entry and flags. Program headers must be absent
+/// (relocatable input; anything else fails closed awaiting a handler).
+/// Section-table geometry is layout and normalized: sections pin by
+/// name below instead of by file position.
+fn canonical_elf_header(object_name: &str, bytes: &[u8]) -> Vec<u8> {
+    assert!(bytes.len() >= 64, "{object_name}: truncated ELF header");
+    let ident = &bytes[..16];
+    assert_eq!(&ident[..4], b"\x7fELF", "{object_name}: bad ELF magic");
+    assert_eq!(ident[4], 2, "{object_name}: not ELFCLASS64");
+    assert_eq!(ident[5], 1, "{object_name}: not little-endian");
+    let e_type = u16le(object_name, bytes, 16);
+    let e_machine = u16le(object_name, bytes, 18);
+    let e_version = u32le(object_name, bytes, 20);
+    let e_entry = u64le(object_name, bytes, 24);
+    let e_phoff = u64le(object_name, bytes, 32);
+    let e_flags = u32le(object_name, bytes, 48);
+    let e_phentsize = u16le(object_name, bytes, 54);
+    let e_phnum = u16le(object_name, bytes, 56);
+    assert_eq!(
+        e_phnum, 0,
+        "{object_name}: program headers present (extend handler)"
+    );
+    assert_eq!(e_phoff, 0, "{object_name}: phoff without program headers");
+    assert_eq!(
+        e_phentsize, 0,
+        "{object_name}: phentsize without program headers"
+    );
+    let mut out = Vec::new();
+    out.extend_from_slice(b"EHDR:");
+    out.extend_from_slice(ident);
+    out.extend_from_slice(&e_type.to_le_bytes());
+    out.extend_from_slice(&e_machine.to_le_bytes());
+    out.extend_from_slice(&e_version.to_le_bytes());
+    out.extend_from_slice(&e_entry.to_le_bytes());
+    out.extend_from_slice(&e_flags.to_le_bytes());
+    out
+}
+
+/// Raw (type, flags, info) of section `index` from the ELF64 section
+/// header table at fixed offsets. The generic `object::Section` API
+/// exposes only the interpreted kind (a `SHF_WRITE` text section still
+/// reads as text), and relocation targets resolve authoritatively
+/// through `sh_info`, not name-prefix heuristics.
+fn section_shdr(object_name: &str, bytes: &[u8], index: usize) -> (u32, u64, u32) {
+    let shoff = usize::try_from(u64le(object_name, bytes, 40))
+        .unwrap_or_else(|_| panic!("{object_name}: section table past address space"));
+    let entsize = u16le(object_name, bytes, 58) as usize;
+    let mut shnum = u16le(object_name, bytes, 60) as usize;
+    assert_ne!(shoff, 0, "{object_name}: section table missing");
+    assert!(entsize >= 64, "{object_name}: short section entries");
+    assert!(
+        shoff.checked_add(64).is_some_and(|end| end <= bytes.len()),
+        "{object_name}: section table past end"
+    );
+    if shnum == 0 {
+        // Extended numbering: the real count lives in shdr0.sh_size.
+        shnum = usize::try_from(u64le(object_name, bytes, shoff + 32))
+            .unwrap_or_else(|_| panic!("{object_name}: section count past address space"));
+    }
+    assert!(
+        index < shnum,
+        "{object_name}: section {index} past count {shnum}"
+    );
+    let at = shoff
+        .checked_add(
+            index
+                .checked_mul(entsize)
+                .unwrap_or_else(|| panic!("{object_name}: section {index} offset overflows")),
+        )
+        .unwrap_or_else(|| panic!("{object_name}: section {index} offset overflows"));
+    assert!(
+        at.checked_add(64).is_some_and(|end| end <= bytes.len()),
+        "{object_name}: section {index} header past end"
+    );
+    (
+        u32le(object_name, bytes, at + 4),
+        u64le(object_name, bytes, at + 8),
+        u32le(object_name, bytes, at + 44),
+    )
+}
+
+/// File range of the single section called `want` (`None` when absent;
+/// duplicates fail closed).
+fn section_file_range(
+    object_name: &str,
+    file: &object::File<'_>,
+    want: &str,
+) -> Option<(usize, usize)> {
+    let mut found = None;
+    for section in file.sections() {
+        let name = section
+            .name()
+            .unwrap_or_else(|error| panic!("{object_name}: bad section name: {error}"));
+        if name == want {
+            let (off, size) = section
+                .file_range()
+                .unwrap_or_else(|| panic!("{object_name}: {want} has no file range"));
+            assert!(found.is_none(), "{object_name}: duplicate {want} sections");
+            let off = usize::try_from(off)
+                .unwrap_or_else(|_| panic!("{object_name}: {want} past address space"));
+            let size = usize::try_from(size)
+                .unwrap_or_else(|_| panic!("{object_name}: {want} past address space"));
+            found = Some((off, size));
+        }
+    }
+    found
+}
+
+/// Canonical entries of one `SHT_REL` section: sorted (offset, raw
+/// type, resolved target) triples. Raw entry access is forced:
+/// `object` 0.39.1 decodes BPF r_types 2/3/4 (97% of our relocations)
+/// as `Unknown`, dropping the type
+/// (`src/read/elf/relocation.rs:290,335-339`). Targets resolve through
+/// the symtab (section symbols render as their section); v0 crate
+/// hashes redact exactly like symbols.
+fn canonical_reloc_entries(
+    object_name: &str,
+    section_name: &str,
+    data: &[u8],
+    symbol_targets: &BTreeMap<usize, String>,
+) -> Vec<u8> {
+    let (chunks, rest) = data.as_chunks::<16>();
+    assert!(
+        rest.is_empty(),
+        "{object_name}: {section_name} holds a truncated entry"
+    );
+    let mut rows: Vec<(u64, u32, &str)> = Vec::new();
+    for chunk in chunks {
+        let r_offset = u64::from_le_bytes(chunk[..8].try_into().expect("r_offset"));
+        let r_info = u64::from_le_bytes(chunk[8..16].try_into().expect("r_info"));
+        let r_type = (r_info & 0xffff_ffff) as u32;
+        let r_sym = (r_info >> 32) as usize;
+        let target = symbol_targets.get(&r_sym).unwrap_or_else(|| {
+            panic!("{object_name}: {section_name} references missing symbol {r_sym}")
+        });
+        rows.push((r_offset, r_type, target.as_str()));
+    }
+    rows.sort();
+    let mut out = Vec::new();
+    for (r_offset, r_type, target) in &rows {
+        out.extend_from_slice(b"RELOC:");
+        out.extend_from_slice(section_name.as_bytes());
+        out.push(0);
+        out.extend_from_slice(&r_offset.to_le_bytes());
+        out.extend_from_slice(&r_type.to_le_bytes());
+        out.extend_from_slice(target.as_bytes());
+        out.push(0);
+    }
+    out
+}
+
+/// One NUL-terminated `.BTF` string (fail closed on bounds or bad UTF-8).
+fn btf_string_at<'a>(object_name: &str, strings: &'a [u8], off: usize) -> &'a str {
+    let tail = strings.get(off..).unwrap_or_else(|| {
+        panic!(
+            "{object_name}: BTF string offset {off} past end {}",
+            strings.len()
+        )
+    });
+    let end = tail
+        .iter()
+        .position(|byte| *byte == 0)
+        .unwrap_or_else(|| panic!("{object_name}: BTF string offset {off} unterminated"));
+    std::str::from_utf8(&tail[..end])
+        .unwrap_or_else(|_| panic!("{object_name}: BTF string offset {off} not UTF-8"))
+}
+
+/// The `.BTF` strings sub-slice from a validated header
+/// (bounds-checked; the types region belongs to the bpftool multiset,
+/// strings only resolve names).
+fn btf_strings_from_range<'a>(
+    object_name: &str,
+    bytes: &'a [u8],
+    range: (usize, usize),
+) -> &'a [u8] {
+    let (off, size) = range;
+    let btf = bytes
+        .get(off..off + size)
+        .unwrap_or_else(|| panic!("{object_name}: .BTF past end"));
+    assert!(btf.len() >= 24, "{object_name}: truncated BTF header");
+    assert_eq!(
+        u16le(object_name, btf, 0),
+        0xeb9f,
+        "{object_name}: bad BTF magic"
+    );
+    assert_eq!(btf[2], 1, "{object_name}: unexpected BTF version");
+    let hdr_len = u32le(object_name, btf, 4) as usize;
+    let str_off = u32le(object_name, btf, 16) as usize;
+    let str_len = u32le(object_name, btf, 20) as usize;
+    let base = hdr_len
+        .checked_add(str_off)
+        .unwrap_or_else(|| panic!("{object_name}: BTF strings offset overflows"));
+    let end = base
+        .checked_add(str_len)
+        .unwrap_or_else(|| panic!("{object_name}: BTF strings length overflows"));
+    assert!(end <= btf.len(), "{object_name}: BTF strings past end");
+    &btf[base..end]
+}
+
+/// Parse one `.BTF.ext` data region into (section, record-bytes) rows:
+/// one region-level record size plus 8-byte section framings
+/// {sec_name_off, num_info}, each followed by num_info fixed-size
+/// records, consumed exactly (trailing bytes fail closed). Section
+/// names resolve through `.BTF` strings.
+fn parse_btfx_region(
+    object_name: &str,
+    section_name: &str,
+    region: &str,
+    data: &[u8],
+    strings: &[u8],
+    want_size: usize,
+) -> Vec<(String, Vec<u8>)> {
+    assert!(
+        data.len() >= 4,
+        "{object_name}: {section_name} {region} truncated record size"
+    );
+    let rec_size = u32::from_le_bytes(data[..4].try_into().expect("rec_size")) as usize;
+    assert_eq!(
+        rec_size, want_size,
+        "{object_name}: {section_name} {region} record size {rec_size} (extend handler)"
+    );
+    let mut rows = Vec::new();
+    let mut pos = 4;
+    while pos < data.len() {
+        assert!(
+            data.len() - pos >= 8,
+            "{object_name}: {section_name} {region} truncated framing"
+        );
+        let sec_off = u32::from_le_bytes(data[pos..pos + 4].try_into().expect("sec_off")) as usize;
+        let num = u32::from_le_bytes(data[pos + 4..pos + 8].try_into().expect("num")) as usize;
+        let section = btf_string_at(object_name, strings, sec_off).to_owned();
+        pos += 8;
+        let need = num.checked_mul(rec_size).unwrap_or_else(|| {
+            panic!("{object_name}: {section_name} {region} record count overflows")
+        });
+        assert!(
+            data.len() - pos >= need,
+            "{object_name}: {section_name} {region} truncated records"
+        );
+        for chunk in data[pos..pos + need].chunks_exact(rec_size) {
+            rows.push((section.clone(), chunk.to_vec()));
+        }
+        pos += need;
+    }
+    rows
+}
+
+/// Canonical `.BTF.ext` func-info and core-relocation records (line info
+/// excluded: debug file/line strings, proven path-bearing, which the
+/// loader ignores for load/verify). Func records compare as sorted
+/// (section, insn_off, type_id) triples; core records as sorted
+/// (section, record-bytes) pairs (16-byte field order unproven, so no
+/// field claims). Sorting normalizes array order only: records key by
+/// (section, insn_off) at load. Type ids compare raw (same-source
+/// emission is deterministic; green-twice proves it); relocation
+/// bindings pin through the relocation entries.
+fn canonical_btf_ext(object_name: &str, section_name: &str, ext: &[u8], strings: &[u8]) -> Vec<u8> {
+    assert!(
+        ext.len() >= 32,
+        "{object_name}: {section_name} truncated header"
+    );
+    assert_eq!(
+        u16le(object_name, ext, 0),
+        0xeb9f,
+        "{object_name}: bad BTF.ext magic"
+    );
+    assert_eq!(ext[2], 1, "{object_name}: unexpected BTF.ext version");
+    let hdr_len = u32le(object_name, ext, 4) as usize;
+    assert!(
+        hdr_len >= 32,
+        "{object_name}: short BTF.ext header ({hdr_len})"
+    );
+    assert!(
+        hdr_len <= ext.len(),
+        "{object_name}: BTF.ext header past end"
+    );
+    let regions = [
+        (
+            "func",
+            u32le(object_name, ext, 8),
+            u32le(object_name, ext, 12),
+        ),
+        (
+            "line",
+            u32le(object_name, ext, 16),
+            u32le(object_name, ext, 20),
+        ),
+        (
+            "core",
+            u32le(object_name, ext, 24),
+            u32le(object_name, ext, 28),
+        ),
+    ];
+    let mut ranges = Vec::new();
+    for (label, off, len) in &regions {
+        let end = (*off as usize)
+            .checked_add(*len as usize)
+            .unwrap_or_else(|| panic!("{object_name}: {section_name} {label} region overflows"));
+        let abs = hdr_len
+            .checked_add(end)
+            .unwrap_or_else(|| panic!("{object_name}: {section_name} {label} region overflows"));
+        assert!(
+            abs <= ext.len(),
+            "{object_name}: {section_name} {label} region past end"
+        );
+        ranges.push((*label, *off as usize, *len as usize));
+    }
+    // No unaccounted bytes: every byte past the header must sit in at
+    // least one region (line bytes excluded-with-reason, the rest
+    // compared). Region offsets themselves are layout and normalized.
+    let mut covered = vec![false; ext.len() - hdr_len];
+    for (_, off, len) in &ranges {
+        for slot in &mut covered[*off..*off + *len] {
+            *slot = true;
+        }
+    }
+    assert!(
+        covered.iter().all(|slot| *slot),
+        "{object_name}: {section_name} has unaccounted bytes"
+    );
+    let mut out = Vec::new();
+    out.extend_from_slice(b"BTEXTHDR:");
+    out.push(ext[3]);
+    out.extend_from_slice(&(hdr_len as u64).to_le_bytes());
+    out.extend_from_slice(&ext[32..hdr_len]);
+    let region_bytes = |label: &str| {
+        let (_, off, len) = ranges
+            .iter()
+            .find(|(name, _, _)| *name == label)
+            .expect("known region");
+        &ext[hdr_len + off..hdr_len + off + len]
+    };
+    let mut func_rows: Vec<(String, u32, u32)> = Vec::new();
+    for (section, record) in parse_btfx_region(
+        object_name,
+        section_name,
+        "func",
+        region_bytes("func"),
+        strings,
+        8,
+    ) {
+        let insn = u32::from_le_bytes(record[..4].try_into().expect("insn_off"));
+        let type_id = u32::from_le_bytes(record[4..8].try_into().expect("type_id"));
+        func_rows.push((section, insn, type_id));
+    }
+    func_rows.sort();
+    for (section, insn, type_id) in &func_rows {
+        out.extend_from_slice(b"BTEXTFUNC:");
+        out.extend_from_slice(section.as_bytes());
+        out.push(0);
+        out.extend_from_slice(&insn.to_le_bytes());
+        out.extend_from_slice(&type_id.to_le_bytes());
+    }
+    let mut core_rows = parse_btfx_region(
+        object_name,
+        section_name,
+        "core",
+        region_bytes("core"),
+        strings,
+        16,
+    );
+    core_rows.sort();
+    for (section, record) in &core_rows {
+        out.extend_from_slice(b"BTEXTCORE:");
+        out.extend_from_slice(section.as_bytes());
+        out.push(0);
+        out.extend_from_slice(record);
+    }
+    out
+}
+
+/// Render one symbol index as a relocation target: section symbols
+/// carry the section (their names are usually empty), every other
+/// symbol carries its redacted name.
+fn render_reloc_target(
+    object_name: &str,
+    symbol: &object::Symbol<'_, '_>,
+    name: &str,
+    section_names: &BTreeMap<usize, String>,
+) -> String {
+    if symbol.kind() == object::SymbolKind::Section {
+        match symbol.section() {
+            object::SymbolSection::Section(index) => format!(
+                "section:{}",
+                section_names.get(&index.0).unwrap_or_else(|| panic!(
+                    "{object_name}: section symbol {name:?} past sections"
+                ))
+            ),
+            other => panic!("{object_name}: section symbol {name:?} has no section ({other:?})"),
+        }
+    } else {
+        format!("symbol:{}", redact_symbol_hash(name))
+    }
+}
+
+/// Canonical ELF envelope of one object via the `object` crate: header
+/// identity, full section list, raw type/flags per section, (name,
+/// kind, address, size, align, bytes) per kept section, relocation
+/// entries, license record, symbols and `.BTF.ext` func/core records.
 fn canonical_elf(object_name: &str, bytes: &[u8]) -> Vec<u8> {
     let file = object::File::parse(bytes)
         .unwrap_or_else(|error| panic!("{object_name}: object crate refuses to parse: {error}"));
@@ -335,6 +775,7 @@ fn canonical_elf(object_name: &str, bytes: &[u8]) -> Vec<u8> {
         object::Architecture::Bpf,
         "{object_name}: not a BPF object"
     );
+    let mut out = canonical_elf_header(object_name, bytes);
     let mut section_names = BTreeMap::new();
     for section in file.sections() {
         let name = section
@@ -342,7 +783,6 @@ fn canonical_elf(object_name: &str, bytes: &[u8]) -> Vec<u8> {
             .unwrap_or_else(|error| panic!("{object_name}: bad section name: {error}"));
         section_names.insert(section.index().0, name.to_owned());
     }
-    let mut out = Vec::new();
     let mut sorted_names: Vec<&String> = section_names.values().collect();
     sorted_names.sort();
     for name in &sorted_names {
@@ -350,37 +790,8 @@ fn canonical_elf(object_name: &str, bytes: &[u8]) -> Vec<u8> {
         out.extend_from_slice(name.as_bytes());
         out.push(0);
     }
-    for section in file.sections() {
-        let name = section.name().expect("section name");
-        if section_excluded(name) {
-            continue;
-        }
-        if name.starts_with(".rel") {
-            let target = name
-                .strip_prefix(".rela")
-                .or_else(|| name.strip_prefix(".rel"))
-                .unwrap_or(name);
-            let target_dropped = !section_names.values().any(|candidate| candidate == target)
-                || section_excluded(target);
-            if target_dropped {
-                continue;
-            }
-        }
-        let data = section
-            .data()
-            .unwrap_or_else(|error| panic!("{object_name}: cannot read section {name}: {error}"));
-        out.extend_from_slice(b"SECBYTES:");
-        out.extend_from_slice(name.as_bytes());
-        out.push(0);
-        out.extend_from_slice(format!("{:?}", section.kind()).as_bytes());
-        out.push(0);
-        out.extend_from_slice(&section.address().to_le_bytes());
-        out.extend_from_slice(&section.size().to_le_bytes());
-        out.extend_from_slice(&section.align().to_le_bytes());
-        out.extend_from_slice(&(data.len() as u64).to_le_bytes());
-        out.extend_from_slice(data);
-    }
     let mut symbols = Vec::new();
+    let mut symbol_targets: BTreeMap<usize, String> = BTreeMap::new();
     for symbol in file.symbols() {
         let raw = symbol
             .name_bytes()
@@ -399,6 +810,12 @@ fn canonical_elf(object_name: &str, bytes: &[u8]) -> Vec<u8> {
                 .unwrap_or_else(|| panic!("{object_name}: symbol {name:?} past sections")),
             _ => panic!("{object_name}: unknown symbol section kind"),
         };
+        let target = render_reloc_target(object_name, &symbol, name, &section_names);
+        assert!(
+            symbol_targets.insert(symbol.index().0, target).is_none(),
+            "{object_name}: duplicate symbol index {}",
+            symbol.index().0
+        );
         symbols.push((
             redact_symbol_hash(name),
             symbol.address(),
@@ -409,6 +826,72 @@ fn canonical_elf(object_name: &str, bytes: &[u8]) -> Vec<u8> {
             section,
             format!("{:?}", symbol.flags()),
         ));
+    }
+    for section in file.sections() {
+        let name = section.name().expect("section name");
+        let index = section.index().0;
+        let (sh_type, sh_flags, sh_info) = section_shdr(object_name, bytes, index);
+        out.extend_from_slice(b"SECHDR:");
+        out.extend_from_slice(name.as_bytes());
+        out.push(0);
+        out.extend_from_slice(&sh_type.to_le_bytes());
+        out.extend_from_slice(&sh_flags.to_le_bytes());
+        if name == ".license" {
+            continue;
+        }
+        if sh_type == object::elf::SHT_REL {
+            assert_ne!(
+                sh_info, 0,
+                "{object_name}: {name} is a relocation section without a target"
+            );
+            let target = section_names.get(&(sh_info as usize)).unwrap_or_else(|| {
+                panic!("{object_name}: {name} relocates missing section {sh_info}")
+            });
+            if section_excluded(target) && target != ".BTF" && target != ".BTF.ext" {
+                continue;
+            }
+            let data = section
+                .data()
+                .unwrap_or_else(|error| panic!("{object_name}: cannot read {name}: {error}"));
+            out.extend_from_slice(&canonical_reloc_entries(
+                object_name,
+                name,
+                data,
+                &symbol_targets,
+            ));
+            continue;
+        }
+        if sh_type == object::elf::SHT_RELA {
+            panic!("{object_name}: {name} uses RELA relocations (extend handler)");
+        }
+        if section_excluded(name) {
+            continue;
+        }
+        let data = section
+            .data()
+            .unwrap_or_else(|error| panic!("{object_name}: cannot read section {name}: {error}"));
+        out.extend_from_slice(b"SECBYTES:");
+        out.extend_from_slice(name.as_bytes());
+        out.push(0);
+        out.extend_from_slice(format!("{:?}", section.kind()).as_bytes());
+        out.push(0);
+        out.extend_from_slice(&section.address().to_le_bytes());
+        out.extend_from_slice(&section.size().to_le_bytes());
+        out.extend_from_slice(&section.align().to_le_bytes());
+        out.extend_from_slice(&(data.len() as u64).to_le_bytes());
+        out.extend_from_slice(data);
+    }
+    out.extend_from_slice(b"LICENSE:");
+    match section_file_range(object_name, &file, ".license") {
+        Some((off, size)) => {
+            let data = bytes
+                .get(off..off + size)
+                .unwrap_or_else(|| panic!("{object_name}: .license past end"));
+            out.push(1);
+            out.extend_from_slice(&(data.len() as u64).to_le_bytes());
+            out.extend_from_slice(data);
+        }
+        None => out.push(0),
     }
     symbols.sort();
     for (name, address, size, kind, scope, weak, section, flags) in &symbols {
@@ -426,6 +909,20 @@ fn canonical_elf(object_name: &str, bytes: &[u8]) -> Vec<u8> {
         out.push(0);
         out.extend_from_slice(flags.as_bytes());
         out.push(0);
+    }
+    out.extend_from_slice(b"BTEXT:");
+    match section_file_range(object_name, &file, ".BTF.ext") {
+        None => out.push(0),
+        Some((off, size)) => {
+            out.push(1);
+            let btf = section_file_range(object_name, &file, ".BTF")
+                .unwrap_or_else(|| panic!("{object_name}: .BTF.ext without .BTF"));
+            let strings = btf_strings_from_range(object_name, bytes, btf);
+            let ext = bytes
+                .get(off..off + size)
+                .unwrap_or_else(|| panic!("{object_name}: .BTF.ext past end"));
+            out.extend_from_slice(&canonical_btf_ext(object_name, ".BTF.ext", ext, strings));
+        }
     }
     out
 }
@@ -1189,10 +1686,13 @@ fn file_offset_of(exe_bytes: &[u8], blob: &[u8]) -> usize {
     found.expect("embedded object not found in the test binary")
 }
 
-/// One embedded-object byte mutation: (description, blob-relative flip).
-/// Offsets derive from `object` section data (plus ELF64/BTF fixed
-/// layouts, asserted where read).
-fn bpf_mutations(object_name: &str, blob: &[u8]) -> Vec<(String, usize)> {
+/// One embedded-object mutation: (description, blob-relative byte
+/// writes). Offsets derive from `object` section data (plus ELF64, BTF
+/// and `.BTF.ext` fixed layouts, asserted where read). Every write
+/// keeps the object parseable, so each kill is a semantic hash
+/// mismatch: the test asserts the failure names the changed row, and a
+/// parse panic fails the suite instead of masquerading as a kill.
+fn bpf_mutations(object_name: &str, blob: &[u8]) -> Vec<(String, Vec<(usize, u8)>)> {
     use object::{Object, ObjectSection};
     let file = object::File::parse(blob).expect("parse embedded object");
     let range_of = |want: &str| {
@@ -1201,33 +1701,133 @@ fn bpf_mutations(object_name: &str, blob: &[u8]) -> Vec<(String, usize)> {
             .unwrap_or_else(|| panic!("{object_name}: no {want} section"))
             .file_range()
     };
-    let mut mutations = Vec::new();
+    let mut mutations: Vec<(String, Vec<(usize, u8)>)> = Vec::new();
+    let push_flip = |mutations: &mut Vec<(String, Vec<(usize, u8)>)>, label: &str, rel: usize| {
+        mutations.push((label.to_owned(), vec![(rel, blob[rel] ^ 0xFF)]));
+    };
+    let push_u16 =
+        |mutations: &mut Vec<(String, Vec<(usize, u8)>)>, label: &str, rel: usize, value: u16| {
+            let bytes = value.to_le_bytes();
+            mutations.push((label.to_owned(), vec![(rel, bytes[0]), (rel + 1, bytes[1])]));
+        };
+    let push_u32 =
+        |mutations: &mut Vec<(String, Vec<(usize, u8)>)>, label: &str, rel: usize, value: u32| {
+            let bytes = value.to_le_bytes();
+            mutations.push((
+                label.to_owned(),
+                vec![
+                    (rel, bytes[0]),
+                    (rel + 1, bytes[1]),
+                    (rel + 2, bytes[2]),
+                    (rel + 3, bytes[3]),
+                ],
+            ));
+        };
     if let Some((off, _)) = range_of(".BTF") {
         let base = off as usize;
         let hdr_len =
             u32::from_le_bytes(blob[base + 4..base + 8].try_into().expect("BTF hdr")) as usize;
         assert_eq!(hdr_len, 24, "{object_name}: unexpected BTF header len");
-        mutations.push(("BTF type byte".to_owned(), base + hdr_len + 8));
+        push_flip(&mut mutations, "BTF type byte", base + hdr_len + 8);
     }
     if let Some((off, size)) = range_of(".symtab") {
         assert_eq!(size % 24, 0, "{object_name}: odd symtab size");
         let base = off as usize;
-        mutations.push(("st_info".to_owned(), base + 24 + 4));
-        mutations.push(("st_shndx".to_owned(), base + 24 + 14));
-        mutations.push(("st_value".to_owned(), base + 24 + 8));
+        push_flip(&mut mutations, "st_info", base + 24 + 4);
+        push_flip(&mut mutations, "st_value", base + 24 + 8);
+        // Elf64_Sym.st_shndx is at symbol-relative offset 6 (u16), not
+        // 14 (which is st_value byte 6). The first entry with a normal
+        // section index moves to a neighboring valid index, so the kill
+        // is the moved symbol, not a parse failure. (Entry 1 is the
+        // FILE symbol with SHN_ABS, unusable here.)
+        let nsec = u16::try_from(file.sections().count()).expect("section count");
+        let count = usize::try_from(size / 24).expect("symbol count");
+        let entry = (1..count)
+            .find(|index| {
+                let at = base + index * 24 + 6;
+                let shndx = u16::from_le_bytes(blob[at..at + 2].try_into().expect("st_shndx"));
+                shndx != 0 && shndx < nsec
+            })
+            .unwrap_or_else(|| panic!("{object_name}: symtab holds no normal entry"));
+        let shndx_at = base + entry * 24 + 6;
+        let old = u16::from_le_bytes(blob[shndx_at..shndx_at + 2].try_into().expect("st_shndx"));
+        push_u16(&mut mutations, "st_shndx", shndx_at, (old + 1) % nsec);
     }
+    let nsyms = u32::try_from(file.symbols().count()).expect("symbol count");
+    // Elf64_Rel holds r_offset (0:8) then r_info (8:8) with the symbol
+    // index in the high 4 bytes: the target low byte is at entry
+    // offset + 12, while + 8 is the relocation type low byte.
     if let Some((off, _)) = range_of(".rel.text") {
-        mutations.push(("reloc target".to_owned(), off as usize + 8));
+        let base = off as usize;
+        let old = u32::from_le_bytes(blob[base + 12..base + 16].try_into().expect("sym"));
+        assert!(old < nsyms, "{object_name}: .rel.text entry 0 past symbols");
+        push_u32(
+            &mut mutations,
+            "reloc target",
+            base + 12,
+            (old + nsyms - 1) % nsyms,
+        );
+        push_flip(&mut mutations, "reloc type", base + 8);
     }
     if let Some((off, size)) = range_of(".text") {
-        mutations.push(("text byte".to_owned(), off as usize + size as usize / 2));
+        push_flip(
+            &mut mutations,
+            "text byte",
+            off as usize + size as usize / 2,
+        );
     }
     if let Some((off, _)) = range_of("maps") {
-        mutations.push(("map spec byte".to_owned(), off as usize + 1));
+        push_flip(&mut mutations, "map spec byte", off as usize + 1);
     }
+    // Review-exact mutants (offsets and values pinned: a toolchain
+    // layout shift fails loudly here, never silently elsewhere).
+    let old_type = u16::from_le_bytes(blob[0x10..0x12].try_into().expect("e_type"));
+    assert_eq!(old_type, 1, "{object_name}: e_type no longer ET_REL");
+    push_u16(&mut mutations, "elf-header-type", 0x10, 2);
+    let text_index = file
+        .sections()
+        .find(|section| section.name().is_ok_and(|name| name == ".text"))
+        .expect("text section")
+        .index()
+        .0;
+    let (_, text_flags, _) = section_shdr(object_name, blob, text_index);
+    assert_eq!(text_flags, 0x6, "{object_name}: .text flags no longer 0x6");
+    let shoff = u64le(object_name, blob, 40) as usize;
+    let entsize = u16le(object_name, blob, 58) as usize;
+    let flags_at = shoff + text_index * entsize + 8;
+    assert_eq!(flags_at, 0x15dab0, "{object_name}: .text flags moved");
+    assert_eq!(blob[flags_at], 0x6, "{object_name}: .text flags byte moved");
+    mutations.push(("text-section-write-flag".to_owned(), vec![(flags_at, 0x7)]));
+    let (ext_off, _) =
+        section_file_range(object_name, &file, ".BTF.ext").expect(".BTF.ext section");
+    let ext = &blob[ext_off..];
+    let ext_hdr = u32le(object_name, ext, 4) as usize;
+    let func_off = u32le(object_name, ext, 8) as usize;
+    let func_len = u32le(object_name, ext, 12) as usize;
     assert!(
-        mutations.len() >= 7,
-        "{object_name}: only {} mutation sites (need 7)",
+        func_len >= 20,
+        "{object_name}: .BTF.ext func region holds no record"
+    );
+    // First record's type-id low byte: region record size (4) plus
+    // first section framing (8) plus insn_off (4).
+    let type_at = ext_off + ext_hdr + func_off + 12 + 4;
+    assert_eq!(type_at, 0xc6904, "{object_name}: func type-id byte moved");
+    assert_eq!(
+        blob[type_at], 0x87,
+        "{object_name}: func type-id value moved"
+    );
+    push_flip(&mut mutations, "btf-ext-func-info", type_at);
+    let (rel_off, _) =
+        section_file_range(object_name, &file, ".rel.BTF").expect(".rel.BTF section");
+    let sym_at = rel_off + 12;
+    assert_eq!(sym_at, 0x12f2c4, "{object_name}: .rel.BTF sym byte moved");
+    let old_sym = u32::from_le_bytes(blob[sym_at..sym_at + 4].try_into().expect("sym"));
+    assert_eq!(old_sym, 85, "{object_name}: .rel.BTF sym value moved");
+    push_u32(&mut mutations, "rel-btf-symbol-target", sym_at, 84);
+    assert_eq!(
+        mutations.len(),
+        12,
+        "{object_name}: {} mutation sites (need exactly 12)",
         mutations.len()
     );
     mutations
@@ -1251,9 +1851,11 @@ fn bpf_mutated_embedded_objects_red() {
         .find(|(name, _)| *name == "p11scope-ebpf")
         .expect("p11scope-ebpf embedded");
     let blob_off = file_offset_of(&exe_bytes, bytes);
-    for (label, rel) in bpf_mutations(name, bytes) {
+    for (label, writes) in bpf_mutations(name, bytes) {
         let mut mutant = exe_bytes.clone();
-        mutant[blob_off + rel] ^= 0xFF;
+        for (rel, value) in &writes {
+            mutant[blob_off + rel] = *value;
+        }
         let path = scratch
             .path()
             .join(format!("mutant-{}", label.replace([' ', '/'], "_")));
@@ -1279,8 +1881,8 @@ fn bpf_mutated_embedded_objects_red() {
             String::from_utf8_lossy(&output.stderr)
         );
         assert!(
-            combined.contains(name),
-            "mutant {label} red names no object: {combined:.500}"
+            combined.contains(&format!("BPF baseline row {name} changed")),
+            "mutant {label} red is not the row-mismatch kill: {combined:.800}"
         );
         eprintln!("mutant {label}: red as required");
     }

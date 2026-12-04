@@ -13,7 +13,7 @@
 > `docs/usage.md#privileges-per-environment`.
 
 > Historical measurement note: the pre-2026-08-25 results below predate later
-> live-discovery changes. The 2026-08-25 host rows are current post-fix6,
+> live-discovery changes. The 2026-08-25 host rows are current after fix iteration 6,
 > host-specific measurements, not a portable authorization claim. The current
 > `scripts/matrix/verify-fork-scope.sh` removes the earlier `CAP_LEASE`
 > read-lease requirement; its broader capability matrix remains pending rerun.
@@ -62,7 +62,7 @@ it talks to the system manager, which already has the necessary access.
 
 ## Part 2: privileges, measured
 
-The brief: try unprivileged first, then specific capabilities
+The plan: try unprivileged first, then specific capabilities
 (`CAP_BPF`, `CAP_PERFMON`, `CAP_SYS_ADMIN`, `CAP_SYS_PTRACE`) via
 `capsh`/`setpriv`, and record the **actual** error text — not documentation
 claims. All rows below are real command output from this host, captured
@@ -85,13 +85,13 @@ process doesn't even need the module mapped at attach time.
 | Privilege | Result | Actual error text |
 | --- | --- | --- |
 | unprivileged | Historical FAIL | `p11scope: starting attach session: loading BPF object: map error: failed to create map \`CONFIG\`: failed to create map \`CONFIG\`: Operation not permitted (os error 1)` |
-| `CAP_BPF` + `CAP_PERFMON` (no `CAP_SYS_ADMIN`) | Historical (pre-live) FAIL | Map creation succeeded; the pre-live output described every attach failing at `perf_event_open` (136 probes, `attached_probes: 0`, `completeness: PARTIAL`). This is historical wording, not the post-fix6 count. |
-| `CAP_BPF` + `CAP_PERFMON` (no `CAP_SYS_ADMIN`) | **Measured post-fix6** | On this host, 2026-08-25 at `2494fa9`: `exit_status: 0`, `attached_probes: 0/136`, 68 per-slot `attach_failures`, every one containing `` \`perf_event_open\` failed: Permission denied ``; `completeness: PARTIAL`; three sanitized public discovery pairs were recorded. Since main commit `1d3837b` ("fix: attach initial provider exports before readiness") this row records **four** sanitized skips — the ptrace-limited scan, tracefs lifecycle, loader arming, and the pre-readiness export hooks, whose loss under these capabilities was previously unrecorded rather than absent; the three above stay as the dated `2494fa9` measurement. |
-| `CAP_SYS_ADMIN` alone | **Measured post-fix6** | On this host, 2026-08-25 at `2494fa9`: `attached_probes: 136`, lifecycle tracking degraded, `completeness: PARTIAL`; `attach_failures: []`; two identical sanitized `discovery subject` / `discovery unavailable` skips were recorded for lifecycle and the ptrace-limited scan. |
-| full root | Historical (pre-live Tasks 2-5) PASS; **Measured post-fix6** | The pre-live result is not evidence for the post-live `exec`/`exit` lifecycle path. On this host, the existing root-backed `scripts/verify-attach-e2e.sh` run on 2026-08-25 passed both the manifest-free scan and manifest-correlated normal-profile lanes with 136/136 attached probes, zero attach failures, and zero skips; `PARTIAL` remained only for the expected semantics-unverified/count-only slots. This does not prove the owned `run` path. |
+| `CAP_BPF` + `CAP_PERFMON` (no `CAP_SYS_ADMIN`) | Historical (pre-live) FAIL | Map creation succeeded; the pre-live output described every attach failing at `perf_event_open` (136 probes, `attached_probes: 0`, `completeness: PARTIAL`). This is historical wording, not the count after fix iteration 6. |
+| `CAP_BPF` + `CAP_PERFMON` (no `CAP_SYS_ADMIN`) | **Measured after fix iteration 6** | On this host, 2026-08-25 at `2494fa9`: `exit_status: 0`, `attached_probes: 0/136`, 68 per-slot `attach_failures`, every one containing `` \`perf_event_open\` failed: Permission denied ``; `completeness: PARTIAL`; three sanitized public discovery pairs were recorded. Since main commit `1d3837b` ("fix: attach initial provider exports before readiness") this row records **four** sanitized skips — the ptrace-limited scan, tracefs lifecycle, loader arming, and the pre-readiness export hooks, whose loss under these capabilities was previously unrecorded rather than absent; the three above stay as the dated `2494fa9` measurement. |
+| `CAP_SYS_ADMIN` alone | **Measured after fix iteration 6** | On this host, 2026-08-25 at `2494fa9`: `attached_probes: 136`, lifecycle tracking degraded, `completeness: PARTIAL`; `attach_failures: []`; two identical sanitized `discovery subject` / `discovery unavailable` skips were recorded for lifecycle and the ptrace-limited scan. |
+| full root | Historical (pre-live Tasks 2-5) PASS; **Measured after fix iteration 6** | The pre-live result is not evidence for the post-live `exec`/`exit` lifecycle path. On this host, the existing root-backed `scripts/verify-attach-e2e.sh` run on 2026-08-25 passed both the manifest-free scan and manifest-correlated normal-profile lanes with 136/136 attached probes, zero attach failures, and zero skips; `PARTIAL` remained only for the expected semantics-unverified/count-only slots. This does not prove the owned `run` path. |
 
-The pre-live `CAP_SYS_ADMIN` result is historical only. The post-fix6 rows
-above are host-specific measurements, not a general capability minimum; they
+The pre-live `CAP_SYS_ADMIN` result is historical only. The rows measured after fix iteration 6
+are host-specific measurements, not a general capability minimum; they
 must be re-measured on another host or kernel.
 
 ### Tracefs lifecycle tier

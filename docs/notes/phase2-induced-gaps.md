@@ -14,7 +14,7 @@ stayed within a few hundred of 200000 both times, always `> 0`).
 - Kernel: `7.0.0-28-generic`
 - SoftHSM2: `/usr/lib/softhsm/libsofthsm2.so` (gap 3)
 - Fixture provider: `crates/discover/tests/fixture/{provider.c,helper.c}`
-  (gap 1, reused as-is per the brief)
+  (gap 1, reused as-is as planned)
 - New fixture/workload sources: `scripts/fixtures/{alias_workload.c,
   blocking_provider.c,blocking_workload.c,hammer.c}`
 
@@ -44,7 +44,7 @@ C_CancelFunction|C_WaitForSlotEvent (aliased)          42
   name or split between them.
 - `completeness: "PARTIAL"` (also independently forced by this fixture's
   vendor interface and null-pointer skip — the aliasing assertion above
-  is what's specific to this gap; the brief only requires PARTIAL
+  is what's specific to this gap; the plan only requires PARTIAL
   overall, which holds).
 
 ## Gap 2 — in-flight at end

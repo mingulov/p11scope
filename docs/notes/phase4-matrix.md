@@ -113,7 +113,7 @@ Two problems, both solved explicitly in `verify-docker.sh`:
 1. **Provider path inside the container is not the host path.**
    `p11scope-discover` has no `--pid` flag (checked
    `crates/discover/src/main.rs`: only `--module`/`-o`/`--help`) — the
-   brief's "designed for this" reading doesn't match the current CLI. So
+   plan's "designed for this" reading doesn't match the current CLI. So
    this row runs the helper **inside** the container via `docker exec`
    (bind-mounted in from the host build — this host is Ubuntu 24.04/glibc
    2.39, the same as the `ubuntu:24.04` image, so the host-built dynamic
@@ -180,7 +180,7 @@ CLI/JSON output as `cgroups[]` (Task 6, `98015e3`, landed after this row
 was originally written — this paragraph is corrected accordingly). At
 the time this row was written, `cgroup_id` was already captured on every
 event per the phase plan's inherited facts but had no consumer yet. The
-brief's own fallback — "two scoped runs" — is what this row still uses
+plan's own fallback — "two scoped runs" — is what this row still uses
 to demonstrate the raw distinction is independently recoverable: the
 A-only and B-only captures above *are* that per-container breakdown,
 produced by cgroup scope rather than by the per-event `cgroups[]` field

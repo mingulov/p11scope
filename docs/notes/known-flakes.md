@@ -103,20 +103,21 @@ before calling a rerun green.
   Saturday-morning 3/7 spans trip (all 7 invert); tip
   Saturday-evening 0/2 (stable direction); base Saturday 0/14
   spans trip, 3/14 invert (evening base 0/8, stable, exact parity
-  with tip-evening). The R2 base spans r2-r14 ran the release
-  observer (only r1 ran debug); the trip tally is exact.
+  with tip-evening). The iteration-2 base spans 2-14 ran the release
+  observer (only span 1 ran debug); the trip tally is exact.
 - Base-hit status: A/B COMPLETE 2026-11-08 (interleaved tip/base
   release runs on the quiet fedora host, same harness fix, 10 each,
   no stop: zero trips on both lineages). All 20 spans collapse
   single-direction `[(B,A)]`; the flip did not reproduce on the quiet
   host for either lineage, so the inversion stays bound to the
   dev-morning conditions and is still not shown to predate the lane.
-  Base totals 0/24 trips (R2 0/14 + R3 A/B 0/10). The batch verdicts
+  Base totals 0/24 trips (iteration 2: 0/14 + iteration 3 A/B: 0/10).
+  The batch verdicts
   differ for two separate reasons, neither a loss trip: base drops
   B-pre's new-module span edge 10/10 (`original_file_unproven`: the
   witness proved another file) while tip keeps it 10/10; an entries
   race (`watched_no_use` with 0 entries on B2's edge while the span
-  profile counts 6x250) fails tip 3/10 in R3 A/B (base B2 edges read
+  profile counts 6x250) fails tip 3/10 in iteration-3 A/B (base B2 edges read
   the same state structurally — no pair — not the race; see
   `D1-span-b2-entries-race`). Both need their own records.
 - Disposition: named flake; the span gate stays exact. A rerun that
@@ -124,7 +125,7 @@ before calling a rerun green.
   Future work (out of scope): collapse-order determinism across span
   passes.
 
-### `D1-span-base-drops-stale-edge` (R3 A/B, base pre-lane behavior)
+### `D1-span-base-drops-stale-edge` (iteration-3 A/B, base pre-lane behavior)
 
 - Signature: base span-kernel edges B-pre to the old module only;
   the new-module edge is missing and the span gate refuses
@@ -133,47 +134,47 @@ before calling a rerun green.
 - Mechanism: base 5fd133239 predates the lane's lower-file join;
   B-pre keeps the pre-lane `original_file_unproven` gap, so the
   lane-written span gate refuses on base by construction —
-  expected, not a flake or regression. R3 A/B: base 0/10 keep the
+  expected, not a flake or regression. Iteration-3 A/B: base 0/10 keep the
   edge, tip 10/10 keep it. Recorded so a future base rerun is
   judged against this systematic difference, not averaged with tip.
 - Disposition: documents the pre-lane base behavior; no gate change.
 
-### `D1-span-b2-entries-race` (tip-only; R3 A/B 3/10, R6 1/20; root-caused and fixed in R7)
+### `D1-span-b2-entries-race` (tip-only; iteration-3 A/B 3/10, iteration-6 1/20; root-caused and fixed in iteration 7)
 
 - Signature: B2's span-kernel edge shows `watched_no_use` with 0
   entries (observed across the whole span) while the span profile
   counts the full 6x250 fresh ledger on the same module; the span
   gate wants `not_attached` and refuses.
-- Mechanism: joint same-pass fresh admission (root-caused R7), not a
+- Mechanism: joint same-pass fresh admission (root-caused in iteration 7), not a
   torn digest. The twin-start scan (pass 6) sometimes observes the
   pre AND the plain side of the pair in ONE pass under the empty key
   0:84; each resolves Fresh-by-content (by_raw empty, so the
   pair-proof gate never runs) and both admit — B2's mapping gets
   endpoints and the edge attaches mid-span. Passes that land pre in
   pass 6 refuse the plain side from pass 7 on
-  (blocked-no-companion, same digest). This explains every R6
+  (blocked-no-companion, same digest). This explains every iteration-6
   discriminator (shared first_seen, refusal-free 68-endpoint
   admission, same final sha256, module-wide flip). The torn-digest
   lead is refuted: production hash sites reject digests whose pin
   changed mid-hash, T1-tight shows 0/50000 same-tick stable pins on
   the D1 stack, a product-faithful `cat`-shape race shows zero torn
   full-size reads, and no digest besides 8453e1 appears in any
-  campaign. (R3 A/B: tip 3/10; base B2 edges read the same state
+  campaign. (Iteration-3 A/B: tip 3/10; base B2 edges read the same state
   10/10 but structurally — no pair — not the race.) Pass timing
   identical to passing runs (B2 ready at passes 6,7; ledger at 8,9).
-  R5 analysis of the R3 `ab-spans` narrows it: on the tripped tips
+  Iteration-5 analysis of the iteration-3 `ab-spans` narrows it: on the tripped tips
   (3,4,6) all three edges on B2's module (B-pre, twin, B2) are
   `watched_no_use`, while on passing tips all three are
-  `not_attached` — the flip is module-wide, not B2-specific. R6 adds
+  `not_attached` — the flip is module-wide, not B2-specific. Iteration 6 adds
   B2/twin ledger start/end monotonic stamps to `facts.log`, and the
   oracle now proves calls-before-watch on every trip (refusal
   message).
-- R6 measurement (quiet fedora, exclusive lane, tip `03f8182c4`,
-  R3 A/B flags): 1/20 trips (run-10; combined with R3: 4/30).
+- Iteration-6 measurement (quiet fedora, exclusive lane, tip `03f8182c4`,
+  iteration-3 A/B flags): 1/20 trips (run-10; combined with iteration 3: 4/30).
   Run-10's oracle message proves calls-before-watch (B2's ledger
   ended 10.4 s before the edge's `since_ns`; the twin's 10.3 s):
   the refused 0 counts are honest output, not missed observations.
-  Two discriminators hold 30/30 (R3 10 + R6 20): trips have one
+  Two discriminators hold 30/30 (iteration 3: 10 + iteration 6: 20): trips have one
   shared edge `first_seen` (joint split-discovery admission) while
   passes have two, and trips carry a refusal-free module admission
   (68 endpoints, no reasons) while passes disclose a later
@@ -184,8 +185,8 @@ before calling a rerun green.
   equaling the pre-copy-up merged pin) and the link to B2's
   arrival timing are unproven. Next: capture per-pass attach
   verdicts for the pair module on a tripped run.
-- R7 fix and measurement (quiet fedora, exclusive lane, R3 A/B
-  flags): before (diagnostic build `051a165c9`): 5/20 FAIL, all 5
+- Iteration-7 fix and measurement (quiet fedora, exclusive lane,
+  iteration-3 A/B flags): before (diagnostic build `051a165c9`): 5/20 FAIL, all 5
   with a surviving pass-6 joint fresh on 0:84 (runs 8, 11, 15-17)
   and none of the 15 PASS runs with one — 5/5 joint trips, 0/15
   otherwise. Fix: post-resolve joint arbitration refuses the plain
@@ -203,7 +204,7 @@ before calling a rerun green.
   recalls the plain fresh note, so a surviving-note detector is
   blind to handled joints by construction.
 - Disposition: fixed and live-verified; the span gate stays exact.
-  The R6 D1 blocker is closed. Remaining joint corner (pre-existing,
+  The iteration-6 D1 blocker is closed. Remaining joint corner (pre-existing,
   out of scope, never observed): divergent digests with no pre/plain
   split admitted jointly stay both-Fresh and converge next pass via
   the changed mark.
@@ -239,12 +240,12 @@ match the mechanism before calling a rerun green.
   `src/render.rs`) to the public `discovery subject / process
   exited mid-flight` skip. The folded record does not identify
   which pair fired; diagnostics would.
-- Cause (maintainer ruling 2026-11-25 17:02): a dead run member's
+- Cause (owner ruling 2026-11-25 17:02): a dead run member's
   pending stop is recorded as a gap instead of withdrawn as a
   proven-dead member. The fix is parked for v0.7.2 in
   `task/v080-ff-flake-nomod` (`member_died_with_row_pending`
   withdrawal `23c1b22a9` plus `6eec85591`, `5f371f4e4`,
-  `676316901`; 3 still blocked on that branch) and merges after the tag.
+  `676316901`; 3 review findings still block it) and merges after the tag.
   The link-loss half of that lane (the `task_uprobe_link_losses`
   qualification) is already in dev and passed on this run.
 - Disposition: intermittent known-failing row owned by the
@@ -316,11 +317,11 @@ match the mechanism before calling a rerun green.
   `test_package_preview.py`). The next occurrence will name the
   real error; re-diagnose from that log instead of this entry.
 
-### `D1-after-5-in-place-truncation` (counted known issue; 1/20 in the R7 after-campaign)
+### `D1-after-5-in-place-truncation` (counted known issue; 1/20 in the iteration-7 after-campaign)
 
 - Signature: the oracle's single-module assert finds TWO records with
   B's key — m3 admitted 8453e1 plus a stale m2 `unresolved`,
-  identity sha null, `unloaded_observed`. Unique across all R7 D1
+  identity sha null, `unloaded_observed`. Unique across all iteration-7 D1
   evidence: gaps `not parseable as an ELF object: Could not read
   file magic` (c245) and `module has no comparable pinned identity`
   (c226, c245). m2 (0:84) is seen at a single instant, one pass

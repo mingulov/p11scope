@@ -19,7 +19,7 @@ binding and its own per-call `CK_RV` trace feature
   remaining 257 files in the full 284-file collection deselect
   everything for this marker and just pay subprocess start-up cost).
 - Isolation: `--isolation file` — one subprocess per test **file**
-  (`core/file_runner.py`), which is exactly the shape Task 7's brief
+  (`core/file_runner.py`), which is exactly the shape the task plan
   calls out: many `C_Initialize`/`C_Finalize` cycles, many PIDs, most of
   which do not exist yet when the observer attaches.
 - Trace: `--rv-trace`, `--output json --output-file .../results.json`
@@ -37,7 +37,7 @@ binding and its own per-call `CK_RV` trace feature
   misattribution — see below). `evidence.completeness == COMPLETE`,
   `attached_probes == 136` (68 slots × entry+return).
 
-## The two documented caveats (handled explicitly, per the brief)
+## The two documented caveats (handled explicitly, as planned)
 
 Both are stated as comments directly in `scripts/matrix/verify-oracle.sh`,
 not silently filtered out of the numbers:
@@ -56,7 +56,7 @@ not silently filtered out of the numbers:
    sees all of them regardless of when they were forked relative to
    attach.
 
-## Two things found while building this that weren't in the brief
+## Two things found while building this that weren't in the plan
 
 ### A real infra gotcha: `uv` is a snap package
 

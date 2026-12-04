@@ -1,8 +1,8 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 <!-- SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com> -->
-# R57 exit-receipt boundary (investigation, 2026-10-29)
+# Exit-receipt boundary (iteration 57; investigation, 2026-10-29)
 
-Packet 6.10-R57, v0.6.0. Investigation BEFORE any repair estimate: test-only
+Packet 6.10 (iteration 57), v0.6.0. Investigation BEFORE any repair estimate: test-only
 port + this note. No production behavior change; no BPF/wire/privacy/lifetime/
 schema change. Base `e357ee3f`; donor `ce9b6f40` (preserved, not in base),
 manual port, byte-exact against the donor hunk.
@@ -96,7 +96,7 @@ object list, no table inventory.
 
 ## Material conflict
 
-The desired R57 positive (balanced benign exit settles clean) and the
+The desired iteration-57 positive (balanced benign exit settles clean) and the
 indistinguishability guard (same-metadata private exit stays unknown) cannot
 both be satisfied by any observer that sees only loader-state balance plus an
 export/metadata surface: the two subjects are identical in exactly those

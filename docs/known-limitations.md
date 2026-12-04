@@ -2622,7 +2622,7 @@ planned to move to v0.3.0: C6 (semantics, churn and capacity, 30-minute
 endurance), C5b (cgroup/pod scope, namespace-aware BPF filter), C7 (V1 call
 counts, 2 MiB inventory ring, kernel-side identity, allowlist-v3, BPF
 nightly bump), the full measurement set M2–M7, the full §7 deferred
-closure, and the §8 Fable audit. Actual v0.3.0 contents are in
+closure, and the §8 audit. Actual v0.3.0 contents are in
 CHANGELOG.md (per-edge counts with the M2 gate, load-instance continuity,
 sharded discovery, lifecycle ring, live-label fix, E16 checks);
 kernel-side identity and the remaining items move to v0.4.0 per the
@@ -2968,7 +2968,7 @@ The old bounds are measurements, not a product startup SLA.
   ~10 µs/op with ±9% spread; the +100/+215 ns/op deltas sit inside the
   noise), but BPF-side per-event cost rose under contention (602 ns
   watched, 424 ns unrelated), so the tax grows when the host is busiest.
-- Scale (D1 deviation, 2026-10-06): the 1d brief asked for churn "at
+- Scale (D1 deviation, 2026-10-06): the 1d plan called for churn "at
   4,096 processes"; the campaign ran single-process churn plus 8-worker
   parallel cells only. Contention already raises the per-event cost
   (BPF run-time 602 ns watched / 424 ns unrelated under p8 vs 416/410

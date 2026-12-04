@@ -101,7 +101,7 @@ does not count today, so the first such row would turn that job red.
    typed registry must exist, and zero `test: true` issues means zero
    rows is valid.
 3. Runner-declaration unification (row-to-workflow) is deferred to
-   0.7.3 (maintainer ruling 2026-11-25 21:17). Only the reverse holds:
+   0.7.3 (owner ruling 2026-11-25 21:17). Only the reverse holds:
    no undeclared `--expected-failure` / `--intermittent-failure`
    cells. Repeated declarations for one runner/results stream must
    agree in every selection category, including `--require-file`.
@@ -222,7 +222,7 @@ Remaining d.3 dispositions (no rows; KI prose only):
 No other 0.7.2 failures need rows: every other d.3 issue either has no
 committed failing test ("no test yet" prose) or is owned by a later
 lane. FF-NOMOD (`BrowserCells.test_ff_nomod_observes_nothing`) keeps its
-strict-browser row (maintainer ruling 2026-11-25 17:02).
+strict-browser row (owner ruling 2026-11-25 17:02).
 
 ## Python-suite producer notes
 

@@ -83,7 +83,7 @@ the toolchain already had a working musl C toolchain (`musl-tools` was not
 needed, no container build was required). `ldd` on the same binary confirms
 "statically linked" (no dynamic interpreter / no `INTERP` program header).
 
-## Deviations from the brief's literal script (and why)
+## Deviations from the plan's literal script (and why)
 
 1. **`cargo build --release --workspace`, not `cargo build --release`.**
    The root `Cargo.toml` is a combined package+workspace manifest (`p11scope`
@@ -104,7 +104,7 @@ needed, no container build was required). `ldd` on the same binary confirms
    5.45`), the crt-static musl build is a static position-independent
    executable, and `file`'s magic database describes that case with the
    string `static-pie linked` rather than `statically linked`. Grepping
-   only for `statically linked` (the brief's literal check) false-negatives
+   only for `statically linked` (the plan's literal check) false-negatives
    a genuinely static binary. The script now accepts either string
    (`grep -qE "statically linked|static-pie linked"`); `ldd` on the same
    binary was used to independently confirm it has no dynamic interpreter.

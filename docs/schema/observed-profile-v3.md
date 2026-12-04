@@ -272,7 +272,7 @@ the `registered` key. `cgroups[].mechanisms[]` rows carry the same
 Every `mechanisms[]` row also carries `attribution_basis`:
 `"standard_layout"` when every observation of the id came through a
 slot authorized by standard-layout scan evidence only (no manifest;
-maintainer ruling 2026-11-11), `"manifest"` when a manifest/confirmed
+owner ruling 2026-11-11), `"manifest"` when a manifest/confirmed
 slot contributed. `cgroups[].mechanisms[]` rows carry the same key
 with the same rule applied to that cgroup's own observations, so a
 per-cgroup consumer never borrows the merged root authority. Through a standard-layout slot only exact members of

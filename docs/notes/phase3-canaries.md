@@ -47,7 +47,7 @@ entry points (`C_Login`, `C_CreateObject`, `C_DigestInit`/`C_Digest`,
 `C_EncryptInit`) is part of the real v2.40 API SoftHSM2 exports, so the
 uprobes fire regardless of whether the call subsequently succeeds. Several
 calls are *expected* to fail (wrong PIN, a garbled boolean length, an
-invalid key handle) — per the task brief, that is fine and even useful:
+invalid key handle) — per the task plan, that is fine and even useful:
 the entry probe reads its arguments before the real implementation gets a
 chance to validate or crash on them.
 

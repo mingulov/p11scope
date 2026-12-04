@@ -1,8 +1,8 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 <!-- SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com> -->
-# S2 carry: module load-instance authority (from S1/F7b)
+# S2 carry: module load-instance authority (from S1)
 
-Carried from S1 fix iteration 3 (finding F7b, path (2): fail-closed
+Carried from S1 fix iteration 3 (path (2): fail-closed
 detection implemented; separation remains S2's). The S1 pins are
 `s1_tests::d2_same_file_double_load_merges_boundary_for_s2`
 (same-key notes without scan evidence still merge — the `dlopen`

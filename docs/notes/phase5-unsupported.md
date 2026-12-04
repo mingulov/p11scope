@@ -96,7 +96,7 @@ attach failed (slot 0): p11_entry at /usr/lib/softhsm/libsofthsm2.so+0x265b0: `p
 attach failed (slot 67): p11_return at /usr/lib/softhsm/libsofthsm2.so+0x27b30: `perf_event_open` failed: Permission denied (os error 13)
 p11scope: 0/136 attach attempts failed, every one the same way — this almost always means the environment cannot attach BPF uprobes at all: missing CAP_BPF/CAP_SYS_ADMIN (or root), a kernel lockdown mode, or a restrictive kernel.perf_event_paranoid sysctl. First underlying error: p11_entry at /usr/lib/softhsm/libsofthsm2.so+0x265b0: `perf_event_open` failed: Permission denied (os error 13)
 ```
-The current post-fix6 measurement (2026-08-25) instead records 68
+The current measurement after fix iteration 6 (2026-08-25) instead records 68
 attach-failure records/per-slot lines, `attached_probes: 0/136`, and
 `evidence.completeness: PARTIAL`; it exits 0 with reported partial evidence.
 

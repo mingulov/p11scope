@@ -1,0 +1,594 @@
+{
+  "schema": "p11scope-gap-catalogue/1",
+  "base": "810cadbdb751ea5e8ce71be73a9f28e5d1bbec4a",
+  "rows": [
+    {
+      "id": "refusal.awaiting_publication",
+      "kind": "refusal",
+      "subject_class": "module",
+      "template": "a proxy closure array in a detailed capture attaches only its published tables, and none of its {tables} lookalike function tables is published yet, so calls through it are not counted {note}; the providers it forwards to attach when they load{naming}"
+    },
+    {
+      "id": "refusal.capacity_whole.provider",
+      "kind": "refusal",
+      "subject_class": "module",
+      "template": "module needs {needed} more; only {capacity} {subject} are available; {use} - refusing to attach a prefix; to capture one provider, name it with --module <path>; to free slots, exclude an unneeded module with --exclude-module <name>{counter}"
+    },
+    {
+      "id": "refusal.capacity_whole.provider_reserve",
+      "kind": "refusal",
+      "subject_class": "module",
+      "template": "module needs {needed} more; only {capacity} {subject} are available; {use}; {reserve} are reserved for providers with a corroborated function table - refusing to attach a prefix; to capture one provider, name it with --module <path>; to free slots, exclude an unneeded module with --exclude-module <name>{counter}"
+    },
+    {
+      "id": "refusal.capacity_whole.closure",
+      "kind": "refusal",
+      "subject_class": "module",
+      "template": "module needs {needed} more; only {capacity} {subject} are available; {use}{reserve} - refusing to attach a prefix of its {tables} lookalike function tables {note}{hint}"
+    },
+    {
+      "id": "refusal.closure_prefix",
+      "kind": "refusal",
+      "subject_class": "module",
+      "template": "{covered} of {total} template tables attached; calls through the others are not counted (closure_prefix)"
+    },
+    {
+      "id": "refusal.closure_published_only",
+      "kind": "refusal",
+      "subject_class": "module",
+      "template": "{covered} of {total} template tables attached; calls through the others are not counted (closure_published_only)"
+    },
+    {
+      "id": "refusal.provider_prefix",
+      "kind": "refusal",
+      "subject_class": "module",
+      "template": "{attached} of {needed} endpoints attached; calls through the others are not counted{reserve} (provider_prefix)"
+    },
+    {
+      "id": "refusal.provider_partial",
+      "kind": "refusal",
+      "subject_class": "module",
+      "template": "{attached} of {needed} endpoints attached; calls through the others are not counted{reserve} (provider_partial)"
+    },
+    {
+      "id": "refusal.growth_omission",
+      "kind": "refusal",
+      "subject_class": "module",
+      "template": "admitted module needs {omitted} more; only {capacity} {subject} are available; {use} - {omitted} {omitted_noun} not attached; kept its {kept} attached {kept_noun}{remedies}"
+    },
+    {
+      "id": "refusal.capacity_lowering",
+      "kind": "refusal",
+      "subject_class": "module",
+      "template": "{lowered} semantic {noun} attached count-only for capacity: no room for fresh semantic cells; {in_use} of {limit} {subject} are in use ({active} active, {retired} retired)"
+    },
+    {
+      "id": "skip.view_capacity",
+      "kind": "skip",
+      "subject_class": "discovery",
+      "template": "capture process-view capacity was exhausted; remaining generations were not scanned"
+    },
+    {
+      "id": "skip.loader_context_capacity",
+      "kind": "skip",
+      "subject_class": "discovery",
+      "template": "loader context capacity 256 is exhausted"
+    },
+    {
+      "id": "skip.loader_child_reserve",
+      "kind": "skip",
+      "subject_class": "discovery",
+      "template": "loader contexts 249-256 are reserved for the run's own command; a descendant arm past 248 was refused"
+    },
+    {
+      "id": "skip.loader_scan_ledger",
+      "kind": "skip",
+      "subject_class": "discovery",
+      "template": "a deferred loader memory scan exceeded the bounded loader-context ledger"
+    },
+    {
+      "id": "skip.loader_arm_ledger",
+      "kind": "skip",
+      "subject_class": "discovery",
+      "template": "the bounded loader-arm catch-up ledger was full"
+    },
+    {
+      "id": "skip.work_ceiling_deferred",
+      "kind": "skip",
+      "subject_class": "discovery",
+      "template": "capture discovery work ceiling reached; the interval's remaining work was deferred to the next interval"
+    },
+    {
+      "id": "skip.deep_scan_capped",
+      "kind": "skip",
+      "subject_class": "discovery",
+      "template": "discovery deep-scan selection was capped; unselected processes may contain undiscovered providers"
+    },
+    {
+      "id": "skip.run_tree.survivors",
+      "kind": "skip",
+      "subject_class": "run_tree",
+      "template": "process-tree members were still present when the command exited; their calls after the run end are out of scope"
+    },
+    {
+      "id": "skip.run_tree.degraded",
+      "kind": "skip",
+      "subject_class": "run_tree",
+      "template": "only the started command is observed"
+    },
+    {
+      "id": "skip.run_tree.membership_unknown",
+      "kind": "skip",
+      "subject_class": "run_tree",
+      "template": "handed-back descendants are unknown"
+    },
+    {
+      "id": "skip.coverage_retired",
+      "kind": "skip",
+      "subject_class": "counting_coverage",
+      "template": "counting probes were retired mid-capture; calls in the retire window were not observed"
+    },
+    {
+      "id": "skip.pause.arm_failed",
+      "kind": "skip",
+      "subject_class": "owned_pause",
+      "template": "the pause arm failed before the first epoch; the owned child ran without pause protection"
+    },
+    {
+      "id": "skip.pause.release_unproven",
+      "kind": "skip",
+      "subject_class": "owned_pause",
+      "template": "the release after a failed pause arm could not be proven; the owned child may have waited stopped"
+    },
+    {
+      "id": "skip.member_stop_unavailable",
+      "kind": "skip",
+      "subject_class": "run_stop",
+      "template": "the run first-map stop was unavailable; descendants ran without first-map protection"
+    },
+    {
+      "id": "skip.learned.first_run",
+      "kind": "skip",
+      "subject_class": "learned_file",
+      "template": "a provider file was learned after its first use; its earlier calls were not observed"
+    },
+    {
+      "id": "skip.learned.overflow",
+      "kind": "skip",
+      "subject_class": "learned_file",
+      "template": "file-learning events were lost; some provider files may not have been learned"
+    },
+    {
+      "id": "skip.learned.cap",
+      "kind": "skip",
+      "subject_class": "learned_file",
+      "template": "file learning reached its 32-file per-capture cap; further provider files were not learned"
+    },
+    {
+      "id": "skip.learned.table_cap",
+      "kind": "skip",
+      "subject_class": "learned_file",
+      "template": "table learning reached its 32-module per-capture cap; further provider tables were not learned"
+    },
+    {
+      "id": "skip.learned.table_unbound",
+      "kind": "skip",
+      "subject_class": "learned_file",
+      "template": "a learned provider's tables lost their pinned identity; its calls were not observed"
+    },
+    {
+      "id": "skip.learned.unavailable",
+      "kind": "skip",
+      "subject_class": "learned_file",
+      "template": "file learning was unavailable; short-lived first loads of new provider files were not learned"
+    },
+    {
+      "id": "skip.learned.replaced_deleted",
+      "kind": "skip",
+      "subject_class": "learned_file",
+      "template": "a provider file was replaced or deleted before staging; it was not learned"
+    },
+    {
+      "id": "skip.learned.disabled",
+      "kind": "skip",
+      "subject_class": "learned_file",
+      "template": "file learning was disabled by the operator; short-lived first loads of new provider files were not learned"
+    },
+    {
+      "id": "skip.learned.mount_namespace",
+      "kind": "skip",
+      "subject_class": "learned_file",
+      "template": "file learning cannot see filesystems outside the observer's mount namespace; provider files opened only there were not learned"
+    },
+    {
+      "id": "skip.learned.unmarked",
+      "kind": "skip",
+      "subject_class": "learned_file",
+      "template": "some filesystems were not marked for file learning, or a re-mark pass was still pending or could not start; short-lived first loads of new provider files opened only there were not learned"
+    },
+    {
+      "id": "skip.learned.unjoined",
+      "kind": "skip",
+      "subject_class": "learned_file",
+      "template": "a learned loader note never joined a planned row; its file is listed unattached"
+    },
+    {
+      "id": "skip.learned.note_ambiguous",
+      "kind": "skip",
+      "subject_class": "learned_file",
+      "template": "a learned note key names more than one live file; the note is listed without file details"
+    },
+    {
+      "id": "skip.learned.note_unpinned",
+      "kind": "skip",
+      "subject_class": "learned_file",
+      "template": "no live pin remains for a learned note key; the note is listed without file details"
+    },
+    {
+      "id": "skip.metrics_short_lived",
+      "kind": "skip",
+      "subject_class": "metrics_scope",
+      "template": "providers loaded only by short-lived processes are not attached in metrics mode (no file learning)"
+    },
+    {
+      "id": "skip.dropped_pass",
+      "kind": "skip",
+      "subject_class": "discovery",
+      "template": "discovery unavailable"
+    },
+    {
+      "id": "skip.function_null",
+      "kind": "skip",
+      "subject_class": "function_entry",
+      "template": "null pointer"
+    },
+    {
+      "id": "skip.function_entry",
+      "kind": "skip",
+      "subject_class": "function_entry",
+      "template": "function entry unavailable"
+    },
+    {
+      "id": "skip.gated_null",
+      "kind": "skip",
+      "subject_class": "function_entry",
+      "template": "null pointer"
+    },
+    {
+      "id": "skip.mid_flight",
+      "kind": "skip",
+      "subject_class": "discovery",
+      "template": "process exited mid-flight"
+    },
+    {
+      "id": "skip.scan_budget",
+      "kind": "skip",
+      "subject_class": "discovery",
+      "template": "scan budget exhausted"
+    },
+    {
+      "id": "skip.loader_context_missing",
+      "kind": "skip",
+      "subject_class": "discovery",
+      "template": "no unique attached loader context"
+    },
+    {
+      "id": "skip.static_incomplete",
+      "kind": "skip",
+      "subject_class": "static_probe",
+      "template": "static probe coverage gap incomplete"
+    },
+    {
+      "id": "skip.static_recovered",
+      "kind": "skip",
+      "subject_class": "static_probe",
+      "template": "static probes detached and exact pairs reattached"
+    },
+    {
+      "id": "skip.overlay_uncertainty",
+      "kind": "skip",
+      "subject_class": "discovery",
+      "template": "shared-overlay physical identity is uncertain; a distinct byte-identical instance may be unobserved"
+    },
+    {
+      "id": "skip.identity_ambiguity",
+      "kind": "skip",
+      "subject_class": "discovery",
+      "template": "physical identity is ambiguous; the collision group was not attached"
+    },
+    {
+      "id": "skip.table_version",
+      "kind": "skip",
+      "subject_class": "discovery",
+      "template": "unsupported function-table version; the scanner does not walk this layout"
+    },
+    {
+      "id": "skip.table_unavailable",
+      "kind": "skip",
+      "subject_class": "discovery",
+      "template": "function table unavailable in file-backed data"
+    },
+    {
+      "id": "skip.manifest_unavailable",
+      "kind": "skip",
+      "subject_class": "discovery",
+      "template": "manifest object unavailable"
+    },
+    {
+      "id": "skip.prearm_unavailable",
+      "kind": "skip",
+      "subject_class": "discovery",
+      "template": "prearm object unavailable"
+    },
+    {
+      "id": "skip.transport_unavailable",
+      "kind": "skip",
+      "subject_class": "discovery",
+      "template": "discovery transport unavailable"
+    },
+    {
+      "id": "skip.generic_discovery",
+      "kind": "skip",
+      "subject_class": "discovery",
+      "template": "discovery unavailable"
+    },
+    {
+      "id": "scan.replaced_provider",
+      "kind": "skip",
+      "subject_class": "module",
+      "template": "replaced on disk while running; not examined, calls not counted"
+    },
+    {
+      "id": "scan.maps_ceiling",
+      "kind": "skip",
+      "subject_class": "discovery",
+      "template": "capture /proc maps byte ceiling reached; remaining mappings were not read"
+    },
+    {
+      "id": "scan.maps_entry_ceiling",
+      "kind": "skip",
+      "subject_class": "discovery",
+      "template": "capture /proc maps entry ceiling reached; remaining mappings were not read"
+    },
+    {
+      "id": "scan.mountinfo_ceiling",
+      "kind": "skip",
+      "subject_class": "discovery",
+      "template": "capture mountinfo byte ceiling reached; the incomplete mount table was refused"
+    },
+    {
+      "id": "scan.mountinfo_entry_ceiling",
+      "kind": "skip",
+      "subject_class": "discovery",
+      "template": "capture mountinfo entry ceiling reached; the incomplete mount table was refused"
+    },
+    {
+      "id": "scan.mountinfo_resume",
+      "kind": "skip",
+      "subject_class": "discovery",
+      "template": "capture mountinfo byte ceiling reached for this pass; the incomplete mount table resumes next pass"
+    },
+    {
+      "id": "scan.mountinfo_park_refused",
+      "kind": "skip",
+      "subject_class": "discovery",
+      "template": "capture resource pool refused to hold the incomplete mount table across passes; the partial table was discarded"
+    },
+    {
+      "id": "scan.mountinfo_generation_changed",
+      "kind": "skip",
+      "subject_class": "discovery",
+      "template": "mount table changed while its read was parked; the partial table was discarded and the read restarts"
+    },
+    {
+      "id": "scan.io_ceiling",
+      "kind": "skip",
+      "subject_class": "discovery",
+      "template": "capture attempted-I/O ceiling reached; remaining provider bytes were not read"
+    },
+    {
+      "id": "scan.per_object_allowance",
+      "kind": "skip",
+      "subject_class": "discovery",
+      "template": "per-object I/O allowance reached; remaining bytes of this object were not read"
+    },
+    {
+      "id": "scan.work_ceiling",
+      "kind": "skip",
+      "subject_class": "discovery",
+      "template": "capture discovery work ceiling reached; remaining provider bytes were not scanned"
+    },
+    {
+      "id": "scan.deadline",
+      "kind": "skip",
+      "subject_class": "discovery",
+      "template": "capture discovery deadline reached; remaining provider bytes were not scanned"
+    },
+    {
+      "id": "scan.clock",
+      "kind": "skip",
+      "subject_class": "discovery",
+      "template": "monotonic clock read failed; remaining provider bytes were not scanned"
+    },
+    {
+      "id": "scan.table_window_ceiling",
+      "kind": "skip",
+      "subject_class": "discovery",
+      "template": "discovery window table decode allowance reached; remaining table data was not decoded"
+    },
+    {
+      "id": "scan.interface_window_ceiling",
+      "kind": "skip",
+      "subject_class": "discovery",
+      "template": "discovery window interface decode allowance reached; remaining interface data was not decoded"
+    },
+    {
+      "id": "scan.collection_stop",
+      "kind": "skip",
+      "subject_class": "discovery",
+      "template": "cgroup collection stopped or shared work allowance exhausted"
+    },
+    {
+      "id": "scan.initial_maps_unavailable",
+      "kind": "skip",
+      "subject_class": "discovery",
+      "template": "memory scan refused: initial mapping validation unavailable"
+    },
+    {
+      "id": "scan.final_maps_unavailable",
+      "kind": "skip",
+      "subject_class": "discovery",
+      "template": "memory scan refused: final mapping validation unavailable"
+    },
+    {
+      "id": "scan.generation_changed",
+      "kind": "skip",
+      "subject_class": "discovery",
+      "template": "memory scan refused: process generation changed during acquisition"
+    },
+    {
+      "id": "scan.hint_not_mapped",
+      "kind": "skip",
+      "subject_class": "module",
+      "template": "not mapped in the target"
+    },
+    {
+      "id": "scan.no_absolute_pathname",
+      "kind": "skip",
+      "subject_class": "module",
+      "template": "no absolute pathname in /proc/<pid>/maps"
+    },
+    {
+      "id": "scan.no_table_found",
+      "kind": "skip",
+      "subject_class": "module",
+      "template": "{named}no function table was found in its file-backed data; a table built at run time in .bss or on the heap is outside the memory scan's reach; to observe it, run p11scope-discover --module {quoted} -o <manifest.json> and pass --manifest <manifest.json>"
+    },
+    {
+      "id": "deferral.receipt",
+      "kind": "deferral",
+      "subject_class": "endpoint",
+      "template": "{count} endpoint(s) still deferred when the receipt closed; counted uses are lower bounds"
+    },
+    {
+      "id": "deferral.fold",
+      "kind": "deferral",
+      "subject_class": "endpoint",
+      "template": "{head}: {total} endpoint(s){scope} {span} ({outcome}); counted uses are lower bounds"
+    },
+    {
+      "id": "deferral.prearm",
+      "kind": "deferral",
+      "subject_class": "module",
+      "template": "prearm object unavailable: {detail}"
+    },
+    {
+      "id": "deferral.work_interval",
+      "kind": "deferral",
+      "subject_class": "discovery",
+      "template": "capture discovery work ceiling reached; the interval's remaining work was deferred to the next interval"
+    },
+    {
+      "id": "coverage.scan_only",
+      "kind": "coverage",
+      "subject_class": "caller_edge",
+      "template": "scan only"
+    },
+    {
+      "id": "coverage.not_admitted",
+      "kind": "coverage",
+      "subject_class": "caller_edge",
+      "template": "not admitted"
+    },
+    {
+      "id": "coverage.not_attached",
+      "kind": "coverage",
+      "subject_class": "caller_edge",
+      "template": "not attached"
+    },
+    {
+      "id": "coverage.attach_failed",
+      "kind": "coverage",
+      "subject_class": "caller_edge",
+      "template": "attach failed"
+    },
+    {
+      "id": "coverage.identity_unavailable",
+      "kind": "coverage",
+      "subject_class": "caller_edge",
+      "template": "caller identity unavailable"
+    },
+    {
+      "id": "coverage.scope_membership_unproven",
+      "kind": "coverage",
+      "subject_class": "caller_edge",
+      "template": "continuous cgroup membership unproven"
+    },
+    {
+      "id": "coverage.capacity_limited",
+      "kind": "coverage",
+      "subject_class": "caller_edge",
+      "template": "capacity limited: {resource}"
+    },
+    {
+      "id": "coverage.loss",
+      "kind": "coverage",
+      "subject_class": "caller_edge",
+      "template": "loss: {reason}"
+    },
+    {
+      "id": "coverage.retired_before_coverage",
+      "kind": "coverage",
+      "subject_class": "caller_edge",
+      "template": "retired before coverage"
+    },
+    {
+      "id": "coverage.use_before_admission",
+      "kind": "coverage",
+      "subject_class": "caller_edge",
+      "template": "use before admission"
+    },
+    {
+      "id": "coverage.caller_exited_before_match",
+      "kind": "coverage",
+      "subject_class": "caller_edge",
+      "template": "the caller exited before it could be matched"
+    },
+    {
+      "id": "coverage.pending_first_use",
+      "kind": "coverage",
+      "subject_class": "caller_edge",
+      "template": "first use undecided"
+    },
+    {
+      "id": "coverage.uncounted",
+      "kind": "coverage",
+      "subject_class": "caller_edge",
+      "template": "uncounted: {evidence}"
+    },
+    {
+      "id": "coverage.usage.counted",
+      "kind": "coverage",
+      "subject_class": "caller_edge",
+      "template": "counted"
+    },
+    {
+      "id": "coverage.usage.witnessed",
+      "kind": "coverage",
+      "subject_class": "caller_edge",
+      "template": "witnessed"
+    },
+    {
+      "id": "coverage.usage.watched_no_use",
+      "kind": "coverage",
+      "subject_class": "caller_edge",
+      "template": "watched_no_use"
+    },
+    {
+      "id": "coverage.usage.unknown",
+      "kind": "coverage",
+      "subject_class": "caller_edge",
+      "template": "unknown"
+    }
+  ]
+}

@@ -36,6 +36,17 @@ at least MIN_MARGIN seconds of job time to spare -- no silent runner
 cancel can preempt it. The test pins no exact budgets: a budget may
 move with review as long as the margin holds; mutants prove a budget
 or kill-after that eats the margin, and a lowered cap, all fail.
+
+Inside the discover stage, every container in
+scripts/verify-discover-containers.sh runs under its own `docker start -a`
+cap. That cap must be at least the total budget of the retry_fetch calls
+inside the container -- per call ATTEMPTS x (TIMEOUT + the helper's kill
+grace) + (ATTEMPTS - 1) x SLEEP -- or a slow fetch is killed with the
+container before its typed refusal can name it. On 2026-12-04 a slow
+snapshot.ubuntu.com hit exactly that: four apt fetches budgeted 600s each
+ran in a container capped at 300s. A TIMEOUT of 0 means the container cap
+is that fetch's bound by design (scripts/fetch-retry.sh), so only its
+backoff sleeps count.
 """
 import re
 import shutil
@@ -47,6 +58,9 @@ import yaml
 
 ROOT = Path(__file__).resolve().parent.parent.parent
 STEP = ROOT / "scripts/ci/release-build-step.sh"
+DISCOVER = ROOT / "scripts/verify-discover-containers.sh"
+FETCH_RETRY = ROOT / "scripts/fetch-retry.sh"
+DISCOVER_CONTAINERS = {"GLIBC_BUILD_ID", "GLIBC_RUN_ID", "MUSL_BUILD_ID"}
 
 SETUP_ALLOWANCE = 1200
 POST_ALLOWANCE = 300
@@ -111,6 +125,56 @@ def margin_seconds(step_text, cap):
             - REPORT_ALLOWANCE - SETUP_ALLOWANCE - POST_ALLOWANCE)
 
 
+def fetch_kill_grace(helper_text):
+    """The kill grace retry_fetch adds to every bounded attempt."""
+    graces = re.findall(
+        r'timeout -s TERM -k (\d+) "\$retry_fetch_timeout"', helper_text)
+    if len(graces) != 1:
+        raise ValueError("retry_fetch kill grace not found exactly once")
+    return int(graces[0])
+
+
+def container_budgets(driver_text, grace):
+    """(container id -> (cap seconds, inner fetch budget seconds)).
+
+    Parses the production part of the driver (after its self-test
+    heredoc): each `ID=$(create_owned ... sh -ec '<body>')`, the one
+    `docker start -a "$ID"` cap, and every retry_fetch call in the body.
+    """
+    try:
+        production = driver_text.split("\nPY\n", 1)[1]
+    except IndexError as error:
+        raise ValueError("cannot isolate the driver's production part") from error
+    production = production.replace("\\\n", " ")
+    result = {}
+    for match in re.finditer(
+            r"([A-Z_]+_ID)=\$\(create_owned [^']*? sh -ec '([^']*)'\)",
+            production):
+        identity, body = match.groups()
+        caps = re.findall(
+            r"timeout --signal=TERM --kill-after=\d+s (\d+)s docker start "
+            r'-a "\$' + identity + '"', production)
+        if identity in result or len(caps) != 1:
+            raise ValueError(f"{identity}: want one create and one capped start")
+        budget = 0
+        for stage, attempts, sleep, timeout in re.findall(
+                r"retry_fetch\s+(\S+)\s+(\d+)\s+(\d+)\s+(\d+)\s+--", body):
+            attempts, sleep, timeout = int(attempts), int(sleep), int(timeout)
+            bounded = attempts * (timeout + grace) if timeout else 0
+            budget += bounded + (attempts - 1) * sleep
+        result[identity] = (int(caps[0]), budget)
+    if set(result) != DISCOVER_CONTAINERS:
+        raise ValueError(f"discover container set drifted: {sorted(result)}")
+    return result
+
+
+def container_cap_shortfalls(driver_text, helper_text):
+    """Containers whose cap is below their inner fetch budget."""
+    budgets = container_budgets(driver_text, fetch_kill_grace(helper_text))
+    return {identity: (cap, budget) for identity, (cap, budget)
+            in budgets.items() if cap < budget}
+
+
 class TimeoutBudgetTests(unittest.TestCase):
     def test_stage_budgets_sum_below_each_package_cap(self):
         step_text = STEP.read_text()
@@ -167,6 +231,40 @@ class TimeoutBudgetTests(unittest.TestCase):
         lowered = self.write_temp_workflow(document)
         self.assert_margin_fails("lowered cap accepted",
                                  STEP.read_text(), lowered, job)
+
+    def test_discover_container_caps_cover_inner_fetch_budgets(self):
+        driver, helper = DISCOVER.read_text(), FETCH_RETRY.read_text()
+        budgets = container_budgets(driver, fetch_kill_grace(helper))
+        # Non-vacuous: the glibc runtime really carries bounded fetches.
+        self.assertGreater(budgets["GLIBC_RUN_ID"][1], 0, budgets)
+        self.assertEqual(container_cap_shortfalls(driver, helper), {})
+
+    def test_mutants_container_cap_below_inner_budget_fail(self):
+        driver, helper = DISCOVER.read_text(), FETCH_RETRY.read_text()
+        cap = '2820s docker start -a "$GLIBC_RUN_ID"'
+        fetch = "retry_fetch discover:glibc-apt-snapshot-install 1 0 600 -- \\\n"
+        grace = 'timeout -s TERM -k 30 "$retry_fetch_timeout"'
+        for anchor, text in ((cap, driver), (fetch, driver), (grace, helper)):
+            self.assertEqual(text.count(anchor), 1, f"anchor drifted: {anchor}")
+        mutants = (
+            ("cap back at 300s", driver.replace(cap, cap.replace("2820s", "300s")), helper),
+            ("inner apt budget raised past the cap",
+             driver.replace(fetch, fetch.replace(" 600 --", " 1200 --")), helper),
+            ("kill grace raised past the cap", driver,
+             helper.replace(grace, grace.replace("-k 30", "-k 300"))),
+        )
+        for label, mutated_driver, mutated_helper in mutants:
+            with self.subTest(mutant=label):
+                self.assertIn("GLIBC_RUN_ID", container_cap_shortfalls(
+                    mutated_driver, mutated_helper), label)
+
+    def test_mutant_unparsed_containers_refuse(self):
+        driver = DISCOVER.read_text()
+        with self.assertRaises(ValueError):
+            container_budgets(driver.replace("MUSL_BUILD_ID=$(create_owned",
+                                             "MUSL_BUILD_ID=$(make_container", 1), 30)
+        with self.assertRaises(ValueError):
+            container_budgets(driver.replace("\nPY\n", "\nXX\n"), 30)
 
     def test_mutant_missing_cap_refuses(self):
         workflow, job = PACKAGE_JOBS[1]

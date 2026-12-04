@@ -68,6 +68,19 @@ EXPECTED_PINS = (
     "UBUNTU_APT_SNAPSHOT=20260810T000000Z",
     "ALPINE_MAIN_REPOSITORY=https://dl-cdn.alpinelinux.org/alpine/v3.22/main",
 )
+# The glibc runtime .deb mirror list: signed indexes only from the
+# snapshot, .debs from archive.ubuntu.com with the snapshot as fallback
+# (snapshot.ubuntu.com was too slow for the .debs on 2026-12-04), and one
+# deb822 source whose only URI is that list. Each line exactly once.
+DEB_MIRROR_PINS = (
+    'snapshot_base="https://snapshot.ubuntu.com/ubuntu/$UBUNTU_APT_SNAPSHOT/"',
+    'printf "%s\\tpriority:1\\ttype:index\\n" "$snapshot_base" > /etc/apt/discover-mirrors',
+    'printf "%s\\tpriority:1\\ttype:deb\\n" http://archive.ubuntu.com/ubuntu/ >> /etc/apt/discover-mirrors',
+    'printf "%s\\tpriority:2\\ttype:deb\\n" "$snapshot_base" >> /etc/apt/discover-mirrors',
+    'printf "Types: deb\\nURIs: mirror+file:/etc/apt/discover-mirrors\\nSuites: noble noble-updates noble-backports noble-security\\nComponents: main universe restricted multiverse\\nSigned-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg\\n" > /etc/apt/discover.sources',
+)
+# The apt selector that reads only that source; it stands in for -S.
+MIRROR_SELECTOR = "-o Dir::Etc::SourceList=/etc/apt/discover.sources -o Dir::Etc::SourceParts=-"
 EXPECTED_APK_PACKAGES = (
     "binutils=2.44-r3",
     "file=5.46-r2",
@@ -155,11 +168,12 @@ MATRIX_CA_BOOTSTRAP = (
     "apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=300 -o Acquire::https::Timeout=300 update ",
     "apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=300 -o Acquire::https::Timeout=300 install -y --no-install-recommends ca-certificates ",
 )
-# Pinned snapshot operations: the frozen selector plus the retry/timeout
-# hardening, so the hardening cannot silently regress to a bare fetch.
+# Pinned snapshot operations: the frozen selector (-S, or in the driver the
+# snapshot-index mirror list above) plus the retry/timeout hardening, so the
+# hardening cannot silently regress to a bare fetch.
 PRODUCTION_SNAPSHOT_APT = (
-    'apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=300 -o Acquire::https::Timeout=300 -S "$UBUNTU_APT_SNAPSHOT" update -q >/dev/null',
-    'apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=300 -o Acquire::https::Timeout=300 -S "$UBUNTU_APT_SNAPSHOT" install -qy gcc jq softhsm2 util-linux >/dev/null',
+    'apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=300 -o Acquire::https::Timeout=300 -o Dir::Etc::SourceList=/etc/apt/discover.sources -o Dir::Etc::SourceParts=- update -q >/dev/null',
+    'apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=300 -o Acquire::https::Timeout=300 -o Dir::Etc::SourceList=/etc/apt/discover.sources -o Dir::Etc::SourceParts=- install -qy gcc jq softhsm2 util-linux >/dev/null',
 )
 MATRIX_SNAPSHOT_APT = (
     'apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=300 -o Acquire::https::Timeout=300 -S "$UBUNTU_APT_SNAPSHOT" update ',
@@ -208,12 +222,12 @@ EXPECTED_RETRY_CALLS = (
     'ca-certificates >/dev/null',
     'retry_fetch discover:glibc-apt-snapshot-update 1 0 600 -- '
     'apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=300 '
-    '-o Acquire::https::Timeout=300 -S "$UBUNTU_APT_SNAPSHOT" '
-    'update -q >/dev/null',
+    '-o Acquire::https::Timeout=300 -o Dir::Etc::SourceList=/etc/apt/discover.sources '
+    '-o Dir::Etc::SourceParts=- update -q >/dev/null',
     'retry_fetch discover:glibc-apt-snapshot-install 1 0 600 -- '
     'apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=300 '
-    '-o Acquire::https::Timeout=300 -S "$UBUNTU_APT_SNAPSHOT" '
-    'install -qy gcc jq softhsm2 util-linux >/dev/null',
+    '-o Acquire::https::Timeout=300 -o Dir::Etc::SourceList=/etc/apt/discover.sources '
+    '-o Dir::Etc::SourceParts=- install -qy gcc jq softhsm2 util-linux >/dev/null',
 )
 
 
@@ -253,9 +267,13 @@ def check_container_pins(script, matrix):
         raise ValueError(
             "function definition set differs from the pinned multiset")
 
-    for pin in EXPECTED_PINS:
+    for pin in EXPECTED_PINS + DEB_MIRROR_PINS:
         if contract_source.count(pin) != 1:
             raise ValueError(f"missing or duplicated pin: {pin}")
+    for word in ("/etc/apt/discover-mirrors", "/etc/apt/discover.sources"):
+        pinned = sum(pin.count(word) for pin in DEB_MIRROR_PINS + PRODUCTION_SNAPSHOT_APT)
+        if production.count(word) != pinned:
+            raise ValueError(f"unpinned use of {word}")
     production_tokens = production.split()
     for package in EXPECTED_APK_PACKAGES:
         if production_tokens.count(package) != 1:
@@ -271,14 +289,18 @@ def check_container_pins(script, matrix):
     # ubuntu:noble carries no trust store at all, and -S rewrites the archive to
     # HTTPS snapshot.ubuntu.com, so exactly one bare apt pair is permitted per
     # source: fetch ca-certificates and nothing else. Every other apt operation
-    # must carry the snapshot selector. Each allowed line is stripped once, the
+    # must carry the snapshot selector (in the driver: the mirror-list
+    # source whose indexes come only from the snapshot). Each allowed line
+    # is stripped once, the
     # pinned snapshot operations must each appear exactly once, then any
     # surviving apt-get update/install without -S ahead of the subcommand is a
     # live operation -- options (-o ...) between apt-get and the subcommand do
     # not satisfy the selector.
-    for label, text, allowed, snapshot in (
-        ("driver", production, PRODUCTION_CA_BOOTSTRAP, PRODUCTION_SNAPSHOT_APT),
-        ("matrix", normalized_matrix, MATRIX_CA_BOOTSTRAP, MATRIX_SNAPSHOT_APT),
+    for label, text, allowed, snapshot, selector in (
+        ("driver", production, PRODUCTION_CA_BOOTSTRAP, PRODUCTION_SNAPSHOT_APT,
+         re.escape(MIRROR_SELECTOR)),
+        ("matrix", normalized_matrix, MATRIX_CA_BOOTSTRAP, MATRIX_SNAPSHOT_APT,
+         r"-S"),
     ):
         remainder = text
         for line in allowed:
@@ -295,7 +317,7 @@ def check_container_pins(script, matrix):
         for apt_match in re.finditer(
             r"\bapt-get\s+([^&;\n|]*?)\b(update|install)\b", remainder
         ):
-            if not re.search(r"(?:^|\s)-S(?:\s|$)", apt_match.group(1)):
+            if not re.search(r"(?:^|\s)" + selector + r"(?:\s|$)", apt_match.group(1)):
                 raise ValueError(
                     f"{label} live apt operation lacks an intervening snapshot selector"
                 )
@@ -380,6 +402,34 @@ def mutate_production(source, old, new):
 
 pin_mutations = (
     (
+        "indexes from the .deb mirror",
+        mutate_production(
+            script_source,
+            'printf "%s\\tpriority:1\\ttype:index\\n" "$snapshot_base"',
+            'printf "%s\\tpriority:1\\ttype:index\\n" http://archive.ubuntu.com/ubuntu/',
+        ),
+        matrix_source,
+    ),
+    (
+        "snapshot .deb fallback dropped",
+        mutate_production(
+            script_source,
+            'printf "%s\\tpriority:2\\ttype:deb\\n" "$snapshot_base" >> /etc/apt/discover-mirrors\n',
+            "",
+        ),
+        matrix_source,
+    ),
+    (
+        "extra .deb mirror",
+        mutate_production(
+            script_source,
+            '>> /etc/apt/discover-mirrors\n',
+            '>> /etc/apt/discover-mirrors\n'
+            '  printf "%s\\ttype:index\\n" http://archive.ubuntu.com/ubuntu/ >> /etc/apt/discover-mirrors\n',
+        ),
+        matrix_source,
+    ),
+    (
         "mutable matrix base",
         script_source,
         matrix_source.replace(MATRIX_FROM, "FROM ubuntu:24.04"),
@@ -388,7 +438,7 @@ pin_mutations = (
         "live apt",
         mutate_production(
             script_source,
-            'apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=300 -o Acquire::https::Timeout=300 -S "$UBUNTU_APT_SNAPSHOT" update',
+            'apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=300 -o Acquire::https::Timeout=300 -o Dir::Etc::SourceList=/etc/apt/discover.sources -o Dir::Etc::SourceParts=- update',
             "apt-get update",
         ),
         matrix_source,
@@ -406,8 +456,8 @@ pin_mutations = (
         "snapshot apt without retries",
         mutate_production(
             script_source,
-            'apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=300 -o Acquire::https::Timeout=300 -S "$UBUNTU_APT_SNAPSHOT" update -q >/dev/null',
-            'apt-get -S "$UBUNTU_APT_SNAPSHOT" update -q >/dev/null',
+            'apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=300 -o Acquire::https::Timeout=300 -o Dir::Etc::SourceList=/etc/apt/discover.sources -o Dir::Etc::SourceParts=- update -q >/dev/null',
+            'apt-get -o Dir::Etc::SourceList=/etc/apt/discover.sources -o Dir::Etc::SourceParts=- update -q >/dev/null',
         ),
         matrix_source,
     ),
@@ -424,8 +474,26 @@ pin_mutations = (
         "added live apt with options",
         mutate_production(
             script_source,
-            'apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=300 -o Acquire::https::Timeout=300 -S "$UBUNTU_APT_SNAPSHOT" install -qy gcc jq softhsm2 util-linux >/dev/null',
-            'apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=300 -o Acquire::https::Timeout=300 -S "$UBUNTU_APT_SNAPSHOT" install -qy gcc jq softhsm2 util-linux >/dev/null\n  apt-get -o Acquire::Retries=5 install -qy curl >/dev/null',
+            'apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=300 -o Acquire::https::Timeout=300 -o Dir::Etc::SourceList=/etc/apt/discover.sources -o Dir::Etc::SourceParts=- install -qy gcc jq softhsm2 util-linux >/dev/null',
+            'apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=300 -o Acquire::https::Timeout=300 -o Dir::Etc::SourceList=/etc/apt/discover.sources -o Dir::Etc::SourceParts=- install -qy gcc jq softhsm2 util-linux >/dev/null\n  apt-get -o Acquire::Retries=5 install -qy curl >/dev/null',
+        ),
+        matrix_source,
+    ),
+    (
+        "snapshot apt reads the image sources too",
+        mutate_production(
+            script_source,
+            'apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=300 -o Acquire::https::Timeout=300 -o Dir::Etc::SourceList=/etc/apt/discover.sources -o Dir::Etc::SourceParts=- install',
+            'apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=300 -o Acquire::https::Timeout=300 -o Dir::Etc::SourceList=/etc/apt/discover.sources install',
+        ),
+        matrix_source,
+    ),
+    (
+        "added apt with only half the mirror selector",
+        mutate_production(
+            script_source,
+            'apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=300 -o Acquire::https::Timeout=300 -o Dir::Etc::SourceList=/etc/apt/discover.sources -o Dir::Etc::SourceParts=- install -qy gcc jq softhsm2 util-linux >/dev/null',
+            'apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=300 -o Acquire::https::Timeout=300 -o Dir::Etc::SourceList=/etc/apt/discover.sources -o Dir::Etc::SourceParts=- install -qy gcc jq softhsm2 util-linux >/dev/null\n  apt-get -o Dir::Etc::SourceList=/etc/apt/discover.sources install -qy curl >/dev/null',
         ),
         matrix_source,
     ),
@@ -990,10 +1058,27 @@ GLIBC_RUN_ID=$(create_owned --name "$GLIBC_RUN" \
       apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=300 -o Acquire::https::Timeout=300 update -q >/dev/null
   retry_fetch discover:glibc-apt-ca-certificates 1 0 600 -- \
       apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=300 -o Acquire::https::Timeout=300 install -qy --no-install-recommends ca-certificates >/dev/null
+  # Snapshot indexes, .debs from a second source. On 2026-12-04
+  # snapshot.ubuntu.com answered about 10 s per request: the snapshot
+  # install ran 1088s and still failed. So the two snapshot operations
+  # read only discover.sources (SourceParts=- drops the image sources),
+  # whose one URI is this apt mirror list. The signed indexes come only
+  # from the 20260810 snapshot (type:index), so apt picks exactly the same
+  # versions as with -S. Each .deb is fetched from archive.ubuntu.com
+  # first (same pool paths) and apt checks it against the SHA256 in those
+  # snapshot indexes, so the bytes are identical; a file the archive no
+  # longer has (a superseded -updates version) falls back to the snapshot.
+  # Suites and components are copied from the image ubuntu.sources; when
+  # the base image changes, copy them again (and the self-test pins).
+  snapshot_base="https://snapshot.ubuntu.com/ubuntu/$UBUNTU_APT_SNAPSHOT/"
+  printf "%s\tpriority:1\ttype:index\n" "$snapshot_base" > /etc/apt/discover-mirrors
+  printf "%s\tpriority:1\ttype:deb\n" http://archive.ubuntu.com/ubuntu/ >> /etc/apt/discover-mirrors
+  printf "%s\tpriority:2\ttype:deb\n" "$snapshot_base" >> /etc/apt/discover-mirrors
+  printf "Types: deb\nURIs: mirror+file:/etc/apt/discover-mirrors\nSuites: noble noble-updates noble-backports noble-security\nComponents: main universe restricted multiverse\nSigned-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg\n" > /etc/apt/discover.sources
   retry_fetch discover:glibc-apt-snapshot-update 1 0 600 -- \
-      apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=300 -o Acquire::https::Timeout=300 -S "$UBUNTU_APT_SNAPSHOT" update -q >/dev/null
+      apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=300 -o Acquire::https::Timeout=300 -o Dir::Etc::SourceList=/etc/apt/discover.sources -o Dir::Etc::SourceParts=- update -q >/dev/null
   retry_fetch discover:glibc-apt-snapshot-install 1 0 600 -- \
-      apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=300 -o Acquire::https::Timeout=300 -S "$UBUNTU_APT_SNAPSHOT" install -qy gcc jq softhsm2 util-linux >/dev/null
+      apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=300 -o Acquire::https::Timeout=300 -o Dir::Etc::SourceList=/etc/apt/discover.sources -o Dir::Etc::SourceParts=- install -qy gcc jq softhsm2 util-linux >/dev/null
   run_discover() {
     setpriv --reuid=65534 --regid=65534 --clear-groups --no-new-privs \
       p11scope-discover "$@"
@@ -1007,7 +1092,17 @@ GLIBC_RUN_ID=$(create_owned --name "$GLIBC_RUN" \
   jq -e -f /src/scripts/fixtures/discover-manifest.jq /tmp/matrix.json >/dev/null
   echo "ubuntu glibc: SoftHSM 68 + fixture 68/92/104 + alternate/null names OK"')
 printf 'container_glibc_run\t%s\n' "$GLIBC_RUN_ID" >> "$LANE14_FACTS"
-timeout --signal=TERM --kill-after=5s 300s docker start -a "$GLIBC_RUN_ID"
+# Container cap = the budgets of the four apt fetches inside it, 4 x (600s
+# timeout + 30s fetch-retry kill grace) = 2520s, plus 300s for the SoftHSM
+# and fixture runs: 2820s. It must stay at least the total of the inner
+# fetch budgets, so a slow fetch ends in its own typed refusal naming the
+# stage instead of an anonymous container kill
+# (tests/python/test_release_timeout_budget.py checks this for every
+# container here). The cap used to be 300s: on 2026-12-04
+# snapshot.ubuntu.com was slow (503s, about 10 s per request), the
+# snapshot index update alone took 351s, and the 300s cap killed the
+# container and the release package build at build:discover.
+timeout --signal=TERM --kill-after=5s 2820s docker start -a "$GLIBC_RUN_ID"
 
 echo "=== musl-dynamic: build + run in $DISCOVER_MUSL_PLATFORM_IMAGE ==="
 MUSL_BUILD_ID=$(create_owned --name "$MUSL_BUILD" \

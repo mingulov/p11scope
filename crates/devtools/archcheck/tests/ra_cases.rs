@@ -538,12 +538,26 @@ fn ra_bin_prefers_lib_root() {
 }
 
 #[test]
+fn ra_cargo_bin_prefers_lib_root() {
+    // Same preference through `cargo metadata`: the manifested
+    // library wins over the binary.
+    let root = stage_fixture("ra_bin_cargo");
+    let items = api::public_items(&root).unwrap();
+    assert_eq!(paths(&items), vec!["from_lib"], "unexpected API: {items:?}");
+}
+
+#[test]
 fn ra_cfg_gated_items_apply() {
     // `cfg` evaluates for real: the `windows`-gated item never
-    // compiles on Linux and stays out of the inventory.
+    // compiles on Linux and stays out, while the feature mentioned
+    // in source joins the union and its item lists.
     let root = stage_fixture("ra_cfg_gated");
     let items = api::public_items(&root).unwrap();
-    assert_eq!(paths(&items), vec!["lin"], "unexpected API: {items:?}");
+    assert_eq!(
+        paths(&items),
+        vec!["gated", "lin"],
+        "unexpected API: {items:?}"
+    );
 }
 
 #[test]
@@ -999,14 +1013,14 @@ fn ra_nested_file_module_decl_site() {
 #[test]
 fn ra_nonmodule_intermediate_glob_refuses() {
     // A glob descending through a non-module (here a function)
-    // resolves nowhere: typed refusal.
+    // resolves nowhere even with a resolvable tail: typed refusal.
     let root = stage_fixture("ra_glob_nonmodule");
     let error = api::public_items(&root).unwrap_err();
     assert_unsupported(
         &error,
         RefusalKind::UnresolvedGlobReexport,
         &root.join("src/lib.rs").display().to_string(),
-        10,
+        16,
     );
 }
 
@@ -1070,6 +1084,9 @@ fn ra_fragment_kinddups_keep_own_lines() {
     let strukt = items.iter().find(|item| item.kind == "struct").unwrap();
     assert_eq!(strukt.line, 4, "{strukt:?}");
     assert!(strukt.file.ends_with("frag.rs"), "{strukt:?}");
+    let holder = items.iter().find(|item| item.path == "holder").unwrap();
+    assert_eq!(holder.kind, "mod", "{holder:?}");
+    assert_eq!(holder.line, 6, "{holder:?}");
 }
 
 #[test]
@@ -1119,6 +1136,22 @@ fn ra_bare_star_refuses() {
         RefusalKind::UnresolvedGlobReexport,
         &root.join("src/lib.rs").display().to_string(),
         6,
+    );
+}
+
+#[test]
+fn ra_symlink_escape_lists() {
+    // Modules behind a symlinked directory are invisible to the
+    // file walk (which never follows symlinks): only the escape
+    // fixpoint loads them, for `#[path]`, `cfg_attr` paths and
+    // `include!` alike. The link itself is test-local (Linux-only).
+    let root = stage_fixture("ra_symlink_escape");
+    std::os::unix::fs::symlink(root.join("real"), root.join("link")).unwrap();
+    let items = api::public_items(&root).unwrap();
+    assert_eq!(
+        paths(&items),
+        vec!["a", "a::fa", "b", "b::fb", "holder", "holder::ff"],
+        "unexpected API inventory: {items:?}"
     );
 }
 

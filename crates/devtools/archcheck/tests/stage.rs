@@ -646,6 +646,28 @@ fn stage_syntax_error_is_typed() {
 }
 
 #[test]
+fn stage_multiline_top_level_fixup_positions() {
+    // A top-level basename rescue below the first line needs exact
+    // line starts: the fixup lands on the declaration, and the
+    // rescued file links (no aliases involved at top level).
+    let homes = homes_of(&[
+        ("parent.rs", "// overview\n// more context\nmod child;\n"),
+        ("sub/child.rs", "pub fn f() -> u32 {\n    1\n}\n"),
+    ]);
+    assert_eq!(
+        homes,
+        vec![
+            ("parent.rs".to_owned(), vec![vec!["parent_0".to_owned()]]),
+            (
+                "sub/child.rs".to_owned(),
+                vec![vec!["parent_0".to_owned(), "child".to_owned()]]
+            ),
+        ],
+        "multiline top-level homes"
+    );
+}
+
+#[test]
 fn stage_two_top_level_fixups_apply_back_to_front() {
     // Two basename-rescued declarations need direct, essential
     // fixups (siblings would link natively, nested decls through

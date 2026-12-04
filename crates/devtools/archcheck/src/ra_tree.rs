@@ -215,14 +215,6 @@ impl RaInventory {
         self.display.get(&file)
     }
 
-    /// The loaded crate whose root file is `root_file`.
-    pub fn find_crate(&self, root_file: FileId) -> Option<CrateRoot> {
-        self.crates
-            .iter()
-            .find(|c| c.root_file == root_file)
-            .copied()
-    }
-
     /// Every module of `krate`, parents before children, siblings sorted
     /// by escaped name (deterministic across runs and hash seeds).
     pub fn modules_of(&self, krate: Crate) -> Vec<ModuleInfo> {
@@ -1423,4 +1415,18 @@ fn walk_package_root(
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn display_key_keeps_parent_segments() {
+        // `..` segments stay, keeping the key injective over listed
+        // paths; anchors and `.` drop out.
+        assert_eq!(display_key(Path::new("sub/../x.rs")), "sub/../x.rs");
+        assert_eq!(display_key(Path::new("/abs/x.rs")), "abs/x.rs");
+        assert_eq!(display_key(Path::new("./x.rs")), "x.rs");
+    }
 }

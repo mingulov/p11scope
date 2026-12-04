@@ -192,3 +192,22 @@ fn collect_feature_names(meta: &syn::Meta, out: &mut BTreeSet<String>) {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn print_cfg_values_unquote_exactly() {
+        // Value quotes never leak into the atom: the integration
+        // test compares mutant-parsed expectations against each
+        // other, so only an exact assertion pins the unquoting.
+        assert_eq!(
+            parse_print_cfg_atom("target_os = \"linux\""),
+            Some(CfgAtom::KeyValue {
+                key: Symbol::intern("target_os"),
+                value: Symbol::intern("linux"),
+            })
+        );
+    }
+}

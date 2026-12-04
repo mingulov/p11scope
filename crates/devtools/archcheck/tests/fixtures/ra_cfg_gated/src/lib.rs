@@ -11,3 +11,8 @@ pub fn win() -> u32 {
 pub fn lin() -> u32 {
     2
 }
+
+#[cfg(feature = "feat")]
+pub fn gated() -> u32 {
+    3
+}

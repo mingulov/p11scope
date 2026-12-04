@@ -863,5 +863,7 @@ mod tests {
         assert_eq!(span_offset(&starts, 2, 0), 13);
         assert_eq!(span_offset(&starts, 1, 6), 6);
         assert_eq!(span_offset(&starts, 0, 3), 3);
+        // Out-of-range lines fall back to the file top, never panic.
+        assert_eq!(span_offset(&starts, 99, 4), 4);
     }
 }

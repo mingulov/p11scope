@@ -63,9 +63,38 @@ Representative groups:
 - `item_home_file` fragment arm (`ra_tree.rs`): literal includes
   are homed identically by `home_include_fragments` (same
   preconditions: expanded call plus literal); computed includes
-  cannot map (see below); macro-generated includes do not expand
-  under RA 0.0.369 (probed: `stage_macro_generated_include…`
+  cannot map (the arm needs the literal too); macro-generated
+  includes do not expand under RA 0.0.369 (probed: the fragment
   stays unhomed). Defense in depth.
+- `find_crate` (`ra_tree.rs`): uncalled public helper; the sweep
+  survived its only mutant, call-graph inspection confirmed zero
+  callers, and the function was deleted.
+- `collect_file` parse gate (`moves.rs`): redundant with the
+  `stage_excerpt` pre-validation (`verify` always stages both
+  sides first, and staging refuses unparseable files first); the
+  ignore-errors mutant survived, proving the gate never fires.
+  Kept as defense in depth.
+- `collect_leaves` Path-arm pop (`layers.rs`): masked by
+  `resolve`'s parent-walk plus top-projection — leaked prefix
+  segments truncate back to the same tops, so no edge record
+  distinguishes the corruption (proven by analysis; the pop stays
+  for hygiene).
+- `def_kind_name` Module/Variant/Macro/Builtin arms (`api.rs`):
+  verified neutralized downstream — `def_syntax` and
+  `module_def_file_id` return `None` for the same four kinds, so
+  forcing `Some` still lists nothing (the sweep survived it).
+  Double gate with the kind filter, kept.
+- Base-side recipe allowlist (`moves.rs`): provably vacuous —
+  base `file_at` resolves staged base files only, and
+  `head_only` excludes `base_rels` by construction, so arming it
+  can never match. The `None` documents intent; kept.
+- `probe_base` nested arm (`excerpt.rs`): coincides with the
+  parent arm on every linked shape (the inline stack extends
+  regardless, and ownership equals the parent directory for all
+  loaded files); it differs only for fragment sources, whose
+  nested declarations do not link (probed). Dead by context; the
+  fragment-nested gap is a known limitation (expansion context
+  vs probe model), not pinned.
 - `real_file_id` macro guard (`ra_tree.rs`): subsumed by
   `HirFileId::file_id()`, which returns `None` for macro files by
   construction (verified in `ra_ap_hir_expand` sources).
@@ -100,6 +129,11 @@ Representative groups:
   keywords resolve to `[]` and are filtered by the third conjunct.
 - `C9` absolute-`join` guard (`moves.rs`): `Path::join` replaces
   on absolute paths, so the guard returns the same path.
+- `relative_key` prefix elision (`excerpt.rs`): elision only
+  chooses the direct-fixup mechanism over the alias mechanism;
+  both link identically (aliases display as their target), so no
+  home set distinguishes them. The occupied-alias interaction
+  belongs to `X29`, which is swept.
 - `T-Ok(None)` no-root default (`ra_tree.rs`): same decision as
   `Y13`, mutated on the caller side instead.
 

@@ -308,6 +308,22 @@ fn moves_links_cfg_attr_payload_gated_child() {
 }
 
 #[test]
+fn moves_accepts_spellings_with_missing_intermediate_dirs() {
+    // Cleaning happens before existence probes: `sub/../x.rs` works
+    // even though `sub/` does not exist on either side.
+    let root = stage_fixture("moves_mixed_spellings");
+    let report = moves::verify(
+        &root.join("base"),
+        &root.join("head"),
+        &files(&["parent.rs", "sub/../x.rs"]),
+    )
+    .unwrap();
+    assert!(report.is_move_only(), "expected move-only, got {report:?}");
+    assert_eq!(report.items_base, 4, "{report:?}");
+    assert_eq!(report.items_head, 4, "{report:?}");
+}
+
+#[test]
 fn moves_accepts_unclean_file_spellings() {
     // `--files` entries with `.`/`..` segments clean to the same
     // listed files the edges link: spelling never changes the tree.
@@ -336,6 +352,23 @@ fn moves_accepts_absolute_file_entries() {
     assert!(report.is_move_only(), "expected move-only, got {report:?}");
     assert_eq!(report.items_base, 2, "{report:?}");
     assert_eq!(report.items_head, 2, "{report:?}");
+}
+
+#[test]
+fn moves_compares_existing_module_declarations() {
+    // Bare declarations of long-existing files compare as
+    // envelopes on both sides: nothing is created, nothing moves.
+    let root = stage_fixture("moves_existing_decl");
+    let report = moves::verify(
+        &root.join("base"),
+        &root.join("head"),
+        &files(&["parent.rs", "m.rs"]),
+    )
+    .unwrap();
+    assert!(report.is_move_only(), "expected move-only, got {report:?}");
+    assert_eq!(report.items_base, 4, "{report:?}");
+    assert_eq!(report.items_head, 4, "{report:?}");
+    assert_eq!(report.mods_created, 0, "{report:?}");
 }
 
 #[test]

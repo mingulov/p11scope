@@ -260,21 +260,60 @@ fn layers_attributes_test_world_through_cargo() {
 }
 
 #[test]
-fn layers_path_guards_skip_invalid() {
-    // Every invalid path shape resolves nowhere and is skipped, never
-    // misattributed: escaping `super` chains (import and body path),
-    // nested keywords, a `self` path that stays under its module, and
-    // a leading-colon path. Zero edges, no error.
-    let root = stage_fixture("layers_guards");
+fn layers_root_file_has_no_layer_to_climb() {
+    // The crate root module has no layer to climb from: references
+    // in `lib.rs` itself are skipped, never edges and never an
+    // unknown-module error for the empty top.
+    let root = stage_fixture("layers_root_use");
     let table = layers::load_table(&root.join("layers.toml")).unwrap();
     let edges = layers::upward_edges(&root.join("src"), &table).unwrap();
     assert!(edges.is_empty(), "expected no edges, got {edges:?}");
 }
 
 #[test]
-fn layers_target_only_unknown_refuses() {
-    // `process` is only ever a target here: without its row the
-    // target arm fails closed with exactly that module.
+fn layers_path_guards_skip_invalid() {
+    // Every invalid path shape resolves nowhere and is skipped, never
+    // misattributed: escaping `super` chains (import and body path),
+    // nested keywords, a `self` path that stays under its module, and
+    // a leading-colon path. Only the one valid import edges upward.
+    let root = stage_fixture("layers_guards");
+    let table = layers::load_table(&root.join("layers.toml")).unwrap();
+    let edges = layers::upward_edges(&root.join("src"), &table).unwrap();
+    assert_eq!(edges.len(), 1, "expected one edge group, got {edges:?}");
+    let edge = &edges[0];
+    assert_eq!(edge.from_module, "mid", "{edge:?}");
+    assert_eq!(edge.to_module, "sub", "{edge:?}");
+    assert_eq!(edge.from_layer, "low", "{edge:?}");
+    assert_eq!(edge.to_layer, "high", "{edge:?}");
+    assert_eq!(edge.count, 1, "{edge:?}");
+}
+
+#[test]
+fn layers_source_only_unknown_refuses() {
+    // Without its row, the edge-sourcing `mid` module fails closed
+    // through the source arm alone (its target is known).
+    let root = stage_fixture("layers_guards");
+    let table_path = root.join("layers.toml");
+    let text = std::fs::read_to_string(&table_path).unwrap();
+    let shortened = text.replace("mid = \"low\"\n", "");
+    assert_ne!(text, shortened, "twin edit did not apply");
+    std::fs::write(&table_path, shortened).unwrap();
+    let table = layers::load_table(&table_path).unwrap();
+    let error = layers::upward_edges(&root.join("src"), &table).unwrap_err();
+    match &error {
+        ArchError::UnknownModule { modules } => assert_eq!(
+            modules,
+            &vec!["mid".to_owned()],
+            "unexpected unknown modules: {error:?}"
+        ),
+        other => panic!("expected UnknownModule, got {other:?}"),
+    }
+}
+
+#[test]
+fn layers_unknown_module_lists_once() {
+    // `process` is unknown as a source (its own file) and as a
+    // target (the discovery edge): the refusal still names it once.
     let root = stage_fixture("layers");
     let table_path = root.join("layers.toml");
     let text = std::fs::read_to_string(&table_path).unwrap();
@@ -287,6 +326,26 @@ fn layers_target_only_unknown_refuses() {
         ArchError::UnknownModule { modules } => assert_eq!(
             modules,
             &vec!["process".to_owned()],
+            "unexpected unknown modules: {error:?}"
+        ),
+        other => panic!("expected UnknownModule, got {other:?}"),
+    }
+}
+
+#[test]
+fn layers_target_only_unknown_refuses() {
+    // A target with no walked file fails closed through the target
+    // arm alone (every source file is known).
+    let root = stage_fixture("layers");
+    let discovery = root.join("src/discovery.rs");
+    let text = std::fs::read_to_string(&discovery).unwrap();
+    std::fs::write(&discovery, format!("{text}use crate::ghost::Thing;\n")).unwrap();
+    let table = layers::load_table(&root.join("layers.toml")).unwrap();
+    let error = layers::upward_edges(&root.join("src"), &table).unwrap_err();
+    match &error {
+        ArchError::UnknownModule { modules } => assert_eq!(
+            modules,
+            &vec!["ghost".to_owned()],
             "unexpected unknown modules: {error:?}"
         ),
         other => panic!("expected UnknownModule, got {other:?}"),

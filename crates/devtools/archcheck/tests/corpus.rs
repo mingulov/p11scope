@@ -75,6 +75,8 @@ edit_kinds! {
     EmptyExternDropped,
     ExternCrateRenamed,
     LoneModDecl,
+    BaseDeclNewFile,
+    FileDeleted,
     ModDeclAttr,
     ModVisChanged,
     MoveIntoExistingModule,
@@ -126,6 +128,8 @@ fn edit_kind_name(kind: EditKind) -> &'static str {
         EditKind::EmptyExternDropped => "EmptyExternDropped",
         EditKind::ExternCrateRenamed => "ExternCrateRenamed",
         EditKind::LoneModDecl => "LoneModDecl",
+        EditKind::BaseDeclNewFile => "BaseDeclNewFile",
+        EditKind::FileDeleted => "FileDeleted",
         EditKind::ModDeclAttr => "ModDeclAttr",
         EditKind::ModVisChanged => "ModVisChanged",
         EditKind::MoveIntoExistingModule => "MoveIntoExistingModule",
@@ -374,7 +378,7 @@ const CASES: &[Case] = &[
     },
     Case {
         kind: EditKind::MoveIntoExistingModule, name: "move-into-existing-module",
-        base: &[("parent.rs", "pub fn f() -> u32 {\n    1\n}\n"), ("child.rs", "pub fn g() -> u32 {\n    2\n}\n")],
+        base: &[("parent.rs", "mod child;\n\npub fn f() -> u32 {\n    1\n}\n"), ("child.rs", "pub fn g() -> u32 {\n    2\n}\n")],
         head: &[("parent.rs", "mod child;\n"), ("child.rs", "pub fn f() -> u32 {\n    1\n}\n\npub fn g() -> u32 {\n    2\n}\n")],
         files: &["parent.rs", "child.rs"], expect_move_only: false, must_mention: Some("fn f"), expect_unsupported: None,
     },
@@ -486,6 +490,18 @@ const CASES: &[Case] = &[
         head: &[("parent.rs", "extern \"C\" {}\n")],
         files: &["parent.rs"], expect_move_only: false, must_mention: Some("extern system"), expect_unsupported: None,
     },
+    Case {
+        kind: EditKind::BaseDeclNewFile, name: "base-decl-head-new-file",
+        base: &[("parent.rs", "mod child;\n")],
+        head: &[("parent.rs", "mod child;\n"), ("child.rs", "")],
+        files: &["parent.rs", "child.rs"], expect_move_only: false, must_mention: Some("child"), expect_unsupported: None,
+    },
+    Case {
+        kind: EditKind::FileDeleted, name: "file-deleted-head-missing",
+        base: &[("parent.rs", "pub fn f() -> u32 {\n    1\n}\n"), ("old.rs", "pub fn g() -> u32 {\n    2\n}\n")],
+        head: &[("parent.rs", "pub fn f() -> u32 {\n    1\n}\n")],
+        files: &["parent.rs", "old.rs"], expect_move_only: false, must_mention: Some("fn g"), expect_unsupported: None,
+    },
 ];
 
 static COUNTER: AtomicU64 = AtomicU64::new(0);
@@ -512,7 +528,7 @@ fn stage(case: &Case) -> PathBuf {
 fn corpus_covers_every_edit_kind() {
     // The macro keeps the enum and the list in lockstep; the length pin
     // documents the size and the per-kind loop below requires a case.
-    assert_eq!(ALL_KINDS.len(), 42, "update ALL_KINDS with the enum");
+    assert_eq!(ALL_KINDS.len(), 44, "update ALL_KINDS with the enum");
     let kinds: HashSet<EditKind> = ALL_KINDS.iter().copied().collect();
     assert_eq!(kinds.len(), ALL_KINDS.len(), "duplicate kind in ALL_KINDS");
     let names: HashSet<&str> = ALL_KINDS.iter().map(|kind| edit_kind_name(*kind)).collect();

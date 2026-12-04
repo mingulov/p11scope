@@ -122,7 +122,7 @@ MUTANTS = [
          replace="false",
          note="lenient iff the joined path exists under disk_base"),
     dict(id="T19", file="src/ra_tree.rs", target="ra_cases",
-         selector="ra_first_node_line_skips_leading_trivia",
+         selector="ra_fragment_kinddups_keep_own_lines",
          find="""ra_ap_hir::ModuleSource::SourceFile(_) => 0,
             _ => first_content_offset(&source.value.node()).unwrap_or(0),""",
          replace="""ra_ap_hir::ModuleSource::SourceFile(_) => {
@@ -139,8 +139,8 @@ MUTANTS = [
             module.definition_source(db).value,
             ra_ap_hir::ModuleSource::SourceFile(_)""",
          note="file-module classification (out-of-line/root vs inline)"),
-    dict(id="T21", file="src/ra_tree.rs", target="stage",
-         selector="stage_block_declaration_stays_unlinked",
+    dict(id="T21", file="src/ra_tree.rs", target="ra_cases",
+         selector="ra_three_fragments_and_inline_macro_use_list",
          find="is_block: module.nearest_non_block_module(db) != module,",
          replace="is_block: module.nearest_non_block_module(db) == module,",
          note="block-module attribution"),
@@ -149,15 +149,15 @@ MUTANTS = [
          find="if current.visibility(db) != ra_ap_hir::Visibility::Public {",
          replace="if current.visibility(db) == ra_ap_hir::Visibility::Public {",
          note="public chain breaks at the first non-pub module"),
-    dict(id="T23", file="src/ra_tree.rs", target="stage",
-         selector="stage_include_fragments_home_to_including_module",
+    dict(id="T23", file="src/ra_tree.rs", target="ra_cases",
+         selector="ra_import_only_fragment_lists",
          find="if !listed {",
          replace="if listed {",
          note="only item-position includes home fragments"),
     dict(id="T24", file="src/ra_tree.rs", target="ra_cases",
          selector="ra_raw_string_include_lists",
          find="text.value().ok().map(|value| value.into_owned())",
-         replace="Some(literal.text().trim_matches('\"').to_owned())",
+         replace="Some(text.syntax().text().to_string().trim_matches('\"').to_owned())",
          note="literal unescaped exactly as rust-analyzer reads it"),
     dict(id="T25", file="src/ra_tree.rs", target="ra_cases",
          selector="ra_aliased_include_refuses",
@@ -174,7 +174,7 @@ MUTANTS = [
          replace="            syn::UseTree::Group(_) => {}",
          note="grouped renames recurse into every branch"),
     dict(id="T27", file="src/ra_tree.rs", target="ra_cases",
-         selector="ra_first_node_line_skips_leading_trivia",
+         selector="ra_macro_module_in_fragment_has_no_site",
          find="""if !kind.is_trivia() {
                 return true;
             }""",
@@ -187,10 +187,8 @@ MUTANTS = [
          note="one entry per distinct module path"),
     dict(id="T29", file="src/ra_tree.rs", target="stage",
          selector="stage_flat_declaration_links",
-         find="""            Some(display_path) => display.insert(id, display_path.clone()),
-            None => display.insert(id, PathBuf::from(&file.path)),""",
-         replace="""            Some(display_path) => display.insert(id, PathBuf::from(&file.path)),
-            None => display.insert(id, display_path.clone()),""",
+         find="            Some(display_path) => display.insert(id, display_path.clone()),",
+         replace="            Some(display_path) => display.insert(id, PathBuf::from(&file.path)),",
          note="staged aliases display as the file they stand in for"),
     dict(id="T30", file="src/ra_tree.rs", target="ra_cargo",
          selector="ra_cargo_self_host_lists_lib_items",
@@ -198,7 +196,7 @@ MUTANTS = [
          replace='} else if kind.is_file() && path.extension().is_some_and(|ext| ext == "xr") {',
          note="only *.rs files join the crate graph"),
     dict(id="T31", file="src/ra_tree.rs", target="ra_cases",
-         selector="ra_path_escape_lists",
+         selector="ra_symlink_escape_lists",
          find="for _ in 0..16 {",
          replace="for _ in 0..0 {",
          note="escape fixpoint loads out-of-walk path/include targets"),
@@ -212,33 +210,29 @@ MUTANTS = [
          find="features.extend(crate::ra_cfg::features_in_source(&text));",
          replace="",
          note="feature union across all files feeds memory_cfg"),
-    dict(id="T34", file="src/ra_tree.rs", target="stage",
-         selector="stage_dots_path_prefers_strict",
+    dict(id="T34", file="src/ra_tree.rs", target="lib",
+         selector="ra_tree::tests::display_key_keeps_parent_segments",
          find='std::path::Component::ParentDir => Some("..".to_owned()),',
          replace="std::path::Component::ParentDir => None,",
          note=".. segments kept, display keys stay injective"),
     dict(id="T35", file="src/ra_tree.rs", target="ra_cases",
-         selector="ra_path_escape_lists",
+         selector="ra_symlink_escape_lists",
          find='if attr.path().is_ident("path")',
          replace='if attr.path().is_ident("path_x")',
          note="#[path] values are escape targets"),
     dict(id="T36", file="src/ra_tree.rs", target="ra_cases",
-         selector="ra_cfg_attr_path_resolves",
+         selector="ra_symlink_escape_lists",
          find='if attr.path().is_ident("cfg_attr") {',
          replace='if attr.path().is_ident("cfg_attr_x") {',
          note="conditional #[path] inside cfg_attr is an escape target"),
     dict(id="T37", file="src/ra_tree.rs", target="ra_cases",
-         selector="ra_cfg_attr_path_resolves",
+         selector="ra_symlink_escape_lists",
          find="""                for item in &items {
                     out.extend(attr_strings(item));
                 }""",
          replace="",
          note="recurse into cfg_attr payloads to find path strings"),
-    dict(id="T38", file="src/ra_tree.rs", target="ra_cargo",
-         selector="ra_cargo_self_host_lists_lib_items",
-         find=".find(|c| c.root_file == root_file)",
-         replace=".find(|c| c.root_file != root_file)",
-         note="consumers select their crate by root file"),
+
     # ---- G: ra_cfg inclusion ----
     dict(id="G1", file="src/ra_cfg.rs", target="ra_cfg",
          selector="ra_parse_print_cfg_atom_covers_forms",
@@ -252,8 +246,8 @@ MUTANTS = [
          find="None => Some(CfgAtom::Flag(Symbol::intern(line))),",
          replace="None => None,",
          note="bare names become flag atoms"),
-    dict(id="G3", file="src/ra_cfg.rs", target="ra_cfg",
-         selector="ra_parse_print_cfg_atom_covers_forms",
+    dict(id="G3", file="src/ra_cfg.rs", target="lib",
+         selector="ra_cfg::tests::print_cfg_values_unquote_exactly",
          find="let value = quoted.trim().trim_matches('\"');",
          replace="let value = quoted.trim();",
          note="value quotes never leak into the atom"),
@@ -340,17 +334,17 @@ MUTANTS = [
          replace='if !crate_root.join("Cargo.toml").is_file() {',
          note="manifested directories load via cargo metadata"),
     dict(id="A6", file="src/api.rs", target="ra_cases",
-         selector="ra_bin_prefers_lib_root",
+         selector="ra_cargo_bin_prefers_lib_root",
          find='for candidate in ["src/lib.rs", "src/main.rs"] {',
          replace='for candidate in ["src/main.rs", "src/lib.rs"] {',
          note="with both roots present the library wins"),
     dict(id="A7", file="src/api.rs", target="ra_cases",
-         selector="ra_bin_prefers_lib_root",
+         selector="ra_cargo_bin_prefers_lib_root",
          find="if same_file(&found_root_display(&inventory, found), &joined) {",
          replace="if !same_file(&found_root_display(&inventory, found), &joined) {",
          note="the cargo crate whose root matches is selected"),
     dict(id="A8", file="src/api.rs", target="ra_cases",
-         selector="ra_bin_prefers_lib_root",
+         selector="ra_cargo_bin_prefers_lib_root",
          find="""if selected.is_some() {
                 break;
             }""",
@@ -359,7 +353,7 @@ MUTANTS = [
             }""",
          note="first candidate hit wins, later ignored"),
     dict(id="A9", file="src/api.rs", target="ra_cases",
-         selector="ra_bin_prefers_lib_root",
+         selector="ra_cargo_bin_prefers_lib_root",
          find="let Some(krate) = selected else {",
          replace="let Some(krate) = None else {",
          note="no lib/main among cargo crates is a Usage refusal"),
@@ -398,7 +392,7 @@ MUTANTS = [
     dict(id="A16", file="src/api.rs", target="api",
          selector="api_lists_public_items_with_signatures",
          find="let Some((kind, name)) = self.def_kind_name(def) else {",
-         replace="let Some((kind, name)) = None else {",
+         replace="let Some((kind, name)): Option<(&'static str, String)> = None else {",
          note="modules/variants/macros skipped, walk owns them"),
     dict(id="A17", file="src/api.rs", target="api",
          selector="api_lists_public_items_with_signatures",
@@ -471,19 +465,6 @@ MUTANTS = [
          find="pass.file = self.loaded.display(file).display().to_string();",
          replace="pass.file = String::new();",
          note="each visited file rows carry their own display file"),
-    dict(id="A33", file="src/api.rs", target="api",
-         selector="api_lists_public_items_with_signatures",
-         find="""            ModuleDef::Module(_)
-            | ModuleDef::EnumVariant(_)
-            | ModuleDef::Macro(_)
-            | ModuleDef::BuiltinType(_) => None,
-            ModuleDef::Function(function) => Some(("fn", self.name(&function.name(db)))),""",
-         replace="""            ModuleDef::Module(_)
-            | ModuleDef::EnumVariant(_)
-            | ModuleDef::Macro(_)
-            | ModuleDef::BuiltinType(_) => Some(("x", "y".to_owned())),
-            ModuleDef::Function(function) => Some(("fn", self.name(&function.name(db)))),""",
-         note="modules/variants/macros/builtins never list as decls"),
     # ---- D: api signature identity ----
     dict(id="D1", file="src/api.rs", target="api",
          selector="api_renders_qualifiers_comments_and_side_pass_items",
@@ -568,7 +549,7 @@ MUTANTS = [
     dict(id="B13", file="src/api.rs", target="ra_cases",
          selector="ra_glob_reexports_expand",
          find="_ => (module, segments),",
-         replace="_ => (module, &[]),",
+         replace="_ => (module, &segments[..0]),",
          note="plain paths resolve from the importing module"),
     dict(id="B14", file="src/api.rs", target="ra_cases",
          selector="ra_glob_reexports_expand",
@@ -782,8 +763,8 @@ MUTANTS = [
         }""",
          note="supplements run after glob expansion, never before"),
     # ---- P: api fragment positioning ----
-    dict(id="P1", file="src/api.rs", target="api",
-         selector="api_lists_public_items_with_signatures",
+    dict(id="P1", file="src/api.rs", target="ra_cases",
+         selector="ra_include_api_lists_fragment_positions",
          find="""if line != 0 {
             return Some((file, line));
         }""",
@@ -803,7 +784,7 @@ MUTANTS = [
     dict(id="P3", file="src/api.rs", target="ra_cases",
          selector="ra_include_api_lists_fragment_positions",
          find="let homes = self.homes.get(display)?;",
-         replace="let homes = self.homes.get(display).and_then(|_| None)?;",
+         replace="let homes = self.homes.get(display).filter(|homes| homes.is_empty() && !homes.is_empty())?;",
          note="fragments without a home fall back to call site"),
     dict(id="P4", file="src/api.rs", target="ra_cases",
          selector="ra_include_api_lists_fragment_positions",
@@ -937,11 +918,17 @@ MUTANTS = [
          note="first sorted file wins module-path collisions"),
     dict(id="X10", file="src/excerpt.rs", target="stage",
          selector="stage_inline_module_does_not_capture_file",
-         find="""            stack.pop();
+         find="""        if let Some((_, content)) = &decl.content {
+            stack.push(name);
+            collect_decls(content, rel, lines, stack, texts, edges);
+            stack.pop();
             continue;
         }
         let path_attr = direct_path_value(decl);""",
-         replace="""            stack.pop();
+         replace="""        if let Some((_, content)) = &decl.content {
+            stack.push(name.clone());
+            collect_decls(content, rel, lines, stack, texts, edges);
+            stack.pop();
         }
         let path_attr = direct_path_value(decl);""",
          note="inline modules recurse and never link files"),
@@ -1127,18 +1114,13 @@ MUTANTS = [
             sanitize_module_stem(rel),
         ));""",
          note="numeric suffix per root keeps stems distinct"),
-    dict(id="X36", file="src/excerpt.rs", target="stage",
-         selector="stage_nested_declaration_links",
-         find="if edge.stack.is_empty() {",
-         replace="if true {",
-         note="nested probes use ownership plus stack"),
     dict(id="X37", file="src/excerpt.rs", target="stage",
          selector="stage_nested_declaration_links",
          find='value.split(\'/\').any(|segment| segment == "..")',
          replace='value.split(\'/\').all(|segment| segment == "..")',
          note="backout detection is whole-segment .. only"),
     dict(id="X38", file="src/excerpt.rs", target="stage",
-         selector="stage_two_declarations_link",
+         selector="stage_flat_declaration_links",
          find="""    if dir.is_empty() {
         segment.to_owned()
     } else {
@@ -1165,11 +1147,7 @@ MUTANTS = [
     };""",
          replace="    let from: Vec<&str> = from_dir.split('/').collect();",
          note="top-level probes emit direct paths"),
-    dict(id="X42", file="src/excerpt.rs", target="stage",
-         selector="stage_strict_beats_basename",
-         find="while common < from.len() && common < to.len() && from[common] == to[common]",
-         replace="while common < from.len() && common < to.len() && from[common] != to[common]",
-         note="common-prefix elision in relative keys"),
+
     dict(id="X43", file="src/excerpt.rs", target="lib",
          selector="excerpt::tests::sanitize_module_stem_guards_keywords_digits_and_separators",
          find='.unwrap_or_else(|| "root".to_owned());',
@@ -1186,7 +1164,7 @@ MUTANTS = [
          replace="if out.is_empty()",
          note="leading digits guarded in module idents"),
     dict(id="X46", file="src/excerpt.rs", target="stage",
-         selector="stage_multibyte_prefix_links",
+         selector="stage_multiline_top_level_fixup_positions",
          find="if byte == b'\\n' {",
          replace="if byte == b'\\r' {",
          note="line starts counted at newlines"),
@@ -1202,12 +1180,12 @@ MUTANTS = [
          replace="match None::<Vec<String>> {",
          note="RA attribution preferred over file-layout fallback"),
     dict(id="Y3", file="src/layers.rs", target="layers",
-         selector="layers_counts_upward_edges_per_module_pair",
+         selector="layers_root_file_has_no_layer_to_climb",
          find='let Some(from_top) = module.split("::").next().filter(|top| !top.is_empty()) else {',
          replace='let Some(from_top) = module.split("::").next() else {',
          note="the crate root has no layer to climb from"),
     dict(id="Y4", file="src/layers.rs", target="layers",
-         selector="layers_unknown_module_is_an_error",
+         selector="layers_source_only_unknown_refuses",
          find="""None => {
                 unknown.insert(from_top.to_owned());
                 continue;
@@ -1377,7 +1355,7 @@ MUTANTS = [
          replace="if false {",
          note="empty --files is Usage, never vacuous move-only"),
     dict(id="VC2", file="src/moves.rs", target="moves",
-         selector="moves_accepts_unclean_file_spellings",
+         selector="moves_accepts_spellings_with_missing_intermediate_dirs",
          find="let cleaned: Vec<PathBuf> = files.iter().map(|file| crate::clean_path(file)).collect();",
          replace="let cleaned: Vec<PathBuf> = files.iter().map(|file| file.clone()).collect();",
          note="staging keys use cleaned paths, raw kept for display"),
@@ -1426,23 +1404,6 @@ MUTANTS = [
                 &base_tree,
                 None,""",
          note="base side collects only its own files"),
-    dict(id="VC7b", file="src/moves.rs", target="corpus",
-         selector="corpus_verdicts_match",
-         find="""        if in_base {
-            collect_file(
-                &join(base, file),
-                file,
-                &rel,
-                &base_tree,
-                None,""",
-         replace="""        if in_base {
-            collect_file(
-                &join(base, file),
-                file,
-                &rel,
-                &base_tree,
-                Some(&head_only),""",
-         note="base side never allowlists recipe modules"),
     dict(id="VC8", file="src/moves.rs", target="corpus",
          selector="corpus_verdicts_match",
          find="Some(&head_only),",
@@ -1467,8 +1428,8 @@ MUTANTS = [
          find="if kept.is_empty() && !other_side {",
          replace="if kept.is_empty() && other_side {",
          note="one-sided empty inner entries skipped, both kept"),
-    dict(id="VC15", file="src/moves.rs", target="corpus",
-         selector="corpus_verdicts_match",
+    dict(id="VC15", file="src/moves.rs", target="moves",
+         selector="moves_compares_existing_module_declarations",
          find="&& new.contains(target)",
          replace="&& true",
          note="recipe creations resolve to head-new compared files"),
@@ -1588,7 +1549,7 @@ MUTANTS = [
          note="verbatim items compare token streams"),
     # ---- triage round 2 ----
     dict(id="T40", file="src/ra_tree.rs", target="ra_cases",
-         selector="ra_path_escape_lists",
+         selector="ra_symlink_escape_lists",
          find="                            .join(value.value()),",
          replace="                            .join(\"\"),",
          note="escape targets use the parsed path value"),
@@ -1613,7 +1574,7 @@ MUTANTS = [
             | std::path::Component::Prefix(_) => Some("anchor".to_owned()),""",
          note="anchors drop out of display keys"),
     dict(id="T43", file="src/ra_tree.rs", target="ra_cases",
-         selector="ra_include_escape_lists",
+         selector="ra_symlink_escape_lists",
          find="            if node.path.is_ident(\"include\")",
          replace="            if node.path.is_ident(\"include_str\")",
          note="include! targets are escape fixpoint roots"),
@@ -1629,7 +1590,7 @@ MUTANTS = [
     dict(id="A34", file="src/api.rs", target="ra_cases",
          selector="ra_impl_for_reference_names_inner",
          find="            Some(inner) => simple_type_name(&inner),",
-         replace="            Some(inner) => node_text(inner.syntax()),",
+         replace="            Some(inner) => node_text(ty.syntax()),",
          note="reference self types name the inner type"),
     dict(id="B10", file="src/api.rs", target="ra_cases",
          selector="ra_glob_macro_lists_lenient",
@@ -1771,18 +1732,6 @@ MUTANTS = [
             }
         }""",
          note="every group branch records its leaves"),
-    dict(id="Y43e", file="src/layers.rs", target="layers",
-         selector="layers_counts_upward_edges_per_module_pair",
-         find="""        syn::UseTree::Path(path) => {
-            prefix.push(path.ident.to_string());
-            collect_leaves(&path.tree, prefix, out);
-            prefix.pop();
-        }""",
-         replace="""        syn::UseTree::Path(path) => {
-            prefix.push(path.ident.to_string());
-            collect_leaves(&path.tree, prefix, out);
-        }""",
-         note="path prefixes pop after their subtree"),
     dict(id="Z4", file="src/layers.rs", target="layers",
          selector="layers_syntax_error_is_typed",
          find="""        let parsed = syn::parse_file(&text)
@@ -1857,12 +1806,6 @@ MUTANTS = [
          find="            let negative = if polarity.is_some() { \"!\" } else { \"\" };",
          replace="            let negative = if false { \"!\" } else { \"\" };",
          note="negative impls mark their polarity"),
-    dict(id="VR3", file="src/moves.rs", target="moves",
-         selector="moves_malformed_file_is_a_parse_error",
-         find="""    let file = syn::parse_file(&text)
-        .map_err(|error| ArchError::parse(path.display().to_string(), error))?;""",
-         replace="    let file = syn::parse_file(&text).unwrap_or(syn::parse_str(\"\").unwrap());",
-         note="unparseable compared files refuse"),
     dict(id="VR9a", file="src/moves.rs", target="lib",
          selector="moves::tests::verbatim_arms_compare_token_streams",
          find="""                syn::ImplItem::Verbatim(tokens) => {

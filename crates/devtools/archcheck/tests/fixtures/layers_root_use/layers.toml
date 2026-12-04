@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+# Fixture layer table (layers_root_file_has_no_layer_to_climb).
+schema = "p11scope-layers/1"
+layers = ["low", "high"]
+
+[modules]
+mid = "low"
+sub = "high"

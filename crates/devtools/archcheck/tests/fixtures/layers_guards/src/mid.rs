@@ -7,6 +7,7 @@
 use super::super::ghost::Thing;
 use crate::other::super::Widget;
 use self::sub::Thing;
+use crate::sub::Thing;
 
 pub fn run() -> u32 {
     let _ = super::super::ghost::f();

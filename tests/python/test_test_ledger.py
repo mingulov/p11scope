@@ -15,7 +15,9 @@ Run: python3 -I tests/python/test_test_ledger.py -v
 """
 
 import json
+import os
 import runpy
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -45,7 +47,7 @@ def load_script():
     return runpy.run_path(str(SCRIPT))
 
 
-def make_ledger(entries, commit="abc123"):
+def make_ledger(entries, commit="abc123", dirty=False, dirty_files=None):
     """entries: list of (target, name, ignored)."""
     targets = {}
     for target, name, ignored in entries:
@@ -53,6 +55,8 @@ def make_ledger(entries, commit="abc123"):
     return {
         "schema": LEDGER_SCHEMA,
         "commit": commit,
+        "dirty": dirty,
+        "dirty_files": [] if dirty_files is None else dirty_files,
         "targets": targets,
     }
 
@@ -84,8 +88,11 @@ def run_compare(base, head, rename_map=None, removed=None):
         proc = subprocess.run(
             argv, capture_output=True, text=True, cwd=str(ROOT))
         try:
-            verdict = json.loads(proc.stdout) if proc.stdout.strip() else {}
-        except json.JSONDecodeError:
+            strict = load_script()["strict_loads"]
+            verdict = strict(proc.stdout, "compare verdict") \
+                if proc.stdout.strip() else {}
+        except Exception:
+            # Unparseable verdict: keep the raw output for the assertion.
             verdict = {"_raw_stdout": proc.stdout, "_stderr": proc.stderr}
         return proc.returncode, verdict
 
@@ -260,7 +267,7 @@ class CompareTests(unittest.TestCase):
 
     def test_removed_accepts_exactly(self):
         base = make_ledger([("pkg::lib", "a::gone", False)])
-        head = {"schema": LEDGER_SCHEMA, "commit": "x",
+        head = {"schema": LEDGER_SCHEMA, "commit": "x", "dirty": False, "dirty_files": [],
                 "targets": {"pkg::lib": []}}
         rc, verdict = run_compare(base, head, removed="pkg::lib\ta::gone\n")
         self.assertEqual(rc, 0, verdict)
@@ -288,7 +295,7 @@ class CompareTests(unittest.TestCase):
             ("t1", "same::test", False),
             ("t2", "same::test", False),
         ])
-        head = {"schema": LEDGER_SCHEMA, "commit": "x",
+        head = {"schema": LEDGER_SCHEMA, "commit": "x", "dirty": False, "dirty_files": [],
                 "targets": {"t1": [{"name": "same::test", "ignored": False}],
                             "t2": []}}
         rc, verdict = run_compare(base, head, removed="t1\tsame::test\n")
@@ -305,7 +312,7 @@ class CompareTests(unittest.TestCase):
             ("t1", "same::test", False),
             ("t2", "same::test", False),
         ])
-        head = {"schema": LEDGER_SCHEMA, "commit": "x",
+        head = {"schema": LEDGER_SCHEMA, "commit": "x", "dirty": False, "dirty_files": [],
                 "targets": {"t1": [], "t2": []}}
         one = run_compare(base, head, removed="t1\tsame::test\n")
         self.assertNotEqual(one[0], 0, one[1])
@@ -349,7 +356,7 @@ class CompareTests(unittest.TestCase):
         self.assertEqual(len(verdict.get("ignored_changed")), 2)
 
     def test_lost_empty_target_fails(self):
-        base = {"schema": LEDGER_SCHEMA, "commit": "x",
+        base = {"schema": LEDGER_SCHEMA, "commit": "x", "dirty": False, "dirty_files": [],
                 "targets": {"t-empty": []}}
         head = make_ledger([])
         rc, verdict = run_compare(base, head)
@@ -358,7 +365,7 @@ class CompareTests(unittest.TestCase):
 
     def test_new_target_fails(self):
         base = make_ledger([])
-        head = {"schema": LEDGER_SCHEMA, "commit": "x",
+        head = {"schema": LEDGER_SCHEMA, "commit": "x", "dirty": False, "dirty_files": [],
                 "targets": {"t-new": []}}
         rc, verdict = run_compare(base, head)
         self.assertNotEqual(rc, 0)
@@ -383,6 +390,224 @@ class ScriptPresenceTests(unittest.TestCase):
         self.assertTrue(SCRIPT.is_file(), f"{SCRIPT} does not exist")
         first = SCRIPT.read_text(encoding="utf-8").splitlines()[0]
         self.assertEqual(first, "# SPDX-License-Identifier: GPL-3.0-or-later")
+
+
+def run_compare_raw(base_text, head_text, rename_text=None):
+    """Compare with raw file bytes (for duplicate-key fixtures)."""
+    with tempfile.TemporaryDirectory() as tmp:
+        tmpdir = Path(tmp)
+        base_path = tmpdir / "base.json"
+        head_path = tmpdir / "head.json"
+        base_path.write_text(base_text, encoding="utf-8")
+        head_path.write_text(head_text, encoding="utf-8")
+        argv = [sys.executable, "-I", str(SCRIPT), "compare",
+               "--base", str(base_path), "--head", str(head_path)]
+        if rename_text is not None:
+            map_path = tmpdir / "rename.json"
+            map_path.write_text(rename_text, encoding="utf-8")
+            argv += ["--rename-map", str(map_path)]
+        proc = subprocess.run(
+            argv, capture_output=True, text=True, cwd=str(ROOT))
+        try:
+            strict = load_script()["strict_loads"]
+            verdict = strict(proc.stdout, "compare verdict") \
+                if proc.stdout.strip() else {}
+        except Exception:
+            verdict = {"_raw_stdout": proc.stdout, "_stderr": proc.stderr}
+        return proc.returncode, verdict
+
+
+class StrictJsonTests(unittest.TestCase):
+    def test_duplicate_target_key_is_refused(self):
+        base = ('{"schema": "p11scope-test-ledger/1", "commit": "x", '
+                '"dirty": false, "dirty_files": [], "targets": '
+                '{"t": [{"name": "a::gone", "ignored": false}], "t": []}}')
+        head = ('{"schema": "p11scope-test-ledger/1", "commit": "x", '
+                '"dirty": false, "dirty_files": [], "targets": {"t": []}}')
+        rc, verdict = run_compare_raw(base, head)
+        self.assertNotEqual(rc, 0, verdict)
+        self.assertIn("error", verdict)
+        self.assertIn("duplicate key", json.dumps(verdict))
+
+    def test_duplicate_row_key_is_refused(self):
+        base = ('{"schema": "p11scope-test-ledger/1", "commit": "x", '
+                '"dirty": false, "dirty_files": [], "targets": {"t": ['
+                '{"name": "a::t1", "ignored": true, "ignored": false}]}}')
+        head = ('{"schema": "p11scope-test-ledger/1", "commit": "x", '
+                '"dirty": false, "dirty_files": [], "targets": {"t": ['
+                '{"name": "a::t1", "ignored": false}]}}')
+        rc, verdict = run_compare_raw(base, head)
+        self.assertNotEqual(rc, 0, verdict)
+        self.assertIn("error", verdict)
+
+    def test_duplicate_rename_key_is_refused(self):
+        base = make_ledger([])
+        head = make_ledger([])
+        with tempfile.TemporaryDirectory() as tmp:
+            tmpdir = Path(tmp)
+            base_path = tmpdir / "base.json"
+            head_path = tmpdir / "head.json"
+            write_json(base_path, base)
+            write_json(head_path, head)
+            map_path = tmpdir / "rename.json"
+            map_path.write_text(
+                '{"schema": "p11scope-rename-map/1", '
+                '"ledger_renames": [], "ledger_renames": []}',
+                encoding="utf-8")
+            proc = subprocess.run(
+                [sys.executable, "-I", str(SCRIPT), "compare",
+                 "--base", str(base_path), "--head", str(head_path),
+                 "--rename-map", str(map_path)],
+                capture_output=True, text=True, cwd=str(ROOT))
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn("duplicate key", proc.stdout)
+
+    def test_no_unhooked_json_loads(self):
+        """AST guard: every json.loads/load in this lane passes
+        object_pairs_hook. json.dumps needs none."""
+        import ast
+        for path in (SCRIPT, Path(__file__)):
+            tree = ast.parse(
+                Path(path).read_text(encoding="utf-8"), filename=str(path))
+            for node in ast.walk(tree):
+                if not isinstance(node, ast.Call):
+                    continue
+                func = node.func
+                if not (isinstance(func, ast.Attribute)
+                        and isinstance(func.value, ast.Name)
+                        and func.value.id == "json"
+                        and func.attr in ("loads", "load")):
+                    continue
+                hooks = [kw for kw in node.keywords
+                         if kw.arg == "object_pairs_hook"]
+                self.assertEqual(
+                    len(hooks), 1,
+                    f"{path}:{node.lineno}: json.{func.attr} without "
+                    "object_pairs_hook")
+
+
+def make_git_repo():
+    """A temp dir with git init + identity; caller cleans up."""
+    tmpdir = Path(tempfile.mkdtemp())
+    env = {"GIT_CONFIG_NOSYSTEM": "1", "HOME": str(tmpdir)}
+    subprocess.run(["git", "init", "-q"], cwd=tmpdir, check=True, env={
+        **dict(os.environ), **env})
+    subprocess.run(["git", "config", "user.email", "t@t"],
+                   cwd=tmpdir, check=True)
+    subprocess.run(["git", "config", "user.name", "t"], cwd=tmpdir, check=True)
+    subprocess.run(["git", "config", "commit.gpgsign", "false"],
+                   cwd=tmpdir, check=True)
+    return tmpdir
+
+
+class ProvenanceTests(unittest.TestCase):
+    def test_clean_tree_reports_no_dirt(self):
+        mod = load_script()
+        tmpdir = make_git_repo()
+        try:
+            (tmpdir / "f.txt").write_text("x", encoding="utf-8")
+            subprocess.run(["git", "add", "f.txt"], cwd=tmpdir, check=True)
+            subprocess.run(["git", "commit", "-qm", "x"], cwd=tmpdir, check=True)
+            old = Path.cwd()
+            try:
+                os.chdir(tmpdir)
+                head, _top, dirty = mod["git_worktree_status"]()
+            finally:
+                os.chdir(old)
+            self.assertEqual(len(head), 40)
+            self.assertEqual(dirty, [])
+        finally:
+            shutil.rmtree(tmpdir, ignore_errors=True)
+
+    def test_modified_tracked_file_is_dirt(self):
+        mod = load_script()
+        tmpdir = make_git_repo()
+        try:
+            (tmpdir / "f.txt").write_text("x", encoding="utf-8")
+            subprocess.run(["git", "add", "f.txt"], cwd=tmpdir, check=True)
+            subprocess.run(["git", "commit", "-qm", "x"], cwd=tmpdir, check=True)
+            (tmpdir / "f.txt").write_text("y", encoding="utf-8")
+            old = Path.cwd()
+            try:
+                os.chdir(tmpdir)
+                _head, _top, dirty = mod["git_worktree_status"]()
+            finally:
+                os.chdir(old)
+            self.assertEqual(len(dirty), 1)
+            self.assertIn("f.txt", dirty[0])
+            with self.assertRaises(mod["LedgerError"]):
+                mod["refuse_dirty"](dirty, False, "before building")
+        finally:
+            shutil.rmtree(tmpdir, ignore_errors=True)
+
+    def test_untracked_file_is_dirt(self):
+        mod = load_script()
+        tmpdir = make_git_repo()
+        try:
+            (tmpdir / "f.txt").write_text("x", encoding="utf-8")
+            subprocess.run(["git", "add", "f.txt"], cwd=tmpdir, check=True)
+            subprocess.run(["git", "commit", "-qm", "x"], cwd=tmpdir, check=True)
+            (tmpdir / "new_test.rs").write_text("x", encoding="utf-8")
+            old = Path.cwd()
+            try:
+                os.chdir(tmpdir)
+                _head, _top, dirty = mod["git_worktree_status"]()
+            finally:
+                os.chdir(old)
+            self.assertEqual(len(dirty), 1)
+            self.assertIn("new_test.rs", dirty[0])
+        finally:
+            shutil.rmtree(tmpdir, ignore_errors=True)
+
+    def test_dirty_base_is_refused(self):
+        base = make_ledger([], dirty=True, dirty_files=[" M f.txt"])
+        head = make_ledger([])
+        rc, verdict = run_compare(base, head)
+        self.assertNotEqual(rc, 0, verdict)
+        self.assertIn("error", verdict)
+
+    def test_dirty_head_is_allowed(self):
+        base = make_ledger([])
+        head = make_ledger([], dirty=True, dirty_files=["?? new.rs"])
+        rc, verdict = run_compare(base, head)
+        self.assertEqual(rc, 0, verdict)
+
+    def test_missing_provenance_is_refused(self):
+        base = {"schema": LEDGER_SCHEMA, "commit": "x", "targets": {}}
+        head = make_ledger([])
+        rc, verdict = run_compare(base, head)
+        self.assertNotEqual(rc, 0, verdict)
+        self.assertIn("error", verdict)
+
+
+class MetadataTests(unittest.TestCase):
+    def test_package_names_come_from_tables(self):
+        mod = load_script()
+        text = ('{"packages": ['
+                '{"id": "path+file:///r#p11scope@0.7.2", "name": "p11scope"},'
+                '{"id": "path+file:///r/crates/x#x@0.0.0", "name": "x"}]}')
+        names = mod["package_names_from_metadata"](text)
+        self.assertEqual(names, {
+            "path+file:///r#p11scope@0.7.2": "p11scope",
+            "path+file:///r/crates/x#x@0.0.0": "x"})
+
+    def test_unknown_package_id_is_refused(self):
+        mod = load_script()
+        line = ('{"reason": "compiler-artifact", "package_id": "nope", '
+                '"target": {"kind": ["lib"], "name": "q"}, '
+                '"profile": {"test": true}, "executable": "/bin/false"}')
+        with self.assertRaises(mod["LedgerError"]):
+            mod["executables_from_json"](line, {})
+
+    def test_executables_resolve_through_map(self):
+        mod = load_script()
+        line = ('{"reason": "compiler-artifact", '
+                '"package_id": "path+file:///r#p11scope@0.7.2", '
+                '"target": {"kind": ["test"], "name": "suite"}, '
+                '"profile": {"test": true}, "executable": "/exe"}')
+        found = mod["executables_from_json"](
+            line, {"path+file:///r#p11scope@0.7.2": "p11scope"})
+        self.assertEqual(found, [("p11scope", "p11scope::suite", "/exe")])
 
 
 if __name__ == "__main__":

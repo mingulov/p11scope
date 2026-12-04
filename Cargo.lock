@@ -601,6 +601,7 @@ dependencies = [
  "flate2",
  "jsonschema",
  "libc",
+ "object",
  "p11scope-bpf-multi",
  "p11scope-discover",
  "p11scope-ebpf-common",
@@ -612,6 +613,7 @@ dependencies = [
  "sha2",
  "signal-hook",
  "tempfile",
+ "toml",
  "unicode-width",
 ]
 

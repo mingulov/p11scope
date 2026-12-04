@@ -19,10 +19,14 @@ empty. Target inventory (including empty targets) is compared strictly;
 there is no flag to accept a removed target.
 
 Ledger schema p11scope-test-ledger/1:
-  {"schema": ..., "commit": ..., "collected_at": ...,
+  {"schema": ..., "commit": ..., "dirty": bool, "dirty_files": [...],
+   "collected_at": ...,
    "targets": {"<package>::<target>": [{"name": ..., "ignored": bool}, ...]}}
 Target ids: "<pkg>::lib" for the library unittests, "<pkg>::<name>" for an
 integration test, "<pkg>::bin:<name>" for a binary's unittests.
+collect refuses a dirty worktree (or a HEAD that moves mid-build)
+unless --allow-dirty records the dirt explicitly; compare refuses a
+dirty base. All JSON parsing rejects duplicate keys at every level.
 
 Rename map: the shared architecture/rename-map.json, schema
 p11scope-rename-map/1 (owned jointly with the mover: its "files",
@@ -43,7 +47,7 @@ equal the missing set (no extra entries). Bare names are rejected.
 Usage:
   python3 -I scripts/dev/test-ledger.py collect --output LEDGER [--target-dir DIR]
       [--cargo PATH] [--cargo-arg ARG]... [--features F] [--no-default-features]
-      [--target TRIPLE] [--package PKG]...
+      [--target TRIPLE] [--package PKG]... [--allow-dirty]
   python3 -I scripts/dev/test-ledger.py compare --base BASE --head HEAD
       [--rename-map MAP] [--removed FILE]
 """
@@ -63,6 +67,26 @@ RENAME_ROW_KEYS = ("target", "old_name", "new_target", "new_name")
 
 class LedgerError(Exception):
     """Typed failure: the message is the verdict's "error" field."""
+
+
+def _reject_duplicates(pairs):
+    """object_pairs_hook: duplicate keys are a typed failure, everywhere."""
+    obj = {}
+    for key, value in pairs:
+        if key in obj:
+            raise ValueError(f"duplicate key {key!r}")
+        obj[key] = value
+    return obj
+
+
+def strict_loads(text, what):
+    """Parse JSON, refusing duplicate keys at every nesting level."""
+    try:
+        return json.loads(text, object_pairs_hook=_reject_duplicates)
+    except json.JSONDecodeError as exc:
+        raise LedgerError(f"{what} is not valid JSON: {exc}") from exc
+    except ValueError as exc:
+        raise LedgerError(f"{what}: {exc}") from exc
 
 
 def parse_terse_list(text):
@@ -111,13 +135,42 @@ def target_id(package, target):
     return f"{package}::{kind}:{name}"
 
 
-def package_name(package_id):
-    """Crate name from a cargo package id ("...#<name>@<version>")."""
-    fragment = package_id.rsplit("#", 1)[-1]
-    name, sep, _version = fragment.partition("@")
-    if not sep or not name:
-        raise LedgerError(f"unparseable package id: {package_id!r}")
-    return name
+def package_names_from_metadata(text):
+    """Map cargo package id to crate name from metadata JSON (no parsing
+    of id strings: names come from structured package tables)."""
+    try:
+        doc = strict_loads(text, "cargo metadata")
+    except LedgerError as exc:
+        raise LedgerError(f"cargo metadata unusable: {exc}") from exc
+    if not isinstance(doc.get("packages"), list):
+        raise LedgerError("cargo metadata has no packages list")
+    names = {}
+    for package in doc["packages"]:
+        if not isinstance(package, dict):
+            raise LedgerError("cargo metadata holds a non-object package")
+        pid = package.get("id")
+        name = package.get("name")
+        if not isinstance(pid, str) or not pid:
+            raise LedgerError("cargo metadata package without an id")
+        if not isinstance(name, str) or not name:
+            raise LedgerError(f"cargo metadata package {pid} without a name")
+        names[pid] = name
+    return names
+
+
+def cargo_package_names(cargo, cargo_args):
+    """Package id to crate name via `cargo metadata` (read-only)."""
+    cmd = [cargo, *cargo_args, "metadata", "--locked", "--offline",
+           "--no-deps", "--format-version=1"]
+    try:
+        proc = subprocess.run(cmd, capture_output=True, text=True)
+    except OSError as exc:
+        raise LedgerError(f"cargo metadata failed to run: {exc}")
+    if proc.returncode != 0:
+        raise LedgerError(
+            f"cargo metadata exited {proc.returncode}: "
+            f"{proc.stderr.strip()[-1000:]}")
+    return package_names_from_metadata(proc.stdout)
 
 
 def collect_build(cargo, cargo_args, extra_args, target_dir):
@@ -136,17 +189,18 @@ def collect_build(cargo, cargo_args, extra_args, target_dir):
     return proc.stdout
 
 
-def executables_from_json(stdout):
-    """(package, target-id, executable) per test artifact in cargo JSON."""
+def executables_from_json(stdout, package_names):
+    """(package, target-id, executable) per test artifact in cargo JSON.
+
+    Package names resolve through the cargo metadata map, never by
+    splitting id strings.
+    """
     found = []
     for line in stdout.splitlines():
         line = line.strip()
         if not line.startswith("{"):
             continue
-        try:
-            record = json.loads(line)
-        except json.JSONDecodeError:
-            continue
+        record = strict_loads(line, "cargo test --no-run output")
         if record.get("reason") != "compiler-artifact":
             continue
         profile = record.get("profile", {})
@@ -155,7 +209,11 @@ def executables_from_json(stdout):
         executable = record.get("executable")
         if not executable:
             continue
-        package = package_name(record.get("package_id", ""))
+        pid = record.get("package_id", "")
+        if pid not in package_names:
+            raise LedgerError(
+                f"cargo artifact names unknown package id {pid!r}")
+        package = package_names[pid]
         tid = target_id(package, record.get("target", {}))
         found.append((package, tid, executable))
     found.sort(key=lambda row: (row[1], row[2]))
@@ -182,6 +240,35 @@ def list_executable(executable):
             parse_terse_list(ignored_proc.stdout))
 
 
+def git_run(argv):
+    """Run git; fail closed when git is missing or the command fails."""
+    try:
+        proc = subprocess.run(
+            ["git", *argv], capture_output=True, text=True)
+    except OSError as exc:
+        raise LedgerError(f"git {' '.join(argv)} failed to run: {exc}")
+    if proc.returncode != 0:
+        raise LedgerError(
+            f"git {' '.join(argv)} exited {proc.returncode}: "
+            f"{proc.stderr.strip()[-500:]}")
+    return proc.stdout
+
+
+def git_worktree_status():
+    """(head_sha, toplevel, dirty_lines) of the current worktree.
+
+    dirty_lines are raw porcelain v1 status lines (root-relative paths),
+    including untracked files. Anything failing here is a typed error:
+    collection provenance must never be guessed.
+    """
+    head = git_run(["rev-parse", "HEAD"]).strip()
+    toplevel = git_run(["rev-parse", "--show-toplevel"]).strip()
+    status = git_run(
+        ["status", "--porcelain=v1", "--untracked-files=all"])
+    dirty = [line for line in status.splitlines() if line.strip()]
+    return head, toplevel, dirty
+
+
 def cmd_collect(args):
     cargo_extra = []
     if args.no_default_features:
@@ -192,20 +279,31 @@ def cmd_collect(args):
         cargo_extra += ["--target", args.target]
     for package in args.package:
         cargo_extra += ["--package", package]
+    head_before, toplevel, dirty_before = git_worktree_status()
+    refuse_dirty(dirty_before, args.allow_dirty, "before building")
     stdout = collect_build(
         args.cargo, args.cargo_arg, cargo_extra, args.target_dir)
-    executables = executables_from_json(stdout)
+    head_after, _, dirty_after = git_worktree_status()
+    if head_after != head_before:
+        raise LedgerError(
+            f"HEAD moved during collection ({head_before} -> {head_after}); "
+            "refusing to label the ledger")
+    output_rel = _output_relative_to(args.output, toplevel)
+    dirty = sorted((set(dirty_before) | set(dirty_after)) - output_rel)
+    refuse_dirty(dirty, args.allow_dirty, "after building")
+    package_names = cargo_package_names(args.cargo, args.cargo_arg)
+    executables = executables_from_json(stdout, package_names)
     if not executables:
         raise LedgerError("cargo reported no test executables")
     targets = {}
     for _package, tid, executable in executables:
         normal, ignored = list_executable(executable)
         targets[tid] = merge_listings(normal, ignored)
-    commit = subprocess.run(
-        ["git", "rev-parse", "HEAD"], capture_output=True, text=True)
     ledger = {
         "schema": LEDGER_SCHEMA,
-        "commit": commit.stdout.strip() if commit.returncode == 0 else "unknown",
+        "commit": head_before,
+        "dirty": bool(dirty),
+        "dirty_files": dirty,
         "collected_at": datetime.datetime.now(
             datetime.timezone.utc).isoformat(),
         "targets": targets,
@@ -220,9 +318,31 @@ def cmd_collect(args):
         "targets": len(targets),
         "tests": total,
         "ignored": ignored_count,
+        "dirty": bool(dirty),
         "output": args.output,
     }, indent=2))
     return 0
+
+
+def _output_relative_to(output, toplevel):
+    """Porcelain status lines to ignore for the collect output file."""
+    try:
+        rel = Path(output).resolve().relative_to(Path(toplevel).resolve())
+    except (OSError, ValueError):
+        return set()
+    return {f"?? {rel.as_posix()}"}
+
+
+def refuse_dirty(dirty, allowed, when):
+    """Refuse a dirty tree unless --allow-dirty records it explicitly."""
+    if dirty and not allowed:
+        shown = "; ".join(dirty[:5])
+        if len(dirty) > 5:
+            shown += f"; and {len(dirty) - 5} more"
+        raise LedgerError(
+            f"worktree is dirty {when} ({shown}); refusing to label "
+            "the ledger with a commit (use --allow-dirty to record "
+            "a dirty ledger explicitly)")
 
 
 def load_ledger(path):
@@ -231,14 +351,19 @@ def load_ledger(path):
         text = Path(path).read_text(encoding="utf-8")
     except OSError as exc:
         raise LedgerError(f"cannot read ledger {path}: {exc}")
-    try:
-        doc = json.loads(text)
-    except json.JSONDecodeError as exc:
-        raise LedgerError(f"ledger {path} is not valid JSON: {exc}")
+    doc = strict_loads(text, f"ledger {path}")
     if doc.get("schema") != LEDGER_SCHEMA:
         raise LedgerError(
             f"ledger {path}: schema {doc.get('schema')!r} "
             f"is not {LEDGER_SCHEMA!r}")
+    if not isinstance(doc.get("dirty"), bool):
+        raise LedgerError(
+            f"ledger {path}: missing or non-boolean 'dirty' flag "
+            "(pre-provenance ledger; recollect)")
+    if not isinstance(doc.get("dirty_files"), list) or not all(
+            isinstance(entry, str) for entry in doc["dirty_files"]):
+        raise LedgerError(
+            f"ledger {path}: 'dirty_files' must be a list of strings")
     targets = doc.get("targets")
     if not isinstance(targets, dict):
         raise LedgerError(f"ledger {path}: 'targets' must be an object")
@@ -275,10 +400,7 @@ def load_rename_map(path):
         text = Path(path).read_text(encoding="utf-8")
     except OSError as exc:
         raise LedgerError(f"cannot read rename map {path}: {exc}")
-    try:
-        doc = json.loads(text)
-    except json.JSONDecodeError as exc:
-        raise LedgerError(f"rename map {path} is not valid JSON: {exc}")
+    doc = strict_loads(text, f"rename map {path}")
     if doc.get("schema") != RENAME_SCHEMA:
         raise LedgerError(
             f"rename map {path}: schema {doc.get('schema')!r} "
@@ -354,6 +476,11 @@ def _row_key(row):
 def cmd_compare(args):
     base_entries, base_doc = load_ledger(args.base)
     head_entries, head_doc = load_ledger(args.head)
+    if base_doc["dirty"]:
+        raise LedgerError(
+            f"base ledger {args.base} was collected dirty "
+            f"({len(base_doc['dirty_files'])} dirty files); "
+            "a base must be clean")
     renames = load_rename_map(args.rename_map) if args.rename_map else {}
     removed = load_removed(args.removed) if args.removed else set()
 
@@ -431,6 +558,8 @@ def main(argv=None):
     sub = parser.add_subparsers(dest="command", required=True)
     collect = sub.add_parser("collect", help="collect the ledger")
     collect.add_argument("--output", required=True)
+    collect.add_argument("--allow-dirty", action="store_true",
+                         help="record a dirty tree explicitly instead of refusing")
     collect.add_argument("--target-dir", default=None)
     collect.add_argument("--cargo", default="cargo")
     collect.add_argument("--cargo-arg", action="append", default=[])

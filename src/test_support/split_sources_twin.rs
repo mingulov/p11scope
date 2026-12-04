@@ -105,6 +105,14 @@ fn twin_read_output() {
 }
 
 #[test]
+fn twin_read_journal() {
+    let old =
+        std::fs::read_to_string("src/semantics_objects/journal.rs").expect("read journal.rs");
+    let new = split_sources::read("src/semantics_objects/journal.rs");
+    assert_eq!(new, old);
+}
+
+#[test]
 fn twin_production_engine() {
     let source =
         std::fs::read_to_string("src/discovery/engine.rs").expect("read engine.rs");
@@ -118,12 +126,22 @@ fn twin_production_engine() {
 
 #[test]
 fn twin_item_doctor_capability_tier() {
+    let new = split_sources::item_body("src/doctor.rs", "capability_tier");
+    // DESIGN (fix 1): syn exact span (attributes through `}`), not the
+    // legacy approximate cut. It starts at `fn`, ends at `}`, excludes
+    // the following item, and preserves the swapped test's verdict.
+    assert!(new.starts_with("fn capability_tier(checks: &[Check]) -> CapabilityTierResult {"));
+    assert!(new.ends_with('}'));
+    assert!(!new.contains("capability_tier_line"));
+    assert!(!new.contains("uretprobe"));
+    // The legacy cut differs by DESIGN (it starts after the marker and
+    // runs to the next item); both agree that `uretprobe` is absent.
     let source = std::fs::read_to_string("src/doctor.rs").expect("read doctor.rs");
     let tier = source
         .split_once("fn capability_tier(")
         .expect("doctor.rs must define capability_tier")
         .1;
     let old = tier.split_once("\nfn ").map_or(tier, |(body, _)| body);
-    let new = split_sources::item_body("src/doctor.rs", "fn capability_tier(");
-    assert_eq!(new, old);
+    assert_ne!(new, old);
+    assert!(!old.contains("uretprobe"));
 }

@@ -427,18 +427,17 @@ def production(path: str) -> str:
     key = f"production:{path}"
     if key in _CACHE:
         return _CACHE[key]
-    declared = _child_mod_map(path, _load_file(path))
-    texts = []
-    for f in _files_for(path):
-        if f == path:
-            texts.append(_production_of_one(f, _load_file(f)))
-            continue
-        if f not in declared:
-            raise AssertionError(
-                f"splitsources: {path}: indexed child {f} has no module declaration in the root"
-            )
-        if not declared[f]:
-            texts.append(_production_of_one(f, _load_file(f)))
+    children = split_index().get(path, [])
+    texts = [_production_of_one(path, _load_file(path))]
+    if children:
+        declared = _child_mod_map(path, _load_file(path))
+        for f in children:
+            if f not in declared:
+                raise AssertionError(
+                    f"splitsources: {path}: indexed child {f} has no module declaration in the root"
+                )
+            if not declared[f]:
+                texts.append(_production_of_one(f, _load_file(f)))
     joined = _join_texts(texts)
     _CACHE[key] = joined
     return joined

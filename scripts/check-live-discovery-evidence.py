@@ -32,9 +32,6 @@ import subprocess
 import sys
 import tempfile
 
-sys.path.insert(0, str(Path(__file__).resolve().parent / "lib"))
-import splitsources
-
 MANIFEST_SCHEMA = "p11scope-live-discovery-execution/v2"
 HISTORICAL_MANIFEST_SCHEMA = "p11scope-live-discovery-execution/v1"
 PREFLIGHT_SCHEMA = "p11scope-live-discovery-preflight/v1"
@@ -340,7 +337,7 @@ def source_constants(root, engine_source=None):
     common = common_path.read_text()
     loader = loader_path.read_text()
     ebpf = ebpf_path.read_text()
-    engine = splitsources.read("src/discovery/engine.rs") if engine_source is None else engine_source
+    engine = engine_path.read_text() if engine_source is None else engine_source
     payload_mask = rust_const(common, "LOADER_STATE_PAYLOAD_MASK", common_path)
     r_state_offsets = loader_state_offsets(engine, engine_path)
     facts = {
@@ -2138,7 +2135,7 @@ def self_test():
     root = repo_root()
     if shutil.which("gcc") is None:
         fail("--self-test builds the frozen fixtures and needs gcc")
-    engine_source = splitsources.read("src/discovery/engine.rs")
+    engine_source = (root / "src/discovery/engine.rs").read_text()
     for label, mutation in [
         ("LP64 loader state offset", engine_source.replace("ElfAbi::Lp64 => 24", "ElfAbi::Lp64 => 16", 1)),
         (

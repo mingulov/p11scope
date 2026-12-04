@@ -51,7 +51,9 @@ unicode-width = { version = "=0.2.2", default-features = false }
 [dev-dependencies]
 jsonschema = { version = "0.60", default-features = false }
 p11scope-discover = { version = "0.7.2", path = "crates/discover" }
+proc-macro2 = { version = "1", features = ["span-locations"] }
 sha2 = "=0.11.0"
+syn = { version = "2", features = ["full", "parsing", "visit"] }
 tempfile = "3"
 
 [build-dependencies]

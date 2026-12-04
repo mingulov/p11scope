@@ -244,6 +244,35 @@ fn plan_guard_exclude() {
 }
 
 #[test]
+fn plan_guard_stale_row() {
+    // A row naming a line with no moved path is stale and refuses.
+    let user = "//! SPDX-License-Identifier: GPL-3.0-or-later\n//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>\npub fn probe(text: &str) -> bool {\n    text.contains(\"engine.ta\")\n}\n";
+    let spec = spec_text("trace", "TraceState", "src/engine/trace.rs", &["ta", "tb"])
+        + "\n[[guard]]\nfile = \"src/user.rs\"\nline = 4\naction = \"update\"\n"
+        + "\n[[guard]]\nfile = \"src/user.rs\"\nline = 3\naction = \"keep\"\n";
+    let tree = fixture_tree(
+        "plan-guard-stale",
+        &[
+            ("spec.toml", &spec),
+            ("src/engine.rs", ENGINE),
+            ("src/engine/trace.rs", TRACE),
+            ("src/user.rs", user),
+        ],
+    );
+    let report =
+        p11scope_regroup::plan::plan(&tree.join("spec.toml"), &tree, &[]).expect("plan runs");
+    assert!(!report.ok, "want refusal");
+    assert!(
+        report
+            .records
+            .iter()
+            .any(|record| record.kind == "guard_row_stale"),
+        "{}",
+        serde_json::to_string_pretty(&report.records).expect("json")
+    );
+}
+
+#[test]
 fn plan_guard_uncovered_and_covered() {
     let user = "//! SPDX-License-Identifier: GPL-3.0-or-later\n//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>\npub fn probe(text: &str) -> bool {\n    text.contains(\"engine.ta\")\n}\n";
     let tree = fixture_tree(

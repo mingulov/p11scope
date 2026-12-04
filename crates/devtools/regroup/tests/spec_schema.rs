@@ -125,6 +125,27 @@ fn unknown_keys_rejected() {
 }
 
 #[test]
+fn select_filters_and_rejects_unknown() {
+    let two = GOOD_SPEC.replace(
+        "fields = [\"ta\", \"tb\"]",
+        "fields = [\"ta\", \"tb\"]\n\n[[component]]\nfield = \"loader\"\nstruct_name = \"LoaderState\"\nowner_file = \"src/engine/loader.rs\"\nfields = [\"la\"]",
+    );
+    let path = write_temp("select.toml", &two);
+    let spec = p11scope_regroup::spec::load(&path).expect("good spec");
+    // Empty names select all components.
+    let all = spec.select(&path, &[]).expect("select all");
+    assert_eq!(all.len(), 2);
+    // Named selection filters.
+    let one = spec
+        .select(&path, &["loader".to_string()])
+        .expect("select one");
+    assert_eq!(one.len(), 1);
+    assert_eq!(one[0].field, "loader");
+    // Unknown names error, never silently empty.
+    assert!(spec.select(&path, &["ghost".to_string()]).is_err());
+}
+
+#[test]
 fn cross_field_rules() {
     // Bad version.
     let path = write_temp(

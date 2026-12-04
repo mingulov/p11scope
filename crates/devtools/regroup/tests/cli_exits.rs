@@ -75,6 +75,20 @@ fn cli_missing_args_exits_two() {
 }
 
 #[test]
+fn cli_missing_spec_exits_two() {
+    // A hard error (unreadable spec) exits 2 with stderr text.
+    let out = regroup()
+        .args(["plan", "--spec"])
+        .arg("no-such-spec.toml")
+        .args(["--tree"])
+        .arg("no-such-tree")
+        .output()
+        .expect("run");
+    assert_eq!(out.status.code(), Some(2));
+    assert!(!out.stderr.is_empty());
+}
+
+#[test]
 fn cli_verify_not_only_exits_one() {
     // The bad-update corpus pair is not regroup-only.
     let case = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))

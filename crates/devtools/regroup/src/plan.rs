@@ -577,13 +577,10 @@ fn check_ctor_cross(
 }
 
 /// Drop-order flips for the selected set applied together, matched
-/// against the spec's unordered reason pairs. A flip needs a reason
-/// only when BOTH sides may run user code on drop: reordering a
-/// drop-trivial side is unobservable (it frees only its own memory),
-/// so single-sided flips are reported as info. Measured correction to
-/// the plan's either-side rule, which demands thousands of pair
-/// reasons for scattered components (loader alone: 2655, all among
-/// Drop-less types).
+/// against the spec's unordered reason pairs. Per the plan, a flip
+/// needs a reason whenever EITHER side is outside the plain-data
+/// list; an uncovered flip refuses (or the field stays out of the
+/// component). Only both-plain flips pass without a reason.
 fn check_drop_order(
     report: &mut Report,
     struct_file: &Path,
@@ -624,13 +621,13 @@ fn check_drop_order(
         let mut pair = [flip.before.clone(), flip.after.clone()];
         pair.sort();
         let covered = reasons.contains_key(&(pair[0].clone(), pair[1].clone()));
-        if !before_plain && !after_plain && !covered {
+        if (!before_plain || !after_plain) && !covered {
             uncovered += 1;
             report.refuse();
             report.push(Record::plain(
                 "drop_flip_uncovered",
                 format!(
-                    "drop order flips {}~{} (both effectful) with no [[order_reason]] row",
+                    "drop order flips {}~{} with no [[order_reason]] row",
                     flip.before, flip.after
                 ),
             ));

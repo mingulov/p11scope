@@ -15203,7 +15203,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         shape_is_table: false,
         index: 2,
         parts: &[
-            "On a busy machine, a burst of short-lived processes started by other programs during a `--system` capture is reported as gaps for those processes; the calls that were observed are counted exactly and nothing is lost; the report marks the capture as partial and says so.",
+            "On a busy machine, a burst of short-lived processes started by other programs during a `--system` capture is reported as gaps for those processes; calls those processes made before p11scope saw them may be missing; the report names them as gaps and marks the capture PARTIAL; counts for observed processes are exact.",
         ],
         evidence: "KI-47 ambient burst PARTIAL",
     },

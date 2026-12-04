@@ -62,9 +62,9 @@ fn git(root: &Path, args: &[&str]) {
     );
 }
 
-/// Sparse fixture whose only drift from the lane HEAD is one committed
-/// extra line in `tamper_file`.
-fn tampered_fixture(tag: &str, tamper_file: &str) -> PathBuf {
+/// Sparse shared clone of the lane worktree with exactly the guarded
+/// files checked out at the lane HEAD: pristine (status-clean).
+fn pristine_fixture(tag: &str) -> PathBuf {
     let root = scratch_root(tag);
     let _ = std::fs::remove_dir_all(&root);
     let parent = root.parent().expect("temp dir has a parent");
@@ -86,6 +86,14 @@ fn tampered_fixture(tag: &str, tamper_file: &str) -> PathBuf {
     set.extend_from_slice(GUARDED);
     git(&root, &set);
     git(&root, &["checkout", "-q", "HEAD"]);
+    root
+}
+
+/// Pristine fixture plus one committed extra line in `tamper_file`.
+/// Committed (not worktree dirt) so the cleanliness gate passes and
+/// the blob guard is the check under test.
+fn tampered_fixture(tag: &str, tamper_file: &str) -> PathBuf {
+    let root = pristine_fixture(tag);
     let target = root.join(tamper_file);
     let mut body = std::fs::read_to_string(&target).expect("guarded file reads");
     body.push_str("// recorder-guard probe tamper\n");
@@ -95,13 +103,13 @@ fn tampered_fixture(tag: &str, tamper_file: &str) -> PathBuf {
     root
 }
 
-fn run_recorder(root: &Path) -> (Option<i32>, String) {
-    let output = Command::new("sh")
-        .arg(script_path())
-        .current_dir(root)
-        .env("LC_ALL", "C")
-        .output()
-        .expect("sh runs the recorder script");
+fn run_recorder(root: &Path, extra_arg: Option<&str>) -> (Option<i32>, String) {
+    let mut cmd = Command::new("sh");
+    cmd.arg(script_path()).current_dir(root).env("LC_ALL", "C");
+    if let Some(flag) = extra_arg {
+        cmd.arg(flag);
+    }
+    let output = cmd.output().expect("sh runs the recorder script");
     let text = format!(
         "{}\n{}",
         String::from_utf8_lossy(&output.stdout),
@@ -117,7 +125,7 @@ fn assert_refused(tamper_file: &str) {
         .collect();
     let root = tampered_fixture(&tag, tamper_file);
     let _cleanup = Cleanup { root: root.clone() };
-    let (code, text) = run_recorder(&root);
+    let (code, text) = run_recorder(&root, None);
     assert!(
         code == Some(2) && text.contains("want base blob") && text.contains(tamper_file),
         "drifted {tamper_file} must be refused by the base-blob guard (exit 2 + filename), got exit {code:?}:\n{text}"
@@ -132,6 +140,40 @@ fn recorder_refuses_drifted_userns_source() {
 #[test]
 fn recorder_refuses_drifted_render_source() {
     assert_refused("src/render.rs");
+}
+
+#[test]
+fn recorder_refuses_drifted_fd_budget_source() {
+    assert_refused("src/fd_budget.rs");
+}
+
+#[test]
+fn recorder_refuses_drifted_caps_source() {
+    assert_refused("src/caps.rs");
+}
+
+#[test]
+fn recorder_refuses_drifted_process_access_source() {
+    assert_refused("src/process_access.rs");
+}
+
+#[test]
+fn recorder_refuses_drifted_sweep_attribution_source() {
+    assert_refused("src/discovery/sweep_attribution.rs");
+}
+
+#[test]
+fn recorder_check_sources_accepts_pristine_tree() {
+    // Positive twin: the pinned hashes themselves must be right. A
+    // wrong pin fails here (exit 2 + blob diagnostic) while the
+    // tamper-only controls above would still pass.
+    let root = pristine_fixture("pristine");
+    let _cleanup = Cleanup { root: root.clone() };
+    let (code, text) = run_recorder(&root, Some("--check-sources"));
+    assert!(
+        code == Some(0) && text.contains("base blobs verified"),
+        "pristine tree must pass --check-sources, got exit {code:?}:\n{text}"
+    );
 }
 
 struct Cleanup {

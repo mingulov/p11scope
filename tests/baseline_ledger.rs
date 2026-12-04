@@ -1,6 +1,6 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
-//! Baseline ledger checks (v0.7.3 M0.1, fix3).
+//! Baseline ledger checks (v0.7.3 M0.1, fix4).
 //!
 //! `tests/baselines/` holds exactly one record set: a test-name ledger plus
 //! golden, BPF-object and privacy-allowlist hashes, each file named by the
@@ -13,12 +13,16 @@
 //! - ELF header identity: full ident plus type, machine, version, entry
 //!   and flags. Program headers must be absent (relocatable input);
 //!   section-table geometry is layout (sections pin by name instead).
-//! - ELF sections via the `object` crate, sorted by name: raw type and
-//!   flags for every section (the interpreted `SectionKind` drops flag
-//!   detail), plus (kind, address, size, align, bytes) for kept
-//!   sections. `.debug*`, `.symtab` and `.strtab` pin headers only
-//!   (debug/path-derived content the loader ignores); `.BTF` and
-//!   `.BTF.ext` route to their dedicated comparisons; `.license`
+//! - ELF section headers via a fail-closed field registry: all ten
+//!   ELF64 fields classified per section (exhaustive destructuring
+//!   plus a per-field liveness test, so read-but-unhashed fields are
+//!   a compile error or a red test). Hashed: name, type, flags,
+//!   address, align, entry size, linked section name, and the
+//!   relocation target name (`sh_info` resolved) or raw info;
+//!   normalized with reason: strtab/file offsets (layout) and sizes
+//!   of path-sized excluded sections. Kept sections add (kind,
+//!   bytes); `.debug*`/`.symtab`/`.strtab` pin headers only;
+//!   `.BTF`/`.BTF.ext` route to dedicated comparisons; `.license`
 //!   compares as an explicit present/absent+bytes record.
 //! - Relocation entries for every `SHT_REL` section: sorted (offset,
 //!   raw type, symtab-resolved target) with section symbols rendered
@@ -406,12 +410,26 @@ fn canonical_elf_header(object_name: &str, bytes: &[u8]) -> Vec<u8> {
     out
 }
 
-/// Raw (type, flags, info) of section `index` from the ELF64 section
-/// header table at fixed offsets. The generic `object::Section` API
-/// exposes only the interpreted kind (a `SHF_WRITE` text section still
-/// reads as text), and relocation targets resolve authoritatively
-/// through `sh_info`, not name-prefix heuristics.
-fn section_shdr(object_name: &str, bytes: &[u8], index: usize) -> (u32, u64, u32) {
+/// All ten ELF64 section-header fields, read at fixed offsets. The
+/// generic `object::Section` API exposes only the interpreted kind (a
+/// `SHF_WRITE` text section still reads as text), and relocation
+/// targets resolve authoritatively through `sh_info`, not name-prefix
+/// heuristics.
+#[derive(Clone, Copy)]
+struct ShdrFields {
+    name_off: u32,
+    sh_type: u32,
+    flags: u64,
+    addr: u64,
+    offset: u64,
+    size: u64,
+    link: u32,
+    info: u32,
+    addralign: u64,
+    entsize: u64,
+}
+
+fn section_shdr(object_name: &str, bytes: &[u8], index: usize) -> ShdrFields {
     let shoff = usize::try_from(u64le(object_name, bytes, 40))
         .unwrap_or_else(|_| panic!("{object_name}: section table past address space"));
     let entsize = u16le(object_name, bytes, 58) as usize;
@@ -442,11 +460,122 @@ fn section_shdr(object_name: &str, bytes: &[u8], index: usize) -> (u32, u64, u32
         at.checked_add(64).is_some_and(|end| end <= bytes.len()),
         "{object_name}: section {index} header past end"
     );
-    (
-        u32le(object_name, bytes, at + 4),
-        u64le(object_name, bytes, at + 8),
-        u32le(object_name, bytes, at + 44),
-    )
+    ShdrFields {
+        name_off: u32le(object_name, bytes, at),
+        sh_type: u32le(object_name, bytes, at + 4),
+        flags: u64le(object_name, bytes, at + 8),
+        addr: u64le(object_name, bytes, at + 16),
+        offset: u64le(object_name, bytes, at + 24),
+        size: u64le(object_name, bytes, at + 32),
+        link: u32le(object_name, bytes, at + 40),
+        info: u32le(object_name, bytes, at + 44),
+        addralign: u64le(object_name, bytes, at + 48),
+        entsize: u64le(object_name, bytes, at + 56),
+    }
+}
+
+/// Sections whose byte size follows uncompared path-bearing content
+/// (.BTF strings, `.BTF.ext` line info, debug info): the one shdr
+/// field value that is normalized rather than hashed, with reason.
+/// Every other section (kept content, symtab/strtab counts, relocation
+/// entry counts) has a deterministic size that is hashed.
+fn shdr_size_normalized(name: &str) -> bool {
+    name == ".BTF" || name == ".BTF.ext" || name.starts_with(".debug")
+}
+
+/// Canonical section-header record with fail-closed field coverage:
+/// the destructuring below names every `ShdrFields` field explicitly
+/// (no `..`), so a field can never be read-but-unhashed again without
+/// a compile error, and `shdr_classification_covers_every_field`
+/// proves each one's record effect behaviorally. Hash-by-default;
+/// normalized only: strtab/file offsets (layout), the raw relocation
+/// target index (section order is layout; the resolved name hashes),
+/// and sizes of path-sized excluded sections (see above).
+fn canonical_shdr(
+    object_name: &str,
+    name: &str,
+    fields: &ShdrFields,
+    section_names: &BTreeMap<usize, String>,
+) -> (Vec<u8>, Option<String>) {
+    let ShdrFields {
+        name_off: _name_off,
+        sh_type,
+        flags,
+        addr,
+        offset: _offset,
+        size,
+        link,
+        info,
+        addralign,
+        entsize,
+    } = *fields;
+    let link_name = if link == 0 {
+        None
+    } else {
+        Some(
+            section_names
+                .get(&(link as usize))
+                .unwrap_or_else(|| panic!("{object_name}: {name} links missing section {link}"))
+                .clone(),
+        )
+    };
+    let rel_target = if sh_type == object::elf::SHT_REL {
+        assert_ne!(
+            info, 0,
+            "{object_name}: {name} is a relocation section without a target"
+        );
+        Some(
+            section_names
+                .get(&(info as usize))
+                .unwrap_or_else(|| panic!("{object_name}: {name} relocates missing section {info}"))
+                .clone(),
+        )
+    } else {
+        None
+    };
+    let mut out = Vec::new();
+    out.extend_from_slice(b"SECHDR:");
+    out.extend_from_slice(name.as_bytes());
+    out.push(0);
+    out.extend_from_slice(&sh_type.to_le_bytes());
+    out.extend_from_slice(&flags.to_le_bytes());
+    out.extend_from_slice(&addr.to_le_bytes());
+    out.extend_from_slice(&addralign.to_le_bytes());
+    out.extend_from_slice(&entsize.to_le_bytes());
+    match &link_name {
+        None => out.push(0),
+        Some(linked) => {
+            out.push(1);
+            out.extend_from_slice(linked.as_bytes());
+            out.push(0);
+        }
+    }
+    match &rel_target {
+        None => {
+            out.push(0);
+            out.extend_from_slice(&info.to_le_bytes());
+        }
+        Some(target) => {
+            out.push(1);
+            out.extend_from_slice(target.as_bytes());
+            out.push(0);
+        }
+    }
+    if shdr_size_normalized(name) {
+        out.push(0);
+    } else {
+        out.push(1);
+        out.extend_from_slice(&size.to_le_bytes());
+    }
+    (out, rel_target)
+}
+
+/// Whether a relocation section's entries compare: false only for
+/// relocs onto dropped debug/symbol sections (BTF/BTF.ext relocs
+/// compare despite their targets' dedicated routing). Shared by the
+/// hasher and the JSON dump so they cannot disagree on routing.
+fn reloc_entries_compared(target: &str) -> bool {
+    !(section_excluded(target) && target != ".BTF" && target != ".BTF.ext")
 }
 
 /// File range of the single section called `want` (`None` when absent;
@@ -615,16 +744,19 @@ fn parse_btfx_region(
     rows
 }
 
-/// Canonical `.BTF.ext` func-info and core-relocation records (line info
-/// excluded: debug file/line strings, proven path-bearing, which the
-/// loader ignores for load/verify). Func records compare as sorted
-/// (section, insn_off, type_id) triples; core records as sorted
-/// (section, record-bytes) pairs (16-byte field order unproven, so no
-/// field claims). Sorting normalizes array order only: records key by
-/// (section, insn_off) at load. Type ids compare raw (same-source
-/// emission is deterministic; green-twice proves it); relocation
-/// bindings pin through the relocation entries.
-fn canonical_btf_ext(object_name: &str, section_name: &str, ext: &[u8], strings: &[u8]) -> Vec<u8> {
+/// Validated `.BTF.ext` header plus func/core data regions (the line
+/// region is located for the no-unaccounted-bytes check but not
+/// returned: excluded content). Shared by the hasher and the JSON
+/// dump so they cannot disagree on region bounds.
+struct BtfxRegions<'a> {
+    flags: u8,
+    hdr_len: usize,
+    hdr_extra: &'a [u8],
+    func: &'a [u8],
+    core: &'a [u8],
+}
+
+fn btfx_data_regions<'a>(object_name: &str, section_name: &str, ext: &'a [u8]) -> BtfxRegions<'a> {
     assert!(
         ext.len() >= 32,
         "{object_name}: {section_name} truncated header"
@@ -688,11 +820,6 @@ fn canonical_btf_ext(object_name: &str, section_name: &str, ext: &[u8], strings:
         covered.iter().all(|slot| *slot),
         "{object_name}: {section_name} has unaccounted bytes"
     );
-    let mut out = Vec::new();
-    out.extend_from_slice(b"BTEXTHDR:");
-    out.push(ext[3]);
-    out.extend_from_slice(&(hdr_len as u64).to_le_bytes());
-    out.extend_from_slice(&ext[32..hdr_len]);
     let region_bytes = |label: &str| {
         let (_, off, len) = ranges
             .iter()
@@ -700,15 +827,35 @@ fn canonical_btf_ext(object_name: &str, section_name: &str, ext: &[u8], strings:
             .expect("known region");
         &ext[hdr_len + off..hdr_len + off + len]
     };
+    BtfxRegions {
+        flags: ext[3],
+        hdr_len,
+        hdr_extra: &ext[32..hdr_len],
+        func: region_bytes("func"),
+        core: region_bytes("core"),
+    }
+}
+
+/// Canonical `.BTF.ext` func-info and core-relocation records (line info
+/// excluded: debug file/line strings, proven path-bearing, which the
+/// loader ignores for load/verify). Func records compare as sorted
+/// (section, insn_off, type_id) triples; core records as sorted
+/// (section, record-bytes) pairs (16-byte field order unproven, so no
+/// field claims). Sorting normalizes array order only: records key by
+/// (section, insn_off) at load. Type ids compare raw (same-source
+/// emission is deterministic; green-twice proves it); relocation
+/// bindings pin through the relocation entries.
+fn canonical_btf_ext(object_name: &str, section_name: &str, ext: &[u8], strings: &[u8]) -> Vec<u8> {
+    let regions = btfx_data_regions(object_name, section_name, ext);
+    let mut out = Vec::new();
+    out.extend_from_slice(b"BTEXTHDR:");
+    out.push(regions.flags);
+    out.extend_from_slice(&(regions.hdr_len as u64).to_le_bytes());
+    out.extend_from_slice(regions.hdr_extra);
     let mut func_rows: Vec<(String, u32, u32)> = Vec::new();
-    for (section, record) in parse_btfx_region(
-        object_name,
-        section_name,
-        "func",
-        region_bytes("func"),
-        strings,
-        8,
-    ) {
+    for (section, record) in
+        parse_btfx_region(object_name, section_name, "func", regions.func, strings, 8)
+    {
         let insn = u32::from_le_bytes(record[..4].try_into().expect("insn_off"));
         let type_id = u32::from_le_bytes(record[4..8].try_into().expect("type_id"));
         func_rows.push((section, insn, type_id));
@@ -721,14 +868,8 @@ fn canonical_btf_ext(object_name: &str, section_name: &str, ext: &[u8], strings:
         out.extend_from_slice(&insn.to_le_bytes());
         out.extend_from_slice(&type_id.to_le_bytes());
     }
-    let mut core_rows = parse_btfx_region(
-        object_name,
-        section_name,
-        "core",
-        region_bytes("core"),
-        strings,
-        16,
-    );
+    let mut core_rows =
+        parse_btfx_region(object_name, section_name, "core", regions.core, strings, 16);
     core_rows.sort();
     for (section, record) in &core_rows {
         out.extend_from_slice(b"BTEXTCORE:");
@@ -830,24 +971,15 @@ fn canonical_elf(object_name: &str, bytes: &[u8]) -> Vec<u8> {
     for section in file.sections() {
         let name = section.name().expect("section name");
         let index = section.index().0;
-        let (sh_type, sh_flags, sh_info) = section_shdr(object_name, bytes, index);
-        out.extend_from_slice(b"SECHDR:");
-        out.extend_from_slice(name.as_bytes());
-        out.push(0);
-        out.extend_from_slice(&sh_type.to_le_bytes());
-        out.extend_from_slice(&sh_flags.to_le_bytes());
+        let fields = section_shdr(object_name, bytes, index);
+        let (header, rel_target) = canonical_shdr(object_name, name, &fields, &section_names);
+        out.extend_from_slice(&header);
         if name == ".license" {
             continue;
         }
-        if sh_type == object::elf::SHT_REL {
-            assert_ne!(
-                sh_info, 0,
-                "{object_name}: {name} is a relocation section without a target"
-            );
-            let target = section_names.get(&(sh_info as usize)).unwrap_or_else(|| {
-                panic!("{object_name}: {name} relocates missing section {sh_info}")
-            });
-            if section_excluded(target) && target != ".BTF" && target != ".BTF.ext" {
+        if fields.sh_type == object::elf::SHT_REL {
+            let target = rel_target.as_ref().expect("reloc target resolved");
+            if !reloc_entries_compared(target) {
                 continue;
             }
             let data = section
@@ -861,7 +993,7 @@ fn canonical_elf(object_name: &str, bytes: &[u8]) -> Vec<u8> {
             ));
             continue;
         }
-        if sh_type == object::elf::SHT_RELA {
+        if fields.sh_type == object::elf::SHT_RELA {
             panic!("{object_name}: {name} uses RELA relocations (extend handler)");
         }
         if section_excluded(name) {
@@ -875,9 +1007,6 @@ fn canonical_elf(object_name: &str, bytes: &[u8]) -> Vec<u8> {
         out.push(0);
         out.extend_from_slice(format!("{:?}", section.kind()).as_bytes());
         out.push(0);
-        out.extend_from_slice(&section.address().to_le_bytes());
-        out.extend_from_slice(&section.size().to_le_bytes());
-        out.extend_from_slice(&section.align().to_le_bytes());
         out.extend_from_slice(&(data.len() as u64).to_le_bytes());
         out.extend_from_slice(data);
     }
@@ -1191,11 +1320,241 @@ fn baseline_bpf_objects() -> Vec<(&'static str, &'static [u8])> {
     ]
 }
 
+/// Debug dump mode: `P11SCOPE_DUMP_CANONICAL_JSON=<dir>` writes each
+/// object's typed canonical record as JSON (field-level drift
+/// debugging with explicit normalization annotations; off unless
+/// set). Values come from the same helpers as the hash; the hash
+/// stays the gate.
+const CANON_DUMP_ENV: &str = "P11SCOPE_DUMP_CANONICAL_JSON";
+
+fn hex_bytes(bytes: &[u8]) -> String {
+    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+/// Typed canonical record of one object as JSON, mirroring the hash
+/// field for field (same helpers, same values) plus raw values for
+/// normalized fields so drift location is exact.
+fn dump_canonical_json(object_name: &str, bytes: &[u8], dir: &Path) {
+    use object::{Object, ObjectSection};
+    let file = object::File::parse(bytes).expect("parse object for dump");
+    let mut section_names = BTreeMap::new();
+    for section in file.sections() {
+        section_names.insert(section.index().0, section.name().expect("name").to_owned());
+    }
+    let ident = &bytes[..16];
+    let ehdr = serde_json::json!({
+        "ident": hex_bytes(ident),
+        "type": u16le(object_name, bytes, 16),
+        "machine": u16le(object_name, bytes, 18),
+        "version": u32le(object_name, bytes, 20),
+        "entry": u64le(object_name, bytes, 24),
+        "flags": u32le(object_name, bytes, 48),
+    });
+    let mut sections = Vec::new();
+    for section in file.sections() {
+        let name = section.name().expect("name");
+        let index = section.index().0;
+        let f = section_shdr(object_name, bytes, index);
+        let link = if f.link == 0 {
+            serde_json::Value::Null
+        } else {
+            serde_json::Value::String(
+                section_names
+                    .get(&(f.link as usize))
+                    .expect("link target")
+                    .clone(),
+            )
+        };
+        let (info_index, info_target) = if f.sh_type == object::elf::SHT_REL {
+            let target = section_names
+                .get(&(f.info as usize))
+                .expect("reloc target")
+                .clone();
+            (serde_json::json!(f.info), serde_json::Value::String(target))
+        } else {
+            (serde_json::json!(f.info), serde_json::Value::Null)
+        };
+        let mut entry = serde_json::json!({
+            "name": name,
+            "order": index,
+            "type": f.sh_type,
+            "flags": f.flags,
+            "addr": f.addr,
+            "align": f.addralign,
+            "entsize": f.entsize,
+            "link_index": f.link,
+            "link": link,
+            "info_index": info_index,
+            "info_target": info_target,
+            "name_off_raw": f.name_off,
+            "offset_raw": f.offset,
+            "size": f.size,
+            "size_hashed": !shdr_size_normalized(name),
+        });
+        if f.sh_type == object::elf::SHT_RELA {
+            panic!("{object_name}: {name} uses RELA relocations (extend handler)");
+        }
+        let kept =
+            !section_excluded(name) && name != ".license" && f.sh_type != object::elf::SHT_REL;
+        let compared_reloc = f.sh_type == object::elf::SHT_REL
+            && info_target.as_str().is_some_and(reloc_entries_compared);
+        if kept {
+            let data = section.data().expect("section data");
+            entry["kind"] = serde_json::Value::String(format!("{:?}", section.kind()));
+            entry["data_len"] = serde_json::json!(data.len());
+            entry["data_sha256"] = serde_json::Value::String(sha256_hex(data));
+        } else {
+            entry["kind"] = serde_json::Value::Null;
+            entry["data_len"] = serde_json::Value::Null;
+            entry["data_sha256"] = serde_json::Value::Null;
+        }
+        entry["reloc_compared"] = serde_json::json!(compared_reloc);
+        sections.push(entry);
+    }
+    sections.sort_by(|a: &serde_json::Value, b: &serde_json::Value| {
+        a["name"].as_str().cmp(&b["name"].as_str())
+    });
+    let mut symbols = Vec::new();
+    for symbol in file.symbols() {
+        let raw = symbol.name_bytes().expect("symbol name");
+        let name = std::str::from_utf8(raw).expect("UTF-8 symbol name");
+        let section = match symbol.section() {
+            object::SymbolSection::Unknown => "unknown".to_owned(),
+            object::SymbolSection::None => "none".to_owned(),
+            object::SymbolSection::Undefined => "undef".to_owned(),
+            object::SymbolSection::Absolute => "abs".to_owned(),
+            object::SymbolSection::Common => "common".to_owned(),
+            object::SymbolSection::Section(index) => {
+                section_names.get(&index.0).expect("symbol section").clone()
+            }
+            _ => panic!("unknown symbol section kind"),
+        };
+        symbols.push(serde_json::json!({
+            "index": symbol.index().0,
+            "name": redact_symbol_hash(name),
+            "name_raw": name,
+            "address": symbol.address(),
+            "size": symbol.size(),
+            "kind": format!("{:?}", symbol.kind()),
+            "scope": format!("{:?}", symbol.scope()),
+            "weak": symbol.is_weak(),
+            "section": section,
+            "flags": format!("{:?}", symbol.flags()),
+        }));
+    }
+    symbols.sort_by(|a: &serde_json::Value, b: &serde_json::Value| {
+        (a["name"].as_str(), a["address"].as_u64())
+            .cmp(&(b["name"].as_str(), b["address"].as_u64()))
+    });
+    let mut relocs = Vec::new();
+    for section in file.sections() {
+        let name = section.name().expect("name");
+        let f = section_shdr(object_name, bytes, section.index().0);
+        if f.sh_type != object::elf::SHT_REL {
+            continue;
+        }
+        let target = section_names
+            .get(&(f.info as usize))
+            .expect("reloc target")
+            .clone();
+        if !reloc_entries_compared(&target) {
+            continue;
+        }
+        let data = section.data().expect("reloc data");
+        let (chunks, rest) = data.as_chunks::<16>();
+        assert!(rest.is_empty(), "truncated reloc entry");
+        for chunk in chunks {
+            let r_offset = u64::from_le_bytes(chunk[..8].try_into().expect("r_offset"));
+            let r_info = u64::from_le_bytes(chunk[8..16].try_into().expect("r_info"));
+            relocs.push(serde_json::json!({
+                "section": name,
+                "offset": r_offset,
+                "type": (r_info & 0xffff_ffff) as u32,
+                "sym": (r_info >> 32) as u32,
+            }));
+        }
+    }
+    relocs.sort_by(|a: &serde_json::Value, b: &serde_json::Value| {
+        (
+            a["section"].as_str(),
+            a["offset"].as_u64(),
+            a["type"].as_u64(),
+            a["sym"].as_u64(),
+        )
+            .cmp(&(
+                b["section"].as_str(),
+                b["offset"].as_u64(),
+                b["type"].as_u64(),
+                b["sym"].as_u64(),
+            ))
+    });
+    let license = match section_file_range(object_name, &file, ".license") {
+        Some((off, size)) => {
+            let data = &bytes[off..off + size];
+            serde_json::json!({"len": data.len(), "sha256": sha256_hex(data)})
+        }
+        None => serde_json::Value::Null,
+    };
+    let (btfunc, btcore) = match section_file_range(object_name, &file, ".BTF.ext") {
+        None => (vec![], vec![]),
+        Some((off, size)) => {
+            let btf = section_file_range(object_name, &file, ".BTF").expect(".BTF");
+            let strings = btf_strings_from_range(object_name, bytes, btf);
+            let ext = &bytes[off..off + size];
+            let regions = btfx_data_regions(object_name, ".BTF.ext", ext);
+            let mut func_rows: Vec<(String, u32, u32)> = Vec::new();
+            for (section, record) in
+                parse_btfx_region(object_name, ".BTF.ext", "func", regions.func, strings, 8)
+            {
+                let insn = u32::from_le_bytes(record[..4].try_into().expect("insn_off"));
+                let type_id = u32::from_le_bytes(record[4..8].try_into().expect("type_id"));
+                func_rows.push((section, insn, type_id));
+            }
+            func_rows.sort();
+            let btfunc: Vec<serde_json::Value> = func_rows
+                .iter()
+                .map(|(section, insn, type_id)| {
+                    serde_json::json!({"section": section, "insn": insn, "type": type_id})
+                })
+                .collect();
+            let mut core_rows =
+                parse_btfx_region(object_name, ".BTF.ext", "core", regions.core, strings, 16);
+            core_rows.sort();
+            let btcore: Vec<serde_json::Value> = core_rows
+                .iter()
+                .map(|(section, record)| {
+                    serde_json::json!({"section": section, "bytes": hex_bytes(record)})
+                })
+                .collect();
+            (btfunc, btcore)
+        }
+    };
+    let doc = serde_json::json!({
+        "object": object_name,
+        "ehdr": ehdr,
+        "sections": sections,
+        "symbols": symbols,
+        "relocs": relocs,
+        "license": license,
+        "btfunc": btfunc,
+        "btcore": btcore,
+    });
+    let path = dir.join(format!(
+        "{}.canon.json",
+        object_name.replace(['/', '-'], "_")
+    ));
+    std::fs::write(&path, serde_json::to_string_pretty(&doc).expect("dump"))
+        .unwrap_or_else(|error| panic!("write {}: {error}", path.display()));
+}
+
 /// Canonical content hash of one object: ELF envelope (via `object`)
 /// plus BTF type multiset (via bpftool). Needs a scratch dir for the
 /// bpftool input file.
 fn canonical_object_hash(bpftool: &Path, object_name: &str, bytes: &[u8], dir: &Path) -> String {
     use sha2::{Digest as _, Sha256};
+    if let Ok(dump) = std::env::var(CANON_DUMP_ENV) {
+        dump_canonical_json(object_name, bytes, Path::new(&dump));
+    }
     let mut hasher = Sha256::new();
     hasher.update(canonical_elf(object_name, bytes));
     let types = bpftool_raw_types(bpftool, object_name, bytes, dir);
@@ -1403,11 +1762,6 @@ fn journal_input_rows() -> Vec<(String, String)> {
             None => config.update([0]),
         }
     }
-    let mut toolchains = sha2::Sha256::new();
-    toolchains.update(b"clang-18:");
-    toolchains.update(clang_major_minor().as_bytes());
-    toolchains.update(b"bpf-linker:");
-    toolchains.update(bpf_linker_version().as_bytes());
     vec![
         (
             sha256_hex(&sources.finalize()),
@@ -1418,56 +1772,72 @@ fn journal_input_rows() -> Vec<(String, String)> {
             "journal-inputs/config".to_owned(),
         ),
         (
-            sha256_hex(&toolchains.finalize()),
+            toolchain_row(&clang_identity(None), &bpf_linker_identity(None)),
             "journal-inputs/toolchains".to_owned(),
         ),
     ]
 }
 
-/// First "major.minor" of `clang-18 --version` (the builder resolves the
-/// same name on PATH; patch drift is caught by the clang objects' byte
-/// rows instead of here).
-fn clang_major_minor() -> String {
-    let output = std::process::Command::new("clang-18")
-        .arg("--version")
-        .output()
-        .unwrap_or_else(|error| panic!("cannot run clang-18: {error}"));
-    assert!(
-        output.status.success(),
-        "clang-18 --version failed (required for the journal pin)"
-    );
-    let text = String::from_utf8_lossy(&output.stdout);
-    let mut digits = text.split(|char: char| !char.is_ascii_digit());
-    let major = digits
-        .find(|part| !part.is_empty())
-        .unwrap_or_else(|| panic!("clang-18 --version has no version: {text:?}"));
-    let minor = digits
-        .find(|part| !part.is_empty())
-        .unwrap_or_else(|| panic!("clang-18 --version has no minor version: {text:?}"));
-    format!("{major}.{minor}")
+/// Resolve `name` on a search path: the explicit override (tests
+/// pass a shim dir) or the process PATH (production resolves exactly
+/// like the builder). Returns the winning executable path.
+fn resolve_on_path(name: &str, path_var: Option<&std::ffi::OsStr>) -> Option<PathBuf> {
+    let path = match path_var {
+        Some(explicit) => explicit.to_owned(),
+        None => std::env::var_os("PATH").unwrap_or_else(|| panic!("no PATH for {name}")),
+    };
+    for dir in std::env::split_paths(&path) {
+        let candidate = dir.join(name);
+        if candidate.is_file() {
+            return Some(candidate);
+        }
+    }
+    None
 }
 
-/// Full first line of `bpf-linker --version` (project-pinned exactly,
-/// so any skew is a real environment difference).
-fn bpf_linker_version() -> String {
-    let output = bpf_linker_command()
+/// Full first line of `<exe> --version` (non-empty, success
+/// asserted). No version-component parsing: the complete text is the
+/// identity, so any patch/build/format drift changes the row.
+fn executable_version(exe: &Path) -> String {
+    let output = std::process::Command::new(exe)
         .arg("--version")
         .output()
-        .unwrap_or_else(|error| panic!("cannot run bpf-linker: {error}"));
+        .unwrap_or_else(|error| panic!("cannot run {}: {error}", exe.display()));
     assert!(
         output.status.success(),
-        "bpf-linker --version failed (required for the journal pin)"
+        "{} --version failed (required for the journal pin)",
+        exe.display()
     );
-    String::from_utf8_lossy(&output.stdout)
+    let version = String::from_utf8_lossy(&output.stdout)
         .lines()
         .next()
         .unwrap_or("")
         .trim()
-        .to_owned()
+        .to_owned();
+    assert!(
+        !version.is_empty(),
+        "{} --version printed no version",
+        exe.display()
+    );
+    version
 }
 
-fn bpf_linker_command() -> std::process::Command {
-    let mut candidates = vec![PathBuf::from("bpf-linker")];
+/// Selected-tool identity as (resolved path, full version text): a
+/// lossy projection (major.minor once hid clang patch drift in this
+/// exact row) is replaced by the complete bytes, derived from
+/// explicit inputs so shim tests stay deterministic and race-free.
+fn clang_identity(path_var: Option<&std::ffi::OsStr>) -> (String, String) {
+    let exe = resolve_on_path("clang-18", path_var)
+        .unwrap_or_else(|| panic!("clang-18 not found on the search path"));
+    let version = executable_version(&exe);
+    (exe.display().to_string(), version)
+}
+
+fn bpf_linker_identity(path_var: Option<&std::ffi::OsStr>) -> (String, String) {
+    let mut candidates = Vec::new();
+    if let Some(hit) = resolve_on_path("bpf-linker", path_var) {
+        candidates.push(hit);
+    }
     if let Some(home) = std::env::var_os("CARGO_HOME")
         .map(PathBuf::from)
         .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".cargo")))
@@ -1475,14 +1845,122 @@ fn bpf_linker_command() -> std::process::Command {
         candidates.push(home.join("bin/bpf-linker"));
     }
     for candidate in &candidates {
-        let probe = std::process::Command::new(candidate)
-            .arg("--version")
-            .output();
-        if matches!(probe, Ok(output) if output.status.success()) {
-            return std::process::Command::new(candidate);
+        if candidate.is_file()
+            && let Ok(output) = std::process::Command::new(candidate)
+                .arg("--version")
+                .output()
+            && output.status.success()
+        {
+            let version = String::from_utf8_lossy(&output.stdout)
+                .lines()
+                .next()
+                .unwrap_or("")
+                .trim()
+                .to_owned();
+            assert!(
+                !version.is_empty(),
+                "{} --version printed no version",
+                candidate.display()
+            );
+            return (candidate.display().to_string(), version);
         }
     }
     panic!("bpf-linker not found on PATH or in cargo bin/ (required)");
+}
+
+/// Write an executable `--version` shim reporting one line.
+fn write_version_shim(dir: &Path, name: &str, version_line: &str) {
+    let path = dir.join(name);
+    std::fs::write(&path, format!("#!/bin/sh\necho \"{version_line}\"\n"))
+        .expect("write version shim");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755))
+            .expect("chmod version shim");
+    }
+}
+
+/// The review's exact scenario: the same `clang-18` name reporting
+/// 18.1.8 vs 18.1.9 (both reduced to `18.1` before) must change the
+/// toolchain row. Control: the same shim twice hashes identically.
+#[test]
+fn toolchain_clang_patch_reds() {
+    let scratch = tempfile::tempdir().expect("shim dir");
+    let first = scratch.path().join("first");
+    let second = scratch.path().join("second");
+    std::fs::create_dir(&first).expect("mkdir");
+    std::fs::create_dir(&second).expect("mkdir");
+    write_version_shim(&first, "clang-18", "Ubuntu clang version 18.1.8");
+    write_version_shim(&second, "clang-18", "Ubuntu clang version 18.1.9");
+    write_version_shim(&first, "bpf-linker", "bpf-linker 1.0.0");
+    write_version_shim(&second, "bpf-linker", "bpf-linker 1.0.0");
+    let linker = bpf_linker_identity(Some(first.as_os_str()));
+    let control = toolchain_row(&clang_identity(Some(first.as_os_str())), &linker);
+    assert_eq!(
+        control,
+        toolchain_row(&clang_identity(Some(first.as_os_str())), &linker),
+        "same shim must hash identically"
+    );
+    // Precise kill: same path, 18.1.8 vs 18.1.9 text only.
+    let unpatched = ("p".to_owned(), "Ubuntu clang version 18.1.8".to_owned());
+    let patched = ("p".to_owned(), "Ubuntu clang version 18.1.9".to_owned());
+    assert_ne!(
+        toolchain_row(&unpatched, &linker),
+        toolchain_row(&patched, &linker),
+        "clang patch drift invisible"
+    );
+    // End to end: the two shims hash differently.
+    let other_dir = toolchain_row(&clang_identity(Some(second.as_os_str())), &linker);
+    assert_ne!(
+        other_dir, control,
+        "clang-18.1.9 shim row equals 18.1.8 row"
+    );
+}
+
+/// Same version text from two different executable paths must change
+/// the row (the builder's selected executable is an input).
+#[test]
+fn toolchain_path_reds() {
+    let scratch = tempfile::tempdir().expect("shim dir");
+    let first = scratch.path().join("first");
+    let second = scratch.path().join("second");
+    std::fs::create_dir(&first).expect("mkdir");
+    std::fs::create_dir(&second).expect("mkdir");
+    write_version_shim(&first, "clang-18", "Ubuntu clang version 18.1.8");
+    write_version_shim(&second, "clang-18", "Ubuntu clang version 18.1.8");
+    write_version_shim(&first, "bpf-linker", "bpf-linker 1.0.0");
+    write_version_shim(&second, "bpf-linker", "bpf-linker 1.0.0");
+    let linker = bpf_linker_identity(Some(first.as_os_str()));
+    let here = toolchain_row(&clang_identity(Some(first.as_os_str())), &linker);
+    let there = toolchain_row(&clang_identity(Some(second.as_os_str())), &linker);
+    assert_ne!(here, there, "clang path change invisible");
+    let clang = clang_identity(Some(first.as_os_str()));
+    let linker_here = toolchain_row(&clang, &bpf_linker_identity(Some(first.as_os_str())));
+    let linker_there = toolchain_row(&clang, &bpf_linker_identity(Some(second.as_os_str())));
+    assert_ne!(linker_here, linker_there, "linker path change invisible");
+    let other_text = ("p".to_owned(), "bpf-linker 1.0.1".to_owned());
+    assert_ne!(
+        toolchain_row(&clang, &other_text),
+        toolchain_row(&clang, &("p".to_owned(), "bpf-linker 1.0.0".to_owned())),
+        "linker version drift invisible"
+    );
+}
+
+/// Pure toolchain-row hash over explicit identities (production feeds
+/// the live ones; tests feed shims). Row-level reds prove the pin.
+fn toolchain_row(clang: &(String, String), linker: &(String, String)) -> String {
+    use sha2::Digest as _;
+    let mut toolchains = sha2::Sha256::new();
+    toolchains.update(b"clang-18:path:");
+    toolchains.update(clang.0.as_bytes());
+    toolchains.update(b"clang-18:version:");
+    toolchains.update(clang.1.as_bytes());
+    toolchains.update(b"bpf-linker:path:");
+    toolchains.update(linker.0.as_bytes());
+    toolchains.update(b"bpf-linker:version:");
+    toolchains.update(linker.1.as_bytes());
+    sha256_hex(&toolchains.finalize())
 }
 
 /// Feature names under `[features]` in the root manifest (keys only).
@@ -1790,7 +2268,7 @@ fn bpf_mutations(object_name: &str, blob: &[u8]) -> Vec<(String, Vec<(usize, u8)
         .expect("text section")
         .index()
         .0;
-    let (_, text_flags, _) = section_shdr(object_name, blob, text_index);
+    let text_flags = section_shdr(object_name, blob, text_index).flags;
     assert_eq!(text_flags, 0x6, "{object_name}: .text flags no longer 0x6");
     let shoff = u64le(object_name, blob, 40) as usize;
     let entsize = u16le(object_name, blob, 58) as usize;
@@ -1824,10 +2302,111 @@ fn bpf_mutations(object_name: &str, blob: &[u8]) -> Vec<(String, Vec<(usize, u8)
     let old_sym = u32::from_le_bytes(blob[sym_at..sym_at + 4].try_into().expect("sym"));
     assert_eq!(old_sym, 85, "{object_name}: .rel.BTF sym value moved");
     push_u32(&mut mutations, "rel-btf-symbol-target", sym_at, 84);
+    // Relocation cross-reference mutants (one per relocation-section
+    // shape, plus the kept->debug routing-boundary flip): sh_info and
+    // sh_link retarget to different valid sections, so the object
+    // still parses and each kill is the changed binding, never a
+    // parse failure. Old bindings assert by resolved name (robust to
+    // index layout); new bindings derive (first differing index).
+    let mut section_names = BTreeMap::new();
+    for section in file.sections() {
+        section_names.insert(
+            section.index().0,
+            section.name().expect("section name").to_owned(),
+        );
+    }
+    let index_of = |want: &str| {
+        file.sections()
+            .find(|section| section.name().is_ok_and(|name| name == want))
+            .unwrap_or_else(|| panic!("{object_name}: no {want} section"))
+            .index()
+            .0
+    };
+    let shdr_at = |index: usize| shoff + index * entsize;
+    let resolve = |index: u32| {
+        section_names
+            .get(&(index as usize))
+            .unwrap_or_else(|| panic!("{object_name}: dangles at section {index}"))
+            .clone()
+    };
+    for (label, reloc, expect_target, new_target) in [
+        ("reloc-sh-info-text", ".rel.text", ".text", "uprobe"),
+        (
+            "reloc-sh-info-text-debug",
+            ".rel.text",
+            ".text",
+            ".debug_info",
+        ),
+        ("reloc-sh-info-btf", ".rel.BTF", ".BTF", ".text"),
+        ("reloc-sh-info-btf-ext", ".rel.BTF.ext", ".BTF.ext", ".BTF"),
+        (
+            "reloc-sh-info-debug",
+            ".rel.debug_info",
+            ".debug_info",
+            ".text",
+        ),
+    ] {
+        let ridx = index_of(reloc);
+        let fields = section_shdr(object_name, blob, ridx);
+        assert_eq!(
+            fields.sh_type,
+            object::elf::SHT_REL,
+            "{object_name}: {reloc} no longer REL"
+        );
+        assert_eq!(
+            resolve(fields.info),
+            expect_target,
+            "{object_name}: {reloc} target moved"
+        );
+        push_u32(
+            &mut mutations,
+            label,
+            shdr_at(ridx) + 44,
+            index_of(new_target) as u32,
+        );
+    }
+    for reloc in [".rel.text", ".rel.BTF", ".rel.BTF.ext", ".rel.debug_info"] {
+        let ridx = index_of(reloc);
+        let fields = section_shdr(object_name, blob, ridx);
+        assert_eq!(
+            resolve(fields.link),
+            ".symtab",
+            "{object_name}: {reloc} link moved"
+        );
+        let nsec = file.sections().count();
+        let new_link = (1..nsec)
+            .find(|index| {
+                section_names
+                    .get(index)
+                    .is_some_and(|name| name != ".symtab")
+            })
+            .unwrap_or_else(|| panic!("{object_name}: no differing link target"));
+        push_u32(
+            &mut mutations,
+            &format!("reloc-sh-link-{reloc}"),
+            shdr_at(ridx) + 40,
+            new_link as u32,
+        );
+    }
+    // sh_entsize is live in the header record (see the coverage test);
+    // flipping the relocation entry stride must red the same way.
+    let rel_text = index_of(".rel.text");
+    let rel_entsize = section_shdr(object_name, blob, rel_text).entsize;
+    assert_eq!(rel_entsize, 16, "{object_name}: .rel.text entsize moved");
+    let stride_at = shdr_at(rel_text) + 56;
+    let stride = 8u64.to_le_bytes();
+    mutations.push((
+        "reloc-sh-entsize".to_owned(),
+        stride
+            .iter()
+            .enumerate()
+            .map(|(i, byte)| (stride_at + i, *byte))
+            .collect(),
+    ));
     assert_eq!(
         mutations.len(),
-        12,
-        "{object_name}: {} mutation sites (need exactly 12)",
+        22,
+        "{object_name}: {} mutation sites (need exactly 22)",
         mutations.len()
     );
     mutations
@@ -1993,6 +2572,112 @@ fn symbol_hash_redaction() {
     assert_ne!(
         redact_symbol_hash("_RNvCs1kkHgBUPtzW_13p11scope_ebpf10scope_auth"),
         redact_symbol_hash("_RNvCs1kkHgBUPtzW_13p11scope_ebpf10scope_desc")
+    );
+}
+
+/// Fail-closed section-header coverage: flipping any hashed shdr
+/// field changes the record; flipping a normalized field does not.
+/// Together with the exhaustive destructuring in `canonical_shdr`,
+/// no field can be read-but-unhashed again without a compile error
+/// or a red test.
+#[test]
+fn shdr_classification_covers_every_field() {
+    let names: BTreeMap<usize, String> = [
+        (0, String::new()),
+        (1, ".text".to_owned()),
+        (2, ".symtab".to_owned()),
+    ]
+    .into_iter()
+    .collect();
+    let base = ShdrFields {
+        name_off: 11,
+        sh_type: object::elf::SHT_PROGBITS,
+        flags: 6,
+        addr: 0,
+        offset: 4096,
+        size: 120,
+        link: 0,
+        info: 0,
+        addralign: 8,
+        entsize: 0,
+    };
+    let record =
+        |name: &str, fields: &ShdrFields| canonical_shdr("fixture", name, fields, &names).0;
+    let base_record = record(".text", &base);
+    // Every hashed field is live.
+    for (label, fields) in [
+        (
+            "type",
+            ShdrFields {
+                sh_type: object::elf::SHT_NOBITS,
+                ..base
+            },
+        ),
+        ("flags", ShdrFields { flags: 7, ..base }),
+        ("addr", ShdrFields { addr: 16, ..base }),
+        (
+            "align",
+            ShdrFields {
+                addralign: 16,
+                ..base
+            },
+        ),
+        (
+            "entsize",
+            ShdrFields {
+                entsize: 24,
+                ..base
+            },
+        ),
+        ("size", ShdrFields { size: 121, ..base }),
+        ("link", ShdrFields { link: 2, ..base }),
+        ("info", ShdrFields { info: 3, ..base }),
+    ] {
+        assert_ne!(
+            record(".text", &fields),
+            base_record,
+            "{label} flip invisible"
+        );
+    }
+    // Relocation target index resolves to the target name.
+    let reloc = ShdrFields {
+        sh_type: object::elf::SHT_REL,
+        info: 1,
+        link: 2,
+        ..base
+    };
+    let reloc_record = record(".rel.text", &reloc);
+    assert_ne!(reloc_record, base_record, "reloc shape invisible");
+    let retargeted = ShdrFields { info: 2, ..reloc };
+    assert_ne!(
+        record(".rel.text", &retargeted),
+        reloc_record,
+        "sh_info retarget invisible"
+    );
+    // Documented normalizations stay silent, each with its reason.
+    let renamed_off = ShdrFields {
+        name_off: 99,
+        ..base
+    };
+    assert_eq!(
+        record(".text", &renamed_off),
+        base_record,
+        "strtab offset leaks (layout)"
+    );
+    let moved = ShdrFields {
+        offset: 8192,
+        ..base
+    };
+    assert_eq!(
+        record(".text", &moved),
+        base_record,
+        "file offset leaks (layout)"
+    );
+    let resized_btf = ShdrFields { size: 9999, ..base };
+    assert_eq!(
+        record(".BTF", &resized_btf),
+        record(".BTF", &base),
+        "path-sized size leaks"
     );
 }
 

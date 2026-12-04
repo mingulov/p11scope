@@ -111,6 +111,10 @@ fn unknown_keys_rejected() {
             "guard",
             GOOD_SPEC.replace("action = \"update\"", "action = \"update\"\nwhy = 1"),
         ),
+        (
+            "plain",
+            format!("{GOOD_SPEC}\n[[plain]]\nname = \"X\"\nreason = \"y\"\nzzz = 1\n"),
+        ),
     ] {
         let path = write_temp(&format!("unknown-{name}.toml"), &text);
         assert!(
@@ -182,6 +186,9 @@ fn configs_schema() {
     assert_eq!(configs.config.len(), 2);
     let bad = good.replace("args = []", "args = []\nroot = \"/\"");
     let path = write_temp("configs-bad.toml", &bad);
+    assert!(p11scope_regroup::configs::load(&path).is_err());
+    let bad_top = good.replacen("schema_version = 1\n", "schema_version = 1\nzzz = 1\n", 1);
+    let path = write_temp("configs-bad-top.toml", &bad_top);
     assert!(p11scope_regroup::configs::load(&path).is_err());
     let path = write_temp("configs-empty.toml", "schema_version = 1\n");
     assert!(p11scope_regroup::configs::load(&path).is_err());

@@ -396,6 +396,44 @@ fn single_type_alias_engine_refuses() {
 }
 
 #[test]
+fn resolve_span_paths() {
+    use std::path::PathBuf;
+    let tree = fixture_tree("cargo-io-resolve", &[("src/user.rs", "x.ta\n")]);
+    let outside = fixture_tree("cargo-io-resolve-out", &[("outside.rs", "x.ta\n")]);
+    let r = p11scope_regroup::cargo::resolve_span_file;
+    // Positives: relative, dot-normalized, absolute in-tree, and a
+    // tree root that itself contains `..` (canonicalized ground).
+    assert_eq!(
+        r(&tree, "src/user.rs"),
+        Some(PathBuf::from("src/user.rs"))
+    );
+    assert_eq!(
+        r(&tree, "src/./user.rs"),
+        Some(PathBuf::from("src/user.rs"))
+    );
+    let abs = tree.join("src/user.rs");
+    let abs = abs.to_str().expect("utf8");
+    assert_eq!(r(&tree, abs), Some(PathBuf::from("src/user.rs")));
+    let dotted = tree.join("..").join(tree.file_name().expect("name"));
+    assert_eq!(r(&dotted, abs), Some(PathBuf::from("src/user.rs")));
+    // Negatives: any `..` anywhere refuses (even `src/../inside`,
+    // which stays in-tree: conservative by design), as do absolute
+    // outside paths, non-normalized absolute escapes, and empties.
+    let outside_abs = outside.join("outside.rs");
+    let outside_abs = outside_abs.to_str().expect("utf8");
+    for bad in [
+        "../outside.rs",
+        "src/../../outside.rs",
+        "src/../inside.rs",
+        "",
+        outside_abs,
+        &format!("{}/../outside.rs", tree.display()),
+    ] {
+        assert_eq!(r(&tree, bad), None, "{bad}");
+    }
+}
+
+#[test]
 fn wrapper_twins() {
     // Every unwrap arm plus nesting, accepted and rejected.
     let proof = proof("cargo-io-garbage-proof");

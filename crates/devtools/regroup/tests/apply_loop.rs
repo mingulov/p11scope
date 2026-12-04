@@ -574,6 +574,268 @@ fn apply_span_not_member_refuses() {
 }
 
 #[test]
+fn apply_span_traversal_refuses() {
+    // `src/../../outside.rs` must not resolve: foreign-span
+    // refusal, outside bytes untouched, tree restored.
+    let tree = fixture_tree(
+        "apply-traversal",
+        &[
+            ("spec.toml", &spec("src/engine/trace.rs")),
+            ("src/engine.rs", ENGINE_BASE),
+            ("src/engine/trace.rs", TRACE_BASE),
+            ("src/user.rs", USER_BASE),
+        ],
+    );
+    let outside_root = fixture_tree("apply-traversal-out", &[("outside.rs", "x.ta + y\n")]);
+    let before = tree_bytes(&tree);
+    let before_outside =
+        std::fs::read_to_string(outside_root.join("outside.rs")).expect("read");
+    let call1 = format!(
+        "{}\n",
+        compiler_message(
+            Some("E0609"),
+            "error",
+            "no field `ta` on type `&Engine`",
+            vec![primary_span(
+                "src/../../apply-traversal-out/outside.rs",
+                2,
+                4,
+                1,
+                3
+            )],
+        )
+    );
+    let cargo = fake_cargo("apply-traversal", &[call1]);
+    let report = p11scope_regroup::apply::apply(
+        &tree.join("spec.toml"),
+        &tree,
+        &[],
+        &one_config(),
+        &cargo,
+        false,
+        None,
+    )
+    .expect("apply runs");
+    assert!(!report.ok, "want refusal");
+    assert!(
+        report
+            .records
+            .iter()
+            .any(|record| record.kind == "foreign_span"),
+        "{}",
+        serde_json::to_string_pretty(&report.records).expect("json")
+    );
+    assert_eq!(
+        std::fs::read_to_string(outside_root.join("outside.rs")).expect("read"),
+        before_outside,
+        "outside.rs untouched"
+    );
+    for (rel, content) in &before {
+        assert_eq!(
+            &std::fs::read_to_string(tree.join(rel)).expect("read"),
+            content,
+            "{rel} restored"
+        );
+    }
+}
+
+#[test]
+fn apply_span_absolute_outside_refuses() {
+    // Absolute paths outside the tree refuse the same way.
+    let tree = fixture_tree(
+        "apply-absoutside",
+        &[
+            ("spec.toml", &spec("src/engine/trace.rs")),
+            ("src/engine.rs", ENGINE_BASE),
+            ("src/engine/trace.rs", TRACE_BASE),
+            ("src/user.rs", USER_BASE),
+        ],
+    );
+    let outside_root = fixture_tree("apply-absoutside-out", &[("outside.rs", "x.ta + y\n")]);
+    let before_outside =
+        std::fs::read_to_string(outside_root.join("outside.rs")).expect("read");
+    let file = outside_root
+        .join("outside.rs")
+        .display()
+        .to_string();
+    let call1 = format!(
+        "{}\n",
+        compiler_message(
+            Some("E0609"),
+            "error",
+            "no field `ta` on type `&Engine`",
+            vec![primary_span(&file, 2, 4, 1, 3)],
+        )
+    );
+    let cargo = fake_cargo("apply-absoutside", &[call1]);
+    let report = p11scope_regroup::apply::apply(
+        &tree.join("spec.toml"),
+        &tree,
+        &[],
+        &one_config(),
+        &cargo,
+        false,
+        None,
+    )
+    .expect("apply runs");
+    assert!(!report.ok, "want refusal");
+    assert!(
+        report
+            .records
+            .iter()
+            .any(|record| record.kind == "foreign_span"),
+        "{}",
+        serde_json::to_string_pretty(&report.records).expect("json")
+    );
+    assert_eq!(
+        std::fs::read_to_string(outside_root.join("outside.rs")).expect("read"),
+        before_outside,
+        "outside.rs untouched"
+    );
+}
+
+#[test]
+fn apply_span_absolute_inside_rewrites() {
+    // Absolute in-tree spans (what rustc usually emits) keep
+    // working: the site rewrites, nothing refuses.
+    let tree = fixture_tree(
+        "apply-absinside",
+        &[
+            ("spec.toml", &spec("src/engine/trace.rs")),
+            ("src/engine.rs", ENGINE_BASE),
+            ("src/engine/trace.rs", TRACE_BASE),
+            ("src/user.rs", USER_BASE),
+        ],
+    );
+    let file = tree.join("src/user.rs").display().to_string();
+    let (start, end, line, col) = locate(USER_BASE, "ta", 0);
+    let call1 = format!(
+        "{}\n",
+        compiler_message(
+            Some("E0609"),
+            "error",
+            "no field `ta` on type `&Engine`",
+            vec![primary_span(&file, start, end, line, col)],
+        )
+    );
+    let cargo = fake_cargo("apply-absinside", &[call1, String::new()]);
+    let report = p11scope_regroup::apply::apply(
+        &tree.join("spec.toml"),
+        &tree,
+        &[],
+        &one_config(),
+        &cargo,
+        false,
+        None,
+    )
+    .expect("apply runs");
+    assert!(
+        report.ok,
+        "want ok: {}",
+        serde_json::to_string_pretty(&report.records).expect("json")
+    );
+    let user = std::fs::read_to_string(tree.join("src/user.rs")).expect("read");
+    assert!(user.contains("engine.trace.ta"), "{user}");
+}
+
+#[test]
+fn apply_span_empty_path_refuses() {
+    // An empty span file refuses instead of addressing the tree.
+    let tree = fixture_tree(
+        "apply-emptyspan",
+        &[
+            ("spec.toml", &spec("src/engine/trace.rs")),
+            ("src/engine.rs", ENGINE_BASE),
+            ("src/engine/trace.rs", TRACE_BASE),
+            ("src/user.rs", USER_BASE),
+        ],
+    );
+    let call1 = format!(
+        "{}\n",
+        compiler_message(
+            Some("E0609"),
+            "error",
+            "no field `ta` on type `&Engine`",
+            vec![primary_span("", 2, 4, 1, 3)],
+        )
+    );
+    let cargo = fake_cargo("apply-emptyspan", &[call1]);
+    let report = p11scope_regroup::apply::apply(
+        &tree.join("spec.toml"),
+        &tree,
+        &[],
+        &one_config(),
+        &cargo,
+        false,
+        None,
+    )
+    .expect("apply runs");
+    assert!(!report.ok, "want refusal");
+    assert!(
+        report
+            .records
+            .iter()
+            .any(|record| record.kind == "foreign_span"),
+        "{}",
+        serde_json::to_string_pretty(&report.records).expect("json")
+    );
+}
+
+#[test]
+#[cfg(unix)]
+fn apply_span_symlink_dir_refuses() {
+    // A span through a symlinked directory that leads outside the
+    // tree refuses: canonical containment proves the escape.
+    let tree = fixture_tree(
+        "apply-symlinkdir",
+        &[
+            ("spec.toml", &spec("src/engine/trace.rs")),
+            ("src/engine.rs", ENGINE_BASE),
+            ("src/engine/trace.rs", TRACE_BASE),
+            ("src/user.rs", USER_BASE),
+        ],
+    );
+    let outside_root = fixture_tree("apply-symlinkdir-out", &[("x.rs", "x.ta + y\n")]);
+    std::os::unix::fs::symlink(&outside_root, tree.join("linkdir")).expect("symlink");
+    let before_outside =
+        std::fs::read_to_string(outside_root.join("x.rs")).expect("read");
+    let call1 = format!(
+        "{}\n",
+        compiler_message(
+            Some("E0609"),
+            "error",
+            "no field `ta` on type `&Engine`",
+            vec![primary_span("linkdir/x.rs", 2, 4, 1, 3)],
+        )
+    );
+    let cargo = fake_cargo("apply-symlinkdir", &[call1]);
+    let report = p11scope_regroup::apply::apply(
+        &tree.join("spec.toml"),
+        &tree,
+        &[],
+        &one_config(),
+        &cargo,
+        false,
+        None,
+    )
+    .expect("apply runs");
+    assert!(!report.ok, "want refusal");
+    assert!(
+        report
+            .records
+            .iter()
+            .any(|record| record.kind == "foreign_span"),
+        "{}",
+        serde_json::to_string_pretty(&report.records).expect("json")
+    );
+    assert_eq!(
+        std::fs::read_to_string(outside_root.join("x.rs")).expect("read"),
+        before_outside,
+        "outside x.rs untouched"
+    );
+}
+
+#[test]
 fn second_engine_definition_refuses() {
     // A second `Engine` anywhere in the tree fails the uniqueness
     // proof before any edit: nothing is written at all.

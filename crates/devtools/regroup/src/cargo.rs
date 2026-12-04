@@ -736,18 +736,58 @@ fn classify_member(
     }
 }
 
-/// Resolve a rustc-reported file name against `tree`: relative paths join
-/// directly; absolute paths must sit under `tree`. Anything else fails.
+/// Resolve a rustc-reported file name against `tree` to a clean
+/// tree-relative path. Fails closed on anything that could escape:
+/// any `..` component anywhere (relative `src/../../x` or absolute
+/// non-normalized), absolute paths outside the canonicalized tree
+/// root, empty results, and paths traversing symlink components out
+/// of the tree (proven by canonicalizing the joined candidate).
+/// Missing files also fail: an unscanned file proves nothing.
 pub fn resolve_span_file(tree: &Path, reported: &str) -> Option<PathBuf> {
-    let path = PathBuf::from(reported);
-    if path.is_absolute() {
-        let stripped = path.strip_prefix(tree).ok()?;
-        return Some(stripped.to_path_buf());
-    }
-    if reported.starts_with("..") {
+    use std::path::Component;
+    let candidate = Path::new(reported);
+    if candidate
+        .components()
+        .any(|part| matches!(part, Component::ParentDir))
+    {
         return None;
     }
-    Some(path)
+    let root = std::fs::canonicalize(tree).ok()?;
+    let rel = if candidate.is_absolute() {
+        let stripped = candidate.strip_prefix(&root).ok()?;
+        if stripped
+            .components()
+            .any(|part| !matches!(part, Component::Normal(_)))
+        {
+            return None;
+        }
+        stripped.to_path_buf()
+    } else {
+        if candidate
+            .components()
+            .any(|part| matches!(part, Component::Prefix(_) | Component::RootDir))
+        {
+            return None;
+        }
+        let cleaned: PathBuf = candidate
+            .components()
+            .filter_map(|part| match part {
+                Component::Normal(piece) => Some(piece),
+                _ => None,
+            })
+            .collect();
+        if cleaned.as_os_str().is_empty() {
+            return None;
+        }
+        cleaned
+    };
+    if rel.as_os_str().is_empty() {
+        return None;
+    }
+    // Physical containment: no symlink component may lead outside.
+    let canon = std::fs::canonicalize(root.join(&rel)).ok()?;
+    canon.strip_prefix(&root).ok()?;
+    Some(rel)
 }
 
 #[cfg(test)]

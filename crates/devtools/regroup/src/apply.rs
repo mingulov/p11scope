@@ -178,6 +178,23 @@ fn apply_forward(
 }
 
 /// Reload the struct shape from the current tree.
+/// Defense in depth behind [`crate::cargo::resolve_span_file`]:
+/// session reads/writes only take clean relative paths. Unreachable
+/// through the resolver (it guarantees all three properties), kept
+/// so a future bypass fails closed here instead of escaping.
+fn check_rel(rel: &Path) -> Result<(), RegroupError> {
+    use std::path::Component;
+    let clean = !rel.as_os_str().is_empty()
+        && rel.components().all(|part| matches!(part, Component::Normal(_)));
+    if clean {
+        return Ok(());
+    }
+    Err(RegroupError::Io {
+        file: rel.display().to_string(),
+        error: std::io::Error::other("path escapes tree"),
+    })
+}
+
 fn fresh_shape(tree: &Path, spec: &Spec) -> Result<StructShape, RegroupError> {
     let struct_path = tree.join(&spec.target.file);
     let plain = spec.plain_names();
@@ -221,11 +238,13 @@ impl<'a> Session<'a> {
 
     /// Current text of a tree-relative file.
     pub fn text(&self, rel: &Path) -> Result<String, RegroupError> {
+        check_rel(rel)?;
         read_text(&self.tree.join(rel))
     }
 
     /// Write a tree-relative file, snapshotting its original bytes first.
     pub fn write(&mut self, rel: &Path, text: &str) -> Result<(), RegroupError> {
+        check_rel(rel)?;
         let full = self.tree.join(rel);
         if !self.original.contains_key(rel) {
             let before = read_text(&full)?;

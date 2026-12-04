@@ -558,12 +558,16 @@ def cargo_list_probe(root, row):
     """Executable Rust test discovery through cargo and libtest --list.
 
     This probe runs only when a Rust row exists. Integration tests use their
-    target stem; root library tests use --lib. Nonstandard crate layouts fail
-    closed rather than guessing.
+    target stem; root library tests use --lib. The test executable is
+    selected by target name (the build also emits the bin harness, so a
+    bare count never resolves). Nonstandard crate layouts fail closed
+    rather than guessing.
     """
     relative = Path(row["path"])
+    want_name = None
     if len(relative.parts) == 2 and relative.parts[0] == "tests" and relative.suffix == ".rs":
         target_args = ["--test", relative.stem]
+        want_name = relative.stem
     elif relative.parts and relative.parts[0] == "src":
         target_args = ["--lib"]
     else:
@@ -592,8 +596,11 @@ def cargo_list_probe(root, row):
             continue
         if artifact.get("reason") == "compiler-artifact" and artifact.get("executable"):
             target = artifact.get("target", {})
-            if target.get("test"):
-                executables.append(artifact["executable"])
+            if not target.get("test"):
+                continue
+            if want_name is not None and target.get("name") != want_name:
+                continue
+            executables.append(artifact["executable"])
     if len(executables) != 1:
         return False
     found = set()

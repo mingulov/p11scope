@@ -231,6 +231,34 @@
       ],
       "since": "v0.7.1",
       "evidence": "spark-v072-hosts-gate12-r7.report.md (V 0.7.1 + C 85a4fb307, same session; typed-comparison.txt; ev/{V,C})"
+    },
+    {
+      "path": "tests/prearm_witness_cli.rs",
+      "test": "privileged_profile_pid_prearm_clean_exact_counts",
+      "cell": "privileged_profile_pid_prearm_clean_exact_counts",
+      "issues": [
+        "KI-46"
+      ],
+      "target": "0.7.3",
+      "runner": "cell:scripts/ci/run-witness-cli.sh",
+      "signature": {
+        "branch": "witness_keep_proof_withheld",
+        "cell": "privileged_profile_pid_prearm_clean_exact_counts",
+        "counts": "exact",
+        "ended_by": "health_loss",
+        "sources": [
+          "prearm"
+        ],
+        "state": "ended",
+        "unobserved_windows": null,
+        "watch_length_ns": 0
+      },
+      "lane": "task/v072-c16",
+      "mode": "intermittent",
+      "reason": "under heavy host load the prearm witness rarely keeps its verdict and withholds the no-unobserved-windows proof after a zero-length health_loss watch; call counts stay exact (pre-existing: v0.7.1 behaves the same)",
+      "last_green_sha": "ff2c1a8e36d1bc83be658efb0cf7bc84e74ce437",
+      "since": "v0.7.1",
+      "evidence": "spark-v072-ci-red-prearm-repro.report.md"
     }
   ]
 }

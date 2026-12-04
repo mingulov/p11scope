@@ -770,7 +770,7 @@ def check(root=ROOT, inventory=None, runner=None):
         for line, full, macro, reason in items:
             indexed.setdefault((rel, full), []).append((line, macro, reason))
 
-    seen = set()
+    seen = {}
     for pos, entry in enumerate(entries):
         where = f"{inventory} entry {pos}"
         if not isinstance(entry, dict):
@@ -810,9 +810,17 @@ def check(root=ROOT, inventory=None, runner=None):
                 failures.append(f"FAIL {where}: {entry['path']} {problem}")
         key = (entry["file"], entry["path"])
         if key in seen:
-            failures.append(f"FAIL {where}: duplicate of {key[0]} {key[1]}")
-            continue
-        seen.add(key)
+            prior = seen[key]
+            pair = {prior, entry.get("cell")} if isinstance(prior, str) else set()
+            if len(pair) != 2 or "known-failing" not in pair:
+                failures.append(f"FAIL {where}: duplicate of {key[0]} {key[1]}")
+                continue
+            # One lane cell plus one known-failing co-site: the ledger
+            # owns the failure record while the lane keeps its curation.
+            # A third site for the key still fails (pair is not a string).
+            seen[key] = ("known-failing", "co-site")
+        else:
+            seen[key] = entry.get("cell")
         if not isinstance(entry["cell"], str) or entry["cell"] not in cells:
             failures.append(f"FAIL {where}: cell {entry['cell']!r} is not in "
                             f"the closed set {sorted(cells)}")

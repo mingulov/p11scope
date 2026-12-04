@@ -5,7 +5,8 @@
     "live-kernel": "ignored test needing a real kernel/verifier lane",
     "feature": "ignored test needing a cargo feature or a dedicated build configuration; `owner` names the lane that runs it",
     "performance": "ignored timing loop with no pass/fail bar, run by hand",
-    "helper": "ignored private helper re-executed by its owning test; never a standalone cell"
+    "helper": "ignored private helper re-executed by its owning test; never a standalone cell",
+    "known-failing": "ignored test owned by a tests/known-failing.json typed row; recorded as a co-site alongside the lane cell"
   },
   "sites": [
     {
@@ -2517,6 +2518,12 @@
       "path": "inventory::joint_stop_races_privileged_tests::privileged_joint_seal_shed_across_stop_falls_back_live_lp64",
       "reason": "privileged: live Joint shed across stop publishes with named loss",
       "cell": "privileged"
+    },
+    {
+      "file": "tests/prearm_witness_cli.rs",
+      "path": "privileged_profile_pid_prearm_clean_exact_counts",
+      "reason": "KI-46: prearm witness Keep verdict under load (typed known-failing row)",
+      "cell": "known-failing"
     }
   ]
 }

@@ -581,6 +581,7 @@ Known issues in 0.7.2 (details in [Known limitations in 0.7.2](docs/known-limita
 - [KI-43](docs/known-limitations.md#ki-43): a process whose first scan is refused for changed mappings is never rescanned.
 - [KI-44](docs/known-limitations.md#ki-44): a late process that reuses a freed slot is missing from the late-arrival count.
 - [KI-45](docs/known-limitations.md#ki-45): `metrics --system` and `metrics --cgroup` read PARTIAL on a busy host.
+- [KI-46](docs/known-limitations.md#ki-46): the prearm witness can keep its verdict and withhold the proof under heavy host load.
 
 Other limits retained from earlier releases include:
 

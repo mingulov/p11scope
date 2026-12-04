@@ -370,6 +370,79 @@ pub(crate) fn catalogue() -> Vec<CatalogueRow> {
             C::Discovery,
             s::DISCOVERY_UNAVAILABLE,
         ),
+        // Owned handoffs: the twelve seal reasons (12 rows).
+        row(
+            "handoff.step_profile",
+            K::Skip,
+            C::OwnedHandoff,
+            s::HANDOFF_REASON_STEP_PROFILE,
+        ),
+        row(
+            "handoff.step_trace",
+            K::Skip,
+            C::OwnedHandoff,
+            s::HANDOFF_REASON_STEP_TRACE,
+        ),
+        row(
+            "handoff.identity",
+            K::Skip,
+            C::OwnedHandoff,
+            s::HANDOFF_REASON_IDENTITY,
+        ),
+        row(
+            "handoff.tail_retire",
+            K::Skip,
+            C::OwnedHandoff,
+            s::HANDOFF_REASON_TAIL_RETIRE,
+        ),
+        row(
+            "handoff.tail_cancelled",
+            K::Skip,
+            C::OwnedHandoff,
+            s::HANDOFF_REASON_TAIL_CANCELLED,
+        ),
+        row(
+            "handoff.tail_deadline",
+            K::Skip,
+            C::OwnedHandoff,
+            s::HANDOFF_REASON_TAIL_DEADLINE,
+        ),
+        row(
+            "handoff.tail_drain",
+            K::Skip,
+            C::OwnedHandoff,
+            s::HANDOFF_REASON_TAIL_DRAIN,
+        ),
+        row(
+            "handoff.events_drain",
+            K::Skip,
+            C::OwnedHandoff,
+            s::HANDOFF_REASON_EVENTS_DRAIN,
+        ),
+        row(
+            "handoff.events_open",
+            K::Skip,
+            C::OwnedHandoff,
+            s::HANDOFF_REASON_EVENTS_OPEN,
+        ),
+        row(
+            "handoff.counter",
+            K::Skip,
+            C::OwnedHandoff,
+            s::HANDOFF_REASON_COUNTER,
+        ),
+        row(
+            "handoff.ring_loss",
+            K::Skip,
+            C::OwnedHandoff,
+            s::HANDOFF_REASON_RING_LOSS,
+        ),
+        row(
+            "handoff.kernel",
+            K::Skip,
+            C::OwnedHandoff,
+            s::HANDOFF_REASON_KERNEL,
+        ),
         // Internal scan sentences: one row per leaf (21 rows).
         row(
             "scan.replaced_provider",
@@ -669,12 +742,12 @@ mod tests {
     use std::collections::BTreeSet;
     use std::sync::Arc;
 
-    /// The id set is exact: 98 rows, unique, stable order, well-formed
+    /// The id set is exact: 110 rows, unique, stable order, well-formed
     /// families. A renamed or dropped id fails here and in the JSON.
     #[test]
     fn catalogue_id_set_is_exact() {
         let rows = catalogue();
-        assert_eq!(rows.len(), 98);
+        assert_eq!(rows.len(), 110);
         let ids: Vec<&str> = rows.iter().map(|row| row.id).collect();
         let unique: BTreeSet<&str> = ids.iter().copied().collect();
         assert_eq!(unique.len(), ids.len(), "duplicate ids");
@@ -696,6 +769,10 @@ mod tests {
         assert_eq!(
             ids.iter().filter(|id| id.starts_with("coverage.")).count(),
             17
+        );
+        assert_eq!(
+            ids.iter().filter(|id| id.starts_with("handoff.")).count(),
+            12
         );
     }
 
@@ -953,6 +1030,27 @@ mod tests {
         for (variant, id) in usage {
             assert_eq!(row_by_id(id).template, variant.state(), "{id}");
         }
+        let handoff: &[(s::HandoffKind, &str)] = &[
+            (s::HandoffKind::StepProfile, "handoff.step_profile"),
+            (s::HandoffKind::StepTrace, "handoff.step_trace"),
+            (s::HandoffKind::Identity, "handoff.identity"),
+            (s::HandoffKind::TailRetire, "handoff.tail_retire"),
+            (s::HandoffKind::TailCancelled, "handoff.tail_cancelled"),
+            (s::HandoffKind::TailDeadline, "handoff.tail_deadline"),
+            (s::HandoffKind::TailDrain, "handoff.tail_drain"),
+            (s::HandoffKind::EventsDrain, "handoff.events_drain"),
+            (s::HandoffKind::EventsOpen, "handoff.events_open"),
+            (s::HandoffKind::Counter, "handoff.counter"),
+            (s::HandoffKind::RingLoss, "handoff.ring_loss"),
+            (s::HandoffKind::Kernel, "handoff.kernel"),
+        ];
+        assert_eq!(handoff.len(), s::HandoffKind::all().len());
+        for (variant, id) in handoff {
+            let row = row_by_id(id);
+            assert_eq!(row.template, variant.reason(), "{id}");
+            assert_eq!(row.kind, "skip", "{id}");
+            assert_eq!(row.subject_class, "owned_handoff", "{id}");
+        }
         // Every row id is claimed by exactly one mapping above, plus
         // the parameterized no-table producer row.
         let mut claimed: BTreeSet<&str> = BTreeSet::new();
@@ -986,6 +1084,9 @@ mod tests {
             "coverage.usage.unknown",
             "scan.no_table_found",
         ] {
+            assert!(claimed.insert(id), "duplicate claim {id}");
+        }
+        for (_, id) in handoff {
             assert!(claimed.insert(id), "duplicate claim {id}");
         }
         let have: BTreeSet<&str> = catalogue().iter().map(|row| row.id).collect();
@@ -1331,26 +1432,91 @@ mod tests {
         }
     }
 
-    /// Every fixed public skip template is a golden schema reason: one
-    /// row per kind from the goldens. Internal scan sentences and the
-    /// parameterized no-table template are pre-projection vocabulary
-    /// and stay out of the schema enum.
+    /// The golden schema skip enum and the fixed public templates
+    /// agree both ways: every schema reason has a catalogue row and
+    /// every fixed `skip.*`/`handoff.*` template is schema-accepted.
+    /// Internal scan sentences and the parameterized no-table template
+    /// are pre-projection vocabulary and stay out of the schema enum.
+    /// Two rows share `null pointer` (function and gated null) and two
+    /// share `discovery unavailable` (dropped pass and generic); those
+    /// alias pairs are pinned explicitly below.
     #[test]
-    fn fixed_skip_templates_are_golden_schema_reasons() {
+    fn fixed_skip_templates_match_schema_enum_both_ways() {
         let enums = schema_skip_reason_enums();
         assert!(!enums.is_empty(), "the schema names its skip reasons");
-        for row in catalogue() {
-            if !row.id.starts_with("skip.") || row.template.contains('{') {
-                continue;
-            }
-            for allowed in &enums {
-                assert!(
-                    allowed.contains(&row.template.to_string()),
-                    "{}: {:?} is not a schema skip reason",
-                    row.id,
-                    row.template
-                );
-            }
+        let fixed: Vec<&str> = catalogue()
+            .iter()
+            .filter(|row| {
+                (row.id.starts_with("skip.") || row.id.starts_with("handoff."))
+                    && !row.template.contains('{')
+            })
+            .map(|row| row.template)
+            .collect();
+        for allowed in &enums {
+            let schema: BTreeSet<&str> = allowed.iter().map(String::as_str).collect();
+            let have: BTreeSet<&str> = fixed.iter().copied().collect();
+            let missing: Vec<&&str> = schema.difference(&have).collect();
+            let extra: Vec<&&str> = have.difference(&schema).collect();
+            assert!(
+                missing.is_empty(),
+                "schema reasons without a row: {missing:?}"
+            );
+            assert!(extra.is_empty(), "rows without a schema reason: {extra:?}");
+        }
+        // Alias pairs: exactly these rows share a template.
+        for (template, ids) in [
+            (
+                "null pointer",
+                vec!["skip.function_null", "skip.gated_null"],
+            ),
+            (
+                "discovery unavailable",
+                vec!["skip.dropped_pass", "skip.generic_discovery"],
+            ),
+        ] {
+            let rows: Vec<&str> = catalogue()
+                .iter()
+                .filter(|row| row.template == template)
+                .map(|row| row.id)
+                .collect();
+            assert_eq!(rows, ids, "{template}");
+        }
+    }
+
+    /// Typed constructors agree with the catalogue rows on subjects:
+    /// every deferral kind files under its row's subject class.
+    #[test]
+    fn gap_constructors_agree_with_catalogue_subjects() {
+        use super::super::deferral::DeferralKind as D;
+        use super::super::gap::Gap;
+        for (kind, id) in [
+            (D::Receipt { count: 0 }, "deferral.receipt"),
+            (
+                D::Fold {
+                    total: 0,
+                    no_recorded_module: false,
+                    passes: 0,
+                    max_deferred: 0,
+                    attached: 0,
+                    failed: 0,
+                    still: 0,
+                },
+                "deferral.fold",
+            ),
+            (
+                D::Prearm {
+                    detail: String::new(),
+                },
+                "deferral.prearm",
+            ),
+            (D::WorkInterval, "deferral.work_interval"),
+        ] {
+            let gap = Gap::deferral(&kind, None);
+            assert_eq!(
+                gap.subject_class().as_str(),
+                row_by_id(id).subject_class,
+                "{id}"
+            );
         }
     }
 

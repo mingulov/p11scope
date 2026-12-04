@@ -787,6 +787,81 @@ fn hash_pinned_tree(hasher: &mut sha2::Sha256, root: &Path) {
     }
 }
 
+/// Names pinned into the journal config row (single source of truth
+/// for the cross-check test).
+fn pinned_env_names() -> Vec<&'static str> {
+    vec![
+        "P11SCOPE_BIRTH_MARKER",
+        "P11SCOPE_COUNTER_ARTIFACTS",
+        "P11SCOPE_COUNTER_OBJECTS",
+        "P11SCOPE_IMAGE_BANK_PROOF",
+        "P11SCOPE_JOURNAL",
+        "P11SCOPE_JOURNAL_PROOF",
+        "P11SCOPE_LOADER_GATE",
+        "P11SCOPE_PREPARED_BPF_CARGO",
+        "P11SCOPE_PREPARED_BPF_RUSTC",
+        "P11SCOPE_SMALL_DISCOVERY_RING",
+        "P11SCOPE_SMALL_RING",
+        "P11SCOPE_SMALL_STATE_MAPS",
+        "RUSTFLAGS",
+        "CARGO_ENCODED_RUSTFLAGS",
+    ]
+}
+
+/// Build-input env vars pinned into the journal config row, read at
+/// compile time (the values that fed this build). Must exactly cover
+/// build.rs's env reads; the cross-check test below enforces both
+/// directions. Build outputs (*_ENABLED and friends) are deliberately
+/// absent: they differ between direct and cargo-spawned runs.
+fn pinned_build_env() -> Vec<(&'static str, Option<&'static str>)> {
+    vec![
+        (
+            "P11SCOPE_BIRTH_MARKER",
+            option_env!("P11SCOPE_BIRTH_MARKER"),
+        ),
+        (
+            "P11SCOPE_COUNTER_ARTIFACTS",
+            option_env!("P11SCOPE_COUNTER_ARTIFACTS"),
+        ),
+        (
+            "P11SCOPE_COUNTER_OBJECTS",
+            option_env!("P11SCOPE_COUNTER_OBJECTS"),
+        ),
+        (
+            "P11SCOPE_IMAGE_BANK_PROOF",
+            option_env!("P11SCOPE_IMAGE_BANK_PROOF"),
+        ),
+        ("P11SCOPE_JOURNAL", option_env!("P11SCOPE_JOURNAL")),
+        (
+            "P11SCOPE_JOURNAL_PROOF",
+            option_env!("P11SCOPE_JOURNAL_PROOF"),
+        ),
+        ("P11SCOPE_LOADER_GATE", option_env!("P11SCOPE_LOADER_GATE")),
+        (
+            "P11SCOPE_PREPARED_BPF_CARGO",
+            option_env!("P11SCOPE_PREPARED_BPF_CARGO"),
+        ),
+        (
+            "P11SCOPE_PREPARED_BPF_RUSTC",
+            option_env!("P11SCOPE_PREPARED_BPF_RUSTC"),
+        ),
+        (
+            "P11SCOPE_SMALL_DISCOVERY_RING",
+            option_env!("P11SCOPE_SMALL_DISCOVERY_RING"),
+        ),
+        ("P11SCOPE_SMALL_RING", option_env!("P11SCOPE_SMALL_RING")),
+        (
+            "P11SCOPE_SMALL_STATE_MAPS",
+            option_env!("P11SCOPE_SMALL_STATE_MAPS"),
+        ),
+        ("RUSTFLAGS", option_env!("RUSTFLAGS")),
+        (
+            "CARGO_ENCODED_RUSTFLAGS",
+            option_env!("CARGO_ENCODED_RUSTFLAGS"),
+        ),
+    ]
+}
+
 /// Journal input rows: sources, config, toolchains. Every input that
 /// feeds the journal build lands in exactly one row.
 fn journal_input_rows() -> Vec<(String, String)> {
@@ -815,27 +890,18 @@ fn journal_input_rows() -> Vec<(String, String)> {
         config.update(feature.as_bytes());
         config.update([u8::from(journal_feature_enabled(feature))]);
     }
-    let mut env_names: Vec<String> = std::env::vars_os()
-        .filter_map(|(key, _)| key.into_string().ok())
-        .filter(|key| {
-            key.starts_with("P11SCOPE_")
-                && key != RECORD_ENV
-                && key != DUMP_ENV
-        })
-        .collect();
-    for extra in ["RUSTFLAGS", "CARGO_ENCODED_RUSTFLAGS"] {
-        if !env_names.iter().any(|key| key == extra) {
-            env_names.push(extra.to_owned());
-        }
-    }
-    env_names.sort();
-    for key in &env_names {
+    // Build inputs via option_env! (compile time): the values that fed
+    // this build, identical whether the test runs directly or under
+    // cargo. Runtime env is NOT used: cargo injects build outputs
+    // (*_ENABLED and friends) that direct runs lack. The list must
+    // exactly cover build.rs's env reads (see the cross-check test).
+    for (key, value) in pinned_build_env() {
         config.update(key.as_bytes());
         config.update([0]);
-        match std::env::var_os(key) {
-            Some(value) => {
+        match value {
+            Some(text) => {
                 config.update([1]);
-                config.update(value.as_encoded_bytes());
+                config.update(text.as_bytes());
             }
             None => config.update([0]),
         }
@@ -949,6 +1015,82 @@ fn journal_pin_feature_list_matches_manifest() {
     );
 }
 
+/// Every build-input env var must be pinned, and every pinned var must
+/// be a build input: three-way consistency between build.rs reads,
+/// the pinned list, and the option_env! calls below it.
+#[test]
+fn journal_pin_env_list_matches_build_reads() {
+    let mut sources = vec![PathBuf::from("build.rs")];
+    let mut support: Vec<PathBuf> = std::fs::read_dir("build_support")
+        .expect("read build_support")
+        .map(|entry| entry.expect("build_support entry").path())
+        .filter(|path| path.extension().is_some_and(|ext| ext == "rs"))
+        .collect();
+    support.sort();
+    sources.extend(support);
+    let mut read = BTreeSet::new();
+    for path in &sources {
+        let text = std::fs::read_to_string(path)
+            .unwrap_or_else(|error| panic!("read {}: {error}", path.display()));
+        read.extend(env_literal_reads(&text));
+        read.extend(prepared_env_consts(&text));
+    }
+    read.remove("RUSTC");
+    let pinned: BTreeSet<String> = pinned_env_names()
+        .iter()
+        .map(|name| (*name).to_owned())
+        .collect();
+    assert_eq!(
+        pinned, read,
+        "journal pin env list drifted from build.rs env reads"
+    );
+    let own = std::fs::read_to_string("tests/baseline_ledger.rs").expect("read self");
+    let mut calls = BTreeSet::new();
+    for (index, _) in own.match_indices("option_env!(\"") {
+        let rest = &own[index + "option_env!(\"".len()..];
+        let end = rest.find('"').expect("option_env! name end");
+        calls.insert(rest[..end].to_owned());
+    }
+    assert_eq!(
+        pinned, calls,
+        "pinned env list drifted from option_env! calls"
+    );
+}
+
+/// Literal `env::var("NAME")` reads for pin-worthy names (P11SCOPE_*,
+/// RUSTFLAGS, CARGO_ENCODED_RUSTFLAGS). Structural cargo vars and the
+/// toolchain resolvers (PATH, RUSTC, OUT_DIR, manifests) are excluded:
+/// PATH/RUSTC effects surface in the version rows, the rest are paths.
+fn env_literal_reads(text: &str) -> BTreeSet<String> {
+    let mut found = BTreeSet::new();
+    for marker in ["env::var(\"", "env::var_os(\""] {
+        for (index, _) in text.match_indices(marker) {
+            let rest = &text[index + marker.len()..];
+            let end = rest.find('"').unwrap_or(0);
+            let name = &rest[..end];
+            if name.starts_with("P11SCOPE_")
+                || name == "RUSTFLAGS"
+                || name == "CARGO_ENCODED_RUSTFLAGS"
+            {
+                found.insert(name.to_owned());
+            }
+        }
+    }
+    found
+}
+
+/// `const X: &str = "P11SCOPE_*"` definitions consumed via env reads
+/// through the constant (the prepared-toolchain pattern).
+fn prepared_env_consts(text: &str) -> BTreeSet<String> {
+    let mut found = BTreeSet::new();
+    for (index, _) in text.match_indices("= \"P11SCOPE_") {
+        let rest = &text[index + 3..];
+        let end = rest.find('"').unwrap_or(0);
+        found.insert(rest[..end].to_owned());
+    }
+    found
+}
+
 /// Record mode: `P11SCOPE_RECORD_BPF_BASELINE=tests/baselines/<...>.sha256`
 /// writes fresh hashes instead of asserting. Anything else is checked,
 /// never written.
@@ -1033,7 +1175,8 @@ fn file_offset_of(exe_bytes: &[u8], blob: &[u8]) -> usize {
     let needle = &blob[..32];
     let mut found = None;
     for (at, window) in exe_bytes.windows(needle.len()).enumerate() {
-        if window == needle && exe_bytes.len() >= at + blob.len()
+        if window == needle
+            && exe_bytes.len() >= at + blob.len()
             && exe_bytes[at..at + blob.len()] == *blob
         {
             assert!(

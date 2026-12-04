@@ -1234,6 +1234,146 @@ fn use_fixup_ambiguous_refuses() {
 }
 
 #[test]
+fn use_rounds_cap_refuses() {
+    // Six import-fix rounds exceed the cap: refuse and restore.
+    let mut engine = String::from(
+        "//! SPDX-License-Identifier: GPL-3.0-or-later\n//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>\n",
+    );
+    for index in 1..=6 {
+        engine.push_str(&format!("use super::k{index}::Seed{index};\n"));
+    }
+    engine.push_str(
+        "pub struct Engine {\n    keep: u32,\n    ta: SeedId,\n}\nimpl Engine {\n    fn empty() -> Self {\n        Self {\n            keep: 0,\n            ta: SeedId(0),\n        }\n    }\n}\n",
+    );
+    let tree = fixture_tree(
+        "apply-use-cap",
+        &[
+            (
+                "spec.toml",
+                &spec_text("trace", "TraceState", "src/engine/trace.rs", &["ta"]),
+            ),
+            ("src/engine.rs", &engine),
+            ("src/engine/trace.rs", TRACE_BASE),
+        ],
+    );
+    let before: Vec<(String, String)> = ["spec.toml", "src/engine.rs", "src/engine/trace.rs"]
+        .iter()
+        .map(|rel| {
+            (
+                rel.to_string(),
+                std::fs::read_to_string(tree.join(rel)).expect("read"),
+            )
+        })
+        .collect();
+    let chunk_field = "    pub(super) ta: SeedId,";
+    let field_start = TRACE_BASE.len() + 1 + "pub(super) struct TraceState {\n".len();
+    let seed_at = field_start + chunk_field.find("SeedId").expect("seed");
+    // The struct field starts at line 8; each landed import shifts
+    // it down (first insert adds the use-run blanks too).
+    let mut calls = Vec::new();
+    for (index, field_line) in [8, 11, 12, 13, 14, 15].iter().enumerate() {
+        calls.push(format!(
+            "{}\n",
+            compiler_message(
+                Some("E0433"),
+                "error",
+                &format!("failed to resolve: use of undeclared type `Seed{}`", index + 1),
+                vec![primary_span(
+                    "src/engine/trace.rs",
+                    seed_at,
+                    seed_at + 6,
+                    *field_line,
+                    21,
+                )],
+            )
+        ));
+    }
+    let cargo = fake_cargo("apply-use-cap", &calls);
+    let report = p11scope_regroup::apply::apply(
+        &tree.join("spec.toml"),
+        &tree,
+        &[],
+        &one_config(),
+        &cargo,
+        false,
+        None,
+    )
+    .expect("apply runs");
+    assert!(!report.ok, "want refusal");
+    assert!(
+        report
+            .records
+            .iter()
+            .any(|record| record.kind == "use_fixpoint"),
+        "{}",
+        serde_json::to_string_pretty(&report.records).expect("json")
+    );
+    for (rel, content) in &before {
+        assert_eq!(
+            &std::fs::read_to_string(tree.join(rel)).expect("read"),
+            content,
+            "{rel} restored"
+        );
+    }
+}
+
+#[test]
+fn apply_site_replay_skips() {
+    // Cargo re-fires an already-fixed site at its new coordinates:
+    // skipped, single segment, still clean.
+    let tree = fixture_tree(
+        "apply-site-replay",
+        &[
+            ("spec.toml", &spec("src/engine/trace.rs")),
+            ("src/engine.rs", ENGINE_BASE),
+            ("src/engine/trace.rs", TRACE_BASE),
+            ("src/user.rs", USER_BASE),
+        ],
+    );
+    let (start, end, line, col) = locate(USER_BASE, "ta", 0);
+    let shift = "trace.".len();
+    let call1 = format!(
+        "{}\n",
+        e0609("ta", "&Engine", "src/user.rs", USER_BASE, 0)
+    );
+    // Same site after the insert: `ta` 6 bytes right, `.trace` before.
+    let call2 = format!(
+        "{}\n",
+        compiler_message(
+            Some("E0609"),
+            "error",
+            "no field `ta` on type `&Engine`",
+            vec![primary_span(
+                "src/user.rs",
+                start + shift,
+                end + shift,
+                line,
+                col + shift
+            )],
+        )
+    );
+    let cargo = fake_cargo("apply-site-replay", &[call1, call2, String::new()]);
+    let report = p11scope_regroup::apply::apply(
+        &tree.join("spec.toml"),
+        &tree,
+        &[],
+        &one_config(),
+        &cargo,
+        false,
+        None,
+    )
+    .expect("apply runs");
+    assert!(
+        report.ok,
+        "want ok: {}",
+        serde_json::to_string_pretty(&report.records).expect("json")
+    );
+    let user = std::fs::read_to_string(tree.join("src/user.rs")).expect("read");
+    assert!(user.contains("engine.trace.ta"), "{user}");
+    assert!(!user.contains("engine.trace.trace.ta"), "{user}");
+}
+
+#[test]
 fn pass_cap_refuses() {
     // Eleven sites; every pass fixes exactly one and the next call
     // reports the next. Pass 11 exceeds the cap.

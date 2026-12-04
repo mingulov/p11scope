@@ -5,8 +5,10 @@
 #
 # Emits every site that names a mirrored old method (MIRRORS.toml) or
 # one of the four moved fields, one `path:line:tag:item` row, sorted.
-# `D` marks declarations, `U` marks uses. The checked-in `callers.tsv`
-# must equal this output byte for byte
+# `D` marks declarations, `U` marks uses. A site is a (line, item)
+# pair: two different items on one line yield two rows, while repeats
+# of one item on its line share their single row. The checked-in
+# `callers.tsv` must equal this output byte for byte
 # (`view_ids::tests::caller_inventory_is_exact`); regenerate with
 # `src/discovery/view_ids/callers.sh > src/discovery/view_ids/callers.tsv`
 # and review the diff. The list is the component-switch list.
@@ -104,4 +106,8 @@ for field in $FIELDS; do
     emit_matches "Engine::${field}" "D" -E -- "^[[:space:]]+${field}:" -- "$OLD_FILE" >>"$out" || true
 done
 
-sort -u -t: -k1,1 -k2,2n -k3,3 -k4,4 "$out"
+# Uniqueness covers the full row: path, numeric line, tag, and the
+# complete item path through end-of-line. The item itself contains a
+# colon (`Engine::<name>`), so `-k4,4` would end the key at `Engine`
+# and drop distinct items that share a line; `-k4` keeps them.
+sort -u -t: -k1,1 -k2,2n -k3,3 -k4 "$out"

@@ -10,8 +10,10 @@ Lane: `v073-beside-view-ids`.
 Machine-checked inventory in two parts. `src/discovery/view_ids/callers.sh`
 emits every site that names a mirrored old method (`MIRRORS.toml`) or one
 of the four moved fields, one `path:line:tag:item` row, sorted; `D` marks
-declarations, `U` marks uses. `src/discovery/view_ids/callers.tsv` (569
-rows over 14 files at base) must equal that output byte for byte
+declarations, `U` marks uses. A row is a (line, item) site: the sort
+key covers the full row, so two different items on one line yield two
+rows. `src/discovery/view_ids/callers.tsv` (571 rows over 14 files at
+base) must equal that output byte for byte
 (`view_ids::tests::caller_inventory_is_exact`). Regenerate with
 `src/discovery/view_ids/callers.sh > src/discovery/view_ids/callers.tsv`
 and review the diff: a new caller joins the switch list, a lost one is a
@@ -71,7 +73,7 @@ switch lane still sees every site the regroup rewrites.
 |---|---|
 | `src/discovery/async_global_tests.rs` | 8 |
 | `src/discovery/carried_fix3_tests.rs` | 82 |
-| `src/discovery/engine.rs` | 79 |
+| `src/discovery/engine.rs` | 81 |
 | `src/discovery/engine_tests.rs` | 328 |
 | `src/discovery/identity.rs` | 2 |
 | `src/discovery/inventory.rs` | 6 |

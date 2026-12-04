@@ -1,0 +1,1 @@
+deny lift_without_self_sites

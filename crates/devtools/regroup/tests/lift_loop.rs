@@ -293,7 +293,7 @@ fn lift_multiround_refuse_restores() {
 
 #[test]
 fn lift_disqualifies() {
-    let engine = "//! SPDX-License-Identifier: GPL-3.0-or-later\n//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>\npub struct Engine {\n    keep: u32,\n    trace: TraceState,\n}\nimpl Engine {\n    fn empty() -> Self {\n        Self {\n            keep: 0,\n            trace: TraceState {\n                ta: 1,\n            },\n        }\n    }\n    fn shared(&self) -> u32 {\n        self.trace.ta + self.keep\n    }\n    fn none(&self) -> u32 {\n        7\n    }\n    fn make() -> u32 {\n        8\n    }\n    fn typed() -> Self {\n        Self::empty()\n    }\n    fn logged(&self) -> u32 {\n        assert_eq!(self.trace.ta, 1);\n        self.trace.ta\n    }\n    pub fn exposed(&self) -> u32 {\n        self.trace.ta\n    }\n    fn ufcs_target(&self) -> u32 {\n        self.trace.ta\n    }\n}\n\npub fn via_ufcs(engine: &Engine) -> u32 {\n    Engine::ufcs_target(engine)\n}\n\npub(super) struct TraceState {\n    pub(super) ta: u32,\n}\n";
+    let engine = "//! SPDX-License-Identifier: GPL-3.0-or-later\n//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>\npub struct Engine {\n    keep: u32,\n    trace: TraceState,\n}\nimpl Engine {\n    fn empty() -> Self {\n        Self {\n            keep: 0,\n            trace: TraceState {\n                ta: 1,\n            },\n        }\n    }\n    fn shared(&self) -> u32 {\n        self.trace.ta + self.keep\n    }\n    fn none(&self) -> u32 {\n        7\n    }\n    fn make() -> u32 {\n        8\n    }\n    fn typed() -> Self {\n        Self::empty()\n    }\n    fn logged(&self) -> u32 {\n        assert_eq!(self.trace.ta, 1);\n        self.trace.ta\n    }\n    pub fn exposed(&self) -> u32 {\n        self.trace.ta\n    }\n    fn ufcs_target(&self) -> u32 {\n        self.trace.ta\n    }\n    fn l2(&self) -> u32 {\n        self.shared() + self.trace.ta\n    }\n    fn l1(&self) -> u32 {\n        self.l2() + self.trace.ta\n    }\n}\n\npub fn via_ufcs(engine: &Engine) -> u32 {\n    Engine::ufcs_target(engine)\n}\n\npub(super) struct TraceState {\n    pub(super) ta: u32,\n}\n";
     let tree = fixture_tree(
         "lift-disqual",
         &[
@@ -331,6 +331,10 @@ fn lift_disqualifies() {
         "logged",
         "exposed",
         "ufcs_target",
+        // Call chain into a refused method: the fixpoint drops l2,
+        // then l1 (a single pass would keep l1).
+        "l2",
+        "l1",
     ] {
         assert!(refused.contains(&name), "{name} refused: {refused:?}");
     }

@@ -3018,12 +3018,14 @@ impl CallerRegistry {
     /// Whether any applied registry key is registered for one of these
     /// router instances of an image. A re-offer eviction for such an
     /// image would orphan its feed (the reseedable segment, receipt
-    /// and cooldown), so the machine declines to evict and the key
-    /// waits on its own re-arm retries instead. Only applied records
-    /// count: staged-but-unapplied rows hold no feed yet. Matches
-    /// image plus router exactly; domain and module are ignored (a
-    /// superset, fail safe: over-protection only delays a futile
-    /// eviction).
+    /// and cooldown), so the machine declines to evict for an
+    /// untouched or receipted registered key, which waits on its own
+    /// re-arm retries instead; a birth-stranded row evicts (see
+    /// [`Self::joint_image_router_birth_stranded`]). Only applied
+    /// records count: staged-but-unapplied rows hold no feed yet.
+    /// Matches image plus router exactly; domain and module are
+    /// ignored (a superset, fail safe: over-protection only delays
+    /// a futile eviction).
     pub(crate) fn joint_image_router_registered(
         &self,
         image: p11scope_ebpf_common::ImageIdentity,
@@ -3043,13 +3045,35 @@ impl CallerRegistry {
     /// orphans no Joint segment. A row still upgrade-eligible
     /// (untouched: it may select Joint on a later birth's valid
     /// grant) or holding a receipt (re-arm retries can
-    /// resume/reseed it) protects the observation. False when no
-    /// applied key holds the instances.
+    /// resume/reseed it) protects the observation, as does a row
+    /// whose upgrade blocker a fresh key inherits (a retired
+    /// caller, authority exhaustion, or a matching non-Exact
+    /// negative): evicting those destroys live S1 attribution the
+    /// replacement registration refuses the same way. A staged
+    /// unapplied grant for a matching key (a birth mid-flight
+    /// there) protects too, as does a full registry (no slot for
+    /// the fresh instance). False when no applied key holds the
+    /// instances.
     pub(crate) fn joint_image_router_birth_stranded(
         &self,
         image: p11scope_ebpf_common::ImageIdentity,
         routers: &[crate::discovery::instances::InstanceId],
     ) -> bool {
+        // Replacement viability: the eviction destroys the rows'
+        // live S1 attribution, so the fresh instance must be able
+        // to register. A full table refuses it InstanceCapacity.
+        if self.instance_state.records.len() >= self.instance_state.limit {
+            return false;
+        }
+        // A staged unapplied grant for a matching key is a birth
+        // mid-flight there; evicting would orphan it.
+        if self.joint_grants.keys().any(|key| {
+            key.image.task_cookie == image.task_cookie
+                && key.image.exec_id == image.exec_id
+                && routers.contains(&key.router)
+        }) {
+            return false;
+        }
         let mut any = false;
         for key in self.instance_state.by_key.keys() {
             if key.image.task_cookie != image.task_cookie
@@ -3065,7 +3089,31 @@ impl CallerRegistry {
                 .get(key)
                 .and_then(|id| self.instance_state.semantics.get(id))
                 .is_some_and(|record| record.feed.selected_receipt().is_some());
-            if receipted || self.joint_upgrade_eligible(key) {
+            // Carry-over blockers: a fresh key (same caller, same
+            // task/image/module scope, fresh router) inherits them,
+            // so eviction cannot recover the birth — decline and
+            // keep the live S1 attribution instead. Exact negatives
+            // name the old router only, so the fresh key escapes
+            // them and the row stays stranded.
+            let carryover = self
+                .instance_state
+                .by_key
+                .get(key)
+                .and_then(|id| {
+                    let record = self.instance_state.records.get(id)?;
+                    let semantics = self.instance_state.semantics.get(id)?;
+                    Some((record, semantics))
+                })
+                .is_some_and(|(record, semantics)| {
+                    self.retired.contains(record.caller)
+                        || semantics.authority_exhausted
+                        || self.instance_state.negatives.iter().any(|negative| {
+                            negative.kind != NegativeKind::Exact
+                                && negative.matches(key, semantics.module)
+                                && (negative.authority_exhausted || negative.retirement.is_some())
+                        })
+                });
+            if receipted || carryover || self.joint_upgrade_eligible(key) {
                 return false;
             }
         }
@@ -3311,6 +3359,19 @@ impl CallerRegistry {
             .semantics
             .get(&id)
             .map(|record| record.feed.mode())
+    }
+
+    /// Tests-only lifecycle read (N1): the row's current lifecycle
+    /// (observed, uncertain, retired).
+    #[cfg(test)]
+    pub(crate) fn instance_lifecycle_for_test(
+        &self,
+        id: RegistryInstanceId,
+    ) -> Option<InstanceLifecycle> {
+        self.instance_state
+            .records
+            .get(&id)
+            .map(|record| record.state)
     }
 
     /// Tests-only: whether one feed's fresh reseeds are stuck-barred.

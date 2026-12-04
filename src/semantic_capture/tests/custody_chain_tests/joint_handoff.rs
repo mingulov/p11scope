@@ -667,6 +667,230 @@ fn joint_quarantine_end_deferred_birth_installs_on_next_batch() {
     );
 }
 
+/// A stranded eviction recovers on the next batch: q1 registers the
+/// key and reduces a real S1 call before any birth installs (the
+/// touched never-Joint row); q2's birth refuses per-key
+/// `Registration(Capacity)` and defers with a re-offer; executing
+/// that re-offer evicts the stranded row; q3 re-mints a fresh key
+/// whose birth installs Joint, while the old row retires with its
+/// S1 count intact. The q2 offer is posed (a real offer's capture
+/// and cut, re-quantumed: the binding ended its retry with real
+/// routed calls); the void doom stands in for the red leg's early
+/// joint voids, which fence the pre-cut affecting history so the
+/// re-minted birth installs through the novelty-broken reseed
+/// fallback (unfenced pre-cut history would refuse, exactly as the
+/// shed-then-bind rule requires). Every path under test is shipped
+/// code.
+#[test]
+fn joint_stranded_reoffer_recovery_installs_fresh_birth() {
+    use crate::discovery::caller_registry::instance_input::InstanceLifecycle;
+    use crate::semantics_key_use::FeedMode;
+    use crate::semantics_objects::journal::SessionClosureGrant;
+    use p11scope_ebpf_common::ImageIdentity;
+    // Exec 0: the re-minted birth installs through the exec-marker arm,
+    // whose READY marker names this exec.
+    let image = ImageIdentity {
+        task_cookie: 7,
+        exec_id: 0,
+    };
+    let (held, attached) = HeldProviders::with_attachment(1, &["C_SignInit", "C_GenerateKey"]);
+    let mut fixture = JointScene::from_held(held, Some(attached));
+    let pid = std::process::id();
+    let caller = fixture.bind(pid, image, &[0]);
+    let attached = audit_handoff::attachment(&mut fixture);
+    assert!(
+        fixture
+            .real
+            .scene
+            .coordinator
+            .joint_capture_mut()
+            .adapter_mut()
+            .install_closure_grant(&SessionClosureGrant::observe(&attached))
+    );
+    // q1 establishes and REGISTERS the key with a real S1 call; the
+    // birth stays undecided, so the row is touched never-Joint.
+    fixture.push(pid, 0, "C_SignInit", 1);
+    let raw1 = fixture.prepare(1);
+    let (ingested1, proof) = fixture.ingest(raw1);
+    let first_offer = fixture
+        .real
+        .scene
+        .coordinator
+        .prepared_semantic_batch()
+        .unwrap()
+        .current_receipts()[0]
+        .birth_for_test()
+        .expect("the fresh sighting offers a birth");
+    audit_handoff::claim_and_finish(&mut fixture, &ingested1);
+    assert_eq!(proof.incarnation_for_test(), 0);
+    // Publish (not commit): the staged registration and S1 call apply,
+    // so the row is registered and really touched, while capture and
+    // adapter state stay exactly as the quarantine twin leaves them.
+    fixture.real.scene.coordinator.registry_mut().publish();
+    {
+        let registry = fixture.real.scene.coordinator.registry();
+        assert_eq!(
+            registry.joint_feeds(),
+            0,
+            "q1 installs no birth: the row stays S1Only"
+        );
+        let edges: Vec<_> = registry.instance_semantic_edges().collect();
+        assert_eq!(edges.len(), 1, "q1 registers one row");
+        assert_eq!(
+            edges[0].api_returns,
+            Some(1),
+            "q1's real S1 call touches the row"
+        );
+    }
+    // q2: the use runs on the registered touched row, so the posed
+    // offer refuses per-key capacity and defers with a re-offer.
+    fixture.push(pid, 0, "C_SignInit", 2);
+    let raw2 = fixture.prepare(1);
+    let (mut ingested2, _) = fixture.ingest(raw2);
+    claim_all(&mut fixture, &ingested2);
+    let quantum = fixture
+        .real
+        .scene
+        .coordinator
+        .prepared_semantic_batch()
+        .unwrap()
+        .admission_at(0)
+        .expect("the use stages first")
+        .collected_origin()
+        .expect("the use has an origin")
+        .quantum_for_test();
+    fixture
+        .real
+        .scene
+        .coordinator
+        .inject_current_birth_for_test(0, (first_offer.0, first_offer.1, quantum));
+    let (births2, installed2) = prepare_births!(fixture, &ingested2, &attached);
+    assert_eq!(births2.installed, 0, "the capacity-refused birth defers");
+    assert!(installed2.is_empty(), "nothing installed while deferred");
+    assert_eq!(births2.reoffers.len(), 1, "the deferral re-offers");
+    let reoffer = &births2.reoffers[0];
+    assert_eq!(reoffer.caller, Some(caller));
+    assert_eq!(reoffer.image, image);
+    assert_eq!(reoffer.file, 0);
+    assert_eq!(
+        gap_count(&fixture, "joint_birth_deferred_registration_Capacity"),
+        1,
+        "the deferral names registration capacity"
+    );
+    stage_all(&mut fixture, &mut ingested2);
+    assert!(
+        fixture
+            .real
+            .scene
+            .coordinator
+            .finish_prepared_semantic_batch(&fixture.real.lane)
+    );
+    // A void dooms q1's tracked key after q2's deferral decided, so
+    // the Capacity deferral stands and the void fences the pre-cut
+    // affecting history q3's re-minted birth is novelty-broken
+    // against — the red leg's early joint voids, which let the
+    // re-minted birth install through the reseed fallback.
+    assert!(
+        fixture
+            .real
+            .scene
+            .coordinator
+            .joint_capture_mut()
+            .adapter_mut()
+            .pose_capable_doom_for_test(proof),
+        "the tracked key dooms"
+    );
+    // Execute q2's re-offer: the stranded row evicts and re-arms the
+    // observation, so q3 re-mints the birth.
+    let mut reoffers = births2.reoffers;
+    let reoffer = reoffers.pop().expect("q2 re-offered");
+    let evicted = {
+        let coordinator = &mut fixture.real.scene.coordinator;
+        let mut h0 = fixture.real.h0.0.borrow_mut();
+        coordinator.execute_birth_reoffer(&mut h0.capture, &reoffer)
+    };
+    assert!(evicted, "the stranded re-offer evicts and re-arms");
+    // The eviction arms a one-observation cooldown; consuming it stands
+    // in for the cooldown-sinking re-observation, so the next scan
+    // re-mints.
+    assert!(
+        fixture
+            .real
+            .h0
+            .0
+            .borrow_mut()
+            .capture
+            .take_birth_reoffer_cooldown_for_test(image, 0),
+        "the cooldown consumes exactly once"
+    );
+    fixture
+        .real
+        .h0
+        .0
+        .borrow_mut()
+        .capture
+        .mark_admitted_for(image, 0);
+    // q3: the evicted observation re-mints, so this call binds a fresh
+    // key whose birth installs.
+    fixture.push(pid, 0, "C_SignInit", 3);
+    let raw3 = fixture.prepare(1);
+    let (mut ingested3, _) = fixture.ingest(raw3);
+    claim_all(&mut fixture, &ingested3);
+    assert_eq!(
+        fixture
+            .real
+            .scene
+            .coordinator
+            .prepared_semantic_batch()
+            .unwrap()
+            .current_receipts()
+            .iter()
+            .filter(|receipt| receipt.birth_quantum().is_some())
+            .count(),
+        1,
+        "the re-minted birth rides q3's receipt"
+    );
+    let (births3, installed3) = prepare_births!(fixture, &ingested3, &attached);
+    assert_eq!(births3.installed, 1, "the re-minted birth installs");
+    assert!(
+        births3.reoffers.is_empty(),
+        "nothing left to re-offer: {:?}",
+        births3.reoffers.len()
+    );
+    assert_eq!(
+        installed3.as_slice(),
+        [(image, 0)],
+        "the install lands where the re-offer pointed"
+    );
+    stage_all(&mut fixture, &mut ingested3);
+    finish_and_commit(&mut fixture);
+    // Recovery census: two rows — the fresh Joint install and the
+    // retired old row with its S1 count intact.
+    let registry = fixture.real.scene.coordinator.registry();
+    assert_eq!(registry.joint_feeds(), 1, "exactly the fresh feed is Joint");
+    let edges: Vec<_> = registry.instance_semantic_edges().collect();
+    assert_eq!(edges.len(), 2, "old and fresh rows are both retained");
+    let (fresh, old): (Vec<_>, Vec<_>) = edges
+        .into_iter()
+        .partition(|edge| edge.feed.mode() == FeedMode::Joint);
+    assert_eq!(fresh.len(), 1, "one fresh Joint row");
+    assert!(
+        fresh[0].feed.selected_receipt().is_some(),
+        "the fresh row carries the installed receipt"
+    );
+    assert_eq!(old.len(), 1, "one retired old row");
+    assert_eq!(
+        old[0].api_returns,
+        Some(2),
+        "the old row keeps q1's and q2's S1 counts"
+    );
+    assert_eq!(
+        registry.instance_lifecycle_for_test(old[0].id),
+        Some(InstanceLifecycle::Retired),
+        "the evicted old row retired"
+    );
+}
+
 /// Claim every prepared admission of one ingested quantum.
 fn claim_all(fixture: &mut JointScene, ingested: &IngestedRaw) {
     while fixture

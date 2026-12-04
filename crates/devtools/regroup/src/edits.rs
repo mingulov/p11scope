@@ -611,7 +611,7 @@ fn rewritten_string(rewritten: &[u8], original: &str) -> String {
 
 /// Byte offset of a code `self` ending the line (word boundary before,
 /// nothing but whitespace after), if any.
-pub(crate) fn trailing_self(line: &str, mask: &[bool]) -> Option<usize> {
+fn trailing_self(line: &str, mask: &[bool]) -> Option<usize> {
     let bytes = line.as_bytes();
     let mut end = bytes.len();
     while end > 0 && bytes[end - 1].is_ascii_whitespace() {

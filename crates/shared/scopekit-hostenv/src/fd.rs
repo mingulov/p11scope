@@ -40,10 +40,12 @@ pub fn is_handle_exhaustion_errno(errno: i32) -> bool {
     errno == libc::EMFILE || errno == libc::ENFILE
 }
 
-/// True when an I/O error bottoms out at handle exhaustion: the same
-/// judgment as [`is_handle_exhaustion_errno`] over the error's raw
-/// errno. Serves the sites that hold an `io::Error` rather than a bare
-/// errno (`sink::is_fd_exhaustion`, `p11scope-bpf-multi`).
+/// True when an I/O error's own raw errno is handle exhaustion: the
+/// same judgment as [`is_handle_exhaustion_errno`]. Only the outer
+/// error is read (no source-chain walk; the chain-walking
+/// `attach::is_fd_exhaustion` stays app-side). Serves the sites that
+/// hold an `io::Error` rather than a bare errno (`sink::is_fd_exhaustion`,
+/// `p11scope-bpf-multi`).
 pub fn is_handle_exhaustion_error(error: &io::Error) -> bool {
     error.raw_os_error().is_some_and(is_handle_exhaustion_errno)
 }

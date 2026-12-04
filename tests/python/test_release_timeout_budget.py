@@ -137,12 +137,13 @@ def fetch_kill_grace(helper_text):
 def container_budgets(driver_text, grace):
     """(container id -> (cap seconds, inner fetch budget seconds)).
 
-    Parses the production part of the driver (after its self-test
-    heredoc): each `ID=$(create_owned ... sh -ec '<body>')`, the one
+    Parses the production part of the driver (after its
+    SELFTEST_PRODUCTION_BEGIN marker): each
+    `ID=$(create_owned ... sh -ec '<body>')`, the one
     `docker start -a "$ID"` cap, and every retry_fetch call in the body.
     """
     try:
-        production = driver_text.split("\nPY\n", 1)[1]
+        production = driver_text.split("\n# SELFTEST_PRODUCTION_BEGIN\n", 1)[1]
     except IndexError as error:
         raise ValueError("cannot isolate the driver's production part") from error
     production = production.replace("\\\n", " ")
@@ -264,7 +265,9 @@ class TimeoutBudgetTests(unittest.TestCase):
             container_budgets(driver.replace("MUSL_BUILD_ID=$(create_owned",
                                              "MUSL_BUILD_ID=$(make_container", 1), 30)
         with self.assertRaises(ValueError):
-            container_budgets(driver.replace("\nPY\n", "\nXX\n"), 30)
+            container_budgets(driver.replace(
+                "\n# SELFTEST_PRODUCTION_BEGIN\n",
+                "\n# SELFTEST_PRODUCTION_REMOVED\n"), 30)
 
     def test_mutant_missing_cap_refuses(self):
         workflow, job = PACKAGE_JOBS[1]

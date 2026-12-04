@@ -14,6 +14,10 @@ pub mod nested {
     }
 }
 
+pub mod sub {
+    pub use super::*;
+}
+
 pub enum Level {
     Up,
     Down,

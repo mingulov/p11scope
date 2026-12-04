@@ -16,7 +16,11 @@ fn stage_side(files: &[(&str, &str)]) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("archcheck-stage-{}-{}", std::process::id(), id));
     std::fs::create_dir_all(&dir).unwrap();
     for (name, content) in files {
-        std::fs::write(dir.join(name), content).unwrap();
+        let path = dir.join(name);
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent).unwrap();
+        }
+        std::fs::write(path, content).unwrap();
     }
     dir
 }
@@ -90,5 +94,78 @@ fn stage_single_file_is_its_own_root() {
         homes,
         vec![("parent.rs".to_owned(), vec![vec!["parent_0".to_owned()]])],
         "single-file homes"
+    );
+}
+
+#[test]
+fn stage_strict_beats_basename() {
+    // `mod x;` in `sub/parent.rs` links the strict neighbor `sub/x.rs`
+    // even though `a/x.rs` sorts first and would win a basename-only
+    // search; the unlinked file stays its own root.
+    let homes = homes_of(&[
+        ("sub/parent.rs", "mod x;\n"),
+        ("sub/x.rs", "pub fn strict() -> u32 {\n    1\n}\n"),
+        ("a/x.rs", "pub fn other() -> u32 {\n    2\n}\n"),
+    ]);
+    assert_eq!(
+        homes,
+        vec![
+            ("a/x.rs".to_owned(), vec![vec!["x_0".to_owned()]]),
+            (
+                "sub/parent.rs".to_owned(),
+                vec![vec!["parent_1".to_owned()]],
+            ),
+            (
+                "sub/x.rs".to_owned(),
+                vec![vec!["parent_1".to_owned(), "x".to_owned()]],
+            ),
+        ],
+        "strict-before-basename homes"
+    );
+}
+
+#[test]
+fn stage_nested_declaration_links() {
+    // A declaration nested in an inline module probes from below the
+    // inline stack; the fixup backs out to the listed file.
+    let homes = homes_of(&[
+        ("parent.rs", "mod outer {\n    mod inner;\n}\n"),
+        ("inner.rs", "pub fn deep() -> u32 {\n    1\n}\n"),
+    ]);
+    assert_eq!(
+        homes,
+        vec![
+            (
+                "inner.rs".to_owned(),
+                vec![vec![
+                    "parent_0".to_owned(),
+                    "outer".to_owned(),
+                    "inner".to_owned(),
+                ]],
+            ),
+            ("parent.rs".to_owned(), vec![vec!["parent_0".to_owned()]]),
+        ],
+        "nested-declaration homes"
+    );
+}
+
+#[test]
+fn stage_direct_path_basename_links() {
+    // A direct `#[path]` whose strict join misses still links by
+    // basename; the staged value is rewritten to the found file.
+    let homes = homes_of(&[
+        ("parent.rs", "#[path = \"x.rs\"]\nmod m;\n"),
+        ("sub/x.rs", "pub fn mapped() -> u32 {\n    1\n}\n"),
+    ]);
+    assert_eq!(
+        homes,
+        vec![
+            ("parent.rs".to_owned(), vec![vec!["parent_0".to_owned()]]),
+            (
+                "sub/x.rs".to_owned(),
+                vec![vec!["parent_0".to_owned(), "m".to_owned()]],
+            ),
+        ],
+        "direct-path-basename homes"
     );
 }

@@ -2,10 +2,12 @@
 // SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
 //! Fixture crate root (api_lists_public_items).
 
+/// Documents the top function (kept out of function signatures).
 pub fn top(level: u32) -> u32 {
     level
 }
 
+/// A public struct.
 pub struct Pub {
     pub field: u32,
 }
@@ -15,6 +17,38 @@ struct Priv {
 }
 
 pub const LIMIT: u32 = 64;
+
+pub static GLOBAL: u32 = 1;
+
+pub type Alias = u32;
+
+pub union Bits {
+    a: u32,
+    b: u32,
+}
+
+pub const fn cst() -> u32 {
+    1
+}
+
+pub async fn later() {}
+
+pub extern "C" fn ffi() {}
+
+pub fn risky<T>(value: T) -> T
+where
+    T: Clone,
+{
+    value
+}
+
+pub struct Wrap<T>(T);
+
+impl<T> Wrap<T> {
+    pub fn unwrap(self) -> T {
+        self.0
+    }
+}
 
 pub(crate) fn crate_only() {}
 

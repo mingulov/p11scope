@@ -182,10 +182,12 @@ fn ra_path_duplicate_lists_both_incarnations() {
 
 #[test]
 fn ra_glob_reexports_expand() {
-    // Devin fix3-4: `pub use inner::*` exports `exported`, not a
-    // pseudo-item; grouped, renamed and nested re-exports list beside
-    // it; the nested glob in `mid` expands transitively; the enum glob
-    // expands to variants. (Trait globs are unstable, E0658, and
+    // Devin fix3-4: globs expand to the actual exported names, never a
+    // pseudo-item. The declared `exported` shadows both globs that
+    // would import it; named leaves shadow glob names; the nested
+    // globs in `mid` and `mid::sub` expand transitively (including
+    // through `super`); the enum glob expands to variants; the
+    // private import stays out. (Trait globs are unstable, E0658, and
     // refuse; the `Things` trait pins the trait-method-only quirk.)
     let root = stage_fixture("ra_glob");
     let items = api::public_items(&root).unwrap();
@@ -193,6 +195,8 @@ fn ra_glob_reexports_expand() {
         paths(&items),
         vec![
             "Down",
+            "Level",
+            "Things",
             "Up",
             "again",
             "direct",
@@ -207,7 +211,15 @@ fn ra_glob_reexports_expand() {
             "mid::exported",
             "mid::nested",
             "mid::nested::deep",
+            "mid::sub",
+            "mid::sub::Level",
+            "mid::sub::Things",
+            "mid::sub::direct",
+            "mid::sub::exported",
+            "mid::sub::nested",
+            "mid::sub::sub",
             "nested",
+            "sub",
         ],
         "unexpected API inventory: {items:?}"
     );
@@ -220,6 +232,8 @@ fn ra_glob_reexports_expand() {
             "use",
             "use",
             "use",
+            "use",
+            "fn",
             "mod",
             "fn",
             "mod",
@@ -230,11 +244,21 @@ fn ra_glob_reexports_expand() {
             "use",
             "mod",
             "fn",
+            "mod",
+            "use",
+            "use",
+            "use",
+            "use",
+            "use",
+            "use",
+            "use",
             "use",
         ],
         "unexpected kinds: {items:?}"
     );
-    for name in ["Down", "Up", "again", "direct", "exported", "nested"] {
+    for name in [
+        "Down", "Level", "Things", "Up", "again", "direct", "nested", "sub",
+    ] {
         let item = items.iter().find(|item| item.path == name).unwrap();
         assert!(item.file.ends_with("lib.rs"), "{item:?}");
         assert!(item.signature.contains("pub use"), "{item:?}");
@@ -245,6 +269,16 @@ fn ra_glob_reexports_expand() {
         .unwrap();
     assert_eq!(nested_glob.kind, "use", "{nested_glob:?}");
     assert!(nested_glob.file.ends_with("mid.rs"), "{nested_glob:?}");
+    let super_glob = items
+        .iter()
+        .find(|item| item.path == "mid::sub::exported")
+        .unwrap();
+    assert_eq!(super_glob.kind, "use", "{super_glob:?}");
+    assert!(super_glob.file.ends_with("mid.rs"), "{super_glob:?}");
+    assert!(
+        !paths(&items).iter().any(|path| path.contains("priv_name")),
+        "private import leaked: {items:?}"
+    );
 }
 
 #[test]
@@ -258,6 +292,27 @@ fn ra_unresolved_glob_refuses() {
         error.to_string().contains("unresolved glob re-export"),
         "unexpected error: {error}"
     );
+}
+
+#[test]
+fn ra_cargo_external_glob_refuses() {
+    // The cargo loader carries no sysroot either: `pub use std::*`
+    // has no resolvable target and refuses the same way.
+    let root = stage_fixture("ra_cargo_extglob");
+    let error = api::public_items(&root).unwrap_err();
+    assert!(
+        error.to_string().contains("unresolved glob re-export"),
+        "unexpected error: {error}"
+    );
+}
+
+#[test]
+fn ra_bin_prefers_lib_root() {
+    // With both `src/lib.rs` and `src/main.rs` present, the library
+    // wins root selection.
+    let root = stage_fixture("ra_bin");
+    let items = api::public_items(&root).unwrap();
+    assert_eq!(paths(&items), vec!["from_lib"], "unexpected API: {items:?}");
 }
 
 #[test]
@@ -354,4 +409,66 @@ fn ra_gated_items_participate_per_side() {
     let report =
         moves::verify(&dir.join("base"), &dir.join("head"), &files(&["parent.rs"])).unwrap();
     assert!(report.is_move_only(), "expected move-only, got {report:?}");
+
+    // Asymmetric twin: removing the gate reads as a changed envelope,
+    // not a deletion — the union keeps the item visible on both sides.
+    let dir = std::env::temp_dir().join(format!(
+        "archcheck-ra-gated-asym-{}-{}",
+        std::process::id(),
+        COUNTER.fetch_add(1, Ordering::SeqCst)
+    ));
+    for side in ["base", "head"] {
+        std::fs::create_dir_all(dir.join(side)).unwrap();
+    }
+    std::fs::write(
+        dir.join("base/parent.rs"),
+        "#[cfg(feature = \"x\")]\npub fn gated() -> u32 {\n    1\n}\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("head/parent.rs"),
+        "pub fn gated() -> u32 {\n    1\n}\n",
+    )
+    .unwrap();
+    let report =
+        moves::verify(&dir.join("base"), &dir.join("head"), &files(&["parent.rs"])).unwrap();
+    assert!(!report.is_move_only(), "expected a diff, got {report:?}");
+    assert_eq!(report.changed.len(), 1, "{report:?}");
+    assert!(report.changed[0].contains("fn gated"), "{report:?}");
+    assert!(report.missing.is_empty(), "{report:?}");
+    assert!(report.extra.is_empty(), "{report:?}");
+}
+
+#[test]
+fn ra_raw_ident_split_links() {
+    // A raw-identifier child resolves by its unescaped file name, so
+    // the approved split shape proves out through `r#type`.
+    let dir = std::env::temp_dir().join(format!(
+        "archcheck-ra-rawsplit-{}-{}",
+        std::process::id(),
+        COUNTER.fetch_add(1, Ordering::SeqCst)
+    ));
+    for side in ["base", "head"] {
+        std::fs::create_dir_all(dir.join(side)).unwrap();
+    }
+    std::fs::write(
+        dir.join("base/parent.rs"),
+        "pub fn helper() -> u32 {\n    1\n}\n",
+    )
+    .unwrap();
+    std::fs::write(dir.join("head/parent.rs"), "mod r#type;\n").unwrap();
+    std::fs::write(
+        dir.join("head/type.rs"),
+        "pub fn helper() -> u32 {\n    1\n}\n",
+    )
+    .unwrap();
+    let report = moves::verify(
+        &dir.join("base"),
+        &dir.join("head"),
+        &files(&["parent.rs", "type.rs"]),
+    )
+    .unwrap();
+    assert!(report.is_move_only(), "expected move-only, got {report:?}");
+    assert_eq!(report.moved, 1, "{report:?}");
+    assert_eq!(report.mods_created, 1, "{report:?}");
 }

@@ -10,6 +10,10 @@ pub struct Buried {
     pub field: u32,
 }
 
+// A re-export inside a private module stays out of the inventory,
+// even though it resolves.
+pub use crate::exposed;
+
 #[macro_export]
 macro_rules! leaked {
     () => {

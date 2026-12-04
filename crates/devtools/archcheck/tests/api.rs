@@ -46,6 +46,15 @@ fn api_lists_public_items_with_signatures() {
         "top",
         "Pub",
         "LIMIT",
+        "GLOBAL",
+        "Alias",
+        "Bits",
+        "cst",
+        "later",
+        "ffi",
+        "risky",
+        "Wrap",
+        "Wrap::unwrap",
         "Pub::method",
         "Worker",
         "Worker::work",
@@ -69,20 +78,18 @@ fn api_lists_public_items_with_signatures() {
     }
     let top = items.iter().find(|item| item.path == "top").unwrap();
     assert_eq!(top.kind, "fn", "{top:?}");
-    assert!(
-        top.signature.contains("level") && top.signature.contains("u32"),
-        "unexpected signature: {}",
-        top.signature
-    );
+    // Function signatures exclude attributes (even doc comments) and
+    // bodies, byte for byte.
+    assert_eq!(top.signature, "fn top ( level : u32 ) -> u32", "{top:?}");
     let method = items
         .iter()
         .find(|item| item.path == "Pub::method")
         .unwrap();
     assert_eq!(method.kind, "method", "{method:?}");
-    assert!(
-        method.signature.contains("method"),
-        "unexpected signature: {}",
-        method.signature
+    assert_eq!(
+        method.signature,
+        "fn method ( & self ) -> u32",
+        "{method:?}"
     );
     let helper = items
         .iter()
@@ -90,6 +97,38 @@ fn api_lists_public_items_with_signatures() {
         .unwrap();
     assert_eq!(helper.kind, "struct", "{helper:?}");
     assert!(helper.file.ends_with("inner.rs"), "{helper:?}");
+    // Whole-item signatures keep outer doc comments; function
+    // signatures render every qualifier from source.
+    let strukt = items.iter().find(|item| item.path == "Pub").unwrap();
+    assert_eq!(strukt.kind, "struct", "{strukt:?}");
+    assert!(
+        strukt.signature.contains("/// A public struct."),
+        "doc comment dropped: {}",
+        strukt.signature
+    );
+    for (path, kind) in [
+        ("Bits", "union"),
+        ("GLOBAL", "static"),
+        ("Alias", "type"),
+        ("Wrap", "struct"),
+        ("Wrap::unwrap", "method"),
+    ] {
+        let item = items.iter().find(|item| item.path == path).unwrap();
+        assert_eq!(item.kind, kind, "{item:?}");
+    }
+    for (path, signature) in [
+        ("cst", "const fn cst ( ) -> u32"),
+        ("later", "async fn later ( )"),
+        ("ffi", "extern \"C\" fn ffi ( )"),
+        (
+            "risky",
+            "fn risky < T > ( value : T ) -> T where T : Clone ,",
+        ),
+        ("Wrap::unwrap", "fn unwrap ( self ) -> T"),
+    ] {
+        let item = items.iter().find(|item| item.path == path).unwrap();
+        assert_eq!(item.signature, signature, "{item:?}");
+    }
     for item in &items {
         assert!(item.line > 0, "{item:?}");
         assert!(!item.signature.is_empty(), "{item:?}");

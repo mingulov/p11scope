@@ -470,7 +470,7 @@ Since: 0.1.0 behaves the same. Planned fix: 0.7.3.
 <a id="ki-44"></a>
 ### KI-44: A late process that reuses a freed slot is missing from the late-arrival count
 
-In a live `--cgroup` capture, a process that joins the cgroup after the capture starts is not counted in the `processes started during the capture` gap when it reuses an internal slot freed by a process that exited. The run still reads PARTIAL in every case tested (64 of 64 live runs) because other gap causes are present, but the count of late arrivals in the report can be too low (often 0).
+In a live `--cgroup` capture, a process that joins the cgroup after the capture starts is not counted in `pid_descendant_gaps_admitted` (rendered `seen after start`) when it reuses an internal slot freed by a process that exited. The run still reads PARTIAL in every case tested (64 of 64 live runs) because other gap causes are present, but the count of late arrivals in the report can be too low (often 0).
 
 Since: 0.2.0 behaves the same. Planned fix: 0.7.3.
 

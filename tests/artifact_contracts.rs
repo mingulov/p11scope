@@ -14973,7 +14973,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         shape_is_table: false,
         index: 2,
         parts: &[
-            "In a live `--cgroup` capture, a process that joins the cgroup after the capture starts is not counted in the `processes started during the capture` gap when it reuses an internal slot freed by a process that exited. The run still reads PARTIAL in every case tested (64 of 64 live runs) because other gap causes are present, but the count of late arrivals in the report can be too low (often 0).",
+            "In a live `--cgroup` capture, a process that joins the cgroup after the capture starts is not counted in `pid_descendant_gaps_admitted` (rendered `seen after start`) when it reuses an internal slot freed by a process that exited. The run still reads PARTIAL in every case tested (64 of 64 live runs) because other gap causes are present, but the count of late arrivals in the report can be too low (often 0).",
         ],
         evidence: "KI-44 late-arrival undercount",
     },
@@ -25618,35 +25618,46 @@ fn pin_omission_proof_prose_carries_no_bare_merge_observer_claims() {
     );
 }
 
-/// Owner-rule mention ledger (fail-closed): every occurrence of the ruled
-/// trigger tokens in shipped user-facing text must be classified.
+/// Owner-rule mention ledger (fail-closed, no classifier): every occurrence
+/// of the ruled trigger tokens in shipped user-facing text is an explicit
+/// ledger entry with a hand-written category and one-line reason.
 ///
-/// Surface: `README.md`, `CHANGELOG.md`, `docs/**/*.md` except
-/// `docs/superpowers/**` and `docs/notes/**`, `deploy/**` (all files),
-/// release notes (in `docs/**`), help text in `src/cli.rs` (doc comments
-/// plus string literals), gap text in `src/inventory/**/*.rs` (doc comments
-/// plus string literals; files with `test` in the path are test code, not
-/// shipped text). No man pages exist; `--help` comes from `src/cli.rs`.
-/// Identity: (file, sha256 of the whitespace-normalized sentence).
-/// Categories: describes-a-mode, known-issue-fact, not-advice, known-later
-/// (frozen src/ text with a pointer; src/ frozen this round). Regenerate
-/// with `scripts/generate-owner-rule-ledger.py write` after rewording
-/// advice (never ledger forbidden advice as guidance).
+/// Surface: `README.md`, `CHANGELOG.md`, every `README*` in the repository,
+/// `docs/**/*.md` except `docs/superpowers/**` and `docs/notes/**`,
+/// `deploy/**` (all files), help text in `src/cli.rs` (doc comments plus
+/// string literals), gap text in `src/inventory/**/*.rs` (doc comments plus
+/// string literals; files with `test` in the path are test code, not shipped
+/// text). No man pages exist; `--help` comes from `src/cli.rs`.
+/// Identity: (file, sha256 of the whitespace-normalized sentence) with an
+/// occurrence count. Categories: describes-a-mode, known-issue-fact,
+/// not-advice, known-later (frozen src/ text with a pointer; src/ frozen
+/// this round). Regenerate with `scripts/generate-owner-rule-ledger.py write`
+/// after hand-writing each new entry and rewording advice (never ledger
+/// forbidden advice as guidance).
 const OWNER_LEDGER_PATH: &str = "scripts/owner-rule-ledger.json";
+const OWNER_LEDGER_SCHEMA: &str = "p11scope/owner-rule-ledger/v2";
 
-/// Planted bypass samples (Devin r19 finding 1: same-sentence allowlist
-/// append, substitution without instead-of, quiet after the host noun,
-/// plus rather-than and fewer-jobs forms). Each must carry triggers yet
-/// match no ledger entry (red).
+/// Planted bypass samples (round-19 same-sentence append, substitution
+/// forms, quiet/host nouns, rather-than, fewer-jobs, plus Devin r20 finding
+/// 2/3: bare run, idle host, less overlap, non-initial capture-with).
+/// Each must carry triggers yet match no ledger entry (red).
 const OWNER_LEDGER_PLANTS: &[&str] = &[
     "No miss was seen on quiet hosts (0/120 on Fedora) and use --pid, not --system, for exact results.",
     "Use --pid, not --system, for exact results.",
     "Use a host that is quiet for exact results.",
     "Capture busy workloads with --pid rather than --system.",
     "Rerun the capture with fewer jobs on a quieter host.",
+    "Use run instead of --system for exact results.",
+    "Run on an idle host for exact results.",
+    "Use a host with less overlap for exact results.",
+    "For exact results, capture with --pid.",
 ];
 
 fn owner_ledger_walk(dir: &str, out: &mut Vec<String>) {
+    owner_ledger_walk_pruned(dir, &[], out);
+}
+
+fn owner_ledger_walk_pruned(dir: &str, prune: &[&str], out: &mut Vec<String>) {
     let mut stack = vec![dir.to_string()];
     while let Some(d) = stack.pop() {
         let entries = std::fs::read_dir(&d).unwrap_or_else(|e| panic!("ledger walk {d}: {e}"));
@@ -25654,6 +25665,10 @@ fn owner_ledger_walk(dir: &str, out: &mut Vec<String>) {
             let entry = entry.unwrap_or_else(|e| panic!("ledger walk entry {d}: {e}"));
             let path = entry.path();
             let rel = path.to_string_lossy().replace('\\', "/");
+            let rel = rel.strip_prefix("./").unwrap_or(&rel).to_string();
+            if prune.contains(&rel.as_str()) {
+                continue;
+            }
             let ft = entry
                 .file_type()
                 .unwrap_or_else(|e| panic!("ledger file type {rel}: {e}"));
@@ -25667,6 +25682,12 @@ fn owner_ledger_walk(dir: &str, out: &mut Vec<String>) {
             }
         }
     }
+}
+
+fn owner_ledger_is_readme(path: &str) -> bool {
+    path.rsplit('/')
+        .next()
+        .is_some_and(|base| base.starts_with("README"))
 }
 
 fn owner_ledger_surface() -> Vec<String> {
@@ -25689,6 +25710,9 @@ fn owner_ledger_surface() -> Vec<String> {
         inv.into_iter()
             .filter(|p| p.ends_with(".rs") && !p.to_lowercase().contains("test")),
     );
+    let mut all = Vec::new();
+    owner_ledger_walk_pruned(".", &[".git", "target", "third-party/src"], &mut all);
+    out.extend(all.into_iter().filter(|p| owner_ledger_is_readme(p)));
     out.sort();
     out.dedup();
     out
@@ -25959,6 +25983,27 @@ fn owner_ledger_whole_word(low: &str, word: &str) -> bool {
     })
 }
 
+/// Scope/advice context for a bare `run` word (must match the generator):
+/// a scope flag or a substitution/advice word in the same sentence.
+fn owner_ledger_run_context(low: &str) -> bool {
+    low.contains("--pid")
+        || low.contains("--cgroup")
+        || low.contains("--system")
+        || owner_ledger_whole_word(low, "scope")
+        || owner_ledger_whole_word(low, "scopes")
+        || owner_ledger_whole_word(low, "use")
+        || owner_ledger_whole_word(low, "uses")
+        || owner_ledger_whole_word(low, "using")
+        || owner_ledger_whole_word(low, "instead")
+        || owner_ledger_whole_word(low, "rather")
+        || owner_ledger_whole_word(low, "with")
+        || owner_ledger_whole_word(low, "choose")
+        || owner_ledger_whole_word(low, "prefer")
+        || owner_ledger_whole_word(low, "switch")
+        || owner_ledger_whole_word(low, "wrap")
+        || owner_ledger_whole_word(low, "capture")
+}
+
 /// Trigger tokens in canonical order (must match the generator).
 fn owner_ledger_triggers(sentence: &str) -> Vec<&'static str> {
     let low = sentence.to_lowercase();
@@ -25969,7 +26014,10 @@ fn owner_ledger_triggers(sentence: &str) -> Vec<&'static str> {
     if low.contains("--cgroup") {
         hits.push("--cgroup");
     }
-    if low.contains("`run`") || low.contains("p11scope run") {
+    if low.contains("`run`")
+        || low.contains("p11scope run")
+        || (owner_ledger_whole_word(&low, "run") && owner_ledger_run_context(&low))
+    {
         hits.push("run");
     }
     if low.contains("quiet") {
@@ -26011,7 +26059,7 @@ fn owner_ledger_sha256(sentence: &str) -> String {
 #[derive(Debug)]
 enum OwnerLedgerJson {
     Str(String),
-    Ignored,
+    Num(i64),
     Arr(Vec<OwnerLedgerJson>),
     Obj(Vec<(String, OwnerLedgerJson)>),
 }
@@ -26062,21 +26110,25 @@ impl<'a> OwnerLedgerParser<'a> {
         panic!("unterminated ledger string");
     }
 
-    fn number(&mut self) {
+    fn number(&mut self) -> i64 {
+        let start = self.i;
         if self.b[self.i] == b'-' {
             self.i += 1;
         }
         while self.i < self.b.len() && self.b[self.i].is_ascii_digit() {
             self.i += 1;
         }
+        std::str::from_utf8(&self.b[start..self.i])
+            .expect("ledger number utf-8")
+            .parse()
+            .expect("ledger number")
     }
 
     fn value(&mut self) -> OwnerLedgerJson {
         self.ws();
         assert!(self.i < self.b.len(), "truncated ledger");
         if self.b[self.i] == b'-' || self.b[self.i].is_ascii_digit() {
-            self.number();
-            return OwnerLedgerJson::Ignored;
+            return OwnerLedgerJson::Num(self.number());
         }
         match self.b[self.i] {
             b'"' => OwnerLedgerJson::Str(self.string()),
@@ -26133,10 +26185,27 @@ impl<'a> OwnerLedgerParser<'a> {
 
 struct OwnerLedgerEntry {
     file: String,
-    sha256: String,
+    line: i64,
+    triggers: Vec<String>,
     sentence: String,
+    sha256: String,
     category: String,
     reason: String,
+    count: i64,
+}
+
+fn owner_ledger_expect_str(val: OwnerLedgerJson, what: &str) -> String {
+    let OwnerLedgerJson::Str(s) = val else {
+        panic!("ledger {what} must be a string");
+    };
+    s
+}
+
+fn owner_ledger_expect_num(val: OwnerLedgerJson, what: &str) -> i64 {
+    let OwnerLedgerJson::Num(n) = val else {
+        panic!("ledger {what} must be a number");
+    };
+    n
 }
 
 fn owner_ledger_load() -> (Vec<String>, Vec<OwnerLedgerEntry>) {
@@ -26146,21 +26215,37 @@ fn owner_ledger_load() -> (Vec<String>, Vec<OwnerLedgerEntry>) {
         i: 0,
     };
     let root = parser.value();
+    parser.ws();
+    assert!(
+        parser.i == parser.b.len(),
+        "ledger has trailing bytes after the root value"
+    );
     let OwnerLedgerJson::Obj(top) = root else {
         panic!("ledger root must be an object");
     };
+    let mut seen_top = std::collections::HashSet::new();
+    for (key, _) in &top {
+        assert!(seen_top.insert(key), "duplicate ledger top key {key}");
+    }
+    let mut keys: Vec<&str> = top.iter().map(|(k, _)| k.as_str()).collect();
+    keys.sort_unstable();
+    assert_eq!(
+        keys,
+        ["entries", "schema", "surface"],
+        "ledger top-level keys must be exactly schema/surface/entries"
+    );
     let mut surface = Vec::new();
     let mut entries = Vec::new();
     for (key, val) in top {
-        if key == "surface" {
+        if key == "schema" {
+            let schema = owner_ledger_expect_str(val, "schema");
+            assert_eq!(schema, OWNER_LEDGER_SCHEMA, "ledger schema version");
+        } else if key == "surface" {
             let OwnerLedgerJson::Arr(items) = val else {
                 panic!("ledger surface must be an array");
             };
             for item in items {
-                let OwnerLedgerJson::Str(path) = item else {
-                    panic!("ledger surface entries must be strings");
-                };
-                surface.push(path);
+                surface.push(owner_ledger_expect_str(item, "surface entry"));
             }
         } else if key == "entries" {
             let OwnerLedgerJson::Arr(items) = val else {
@@ -26170,35 +26255,74 @@ fn owner_ledger_load() -> (Vec<String>, Vec<OwnerLedgerEntry>) {
                 let OwnerLedgerJson::Obj(fields) = item else {
                     panic!("ledger entry must be an object");
                 };
+                let mut seen = std::collections::HashSet::new();
+                for (fk, _) in &fields {
+                    assert!(seen.insert(fk), "duplicate ledger entry key {fk}");
+                }
+                let mut names: Vec<&str> = fields.iter().map(|(k, _)| k.as_str()).collect();
+                names.sort_unstable();
+                assert_eq!(
+                    names,
+                    [
+                        "category", "count", "file", "line", "reason", "sentence", "sha256",
+                        "triggers"
+                    ],
+                    "ledger entry keys must be exactly the schema set"
+                );
                 let mut file = None;
-                let mut sha256 = None;
+                let mut line = None;
+                let mut triggers = None;
                 let mut sentence = None;
+                let mut sha256 = None;
                 let mut category = None;
                 let mut reason = None;
+                let mut count = None;
                 for (fk, fv) in fields {
-                    let OwnerLedgerJson::Str(s) = fv else {
-                        continue;
-                    };
                     match fk.as_str() {
-                        "file" => file = Some(s),
-                        "sha256" => sha256 = Some(s),
-                        "sentence" => sentence = Some(s),
-                        "category" => category = Some(s),
-                        "reason" => reason = Some(s),
-                        _ => {}
+                        "file" => file = Some(owner_ledger_expect_str(fv, "file")),
+                        "line" => line = Some(owner_ledger_expect_num(fv, "line")),
+                        "triggers" => {
+                            let OwnerLedgerJson::Arr(items) = fv else {
+                                panic!("ledger triggers must be an array");
+                            };
+                            let mut ts = Vec::new();
+                            for item in items {
+                                ts.push(owner_ledger_expect_str(item, "trigger"));
+                            }
+                            triggers = Some(ts);
+                        }
+                        "sentence" => {
+                            sentence = Some(owner_ledger_expect_str(fv, "sentence"));
+                        }
+                        "sha256" => sha256 = Some(owner_ledger_expect_str(fv, "sha256")),
+                        "category" => {
+                            category = Some(owner_ledger_expect_str(fv, "category"));
+                        }
+                        "reason" => reason = Some(owner_ledger_expect_str(fv, "reason")),
+                        "count" => count = Some(owner_ledger_expect_num(fv, "count")),
+                        other => panic!("unknown ledger entry key {other}"),
                     }
                 }
                 entries.push(OwnerLedgerEntry {
                     file: file.expect("ledger entry needs file"),
-                    sha256: sha256.expect("ledger entry needs sha256"),
+                    line: line.expect("ledger entry needs line"),
+                    triggers: triggers.expect("ledger entry needs triggers"),
                     sentence: sentence.expect("ledger entry needs sentence"),
+                    sha256: sha256.expect("ledger entry needs sha256"),
                     category: category.expect("ledger entry needs category"),
                     reason: reason.expect("ledger entry needs reason"),
+                    count: count.expect("ledger entry needs count"),
                 });
             }
         }
     }
-    surface.sort();
+    let mut surface_sorted = surface.clone();
+    surface_sorted.sort();
+    surface_sorted.dedup();
+    assert_eq!(
+        surface, surface_sorted,
+        "ledger surface must be sorted and unique"
+    );
     (surface, entries)
 }
 
@@ -26234,7 +26358,7 @@ fn owner_ledger_mentions_are_all_classified() {
             }
         }
     }
-    let mut ledgered: std::collections::BTreeMap<(String, String), usize> =
+    let mut ledgered: std::collections::BTreeMap<(String, String), i64> =
         std::collections::BTreeMap::new();
     let mut ledger_sent: std::collections::HashMap<(String, String), String> =
         std::collections::HashMap::new();
@@ -26253,30 +26377,61 @@ fn owner_ledger_mentions_are_all_classified() {
             e.category
         );
         assert!(
-            !e.reason.trim().is_empty(),
-            "ledger entry needs a reason {}:{}",
+            !e.reason.trim().is_empty() && !e.reason.contains('\n'),
+            "ledger reason must be a non-empty one-liner {}:{}",
             e.file,
             e.sha256
         );
         assert!(
-            !e.reason.starts_with("NEEDS REVIEW"),
-            "unreviewed ledger entry {}:{}",
+            files.contains(&e.file),
+            "ledger entry file not in surface {}",
+            e.file
+        );
+        assert!(e.line >= 0, "ledger line must be nonnegative {}", e.file);
+        assert!(e.count >= 1, "ledger count must be positive {}", e.file);
+        assert!(
+            e.sha256.len() == 64 && e.sha256.bytes().all(|b| b.is_ascii_hexdigit()),
+            "ledger sha256 must be 64 hex chars {}",
+            e.file
+        );
+        assert_eq!(
+            owner_ledger_sha256(&e.sentence),
+            e.sha256,
+            "ledger sha256 must hash its sentence {}",
+            e.file
+        );
+        assert!(
+            !e.sentence.trim().is_empty(),
+            "ledger sentence empty {}",
+            e.file
+        );
+        let recomputed: Vec<String> = owner_ledger_triggers(&e.sentence)
+            .into_iter()
+            .map(str::to_string)
+            .collect();
+        assert_eq!(
+            e.triggers, recomputed,
+            "ledger triggers must match the sentence in canonical order {}:{}",
+            e.file, e.sha256
+        );
+        let key = (e.file.clone(), e.sha256.clone());
+        assert!(
+            ledgered.insert(key.clone(), e.count).is_none(),
+            "duplicate ledger key {}:{}",
             e.file,
             e.sha256
         );
-        let key = (e.file.clone(), e.sha256.clone());
-        *ledgered.entry(key.clone()).or_insert(0) += 1;
-        ledger_sent.entry(key).or_insert_with(|| e.sentence.clone());
+        ledger_sent.insert(key, e.sentence.clone());
     }
     let mut unlisted = Vec::new();
     for (key, n) in &found {
         let m = ledgered.get(key).copied().unwrap_or(0);
-        if *n > m {
+        if *n as i64 > m {
             unlisted.push(format!(
                 "{} {} x{}: {}",
                 key.0,
                 &key.1[..16],
-                n - m,
+                *n as i64 - m,
                 found_sent.get(key).map(String::as_str).unwrap_or("?")
             ));
         }
@@ -26284,12 +26439,12 @@ fn owner_ledger_mentions_are_all_classified() {
     let mut stale = Vec::new();
     for (key, m) in &ledgered {
         let n = found.get(key).copied().unwrap_or(0);
-        if *m > n {
+        if *m > n as i64 {
             stale.push(format!(
                 "{} {} x{}: {}",
                 key.0,
                 &key.1[..16],
-                m - n,
+                m - n as i64,
                 ledger_sent.get(key).map(String::as_str).unwrap_or("?")
             ));
         }

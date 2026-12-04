@@ -300,7 +300,7 @@ validator requires a system header with an explicit null PID filter, owned-only
 rows, and terminal pairs bound to the live-observed owned caller; its primary
 validator admits the owned caller exactly once and rejects any foreign edge on
 an owned module. Foreign-only presence is allowed, but any foreign diagnostic
-record fails the cell, so run it on a quiet host. The same paired off/on
+record fails the cell. The same paired off/on
 parity (one validated disposition, exact owned facts) applies.
 
 Each disabled/enabled run issues exactly260counted rounds,4shared rounds,

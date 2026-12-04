@@ -32,6 +32,7 @@ use std::path::{Path, PathBuf};
 use crate::apply::adapt_use_for_child;
 use crate::edits::{InsertTable, LineCheck, check_line_pair, rewrite_guards_in_strings};
 use crate::files::{extend_up_over_attrs, node_lines, parse_rs, rust_files};
+use crate::plan::{ComponentState, replay_state};
 use crate::report::{Record, Report};
 use crate::shape::{StructShape, load_shape};
 use crate::spec::Spec;
@@ -160,7 +161,168 @@ pub fn verify(
             &head_file,
         )?;
     }
+    // Phase 3: per-component state coherence. The region gates check
+    // shapes; this ties them together: a component chunk without the
+    // struct/constructor move (or vice versa) is not a regroup, even
+    // when every region pairs.
+    check_coherence(&mut report, &spec, &selected, base, head)?;
     Ok(report)
+}
+
+/// Whether `tree`'s owner file holds the component struct with
+/// exactly the moved fields, plus the struct's first line when one
+/// is found (a same-named struct with other fields reports its line
+/// but counts as absent: the chunk gate reports the content, and a
+/// fresh-chunk check must not be satisfied by the wrong block).
+/// Unreadable/unparsable owners return `None`: the file-set and
+/// parse gates own those verdicts.
+fn chunk_present(
+    tree: &Path,
+    comp: &crate::spec::ComponentSpec,
+) -> Result<Option<(bool, usize)>, RegroupError> {
+    let text = match read_text(&tree.join(&comp.owner_file)) {
+        Ok(text) => text,
+        Err(_) => return Ok(None),
+    };
+    let file: syn::File = match syn::parse_str(&text) {
+        Ok(file) => file,
+        Err(_) => return Ok(None),
+    };
+    let want: BTreeSet<&str> = comp.fields.iter().map(String::as_str).collect();
+    let mut found: Option<(bool, usize)> = None;
+    for item in &file.items {
+        if let syn::Item::Struct(item) = item
+            && item.ident == comp.struct_name.as_str()
+        {
+            let (line, _) = node_lines(item);
+            let names: BTreeSet<String> = match &item.fields {
+                syn::Fields::Named(named) => named
+                    .named
+                    .iter()
+                    .filter_map(|field| field.ident.as_ref().map(ToString::to_string))
+                    .collect(),
+                _ => BTreeSet::new(),
+            };
+            let exact = names.iter().map(String::as_str).collect::<BTreeSet<&str>>() == want;
+            if exact {
+                return Ok(Some((true, line)));
+            }
+            found.get_or_insert((false, line));
+        }
+    }
+    Ok(Some(found.unwrap_or((false, 1))))
+}
+
+/// Per-component state transition over (base, head) shapes plus
+/// chunk presence. Allowed: pristine/pristine with no fresh chunk
+/// (no-op), pristine/applied with the chunk (forward regroup),
+/// applied/applied (replay). Anything else is a typed refusal:
+/// partial states, backwards moves, chunks without moves, moves
+/// without chunks. Components whose shapes do not load are
+/// skipped: malformed trees are owned by the region gates, and
+/// empty diffs stay clean.
+fn check_coherence(
+    report: &mut Report,
+    spec: &Spec,
+    selected: &[&crate::spec::ComponentSpec],
+    base: &Path,
+    head: &Path,
+) -> Result<(), RegroupError> {
+    let plain = spec.plain_names();
+    let base_shape = match load_shape(
+        &base.join(&spec.target.file),
+        &spec.target.name,
+        &spec.target.constructor,
+        &plain,
+    )? {
+        Ok(shape) => shape,
+        Err(_) => return Ok(()),
+    };
+    let head_shape = match load_shape(
+        &head.join(&spec.target.file),
+        &spec.target.name,
+        &spec.target.constructor,
+        &plain,
+    )? {
+        Ok(shape) => shape,
+        Err(_) => return Ok(()),
+    };
+    for comp in selected {
+        let base_state = replay_state(comp, &base_shape);
+        let head_state = replay_state(comp, &head_shape);
+        if matches!(base_state, ComponentState::Partial { .. })
+            || matches!(head_state, ComponentState::Partial { .. })
+        {
+            report.refuse();
+            report.push(Record::site(
+                "partial_state",
+                &spec.target.file,
+                1,
+                1,
+                format!(
+                    "component `{}`: partial regroup (base {base_state:?}, head {head_state:?})",
+                    comp.field
+                ),
+            ));
+            continue;
+        }
+        let chunk_base = chunk_present(base, comp)?;
+        let chunk_head = chunk_present(head, comp)?;
+        let (Some((chunk_base, _)), Some((chunk_head, chunk_line))) =
+            (chunk_base, chunk_head)
+        else {
+            continue;
+        };
+        match (base_state, head_state) {
+            (ComponentState::Pristine, ComponentState::Pristine) => {
+                if chunk_head && !chunk_base {
+                    report.refuse();
+                    report.push(Record::site(
+                        "chunk_without_move",
+                        &comp.owner_file,
+                        chunk_line,
+                        1,
+                        format!(
+                            "component `{}`: fresh chunk but struct and constructor unmoved",
+                            comp.field
+                        ),
+                    ));
+                }
+            }
+            (ComponentState::Pristine, ComponentState::Applied) => {
+                if !chunk_head {
+                    report.refuse();
+                    report.push(Record::site(
+                        "move_without_chunk",
+                        &comp.owner_file,
+                        1,
+                        1,
+                        format!(
+                            "component `{}`: struct and constructor moved but no chunk in {}",
+                            comp.field,
+                            comp.owner_file.display()
+                        ),
+                    ));
+                }
+            }
+            (ComponentState::Applied, ComponentState::Applied) => {}
+            (ComponentState::Applied, ComponentState::Pristine) => {
+                report.refuse();
+                report.push(Record::site(
+                    "state_regressed",
+                    &spec.target.file,
+                    1,
+                    1,
+                    format!(
+                        "component `{}`: applied in base, pristine in head (inverse not modelled)",
+                        comp.field
+                    ),
+                ));
+            }
+            _ => {}
+        }
+    }
+    Ok(())
 }
 
 /// Every non-`.rs` file (outside skipped dirs) must be byte-equal.

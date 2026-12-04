@@ -269,7 +269,7 @@ fn run_group_within(
 }
 
 fn read(path: &str) -> String {
-    split_sources::read(path).to_owned()
+    fs::read_to_string(path).unwrap_or_else(|error| panic!("reading {path}: {error}"))
 }
 
 fn between<'a>(source: &'a str, start: &str, end: &str) -> &'a str {
@@ -1979,7 +1979,7 @@ fn ordinary_entry_width_specialization_refuses_before_observation() {
     assert!(entry.contains("LinuxLayout::Lp64"));
     assert!(entry.contains("LinuxLayout::Ilp32"));
 
-    let attach = read("src/attach.rs");
+    let attach = split_sources::read("src/attach.rs").to_owned();
     let scheduling = between(
         &attach,
         "fn attach_targets_observed_with_roots(",
@@ -3867,7 +3867,7 @@ fn native_helper_suite_abi_routing_driver_preserves_runtime_ownership_and_failur
 
 #[test]
 fn abi_routing_example_prepares_unowned_identity_before_either_attach() {
-    let attach = read("src/attach.rs");
+    let attach = split_sources::read("src/attach.rs").to_owned();
     let example = read("examples/abi-routing.rs");
     assert_abi_routing_identity_contract(&attach, &example).unwrap();
 
@@ -6578,7 +6578,7 @@ fn diagnostic_helpers_require_global_linkage() {
 
 #[test]
 fn descriptor_cookie_and_consumers_source_guard_rejects_contract_regressions() {
-    let attach = read("src/attach.rs");
+    let attach = split_sources::read("src/attach.rs").to_owned();
     let ebpf = read("crates/ebpf/src/main.rs");
     let owner = read("crates/ebpf/native/task_owner.c");
     let flow = read("crates/ebpf-common/src/object_flow.rs");
@@ -6828,15 +6828,15 @@ fn compiled_birth_and_interface_name_contracts() {
 
 #[test]
 fn live_discovery_host_contract_is_opaque_fixed_purpose_and_owned_child_only() {
-    let attach = read("src/attach.rs");
+    let attach = split_sources::read("src/attach.rs").to_owned();
     let scope = read("src/scope.rs");
-    let events = read("src/events.rs");
+    let events = split_sources::read("src/events.rs").to_owned();
     let hooks = read("src/discovery/hooks.rs");
-    let engine = read("src/discovery/engine.rs");
+    let engine = split_sources::read("src/discovery/engine.rs").to_owned();
     let library = read("src/lib.rs");
     let main = read("src/main.rs");
-    let pause = read("src/discovery/pause.rs");
-    let run = read("src/run.rs");
+    let pause = split_sources::read("src/discovery/pause.rs").to_owned();
+    let run = split_sources::read("src/run.rs").to_owned();
 
     assert_live_discovery_host_contract(&attach, &scope, &events, &hooks, &engine, &main, &run)
         .unwrap();
@@ -7132,7 +7132,7 @@ fn live_discovery_host_contract_is_opaque_fixed_purpose_and_owned_child_only() {
 fn live_discovery_bpf_classification_is_exact_and_output_only() {
     let source = read("crates/ebpf/src/main.rs");
     let owner = read("crates/ebpf/native/task_owner.c");
-    let engine = read("src/discovery/engine.rs");
+    let engine = split_sources::read("src/discovery/engine.rs").to_owned();
     assert_discovery_owner_seam(&source, &owner).unwrap();
     let classifier = between(
         &source,
@@ -8161,8 +8161,8 @@ fn prearm_witness_native_harness_covers_every_path() {
 fn prearm_witness_engine_wiring_source_order() {
     // Spec P2-6 source-order contract (precedent: run.rs source-scan test).
     // All reorder failure modes are fail-closed; this pins the order.
-    let engine = read("src/discovery/engine.rs");
-    let run = read("src/run.rs");
+    let engine = split_sources::read("src/discovery/engine.rs").to_owned();
+    let run = split_sources::read("src/run.rs").to_owned();
     let plan = between(&engine, "fn discover_plan(", "fn resolve_prearm_pieces(");
     require_before(
         plan,
@@ -28688,7 +28688,7 @@ fn keyops_corpus_oracle_refuses_unclosed_fence_at_opener() {
 /// of this contract.
 #[test]
 fn documented_scan_operation_cap_matches_the_code() {
-    let scan = read("src/discovery/scan.rs");
+    let scan = split_sources::read("src/discovery/scan.rs").to_owned();
     let expression = scan
         .lines()
         .find_map(|line| line.trim().strip_prefix("per_object_bytes: "))
@@ -31212,7 +31212,7 @@ fn both_capture_loops_wire_behavioral_helpers_and_terminal_publication() {
     // Ordering inside the helpers is exercised by capture_loop_tests, including
     // compiled mutation controls. This guard binds their real production callers
     // and the mode-specific publication callbacks that those tests do not invoke.
-    let run = read("src/run.rs");
+    let run = split_sources::read("src/run.rs").to_owned();
     let projection = read("src/metrics/counter_projection.rs");
     assert_profile_collection_wiring(&run, &projection).unwrap();
     for (original, replacement, role) in [
@@ -32246,7 +32246,7 @@ print(json.dumps(sorted(checker.DISCOVERY_RETRY_CLASSES)))
 /// capture facts; coordinator fields use only its own finite aggregate.
 #[test]
 fn the_capture_loop_consumer_map_is_frozen() {
-    let run = read("src/run.rs");
+    let run = split_sources::read("src/run.rs").to_owned();
     let evidence = between(
         &run,
         "fn evidence_for(",
@@ -33472,7 +33472,7 @@ fn the_uretprobe_hazard_is_never_decided_by_a_kernel_version() {
 #[test]
 fn the_uretprobe_hazard_row_is_not_a_capability_tier_input() {
     let source = read("src/doctor.rs");
-    let tier = split_sources::item_body("src/doctor.rs", "fn capability_tier(");
+    let tier = split_sources::item_body("src/doctor.rs", "capability_tier");
     assert!(
         !tier.contains("uretprobe"),
         "capability_tier must not read the uretprobe row: an affected kernel is fully capable \
@@ -35114,7 +35114,7 @@ fn successor_replay_test_child_is_isolated(
 
 #[test]
 fn successor_replay_record_consumer_requires_exact_test_ancestry() {
-    let capture = read("src/semantic_capture.rs");
+    let capture = split_sources::read("src/semantic_capture.rs").to_owned();
     let tests = read(SEMANTIC_CAPTURE_TESTS);
     let validation = read(SEMANTIC_VALIDATION_TEST_CHILD);
     let owner = read(OWNER_ADMISSION_TEST_CHILD);
@@ -35181,7 +35181,7 @@ fn successor_replay_record_consumer_requires_exact_test_ancestry() {
 
 #[test]
 fn semantic_capture_private_record_test_children_remain_test_only() {
-    let capture = read("src/semantic_capture.rs");
+    let capture = split_sources::read("src/semantic_capture.rs").to_owned();
     let tests = read(SEMANTIC_CAPTURE_TESTS);
     let validation = read(SEMANTIC_VALIDATION_TEST_CHILD);
     let owner_admission_present = std::path::Path::new(OWNER_ADMISSION_TEST_CHILD).is_file();
@@ -35374,15 +35374,15 @@ fn semantic_capture_private_record_test_children_remain_test_only() {
 #[test]
 fn instance_entry_ip_and_stamps_have_no_rendering_consumers() {
     assert!(
-        transport_boundaries::native_producer_test_child_is_isolated(&read(
-            "src/semantics_objects/journal.rs"
-        )),
+        transport_boundaries::native_producer_test_child_is_isolated(
+            &split_sources::read("src/semantics_objects/journal.rs").to_owned(),
+        ),
         "the exact native fixture requires its unique direct cfg(test) inclusion"
     );
     assert!(
-        transport_boundaries::root_proof_test_child_is_isolated(&read(
-            "src/semantics_objects/journal.rs"
-        )),
+        transport_boundaries::root_proof_test_child_is_isolated(
+            &split_sources::read("src/semantics_objects/journal.rs").to_owned(),
+        ),
         "the root proof fixture requires its unique direct test AND proof inclusion"
     );
     let allowed = [
@@ -35463,7 +35463,7 @@ fn instance_entry_ip_and_stamps_have_no_rendering_consumers() {
     );
     assert!(
         semantic_capture_private_test_children_are_isolated(
-            &read("src/semantic_capture.rs"),
+            &split_sources::read("src/semantic_capture.rs").to_owned(),
             &read(SEMANTIC_CAPTURE_TESTS),
             &read(SEMANTIC_VALIDATION_TEST_CHILD),
             std::path::Path::new(OWNER_ADMISSION_TEST_CHILD).is_file(),
@@ -35472,7 +35472,7 @@ fn instance_entry_ip_and_stamps_have_no_rendering_consumers() {
     );
     assert!(
         successor_replay_test_child_is_isolated(
-            &read("src/semantic_capture.rs"),
+            &split_sources::read("src/semantic_capture.rs").to_owned(),
             &read(SEMANTIC_CAPTURE_TESTS),
             &read(SEMANTIC_VALIDATION_TEST_CHILD),
             &read(OWNER_ADMISSION_TEST_CHILD),
@@ -35481,7 +35481,7 @@ fn instance_entry_ip_and_stamps_have_no_rendering_consumers() {
     );
     // `decode_record`/`poll_records` hand the whole record only to the
     // router; every other consumer gets the bare `Event` from `decode`.
-    let events = read("src/events.rs");
+    let events = split_sources::read("src/events.rs").to_owned();
     assert!(events.contains("decode_record(bytes).map(|record| record.event)"));
     assert!(
         events.contains("fn poll_records_to_position"),

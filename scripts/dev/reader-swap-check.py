@@ -672,6 +672,7 @@ def _indirect_violations(base: str, head: str, files: list, inventory: list) -> 
             "scripts/dev/reader-inventory.tsv",
             "scripts/lib/splitsources.py",
             "tests/python/test_splitsources.py",
+            "tests/python/test_reader_swap_check.py",
             "scripts/run-python-suites.py",
             "tests/architecture_guards.rs",
         ):
@@ -776,6 +777,25 @@ def cmd_check(args) -> int:
                     if "test_splitsources" not in line[1:] and "test_reader_swap_check" not in line[1:]:
                         print(f"check: {path}: unexpected addition: {line[1:200]}")
                         failures += 1
+            continue
+        if path in ("Cargo.toml", "Cargo.lock"):
+            # DESIGN-mandated test-only parser deps (fix 1): exactly the
+            # two dev-dependency lines plus their two lock edges; any
+            # other manifest/lock change is a fourth kind.
+            diff = _git(["diff", "-U0", f"{args.base}..{head}", "--", path])
+            for line in diff.stdout.splitlines():
+                if line.startswith("+") and not line.startswith("+++"):
+                    body = line[1:]
+                    allowed = (
+                        re.match(r"^\s*(syn|proc-macro2)\s*=", body)
+                        or re.match(r"^\s*\"(syn 2\.0\.119|proc-macro2)\"\s*,?\s*$", body)
+                    )
+                    if not allowed:
+                        print(f"check: {path}: unexpected addition: {body[:200]}")
+                        failures += 1
+                elif line.startswith("-") and not line.startswith("---"):
+                    print(f"check: {path}: unexpected removal: {line[1:200]}")
+                    failures += 1
             continue
         diff = _git(["diff", "-U0", f"{args.base}..{head}", "--", path])
         if diff.returncode != 0:

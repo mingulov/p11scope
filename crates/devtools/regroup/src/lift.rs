@@ -1351,7 +1351,10 @@ type EngineBlocks = Vec<(usize, usize, Vec<(String, bool, bool)>)>;
 
 /// Inherent `impl Engine` blocks of `text`.
 fn engine_blocks(text: &str, struct_name: &str) -> Result<EngineBlocks, String> {
-    let file: syn::File = syn::parse_str(text).map_err(|error| error.to_string())?;
+    let file: syn::File = syn::parse_str(text).map_err(|error| {
+        let start = error.span().start();
+        format!("{} at {}:{}", error, start.line, start.column)
+    })?;
     let lines: Vec<&str> = text.lines().collect();
     let mut out = Vec::new();
     for item in &file.items {
@@ -1533,9 +1536,51 @@ fn inverse_file(
     Ok(())
 }
 
+/// Split a moved-back method into its frozen prefix (attrs plus
+/// signature, byte-identical through forward and inverse: the
+/// receiver's `self` is never a shortened path) and the body from
+/// its opening brace (the only part un-shortening may touch).
+/// The brace line comes from `syn`, so comments cannot mislead it;
+/// the brace itself is the first code `{` on that line. Also returns
+/// the 1-based brace line for error offsets.
+fn split_sig_body(text: &str) -> Result<(String, String, usize), String> {
+    use crate::edits::{classify_line, string_spans};
+    use syn::spanned::Spanned as _;
+    let method: syn::ItemFn =
+        syn::parse_str(text).map_err(|error| format!("method unparsable: {error}"))?;
+    let brace_line = method.block.span().start().line;
+    let lines: Vec<&str> = text.split('\n').collect();
+    let Some(line) = lines.get(brace_line - 1) else {
+        return Err("brace line out of range".to_string());
+    };
+    let (mask, block) = classify_line(line);
+    if block || string_spans(line).is_none() {
+        return Err("signature opaque: not modelled".to_string());
+    }
+    let at = line
+        .bytes()
+        .enumerate()
+        .find(|(index, byte)| *byte == b'{' && mask[*index])
+        .map(|(index, _)| index);
+    let Some(at) = at else {
+        return Err("body brace not found".to_string());
+    };
+    let mut prefix_len = 0;
+    for one in lines.iter().take(brace_line - 1) {
+        prefix_len += one.len() + 1;
+    }
+    prefix_len += at;
+    Ok((
+        text[..prefix_len].to_string(),
+        text[prefix_len..].to_string(),
+        brace_line,
+    ))
+}
+
 /// Un-shorten one moved-back method body. `keep` holds every method
 /// name of the impl block the body leaves (moved-back plus
-/// pre-existing): `self.<name>` stays for those.
+/// pre-existing): `self.<name>` stays for those. The signature is
+/// frozen: only the body from its opening brace is rewritten.
 fn unshorten(
     comp: &ComponentSpec,
     keep: &BTreeSet<String>,
@@ -1543,14 +1588,17 @@ fn unshorten(
     rel: &Path,
     name: &str,
 ) -> Result<Vec<String>, Record> {
+    let err = |what: String| Record::site("inverse_shape", rel, 1, 1, what);
+    let (prefix, suffix, brace_line) =
+        split_sig_body(body).map_err(|message| err(format!("`{name}`: {message}")))?;
     let fields: BTreeSet<&str> = comp.fields.iter().map(String::as_str).collect();
     let methods: BTreeSet<&str> = keep.iter().map(String::as_str).collect();
-    match crate::edits::unrewrite_self_prefix(body, &comp.field, &fields, &methods) {
-        Ok(text) => Ok(text.lines().map(str::to_string).collect()),
+    match crate::edits::unrewrite_self_prefix(&suffix, &comp.field, &fields, &methods) {
+        Ok(text) => Ok((prefix + &text).lines().map(str::to_string).collect()),
         Err(line) => Err(Record::site(
             "inverse_ambiguous_self",
             rel,
-            line,
+            brace_line - 1 + line,
             1,
             format!("`{name}`: `self.<name>` is both a field and a method here"),
         )),

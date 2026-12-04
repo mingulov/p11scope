@@ -817,7 +817,11 @@ fn journal_input_rows() -> Vec<(String, String)> {
     }
     let mut env_names: Vec<String> = std::env::vars_os()
         .filter_map(|(key, _)| key.into_string().ok())
-        .filter(|key| key.starts_with("P11SCOPE_"))
+        .filter(|key| {
+            key.starts_with("P11SCOPE_")
+                && key != RECORD_ENV
+                && key != DUMP_ENV
+        })
         .collect();
     for extra in ["RUSTFLAGS", "CARGO_ENCODED_RUSTFLAGS"] {
         if !env_names.iter().any(|key| key == extra) {
@@ -1021,20 +1025,25 @@ fn bpf_objects_match_baseline() {
     }
 }
 
-/// Map a running-process address back to a file offset in the test
-/// binary (via its PT_LOAD segments), verifying the bytes match.
-fn file_offset_of(exe_bytes: &[u8], address: usize, len: usize) -> usize {
-    use object::{Object, ObjectSegment};
-    let file = object::File::parse(exe_bytes).expect("parse test binary");
-    for segment in file.segments() {
-        let seg_addr = segment.address() as usize;
-        let seg_size = segment.size() as usize;
-        if seg_addr <= address && address + len <= seg_addr + seg_size {
-            let (file_off, _) = segment.file_range();
-            return file_off as usize + (address - seg_addr);
+/// File offset of embedded bytes inside the test binary, by exact
+/// content search (ASLR-independent, unlike address mapping). Exactly
+/// one occurrence must exist.
+fn file_offset_of(exe_bytes: &[u8], blob: &[u8]) -> usize {
+    assert!(blob.len() >= 32, "embedded object implausibly small");
+    let needle = &blob[..32];
+    let mut found = None;
+    for (at, window) in exe_bytes.windows(needle.len()).enumerate() {
+        if window == needle && exe_bytes.len() >= at + blob.len()
+            && exe_bytes[at..at + blob.len()] == *blob
+        {
+            assert!(
+                found.is_none(),
+                "embedded object occurs twice in the test binary"
+            );
+            found = Some(at);
         }
     }
-    panic!("address {address:#x} not in any test binary segment");
+    found.expect("embedded object not found in the test binary")
 }
 
 /// One embedded-object byte mutation: (description, blob-relative flip).
@@ -1053,7 +1062,7 @@ fn bpf_mutations(object_name: &str, blob: &[u8]) -> Vec<(String, usize)> {
     if let Some((off, _)) = range_of(".BTF") {
         let base = off as usize;
         let hdr_len =
-            u32::from_le_bytes(blob[base + 16..base + 20].try_into().expect("BTF hdr")) as usize;
+            u32::from_le_bytes(blob[base + 4..base + 8].try_into().expect("BTF hdr")) as usize;
         assert_eq!(hdr_len, 24, "{object_name}: unexpected BTF header len");
         mutations.push(("BTF type byte".to_owned(), base + hdr_len + 8));
     }
@@ -1098,12 +1107,7 @@ fn bpf_mutated_embedded_objects_red() {
         .iter()
         .find(|(name, _)| *name == "p11scope-ebpf")
         .expect("p11scope-ebpf embedded");
-    let blob_off = file_offset_of(&exe_bytes, bytes.as_ptr() as usize, bytes.len());
-    assert_eq!(
-        &exe_bytes[blob_off..blob_off + bytes.len()],
-        *bytes,
-        "embedded bytes mismatch at mapped offset"
-    );
+    let blob_off = file_offset_of(&exe_bytes, bytes);
     for (label, rel) in bpf_mutations(name, bytes) {
         let mut mutant = exe_bytes.clone();
         mutant[blob_off + rel] ^= 0xFF;

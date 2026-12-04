@@ -31,7 +31,7 @@ use std::path::{Path, PathBuf};
 
 use crate::apply::adapt_use_for_child;
 use crate::edits::{InsertTable, LineCheck, check_line_pair, rewrite_guards_in_strings};
-use crate::files::{extend_up_over_attrs, node_lines, parse_rs, rust_files};
+use crate::files::{extend_up_over_attrs, node_lines, parse_rs};
 use crate::plan::{ComponentState, replay_state};
 use crate::report::{Record, Report};
 use crate::shape::{StructShape, load_shape};
@@ -50,15 +50,30 @@ pub fn verify(
     let comp_names: Vec<String> = selected.iter().map(|comp| comp.field.clone()).collect();
     let mut report = Report::new("verify", spec_path, &comp_names);
 
+    // Whole-tree file sets, no skips; symlinks refuse (unprovable).
+    let (base_all, mut walker_records) = verify_files(base)?;
+    let (head_all, mut head_records) = verify_files(head)?;
+    walker_records.append(&mut head_records);
+    for record in walker_records {
+        report.refuse();
+        report.push(record);
+    }
+
     // Non-Rust files must be byte-equal (regroup touches none).
-    for record in check_non_rust(base, head)? {
+    for record in check_non_rust(base, head, &base_all, &head_all)? {
         report.refuse();
         report.push(record);
     }
 
     // Rust files: added, deleted, or classified.
-    let mut base_rs: BTreeSet<PathBuf> = rust_files(base)?.into_iter().collect();
-    let head_rs: BTreeSet<PathBuf> = rust_files(head)?.into_iter().collect();
+    let is_rs = |rel: &PathBuf| {
+        rel.file_name()
+            .is_some_and(|name| name.to_string_lossy().ends_with(".rs"))
+    };
+    let mut base_rs: BTreeSet<PathBuf> =
+        base_all.into_iter().filter(|rel| is_rs(rel)).collect();
+    let head_rs: BTreeSet<PathBuf> =
+        head_all.into_iter().filter(|rel| is_rs(rel)).collect();
     for rel in base_rs.symmetric_difference(&head_rs) {
         report.refuse();
         if base_rs.contains(rel) {
@@ -326,9 +341,12 @@ fn check_coherence(
 }
 
 /// Every non-`.rs` file (outside skipped dirs) must be byte-equal.
-fn check_non_rust(base: &Path, head: &Path) -> Result<Vec<Record>, RegroupError> {
-    let base_all = all_files(base)?;
-    let head_all = all_files(head)?;
+fn check_non_rust(
+    base: &Path,
+    head: &Path,
+    base_all: &BTreeSet<PathBuf>,
+    head_all: &BTreeSet<PathBuf>,
+) -> Result<Vec<Record>, RegroupError> {
     let mut records = Vec::new();
     let union: BTreeSet<PathBuf> = base_all.union(&head_all).cloned().collect();
     for rel in union {
@@ -370,9 +388,16 @@ fn check_non_rust(base: &Path, head: &Path) -> Result<Vec<Record>, RegroupError>
     Ok(records)
 }
 
-/// Every file under `root` outside [`crate::files::SKIP_DIRS`].
-fn all_files(root: &Path) -> Result<BTreeSet<PathBuf>, RegroupError> {
+/// Every regular file under `root`: verify compares the whole
+/// tree with no skip list, so any change outside the declared move
+/// set — including under `third-party/` — is a refusal. Symlinks
+/// and other non-regular files have no provable contents and become
+/// typed refusals instead of being silently skipped. (Clean build
+/// artifacts out of scratch trees before verifying; the comparison
+/// itself excludes nothing.)
+fn verify_files(root: &Path) -> Result<(BTreeSet<PathBuf>, Vec<Record>), RegroupError> {
     let mut out = BTreeSet::new();
+    let mut records = Vec::new();
     let mut stack = vec![root.to_path_buf()];
     while let Some(dir) = stack.pop() {
         let entries = std::fs::read_dir(&dir).map_err(|error| RegroupError::Io {
@@ -385,28 +410,41 @@ fn all_files(root: &Path) -> Result<BTreeSet<PathBuf>, RegroupError> {
                 error,
             })?;
             let path = entry.path();
-            let name = entry.file_name().to_string_lossy().to_string();
             let file_type = entry.file_type().map_err(|error| RegroupError::Io {
                 file: path.display().to_string(),
                 error,
             })?;
+            let rel = path
+                .strip_prefix(root)
+                .map_err(|_| RegroupError::Io {
+                    file: path.display().to_string(),
+                    error: std::io::Error::other("path escapes tree root"),
+                })?
+                .to_path_buf();
             if file_type.is_dir() {
-                if !crate::files::SKIP_DIRS.contains(&name.as_ref()) {
-                    stack.push(path);
-                }
+                stack.push(path);
             } else if file_type.is_file() {
-                let rel = path
-                    .strip_prefix(root)
-                    .map_err(|_| RegroupError::Io {
-                        file: path.display().to_string(),
-                        error: std::io::Error::other("path escapes tree root"),
-                    })?
-                    .to_path_buf();
                 out.insert(rel);
+            } else if file_type.is_symlink() {
+                records.push(Record::plain(
+                    "non_regular_file",
+                    format!(
+                        "{} is a symlink (contents unprovable)",
+                        rel.display()
+                    ),
+                ));
+            } else {
+                records.push(Record::plain(
+                    "non_regular_file",
+                    format!(
+                        "{} is not a regular file (contents unprovable)",
+                        rel.display()
+                    ),
+                ));
             }
         }
     }
-    Ok(out)
+    Ok((out, records))
 }
 
 #[allow(clippy::too_many_arguments)]

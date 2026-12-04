@@ -49,7 +49,7 @@ use ra_ap_project_model::{
 use ra_ap_span::Edition;
 use ra_ap_syntax::{
     AstNode, SyntaxKind, SyntaxNode,
-    ast::{HasName, MacroCall, Module as AstModule},
+    ast::{AstToken, HasName, MacroCall, Module as AstModule},
 };
 use syn::visit::Visit;
 

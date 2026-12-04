@@ -665,7 +665,7 @@ fn ra_import_only_fragment_lists() {
         vec!["holder", "holder::public_alias", "target"],
         "unexpected API inventory: {items:?}"
     );
-    let_alias = items
+    let the_alias = items
         .iter()
         .find(|item| item.path == "holder::public_alias")
         .unwrap();

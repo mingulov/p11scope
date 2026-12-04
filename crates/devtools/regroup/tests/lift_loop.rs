@@ -283,6 +283,45 @@ fn lift_macropath_super_refuses() {
 }
 
 #[test]
+fn lift_macronestedself_refuses() {
+    // `Self` nested inside macro delimiters is found by the
+    // recursive token-tree walk (no top-level `Self` here, so this
+    // pins the recursion specifically).
+    let engine = ENGINE_L1
+        .replacen(
+            "    fn sum(&self) -> u32 {\n        self.trace.ta + self.trace.tb",
+            "    fn sum(&self) -> u32 {\n        let _ = check!({ Self::NAME });\n        self.trace.ta + self.trace.tb",
+            1,
+        )
+        .replacen(
+            "impl Engine {\n",
+            "impl Engine {\n    const NAME: &str = \"engine\";\n",
+            1,
+        );
+    let tree = fixture_tree(
+        "lift-macronestedself",
+        &[
+            ("spec.toml", &spec_same()),
+            ("src/engine.rs", &engine),
+            ("src/user.rs", USER_L1),
+        ],
+    );
+    let cargo = fake_cargo("lift-macronestedself", &[String::new(), String::new()]);
+    let report = p11scope_regroup::lift::lift(
+        &tree.join("spec.toml"),
+        &tree,
+        &[],
+        &one_config(),
+        &cargo,
+        false,
+        None,
+    )
+    .expect("lift runs");
+    assert!(report.ok, "refused methods list, run stays ok");
+    assert_not_liftable(&report, "sum", "mentions Self");
+}
+
+#[test]
 fn lift_macrostringself_refuses() {
     // A macro may read string contents, so the word `self` inside a
     // macro string still refuses (conservative, as before).

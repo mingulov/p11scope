@@ -647,26 +647,27 @@ fn stage_syntax_error_is_typed() {
 
 #[test]
 fn stage_two_top_level_fixups_apply_back_to_front() {
-    // Two top-level declarations need no aliases, so their fixups
-    // are essential: back-to-front application keeps the second
-    // offset valid.
+    // Two basename-rescued declarations need direct, essential
+    // fixups (siblings would link natively, nested decls through
+    // aliases): back-to-front application keeps the second offset
+    // valid.
     let homes = homes_of(&[
         ("parent.rs", "mod a;\nmod b;\n"),
-        ("a.rs", "pub fn af() -> u32 {\n    1\n}\n"),
-        ("b.rs", "pub fn bf() -> u32 {\n    2\n}\n"),
+        ("sub/a.rs", "pub fn af() -> u32 {\n    1\n}\n"),
+        ("sub/b.rs", "pub fn bf() -> u32 {\n    2\n}\n"),
     ]);
     assert_eq!(
         homes,
         vec![
+            ("parent.rs".to_owned(), vec![vec!["parent_0".to_owned()]]),
             (
-                "a.rs".to_owned(),
+                "sub/a.rs".to_owned(),
                 vec![vec!["parent_0".to_owned(), "a".to_owned()]]
             ),
             (
-                "b.rs".to_owned(),
+                "sub/b.rs".to_owned(),
                 vec![vec!["parent_0".to_owned(), "b".to_owned()]]
             ),
-            ("parent.rs".to_owned(), vec![vec!["parent_0".to_owned()]]),
         ],
         "two top-level homes"
     );

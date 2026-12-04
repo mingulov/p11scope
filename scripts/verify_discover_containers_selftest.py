@@ -16,7 +16,6 @@ the driver's own self-test entry is what the hosted pipeline runs.
 """
 import copy
 import json
-import os
 from pathlib import Path
 import re
 import shlex

@@ -441,6 +441,29 @@ fn plan_component_field_present_refuses() {
 }
 
 #[test]
+fn plan_component_entry_present_refuses() {
+    // A pristine constructor already holding a `trace` entry is a
+    // clash, never reused.
+    let engine = ENGINE.replacen(
+        "            keep: 0,\n",
+        "            keep: 0,\n            trace: 0,\n",
+        1,
+    );
+    let tree = fixture_tree(
+        "plan-entry-present",
+        &[
+            (
+                "spec.toml",
+                &spec_text("trace", "TraceState", "src/engine/trace.rs", &["ta", "tb"]),
+            ),
+            ("src/engine.rs", &engine),
+            ("src/engine/trace.rs", TRACE),
+        ],
+    );
+    plan_refuses_with(&tree, "name_clash");
+}
+
+#[test]
 fn plan_ctor_entry_missing_refuses() {
     let engine = ENGINE.replacen("            ta: 1,\n", "", 1);
     let tree = fixture_tree(

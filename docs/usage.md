@@ -3008,10 +3008,10 @@ availability, never honesty. Then p11scope:
   its own `/proc`, `warn` otherwise, and `FAIL` (exit 1, tier below T4,
   `PID scope unavailable` on the verdict line) when `--pid` was requested.
 
-To capture by PID from a nested environment, run p11scope in the real host's
-initial PID namespace with its own `/proc` instead (`nsenter` needs `-p`
-with `-m`, `unshare --pid` needs `--mount-proc`), or capture the target's
-cgroup. `scripts/matrix/verify-pidns.sh` reproduces all of this without kind:
+Capturing by PID from a nested environment requires the real host's
+initial PID namespace with its own `/proc` (`nsenter` needs `-p`
+with `-m`, `unshare --pid` needs `--mount-proc`).
+`scripts/matrix/verify-pidns.sh` reproduces all of this without kind:
 `unshare --pid --fork --mount-proc` for a nested observer, and
 `unshare --mount` with a foreign `/proc` for the stale-`/proc` case.
 

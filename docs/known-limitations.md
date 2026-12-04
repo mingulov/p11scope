@@ -4034,7 +4034,7 @@ a silent drop.
   and every `--system` capture, proceed with the PID-namespace warning as before.
 - Disclosure: the refusal names hostPID/PID visibility; troubleshooting
   doc covers it.
-- Workaround: run with hostPID.
+- Captures without PID visibility require hostPID.
 
 ### Untested cluster shapes (DR-K8S-6, DR-K8S-7)
 
@@ -4191,7 +4191,7 @@ Release binaries are x86-64 only; AArch64 and cgroup v1 remain outside scope.
 - Kernels/conditions: all helper runs.
 - Disclosure: usage attested-capture workflow; helper must match the
   provider ABI/libc and never carries capabilities or set-id.
-- Workaround: run the helper as an ordinary user on an isolated host.
+- The helper runs vendor code unsandboxed as an ordinary user.
 - Planned: v0.3.0 owner decision (jail policy; hostile-provider tests if
   pursued).
 

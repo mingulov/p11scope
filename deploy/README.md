@@ -160,8 +160,8 @@ with the same cause instead of a bare `Operation not permitted`.
 What still works: `inventory` and `inspect` scans of same-namespace
 processes, partial with named gaps (host targets stay unknown).
 
-What works instead: p11scope on the host, or the
-five-capability rootful command above. Delegated BPF-token capture
+p11scope needs the host user namespace: it runs on the host, or with
+the five-capability rootful command above. Delegated BPF-token capture
 (one privileged host setup per container, operator-named provider
 files only, no host discovery) is planned for later; host-process
 visibility from a container userns stays impossible.

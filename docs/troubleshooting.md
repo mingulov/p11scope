@@ -138,10 +138,10 @@ above); lockdown is named in the hint. Why: lockdown can block BPF
 loading and `perf_event_open` inside the kernel's own checks. This
 host runs lockdown `integrity` with Secure Boot enabled and root
 capture still works (observed: `verdict: capture available`), so
-`integrity` alone is not a refusal. Fix: read the mode from the
-`doctor` row or `/sys/kernel/security/lockdown`; if a restrictive
-mode refuses the capture, relax the lockdown boot policy or capture
-on a host without it.
+`integrity` alone is not a refusal. The `doctor` row or
+`/sys/kernel/security/lockdown` shows the mode; under a restrictive
+mode BPF loading and `perf_event_open` stay blocked and the capture
+stays refused.
 
 ## Secure Boot hosts
 

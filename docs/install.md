@@ -139,11 +139,11 @@ grant inside the container's namespace counts. `doctor` reports the
 cause in one line (per-check FAIL rows grouped beneath it, full
 detail with `-v`), and `profile`, `trace`, `inventory` and `run`
 refuse with the same cause. Only `inventory` and `inspect` scans of
-same-namespace processes work, partial with named gaps. Run p11scope
-on the host or with the five-capability rootful command above
-instead; see [Rootless
-containers](../deploy/README.md#rootless-containers) for what works,
-what to do instead, and the planned BPF-token capture.
+same-namespace processes work, partial with named gaps. p11scope needs
+the host user namespace: it runs on the host, or with the
+five-capability rootful command above; see [Rootless
+containers](../deploy/README.md#rootless-containers) for the working
+setups and the planned BPF-token capture.
 
 ### Verify a download
 

@@ -3059,18 +3059,6 @@
    "triggers": [
     "run"
    ],
-   "sentence": "Run p11scope on the host or with the five-capability rootful command above instead; see [Rootless containers](../deploy/README.md#rootless-containers) for what works, what to do instead, and the planned BPF-token capture.",
-   "sha256": "2acb05c6b3b3b3307e77612b15ec4e3be0d619749ebced964b39019ff3a07599",
-   "category": "describes-a-mode",
-   "reason": "deployment alternative for restricted containers",
-   "count": 1
-  },
-  {
-   "file": "docs/install.md",
-   "line": 135,
-   "triggers": [
-    "run"
-   ],
    "sentence": "`doctor` reports the cause in one line (per-check FAIL rows grouped beneath it, full detail with `-v`), and `profile`, `trace`, `inventory` and `run` refuse with the same cause.",
    "sha256": "c92f42a0abf237706896865901ae35c3c62d8aff45566950b4bb4ea8c8a8983b",
    "category": "describes-a-mode",
@@ -5510,18 +5498,6 @@
    ],
    "sentence": "Fixed in v0.7.0 (was: exit 0 with \"no PKCS#11 modules discovered\", not naming the cause; `--system` refused the same way until rc-18, when idle-node start became the behavior).",
    "sha256": "84aff5e0e75112c185aff208e68b47b8643354697dfbbdefc1d0e48794d278c4",
-   "category": "known-issue-fact",
-   "reason": "states or evidences a known limitation",
-   "count": 1
-  },
-  {
-   "file": "docs/known-limitations.md",
-   "line": 4023,
-   "triggers": [
-    "run"
-   ],
-   "sentence": "- Workaround: run with hostPID.",
-   "sha256": "d7fa1cfc175396452aa62b8465736e8aae3f2d57d8480d1a874ec7b7e70ada08",
    "category": "known-issue-fact",
    "reason": "states or evidences a known limitation",
    "count": 1
@@ -10899,13 +10875,12 @@
    "file": "docs/usage.md",
    "line": 3011,
    "triggers": [
-    "--pid",
-    "run"
+    "--pid"
    ],
-   "sentence": "To capture by PID from a nested environment, run p11scope in the real host's initial PID namespace with its own `/proc` instead (`nsenter` needs `-p` with `-m`, `unshare --pid` needs `--mount-proc`), or capture the target's cgroup.",
-   "sha256": "eb42a86bbb702efb91f44e73c996abcb620d43a6444f3a5fe11cab6cf80cf91e",
+   "sentence": "Capturing by PID from a nested environment requires the real host's initial PID namespace with its own `/proc` (`nsenter` needs `-p` with `-m`, `unshare --pid` needs `--mount-proc`).",
+   "sha256": "a80f7af938cd99643e774b12545e1de5aac3779e67d32676679ec56c78ed7ee0",
    "category": "describes-a-mode",
-   "reason": "documents scope/mode/command behavior, syntax, errors, examples, or measurements",
+   "reason": "states the host PID namespace requirement with examples",
    "count": 1
   },
   {

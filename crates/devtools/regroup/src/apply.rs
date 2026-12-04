@@ -1406,6 +1406,7 @@ fn replay_interior(
     base_line: usize,
     runs: &BTreeMap<usize, (usize, Vec<String>)>,
     slots: &BTreeMap<usize, PendingSlot>,
+    skips: &BTreeMap<usize, usize>,
     opener: (&str, &str),
     closer: (&str, &str),
     rel: &Path,
@@ -1450,6 +1451,11 @@ fn replay_interior(
             out.extend(rest[..slot.span_len].iter().cloned());
             rest = &rest[slot.span_len..];
             no += slot.plast - line_no + 1;
+            continue;
+        }
+        if let Some(last) = skips.get(&line_no) {
+            // Pending sibling field: already covered by its slot.
+            no += last - line_no + 1;
             continue;
         }
         if rest.is_empty() {
@@ -1913,20 +1919,26 @@ impl<'a> Session<'a> {
         let slot_at = slot_line - cur_open;
         let mut current = interior.clone();
         current.remove(slot_at);
-        // Pending slots at virtual lines (first field's first line).
+        // Pending slots at virtual lines (first field's first line);
+        // sibling fields skip (the slot covers them).
         let mut slots: BTreeMap<usize, PendingSlot> = BTreeMap::new();
+        let mut skips: BTreeMap<usize, usize> = BTreeMap::new();
         for other in pending {
-            let Some(first) = ref_shape
+            let mut owned: Vec<&crate::shape::FieldShape> = ref_shape
                 .fields
                 .iter()
                 .filter(|field| other.fields.iter().any(|name| name == &field.name))
-                .min_by_key(|field| field.first_line)
-            else {
+                .collect();
+            owned.sort_by_key(|field| field.first_line);
+            let Some(first) = owned.first() else {
                 return Err(inverse_err(format!(
                     "component `{}`: no reference field",
                     other.field
                 )));
             };
+            for sibling in &owned[1..] {
+                skips.insert(sibling.first_line, sibling.last_line);
+            }
             let Some(at) = index.get(other.field.as_str()) else {
                 return Err(inverse_err(format!(
                     "component `{}`: slot missing: apply order?",
@@ -1960,6 +1972,7 @@ impl<'a> Session<'a> {
             ref_open + 1,
             &runs,
             &slots,
+            &skips,
             (&lines[cur_open - 1], ref_lines[ref_open - 1]),
             (&lines[cur_close - 1], ref_lines[ref_close - 1]),
             &spec.target.file,
@@ -2056,18 +2069,23 @@ impl<'a> Session<'a> {
         let mut current = interior.clone();
         current.drain(entry.first_line - 1 - cur_open..entry.last_line - cur_open);
         let mut slots: BTreeMap<usize, PendingSlot> = BTreeMap::new();
+        let mut skips: BTreeMap<usize, usize> = BTreeMap::new();
         for other in pending {
-            let Some(first) = ref_shape
+            let mut owned: Vec<&crate::shape::EntryShape> = ref_shape
                 .entries
                 .iter()
                 .filter(|entry| other.fields.iter().any(|name| name == &entry.name))
-                .min_by_key(|entry| entry.first_line)
-            else {
+                .collect();
+            owned.sort_by_key(|entry| entry.first_line);
+            let Some(first) = owned.first() else {
                 return Err(inverse_err(format!(
                     "component `{}`: no reference entry",
                     other.field
                 )));
             };
+            for sibling in &owned[1..] {
+                skips.insert(sibling.first_line, sibling.last_line);
+            }
             let Some(at) = index.get(other.field.as_str()) else {
                 return Err(inverse_err(format!(
                     "component `{}`: slot missing: apply order?",
@@ -2098,6 +2116,7 @@ impl<'a> Session<'a> {
             ref_open + 1,
             &runs,
             &slots,
+            &skips,
             (&lines[cur_open - 1], ref_lines[ref_open - 1]),
             (&lines[cur_close - 1], ref_lines[ref_close - 1]),
             &spec.target.file,

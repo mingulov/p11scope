@@ -270,6 +270,94 @@ fn round_trip_lift_gaps() {
     trees_equal(&base, &reference);
 }
 
+const DUO_SPEC: &str = "schema_version = 1\n\n[struct]\nname = \"Engine\"\nfile = \"src/engine.rs\"\nconstructor = \"empty\"\n\n[[component]]\nfield = \"trace\"\nstruct_name = \"TraceState\"\nowner_file = \"src/engine.rs\"\nfields = [\"ta\"]\n\n[[component]]\nfield = \"loader\"\nstruct_name = \"LoaderState\"\nowner_file = \"src/engine.rs\"\nfields = [\"la\", \"lb\"]\n";
+const DUO_ENGINE: &str = "//! SPDX-License-Identifier: GPL-3.0-or-later\n//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>\npub struct Engine {\n    keep: u32,\n    ta: u32,\n    keep2: u32,\n    la: u32,\n    lb: u32,\n}\nimpl Engine {\n    fn empty() -> Self {\n        Self {\n            keep: 0,\n            ta: 1,\n            keep2: 2,\n            la: 3,\n            lb: 4,\n        }\n    }\n}\n";
+const DUO_USER: &str = "//! SPDX-License-Identifier: GPL-3.0-or-later\n//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>\nuse crate::engine::Engine;\npub fn run(engine: &Engine) -> u32 {\n    engine.ta + engine.la + engine.lb\n}\n";
+
+#[test]
+fn round_trip_two_comp() {
+    // Two components: while trace inverts, the loader slot is
+    // carried and its sibling field skipped (not mistaken for a
+    // keep). Byte-exact both ways.
+    let base = fixture_tree(
+        "roundtrip-duo-base",
+        &[
+            ("spec.toml", DUO_SPEC),
+            ("src/engine.rs", DUO_ENGINE),
+            ("src/user.rs", DUO_USER),
+        ],
+    );
+    let reference = test_root().join("roundtrip-duo-ref");
+    copy_tree(&base, &reference);
+    let (start, end, line, col) = locate(DUO_USER, "ta", 0);
+    // `.la`/`.lb` anchor past the SPDX header ("later"); the span is
+    // the ident alone.
+    let (start2, end2, line2, col2) = locate(DUO_USER, ".la", 0);
+    let (start2, col2) = (start2 + 1, col2 + 1);
+    let (start3, end3, line3, col3) = locate(DUO_USER, ".lb", 0);
+    let (start3, col3) = (start3 + 1, col3 + 1);
+    let call1 = format!(
+        "{}\n{}\n{}\n",
+        compiler_message(
+            Some("E0609"),
+            "error",
+            "no field `ta` on type `&Engine`",
+            vec![primary_span("src/user.rs", start, end, line, col)],
+        ),
+        compiler_message(
+            Some("E0609"),
+            "error",
+            "no field `la` on type `&Engine`",
+            vec![primary_span("src/user.rs", start2, end2, line2, col2)],
+        ),
+        compiler_message(
+            Some("E0609"),
+            "error",
+            "no field `lb` on type `&Engine`",
+            vec![primary_span("src/user.rs", start3, end3, line3, col3)],
+        ),
+    );
+    let cargo = fake_cargo("roundtrip-duo", &[call1, String::new()]);
+    let forward = p11scope_regroup::apply::apply(
+        &base.join("spec.toml"),
+        &base,
+        &[],
+        &one_config(),
+        &cargo,
+        false,
+        None,
+    )
+    .expect("apply runs");
+    assert!(
+        forward.ok,
+        "forward: {}",
+        serde_json::to_string_pretty(&forward.records).expect("json")
+    );
+    let proof = p11scope_regroup::verify::verify(&base.join("spec.toml"), &reference, &base, &[])
+        .expect("verify runs");
+    assert!(
+        proof.ok,
+        "forward proof: {}",
+        serde_json::to_string_pretty(&proof.records).expect("json")
+    );
+    let backward = p11scope_regroup::apply::apply(
+        &base.join("spec.toml"),
+        &base,
+        &[],
+        &one_config(),
+        &[],
+        true,
+        Some(reference.as_path()),
+    )
+    .expect("inverse runs");
+    assert!(
+        backward.ok,
+        "inverse: {}",
+        serde_json::to_string_pretty(&backward.records).expect("json")
+    );
+    trees_equal(&base, &reference);
+}
+
 const LIFT_ENGINE: &str = "//! SPDX-License-Identifier: GPL-3.0-or-later\n//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>\npub struct Engine {\n    keep: u32,\n    trace: TraceState,\n}\nimpl Engine {\n    fn empty() -> Self {\n        Self {\n            keep: 0,\n            trace: TraceState {\n                ta: 1,\n            },\n        }\n    }\n    fn bump(&mut self) -> u32 {\n        self.trace.ta + 1\n    }\n    fn fetch(\n        &self,\n        deep: bool,\n    ) -> u32 {\n        self.trace.ta + deep as u32\n    }\n}\n\npub(super) struct TraceState {\n    pub(super) ta: u32,\n}\n";
 const LIFT_USER: &str = "//! SPDX-License-Identifier: GPL-3.0-or-later\n//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>\nuse crate::engine::Engine;\npub fn run(engine: &mut Engine) -> u32 {\n    engine.bump() + engine.fetch(true)\n}\n";
 

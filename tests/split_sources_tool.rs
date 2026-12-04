@@ -28,8 +28,8 @@ mod split_sources;
 fn print_split_tool() {
     let op = std::env::var("P11SCOPE_SPLIT_TOOL_OP")
         .unwrap_or_else(|_| panic!("set P11SCOPE_SPLIT_TOOL_OP=production|item_body"));
-    let path =
-        std::env::var("P11SCOPE_SPLIT_TOOL_PATH").unwrap_or_else(|_| panic!("set P11SCOPE_SPLIT_TOOL_PATH=<rel-path>"));
+    let path = std::env::var("P11SCOPE_SPLIT_TOOL_PATH")
+        .unwrap_or_else(|_| panic!("set P11SCOPE_SPLIT_TOOL_PATH=<rel-path>"));
     let payload: &str = match op.as_str() {
         "production" => split_sources::production(&path),
         "item_body" => {

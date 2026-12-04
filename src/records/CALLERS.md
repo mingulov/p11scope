@@ -10,13 +10,37 @@ Lane: `v073-beside-records`.
 Machine-checked inventory in two parts. `src/records/callers.sh`
 emits every site that names a mirrored old item (`MIRRORS.toml`), one
 `path:line:tag:item` row, sorted; `D` marks declarations, `U` marks
-uses. `src/records/callers.tsv` (3,224 rows over 73 files at base)
-must equal that output byte for byte
-(`records::tests::caller_inventory_is_exact`). Regenerate with
-`src/records/callers.sh > src/records/callers.tsv` and review the
-diff: a new caller joins the switch list, a lost one is a bug. The
-tree must be clean at base line numbers; rebase shifts lines and the
-list is regenerated in the same commit.
+proven uses, `M` marks method calls whose receiver type is genuinely
+ambiguous (macros, foreign binaries, unparsed shapes: listed
+conservatively, reviewed at the switch). `src/records/callers.tsv`
+(3,187 rows over 103 files at base, 280 of them `M`) must equal that
+output byte for byte (`records::tests::caller_inventory_is_exact`).
+Regenerate with `src/records/callers.sh > src/records/callers.tsv`
+and review the diff: a new caller joins the switch list, a lost one
+is a bug. The tree must be clean at base line numbers; rebase shifts
+lines and the list is regenerated in the same commit. A run takes
+about five minutes (whole-tree type index); the strict test runs it
+once per suite.
+
+Resolution is by meaning, not spelling (`callers_resolve.py`):
+bare items through import-aware attribution (renamed imports,
+local-definition shadowing, re-export hops, qualified paths), and
+`Scope::name` methods through receiver-type resolution (bindings,
+patterns, constructors, fields, method chains, common adapters,
+prelude constructors). A site is dropped only when resolution proves
+it names a different item or sits outside code spans, so recall is
+sound by construction: doc comments, strings and provably foreign
+same-named items (`instances::UnknownReason`, the private
+`RefusalKind` copy, `DecodeVerdict::Skipped`,
+`CallerRegistry::gap_classes`, `Promoter::state`) are excluded;
+unresolvable receivers (notably `status.code()` on process exits)
+stay listed as `M` while every true caller is listed as `U`.
+The fixture battery (`records::tests::resolver_fixture_pins_`
+`attribution_rules`, 43 exact rows) pins the rules, and
+`resolver_real_tree_twins` pins the production twins: the
+match-bound `reason.code()`/`reason.detail()` pair at
+`inventory/mod.rs:11879` is listed, the foreign `ours.state()`
+calls at `dashboard_tests.rs:3776,3814` are not.
 
 The PORTED table below grounds every `MIRRORS.toml` row for
 `scripts/dev/mirror-check.py`: each row's `` `path:line` `` marker
@@ -25,14 +49,19 @@ name is the mirrored item. Three-column hostenv shape.
 
 ## Switch notes (wave 4B)
 
-- Name collisions the switch must not confuse: `UnknownReason` is
-  declared twice (`caller_registry.rs:2804`, mirrored here, and
-  `instances.rs:385`, a different enum about call instances);
-  `RefusalKind` is declared twice (`plan.rs:414`, mirrored here, and
-  the private copy at `inventory_attach_set.rs:2096`, deleted at the
-  switch); `Skipped` rows include `DecodeVerdict::Skipped` arms in
-  `scan.rs` and `scan_pass.rs`; `gap_classes` exists on both
+- Name collisions the resolver already separates (no rows for the
+  foreign side): `UnknownReason` is declared twice
+  (`caller_registry.rs:2804`, mirrored here, and `instances.rs:385`,
+  a different enum about call instances); `RefusalKind` is declared
+  twice (`plan.rs:414`, mirrored here, and the private copy at
+  `inventory_attach_set.rs:2096`, deleted at the switch — that file
+  left the list because nothing in it names the mirrored kind, but
+  the deletion itself is still a switch step); `DecodeVerdict::Skipped`
+  arms are not `scan::Skipped` rows; `gap_classes` exists on both
   `Evidence` (mirrored here) and the caller registry (untouched).
+- `M` rows are unresolved-conservative, not proven: triage each at
+  the switch (most are foreign receivers such as process-exit
+  `status.code()` that no local rule can type).
 - Private text matchers stay out of the live rows because no live
   test can call them; their files are on the switch list through
   their references to mirrored items: `present.rs`
@@ -61,79 +90,109 @@ name is the mirrored item. Three-column hostenv shape.
 
 | file | rows |
 |---|---|
-| `src/attach/instance_tests.rs` | 4 |
+| `crates/discover/tests/cli.rs` | 49 |
+| `crates/ebpf-common/src/object_capture/tests.rs` | 2 |
+| `spike/slice1b2-kernel/src/main.rs` | 6 |
+| `src/attach/image_bank_proof.rs` | 1 |
 | `src/attach/inventory/activation/privileged_tests.rs` | 3 |
-| `src/attach/prearm_witness.rs` | 1 |
-| `src/discovery/async_global_tests.rs` | 21 |
-| `src/discovery/attribution.rs` | 18 |
-| `src/discovery/caller_registry.rs` | 177 |
+| `src/attach/inventory/capture.rs` | 3 |
+| `src/attach/inventory/capture/privileged_tests.rs` | 1 |
+| `src/attach/inventory/privileged_tests.rs` | 5 |
+| `src/attach/prearm_witness_tests.rs` | 2 |
+| `src/cli.rs` | 6 |
+| `src/discovery/async_global_tests.rs` | 20 |
+| `src/discovery/attribution.rs` | 17 |
+| `src/discovery/caller_registry.rs` | 167 |
 | `src/discovery/carried_fix3_tests.rs` | 2 |
-| `src/discovery/cgroup_native_owner_tests.rs` | 1 |
+| `src/discovery/cgroup_native_owner_tests.rs` | 2 |
 | `src/discovery/cold_view_tests.rs` | 1 |
 | `src/discovery/demotion_retirement_tests.rs` | 2 |
-| `src/discovery/engine.rs` | 237 |
-| `src/discovery/engine_tests.rs` | 340 |
+| `src/discovery/engine.rs` | 235 |
+| `src/discovery/engine_tests.rs` | 331 |
 | `src/discovery/export_linkage_tests.rs` | 4 |
-| `src/discovery/handle_table.rs` | 32 |
-| `src/discovery/identity.rs` | 307 |
-| `src/discovery/instances.rs` | 34 |
-| `src/discovery/instances_tests.rs` | 70 |
+| `src/discovery/flood_admission_tests.rs` | 1 |
+| `src/discovery/handle_table.rs` | 31 |
+| `src/discovery/identity.rs` | 280 |
 | `src/discovery/inventory.rs` | 1 |
-| `src/discovery/inventory_attach_set.rs` | 17 |
 | `src/discovery/inventory_claims_tests.rs` | 3 |
-| `src/discovery/inventory_coordinator.rs` | 239 |
-| `src/discovery/inventory_coordinator/semantics.rs` | 30 |
-| `src/discovery/inventory_count_eligibility.rs` | 1 |
+| `src/discovery/inventory_coordinator.rs` | 238 |
+| `src/discovery/inventory_coordinator/semantics.rs` | 8 |
+| `src/discovery/inventory_coordinator/semantics/joint.rs` | 2 |
 | `src/discovery/inventory_owner_tests.rs` | 5 |
+| `src/discovery/kernel_identity_tests.rs` | 2 |
 | `src/discovery/member_stop.rs` | 10 |
 | `src/discovery/pause.rs` | 2 |
-| `src/discovery/pressure_native_tests.rs` | 16 |
+| `src/discovery/pressure_native_tests.rs` | 17 |
 | `src/discovery/publication_tests.rs` | 1 |
 | `src/discovery/retained_member_tests.rs` | 2 |
-| `src/discovery/scan.rs` | 405 |
+| `src/discovery/scan.rs` | 365 |
 | `src/discovery/scan_kthread_tests.rs` | 4 |
-| `src/discovery/scan_pass.rs` | 89 |
+| `src/discovery/scan_pass.rs` | 82 |
 | `src/discovery/sweep_attribution.rs` | 12 |
 | `src/discovery/sweep_attribution_tests.rs` | 2 |
 | `src/discovery/sweep_shards_tests.rs` | 10 |
+| `src/discovery/tabled_readiness_tests.rs` | 1 |
+| `src/discovery/unbound_exe.rs` | 1 |
 | `src/fd_budget.rs` | 1 |
 | `src/inspect.rs` | 15 |
-| `src/inspect_system.rs` | 85 |
-| `src/inspect_system/inventory_cgroup.rs` | 20 |
+| `src/inspect_system.rs` | 82 |
+| `src/inspect_system/inventory_cgroup.rs` | 19 |
 | `src/inventory/capture.rs` | 2 |
 | `src/inventory/capture_tests.rs` | 32 |
-| `src/inventory/dashboard_tests.rs` | 14 |
+| `src/inventory/dashboard_tests.rs` | 13 |
+| `src/inventory/diff/input.rs` | 20 |
 | `src/inventory/edge_stream_tests.rs` | 8 |
 | `src/inventory/events.rs` | 2 |
-| `src/inventory/mod.rs` | 9 |
+| `src/inventory/joint_stop_races_privileged_tests.rs` | 4 |
+| `src/inventory/manifest_e2e_tests.rs` | 2 |
+| `src/inventory/mod.rs` | 17 |
 | `src/inventory/nullable_pairs_tests.rs` | 9 |
-| `src/inventory/present.rs` | 67 |
-| `src/inventory/present_tests.rs` | 96 |
-| `src/inventory/privileged_tests.rs` | 11 |
+| `src/inventory/present.rs` | 65 |
+| `src/inventory/present_tests.rs` | 89 |
+| `src/inventory/privileged_tests.rs` | 3 |
 | `src/inventory/privileged_tests/operator_diagnostics_wrap.rs` | 7 |
+| `src/inventory/promotion.rs` | 2 |
 | `src/inventory/promotion/lifecycle.rs` | 2 |
-| `src/inventory/semantics_tests.rs` | 8 |
+| `src/inventory/semantics/joint/machine.rs` | 2 |
+| `src/inventory/semantics_tests.rs` | 4 |
 | `src/inventory/semantics_tests/initial_coverage.rs` | 5 |
 | `src/metrics.rs` | 1 |
-| `src/plan.rs` | 197 |
+| `src/plan.rs` | 194 |
 | `src/process.rs` | 20 |
 | `src/process/view_filesystem.rs` | 3 |
-| `src/render.rs` | 333 |
-| `src/run.rs` | 89 |
+| `src/regress071_privileged_tests.rs` | 1 |
+| `src/render.rs` | 326 |
+| `src/run.rs` | 164 |
 | `src/run/capture_loop_tests.rs` | 7 |
 | `src/s1_tests.rs` | 3 |
-| `src/semantic_capture.rs` | 11 |
-| `src/semantic_capture/tests.rs` | 43 |
-| `src/semantic_capture/tests/custody_chain_tests/joint_audit_fanout.rs` | 4 |
-| `src/semantic_capture/tests/custody_chain_tests/owner_admission/initial_coverage.rs` | 4 |
-| `src/semantic_capture/tests/custody_chain_tests/sem2_feed.rs` | 2 |
-| `src/semantics_objects/joint_driver.rs` | 3 |
+| `src/semantic_capture/tests/custody_chain_tests/joint_handoff.rs` | 1 |
+| `src/semantic_capture/tests/custody_chain_tests/owner_admission/initial_coverage.rs` | 3 |
+| `src/semantics_objects/joint_driver.rs` | 2 |
 | `src/trace.rs` | 1 |
-| `tests/artifact_contracts.rs` | 2 |
-| `tests/cross_command_capture.rs` | 1 |
-| `tests/e16_execution_surfaces.rs` | 1 |
-| `tests/prearm_witness_cli.rs` | 2 |
-| `tests/system_scope.rs` | 1 |
+| `tests/artifact_contracts.rs` | 21 |
+| `tests/capture_stderr_delivery.rs` | 6 |
+| `tests/cross_command_guidance.rs` | 5 |
+| `tests/cross_command_help.rs` | 6 |
+| `tests/e16_execution_surfaces.rs` | 2 |
+| `tests/interrupted_startup.rs` | 2 |
+| `tests/inventory_cbom_command.rs` | 6 |
+| `tests/inventory_command.rs` | 10 |
+| `tests/inventory_diff_command.rs` | 8 |
+| `tests/inventory_identity.rs` | 1 |
+| `tests/inventory_scale.rs` | 2 |
+| `tests/object_producer_activation.rs` | 4 |
+| `tests/object_producer_adapters.rs` | 7 |
+| `tests/output_owner.rs` | 9 |
+| `tests/output_recovery_process.rs` | 4 |
+| `tests/prearm_witness_cli.rs` | 4 |
+| `tests/receipt_build_subjects.rs` | 4 |
+| `tests/run_abandon_report.rs` | 1 |
+| `tests/system_scope.rs` | 2 |
+| `tests/t2_cold_start.rs` | 1 |
+| `tests/t7_adaptive_capacity.rs` | 4 |
+| `tests/trace_identity.rs` | 1 |
+| `tests/trace_pid_target.rs` | 1 |
+| `tests/ux_journeys.rs` | 6 |
 
 ## Ported items
 
@@ -229,6 +288,27 @@ declaration keyword line; the backticked name is the mirrored item.
 | `src/discovery/identity.rs:490` `PREARM_UNAVAILABLE_PREFIX` | prearm prefix | PORTED (`records::deferral::PREARM_UNAVAILABLE_PREFIX`) |
 | `src/discovery/identity.rs:495` `is_prearm_unavailable_reason` | prearm family test | PORTED (`records::deferral::is_prearm_unavailable_reason`) |
 | `src/discovery/identity.rs:509` `learned_pin_stage` | prearm stage map | PORTED (`records::deferral::prearm_stage`) |
+| `src/run.rs:5293` `HANDOFF_REASON_STEP_PROFILE` | seal step profile | PORTED (`records::skip::HANDOFF_REASON_STEP_PROFILE`) |
+| `src/run.rs:5294` `HANDOFF_REASON_STEP_TRACE` | seal step trace | PORTED (`records::skip::HANDOFF_REASON_STEP_TRACE`) |
+| `src/run.rs:5295` `HANDOFF_REASON_IDENTITY` | seal identity | PORTED (`records::skip::HANDOFF_REASON_IDENTITY`) |
+| `src/run.rs:5297` `HANDOFF_REASON_TAIL_RETIRE` | seal tail retire | PORTED (`records::skip::HANDOFF_REASON_TAIL_RETIRE`) |
+| `src/run.rs:5299` `HANDOFF_REASON_TAIL_CANCELLED` | seal tail cancelled | PORTED (`records::skip::HANDOFF_REASON_TAIL_CANCELLED`) |
+| `src/run.rs:5303` `HANDOFF_REASON_TAIL_DEADLINE` | seal tail deadline | PORTED (`records::skip::HANDOFF_REASON_TAIL_DEADLINE`) |
+| `src/run.rs:5305` `HANDOFF_REASON_TAIL_DRAIN` | seal tail drain | PORTED (`records::skip::HANDOFF_REASON_TAIL_DRAIN`) |
+| `src/run.rs:5307` `HANDOFF_REASON_EVENTS_DRAIN` | seal events drain | PORTED (`records::skip::HANDOFF_REASON_EVENTS_DRAIN`) |
+| `src/run.rs:5309` `HANDOFF_REASON_EVENTS_OPEN` | seal events open | PORTED (`records::skip::HANDOFF_REASON_EVENTS_OPEN`) |
+| `src/run.rs:5311` `HANDOFF_REASON_COUNTER` | seal counter | PORTED (`records::skip::HANDOFF_REASON_COUNTER`) |
+| `src/run.rs:5312` `HANDOFF_REASON_RING_LOSS` | seal ring loss | PORTED (`records::skip::HANDOFF_REASON_RING_LOSS`) |
+| `src/run.rs:5313` `HANDOFF_REASON_KERNEL` | seal kernel | PORTED (`records::skip::HANDOFF_REASON_KERNEL`) |
+| `src/run.rs:5317` `HANDOFF_GAP_PROVIDER_IDENTITY` | handoff identity subject | PORTED (`records::skip::HANDOFF_GAP_PROVIDER_IDENTITY`) |
+| `src/run.rs:5318` `HANDOFF_GAP_ORIGINAL_ROOT_TAIL` | handoff tail subject | PORTED (`records::skip::HANDOFF_GAP_ORIGINAL_ROOT_TAIL`) |
+| `src/run.rs:5319` `HANDOFF_GAP_EVENTS_DRAIN` | handoff events subject | PORTED (`records::skip::HANDOFF_GAP_EVENTS_DRAIN`) |
+| `src/run.rs:5320` `HANDOFF_GAP_COUNTER_COLLECTION` | handoff counter subject | PORTED (`records::skip::HANDOFF_GAP_COUNTER_COLLECTION`) |
+| `src/run.rs:5321` `HANDOFF_GAP_RING_LOSS` | handoff ring subject | PORTED (`records::skip::HANDOFF_GAP_RING_LOSS`) |
+| `src/run.rs:5322` `HANDOFF_GAP_KERNEL_EVIDENCE` | handoff kernel subject | PORTED (`records::skip::HANDOFF_GAP_KERNEL_EVIDENCE`) |
+| `src/run.rs:5284` `HANDOFF_STEP_PAUSE_ARM` | handoff pause step | PORTED (`records::skip::HANDOFF_STEP_PAUSE_ARM`) |
+| `src/run.rs:5285` `HANDOFF_STEP_EXEC` | handoff exec step | PORTED (`records::skip::HANDOFF_STEP_EXEC`) |
+| `src/run.rs:5286` `HANDOFF_STEP_POST_RELEASE` | handoff release step | PORTED (`records::skip::HANDOFF_STEP_POST_RELEASE`) |
 | `src/discovery/engine.rs:1765` `WORK_INTERVAL_GAP_SUBJECT` | interval subject | PORTED (`records::deferral::WORK_INTERVAL_GAP_SUBJECT`) |
 | `src/discovery/engine.rs:1766` `WORK_INTERVAL_GAP_REASON` | interval sentence | PORTED (`records::deferral::WORK_INTERVAL_GAP_REASON`) |
 | `src/discovery/caller_registry.rs:2965` `CoverageNote` | staged note | PORTED (`records::coverage::CoverageNoteKind`) |

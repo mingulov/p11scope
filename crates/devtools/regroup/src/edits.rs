@@ -417,18 +417,15 @@ fn try_skip_insertion(
     if !base_mask.get(dot).copied().unwrap_or(false) {
         return None;
     }
-    // Full base name, code, word boundary.
+    // Full base name. The run is maximal, so the word boundary
+    // holds by construction, and it cannot cross a string/comment
+    // boundary (delimiters are non-ident), so with a code dot the
+    // whole name is code.
     let mut end = dot + 1;
     while end < base.len() && is_ident_char(base[end]) {
         end += 1;
     }
     if end == dot + 1 {
-        return None;
-    }
-    if !base_mask[dot + 1..end].iter().all(|masked| *masked) {
-        return None;
-    }
-    if base.get(end).is_some_and(|byte| is_ident_char(*byte)) {
         return None;
     }
     let name = &base[dot + 1..end];
@@ -473,7 +470,10 @@ fn try_skip_insertion(
             continue;
         }
         // Resume pairing inside the shared name, at base's offset.
-        return Some((dot, after + (i - (dot + 1))));
+        // Saturating: `i == dot` cannot reach here (an unconsumed
+        // dot never matches an insertion prefix), and if it ever
+        // did, pairing would fail closed at the next difference.
+        return Some((dot, after + (i.saturating_sub(dot + 1))));
     }
     None
 }

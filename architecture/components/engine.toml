@@ -1,8 +1,10 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
 # Engine component spec for the v0.7.3 field regroup (crates/devtools/regroup).
-# Seed: Appendix C of docs/superpowers/plans/2026-12-03-v073-modularization-execution-plan.md
-# (Revision 1), checked against struct Engine at 810cadbdb: all 315 names resolve,
+# Seed: Appendix C of the v0.7.3 modularization execution plan, Revision 1
+# (external controller-workspace document, not part of this repository:
+# docs/superpowers/plans/2026-12-03-v073-modularization-execution-plan.md),
+# checked against struct Engine at 810cadbdb: all 315 names resolve,
 # none missing, none new. Field lists are in struct declaration order. Owner paths
 # are relative to src/discovery/. `level` is the v0.7.3 target level of plan table 2.9.
 # `drop_notes` holds the one-line drop-order reason per sensitive field (plan 3.3).
@@ -267,7 +269,7 @@ fields = [
 collected_graph_pool = "SemanticResourcePool (SemanticResourcePool@src/semantics_edge/resources.rs:164) has no Drop impl: a bare Arc<Mutex<SharedPool>> holder; dropping it runs no user code."
 collected_test_pool = "Same shape as collected_graph_pool (SemanticResourcePool@src/semantics_edge/resources.rs:164-166): an Arc<Mutex<SharedPool>> holder with no Drop impl; test-only."
 graph_backing = "GraphBacking (GraphBacking@engine.rs:6389) and its InstalledPinsBacking, InstalledModulesBacking and InstalledPlanBacking members (InstalledPinsBacking@src/discovery/identity.rs:6305-6309, InstalledModulesBacking@src/discovery/identity.rs:8338-8342, InstalledPlanBacking@src/plan.rs:9184-9187) have no Drop impls; the only drop behavior is ResourceLease::drop refunding through the lease's own Arc clone (ResourceLease@src/semantics_edge/resources.rs:400-418), never touching the pool field or any other Engine field."
-collected_graph = "CollectedGraph (CollectedGraph@engine.rs:6886) owns leases — GraphBacking, PinnedConservativeCursor, ScannedRebindCursor, ConservativePlanCursor, CollectedFacts, RetainedScannedInputs, RetainedRetirementInput, ConservativePinSelection and RawResume storages plus InstalledPinsBacking, InstalledModulesBacking and InstalledPlanBacking members — refunded via their own Arcs (ResourceLease@src/semantics_edge/resources.rs:400-418); TableHandle Arc<File> shares via its PinnedConservativeCursor output cursors, close only at last share; plus a RetiredFileHandoff chain; no Drop impl; all effects field-local."
+collected_graph = "CollectedGraph (CollectedGraph@engine.rs:6886) owns leases — GraphBacking, PinnedConservativeCursor, ScannedRebindCursor, ConservativePlanCursor, CollectedFacts, RetainedScannedInputs, RetainedRetirementInput, ConservativePinSelection and RawResume storages plus InstalledPinsBacking, InstalledModulesBacking and InstalledPlanBacking members — refunded via their own Arcs (ResourceLease@src/semantics_edge/resources.rs:400-418); TableHandle Arc<File> shares via its PinnedConservativeCursor output cursors, close only at last share; plus a RetiredFileHandoff chain (close_some-staged); no Drop impl; all effects field-local."
 retired_files = "Option<Box<RetiredFileHandoff>> (RetiredFileHandoff@engine.rs:925): each link holds Vec<Arc<File>> plus one lease (RetiredFileHandoff@src/discovery/identity.rs:7502-7507), links chain through prev, staged by close_some(max) (close_some@src/discovery/identity.rs:7497-7501,7534-7546) once the terminal detach completes; no Drop impl; closes/refunds field-local."
 
 

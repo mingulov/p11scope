@@ -1,0 +1,604 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+#
+# MIRRORS.toml: the mirror contract of the beside-built `records` module.
+# Every row is live (no frozen copy): the differential tests in
+# `src/records/` call the old item directly. Schema:
+# `scripts/dev/MIRRORS.template.toml` on `task/v073-mirror-check`.
+# Sibling: `src/records/CALLERS.md` (PORTED rows ground every item).
+
+schema = 1
+crate = "records"
+
+# plan: the refusal kind, its classifiers, count readers and notes.
+[[mirrors]]
+old_file = "src/plan.rs"
+item = "RefusalKind"
+live = true
+state = "mirrored"
+
+[[mirrors]]
+old_file = "src/plan.rs"
+item = "is_growth_omission"
+live = true
+state = "mirrored"
+
+[[mirrors]]
+old_file = "src/plan.rs"
+item = "is_closure_array_refusal"
+live = true
+state = "mirrored"
+
+[[mirrors]]
+old_file = "src/plan.rs"
+item = "is_closure_awaiting_publication"
+live = true
+state = "mirrored"
+
+[[mirrors]]
+old_file = "src/plan.rs"
+item = "skip_is_found_provider"
+live = true
+state = "mirrored"
+
+[[mirrors]]
+old_file = "src/plan.rs"
+item = "is_capacity_lowering"
+live = true
+state = "mirrored"
+
+[[mirrors]]
+old_file = "src/plan.rs"
+item = "is_closure_array_prefix"
+live = true
+state = "mirrored"
+
+[[mirrors]]
+old_file = "src/plan.rs"
+item = "is_provider_prefix"
+live = true
+state = "mirrored"
+
+[[mirrors]]
+old_file = "src/plan.rs"
+item = "is_provider_partial"
+live = true
+state = "mirrored"
+
+[[mirrors]]
+old_file = "src/plan.rs"
+item = "is_partial_coverage"
+live = true
+state = "mirrored"
+
+[[mirrors]]
+old_file = "src/plan.rs"
+item = "growth_omitted_count"
+live = true
+state = "mirrored"
+
+[[mirrors]]
+old_file = "src/plan.rs"
+item = "whole_refusal_needed_count"
+live = true
+state = "mirrored"
+
+[[mirrors]]
+old_file = "src/plan.rs"
+item = "capacity_lowered_count"
+live = true
+state = "mirrored"
+
+[[mirrors]]
+old_file = "src/plan.rs"
+item = "CLOSURE_ARRAY_NOTE_DETAILED"
+live = true
+state = "mirrored"
+
+[[mirrors]]
+old_file = "src/plan.rs"
+item = "CLOSURE_ARRAY_NOTE_WHOLE"
+live = true
+state = "mirrored"
+
+# scan: the untyped record (gains `kind` at the switch), its sentences,
+# the stop kind and provenance, the mount wrapper and the no-table
+# producer.
+[[mirrors]]
+old_file = "src/discovery/scan.rs"
+item = "Skipped"
+live = true
+state = "mirrored"
+
+[[mirrors]]
+old_file = "src/discovery/scan.rs"
+item = "REPLACED_PROVIDER_REASON"
+live = true
+state = "mirrored"
+
+[[mirrors]]
+old_file = "src/discovery/scan.rs"
+item = "MAPS_CEILING_REASON"
+live = true
+state = "mirrored"
+
+[[mirrors]]
+old_file = "src/discovery/scan.rs"
+item = "MAPS_ENTRY_CEILING_REASON"
+live = true
+state = "mirrored"
+
+[[mirrors]]
+old_file = "src/discovery/scan.rs"
+item = "MOUNTINFO_CEILING_REASON"
+live = true
+state = "mirrored"
+
+[[mirrors]]
+old_file = "src/discovery/scan.rs"
+item = "MOUNTINFO_ENTRY_CEILING_REASON"
+live = true
+state = "mirrored"
+
+[[mirrors]]
+old_file = "src/discovery/scan.rs"
+item = "MOUNTINFO_RESUME_REASON"
+live = true
+state = "mirrored"
+
+[[mirrors]]
+old_file = "src/discovery/scan.rs"
+item = "MOUNTINFO_PARK_REFUSED_REASON"
+live = true
+state = "mirrored"
+
+[[mirrors]]
+old_file = "src/discovery/scan.rs"
+item = "MOUNTINFO_GENERATION_CHANGED_REASON"
+live = true
+state = "mirrored"
+
+[[mirrors]]
+old_file = "src/discovery/scan.rs"
+item = "IO_CEILING_REASON"
+live = true
+state = "mirrored"
+
+[[mirrors]]
+old_file = "src/discovery/scan.rs"
+item = "PER_OBJECT_ALLOWANCE_REASON"
+live = true
+state = "mirrored"
+
+[[mirrors]]
+old_file = "src/discovery/scan.rs"
+item = "WORK_CEILING_REASON"
+live = true
+state = "mirrored"
+
+[[mirrors]]
+old_file = "src/discovery/scan.rs"
+item = "SCAN_DEADLINE_REASON"
+live = true
+state = "mirrored"
+
+[[mirrors]]
+old_file = "src/discovery/scan.rs"
+item = "SCAN_CLOCK_REASON"
+live = true
+state = "mirrored"
+
+[[mirrors]]
+old_file = "src/discovery/scan.rs"
+item = "TABLE_WINDOW_CEILING_REASON"
+live = true
+state = "mirrored"
+
+[[mirrors]]
+old_file = "src/discovery/scan.rs"
+item = "INTERFACE_WINDOW_CEILING_REASON"
+live = true
+state = "mirrored"
+
+[[mirrors]]
+old_file = "src/discovery/scan.rs"
+item = "COLLECTION_STOP_REASON"
+live = true
+state = "mirrored"
+
+[[mirrors]]
+old_file = "src/discovery/scan.rs"
+item = "NO_TABLE_FOUND_MARKER"
+live = true
+state = "mirrored"
+
+[[mirrors]]
+old_file = "src/discovery/scan.rs"
+item = "HINT_NOT_MAPPED_REASON"
+live = true
+state = "mirrored"
+
+[[mirrors]]
+old_file = "src/discovery/scan.rs"
+item = "NO_ABSOLUTE_PATHNAME_REASON"
+live = true
+state = "mirrored"
+
+[[mirrors]]
+old_file = "src/discovery/scan.rs"
+item = "INITIAL_MAPS_UNAVAILABLE_REASON"
+live = true
+state = "mirrored"
+
+[[mirrors]]
+old_file = "src/discovery/scan.rs"
+item = "FINAL_MAPS_UNAVAILABLE_REASON"
+live = true
+state = "mirrored"
+
+[[mirrors]]
+old_file = "src/discovery/scan.rs"
+item = "SCAN_GENERATION_CHANGED_REASON"
+live = true
+state = "mirrored"
+
+[[mirrors]]
+old_file = "src/discovery/scan.rs"
+item = "ScanStopKind"
+live = true
+state = "mirrored"
+
+[[mirrors]]
+old_file = "src/discovery/scan.rs"
+item = "scan_stop_kind"
+live = true
+state = "mirrored"
+
+[[mirrors]]
+old_file = "src/discovery/scan.rs"
+item = "is_work_ceiling_stop"
+live = true
+state = "mirrored"
+
+[[mirrors]]
+old_file = "src/discovery/scan.rs"
+item = "is_capture_budget_stop_reason"
+live = true
+state = "mirrored"
+
+[[mirrors]]
+old_file = "src/discovery/scan.rs"
+item = "names_capture_budget_stop"
+live = true
+state = "mirrored"
+
+[[mirrors]]
+old_file = "src/discovery/scan.rs"
+item = "no_table_found_reason"
+live = true
+state = "mirrored"
+
+[[mirrors]]
+old_file = "src/discovery/scan.rs"
+item = "mount_table_read_reason"
+live = true
+state = "mirrored"
+
+[[mirrors]]
+old_file = "src/discovery/scan.rs"
+item = "parse_mount_table_read_reason"
+live = true
+state = "mirrored"
+
+# render: the capture projection, its subject/reason vocabulary, the
+# verdict gate vocabulary source and the verdict labels.
+[[mirrors]]
+old_file = "src/render.rs"
+item = "capture_skipped_out"
+live = true
+state = "mirrored"
+
+[[mirrors]]
+old_file = "src/render.rs"
+item = "NULL_POINTER_REASON"
+live = true
+state = "mirrored"
+
+[[mirrors]]
+old_file = "src/render.rs"
+item = "COVERAGE_RETIRED_SUBJECT"
+live = true
+state = "mirrored"
+
+[[mirrors]]
+old_file = "src/render.rs"
+item = "COVERAGE_RETIRED_REASON"
+live = true
+state = "mirrored"
+
+[[mirrors]]
+old_file = "src/render.rs"
+item = "RUN_TREE_SUBJECT"
+live = true
+state = "mirrored"
+
+[[mirrors]]
+old_file = "src/render.rs"
+item = "RUN_TREE_SURVIVORS"
+live = true
+state = "mirrored"
+
+[[mirrors]]
+old_file = "src/render.rs"
+item = "RUN_TREE_DEGRADED"
+live = true
+state = "mirrored"
+
+[[mirrors]]
+old_file = "src/render.rs"
+item = "RUN_TREE_MEMBERSHIP_UNKNOWN"
+live = true
+state = "mirrored"
+
+[[mirrors]]
+old_file = "src/render.rs"
+item = "PAUSE_SKIP_SUBJECT"
+live = true
+state = "mirrored"
+
+[[mirrors]]
+old_file = "src/render.rs"
+item = "PAUSE_ARM_FAILED_REASON"
+live = true
+state = "mirrored"
+
+[[mirrors]]
+old_file = "src/render.rs"
+item = "PAUSE_RELEASE_UNPROVEN_REASON"
+live = true
+state = "mirrored"
+
+[[mirrors]]
+old_file = "src/render.rs"
+item = "MEMBER_STOP_SKIP_SUBJECT"
+live = true
+state = "mirrored"
+
+[[mirrors]]
+old_file = "src/render.rs"
+item = "MEMBER_STOP_UNAVAILABLE_REASON"
+live = true
+state = "mirrored"
+
+[[mirrors]]
+old_file = "src/render.rs"
+item = "LEARNED_SKIP_SUBJECT"
+live = true
+state = "mirrored"
+
+[[mirrors]]
+old_file = "src/render.rs"
+item = "LEARNED_FIRST_RUN_REASON"
+live = true
+state = "mirrored"
+
+[[mirrors]]
+old_file = "src/render.rs"
+item = "LEARNED_OVERFLOW_REASON"
+live = true
+state = "mirrored"
+
+[[mirrors]]
+old_file = "src/render.rs"
+item = "LEARNED_CAP_REASON"
+live = true
+state = "mirrored"
+
+[[mirrors]]
+old_file = "src/render.rs"
+item = "LEARNED_TABLE_CAP_REASON"
+live = true
+state = "mirrored"
+
+[[mirrors]]
+old_file = "src/render.rs"
+item = "LEARNED_TABLE_UNBOUND_REASON"
+live = true
+state = "mirrored"
+
+[[mirrors]]
+old_file = "src/render.rs"
+item = "LEARNED_UNAVAILABLE_REASON"
+live = true
+state = "mirrored"
+
+[[mirrors]]
+old_file = "src/render.rs"
+item = "LEARNED_REPLACED_DELETED_REASON"
+live = true
+state = "mirrored"
+
+[[mirrors]]
+old_file = "src/render.rs"
+item = "LEARNED_DISABLED_REASON"
+live = true
+state = "mirrored"
+
+[[mirrors]]
+old_file = "src/render.rs"
+item = "LEARNED_MOUNT_NAMESPACE_REASON"
+live = true
+state = "mirrored"
+
+[[mirrors]]
+old_file = "src/render.rs"
+item = "LEARNED_UNMARKED_REASON"
+live = true
+state = "mirrored"
+
+[[mirrors]]
+old_file = "src/render.rs"
+item = "LEARNED_UNJOINED_REASON"
+live = true
+state = "mirrored"
+
+[[mirrors]]
+old_file = "src/render.rs"
+item = "LEARNED_NOTE_AMBIGUOUS_REASON"
+live = true
+state = "mirrored"
+
+[[mirrors]]
+old_file = "src/render.rs"
+item = "LEARNED_NOTE_UNPINNED_REASON"
+live = true
+state = "mirrored"
+
+[[mirrors]]
+old_file = "src/render.rs"
+item = "METRICS_SHORT_LIVED_SUBJECT"
+live = true
+state = "mirrored"
+
+[[mirrors]]
+old_file = "src/render.rs"
+item = "METRICS_SHORT_LIVED_REASON"
+live = true
+state = "mirrored"
+
+[[mirrors]]
+old_file = "src/render.rs"
+item = "Evidence::gap_classes"
+live = true
+state = "mirrored"
+
+[[mirrors]]
+old_file = "src/render.rs"
+item = "VERDICT_CLEAN_PROVEN"
+live = true
+state = "mirrored"
+
+[[mirrors]]
+old_file = "src/render.rs"
+item = "VERDICT_CLEAN_BUT_UNPROVEN"
+live = true
+state = "mirrored"
+
+[[mirrors]]
+old_file = "src/render.rs"
+item = "VERDICT_ATTRIBUTION_ONLY"
+live = true
+state = "mirrored"
+
+[[mirrors]]
+old_file = "src/render.rs"
+item = "VERDICT_CONCRETE_GAP"
+live = true
+state = "mirrored"
+
+# coordinator: the deferred-attach subject and classifiers.
+[[mirrors]]
+old_file = "src/discovery/inventory_coordinator.rs"
+item = "DEFERRED_ATTACH_SUBJECT"
+live = true
+state = "mirrored"
+
+[[mirrors]]
+old_file = "src/discovery/inventory_coordinator.rs"
+item = "is_deferral_receipt_reason"
+live = true
+state = "mirrored"
+
+[[mirrors]]
+old_file = "src/discovery/inventory_coordinator.rs"
+item = "is_deferral_folded_reason"
+live = true
+state = "mirrored"
+
+# handle table: the wait-site class.
+[[mirrors]]
+old_file = "src/discovery/handle_table.rs"
+item = "DeferredReason"
+live = true
+state = "mirrored"
+
+# identity: the prearm refusal family and its stage classifier.
+[[mirrors]]
+old_file = "src/discovery/identity.rs"
+item = "PREARM_UNAVAILABLE_PREFIX"
+live = true
+state = "mirrored"
+
+[[mirrors]]
+old_file = "src/discovery/identity.rs"
+item = "is_prearm_unavailable_reason"
+live = true
+state = "mirrored"
+
+[[mirrors]]
+old_file = "src/discovery/identity.rs"
+item = "learned_pin_stage"
+live = true
+state = "mirrored"
+
+# engine: the renewing work-interval sentence.
+[[mirrors]]
+old_file = "src/discovery/engine.rs"
+item = "WORK_INTERVAL_GAP_SUBJECT"
+live = true
+state = "mirrored"
+
+[[mirrors]]
+old_file = "src/discovery/engine.rs"
+item = "WORK_INTERVAL_GAP_REASON"
+live = true
+state = "mirrored"
+
+# caller registry: the coverage kinds and their renders.
+[[mirrors]]
+old_file = "src/discovery/caller_registry.rs"
+item = "CoverageNote"
+live = true
+state = "mirrored"
+
+[[mirrors]]
+old_file = "src/discovery/caller_registry.rs"
+item = "UnknownReason"
+live = true
+state = "mirrored"
+
+[[mirrors]]
+old_file = "src/discovery/caller_registry.rs"
+item = "UnknownReason::code"
+live = true
+state = "mirrored"
+
+[[mirrors]]
+old_file = "src/discovery/caller_registry.rs"
+item = "UnknownReason::detail"
+live = true
+state = "mirrored"
+
+[[mirrors]]
+old_file = "src/discovery/caller_registry.rs"
+item = "UnknownReason::text"
+live = true
+state = "mirrored"
+
+[[mirrors]]
+old_file = "src/discovery/caller_registry.rs"
+item = "UseCoverage"
+live = true
+state = "mirrored"
+
+[[mirrors]]
+old_file = "src/discovery/caller_registry.rs"
+item = "UseCoverage::state"
+live = true
+state = "mirrored"
+
+[[mirrors]]
+old_file = "src/discovery/caller_registry.rs"
+item = "UseCoverage::is_witnessed"
+live = true
+state = "mirrored"

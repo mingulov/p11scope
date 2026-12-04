@@ -87,6 +87,15 @@ fn lift_moves_and_fixes_callers() {
         "{}",
         serde_json::to_string_pretty(&report.records).expect("json")
     );
+    // The round's site records merge into the final report.
+    assert_eq!(
+        report
+            .records
+            .iter()
+            .filter(|record| record.kind == "site_rewritten")
+            .count(),
+        1
+    );
     let engine = std::fs::read_to_string(tree.join("src/engine.rs")).expect("engine");
     assert!(engine.contains("impl TraceState {"), "{engine}");
     assert!(engine.contains("self.ta + self.tb"), "{engine}");

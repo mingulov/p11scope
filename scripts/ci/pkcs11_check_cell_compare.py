@@ -511,8 +511,9 @@ def terminal_verdict_check(observed, mode, leg):
     """(ok, detail): the leg reads its required terminal verdict.
 
     Smoke legs pin completeness and verdict_detail exactly, require
-    the pinned causes per class, require the reported causes to equal
-    the recomputation from the leg's own typed counters (via the
+    the pinned causes per class, require the reported terminal record
+    (per-class causes and statuses plus open_calls and settlement) to
+    equal the recomputation from the leg's own typed counters (via the
     canonical cause<->counter mirror
     `check-capture-evidence.expected_gap_classes`), and require the
     pinned skipped multiset over a closed shape set (multiplicity
@@ -521,7 +522,8 @@ def terminal_verdict_check(observed, mode, leg):
     shape-checked only and never fail on values; the detail says
     UNVERIFIED. Malformed evidence refuses in every mode. A silently
     healed PARTIAL, a phantom (unbacked) cause, a dropped backed
-    cause, and a new skip shape each fail naming the field.
+    cause, an inconsistent status/open_calls/settlement, and a new
+    skip shape each fail naming the field.
     """
     evidence = observed.get("evidence")
     if not isinstance(evidence, dict):
@@ -532,6 +534,7 @@ def terminal_verdict_check(observed, mode, leg):
     if not isinstance(classes, dict):
         return False, "gap_classes is not an object"
     got_causes = {}
+    got_statuses = {}
     for name in ("observation", "attribution", "semantics"):
         entry = classes.get(name)
         if not isinstance(entry, dict) or not isinstance(
@@ -542,6 +545,9 @@ def terminal_verdict_check(observed, mode, leg):
             return False, (
                 f"gap_classes.{name}.causes has a non-string cause")
         got_causes[name] = sorted(causes)
+        if not isinstance(entry.get("status"), str):
+            return False, f"gap_classes.{name}.status is not a string"
+        got_statuses[name] = entry["status"]
     skipped = evidence.get("skipped")
     if not isinstance(skipped, list):
         return False, "skipped is not an array"
@@ -598,6 +604,19 @@ def terminal_verdict_check(observed, mode, leg):
                 f"gap_classes.{name}.causes disagree with the typed "
                 f"counters: reported {got_causes[name]}, recomputed "
                 f"{backed} (phantom {extra}, dropped {missing})")
+    for name in ("observation", "attribution", "semantics"):
+        want_status = recomputed[name]["status"]
+        if got_statuses[name] != want_status:
+            return False, (
+                f"gap_classes.{name}.status disagrees with the typed "
+                f"counters: reported {got_statuses[name]!r}, "
+                f"recomputed {want_status!r}")
+    for key in ("open_calls", "settlement"):
+        if classes.get(key) != recomputed[key]:
+            return False, (
+                f"gap_classes.{key} disagrees with the typed counters: "
+                f"reported {classes.get(key)!r}, "
+                f"recomputed {recomputed[key]!r}")
     want_mult = Counter(want_skipped)
     got_mult = Counter(pairs)
     missing_rows = sorted((want_mult - got_mult).elements())

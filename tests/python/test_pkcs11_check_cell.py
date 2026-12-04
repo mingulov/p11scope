@@ -130,7 +130,7 @@ def _counter_template():
         },
         "scheduling": {"terminal_drain_truncated": False,
                        "sink_dropped_bytes": 0},
-        "drain_proven": False,
+        "drain_proven": True,
         "pid_descendant_gaps": 0,
         "semantic_unverified_slots": 0,
         "aliased": [],
@@ -185,11 +185,34 @@ def pinned_evidence(mode, leg):
     table = dict(_COMPARE.REQUIRED_TERMINAL)
     table.update(_COMPARE.EXPECTED_TERMINAL_UNVERIFIED)
     complete, detail, causes, skipped = table[(mode, leg)]
+    if mode == "smoke":
+        # Schema-valid statuses matching the counter recompute below
+        # (lossy/withheld/non-empty semantics rule; leg (b) verifies
+        # no slot so its empty semantics read not_applicable).
+        statuses = {
+            "observation": "lossy",
+            "attribution": "withheld",
+            "semantics": "not_applicable" if leg == "b" else "complete",
+        }
+    else:
+        # Shape-only full fixtures (never value-compared): valid
+        # vocabulary by cause presence.
+        statuses = {
+            name: (
+                "lossy" if name == "observation" and values
+                else "exact" if name == "observation"
+                else "withheld" if name == "attribution" and values
+                else "attested" if name == "attribution"
+                else "degraded" if values
+                else "complete"
+            )
+            for name, values in causes.items()
+        }
     evidence = {
         "completeness": complete,
         "verdict_detail": detail,
         "gap_classes": {
-            name: {"status": "test", "causes": list(values)}
+            name: {"status": statuses[name], "causes": list(values)}
             for name, values in causes.items()
         },
         "skipped": [{"name": name, "reason": reason}
@@ -197,6 +220,8 @@ def pinned_evidence(mode, leg):
     }
     if mode == "smoke":
         evidence["gap_classes"]["stdout_data_sink"] = False
+        evidence["gap_classes"]["open_calls"] = 0
+        evidence["gap_classes"]["settlement"] = "proven"
         evidence.update(_counter_template())
         # One hit still unaccounted: the loader record is incomplete.
         evidence["loader_discovery"] = {
@@ -212,7 +237,7 @@ def pinned_evidence(mode, leg):
         }
         evidence["pid_descendant_gaps"] = 7
         if leg == "b":
-            evidence["semantic_unverified_slots"] = 1
+            evidence["semantic_unverified_slots"] = 2
         else:
             evidence["discovery_uncorroborated"] = 2
     return evidence
@@ -799,6 +824,12 @@ class TerminalVerdictTests(unittest.TestCase):
             broken, "smoke", "c")
         self.assertFalse(ok, detail)
         self.assertIn("skipped row lacks string name/reason", detail)
+        broken = {"evidence": pinned_evidence("smoke", "c")}
+        broken["evidence"]["gap_classes"]["observation"]["status"] = 7
+        ok, detail = _COMPARE.terminal_verdict_check(
+            broken, "smoke", "c")
+        self.assertFalse(ok, detail)
+        self.assertIn("gap_classes.observation.status", detail)
         for mode, leg in (("smoke", "c"), ("full", "b")):
             with self.subTest(mode=mode, leg=leg):
                 broken = {"evidence": pinned_evidence(mode, leg)}

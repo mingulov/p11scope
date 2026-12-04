@@ -90,6 +90,17 @@ fn lift_forward(
         }
     }
 
+    // Type identity before any move: every diagnostic the loop reads
+    // must name the one proven target.
+    let proof = match crate::cargo::prove_engine_unique(tree, spec) {
+        Ok(proof) => proof,
+        Err(record) => {
+            report.refuse();
+            report.push(record);
+            return Ok(report);
+        }
+    };
+
     // Candidate analysis over the whole tree.
     let (methods, ufcs) = collect_engine_methods(tree, spec)?;
     let analysis = analyze(&selected, &methods, &ufcs);
@@ -171,6 +182,7 @@ fn lift_forward(
                 config,
                 &empty_fields,
                 &lifted_map,
+                &proof,
                 &mut round,
                 PassMode::Lift,
             ) {

@@ -86,6 +86,17 @@ fn apply_forward(
         }
     }
 
+    // Type identity before any edit: every diagnostic the loop reads
+    // must name the one proven target.
+    let proof = match crate::cargo::prove_engine_unique(tree, spec) {
+        Ok(proof) => proof,
+        Err(record) => {
+            report.refuse();
+            report.push(record);
+            return Ok(report);
+        }
+    };
+
     let mut session = Session::new(tree, cargo.to_vec());
     // Phase 1: guard updates. First, because guard rows name base-tree
     // line numbers and every later phase shifts lines. Guard rewrites
@@ -148,6 +159,7 @@ fn apply_forward(
             config,
             &fields,
             &methods,
+            &proof,
             &mut report,
             PassMode::Apply,
         ) {
@@ -746,12 +758,14 @@ impl<'a> Session<'a> {
     /// Returns the pass count. Knock-on errors (E0308 and friends) are
     /// tolerated while target sites remain; at fixpoint any remaining
     /// error refuses.
+    #[allow(clippy::too_many_arguments)]
     pub fn fixpoint(
         &mut self,
         spec: &Spec,
         config: &Config,
         fields: &BTreeMap<&str, &str>,
         methods: &BTreeMap<&str, &str>,
+        proof: &crate::cargo::EngineProof,
         report: &mut Report,
         mode: PassMode,
     ) -> Result<u32, Record> {
@@ -795,7 +809,7 @@ impl<'a> Session<'a> {
             let mut others: Vec<Record> = Vec::new();
             let mut use_errors = Vec::new();
             for diag in &diags {
-                match classify(diag, &spec.target.name, fields, methods) {
+                match classify(diag, proof, fields, methods) {
                     Classified::Field { field, comp, span }
                     | Classified::Method {
                         method: field,
@@ -845,6 +859,53 @@ impl<'a> Session<'a> {
                             ),
                         };
                         return Err(Record::plain(kind, detail));
+                    }
+                    Classified::TypeMismatch {
+                        name,
+                        observed,
+                        code,
+                        span,
+                    } => {
+                        // A moved member on a foreign type never
+                        // resolves: refuse at once, naming the
+                        // observed text and the accepted spellings.
+                        let code = code.as_deref().unwrap_or("error");
+                        let detail = match &span {
+                            Some(span) => match resolve_span_file(self.tree, &span.file) {
+                                Some(rel) => {
+                                    let map = LineMap::new(&self.text(&rel).unwrap_or_default());
+                                    let (line, col) = map.line_col(
+                                        &self.text(&rel).unwrap_or_default(),
+                                        span.byte_start,
+                                    );
+                                    return Err(Record::site(
+                                        "type_unmodelled",
+                                        &rel,
+                                        line,
+                                        col,
+                                        format!(
+                                            "config `{}`: `{name}` on unmodelled type `{observed}` \
+                                             ({code}); want one of: {}",
+                                            config.name,
+                                            proof.wanted(),
+                                        ),
+                                    ));
+                                }
+                                None => format!(
+                                    "config `{}`: `{name}` on unmodelled type `{observed}` \
+                                     ({code}) outside the tree; want one of: {}",
+                                    config.name,
+                                    proof.wanted(),
+                                ),
+                            },
+                            None => format!(
+                                "config `{}`: `{name}` on unmodelled type `{observed}` \
+                                 ({code}, no plain span); want one of: {}",
+                                config.name,
+                                proof.wanted(),
+                            ),
+                        };
+                        return Err(Record::plain("type_unmodelled", detail));
                     }
                     Classified::OtherError { diagnostic } => {
                         if mode == PassMode::Apply

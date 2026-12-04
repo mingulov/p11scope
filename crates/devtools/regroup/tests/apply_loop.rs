@@ -9,7 +9,7 @@ mod common;
 
 use common::{
     compiler_message, fake_cargo, fake_cargo_failing, fixture_tree, locate, one_config,
-    primary_span, spec_text,
+    primary_span, spec_text, spec_text_diag,
 };
 
 const ENGINE_BASE: &str = "//! SPDX-License-Identifier: GPL-3.0-or-later\n//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>\npub struct Engine {\n    keep: u32,\n    ta: u32,\n    tb: u32,\n}\nimpl Engine {\n    fn empty() -> Self {\n        Self {\n            keep: 0,\n            ta: 1,\n            tb: 2,\n        }\n    }\n}\n";
@@ -18,6 +18,16 @@ const USER_BASE: &str = "//! SPDX-License-Identifier: GPL-3.0-or-later\n//! SPDX
 
 fn spec(owner: &str) -> String {
     spec_text("trace", "TraceState", owner, &["ta", "tb"])
+}
+
+fn spec_diag(owner: &str) -> String {
+    spec_text_diag(
+        "trace",
+        "TraceState",
+        owner,
+        &["ta", "tb"],
+        Some("engine::Engine"),
+    )
 }
 
 fn e0609(field: &str, ty: &str, file: &str, text: &str, nth: usize) -> String {
@@ -76,7 +86,7 @@ fn knockon_tolerated() {
     let tree = fixture_tree(
         "apply-knockon",
         &[
-            ("spec.toml", &spec("src/engine/trace.rs")),
+            ("spec.toml", &spec_diag("src/engine/trace.rs")),
             ("src/engine.rs", ENGINE_BASE),
             ("src/engine/trace.rs", TRACE_BASE),
             ("src/user.rs", USER_BASE),
@@ -170,6 +180,127 @@ fn cargo_failure_refuses_and_restores() {
         );
     }
 }
+
+#[test]
+fn foreign_engine_diagnostic_refuses() {
+    // A moved field on `other::Engine` (same last segment, foreign
+    // type) refuses by name instead of rewriting. The tree defines a
+    // single Engine, so the refusal comes from exact type matching.
+    let tree = fixture_tree(
+        "apply-foreign-engine",
+        &[
+            ("spec.toml", &spec("src/engine/trace.rs")),
+            ("src/engine.rs", ENGINE_BASE),
+            ("src/engine/trace.rs", TRACE_BASE),
+            ("src/user.rs", USER_BASE),
+        ],
+    );
+    let before = std::fs::read_to_string(tree.join("src/user.rs")).expect("read");
+    let call1 = format!(
+        "{}\n",
+        e0609("ta", "&other::Engine", "src/user.rs", USER_BASE, 0)
+    );
+    let cargo = fake_cargo("apply-foreign-engine", &[call1]);
+    let report = p11scope_regroup::apply::apply(
+        &tree.join("spec.toml"),
+        &tree,
+        &[],
+        &one_config(),
+        &cargo,
+        false,
+        None,
+    )
+    .expect("apply runs");
+    assert!(!report.ok, "want refusal");
+    let detail = report
+        .records
+        .iter()
+        .find(|record| record.kind == "type_unmodelled")
+        .unwrap_or_else(|| {
+            panic!(
+                "want type_unmodelled: {}",
+                serde_json::to_string_pretty(&report.records).expect("json")
+            )
+        })
+        .detail
+        .clone();
+    assert!(
+        detail.contains("other::Engine"),
+        "detail names the observed text: {detail}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(tree.join("src/user.rs")).expect("read"),
+        before,
+        "user.rs restored"
+    );
+}
+
+#[test]
+fn second_engine_definition_refuses() {
+    // A second `Engine` anywhere in the tree fails the uniqueness
+    // proof before any edit: nothing is written at all.
+    let other = "//! SPDX-License-Identifier: GPL-3.0-or-later\n//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>\npub struct Engine;\n";
+    let tree = fixture_tree(
+        "apply-two-engines",
+        &[
+            ("spec.toml", &spec("src/engine/trace.rs")),
+            ("src/engine.rs", ENGINE_BASE),
+            ("src/engine/trace.rs", TRACE_BASE),
+            ("src/user.rs", USER_BASE),
+            ("src/other.rs", other),
+        ],
+    );
+    let before: Vec<(String, String)> = [
+        "src/engine.rs",
+        "src/engine/trace.rs",
+        "src/user.rs",
+        "src/other.rs",
+    ]
+    .iter()
+    .map(|rel| {
+        (
+            rel.to_string(),
+            std::fs::read_to_string(tree.join(rel)).expect("read"),
+        )
+    })
+    .collect();
+    let cargo = fake_cargo("apply-two-engines", &[String::new()]);
+    let report = p11scope_regroup::apply::apply(
+        &tree.join("spec.toml"),
+        &tree,
+        &[],
+        &one_config(),
+        &cargo,
+        false,
+        None,
+    )
+    .expect("apply runs");
+    assert!(!report.ok, "want refusal");
+    let detail = report
+        .records
+        .iter()
+        .find(|record| record.kind == "engine_identity")
+        .unwrap_or_else(|| {
+            panic!(
+                "want engine_identity: {}",
+                serde_json::to_string_pretty(&report.records).expect("json")
+            )
+        })
+        .detail
+        .clone();
+    assert!(
+        detail.contains("src/other.rs") && detail.contains("2 types"),
+        "detail lists both sites: {detail}"
+    );
+    for (rel, content) in &before {
+        assert_eq!(
+            &std::fs::read_to_string(tree.join(rel)).expect("read"),
+            content,
+            "{rel}"
+        );
+    }
+}
+
 #[test]
 fn other_error_refuses_and_restores() {
     let tree = fixture_tree(
@@ -301,7 +432,7 @@ fn foreign_type_is_not_a_site() {
         report
             .records
             .iter()
-            .any(|record| record.kind == "other_errors"),
+            .any(|record| record.kind == "type_unmodelled"),
         "{}",
         serde_json::to_string_pretty(&report.records).expect("json")
     );

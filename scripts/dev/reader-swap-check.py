@@ -658,9 +658,9 @@ def _is_pin_maintenance(path: str, body: str) -> bool:
     directory must join the two script_dirs() pin arrays in
     tests/artifact_contracts.rs (the assertion itself prescribes the
     update). Exactly these two literals, in this file only; the
-    derivations stay green because splitsources.py carries no
-    --self-test flag and no privileged-lane words. Anything else is a
-    fourth kind.
+    derivations stay green because splitsources.py implements no
+    self-test flag and names no privileged-lane words. Anything
+    else is a fourth kind.
     """
     return path == "tests/artifact_contracts.rs" and body.strip() in (
         '"lib",',

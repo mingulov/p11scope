@@ -38,10 +38,13 @@
 //!   sort). Any absolute path inside BTF types fails closed: current
 //!   objects carry paths only in line-info strings, never in types.
 //! - `.BTF.ext` func-info as sorted (section, insn_off, type_id)
-//!   triples and core-relos as sorted (section, record) pairs, section
-//!   names resolved through `.BTF` strings; relocation bindings pin
-//!   through the relocation entries above. Line info is excluded:
-//!   debug file/line strings (proven path-bearing) the loader ignores.
+//!   triples and core-relos as sorted (section, insn_off, type_id,
+//!   spec, spec_len) rows; section names and CO-RE spec offsets both
+//!   resolve through `.BTF` strings (raw offsets shift with path
+//!   lengths — proven across checkouts), so no BTF-strings offset is
+//!   ever hashed. Relocation bindings pin through the relocation
+//!   entries above. Line info is excluded: debug file/line strings
+//!   (proven path-bearing) the loader ignores.
 //!
 //! Exception: the journal object, whose codegen varies with the source
 //! path (proven: one function's optimization choice differs across
@@ -648,6 +651,24 @@ fn canonical_reloc_entries(
     out
 }
 
+/// One NUL-terminated `.BTF` string's bytes (fail closed on bounds
+/// or a missing terminator). Byte comparison, no UTF-8 requirement:
+/// CO-RE spec strings are text today but the format does not promise
+/// it, and the oracle must not depend on the charset.
+fn btf_string_bytes_at<'a>(object_name: &str, strings: &'a [u8], off: usize) -> &'a [u8] {
+    let tail = strings.get(off..).unwrap_or_else(|| {
+        panic!(
+            "{object_name}: BTF string offset {off} past end {}",
+            strings.len()
+        )
+    });
+    let end = tail
+        .iter()
+        .position(|byte| *byte == 0)
+        .unwrap_or_else(|| panic!("{object_name}: BTF string offset {off} unterminated"));
+    &tail[..end]
+}
+
 /// One NUL-terminated `.BTF` string (fail closed on bounds or bad UTF-8).
 fn btf_string_at<'a>(object_name: &str, strings: &'a [u8], off: usize) -> &'a str {
     let tail = strings.get(off..).unwrap_or_else(|| {
@@ -664,14 +685,14 @@ fn btf_string_at<'a>(object_name: &str, strings: &'a [u8], off: usize) -> &'a st
         .unwrap_or_else(|_| panic!("{object_name}: BTF string offset {off} not UTF-8"))
 }
 
-/// The `.BTF` strings sub-slice from a validated header
-/// (bounds-checked; the types region belongs to the bpftool multiset,
-/// strings only resolve names).
+/// The `.BTF` strings sub-slice from a validated header, with its
+/// file offset (bounds-checked; the types region belongs to the
+/// bpftool multiset, strings only resolve names).
 fn btf_strings_from_range<'a>(
     object_name: &str,
     bytes: &'a [u8],
     range: (usize, usize),
-) -> &'a [u8] {
+) -> (usize, &'a [u8]) {
     let (off, size) = range;
     let btf = bytes
         .get(off..off + size)
@@ -693,7 +714,51 @@ fn btf_strings_from_range<'a>(
         .checked_add(str_len)
         .unwrap_or_else(|| panic!("{object_name}: BTF strings length overflows"));
     assert!(end <= btf.len(), "{object_name}: BTF strings past end");
-    &btf[base..end]
+    (off + base, &btf[base..end])
+}
+
+/// Canonical func-info rows: sorted (section, insn_off, type_id)
+/// triples. Neither field is a string offset (proven: symbol-matched
+/// byte offsets and stable type ids across checkouts).
+fn canonical_func_rows(
+    object_name: &str,
+    section_name: &str,
+    data: &[u8],
+    strings: &[u8],
+) -> Vec<(String, u32, u32)> {
+    let mut rows = Vec::new();
+    for (section, record) in parse_btfx_region(object_name, section_name, "func", data, strings, 8)
+    {
+        let insn = u32::from_le_bytes(record[..4].try_into().expect("insn_off"));
+        let type_id = u32::from_le_bytes(record[4..8].try_into().expect("type_id"));
+        rows.push((section, insn, type_id));
+    }
+    rows.sort();
+    rows
+}
+
+/// Canonical core-relocation rows: sorted (section, insn_off,
+/// type_id, spec bytes, spec_len). The spec offset resolves through
+/// `.BTF` strings (raw offsets shift with path lengths — proven
+/// across checkouts); nothing else in a core record is an offset.
+fn canonical_core_rows(
+    object_name: &str,
+    section_name: &str,
+    data: &[u8],
+    strings: &[u8],
+) -> Vec<(String, u32, u32, Vec<u8>, u32)> {
+    let mut rows = Vec::new();
+    for (section, record) in parse_btfx_region(object_name, section_name, "core", data, strings, 16)
+    {
+        let insn = u32::from_le_bytes(record[..4].try_into().expect("insn_off"));
+        let type_id = u32::from_le_bytes(record[4..8].try_into().expect("type_id"));
+        let spec_off = u32::from_le_bytes(record[8..12].try_into().expect("spec_off")) as usize;
+        let spec_len = u32::from_le_bytes(record[12..16].try_into().expect("spec_len"));
+        let spec = btf_string_bytes_at(object_name, strings, spec_off).to_vec();
+        rows.push((section, insn, type_id, spec, spec_len));
+    }
+    rows.sort();
+    rows
 }
 
 /// Parse one `.BTF.ext` data region into (section, record-bytes) rows:
@@ -852,30 +917,26 @@ fn canonical_btf_ext(object_name: &str, section_name: &str, ext: &[u8], strings:
     out.push(regions.flags);
     out.extend_from_slice(&(regions.hdr_len as u64).to_le_bytes());
     out.extend_from_slice(regions.hdr_extra);
-    let mut func_rows: Vec<(String, u32, u32)> = Vec::new();
-    for (section, record) in
-        parse_btfx_region(object_name, section_name, "func", regions.func, strings, 8)
+    for (section, insn, type_id) in
+        &canonical_func_rows(object_name, section_name, regions.func, strings)
     {
-        let insn = u32::from_le_bytes(record[..4].try_into().expect("insn_off"));
-        let type_id = u32::from_le_bytes(record[4..8].try_into().expect("type_id"));
-        func_rows.push((section, insn, type_id));
-    }
-    func_rows.sort();
-    for (section, insn, type_id) in &func_rows {
         out.extend_from_slice(b"BTEXTFUNC:");
         out.extend_from_slice(section.as_bytes());
         out.push(0);
         out.extend_from_slice(&insn.to_le_bytes());
         out.extend_from_slice(&type_id.to_le_bytes());
     }
-    let mut core_rows =
-        parse_btfx_region(object_name, section_name, "core", regions.core, strings, 16);
-    core_rows.sort();
-    for (section, record) in &core_rows {
+    for (section, insn, type_id, spec, spec_len) in
+        &canonical_core_rows(object_name, section_name, regions.core, strings)
+    {
         out.extend_from_slice(b"BTEXTCORE:");
         out.extend_from_slice(section.as_bytes());
         out.push(0);
-        out.extend_from_slice(record);
+        out.extend_from_slice(&insn.to_le_bytes());
+        out.extend_from_slice(&type_id.to_le_bytes());
+        out.extend_from_slice(&(spec.len() as u64).to_le_bytes());
+        out.extend_from_slice(spec);
+        out.extend_from_slice(&spec_len.to_le_bytes());
     }
     out
 }
@@ -1046,7 +1107,7 @@ fn canonical_elf(object_name: &str, bytes: &[u8]) -> Vec<u8> {
             out.push(1);
             let btf = section_file_range(object_name, &file, ".BTF")
                 .unwrap_or_else(|| panic!("{object_name}: .BTF.ext without .BTF"));
-            let strings = btf_strings_from_range(object_name, bytes, btf);
+            let (_, strings) = btf_strings_from_range(object_name, bytes, btf);
             let ext = bytes
                 .get(off..off + size)
                 .unwrap_or_else(|| panic!("{object_name}: .BTF.ext past end"));
@@ -1499,33 +1560,29 @@ fn dump_canonical_json(object_name: &str, bytes: &[u8], dir: &Path) {
         None => (vec![], vec![]),
         Some((off, size)) => {
             let btf = section_file_range(object_name, &file, ".BTF").expect(".BTF");
-            let strings = btf_strings_from_range(object_name, bytes, btf);
+            let (_, strings) = btf_strings_from_range(object_name, bytes, btf);
             let ext = &bytes[off..off + size];
             let regions = btfx_data_regions(object_name, ".BTF.ext", ext);
-            let mut func_rows: Vec<(String, u32, u32)> = Vec::new();
-            for (section, record) in
-                parse_btfx_region(object_name, ".BTF.ext", "func", regions.func, strings, 8)
-            {
-                let insn = u32::from_le_bytes(record[..4].try_into().expect("insn_off"));
-                let type_id = u32::from_le_bytes(record[4..8].try_into().expect("type_id"));
-                func_rows.push((section, insn, type_id));
-            }
-            func_rows.sort();
-            let btfunc: Vec<serde_json::Value> = func_rows
-                .iter()
-                .map(|(section, insn, type_id)| {
-                    serde_json::json!({"section": section, "insn": insn, "type": type_id})
-                })
-                .collect();
-            let mut core_rows =
-                parse_btfx_region(object_name, ".BTF.ext", "core", regions.core, strings, 16);
-            core_rows.sort();
-            let btcore: Vec<serde_json::Value> = core_rows
-                .iter()
-                .map(|(section, record)| {
-                    serde_json::json!({"section": section, "bytes": hex_bytes(record)})
-                })
-                .collect();
+            let btfunc: Vec<serde_json::Value> =
+                canonical_func_rows(object_name, ".BTF.ext", regions.func, strings)
+                    .iter()
+                    .map(|(section, insn, type_id)| {
+                        serde_json::json!({"section": section, "insn": insn, "type": type_id})
+                    })
+                    .collect();
+            let btcore: Vec<serde_json::Value> =
+                canonical_core_rows(object_name, ".BTF.ext", regions.core, strings)
+                    .iter()
+                    .map(|(section, insn, type_id, spec, spec_len)| {
+                        serde_json::json!({
+                            "section": section,
+                            "insn": insn,
+                            "type": type_id,
+                            "spec": hex_bytes(spec),
+                            "spec_len": spec_len,
+                        })
+                    })
+                    .collect();
             (btfunc, btcore)
         }
     };
@@ -2403,10 +2460,34 @@ fn bpf_mutations(object_name: &str, blob: &[u8]) -> Vec<(String, Vec<(usize, u8)
             .map(|(i, byte)| (stride_at + i, *byte))
             .collect(),
     ));
+    // First core record's spec string bytes (resolved through .BTF
+    // strings, never the raw offset): flip the first spec byte.
+    let core_off = u32le(object_name, ext, 24) as usize;
+    let core_len = u32le(object_name, ext, 28) as usize;
+    assert!(
+        core_len >= 28,
+        "{object_name}: .BTF.ext core region holds no record"
+    );
+    let core = &ext[ext_hdr + core_off..ext_hdr + core_off + core_len];
+    assert_eq!(
+        u32::from_le_bytes(core[..4].try_into().expect("core rec_size")),
+        16,
+        "{object_name}: core record size moved"
+    );
+    let spec_off = u32::from_le_bytes(core[12 + 8..12 + 12].try_into().expect("spec")) as usize;
+    let btf_range = section_file_range(object_name, &file, ".BTF").expect(".BTF section");
+    let (strings_start, strings) = btf_strings_from_range(object_name, blob, btf_range);
+    let spec = btf_string_bytes_at(object_name, strings, spec_off);
+    assert!(!spec.is_empty(), "{object_name}: first core spec is empty");
+    push_flip(
+        &mut mutations,
+        "btf-ext-core-spec",
+        strings_start + spec_off,
+    );
     assert_eq!(
         mutations.len(),
-        22,
-        "{object_name}: {} mutation sites (need exactly 22)",
+        23,
+        "{object_name}: {} mutation sites (need exactly 23)",
         mutations.len()
     );
     mutations
@@ -2679,6 +2760,35 @@ fn shdr_classification_covers_every_field() {
         record(".BTF", &base),
         "path-sized size leaks"
     );
+}
+
+/// Core spec offsets resolve through strings: the same logical
+/// record with strings placed differently (simulating a path-length
+/// shift across checkouts) canonicalizes identically, while different
+/// spec text reds. Guards the string-offset leakage class without a
+/// second checkout.
+#[test]
+fn btfx_core_spec_offset_normalized() {
+    fn region(spec_off: u32) -> Vec<u8> {
+        let mut bytes = Vec::new();
+        bytes.extend_from_slice(&16u32.to_le_bytes());
+        bytes.extend_from_slice(&1u32.to_le_bytes());
+        bytes.extend_from_slice(&1u32.to_le_bytes());
+        bytes.extend_from_slice(&8u32.to_le_bytes());
+        bytes.extend_from_slice(&5u32.to_le_bytes());
+        bytes.extend_from_slice(&spec_off.to_le_bytes());
+        bytes.extend_from_slice(&2u32.to_le_bytes());
+        bytes
+    }
+    let strings_a = b"\x00AAA\x000:1\x00";
+    let strings_b = b"\x00AAA\x00ZZZZZZZZ\x000:1\x00";
+    let rows_a = canonical_core_rows("fixture", ".BTF.ext", &region(5), strings_a);
+    let rows_b = canonical_core_rows("fixture", ".BTF.ext", &region(14), strings_b);
+    assert_eq!(rows_a.len(), 1);
+    assert_eq!(rows_a, rows_b, "strings shift leaks into core rows");
+    let strings_c = b"\x00AAA\x000:2\x00";
+    let rows_c = canonical_core_rows("fixture", ".BTF.ext", &region(5), strings_c);
+    assert_ne!(rows_a, rows_c, "spec text change invisible");
 }
 
 #[test]

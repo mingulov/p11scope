@@ -435,7 +435,7 @@ Since: profile behaves the same in v0.7.1; metrics did not show the gap there. P
 
 A short `inventory --system` capture can read PARTIAL when processes exit before the observer's first examination reaches them: the observer files a named short-lived-process gap counting the missed processes and the capture continues. Counts for examined processes stay exact.
 
-Other `--system` PARTIAL rows lose no calls either: non-ELF and memfd mappings, the unused p11-kit closure library, and providers loaded after their hooks were attached are each named in the report, and none of them can hide calls.
+Other `--system` PARTIAL rows lose no calls either: non-ELF mappings, the unused p11-kit closure library, and providers loaded after their hooks were attached are each named in the report, and none of them can hide calls.
 
 Since: v0.7.1 behaves the same. Planned fix: 0.8.0.
 

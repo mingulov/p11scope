@@ -109,8 +109,8 @@ five-cap matrix measured 8/8 on the reference host (Docker 29.9.2,
 quiet host) and 6/8 on Fedora (Docker 29.7.2): the two `--system`
 legs there miss
 only at full-multiset level amid another lane's container workload
-(host-module rows exact), so `--system` full-multiset exactness
-needs a quiet host.
+(host-module rows exact). Those legs read PARTIAL with named causes;
+host-module rows stay exact.
 
 Saving a report: `-o` writes inside the container, and `--rm`
 discards it with the container, so mount a folder for the report.

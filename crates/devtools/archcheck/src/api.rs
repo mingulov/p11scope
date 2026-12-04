@@ -876,7 +876,7 @@ fn fn_signature(func: &ra_ap_syntax::ast::Fn) -> String {
 fn content_start(node: &SyntaxNode) -> ra_ap_syntax::TextSize {
     node.descendants_with_tokens()
         .filter_map(|element| element.into_token())
-        .find(|token| is_kept(token))
+        .find(is_kept)
         .map(|token| token.text_range().start())
         .unwrap_or_else(|| node.text_range().start())
 }

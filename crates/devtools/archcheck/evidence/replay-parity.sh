@@ -1,30 +1,53 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: GPL-3.0-or-later
 # SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
-# Replay the real-tree api/layers parity evidence for the
-# rust-analyzer resolver lane: rebuilds the OLD (lane-base) and NEW
-# (current HEAD) binaries, checks out the real tree at the pinned
-# SHA, runs timed api+layers on both, and verifies the committed
-# expectations in evidence/expected/.
+# Real-tree api/layers parity evidence for the rust-analyzer resolver
+# lane: rebuilds the OLD (lane-base) and NEW (current HEAD) binaries,
+# checks out the real tree at the pinned SHA, runs timed api+layers on
+# both, and verifies every difference belongs to an explained class.
 #
-# What this proves: the new resolver answers the real tree the way
-# the report claims (api diffs exactly as listed, layers identical).
-# Timings are recorded, not asserted (host-dependent); on a shared
-# host the layers pair takes ~45 minutes, api ~10.
+# What this proves: the new resolver answers the real tree the way the
+# report claims (api diffs exactly as listed, layers identical), and a
+# fresh replay reproduces the committed expectations byte for byte
+# (modulo the checkout prefix). Timings are recorded, not asserted
+# (host-dependent); on a shared host the layers pair takes ~45 minutes,
+# api ~10.
 #
 # Usage (um790: wrap the whole invocation with muse/bin/p11-lock):
-#   crates/devtools/archcheck/evidence/replay-parity.sh [scratch-dir]
+#   evidence/replay-parity.sh [scratch-dir]                  # full replay
+#   evidence/replay-parity.sh check [tree-dir]               # verify
+#     committed expected/ without building (needs a realtree checkout
+#     for source grounding; creates a temporary worktree if absent)
 #
 # Inputs (all from git, nothing ephemeral): the lane base SHA, the
-# real-tree SHA, and evidence/inputs/realtree-layers.toml.
+# real-tree SHA, the asserted HEAD the expectations were recorded for,
+# and evidence/inputs/realtree-layers.toml.
 set -euo pipefail
 
 OLD_SHA="a5ba8015a"
 TREE_SHA="810cadbdb"
-EXPECTED_HEAD="f5efa7f979b9ff7cbdd419c22da3310367eca331"
+EXPECTED_HEAD="REPLACE-WITH-FIX1-CODE-TIP"
 
 ROOT="$(cd "$(dirname "$0")/../../../.." && pwd)"
 EVIDENCE="$ROOT/crates/devtools/archcheck/evidence"
+
+if [ "${1:-}" = check ]; then
+    TREE="${2:-}"
+    if [ -z "$TREE" ]; then
+        TREE="$(mktemp -d "${TMPDIR:-/tmp}/archcheck-parity-tree-XXXXXX")"
+        rmdir "$TREE"
+        git -C "$ROOT" worktree add --detach "$TREE" "$TREE_SHA" >&2
+        trap 'git -C "$ROOT" worktree remove --force "$TREE"' EXIT
+    fi
+    python3 -I "$EVIDENCE/check_parity.py" \
+        --realtree "$TREE" \
+        --old-api "$EVIDENCE/expected/old-api.json" \
+        --new-api "$EVIDENCE/expected/new-api.json" \
+        --old-layers "$EVIDENCE/expected/old-layers.json" \
+        --new-layers "$EVIDENCE/expected/new-layers.json"
+    exit $?
+fi
+
 SCRATCH="${1:-$(mktemp -d "${TMPDIR:-/tmp}/archcheck-parity-XXXXXX")}"
 mkdir -p "$SCRATCH"
 export TMPDIR="$SCRATCH/tmp"
@@ -76,9 +99,8 @@ python3 -I "$EVIDENCE/check_parity.py" \
     --new-api "$SCRATCH/new-api.json" \
     --old-layers "$SCRATCH/old-layers.json" \
     --new-layers "$SCRATCH/new-layers.json" \
-    --expected "$EVIDENCE/expected" \
-    --canon "$EVIDENCE/canon_sig.py" \
-    --tree-root "$SCRATCH/tree"
+    --realtree "$SCRATCH/tree" \
+    --expected "$EVIDENCE/expected"
 echo "== parity: timings (informational)"
 grep -H -E "Maximum resident|Elapsed|User time" "$SCRATCH"/*.time
 echo "parity evidence: all checks passed; outputs in $SCRATCH"

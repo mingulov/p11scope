@@ -5,7 +5,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use p11scope_archcheck::api;
+use p11scope_archcheck::{ArchError, api};
 
 static COUNTER: AtomicU64 = AtomicU64::new(0);
 
@@ -254,10 +254,17 @@ fn api_without_crate_root_is_a_usage_error() {
     // is no tree to be reachable in, so the exact inventory refuses.
     let root = stage_fixture("layers");
     let error = api::public_items(&root).unwrap_err();
-    assert!(
-        error.to_string().contains("no crate root"),
-        "unexpected error: {error}"
-    );
+    match &error {
+        ArchError::Usage(message) => assert_eq!(
+            message,
+            &format!(
+                "api: no crate root (src/lib.rs or src/main.rs) under {}",
+                root.display()
+            ),
+            "unexpected usage error: {error:?}"
+        ),
+        other => panic!("expected Usage, got {other:?}"),
+    }
 }
 
 #[test]

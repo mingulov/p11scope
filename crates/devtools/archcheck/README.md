@@ -26,8 +26,11 @@ release compiler 1.99.1). One version across the whole `ra_ap_*`
 closure — the RA crates depend on each other with exact requirements,
 so a single pin keeps the graph consistent by construction. Direct
 dependencies: `ra_ap_base_db`, `ra_ap_cfg`, `ra_ap_hir`,
-`ra_ap_ide_db`, `ra_ap_intern`, `ra_ap_paths`, `ra_ap_project_model`,
-`ra_ap_span`, `ra_ap_syntax` (all `=0.0.369`), plus `triomphe =0.1.17`
+`ra_ap_hir_ty` (only for `attach_db` around diagnostics collection:
+type inference interns through a thread-local database handle, and
+without the attachment any struct-literal body panics), `ra_ap_ide_db`,
+`ra_ap_intern`, `ra_ap_paths`, `ra_ap_project_model`, `ra_ap_span`,
+`ra_ap_syntax` (all `=0.0.369`), plus `triomphe =0.1.17`
 (the same version RA uses, for crate-graph construction).
 
 Two published-set gaps shaped the loader (both are deliberate,

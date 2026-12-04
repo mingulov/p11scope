@@ -38,7 +38,8 @@ use ra_ap_base_db::{
 };
 use ra_ap_cfg::CfgOptions;
 use ra_ap_hir::{
-    Crate, HasSource, HasVisibility, Module, ModuleDef, Name, db::HirDatabase,
+    Crate, HasSource, HasVisibility, Module, ModuleDef, Name,
+    db::HirDatabase,
     diagnostics::{AnyDiagnostic, UnresolvedMacroCall},
 };
 use ra_ap_ide_db::RootDatabase;
@@ -315,8 +316,7 @@ impl RaInventory {
                 let Some(bases) = homes.get(display).cloned() else {
                     continue;
                 };
-                let editioned =
-                    ra_ap_base_db::EditionedFileId::current_edition(&self.db, *id);
+                let editioned = ra_ap_base_db::EditionedFileId::current_edition(&self.db, *id);
                 let root = semantics.parse(editioned).syntax().clone();
                 for node in root.descendants() {
                     let Some(call) = MacroCall::cast(node) else {
@@ -334,9 +334,8 @@ impl RaInventory {
                     let Some(literal) = include_literal(call.syntax()) else {
                         continue;
                     };
-                    let joined = crate::clean_path(
-                        &display.parent().unwrap_or(display).join(&literal),
-                    );
+                    let joined =
+                        crate::clean_path(&display.parent().unwrap_or(display).join(&literal));
                     let Some(target) = self.reverse.get(&joined) else {
                         continue;
                     };
@@ -350,10 +349,7 @@ impl RaInventory {
                             .get(target_display)
                             .is_some_and(|paths| paths.contains(&home))
                         {
-                            push_unique(
-                                homes.entry(target_display.clone()).or_default(),
-                                &home,
-                            );
+                            push_unique(homes.entry(target_display.clone()).or_default(), &home);
                             changed = true;
                         }
                     }
@@ -467,7 +463,11 @@ impl RaInventory {
         let mut aliases: HashMap<ra_ap_hir::HirFileId, HashSet<String>> = HashMap::new();
         for info in self.modules_of(krate) {
             let mut diags = Vec::new();
-            info.module.diagnostics(db, &mut diags, false);
+            // Inference inside diagnostics collection interns through
+            // a thread-local database handle; attach it exactly as
+            // rust-analyzer's own callers do, or struct-literal bodies
+            // panic with "no db is attached".
+            ra_ap_hir_ty::attach_db(db, || info.module.diagnostics(db, &mut diags, false));
             for diag in &diags {
                 match diag {
                     AnyDiagnostic::UnresolvedMacroCall(call)
@@ -484,12 +484,12 @@ impl RaInventory {
                         ) {
                             continue;
                         }
-                        let (file, line) = self
-                            .diagnostic_position(call.range.file_id, call.range.value.start());
+                        let (file, line) =
+                            self.diagnostic_position(call.range.file_id, call.range.value.start());
                         return Err(ArchError::Unsupported {
                             file,
                             line,
-                            kind: "unresolved include path".to_owned(),
+                            kind: crate::RefusalKind::UnresolvedIncludePath,
                         });
                     }
                     AnyDiagnostic::MacroError(error)
@@ -511,7 +511,7 @@ impl RaInventory {
                         return Err(ArchError::Unsupported {
                             file,
                             line,
-                            kind: "unexpanded include".to_owned(),
+                            kind: crate::RefusalKind::UnexpandedInclude,
                         });
                     }
                     _ => {}

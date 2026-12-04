@@ -5,6 +5,7 @@
 mod child;
 
 pub(crate) use child::secret;
+pub(crate) use child::secret;
 
 pub fn caller() -> u32 {
     secret()

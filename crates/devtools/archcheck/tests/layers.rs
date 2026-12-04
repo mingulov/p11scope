@@ -5,7 +5,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use p11scope_archcheck::layers;
+use p11scope_archcheck::{ArchError, RefusalKind, layers};
 
 static COUNTER: AtomicU64 = AtomicU64::new(0);
 
@@ -49,10 +49,11 @@ fn layers_counts_upward_edges_per_module_pair() {
     assert_eq!(edge.from_layer, "observer", "{edge:?}");
     assert_eq!(edge.to_layer, "commands", "{edge:?}");
     // One `use` plus two `crate::` paths (one nested in `assert_eq!`)
-    // in discovery.rs, one more path in the discovery/extra.rs child; the
+    // in discovery.rs, one more path in the discovery/extra.rs child, a
+    // two-branch group import (rename plus plain) and one glob; the
     // downward use in inspect_system.rs and the model use in discovery.rs
     // are not upward edges.
-    assert_eq!(edge.count, 4, "{edge:?}");
+    assert_eq!(edge.count, 7, "{edge:?}");
     assert!(edge.sample.contains("discovery.rs"), "{edge:?}");
 }
 
@@ -160,10 +161,14 @@ fn layers_unknown_module_is_an_error() {
     std::fs::write(&table_path, shortened).unwrap();
     let table = layers::load_table(&table_path).unwrap();
     let error = layers::upward_edges(&root.join("src"), &table).unwrap_err();
-    assert!(
-        error.to_string().contains("discovery"),
-        "unexpected error: {error}"
-    );
+    match &error {
+        ArchError::UnknownModule { modules } => assert_eq!(
+            modules,
+            &vec!["discovery".to_owned()],
+            "unexpected unknown modules: {error:?}"
+        ),
+        other => panic!("expected UnknownModule, got {other:?}"),
+    }
 }
 
 #[test]
@@ -203,10 +208,14 @@ fn layers_attributes_test_world_path_modules() {
     std::fs::write(&table_path, shortened).unwrap();
     let table = layers::load_table(&table_path).unwrap();
     let error = layers::upward_edges(&root.join("src"), &table).unwrap_err();
-    assert!(
-        error.to_string().contains("tests_mod"),
-        "unexpected error: {error}"
-    );
+    match &error {
+        ArchError::UnknownModule { modules } => assert_eq!(
+            modules,
+            &vec!["tests_mod".to_owned()],
+            "unexpected unknown modules: {error:?}"
+        ),
+        other => panic!("expected UnknownModule, got {other:?}"),
+    }
 }
 
 #[test]
@@ -248,4 +257,155 @@ fn layers_attributes_test_world_through_cargo() {
     assert_eq!(edge.to_module, "low_mod", "{edge:?}");
     assert_eq!(edge.count, 1, "{edge:?}");
     assert!(edge.sample.contains("renamed_tests.rs"), "{edge:?}");
+}
+
+#[test]
+fn layers_path_guards_skip_invalid() {
+    // Every invalid path shape resolves nowhere and is skipped, never
+    // misattributed: escaping `super` chains (import and body path),
+    // nested keywords, a `self` path that stays under its module, and
+    // a leading-colon path. Zero edges, no error.
+    let root = stage_fixture("layers_guards");
+    let table = layers::load_table(&root.join("layers.toml")).unwrap();
+    let edges = layers::upward_edges(&root.join("src"), &table).unwrap();
+    assert!(edges.is_empty(), "expected no edges, got {edges:?}");
+}
+
+#[test]
+fn layers_target_only_unknown_refuses() {
+    // `process` is only ever a target here: without its row the
+    // target arm fails closed with exactly that module.
+    let root = stage_fixture("layers");
+    let table_path = root.join("layers.toml");
+    let text = std::fs::read_to_string(&table_path).unwrap();
+    let shortened = text.replace("process = \"model\"\n", "");
+    assert_ne!(text, shortened, "twin edit did not apply");
+    std::fs::write(&table_path, shortened).unwrap();
+    let table = layers::load_table(&table_path).unwrap();
+    let error = layers::upward_edges(&root.join("src"), &table).unwrap_err();
+    match &error {
+        ArchError::UnknownModule { modules } => assert_eq!(
+            modules,
+            &vec!["process".to_owned()],
+            "unexpected unknown modules: {error:?}"
+        ),
+        other => panic!("expected UnknownModule, got {other:?}"),
+    }
+}
+
+#[test]
+fn layers_syntax_error_is_typed() {
+    // An unparseable walked file is a typed parse error naming the
+    // file, never a skipped file.
+    let root = stage_fixture("layers");
+    std::fs::write(root.join("src/bad.rs"), "pub fn broken( {}\n").unwrap();
+    let table = layers::load_table(&root.join("layers.toml")).unwrap();
+    let error = layers::upward_edges(&root.join("src"), &table).unwrap_err();
+    match &error {
+        ArchError::Parse {
+            file,
+            line,
+            message,
+        } => {
+            assert_eq!(
+                file,
+                &root.join("src/bad.rs").display().to_string(),
+                "{error:?}"
+            );
+            assert_eq!(*line, 1, "{error:?}");
+            assert!(!message.is_empty(), "empty message: {error:?}");
+        }
+        other => panic!("expected Parse, got {other:?}"),
+    }
+}
+
+#[test]
+fn layers_prod_only_unexpanded_include_refuses() {
+    // A production-only unexpanded include refuses on the fixture
+    // path (the test world stays silent).
+    let root = stage_fixture("layers_testworld");
+    let lib_rs = root.join("src/lib.rs");
+    let text = std::fs::read_to_string(&lib_rs).unwrap();
+    std::fs::write(
+        &lib_rs,
+        format!("{text}\n#[cfg(not(test))]\ninclude!(\"missing.rs\");\n"),
+    )
+    .unwrap();
+    let table = layers::load_table(&root.join("layers.toml")).unwrap();
+    let error = layers::upward_edges(&root.join("src"), &table).unwrap_err();
+    match &error {
+        ArchError::Unsupported { file, line, kind } => {
+            // Fixture loads report the crate-relative display form.
+            assert_eq!(file, "lib.rs", "wrong refusal file: {error:?}");
+            assert_eq!(*line, 13, "wrong refusal line: {error:?}");
+            assert_eq!(
+                kind,
+                &RefusalKind::UnexpandedInclude,
+                "wrong refusal kind: {error:?}"
+            );
+        }
+        other => panic!("expected Unsupported, got {other:?}"),
+    }
+}
+
+#[test]
+fn layers_test_only_unexpanded_include_refuses() {
+    // A test-only unexpanded include refuses on the fixture path
+    // (the production world stays silent).
+    let root = stage_fixture("layers_testworld");
+    let lib_rs = root.join("src/lib.rs");
+    let text = std::fs::read_to_string(&lib_rs).unwrap();
+    std::fs::write(
+        &lib_rs,
+        format!("{text}\n#[cfg(test)]\ninclude!(\"missing.rs\");\n"),
+    )
+    .unwrap();
+    let table = layers::load_table(&root.join("layers.toml")).unwrap();
+    let error = layers::upward_edges(&root.join("src"), &table).unwrap_err();
+    match &error {
+        ArchError::Unsupported { file, line, kind } => {
+            // Fixture loads report the crate-relative display form.
+            assert_eq!(file, "lib.rs", "wrong refusal file: {error:?}");
+            assert_eq!(*line, 13, "wrong refusal line: {error:?}");
+            assert_eq!(
+                kind,
+                &RefusalKind::UnexpandedInclude,
+                "wrong refusal kind: {error:?}"
+            );
+        }
+        other => panic!("expected Unsupported, got {other:?}"),
+    }
+}
+
+#[test]
+fn layers_cargo_unexpanded_include_refuses() {
+    // Same refusal through `cargo metadata`: the selected crate's
+    // unexpanded include fails the attribution load.
+    let root = stage_fixture("layers_testworld");
+    std::fs::write(
+        root.join("Cargo.toml"),
+        "[package]\nname = \"layers-testworld\"\nversion = \"0.0.0\"\nedition = \"2021\"\n",
+    )
+    .unwrap();
+    let lib_rs = root.join("src/lib.rs");
+    let text = std::fs::read_to_string(&lib_rs).unwrap();
+    std::fs::write(&lib_rs, format!("{text}\ninclude!(\"missing.rs\");\n")).unwrap();
+    let table = layers::load_table(&root.join("layers.toml")).unwrap();
+    let error = layers::upward_edges(&root.join("src"), &table).unwrap_err();
+    match &error {
+        ArchError::Unsupported { file, line, kind } => {
+            assert_eq!(
+                file,
+                &lib_rs.display().to_string(),
+                "wrong refusal file: {error:?}"
+            );
+            assert_eq!(*line, 12, "wrong refusal line: {error:?}");
+            assert_eq!(
+                kind,
+                &RefusalKind::UnexpandedInclude,
+                "wrong refusal kind: {error:?}"
+            );
+        }
+        other => panic!("expected Unsupported, got {other:?}"),
+    }
 }

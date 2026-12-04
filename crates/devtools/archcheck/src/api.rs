@@ -315,8 +315,7 @@ impl<'a> Lister<'a> {
         {
             return;
         }
-        let Some((signature, file, line)) = self.item_text(module, def, kind, &name, None)
-        else {
+        let Some((signature, file, line)) = self.item_text(module, def, kind, &name, None) else {
             return;
         };
         items.push(ApiItem {
@@ -1089,9 +1088,8 @@ impl Lister<'_> {
             for file in files {
                 let disk = self.side_pass_disk(file);
                 let text = read_source(&disk)?;
-                let parsed = syn::parse_file(&text).map_err(|error| {
-                    ArchError::parse(disk.display().to_string(), error)
-                })?;
+                let parsed = syn::parse_file(&text)
+                    .map_err(|error| ArchError::parse(disk.display().to_string(), error))?;
                 pass.file = self.loaded.display(file).display().to_string();
                 pass.stack.clear();
                 pass.visit_file(&parsed);
@@ -1174,7 +1172,7 @@ impl SidePass<'_, '_> {
             return Err(ArchError::Unsupported {
                 file: leaf.file.clone(),
                 line: leaf.line,
-                kind: "unresolved glob re-export".to_owned(),
+                kind: crate::RefusalKind::UnresolvedGlobReexport,
             });
         };
         let db = self.lister.db();

@@ -397,11 +397,11 @@ impl Collector<'_> {
         name
     }
 
-    fn unsupported(&self, kind: &str, line: usize) -> ArchError {
+    fn unsupported(&self, kind: crate::RefusalKind, line: usize) -> ArchError {
         ArchError::Unsupported {
             file: self.file.clone(),
             line,
-            kind: kind.to_owned(),
+            kind,
         }
     }
 
@@ -647,7 +647,7 @@ impl Collector<'_> {
                     // `syn::Item` is `#[non_exhaustive]`: future variants
                     // refuse rather than compare blindly.
                     let line = item.span().start().line;
-                    return Err(self.unsupported("syn::Item (unhandled variant)", line));
+                    return Err(self.unsupported(crate::RefusalKind::UnhandledItem, line));
                 }
             }
         }
@@ -733,7 +733,7 @@ impl Collector<'_> {
                 }
                 _ => {
                     let line = associated.span().start().line;
-                    return Err(self.unsupported("syn::ImplItem (unhandled variant)", line));
+                    return Err(self.unsupported(crate::RefusalKind::UnhandledImplItem, line));
                 }
             }
         }
@@ -830,7 +830,7 @@ impl Collector<'_> {
             }
             _ => {
                 let line = item.span().start().line;
-                return Err(self.unsupported("syn::ForeignItem (unhandled variant)", line));
+                return Err(self.unsupported(crate::RefusalKind::UnhandledForeignItem, line));
             }
         }
         Ok(())
@@ -1136,7 +1136,7 @@ mod tests {
         assert_eq!(same_a.items.len(), 1);
         assert_eq!(same_a.items[0].kind, "verbatim");
         assert_eq!(same_a.items[0].norm, same_b.items[0].norm);
-        let diff = collect(vec![syn::Item::Verbatim(tokens_b)]);
+        let diff = collect(vec![syn::Item::Verbatim(tokens_b.clone())]);
         assert_ne!(same_a.items[0].norm, diff.items[0].norm);
 
         let assoc = syn::Item::Impl(syn::ItemImpl {
@@ -1153,6 +1153,19 @@ mod tests {
         let side = collect(vec![assoc]);
         assert_eq!(side.items.len(), 1);
         assert_eq!(side.items[0].kind, "assoc-verbatim");
+        let assoc_b = syn::Item::Impl(syn::ItemImpl {
+            attrs: Vec::new(),
+            defaultness: None,
+            unsafety: None,
+            impl_token: Default::default(),
+            generics: Default::default(),
+            trait_: None,
+            self_ty: Box::new(syn::parse_str("S").unwrap()),
+            brace_token: Default::default(),
+            items: vec![syn::ImplItem::Verbatim(tokens_b.clone())],
+        });
+        let side_b = collect(vec![assoc_b]);
+        assert_ne!(side.items[0].norm, side_b.items[0].norm);
 
         let foreign = syn::Item::ForeignMod(syn::ItemForeignMod {
             attrs: Vec::new(),
@@ -1167,5 +1180,17 @@ mod tests {
         let side = collect(vec![foreign]);
         assert_eq!(side.items.len(), 1);
         assert_eq!(side.items[0].kind, "extern-verbatim");
+        let foreign_b = syn::Item::ForeignMod(syn::ItemForeignMod {
+            attrs: Vec::new(),
+            unsafety: None,
+            abi: syn::Abi {
+                extern_token: Default::default(),
+                name: None,
+            },
+            brace_token: Default::default(),
+            items: vec![syn::ForeignItem::Verbatim(tokens_b)],
+        });
+        let side_b = collect(vec![foreign_b]);
+        assert_ne!(side.items[0].norm, side_b.items[0].norm);
     }
 }

@@ -5,7 +5,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use p11scope_archcheck::moves;
+use p11scope_archcheck::{ArchError, moves};
 
 static COUNTER: AtomicU64 = AtomicU64::new(0);
 
@@ -216,10 +216,13 @@ fn moves_rejects_visibility_widened_to_pub() {
 fn moves_empty_file_list_is_a_usage_error() {
     let root = stage_fixture("moves_changed");
     let error = moves::verify(&root.join("base"), &root.join("head"), &[]).unwrap_err();
-    assert!(
-        error.to_string().contains("no files"),
-        "unexpected error: {error}"
-    );
+    match &error {
+        ArchError::Usage(message) => assert_eq!(
+            message, "moves: no files listed",
+            "unexpected usage error: {error:?}"
+        ),
+        other => panic!("expected Usage, got {other:?}"),
+    }
 }
 
 #[test]
@@ -231,10 +234,18 @@ fn moves_missing_file_on_both_sides_is_a_usage_error() {
         &files(&["parent.rs", "no-such-file.rs"]),
     )
     .unwrap_err();
-    assert!(
-        error.to_string().contains("no-such-file.rs"),
-        "unexpected error: {error}"
-    );
+    match &error {
+        ArchError::Usage(message) => assert_eq!(
+            message,
+            &format!(
+                "moves: no-such-file.rs exists on neither side (base {}, head {})",
+                root.join("base").display(),
+                root.join("head").display()
+            ),
+            "unexpected usage error: {error:?}"
+        ),
+        other => panic!("expected Usage, got {other:?}"),
+    }
 }
 
 #[test]
@@ -312,4 +323,47 @@ fn moves_accepts_unclean_file_spellings() {
     assert!(report.is_move_only(), "expected move-only, got {report:?}");
     assert_eq!(report.items_base, 5, "{report:?}");
     assert_eq!(report.items_head, 5, "{report:?}");
+}
+
+#[test]
+fn moves_accepts_absolute_file_entries() {
+    // Absolute `--files` entries are used as is on both sides: the
+    // file compares against itself with a full item count, never a
+    // vacuous empty pass (anchors drop out of the staged keys).
+    let root = stage_fixture("moves_changed");
+    let entry = root.join("base/parent.rs");
+    let report = moves::verify(&root.join("base"), &root.join("head"), &[entry]).unwrap();
+    assert!(report.is_move_only(), "expected move-only, got {report:?}");
+    assert_eq!(report.items_base, 2, "{report:?}");
+    assert_eq!(report.items_head, 2, "{report:?}");
+}
+
+#[test]
+fn moves_malformed_file_is_a_parse_error() {
+    // An unparseable compared file is a typed parse error naming
+    // the file, never error-tolerant guesswork.
+    let root = stage_fixture("moves_changed");
+    std::fs::write(root.join("base/bad.rs"), "pub fn broken( {}\n").unwrap();
+    let error = moves::verify(
+        &root.join("base"),
+        &root.join("head"),
+        &files(&["parent.rs", "bad.rs"]),
+    )
+    .unwrap_err();
+    match &error {
+        ArchError::Parse {
+            file,
+            line,
+            message,
+        } => {
+            assert_eq!(
+                file,
+                &root.join("base/bad.rs").display().to_string(),
+                "{error:?}"
+            );
+            assert_eq!(*line, 1, "{error:?}");
+            assert!(!message.is_empty(), "empty message: {error:?}");
+        }
+        other => panic!("expected Parse, got {other:?}"),
+    }
 }

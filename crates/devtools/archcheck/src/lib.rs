@@ -76,15 +76,60 @@ pub enum ArchError {
         /// 1-based line of the construct (0 when the span is unavailable).
         line: usize,
         /// What was not modeled.
-        kind: String,
+        kind: RefusalKind,
     },
+}
+
+/// The exact reason for an [`ArchError::Unsupported`] refusal. Tests
+/// match variants, never message text; [`fmt::Display`] keeps the
+/// historical strings so CLI output is unchanged.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RefusalKind {
+    /// A public glob re-export whose target resolves nowhere.
+    UnresolvedGlobReexport,
+    /// An `include!` path rust-analyzer could not resolve (qualified
+    /// spellings, aliases of missing imports, broken paths).
+    UnresolvedIncludePath,
+    /// An `include!` call that resolved but failed expansion (missing
+    /// file, unevaluable computed path).
+    UnexpandedInclude,
+    /// A `syn::Item` variant the move verifier does not model.
+    UnhandledItem,
+    /// A `syn::ImplItem` variant the move verifier does not model.
+    UnhandledImplItem,
+    /// A `syn::ForeignItem` variant the move verifier does not model.
+    UnhandledForeignItem,
+    /// Test-oracle-only open kind: the old hand-written resolver kept
+    /// under `tests/oracle/` refuses shapes the shipped code answers.
+    /// Production code must use a named variant.
+    Oracle(String),
+}
+
+impl fmt::Display for RefusalKind {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            RefusalKind::UnresolvedGlobReexport => write!(f, "unresolved glob re-export"),
+            RefusalKind::UnresolvedIncludePath => write!(f, "unresolved include path"),
+            RefusalKind::UnexpandedInclude => write!(f, "unexpanded include"),
+            RefusalKind::UnhandledItem => write!(f, "syn::Item (unhandled variant)"),
+            RefusalKind::UnhandledImplItem => write!(f, "syn::ImplItem (unhandled variant)"),
+            RefusalKind::UnhandledForeignItem => {
+                write!(f, "syn::ForeignItem (unhandled variant)")
+            }
+            RefusalKind::Oracle(kind) => write!(f, "{kind}"),
+        }
+    }
 }
 
 impl fmt::Display for ArchError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             ArchError::Io { file, error } => write!(f, "{file}: I/O error: {error}"),
-            ArchError::Parse { file, line, message } => {
+            ArchError::Parse {
+                file,
+                line,
+                message,
+            } => {
                 write!(f, "{file}:{line}: parse error: {message}")
             }
             ArchError::Schema { file, message } => write!(f, "{file}: {message}"),
@@ -309,4 +354,47 @@ pub fn module_path_for(src_root: &Path, file: &Path) -> String {
         parts.pop();
     }
     parts.join("::")
+}
+
+#[cfg(test)]
+mod display_tests {
+    use super::*;
+
+    /// Display strings are pinned here, once: refusal decisions in
+    /// the integration tests match the typed record, never these
+    /// messages.
+    #[test]
+    fn display_pins_each_variant() {
+        let io = ArchError::Io {
+            file: "a.rs".to_owned(),
+            error: std::io::Error::new(std::io::ErrorKind::NotFound, "gone"),
+        };
+        assert_eq!(io.to_string(), "a.rs: I/O error: gone");
+        let parse = ArchError::Parse {
+            file: "b.rs".to_owned(),
+            line: 3,
+            message: "expected item".to_owned(),
+        };
+        assert_eq!(parse.to_string(), "b.rs:3: parse error: expected item");
+        let schema = ArchError::Schema {
+            file: "t.toml".to_owned(),
+            message: "missing key".to_owned(),
+        };
+        assert_eq!(schema.to_string(), "t.toml: missing key");
+        let unknown = ArchError::UnknownModule {
+            modules: vec!["a".to_owned(), "b".to_owned()],
+        };
+        assert_eq!(unknown.to_string(), "no layer for module(s): a, b");
+        let usage = ArchError::Usage("moves: no files listed".to_owned());
+        assert_eq!(usage.to_string(), "moves: no files listed");
+        let unsupported = ArchError::Unsupported {
+            file: "c.rs".to_owned(),
+            line: 7,
+            kind: RefusalKind::UnexpandedInclude,
+        };
+        assert_eq!(
+            unsupported.to_string(),
+            "unsupported construct unexpanded include at c.rs:7"
+        );
+    }
 }

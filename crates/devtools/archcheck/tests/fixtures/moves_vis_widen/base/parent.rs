@@ -2,6 +2,8 @@
 // SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
 //! Fixture: the split parent (moves_accepts_visibility_widened).
 
+pub(crate) use child::secret;
+
 fn secret() -> u32 {
     7
 }

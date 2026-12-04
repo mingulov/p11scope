@@ -19,7 +19,7 @@ use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use p11scope_archcheck::moves;
+use p11scope_archcheck::{ArchError, RefusalKind, moves};
 
 /// The edit-kind table: the single source of truth. Adding a kind means
 /// adding one row here; the enum and [`ALL_KINDS`] update atomically, the
@@ -73,6 +73,7 @@ edit_kinds! {
     ExternAttr,
     ExternUnsafe,
     EmptyExternDropped,
+    ExternCrateRenamed,
     LoneModDecl,
     ModDeclAttr,
     ModVisChanged,
@@ -123,6 +124,7 @@ fn edit_kind_name(kind: EditKind) -> &'static str {
         EditKind::ExternAttr => "ExternAttr",
         EditKind::ExternUnsafe => "ExternUnsafe",
         EditKind::EmptyExternDropped => "EmptyExternDropped",
+        EditKind::ExternCrateRenamed => "ExternCrateRenamed",
         EditKind::LoneModDecl => "LoneModDecl",
         EditKind::ModDeclAttr => "ModDeclAttr",
         EditKind::ModVisChanged => "ModVisChanged",
@@ -144,8 +146,9 @@ struct Case {
     expect_move_only: bool,
     /// Substring that must appear in the joined diff for forbidden edits.
     must_mention: Option<&'static str>,
-    /// Substring that must appear in the refusal for refused constructs.
-    expect_unsupported: Option<&'static str>,
+    /// Exact refusal kind expected for refused constructs (matched on
+    /// the typed record, not on the rendered message).
+    expect_unsupported: Option<RefusalKind>,
 }
 
 #[rustfmt::skip]
@@ -247,7 +250,7 @@ const CASES: &[Case] = &[
         kind: EditKind::ImplPolarity, name: "impl-negative-polarity-added",
         base: &[("parent.rs", "pub struct S;\n\npub trait Marker {}\n\nimpl Marker for S {}\n")],
         head: &[("parent.rs", "pub struct S;\n\npub trait Marker {}\n\nimpl !Marker for S {}\n")],
-        files: &["parent.rs"], expect_move_only: false, must_mention: Some("Marker"), expect_unsupported: None,
+        files: &["parent.rs"], expect_move_only: false, must_mention: Some("!Marker"), expect_unsupported: None,
     },
     Case {
         kind: EditKind::ImplDefaultness, name: "impl-default-dropped",
@@ -441,6 +444,48 @@ const CASES: &[Case] = &[
         head: &[("parent.rs", "pub fn f() {\n    mod shown;\n}\n")],
         files: &["parent.rs"], expect_move_only: false, must_mention: Some("fn f"), expect_unsupported: None,
     },
+    Case {
+        kind: EditKind::FileInnerAttr, name: "one-sided-doc-inner-allowed",
+        base: &[("parent.rs", "pub fn f() -> u32 {\n    1\n}\n")],
+        head: &[
+            ("parent.rs", "mod child;\n\npub fn f() -> u32 {\n    1\n}\n"),
+            ("child.rs", "//! Recipe docs.\n"),
+        ],
+        files: &["parent.rs", "child.rs"], expect_move_only: true, must_mention: None, expect_unsupported: None,
+    },
+    Case {
+        kind: EditKind::ModDeclAttr, name: "attributed-decl-new-file-rejects",
+        base: &[("parent.rs", "pub fn f() -> u32 {\n    1\n}\n")],
+        head: &[
+            ("parent.rs", "#[doc = \"split\"]\nmod child;\n\npub fn f() -> u32 {\n    1\n}\n"),
+            ("child.rs", "//! Docs.\n"),
+        ],
+        files: &["parent.rs", "child.rs"], expect_move_only: false, must_mention: Some("child"), expect_unsupported: None,
+    },
+    Case {
+        kind: EditKind::VisToPubSuper, name: "vis-pub-self-to-pub-super",
+        base: &[("parent.rs", "pub(self) fn secret() -> u32 {\n    7\n}\n")],
+        head: &[("parent.rs", "pub(super) fn secret() -> u32 {\n    7\n}\n")],
+        files: &["parent.rs"], expect_move_only: true, must_mention: None, expect_unsupported: None,
+    },
+    Case {
+        kind: EditKind::ExternCrateRenamed, name: "extern-crate-renamed-target",
+        base: &[("parent.rs", "extern crate foo as qux;\n")],
+        head: &[("parent.rs", "extern crate bar as qux;\n")],
+        files: &["parent.rs"], expect_move_only: false, must_mention: Some("qux"), expect_unsupported: None,
+    },
+    Case {
+        kind: EditKind::ItemDropped, name: "drop-qualified-method-mentions-owner",
+        base: &[("parent.rs", "pub struct Engine;\n\nimpl crate::Engine {\n    pub fn m(&self) -> u32 {\n        1\n    }\n}\n")],
+        head: &[("parent.rs", "pub struct Engine;\n")],
+        files: &["parent.rs"], expect_move_only: false, must_mention: Some("Engine::m"), expect_unsupported: None,
+    },
+    Case {
+        kind: EditKind::EmptyExternDropped, name: "drop-second-extern-abi",
+        base: &[("parent.rs", "extern \"C\" {}\n\nextern \"system\" {}\n")],
+        head: &[("parent.rs", "extern \"C\" {}\n")],
+        files: &["parent.rs"], expect_move_only: false, must_mention: Some("extern system"), expect_unsupported: None,
+    },
 ];
 
 static COUNTER: AtomicU64 = AtomicU64::new(0);
@@ -467,7 +512,7 @@ fn stage(case: &Case) -> PathBuf {
 fn corpus_covers_every_edit_kind() {
     // The macro keeps the enum and the list in lockstep; the length pin
     // documents the size and the per-kind loop below requires a case.
-    assert_eq!(ALL_KINDS.len(), 41, "update ALL_KINDS with the enum");
+    assert_eq!(ALL_KINDS.len(), 42, "update ALL_KINDS with the enum");
     let kinds: HashSet<EditKind> = ALL_KINDS.iter().copied().collect();
     assert_eq!(kinds.len(), ALL_KINDS.len(), "duplicate kind in ALL_KINDS");
     let names: HashSet<&str> = ALL_KINDS.iter().map(|kind| edit_kind_name(*kind)).collect();
@@ -487,13 +532,28 @@ fn corpus_verdicts_match() {
     for case in CASES {
         let root = stage(case);
         let files: Vec<PathBuf> = case.files.iter().map(PathBuf::from).collect();
-        if let Some(needle) = case.expect_unsupported {
+        if let Some(kind) = &case.expect_unsupported {
             match moves::verify(&root.join("base"), &root.join("head"), &files) {
-                Err(error) => assert!(
-                    error.to_string().contains(needle),
-                    "case {}: refusal never mentions {needle:?}: {error}",
-                    case.name
-                ),
+                Err(error) => match &error {
+                    ArchError::Unsupported {
+                        file,
+                        line,
+                        kind: actual,
+                    } => {
+                        assert_eq!(
+                            actual, kind,
+                            "case {}: wrong refusal kind: {error:?}",
+                            case.name
+                        );
+                        assert!(!file.is_empty(), "case {}: empty refusal file", case.name);
+                        assert_ne!(*line, 0, "case {}: zero refusal line", case.name);
+                    }
+                    other => panic!(
+                        "case {} ({}): expected Unsupported, got {other:?}",
+                        case.name,
+                        edit_kind_name(case.kind)
+                    ),
+                },
                 Ok(report) => panic!(
                     "case {} ({}): expected refusal, got verdict: {report:?}",
                     case.name,

@@ -45,7 +45,7 @@ use std::path::{Path, PathBuf};
 use syn::spanned::Spanned;
 use syn::visit::Visit;
 
-use p11scope_archcheck::{ArchError, clean_path, macro_mentions_mod, read_source};
+use p11scope_archcheck::{ArchError, RefusalKind, clean_path, macro_mentions_mod, read_source};
 
 /// One tree node's logical module path, effective publicity and directory
 /// ownership.
@@ -288,12 +288,16 @@ struct ScannedFile {
     inlines: Vec<InlineDecl>,
 }
 
-fn unsupported(file: &Path, line: usize, kind: &str) -> ArchError {
+fn unsupported(file: &Path, line: usize, kind: RefusalKind) -> ArchError {
     ArchError::Unsupported {
         file: file.display().to_string(),
         line,
-        kind: kind.to_owned(),
+        kind,
     }
+}
+
+fn oracle_kind(kind: &str) -> RefusalKind {
+    RefusalKind::Oracle(kind.to_owned())
 }
 
 /// The single `#[path]` string value, refusing malformed uses: a `#[path]`
@@ -311,10 +315,18 @@ fn strict_path_attr(
             continue;
         }
         if inline {
-            return Err(unsupported(file, line, "#[path] on an inline module"));
+            return Err(unsupported(
+                file,
+                line,
+                oracle_kind("#[path] on an inline module"),
+            ));
         }
         if found.is_some() {
-            return Err(unsupported(file, line, "duplicated #[path] attribute"));
+            return Err(unsupported(
+                file,
+                line,
+                oracle_kind("duplicated #[path] attribute"),
+            ));
         }
         let value = match &attr.meta {
             syn::Meta::NameValue(named) => match &named.value {
@@ -327,10 +339,14 @@ fn strict_path_attr(
             _ => None,
         };
         let Some(value) = value else {
-            return Err(unsupported(file, line, "non-string #[path] value"));
+            return Err(unsupported(
+                file,
+                line,
+                oracle_kind("non-string #[path] value"),
+            ));
         };
         if value.is_empty() {
-            return Err(unsupported(file, line, "empty #[path] value"));
+            return Err(unsupported(file, line, oracle_kind("empty #[path] value")));
         }
         found = Some(value);
     }
@@ -365,7 +381,7 @@ fn scan_items(
                     return Err(unsupported(
                         file,
                         item_macro.span().start().line,
-                        "macro-generated module",
+                        oracle_kind("macro-generated module"),
                     ));
                 }
             }
@@ -434,7 +450,7 @@ impl<'ast> Visit<'ast> for BlockModCheck<'_> {
             self.error = Some(unsupported(
                 self.file,
                 node.span().start().line,
-                "module declaration outside module scope",
+                oracle_kind("module declaration outside module scope"),
             ));
         }
         syn::visit::visit_item_mod(self, node);
@@ -447,7 +463,7 @@ impl<'ast> Visit<'ast> for BlockModCheck<'_> {
             self.error = Some(unsupported(
                 self.file,
                 node.span().start().line,
-                "macro-generated module",
+                oracle_kind("macro-generated module"),
             ));
         }
         syn::visit::visit_macro(self, node);

@@ -19,6 +19,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use oracle::ModuleTree;
 use p11scope_archcheck::excerpt::stage_excerpt;
 use p11scope_archcheck::ra_tree::{display_key, load_source_dir};
+use p11scope_archcheck::{ArchError, RefusalKind};
 
 static COUNTER: AtomicU64 = AtomicU64::new(0);
 
@@ -240,10 +241,22 @@ fn radiff_new_answers_gap_shapes() {
     // `#[path]` on an inline module: the old tree refused; RA links.
     let root = stage_fixture("api_pathinline");
     let error = ModuleTree::for_crate(&root.join("src")).unwrap_err();
-    assert!(
-        error.to_string().contains("#[path] on an inline module"),
-        "unexpected old error: {error}"
-    );
+    match &error {
+        ArchError::Unsupported { file, line, kind } => {
+            assert_eq!(
+                kind,
+                &RefusalKind::Oracle("#[path] on an inline module".to_owned()),
+                "wrong old refusal kind: {error:?}"
+            );
+            assert_eq!(
+                file,
+                &root.join("src/lib.rs").display().to_string(),
+                "wrong old refusal file: {error:?}"
+            );
+            assert_eq!(*line, 6, "wrong old refusal line: {error:?}");
+        }
+        other => panic!("expected Unsupported, got {other:?}"),
+    }
     let loaded = load_source_dir(&root, &["src/lib.rs", "src/main.rs", "lib.rs", "main.rs"])
         .unwrap()
         .unwrap();

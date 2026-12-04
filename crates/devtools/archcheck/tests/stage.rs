@@ -479,7 +479,12 @@ fn stage_unresolvable_include_refuses() {
         "stage-test",
     )
     .unwrap_err();
-    assert_unsupported(&error, "unexpanded include", "sub/parent.rs", 2);
+    assert_unsupported(
+        &error,
+        p11scope_archcheck::RefusalKind::UnexpandedInclude,
+        "sub/parent.rs",
+        2,
+    );
 }
 
 #[test]
@@ -505,7 +510,12 @@ fn stage_missing_include_refuses() {
     // typed refusal.
     let dir = stage_side(&[("parent.rs", "mod m {\n    include!(\"nope.rs\");\n}\n")]);
     let error = stage_excerpt(&dir, &[PathBuf::from("parent.rs")], "stage-test").unwrap_err();
-    assert_unsupported(&error, "unexpanded include", "parent.rs", 2);
+    assert_unsupported(
+        &error,
+        p11scope_archcheck::RefusalKind::UnexpandedInclude,
+        "parent.rs",
+        2,
+    );
 }
 
 #[test]
@@ -522,19 +532,29 @@ fn stage_qualified_include_refuses() {
         "stage-test",
     )
     .unwrap_err();
-    assert_unsupported(&error, "unresolved include path", "parent.rs", 2);
+    assert_unsupported(
+        &error,
+        p11scope_archcheck::RefusalKind::UnresolvedIncludePath,
+        "parent.rs",
+        2,
+    );
 }
 
 /// A refusal is a typed record, not a message: exact variant, kind,
 /// file and line.
-fn assert_unsupported(error: &p11scope_archcheck::ArchError, kind: &str, file: &str, line: usize) {
+fn assert_unsupported(
+    error: &p11scope_archcheck::ArchError,
+    kind: p11scope_archcheck::RefusalKind,
+    file: &str,
+    line: usize,
+) {
     match error {
         p11scope_archcheck::ArchError::Unsupported {
             file: actual_file,
             line: actual_line,
             kind: actual_kind,
         } => {
-            assert_eq!(actual_kind, kind, "wrong refusal kind: {error:?}");
+            assert_eq!(actual_kind, &kind, "wrong refusal kind: {error:?}");
             assert_eq!(actual_file, file, "wrong refusal file: {error:?}");
             assert_eq!(*actual_line, line, "wrong refusal line: {error:?}");
         }
@@ -595,10 +615,13 @@ fn stage_reserved_name_refuses() {
     let dir = stage_side(&[("__archcheck_root.rs", "pub fn f() -> u32 {\n    1\n}\n")]);
     let error =
         stage_excerpt(&dir, &[PathBuf::from("__archcheck_root.rs")], "stage-test").unwrap_err();
-    assert!(
-        error.to_string().contains("reserved"),
-        "unexpected error: {error}"
-    );
+    match &error {
+        p11scope_archcheck::ArchError::Usage(message) => assert_eq!(
+            message, "excerpt: reserved file name: __archcheck_root.rs",
+            "unexpected usage error: {error:?}"
+        ),
+        other => panic!("expected Usage, got {other:?}"),
+    }
 }
 
 #[test]
@@ -619,4 +642,79 @@ fn stage_syntax_error_is_typed() {
         }
         other => panic!("expected Parse, got {other:?}"),
     }
+}
+
+#[test]
+fn stage_computed_include_stays_own_root() {
+    // A computed include path (`concat!`) has no literal, so no
+    // fragment mapping exists: the file homes only as its own root.
+    // (The api listing still expands it; see
+    // `ra_computed_include_expands`.)
+    let homes = homes_of(&[
+        (
+            "parent.rs",
+            "mod m {\n    include!(concat!(\"fr\", \"ag.rs\"));\n}\n",
+        ),
+        ("frag.rs", "pub fn ff() -> u32 {\n    1\n}\n"),
+    ]);
+    assert_eq!(
+        homes,
+        vec![
+            ("frag.rs".to_owned(), vec![vec!["frag_0".to_owned()]]),
+            ("parent.rs".to_owned(), vec![vec!["parent_1".to_owned()]]),
+        ],
+        "computed-include homes"
+    );
+}
+
+#[test]
+fn stage_qualified_unlisted_include_stays_lenient() {
+    // Narrow-list leniency applies to unresolved calls too: a
+    // qualified include of an existing but unlisted file is out of
+    // the compared scope, not an omission.
+    let dir = stage_side(&[
+        (
+            "parent.rs",
+            "mod m {\n    std::include!(\"helper.rs\");\n}\n",
+        ),
+        ("helper.rs", "pub fn helped() -> u32 {\n    1\n}\n"),
+    ]);
+    let tree = stage_excerpt(&dir, &[PathBuf::from("parent.rs")], "stage-test").unwrap();
+    assert_eq!(
+        tree.homes.get(&PathBuf::from("parent.rs")),
+        Some(&vec![vec!["parent_0".to_owned()]]),
+        "narrow-list homes"
+    );
+}
+
+#[test]
+fn stage_nested_declaration_in_edge_target_links() {
+    // Nested declarations inside an edge *target* link: the target
+    // owns its children from its own directory (path-loaded base),
+    // not from the stem rule.
+    let homes = homes_of(&[
+        ("parent.rs", "mod mid;\n"),
+        ("mid.rs", "mod inner {\n    mod leaf;\n}\n"),
+        ("leaf.rs", "pub fn f() -> u32 {\n    1\n}\n"),
+    ]);
+    assert_eq!(
+        homes,
+        vec![
+            (
+                "leaf.rs".to_owned(),
+                vec![vec![
+                    "parent_0".to_owned(),
+                    "mid".to_owned(),
+                    "inner".to_owned(),
+                    "leaf".to_owned(),
+                ]]
+            ),
+            (
+                "mid.rs".to_owned(),
+                vec![vec!["parent_0".to_owned(), "mid".to_owned()]]
+            ),
+            ("parent.rs".to_owned(), vec![vec!["parent_0".to_owned()]]),
+        ],
+        "nested-in-target homes"
+    );
 }

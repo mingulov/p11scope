@@ -327,6 +327,10 @@ pub struct EngineMethod {
     pub self_other: bool,
     /// A macro in the body mentions `self`.
     pub macro_self: bool,
+    /// A macro in the body names a `super`/`crate` path (macro
+    /// expansion is opaque; module-relative paths inside one are
+    /// not modelled).
+    pub macro_path: bool,
     /// Mentions of `Self` (the type would change meaning).
     pub mentions_self_ty: bool,
 }
@@ -411,6 +415,7 @@ pub(crate) fn collect_engine_methods(
                     self_calls: probe.self_calls,
                     self_other: probe.self_other,
                     macro_self: probe.macro_self,
+                    macro_path: probe.macro_path,
                     mentions_self_ty: probe.mentions_self_ty,
                 });
             }
@@ -451,6 +456,7 @@ struct SelfProbe {
     self_calls: BTreeSet<String>,
     self_other: bool,
     macro_self: bool,
+    macro_path: bool,
     mentions_self_ty: bool,
 }
 
@@ -472,6 +478,7 @@ impl SelfProbe {
             self_calls: BTreeSet::new(),
             self_other: false,
             macro_self: false,
+            macro_path: false,
             mentions_self_ty: false,
         };
         syn::visit::visit_block(&mut probe, &method.block);
@@ -493,8 +500,8 @@ impl SelfProbe {
 
 /// Complete traversal via `syn::visit::Visit`: no expression variant
 /// can be missed (ranges, unsafe and async blocks, break values and
-/// the rest are all visited). Macros stay opaque and are scanned
-/// textually instead.
+/// the rest are all visited). Macros stay opaque and their token
+/// trees are walked for `self`/`Self`/`super`/`crate` instead.
 impl<'ast> syn::visit::Visit<'ast> for SelfProbe {
     fn visit_expr_field(&mut self, node: &'ast syn::ExprField) {
         if is_self(&node.base) {
@@ -556,14 +563,50 @@ impl<'ast> syn::visit::Visit<'ast> for SelfProbe {
     }
 
     fn visit_macro(&mut self, node: &'ast syn::Macro) {
-        // Word scan, so `itself` in a string does not count.
-        if node
-            .tokens
-            .to_string()
-            .split(|char: char| !char.is_alphanumeric() && char != '_')
-            .any(|word| word == "self")
-        {
-            self.macro_self = true;
+        // Macro expansion is opaque: any `self`/`Self`/`super`/`crate`
+        // in the token trees fails the method, since expansion may
+        // bind or retype them. (The call path itself is module-stable
+        // under a same-file move and is not scanned.) Idents match
+        // exactly (raw-aware), so `itself` never counts; string
+        // contents are word-scanned as before, since a macro may
+        // read them.
+        flag_macro_tokens(&node.tokens, self);
+    }
+}
+
+/// Flag one ident of a macro call path or token tree.
+fn flag_macro_ident(ident: &proc_macro2::Ident, probe: &mut SelfProbe) {
+    let name = ident.to_string();
+    let name = name.strip_prefix("r#").unwrap_or(&name);
+    match name {
+        "self" => probe.macro_self = true,
+        "Self" => probe.mentions_self_ty = true,
+        "super" | "crate" => probe.macro_path = true,
+        _ => {}
+    }
+}
+
+/// Recurse macro token trees, flagging idents and scanning string
+/// contents word-wise (a macro may interpret strings).
+fn flag_macro_tokens(tokens: &proc_macro2::TokenStream, probe: &mut SelfProbe) {
+    for tree in tokens.clone() {
+        match tree {
+            proc_macro2::TokenTree::Group(group) => flag_macro_tokens(&group.stream(), probe),
+            proc_macro2::TokenTree::Ident(ident) => flag_macro_ident(&ident, probe),
+            proc_macro2::TokenTree::Literal(literal) => {
+                for word in literal
+                    .to_string()
+                    .split(|char: char| !char.is_alphanumeric() && char != '_')
+                {
+                    match word {
+                        "self" => probe.macro_self = true,
+                        "Self" => probe.mentions_self_ty = true,
+                        "super" | "crate" => probe.macro_path = true,
+                        _ => {}
+                    }
+                }
+            }
+            proc_macro2::TokenTree::Punct(_) => {}
         }
     }
 }
@@ -627,6 +670,8 @@ pub(crate) enum ShapeRefusal {
     SelfTy,
     /// A macro mentions `self` (unmodelled).
     MacroSelf,
+    /// A macro names a `super`/`crate` path (unmodelled expansion).
+    MacroPath,
     /// Bare or otherwise unmodelled `self` use.
     BareOther,
 }
@@ -644,6 +689,7 @@ impl ShapeRefusal {
             }
             ShapeRefusal::SelfTy => "mentions Self",
             ShapeRefusal::MacroSelf => "a macro mentions self",
+            ShapeRefusal::MacroPath => "a macro names a super or crate path",
             ShapeRefusal::BareOther => "unmodelled self use",
         }
     }
@@ -669,6 +715,9 @@ pub(crate) fn check_method_shapes(
     }
     if method.macro_self {
         return Err(ShapeRefusal::MacroSelf);
+    }
+    if method.macro_path {
+        return Err(ShapeRefusal::MacroPath);
     }
     if method.self_other {
         return Err(ShapeRefusal::BareOther);

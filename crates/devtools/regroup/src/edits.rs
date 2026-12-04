@@ -919,6 +919,8 @@ mod tests {
         // `.tap` extends the word; bare `ta` lacks the dot.
         for line in [
             "    /* tap here for details */",
+            "    x.tap(a); /* note */",
+            "    x.ta_x; /* note */",
             "    let ta = retain(x);",
             "    note(\"tasty\")",
             "",

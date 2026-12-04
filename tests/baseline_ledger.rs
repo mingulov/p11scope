@@ -2314,8 +2314,10 @@ fn bpf_mutations(object_name: &str, blob: &[u8]) -> Vec<(String, Vec<(usize, u8)
     if let Some((off, _)) = range_of("maps") {
         push_flip(&mut mutations, "map spec byte", off as usize + 1);
     }
-    // Review-exact mutants (offsets and values pinned: a toolchain
-    // layout shift fails loudly here, never silently elsewhere).
+    // Review-exact mutants (values pinned, offsets derived per
+    // build: absolute offsets shift with path lengths across
+    // checkouts, so only semantic values pin; a real value shift
+    // still fails loudly here).
     let old_type = u16::from_le_bytes(blob[0x10..0x12].try_into().expect("e_type"));
     assert_eq!(old_type, 1, "{object_name}: e_type no longer ET_REL");
     push_u16(&mut mutations, "elf-header-type", 0x10, 2);
@@ -2330,7 +2332,6 @@ fn bpf_mutations(object_name: &str, blob: &[u8]) -> Vec<(String, Vec<(usize, u8)
     let shoff = u64le(object_name, blob, 40) as usize;
     let entsize = u16le(object_name, blob, 58) as usize;
     let flags_at = shoff + text_index * entsize + 8;
-    assert_eq!(flags_at, 0x15dab0, "{object_name}: .text flags moved");
     assert_eq!(blob[flags_at], 0x6, "{object_name}: .text flags byte moved");
     mutations.push(("text-section-write-flag".to_owned(), vec![(flags_at, 0x7)]));
     let (ext_off, _) =
@@ -2346,7 +2347,6 @@ fn bpf_mutations(object_name: &str, blob: &[u8]) -> Vec<(String, Vec<(usize, u8)
     // First record's type-id low byte: region record size (4) plus
     // first section framing (8) plus insn_off (4).
     let type_at = ext_off + ext_hdr + func_off + 12 + 4;
-    assert_eq!(type_at, 0xc6904, "{object_name}: func type-id byte moved");
     assert_eq!(
         blob[type_at], 0x87,
         "{object_name}: func type-id value moved"
@@ -2355,7 +2355,6 @@ fn bpf_mutations(object_name: &str, blob: &[u8]) -> Vec<(String, Vec<(usize, u8)
     let (rel_off, _) =
         section_file_range(object_name, &file, ".rel.BTF").expect(".rel.BTF section");
     let sym_at = rel_off + 12;
-    assert_eq!(sym_at, 0x12f2c4, "{object_name}: .rel.BTF sym byte moved");
     let old_sym = u32::from_le_bytes(blob[sym_at..sym_at + 4].try_into().expect("sym"));
     assert_eq!(old_sym, 85, "{object_name}: .rel.BTF sym value moved");
     push_u32(&mut mutations, "rel-btf-symbol-target", sym_at, 84);

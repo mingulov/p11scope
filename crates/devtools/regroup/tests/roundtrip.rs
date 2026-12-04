@@ -111,3 +111,83 @@ fn round_trip() {
     );
     trees_equal(&base, &reference);
 }
+
+const LIFT_ENGINE: &str = "//! SPDX-License-Identifier: GPL-3.0-or-later\n//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>\npub struct Engine {\n    keep: u32,\n    trace: TraceState,\n}\nimpl Engine {\n    fn empty() -> Self {\n        Self {\n            keep: 0,\n            trace: TraceState {\n                ta: 1,\n            },\n        }\n    }\n    fn bump(&mut self) -> u32 {\n        self.trace.ta + 1\n    }\n    fn fetch(\n        &self,\n        deep: bool,\n    ) -> u32 {\n        self.trace.ta + deep as u32\n    }\n}\n\npub(super) struct TraceState {\n    pub(super) ta: u32,\n}\n";
+const LIFT_USER: &str = "//! SPDX-License-Identifier: GPL-3.0-or-later\n//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>\nuse crate::engine::Engine;\npub fn run(engine: &mut Engine) -> u32 {\n    engine.bump() + engine.fetch(true)\n}\n";
+
+#[test]
+fn round_trip_lift() {
+    // Post-apply base: two methods (single-line and multi-line
+    // receivers) lift forward, then the inverse restores the tree
+    // byte for byte. The receivers must survive untouched: the
+    // inverse freezes signatures and only un-shortens bodies.
+    let base = fixture_tree(
+        "roundtrip-lift-base",
+        &[
+            (
+                "spec.toml",
+                &spec_text("trace", "TraceState", "src/engine.rs", &["ta"]),
+            ),
+            ("src/engine.rs", LIFT_ENGINE),
+            ("src/user.rs", LIFT_USER),
+        ],
+    );
+    let reference = test_root().join("roundtrip-lift-ref");
+    copy_tree(&base, &reference);
+    let (start, end, line, col) = locate(LIFT_USER, "bump", 0);
+    let (start2, end2, line2, col2) = locate(LIFT_USER, "fetch", 0);
+    let call1 = format!(
+        "{}\n{}\n",
+        compiler_message(
+            Some("E0599"),
+            "error",
+            "no method named `bump` found for struct `Engine` in the current scope",
+            vec![primary_span("src/user.rs", start, end, line, col)],
+        ),
+        compiler_message(
+            Some("E0599"),
+            "error",
+            "no method named `fetch` found for struct `Engine` in the current scope",
+            vec![primary_span("src/user.rs", start2, end2, line2, col2)],
+        ),
+    );
+    let cargo = fake_cargo("roundtrip-lift", &[call1, String::new()]);
+    let forward = p11scope_regroup::lift::lift(
+        &base.join("spec.toml"),
+        &base,
+        &[],
+        &one_config(),
+        &cargo,
+        false,
+        None,
+    )
+    .expect("lift runs");
+    assert!(
+        forward.ok,
+        "forward: {}",
+        serde_json::to_string_pretty(&forward.records).expect("json")
+    );
+    let proof = p11scope_regroup::verify::verify(&base.join("spec.toml"), &reference, &base, &[])
+        .expect("verify runs");
+    assert!(
+        proof.ok,
+        "forward proof: {}",
+        serde_json::to_string_pretty(&proof.records).expect("json")
+    );
+    let backward = p11scope_regroup::lift::lift(
+        &base.join("spec.toml"),
+        &base,
+        &[],
+        &one_config(),
+        &[],
+        true,
+        Some(reference.as_path()),
+    )
+    .expect("inverse runs");
+    assert!(
+        backward.ok,
+        "inverse: {}",
+        serde_json::to_string_pretty(&backward.records).expect("json")
+    );
+    trees_equal(&base, &reference);
+}

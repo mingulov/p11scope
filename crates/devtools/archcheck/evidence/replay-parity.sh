@@ -26,7 +26,7 @@ set -euo pipefail
 
 OLD_SHA="a5ba8015a"
 TREE_SHA="810cadbdb"
-EXPECTED_HEAD="REPLACE-WITH-FIX1-CODE-TIP"
+EXPECTED_HEAD="32d06dfef12555ecd4f5c774ddc2c24350695e09"
 
 ROOT="$(cd "$(dirname "$0")/../../../.." && pwd)"
 EVIDENCE="$ROOT/crates/devtools/archcheck/evidence"

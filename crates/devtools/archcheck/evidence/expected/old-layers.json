@@ -1,0 +1,1366 @@
+{
+  "edges": [
+    {
+      "count": 17,
+      "from_layer": "low",
+      "from_module": "app_hint",
+      "sample": "app_hint.rs:800",
+      "to_layer": "high",
+      "to_module": "process"
+    },
+    {
+      "count": 63,
+      "from_layer": "low",
+      "from_module": "attach",
+      "sample": "attach.rs:4313",
+      "to_layer": "high",
+      "to_module": "kinds"
+    },
+    {
+      "count": 9,
+      "from_layer": "low",
+      "from_module": "attach",
+      "sample": "attach.rs:27217",
+      "to_layer": "high",
+      "to_module": "manifest_input"
+    },
+    {
+      "count": 35,
+      "from_layer": "low",
+      "from_module": "attach",
+      "sample": "attach.rs:16011",
+      "to_layer": "high",
+      "to_module": "metrics"
+    },
+    {
+      "count": 12,
+      "from_layer": "low",
+      "from_module": "attach",
+      "sample": "attach/detailed_identity.rs:1613",
+      "to_layer": "high",
+      "to_module": "pidns"
+    },
+    {
+      "count": 103,
+      "from_layer": "low",
+      "from_module": "attach",
+      "sample": "attach.rs:10",
+      "to_layer": "high",
+      "to_module": "plan"
+    },
+    {
+      "count": 165,
+      "from_layer": "low",
+      "from_module": "attach",
+      "sample": "attach.rs:1770",
+      "to_layer": "high",
+      "to_module": "process"
+    },
+    {
+      "count": 9,
+      "from_layer": "low",
+      "from_module": "attach",
+      "sample": "attach.rs:2377",
+      "to_layer": "high",
+      "to_module": "render"
+    },
+    {
+      "count": 4,
+      "from_layer": "low",
+      "from_module": "attach",
+      "sample": "attach.rs:12020",
+      "to_layer": "high",
+      "to_module": "ring_accounting"
+    },
+    {
+      "count": 34,
+      "from_layer": "low",
+      "from_module": "attach",
+      "sample": "attach.rs:11",
+      "to_layer": "high",
+      "to_module": "run"
+    },
+    {
+      "count": 36,
+      "from_layer": "low",
+      "from_module": "attach",
+      "sample": "attach.rs:647",
+      "to_layer": "high",
+      "to_module": "scope"
+    },
+    {
+      "count": 70,
+      "from_layer": "low",
+      "from_module": "attach",
+      "sample": "attach.rs:123",
+      "to_layer": "high",
+      "to_module": "semantic_capture"
+    },
+    {
+      "count": 9,
+      "from_layer": "low",
+      "from_module": "attach",
+      "sample": "attach/detailed_identity.rs:9",
+      "to_layer": "high",
+      "to_module": "semantics"
+    },
+    {
+      "count": 53,
+      "from_layer": "low",
+      "from_module": "attach",
+      "sample": "attach.rs:10838",
+      "to_layer": "high",
+      "to_module": "semantics_edge"
+    },
+    {
+      "count": 28,
+      "from_layer": "low",
+      "from_module": "attach",
+      "sample": "attach.rs:3566",
+      "to_layer": "high",
+      "to_module": "semantics_objects"
+    },
+    {
+      "count": 1,
+      "from_layer": "low",
+      "from_module": "attach",
+      "sample": "attach.rs:8721",
+      "to_layer": "high",
+      "to_module": "shapes"
+    },
+    {
+      "count": 9,
+      "from_layer": "low",
+      "from_module": "attach",
+      "sample": "attach.rs:11338",
+      "to_layer": "high",
+      "to_module": "sink"
+    },
+    {
+      "count": 14,
+      "from_layer": "low",
+      "from_module": "attach",
+      "sample": "attach/image_query.rs:1669",
+      "to_layer": "high",
+      "to_module": "test_alloc"
+    },
+    {
+      "count": 6,
+      "from_layer": "low",
+      "from_module": "attach",
+      "sample": "attach.rs:16361",
+      "to_layer": "high",
+      "to_module": "test_support"
+    },
+    {
+      "count": 1,
+      "from_layer": "low",
+      "from_module": "attach",
+      "sample": "inventory/semantics_tests.rs:10545",
+      "to_layer": "high",
+      "to_module": "timing"
+    },
+    {
+      "count": 5,
+      "from_layer": "low",
+      "from_module": "attach",
+      "sample": "attach.rs:23192",
+      "to_layer": "high",
+      "to_module": "trace"
+    },
+    {
+      "count": 3,
+      "from_layer": "low",
+      "from_module": "attach",
+      "sample": "inventory/semantics_tests.rs:9091",
+      "to_layer": "high",
+      "to_module": "trace_identity"
+    },
+    {
+      "count": 34,
+      "from_layer": "low",
+      "from_module": "attach",
+      "sample": "attach.rs:1847",
+      "to_layer": "high",
+      "to_module": "uretprobe_hazard"
+    },
+    {
+      "count": 5,
+      "from_layer": "low",
+      "from_module": "attach",
+      "sample": "attach/multi_host.rs:170",
+      "to_layer": "high",
+      "to_module": "userns"
+    },
+    {
+      "count": 8,
+      "from_layer": "low",
+      "from_module": "caller_metadata",
+      "sample": "caller_metadata/runtime.rs:194",
+      "to_layer": "high",
+      "to_module": "memory_counters"
+    },
+    {
+      "count": 2,
+      "from_layer": "low",
+      "from_module": "caller_metadata",
+      "sample": "caller_metadata/runtime/job.rs:14",
+      "to_layer": "high",
+      "to_module": "process"
+    },
+    {
+      "count": 1,
+      "from_layer": "low",
+      "from_module": "capacity",
+      "sample": "capacity.rs:465",
+      "to_layer": "high",
+      "to_module": "process"
+    },
+    {
+      "count": 2,
+      "from_layer": "low",
+      "from_module": "capacity",
+      "sample": "capacity.rs:470",
+      "to_layer": "high",
+      "to_module": "semantics"
+    },
+    {
+      "count": 1,
+      "from_layer": "low",
+      "from_module": "caps",
+      "sample": "caps.rs:225",
+      "to_layer": "high",
+      "to_module": "userns"
+    },
+    {
+      "count": 2,
+      "from_layer": "low",
+      "from_module": "cgroup_stop_acceptance",
+      "sample": "cgroup_stop_acceptance.rs:9",
+      "to_layer": "high",
+      "to_module": "scope"
+    },
+    {
+      "count": 2,
+      "from_layer": "low",
+      "from_module": "cli",
+      "sample": "cli.rs:7424",
+      "to_layer": "high",
+      "to_module": "manifest_input"
+    },
+    {
+      "count": 4,
+      "from_layer": "low",
+      "from_module": "cli",
+      "sample": "cli.rs:1628",
+      "to_layer": "high",
+      "to_module": "output"
+    },
+    {
+      "count": 3,
+      "from_layer": "low",
+      "from_module": "cli",
+      "sample": "cli.rs:1068",
+      "to_layer": "high",
+      "to_module": "render"
+    },
+    {
+      "count": 2,
+      "from_layer": "low",
+      "from_module": "cli",
+      "sample": "cli.rs:761",
+      "to_layer": "high",
+      "to_module": "run"
+    },
+    {
+      "count": 40,
+      "from_layer": "low",
+      "from_module": "discovery",
+      "sample": "discovery/caller_registry/instance_input.rs:1421",
+      "to_layer": "high",
+      "to_module": "kinds"
+    },
+    {
+      "count": 36,
+      "from_layer": "low",
+      "from_module": "discovery",
+      "sample": "discovery/engine.rs:64",
+      "to_layer": "high",
+      "to_module": "manifest_input"
+    },
+    {
+      "count": 1,
+      "from_layer": "low",
+      "from_module": "discovery",
+      "sample": "discovery/caller_registry/instance_input.rs:5803",
+      "to_layer": "high",
+      "to_module": "mechanism_names"
+    },
+    {
+      "count": 48,
+      "from_layer": "low",
+      "from_module": "discovery",
+      "sample": "discovery/caller_registry.rs:1271",
+      "to_layer": "high",
+      "to_module": "memory_counters"
+    },
+    {
+      "count": 34,
+      "from_layer": "low",
+      "from_module": "discovery",
+      "sample": "discovery/engine.rs:46654",
+      "to_layer": "high",
+      "to_module": "metrics"
+    },
+    {
+      "count": 3,
+      "from_layer": "low",
+      "from_module": "discovery",
+      "sample": "discovery/engine.rs:65",
+      "to_layer": "high",
+      "to_module": "observer_fatal"
+    },
+    {
+      "count": 52,
+      "from_layer": "low",
+      "from_module": "discovery",
+      "sample": "discovery/caller_registry.rs:601",
+      "to_layer": "high",
+      "to_module": "pidns"
+    },
+    {
+      "count": 265,
+      "from_layer": "low",
+      "from_module": "discovery",
+      "sample": "discovery/async_global_tests.rs:1518",
+      "to_layer": "high",
+      "to_module": "plan"
+    },
+    {
+      "count": 74,
+      "from_layer": "low",
+      "from_module": "discovery",
+      "sample": "discovery/carried_fix3_tests.rs:3036",
+      "to_layer": "high",
+      "to_module": "prearm_module"
+    },
+    {
+      "count": 663,
+      "from_layer": "low",
+      "from_module": "discovery",
+      "sample": "discovery/caller_registry.rs:35",
+      "to_layer": "high",
+      "to_module": "process"
+    },
+    {
+      "count": 4,
+      "from_layer": "low",
+      "from_module": "discovery",
+      "sample": "discovery/engine.rs:10643",
+      "to_layer": "high",
+      "to_module": "process_access"
+    },
+    {
+      "count": 308,
+      "from_layer": "low",
+      "from_module": "discovery",
+      "sample": "discovery/async_global_tests.rs:1554",
+      "to_layer": "high",
+      "to_module": "render"
+    },
+    {
+      "count": 23,
+      "from_layer": "low",
+      "from_module": "discovery",
+      "sample": "discovery/engine.rs:1066",
+      "to_layer": "high",
+      "to_module": "ring_accounting"
+    },
+    {
+      "count": 107,
+      "from_layer": "low",
+      "from_module": "discovery",
+      "sample": "discovery/async_global_tests.rs:865",
+      "to_layer": "high",
+      "to_module": "run"
+    },
+    {
+      "count": 151,
+      "from_layer": "low",
+      "from_module": "discovery",
+      "sample": "discovery/async_global_tests.rs:1334",
+      "to_layer": "high",
+      "to_module": "scope"
+    },
+    {
+      "count": 98,
+      "from_layer": "low",
+      "from_module": "discovery",
+      "sample": "discovery/caller_registry/instance_input.rs:17",
+      "to_layer": "high",
+      "to_module": "semantic_capture"
+    },
+    {
+      "count": 4,
+      "from_layer": "low",
+      "from_module": "discovery",
+      "sample": "discovery/engine_tests.rs:43",
+      "to_layer": "high",
+      "to_module": "semantics"
+    },
+    {
+      "count": 139,
+      "from_layer": "low",
+      "from_module": "discovery",
+      "sample": "discovery/caller_registry.rs:42",
+      "to_layer": "high",
+      "to_module": "semantics_edge"
+    },
+    {
+      "count": 45,
+      "from_layer": "low",
+      "from_module": "discovery",
+      "sample": "discovery/caller_registry.rs:4807",
+      "to_layer": "high",
+      "to_module": "semantics_key_use"
+    },
+    {
+      "count": 214,
+      "from_layer": "low",
+      "from_module": "discovery",
+      "sample": "discovery/caller_registry.rs:47",
+      "to_layer": "high",
+      "to_module": "semantics_objects"
+    },
+    {
+      "count": 7,
+      "from_layer": "low",
+      "from_module": "discovery",
+      "sample": "discovery/engine.rs:27319",
+      "to_layer": "high",
+      "to_module": "sink"
+    },
+    {
+      "count": 57,
+      "from_layer": "low",
+      "from_module": "discovery",
+      "sample": "discovery/caller_registry.rs:10269",
+      "to_layer": "high",
+      "to_module": "test_alloc"
+    },
+    {
+      "count": 86,
+      "from_layer": "low",
+      "from_module": "discovery",
+      "sample": "discovery/caller_registry.rs:9766",
+      "to_layer": "high",
+      "to_module": "test_support"
+    },
+    {
+      "count": 100,
+      "from_layer": "low",
+      "from_module": "discovery",
+      "sample": "discovery/cold_view_tests.rs:62",
+      "to_layer": "high",
+      "to_module": "timing"
+    },
+    {
+      "count": 1,
+      "from_layer": "low",
+      "from_module": "discovery",
+      "sample": "discovery/engine_tests.rs:43",
+      "to_layer": "high",
+      "to_module": "trace"
+    },
+    {
+      "count": 1,
+      "from_layer": "low",
+      "from_module": "discovery",
+      "sample": "discovery/trace_system_seed_tests.rs:17",
+      "to_layer": "high",
+      "to_module": "trace_identity"
+    },
+    {
+      "count": 2,
+      "from_layer": "low",
+      "from_module": "discovery",
+      "sample": "discovery/engine.rs:482",
+      "to_layer": "high",
+      "to_module": "uretprobe_hazard"
+    },
+    {
+      "count": 12,
+      "from_layer": "low",
+      "from_module": "doctor",
+      "sample": "doctor.rs:205",
+      "to_layer": "high",
+      "to_module": "pidns"
+    },
+    {
+      "count": 2,
+      "from_layer": "low",
+      "from_module": "doctor",
+      "sample": "doctor.rs:1542",
+      "to_layer": "high",
+      "to_module": "process"
+    },
+    {
+      "count": 3,
+      "from_layer": "low",
+      "from_module": "doctor",
+      "sample": "doctor.rs:989",
+      "to_layer": "high",
+      "to_module": "process_access"
+    },
+    {
+      "count": 5,
+      "from_layer": "low",
+      "from_module": "doctor",
+      "sample": "doctor.rs:129",
+      "to_layer": "high",
+      "to_module": "render"
+    },
+    {
+      "count": 2,
+      "from_layer": "low",
+      "from_module": "doctor",
+      "sample": "doctor.rs:432",
+      "to_layer": "high",
+      "to_module": "scope"
+    },
+    {
+      "count": 1,
+      "from_layer": "low",
+      "from_module": "doctor",
+      "sample": "doctor.rs:2650",
+      "to_layer": "high",
+      "to_module": "sink"
+    },
+    {
+      "count": 9,
+      "from_layer": "low",
+      "from_module": "doctor",
+      "sample": "doctor.rs:730",
+      "to_layer": "high",
+      "to_module": "uretprobe_hazard"
+    },
+    {
+      "count": 20,
+      "from_layer": "low",
+      "from_module": "doctor",
+      "sample": "doctor.rs:206",
+      "to_layer": "high",
+      "to_module": "userns"
+    },
+    {
+      "count": 1,
+      "from_layer": "low",
+      "from_module": "events",
+      "sample": "events.rs:3543",
+      "to_layer": "high",
+      "to_module": "plan"
+    },
+    {
+      "count": 5,
+      "from_layer": "low",
+      "from_module": "events",
+      "sample": "events.rs:3542",
+      "to_layer": "high",
+      "to_module": "process"
+    },
+    {
+      "count": 14,
+      "from_layer": "low",
+      "from_module": "events",
+      "sample": "events.rs:855",
+      "to_layer": "high",
+      "to_module": "run"
+    },
+    {
+      "count": 1,
+      "from_layer": "low",
+      "from_module": "events",
+      "sample": "events.rs:3544",
+      "to_layer": "high",
+      "to_module": "semantics"
+    },
+    {
+      "count": 1,
+      "from_layer": "low",
+      "from_module": "events",
+      "sample": "events.rs:4274",
+      "to_layer": "high",
+      "to_module": "semantics_edge"
+    },
+    {
+      "count": 22,
+      "from_layer": "low",
+      "from_module": "events",
+      "sample": "events.rs:200",
+      "to_layer": "high",
+      "to_module": "semantics_objects"
+    },
+    {
+      "count": 1,
+      "from_layer": "low",
+      "from_module": "events",
+      "sample": "events.rs:3532",
+      "to_layer": "high",
+      "to_module": "test_support"
+    },
+    {
+      "count": 3,
+      "from_layer": "low",
+      "from_module": "events",
+      "sample": "events/runtime_tests.rs:152",
+      "to_layer": "high",
+      "to_module": "uretprobe_hazard"
+    },
+    {
+      "count": 4,
+      "from_layer": "low",
+      "from_module": "fanotify",
+      "sample": "fanotify.rs:12",
+      "to_layer": "high",
+      "to_module": "process"
+    },
+    {
+      "count": 3,
+      "from_layer": "low",
+      "from_module": "fanotify",
+      "sample": "fanotify.rs:1137",
+      "to_layer": "high",
+      "to_module": "run"
+    },
+    {
+      "count": 6,
+      "from_layer": "low",
+      "from_module": "fd_budget",
+      "sample": "fd_budget.rs:594",
+      "to_layer": "high",
+      "to_module": "test_support"
+    },
+    {
+      "count": 1,
+      "from_layer": "low",
+      "from_module": "first_use_probe",
+      "sample": "first_use_probe.rs:435",
+      "to_layer": "high",
+      "to_module": "plan"
+    },
+    {
+      "count": 3,
+      "from_layer": "low",
+      "from_module": "first_use_probe",
+      "sample": "first_use_probe.rs:16",
+      "to_layer": "high",
+      "to_module": "process"
+    },
+    {
+      "count": 1,
+      "from_layer": "low",
+      "from_module": "first_use_probe",
+      "sample": "first_use_probe/native.rs:119",
+      "to_layer": "high",
+      "to_module": "run"
+    },
+    {
+      "count": 2,
+      "from_layer": "low",
+      "from_module": "fixture_guard",
+      "sample": "fixture_guard.rs:128",
+      "to_layer": "high",
+      "to_module": "process"
+    },
+    {
+      "count": 6,
+      "from_layer": "low",
+      "from_module": "history",
+      "sample": "history.rs:199",
+      "to_layer": "high",
+      "to_module": "memory_counters"
+    },
+    {
+      "count": 1,
+      "from_layer": "low",
+      "from_module": "history",
+      "sample": "history.rs:4",
+      "to_layer": "high",
+      "to_module": "semantics"
+    },
+    {
+      "count": 13,
+      "from_layer": "low",
+      "from_module": "inspect",
+      "sample": "inspect.rs:22",
+      "to_layer": "high",
+      "to_module": "process"
+    },
+    {
+      "count": 17,
+      "from_layer": "low",
+      "from_module": "inspect",
+      "sample": "inspect.rs:92",
+      "to_layer": "high",
+      "to_module": "render"
+    },
+    {
+      "count": 4,
+      "from_layer": "low",
+      "from_module": "inspect_identity",
+      "sample": "inspect_identity.rs:6",
+      "to_layer": "high",
+      "to_module": "process"
+    },
+    {
+      "count": 3,
+      "from_layer": "low",
+      "from_module": "inspect_identity",
+      "sample": "inspect_identity.rs:183",
+      "to_layer": "high",
+      "to_module": "render"
+    },
+    {
+      "count": 4,
+      "from_layer": "low",
+      "from_module": "inspect_system",
+      "sample": "inspect_system.rs:2257",
+      "to_layer": "high",
+      "to_module": "manifest_input"
+    },
+    {
+      "count": 6,
+      "from_layer": "low",
+      "from_module": "inspect_system",
+      "sample": "inspect_system.rs:3736",
+      "to_layer": "high",
+      "to_module": "pidns"
+    },
+    {
+      "count": 32,
+      "from_layer": "low",
+      "from_module": "inspect_system",
+      "sample": "inspect_system.rs:62",
+      "to_layer": "high",
+      "to_module": "plan"
+    },
+    {
+      "count": 19,
+      "from_layer": "low",
+      "from_module": "inspect_system",
+      "sample": "inspect_system.rs:63",
+      "to_layer": "high",
+      "to_module": "process"
+    },
+    {
+      "count": 8,
+      "from_layer": "low",
+      "from_module": "inspect_system",
+      "sample": "inspect_system.rs:780",
+      "to_layer": "high",
+      "to_module": "process_access"
+    },
+    {
+      "count": 24,
+      "from_layer": "low",
+      "from_module": "inspect_system",
+      "sample": "inspect_system.rs:3744",
+      "to_layer": "high",
+      "to_module": "render"
+    },
+    {
+      "count": 17,
+      "from_layer": "low",
+      "from_module": "inspect_system",
+      "sample": "inspect_system/inventory_cgroup.rs:9",
+      "to_layer": "high",
+      "to_module": "scope"
+    },
+    {
+      "count": 1,
+      "from_layer": "low",
+      "from_module": "inspect_system",
+      "sample": "inspect_system.rs:938",
+      "to_layer": "high",
+      "to_module": "sink"
+    },
+    {
+      "count": 2,
+      "from_layer": "low",
+      "from_module": "inspect_system",
+      "sample": "inspect_system.rs:64",
+      "to_layer": "high",
+      "to_module": "timing"
+    },
+    {
+      "count": 16,
+      "from_layer": "low",
+      "from_module": "inventory",
+      "sample": "inventory/cgroup_runtime_tests.rs:874",
+      "to_layer": "high",
+      "to_module": "kinds"
+    },
+    {
+      "count": 7,
+      "from_layer": "low",
+      "from_module": "inventory",
+      "sample": "inventory/joint_stop_races_privileged_tests.rs:353",
+      "to_layer": "high",
+      "to_module": "manifest_input"
+    },
+    {
+      "count": 1,
+      "from_layer": "low",
+      "from_module": "inventory",
+      "sample": "inventory/mod.rs:11631",
+      "to_layer": "high",
+      "to_module": "mechanism_names"
+    },
+    {
+      "count": 17,
+      "from_layer": "low",
+      "from_module": "inventory",
+      "sample": "inventory/diagnostics_runtime_tests.rs:123",
+      "to_layer": "high",
+      "to_module": "output"
+    },
+    {
+      "count": 35,
+      "from_layer": "low",
+      "from_module": "inventory",
+      "sample": "inventory/cgroup_runtime_tests.rs:2343",
+      "to_layer": "high",
+      "to_module": "pidns"
+    },
+    {
+      "count": 21,
+      "from_layer": "low",
+      "from_module": "inventory",
+      "sample": "inventory/cgroup_runtime_tests.rs:872",
+      "to_layer": "high",
+      "to_module": "plan"
+    },
+    {
+      "count": 13,
+      "from_layer": "low",
+      "from_module": "inventory",
+      "sample": "inventory/joint_cells_tests.rs:227",
+      "to_layer": "high",
+      "to_module": "process"
+    },
+    {
+      "count": 56,
+      "from_layer": "low",
+      "from_module": "inventory",
+      "sample": "inventory/mod.rs:387",
+      "to_layer": "high",
+      "to_module": "render"
+    },
+    {
+      "count": 9,
+      "from_layer": "low",
+      "from_module": "inventory",
+      "sample": "inventory/mod.rs:2267",
+      "to_layer": "high",
+      "to_module": "run"
+    },
+    {
+      "count": 49,
+      "from_layer": "low",
+      "from_module": "inventory",
+      "sample": "inventory/cgroup_runtime_tests.rs:9",
+      "to_layer": "high",
+      "to_module": "scope"
+    },
+    {
+      "count": 27,
+      "from_layer": "low",
+      "from_module": "inventory",
+      "sample": "inventory/joint_stop_races_privileged_tests.rs:731",
+      "to_layer": "high",
+      "to_module": "semantic_capture"
+    },
+    {
+      "count": 7,
+      "from_layer": "low",
+      "from_module": "inventory",
+      "sample": "inventory/mod.rs:11641",
+      "to_layer": "high",
+      "to_module": "semantics_edge"
+    },
+    {
+      "count": 4,
+      "from_layer": "low",
+      "from_module": "inventory",
+      "sample": "inventory/joint_stop_races_privileged_tests.rs:834",
+      "to_layer": "high",
+      "to_module": "semantics_key_use"
+    },
+    {
+      "count": 11,
+      "from_layer": "low",
+      "from_module": "inventory",
+      "sample": "inventory/joint_stop_races_privileged_tests.rs:4897",
+      "to_layer": "high",
+      "to_module": "semantics_objects"
+    },
+    {
+      "count": 9,
+      "from_layer": "low",
+      "from_module": "inventory",
+      "sample": "inventory/mod.rs:561",
+      "to_layer": "high",
+      "to_module": "sink"
+    },
+    {
+      "count": 1,
+      "from_layer": "low",
+      "from_module": "inventory",
+      "sample": "inventory/mod.rs:18159",
+      "to_layer": "high",
+      "to_module": "test_alloc"
+    },
+    {
+      "count": 25,
+      "from_layer": "low",
+      "from_module": "inventory",
+      "sample": "inventory/edge_stream_tests.rs:75",
+      "to_layer": "high",
+      "to_module": "timing"
+    },
+    {
+      "count": 2,
+      "from_layer": "low",
+      "from_module": "inventory",
+      "sample": "inventory/mod.rs:9297",
+      "to_layer": "high",
+      "to_module": "userns"
+    },
+    {
+      "count": 2,
+      "from_layer": "low",
+      "from_module": "inventory_capture",
+      "sample": "inventory/capture_tests.rs:6179",
+      "to_layer": "high",
+      "to_module": "output"
+    },
+    {
+      "count": 2,
+      "from_layer": "low",
+      "from_module": "inventory_capture",
+      "sample": "inventory/capture_tests.rs:24",
+      "to_layer": "high",
+      "to_module": "plan"
+    },
+    {
+      "count": 10,
+      "from_layer": "low",
+      "from_module": "inventory_capture",
+      "sample": "inventory/capture.rs:67",
+      "to_layer": "high",
+      "to_module": "process"
+    },
+    {
+      "count": 13,
+      "from_layer": "low",
+      "from_module": "inventory_capture",
+      "sample": "inventory/capture.rs:68",
+      "to_layer": "high",
+      "to_module": "scope"
+    },
+    {
+      "count": 4,
+      "from_layer": "low",
+      "from_module": "inventory_capture",
+      "sample": "inventory/capture.rs:498",
+      "to_layer": "high",
+      "to_module": "semantics_edge"
+    },
+    {
+      "count": 2,
+      "from_layer": "low",
+      "from_module": "inventory_capture",
+      "sample": "inventory/capture.rs:3032",
+      "to_layer": "high",
+      "to_module": "sink"
+    },
+    {
+      "count": 2,
+      "from_layer": "low",
+      "from_module": "inventory_capture",
+      "sample": "inventory/capture.rs:5471",
+      "to_layer": "high",
+      "to_module": "timing"
+    },
+    {
+      "count": 1,
+      "from_layer": "low",
+      "from_module": "inventory_cbom",
+      "sample": "inventory/cbom/input.rs:20",
+      "to_layer": "high",
+      "to_module": "mechanism_names"
+    },
+    {
+      "count": 3,
+      "from_layer": "low",
+      "from_module": "inventory_cbom",
+      "sample": "inventory/cbom/cbom_tests.rs:3044",
+      "to_layer": "high",
+      "to_module": "output"
+    },
+    {
+      "count": 3,
+      "from_layer": "low",
+      "from_module": "inventory_cbom",
+      "sample": "inventory/cbom/input.rs:430",
+      "to_layer": "high",
+      "to_module": "render"
+    },
+    {
+      "count": 3,
+      "from_layer": "low",
+      "from_module": "inventory_dashboard",
+      "sample": "inventory/dashboard.rs:37",
+      "to_layer": "high",
+      "to_module": "render"
+    },
+    {
+      "count": 3,
+      "from_layer": "low",
+      "from_module": "inventory_dashboard",
+      "sample": "inventory/dashboard.rs:2437",
+      "to_layer": "high",
+      "to_module": "run"
+    },
+    {
+      "count": 1,
+      "from_layer": "low",
+      "from_module": "inventory_dashboard",
+      "sample": "inventory/dashboard_tests.rs:21",
+      "to_layer": "high",
+      "to_module": "semantics_edge"
+    },
+    {
+      "count": 17,
+      "from_layer": "low",
+      "from_module": "inventory_dashboard",
+      "sample": "inventory/dashboard.rs:2098",
+      "to_layer": "high",
+      "to_module": "sink"
+    },
+    {
+      "count": 5,
+      "from_layer": "low",
+      "from_module": "inventory_dashboard",
+      "sample": "inventory/dashboard_tests.rs:5111",
+      "to_layer": "high",
+      "to_module": "test_alloc"
+    },
+    {
+      "count": 3,
+      "from_layer": "low",
+      "from_module": "inventory_diagnostics",
+      "sample": "inventory/diagnostics_tests.rs:172",
+      "to_layer": "high",
+      "to_module": "test_alloc"
+    },
+    {
+      "count": 55,
+      "from_layer": "low",
+      "from_module": "inventory_diagnostics_output",
+      "sample": "inventory/diagnostics_output.rs:8",
+      "to_layer": "high",
+      "to_module": "output"
+    },
+    {
+      "count": 3,
+      "from_layer": "low",
+      "from_module": "inventory_diff",
+      "sample": "inventory/diff/mod.rs:28",
+      "to_layer": "high",
+      "to_module": "output"
+    },
+    {
+      "count": 5,
+      "from_layer": "low",
+      "from_module": "inventory_diff",
+      "sample": "inventory/diff/input.rs:518",
+      "to_layer": "high",
+      "to_module": "render"
+    },
+    {
+      "count": 2,
+      "from_layer": "low",
+      "from_module": "inventory_event_identity",
+      "sample": "inventory/event_identity.rs:285",
+      "to_layer": "high",
+      "to_module": "test_alloc"
+    },
+    {
+      "count": 3,
+      "from_layer": "low",
+      "from_module": "inventory_events",
+      "sample": "inventory/events.rs:942",
+      "to_layer": "high",
+      "to_module": "output"
+    },
+    {
+      "count": 4,
+      "from_layer": "low",
+      "from_module": "inventory_events",
+      "sample": "inventory/events.rs:39",
+      "to_layer": "high",
+      "to_module": "sink"
+    },
+    {
+      "count": 9,
+      "from_layer": "low",
+      "from_module": "inventory_output",
+      "sample": "inventory/output.rs:16",
+      "to_layer": "high",
+      "to_module": "sink"
+    },
+    {
+      "count": 1,
+      "from_layer": "low",
+      "from_module": "inventory_output",
+      "sample": "inventory/output_tests.rs:858",
+      "to_layer": "high",
+      "to_module": "test_support"
+    },
+    {
+      "count": 1,
+      "from_layer": "low",
+      "from_module": "inventory_present",
+      "sample": "inventory/present/reload_disclosure_privileged_tests.rs:274",
+      "to_layer": "high",
+      "to_module": "manifest_input"
+    },
+    {
+      "count": 3,
+      "from_layer": "low",
+      "from_module": "inventory_present",
+      "sample": "inventory/present.rs:1376",
+      "to_layer": "high",
+      "to_module": "mechanism_names"
+    },
+    {
+      "count": 1,
+      "from_layer": "low",
+      "from_module": "inventory_present",
+      "sample": "inventory/present.rs:4222",
+      "to_layer": "high",
+      "to_module": "plan"
+    },
+    {
+      "count": 2,
+      "from_layer": "low",
+      "from_module": "inventory_present",
+      "sample": "inventory/present_tests.rs:8963",
+      "to_layer": "high",
+      "to_module": "process"
+    },
+    {
+      "count": 23,
+      "from_layer": "low",
+      "from_module": "inventory_present",
+      "sample": "inventory/present.rs:36",
+      "to_layer": "high",
+      "to_module": "render"
+    },
+    {
+      "count": 1,
+      "from_layer": "low",
+      "from_module": "inventory_present",
+      "sample": "inventory/present/reload_disclosure.rs:52",
+      "to_layer": "high",
+      "to_module": "semantic_capture"
+    },
+    {
+      "count": 10,
+      "from_layer": "low",
+      "from_module": "inventory_present",
+      "sample": "inventory/present.rs:37",
+      "to_layer": "high",
+      "to_module": "semantics_edge"
+    },
+    {
+      "count": 8,
+      "from_layer": "low",
+      "from_module": "inventory_present",
+      "sample": "inventory/present.rs:2247",
+      "to_layer": "high",
+      "to_module": "semantics_key_use"
+    },
+    {
+      "count": 4,
+      "from_layer": "low",
+      "from_module": "inventory_present",
+      "sample": "inventory/present/render_index.rs:227",
+      "to_layer": "high",
+      "to_module": "test_alloc"
+    },
+    {
+      "count": 1,
+      "from_layer": "low",
+      "from_module": "inventory_promotion",
+      "sample": "inventory/promotion/lifecycle.rs:1775",
+      "to_layer": "high",
+      "to_module": "plan"
+    },
+    {
+      "count": 4,
+      "from_layer": "low",
+      "from_module": "inventory_promotion",
+      "sample": "inventory/promotion/lifecycle.rs:348",
+      "to_layer": "high",
+      "to_module": "process"
+    },
+    {
+      "count": 1,
+      "from_layer": "low",
+      "from_module": "inventory_semantics",
+      "sample": "inventory/semantics/joint/machine.rs:4460",
+      "to_layer": "high",
+      "to_module": "kinds"
+    },
+    {
+      "count": 4,
+      "from_layer": "low",
+      "from_module": "inventory_semantics",
+      "sample": "inventory/semantics.rs:6834",
+      "to_layer": "high",
+      "to_module": "plan"
+    },
+    {
+      "count": 3,
+      "from_layer": "low",
+      "from_module": "inventory_semantics",
+      "sample": "inventory/semantics.rs:42",
+      "to_layer": "high",
+      "to_module": "process"
+    },
+    {
+      "count": 3,
+      "from_layer": "low",
+      "from_module": "inventory_semantics",
+      "sample": "inventory/semantics.rs:43",
+      "to_layer": "high",
+      "to_module": "run"
+    },
+    {
+      "count": 45,
+      "from_layer": "low",
+      "from_module": "inventory_semantics",
+      "sample": "inventory/semantics.rs:44",
+      "to_layer": "high",
+      "to_module": "semantic_capture"
+    },
+    {
+      "count": 11,
+      "from_layer": "low",
+      "from_module": "inventory_semantics",
+      "sample": "inventory/semantics.rs:49",
+      "to_layer": "high",
+      "to_module": "semantics_edge"
+    },
+    {
+      "count": 61,
+      "from_layer": "low",
+      "from_module": "inventory_semantics",
+      "sample": "inventory/semantics.rs:52",
+      "to_layer": "high",
+      "to_module": "semantics_objects"
+    },
+    {
+      "count": 17,
+      "from_layer": "low",
+      "from_module": "key_operation_projection",
+      "sample": "key_operation_projection.rs:504",
+      "to_layer": "high",
+      "to_module": "semantics_key_use"
+    },
+    {
+      "count": 20,
+      "from_layer": "low",
+      "from_module": "key_operation_projection",
+      "sample": "key_operation_projection.rs:942",
+      "to_layer": "high",
+      "to_module": "semantics_objects"
+    },
+    {
+      "count": 44,
+      "from_layer": "low",
+      "from_module": "key_operation_tests",
+      "sample": "key_operation_tests.rs:453",
+      "to_layer": "high",
+      "to_module": "kinds"
+    },
+    {
+      "count": 1,
+      "from_layer": "low",
+      "from_module": "key_operation_tests",
+      "sample": "key_operation_tests.rs:644",
+      "to_layer": "high",
+      "to_module": "semantic_capture"
+    },
+    {
+      "count": 44,
+      "from_layer": "low",
+      "from_module": "key_operation_tests",
+      "sample": "key_operation_tests.rs:11",
+      "to_layer": "high",
+      "to_module": "semantics_edge"
+    },
+    {
+      "count": 196,
+      "from_layer": "low",
+      "from_module": "key_operation_tests",
+      "sample": "key_operation_tests.rs:537",
+      "to_layer": "high",
+      "to_module": "semantics_key_use"
+    },
+    {
+      "count": 319,
+      "from_layer": "low",
+      "from_module": "key_operation_tests",
+      "sample": "key_operation_tests.rs:540",
+      "to_layer": "high",
+      "to_module": "semantics_objects"
+    },
+    {
+      "count": 9,
+      "from_layer": "low",
+      "from_module": "key_operation_tests",
+      "sample": "key_operation_tests.rs:15263",
+      "to_layer": "high",
+      "to_module": "test_alloc"
+    },
+    {
+      "count": 1,
+      "from_layer": "low",
+      "from_module": "key_operation_tests",
+      "sample": "key_operation_tests.rs:13828",
+      "to_layer": "high",
+      "to_module": "timing"
+    },
+    {
+      "count": 1,
+      "from_layer": "low",
+      "from_module": "keymeta",
+      "sample": "keymeta.rs:2276",
+      "to_layer": "high",
+      "to_module": "mechanism_names"
+    },
+    {
+      "count": 4,
+      "from_layer": "low",
+      "from_module": "keymeta",
+      "sample": "keymeta.rs:14",
+      "to_layer": "high",
+      "to_module": "semantics_objects"
+    }
+  ],
+  "schema": "p11scope-archcheck-layers/1",
+  "src": "/var/tmp/p11-archcheck-ra-tmp/realtree/src"
+}

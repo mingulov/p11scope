@@ -1249,16 +1249,21 @@ fn apply_inverse(
             });
         }
     };
-    for &comp in &selected {
+    for (position, &comp) in selected.iter().enumerate() {
+        let pending: Vec<&ComponentSpec> = selected[position + 1..].to_vec();
         let block = match session.inverse_chunk(spec, comp) {
             Ok(block) => block,
             Err(record) => return session.refuse(report, record),
         };
-        if let Err(record) = session.inverse_struct(spec, comp, &ref_shape, &block) {
+        if let Err(record) =
+            session.inverse_struct(spec, comp, &ref_shape, &block, &pending, reference)
+        {
             return session.refuse(report, record);
         }
         let shape = fresh_shape(tree, spec)?;
-        if let Err(record) = session.inverse_ctor(spec, comp, &shape) {
+        if let Err(record) =
+            session.inverse_ctor(spec, comp, &shape, &ref_shape, &pending, reference)
+        {
             return session.refuse(report, record);
         }
         report.push(Record::plain(
@@ -1285,6 +1290,275 @@ fn contains_pattern(line: &[u8], segment: &[u8], name: &[u8]) -> bool {
     }
     line.windows(segment.len() + name.len())
         .any(|window| window.starts_with(segment) && window[segment.len()..] == *name)
+}
+
+/// Byte-level: the line ends (modulo trailing whitespace) with a
+/// `.{comp}` needle after a same-line receiver. Returns the needle
+/// index. The caller checks code spans.
+fn trailing_comp(bytes: &[u8], eol: &[(Vec<u8>, &BTreeSet<&str>)]) -> Option<usize> {
+    let mut tail = bytes.len();
+    while tail > 0 && bytes[tail - 1].is_ascii_whitespace() {
+        tail -= 1;
+    }
+    for (index, (needle, _)) in eol.iter().enumerate() {
+        if tail < needle.len() {
+            continue;
+        }
+        let dot = tail - needle.len();
+        if bytes[dot..tail] == needle[..]
+            && bytes[..dot].iter().any(|byte| !byte.is_ascii_whitespace())
+        {
+            return Some(index);
+        }
+    }
+    None
+}
+
+/// Byte offset of a trailing needle already matched by
+/// [`trailing_comp`].
+fn trailing_dot(bytes: &[u8], needle: &[u8]) -> Option<usize> {
+    let mut tail = bytes.len();
+    while tail > 0 && bytes[tail - 1].is_ascii_whitespace() {
+        tail -= 1;
+    }
+    if tail < needle.len() {
+        return None;
+    }
+    let dot = tail - needle.len();
+    if bytes[dot..tail] == *needle {
+        Some(dot)
+    } else {
+        None
+    }
+}
+
+/// Mask-aware: the next line opens with `.{member}` (code dot,
+/// ident member with a boundary) for a member of `names`.
+fn next_opens_member(next: &str, names: &BTreeSet<&str>) -> bool {
+    use crate::edits::{classify_line, is_ident_char, leading_member, string_spans};
+    let (mask, block) = classify_line(next);
+    if block || string_spans(next).is_none() {
+        return false;
+    }
+    let Some(dot) = leading_member(next, &mask) else {
+        return false;
+    };
+    let bytes = next.as_bytes();
+    let mut end = dot + 1;
+    while end < bytes.len() && is_ident_char(bytes[end]) {
+        end += 1;
+    }
+    if end == dot + 1 || !bytes.get(end).is_none_or(|byte| !is_ident_char(*byte)) {
+        return false;
+    }
+    names.contains(&next[dot + 1..end])
+}
+
+/// Byte-level: the line opens with `.{member}` plus a boundary for
+/// a member of any table component (opaque-line check).
+fn opens_member(next: &str, table: &BTreeMap<&str, BTreeSet<&str>>) -> bool {
+    use crate::edits::is_ident_char;
+    let bytes = next.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() && bytes[i].is_ascii_whitespace() {
+        i += 1;
+    }
+    if bytes.get(i) != Some(&b'.') {
+        return false;
+    }
+    let mut end = i + 1;
+    while end < bytes.len() && is_ident_char(bytes[end]) {
+        end += 1;
+    }
+    if end == i + 1 || !bytes.get(end).is_none_or(|byte| !is_ident_char(*byte)) {
+        return false;
+    }
+    table
+        .values()
+        .any(|names| names.contains(&next[i + 1..end]))
+}
+
+/// One pending component slot inside the replayed region: virtual
+/// pristine line (its first field's first line), current span length,
+/// and expected edge lines.
+struct PendingSlot {
+    /// Last pristine line of the pending field (skip to here).
+    plast: usize,
+    /// Current lines the slot occupies.
+    span_len: usize,
+    /// Expected first current line.
+    first_text: String,
+    /// Expected last current line.
+    last_text: String,
+}
+
+/// Replay pristine interior lines, restoring moved runs and carrying
+/// pending slots: every other line must match the current body byte
+/// for byte (`rest` starts as the current interior minus this
+/// comp's slot span). Positions come from the reference; content
+/// comes from the current tree (keeps) or the reference (restored
+/// declarations, for visibility). Any drift refuses: the tree is not
+/// a forward product.
+#[allow(clippy::too_many_arguments)]
+fn replay_interior(
+    pristine: &[String],
+    current: &[String],
+    base_line: usize,
+    runs: &BTreeMap<usize, (usize, Vec<String>)>,
+    slots: &BTreeMap<usize, PendingSlot>,
+    opener: (&str, &str),
+    closer: (&str, &str),
+    rel: &Path,
+    what: &str,
+) -> Result<Vec<String>, Record> {
+    let err = |line: usize, detail: String| Record::site("inverse_shape", rel, line, 1, detail);
+    if opener.0 != opener.1 {
+        return Err(err(
+            base_line.saturating_sub(1),
+            format!("{what} opener drifted"),
+        ));
+    }
+    if closer.0 != closer.1 {
+        return Err(err(
+            base_line + pristine.len() + 1,
+            format!("{what} closer drifted"),
+        ));
+    }
+    let mut out = Vec::new();
+    let mut rest = current;
+    let mut no = 0;
+    while no < pristine.len() {
+        let line_no = base_line + no;
+        if let Some((last, text)) = runs.get(&line_no) {
+            out.extend(text.iter().cloned());
+            no += last - line_no + 1;
+            continue;
+        }
+        if let Some(slot) = slots.get(&line_no) {
+            if rest.len() < slot.span_len {
+                return Err(err(
+                    line_no,
+                    format!("{what}: current body too short at slot"),
+                ));
+            }
+            if rest[0] != slot.first_text || rest[slot.span_len - 1] != slot.last_text {
+                return Err(err(
+                    line_no,
+                    format!("{what}: slot drifted: not a forward product"),
+                ));
+            }
+            out.extend(rest[..slot.span_len].iter().cloned());
+            rest = &rest[slot.span_len..];
+            no += slot.plast - line_no + 1;
+            continue;
+        }
+        if rest.is_empty() {
+            return Err(err(line_no, format!("{what}: current body too short")));
+        }
+        if rest[0] != pristine[no] {
+            return Err(err(
+                line_no,
+                format!(
+                    "{what}: keep drifted: not a forward product: {:?}",
+                    preview(&rest[0])
+                ),
+            ));
+        }
+        out.push(rest[0].clone());
+        rest = &rest[1..];
+        no += 1;
+    }
+    if !rest.is_empty() {
+        return Err(err(
+            base_line + pristine.len(),
+            format!("{what}: extra lines in current body"),
+        ));
+    }
+    Ok(out)
+}
+
+/// First 120 chars of a line for refusal details.
+fn preview(line: &str) -> String {
+    line.chars().take(120).collect()
+}
+
+/// Split a nested component block (`trace: TraceState { ... },`)
+/// into per-entry unnested texts keyed by entry name. Parses the
+/// nested struct literal so multi-line entries split exactly; entry
+/// names must be the component's fields exactly.
+fn split_nested_entries(
+    entry_text: &[String],
+    comp: &ComponentSpec,
+    rel: &Path,
+) -> Result<BTreeMap<String, Vec<String>>, Record> {
+    let err = |what: String| {
+        Record::site(
+            "inverse_shape",
+            rel,
+            1,
+            1,
+            format!("component `{}`: {what}", comp.field),
+        )
+    };
+    if entry_text.len() < 3 {
+        return Err(err("nested block too short".to_string()));
+    }
+    let Some(colon) = entry_text[0].find(':') else {
+        return Err(err("nested header lacks a colon".to_string()));
+    };
+    if entry_text[0][..colon].trim() != comp.field {
+        return Err(err("nested header names another entry".to_string()));
+    }
+    if entry_text[entry_text.len() - 1].trim() != "}," {
+        return Err(err("nested closer is not `},`".to_string()));
+    }
+    let mut nested = vec![entry_text[0][colon + 1..].trim_start().to_string()];
+    nested.extend(entry_text[1..entry_text.len() - 1].iter().cloned());
+    nested.push("}".to_string());
+    let joined = nested.join("\n");
+    let expr: syn::Expr =
+        syn::parse_str(&joined).map_err(|error| err(format!("nested unparsable: {error}")))?;
+    let syn::Expr::Struct(literal) = expr else {
+        return Err(err("nested is not a struct literal".to_string()));
+    };
+    if literal.rest.is_some() {
+        return Err(err("nested rest `..` is not modelled".to_string()));
+    }
+    let nested_lines: Vec<&str> = joined.lines().collect();
+    let mut out: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    for field in &literal.fields {
+        let syn::Member::Named(ident) = &field.member else {
+            return Err(err("nested tuple field".to_string()));
+        };
+        let name = ident.to_string();
+        if !comp.fields.iter().any(|candidate| candidate == &name) {
+            return Err(err(format!("`{name}` is not a component entry")));
+        }
+        if out.contains_key(&name) {
+            return Err(err(format!("`{name}` nested twice")));
+        }
+        let (start, end) = crate::files::node_lines(field);
+        let first = crate::files::extend_up_over_attrs(&nested_lines, start.min(end));
+        if first < 2 || end > nested_lines.len() - 1 {
+            return Err(err(format!("`{name}` spans outside the nested block")));
+        }
+        let mut text = Vec::new();
+        for line in &nested_lines[first - 1..end] {
+            let Some(stripped) = line.strip_prefix("    ") else {
+                return Err(err("nested line lacks one indent level".to_string()));
+            };
+            text.push(stripped.to_string());
+        }
+        out.insert(name, text);
+    }
+    if out.len() != comp.fields.len() {
+        return Err(err(format!(
+            "block holds {} entries, spec wants {}",
+            out.len(),
+            comp.fields.len()
+        )));
+    }
+    Ok(out)
 }
 
 /// (file, line) set of `update` guard rows.
@@ -1508,12 +1782,15 @@ impl<'a> Session<'a> {
     /// position, restoring visibility from the reference. Field content
     /// comes from the current tree and is asserted equal to the
     /// reference modulo visibility.
+    #[allow(clippy::too_many_arguments)]
     fn inverse_struct(
         &mut self,
         spec: &Spec,
         comp: &ComponentSpec,
         ref_shape: &StructShape,
         block: &[String],
+        pending: &[&ComponentSpec],
+        reference: &Path,
     ) -> Result<(), Record> {
         let inverse_err = |what: String| {
             Record::site(
@@ -1590,7 +1867,24 @@ impl<'a> Session<'a> {
                 comp.fields.len()
             )));
         }
-        // Splice into the struct at the component field.
+        // Replay the reference interior: restored runs at moved
+        // spans, pending slots carried, keeps validated byte-wise.
+        let ref_text = read_text(&reference.join(&spec.target.file))
+            .map_err(|error| inverse_err(format!("reference unreadable: {error}")))?;
+        let ref_lines: Vec<&str> = ref_text.lines().collect();
+        let (ref_open, ref_close) = ref_shape.struct_lines;
+        if ref_open < 1 || ref_close <= ref_open || ref_close > ref_lines.len() + 1 {
+            return Err(inverse_err("reference struct span odd".to_string()));
+        }
+        let pristine: Vec<String> = ref_lines[ref_open..ref_close - 1]
+            .iter()
+            .map(ToString::to_string)
+            .collect();
+        let mut runs: BTreeMap<usize, (usize, Vec<String>)> = BTreeMap::new();
+        for (position, decl) in &restored {
+            let field = &ref_shape.fields[*position];
+            runs.insert(field.first_line, (field.last_line, decl.clone()));
+        }
         let shape = fresh_shape(self.tree, spec)
             .map_err(|error| inverse_err(format!("struct unreadable: {error}")))?;
         let index = shape.field_index();
@@ -1605,16 +1899,75 @@ impl<'a> Session<'a> {
             .text(&spec.target.file)
             .map_err(|error| inverse_err(format!("cannot reread struct: {error}")))?;
         let had_trailing = text.ends_with('\n');
-        let mut lines: Vec<String> = text.lines().map(str::to_string).collect();
-        lines.remove(comp_field.first_line - 1);
-        let mut at = comp_field.first_line - 1;
-        for (_, decl) in restored {
-            for line in decl {
-                lines.insert(at, line);
-                at += 1;
-            }
+        let lines: Vec<String> = text.lines().map(str::to_string).collect();
+        let (cur_open, cur_close) = shape.struct_lines;
+        if cur_open < 1 || cur_close <= cur_open || cur_close > lines.len() + 1 {
+            return Err(inverse_err("current struct span odd".to_string()));
         }
-        let mut new_text = lines.join("\n");
+        let interior: Vec<String> = lines[cur_open..cur_close - 1].to_vec();
+        // Consumable current body: interior minus this comp's slot.
+        let slot_line = comp_field.first_line - 1;
+        if slot_line < cur_open || slot_line >= cur_close - 1 {
+            return Err(inverse_err("component field outside struct".to_string()));
+        }
+        let slot_at = slot_line - cur_open;
+        let mut current = interior.clone();
+        current.remove(slot_at);
+        // Pending slots at virtual lines (first field's first line).
+        let mut slots: BTreeMap<usize, PendingSlot> = BTreeMap::new();
+        for other in pending {
+            let Some(first) = ref_shape
+                .fields
+                .iter()
+                .filter(|field| other.fields.iter().any(|name| name == &field.name))
+                .min_by_key(|field| field.first_line)
+            else {
+                return Err(inverse_err(format!(
+                    "component `{}`: no reference field",
+                    other.field
+                )));
+            };
+            let Some(at) = index.get(other.field.as_str()) else {
+                return Err(inverse_err(format!(
+                    "component `{}`: slot missing: apply order?",
+                    other.field
+                )));
+            };
+            let slot_field = &shape.fields[*at];
+            if slot_field.first_line != slot_field.last_line {
+                return Err(inverse_err(format!(
+                    "component `{}`: slot spans lines",
+                    other.field
+                )));
+            }
+            let expect = format!(
+                "{}{}: {},",
+                ref_shape.field_indent, other.field, other.struct_name
+            );
+            slots.insert(
+                first.first_line,
+                PendingSlot {
+                    plast: first.last_line,
+                    span_len: 1,
+                    first_text: expect.clone(),
+                    last_text: expect,
+                },
+            );
+        }
+        let rebuilt = replay_interior(
+            &pristine,
+            &current,
+            ref_open + 1,
+            &runs,
+            &slots,
+            (&lines[cur_open - 1], ref_lines[ref_open - 1]),
+            (&lines[cur_close - 1], ref_lines[ref_close - 1]),
+            &spec.target.file,
+            "struct",
+        )?;
+        let mut owned = lines;
+        owned.splice(cur_open..cur_close - 1, rebuilt);
+        let mut new_text = owned.join("\n");
         if had_trailing {
             new_text.push('\n');
         }
@@ -1623,12 +1976,16 @@ impl<'a> Session<'a> {
         Ok(())
     }
 
-    /// Un-nest the constructor entries at the component entry's position.
+    /// Un-nest the constructor entries back to reference positions.
+    #[allow(clippy::too_many_arguments)]
     fn inverse_ctor(
         &mut self,
         spec: &Spec,
         comp: &ComponentSpec,
         shape: &StructShape,
+        ref_shape: &StructShape,
+        pending: &[&ComponentSpec],
+        reference: &Path,
     ) -> Result<(), Record> {
         let inverse_err = |what: String| {
             Record::site(
@@ -1647,28 +2004,108 @@ impl<'a> Session<'a> {
         if entry.nested.as_deref() != Some(comp.struct_name.as_str()) {
             return Err(inverse_err("component entry is not nested".to_string()));
         }
-        if entry.text.len() < 3 {
-            return Err(inverse_err("nested block too short".to_string()));
-        }
-        let mut restored = Vec::new();
-        for line in &entry.text[1..entry.text.len() - 1] {
-            let Some(stripped) = line.strip_prefix("    ") else {
-                return Err(inverse_err(
-                    "nested line lacks one indent level".to_string(),
-                ));
+        // Split the nested block per entry; forward preserves entry
+        // bytes, so each must equal its reference entry exactly.
+        let nested = split_nested_entries(&entry.text, comp, &spec.target.file)?;
+        let ref_entries: BTreeMap<&str, &crate::shape::EntryShape> = ref_shape
+            .entries
+            .iter()
+            .map(|entry| (entry.name.as_str(), entry))
+            .collect();
+        let mut runs: BTreeMap<usize, (usize, Vec<String>)> = BTreeMap::new();
+        for (name, text) in &nested {
+            let Some(ref_entry) = ref_entries.get(name.as_str()) else {
+                return Err(inverse_err(format!("`{name}` is not a reference entry")));
             };
-            restored.push(stripped.to_string());
+            if *text != ref_entry.text {
+                return Err(inverse_err(format!(
+                    "`{name}` differs from the reference entry"
+                )));
+            }
+            runs.insert(ref_entry.first_line, (ref_entry.last_line, text.clone()));
         }
+        // Replay the reference literal interior like the struct.
+        let ref_text = read_text(&reference.join(&spec.target.file))
+            .map_err(|error| inverse_err(format!("reference unreadable: {error}")))?;
+        let ref_lines: Vec<&str> = ref_text.lines().collect();
+        let (ref_open, ref_close) = ref_shape.literal_lines;
+        if ref_open < 1 || ref_close <= ref_open || ref_close > ref_lines.len() + 1 {
+            return Err(inverse_err("reference literal span odd".to_string()));
+        }
+        let pristine: Vec<String> = ref_lines[ref_open..ref_close - 1]
+            .iter()
+            .map(ToString::to_string)
+            .collect();
         let text = self
             .text(&spec.target.file)
             .map_err(|error| inverse_err(format!("cannot reread struct: {error}")))?;
         let had_trailing = text.ends_with('\n');
-        let mut lines: Vec<String> = text.lines().map(str::to_string).collect();
-        lines.drain(entry.first_line - 1..entry.last_line);
-        for (at, line) in (entry.first_line - 1..).zip(restored) {
-            lines.insert(at, line);
+        let lines: Vec<String> = text.lines().map(str::to_string).collect();
+        let (cur_open, cur_close) = shape.literal_lines;
+        if cur_open < 1 || cur_close <= cur_open || cur_close > lines.len() + 1 {
+            return Err(inverse_err("current literal span odd".to_string()));
         }
-        let mut new_text = lines.join("\n");
+        let interior: Vec<String> = lines[cur_open..cur_close - 1].to_vec();
+        // Consumable current body: interior minus this comp's entry.
+        if entry.first_line < 1
+            || entry.first_line - 1 < cur_open
+            || entry.last_line > cur_close - 1
+        {
+            return Err(inverse_err("component entry outside literal".to_string()));
+        }
+        let mut current = interior.clone();
+        current.drain(entry.first_line - 1 - cur_open..entry.last_line - cur_open);
+        let mut slots: BTreeMap<usize, PendingSlot> = BTreeMap::new();
+        for other in pending {
+            let Some(first) = ref_shape
+                .entries
+                .iter()
+                .filter(|entry| other.fields.iter().any(|name| name == &entry.name))
+                .min_by_key(|entry| entry.first_line)
+            else {
+                return Err(inverse_err(format!(
+                    "component `{}`: no reference entry",
+                    other.field
+                )));
+            };
+            let Some(at) = index.get(other.field.as_str()) else {
+                return Err(inverse_err(format!(
+                    "component `{}`: slot missing: apply order?",
+                    other.field
+                )));
+            };
+            let slot_entry = &shape.entries[*at];
+            if slot_entry.nested.as_deref() != Some(other.struct_name.as_str()) {
+                return Err(inverse_err(format!(
+                    "component `{}`: slot is not nested",
+                    other.field
+                )));
+            }
+            let indent = &ref_shape.entry_indent;
+            slots.insert(
+                first.first_line,
+                PendingSlot {
+                    plast: first.last_line,
+                    span_len: slot_entry.last_line - slot_entry.first_line + 1,
+                    first_text: format!("{}{}: {} {{", indent, other.field, other.struct_name),
+                    last_text: format!("{indent}}},"),
+                },
+            );
+        }
+        let rebuilt = replay_interior(
+            &pristine,
+            &current,
+            ref_open + 1,
+            &runs,
+            &slots,
+            (&lines[cur_open - 1], ref_lines[ref_open - 1]),
+            (&lines[cur_close - 1], ref_lines[ref_close - 1]),
+            &spec.target.file,
+            "constructor",
+        )?;
+        let mut owned = lines;
+        owned.splice(cur_open..cur_close - 1, rebuilt);
+        let mut new_text = owned.join("\n");
         if had_trailing {
             new_text.push('\n');
         }
@@ -1710,6 +2147,12 @@ impl<'a> Session<'a> {
                 )
             })
             .collect();
+        // Trailing `.comp` needles for the split-chain shape (the
+        // member continues on the next line).
+        let eol: Vec<(Vec<u8>, &BTreeSet<&str>)> = table
+            .iter()
+            .map(|(comp, names)| (format!(".{comp}").into_bytes(), names))
+            .collect();
         for rel in rust_files(self.tree)
             .map_err(|error| Record::plain("io_error", format!("cannot walk tree: {error}")))?
         {
@@ -1719,8 +2162,10 @@ impl<'a> Session<'a> {
             let had_trailing = text.ends_with('\n');
             let mut changed = false;
             let mut out_lines = Vec::new();
-            for (number, line) in text.lines().enumerate() {
+            let all_lines: Vec<&str> = text.lines().collect();
+            for (number, line) in all_lines.iter().enumerate() {
                 let line_no = number + 1;
+                let line: &str = line;
                 let (mask, block) = classify_line(line);
                 let bytes = line.as_bytes();
                 if block {
@@ -1742,15 +2187,40 @@ impl<'a> Session<'a> {
                             }
                         }
                     }
+                    if trailing_comp(bytes, &eol).is_some()
+                        && let Some(next) = all_lines.get(number + 1)
+                        && opens_member(next, table)
+                    {
+                        return Err(Record::site(
+                            "inverse_opaque",
+                            &rel,
+                            line_no,
+                            1,
+                            "block comment line ends with `.component`".to_string(),
+                        ));
+                    }
                     out_lines.push(line.to_string());
                     continue;
                 }
                 let in_update_row = updates.contains(&(rel.clone(), line_no));
                 let spans = crate::edits::string_spans(line).unwrap_or_default();
+                // Split chain: trailing code `.{comp}` whose member
+                // continues on the next line. Code only: forward
+                // never splits a path inside a string across lines.
+                let mut end = bytes.len();
+                if let Some(index) = trailing_comp(bytes, &eol)
+                    && let Some(next) = all_lines.get(number + 1)
+                    && let Some(dot) = trailing_dot(bytes, &eol[index].0)
+                    && (dot..dot + eol[index].0.len()).all(|at| mask[at])
+                    && next_opens_member(next, eol[index].1)
+                {
+                    end = dot;
+                    changed = true;
+                }
                 let mut out: Vec<u8> = Vec::with_capacity(bytes.len());
                 let mut i = 0;
                 let mut stripped_here = 0u32;
-                while i < bytes.len() {
+                while i < end {
                     let code = mask[i];
                     let mut done = false;
                     // In code, or in strings of update rows, strip one

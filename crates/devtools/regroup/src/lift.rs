@@ -1512,8 +1512,12 @@ fn inverse_file(
                 }
                 None => cur_blocks[block_index].0,
             };
-            if *ref_above && owned.get(at).is_none_or(|line| !line.trim().is_empty()) {
-                // `at` is 1-based last line; the next 0-based index is `at`.
+            // The above-blank always inserts: the body lands at `at`
+            // and pushes any blank down, so a blank already there can
+            // never serve the above gap (skipping starves stacked
+            // reinserts). `at` is 1-based last line; the next 0-based
+            // index is `at`.
+            if *ref_above {
                 owned.insert(at, String::new());
                 at += 1;
             }
@@ -1521,7 +1525,22 @@ fn inverse_file(
                 owned.insert(at, line.clone());
                 at += 1;
             }
-            if *ref_below && owned.get(at).is_none_or(|line| !line.trim().is_empty()) {
+            // The below-blank inserts only when no later reinsert
+            // lands between this method and the next line: the next
+            // reference sibling moved back here brings its own
+            // above-blank for that gap. A blank already there serves.
+            let next_returns = ref_names
+                .get(position + 1)
+                .is_some_and(|(candidate, _, _)| {
+                    assignment
+                        .get(candidate)
+                        .is_some_and(|at| *at == block_index)
+                        && bodies.contains_key(candidate)
+                });
+            if *ref_below
+                && !next_returns
+                && owned.get(at).is_none_or(|line| !line.trim().is_empty())
+            {
                 owned.insert(at, String::new());
             }
             let mut rebuilt = owned.join("\n");

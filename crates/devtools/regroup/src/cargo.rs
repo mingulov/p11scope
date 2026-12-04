@@ -312,13 +312,71 @@ struct EngineDef {
     kind: &'static str,
 }
 
+/// Collector for same-named type definitions at every nesting
+/// level: top-level items, inline modules, function bodies, impl
+/// and trait bodies, associated types, and foreign types. A bare
+/// `Engine` in diagnostics could resolve to any of these, so all
+/// of them count toward the one-definition proof. Macro
+/// expansions are opaque to syn and stay outside the syntactic
+/// proof (see below).
+struct EngineDefCollector<'a> {
+    name: &'a str,
+    defs: Vec<(usize, &'static str)>,
+}
+
+impl<'ast> syn::visit::Visit<'ast> for EngineDefCollector<'ast> {
+    fn visit_item(&mut self, node: &'ast syn::Item) {
+        if let Some((ident, kind)) = crate::files::type_item_kind(node)
+            && ident == self.name
+        {
+            let (line, _) = crate::files::node_lines(node);
+            self.defs.push((line, kind));
+        }
+        syn::visit::visit_item(self, node);
+    }
+
+    fn visit_impl_item_type(&mut self, node: &'ast syn::ImplItemType) {
+        if node.ident == self.name {
+            self.defs.push((node.ident.span().start().line, "assoc type"));
+        }
+        syn::visit::visit_impl_item_type(self, node);
+    }
+
+    fn visit_trait_item_type(&mut self, node: &'ast syn::TraitItemType) {
+        if node.ident == self.name {
+            self.defs.push((node.ident.span().start().line, "assoc type"));
+        }
+        syn::visit::visit_trait_item_type(self, node);
+    }
+
+    fn visit_foreign_item(&mut self, node: &'ast syn::ForeignItem) {
+        if let syn::ForeignItem::Type(item) = node
+            && item.ident == self.name
+        {
+            self.defs.push((item.ident.span().start().line, "extern type"));
+        }
+        syn::visit::visit_foreign_item(self, node);
+    }
+}
+
 /// Prove tree-wide type identity for the target: exactly one
 /// struct/enum/union/trait/type-alias named `spec.target.name`
-/// exists, and it is a struct, enum or union in the spec's target
-/// file. Anything else is a typed refusal (fail closed: a second
-/// `Engine` anywhere could spell the diagnostics the matcher
-/// reads). IO/parse failures refuse too: an unscanned tree proves
-/// nothing.
+/// exists at any nesting level, and it is a struct, enum or union
+/// in the spec's target file. Anything else is a typed refusal
+/// (fail closed: a second `Engine` anywhere could spell the
+/// diagnostics the matcher reads). IO/parse failures refuse too:
+/// an unscanned tree proves nothing.
+///
+/// Residual, decided explicitly: macro expansions are opaque, so
+/// a macro-generated `Engine` is outside this syntactic proof. A
+/// textual audit of the v0.7.3 tree found no macro body defining
+/// one (the only syntactic match tree-wide is the target itself),
+/// and a blanket refusal on item-position macros is infeasible
+/// (289 in-tree, mostly test generators). If expansion-proof
+/// identity is ever required, that needs a controller decision;
+/// until then the proof covers every syntactic definition.
+/// External crates are out of scope as before: the proof is over
+/// the tree.
 pub fn prove_engine_unique(
     tree: &Path,
     spec: &crate::spec::Spec,
@@ -351,18 +409,17 @@ pub fn prove_engine_unique(
                 format!("identity scan cannot parse: {error}"),
             )
         })?;
-        for item in &file.items {
-            let Some((ident, kind)) = crate::files::type_item_kind(item) else {
-                continue;
-            };
-            if ident == name {
-                let (line, _) = crate::files::node_lines(item);
-                defs.push(EngineDef {
-                    file: rel.clone(),
-                    line,
-                    kind,
-                });
-            }
+        let mut collector = EngineDefCollector {
+            name,
+            defs: Vec::new(),
+        };
+        syn::visit::visit_file(&mut collector, &file);
+        for (line, kind) in collector.defs {
+            defs.push(EngineDef {
+                file: rel.clone(),
+                line,
+                kind,
+            });
         }
     }
     defs.sort_by(|a, b| (&a.file, a.line).cmp(&(&b.file, b.line)));

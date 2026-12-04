@@ -26,6 +26,8 @@ from contextlib import ExitStack
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts"))
+sys.path.insert(0, str(ROOT / "scripts" / "lib"))
+import splitsources
 sys.dont_write_bytecode = True
 from _loader import load_path
 
@@ -3159,7 +3161,7 @@ class StoppedCanaryCaptureTests(unittest.TestCase):
         from the Rust source so a one-sided change fails here instead of
         breaking live owned lanes while this suite stays green.
         """
-        attach = (ROOT / "src/attach.rs").read_text()
+        attach = splitsources.read("src/attach.rs")
         matches = re.findall(
             r"pub\(crate\) const SHARED_SCOPE_DISCOVERY_BYTES: u32 = ([^;]+);", attach)
         self.assertEqual(len(matches), 1)
@@ -3186,7 +3188,7 @@ class StoppedCanaryCaptureTests(unittest.TestCase):
         parsed from src/render.rs so a one-sided rename fails here instead
         of silently refusing (or admitting) live owned lanes.
         """
-        render = (ROOT / "src/render.rs").read_text()
+        render = splitsources.read("src/render.rs")
         subject = re.findall(
             r'pub\(crate\) const MEMBER_STOP_SKIP_SUBJECT: &str = "([^"]+)";', render)
         reason = re.findall(
@@ -3325,7 +3327,7 @@ class StoppedCanaryCaptureTests(unittest.TestCase):
         source so a one-sided change fails here instead of breaking live
         metrics lanes while this suite stays green.
         """
-        run = (ROOT / "src/run.rs").read_text()
+        run = splitsources.read("src/run.rs")
         matches = re.findall(
             r"pub\(crate\) const AGGREGATE_RING_BYTES: u32 = ([^;]+);", run)
         self.assertEqual(len(matches), 1)

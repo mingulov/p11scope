@@ -35,6 +35,8 @@ from pathlib import Path
 from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "scripts" / "lib"))
+import splitsources
 CHECKER = ROOT / "scripts" / "check-ignored-tests.py"
 INVENTORY = ROOT / "tests" / "ignored-tests.json"
 RUNNER = ROOT / "scripts" / "run-privileged-lib-tests.sh"
@@ -758,7 +760,7 @@ class IgnoredTestsTests(unittest.TestCase):
         entry = next(entry for entry in entries if entry["path"] == name)
         self.assertEqual(entry["cell"], "helper")
         self.assertIn(parent, entry["reason"])
-        source = (ROOT / "src/discovery/inventory_coordinator.rs").read_text()
+        source = splitsources.read("src/discovery/inventory_coordinator.rs")
         self.assertIn("fn " + parent + "()", source)
         self.assertIn('.args(["' + name + '", "--exact", "--ignored", "--nocapture"])', source)
         for variable in ("P11SCOPE_COUNT_MANIFEST_FULL", "P11SCOPE_COUNT_MANIFEST_TAIL"):
@@ -2030,7 +2032,7 @@ class IgnoredTestsTests(unittest.TestCase):
         self.assertEqual(long_wrap, lists["WRAP_FIXTURE_TESTS"])
 
     def test_branch_prints_exist_in_dual_outcome_cells(self):
-        inspect = (ROOT / "src/inspect_system.rs").read_text()
+        inspect = splitsources.read("src/inspect_system.rs")
         self.assertEqual(inspect.count("P11SCOPE_CELL_BRANCH=denied"), 1)
         self.assertEqual(inspect.count("P11SCOPE_CELL_BRANCH=eligible"), 1)
         capture = (ROOT / "src/attach/inventory/capture"

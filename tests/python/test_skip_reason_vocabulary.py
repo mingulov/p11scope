@@ -25,6 +25,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import reason_families
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "scripts" / "lib"))
+import splitsources
 CHECKER = runpy.run_path(str(ROOT / "scripts/check-capture-evidence.py"))
 ORACLE = runpy.run_path(str(ROOT / "scripts/public-cli-oracle.py"))
 RENDER_RS = ROOT / "src" / "render.rs"
@@ -125,7 +127,7 @@ HANDOFF_PRODUCER_CONSTANTS = (
 
 def producer_constant_from(path, name):
     """The exact string value of a `const NAME: &str = "..."` in a source file."""
-    text = Path(path).read_text(encoding="utf-8")
+    text = splitsources.read(str(Path(path).relative_to(ROOT)))
     match = re.search(
         r'const %s: &str =\s*\n?\s*"((?:[^"\\]|\\.)*)"' % re.escape(name),
         text,
@@ -141,7 +143,7 @@ def producer_constant(name):
 
 def producer_subject(name):
     """The exact string value of a `const NAME: &str = "..."` subject in render.rs."""
-    text = RENDER_RS.read_text(encoding="utf-8")
+    text = splitsources.read("src/render.rs")
     match = re.search(
         r'const %s: &str =\s*\n?\s*"((?:[^"\\]|\\.)*)"' % re.escape(name),
         text,
@@ -168,7 +170,7 @@ def producer_reasons():
     this test.
     """
     const = {name: producer_constant(name) for name in PRODUCER_CONSTANTS}
-    body = RENDER_RS.read_text(encoding="utf-8")
+    body = splitsources.read("src/render.rs")
     assert '"null pointer"' in body, "producer lost its null-slot literal"
     entry = {"null pointer", const["ENTRY_UNAVAILABLE"]}
     discovery = {
@@ -317,7 +319,7 @@ class SkipReasonVocabularyTests(unittest.TestCase):
         # The one entry-granularity skip whose subject is not a standard
         # function: `capture_skipped_out`'s gated_null branch renames an
         # unlinked table's null slot to plan::UNKNOWN_FUNCTION_NAME.
-        plan = (ROOT / "src" / "plan.rs").read_text(encoding="utf-8")
+        plan = splitsources.read("src/plan.rs")
         match = re.search(r'UNKNOWN_FUNCTION_NAME: &str = "([^"]*)"', plan)
         self.assertIsNotNone(match, "plan subject constant missing")
         expected = {"name": match.group(1), "reason": "null pointer"}

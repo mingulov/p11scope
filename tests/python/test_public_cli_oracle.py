@@ -24,6 +24,8 @@ import unittest
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "scripts" / "lib"))
+import splitsources
 ORACLE = ROOT / "scripts/public-cli-oracle.py"
 _ORACLE_MOD = runpy.run_path(str(ORACLE))
 SHELL = ROOT / "scripts/qualify-public-cli.sh"
@@ -262,7 +264,7 @@ LIVE_DEFERRAL_INTERNAL_REASON = (
 
 
 def producer_render_source():
-    return (ROOT / "src" / "render.rs").read_text(encoding="utf-8")
+    return splitsources.read("src/render.rs")
 
 
 def producer_const(name):
@@ -294,7 +296,7 @@ def assert_live_deferral_still_folds():
     fold is ambiguous. The behavioral pin is
     render::mid_flight_generation_pairs_project_to_one_public_reason.
     """
-    engine = (ROOT / "src" / "discovery" / "engine.rs").read_text(encoding="utf-8")
+    engine = splitsources.read("src/discovery/engine.rs")
     assert LIVE_DEFERRAL_INTERNAL_REASON in engine, \
         "producer stopped filing the live stale-deferral mark"
     fold = producer_render_source().split("fn is_mid_flight_pair", 1)[1].split("\n}", 1)[0]

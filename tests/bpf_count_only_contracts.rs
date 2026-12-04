@@ -5,6 +5,9 @@
 //! consumer resolves that stored bit — never a live re-read. A
 //! userspace flip between entry and return must not split the call.
 
+#[path = "../src/test_support/split_sources.rs"]
+mod split_sources;
+
 fn fn_body(source: &str, name: &str) -> String {
     let start = source.find(name).unwrap_or_else(|| panic!("{name} exists"));
     let tail = &source[start..];
@@ -154,7 +157,7 @@ fn replace_targets_clears_the_count_only_cell_before_reattach() {
         };
         clear < attach
     }
-    let source = std::fs::read_to_string("src/attach.rs").expect("read attach source");
+    let source = split_sources::read("src/attach.rs").to_owned();
     let body = body_of(&source);
     assert!(
         contract(&source, &body),
@@ -194,7 +197,7 @@ fn rebuild_refuses_semantic_survivors_over_a_set_switch() {
         body.contains("\"SLOT_COUNT_ONLY\"")
             && body.contains("count-only switch is set for a semantic reattach")
     }
-    let source = std::fs::read_to_string("src/attach.rs").expect("read attach source");
+    let source = split_sources::read("src/attach.rs").to_owned();
     let body = body_of(&source);
     assert!(
         contract(&body),
@@ -353,7 +356,7 @@ fn downgrade_in_place_refuses_when_unarmed() {
         };
         body.contains("SwitchNotArmed") && armed < eligible
     }
-    let source = std::fs::read_to_string("src/attach.rs").expect("read attach source");
+    let source = split_sources::read("src/attach.rs").to_owned();
     let body = body_of(&source);
     assert!(
         contract(&body),

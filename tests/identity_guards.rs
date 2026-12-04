@@ -32,6 +32,9 @@ use std::os::unix::process::CommandExt as _;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+#[path = "../src/test_support/split_sources.rs"]
+mod split_sources;
+
 /// Package root under test, independent of the runner's working directory.
 fn repo_root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -678,9 +681,7 @@ fn non_system_scopes_never_arm_file_learning() {
         calls[0].func, "capture_with_host",
         "the arming call moved; re-pin file and function, keeping the Detailed-only switch",
     );
-    let root = repo_root();
-    let run_text =
-        std::fs::read_to_string(root.join("src/run.rs")).expect("guard reads src/run.rs");
+    let run_text = split_sources::read("src/run.rs").to_owned();
     let run_lines: Vec<&str> = run_text.lines().collect();
     let call = calls[0].line_no;
     let context = run_lines[call.saturating_sub(9)..call.min(run_lines.len())].join("\n");

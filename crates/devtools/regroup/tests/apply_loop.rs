@@ -467,6 +467,59 @@ fn apply_stale_span_text_refuses() {
 }
 
 #[test]
+fn apply_stale_span_range_refuses() {
+    // An inverted span refuses at the range check (classification
+    // does not validate ranges); the tree is restored.
+    let tree = fixture_tree(
+        "apply-stale-range",
+        &[
+            ("spec.toml", &spec("src/engine/trace.rs")),
+            ("src/engine.rs", ENGINE_BASE),
+            ("src/engine/trace.rs", TRACE_BASE),
+            ("src/user.rs", USER_BASE),
+        ],
+    );
+    let before = tree_bytes(&tree);
+    let (start, end, line, col) = locate(USER_BASE, "ta", 0);
+    let call1 = format!(
+        "{}\n",
+        compiler_message(
+            Some("E0609"),
+            "error",
+            "no field `ta` on type `&Engine`",
+            vec![primary_span("src/user.rs", end, start, line, col)],
+        )
+    );
+    let cargo = fake_cargo("apply-stale-range", &[call1]);
+    let report = p11scope_regroup::apply::apply(
+        &tree.join("spec.toml"),
+        &tree,
+        &[],
+        &one_config(),
+        &cargo,
+        false,
+        None,
+    )
+    .expect("apply runs");
+    assert!(!report.ok, "want refusal");
+    assert!(
+        report
+            .records
+            .iter()
+            .any(|record| record.kind == "stale_span"),
+        "{}",
+        serde_json::to_string_pretty(&report.records).expect("json")
+    );
+    for (rel, content) in &before {
+        assert_eq!(
+            &std::fs::read_to_string(tree.join(rel)).expect("read"),
+            content,
+            "{rel} restored"
+        );
+    }
+}
+
+#[test]
 fn apply_span_not_member_refuses() {
     // A span naming the field but not as a member access refuses.
     let user = "//! SPDX-License-Identifier: GPL-3.0-or-later\n//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>\nuse crate::engine::Engine;\npub fn run(engine: &Engine) -> u32 {\n    let tata = 1;\n    engine.ta + tata\n}\n";

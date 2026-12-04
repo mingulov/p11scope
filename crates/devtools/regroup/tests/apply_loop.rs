@@ -695,6 +695,68 @@ fn apply_span_absolute_outside_refuses() {
 }
 
 #[test]
+#[cfg(unix)]
+fn apply_span_absolute_aliased_outside_refuses() {
+    // An absolute path spelled outside the tree refuses even when a
+    // symlink aliases it back inside: reported spellings outside the
+    // tree are never trusted, whatever they resolve to.
+    let tree = fixture_tree(
+        "apply-aliasoutside",
+        &[
+            ("spec.toml", &spec("src/engine/trace.rs")),
+            ("src/engine.rs", ENGINE_BASE),
+            ("src/engine/trace.rs", TRACE_BASE),
+            ("src/user.rs", USER_BASE),
+        ],
+    );
+    let outside_root = fixture_tree("apply-aliasoutside-out", &[("placeholder.txt", "x\n")]);
+    std::os::unix::fs::symlink(&tree, outside_root.join("linkback")).expect("symlink");
+    let before = tree_bytes(&tree);
+    let file = outside_root
+        .join("linkback")
+        .join("src/user.rs")
+        .display()
+        .to_string();
+    let (start, end, line, col) = locate(USER_BASE, "ta", 0);
+    let call1 = format!(
+        "{}\n",
+        compiler_message(
+            Some("E0609"),
+            "error",
+            "no field `ta` on type `&Engine`",
+            vec![primary_span(&file, start, end, line, col)],
+        )
+    );
+    let cargo = fake_cargo("apply-aliasoutside", &[call1]);
+    let report = p11scope_regroup::apply::apply(
+        &tree.join("spec.toml"),
+        &tree,
+        &[],
+        &one_config(),
+        &cargo,
+        false,
+        None,
+    )
+    .expect("apply runs");
+    assert!(!report.ok, "want refusal");
+    assert!(
+        report
+            .records
+            .iter()
+            .any(|record| record.kind == "foreign_span"),
+        "{}",
+        serde_json::to_string_pretty(&report.records).expect("json")
+    );
+    for (rel, content) in &before {
+        assert_eq!(
+            &std::fs::read_to_string(tree.join(rel)).expect("read"),
+            content,
+            "{rel} restored"
+        );
+    }
+}
+
+#[test]
 fn apply_span_absolute_inside_rewrites() {
     // Absolute in-tree spans (what rustc usually emits) keep
     // working: the site rewrites, nothing refuses.

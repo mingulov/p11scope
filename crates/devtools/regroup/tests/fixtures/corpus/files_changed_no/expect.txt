@@ -1,0 +1,1 @@
+deny file_added file_deleted non_rust_change

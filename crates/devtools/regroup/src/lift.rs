@@ -499,16 +499,19 @@ impl<'ast> syn::visit::Visit<'ast> for SelfProbe {
     fn visit_expr_field(&mut self, node: &'ast syn::ExprField) {
         if is_self(&node.base) {
             // Direct `self.<member>`: the member is the segment.
+            // Never recurse into bare `self` (visit_expr_path would
+            // flag it as unmodelled).
             if let syn::Member::Named(ident) = &node.member {
                 self.comp_uses.insert(ident.to_string());
             } else {
                 self.self_other = true;
             }
-        } else if let Some(first) = self_root_first(&node.base) {
-            self.comp_uses.insert(first);
-        } else {
-            syn::visit::visit_expr_field(self, node);
+            return;
         }
+        // Always recurse: the base can hide further self uses a
+        // first-segment shortcut would miss (method arguments, nested
+        // chains), and missing one is unsound.
+        syn::visit::visit_expr_field(self, node);
     }
 
     fn visit_expr_method_call(&mut self, node: &'ast syn::ExprMethodCall) {
@@ -572,26 +575,6 @@ fn is_self(expr: &syn::Expr) -> bool {
 
 /// The first segment after `self` when `expr` is `self.rest...`
 /// (`self.comp`, `self.comp.field`, ...).
-fn self_root_first(expr: &syn::Expr) -> Option<String> {
-    match expr {
-        syn::Expr::Path(path) if path.path.is_ident("self") => None,
-        syn::Expr::Field(field) => {
-            if is_self(&field.base) {
-                if let syn::Member::Named(ident) = &field.member {
-                    return Some(ident.to_string());
-                }
-                return None;
-            }
-            self_root_first(&field.base)
-        }
-        syn::Expr::MethodCall(call) => self_root_first(&call.receiver),
-        syn::Expr::Reference(reference) => self_root_first(&reference.expr),
-        syn::Expr::Paren(paren) => self_root_first(&paren.expr),
-        syn::Expr::Index(index) => self_root_first(&index.expr),
-        _ => None,
-    }
-}
-
 /// One lift candidate.
 #[derive(Debug, Clone)]
 pub struct Candidate {

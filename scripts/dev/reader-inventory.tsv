@@ -1,0 +1,594 @@
+# file	line	form	target	decision	reason
+crates/discover/src/discover.rs	3221	include_str_rs	discover.rs	stay	crate reader; target not split in waves 1-2
+crates/discover/src/discover.rs	3223	mod_tests_cut		stay	src/crate cut; owned by later lanes or stays
+crates/manifest/src/identity.rs	891	include_str_rs	identity.rs	stay	crate reader; target not split in waves 1-2
+scripts/check-bpf-noninterference.py	893	rs_literal	build_support/semantic_rustc.rs	stay	target build_support/semantic_rustc.rs not under src/ or not split
+scripts/check-capture-evidence.py	2310	rs_literal	crates/discover/src/discover.rs	stay	target crates/discover/src/discover.rs not under src/ or not split
+scripts/check-claim-attribution.py	427	rs_literal	tests/artifact_contracts.rs	stay	target tests/artifact_contracts.rs not under src/ or not split
+scripts/check-ignored-tests.py	293	rs_literal	src/lib.rs	stay	target src/lib.rs not split in waves 1-2
+scripts/check-ignored-tests.py	293	rs_literal	src/main.rs	stay	target src/main.rs not split in waves 1-2
+scripts/check-live-discovery-evidence.py	333	rs_literal	crates/ebpf-common/src/lib.rs	stay	target crates/ebpf-common/src/lib.rs not under src/ or not split
+scripts/check-live-discovery-evidence.py	334	rs_literal	src/discovery/loader.rs	stay	target src/discovery/loader.rs not split in waves 1-2
+scripts/check-live-discovery-evidence.py	335	rs_literal	crates/ebpf/src/main.rs	stay	target crates/ebpf/src/main.rs not under src/ or not split
+scripts/check-live-discovery-evidence.py	336	rs_literal	src/discovery/engine.rs	swap	target src/discovery/engine.rs moved; swapped to helper read
+scripts/check-live-discovery-evidence.py	773	rs_literal	crates/ebpf/src/main.rs	stay	target crates/ebpf/src/main.rs not under src/ or not split
+scripts/check-live-discovery-evidence.py	774	rs_literal	crates/ebpf/src/main.rs	stay	target crates/ebpf/src/main.rs not under src/ or not split
+scripts/check-live-discovery-evidence.py	941	rs_literal	crates/ebpf/src/main.rs	stay	target crates/ebpf/src/main.rs not under src/ or not split
+scripts/check-live-discovery-evidence.py	1943	rs_literal	crates/ebpf/src/main.rs	stay	target crates/ebpf/src/main.rs not under src/ or not split
+scripts/check-live-discovery-evidence.py	2138	rs_literal	src/discovery/engine.rs	swap	target src/discovery/engine.rs moved; swapped to helper read
+scripts/check-live-discovery-object.py	3915	rs_literal	/canonical/main.rs	stay	test data/fixture, not a source read
+scripts/check-live-discovery-object.py	3919	rs_literal	/canonical/main.rs	stay	test data/fixture, not a source read
+scripts/check-live-discovery-object.py	3930	rs_literal	/canonical/main.rs	stay	test data/fixture, not a source read
+scripts/check-live-discovery-object.py	3941	rs_literal	/canonical/main.rs	stay	test data/fixture, not a source read
+scripts/check-live-discovery-object.py	3949	rs_literal	/canonical/main.rs	stay	test data/fixture, not a source read
+scripts/check-live-discovery-object.py	3961	rs_literal	crates/ebpf/src/main.rs	stay	target crates/ebpf/src/main.rs not under src/ or not split
+scripts/ci-test-partition.py	1385	rs_literal	src/v.rs	stay	target src/v.rs not split in waves 1-2
+scripts/ci-test-partition.py	1392	rs_literal	src/c.rs	stay	target src/c.rs not split in waves 1-2
+scripts/ci-test-partition.py	1398	rs_literal	src/s.rs	stay	target src/s.rs not split in waves 1-2
+scripts/ci-test-partition.py	1406	rs_literal	src/b.rs	stay	target src/b.rs not split in waves 1-2
+scripts/late-provider-negative.sh	120	rs_literal	src/cli.rs	stay	shell grep of production usage lines; root still has them after cli.rs tests-out (C10)
+scripts/late-provider-negative.sh	122	rs_literal	src/cli.rs	stay	shell grep of production usage lines; root still has them after cli.rs tests-out (C10)
+scripts/run-flake-quarantine.sh	38	rs_literal	src/lib.rs	stay	target src/lib.rs not split in waves 1-2
+scripts/run-flake-quarantine.sh	39	rs_literal	tests/artifact_contracts.rs	stay	target tests/artifact_contracts.rs not under src/ or not split
+src/attach.rs	13335	include_str_rs	attach.rs	stay	src reader; swapped by lanes 1.1b-f
+src/attach.rs	13374	include_str_rs	attach.rs	stay	src reader; swapped by lanes 1.1b-f
+src/attach.rs	13417	include_str_rs	attach.rs	stay	src reader; swapped by lanes 1.1b-f
+src/attach.rs	13508	include_str_rs	attach.rs	stay	src reader; swapped by lanes 1.1b-f
+src/attach.rs	13554	include_str_rs	attach.rs	stay	src reader; swapped by lanes 1.1b-f
+src/attach.rs	13794	include_str_rs	attach.rs	stay	src reader; swapped by lanes 1.1b-f
+src/attach.rs	13818	include_str_rs	attach.rs	stay	src reader; swapped by lanes 1.1b-f
+src/attach.rs	13856	include_str_rs	attach.rs	stay	src reader; swapped by lanes 1.1b-f
+src/attach.rs	13903	include_str_rs	attach.rs	stay	src reader; swapped by lanes 1.1b-f
+src/attach.rs	13904	include_str_rs	../crates/ebpf/src/main.rs	stay	src reader; swapped by lanes 1.1b-f
+src/attach.rs	13962	include_str_rs	attach.rs	stay	src reader; swapped by lanes 1.1b-f
+src/attach.rs	14086	include_str_rs	attach.rs	stay	src reader; swapped by lanes 1.1b-f
+src/attach.rs	14104	include_str_rs	attach/inventory/activation.rs	stay	src reader; swapped by lanes 1.1b-f
+src/attach.rs	14112	include_str_rs	attach/inventory/capture.rs	stay	src reader; swapped by lanes 1.1b-f
+src/attach.rs	14198	include_str_rs	attach.rs	stay	src reader; swapped by lanes 1.1b-f
+src/attach.rs	14240	include_str_rs	attach.rs	stay	src reader; swapped by lanes 1.1b-f
+src/attach.rs	15297	include_str_rs	attach.rs	stay	src reader; swapped by lanes 1.1b-f
+src/attach.rs	15298	mod_tests_cut		stay	src/crate cut; owned by later lanes or stays
+src/attach.rs	18319	include_str_rs	main.rs	stay	src reader; swapped by lanes 1.1b-f
+src/attach.rs	18320	include_str_rs	run.rs	stay	src reader; swapped by lanes 1.1b-f
+src/attach.rs	23552	include_str_rs	attach.rs	stay	src reader; swapped by lanes 1.1b-f
+src/attach.rs	23570	include_str_rs	attach.rs	stay	src reader; swapped by lanes 1.1b-f
+src/attach.rs	23609	include_str_rs	attach.rs	stay	src reader; swapped by lanes 1.1b-f
+src/attach.rs	23610	mod_tests_cut		stay	src/crate cut; owned by later lanes or stays
+src/attach.rs	24407	include_str_rs	attach.rs	stay	src reader; swapped by lanes 1.1b-f
+src/attach.rs	24459	include_str_rs	attach.rs	stay	src reader; swapped by lanes 1.1b-f
+src/attach.rs	24528	include_str_rs	attach.rs	stay	src reader; swapped by lanes 1.1b-f
+src/attach.rs	26959	include_str_rs	attach.rs	stay	src reader; swapped by lanes 1.1b-f
+src/attach.rs	26960	mod_tests_cut		stay	src/crate cut; owned by later lanes or stays
+src/attach.rs	27052	include_str_rs	attach.rs	stay	src reader; swapped by lanes 1.1b-f
+src/attach.rs	27053	mod_tests_cut		stay	src/crate cut; owned by later lanes or stays
+src/attach.rs	27591	include_str_rs	attach.rs	stay	src reader; swapped by lanes 1.1b-f
+src/attach.rs	27592	mod_tests_cut		stay	src/crate cut; owned by later lanes or stays
+src/attach.rs	27613	include_str_rs	attach.rs	stay	src reader; swapped by lanes 1.1b-f
+src/attach.rs	27614	mod_tests_cut		stay	src/crate cut; owned by later lanes or stays
+src/attach.rs	27644	include_str_rs	attach.rs	stay	src reader; swapped by lanes 1.1b-f
+src/attach.rs	27645	mod_tests_cut		stay	src/crate cut; owned by later lanes or stays
+src/attach.rs	27782	include_str_rs	attach.rs	stay	src reader; swapped by lanes 1.1b-f
+src/attach.rs	27783	mod_tests_cut		stay	src/crate cut; owned by later lanes or stays
+src/attach.rs	27815	include_str_rs	attach.rs	stay	src reader; swapped by lanes 1.1b-f
+src/attach.rs	27816	mod_tests_cut		stay	src/crate cut; owned by later lanes or stays
+src/attach.rs	27850	include_str_rs	attach.rs	stay	src reader; swapped by lanes 1.1b-f
+src/attach.rs	27851	mod_tests_cut		stay	src/crate cut; owned by later lanes or stays
+src/attach.rs	28042	include_str_rs	attach.rs	stay	src reader; swapped by lanes 1.1b-f
+src/attach.rs	28043	mod_tests_cut		stay	src/crate cut; owned by later lanes or stays
+src/attach/async_value_flags_tests.rs	365	include_str_rs	../../crates/ebpf/src/main.rs	stay	src reader; swapped by lanes 1.1b-f
+src/attach/continuation_guard_tests.rs	90	include_str_rs	../attach.rs	stay	src reader; swapped by lanes 1.1b-f
+src/attach/counter_banks.rs	8284	include_str_rs	../attach.rs	stay	src reader; swapped by lanes 1.1b-f
+src/attach/host_btf.rs	401	include_str_rs	host_btf.rs	stay	src reader; swapped by lanes 1.1b-f
+src/attach/identity_iter.rs	6900	rs_literal	src/attach/identity_iter.rs	stay	src reader; swapped by lanes 1.1b-f
+src/attach/identity_iter.rs	6901	mod_tests_cut		stay	src/crate cut; owned by later lanes or stays
+src/attach/identity_iter.rs	7055	rs_literal	src/attach/identity_iter.rs	stay	src reader; swapped by lanes 1.1b-f
+src/attach/identity_iter.rs	7057	mod_tests_cut		stay	src/crate cut; owned by later lanes or stays
+src/attach/identity_iter.rs	7190	rs_literal	src/attach/identity_iter.rs	stay	src reader; swapped by lanes 1.1b-f
+src/attach/identity_iter.rs	7192	mod_tests_cut		stay	src/crate cut; owned by later lanes or stays
+src/attach/identity_iter.rs	7326	rs_literal	src/attach/identity_iter.rs	stay	src reader; swapped by lanes 1.1b-f
+src/attach/identity_iter.rs	7327	mod_tests_cut		stay	src/crate cut; owned by later lanes or stays
+src/attach/identity_iter.rs	7331	mod_tests_cut		stay	src/crate cut; owned by later lanes or stays
+src/attach/identity_iter.rs	8170	rs_literal	src/attach/identity_iter.rs	stay	src reader; swapped by lanes 1.1b-f
+src/attach/identity_iter.rs	8676	include_str_rs	identity_iter.rs	stay	src reader; swapped by lanes 1.1b-f
+src/attach/identity_iter.rs	8681	mod_tests_cut		stay	src/crate cut; owned by later lanes or stays
+src/attach/image_bank_proof.rs	5521	include_str_rs	image_bank_proof.rs	stay	src reader; swapped by lanes 1.1b-f
+src/attach/image_bank_proof.rs	5567	include_str_rs	image_bank_proof.rs	stay	src reader; swapped by lanes 1.1b-f
+src/attach/image_bank_proof.rs	5615	include_str_rs	image_bank_proof.rs	stay	src reader; swapped by lanes 1.1b-f
+src/attach/image_bank_proof.rs	5780	include_str_rs	image_bank_proof.rs	stay	src reader; swapped by lanes 1.1b-f
+src/attach/image_bank_proof.rs	5931	include_str_rs	image_bank_proof.rs	stay	src reader; swapped by lanes 1.1b-f
+src/attach/image_bank_proof.rs	6052	include_str_rs	image_bank_proof.rs	stay	src reader; swapped by lanes 1.1b-f
+src/attach/image_bank_proof.rs	6131	include_str_rs	image_bank_proof.rs	stay	src reader; swapped by lanes 1.1b-f
+src/attach/image_bank_proof.rs	6368	include_str_rs	image_bank_proof.rs	stay	src reader; swapped by lanes 1.1b-f
+src/attach/image_bank_proof.rs	6403	include_str_rs	image_bank_proof.rs	stay	src reader; swapped by lanes 1.1b-f
+src/attach/image_bank_proof.rs	6435	include_str_rs	../../crates/ebpf/src/image_bank_proof.rs	stay	src reader; swapped by lanes 1.1b-f
+src/attach/image_bank_proof.rs	6491	include_str_rs	image_bank_proof.rs	stay	src reader; swapped by lanes 1.1b-f
+src/attach/image_bank_proof.rs	6556	include_str_rs	image_bank_proof.rs	stay	src reader; swapped by lanes 1.1b-f
+src/attach/image_bank_proof.rs	6664	include_str_rs	image_bank_proof.rs	stay	src reader; swapped by lanes 1.1b-f
+src/attach/image_bank_proof.rs	6811	include_str_rs	image_bank_proof.rs	stay	src reader; swapped by lanes 1.1b-f
+src/attach/image_bank_proof.rs	7220	include_str_rs	image_bank_proof.rs	stay	src reader; swapped by lanes 1.1b-f
+src/attach/image_bank_proof.rs	7285	include_str_rs	image_bank_proof.rs	stay	src reader; swapped by lanes 1.1b-f
+src/attach/image_bank_proof.rs	7623	include_str_rs	../../crates/ebpf/src/image_bank_proof.rs	stay	src reader; swapped by lanes 1.1b-f
+src/attach/image_bank_proof.rs	7710	include_str_rs	image_bank_proof.rs	stay	src reader; swapped by lanes 1.1b-f
+src/attach/image_bank_proof.rs	7728	include_str_rs	image_bank_proof.rs	stay	src reader; swapped by lanes 1.1b-f
+src/attach/image_bank_proof.rs	7754	include_str_rs	image_bank_proof.rs	stay	src reader; swapped by lanes 1.1b-f
+src/attach/image_bank_proof.rs	7792	include_str_rs	image_bank_proof.rs	stay	src reader; swapped by lanes 1.1b-f
+src/attach/image_bank_proof.rs	7811	include_str_rs	image_bank_proof.rs	stay	src reader; swapped by lanes 1.1b-f
+src/attach/image_bank_proof.rs	7834	include_str_rs	image_bank_proof.rs	stay	src reader; swapped by lanes 1.1b-f
+src/attach/image_bank_proof.rs	7856	include_str_rs	image_bank_proof.rs	stay	src reader; swapped by lanes 1.1b-f
+src/attach/instance.rs	2894	rs_literal	src/doctor.rs	stay	src reader; swapped by lanes 1.1b-f
+src/attach/inventory/activation/tests.rs	641	rs_literal	src/attach/inventory/activation.rs	stay	src reader; swapped by lanes 1.1b-f
+src/attach/inventory/capture/tests.rs	6286	include_str_rs	../capture.rs	stay	src reader; swapped by lanes 1.1b-f
+src/attach/object_stop.rs	819	include_str_rs	../../crates/ebpf/src/main.rs	stay	src reader; swapped by lanes 1.1b-f
+src/attach/object_stop.rs	918	include_str_rs	../../crates/ebpf/src/main.rs	stay	src reader; swapped by lanes 1.1b-f
+src/attach/object_stop.rs	999	include_str_rs	../../crates/ebpf/src/inventory.rs	stay	src reader; swapped by lanes 1.1b-f
+src/attach/object_stop.rs	1021	include_str_rs	../../crates/ebpf/src/main.rs	stay	src reader; swapped by lanes 1.1b-f
+src/attach/object_stop.rs	1029	include_str_rs	../../crates/ebpf/src/counter_bank_proof.rs	stay	src reader; swapped by lanes 1.1b-f
+src/attach/prearm_witness.rs	3920	mod_tests_cut		stay	src/crate cut; owned by later lanes or stays
+src/attach/prearm_witness.rs	4253	include_str_rs	prearm_witness.rs	stay	src reader; swapped by lanes 1.1b-f
+src/discovery/caller_registry.rs	13120	include_str_rs	caller_registry.rs	stay	src reader; swapped by lanes 1.1b-f
+src/discovery/caller_registry/instance_input.rs	6893	include_str_rs	instance_input.rs	stay	src reader; swapped by lanes 1.1b-f
+src/discovery/engine_counter_tests.rs	788	include_str_rs	engine.rs	stay	src reader; swapped by lanes 1.1b-f
+src/discovery/engine_counter_tests.rs	921	include_str_rs	engine.rs	stay	src reader; swapped by lanes 1.1b-f
+src/discovery/engine_counter_tests.rs	952	include_str_rs	engine.rs	stay	src reader; swapped by lanes 1.1b-f
+src/discovery/engine_tests.rs	336	include_str_rs	engine.rs	stay	src reader; swapped by lanes 1.1b-f
+src/discovery/engine_tests.rs	809	include_str_rs	engine.rs	stay	src reader; swapped by lanes 1.1b-f
+src/discovery/engine_tests.rs	835	include_str_rs	../run.rs	stay	src reader; swapped by lanes 1.1b-f
+src/discovery/engine_tests.rs	869	include_str_rs	engine.rs	stay	src reader; swapped by lanes 1.1b-f
+src/discovery/engine_tests.rs	889	include_str_rs	../run.rs	stay	src reader; swapped by lanes 1.1b-f
+src/discovery/engine_tests.rs	890	mod_tests_cut		stay	src/crate cut; owned by later lanes or stays
+src/discovery/engine_tests.rs	7730	include_str_rs	engine.rs	stay	src reader; swapped by lanes 1.1b-f
+src/discovery/engine_tests.rs	7821	include_str_rs	engine.rs	stay	src reader; swapped by lanes 1.1b-f
+src/discovery/engine_tests.rs	18121	include_str_rs	engine.rs	stay	src reader; swapped by lanes 1.1b-f
+src/discovery/engine_tests.rs	20665	include_str_rs	engine.rs	stay	src reader; swapped by lanes 1.1b-f
+src/discovery/engine_tests.rs	20681	include_str_rs	engine.rs	stay	src reader; swapped by lanes 1.1b-f
+src/discovery/engine_tests.rs	31595	include_str_rs	engine.rs	stay	src reader; swapped by lanes 1.1b-f
+src/discovery/engine_tests.rs	32172	include_str_rs	engine.rs	stay	src reader; swapped by lanes 1.1b-f
+src/discovery/engine_tests.rs	32173	include_str_rs	../run.rs	stay	src reader; swapped by lanes 1.1b-f
+src/discovery/engine_tests.rs	32255	item_cut	fn	stay	src cut; owned by later lanes
+src/discovery/engine_tests.rs	32369	mod_tests_cut		stay	src/crate cut; owned by later lanes or stays
+src/discovery/engine_tests.rs	32439	item_cut	fn	stay	src cut; owned by later lanes
+src/discovery/engine_tests.rs	32449	mod_tests_cut		stay	src/crate cut; owned by later lanes or stays
+src/discovery/engine_tests.rs	32471	include_str_rs	loader_outcome.rs	stay	src reader; swapped by lanes 1.1b-f
+src/discovery/engine_tests.rs	32544	mod_tests_cut		stay	src/crate cut; owned by later lanes or stays
+src/discovery/engine_tests.rs	32803	include_str_rs	engine.rs	stay	src reader; swapped by lanes 1.1b-f
+src/discovery/engine_tests.rs	33217	include_str_rs	engine.rs	stay	src reader; swapped by lanes 1.1b-f
+src/discovery/engine_tests.rs	33369	include_str_rs	engine.rs	stay	src reader; swapped by lanes 1.1b-f
+src/discovery/engine_tests.rs	96433	include_str_rs	engine.rs	stay	src reader; swapped by lanes 1.1b-f
+src/discovery/engine_tests.rs	96492	include_str_rs	engine.rs	stay	src reader; swapped by lanes 1.1b-f
+src/discovery/engine_tests.rs	96528	include_str_rs	engine.rs	stay	src reader; swapped by lanes 1.1b-f
+src/discovery/engine_tests.rs	96561	include_str_rs	engine.rs	stay	src reader; swapped by lanes 1.1b-f
+src/discovery/engine_tests.rs	97413	include_str_rs	engine.rs	stay	src reader; swapped by lanes 1.1b-f
+src/discovery/engine_tests.rs	106656	item_cut	fn	stay	src cut; owned by later lanes
+src/discovery/engine_tests.rs	108626	include_str_rs	engine_tests.rs	stay	src reader; swapped by lanes 1.1b-f
+src/discovery/engine_tests.rs	108630	include_str_rs	async_global_tests.rs	stay	src reader; swapped by lanes 1.1b-f
+src/discovery/engine_tests.rs	108634	include_str_rs	../inventory/cgroup_runtime_tests.rs	stay	src reader; swapped by lanes 1.1b-f
+src/discovery/engine_tests.rs	108638	include_str_rs	test_subject.rs	stay	src reader; swapped by lanes 1.1b-f
+src/discovery/engine_tests.rs	108642	include_str_rs	trace_system_seed_tests.rs	stay	src reader; swapped by lanes 1.1b-f
+src/discovery/engine_tests.rs	108646	include_str_rs	inventory_workload_tests.rs	stay	src reader; swapped by lanes 1.1b-f
+src/discovery/engine_tests.rs	108970	include_str_rs	engine_tests.rs	stay	src reader; swapped by lanes 1.1b-f
+src/discovery/engine_tests.rs	111367	include_str_rs	engine_tests.rs	stay	src reader; swapped by lanes 1.1b-f
+src/discovery/engine_tests.rs	111380	include_str_rs	engine.rs	stay	src reader; swapped by lanes 1.1b-f
+src/discovery/engine_tests.rs	117258	include_str_rs	engine.rs	stay	src reader; swapped by lanes 1.1b-f
+src/discovery/engine_tests.rs	117296	include_str_rs	engine.rs	stay	src reader; swapped by lanes 1.1b-f
+src/discovery/engine_tests.rs	117460	include_str_rs	engine.rs	stay	src reader; swapped by lanes 1.1b-f
+src/discovery/engine_tests.rs	117499	include_str_rs	inventory.rs	stay	src reader; swapped by lanes 1.1b-f
+src/discovery/engine_tests.rs	117502	include_str_rs	inventory_coordinator.rs	stay	src reader; swapped by lanes 1.1b-f
+src/discovery/engine_tests.rs	117506	include_str_rs	cgroup_native_owner_tests.rs	stay	src reader; swapped by lanes 1.1b-f
+src/discovery/inventory_coordinator/semantics/joint.rs	2600	include_str_rs	joint.rs	stay	src reader; swapped by lanes 1.1b-f
+src/discovery/inventory_coordinator/semantics/joint.rs	2601	mod_tests_cut		stay	src/crate cut; owned by later lanes or stays
+src/discovery/inventory_coordinator/semantics/joint.rs	2866	include_str_rs	joint.rs	stay	src reader; swapped by lanes 1.1b-f
+src/discovery/inventory_coordinator/semantics/joint.rs	2867	mod_tests_cut		stay	src/crate cut; owned by later lanes or stays
+src/discovery/inventory_coordinator/semantics/joint.rs	2904	include_str_rs	joint.rs	stay	src reader; swapped by lanes 1.1b-f
+src/discovery/inventory_coordinator/semantics/joint.rs	2905	mod_tests_cut		stay	src/crate cut; owned by later lanes or stays
+src/discovery/overlay_witness.rs	1864	include_str_rs	overlay_witness.rs	stay	src reader; swapped by lanes 1.1b-f
+src/discovery/pause.rs	10902	include_str_rs	../run.rs	stay	src reader; swapped by lanes 1.1b-f
+src/discovery/pause.rs	10904	mod_tests_cut		stay	src/crate cut; owned by later lanes or stays
+src/discovery/pause.rs	10968	item_cut	fn	stay	src cut; owned by later lanes
+src/discovery/scan.rs	14669	include_str_rs	engine.rs	stay	src reader; swapped by lanes 1.1b-f
+src/discovery/scan.rs	14678	include_str_rs	scan.rs	stay	src reader; swapped by lanes 1.1b-f
+src/discovery/scan.rs	19898	include_str_rs	scan.rs	stay	src reader; swapped by lanes 1.1b-f
+src/discovery/scan.rs	19942	include_str_rs	scan.rs	stay	src reader; swapped by lanes 1.1b-f
+src/discovery/scan.rs	19975	include_str_rs	scan.rs	stay	src reader; swapped by lanes 1.1b-f
+src/discovery/scan.rs	19991	include_str_rs	scan.rs	stay	src reader; swapped by lanes 1.1b-f
+src/discovery/scan.rs	20010	include_str_rs	scan.rs	stay	src reader; swapped by lanes 1.1b-f
+src/discovery/scan.rs	20128	include_str_rs	scan.rs	stay	src reader; swapped by lanes 1.1b-f
+src/discovery/scan.rs	29110	mod_tests_cut		stay	src/crate cut; owned by later lanes or stays
+src/discovery/scan.rs	29498	mod_tests_cut		stay	src/crate cut; owned by later lanes or stays
+src/doctor.rs	3474	include_str_rs	doctor.rs	stay	src reader; swapped by lanes 1.1b-f
+src/fanotify.rs	5728	rs_literal	src/fanotify.rs	stay	src reader; swapped by lanes 1.1b-f
+src/fanotify.rs	5731	mod_tests_cut		stay	src/crate cut; owned by later lanes or stays
+src/inspect.rs	1153	include_str_rs	discovery/scan.rs	stay	src reader; swapped by lanes 1.1b-f
+src/inventory/joint_stop_races_privileged_tests.rs	3034	include_str_rs	joint_stop_races_privileged_tests.rs	stay	src reader; swapped by lanes 1.1b-f
+src/inventory/joint_stop_races_privileged_tests.rs	3511	include_str_rs	joint_stop_races_privileged_tests.rs	stay	src reader; swapped by lanes 1.1b-f
+src/inventory/joint_stop_races_privileged_tests.rs	3797	include_str_rs	joint_stop_races_privileged_tests.rs	stay	src reader; swapped by lanes 1.1b-f
+src/inventory/mod.rs	14053	include_str_rs	mod.rs	stay	src reader; swapped by lanes 1.1b-f
+src/inventory/mod.rs	14074	include_str_rs	mod.rs	stay	src reader; swapped by lanes 1.1b-f
+src/inventory/mod.rs	14319	include_str_rs	mod.rs	stay	src reader; swapped by lanes 1.1b-f
+src/inventory/mod.rs	25856	include_str_rs	mod.rs	stay	src reader; swapped by lanes 1.1b-f
+src/inventory/mod.rs	25860	mod_tests_cut		stay	src/crate cut; owned by later lanes or stays
+src/inventory/mod.rs	25955	include_str_rs	../discovery/inventory_coordinator.rs	stay	src reader; swapped by lanes 1.1b-f
+src/inventory/mod.rs	25959	mod_tests_cut		stay	src/crate cut; owned by later lanes or stays
+src/inventory/mod.rs	26005	include_str_rs	../discovery/caller_registry.rs	stay	src reader; swapped by lanes 1.1b-f
+src/inventory/mod.rs	26009	mod_tests_cut		stay	src/crate cut; owned by later lanes or stays
+src/inventory/mod.rs	26036	include_str_rs	../discovery/inventory_coordinator/semantics.rs	stay	src reader; swapped by lanes 1.1b-f
+src/inventory/present_key_ops_tests.rs	3308	include_str_rs	present.rs	stay	src reader; swapped by lanes 1.1b-f
+src/inventory/present_key_ops_tests.rs	3334	rs_literal	build.rs	stay	src reader; swapped by lanes 1.1b-f
+src/inventory/semantics.rs	7104	include_str_rs	semantics.rs	stay	src reader; swapped by lanes 1.1b-f
+src/inventory/semantics/joint_cells.rs	252	include_str_rs	../../semantic_capture/tests/custody_chain_tests/joint_cells_machine.rs	stay	src reader; swapped by lanes 1.1b-f
+src/inventory/semantics/joint_cells.rs	253	include_str_rs	../../attach/joint_cells_native_tests.rs	stay	src reader; swapped by lanes 1.1b-f
+src/inventory/semantics/joint_cells.rs	254	include_str_rs	../joint_cells_tests.rs	stay	src reader; swapped by lanes 1.1b-f
+src/keymeta.rs	2247	include_str_rs	mechanism_names.rs	stay	src reader; swapped by lanes 1.1b-f
+src/metrics.rs	1070	include_str_rs	metrics.rs	stay	src reader; swapped by lanes 1.1b-f
+src/metrics.rs	1071	mod_tests_cut		stay	src/crate cut; owned by later lanes or stays
+src/metrics.rs	1196	include_str_rs	metrics.rs	stay	src reader; swapped by lanes 1.1b-f
+src/metrics.rs	2064	include_str_rs	../build.rs	stay	src reader; swapped by lanes 1.1b-f
+src/metrics.rs	2082	include_str_rs	../build.rs	stay	src reader; swapped by lanes 1.1b-f
+src/metrics.rs	2511	include_str_rs	metrics.rs	stay	src reader; swapped by lanes 1.1b-f
+src/metrics.rs	2546	include_str_rs	../tests/loader_gate_standalone.rs	stay	src reader; swapped by lanes 1.1b-f
+src/metrics.rs	2547	include_str_rs	../tests/task_owner_contracts.rs	stay	src reader; swapped by lanes 1.1b-f
+src/metrics/selected_detail_driver.rs	7584	include_str_rs	selected_detail_driver.rs	stay	src reader; swapped by lanes 1.1b-f
+src/metrics/selected_detail_driver.rs	7585	mod_tests_cut		stay	src/crate cut; owned by later lanes or stays
+src/output.rs	3833	include_str_rs	output.rs	stay	src reader; swapped by lanes 1.1b-f
+src/output.rs	3834	mod_tests_cut		stay	src/crate cut; owned by later lanes or stays
+src/output.rs	3869	rs_literal	src/run.rs	stay	src reader; swapped by lanes 1.1b-f
+src/output.rs	3871	mod_tests_cut		stay	src/crate cut; owned by later lanes or stays
+src/output.rs	3891	include_str_rs	output.rs	stay	src reader; swapped by lanes 1.1b-f
+src/output.rs	3892	mod_tests_cut		stay	src/crate cut; owned by later lanes or stays
+src/output.rs	3914	include_str_rs	output.rs	stay	src reader; swapped by lanes 1.1b-f
+src/output.rs	3915	mod_tests_cut		stay	src/crate cut; owned by later lanes or stays
+src/output.rs	3971	include_str_rs	output.rs	stay	src reader; swapped by lanes 1.1b-f
+src/output.rs	3972	mod_tests_cut		stay	src/crate cut; owned by later lanes or stays
+src/output.rs	4242	include_str_rs	output.rs	stay	src reader; swapped by lanes 1.1b-f
+src/output.rs	5387	include_str_rs	output.rs	stay	src reader; swapped by lanes 1.1b-f
+src/output.rs	5388	mod_tests_cut		stay	src/crate cut; owned by later lanes or stays
+src/output.rs	5517	include_str_rs	output.rs	stay	src reader; swapped by lanes 1.1b-f
+src/output.rs	5518	mod_tests_cut		stay	src/crate cut; owned by later lanes or stays
+src/output.rs	5644	include_str_rs	output.rs	stay	src reader; swapped by lanes 1.1b-f
+src/output.rs	5645	mod_tests_cut		stay	src/crate cut; owned by later lanes or stays
+src/output.rs	5668	include_str_rs	output.rs	stay	src reader; swapped by lanes 1.1b-f
+src/output.rs	5669	mod_tests_cut		stay	src/crate cut; owned by later lanes or stays
+src/output.rs	5694	include_str_rs	output.rs	stay	src reader; swapped by lanes 1.1b-f
+src/output.rs	5695	mod_tests_cut		stay	src/crate cut; owned by later lanes or stays
+src/output.rs	5741	include_str_rs	output.rs	stay	src reader; swapped by lanes 1.1b-f
+src/output.rs	5742	mod_tests_cut		stay	src/crate cut; owned by later lanes or stays
+src/output.rs	6241	include_str_rs	output.rs	stay	src reader; swapped by lanes 1.1b-f
+src/output.rs	6242	mod_tests_cut		stay	src/crate cut; owned by later lanes or stays
+src/output.rs	6267	include_str_rs	output.rs	stay	src reader; swapped by lanes 1.1b-f
+src/output.rs	6268	mod_tests_cut		stay	src/crate cut; owned by later lanes or stays
+src/pidns.rs	1108	include_str_rs	pidns.rs	stay	src reader; swapped by lanes 1.1b-f
+src/render.rs	8685	include_str_rs	run.rs	stay	src reader; swapped by lanes 1.1b-f
+src/render.rs	8698	include_str_rs	run/root_fence_runtime.rs	stay	src reader; swapped by lanes 1.1b-f
+src/run.rs	19871	include_str_rs	run.rs	stay	src reader; swapped by lanes 1.1b-f
+src/run.rs	19872	mod_tests_cut		stay	src/crate cut; owned by later lanes or stays
+src/run.rs	19910	include_str_rs	run.rs	stay	src reader; swapped by lanes 1.1b-f
+src/run.rs	19911	mod_tests_cut		stay	src/crate cut; owned by later lanes or stays
+src/run.rs	20425	include_str_rs	run.rs	stay	src reader; swapped by lanes 1.1b-f
+src/run.rs	20426	mod_tests_cut		stay	src/crate cut; owned by later lanes or stays
+src/run.rs	20647	include_str_rs	run.rs	stay	src reader; swapped by lanes 1.1b-f
+src/run.rs	20648	mod_tests_cut		stay	src/crate cut; owned by later lanes or stays
+src/run.rs	20710	include_str_rs	run.rs	stay	src reader; swapped by lanes 1.1b-f
+src/run.rs	20711	mod_tests_cut		stay	src/crate cut; owned by later lanes or stays
+src/run.rs	20757	include_str_rs	run.rs	stay	src reader; swapped by lanes 1.1b-f
+src/run.rs	20758	mod_tests_cut		stay	src/crate cut; owned by later lanes or stays
+src/run.rs	20801	include_str_rs	run.rs	stay	src reader; swapped by lanes 1.1b-f
+src/run.rs	22025	include_str_rs	run.rs	stay	src reader; swapped by lanes 1.1b-f
+src/run.rs	22026	mod_tests_cut		stay	src/crate cut; owned by later lanes or stays
+src/run.rs	22067	include_str_rs	run.rs	stay	src reader; swapped by lanes 1.1b-f
+src/run.rs	22068	mod_tests_cut		stay	src/crate cut; owned by later lanes or stays
+src/run.rs	22117	include_str_rs	run.rs	stay	src reader; swapped by lanes 1.1b-f
+src/run.rs	22118	mod_tests_cut		stay	src/crate cut; owned by later lanes or stays
+src/run.rs	22182	include_str_rs	run.rs	stay	src reader; swapped by lanes 1.1b-f
+src/run.rs	22183	mod_tests_cut		stay	src/crate cut; owned by later lanes or stays
+src/run.rs	22207	include_str_rs	run.rs	stay	src reader; swapped by lanes 1.1b-f
+src/run.rs	22208	mod_tests_cut		stay	src/crate cut; owned by later lanes or stays
+src/run.rs	22282	include_str_rs	run.rs	stay	src reader; swapped by lanes 1.1b-f
+src/run.rs	22283	mod_tests_cut		stay	src/crate cut; owned by later lanes or stays
+src/run.rs	24413	include_str_rs	run.rs	stay	src reader; swapped by lanes 1.1b-f
+src/run.rs	25587	include_str_rs	run.rs	stay	src reader; swapped by lanes 1.1b-f
+src/run.rs	25636	include_str_rs	run.rs	stay	src reader; swapped by lanes 1.1b-f
+src/run.rs	26246	include_str_rs	run.rs	stay	src reader; swapped by lanes 1.1b-f
+src/run.rs	26642	include_str_rs	run.rs	stay	src reader; swapped by lanes 1.1b-f
+src/run.rs	26679	include_str_rs	run.rs	stay	src reader; swapped by lanes 1.1b-f
+src/run.rs	26715	include_str_rs	run.rs	stay	src reader; swapped by lanes 1.1b-f
+src/run.rs	26869	include_str_rs	run.rs	stay	src reader; swapped by lanes 1.1b-f
+src/run.rs	26870	mod_tests_cut		stay	src/crate cut; owned by later lanes or stays
+src/run.rs	27902	include_str_rs	run.rs	stay	src reader; swapped by lanes 1.1b-f
+src/run.rs	27903	mod_tests_cut		stay	src/crate cut; owned by later lanes or stays
+src/run.rs	28510	include_str_rs	run.rs	stay	src reader; swapped by lanes 1.1b-f
+src/run.rs	28554	include_str_rs	run.rs	stay	src reader; swapped by lanes 1.1b-f
+src/run.rs	28656	include_str_rs	run.rs	stay	src reader; swapped by lanes 1.1b-f
+src/run.rs	29337	include_str_rs	run.rs	stay	src reader; swapped by lanes 1.1b-f
+src/run.rs	29402	include_str_rs	run.rs	stay	src reader; swapped by lanes 1.1b-f
+src/run.rs	29603	include_str_rs	run.rs	stay	src reader; swapped by lanes 1.1b-f
+src/run.rs	30446	include_str_rs	run.rs	stay	src reader; swapped by lanes 1.1b-f
+src/run.rs	30447	mod_tests_cut		stay	src/crate cut; owned by later lanes or stays
+src/run.rs	30498	include_str_rs	run.rs	stay	src reader; swapped by lanes 1.1b-f
+src/run.rs	30529	include_str_rs	run.rs	stay	src reader; swapped by lanes 1.1b-f
+src/run.rs	30530	mod_tests_cut		stay	src/crate cut; owned by later lanes or stays
+src/run.rs	30535	item_cut	fn	stay	src cut; owned by later lanes
+src/run.rs	30553	include_str_rs	run.rs	stay	src reader; swapped by lanes 1.1b-f
+src/run.rs	30554	mod_tests_cut		stay	src/crate cut; owned by later lanes or stays
+src/run.rs	30601	include_str_rs	run.rs	stay	src reader; swapped by lanes 1.1b-f
+src/run.rs	30602	mod_tests_cut		stay	src/crate cut; owned by later lanes or stays
+src/run.rs	30704	include_str_rs	run.rs	stay	src reader; swapped by lanes 1.1b-f
+src/run.rs	30705	mod_tests_cut		stay	src/crate cut; owned by later lanes or stays
+src/run.rs	31904	include_str_rs	run.rs	stay	src reader; swapped by lanes 1.1b-f
+src/run.rs	31943	include_str_rs	run.rs	stay	src reader; swapped by lanes 1.1b-f
+src/run.rs	31980	include_str_rs	run.rs	stay	src reader; swapped by lanes 1.1b-f
+src/run.rs	32163	include_str_rs	run.rs	stay	src reader; swapped by lanes 1.1b-f
+src/run.rs	32168	item_cut	fn	stay	src cut; owned by later lanes
+src/run.rs	32216	include_str_rs	run.rs	stay	src reader; swapped by lanes 1.1b-f
+src/run.rs	32249	include_str_rs	run.rs	stay	src reader; swapped by lanes 1.1b-f
+src/run.rs	32328	include_str_rs	run.rs	stay	src reader; swapped by lanes 1.1b-f
+src/run.rs	32427	include_str_rs	run.rs	stay	src reader; swapped by lanes 1.1b-f
+src/run.rs	32428	mod_tests_cut		stay	src/crate cut; owned by later lanes or stays
+src/run.rs	32444	include_str_rs	run.rs	stay	src reader; swapped by lanes 1.1b-f
+src/run.rs	32445	mod_tests_cut		stay	src/crate cut; owned by later lanes or stays
+src/run.rs	32504	include_str_rs	inventory/capture.rs	stay	src reader; swapped by lanes 1.1b-f
+src/run.rs	32513	include_str_rs	lib.rs	stay	src reader; swapped by lanes 1.1b-f
+src/run.rs	32585	include_str_rs	run.rs	stay	src reader; swapped by lanes 1.1b-f
+src/run.rs	32741	include_str_rs	run.rs	stay	src reader; swapped by lanes 1.1b-f
+src/run.rs	32761	mod_tests_cut		stay	src/crate cut; owned by later lanes or stays
+src/run.rs	32775	include_str_rs	run.rs	stay	src reader; swapped by lanes 1.1b-f
+src/run.rs	32980	include_str_rs	run.rs	stay	src reader; swapped by lanes 1.1b-f
+src/run.rs	32981	mod_tests_cut		stay	src/crate cut; owned by later lanes or stays
+src/run.rs	33041	include_str_rs	run.rs	stay	src reader; swapped by lanes 1.1b-f
+src/run.rs	34383	include_str_rs	run.rs	stay	src reader; swapped by lanes 1.1b-f
+src/run.rs	34399	item_cut	fn	stay	src cut; owned by later lanes
+src/run.rs	35645	include_str_rs	run.rs	stay	src reader; swapped by lanes 1.1b-f
+src/run.rs	35657	mod_tests_cut		stay	src/crate cut; owned by later lanes or stays
+src/run.rs	36736	include_str_rs	run.rs	stay	src reader; swapped by lanes 1.1b-f
+src/run.rs	36768	include_str_rs	run.rs	stay	src reader; swapped by lanes 1.1b-f
+src/run.rs	37089	include_str_rs	run.rs	stay	src reader; swapped by lanes 1.1b-f
+src/run.rs	37371	include_str_rs	run.rs	stay	src reader; swapped by lanes 1.1b-f
+src/run.rs	37944	include_str_rs	run.rs	stay	src reader; swapped by lanes 1.1b-f
+src/run/capture_loop_tests.rs	10	include_str_rs	../run.rs	stay	src reader; swapped by lanes 1.1b-f
+src/run/capture_loop_tests.rs	3589	include_str_rs	../run.rs	stay	src reader; swapped by lanes 1.1b-f
+src/run/capture_loop_tests.rs	3590	mod_tests_cut		stay	src/crate cut; owned by later lanes or stays
+src/run/capture_loop_tests.rs	3644	include_str_rs	../run.rs	stay	src reader; swapped by lanes 1.1b-f
+src/run/capture_loop_tests.rs	3645	mod_tests_cut		stay	src/crate cut; owned by later lanes or stays
+src/run/capture_loop_tests.rs	4120	include_str_rs	../run.rs	stay	src reader; swapped by lanes 1.1b-f
+src/run/capture_loop_tests.rs	4156	include_str_rs	../run.rs	stay	src reader; swapped by lanes 1.1b-f
+src/run/capture_loop_tests.rs	4188	include_str_rs	../run.rs	stay	src reader; swapped by lanes 1.1b-f
+src/run/capture_loop_tests.rs	4219	include_str_rs	../run.rs	stay	src reader; swapped by lanes 1.1b-f
+src/run/capture_loop_tests.rs	4479	include_str_rs	../run.rs	stay	src reader; swapped by lanes 1.1b-f
+src/run/capture_loop_tests.rs	4504	include_str_rs	../run.rs	stay	src reader; swapped by lanes 1.1b-f
+src/semantic_capture/tests.rs	6762	include_str_rs	../semantic_capture.rs	stay	src reader; swapped by lanes 1.1b-f
+src/semantic_capture/tests.rs	6819	include_str_rs	../semantic_capture.rs	stay	src reader; swapped by lanes 1.1b-f
+src/semantics_objects/credit.rs	114	include_str_rs	recovery_cursor.rs	stay	src reader; swapped by lanes 1.1b-f
+src/semantics_objects/credit.rs	116	mod_tests_cut		stay	src/crate cut; owned by later lanes or stays
+src/semantics_objects/journal.rs	25591	rs_literal	src/semantics_objects/journal.rs	stay	src reader; swapped by lanes 1.1b-f
+src/semantics_objects/journal/reservations.rs	3418	include_str_rs	reservations.rs	stay	src reader; swapped by lanes 1.1b-f
+src/semantics_objects/journal/reservations.rs	3567	include_str_rs	reservations.rs	stay	src reader; swapped by lanes 1.1b-f
+src/semantics_objects/journal/reservations.rs	3573	include_str_rs	ledger.rs	stay	src reader; swapped by lanes 1.1b-f
+src/semantics_objects/journal/reservations.rs	3587	include_str_rs	../../semantics_key_use.rs	stay	src reader; swapped by lanes 1.1b-f
+src/semantics_objects/journal/reservations.rs	3601	include_str_rs	reservations.rs	stay	src reader; swapped by lanes 1.1b-f
+src/semantics_objects/state.rs	5386	include_str_rs	state.rs	stay	src reader; swapped by lanes 1.1b-f
+src/semantics_objects/state.rs	5386	mod_tests_cut		stay	src/crate cut; owned by later lanes or stays
+src/uretprobe_hazard.rs	1411	include_str_rs	uretprobe_hazard.rs	stay	src reader; swapped by lanes 1.1b-f
+src/uretprobe_hazard.rs	1412	include_str_rs	attach.rs	stay	src reader; swapped by lanes 1.1b-f
+src/uretprobe_hazard.rs	1463	include_str_rs	uretprobe_hazard.rs	stay	src reader; swapped by lanes 1.1b-f
+src/uretprobe_hazard.rs	1537	include_str_rs	uretprobe_hazard.rs	stay	src reader; swapped by lanes 1.1b-f
+tests/architecture_guards.rs	244	mod_tests_cut		stay	test data string with mod tests, not a file read
+tests/architecture_guards.rs	275	mod_tests_cut		stay	CENSUS_COLLECTORS marker const for dir-walk check; chain C10 updates if needed
+tests/architecture_guards.rs	278	mod_tests_cut		stay	CENSUS_COLLECTORS marker const for dir-walk check; chain C10 updates if needed
+tests/architecture_guards.rs	358	mod_tests_cut		stay	test data string with mod tests, not a file read
+tests/artifact_contracts.rs	50	rs_literal	build.rs	stay	target build.rs not under src/ or not split
+tests/artifact_contracts.rs	68	rs_literal	build.rs	stay	target build.rs not under src/ or not split
+tests/artifact_contracts.rs	1949	rs_literal	crates/ebpf/src/main.rs	stay	target crates/ebpf/src/main.rs not under src/ or not split
+tests/artifact_contracts.rs	1979	rs_literal	src/attach.rs	swap	target src/attach.rs moved; swapped to helper read
+tests/artifact_contracts.rs	3867	rs_literal	src/attach.rs	swap	target src/attach.rs moved; swapped to helper read
+tests/artifact_contracts.rs	3868	rs_literal	examples/abi-routing.rs	stay	target examples/abi-routing.rs not under src/ or not split
+tests/artifact_contracts.rs	6578	rs_literal	src/attach.rs	swap	target src/attach.rs moved; swapped to helper read
+tests/artifact_contracts.rs	6579	rs_literal	crates/ebpf/src/main.rs	stay	target crates/ebpf/src/main.rs not under src/ or not split
+tests/artifact_contracts.rs	6581	rs_literal	crates/ebpf-common/src/object_flow.rs	stay	target crates/ebpf-common/src/object_flow.rs not under src/ or not split
+tests/artifact_contracts.rs	6828	rs_literal	src/attach.rs	swap	target src/attach.rs moved; swapped to helper read
+tests/artifact_contracts.rs	6829	rs_literal	src/scope.rs	stay	target src/scope.rs not split in waves 1-2
+tests/artifact_contracts.rs	6830	rs_literal	src/events.rs	swap	target src/events.rs moved; swapped to helper read
+tests/artifact_contracts.rs	6831	rs_literal	src/discovery/hooks.rs	stay	target src/discovery/hooks.rs not split in waves 1-2
+tests/artifact_contracts.rs	6832	rs_literal	src/discovery/engine.rs	swap	target src/discovery/engine.rs moved; swapped to helper read
+tests/artifact_contracts.rs	6833	rs_literal	src/lib.rs	stay	target src/lib.rs not split in waves 1-2
+tests/artifact_contracts.rs	6834	rs_literal	src/main.rs	stay	target src/main.rs not split in waves 1-2
+tests/artifact_contracts.rs	6835	rs_literal	src/discovery/pause.rs	swap	target src/discovery/pause.rs moved; swapped to helper read
+tests/artifact_contracts.rs	6836	rs_literal	src/run.rs	swap	target src/run.rs moved; swapped to helper read
+tests/artifact_contracts.rs	7130	rs_literal	crates/ebpf/src/main.rs	stay	target crates/ebpf/src/main.rs not under src/ or not split
+tests/artifact_contracts.rs	7132	rs_literal	src/discovery/engine.rs	swap	target src/discovery/engine.rs moved; swapped to helper read
+tests/artifact_contracts.rs	7246	rs_literal	crates/ebpf-common/src/lib.rs	stay	target crates/ebpf-common/src/lib.rs not under src/ or not split
+tests/artifact_contracts.rs	7247	rs_literal	crates/ebpf/src/main.rs	stay	target crates/ebpf/src/main.rs not under src/ or not split
+tests/artifact_contracts.rs	8161	rs_literal	src/discovery/engine.rs	swap	target src/discovery/engine.rs moved; swapped to helper read
+tests/artifact_contracts.rs	8162	rs_literal	src/run.rs	swap	target src/run.rs moved; swapped to helper read
+tests/artifact_contracts.rs	8332	rs_literal	crates/ebpf/src/main.rs	stay	target crates/ebpf/src/main.rs not under src/ or not split
+tests/artifact_contracts.rs	8415	rs_literal	crates/ebpf/src/main.rs	stay	target crates/ebpf/src/main.rs not under src/ or not split
+tests/artifact_contracts.rs	8553	rs_literal	crates/ebpf/src/main.rs	stay	target crates/ebpf/src/main.rs not under src/ or not split
+tests/artifact_contracts.rs	8574	rs_literal	crates/ebpf/src/main.rs	stay	target crates/ebpf/src/main.rs not under src/ or not split
+tests/artifact_contracts.rs	8630	rs_literal	crates/ebpf/src/main.rs	stay	target crates/ebpf/src/main.rs not under src/ or not split
+tests/artifact_contracts.rs	8857	rs_literal	crates/ebpf/src/main.rs	stay	target crates/ebpf/src/main.rs not under src/ or not split
+tests/artifact_contracts.rs	8895	rs_literal	crates/ebpf/src/main.rs	stay	target crates/ebpf/src/main.rs not under src/ or not split
+tests/artifact_contracts.rs	8953	rs_literal	crates/ebpf/src/main.rs	stay	target crates/ebpf/src/main.rs not under src/ or not split
+tests/artifact_contracts.rs	25227	rs_literal	tests/artifact_contracts.rs	stay	target tests/artifact_contracts.rs not under src/ or not split
+tests/artifact_contracts.rs	26251	rs_literal	tests/artifact_contracts.rs	stay	target tests/artifact_contracts.rs not under src/ or not split
+tests/artifact_contracts.rs	26555	rs_literal	tests/artifact_contracts.rs	stay	target tests/artifact_contracts.rs not under src/ or not split
+tests/artifact_contracts.rs	26834	rs_literal	src/discovery/scan.rs	swap	target src/discovery/scan.rs moved; swapped to helper read
+tests/artifact_contracts.rs	26948	rs_literal	build.rs	stay	target build.rs not under src/ or not split
+tests/artifact_contracts.rs	26949	rs_literal	build_support/bpf_tools.rs	stay	target build_support/bpf_tools.rs not under src/ or not split
+tests/artifact_contracts.rs	27268	rs_literal	tests/artifact_contracts.rs	stay	target tests/artifact_contracts.rs not under src/ or not split
+tests/artifact_contracts.rs	29307	rs_literal	src/run.rs	swap	target src/run.rs moved; swapped to helper read
+tests/artifact_contracts.rs	29308	rs_literal	src/metrics/counter_projection.rs	stay	target src/metrics/counter_projection.rs not split in waves 1-2
+tests/artifact_contracts.rs	30341	rs_literal	src/run.rs	swap	target src/run.rs moved; swapped to helper read
+tests/artifact_contracts.rs	30472	item_cut	fn	stay	src cut; owned by later lanes
+tests/artifact_contracts.rs	31505	rs_literal	src/discovery/engine.rs	swap	target src/discovery/engine.rs moved; swapped to helper read
+tests/artifact_contracts.rs	31511	mod_tests_cut		swap	engine.rs moved; swapped to production()
+tests/artifact_contracts.rs	31542	rs_literal	src/uretprobe_hazard.rs	stay	target src/uretprobe_hazard.rs not split in waves 1-2
+tests/artifact_contracts.rs	31544	mod_tests_cut		stay	target src/uretprobe_hazard.rs not split in waves 1-2
+tests/artifact_contracts.rs	31574	rs_literal	src/doctor.rs	swap	target src/doctor.rs moved; swapped to helper read
+tests/artifact_contracts.rs	31579	item_cut	fn	swap	doctor.rs tests-out (C10); swapped to item_body()
+tests/artifact_contracts.rs	31965	rs_literal	crates/ebpf/src/main.rs	stay	target crates/ebpf/src/main.rs not under src/ or not split
+tests/artifact_contracts.rs	32057	rs_literal	crates/ebpf/src/journal_roots.rs	stay	target crates/ebpf/src/journal_roots.rs not under src/ or not split
+tests/artifact_contracts.rs	33124	mod_tests_cut		stay	semantic_capture test-isolation/root-structure check, needs test decls; not production content
+tests/artifact_contracts.rs	33125	mod_tests_cut		stay	semantic_capture test-isolation/root-structure check, needs test decls; not production content
+tests/artifact_contracts.rs	33177	mod_tests_cut		stay	semantic_capture test-isolation/root-structure check, needs test decls; not production content
+tests/artifact_contracts.rs	33219	rs_literal	src/semantic_capture.rs	swap	target src/semantic_capture.rs moved; swapped to helper read
+tests/artifact_contracts.rs	33231	mod_tests_cut		stay	semantic_capture test-isolation/root-structure check, needs test decls; not production content
+tests/artifact_contracts.rs	33286	rs_literal	src/semantic_capture.rs	swap	target src/semantic_capture.rs moved; swapped to helper read
+tests/artifact_contracts.rs	33300	mod_tests_cut		stay	semantic_capture test-isolation/root-structure check, needs test decls; not production content
+tests/artifact_contracts.rs	33312	mod_tests_cut		stay	semantic_capture test-isolation/root-structure check, needs test decls; not production content
+tests/artifact_contracts.rs	33313	mod_tests_cut		stay	semantic_capture test-isolation/root-structure check, needs test decls; not production content
+tests/artifact_contracts.rs	33315	mod_tests_cut		stay	semantic_capture test-isolation/root-structure check, needs test decls; not production content
+tests/artifact_contracts.rs	33316	mod_tests_cut		stay	semantic_capture test-isolation/root-structure check, needs test decls; not production content
+tests/artifact_contracts.rs	33563	rs_literal	src/lib.rs	stay	target src/lib.rs not split in waves 1-2
+tests/artifact_contracts.rs	33568	rs_literal	src/semantic_capture.rs	swap	target src/semantic_capture.rs moved; swapped to helper read
+tests/artifact_contracts.rs	33577	rs_literal	src/semantic_capture.rs	swap	target src/semantic_capture.rs moved; swapped to helper read
+tests/artifact_contracts.rs	33586	rs_literal	src/events.rs	swap	target src/events.rs moved; swapped to helper read
+tests/artifact_contracts.rs	33660	rs_literal	tests/artifact_contracts.rs	stay	target tests/artifact_contracts.rs not under src/ or not split
+tests/artifact_contracts.rs	33866	rs_literal	tests/architecture_guards.rs	stay	target tests/architecture_guards.rs not under src/ or not split
+tests/artifact_contracts.rs	33988	rs_literal	crates/ebpf/src/journal_roots.rs	stay	target crates/ebpf/src/journal_roots.rs not under src/ or not split
+tests/artifact_contracts.rs	34019	rs_literal	crates/ebpf/src/main.rs	stay	target crates/ebpf/src/main.rs not under src/ or not split
+tests/artifact_contracts.rs	34033	rs_literal	crates/ebpf-common/src/lib.rs	stay	target crates/ebpf-common/src/lib.rs not under src/ or not split
+tests/bpf_build_tools.rs	376	include_str_rs	../build.rs	stay	target build.rs not under src/ or not split
+tests/bpf_count_only_contracts.rs	33	rs_literal	crates/ebpf/src/main.rs	stay	target crates/ebpf/src/main.rs not under src/ or not split
+tests/bpf_count_only_contracts.rs	86	rs_literal	crates/ebpf/src/main.rs	stay	target crates/ebpf/src/main.rs not under src/ or not split
+tests/bpf_count_only_contracts.rs	157	rs_literal	src/attach.rs	swap	target src/attach.rs moved; swapped to helper read
+tests/bpf_count_only_contracts.rs	197	rs_literal	src/attach.rs	swap	target src/attach.rs moved; swapped to helper read
+tests/bpf_count_only_contracts.rs	243	rs_literal	crates/ebpf/src/journal_roots.rs	stay	target crates/ebpf/src/journal_roots.rs not under src/ or not split
+tests/bpf_count_only_contracts.rs	283	rs_literal	crates/ebpf-common/src/object_flow.rs	stay	target crates/ebpf-common/src/object_flow.rs not under src/ or not split
+tests/bpf_count_only_contracts.rs	319	rs_literal	crates/ebpf/src/main.rs	stay	target crates/ebpf/src/main.rs not under src/ or not split
+tests/bpf_count_only_contracts.rs	356	rs_literal	src/attach.rs	swap	target src/attach.rs moved; swapped to helper read
+tests/bpf_count_only_contracts.rs	385	rs_literal	crates/ebpf/src/main.rs	stay	target crates/ebpf/src/main.rs not under src/ or not split
+tests/exec_task_continuity.rs	608	rs_literal	third-party/src/aya-0.14.0-p2/src/sys/perf_event.rs	stay	test data/fixture, not a source read
+tests/fixtures/export-source/mutating-rustc.py	30	rs_literal	src.rs	stay	not in owned scope
+tests/fixtures/offline-dependencies/fake-rustc.py	23	rs_literal	src.rs	stay	not in owned scope
+tests/identity_guards.rs	683	rs_literal	guard reads src/run.rs	stay	target guard reads src/run.rs not under src/ or not split
+tests/identity_guards.rs	683	rs_literal	src/run.rs	swap	target src/run.rs moved; swapped to helper read
+tests/identity_guards.rs	1048	mod_tests_cut		stay	test data unwrapping for matcher unit test, not a file read
+tests/identity_iter_standalone.rs	466	rs_literal	/build.rs	stay	target /build.rs not under src/ or not split
+tests/inventory_bpf_contracts.rs	30	rs_literal	build.rs	stay	target build.rs not under src/ or not split
+tests/inventory_bpf_contracts.rs	53	rs_literal	build.rs	stay	target build.rs not under src/ or not split
+tests/inventory_bpf_contracts.rs	288	rs_literal	crates/ebpf/src/inventory_info.rs	stay	target crates/ebpf/src/inventory_info.rs not under src/ or not split
+tests/inventory_bpf_contracts.rs	403	rs_literal	crates/ebpf/src/inventory_info.rs	stay	target crates/ebpf/src/inventory_info.rs not under src/ or not split
+tests/inventory_bpf_contracts.rs	536	rs_literal	crates/ebpf/src/inventory_info.rs	stay	target crates/ebpf/src/inventory_info.rs not under src/ or not split
+tests/inventory_bpf_contracts.rs	641	rs_literal	crates/ebpf/src/inventory_info.rs	stay	target crates/ebpf/src/inventory_info.rs not under src/ or not split
+tests/inventory_bpf_contracts.rs	723	rs_literal	crates/ebpf/src/inventory_info.rs	stay	target crates/ebpf/src/inventory_info.rs not under src/ or not split
+tests/inventory_bpf_contracts.rs	725	rs_literal	crates/ebpf/src/inventory.rs	stay	target crates/ebpf/src/inventory.rs not under src/ or not split
+tests/inventory_bpf_contracts.rs	757	rs_literal	crates/ebpf/src/inventory_info.rs	stay	target crates/ebpf/src/inventory_info.rs not under src/ or not split
+tests/inventory_bpf_contracts.rs	759	rs_literal	crates/ebpf/src/inventory.rs	stay	target crates/ebpf/src/inventory.rs not under src/ or not split
+tests/inventory_bpf_contracts.rs	788	rs_literal	crates/ebpf/src/inventory_info.rs	stay	target crates/ebpf/src/inventory_info.rs not under src/ or not split
+tests/inventory_bpf_contracts.rs	790	rs_literal	crates/ebpf/src/inventory.rs	stay	target crates/ebpf/src/inventory.rs not under src/ or not split
+tests/inventory_bpf_contracts.rs	851	rs_literal	crates/ebpf/src/inventory_info.rs	stay	target crates/ebpf/src/inventory_info.rs not under src/ or not split
+tests/inventory_bpf_contracts.rs	853	rs_literal	crates/ebpf/src/inventory.rs	stay	target crates/ebpf/src/inventory.rs not under src/ or not split
+tests/inventory_bpf_contracts.rs	966	rs_literal	crates/ebpf/src/inventory_info.rs	stay	target crates/ebpf/src/inventory_info.rs not under src/ or not split
+tests/loader_gate_standalone.rs	959	rs_literal	{manifest}/crates/ebpf/src/main.rs	stay	target {manifest}/crates/ebpf/src/main.rs not under src/ or not split
+tests/manifest_pinning.rs	2506	include_str_rs	../src/discovery/scan.rs	swap	target src/discovery/scan.rs moved; swapped to split_sources::read
+tests/native_journal_roots.rs	68	include_str_rs	../crates/ebpf/src/journal_roots.rs	stay	target crates/ebpf/src/journal_roots.rs not under src/ or not split
+tests/native_journal_roots.rs	358	include_str_rs	../crates/ebpf/src/journal_roots.rs	stay	target crates/ebpf/src/journal_roots.rs not under src/ or not split
+tests/native_journal_roots.rs	522	include_str_rs	../crates/ebpf-common/src/object_flow.rs	stay	target crates/ebpf-common/src/object_flow.rs not under src/ or not split
+tests/native_journal_roots.rs	608	include_str_rs	../crates/ebpf/src/journal_roots.rs	stay	target crates/ebpf/src/journal_roots.rs not under src/ or not split
+tests/native_journal_roots.rs	654	include_str_rs	../crates/ebpf/src/journal_roots.rs	stay	target crates/ebpf/src/journal_roots.rs not under src/ or not split
+tests/native_journal_roots.rs	698	include_str_rs	../crates/ebpf/src/main.rs	stay	target crates/ebpf/src/main.rs not under src/ or not split
+tests/native_journal_roots.rs	735	include_str_rs	../crates/ebpf/src/journal_roots.rs	stay	target crates/ebpf/src/journal_roots.rs not under src/ or not split
+tests/native_journal_roots.rs	801	include_str_rs	../crates/ebpf/src/main.rs	stay	target crates/ebpf/src/main.rs not under src/ or not split
+tests/native_journal_roots.rs	839	include_str_rs	../crates/ebpf/src/journal_roots.rs	stay	target crates/ebpf/src/journal_roots.rs not under src/ or not split
+tests/native_journal_roots.rs	840	include_str_rs	../crates/ebpf/src/main.rs	stay	target crates/ebpf/src/main.rs not under src/ or not split
+tests/object_journal_contracts.rs	1270	rs_literal	crates/ebpf/src/journal_roots.rs	stay	target crates/ebpf/src/journal_roots.rs not under src/ or not split
+tests/object_journal_contracts.rs	1367	rs_literal	crates/ebpf/src/main.rs	stay	target crates/ebpf/src/main.rs not under src/ or not split
+tests/object_journal_contracts.rs	1423	rs_literal	build.rs	stay	target build.rs not under src/ or not split
+tests/object_journal_contracts.rs	1635	rs_literal	crates/ebpf/src/main.rs	stay	target crates/ebpf/src/main.rs not under src/ or not split
+tests/object_journal_contracts.rs	1770	rs_literal	crates/ebpf/src/main.rs	stay	target crates/ebpf/src/main.rs not under src/ or not split
+tests/object_journal_contracts.rs	1950	rs_literal	crates/ebpf/src/main.rs	stay	target crates/ebpf/src/main.rs not under src/ or not split
+tests/object_journal_contracts.rs	2068	rs_literal	crates/ebpf/src/main.rs	stay	target crates/ebpf/src/main.rs not under src/ or not split
+tests/object_journal_contracts.rs	2649	rs_literal	crates/ebpf/src/main.rs	stay	target crates/ebpf/src/main.rs not under src/ or not split
+tests/object_journal_contracts.rs	2650	rs_literal	crates/ebpf/src/journal_roots.rs	stay	target crates/ebpf/src/journal_roots.rs not under src/ or not split
+tests/object_journal_contracts.rs	2655	rs_literal	crates/ebpf-common/src/object_journal.rs	stay	target crates/ebpf-common/src/object_journal.rs not under src/ or not split
+tests/object_journal_contracts.rs	3366	rs_literal	crates/ebpf-common/src/object_journal.rs	stay	target crates/ebpf-common/src/object_journal.rs not under src/ or not split
+tests/object_journal_contracts.rs	3571	rs_literal	crates/ebpf/src/main.rs	stay	target crates/ebpf/src/main.rs not under src/ or not split
+tests/object_journal_contracts.rs	3573	rs_literal	crates/ebpf/src/journal_roots.rs	stay	target crates/ebpf/src/journal_roots.rs not under src/ or not split
+tests/object_journal_contracts.rs	4444	rs_literal	crates/ebpf/src/main.rs	stay	target crates/ebpf/src/main.rs not under src/ or not split
+tests/object_journal_contracts.rs	4461	rs_literal	crates/ebpf/src/main.rs	stay	target crates/ebpf/src/main.rs not under src/ or not split
+tests/object_journal_contracts.rs	4479	rs_literal	crates/ebpf/src/journal_roots.rs	stay	target crates/ebpf/src/journal_roots.rs not under src/ or not split
+tests/object_producer_activation.rs	34	rs_literal	crates/ebpf/src/main.rs	stay	target crates/ebpf/src/main.rs not under src/ or not split
+tests/object_producer_activation.rs	834	rs_literal	crates/ebpf-common/src/object_flow.rs	stay	target crates/ebpf-common/src/object_flow.rs not under src/ or not split
+tests/object_producer_activation.rs	874	rs_literal	crates/ebpf-common/src/object_flow.rs	stay	target crates/ebpf-common/src/object_flow.rs not under src/ or not split
+tests/object_producer_activation.rs	899	rs_literal	crates/ebpf-common/src/object_wire.rs	stay	target crates/ebpf-common/src/object_wire.rs not under src/ or not split
+tests/object_producer_activation.rs	906	rs_literal	crates/ebpf-common/src/object_flow.rs	stay	target crates/ebpf-common/src/object_flow.rs not under src/ or not split
+tests/object_producer_activation.rs	940	rs_literal	crates/ebpf-common/src/object_flow.rs	stay	target crates/ebpf-common/src/object_flow.rs not under src/ or not split
+tests/object_producer_activation.rs	1016	rs_literal	src/attach.rs	swap	target src/attach.rs moved; swapped to helper read
+tests/object_producer_activation.rs	1405	rs_literal	src/semantic_capture.rs	swap	target src/semantic_capture.rs moved; swapped to helper read
+tests/object_producer_activation.rs	1414	rs_literal	src/discovery/caller_registry/instance_input.rs	swap	target src/discovery/caller_registry/instance_input.rs moved; swapped to helper read
+tests/object_producer_activation.rs	1424	rs_literal	src/events.rs	swap	target src/events.rs moved; swapped to helper read
+tests/object_producer_activation.rs	1435	rs_literal	src/discovery/inventory_coordinator/semantics.rs	swap	target src/discovery/inventory_coordinator/semantics.rs moved; swapped to helper read
+tests/object_producer_activation.rs	1452	rs_literal	crates/ebpf-common/src/object_wire.rs	stay	target crates/ebpf-common/src/object_wire.rs not under src/ or not split
+tests/object_producer_activation.rs	1492	rs_literal	src/discovery/caller_registry/instance_input.rs	swap	target src/discovery/caller_registry/instance_input.rs moved; swapped to helper read
+tests/object_producer_activation.rs	1505	rs_literal	src/discovery/caller_registry/instance_input.rs	swap	target src/discovery/caller_registry/instance_input.rs moved; swapped to helper read
+tests/object_producer_activation.rs	1893	rs_literal	crates/ebpf-common/src/object_flow.rs	stay	target crates/ebpf-common/src/object_flow.rs not under src/ or not split
+tests/object_producer_activation.rs	2080	rs_literal	crates/ebpf/src/journal_roots.rs	stay	target crates/ebpf/src/journal_roots.rs not under src/ or not split
+tests/object_producer_adapters.rs	115	rs_literal	crates/ebpf/src/main.rs	stay	target crates/ebpf/src/main.rs not under src/ or not split
+tests/object_producer_adapters.rs	189	rs_literal	crates/ebpf/src/main.rs	stay	target crates/ebpf/src/main.rs not under src/ or not split
+tests/object_producer_adapters.rs	426	rs_literal	crates/ebpf/src/main.rs	stay	target crates/ebpf/src/main.rs not under src/ or not split
+tests/object_producer_adapters.rs	445	rs_literal	crates/ebpf-common/src/object_flow.rs	stay	target crates/ebpf-common/src/object_flow.rs not under src/ or not split
+tests/object_producer_adapters.rs	1089	rs_literal	crates/ebpf/src/main.rs	stay	target crates/ebpf/src/main.rs not under src/ or not split
+tests/object_producer_owner_store.rs	126	rs_literal	crates/ebpf/src/main.rs	stay	target crates/ebpf/src/main.rs not under src/ or not split
+tests/object_producer_owner_store.rs	257	rs_literal	crates/ebpf/src/main.rs	stay	target crates/ebpf/src/main.rs not under src/ or not split
+tests/object_producer_owner_store.rs	359	rs_literal	scope.rs	stay	target scope.rs not under src/ or not split
+tests/object_producer_owner_store.rs	390	rs_literal	crates/ebpf/src/main.rs	stay	target crates/ebpf/src/main.rs not under src/ or not split
+tests/object_producer_owner_store.rs	568	rs_literal	crates/ebpf/src/main.rs	stay	target crates/ebpf/src/main.rs not under src/ or not split
+tests/object_producer_owner_store.rs	761	rs_literal	crates/ebpf/src/main.rs	stay	target crates/ebpf/src/main.rs not under src/ or not split
+tests/python/test_add_copyright_headers.py	167	rs_literal	a.rs	stay	test data/fixture, not a source read
+tests/python/test_bpf_load_report.py	817	rs_literal	src/attach.rs	swap	target src/attach.rs moved; swapped to helper read
+tests/python/test_canary_process_custody.py	954	rs_literal	src/attach/member_stop/watchdog.rs	stay	target src/attach/member_stop/watchdog.rs not split in waves 1-2
+tests/python/test_ci_test_partition.py	228	rs_literal	crates/manifest/src/identity.rs	stay	target crates/manifest/src/identity.rs not under src/ or not split
+tests/python/test_ci_test_partition.py	233	rs_literal	src/discovery/identity.rs	swap	target src/discovery/identity.rs moved; swapped to helper read
+tests/python/test_ci_test_partition.py	241	rs_literal	src/discovery/scan.rs	swap	target src/discovery/scan.rs moved; swapped to helper read
+tests/python/test_container_publish.py	178	rs_literal	src/lib.rs	stay	target src/lib.rs not split in waves 1-2
+tests/python/test_export_source.py	1217	rs_literal	third-party/offline/vendor/shared-0.1.0/src.rs	stay	test data/fixture, not a source read
+tests/python/test_help_usage_drift.py	28	rs_literal	src/cli.rs	stay	cli.rs tests-out; reads plus plain mod-tests cut stay together, chain C10 updates
+tests/python/test_help_usage_drift.py	70	mod_tests_cut		stay	plain mod-tests cut (no cfg, 13-char cfg difference); stays with reads, chain C10 updates
+tests/python/test_ignored_tests.py	760	rs_literal	src/discovery/inventory_coordinator.rs	swap	target src/discovery/inventory_coordinator.rs moved; swapped to helper read
+tests/python/test_ignored_tests.py	1960	rs_literal	src/inspect_system.rs	swap	target src/inspect_system.rs moved; swapped to helper read
+tests/python/test_ignored_tests.py	1964	rs_literal	privileged_tests.rs	stay	target privileged_tests.rs not under src/ or not split
+tests/python/test_ignored_tests.py	2728	rs_literal	*.rs	stay	test data/fixture, not a source read
+tests/python/test_ignored_tests.py	3136	rs_literal	macros.rs	stay	test data/fixture, not a source read
+tests/python/test_ignored_tests.py	3144	rs_literal	macros.rs	stay	test data/fixture, not a source read
+tests/python/test_image_identity_core.py	110	rs_literal	build.rs	stay	target build.rs not under src/ or not split
+tests/python/test_joint_stop_verdict.py	650	rs_literal	src/inventory/joint_stop_races_privileged_tests.rs	stay	target src/inventory/joint_stop_races_privileged_tests.rs not split in waves 1-2
+tests/python/test_journal_load_verdict.py	413	rs_literal	src/attach/multi_host.rs	stay	target src/attach/multi_host.rs not split in waves 1-2
+tests/python/test_journal_load_verdict.py	451	rs_literal	src/userns.rs	stay	target src/userns.rs not split in waves 1-2
+tests/python/test_journal_load_verdict.py	453	rs_literal	src/main.rs	stay	target src/main.rs not split in waves 1-2
+tests/python/test_journal_load_verdict.py	456	rs_literal	src/caps.rs	stay	target src/caps.rs not split in waves 1-2
+tests/python/test_known_failing.py	809	rs_literal	tests/run_tree.rs	stay	target tests/run_tree.rs not under src/ or not split
+tests/python/test_live_freeze_prepared_dependencies.py	161	rs_literal	src/discovery/loader.rs	stay	target src/discovery/loader.rs not split in waves 1-2
+tests/python/test_offline_dependencies.py	337	rs_literal	src.rs	stay	target src.rs not under src/ or not split
+tests/python/test_offline_dependencies.py	924	rs_literal	lib/rustlib/src/rust/library/core/src/lib.rs	stay	target lib/rustlib/src/rust/library/core/src/lib.rs not under src/ or not split
+tests/python/test_package_release.py	581	rs_literal	crates/ebpf/src/counter_bank_proof.rs	stay	target crates/ebpf/src/counter_bank_proof.rs not under src/ or not split
+tests/python/test_package_release.py	583	rs_literal	src/output.rs	swap	target src/output.rs moved; swapped to helper read
+tests/python/test_prepared_abi_driver.py	98	rs_literal	src/consumed source with spaces.rs	stay	target src/consumed source with spaces.rs not split in waves 1-2
+tests/python/test_prepared_abi_driver.py	144	rs_literal	src/consumed source with spaces.rs	stay	target src/consumed source with spaces.rs not split in waves 1-2
+tests/python/test_prepared_four_callers.py	264	rs_literal	generated source.rs	stay	target generated source.rs not under src/ or not split
+tests/python/test_privileged_tests_workflow.py	1456	rs_literal	root_proof_tests.rs	stay	target root_proof_tests.rs not under src/ or not split
+tests/python/test_privileged_tests_workflow.py	1878	rs_literal	tests/output_recovery_process.rs	stay	target tests/output_recovery_process.rs not under src/ or not split
+tests/python/test_privileged_tests_workflow.py	1889	rs_literal	tests/output_recovery_process.rs	stay	target tests/output_recovery_process.rs not under src/ or not split
+tests/python/test_public_cli_breadth.py	82	rs_literal	src/render.rs	swap	target src/render.rs moved; swapped to helper read
+tests/python/test_public_cli_breadth.py	114	rs_literal	src/discovery/engine.rs	swap	target src/discovery/engine.rs moved; swapped to helper read
+tests/python/test_public_cli_oracle.py	265	rs_literal	src/render.rs	swap	target src/render.rs moved; swapped to helper read
+tests/python/test_public_cli_oracle.py	297	rs_literal	src/discovery/engine.rs	swap	target src/discovery/engine.rs moved; swapped to helper read
+tests/python/test_public_cli_qualifier.py	1382	rs_literal	src/attach/counter_banks.rs	swap	target src/attach/counter_banks.rs moved; swapped to helper read
+tests/python/test_python_suite_registry.py	138	rs_literal	tests/x.rs	stay	target tests/x.rs not under src/ or not split
+tests/python/test_qualify_records.py	1275	rs_literal	src/inventory/present.rs	swap	target src/inventory/present.rs moved; swapped to helper read
+tests/python/test_residual_gates.py	1047	rs_literal	other-package.rs	stay	target other-package.rs not under src/ or not split
+tests/python/test_root_affiliation.py	148	rs_literal	crates/ebpf/src/main.rs	stay	target crates/ebpf/src/main.rs not under src/ or not split
+tests/python/test_schema_json.py	1654	rs_literal	src/render.rs	swap	target src/render.rs moved; swapped to helper read
+tests/python/test_schema_json.py	1737	rs_literal	src/render.rs	swap	target src/render.rs moved; swapped to helper read
+tests/python/test_schema_json.py	1782	rs_literal	src/run.rs	swap	target src/run.rs moved; swapped to helper read
+tests/python/test_skip_reason_vocabulary.py	30	rs_literal	src/render.rs	swap	target src/render.rs moved; swapped to helper read
+tests/python/test_skip_reason_vocabulary.py	31	rs_literal	src/run.rs	swap	target src/run.rs moved; swapped to helper read
+tests/python/test_skip_reason_vocabulary.py	315	rs_literal	src/plan.rs	swap	target src/plan.rs moved; swapped to helper read
+tests/python/test_stopped_canary_capture.py	78	rs_literal	src/attach/member_stop/watchdog.rs	stay	target src/attach/member_stop/watchdog.rs not split in waves 1-2
+tests/python/test_stopped_canary_capture.py	3162	rs_literal	src/attach.rs	swap	target src/attach.rs moved; swapped to helper read
+tests/python/test_stopped_canary_capture.py	3189	rs_literal	src/render.rs	swap	target src/render.rs moved; swapped to helper read
+tests/python/test_stopped_canary_capture.py	3328	rs_literal	src/run.rs	swap	target src/run.rs moved; swapped to helper read
+tests/receipt_build_subjects.rs	338	rs_literal	café.rs	stay	target café.rs not under src/ or not split
+tests/receipt_build_subjects.rs	2533	rs_literal	receipt_build_subjects.rs	stay	target receipt_build_subjects.rs not under src/ or not split
+tests/receipt_build_subjects.rs	7275	rs_literal	tests/receipt_build_subjects.rs	stay	target tests/receipt_build_subjects.rs not under src/ or not split
+tests/support/transport_boundaries.rs	9	mod_tests_cut		stay	not in owned scope
+tests/support/transport_boundaries.rs	135	mod_tests_cut		stay	not in owned scope
+tests/support/transport_boundaries.rs	442	mod_tests_cut		stay	not in owned scope
+tests/support/transport_boundaries.rs	722	mod_tests_cut		stay	not in owned scope
+tests/support/transport_boundaries.rs	852	mod_tests_cut		stay	not in owned scope

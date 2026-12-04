@@ -29584,6 +29584,31 @@ fn checker_sudo_exclusion_holds(text: &str) -> Result<(), &'static str> {
     Ok(())
 }
 
+fn lint_sudo_exclusion_holds(text: &str) -> Result<(), &'static str> {
+    let quoted: Vec<&str> = text
+        .lines()
+        .filter(|line| line.contains("\"sudo\"") || line.contains("'sudo'"))
+        .collect();
+    if quoted.len() != 1 {
+        return Err("quotes sudo != 1x");
+    }
+    if !text.contains("DELEGATING_WRAPPERS") {
+        return Err("lost DELEGATING_WRAPPERS");
+    }
+    if !text.contains(
+        "DELEGATING_WRAPPERS = frozenset({\n    \"timeout\", \"sudo\", \"command\", \"builtin\", \"exec\", \"env\", \"xargs\",\n    \"setpriv\", \"nice\", \"nohup\", \"stdbuf\", \"flock\",\n})\n",
+    ) {
+        return Err("wrapper assignment changed");
+    }
+    if quoted[0].contains('(') || quoted[0].contains('[') || quoted[0].contains('=') {
+        return Err("quoted sudo is no longer a bare literal");
+    }
+    if text.matches("DELEGATING_WRAPPERS").count() != 2 {
+        return Err("DELEGATING_WRAPPERS use count != 2");
+    }
+    Ok(())
+}
+
 #[test]
 fn sudo_exclusion_pin_rejects_computed_reuse() {
     let text = read("scripts/check-known-failing.py");
@@ -29592,6 +29617,17 @@ fn sudo_exclusion_pin_rejects_computed_reuse() {
     assert!(
         checker_sudo_exclusion_holds(&(text.clone() + probe)).is_err(),
         "the pin must reject a computed reuse of the boundary set"
+    );
+}
+
+#[test]
+fn fetch_lint_sudo_exclusion_pin_rejects_computed_reuse() {
+    let text = read("scripts/lint_fetch_placement.py");
+    assert!(lint_sudo_exclusion_holds(&text).is_ok());
+    let probe = "\n\ndef review_probe_computed_lint_call():\n    subprocess.run([sorted(DELEGATING_WRAPPERS)[1], \"-n\", \"true\"], check=False)\n";
+    assert!(
+        lint_sudo_exclusion_holds(&(text.clone() + probe)).is_err(),
+        "the pin must reject a computed reuse of the wrapper set"
     );
 }
 
@@ -29660,6 +29696,14 @@ fn hosted_pipeline_names_every_unrun_privileged_lane() {
         // `checker_sudo_exclusion_holds` (one quoted line, full assignment
         // verbatim, bare literal, exactly two literal mentions); a self-test
         // proves it rejects a direct computed reuse of the set.
+        // `scripts/lint_fetch_placement.py` is excluded the same way: its one
+        // quoted "sudo" is a delegating-wrapper name in DELEGATING_WRAPPERS
+        // for resolving shell argv, never a sudo argv invocation (it only runs
+        // shfmt --to-json and --version, all unprivileged). The pin this
+        // exclusion relies on is checked by `lint_sudo_exclusion_holds`
+        // (one quoted line, full assignment verbatim, bare literal,
+        // exactly two literal mentions); a self-test proves it rejects a
+        // direct computed reuse of the set.
         let own_text_quotes_sudo = read(script).lines().map(str::trim).any(|line| {
             !line.starts_with('#') && (line.contains("\"sudo\"") || line.contains("'sudo'"))
         });
@@ -29667,7 +29711,14 @@ fn hosted_pipeline_names_every_unrun_privileged_lane() {
             checker_sudo_exclusion_holds(&read(script))
                 .expect("check-known-failing.py sudo exclusion pin failed: re-review the sudo_invoked exclusion");
         }
-        if own_text_quotes_sudo && script != "scripts/check-known-failing.py" {
+        if script == "scripts/lint_fetch_placement.py" {
+            lint_sudo_exclusion_holds(&read(script))
+                .expect("lint_fetch_placement.py sudo exclusion pin failed: re-review the sudo_invoked exclusion");
+        }
+        if own_text_quotes_sudo
+            && script != "scripts/check-known-failing.py"
+            && script != "scripts/lint_fetch_placement.py"
+        {
             return true;
         }
         let file = script.rsplit('/').next().unwrap_or(script).to_string();
@@ -33588,7 +33639,9 @@ fn build_offline_contracts_hold() {
 /// bless new ones. Cap = 450 + 20%, rounded: 540. The one retained
 /// non-execution heredoc is the `target.py` fixture writer in
 /// `scripts/verify-inspect-doctor.sh` (14 lines); `verify-receipt-lane16.sh`
-/// is fully extracted (zero heredocs).
+/// is fully extracted (zero heredocs). 2026-12-04: the discover oracle
+/// (grown to 622 lines) is extracted to
+/// `scripts/verify_discover_containers_selftest.py`; the cap is unchanged.
 const SCRIPTS_TREE_HEREDOC_CAP: usize = 540;
 
 /// Recursively collect `*.{extension}` files under `dir`. `fixtures/` and

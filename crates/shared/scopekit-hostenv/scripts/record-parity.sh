@@ -1038,6 +1038,110 @@ fn record_hostenv_parity() {
         }
         out.flush().unwrap();
     }
+
+    // -- user namespace verdicts -----------------------------------------
+    {
+        let mut out = std::fs::File::create(dir.join("userns.txt")).unwrap();
+        header(&mut out, "USERNS link=<bytes> parsed=<u64|none> escaped=<bytes> => verdict=<bytes> bool=<true|false|none> | UNREADABLE errno=<i32> => verdict=<bytes> | OBSERVER link=<bytes> parsed=<u64|none> escaped=<bytes> => obs1=<bytes> obs2=<bytes> sameptr=<0|1> ininit=<true|false|none>");
+
+        fn opt_bool(value: Option<bool>) -> &'static str {
+            match value {
+                Some(true) => "true",
+                Some(false) => "false",
+                None => "none",
+            }
+        }
+
+        fn opt_u64(value: Option<u64>) -> String {
+            value.map(|v| v.to_string()).unwrap_or_else(|| "none".to_string())
+        }
+
+        // Fixed battery: in-tree unit vectors, grammar edges, hostile
+        // controls (escape non-identity), unicode digits.
+        for link in [
+            "user:[4026531837]",
+            "user:[4026532001]",
+            "pid:[4026531837]",
+            "",
+            "user:",
+            "user:[]",
+            "user:[x]",
+            "user:[+1]",
+            "user:[ 1]",
+            "user:[1] ",
+            " user:[1]",
+            "USER:[4026531837]",
+            "user:[4026531837]extra",
+            "user:[18446744073709551615]",
+            "user:[18446744073709551616]",
+            "user:[0001]",
+            "user:[4026531837]\n",
+            "ipc:[4026531837]",
+            "a\u{0}b",
+            "a\nb",
+            "a\tb",
+            "a\x7fb",
+            "a\u{9b}b",
+            "a\u{85}b",
+            "a\u{1b}[2Jb",
+            "user:[1\u{0}]",
+            "\"quoted\"",
+            "back\\slash",
+            "user:[\u{1}]",
+            "user:[١٢٣]",
+        ] {
+            let parsed = crate::userns::parse_user_ns_link(link);
+            let escaped = crate::render::escape_controls(link);
+            let verdict = crate::userns::classify(Ok(link.to_string()));
+            writeln!(
+                out,
+                "USERNS link={} parsed={} escaped={} => verdict={} bool={}",
+                bytes_debug(link.as_bytes()),
+                opt_u64(parsed),
+                bytes_debug(escaped.as_bytes()),
+                bytes_debug(format!("{verdict:?}").as_bytes()),
+                opt_bool(verdict.as_bool()),
+            )
+            .unwrap();
+        }
+        for errno in [libc::EACCES, libc::ENOENT, libc::EPERM, libc::ELOOP] {
+            let verdict =
+                crate::userns::classify(Err(std::io::Error::from_raw_os_error(errno)));
+            writeln!(
+                out,
+                "UNREADABLE errno={errno} => verdict={}",
+                bytes_debug(format!("{verdict:?}").as_bytes()),
+            )
+            .unwrap();
+        }
+        // The live singleton: stability across two reads plus the query.
+        // (The link read below is stdlib, like the caps `/proc` reads:
+        // the in-tree read is private, and the link is kernel data, not
+        // in-tree logic. The verdicts compared are in-tree values.)
+        {
+            let link = std::fs::read_link("/proc/self/ns/user")
+                .map(|link| link.to_string_lossy().into_owned())
+                .expect("own link reads");
+            let parsed = crate::userns::parse_user_ns_link(&link);
+            let escaped = crate::render::escape_controls(&link);
+            let obs1 = crate::userns::observer();
+            let obs2 = crate::userns::observer();
+            let same = std::ptr::eq(obs1, obs2) as u8;
+            let init = crate::userns::in_init_user_ns();
+            writeln!(
+                out,
+                "OBSERVER link={} parsed={} escaped={} => obs1={} obs2={} sameptr={same} ininit={}",
+                bytes_debug(link.as_bytes()),
+                opt_u64(parsed),
+                bytes_debug(escaped.as_bytes()),
+                bytes_debug(format!("{obs1:?}").as_bytes()),
+                bytes_debug(format!("{obs2:?}").as_bytes()),
+                opt_bool(init),
+            )
+            .unwrap();
+        }
+        out.flush().unwrap();
+    }
 }
 HARNESS_EOF
 
@@ -1079,8 +1183,8 @@ if [ -e "$HARNESS" ]; then
     exit 2
 fi
 echo "recorded:"
-sha256sum "$DATA"/fd-pure.txt "$DATA"/fd-raise.txt "$DATA"/fd-tick.txt "$DATA"/caps-bits.txt "$DATA"/label.txt "$DATA"/lease.txt "$DATA"/caps-live.txt
-wc -l "$DATA"/fd-pure.txt "$DATA"/fd-raise.txt "$DATA"/fd-tick.txt "$DATA"/caps-bits.txt "$DATA"/label.txt "$DATA"/lease.txt "$DATA"/caps-live.txt | tail -n 1
+sha256sum "$DATA"/fd-pure.txt "$DATA"/fd-raise.txt "$DATA"/fd-tick.txt "$DATA"/caps-bits.txt "$DATA"/label.txt "$DATA"/lease.txt "$DATA"/caps-live.txt "$DATA"/userns.txt
+wc -l "$DATA"/fd-pure.txt "$DATA"/fd-raise.txt "$DATA"/fd-tick.txt "$DATA"/caps-bits.txt "$DATA"/label.txt "$DATA"/lease.txt "$DATA"/caps-live.txt "$DATA"/userns.txt | tail -n 1
 
 if [ "${1:-}" = "--twice" ]; then
     echo "re-recording for determinism check..."
@@ -1088,7 +1192,7 @@ if [ "${1:-}" = "--twice" ]; then
     cp "$DATA"/*.txt "$tmpdir"/
     # second pass (re-exec without --twice)
     sh "$SCRIPT"
-    for f in fd-pure.txt fd-raise.txt fd-tick.txt caps-bits.txt label.txt lease.txt caps-live.txt; do
+    for f in fd-pure.txt fd-raise.txt fd-tick.txt caps-bits.txt label.txt lease.txt caps-live.txt userns.txt; do
         cmp -s "$tmpdir/$f" "$DATA/$f" || { echo "FATAL: non-deterministic $f" >&2; exit 2; }
     done
     rm -rf "$tmpdir"

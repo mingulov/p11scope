@@ -90,6 +90,7 @@ src/discovery/carried_fix3_tests.rs:4410:U:Engine::next_view_id
 src/discovery/carried_fix3_tests.rs:4517:U:Engine::next_view_id
 src/discovery/engine.rs:789:D:Engine::next_view_id
 src/discovery/engine.rs:792:D:Engine::retired_view_ids
+src/discovery/engine.rs:795:U:Engine::refresh_held_view_ids
 src/discovery/engine.rs:795:U:Engine::release_view_id
 src/discovery/engine.rs:799:D:Engine::held_view_ids
 src/discovery/engine.rs:801:U:Engine::refresh_held_view_ids
@@ -141,6 +142,7 @@ src/discovery/engine.rs:27188:U:Engine::release_view_id
 src/discovery/engine.rs:36633:U:Engine::release_view_id
 src/discovery/engine.rs:36773:U:Engine::release_view_id
 src/discovery/engine.rs:37313:U:Engine::held_view_ids
+src/discovery/engine.rs:37313:U:Engine::named_view_ids
 src/discovery/engine.rs:37319:D:Engine::refresh_held_view_ids
 src/discovery/engine.rs:37325:U:Engine::held_view_ids
 src/discovery/engine.rs:37326:U:Engine::retired_view_ids

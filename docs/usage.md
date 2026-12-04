@@ -1464,9 +1464,9 @@ Limits that matter in pods:
   in a PID namespace (kind, k3d, sysbox) they differ, and p11scope says so:
   `profile --pid` is refused with `pid-namespace-mismatch:`, every report
   carries `pid_namespace` with the `pid_namespace` observation cause (lossy,
-  `concrete_gap`), and `doctor` reports `PID scope unavailable`. Use
-  `--cgroup` (the entry script's `--pod-uid`), whose counts stay exact there;
-  see [PID namespaces](#pid-namespaces).
+  `concrete_gap`), and `doctor` reports `PID scope unavailable`.
+  `--cgroup` counts (the entry script's `--pod-uid`) stay exact inside
+  a PID namespace; see [PID namespaces](#pid-namespaces).
 - `inventory` usage is counted per edge since v0.3.0: the native lane
   records which caller image used which module and how many entries it
   observed (a saturating lower bound at pass resolution, never per

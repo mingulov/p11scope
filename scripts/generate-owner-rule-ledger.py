@@ -81,7 +81,8 @@ def _walk(root, pred):
     for dirpath, dirnames, filenames in os.walk(root):
         rel = os.path.relpath(dirpath, ".")
         dirnames[:] = [d for d in dirnames
-                       if os.path.normpath(os.path.join(rel, d))
+                       if not d.startswith(".")
+                       and os.path.normpath(os.path.join(rel, d))
                        not in PRUNE_DIRS]
         for fn in filenames:
             p = os.path.normpath(os.path.join(dirpath, fn))

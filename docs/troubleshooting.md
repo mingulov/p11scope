@@ -97,12 +97,12 @@ in the `Next:` step. See
 
 Why: live capture requires usable `uprobe_multi` load and self-link
 capability, normally Linux 6.6+ or a working backport; capability is
-tested, never admitted by version. Fix: boot a 6.6+ kernel (the
-release is qualified on 6.6 through 7.4-rc3;
-[qualification record](../CHANGELOG.md#qualification-of-this-release)),
-or stay on the scan lane: `inventory --capture auto` falls back to it
-by itself there, and `inspect`, `inventory --capture scan` and
-`inventory diff` never need the live gate.
+tested, never admitted by version. The release is qualified on 6.6
+through 7.4-rc3
+([qualification record](../CHANGELOG.md#qualification-of-this-release)).
+Without working uprobe_multi, `inventory --capture auto` falls back to
+the scan lane by itself there, and `inspect`, `inventory --capture scan`
+and `inventory diff` never need the live gate.
 
 ## Missing BTF
 
@@ -119,9 +119,9 @@ Why: the BPF loader needs kernel BTF (`CONFIG_DEBUG_INFO_BTF` in the
 running kernel's build). This shape was not induced on the capture
 host (BTF is present there); it is the weakest-verified claim in the
 [unsupported-environments note](notes/phase5-unsupported.md), kept
-honest there. Fix: boot a kernel built with BTF (most distro
-kernels qualify; check that `/sys/kernel/btf/vmlinux` exists), then
-re-run `doctor`.
+honest there. Most distro kernels qualify (check that
+`/sys/kernel/btf/vmlinux` exists); without BTF in the running kernel,
+live capture stays refused.
 
 ## Kernel lockdown refuses BPF
 
@@ -168,9 +168,10 @@ report). Why: the observer's `/proc` has no entries for the cgroup
 members, so there is nothing to scan. A `--system` capture instead starts
 on the idle node and keeps watching (an empty run reports PARTIAL with
 the `pid_namespace` cause until providers appear, then counts them).
-Fix: run with `hostPID: true` on real nodes (see [PID
-namespaces](usage.md#pid-namespaces)), or capture the target's
-cgroup with the observer in the initial PID namespace.
+With `hostPID: true` on real nodes (see [PID
+namespaces](usage.md#pid-namespaces)), the observer runs in the initial
+PID namespace with its own `/proc`, and a `--cgroup` capture of the
+target scans the members.
 
 ## Related docs
 

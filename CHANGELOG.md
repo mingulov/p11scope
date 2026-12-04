@@ -1630,7 +1630,7 @@ SHA behind each check the release rounds re-measured):
   fold to the module as unattributed use. `profile --pid` binds
   the same flow per caller.
 - `run` (and `profile --pid`) observe exactly the started command,
-  never its descendants. Capture multi-process workloads with
+  never its descendants. Multi-process workloads need
   `inventory --system` (or `--cgroup`).
 
 ### Qualification of this release
@@ -2587,9 +2587,9 @@ provider during capture.
    published image. Docker, shared-layer, kind and Knative capture is
    supported and passed on the release candidate; see
    [Qualification of this release](#qualification-of-this-release).
-8. **`run` under `sudo`** clears supplementary groups, so a workload that
-   needs an HSM/device group should be observed with `profile`/`trace` or run
-   with a capability-carrying observer instead.
+8. **`run` under `sudo`** clears supplementary groups; workloads needing
+   an HSM/device group stay observable under `profile`/`trace` or a
+   capability-carrying observer.
 9. **Overhead** against SoftHSM2 `C_GenerateRandom` called back to back
    (about 0.8 µs per unobserved call) is about 4.1 µs added per call in
    `metrics` mode (6.3x wall clock), 6.8 µs in `profile` mode (9.7x) and

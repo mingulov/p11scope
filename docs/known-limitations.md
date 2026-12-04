@@ -130,8 +130,8 @@ program-name gap.
 ### KI-09: `sudo` does not work inside `run`
 
 `run` starts the command with the kernel's `no_new_privs` flag, so `sudo`
-and setuid programs inside it cannot gain privilege. Elevate outside:
-`sudo p11scope run -- cmd`.
+and setuid programs inside it cannot gain privilege. Elevation happens
+outside: `sudo p11scope run -- cmd`.
 
 Since: by design since `run` exists. Planned fix: none for the privilege
 boundary itself.
@@ -1025,8 +1025,9 @@ all three with the `call counts unavailable on this host` reason.
 - Why: the functional host probe cannot link uprobe-multi (`Invalid
   argument`), so admission refuses before capture, output changes or
   workload start.
-- Workaround: capture on a 6.6+ host with usable uprobe-multi, or stay
-  with the scan-only paths below. The historical 5.15/6.1 startup
+- Live capture requires a 6.6+ host with usable uprobe-multi; without
+  it, admission refuses and only the scan-only paths below work. The
+  historical 5.15/6.1 startup
   figures in [Discovery timing](usage.md#discovery-timing-and-optional-offline-discovery)
   predate host admission; current builds refuse before any
   `capturing:` line.
@@ -1158,10 +1159,10 @@ operations unavailable` gap naming the seal state.
 Longer captures seal and show per-key rows with no flag since
 v0.7.0, and `--cgroup` captures attempt the seal since v0.7.0
 (previously it never ran there). Broad inventory continues with
-mechanisms and API results either way. Workaround for short runs:
-build a manifest with the offline helper (`p11scope-discover
---module <path> -o manifest.json`) and pass `--manifest
-manifest.json`. The gap names the seal state
+mechanisms and API results either way. A manifest built with the
+offline helper (`p11scope-discover --module <path> -o manifest.json`)
+and passed as `--manifest manifest.json` lets a short run read per-key
+rows. The gap names the seal state
 when the run ends first.
 
 ### Key operations can still stop recording partway through a long system-wide capture
@@ -1868,7 +1869,7 @@ capture into shorter runs to stay under it.
 On 5.15 kernels, a program that starts while the kernel is momentarily busy
 recording it can miss coverage entirely: its later calls are counted but never
 joined to key-operation rows. This loses coverage for that program only; it
-never produces a wrong row. Re-run the capture so the program starts cleanly.
+never produces a wrong row. A second capture starts the program cleanly.
 
 Under `--pid`, only the named process contributes key operations; it stays
 covered when it replaces itself with a new program in place (an exec keeps the
@@ -2290,7 +2291,7 @@ With `--module`, inventory never ends an edge from a missing module:
 the hinted scan does not examine every mapping, so a provider a
 program unloads (`dlclose`) during the capture reads as uncertain
 ("absent from an incomplete scan") instead of ended and "unloaded".
-Without `--module`, unloads read as ended.
+Without `--module`, a complete scan that proves the provider absent ends the edge as unloaded; an incomplete scan still reads uncertain.
 
 ## Planned for later versions
 
@@ -2756,8 +2757,8 @@ The old bounds are measurements, not a product startup SLA.
   privileged library cells (57/61 on 5.15).
 - Disclosure: the four failing cells; no product gap marks this at
   runtime — this entry is the disclosure.
-- Workaround: qualify 5.15 captures without per-copy or exec-handoff
-  claims, or capture on 6.8+.
+- 5.15 captures qualify without per-copy or exec-handoff claims;
+  those claims are available on 6.8+.
 - Planned: v0.3.0 (diagnose the 5.15-only failures; qualify or bound).
 
 ### 6.6 to 6.9.11 thread-exact pid filter
@@ -3847,10 +3848,10 @@ a silent drop.
 - Disclosure: the `discovery skipped` line above, which ends with the
   `p11scope-discover` command that observes the provider, and the
   0-probe attach count.
-- Workaround: build a manifest with the offline helper and pass it to
-  the capture: `p11scope-discover --module <path> -o manifest.json`,
-  then `--manifest manifest.json` on the capture command. This supplies
-  validated targets to Detailed captures, inventory's ordinary count plan and
+- A manifest built with the offline helper (`p11scope-discover
+  --module <path> -o manifest.json`) and passed as `--manifest
+  manifest.json` on the capture command supplies validated targets to
+  Detailed captures, inventory's ordinary count plan and
   its optional S1 lane. Count inputs must match a provider mapped in the
   selected scope and pass identity/ABI checks before shared admission; they
   do not grant object or interface-selection authority.
@@ -3969,9 +3970,10 @@ a silent drop.
   handling, or per-pass cost bound.
 - Kernels/conditions: all.
 - Disclosure: CLI usage error before any capture.
-- Workaround: `profile`/`trace --cgroup` for counting, `inventory --system`
-  with `--module`, or the k8s entry script's `--pod-uid` (which runs a
-  `--cgroup` capture).
+- Counting comes from `profile`/`trace --cgroup`; module-filtered
+  inventory from `inventory --system` with `--module`; pod-scoped capture
+  from the k8s entry script's `--pod-uid` (which runs a `--cgroup`
+  capture).
 - Planned: v0.3.0 (Task 6 tail with DR-04, before C3; fallback C4).
 
 ### No per-caller cgroup/container/pod attribution (DR-04)
@@ -3995,8 +3997,8 @@ a silent drop.
   `--cgroup`/`--system` run but read `PARTIAL` with cause `pid_namespace`
   and/or `proc_namespace_mismatch`, and `inventory --system` carries a
   scope-level `pid namespace` gap. Exception: `inventory --cgroup` is
-  refused for a nested observer with `pid-namespace-mismatch`; use
-  `inventory --system`, which proceeds with that scope-level gap. With no
+  refused for a nested observer with `pid-namespace-mismatch`;
+  `inventory --system` proceeds with that scope-level gap. With no
   `/proc` entry for the observer at all, every capture except
   `inventory --system` is refused instead.
   Trace PIDs are initial-ns PIDs; inventory/`--pid` PIDs are the mounted
@@ -4009,9 +4011,9 @@ a silent drop.
 - Disclosure: `pid_namespace` (`observer`, `kernel_pids: initial`,
   `proc_pids`), `gap_classes.observation`, `verdict_detail: concrete_gap`,
   `doctor` PID-namespace row, stderr warning.
-- Workaround: `hostPID: true` on real nodes; run p11scope in the initial
-  PID namespace with its own `/proc`; or capture the target's cgroup
-  (counts stay exact, discovery may miss mid-capture loads).
+- With `hostPID: true` on real nodes the observer runs in the initial
+  PID namespace with its own `/proc`; a capture of the target's cgroup
+  counts exact while discovery may miss mid-capture loads.
 - Planned: v0.3.0 (C5b: startup `NSpid` depth check + host-pid normalization
   or honest refusal; namespace-aware BPF filter; normalize or label PID
   numbering across commands).

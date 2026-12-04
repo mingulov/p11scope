@@ -25760,6 +25760,9 @@ fn owner_ledger_walk_pruned(dir: &str, prune: &[&str], out: &mut Vec<String>) {
             let ft = entry
                 .file_type()
                 .unwrap_or_else(|e| panic!("ledger file type {rel}: {e}"));
+            if ft.is_dir() && entry.file_name().to_string_lossy().starts_with('.') {
+                continue;
+            }
             if ft.is_dir() {
                 stack.push(rel);
             } else if std::fs::metadata(&path)

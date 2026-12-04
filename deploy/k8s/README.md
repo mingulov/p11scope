@@ -358,8 +358,8 @@ other privileged work on the host. Evidence lands in a 0700 directory under
   - `profile --pid` (and every other PID-scoped capture) is refused with
     `pid-namespace-mismatch: refusing --pid N: ...`. Before that refusal
     existed it attached and counted **zero** calls without a gap (measured in
-    kind: 0 of 600). Use `--cgroup` (the entry script's `--pod-uid`), whose
-    counts stay exact there.
+    kind: 0 of 600). `--cgroup` counts (the entry script's `--pod-uid`)
+    stay exact inside a PID namespace.
   - Every report publishes `pid_namespace` (`observer: nested`) and the
     observation cause `pid_namespace`, so a `--cgroup` or `--system` capture
     reads lossy (`concrete_gap`) even when its counts are exact: `trace`
@@ -417,7 +417,8 @@ other privileged work on the host. Evidence lands in a 0700 directory under
 - **`-o` refused / output trust errors** — write under `/tmp` only; run
   captures through `k8s-profile-entry` so `/tmp` is 1777.
 - **`pid-namespace-mismatch: refusing --pid N`** — the node runs in a PID
-  namespace (see the limit above); use `--pod-uid`.
+  namespace (see the limit above); `--pod-uid` selects the pod's cgroup
+  there.
 - Pod Security Admission rejects the DaemonSet — the namespace must carry
   `pod-security.kubernetes.io/enforce: privileged` (as `00-namespace.yaml`
   does). `kubectl apply -f deploy/k8s/` failing with `namespaces "p11scope"

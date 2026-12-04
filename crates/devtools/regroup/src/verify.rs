@@ -88,6 +88,14 @@ pub fn verify(
         let Ok(head_file) = parse_rs(&head.join(rel)) else {
             continue;
         };
+        // Files defining their own Engine never lift (forward skips
+        // them too): their methods stay out of every table, and any
+        // diff there denies through pairing.
+        if rel.as_path() != spec.target.file.as_path()
+            && crate::lift::defines_local_type(&file, &spec.target.name)
+        {
+            continue;
+        }
         let base_lines: Vec<&str> = base_text.lines().collect();
         let head_lines: Vec<&str> = head_text.lines().collect();
         let (matched, _) = match_file_lifts(
@@ -105,6 +113,10 @@ pub fn verify(
                 .insert(one.head.name.clone());
         }
     }
+    // Base-tree method probes for the lift gate: the same
+    // collector forward lift uses (UFCS names included). Files the
+    // collector skips (local definers) never match below either.
+    let (base_methods, base_ufcs) = crate::lift::collect_engine_methods(base, &spec)?;
     // Phase 2: per-file classification with the global table.
     for rel in &base_rs {
         let base_text = read_text(&base.join(rel))?;
@@ -130,6 +142,8 @@ pub fn verify(
             &spec,
             &selected,
             &global,
+            &base_methods,
+            &base_ufcs,
             base,
             head,
             rel,
@@ -232,6 +246,8 @@ fn classify_file(
     spec: &Spec,
     selected: &[&crate::spec::ComponentSpec],
     global: &BTreeMap<String, BTreeSet<String>>,
+    base_methods: &[crate::lift::EngineMethod],
+    base_ufcs: &BTreeSet<String>,
     base: &Path,
     _head: &Path,
     rel: &Path,
@@ -323,6 +339,8 @@ fn classify_file(
         spec,
         selected,
         global,
+        base_methods,
+        base_ufcs,
         rel,
         &base_lines,
         &head_lines,
@@ -1167,119 +1185,93 @@ fn union_table<'a>(
     InsertTable { map: table_map }
 }
 
-/// How a pre-apply base body justifies a method move.
-enum MoveUses {
-    /// Names an own-component field directly.
-    Own,
-    /// Names another component's member (`self.<detail>`).
-    Foreign(String),
-    /// Names no component member at all.
-    None,
-}
-
-/// One `self.<segment>` classified against the components.
-enum SegmentUse {
-    Own,
-    Foreign,
-    Other,
-}
-
-/// Classify one segment: the component name or an own field is own,
-/// another component's name or field is foreign, anything else is
-/// neither (kept fields, methods, locals).
-fn classify_segment(
-    segment: &str,
-    comp: &crate::spec::ComponentSpec,
+/// Gate one matched lift through the shared forward contract:
+/// method shapes, exactly the target component used, and self-calls
+/// that moved to the same component (a cross-component call cannot
+/// resolve after the move, except onto a colliding same-named
+/// method — which would be a silent behavior change, so forward's
+/// looser union rule is tightened here deliberately).
+#[allow(clippy::too_many_arguments)]
+fn gate_matched_lift(
+    report: &mut Report,
     selected: &[&crate::spec::ComponentSpec],
-) -> SegmentUse {
-    if comp.field.as_str() == segment || comp.fields.iter().any(|field| field.as_str() == segment) {
-        return SegmentUse::Own;
+    matched: &[FileMatch],
+    base_methods: &[crate::lift::EngineMethod],
+    base_ufcs: &BTreeSet<String>,
+    rel: &Path,
+    one: &FileMatch,
+) {
+    use crate::lift::{CompUseError, calls_outside, check_method_shapes, resolve_comp_uses};
+    let deny = |report: &mut Report, kind: &'static str, line: usize, detail: String| {
+        report.refuse();
+        report.push(Record::site(kind, rel, line, 1, detail));
+    };
+    let target = selected[one.comp].field.as_str();
+    let name = one.head.name.as_str();
+    let Some(probe) = base_methods
+        .iter()
+        .find(|method| method.file.as_path() == rel && method.name == name)
+    else {
+        deny(
+            report,
+            "method_not_liftable",
+            one.head.first,
+            format!("`{name}`: no base probe (foreign impl block)"),
+        );
+        return;
+    };
+    if let Err(shape) = check_method_shapes(probe, base_ufcs) {
+        deny(
+            report,
+            "method_not_liftable",
+            one.head.first,
+            format!("`{name}`: {}", shape.reason()),
+        );
+        return;
     }
-    for other in selected {
-        if other.field == comp.field {
-            continue;
+    match resolve_comp_uses(&probe.comp_uses, selected) {
+        Ok(comp) if comp == target => {}
+        Ok(other) => {
+            deny(
+                report,
+                "lift_without_self_sites",
+                one.head.first,
+                format!("`{name}` uses `{other}`, not `{target}`"),
+            );
+            return;
         }
-        if other.field.as_str() == segment
-            || other.fields.iter().any(|field| field.as_str() == segment)
-        {
-            return SegmentUse::Foreign;
+        Err(CompUseError::Several) => {
+            deny(
+                report,
+                "lift_shared_uses",
+                one.head.first,
+                format!("`{name}` uses several components"),
+            );
+            return;
         }
-    }
-    SegmentUse::Other
-}
-
-/// Scan base body code for `self.<segment>` uses: own-field names
-/// justify the move, another component's field or component name
-/// denies it (lift never moves shared methods). Covers the split
-/// chain shape too (`self` ending one line, `.<field>` opening the
-/// next). Opaque lines are skipped here; pairing judges them anyway.
-fn base_move_uses(
-    base_body: &[&str],
-    comp: &crate::spec::ComponentSpec,
-    selected: &[&crate::spec::ComponentSpec],
-) -> MoveUses {
-    use crate::edits::{classify_line, is_ident_char, leading_member, string_spans, trailing_self};
-    let mut own = false;
-    for (number, line) in base_body.iter().enumerate() {
-        let (mask, block) = classify_line(line);
-        if block || string_spans(line).is_none() {
-            continue;
-        }
-        let bytes = line.as_bytes();
-        let mut i = 0;
-        while i + 5 < bytes.len() {
-            if mask[i]
-                && bytes[i..].starts_with(b"self.")
-                && (i == 0 || !is_ident_char(bytes[i - 1]))
-                && (i + 5..i + 6).all(|at| mask[at])
-            {
-                let start = i + 5;
-                let mut end = start;
-                while end < bytes.len() && mask[end] && is_ident_char(bytes[end]) {
-                    end += 1;
-                }
-                if end > start {
-                    match classify_segment(&line[start..end], comp, selected) {
-                        SegmentUse::Own => own = true,
-                        SegmentUse::Foreign => {
-                            return MoveUses::Foreign(format!("`self.{}`", &line[start..end]));
-                        }
-                        SegmentUse::Other => {}
-                    }
-                }
-                i = end.max(i + 1);
-            } else {
-                i += 1;
-            }
-        }
-        // Split chain: `self` ends this line, `.<segment>` opens the
-        // next (the rewriter's second pass shortens the same shape).
-        if trailing_self(line, &mask).is_some()
-            && let Some(next) = base_body.get(number + 1)
-        {
-            let (next_mask, next_block) = classify_line(next);
-            if !next_block
-                && string_spans(next).is_some()
-                && let Some(dot) = leading_member(next, &next_mask)
-            {
-                let next_bytes = next.as_bytes();
-                let mut end = dot + 1;
-                while end < next_bytes.len() && next_mask[end] && is_ident_char(next_bytes[end]) {
-                    end += 1;
-                }
-                if end > dot + 1 {
-                    match classify_segment(&next[dot + 1..end], comp, selected) {
-                        SegmentUse::Own => own = true,
-                        SegmentUse::Foreign => {
-                            return MoveUses::Foreign(format!("`self.{}`", &next[dot + 1..end]));
-                        }
-                        SegmentUse::Other => {}
-                    }
-                }
-            }
+        Err(error) => {
+            deny(
+                report,
+                "lift_without_self_sites",
+                one.head.first,
+                format!("`{name}`: {}", error.reason()),
+            );
+            return;
         }
     }
-    if own { MoveUses::Own } else { MoveUses::None }
+    let allowed: BTreeSet<&str> = matched
+        .iter()
+        .filter(|other| other.comp == one.comp)
+        .map(|other| other.head.name.as_str())
+        .collect();
+    if let Some(call) = calls_outside(&probe.self_calls, &allowed) {
+        deny(
+            report,
+            "method_not_liftable",
+            one.head.first,
+            format!("`{name}` calls `{call}`, not moved with it"),
+        );
+    }
 }
 
 /// Match vanished with appeared (same file), purely: matches plus
@@ -1388,6 +1380,8 @@ fn derive_lifts(
     spec: &Spec,
     selected: &[&crate::spec::ComponentSpec],
     global: &BTreeMap<String, BTreeSet<String>>,
+    base_methods: &[crate::lift::EngineMethod],
+    base_ufcs: &BTreeSet<String>,
     rel: &Path,
     base_lines: &[&str],
     head_lines: &[&str],
@@ -1458,7 +1452,7 @@ fn derive_lifts(
             base_lines[base_first - 1..base_last.min(base_lines.len())].to_vec();
         let head_body: Vec<&str> =
             head_lines[head_found.first - 1..head_found.last.min(head_lines.len())].to_vec();
-        let (expected, count, multi) =
+        let (expected, _count, multi) =
             crate::edits::rewrite_self_prefix(&base_body.join("\n"), &comp.field);
         if multi {
             deny(
@@ -1469,33 +1463,20 @@ fn derive_lifts(
             );
             continue;
         }
-        if count == 0 {
-            // No `self.<comp>` paths: a pre-apply base justifies the
-            // move by direct own-field use (expected is the base body
-            // unchanged). Foreign uses or none still deny.
-            match base_move_uses(&base_body, comp, selected) {
-                MoveUses::Own => {}
-                MoveUses::Foreign(detail) => {
-                    deny(
-                        report,
-                        "lift_shared_uses",
-                        head_found.first,
-                        format!("`{}` also names {detail}", head_found.name),
-                    );
-                }
-                MoveUses::None => {
-                    deny(
-                        report,
-                        "lift_without_self_sites",
-                        head_found.first,
-                        format!(
-                            "`{}` moved without a `self.{}` path",
-                            head_found.name, comp.field
-                        ),
-                    );
-                }
-            }
-        }
+        // Shared lift-candidacy gate: the move must satisfy the
+        // same contract forward lift enforces (shapes, single owning
+        // component, calls that moved along). Text pairing below is
+        // not enough: `Self` or an unmodelled `self` changes meaning
+        // even when every byte pairs.
+        gate_matched_lift(
+            report,
+            selected,
+            &matched,
+            base_methods,
+            base_ufcs,
+            rel,
+            one,
+        );
         let expected_lines: Vec<&str> = expected.lines().collect();
         if expected_lines.len() != head_body.len() {
             deny(

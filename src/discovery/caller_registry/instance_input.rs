@@ -3135,23 +3135,27 @@ impl CallerRegistry {
         })
     }
 
-    /// Whether every applied registry key holding these observed
-    /// instances is birth-stranded: S1Only with no selected receipt
-    /// and no upgrade path, so neither a
-    /// later birth nor any re-arm retry can ever flip it Joint,
-    /// and evicting the observation orphans no Joint segment. A
-    /// row still upgrade-eligible (untouched: it may select Joint
-    /// on a later birth's valid grant), holding a receipt (re-arm
+    /// Whether the one applied registry key holding these
+    /// observed instances is birth-stranded: S1Only with no
+    /// selected receipt and no upgrade path, so neither a later
+    /// birth nor any re-arm retry can ever flip it Joint, and
+    /// evicting the observation orphans no Joint segment. A row
+    /// still upgrade-eligible (untouched: it may select Joint on
+    /// a later birth's valid grant), holding a receipt (re-arm
     /// retries can resume/reseed it), or authority-exhausted
     /// protects the observation, as does a staged unapplied grant
-    /// for a matching key (a birth mid-flight there). Every other
-    /// row must also pass the shared registration lattice for a
-    /// hypothetical fresh key (same caller, provider module and
-    /// domain/image scope): evicting when the replacement
-    /// registration would refuse destroys live S1 attribution for
-    /// no recovery. Fail closed: any refusal — or an inconsistent
-    /// row — keeps the observation. False when no applied key
-    /// holds the instances.
+    /// for a matching key (a birth mid-flight there). The
+    /// surviving row must also pass the shared registration
+    /// lattice for a hypothetical fresh key (same caller,
+    /// provider module and domain/image scope): evicting when the
+    /// replacement registration would refuse destroys live S1
+    /// attribution for no recovery. The eviction is atomic over
+    /// the whole observation while viability proves only one
+    /// replacement, so an observation holding any other row count
+    /// never evicts: zero rows have nothing stranded, and two or
+    /// more rows keep the observation (a missing key size there
+    /// stays a disclosed gap). Fail closed: any refusal — or an
+    /// inconsistent row — keeps the observation.
     pub(crate) fn joint_image_router_birth_stranded(
         &self,
         image: p11scope_ebpf_common::ImageIdentity,
@@ -3166,7 +3170,10 @@ impl CallerRegistry {
         }) {
             return false;
         }
-        let mut any = false;
+        // Displaced-row count: the atomic eviction retires every
+        // matching row but viability proves one replacement, so
+        // only a single-row observation may evict.
+        let mut matching = 0;
         for key in self.instance_state.by_key.keys() {
             if key.image.task_cookie != image.task_cookie
                 || key.image.exec_id != image.exec_id
@@ -3174,7 +3181,7 @@ impl CallerRegistry {
             {
                 continue;
             }
-            any = true;
+            matching += 1;
             let Some((record, semantics)) = self.instance_state.by_key.get(key).and_then(|id| {
                 Some((
                     self.instance_state.records.get(id)?,
@@ -3210,7 +3217,7 @@ impl CallerRegistry {
                 return false;
             }
         }
-        any
+        matching == 1
     }
 
     /// Whether the drain would refuse a reseed onto this key's feed

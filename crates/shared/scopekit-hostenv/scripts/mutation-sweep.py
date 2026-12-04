@@ -14,14 +14,22 @@ Mutant ID families: L (lease mechanism), C (caps live syscalls), R
 and did not survive, so the full round-1 set is not re-runnable —
 these five guard test rot per area), K (checker guards, killed by
 tests/checker_controls.rs), U (userns verdict construction), G
-(recorder base-blob guard entries).
+(recorder base-blob guard entries), W (wrong pinned hashes), S
+(`--check-sources` probe).
 
 Usage: mutation-sweep.py [results-path] [--only=A,B] [--skip=C]
 (default: $TMPDIR/scopekit-hostenv-mutation-results.txt).
-Verdicts append incrementally (survive kills); remove a stale results
-file before a fresh full run. Exit 0 iff every mutant meets its
-expected verdict. Cargo runs through p11-lock; the caller sets TMPDIR
-to a private disk directory.
+Tokens are mutant IDs or same-prefix numeric ranges (`U01-U08`);
+every token is validated (unknown/malformed/empty selections fail
+with exit 2 before anything runs). Verdicts append incrementally
+(survive kills); remove a stale results file before a fresh full run.
+Per-mutant outcome: KILLED (a test failed, exit 101 with failure
+lines), KILLED-ELSEWHERE (full-suite kill), SURVIVED (full suite
+green), SETUP-FAIL (needle not unique — always logged, never meets
+an expectation), NOT-RUN (infra exit, no test verdict — never meets
+an expectation). Exit 0 iff every mutant meets its expected verdict
+(1), 2 on selection errors. Cargo runs through p11-lock; the caller
+sets TMPDIR to a private disk directory.
 """
 import os
 import signal
@@ -189,6 +197,20 @@ MUTANTS = [
      '    "b0e181365d0414bd065fab8d3f04773b2c1ef7d9 src/render.rs" \\\n',
      "",
      "kill", "render blob entry dropped from the guard"),
+    # --- wrong-pin mutants (fix round 5): only the positive twin kills.
+    ("W01", "scripts/record-parity.sh",
+     '"4aee9d85c456266dd096f1d1b5bedbcd89fd0f8a src/userns.rs"',
+     '"0aee9d85c456266dd096f1d1b5bedbcd89fd0f8a src/userns.rs"',
+     "kill", "userns pin first hex digit flipped"),
+    ("W02", "scripts/record-parity.sh",
+     '"b0e181365d0414bd065fab8d3f04773b2c1ef7d9 src/render.rs"',
+     '"0e181365d0414bd065fab8d3f04773b2c1ef7d9 src/render.rs"',
+     "kill", "render pin first hex digit flipped"),
+    # --- --check-sources branch (fix round 5).
+    ("S01", "scripts/record-parity.sh",
+     'if [ "${1:-}" = "--check-sources" ]; then\n    echo "sources: base blobs verified"\n    exit 0\nfi\n',
+     "",
+     "kill", "check-sources probe deleted"),
     # --- checker guards (finding #3 class closure) ---
     ("K01", "scripts/check-callers.py",
      'bad_manifest = check_manifest_delta(root, base, set(touched) & manifest)',
@@ -232,6 +254,8 @@ def selectors_for(mid):
         # assertion directly.
         return [["--test", "differential_userns"]]
     if mid.startswith("G"):
+        return [["--test", "recorder_guard"]]
+    if mid[0] in ("W", "S"):
         return [["--test", "recorder_guard"]]
     raise AssertionError(f"no selectors for {mid}")
 
@@ -277,16 +301,97 @@ def _on_term(signum, _frame):
     sys.exit(128 + signum)
 
 
+KNOWN_IDS = [m[0] for m in MUTANTS]
+
+
+class SelectionError(Exception):
+    pass
+
+
+def expand_token(token):
+    """Expand one --only/--skip token to mutant IDs.
+
+    Either a declared ID (`U01`) or a same-prefix numeric range
+    (`U01-U08`, zero-padded width preserved). Anything else raises
+    SelectionError: unknown IDs, malformed ranges, and empty matches
+    fail loudly — a selection that runs nothing is an error, never
+    an empty pass.
+    """
+    if "-" not in token:
+        if token not in KNOWN_IDS:
+            raise SelectionError(
+                f"unknown mutant {token!r} (known: {','.join(KNOWN_IDS)})")
+        return [token]
+    parts = token.split("-")
+    if len(parts) != 2:
+        raise SelectionError(f"malformed range {token!r}: want PREFIXnn-PREFIXmm")
+
+    def split_id(s):
+        i = 0
+        while i < len(s) and not s[i].isdigit():
+            i += 1
+        return s[:i], s[i:]
+
+    plo, nlo = split_id(parts[0])
+    phi, nhi = split_id(parts[1])
+    if not plo or plo != phi or not nlo or not nhi or len(nlo) != len(nhi):
+        raise SelectionError(
+            f"malformed range {token!r}: want same-prefix equal-width bounds")
+    if int(nlo) > int(nhi):
+        raise SelectionError(f"reversed range {token!r}")
+    ids = [f"{plo}{n:0{len(nlo)}d}" for n in range(int(nlo), int(nhi) + 1)]
+    unknown = [i for i in ids if i not in KNOWN_IDS]
+    if unknown:
+        raise SelectionError(
+            f"range {token!r} names unknown mutants: {','.join(unknown)}")
+    return ids
+
+
+def select_mutants(only_tokens, skip_tokens):
+    """Resolve --only/--skip token lists to MUTANTS entries in declared
+    order. An empty selection raises: running zero mutants is red."""
+    if only_tokens:
+        wanted = []
+        for tok in only_tokens:
+            wanted.extend(expand_token(tok))
+    else:
+        wanted = list(KNOWN_IDS)
+    skipped = set()
+    for tok in skip_tokens:
+        skipped.update(expand_token(tok))
+    selected = [m for m in MUTANTS if m[0] in wanted and m[0] not in skipped]
+    if not selected:
+        raise SelectionError("empty selection: nothing would run")
+    return selected
+
+
+# Per-mutant outcome. Only KILLED (either flavor) counts as killed;
+# SETUP-FAIL and NOT-RUN meet no expectation: an unrun mutant is red.
+KILLED = ("KILLED", "KILLED-ELSEWHERE")
+
+
+def meets_expectation(expect, verdict):
+    if verdict in KILLED:
+        return expect == "kill"
+    if verdict == "SURVIVED":
+        return expect != "kill"
+    return False
+
+
 def main():
     root = worktree_root()
     args = [a for a in sys.argv[1:] if not a.startswith("--")]
-    only = set()
-    skip = set()
+    only_tokens, skip_tokens = [], []
     for a in sys.argv[1:]:
         if a.startswith("--only="):
-            only = set(a[len("--only="):].split(","))
+            only_tokens.extend(a[len("--only="):].split(","))
         elif a.startswith("--skip="):
-            skip = set(a[len("--skip="):].split(","))
+            skip_tokens.extend(a[len("--skip="):].split(","))
+    try:
+        selected = select_mutants(only_tokens, skip_tokens)
+    except SelectionError as error:
+        print(f"FATAL: {error}", file=sys.stderr)
+        return 2
     results_path = (
         args[0]
         if args
@@ -297,19 +402,26 @@ def main():
     )
     signal.signal(signal.SIGTERM, _on_term)
     log = open(results_path, "a")
+
+    def record(mid, expect, verdict, detail, note):
+        rows.append((mid, expect, verdict, detail, note))
+        print(f"{mid} expect={expect} verdict={verdict} :: {detail}", flush=True)
+        log.write(
+            f"{mid} expect={expect} verdict={verdict} note={note} :: {detail}\n")
+        log.flush()
+        os.fsync(log.fileno())
+
     rows = []
-    for mid, rel, find, replace, expect, note in MUTANTS:
-        if only and mid not in only:
-            continue
-        if mid in skip:
-            continue
+    for mid, rel, find, replace, expect, note in selected:
         path = os.path.join(LANE, rel)
         with open(path, "rb") as fh:
             original = fh.read()
         occurrences = original.count(find.encode())
         if occurrences != 1:
-            rows.append((mid, expect, "SETUP-FAIL",
-                         f"pattern occurs {occurrences}x, want 1x", note))
+            # Logged like every other row: an unapplied mutant is red,
+            # never silently expected.
+            record(mid, expect, "SETUP-FAIL",
+                   f"pattern occurs {occurrences}x, want 1x", note)
             continue
         with open(path, "wb") as fh:
             fh.write(original.replace(find.encode(), replace.encode(), 1))
@@ -318,17 +430,32 @@ def main():
             verdict, detail = "SURVIVED", "green"
             for selector in selectors_for(mid):
                 code, killers = run_cargo(root, selector)
-                if code != 0:
+                if code == 101 and killers:
                     verdict = "KILLED"
-                    detail = ("; ".join(killers[:4])
-                              if killers else f"exit {code}")
+                    detail = "; ".join(killers[:4])
+                    break
+                if code == 101:
+                    # Tests ran and failed with no attributable line:
+                    # a build break (or signal death) from the mutant.
+                    # Red, but labeled for what it is.
+                    verdict = "KILLED"
+                    detail = "exit 101 without test-failure lines (build break or signal death)"
+                    break
+                if code != 0:
+                    verdict = "NOT-RUN"
+                    detail = f"infra exit {code} (no test verdict)"
                     break
             else:
                 code, killers = run_cargo(root, [])
-                if code != 0:
+                if code == 101 and killers:
                     verdict = "KILLED-ELSEWHERE"
-                    detail = ("; ".join(killers[:4])
-                              if killers else f"exit {code}")
+                    detail = "; ".join(killers[:4])
+                elif code == 101:
+                    verdict = "KILLED-ELSEWHERE"
+                    detail = "exit 101 without test-failure lines (build break or signal death)"
+                elif code != 0:
+                    verdict = "NOT-RUN"
+                    detail = f"infra exit {code} (no test verdict)"
                 else:
                     detail = "full suite green"
         finally:
@@ -337,13 +464,8 @@ def main():
             with open(path, "rb") as fh:
                 assert fh.read() == original, f"{mid}: restore mismatch"
             _restoring.pop()
-        rows.append((mid, expect, verdict, detail, note))
-        print(f"{mid} expect={expect} verdict={verdict} :: {detail}", flush=True)
-        log.write(f"{mid} expect={expect} verdict={verdict} note={note} :: {detail}\n")
-        log.flush()
-        os.fsync(log.fileno())
-    bad = [r for r in rows
-           if (r[1] == "kill") != r[2].startswith("KILLED")]
+        record(mid, expect, verdict, detail, note)
+    bad = [r for r in rows if not meets_expectation(r[1], r[2])]
     log.write(f"# {len(rows) - len(bad)}/{len(rows)} as expected\n")
     log.close()
     print(f"\n{len(rows) - len(bad)}/{len(rows)} as expected; "

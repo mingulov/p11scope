@@ -109,25 +109,33 @@ fn plan_drop_both_effectful_refuses() {
 }
 
 #[test]
-fn plan_drop_single_sided_passes() {
-    // `mid` is a plain scalar: reordering against it is unobservable.
+fn plan_drop_single_sided_refuses() {
+    // Either-side rule: `b` is outside the plain list, so the
+    // mid~b flip needs a reason even though `mid` is plain.
     let (engine, _trace) = flip_fixture("u32", "Other", "1", "Other::make()");
     let tree = fixture_tree(
         "plan-drop-single",
         &[("spec.toml", &flip_spec("")), ("src/engine.rs", &engine)],
+    );
+    plan_refuses_with(&tree, "drop_flip_uncovered");
+}
+
+#[test]
+fn plan_drop_single_sided_reasoned_passes() {
+    // The same flip with a reason row passes.
+    let (engine, _trace) = flip_fixture("u32", "Other", "1", "Other::make()");
+    let spec = flip_spec(
+        "\n[[order_reason]]\nfirst = \"mid\"\nsecond = \"b\"\nreason = \"mid is a plain scalar; reorder unobservable\"\n",
+    );
+    let tree = fixture_tree(
+        "plan-drop-single-reasoned",
+        &[("spec.toml", &spec), ("src/engine.rs", &engine)],
     );
     let report = plan_ok(&tree);
     assert!(
         report.ok,
         "want ok: {}",
         serde_json::to_string_pretty(&report.records).expect("json")
-    );
-    assert!(
-        report
-            .records
-            .iter()
-            .any(|record| record.kind == "drop_flip"),
-        "flip still reported as info"
     );
 }
 

@@ -604,7 +604,7 @@ fn extract_include_target(tokens: &proc_macro2::TokenStream) -> Option<String> {
 fn is_plain_include_str(path: &syn::Path) -> bool {
     path.leading_colon.is_none()
         && path.segments.len() == 1
-        && path.segments[0].ident.to_string() == "include_str"
+        && path.segments[0].ident == "include_str"
 }
 
 /// True when a macro path names `include_str` in a qualified or
@@ -613,7 +613,7 @@ fn is_plain_include_str(path: &syn::Path) -> bool {
 fn is_qualified_include_str(path: &syn::Path) -> bool {
     path.segments
         .last()
-        .is_some_and(|segment| segment.ident.to_string() == "include_str")
+        .is_some_and(|segment| segment.ident == "include_str")
         && !is_plain_include_str(path)
 }
 
@@ -631,7 +631,7 @@ fn scan_tokens_for_includes(
     let mut index = 0;
     while index < trees.len() {
         match &trees[index] {
-            TokenTree::Ident(ident) if ident.to_string() == "include_str" => {
+            TokenTree::Ident(ident) if ident == "include_str" => {
                 let qualified = index >= 2
                     && matches!(trees[index - 2], TokenTree::Punct(_))
                     && matches!(trees[index - 1], TokenTree::Punct(_));
@@ -952,10 +952,10 @@ fn call_string_args(
 ) -> Vec<&syn::LitStr> {
     let mut out = Vec::new();
     for arg in args {
-        if let syn::Expr::Lit(literal) = arg {
-            if let syn::Lit::Str(text) = &literal.lit {
-                out.push(text);
-            }
+        if let syn::Expr::Lit(literal) = arg
+            && let syn::Lit::Str(text) = &literal.lit
+        {
+            out.push(text);
         }
     }
     out
@@ -963,23 +963,23 @@ fn call_string_args(
 
 impl<'ast> syn::visit::Visit<'ast> for ReaderFind {
     fn visit_expr_call(&mut self, node: &'ast syn::ExprCall) {
-        if let syn::Expr::Path(path) = &*node.func {
-            if let Some(last) = path.path.segments.last() {
-                let name = last.ident.to_string();
-                if ITEM_CUT_VERBS.contains(&name.as_str()) {
-                    for lit in call_string_args(&node.args) {
-                        // Literals containing `mod tests` are mod markers
-                        // (emitted by `visit_lit_str`), never item spans.
-                        if !lit.value().contains("mod tests") && is_item_marker(&lit.value()) {
-                            self.out.push((lit_line(lit), "item_cut", lit.value()));
-                        }
+        if let syn::Expr::Path(path) = &*node.func
+            && let Some(last) = path.path.segments.last()
+        {
+            let name = last.ident.to_string();
+            if ITEM_CUT_VERBS.contains(&name.as_str()) {
+                for lit in call_string_args(&node.args) {
+                    // Literals containing `mod tests` are mod markers
+                    // (emitted by `visit_lit_str`), never item spans.
+                    if !lit.value().contains("mod tests") && is_item_marker(&lit.value()) {
+                        self.out.push((lit_line(lit), "item_cut", lit.value()));
                     }
                 }
-                if READ_VERBS.contains(&name.as_str()) {
-                    for lit in call_string_args(&node.args) {
-                        if lit.value().ends_with(".rs") && is_source_path(&lit.value()) {
-                            self.out.push((lit_line(lit), "rs_literal", lit.value()));
-                        }
+            }
+            if READ_VERBS.contains(&name.as_str()) {
+                for lit in call_string_args(&node.args) {
+                    if lit.value().ends_with(".rs") && is_source_path(&lit.value()) {
+                        self.out.push((lit_line(lit), "rs_literal", lit.value()));
                     }
                 }
             }
@@ -1059,51 +1059,41 @@ fn scan_tokens_for_readers(
     while index < trees.len() {
         match &trees[index] {
             TokenTree::Ident(name) if READ_VERBS.contains(&name.to_string().as_str()) => {
-                if let Some(TokenTree::Group(group)) = trees.get(index + 1) {
-                    if group.delimiter() == Delimiter::Parenthesis {
-                        for token in group.stream().into_iter().take(1) {
-                            if let TokenTree::Literal(literal) = token {
-                                if let Ok(text) =
-                                    syn::parse_str::<syn::LitStr>(&literal.to_string())
-                                {
-                                    if text.value().ends_with(".rs")
-                                        && is_source_path(&text.value())
-                                    {
-                                        out.push((
-                                            literal.span().start().line,
-                                            "rs_literal",
-                                            text.value(),
-                                        ));
-                                    }
-                                }
-                            }
+                if let Some(TokenTree::Group(group)) = trees.get(index + 1)
+                    && group.delimiter() == Delimiter::Parenthesis
+                {
+                    for token in group.stream().into_iter().take(1) {
+                        if let TokenTree::Literal(literal) = token
+                            && let Ok(text) = syn::parse_str::<syn::LitStr>(&literal.to_string())
+                            && text.value().ends_with(".rs")
+                            && is_source_path(&text.value())
+                        {
+                            out.push((literal.span().start().line, "rs_literal", text.value()));
                         }
                     }
                 }
             }
             TokenTree::Ident(name) if ITEM_CUT_VERBS.contains(&name.to_string().as_str()) => {
-                if let Some(TokenTree::Group(group)) = trees.get(index + 1) {
-                    if group.delimiter() == Delimiter::Parenthesis {
-                        for token in group.stream().into_iter().take(1) {
-                            if let TokenTree::Literal(literal) = token {
-                                if let Ok(text) =
-                                    syn::parse_str::<syn::LitStr>(&literal.to_string())
-                                {
-                                    let value = text.value();
-                                    if !value.contains("mod tests") && is_item_marker(&value) {
-                                        out.push((literal.span().start().line, "item_cut", value));
-                                    }
-                                }
+                if let Some(TokenTree::Group(group)) = trees.get(index + 1)
+                    && group.delimiter() == Delimiter::Parenthesis
+                {
+                    for token in group.stream().into_iter().take(1) {
+                        if let TokenTree::Literal(literal) = token
+                            && let Ok(text) = syn::parse_str::<syn::LitStr>(&literal.to_string())
+                        {
+                            let value = text.value();
+                            if !value.contains("mod tests") && is_item_marker(&value) {
+                                out.push((literal.span().start().line, "item_cut", value));
                             }
                         }
                     }
                 }
             }
             TokenTree::Literal(literal) => {
-                if let Ok(text) = syn::parse_str::<syn::LitStr>(&literal.to_string()) {
-                    if text.value().contains("mod tests") {
-                        out.push((literal.span().start().line, "mod_tests_cut", String::new()));
-                    }
+                if let Ok(text) = syn::parse_str::<syn::LitStr>(&literal.to_string())
+                    && text.value().contains("mod tests")
+                {
+                    out.push((literal.span().start().line, "mod_tests_cut", String::new()));
                 }
                 // Recurse into groups below handles nesting; literals have
                 // no children, so nothing more to do here.

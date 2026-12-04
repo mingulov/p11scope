@@ -349,7 +349,7 @@ fn free_item_spans(
     if kind.is_some_and(|wanted| wanted != item_kind) {
         return None;
     }
-    if ident.to_string() != name {
+    if ident != name {
         return None;
     }
     Some((attrs.iter().map(|attr| attr.span()).collect(), span))
@@ -404,7 +404,7 @@ fn matches_in_file(
                     let syn::ImplItem::Fn(func) = member else {
                         continue;
                     };
-                    if func.sig.ident.to_string() != *method {
+                    if func.sig.ident != method {
                         continue;
                     }
                     let (from, upto) = joined_range(rel, text, starts, &func.attrs, func.span());
@@ -537,12 +537,12 @@ fn mod_is_test(root: &str, name: &str, attrs: &[syn::Attribute]) -> bool {
     if cfgs.is_empty() {
         return false;
     }
-    if cfgs.len() == 1 {
-        if let syn::Meta::List(list) = &cfgs[0].meta {
-            if list.path.is_ident("cfg") && list.tokens.to_string().trim() == "test" {
-                return true;
-            }
-        }
+    if cfgs.len() == 1
+        && let syn::Meta::List(list) = &cfgs[0].meta
+        && list.path.is_ident("cfg")
+        && list.tokens.to_string().trim() == "test"
+    {
+        return true;
     }
     panic!("split_sources: {root}: mod {name}: ambiguous cfg attributes on a module");
 }

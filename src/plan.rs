@@ -11201,7 +11201,7 @@ pub(crate) mod tests {
                 key,
                 path: path.into(),
                 tables_scan_finished: false,
-                tables_decode_finished: false,
+                tables_decode_stopped: false,
                 decoder_abi: Some(p11scope_manifest::elf::ElfAbi::Lp64),
                 exports: vec!["C_GetFunctionList".into()],
                 tables: vec![ScannedTable {
@@ -11268,7 +11268,7 @@ pub(crate) mod tests {
                 key,
                 path: "/opt/p11.so".into(),
                 tables_scan_finished: true,
-                tables_decode_finished: true,
+                tables_decode_stopped: false,
                 decoder_abi: Some(p11scope_manifest::elf::ElfAbi::Lp64),
                 exports: vec!["C_GetFunctionList".into()],
                 tables: vec![ScannedTable {
@@ -12584,7 +12584,7 @@ pub(crate) mod tests {
                 key,
                 path: "/opt/p11-3x.so".into(),
                 tables_scan_finished: true,
-                tables_decode_finished: true,
+                tables_decode_stopped: false,
                 decoder_abi: Some(p11scope_manifest::elf::ElfAbi::Lp64),
                 exports: vec!["C_GetFunctionList".into()],
                 tables: vec![ScannedTable {
@@ -13668,7 +13668,7 @@ pub(crate) mod tests {
         // Healthy twin: the same single table from a finished scan mints.
         let mut module = sole_complete_module();
         module.scanned.tables_scan_finished = true;
-        module.scanned.tables_decode_finished = true;
+        module.scanned.tables_decode_stopped = false;
         assert!(
             sole_scan_semantic(&module),
             "a finished single-table scan mints the sole-table grant"

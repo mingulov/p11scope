@@ -1015,14 +1015,16 @@ pub(crate) struct TickReport {
     pub(crate) reload_shed: u32,
     /// Take-requested refresh interests refused by this tick:
     /// requeues refused on a full or contended queue, plus ingress
-    /// refused at a dead end. Saturating u32; the batch carries it to
-    /// a typed loss gap at stage time. Never silent loss.
+    /// refused at a dead end. Saturating u32; the batch files it to
+    /// the typed loss accumulator at stage time, disclosed as one
+    /// row at settle. Never silent loss.
     pub(crate) take_refresh_shed: u32,
     /// Take-requested refresh interests shed as stale by this tick:
     /// stale endpoints consumed, bindings moved or custody lost
     /// mid-cadence, and queued interests dropped at stop. Non-events,
-    /// not loss: saturating u32; the batch carries it to a typed note
-    /// at stage time. Never silent.
+    /// not loss: saturating u32; the batch files it to the typed
+    /// note accumulator at stage time, disclosed as one row at
+    /// settle. Never silent.
     pub(crate) take_refresh_stale: u32,
     /// Guard signals for the Joint no-progress tripwire: scans attempted
     /// for awaited keys this tick (joined-refresh scans excluded), whether

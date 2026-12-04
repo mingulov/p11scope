@@ -341,16 +341,18 @@ pub(crate) struct SemanticBatch {
     /// at stage time. Never a refused endpoint.
     reload_shed: u32,
     /// Take-drain refused queued refresh interests, carried to the
-    /// stage loss gap: requeue- or ingress-refused interests shed at
-    /// the take boundary upstream. Saturating u32, so the pinned batch
-    /// size holds; the stager folds it into the lane-wide aggregate
-    /// loss row. Never a refused endpoint.
+    /// stage loss filing: requeue- or ingress-refused interests shed
+    /// at the take boundary upstream. Saturating u32, so the pinned
+    /// batch size holds; the stager folds it into the lane-wide
+    /// aggregate loss accumulator, disclosed as one row at settle.
+    /// Never a refused endpoint.
     take_refresh_shed: u32,
     /// Take-drain stale queued refresh interests, carried to the
-    /// stage note: stale, moved or custody-lost interests shed at
-    /// the take boundary upstream. Saturating u32, so the pinned
+    /// stage note filing: stale, moved or custody-lost interests shed
+    /// at the take boundary upstream. Saturating u32, so the pinned
     /// batch size holds; the stager folds it into the lane-wide
-    /// aggregate note row. Never a refused endpoint.
+    /// aggregate note accumulator, disclosed as one row at settle.
+    /// Never a refused endpoint.
     take_refresh_stale: u32,
 }
 

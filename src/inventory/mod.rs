@@ -4477,11 +4477,11 @@ impl ClassicDriver<'_> {
     }
 
     /// The settled-aggregate leg of the final dispatcher: every
-    /// aggregated gap (unrouted, exhaustion, demoted-placement,
-    /// INFO lane) publishes once here with its final count, after
-    /// every lane stopped, through the one shared finish function.
-    /// Commits only when something staged, so an unaccumulated run
-    /// keeps its commit count.
+    /// aggregated gap (shed, unrouted, exhaustion,
+    /// demoted-placement, INFO lane) publishes once here with its
+    /// final count, after every lane stopped, through the one shared
+    /// finish function. Commits only when something staged, so an
+    /// unaccumulated run keeps its commit count.
     fn commit_settled_aggregate_disclosure(&mut self) {
         if self.coordinator.disclose_settled_aggregates_for_final() {
             self.commit_tail_disclosure("settled aggregate disclosure");
@@ -19338,6 +19338,89 @@ mod tests {
         );
         assert_eq!(kinds.iter().filter(|k| *k == "gap_recorded").count(), 2);
         assert_eq!(kinds.iter().filter(|k| *k == "gap_repeated").count(), 2);
+    }
+
+    /// Shed filings across passes stream exactly once with their final
+    /// total: the aggregate discloses one immutable row at settle, so a
+    /// consumer replaying `gap_recorded`/`gap_repeated` reconstructs
+    /// exactly the snapshot — never a stale mid-run total.
+    #[test]
+    fn shed_filings_across_passes_stream_once_with_the_final_total() {
+        use crate::discovery::engine::inventory_coordinator::PassReport;
+        let mut coordinator = coordinator();
+        let dir = private_tempdir();
+        let path = dir.path().join("events.jsonl");
+        let mut writer = EventWriter::create(&path, 1 << 20, 2).unwrap();
+        let mut state = StreamState::new();
+        for (pass, refused) in [(1u64, 2u64), (2u64, 3u64)] {
+            coordinator.registry_mut().record_aggregated_shed(
+                "refresh interests refused".into(),
+                refused,
+                None,
+            );
+            coordinator.commit_batch(false).unwrap();
+            let report = PassReport {
+                pass,
+                scanned: 0,
+                maps_matched: 0,
+                native_callers: 0,
+                scan_callers: 0,
+                engine_changed: false,
+                pending_refresh: Vec::new(),
+                events: Vec::new(),
+                timings: crate::timing::StageTimings::new(),
+            };
+            let presentation = Presentation::capture(&coordinator, "pid", 0, pass, pass);
+            emit_pass_events(&mut writer, &mut state, &report, &presentation, pass).unwrap();
+        }
+        // The settle disclosure retains the one immutable row.
+        let _ = coordinator.disclose_settled_aggregates_for_final();
+        coordinator.commit_batch(false).unwrap();
+        // Through the real terminal path: flush, then `ended`.
+        let last = Presentation::capture(&coordinator, "pid", 0, 2, 2);
+        let mut sink = Vec::new();
+        assert_eq!(
+            finish_output(
+                None,
+                &mut EventLogState::new(Some(writer)),
+                &mut state,
+                &last,
+                false,
+                true,
+                &mut WriterStdout(&mut sink),
+                None,
+                None,
+            )
+            .exit_code(),
+            0
+        );
+        let document = render_json(&coordinator, "pid", 0, 2, 2);
+        let snapshot = document["gaps"].as_array().unwrap();
+        assert_eq!(snapshot.len(), 1, "{snapshot:?}");
+        assert_eq!(
+            snapshot[0]["reason"],
+            "5 refresh interests refused at the take boundary (requeue- or ingress-refused)",
+        );
+        let mut replayed: Vec<serde_json::Value> = Vec::new();
+        for line in std::fs::read_to_string(&path).unwrap().lines() {
+            let line: serde_json::Value = serde_json::from_str(line).unwrap();
+            match line["kind"].as_str().unwrap() {
+                "gap_recorded" => {
+                    let mut gap = line["event"].clone();
+                    assert!(gap.get("repeats").is_none(), "identity only: {gap}");
+                    assert_eq!(gap["index"], replayed.len(), "ordinal index");
+                    gap.as_object_mut().unwrap().remove("index");
+                    gap["repeats"] = 1.into();
+                    replayed.push(gap);
+                }
+                "gap_repeated" => {
+                    let index = line["event"]["index"].as_u64().unwrap() as usize;
+                    replayed[index]["repeats"] = line["event"]["repeats"].clone();
+                }
+                _ => {}
+            }
+        }
+        assert_eq!(replayed, *snapshot, "stream replay == snapshot");
     }
 
     /// A gap that recurs on every pass must let the stream go quiet:

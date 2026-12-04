@@ -11319,7 +11319,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
 
     /// THE shared finish function for settled-aggregate disclosure:
     /// every terminal path (capture, scan-only, scan-fallback,
-    /// failed-startup tails) calls exactly this to publish the
+    /// failed-startup tails) calls exactly this to publish the shed,
     /// unrouted, exhaustion, demoted-placement and INFO-lane
     /// accumulators as one immutable row per entry. Returns whether
     /// anything staged (callers commit only then); a repeat finds

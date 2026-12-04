@@ -125,5 +125,82 @@ class IncludeSpellingTests(unittest.TestCase):
         self.assertEqual(rows, [(1, "include_str_rs", "")])
 
 
+class CarveOutTests(unittest.TestCase):
+    def test_pin_maintenance_accepts_exact_literals_only(self):
+        # The mandated scripts/lib/ pin update: exactly two literals.
+        self.assertTrue(
+            rsc._is_pin_maintenance("tests/artifact_contracts.rs", '            "lib",')
+        )
+        self.assertTrue(
+            rsc._is_pin_maintenance("tests/artifact_contracts.rs", '            "scripts/lib",')
+        )
+        # Near misses stay red: wrong file, wrong literal, wrong punctuation.
+        self.assertFalse(
+            rsc._is_pin_maintenance("tests/architecture_guards.rs", '            "lib",')
+        )
+        self.assertFalse(
+            rsc._is_pin_maintenance("tests/artifact_contracts.rs", '            "evil",')
+        )
+        self.assertFalse(
+            rsc._is_pin_maintenance("tests/artifact_contracts.rs", '            "lib"')
+        )
+        self.assertFalse(
+            rsc._is_pin_maintenance("tests/artifact_contracts.rs", '            "lib" ,')
+        )
+        self.assertFalse(
+            rsc._is_pin_maintenance("tests/artifact_contracts.rs", '            lib,')
+        )
+
+    def _recipe(self, manifest="a" * 64, lock="b" * 64, payload="c" * 64):
+        return {
+            "schema_version": 1,
+            "workspaces": {
+                "Cargo.toml": {"manifest_sha256": manifest, "lock_sha256": lock},
+                "crates/ebpf/Cargo.toml": {
+                    "manifest_sha256": "d" * 64,
+                    "lock_sha256": "e" * 64,
+                },
+            },
+            "preparation": {
+                "sources_manifest_sha256": "f" * 64,
+                "package_recipes": {"demo": "0" * 64},
+            },
+            "nightly": {"toolchain": "nightly-2026-05-20"},
+            "shared_git": None,
+            "payload_tree_sha256": payload,
+        }
+
+    def test_recipe_diff_accepts_workspace_digests_only(self):
+        old = self._recipe()
+        new = self._recipe(manifest="1" * 64, lock="2" * 64)
+        self.assertTrue(rsc._recipe_diff_is_workspace_digests_only(old, new))
+
+    def test_recipe_diff_rejects_anything_else(self):
+        old = self._recipe()
+        # Identical sides are not a digest update.
+        self.assertFalse(rsc._recipe_diff_is_workspace_digests_only(old, self._recipe()))
+        # A payload digest change is outside the carve-out.
+        self.assertFalse(
+            rsc._recipe_diff_is_workspace_digests_only(old, self._recipe(payload="3" * 64))
+        )
+        # An eBPF digest change is outside the carve-out.
+        other = self._recipe()
+        other["workspaces"]["crates/ebpf/Cargo.toml"]["lock_sha256"] = "4" * 64
+        self.assertFalse(rsc._recipe_diff_is_workspace_digests_only(old, other))
+        # Non-SHA-256 digests are rejected.
+        self.assertFalse(
+            rsc._recipe_diff_is_workspace_digests_only(old, self._recipe(manifest="zz"))
+        )
+        self.assertFalse(
+            rsc._recipe_diff_is_workspace_digests_only(old, self._recipe(lock="B" * 64))
+        )
+        # Non-dict sides and key-set changes are rejected.
+        self.assertFalse(rsc._recipe_diff_is_workspace_digests_only([], self._recipe()))
+        self.assertFalse(rsc._recipe_diff_is_workspace_digests_only(old, []))
+        dropped = self._recipe()
+        del dropped["shared_git"]
+        self.assertFalse(rsc._recipe_diff_is_workspace_digests_only(old, dropped))
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

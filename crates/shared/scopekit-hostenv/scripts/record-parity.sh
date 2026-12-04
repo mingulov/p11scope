@@ -13,8 +13,11 @@
 #   /home/user/src/m/p11scope-ws/muse/bin/p11-lock mise exec -- \
 #       ./scripts/cargo.sh +1.99.1 test -p p11scope --lib hostenv_parity_record
 # is what this script runs internally; invoke this script itself via:
-#   sh crates/shared/scopekit-hostenv/scripts/record-parity.sh
+#   sh crates/shared/scopekit-hostenv/scripts/record-parity.sh [--twice]
 # (run that through p11-lock; the script refuses a dirty tree).
+# `record-parity.sh --check-sources` runs only the cleanliness and
+# base-blob guards, then exits 0: the positive twin for the tamper
+# controls (see tests/recorder_guard.rs).
 #
 # Determinism: fixed-seed xorshift corpora; re-recording on the same
 # host must produce byte-identical files (the script re-records twice
@@ -60,6 +63,15 @@ for spec in \
         exit 2
     fi
 done
+# Bounded provenance probe: exit right after the cleanliness/hash
+# guards, before any harness or cargo. The positive twin
+# (tests/recorder_guard.rs) asserts this succeeds on a pristine tree,
+# so a wrong pinned hash fails loudly instead of passing the
+# tamper-only controls.
+if [ "${1:-}" = "--check-sources" ]; then
+    echo "sources: base blobs verified"
+    exit 0
+fi
 if [ -e "$HARNESS" ]; then
     echo "FATAL: leftover $HARNESS exists" >&2
     exit 2

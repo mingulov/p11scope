@@ -49,6 +49,8 @@ for spec in \
     "ef96710ff6a17d14ec20dd6986e48adcba7fffa7 src/caps.rs" \
     "83abd444407a2a725561def92466e09e3abc8141 src/process_access.rs" \
     "8532679cbc287617cdb77eea2d3e6aaebdd2d59d src/discovery/sweep_attribution.rs" \
+    "4aee9d85c456266dd096f1d1b5bedbcd89fd0f8a src/userns.rs" \
+    "b0e181365d0414bd065fab8d3f04773b2c1ef7d9 src/render.rs" \
 ; do
     want=${spec%% *}
     file=${spec#* }

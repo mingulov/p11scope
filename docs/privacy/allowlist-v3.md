@@ -34,7 +34,7 @@ which implements the ratified D-transitive hint contract below, as
 widened by 7.10b,
 and [unregistered mechanism id publication](#unregistered-mechanism-id-publication-owner-2026-11-03),
 which publishes unregistered mechanism ids with counts only,
-and [standard-layout mechanism attribution](#standard-layout-mechanism-attribution-owner-ruling-2026-11-11),
+and [standard-layout mechanism attribution](#standard-layout-mechanism-attribution-ruling-2026-11-11),
 which attributes registered mechanism ids through standard-layout scan
 tables without a manifest and counts every other value without its number,
 and [pre-arm mapping-instant witness](#pre-arm-mapping-instant-witness-v060),
@@ -78,12 +78,12 @@ and [learned provider file first loader](#learned-provider-file-first-loader-v07
 which names the fanotify-learned file's first loading program below (owner direction 2026-11-11: program paths publish).**
 The [New-site key metadata (2026-11-13)](#new-site-key-metadata-2026-11-13)
 section below (re-proposed with the per-field `source` refinement) is
-APPROVED and IMPLEMENTED (reviewed and approved by the owner,
+APPROVED and IMPLEMENTED (reviewed and approved,
 2026-11-14, with follow-up rulings 2026-11-16; no separate re-review
 is outstanding). The
 [Key metadata: inferred family and size class (v0.7.2 key metadata)](#key-metadata-inferred-family-and-size-class-v072-key-metadata)
 section is APPROVED and its length capture is IMPLEMENTED in v0.7.2
-behind `--key-sizes` (owner ruling 2026-11-18: privacy wording is
+behind `--key-sizes` (ruling 2026-11-18: privacy wording is
 ours, owner sign-off at 0.9.x; the `--key-sizes` canary passed on
 2026-11-25, recorded in the keymeta section). The
 [Provider, token and mechanism info (v0.7.2 provider information)](#provider-token-and-mechanism-info-v072-provider-information)
@@ -666,7 +666,7 @@ No formal privacy sign-off before about v0.9 (OD25).** The opt-in is
 `p11scope inventory --key-operations` (default off; selection ruling 2026-11-01).
 What runs at this revision: only the journal object publishes an attach generation, and only under
 `--key-operations`. The journal object carries both the READY exec writer and the DIRTY gap writer
-(owner ruling WB-3), so post-closure execs in opted-in sessions publish READY and exec-marker
+(ruling WB-3), so post-closure execs in opted-in sessions publish READY and exec-marker
 births can be minted. Under the opt-in, both exec-marker births and absence-then-appearance births
 (the provider appears in the process after closure, with a committed negative witness) can be minted;
 whether they mint at runtime is not yet measured live. Ordinary
@@ -1494,7 +1494,7 @@ counting in the fixed unknown summaries and never row.
 
 **Status: IMPLEMENTED in v0.7.0 by owner decision 2026-11-06 evening
 (release lane F16), overriding the v0.7.0 "no new captured field"
-non-goal for this one field only; owner privacy review
+non-goal for this one field only; privacy review
 follows. The approving capture contract is the owner-approved
 v0.7.0 PQC capture contract.** This section scopes
 section version 5 of
@@ -1840,9 +1840,9 @@ nonzero upper half, but not short zero-padded values. The v1
 function-name rule is untouched: function words still reach output only
 by exact membership in the 104 published names.
 
-## Standard-layout mechanism attribution (owner ruling, 2026-11-11)
+## Standard-layout mechanism attribution (ruling, 2026-11-11)
 
-**Status: IMPLEMENTED in v0.7.0 by owner ruling 2026-11-11 (owner
+**Status: IMPLEMENTED in v0.7.0 by ruling 2026-11-11 (owner
 15:20: mechanisms without `--manifest` for standard providers).**
 Mechanism ids are public constants (KG-1/KG-2). When scan-time layout
 evidence the observer already holds proves a scanned table is a standard
@@ -2032,11 +2032,11 @@ Creation/derivation counts remain future work and gain no row here.
 
 ## Short-lived tracking widened to trace, metrics, `--pid` and owned run (7.10b)
 
-**Status: APPROVED 2026-11-07 (owner privacy
+**Status: APPROVED 2026-11-07 (privacy
 review; owner rule: privacy wording is ours). This section is the
 widened read/retention contract; it supersedes the 614b P1 narrow
 arming rule above, which stays quoted as the v0.6.0 scope. The
-implementation on `task/v070-shortlived-wide` follows this contract.
+implementation follows this contract.
 No new kernel read, no new retained field, no argv, environment,
 payload, PIN or key-material read or publication: the single
 captured field stays the Row A exe identity (`(dev, ino)` file
@@ -2188,7 +2188,7 @@ by this section.
 
 ## Copy-up layer publication (F11, 2026-11-07)
 
-**Status: IMPLEMENTED in v0.7.0 by owner ruling F11 copy-up
+**Status: IMPLEMENTED in v0.7.0 by ruling F11 copy-up
 (2026-11-07): when the kernel VMA witness proves a mapped range runs
 the pre-copy-up lower file rather than the merged path's current file,
 the lower file is attributed as its own module row instead of missed.
@@ -2307,11 +2307,11 @@ of silence, whatever traffic already-marked filesystems produce.
 
 ## New-site key metadata (2026-11-13)
 
-§ references are to the internal key-metadata design note.
+§ references point to an internal design note that is not shipped.
 
 **Status: APPROVED and IMPLEMENTED in v0.7.2
 (2026-11-14, re-proposed with the per-field `source` refinement,
-keymeta §6/K5; reviewed and approved by the owner, with
+keymeta §6/K5; reviewed and approved, with
 follow-up rulings 2026-11-16; no separate re-review is outstanding).**
 This section scopes section version 6 of
 `inventory-v1-object-observations-v6.schema.json`
@@ -2322,7 +2322,7 @@ establish on success (see the promotion rule above), and a
 template beyond eight slots still promotes its observed finite
 cells while its unseen fields stay unknown with the truncation
 reason and nothing is inferred from the unobserved tail
-(owner KEYMETA-T1 rulings 2026-11-16, ruling 2); `CKA_TOKEN`,
+(KEYMETA-T1 rulings 2026-11-16, ruling 2); `CKA_TOKEN`,
 unknown/conflict shapes and incomplete triples still never label.
 It also partially supersedes the finite-vocabulary rule that
 Edwards and Montgomery key-type labels do not authorize curve
@@ -2331,7 +2331,7 @@ decoding for those types, which the new-site rows remove: `ec_edwards`
 `ec_montgomery` (0x41) with an established x25519/x448 curve, from
 the same view's established facts (creation or query reads alike)
 join into the corresponding curve label
-(owner KEYMETA-T1 rulings 2026-11-16). Both facts are
+(KEYMETA-T1 rulings 2026-11-16). Both facts are
 already-authorized reads; the label is a projection, no new
 capture. A mismatched curve (an Edwards type with a Montgomery or
 secp curve, or vice versa) stays unlabeled with its named reason
@@ -2385,10 +2385,8 @@ versions 1–5 stay frozen and byte-stable.
 
 ## Key metadata: inferred family and size class (v0.7.2 key metadata)
 
-§ references are to the internal key-metadata design note.
-
 **Status: APPROVED and length-capture IMPLEMENTED in v0.7.2 behind
-`--key-sizes` (owner ruling 2026-11-18: privacy wording is ours,
+`--key-sizes` (ruling 2026-11-18: privacy wording is ours,
 owner sign-off at 0.9.x; join/publication landed). The `--key-sizes`
 canary passed on
 2026-11-25 (live sentinel runs on Fedora

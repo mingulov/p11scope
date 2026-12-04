@@ -101,7 +101,7 @@ does not count today, so the first such row would turn that job red.
    typed registry must exist, and zero `test: true` issues means zero
    rows is valid.
 3. Runner-declaration unification (row-to-workflow) is deferred to
-   0.7.3 (owner ruling 2026-11-25 21:17). Only the reverse holds:
+   0.7.3 (ruling 2026-11-25 21:17). Only the reverse holds:
    no undeclared `--expected-failure` / `--intermittent-failure`
    cells. Repeated declarations for one runner/results stream must
    agree in every selection category, including `--require-file`.
@@ -210,9 +210,9 @@ Remaining d.3 dispositions (no rows; KI prose only):
 | 1 | `LiveOuterCells.test_rpo_proxy_outer_exact` (wrapper part) | KI-02 | Superseded by the `cell2` host-matrix row; the unit test file is absent from the tree. |
 | 2 | `LiveOuterCells.test_rpo_opensc_outer` | KI-02, KI-03 | Superseded by the `cell2` host-matrix row; the unit test file is absent from the tree. |
 | 3 | New strict proxy-layer cell on the fedora shape | KI-01 | Superseded by the `cell1-proxy-list`/`cell1-proxy-sign` host-matrix rows; the unit test was never written. |
-| 4 | `BrowserFirefoxCC.test_ff_cc_sign_attributed_under_run_default` | KI-04 | Superseded by the `cell5-firefox` host-matrix row; the unit test lives only on the parked `v080-firefox-cc-sign` branch (21:17 ruling). |
+| 4 | `BrowserFirefoxCC.test_ff_cc_sign_attributed_under_run_default` | KI-04 | Superseded by the `cell5-firefox` host-matrix row; the unit test lives only on a parked branch outside this tree (ruling 2026-11-25 21:17). |
 | 5 | `test_system_default_covers_browser_children` | KI-08 | Superseded by the `cell6-browsers` host-matrix row; the lane did not park and the test is absent from the tree. |
-| 6 | `test_cr_first_with_background_provider_covers_browser` | KI-11 | Dropped: test lives only on the parked `v080-chromium-bootstrap` branch (21:17 ruling). |
+| 6 | `test_cr_first_with_background_provider_covers_browser` | KI-11 | Dropped: test lives only on a parked branch outside this tree (ruling 2026-11-25 21:17). |
 | 7 | `test_cr_first_ec_with_background_provider_covers_browser` | KI-11 | Same as 6. |
 | 8 | `native_system_trickle_counts_every_post_attach_call_lp64` | KI-06 | Superseded by the `cell6-softcall` host-matrix row; the lane did not park and the test is absent from the tree. |
 | 9 | CR-RUN-DEFAULT cell | KI-24 | Not shipped: lane did not park and the cell is absent from the tree. |
@@ -222,7 +222,7 @@ Remaining d.3 dispositions (no rows; KI prose only):
 No other 0.7.2 failures need rows: every other d.3 issue either has no
 committed failing test ("no test yet" prose) or is owned by a later
 lane. FF-NOMOD (`BrowserCells.test_ff_nomod_observes_nothing`) keeps its
-strict-browser row (owner ruling 2026-11-25 17:02).
+strict-browser row (ruling 2026-11-25 17:02).
 
 ## Python-suite producer notes
 

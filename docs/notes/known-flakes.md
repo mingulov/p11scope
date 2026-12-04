@@ -240,21 +240,19 @@ match the mechanism before calling a rerun green.
   `src/render.rs`) to the public `discovery subject / process
   exited mid-flight` skip. The folded record does not identify
   which pair fired; diagnostics would.
-- Cause (owner ruling 2026-11-25 17:02): a dead run member's
+- Cause (ruling 2026-11-25 17:02): a dead run member's
   pending stop is recorded as a gap instead of withdrawn as a
-  proven-dead member. The fix is parked for v0.7.2 in
-  `task/v080-ff-flake-nomod` (`member_died_with_row_pending`
-  withdrawal `23c1b22a9` plus `6eec85591`, `5f371f4e4`,
-  `676316901`; 3 review findings still block it) and merges after the tag.
+  proven-dead member. The fix is parked for v0.7.2
+  (`member_died_with_row_pending` withdrawal `23c1b22a9` plus
+  `6eec85591`, `5f371f4e4`, `676316901`; 3 review findings
+  still block it) and merges after the tag.
   The link-loss half of that lane (the `task_uprobe_link_losses`
   qualification) is already in dev and passed on this run.
-- Disposition: intermittent known-failing row owned by the
-  `v072-known-failing` lane (target 0.7.3; the lane assigns the
-  KI id once the typed known-issues block lands):
+- Disposition: intermittent known-failing row (target 0.7.3;
+  the KI id is assigned once the typed known-issues block lands):
   path `tests/python/test_browser_cells.py`,
   test `BrowserCells.test_ff_nomod_observes_nothing`, cell
-  `FF-NOMOD`, runner `python-suite`, lane
-  `task/v080-ff-flake-nomod`, mode `intermittent`, signature
+  `FF-NOMOD`, runner `python-suite`, mode `intermittent`, signature
   `{"cell": "FF-NOMOD", "branch": "mid_flight_skip"}`,
   reason `dead run member's pending stop recorded as a gap
   instead of withdrawn (mid-flight discovery skip trips the
@@ -265,8 +263,8 @@ match the mechanism before calling a rerun green.
 
 ### `browser-cr-run-sign-softokn-undiscovered` (CR-RUN-SIGN; branch run 45548719334)
 
-- Selector: `test_cr_run_sign_observes_client_cert_signs` on
-  `test/v080-integrate-9` at `df42a0b25` (2026-11-25). The cell
+- Selector: `test_cr_run_sign_observes_client_cert_signs` on an
+  unmerged branch at `df42a0b25` (2026-11-25). The cell
   does not exist in dev, so no dev gate impact. Seen once.
 - Signature: `AssertionError: 0 not greater than 0 : softokn never
   discovered (browser never mapped it, or discovery missed it)`
@@ -294,9 +292,9 @@ match the mechanism before calling a rerun green.
 - Signature: `package-full` ends after 35-38 minutes with only
   `release artifact ledger was not recorded` and zero body
   output in the log. Seen twice on `cadacde91`
-  (`test/v072-k8s-runtime`, 2026-11-25 10:48 and 11:29), with a
-  pass on the same SHA at 12:19 (45612670901). The lane did not
-  touch the release scripts (dev-identical code).
+  (2026-11-25 10:48 and 11:29), with a pass on the same SHA at
+  12:19 (45612670901). The change under test did not touch the
+  release scripts (dev-identical code).
 - Mechanism (named): `release_body` redirects stdout/stderr to
   `$RECEIPT_ROOT/{stdout,stderr}.log`, which no step prints or
   uploads; any pre-ledger failure (before the `record` step in

@@ -11,12 +11,12 @@ scripts/check-ignored-tests.py	293	rs_literal	src/main.rs	stay	target src/main.r
 scripts/check-live-discovery-evidence.py	333	rs_literal	crates/ebpf-common/src/lib.rs	stay	target crates/ebpf-common/src/lib.rs not under src/ or not split
 scripts/check-live-discovery-evidence.py	334	rs_literal	src/discovery/loader.rs	stay	target src/discovery/loader.rs not split in waves 1-2
 scripts/check-live-discovery-evidence.py	335	rs_literal	crates/ebpf/src/main.rs	stay	target crates/ebpf/src/main.rs not under src/ or not split
-scripts/check-live-discovery-evidence.py	336	rs_literal	src/discovery/engine.rs	swap	target src/discovery/engine.rs moved; swapped to helper read
+scripts/check-live-discovery-evidence.py	336	rs_literal	src/discovery/engine.rs	stay	freeze tests stage this script without scripts/lib; revisit when staging follows helper imports
 scripts/check-live-discovery-evidence.py	773	rs_literal	crates/ebpf/src/main.rs	stay	target crates/ebpf/src/main.rs not under src/ or not split
 scripts/check-live-discovery-evidence.py	774	rs_literal	crates/ebpf/src/main.rs	stay	target crates/ebpf/src/main.rs not under src/ or not split
 scripts/check-live-discovery-evidence.py	941	rs_literal	crates/ebpf/src/main.rs	stay	target crates/ebpf/src/main.rs not under src/ or not split
 scripts/check-live-discovery-evidence.py	1943	rs_literal	crates/ebpf/src/main.rs	stay	target crates/ebpf/src/main.rs not under src/ or not split
-scripts/check-live-discovery-evidence.py	2138	rs_literal	src/discovery/engine.rs	swap	target src/discovery/engine.rs moved; swapped to helper read
+scripts/check-live-discovery-evidence.py	2138	rs_literal	src/discovery/engine.rs	stay	freeze tests stage this script without scripts/lib; revisit when staging follows helper imports
 scripts/check-live-discovery-object.py	3915	rs_literal	/canonical/main.rs	stay	test data/fixture, not a source read
 scripts/check-live-discovery-object.py	3919	rs_literal	/canonical/main.rs	stay	test data/fixture, not a source read
 scripts/check-live-discovery-object.py	3930	rs_literal	/canonical/main.rs	stay	test data/fixture, not a source read

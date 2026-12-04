@@ -15,7 +15,7 @@ and did not survive, so the full round-1 set is not re-runnable —
 these five guard test rot per area), K (checker guards, killed by
 tests/checker_controls.rs), U (userns verdict construction), G
 (recorder base-blob guard entries), W (wrong pinned hashes), S
-(`--check-sources` probe).
+(`--check-sources` probe), T (sweep self-hosting).
 
 Usage: mutation-sweep.py [results-path] [--only=A,B] [--skip=C]
 (default: $TMPDIR/scopekit-hostenv-mutation-results.txt).
@@ -23,14 +23,16 @@ Tokens are mutant IDs or same-prefix numeric ranges (`U01-U08`);
 every token is validated (unknown/malformed/empty selections fail
 with exit 2 before anything runs). Verdicts append incrementally
 (survive kills); remove a stale results file before a fresh full run.
-Per-mutant outcome: KILLED (a test failed, exit 101 with failure
+Per-mutant outcome: KILLED (a test failed: exit 101 with failure
 lines), KILLED-ELSEWHERE (full-suite kill), SURVIVED (full suite
 green), SETUP-FAIL (needle not unique — always logged, never meets
-an expectation), NOT-RUN (infra exit, no test verdict — never meets
-an expectation). Exit 0 iff every mutant meets its expected verdict
+an expectation), NOT-RUN (timeout, infra exit, or 101 without
+failure lines such as a build break — no test ran, never meets an
+expectation). Exit 0 iff every mutant meets its expected verdict
 (1), 2 on selection errors. Cargo runs through p11-lock; the caller
 sets TMPDIR to a private disk directory.
 """
+import argparse
 import os
 import signal
 import subprocess
@@ -211,6 +213,44 @@ MUTANTS = [
      'if [ "${1:-}" = "--check-sources" ]; then\n    echo "sources: base blobs verified"\n    exit 0\nfi\n',
      "",
      "kill", "check-sources probe deleted"),
+    # --- older guard pins (fix round 6): drops + wrong pins.
+    ("G03", "scripts/record-parity.sh",
+     '    "ea01958c4fef89acc432a6fa6cedb9f965af2e5b src/fd_budget.rs" \\\n',
+     "",
+     "kill", "fd_budget blob entry dropped from the guard"),
+    ("G04", "scripts/record-parity.sh",
+     '    "ef96710ff6a17d14ec20dd6986e48adcba7fffa7 src/caps.rs" \\\n',
+     "",
+     "kill", "caps blob entry dropped from the guard"),
+    ("G05", "scripts/record-parity.sh",
+     '    "83abd444407a2a725561def92466e09e3abc8141 src/process_access.rs" \\\n',
+     "",
+     "kill", "process_access blob entry dropped from the guard"),
+    ("G06", "scripts/record-parity.sh",
+     '    "8532679cbc287617cdb77eea2d3e6aaebdd2d59d src/discovery/sweep_attribution.rs" \\\n',
+     "",
+     "kill", "sweep_attribution blob entry dropped from the guard"),
+    ("W03", "scripts/record-parity.sh",
+     '"ea01958c4fef89acc432a6fa6cedb9f965af2e5b src/fd_budget.rs"',
+     '"0a01958c4fef89acc432a6fa6cedb9f965af2e5b src/fd_budget.rs"',
+     "kill", "fd_budget pin first hex digit flipped"),
+    ("W04", "scripts/record-parity.sh",
+     '"ef96710ff6a17d14ec20dd6986e48adcba7fffa7 src/caps.rs"',
+     '"0f96710ff6a17d14ec20dd6986e48adcba7fffa7 src/caps.rs"',
+     "kill", "caps pin first hex digit flipped"),
+    ("W05", "scripts/record-parity.sh",
+     '"83abd444407a2a725561def92466e09e3abc8141 src/process_access.rs"',
+     '"03abd444407a2a725561def92466e09e3abc8141 src/process_access.rs"',
+     "kill", "process_access pin first hex digit flipped"),
+    ("W06", "scripts/record-parity.sh",
+     '"8532679cbc287617cdb77eea2d3e6aaebdd2d59d src/discovery/sweep_attribution.rs"',
+     '"0532679cbc287617cdb77eea2d3e6aaebdd2d59d src/discovery/sweep_attribution.rs"',
+     "kill", "sweep_attribution pin first hex digit flipped"),
+    # --- sweep self-hosting (fix round 6): the setup-branch record call.
+    ("T01", "scripts/mutation-sweep.py",
+     '            record(mid, expect, "SETUP-FAIL",\n                   f"pattern occurs {occurrences}x, want 1x", note)\n',
+     "",
+     "kill", "setup-fail record dropped (fix-4 false green)"),
     # --- checker guards (finding #3 class closure) ---
     ("K01", "scripts/check-callers.py",
      'bad_manifest = check_manifest_delta(root, base, set(touched) & manifest)',
@@ -257,6 +297,8 @@ def selectors_for(mid):
         return [["--test", "recorder_guard"]]
     if mid[0] in ("W", "S"):
         return [["--test", "recorder_guard"]]
+    if mid.startswith("T"):
+        return [["--test", "sweep_controls"]]
     raise AssertionError(f"no selectors for {mid}")
 
 
@@ -268,25 +310,67 @@ def worktree_root():
     return out.stdout.strip()
 
 
+# One cargo run may never hang the sweep: a mutant that hangs its
+# tests is bounded here (its whole process group is killed) and
+# reported as NOT-RUN, never as killed or survived.
+RUN_TIMEOUT_S = 600
+
+
+def run_with_timeout(cmd, cwd, timeout_s):
+    """Run cmd, killing its process group on timeout.
+
+    Returns ("ok", returncode, stdout, stderr) or ("timeout", None,
+    stdout, stderr) with whatever output was captured.
+    """
+    proc = subprocess.Popen(
+        cmd, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        text=True, start_new_session=True,
+    )
+    try:
+        out, err = proc.communicate(timeout=timeout_s)
+    except subprocess.TimeoutExpired:
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except (ProcessLookupError, PermissionError):
+            pass
+        out, err = proc.communicate()
+        return ("timeout", None, out, err)
+    return ("ok", proc.returncode, out, err)
+
+
 def run_cargo(root, args):
     cmd = [
         P11_LOCK, "./scripts/cargo.sh", "+1.99.1", "test",
         "-p", "scopekit-hostenv",
     ] + args
-    proc = subprocess.run(cmd, cwd=root, capture_output=True, text=True)
+    status, code, out, err = run_with_timeout(cmd, root, RUN_TIMEOUT_S)
     # Scan stdout and stderr: an aborting test binary (double panic in
     # a `Drop`, e.g. L10) loses its block-buffered stdout, but the
     # unbuffered stderr keeps the panicking thread names.
     killers = set()
-    for line in proc.stdout.splitlines():
+    for line in out.splitlines():
         stripped = line.strip()
         if stripped.endswith("FAILED") or stripped.startswith("---- "):
             killers.add(stripped)
-    for line in proc.stderr.splitlines():
+    for line in err.splitlines():
         stripped = line.strip()
         if stripped.startswith("thread '") and "panicked at" in stripped:
             killers.add(stripped.split("panicked")[0].strip() + " panicked")
-    return proc.returncode, sorted(killers)
+    if status == "timeout":
+        return None, sorted(killers)
+    return code, sorted(killers)
+
+
+def classify_run(code, killers):
+    """Classify one cargo run: PASS (exit 0), TEST-FAILED (exit 101
+    with test-failure lines), or NO-VERDICT (anything else: timeout,
+    infra exit, or 101 without failure lines such as a build break —
+    no test ran, so nothing may count as killed)."""
+    if code == 0:
+        return "PASS"
+    if code == 101 and killers:
+        return "TEST-FAILED"
+    return "NO-VERDICT"
 
 
 # Outstanding (path, original-bytes) for the SIGTERM handler: a kill in
@@ -378,23 +462,40 @@ def meets_expectation(expect, verdict):
     return False
 
 
+def parse_cli(argv):
+    """Parse argv into (results_path_or_None, only_tokens, skip_tokens).
+
+    Split `--only U01` form is supported (argparse consumes the value);
+    unknown flags, missing values, and extra positionals raise
+    SelectionError. Pure parsing: no files opened, no cargo.
+    """
+    parser = argparse.ArgumentParser(
+        prog="mutation-sweep.py", exit_on_error=False,
+        description="Scopekit-hostenv mutation sweep.",
+    )
+    parser.add_argument("results", nargs="?")
+    parser.add_argument("--only", action="append", default=[])
+    parser.add_argument("--skip", action="append", default=[])
+    try:
+        ns = parser.parse_args(argv)
+    except argparse.ArgumentError as error:
+        raise SelectionError(str(error))
+    only_tokens = [t for group in ns.only for t in group.split(",")]
+    skip_tokens = [t for group in ns.skip for t in group.split(",")]
+    return ns.results, only_tokens, skip_tokens
+
+
 def main():
     root = worktree_root()
-    args = [a for a in sys.argv[1:] if not a.startswith("--")]
-    only_tokens, skip_tokens = [], []
-    for a in sys.argv[1:]:
-        if a.startswith("--only="):
-            only_tokens.extend(a[len("--only="):].split(","))
-        elif a.startswith("--skip="):
-            skip_tokens.extend(a[len("--skip="):].split(","))
     try:
+        results_arg, only_tokens, skip_tokens = parse_cli(sys.argv[1:])
         selected = select_mutants(only_tokens, skip_tokens)
     except SelectionError as error:
         print(f"FATAL: {error}", file=sys.stderr)
         return 2
     results_path = (
-        args[0]
-        if args
+        results_arg
+        if results_arg
         else os.path.join(
             os.environ.get("TMPDIR", "/tmp"),
             "scopekit-hostenv-mutation-results.txt",
@@ -430,32 +531,26 @@ def main():
             verdict, detail = "SURVIVED", "green"
             for selector in selectors_for(mid):
                 code, killers = run_cargo(root, selector)
-                if code == 101 and killers:
+                outcome = classify_run(code, killers)
+                if outcome == "TEST-FAILED":
                     verdict = "KILLED"
                     detail = "; ".join(killers[:4])
                     break
-                if code == 101:
-                    # Tests ran and failed with no attributable line:
-                    # a build break (or signal death) from the mutant.
-                    # Red, but labeled for what it is.
-                    verdict = "KILLED"
-                    detail = "exit 101 without test-failure lines (build break or signal death)"
-                    break
-                if code != 0:
+                if outcome == "NO-VERDICT":
                     verdict = "NOT-RUN"
-                    detail = f"infra exit {code} (no test verdict)"
+                    detail = (f"exit {code} without test-failure lines "
+                              "(build break, signal death, timeout, or infra)")
                     break
             else:
                 code, killers = run_cargo(root, [])
-                if code == 101 and killers:
+                outcome = classify_run(code, killers)
+                if outcome == "TEST-FAILED":
                     verdict = "KILLED-ELSEWHERE"
                     detail = "; ".join(killers[:4])
-                elif code == 101:
-                    verdict = "KILLED-ELSEWHERE"
-                    detail = "exit 101 without test-failure lines (build break or signal death)"
-                elif code != 0:
+                elif outcome == "NO-VERDICT":
                     verdict = "NOT-RUN"
-                    detail = f"infra exit {code} (no test verdict)"
+                    detail = (f"exit {code} without test-failure lines "
+                              "(build break, signal death, timeout, or infra)")
                 else:
                     detail = "full suite green"
         finally:

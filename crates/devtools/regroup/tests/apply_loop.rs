@@ -443,14 +443,20 @@ fn apply_stale_span_text_refuses() {
     )
     .expect("apply runs");
     assert!(!report.ok, "want refusal");
-    assert!(
-        report
-            .records
-            .iter()
-            .any(|record| record.kind == "stale_span"),
-        "{}",
-        serde_json::to_string_pretty(&report.records).expect("json")
-    );
+    let record = report
+        .records
+        .iter()
+        .find(|record| record.kind == "stale_span")
+        .unwrap_or_else(|| {
+            panic!(
+                "{}",
+                serde_json::to_string_pretty(&report.records).expect("json")
+            )
+        });
+    // The record names the span's file and position exactly.
+    assert_eq!(record.file.as_deref(), Some("src/user.rs"));
+    assert_eq!(record.line, Some(line));
+    assert_eq!(record.column, Some(col));
     for (rel, content) in &before {
         assert_eq!(
             &std::fs::read_to_string(tree.join(rel)).expect("read"),

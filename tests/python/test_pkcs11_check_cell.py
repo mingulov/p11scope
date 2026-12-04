@@ -81,6 +81,37 @@ def observed_doc():
             "functions": [], "evidence": {}}
 
 
+def pinned_evidence(mode, leg):
+    """Evidence carrying exactly the recorded terminal shape for (mode, leg).
+
+    Smoke shapes come from the enforced pin table; full shapes from the
+    UNVERIFIED record (single out-of-window sample, never consulted by
+    the gate).
+    """
+    table = dict(_COMPARE.EXPECTED_TERMINAL)
+    table.update(_COMPARE.EXPECTED_TERMINAL_UNVERIFIED)
+    complete, detail, causes, skipped = table[(mode, leg)]
+    return {
+        "completeness": complete,
+        "verdict_detail": detail,
+        "gap_classes": {
+            name: {"status": "test", "causes": list(values)}
+            for name, values in causes.items()
+        },
+        "skipped": [{"name": name, "reason": reason}
+                    for name, reason in skipped],
+    }
+
+
+def function_row(names, calls, rv_counts):
+    return {"names": list(names), "calls": calls, "rv_counts": dict(rv_counts)}
+
+
+def teardown_trace_record(nodeid, entries):
+    return {"when": "teardown", "nodeid": nodeid,
+            "user_properties": [["pkcs11_rv_trace", entries]]}
+
+
 def suite_args_source():
     """The verbatim suite_args function from the shipped cell script."""
     text = SCRIPT.read_text(encoding="utf-8")
@@ -276,6 +307,590 @@ class StaleOutputTests(unittest.TestCase):
                         else:
                             self.assertNotIn("--marker", echo)
 
+
+
+class OvercountTests(unittest.TestCase):
+    maxDiff = 4000
+    RV = "0x0000000000000000"
+    RV1 = "0x0000000000000001"
+
+    def test_upper_bound_table(self):
+        # (name, capture, alias_totals, expected violations). Every
+        # captured cell and every per-function total across all rv
+        # buckets must stay at or under the matching alias total;
+        # missing totals and non-integer counts fail closed.
+        rv, rv1 = self.RV, self.RV1
+        cases = [
+            ("exact cell and total pass",
+             {("C_A", rv): 5}, {"C_A": 5}, []),
+            ("one over cell reports cell and total",
+             {("C_A", rv): 6}, {"C_A": 5},
+             [{"kind": "cell", "function": "C_A", "rv": rv,
+               "upper": 5, "got": 6},
+              {"kind": "function-total", "function": "C_A", "rv": None,
+               "upper": 5, "got": 6}]),
+            ("doubled single bucket reports both levels",
+             {("C_A", rv): 10}, {"C_A": 5},
+             [{"kind": "cell", "function": "C_A", "rv": rv,
+               "upper": 5, "got": 10},
+              {"kind": "function-total", "function": "C_A", "rv": None,
+               "upper": 5, "got": 10}]),
+            ("split buckets over total only",
+             {("C_A", rv): 3, ("C_A", rv1): 3}, {"C_A": 5},
+             [{"kind": "function-total", "function": "C_A", "rv": None,
+               "upper": 5, "got": 6}]),
+            ("split buckets exact total passes",
+             {("C_A", rv): 2, ("C_A", rv1): 3}, {"C_A": 5}, []),
+            ("split buckets cell and total",
+             {("C_A", rv): 6, ("C_A", rv1): 1}, {"C_A": 5},
+             [{"kind": "cell", "function": "C_A", "rv": rv,
+               "upper": 5, "got": 6},
+              {"kind": "function-total", "function": "C_A", "rv": None,
+               "upper": 5, "got": 7}]),
+            ("shared aliases at total pass",
+             {("C_A", rv): 5, ("C_B", rv): 5}, {"C_A": 5, "C_B": 5},
+             []),
+            ("untraced function overcounts alike",
+             {("C_A", rv): 1, ("C_Unrelated", rv): 4},
+             {"C_A": 3, "C_Unrelated": 3},
+             [{"kind": "cell", "function": "C_Unrelated", "rv": rv,
+               "upper": 3, "got": 4},
+              {"kind": "function-total", "function": "C_Unrelated",
+               "rv": None, "upper": 3, "got": 4}]),
+            ("missing alias fails closed",
+             {("C_A", rv): 5}, {},
+             [{"kind": "missing-alias", "function": "C_A", "rv": None,
+               "upper": None, "got": 5}]),
+            ("missing alias with zero count fails",
+             {("C_A", rv): 0}, {},
+             [{"kind": "missing-alias", "function": "C_A", "rv": None,
+               "upper": None, "got": 0}]),
+            ("non-integer capture string fails",
+             {("C_A", rv): "3"}, {"C_A": 5},
+             [{"kind": "non-integer-count", "function": "C_A",
+               "rv": rv, "upper": None, "got": "3"}]),
+            ("non-integer capture bool fails",
+             {("C_A", rv): True}, {"C_A": 5},
+             [{"kind": "non-integer-count", "function": "C_A",
+               "rv": rv, "upper": None, "got": True}]),
+            ("non-integer capture negative fails",
+             {("C_A", rv): -1}, {"C_A": 5},
+             [{"kind": "non-integer-count", "function": "C_A",
+               "rv": rv, "upper": None, "got": -1}]),
+            ("non-integer capture float fails",
+             {("C_A", rv): 2.5}, {"C_A": 5},
+             [{"kind": "non-integer-count", "function": "C_A",
+               "rv": rv, "upper": None, "got": 2.5}]),
+            ("non-integer alias string fails",
+             {("C_A", rv): 3}, {"C_A": "5"},
+             [{"kind": "non-integer-count", "function": "C_A",
+               "rv": None, "upper": None, "got": "5"}]),
+            ("non-integer alias bool fails",
+             {("C_A", rv): 3}, {"C_A": True},
+             [{"kind": "non-integer-count", "function": "C_A",
+               "rv": None, "upper": None, "got": True}]),
+            ("non-integer alias negative fails",
+             {("C_A", rv): 3}, {"C_A": -1},
+             [{"kind": "non-integer-count", "function": "C_A",
+               "rv": None, "upper": None, "got": -1}]),
+            ("non-integer alias float fails",
+             {("C_A", rv): 3}, {"C_A": 2.5},
+             [{"kind": "non-integer-count", "function": "C_A",
+               "rv": None, "upper": None, "got": 2.5}]),
+            ("empty capture passes", {}, {"C_A": 5}, []),
+            ("clean function untouched by dirty sibling",
+             {("C_A", rv): 6, ("C_B", rv): 2}, {"C_A": 5, "C_B": 5},
+             [{"kind": "cell", "function": "C_A", "rv": rv,
+               "upper": 5, "got": 6},
+              {"kind": "function-total", "function": "C_A", "rv": None,
+               "upper": 5, "got": 6}]),
+        ]
+        for name, capture, alias_totals, want in cases:
+            with self.subTest(name=name):
+                self.assertEqual(
+                    _COMPARE.overcount_check(capture, alias_totals),
+                    want)
+
+    def test_doubled_returns_pass_subset_but_fail_upper(self):
+        # The original miss, both directions on one input: subset sees
+        # full recall while the upper bound refuses the impossible
+        # accounting at both cell and total level.
+        oracle = {("C_A", self.RV): 5}
+        capture = {("C_A", self.RV): 10}
+        mismatches, recall, _, _ = _COMPARE.subset_check(
+            oracle, capture, {self.RV: 10})
+        self.assertEqual(mismatches, [])
+        self.assertEqual(recall, 1.0)
+        over = _COMPARE.overcount_check(capture, {"C_A": 5})
+        self.assertEqual(
+            [item["kind"] for item in over],
+            ["cell", "function-total"])
+
+    def test_format_overcount_renders_every_kind(self):
+        violations = [
+            {"kind": "cell", "function": "C_A", "rv": self.RV,
+             "upper": 5, "got": 6},
+            {"kind": "function-total", "function": "C_A", "rv": None,
+             "upper": 5, "got": 6},
+            {"kind": "missing-alias", "function": "C_B", "rv": None,
+             "upper": None, "got": 4},
+            {"kind": "non-integer-count", "function": "C_C",
+             "rv": self.RV, "upper": None, "got": "3"},
+            {"kind": "non-integer-count", "function": "C_D", "rv": None,
+             "upper": None, "got": True},
+            {"kind": "zzz-bogus", "function": "C_E", "rv": None,
+             "upper": None, "got": 1},
+        ]
+        parts = _COMPARE.format_overcount(violations, limit=10)
+        self.assertEqual(parts, [
+            f"C_A {self.RV}: alias total 5 < captured 6",
+            "C_A (all rv): alias total 5 < captured total 6",
+            "C_B: no alias total on record (captured 4)",
+            f"C_C {self.RV}: non-integer count '3'",
+            "C_D: non-integer count True",
+            f"unknown overcount violation {violations[5]!r}",
+        ])
+        self.assertEqual(
+            _COMPARE.format_overcount(violations, limit=2), parts[:2])
+
+
+class TerminalVerdictTests(unittest.TestCase):
+    maxDiff = 3000
+
+    def test_smoke_legs_match_the_pin(self):
+        for leg in ("b", "c"):
+            with self.subTest(leg=leg):
+                observed = {"evidence": pinned_evidence("smoke", leg)}
+                ok, detail = _COMPARE.terminal_verdict_check(
+                    observed, "smoke", leg)
+                self.assertTrue(ok, detail)
+
+    def test_full_legs_match_the_pin(self):
+        for leg in ("b", "c"):
+            with self.subTest(leg=leg):
+                observed = {"evidence": pinned_evidence("full", leg)}
+                ok, detail = _COMPARE.terminal_verdict_check(
+                    observed, "full", leg)
+                self.assertTrue(ok, detail)
+                self.assertIn("UNVERIFIED", detail)
+
+    def test_unverified_record_covers_full_legs_only(self):
+        # The enforced table pins smoke only; the full-mode record
+        # exists solely as UNVERIFIED evidence for a future allowed
+        # calibration and must never gain an enforced entry silently.
+        self.assertEqual(set(_COMPARE.EXPECTED_TERMINAL),
+                         {("smoke", "b"), ("smoke", "c")})
+        self.assertEqual(
+            set(_COMPARE.EXPECTED_TERMINAL_UNVERIFIED),
+            {("full", "b"), ("full", "c")})
+        self.assertEqual(_COMPARE.UNVERIFIED_MODES, frozenset({"full"}))
+
+    def test_healed_partial_fails(self):
+        # A silently healed PARTIAL (COMPLETE with no causes) fails
+        # naming completeness: heals update the pin with evidence,
+        # never slip through.
+        observed = {"evidence": pinned_evidence("smoke", "c")}
+        evidence = observed["evidence"]
+        evidence["completeness"] = "COMPLETE"
+        evidence["verdict_detail"] = "clean_proven"
+        for entry in evidence["gap_classes"].values():
+            entry["causes"] = []
+        evidence["skipped"] = []
+        ok, detail = _COMPARE.terminal_verdict_check(
+            observed, "smoke", "c")
+        self.assertFalse(ok, detail)
+        self.assertIn("completeness", detail)
+
+    def test_new_cause_fails_naming_the_class(self):
+        observed = {"evidence": pinned_evidence("smoke", "c")}
+        observed["evidence"]["gap_classes"]["observation"][
+            "causes"].append("zzz_new_cause")
+        ok, detail = _COMPARE.terminal_verdict_check(
+            observed, "smoke", "c")
+        self.assertFalse(ok, detail)
+        self.assertIn("gap_classes.observation.causes", detail)
+        self.assertIn("zzz_new_cause", detail)
+
+    def test_dropped_cause_fails(self):
+        observed = {"evidence": pinned_evidence("smoke", "b")}
+        observed["evidence"]["gap_classes"]["attribution"]["causes"] = []
+        ok, detail = _COMPARE.terminal_verdict_check(
+            observed, "smoke", "b")
+        self.assertFalse(ok, detail)
+        self.assertIn("gap_classes.attribution.causes", detail)
+
+    def test_detail_drift_fails(self):
+        observed = {"evidence": pinned_evidence("smoke", "c")}
+        observed["evidence"]["verdict_detail"] = "attribution_only"
+        ok, detail = _COMPARE.terminal_verdict_check(
+            observed, "smoke", "c")
+        self.assertFalse(ok, detail)
+        self.assertIn("verdict_detail", detail)
+
+    def test_smoke_skipped_multiplicity_is_exact(self):
+        observed = {"evidence": pinned_evidence("smoke", "c")}
+        observed["evidence"]["skipped"].append(
+            {"name": "discovery subject",
+             "reason": "discovery unavailable"})
+        ok, detail = _COMPARE.terminal_verdict_check(
+            observed, "smoke", "c")
+        self.assertFalse(ok, detail)
+        self.assertIn("skipped rows", detail)
+
+    def test_smoke_new_skip_kind_fails(self):
+        observed = {"evidence": pinned_evidence("smoke", "c")}
+        observed["evidence"]["skipped"].append(
+            {"name": "live discovery refresh", "reason": "zzz_exit_row"})
+        ok, detail = _COMPARE.terminal_verdict_check(
+            observed, "smoke", "c")
+        self.assertFalse(ok, detail)
+        self.assertIn("skipped rows", detail)
+
+    def test_full_mode_values_are_not_compared(self):
+        # UNVERIFIED: drifted completeness, detail, causes and skip
+        # kinds all pass in full mode; the detail says so. (No allowed
+        # full-mode calibration artifact exists; see the record
+        # comment in the compare script.)
+        observed = {"evidence": pinned_evidence("full", "c")}
+        evidence = observed["evidence"]
+        evidence["completeness"] = "COMPLETE"
+        evidence["verdict_detail"] = "clean_proven"
+        evidence["gap_classes"]["observation"]["causes"].append(
+            "zzz_new_cause")
+        evidence["skipped"].append(
+            {"name": "live discovery refresh", "reason": "zzz_exit_row"})
+        ok, detail = _COMPARE.terminal_verdict_check(
+            observed, "full", "c")
+        self.assertTrue(ok, detail)
+        self.assertIn("UNVERIFIED", detail)
+
+    def test_full_mode_malformed_shapes_still_refuse(self):
+        # Shape enforcement stays on in full mode: only value
+        # comparison is unverified.
+        observed = {"evidence": pinned_evidence("full", "b")}
+        observed["evidence"]["gap_classes"] = []
+        ok, detail = _COMPARE.terminal_verdict_check(
+            observed, "full", "b")
+        self.assertFalse(ok, detail)
+        self.assertIn("gap_classes is not an object", detail)
+        observed = {"evidence": pinned_evidence("full", "b")}
+        observed["evidence"]["completeness"] = "MAYBE"
+        ok, detail = _COMPARE.terminal_verdict_check(
+            observed, "full", "b")
+        self.assertFalse(ok, detail)
+        self.assertIn("completeness is not a verdict", detail)
+        observed = {"evidence": pinned_evidence("full", "b")}
+        observed["evidence"]["verdict_detail"] = "zzz_bogus"
+        ok, detail = _COMPARE.terminal_verdict_check(
+            observed, "full", "b")
+        self.assertFalse(ok, detail)
+        self.assertIn("verdict_detail is not a detail", detail)
+
+    def test_malformed_evidence_refuses(self):
+        cases = [
+            ({"evidence": []}, "evidence is not an object"),
+            ({"evidence": dict(pinned_evidence("smoke", "c"),
+                               gap_classes=[])},
+             "gap_classes is not an object"),
+            ({"evidence": dict(pinned_evidence("smoke", "c"),
+                               skipped={})},
+             "skipped is not an array"),
+        ]
+        for doc, want in cases:
+            with self.subTest(doc=doc):
+                ok, detail = _COMPARE.terminal_verdict_check(
+                    doc, "smoke", "c")
+                self.assertFalse(ok, detail)
+                self.assertIn(want, detail)
+        broken = {"evidence": pinned_evidence("smoke", "c")}
+        broken["evidence"]["gap_classes"]["observation"] = {}
+        ok, detail = _COMPARE.terminal_verdict_check(
+            broken, "smoke", "c")
+        self.assertFalse(ok, detail)
+        self.assertIn("gap_classes.observation.causes", detail)
+        broken = {"evidence": pinned_evidence("smoke", "c")}
+        broken["evidence"]["skipped"] = [{"name": "x"}]
+        ok, detail = _COMPARE.terminal_verdict_check(
+            broken, "smoke", "c")
+        self.assertFalse(ok, detail)
+        self.assertIn("skipped row lacks string name/reason", detail)
+        for mode, leg in (("smoke", "c"), ("full", "b")):
+            with self.subTest(mode=mode, leg=leg):
+                broken = {"evidence": pinned_evidence(mode, leg)}
+                broken["evidence"]["gap_classes"][
+                    "observation"]["causes"].append(7)
+                ok, detail = _COMPARE.terminal_verdict_check(
+                    broken, mode, leg)
+                self.assertFalse(ok, detail)
+                self.assertIn("has a non-string cause", detail)
+
+
+class BothDirectionsEndToEndTests(unittest.TestCase):
+    """The oracle rows through the real entry point, both directions."""
+
+    def write_cell(self, tmp, functions_b, functions_c, evidence_b=None,
+                   evidence_c=None, traced_calls=3):
+        tmp = Path(tmp)
+        write_results(tmp / "results-a.json", base_units())
+        write_results(tmp / "results-b.json", base_units())
+        write_results(tmp / "results-c.json", base_units())
+        entries = [{"fn": "C_GetSlotList", "rv": 0}] * traced_calls
+        for name in ("report-a.jsonl", "report-b.jsonl",
+                     "report-c.jsonl"):
+            record = teardown_trace_record(
+                "testcases/test_slot.py::test_x", entries)
+            (tmp / name).write_text(json.dumps(record) + "\n",
+                                    encoding="utf-8")
+        observed_b = {"schema": "p11scope/observed-profile/v3",
+                      "functions": functions_b,
+                      "evidence": evidence_b or pinned_evidence(
+                          "smoke", "b")}
+        observed_c = {"schema": "p11scope/observed-profile/v3",
+                      "functions": functions_c,
+                      "evidence": evidence_c or pinned_evidence(
+                          "smoke", "c")}
+        (tmp / "observed-b.json").write_text(json.dumps(observed_b),
+                                             encoding="utf-8")
+        (tmp / "observed-c.json").write_text(json.dumps(observed_c),
+                                             encoding="utf-8")
+        return tmp
+
+    def run_cell(self, tmp, mode="smoke", expect_rows=True):
+        out_results = tmp / "results.jsonl"
+        out_summary = tmp / "summary.txt"
+        result = subprocess.run(
+            [sys.executable, "-I", str(HELPER), "--mode", mode,
+             "--results-a", str(tmp / "results-a.json"),
+             "--report-a", str(tmp / "report-a.jsonl"),
+             "--exit-a", "0", "--wall-a", "1.0",
+             "--results-b", str(tmp / "results-b.json"),
+             "--report-b", str(tmp / "report-b.jsonl"),
+             "--exit-b", "0", "--wall-b", "1.0",
+             "--observed-b", str(tmp / "observed-b.json"),
+             "--results-c", str(tmp / "results-c.json"),
+             "--report-c", str(tmp / "report-c.jsonl"),
+             "--exit-c", "0", "--wall-c", "1.0",
+             "--observed-c", str(tmp / "observed-c.json"),
+             "--floor", "1.0",
+             "--out-results", str(out_results),
+             "--out-summary", str(out_summary)],
+            capture_output=True, text=True, timeout=60)
+        rows = {}
+        if expect_rows:
+            for line in out_results.read_text(
+                    encoding="utf-8").splitlines():
+                if line.strip():
+                    row = json.loads(line)
+                    rows[row["cell"]] = row
+        return result, rows
+
+    def _malformed_count_cases(self, field, make_rows):
+        bad_values = [("string", "3"), ("bool", True),
+                      ("float", 3.5), ("negative", -1)]
+        for label, bad in bad_values:
+            with self.subTest(label=label):
+                with tempfile.TemporaryDirectory() as tmp:
+                    cell = self.write_cell(tmp, *make_rows(bad))
+                    result, _ = self.run_cell(cell, expect_rows=False)
+                self.assertEqual(result.returncode, 2,
+                                 result.stdout + result.stderr)
+                self.assertIn("not an exact integer", result.stderr)
+                if field == "calls":
+                    self.assertIn("calls is not", result.stderr)
+                else:
+                    self.assertIn("rv_counts", result.stderr)
+
+    def test_malformed_calls_refuse_typed_end_to_end(self):
+        # String, bool, float and negative calls each refuse as a
+        # typed harness error naming the field, never coerce or pass.
+        rv = "0x0000000000000000"
+        self._malformed_count_cases(
+            "calls",
+            lambda bad: ([function_row(["C_GetSlotList"], bad, {rv: 3})],
+                         [function_row(["C_GetSlotList"], bad, {rv: 3})]))
+
+    def test_malformed_rv_counts_refuse_typed_end_to_end(self):
+        # String, bool, float and negative rv counts each refuse as a
+        # typed harness error naming the field, never coerce or pass.
+        rv = "0x0000000000000000"
+        self._malformed_count_cases(
+            "rv",
+            lambda bad: ([function_row(["C_GetSlotList"], 3, {rv: bad})],
+                         [function_row(["C_GetSlotList"], 3, {rv: bad})]))
+
+    def test_exact_cells_pass_all_rows(self):
+        rv = "0x0000000000000000"
+        rows = [function_row(["C_GetSlotList"], 3, {rv: 3})]
+        with tempfile.TemporaryDirectory() as tmp:
+            cell = self.write_cell(tmp, rows, rows)
+            result, rows = self.run_cell(cell)
+        self.assertEqual(result.returncode, 0,
+                         result.stdout + result.stderr)
+        for name in ("pkcs11-check-identical-results",
+                     "pkcs11-check-observer-clean",
+                     "pkcs11-check-manifest-exact",
+                     "pkcs11-check-default-coverage"):
+            self.assertTrue(rows[name]["pass"], rows[name]["detail"])
+        self.assertIn("overcount=0",
+                      rows["pkcs11-check-manifest-exact"]["detail"])
+        self.assertIn("verdict=True",
+                      rows["pkcs11-check-manifest-exact"]["detail"])
+
+    def test_manifest_overcount_fails_end_to_end(self):
+        rv = "0x0000000000000000"
+        rows_b = [function_row(["C_GetSlotList"], 3, {rv: 3})]
+        rows_c = [function_row(["C_GetSlotList"], 3, {rv: 6})]
+        with tempfile.TemporaryDirectory() as tmp:
+            cell = self.write_cell(tmp, rows_b, rows_c)
+            result, rows = self.run_cell(cell)
+        self.assertEqual(result.returncode, 1,
+                         result.stdout + result.stderr)
+        row = rows["pkcs11-check-manifest-exact"]
+        self.assertFalse(row["pass"], row["detail"])
+        self.assertIn("overcount=2", row["detail"])
+        self.assertIn("alias total 3 < captured 6", row["detail"])
+        self.assertIn("captured total 6", row["detail"])
+
+    def test_manifest_non_oracle_overcount_fails_end_to_end(self):
+        # The oracle traces only C_GetSlotList; the untraced C_Encrypt
+        # row double-counts returns (6 over a 3-call total) and must
+        # still fail the manifest row end to end.
+        rv = "0x0000000000000000"
+        rows_b = [function_row(["C_GetSlotList"], 3, {rv: 3})]
+        rows_c = [function_row(["C_GetSlotList"], 3, {rv: 3}),
+                  function_row(["C_Encrypt"], 3, {rv: 6})]
+        with tempfile.TemporaryDirectory() as tmp:
+            cell = self.write_cell(tmp, rows_b, rows_c)
+            result, rows = self.run_cell(cell)
+        self.assertEqual(result.returncode, 1,
+                         result.stdout + result.stderr)
+        row = rows["pkcs11-check-manifest-exact"]
+        self.assertFalse(row["pass"], row["detail"])
+        self.assertIn("overcount=2", row["detail"])
+        self.assertIn("C_Encrypt", row["detail"])
+        self.assertIn("alias total 3 < captured 6", row["detail"])
+
+    def test_manifest_split_bucket_overcount_fails_end_to_end(self):
+        # Each rv bucket sits exactly at the alias total, but the
+        # function total across buckets exceeds it: the manifest row
+        # fails on the aggregate alone.
+        rv0 = "0x0000000000000000"
+        rv1 = "0x0000000000000001"
+        rows_b = [function_row(["C_GetSlotList"], 3, {rv0: 3})]
+        rows_c = [function_row(["C_GetSlotList"], 3, {rv0: 3, rv1: 3})]
+        with tempfile.TemporaryDirectory() as tmp:
+            cell = self.write_cell(tmp, rows_b, rows_c)
+            result, rows = self.run_cell(cell)
+        self.assertEqual(result.returncode, 1,
+                         result.stdout + result.stderr)
+        row = rows["pkcs11-check-manifest-exact"]
+        self.assertFalse(row["pass"], row["detail"])
+        self.assertIn("overcount=1", row["detail"])
+        self.assertIn("C_GetSlotList (all rv)", row["detail"])
+        self.assertIn("captured total 6", row["detail"])
+
+    def test_manifest_verdict_drift_fails_end_to_end(self):
+        rv = "0x0000000000000000"
+        rows = [function_row(["C_GetSlotList"], 3, {rv: 3})]
+        evidence_c = pinned_evidence("smoke", "c")
+        evidence_c["gap_classes"]["observation"]["causes"].append(
+            "zzz_new_cause")
+        with tempfile.TemporaryDirectory() as tmp:
+            cell = self.write_cell(tmp, rows, rows,
+                                   evidence_c=evidence_c)
+            result, rows = self.run_cell(cell)
+        self.assertEqual(result.returncode, 1,
+                         result.stdout + result.stderr)
+        row = rows["pkcs11-check-manifest-exact"]
+        self.assertFalse(row["pass"], row["detail"])
+        self.assertIn("verdict=False", row["detail"])
+        self.assertIn("terminal:", row["detail"])
+
+    def test_default_overcount_fails_end_to_end(self):
+        rv = "0x0000000000000000"
+        rows_b = [function_row(["C_GetSlotList"], 3, {rv: 6})]
+        rows_c = [function_row(["C_GetSlotList"], 3, {rv: 3})]
+        with tempfile.TemporaryDirectory() as tmp:
+            cell = self.write_cell(tmp, rows_b, rows_c)
+            result, rows = self.run_cell(cell)
+        self.assertEqual(result.returncode, 1,
+                         result.stdout + result.stderr)
+        row = rows["pkcs11-check-default-coverage"]
+        self.assertFalse(row["pass"], row["detail"])
+        self.assertIn("overcount=2", row["detail"])
+        self.assertIn("alias total 3 < captured 6", row["detail"])
+        manifest = rows["pkcs11-check-manifest-exact"]
+        self.assertTrue(manifest["pass"], manifest["detail"])
+
+    def test_default_split_bucket_overcount_fails_end_to_end(self):
+        # Same split-bucket aggregate on the default leg: buckets at
+        # the alias total, function total above it.
+        rv0 = "0x0000000000000000"
+        rv1 = "0x0000000000000001"
+        rows_b = [function_row(["C_GetSlotList"], 3, {rv0: 3, rv1: 3})]
+        rows_c = [function_row(["C_GetSlotList"], 3, {rv0: 3})]
+        with tempfile.TemporaryDirectory() as tmp:
+            cell = self.write_cell(tmp, rows_b, rows_c)
+            result, rows = self.run_cell(cell)
+        self.assertEqual(result.returncode, 1,
+                         result.stdout + result.stderr)
+        row = rows["pkcs11-check-default-coverage"]
+        self.assertFalse(row["pass"], row["detail"])
+        self.assertIn("overcount=1", row["detail"])
+        self.assertIn("C_GetSlotList (all rv)", row["detail"])
+        self.assertIn("captured total 6", row["detail"])
+        manifest = rows["pkcs11-check-manifest-exact"]
+        self.assertTrue(manifest["pass"], manifest["detail"])
+
+    def test_default_verdict_drift_fails_end_to_end(self):
+        rv = "0x0000000000000000"
+        rows = [function_row(["C_GetSlotList"], 3, {rv: 3})]
+        evidence_b = pinned_evidence("smoke", "b")
+        evidence_b["gap_classes"]["observation"]["causes"].append(
+            "zzz_new_cause")
+        with tempfile.TemporaryDirectory() as tmp:
+            cell = self.write_cell(tmp, rows, rows,
+                                   evidence_b=evidence_b)
+            result, rows = self.run_cell(cell)
+        self.assertEqual(result.returncode, 1,
+                         result.stdout + result.stderr)
+        row = rows["pkcs11-check-default-coverage"]
+        self.assertFalse(row["pass"], row["detail"])
+        self.assertIn("verdict=False", row["detail"])
+        self.assertIn("terminal:", row["detail"])
+
+    def test_empty_oracle_fails_vacuous_end_to_end(self):
+        # No traced calls on either leg is a qualified vacuous
+        # failure on both oracle rows, never a pass.
+        rv = "0x0000000000000000"
+        rows = [function_row(["C_GetSlotList"], 3, {rv: 3})]
+        with tempfile.TemporaryDirectory() as tmp:
+            cell = self.write_cell(tmp, rows, rows, traced_calls=0)
+            result, rows = self.run_cell(cell)
+        self.assertEqual(result.returncode, 1,
+                         result.stdout + result.stderr)
+        for name in ("pkcs11-check-manifest-exact",
+                     "pkcs11-check-default-coverage"):
+            self.assertFalse(rows[name]["pass"], rows[name]["detail"])
+            self.assertIn("vacuous", rows[name]["detail"])
+
+    def test_full_mode_does_not_gate_the_verdict_end_to_end(self):
+        # UNVERIFIED: even a drifted full-mode verdict passes the
+        # gate end to end, with the marker in the row detail.
+        rv = "0x0000000000000000"
+        rows = [function_row(["C_GetSlotList"], 3, {rv: 3})]
+        evidence_c = pinned_evidence("full", "c")
+        evidence_c["gap_classes"]["observation"]["causes"].append(
+            "zzz_new_cause")
+        with tempfile.TemporaryDirectory() as tmp:
+            cell = self.write_cell(tmp, rows, rows,
+                                   evidence_c=evidence_c)
+            result, rows = self.run_cell(cell, mode="full")
+        self.assertEqual(result.returncode, 0,
+                         result.stdout + result.stderr)
+        row = rows["pkcs11-check-manifest-exact"]
+        self.assertTrue(row["pass"], row["detail"])
+        self.assertIn("UNVERIFIED", row["detail"])
 
 
 class ExactCoverageTests(unittest.TestCase):

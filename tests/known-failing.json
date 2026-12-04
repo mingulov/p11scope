@@ -19,6 +19,338 @@
       "reason": "a stopped browser child exits before its stopping file is proven, so member-stop intake files a first-use skip row (mid-flight or learned-first-use) that trips the structural check while zero rows and zero probes hold",
       "last_green_sha": "7d96600cc1ca053164679e06be0eb69597794e97",
       "evidence": "spark-v072-hosts-fedora-browser-races.report.md"
+    },
+    {
+      "driver": {
+        "name": "basic-matrix/cell1",
+        "sha256": "611a01b703b5e7a35d474d08b611f22f45756983dcc50b618cfc2f238954539c"
+      },
+      "test": "cell1-proxy-list",
+      "cell": "cell1-proxy-list",
+      "issues": [
+        "KI-01",
+        "KI-28"
+      ],
+      "target": "0.8.0",
+      "runner": "host-matrix",
+      "signature": {
+        "cell": "cell1-proxy-list",
+        "branch": "MISSING-OBSERVED",
+        "spy_total": 110,
+        "obs_backend_total": 0,
+        "obs_spy_total": 0,
+        "exp_cover": 109,
+        "obs_cover": 0,
+        "gi_acq": false,
+        "pending": 0,
+        "event_loss": 0,
+        "unattributed_n": 0,
+        "unknown_n": 0,
+        "in_flight_at_end": 0
+      },
+      "lane": "task/v080-run-proxy-outer",
+      "mode": "always",
+      "reason": "proxy list shows zero observed calls (MISSING-OBSERVED, spy 110/cover 109, obs 0/0, no phantom) on fedora, 6/6 on both V 0.7.1 and C tip; isel_n/bad vary by timing and are not pinned",
+      "last_green_sha": "unknown",
+      "hosts": [
+        "fedora"
+      ],
+      "since": "v0.7.1",
+      "evidence": "spark-v072-hosts-gate12-r7.report.md (V 0.7.1 + C 85a4fb307, same session; typed-comparison.txt; ev/{V,C})"
+    },
+    {
+      "driver": {
+        "name": "basic-matrix/cell1",
+        "sha256": "611a01b703b5e7a35d474d08b611f22f45756983dcc50b618cfc2f238954539c"
+      },
+      "test": "cell1-proxy-sign",
+      "cell": "cell1-proxy-sign",
+      "issues": [
+        "KI-01",
+        "KI-28"
+      ],
+      "target": "0.8.0",
+      "runner": "host-matrix",
+      "signature": {
+        "cell": "cell1-proxy-sign",
+        "branch": "MISSING-OBSERVED",
+        "spy_total": 19,
+        "obs_backend_total": 0,
+        "obs_spy_total": 0,
+        "exp_cover": 18,
+        "obs_cover": 0,
+        "gi_acq": false,
+        "pending": 0,
+        "event_loss": 0,
+        "unattributed_n": 0,
+        "unknown_n": 0,
+        "in_flight_at_end": 0
+      },
+      "lane": "task/v080-run-proxy-outer",
+      "mode": "always",
+      "reason": "proxy sign shows zero observed calls (MISSING-OBSERVED, spy 19/cover 18, obs 0/0, no phantom) on fedora, 6/6 on both V 0.7.1 and C tip; isel_n/bad vary by timing and are not pinned",
+      "last_green_sha": "unknown",
+      "hosts": [
+        "fedora"
+      ],
+      "since": "v0.7.1",
+      "evidence": "spark-v072-hosts-gate12-r7.report.md (V 0.7.1 + C 85a4fb307, same session; typed-comparison.txt; ev/{V,C})"
+    },
+    {
+      "driver": {
+        "name": "basic-matrix/cell2",
+        "sha256": "abd3fb5238442ffbf52fb7354b51facc733c66ffa7dd3dec5230af90a7cde04c"
+      },
+      "test": "cell2",
+      "cell": "cell2",
+      "issues": [
+        "KI-02",
+        "KI-03"
+      ],
+      "target": "0.8.0",
+      "runner": "host-matrix",
+      "signature": {
+        "cell": "cell2",
+        "branch": "MISMATCH",
+        "spy_total": 4,
+        "obs_backend_total": 5,
+        "obs_spy_total": 0,
+        "exp_cover": 3,
+        "obs_cover": 4,
+        "isel_n": 2,
+        "gi_acq": true,
+        "pending": 0,
+        "event_loss": 0,
+        "unattributed_n": 0,
+        "unknown_n": 0,
+        "bad": 4,
+        "in_flight_at_end": 1
+      },
+      "lane": "task/v080-run-proxy-outer",
+      "mode": "always",
+      "reason": "OpenSC without reader mismatches (spy 4, backend 5, spy-layer 0, isel 2, GI-acquired, inflight 1) on fedora, 3/3 identical on both builds; the joint shape exhibits KI-02 (wrapper-late zero) and KI-03 (phantom inflight) together and the pins do not separate them",
+      "last_green_sha": "unknown",
+      "hosts": [
+        "fedora"
+      ],
+      "since": "v0.7.1",
+      "evidence": "spark-v072-hosts-gate12-r7.report.md (V 0.7.1 + C 85a4fb307, same session; typed-comparison.txt; ev/{V,C})"
+    },
+    {
+      "driver": {
+        "name": "basic-matrix/cell5",
+        "sha256": "fba49f3252f7e43732afa99ec2048fa37175795fde6a1660b4434b2b642fa614"
+      },
+      "test": "cell5-firefox",
+      "cell": "cell5-firefox",
+      "issues": [
+        "KI-04"
+      ],
+      "target": "0.8.0",
+      "runner": "host-matrix",
+      "signature": {
+        "cell": "cell5-firefox",
+        "branch": "MISMATCH",
+        "bundled_init": 6,
+        "bundled_update": 8,
+        "bundled_final": 6,
+        "bundled_total": 20,
+        "single": 0,
+        "other_signs": 0,
+        "hs_ok": true,
+        "flow_loaded": true,
+        "event_loss": 0,
+        "zero_coverage": false
+      },
+      "lane": "task/v080-firefox-cc-sign",
+      "mode": "always",
+      "reason": "firefox client-cert sign mismatches with bundled 6/8/6 (total 20, no off-softokn) on fedora, 6/6 on both builds; C additionally observes the deterministic seeding op (sys 5) that V never shows, so sys/totals are not pinned; mechanism rows vary and are not pinned",
+      "last_green_sha": "unknown",
+      "hosts": [
+        "fedora"
+      ],
+      "since": "v0.7.1",
+      "evidence": "spark-v072-hosts-gate12-r7.report.md (V 0.7.1 + C 85a4fb307, same session; typed-comparison.txt; ev/{V,C})"
+    },
+    {
+      "driver": {
+        "name": "basic-matrix/cell6",
+        "sha256": "a4deb5d9583a20124a3336cfb2fb12aa7b7144cd54091156968500c1fdd7995a"
+      },
+      "test": "cell6-softcall",
+      "cell": "cell6-softcall",
+      "issues": [
+        "KI-06"
+      ],
+      "target": "0.8.0",
+      "runner": "host-matrix",
+      "signature": {
+        "cell": "cell6-softcall",
+        "branch": "B6-MILD",
+        "stop_n": 91,
+        "undercount": true,
+        "shortfall_le_6": true,
+        "coverage_complete": true
+      },
+      "lane": "task/v080-inventory-trickle-loss",
+      "mode": "always",
+      "reason": "softcall anchor undercounts (STOP 91, shortfall 1-6, complete coverage) on fedora, 6/6 on both builds; V keeps live rows while C folds to departed, so recording-path fields are not pinned, only the shared mild-undercount shape",
+      "last_green_sha": "unknown",
+      "hosts": [
+        "fedora"
+      ],
+      "since": "v0.7.1",
+      "evidence": "spark-v072-hosts-gate12-r7.report.md (V 0.7.1 + C 85a4fb307, same session; typed-comparison.txt; ev/{V,C})"
+    },
+    {
+      "driver": {
+        "name": "basic-matrix/cell6",
+        "sha256": "a4deb5d9583a20124a3336cfb2fb12aa7b7144cd54091156968500c1fdd7995a"
+      },
+      "test": "cell6-browsers",
+      "cell": "cell6-browsers",
+      "issues": [
+        "KI-08"
+      ],
+      "target": "0.8.0",
+      "runner": "host-matrix",
+      "signature": {
+        "cell": "cell6-browsers",
+        "branch": "B8",
+        "chromium_rows": 0,
+        "chromium_strings": false,
+        "firefox_strings": true,
+        "bare_ok": true
+      },
+      "lane": "task/v080-system-browser-children",
+      "mode": "always",
+      "reason": "system browsers race (chromium missed entirely with no strings, firefox evidence present, bare flows green) on fedora, 6/6 FAIL on both builds; V keeps firefox live rows while C folds to departed with varying volumes, so only the shared presence/absence shape is pinned (identity linkage is a workspace-judge issue, see fix2 report)",
+      "last_green_sha": "unknown",
+      "hosts": [
+        "fedora"
+      ],
+      "since": "v0.7.1",
+      "evidence": "spark-v072-hosts-gate12-r7.report.md (V 0.7.1 + C 85a4fb307, same session; typed-comparison.txt; ev/{V,C})"
+    },
+    {
+      "path": "tests/prearm_witness_cli.rs",
+      "test": "privileged_profile_pid_prearm_clean_exact_counts",
+      "cell": "privileged_profile_pid_prearm_clean_exact_counts",
+      "issues": [
+        "KI-46"
+      ],
+      "target": "0.7.3",
+      "runner": "cell:scripts/ci/run-witness-cli.sh",
+      "signature": {
+        "branch": "witness_keep_proof_withheld",
+        "cell": "privileged_profile_pid_prearm_clean_exact_counts",
+        "counts": "exact",
+        "ended_by": "health_loss",
+        "sources": [
+          "prearm"
+        ],
+        "state": "ended",
+        "unobserved_windows": null,
+        "watch_length_ns": 0
+      },
+      "lane": "task/v072-c16",
+      "mode": "intermittent",
+      "reason": "under heavy host load the prearm witness rarely keeps its verdict and withholds the no-unobserved-windows proof after a zero-length health_loss watch; call counts stay exact (pre-existing: v0.7.1 behaves the same)",
+      "last_green_sha": "ff2c1a8e36d1bc83be658efb0cf7bc84e74ce437",
+      "since": "v0.7.1",
+      "evidence": "spark-v072-ci-red-prearm-repro.report.md"
+    },
+    {
+      "path": "scripts/qualify-public-cli.sh",
+      "test": "counter-counts-system",
+      "cell": "counter-counts-system",
+      "issues": [
+        "KI-47"
+      ],
+      "target": "0.7.3",
+      "runner": "cell:scripts/qualify-public-cli.sh",
+      "signature": {
+        "cell": "counter-counts-system",
+        "branch": "ambient_burst_exact_counts"
+      },
+      "lane": "task/v072-c16",
+      "mode": "intermittent",
+      "reason": "on a busy host a burst of short-lived processes during a --system capture reads PARTIAL with exact counts (pre-existing: v0.7.1 behaves the same)",
+      "last_green_sha": "b563d4eb3460fe60f7f71773b7c49db558eb51cb",
+      "hosts": [
+        "github"
+      ],
+      "since": "v0.7.1",
+      "evidence": "spark-v072-ci-red-latency.report.md"
+    },
+    {
+      "path": "scripts/qualify-public-cli.sh",
+      "test": "counter-timestamps-system",
+      "cell": "counter-timestamps-system",
+      "issues": [
+        "KI-47"
+      ],
+      "target": "0.7.3",
+      "runner": "cell:scripts/qualify-public-cli.sh",
+      "signature": {
+        "cell": "counter-timestamps-system",
+        "branch": "ambient_burst_exact_counts"
+      },
+      "lane": "task/v072-c16",
+      "mode": "intermittent",
+      "reason": "on a busy host a burst of short-lived processes during a --system capture reads PARTIAL with exact counts (pre-existing: v0.7.1 behaves the same)",
+      "last_green_sha": "b563d4eb3460fe60f7f71773b7c49db558eb51cb",
+      "hosts": [
+        "github"
+      ],
+      "since": "v0.7.1",
+      "evidence": "spark-v072-ci-red-latency.report.md"
+    },
+    {
+      "path": "scripts/qualify-public-cli.sh",
+      "test": "counter-latency-system",
+      "cell": "counter-latency-system",
+      "issues": [
+        "KI-47"
+      ],
+      "target": "0.7.3",
+      "runner": "cell:scripts/qualify-public-cli.sh",
+      "signature": {
+        "cell": "counter-latency-system",
+        "branch": "ambient_burst_exact_counts"
+      },
+      "lane": "task/v072-c16",
+      "mode": "intermittent",
+      "reason": "on a busy host a burst of short-lived processes during a --system capture reads PARTIAL with exact counts (pre-existing: v0.7.1 behaves the same)",
+      "last_green_sha": "58d94601d08ecff8f8b1031fcc609a539e2e98b6",
+      "hosts": [
+        "github"
+      ],
+      "since": "v0.7.1",
+      "evidence": "spark-v072-ci-red-latency.report.md"
+    },
+    {
+      "path": "scripts/qualify-public-cli.sh",
+      "test": "select-endpoint-system",
+      "cell": "select-endpoint-system",
+      "issues": [
+        "KI-47"
+      ],
+      "target": "0.7.3",
+      "runner": "cell:scripts/qualify-public-cli.sh",
+      "signature": {
+        "cell": "select-endpoint-system",
+        "branch": "ambient_burst_exact_counts"
+      },
+      "lane": "task/v072-c16",
+      "mode": "intermittent",
+      "reason": "on a busy host a burst of short-lived processes during a --system capture reads PARTIAL with exact counts (pre-existing: v0.7.1 behaves the same)",
+      "last_green_sha": "b563d4eb3460fe60f7f71773b7c49db558eb51cb",
+      "hosts": [
+        "github"
+      ],
+      "since": "v0.7.1",
+      "evidence": "spark-v072-ci-red-latency.report.md"
     }
   ]
 }

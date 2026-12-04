@@ -5,7 +5,8 @@
     "live-kernel": "ignored test needing a real kernel/verifier lane",
     "feature": "ignored test needing a cargo feature or a dedicated build configuration; `owner` names the lane that runs it",
     "performance": "ignored timing loop with no pass/fail bar, run by hand",
-    "helper": "ignored private helper re-executed by its owning test; never a standalone cell"
+    "helper": "ignored private helper re-executed by its owning test; never a standalone cell",
+    "known-failing": "ignored test owned by a typed known-failing row; recorded as a co-site alongside the lane cell"
   },
   "sites": [
     {
@@ -1434,6 +1435,12 @@
     },
     {
       "file": "src/inventory/manifest_e2e_tests.rs",
+      "path": "inventory::manifest_e2e_tests::privileged_inventory_system_manifest_scale4097_lateprovider_lp64",
+      "reason": "privileged: inventory --system --manifest over 4097+ endpoints without prearm attaches an S1 edge or names a late-attach gap, never silence",
+      "cell": "privileged"
+    },
+    {
+      "file": "src/inventory/manifest_e2e_tests.rs",
       "path": "inventory::manifest_e2e_tests::privileged_inventory_pid_key_operations_mt_sign_rows_exact",
       "reason": "privileged: mt per-key sign rows plus named race buckets equal the ledger exactly",
       "cell": "privileged"
@@ -2511,6 +2518,12 @@
       "path": "inventory::joint_stop_races_privileged_tests::privileged_joint_seal_shed_across_stop_falls_back_live_lp64",
       "reason": "privileged: live Joint shed across stop publishes with named loss",
       "cell": "privileged"
+    },
+    {
+      "file": "tests/prearm_witness_cli.rs",
+      "path": "privileged_profile_pid_prearm_clean_exact_counts",
+      "reason": "KI-46: prearm witness Keep verdict under load (typed known-failing row)",
+      "cell": "known-failing"
     }
   ]
 }

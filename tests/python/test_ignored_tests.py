@@ -62,6 +62,7 @@ CELLS = {
     "feature": "test cell",
     "performance": "test cell",
     "helper": "test cell",
+    "known-failing": "test cell",
 }
 
 WIDE_OWNER = "wide-detailed-2112 runner"
@@ -797,6 +798,78 @@ class IgnoredTestsTests(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0, result.stdout)
         self.assertIn("no matching #[ignore] site for src/a.rs a::t_gone",
                       result.stdout)
+
+    def test_known_failing_co_site_third_site_is_refused(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            entries = list(ENTRIES) + [
+                {"file": "src/a.rs", "path": "a::t_priv",
+                 "reason": "typed known-failing row",
+                 "cell": "known-failing"},
+                {"file": "src/a.rs", "path": "a::t_priv",
+                 "reason": "second known-failing row",
+                 "cell": "known-failing"},
+            ]
+            write_fixture(root, SOURCES, entries, REGISTERED, ["m::t_wide"])
+            result = run_checker(root)
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertIn("duplicate of src/a.rs a::t_priv", result.stdout)
+
+    def test_two_known_failing_rows_without_lane_cell_are_refused(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            entries = [entry for entry in ENTRIES
+                       if not (entry["file"] == "src/a.rs"
+                               and entry["path"] == "a::t_priv")]
+            entries = entries + [
+                {"file": "src/a.rs", "path": "a::t_priv",
+                 "reason": "first known-failing row",
+                 "cell": "known-failing"},
+                {"file": "src/a.rs", "path": "a::t_priv",
+                 "reason": "second known-failing row",
+                 "cell": "known-failing"},
+            ]
+            write_fixture(root, SOURCES, entries, REGISTERED, ["m::t_wide"])
+            result = run_checker(root)
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertIn("duplicate of src/a.rs a::t_priv", result.stdout)
+
+    def test_known_failing_co_site_order_swap_passes(self):
+        lane = {"file": "src/a.rs", "path": "a::t_priv",
+                "reason": "privileged: needs the lane", "cell": "privileged"}
+        co_site = {"file": "src/a.rs", "path": "a::t_priv",
+                   "reason": "typed known-failing row",
+                   "cell": "known-failing"}
+        base = [entry for entry in ENTRIES
+                if not (entry["file"] == "src/a.rs"
+                        and entry["path"] == "a::t_priv")]
+        for entries in ([lane, co_site] + base, [co_site, lane] + base):
+            with self.subTest(order=[entry["cell"] for entry in entries[:2]]):
+                with tempfile.TemporaryDirectory() as tmp:
+                    root = Path(tmp)
+                    write_fixture(root, SOURCES, entries, REGISTERED,
+                                  ["m::t_wide"])
+                    result = run_checker(root)
+                self.assertEqual(result.returncode, 0,
+                                 result.stdout + result.stderr)
+
+    def test_known_failing_cell_missing_from_legend_is_refused(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            entries = list(ENTRIES) + [
+                {"file": "src/a.rs", "path": "a::t_priv",
+                 "reason": "typed known-failing row",
+                 "cell": "known-failing"},
+            ]
+            write_fixture(root, SOURCES, entries, REGISTERED, ["m::t_wide"])
+            inventory = root / "tests" / "ignored-tests.json"
+            data = json.loads(inventory.read_text(encoding="utf-8"))
+            del data["cells"]["known-failing"]
+            inventory.write_text(json.dumps(data, indent=2) + "\n",
+                                 encoding="utf-8")
+            result = run_checker(root)
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertIn("not in the closed set", result.stdout)
 
     def test_an_unregistered_privileged_entry_fails(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -1994,8 +2067,8 @@ class IgnoredTestsTests(unittest.TestCase):
                          result.stdout + result.stderr)
         # The fake lists both load-gate alternatives (a real binary has
         # The fake models a default build: exactly one load-gate
-        # alternative, so the default section shows 295 + 1.
-        self.assertIn("default (296)", result.stdout)
+        # alternative, so the default section shows 296 + 1.
+        self.assertIn("default (297)", result.stdout)
         self.assertIn("btrfs (18, --include-btrfs only)", result.stdout)
         self.assertIn("overlay (14, --include-overlay only)", result.stdout)
         self.assertIn("expected-failures (3, --include-expected-failures "
@@ -2003,7 +2076,7 @@ class IgnoredTestsTests(unittest.TestCase):
         self.assertIn(BTRFS_EXPECTED[0], result.stdout)
         self.assertIn(OVERLAY_EXPECTED[0], result.stdout)
         self.assertIn(XFAIL_EXPECTED[0] + " :: ", result.stdout)
-        self.assertIn("verify: curation matches the binary (370 tests)",
+        self.assertIn("verify: curation matches the binary (371 tests)",
                       result.stdout)
 
     def test_real_tree_skip_entries_carry_until(self):
@@ -2323,7 +2396,7 @@ class IgnoredTestsTests(unittest.TestCase):
         result = run_checker(ROOT)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         for pin in (
-            "DEFAULT_TESTS=295",
+            "DEFAULT_TESTS=296",
             "ALTERNATIVE_TESTS=2",
             "LONG_TESTS=18",
             "BTRFS_TESTS=18",
@@ -2754,10 +2827,10 @@ class Full512CurationTests(unittest.TestCase):
             result = run_runner("--list", "--full-512", str(binary))
         self.assertEqual(result.returncode, 0,
                          result.stdout + result.stderr)
-        # DEFAULT 295 minus the 17 wide members, plus the one load-gate
+        # DEFAULT 296 minus the 17 wide members, plus the one load-gate
         # alternative a real binary carries; LONG 18 minus the 4 wide
         # members.
-        self.assertIn("default (279)", result.stdout)
+        self.assertIn("default (280)", result.stdout)
         self.assertIn("long (14, --include-long only)", result.stdout)
         for name in WIDE_ONLY_EXPECTED:
             self.assertNotIn(name, result.stdout)

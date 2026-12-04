@@ -1,0 +1,400 @@
+{
+  "cells": {
+    "cell1-proxy-list": {
+      "builds": {
+        "tip": {
+          "evidence": [
+            {
+              "file": "ev/C/cell1-proxy-list-r1/report.json",
+              "sha256": "6ff4a30eb8deaa30e0bc833f8d9fdd3d46d985fce669c967bf6aa7d261f77c5e"
+            },
+            {
+              "file": "ev/C/cell1-proxy-list-r1/spy.log",
+              "sha256": "f8669ad217800dc2da02ba00a60edae49b0ebb6e6bff815b477b936f8a358743"
+            }
+          ],
+          "runs_verified": 6,
+          "signature": {
+            "branch": "MISSING-OBSERVED",
+            "cell": "cell1-proxy-list",
+            "event_loss": 0,
+            "exp_cover": 109,
+            "gi_acq": false,
+            "in_flight_at_end": 0,
+            "obs_backend_total": 0,
+            "obs_cover": 0,
+            "obs_spy_total": 0,
+            "pending": 0,
+            "spy_total": 110,
+            "unattributed_n": 0,
+            "unknown_n": 0
+          }
+        },
+        "v071": {
+          "evidence": [
+            {
+              "file": "ev/V/cell1-proxy-list-r1/report.json",
+              "sha256": "54a78c3d31f37a89462e049d2d5dcecf61ce09d8c35f27408b34edc5695978b8"
+            },
+            {
+              "file": "ev/V/cell1-proxy-list-r1/spy.log",
+              "sha256": "dc207011ff01bc8f65d520601c49669bf6dd614f77dc7ad4cd69ffede01a7db1"
+            }
+          ],
+          "runs_verified": 6,
+          "signature": {
+            "branch": "MISSING-OBSERVED",
+            "cell": "cell1-proxy-list",
+            "event_loss": 0,
+            "exp_cover": 109,
+            "gi_acq": false,
+            "in_flight_at_end": 0,
+            "obs_backend_total": 0,
+            "obs_cover": 0,
+            "obs_spy_total": 0,
+            "pending": 0,
+            "spy_total": 110,
+            "unattributed_n": 0,
+            "unknown_n": 0
+          }
+        }
+      }
+    },
+    "cell1-proxy-sign": {
+      "builds": {
+        "tip": {
+          "evidence": [
+            {
+              "file": "ev/C/cell1-proxy-sign-r1/report.json",
+              "sha256": "c12d7122237e7678ee6d819b6f11b0fa86e33c9ffd329c1e70b16426ca0d2198"
+            },
+            {
+              "file": "ev/C/cell1-proxy-sign-r1/spy.log",
+              "sha256": "4dbdb7ee6da76d622985489a649aa0fab947bd0e5e5d6f178fea32396ea15b40"
+            }
+          ],
+          "runs_verified": 6,
+          "signature": {
+            "branch": "MISSING-OBSERVED",
+            "cell": "cell1-proxy-sign",
+            "event_loss": 0,
+            "exp_cover": 18,
+            "gi_acq": false,
+            "in_flight_at_end": 0,
+            "obs_backend_total": 0,
+            "obs_cover": 0,
+            "obs_spy_total": 0,
+            "pending": 0,
+            "spy_total": 19,
+            "unattributed_n": 0,
+            "unknown_n": 0
+          }
+        },
+        "v071": {
+          "evidence": [
+            {
+              "file": "ev/V/cell1-proxy-sign-r1/report.json",
+              "sha256": "9a03580b1f61241666a12365233a5cf799ca6b1282bb22b5a7eb5c28de76cc2f"
+            },
+            {
+              "file": "ev/V/cell1-proxy-sign-r1/spy.log",
+              "sha256": "3739090f81ead75fd494727dbb2fb87604a09a858eaa3d10b8297fa53cffed5c"
+            }
+          ],
+          "runs_verified": 6,
+          "signature": {
+            "branch": "MISSING-OBSERVED",
+            "cell": "cell1-proxy-sign",
+            "event_loss": 0,
+            "exp_cover": 18,
+            "gi_acq": false,
+            "in_flight_at_end": 0,
+            "obs_backend_total": 0,
+            "obs_cover": 0,
+            "obs_spy_total": 0,
+            "pending": 0,
+            "spy_total": 19,
+            "unattributed_n": 0,
+            "unknown_n": 0
+          }
+        }
+      }
+    },
+    "cell2": {
+      "builds": {
+        "tip": {
+          "evidence": [
+            {
+              "file": "ev/C/cell2-r1/report.json",
+              "sha256": "d872b9a961cdb313ad132eee0e0478592d874814819c6b03708b68141b4cdc56"
+            },
+            {
+              "file": "ev/C/cell2-r1/spy.log",
+              "sha256": "445f303ab1a0936f5091fac2430ecc070a814aba07e4a74eb410f7d809b17f26"
+            }
+          ],
+          "runs_verified": 3,
+          "signature": {
+            "bad": 4,
+            "branch": "MISMATCH",
+            "cell": "cell2",
+            "event_loss": 0,
+            "exp_cover": 3,
+            "gi_acq": true,
+            "in_flight_at_end": 1,
+            "isel_n": 2,
+            "obs_backend_total": 5,
+            "obs_cover": 4,
+            "obs_spy_total": 0,
+            "pending": 0,
+            "spy_total": 4,
+            "unattributed_n": 0,
+            "unknown_n": 0
+          }
+        },
+        "v071": {
+          "evidence": [
+            {
+              "file": "ev/V/cell2-r1/report.json",
+              "sha256": "f53f4b01ffe192a7de4828521497334ea4d5c10697560b4baf0eb48c9c97d442"
+            },
+            {
+              "file": "ev/V/cell2-r1/spy.log",
+              "sha256": "02888846eecc81d40929447767656e6ad98b121ec974b40095847d3d5f5c269b"
+            }
+          ],
+          "runs_verified": 3,
+          "signature": {
+            "bad": 4,
+            "branch": "MISMATCH",
+            "cell": "cell2",
+            "event_loss": 0,
+            "exp_cover": 3,
+            "gi_acq": true,
+            "in_flight_at_end": 1,
+            "isel_n": 2,
+            "obs_backend_total": 5,
+            "obs_cover": 4,
+            "obs_spy_total": 0,
+            "pending": 0,
+            "spy_total": 4,
+            "unattributed_n": 0,
+            "unknown_n": 0
+          }
+        }
+      }
+    },
+    "cell5-firefox": {
+      "builds": {
+        "tip": {
+          "evidence": [
+            {
+              "file": "ev/C/cell5-firefox-r1/report.json",
+              "sha256": "c1e61317b6c4f6a8c9e578a663cc9d1643e45596640e91d6afc51bd606b69b6f"
+            },
+            {
+              "file": "ev/C/cell5-firefox-r1/server.json",
+              "sha256": "843d933400f796e489097da52e88d3508a443c4e83c8e8abb2739b3726a16947"
+            },
+            {
+              "file": "ev/C/cell5-firefox-r1/observer.out",
+              "sha256": "7d30b6b2f1d4a8dd1e9e5919841909500fb85b2eb3c50d52c63ba021fdb32009"
+            }
+          ],
+          "runs_verified": 6,
+          "signature": {
+            "branch": "MISMATCH",
+            "bundled_final": 6,
+            "bundled_init": 6,
+            "bundled_total": 20,
+            "bundled_update": 8,
+            "cell": "cell5-firefox",
+            "event_loss": 0,
+            "flow_loaded": true,
+            "hs_ok": true,
+            "other_signs": 0,
+            "single": 0,
+            "zero_coverage": false
+          }
+        },
+        "v071": {
+          "evidence": [
+            {
+              "file": "ev/V/cell5-firefox-r1/report.json",
+              "sha256": "a811653f0eacc22501467764f6cfac3714078293df18f113a12fcd41b697c6b9"
+            },
+            {
+              "file": "ev/V/cell5-firefox-r1/server.json",
+              "sha256": "843d933400f796e489097da52e88d3508a443c4e83c8e8abb2739b3726a16947"
+            },
+            {
+              "file": "ev/V/cell5-firefox-r1/observer.out",
+              "sha256": "316c4b5e3956615e90c36c2a349aaa41d6bf06e6ef84c2bacaadef0f767010b8"
+            }
+          ],
+          "runs_verified": 6,
+          "signature": {
+            "branch": "MISMATCH",
+            "bundled_final": 6,
+            "bundled_init": 6,
+            "bundled_total": 20,
+            "bundled_update": 8,
+            "cell": "cell5-firefox",
+            "event_loss": 0,
+            "flow_loaded": true,
+            "hs_ok": true,
+            "other_signs": 0,
+            "single": 0,
+            "zero_coverage": false
+          }
+        }
+      }
+    },
+    "cell6-browsers": {
+      "builds": {
+        "tip": {
+          "evidence": [
+            {
+              "file": "ev/C/cell6-r1/inv.json",
+              "sha256": "592350eceae775ef09e3599d35a89b279e252d4974216d3e09b36b8da60abb59"
+            },
+            {
+              "file": "ev/C/cell6-r1-firefox-r1/server.json",
+              "sha256": "ae8e7f842e5ebca566fe33b3f43cc3b239bc46feb1f4a392bce7b244498c583d"
+            },
+            {
+              "file": "ev/C/cell6-r1-chromium-r1/server.json",
+              "sha256": "1a045066199040d41bf79641b64da15b99289545bcecacdbf280a5536e8a5186"
+            }
+          ],
+          "runs_verified": 6,
+          "signature": {
+            "bare_ok": true,
+            "branch": "B8",
+            "cell": "cell6-browsers",
+            "chromium_rows": 0,
+            "chromium_strings": false,
+            "firefox_strings": true
+          }
+        },
+        "v071": {
+          "evidence": [
+            {
+              "file": "ev/V/cell6-r1/inv.json",
+              "sha256": "e81428cf8190d00bb5ca848c068e017b9b17f6e1d660e20ce51eb39477256a43"
+            },
+            {
+              "file": "ev/V/cell6-r1-firefox-r1/server.json",
+              "sha256": "ae8e7f842e5ebca566fe33b3f43cc3b239bc46feb1f4a392bce7b244498c583d"
+            },
+            {
+              "file": "ev/V/cell6-r1-chromium-r1/server.json",
+              "sha256": "1a045066199040d41bf79641b64da15b99289545bcecacdbf280a5536e8a5186"
+            }
+          ],
+          "runs_verified": 6,
+          "signature": {
+            "bare_ok": true,
+            "branch": "B8",
+            "cell": "cell6-browsers",
+            "chromium_rows": 0,
+            "chromium_strings": false,
+            "firefox_strings": true
+          }
+        }
+      }
+    },
+    "cell6-softcall": {
+      "builds": {
+        "tip": {
+          "evidence": [
+            {
+              "file": "ev/C/cell6-r1/inv.json",
+              "sha256": "592350eceae775ef09e3599d35a89b279e252d4974216d3e09b36b8da60abb59"
+            },
+            {
+              "file": "ev/C/cell6-r1/softcall.log",
+              "sha256": "c43800bca0ead95fd82da9863280f950e1b3985c305b1342f391b321da37533b"
+            },
+            {
+              "file": "ev/C/cell6-r1/pids.jsonl",
+              "sha256": "f4c8d080050351eb9bb16d1f7e53c12723db53bc8188e9f00cfc677ec1181355"
+            }
+          ],
+          "runs_verified": 6,
+          "signature": {
+            "branch": "B6-MILD",
+            "cell": "cell6-softcall",
+            "coverage_complete": true,
+            "shortfall_le_6": true,
+            "stop_n": 91,
+            "undercount": true
+          }
+        },
+        "v071": {
+          "evidence": [
+            {
+              "file": "ev/V/cell6-r1/inv.json",
+              "sha256": "e81428cf8190d00bb5ca848c068e017b9b17f6e1d660e20ce51eb39477256a43"
+            },
+            {
+              "file": "ev/V/cell6-r1/softcall.log",
+              "sha256": "4bc635919c9f78bc1b20acdac71b5a9c99300e263cbe19bd3b5c5f909a32d258"
+            },
+            {
+              "file": "ev/V/cell6-r1/pids.jsonl",
+              "sha256": "86b799529042bca82f69005f2c30eb1a1555e8f8b6481bdb2095986996593d07"
+            }
+          ],
+          "runs_verified": 6,
+          "signature": {
+            "branch": "B6-MILD",
+            "cell": "cell6-softcall",
+            "coverage_complete": true,
+            "shortfall_le_6": true,
+            "stop_n": 91,
+            "undercount": true
+          }
+        }
+      }
+    }
+  },
+  "drivers": {
+    "basic-matrix/cell1": {
+      "cells": [
+        "cell1-proxy-list",
+        "cell1-proxy-sign"
+      ],
+      "sha256": "611a01b703b5e7a35d474d08b611f22f45756983dcc50b618cfc2f238954539c"
+    },
+    "basic-matrix/cell2": {
+      "cells": [
+        "cell2"
+      ],
+      "sha256": "abd3fb5238442ffbf52fb7354b51facc733c66ffa7dd3dec5230af90a7cde04c"
+    },
+    "basic-matrix/cell5": {
+      "cells": [
+        "cell5-firefox"
+      ],
+      "sha256": "fba49f3252f7e43732afa99ec2048fa37175795fde6a1660b4434b2b642fa614"
+    },
+    "basic-matrix/cell6": {
+      "cells": [
+        "cell6-browsers",
+        "cell6-softcall"
+      ],
+      "sha256": "a4deb5d9583a20124a3336cfb2fb12aa7b7144cd54091156968500c1fdd7995a"
+    }
+  },
+  "rehearsal": {
+    "report": "spark-v072-hosts-gate12-r7.report.md",
+    "report_sha256": "70ed46a2107873b596278c5d00e22945ebc70ae930697b32d4caf9af121e1770",
+    "tip": "85a4fb307f3e2a13aaf6c9709205c4af69da4c39",
+    "typed_comparison": "typed-comparison.txt",
+    "typed_comparison_sha256": "6c51e907ce55e33a491dcb4e03c1b46cf4fb969e8bdea5932ce832b2ebc4697c",
+    "v071_commit": "9ac09ecbb792387382f893d130c6f300c9115a2d",
+    "v071_tag": "v0.7.1"
+  },
+  "schema": "p11scope/host-matrix-rehearsal/v1"
+}

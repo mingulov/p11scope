@@ -10517,7 +10517,6 @@ fn current_known_issues_keep_proxy_and_start_stall_truth() {
                 .collect::<Vec<_>>()
                 .join(" ");
             for required in [
-                "ki-v072-proxy-phantom-inflight",
                 "`in_flight_at_end` may read 1",
                 "counted rows may show `in_flight`",
                 "although every call returned",
@@ -10613,7 +10612,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         shape_is_table: false,
         index: 1,
         parts: &[
-            "- Finished `-o` reports survive destination I/O failures: for the buffered reports (inventory, diff, CBOM and diagnostics), a document-write failure (a full disk, a quota) saves the complete in-memory bytes straight to the recovery dir; for every report, a sync, handover or rename failure retries the commit once, then saves the finished capture there. Streamed profile and metrics reports save there only on that commit failure; on a write-time failure they fall back to the stdout rescue instead. The recovery dir is per-user (`/var/tmp/p11scope-recovered-<euid>/`, created `0700` owner-only), so one user's fallback never blocks another's; when the base name is occupied by a foreign object, the save falls back to a fresh unique sibling with one warning naming both. Files are `0600` `p11scope-<yyyymmddThhmmssZ>-<pid>.<ext>`, with one stderr line naming the `-o` error and the saved path; the command exits 1 because the requested `-o` does not exist. When the recovery save fails too, one stderr line carries both errors with `capture lost` and the command exits 1. Before the capture, one advisory stderr line warns when the destination filesystem holds less than 1 MiB (`may not fit`); the capture still starts. Final-name security refusals still keep the temp beside the destination without a fallback.",
+            "- Finished `-o` reports survive destination I/O failures: for the buffered reports (inventory, diff, CBOM and diagnostics), a document-write failure (a full disk, a quota) saves the complete in-memory bytes straight to the recovery dir; for every report, a sync, handover or rename failure retries the commit once, then saves the finished capture there. Streamed profile and metrics reports save there only on that commit failure; on a write-time failure they fall back to the stdout rescue instead. The recovery dir is per-user (`/var/tmp/p11scope-recovered-<euid>/`, created `0700` owner-only, with the same leaf under `$TMPDIR` and `/tmp` as fallbacks), so one user's fallback never blocks another's; when the base name is occupied by a foreign object, the save falls back to a fresh unique sibling with one warning naming both. Files are `0600` `p11scope-<yyyymmddThhmmssZ>-<pid>.<ext>`, with one stderr line naming the `-o` error and the saved path; the command exits 1 because the requested `-o` does not exist. When the recovery save fails too, one stderr line carries both errors with `capture lost` and the command exits 1. Before the capture, one advisory stderr line warns when the destination filesystem holds less than 1 MiB (`may not fit`); the capture still starts. Final-name security refusals still keep the temp beside the destination without a fallback.",
         ],
         evidence: "0.7.2 Added contract claims",
     },
@@ -11029,7 +11028,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         shape_is_table: false,
         index: 26,
         parts: &[
-            "- With `--key-operations`, a Joint overload finish now exits 0 with a typed cause and counted gaps when calls were observed (v0.7.1 exited nonzero).",
+            "- With `--key-operations`, an overloaded finish now exits 0 with a typed cause and counted gaps when calls were observed (v0.7.1 exited nonzero).",
         ],
         evidence: "3c595e333 Joint overload degrade",
     },
@@ -11074,7 +11073,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         shape_is_table: false,
         index: 7,
         parts: &[
-            "- In inventory documents, recovered scoped activations report as typed top-level `notes[]` rows (`activation_deferred`, `activation_unsettled`, `member_demoted`, `fold_deferred_oversized`) instead of gaps; `notes_suppressed` counts notes dropped past the shared `--max-gaps` bound. Notes never count toward PARTIAL.",
+            "- In inventory documents, recovered scoped activations report as typed top-level `notes[]` rows (`activation_deferred`, `activation_unsettled`, `member_demoted`, `fold_deferred_oversized`, `coverage_superseded`, `refresh_interests_shed`) instead of gaps; `notes_suppressed` counts notes dropped past the shared `--max-gaps` bound. Notes never count toward PARTIAL.",
         ],
         evidence: "5700130bb typed notes[] rows (kind named fix1)",
     },
@@ -11149,7 +11148,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         shape_is_table: false,
         index: 29,
         parts: &[
-            "- Metrics captures now disclose short-lived-process loss instead of reading silently complete: `metrics --system` and `metrics --cgroup` read `PARTIAL` with the `pid_descendant_gaps` cause when any short-lived process is missed, and file the one `metrics short-lived scope` gap row when any gap went never-observed (all-admitted captures file no row: every mapper was scanned). Profile, trace and owned-run captures never file it (they learn with their own rows).",
+            "- Metrics captures now disclose short-lived-process loss instead of reading silently complete: `metrics --system` and `metrics --cgroup` read `PARTIAL` with the `pid_descendant_gaps` cause when any short-lived process is missed, and file the one `metrics short-lived scope` gap row when any gap went never-observed (all-admitted captures file no row: every admitted process was scanned at admission; its pre-admission life stays unobserved (PARTIAL)). Profile, trace and owned-run captures never file it (they learn with their own rows).",
         ],
         evidence: "metrics short-lived disclosure: PARTIAL cause plus scope row",
     },
@@ -11282,7 +11281,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         shape_is_table: false,
         index: 8,
         parts: &[
-            "- `run`, `inventory --cgroup` and `inventory --system` captures no longer drop an attached provider when processes turn over: the turnover shape was not reproduced in 100 of 100 runs on 6.6 and 20 of 20 on 6.12 and 7.4-rc2 (7.3.1 was not re-run), and loss in that turnover case is disclosed with a gap row.",
+            "- `run` captures no longer drop an attached provider when processes turn over: the turnover shape did not occur in 100 runs on 6.6 and 20 of 20 on 6.12 and 7.4-rc2 (7.3.1 was not re-run), and loss in that turnover case is disclosed with a gap row.",
         ],
         evidence: "a6e83fe6c carry + c2053dd7f pause-never; counts per release plan e.1 (fix3 measured wording)",
     },
@@ -11691,6 +11690,66 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         ],
         evidence: "0.7.2 Fixed incl turnover",
     },
+    // CHANGELOG.md:512-518 [bullet]
+    KeyopsUnitRow {
+        id: "cl-fixed#u46",
+        class: "A",
+        file: "CHANGELOG.md",
+        after: Some("## [0.7.2] - UNRELEASED"),
+        start: "### Fixed",
+        end: Some("### Known limitations"),
+        shape_is_table: false,
+        index: 46,
+        parts: &[
+            "- A folded caller whose edge was withheld but whose instances were observed now folds the instances' live semantic labels into the module's per-label distribution beside the edge's own label, instead of folding withheld-only labels with observed mechanisms from different sources. Labels and mechanisms always come from the same sources now; no bound is raised and overflow keeps its typed counters.",
+        ],
+        evidence: "066b04f6a folded instance labels",
+    },
+    // CHANGELOG.md:519-524 [bullet]
+    KeyopsUnitRow {
+        id: "cl-fixed#u47",
+        class: "A",
+        file: "CHANGELOG.md",
+        after: Some("## [0.7.2] - UNRELEASED"),
+        start: "### Fixed",
+        end: Some("### Known limitations"),
+        shape_is_table: false,
+        index: 47,
+        parts: &[
+            "- A provider attachment skipped during startup, or on a pass that closed additions, is now retried where possible instead of filing a permanent gap beside exact counts. Retries stay within the existing pass limits and apply only where the attach would hook; cases that cannot be retried still report a gap. Startup races no longer leave a stale PARTIAL skip, except when an overfull scan pass leaves one.",
+        ],
+        evidence: "27d344ce1 skipped-arm retry",
+    },
+    // CHANGELOG.md:525-529 [bullet]
+    KeyopsUnitRow {
+        id: "cl-fixed#u48",
+        class: "A",
+        file: "CHANGELOG.md",
+        after: Some("## [0.7.2] - UNRELEASED"),
+        start: "### Fixed",
+        end: Some("### Known limitations"),
+        shape_is_table: false,
+        index: 48,
+        parts: &[
+            "- Pass markers and periodic totals in the event stream now carry the settled losses still awaiting disclosure (`pending_aggregates`), so a mid-run stream reads partial like the text coverage line instead of a clean zero. The count is additive and settles to zero once the final flush discloses the rows.",
+        ],
+        evidence: "c9afb6d70 pending aggregates",
+    },
+    // CHANGELOG.md:531-535 [bullet]
+    KeyopsUnitRow {
+        id: "cl-fixed#u49",
+        class: "A",
+        file: "CHANGELOG.md",
+        after: Some("## [0.7.2] - UNRELEASED"),
+        start: "### Fixed",
+        end: Some("### Known limitations"),
+        shape_is_table: false,
+        index: 49,
+        parts: &[
+            "- Inventory gap subjects name the latest completed pass: the stop-time gap subject changed from `processes missed by every scan` to `processes missed by the latest scan`, with its reason text updated to match. Gap subjects are not a closed vocabulary, but scripts matching the old text must update.",
+        ],
+        evidence: "a332edb29 latest-pass gap subject",
+    },
     // CHANGELOG.md:289-292 [bullet]
     KeyopsUnitRow {
         id: "cl-fixed#u09",
@@ -11910,7 +11969,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         shape_is_table: false,
         index: 4,
         parts: &[
-            "- [KI-03](docs/known-limitations.md#ki-03): a call can show as still running after a mid-call detach (test reports name this `KI-v072-proxy-phantom-inflight`).",
+            "- [KI-03](docs/known-limitations.md#ki-03): a call can show as still running after a mid-call detach.",
         ],
         evidence: "0.7.2 KI index",
     },
@@ -12394,6 +12453,156 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         ],
         evidence: "0.7.2 KI index",
     },
+    // CHANGELOG.md:571-571 [bullet]
+    KeyopsUnitRow {
+        id: "cl-index#u47",
+        class: "K",
+        file: "CHANGELOG.md",
+        after: Some("## [0.7.2] - UNRELEASED"),
+        start: "### Known limitations",
+        end: Some("### Qualification of this release"),
+        shape_is_table: false,
+        index: 37,
+        parts: &[
+            "- [KI-38](docs/known-limitations.md#ki-38): a cgroup capture reads PARTIAL when a process in the cgroup forks.",
+        ],
+        evidence: "0.7.2 KI index",
+    },
+    // CHANGELOG.md:570-570 [bullet]
+    KeyopsUnitRow {
+        id: "cl-index#u45",
+        class: "K",
+        file: "CHANGELOG.md",
+        after: Some("## [0.7.2] - UNRELEASED"),
+        start: "### Known limitations",
+        end: Some("### Qualification of this release"),
+        shape_is_table: false,
+        index: 38,
+        parts: &[
+            "- [KI-39](docs/known-limitations.md#ki-39): an `inventory --system` run can end PARTIAL when processes exit before discovery finishes.",
+        ],
+        evidence: "0.7.2 KI index",
+    },
+    // CHANGELOG.md:572-572 [bullet]
+    KeyopsUnitRow {
+        id: "cl-index#u46",
+        class: "K",
+        file: "CHANGELOG.md",
+        after: Some("## [0.7.2] - UNRELEASED"),
+        start: "### Known limitations",
+        end: Some("### Qualification of this release"),
+        shape_is_table: false,
+        index: 39,
+        parts: &[
+            "- [KI-40](docs/known-limitations.md#ki-40): the pin-omission check after a gap does work that grows with the capture and is not charged to the work budget.",
+        ],
+        evidence: "0.7.2 KI index",
+    },
+    // CHANGELOG.md:574-574 [bullet]
+    KeyopsUnitRow {
+        id: "cl-index#u48",
+        class: "K",
+        file: "CHANGELOG.md",
+        after: Some("## [0.7.2] - UNRELEASED"),
+        start: "### Known limitations",
+        end: Some("### Qualification of this release"),
+        shape_is_table: false,
+        index: 40,
+        parts: &[
+            "- [KI-41](docs/known-limitations.md#ki-41): on kernels without time namespaces, loader-arm slot reuse and native per-caller binding are refused.",
+        ],
+        evidence: "0.7.2 KI index",
+    },
+    // CHANGELOG.md:575-575 [bullet]
+    KeyopsUnitRow {
+        id: "cl-index#u49",
+        class: "K",
+        file: "CHANGELOG.md",
+        after: Some("## [0.7.2] - UNRELEASED"),
+        start: "### Known limitations",
+        end: Some("### Qualification of this release"),
+        shape_is_table: false,
+        index: 41,
+        parts: &[
+            "- [KI-42](docs/known-limitations.md#ki-42): a deferred loader re-arm that loses its generation files a permanent PARTIAL row.",
+        ],
+        evidence: "0.7.2 KI index",
+    },
+    // CHANGELOG.md:576-576 [bullet]
+    KeyopsUnitRow {
+        id: "cl-index#u50",
+        class: "K",
+        file: "CHANGELOG.md",
+        after: Some("## [0.7.2] - UNRELEASED"),
+        start: "### Known limitations",
+        end: Some("### Qualification of this release"),
+        shape_is_table: false,
+        index: 42,
+        parts: &[
+            "- [KI-43](docs/known-limitations.md#ki-43): a process whose first scan is refused for changed mappings is never rescanned.",
+        ],
+        evidence: "0.7.2 KI index",
+    },
+    // CHANGELOG.md:582-582 [bullet]
+    KeyopsUnitRow {
+        id: "cl-index#u51",
+        class: "K",
+        file: "CHANGELOG.md",
+        after: Some("## [0.7.2] - UNRELEASED"),
+        start: "### Known limitations",
+        end: Some("### Qualification of this release"),
+        shape_is_table: false,
+        index: 43,
+        parts: &[
+            "- [KI-44](docs/known-limitations.md#ki-44): a late process that reuses a freed slot is missing from the late-arrival count.",
+        ],
+        evidence: "0.7.2 KI index",
+    },
+    // CHANGELOG.md:583-583 [bullet]
+    KeyopsUnitRow {
+        id: "cl-index#u52",
+        class: "K",
+        file: "CHANGELOG.md",
+        after: Some("## [0.7.2] - UNRELEASED"),
+        start: "### Known limitations",
+        end: Some("### Qualification of this release"),
+        shape_is_table: false,
+        index: 44,
+        parts: &[
+            "- [KI-45](docs/known-limitations.md#ki-45): `metrics --system` and `metrics --cgroup` read PARTIAL on a busy host.",
+        ],
+        evidence: "0.7.2 KI index",
+    },
+    // CHANGELOG.md:584-584 [bullet]
+    KeyopsUnitRow {
+        id: "cl-index#u53",
+        class: "K",
+        file: "CHANGELOG.md",
+        after: Some("## [0.7.2] - UNRELEASED"),
+        start: "### Known limitations",
+        end: Some("### Qualification of this release"),
+        shape_is_table: false,
+        index: 45,
+        parts: &[
+            "- [KI-46](docs/known-limitations.md#ki-46): the prearm witness can keep its verdict and withhold the proof under heavy host load.",
+        ],
+        evidence: "0.7.2 KI index",
+    },
+    // CHANGELOG.md:585-585 [bullet]
+    KeyopsUnitRow {
+        id: "cl-index#u54",
+        class: "K",
+        file: "CHANGELOG.md",
+        after: Some("## [0.7.2] - UNRELEASED"),
+        start: "### Known limitations",
+        end: Some("### Qualification of this release"),
+        shape_is_table: false,
+        index: 46,
+        parts: &[
+            "- [KI-47](docs/known-limitations.md#ki-47): a burst of short-lived processes on a busy host reads PARTIAL with exact counts.",
+        ],
+        evidence: "0.7.2 KI index",
+    },
     // CHANGELOG.md:312-312 [para]
     KeyopsUnitRow {
         id: "cl-index#u34",
@@ -12403,7 +12612,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         start: "### Known limitations",
         end: Some("### Qualification of this release"),
         shape_is_table: false,
-        index: 37,
+        index: 47,
         parts: &["Other limits retained from earlier releases include:"],
         evidence: "0.7.2 KI index",
     },
@@ -12416,7 +12625,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         start: "### Known limitations",
         end: Some("### Qualification of this release"),
         shape_is_table: false,
-        index: 38,
+        index: 48,
         parts: &["- `run` member stops can still surface one `EINTR`."],
         evidence: "0.7.2 KI index",
     },
@@ -12429,7 +12638,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         start: "### Known limitations",
         end: Some("### Qualification of this release"),
         shape_is_table: false,
-        index: 39,
+        index: 49,
         parts: &["- Unproven mid-scan exits still file skips while call counts stay exact."],
         evidence: "0.7.2 KI index",
     },
@@ -12442,7 +12651,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         start: "### Known limitations",
         end: Some("### Qualification of this release"),
         shape_is_table: false,
-        index: 40,
+        index: 50,
         parts: &[
             "- A mid-load plan rebuild can still lose first calls in its replace window; disclosing that window is planned for 0.8.0.",
         ],
@@ -12457,7 +12666,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         start: "### Known limitations",
         end: Some("### Qualification of this release"),
         shape_is_table: false,
-        index: 41,
+        index: 51,
         parts: &["- Stub-pool provider manifests still cover one getter-call order."],
         evidence: "0.7.2 KI index",
     },
@@ -12470,7 +12679,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         start: "### Known limitations",
         end: Some("### Qualification of this release"),
         shape_is_table: false,
-        index: 42,
+        index: 52,
         parts: &["- Silent stderr diagnostics in three cases remain planned for 0.9."],
         evidence: "0.7.2 KI index",
     },
@@ -12483,7 +12692,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         start: "### Known limitations",
         end: Some("### Qualification of this release"),
         shape_is_table: false,
-        index: 43,
+        index: 53,
         parts: &[
             "- Exact per-call rows above 6,250 key operations/s need the independent event reader, now planned for 0.9 (was 0.8.0).",
         ],
@@ -12498,7 +12707,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         start: "### Known limitations",
         end: Some("### Qualification of this release"),
         shape_is_table: false,
-        index: 44,
+        index: 54,
         parts: &[
             "- The live `--key-sizes` sentinel canary covers LP64 only; see the assurance limit in the [known limitations](docs/known-limitations.md#key-sizes-canary-lp64-only).",
         ],
@@ -12877,7 +13086,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         ],
         evidence: "5700130bb cgroup verdict resolves recovered activations to typed notes",
     },
-    // docs/releases/v0.7.2.md:36-36 [para]
+    // docs/releases/v0.7.2.md:35-35 [bullet]
     KeyopsUnitRow {
         id: "notes-new#u21",
         class: "A",
@@ -12889,10 +13098,12 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         ),
         shape_is_table: false,
         index: 21,
-        parts: &["Still landing (one line per lane; the final delta pass fills these in):"],
-        evidence: "controller brief: 7 still-landing lanes; the final delta pass fills these lines",
+        parts: &[
+            "- A capture survives per-process failures: a failed loader scan files a counted gap and continues, and even a fatal error still publishes the partial report first.",
+        ],
+        evidence: "de7e2bd31 per-process gaps + 1fad2e511 fatal deferral",
     },
-    // docs/releases/v0.7.2.md:38-38 [bullet]
+    // docs/releases/v0.7.2.md:36-36 [bullet]
     KeyopsUnitRow {
         id: "notes-new#u22",
         class: "A",
@@ -12904,10 +13115,12 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         ),
         shape_is_table: false,
         index: 22,
-        parts: &["- TODO(delta): capture hand-back."],
-        evidence: "controller brief: 7 still-landing lanes; the final delta pass fills these lines",
+        parts: &[
+            "- The kernel probes keep each call's entry matched to its return when they switch detail modes, count each refused call once per probe firing, and return a replaced probe to full detail.",
+        ],
+        evidence: "3a8c31f60/aedc60410/0345c55c6 probe pairing and counts",
     },
-    // docs/releases/v0.7.2.md:39-39 [bullet]
+    // docs/releases/v0.7.2.md:37-37 [bullet]
     KeyopsUnitRow {
         id: "notes-new#u23",
         class: "A",
@@ -12919,10 +13132,12 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         ),
         shape_is_table: false,
         index: 23,
-        parts: &["- TODO(delta): slow-host admission."],
-        evidence: "controller brief: 7 still-landing lanes; the final delta pass fills these lines",
+        parts: &[
+            "- The install packages ship corrected license and installed-size metadata, and removing the RPM takes its doc tree with it.",
+        ],
+        evidence: "98124daeb/70bbf877c/b08761059 package metadata",
     },
-    // docs/releases/v0.7.2.md:40-40 [bullet]
+    // docs/releases/v0.7.2.md:38-38 [bullet]
     KeyopsUnitRow {
         id: "notes-new#u24",
         class: "A",
@@ -12934,10 +13149,12 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         ),
         shape_is_table: false,
         index: 24,
-        parts: &["- TODO(delta): BPF fixes."],
-        evidence: "controller brief: 7 still-landing lanes; the final delta pass fills these lines",
+        parts: &[
+            "- Loader arms recycle their slots under pressure on kernels with time namespaces: only 256 live at once exhaust the supply, not 256 in total.",
+        ],
+        evidence: "ae5c961ba loader slot recycle",
     },
-    // docs/releases/v0.7.2.md:41-41 [bullet]
+    // docs/releases/v0.7.2.md:39-39 [bullet]
     KeyopsUnitRow {
         id: "notes-new#u25",
         class: "A",
@@ -12949,53 +13166,10 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         ),
         shape_is_table: false,
         index: 25,
-        parts: &["- TODO(delta): Firefox --system."],
-        evidence: "controller brief: 7 still-landing lanes; the final delta pass fills these lines",
-    },
-    // docs/releases/v0.7.2.md:42-42 [bullet]
-    KeyopsUnitRow {
-        id: "notes-new#u26",
-        class: "A",
-        file: "docs/releases/v0.7.2.md",
-        after: None,
-        start: "What's new:",
-        end: Some(
-            "Known issues in 0.7.2 (details in [Known limitations in 0.7.2](../known-limitations.md#known-limitations-in-072)):",
-        ),
-        shape_is_table: false,
-        index: 26,
-        parts: &["- TODO(delta): packaging."],
-        evidence: "controller brief: 7 still-landing lanes; the final delta pass fills these lines",
-    },
-    // docs/releases/v0.7.2.md:43-43 [bullet]
-    KeyopsUnitRow {
-        id: "notes-new#u27",
-        class: "A",
-        file: "docs/releases/v0.7.2.md",
-        after: None,
-        start: "What's new:",
-        end: Some(
-            "Known issues in 0.7.2 (details in [Known limitations in 0.7.2](../known-limitations.md#known-limitations-in-072)):",
-        ),
-        shape_is_table: false,
-        index: 27,
-        parts: &["- TODO(delta): pressure256."],
-        evidence: "controller brief: 7 still-landing lanes; the final delta pass fills these lines",
-    },
-    // docs/releases/v0.7.2.md:44-44 [bullet]
-    KeyopsUnitRow {
-        id: "notes-new#u28",
-        class: "A",
-        file: "docs/releases/v0.7.2.md",
-        after: None,
-        start: "What's new:",
-        end: Some(
-            "Known issues in 0.7.2 (details in [Known limitations in 0.7.2](../known-limitations.md#known-limitations-in-072)):",
-        ),
-        shape_is_table: false,
-        index: 28,
-        parts: &["- TODO(delta): private-mount witness."],
-        evidence: "controller brief: 7 still-landing lanes; the final delta pass fills these lines",
+        parts: &[
+            "- A provider reached through a private clone or bind mount of a tmpfs the observer can see now matches its own identity, so its learned rows attach instead of staying unattached.",
+        ],
+        evidence: "cb503e26e private-mount identity",
     },
     // docs/releases/v0.7.2.md:33-33 [bullet]
     KeyopsUnitRow {
@@ -13010,7 +13184,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         shape_is_table: false,
         index: 19,
         parts: &[
-            "- Per-key tracking resumes after an audit void on fresh proof, with one `joint_reentry_completed` row per recovered feed; the voided window stays counted.",
+            "- Per-key tracking resumes after a tracking interruption on fresh proof, with one `joint_reentry_completed` row per recovered feed; the interrupted window stays counted.",
         ],
         evidence: "cc91597b9 Joint re-entry after a void",
     },
@@ -13044,7 +13218,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         shape_is_table: false,
         index: 15,
         parts: &[
-            "- The run-tree turnover shape (a `run` capture with many short-lived children missing seconds of calls without a gap row) was not reproduced in 100 of 100 runs on 6.6 and 20 of 20 on 6.12 and 7.4-rc2 (7.3.1 was not re-run); loss in that turnover case is disclosed with a gap row.",
+            "- The run-tree turnover shape (a `run` capture with many short-lived children missing seconds of calls without a gap row) did not occur in 100 runs on 6.6 and 20 of 20 on 6.12 and 7.4-rc2 (7.3.1 was not re-run); loss in that turnover case is disclosed with a gap row.",
         ],
         evidence: "a6e83fe6c carry + c2053dd7f pause-never; counts per release plan e.1 (fix3 measured wording)",
     },
@@ -13104,7 +13278,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         shape_is_table: false,
         index: 3,
         parts: &[
-            "- [KI-03](../known-limitations.md#ki-03): a call can show as still running after a mid-call detach (test reports name this `KI-v072-proxy-phantom-inflight`).",
+            "- [KI-03](../known-limitations.md#ki-03): a call can show as still running after a mid-call detach.",
         ],
         evidence: "release-notes KI index",
     },
@@ -13588,6 +13762,156 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         ],
         evidence: "release-notes KI index",
     },
+    // docs/releases/v0.7.2.md:78-78 [bullet]
+    KeyopsUnitRow {
+        id: "notes-index#u38",
+        class: "K",
+        file: "docs/releases/v0.7.2.md",
+        after: None,
+        start: "Known issues in 0.7.2 (details in [Known limitations in 0.7.2](../known-limitations.md#known-limitations-in-072)):",
+        end: Some("Upgrade notes:"),
+        shape_is_table: false,
+        index: 36,
+        parts: &[
+            "- [KI-38](../known-limitations.md#ki-38): a cgroup capture reads PARTIAL when a process in the cgroup forks.",
+        ],
+        evidence: "release-notes KI index",
+    },
+    // docs/releases/v0.7.2.md:78-78 [bullet]
+    KeyopsUnitRow {
+        id: "notes-index#u36",
+        class: "K",
+        file: "docs/releases/v0.7.2.md",
+        after: None,
+        start: "Known issues in 0.7.2 (details in [Known limitations in 0.7.2](../known-limitations.md#known-limitations-in-072)):",
+        end: Some("Upgrade notes:"),
+        shape_is_table: false,
+        index: 37,
+        parts: &[
+            "- [KI-39](../known-limitations.md#ki-39): an `inventory --system` run can end PARTIAL when processes exit before discovery finishes.",
+        ],
+        evidence: "release-notes KI index",
+    },
+    // docs/releases/v0.7.2.md:79-79 [bullet]
+    KeyopsUnitRow {
+        id: "notes-index#u37",
+        class: "K",
+        file: "docs/releases/v0.7.2.md",
+        after: None,
+        start: "Known issues in 0.7.2 (details in [Known limitations in 0.7.2](../known-limitations.md#known-limitations-in-072)):",
+        end: Some("Upgrade notes:"),
+        shape_is_table: false,
+        index: 38,
+        parts: &[
+            "- [KI-40](../known-limitations.md#ki-40): the pin-omission check after a gap does work that grows with the capture and is not charged to the work budget.",
+        ],
+        evidence: "release-notes KI index",
+    },
+    // docs/releases/v0.7.2.md:81-81 [bullet]
+    KeyopsUnitRow {
+        id: "notes-index#u39",
+        class: "K",
+        file: "docs/releases/v0.7.2.md",
+        after: None,
+        start: "Known issues in 0.7.2 (details in [Known limitations in 0.7.2](../known-limitations.md#known-limitations-in-072)):",
+        end: Some("Upgrade notes:"),
+        shape_is_table: false,
+        index: 39,
+        parts: &[
+            "- [KI-41](../known-limitations.md#ki-41): on kernels without time namespaces, loader-arm slot reuse and native per-caller binding are refused.",
+        ],
+        evidence: "release-notes KI index",
+    },
+    // docs/releases/v0.7.2.md:82-82 [bullet]
+    KeyopsUnitRow {
+        id: "notes-index#u40",
+        class: "K",
+        file: "docs/releases/v0.7.2.md",
+        after: None,
+        start: "Known issues in 0.7.2 (details in [Known limitations in 0.7.2](../known-limitations.md#known-limitations-in-072)):",
+        end: Some("Upgrade notes:"),
+        shape_is_table: false,
+        index: 40,
+        parts: &[
+            "- [KI-42](../known-limitations.md#ki-42): a deferred loader re-arm that loses its generation files a permanent PARTIAL row.",
+        ],
+        evidence: "release-notes KI index",
+    },
+    // docs/releases/v0.7.2.md:83-83 [bullet]
+    KeyopsUnitRow {
+        id: "notes-index#u41",
+        class: "K",
+        file: "docs/releases/v0.7.2.md",
+        after: None,
+        start: "Known issues in 0.7.2 (details in [Known limitations in 0.7.2](../known-limitations.md#known-limitations-in-072)):",
+        end: Some("Upgrade notes:"),
+        shape_is_table: false,
+        index: 41,
+        parts: &[
+            "- [KI-43](../known-limitations.md#ki-43): a process whose first scan is refused for changed mappings is never rescanned.",
+        ],
+        evidence: "release-notes KI index",
+    },
+    // docs/releases/v0.7.2.md:84-84 [bullet]
+    KeyopsUnitRow {
+        id: "notes-index#u42",
+        class: "K",
+        file: "docs/releases/v0.7.2.md",
+        after: None,
+        start: "Known issues in 0.7.2 (details in [Known limitations in 0.7.2](../known-limitations.md#known-limitations-in-072)):",
+        end: Some("Upgrade notes:"),
+        shape_is_table: false,
+        index: 42,
+        parts: &[
+            "- [KI-44](../known-limitations.md#ki-44): a late process that reuses a freed slot is missing from the late-arrival count.",
+        ],
+        evidence: "release-notes KI index",
+    },
+    // docs/releases/v0.7.2.md:85-85 [bullet]
+    KeyopsUnitRow {
+        id: "notes-index#u43",
+        class: "K",
+        file: "docs/releases/v0.7.2.md",
+        after: None,
+        start: "Known issues in 0.7.2 (details in [Known limitations in 0.7.2](../known-limitations.md#known-limitations-in-072)):",
+        end: Some("Upgrade notes:"),
+        shape_is_table: false,
+        index: 43,
+        parts: &[
+            "- [KI-45](../known-limitations.md#ki-45): `metrics --system` and `metrics --cgroup` read PARTIAL on a busy host.",
+        ],
+        evidence: "release-notes KI index",
+    },
+    // docs/releases/v0.7.2.md:86-86 [bullet]
+    KeyopsUnitRow {
+        id: "notes-index#u44",
+        class: "K",
+        file: "docs/releases/v0.7.2.md",
+        after: None,
+        start: "Known issues in 0.7.2 (details in [Known limitations in 0.7.2](../known-limitations.md#known-limitations-in-072)):",
+        end: Some("Upgrade notes:"),
+        shape_is_table: false,
+        index: 44,
+        parts: &[
+            "- [KI-46](../known-limitations.md#ki-46): the prearm witness can keep its verdict and withhold the proof under heavy host load.",
+        ],
+        evidence: "release-notes KI index",
+    },
+    // docs/releases/v0.7.2.md:87-87 [bullet]
+    KeyopsUnitRow {
+        id: "notes-index#u45",
+        class: "K",
+        file: "docs/releases/v0.7.2.md",
+        after: None,
+        start: "Known issues in 0.7.2 (details in [Known limitations in 0.7.2](../known-limitations.md#known-limitations-in-072)):",
+        end: Some("Upgrade notes:"),
+        shape_is_table: false,
+        index: 45,
+        parts: &[
+            "- [KI-47](../known-limitations.md#ki-47): a burst of short-lived processes on a busy host reads PARTIAL with exact counts.",
+        ],
+        evidence: "release-notes KI index",
+    },
     // docs/releases/v0.7.2.md:84-84 [para]
     KeyopsUnitRow {
         id: "notes-upgrade#u00",
@@ -13822,9 +14146,84 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         shape_is_table: false,
         index: 19,
         parts: &[
-            "- Exit codes: after a `--duration` end, the first Ctrl-C during the detach wait no longer exits 128+signal; the report's code stands.",
+            "- Exit codes (`inventory` only): after a `--duration` end, the first Ctrl-C during the detach wait no longer exits 128+signal; the report's code stands.",
         ],
         evidence: "66f732dc2 first detach signal keeps report code",
+    },
+    // docs/releases/v0.7.2.md:108-108 [bullet]
+    KeyopsUnitRow {
+        id: "notes-upgrade#u20",
+        class: "S",
+        file: "docs/releases/v0.7.2.md",
+        after: None,
+        start: "Upgrade notes:",
+        end: Some("Install:"),
+        shape_is_table: false,
+        index: 20,
+        parts: &[
+            "- Exit codes: a stop during startup exits 1 with the startup-interrupt message, not 130 or a silently lost stop.",
+        ],
+        evidence: "9ac7611ab startup stop exits 1",
+    },
+    // docs/releases/v0.7.2.md:109-109 [bullet]
+    KeyopsUnitRow {
+        id: "notes-upgrade#u21",
+        class: "S",
+        file: "docs/releases/v0.7.2.md",
+        after: None,
+        start: "Upgrade notes:",
+        end: Some("Install:"),
+        shape_is_table: false,
+        index: 21,
+        parts: &[
+            "- Exit codes: with `--key-operations`, an overloaded finish now exits 0 with a typed cause and counted gaps when calls were observed (v0.7.1 exited nonzero).",
+        ],
+        evidence: "3c595e333 overloaded finish exits 0",
+    },
+    // docs/releases/v0.7.2.md:110-110 [bullet]
+    KeyopsUnitRow {
+        id: "notes-upgrade#u22",
+        class: "S",
+        file: "docs/releases/v0.7.2.md",
+        after: None,
+        start: "Upgrade notes:",
+        end: Some("Install:"),
+        shape_is_table: false,
+        index: 22,
+        parts: &[
+            "- `--version` now ends with a build-flavour suffix (`p11scope <semver> (full)`); scripts must parse only the `p11scope <semver>` prefix.",
+        ],
+        evidence: "661864c44 version build flavour",
+    },
+    // docs/releases/v0.7.2.md:111-111 [bullet]
+    KeyopsUnitRow {
+        id: "notes-upgrade#u23",
+        class: "S",
+        file: "docs/releases/v0.7.2.md",
+        after: None,
+        start: "Upgrade notes:",
+        end: Some("Install:"),
+        shape_is_table: false,
+        index: 23,
+        parts: &[
+            "- Inventory gap subjects: the stop-time gap subject changed from `processes missed by every scan` to `processes missed by the latest scan`; scripts matching the old text must update.",
+        ],
+        evidence: "a332edb29 latest-pass gap subject",
+    },
+    // docs/releases/v0.7.2.md:112-112 [bullet]
+    KeyopsUnitRow {
+        id: "notes-upgrade#u24",
+        class: "S",
+        file: "docs/releases/v0.7.2.md",
+        after: None,
+        start: "Upgrade notes:",
+        end: Some("Install:"),
+        shape_is_table: false,
+        index: 24,
+        parts: &[
+            "- `profile --mode metrics --system`/`--cgroup` now read PARTIAL, with a `metrics short-lived scope` gap, when short-lived processes are missed on a busy host; v0.7.1 read COMPLETE. Counts stay exact.",
+        ],
+        evidence: "a95ad47d9 metrics short-lived PARTIAL",
     },
     // docs/releases/v0.7.2.md:93-93 [bullet]
     KeyopsUnitRow {
@@ -13867,7 +14266,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         shape_is_table: false,
         index: 4,
         parts: &[
-            "- JSON consumers: in inventory documents, recovered scoped activations report as typed top-level `notes[]` rows (`activation_deferred`, `activation_unsettled`, `member_demoted`, `fold_deferred_oversized`) instead of gaps; `notes_suppressed` counts notes dropped past the shared `--max-gaps` bound. Notes never count toward PARTIAL.",
+            "- JSON consumers: in inventory documents, recovered scoped activations report as typed top-level `notes[]` rows (`activation_deferred`, `activation_unsettled`, `member_demoted`, `fold_deferred_oversized`, `coverage_superseded`, `refresh_interests_shed`) instead of gaps; `notes_suppressed` counts notes dropped past the shared `--max-gaps` bound. Notes never count toward PARTIAL.",
         ],
         evidence: "5700130bb typed notes[] rows (kind named fix1)",
     },
@@ -13938,7 +14337,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         shape_is_table: false,
         index: 1,
         parts: &[
-            "<!-- p11scope-known-issues-v1 {\"schema\":\"p11scope/known-issues/v1\",\"issues\":[{\"id\":\"KI-01\",\"test\":false},{\"id\":\"KI-02\",\"test\":false},{\"id\":\"KI-03\",\"test\":false},{\"id\":\"KI-04\",\"test\":false},{\"id\":\"KI-05\",\"test\":false},{\"id\":\"KI-06\",\"test\":false},{\"id\":\"KI-07\",\"test\":false},{\"id\":\"KI-08\",\"test\":false},{\"id\":\"KI-09\",\"test\":false},{\"id\":\"KI-11\",\"test\":false},{\"id\":\"KI-12\",\"test\":false},{\"id\":\"KI-13\",\"test\":false},{\"id\":\"KI-14\",\"test\":false},{\"id\":\"KI-15\",\"test\":false},{\"id\":\"KI-16\",\"test\":false},{\"id\":\"KI-17\",\"test\":false},{\"id\":\"KI-18\",\"test\":false},{\"id\":\"KI-19\",\"test\":false},{\"id\":\"KI-20\",\"test\":false},{\"id\":\"KI-21\",\"test\":false},{\"id\":\"KI-22\",\"test\":false},{\"id\":\"KI-23\",\"test\":false},{\"id\":\"KI-24\",\"test\":false},{\"id\":\"KI-25\",\"test\":true},{\"id\":\"KI-26\",\"test\":false},{\"id\":\"KI-27\",\"test\":false},{\"id\":\"KI-28\",\"test\":false},{\"id\":\"KI-30\",\"test\":false},{\"id\":\"KI-31\",\"test\":false},{\"id\":\"KI-32\",\"test\":false},{\"id\":\"KI-33\",\"test\":false},{\"id\":\"KI-34\",\"test\":false},{\"id\":\"KI-35\",\"test\":false},{\"id\":\"KI-36\",\"test\":false},{\"id\":\"KI-37\",\"test\":false}]} -->",
+            "<!-- p11scope-known-issues-v1 {\"schema\":\"p11scope/known-issues/v1\",\"issues\":[{\"id\":\"KI-01\",\"test\":true},{\"id\":\"KI-02\",\"test\":true},{\"id\":\"KI-03\",\"test\":true},{\"id\":\"KI-04\",\"test\":true},{\"id\":\"KI-05\",\"test\":false},{\"id\":\"KI-06\",\"test\":true},{\"id\":\"KI-07\",\"test\":false},{\"id\":\"KI-08\",\"test\":true},{\"id\":\"KI-09\",\"test\":false},{\"id\":\"KI-11\",\"test\":false},{\"id\":\"KI-12\",\"test\":false},{\"id\":\"KI-13\",\"test\":false},{\"id\":\"KI-14\",\"test\":false},{\"id\":\"KI-15\",\"test\":false},{\"id\":\"KI-16\",\"test\":false},{\"id\":\"KI-17\",\"test\":false},{\"id\":\"KI-18\",\"test\":false},{\"id\":\"KI-19\",\"test\":false},{\"id\":\"KI-20\",\"test\":false},{\"id\":\"KI-21\",\"test\":false},{\"id\":\"KI-22\",\"test\":false},{\"id\":\"KI-23\",\"test\":false},{\"id\":\"KI-24\",\"test\":false},{\"id\":\"KI-25\",\"test\":true},{\"id\":\"KI-26\",\"test\":false},{\"id\":\"KI-27\",\"test\":false},{\"id\":\"KI-28\",\"test\":true},{\"id\":\"KI-30\",\"test\":false},{\"id\":\"KI-31\",\"test\":false},{\"id\":\"KI-32\",\"test\":false},{\"id\":\"KI-33\",\"test\":false},{\"id\":\"KI-34\",\"test\":false},{\"id\":\"KI-35\",\"test\":false},{\"id\":\"KI-36\",\"test\":false},{\"id\":\"KI-37\",\"test\":false},{\"id\":\"KI-38\",\"test\":false},{\"id\":\"KI-39\",\"test\":false},{\"id\":\"KI-40\",\"test\":false},{\"id\":\"KI-41\",\"test\":false},{\"id\":\"KI-42\",\"test\":false},{\"id\":\"KI-43\",\"test\":false},{\"id\":\"KI-44\",\"test\":false},{\"id\":\"KI-45\",\"test\":false},{\"id\":\"KI-46\",\"test\":true},{\"id\":\"KI-47\",\"test\":true}]} -->",
         ],
         evidence: "KI registry block",
     },
@@ -13955,7 +14354,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         parts: &["<a id=\"ki-03\"></a>"],
         evidence: "KI-03 phantom-in-flight",
     },
-    // docs/known-limitations.md:72-72 [anchor]
+    // docs/known-limitations.md:72-72 [head]
     KeyopsUnitRow {
         id: "kl-ki03#u01",
         class: "K",
@@ -13965,10 +14364,10 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         end: Some("<a id=\"ki-04\"></a>"),
         shape_is_table: false,
         index: 1,
-        parts: &["<a id=\"ki-v072-proxy-phantom-inflight\"></a>"],
+        parts: &["### KI-03: A call can show as still running after a mid-call detach"],
         evidence: "KI-03 phantom-in-flight",
     },
-    // docs/known-limitations.md:73-73 [head]
+    // docs/known-limitations.md:74-78 [para]
     KeyopsUnitRow {
         id: "kl-ki03#u02",
         class: "K",
@@ -13978,10 +14377,12 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         end: Some("<a id=\"ki-04\"></a>"),
         shape_is_table: false,
         index: 2,
-        parts: &["### KI-03: A call can show as still running after a mid-call detach"],
+        parts: &[
+            "`in_flight_at_end` may read 1, and counted rows may show `in_flight`, although every call returned. This can happen when p11scope detaches a module during that call; no gap is filed. It has been seen with OpenSC without a reader and with the p11-kit proxy.",
+        ],
         evidence: "KI-03 phantom-in-flight",
     },
-    // docs/known-limitations.md:75-79 [para]
+    // docs/known-limitations.md:80-80 [para]
     KeyopsUnitRow {
         id: "kl-ki03#u03",
         class: "K",
@@ -13991,21 +14392,6 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         end: Some("<a id=\"ki-04\"></a>"),
         shape_is_table: false,
         index: 3,
-        parts: &[
-            "Test reports name this shape `KI-v072-proxy-phantom-inflight`. `in_flight_at_end` may read 1, and counted rows may show `in_flight`, although every call returned. This can happen when p11scope detaches a module during that call; no gap is filed. It has been seen with OpenSC without a reader and with the p11-kit proxy.",
-        ],
-        evidence: "KI-03 phantom-in-flight",
-    },
-    // docs/known-limitations.md:81-81 [para]
-    KeyopsUnitRow {
-        id: "kl-ki03#u04",
-        class: "K",
-        file: "docs/known-limitations.md",
-        after: None,
-        start: "<a id=\"ki-03\"></a>",
-        end: Some("<a id=\"ki-04\"></a>"),
-        shape_is_table: false,
-        index: 4,
         parts: &["Since: v0.7.1 behaves the same. Planned fix: a later release."],
         evidence: "KI-03 phantom-in-flight",
     },
@@ -14046,7 +14432,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         shape_is_table: false,
         index: 2,
         parts: &[
-            "On slow virtual machines, admission can fail to keep up when `run` starts many overlapping short-lived children. Children not admitted in time are not counted; the report names the gap. A miss the report ties to a counter-slot replace — a second slot row for the endpoint, or a failed replacement — inside the calls before the last re-attach has that replace as its cause; timing the window exactly is follow-up work (see the [mid-load plan rebuild](#a-mid-load-plan-rebuild-can-lose-first-calls-in-its-replace-window) entry below). The never-pause short-lived cells passed strictly once descendants kept their first-map stop under `--pause never`. Reduce the overlap.",
+            "On slow virtual machines, admission can fail to keep up when `run` starts many overlapping short-lived children. Children not admitted in time are not counted; the report names the gap. A miss the report ties to a counter-slot replace — a second slot row for the endpoint, or a failed replacement — inside the calls before the last re-attach has that replace as its cause; timing the window exactly is follow-up work (see the [mid-load plan rebuild](#a-mid-load-plan-rebuild-can-lose-first-calls-in-its-replace-window) entry below). The never-pause short-lived cells passed strictly once descendants kept their first-map stop under `--pause never`. Workaround: none; the loss is counted and named.",
         ],
         evidence: "KI-13 slow-VM admission",
     },
@@ -14102,7 +14488,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         shape_is_table: false,
         index: 2,
         parts: &[
-            "Observer memory still grows slowly with process churn, even though exited callers fold into per-module `departed_use` aggregates. The growth rate depends on the host and workload. For long busy captures, bound the duration or narrow the scope.",
+            "Observer memory still grows slowly with process churn, even though exited callers fold into per-module `departed_use` aggregates. The growth rate depends on the host and workload. The growth shows in the observer's peak memory.",
         ],
         evidence: "KI-16 memory growth",
     },
@@ -14210,7 +14596,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         file: "docs/known-limitations.md",
         after: None,
         start: "<a id=\"ki-37\"></a>",
-        end: Some("## Known limitations in 0.7.0"),
+        end: Some("<a id=\"ki-38\"></a>"),
         shape_is_table: false,
         index: 0,
         parts: &["<a id=\"ki-37\"></a>"],
@@ -14223,7 +14609,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         file: "docs/known-limitations.md",
         after: None,
         start: "<a id=\"ki-37\"></a>",
-        end: Some("## Known limitations in 0.7.0"),
+        end: Some("<a id=\"ki-38\"></a>"),
         shape_is_table: false,
         index: 1,
         parts: &[
@@ -14238,7 +14624,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         file: "docs/known-limitations.md",
         after: None,
         start: "<a id=\"ki-37\"></a>",
-        end: Some("## Known limitations in 0.7.0"),
+        end: Some("<a id=\"ki-38\"></a>"),
         shape_is_table: false,
         index: 2,
         parts: &[
@@ -14253,11 +14639,588 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         file: "docs/known-limitations.md",
         after: None,
         start: "<a id=\"ki-37\"></a>",
-        end: Some("## Known limitations in 0.7.0"),
+        end: Some("<a id=\"ki-38\"></a>"),
         shape_is_table: false,
         index: 3,
         parts: &["Since: new with the departed-caller fold in v0.7.2. Planned fix: 0.8.0."],
         evidence: "KI-37 diff fan-out",
+    },
+    // docs/known-limitations.md:445-445 [anchor]
+    KeyopsUnitRow {
+        id: "kl-ki38#u00",
+        class: "K",
+        file: "docs/known-limitations.md",
+        after: None,
+        start: "<a id=\"ki-38\"></a>",
+        end: Some("<a id=\"ki-39\"></a>"),
+        shape_is_table: false,
+        index: 0,
+        parts: &["<a id=\"ki-38\"></a>"],
+        evidence: "KI-38 cgroup fork PARTIAL",
+    },
+    // docs/known-limitations.md:446-446 [head]
+    KeyopsUnitRow {
+        id: "kl-ki38#u01",
+        class: "K",
+        file: "docs/known-limitations.md",
+        after: None,
+        start: "<a id=\"ki-38\"></a>",
+        end: Some("<a id=\"ki-39\"></a>"),
+        shape_is_table: false,
+        index: 1,
+        parts: &["### KI-38: A cgroup capture reads PARTIAL when a process in the cgroup forks"],
+        evidence: "KI-38 cgroup fork PARTIAL",
+    },
+    // docs/known-limitations.md:448-455 [para]
+    KeyopsUnitRow {
+        id: "kl-ki38#u02",
+        class: "K",
+        file: "docs/known-limitations.md",
+        after: None,
+        start: "<a id=\"ki-38\"></a>",
+        end: Some("<a id=\"ki-39\"></a>"),
+        shape_is_table: false,
+        index: 2,
+        parts: &[
+            "When a process in a watched cgroup forks after the capture started, the report reads PARTIAL with `pid_descendant_gaps` counting one gap per new process (`pid_descendant_gaps_admitted` shows how many of them were then followed). Calls the new process makes through providers that were already attached are still counted, and the totals stay exact. The gap says only that the observer cannot prove the new process used no other provider before it was first examined. This applies to `profile` and to `profile --mode metrics`; metrics reports show the gap since 0.7.2.",
+        ],
+        evidence: "KI-38 cgroup fork PARTIAL",
+    },
+    // docs/known-limitations.md:457-457 [para]
+    KeyopsUnitRow {
+        id: "kl-ki38#u03",
+        class: "K",
+        file: "docs/known-limitations.md",
+        after: None,
+        start: "<a id=\"ki-38\"></a>",
+        end: Some("<a id=\"ki-39\"></a>"),
+        shape_is_table: false,
+        index: 3,
+        parts: &[
+            "Since: profile behaves the same in v0.7.1; metrics did not show the gap there. Planned fix: 0.8.0.",
+        ],
+        evidence: "KI-38 cgroup fork PARTIAL",
+    },
+    // docs/known-limitations.md:445-445 [anchor]
+    KeyopsUnitRow {
+        id: "kl-ki39#u00",
+        class: "K",
+        file: "docs/known-limitations.md",
+        after: None,
+        start: "<a id=\"ki-39\"></a>",
+        end: Some("<a id=\"ki-40\"></a>"),
+        shape_is_table: false,
+        index: 0,
+        parts: &["<a id=\"ki-39\"></a>"],
+        evidence: "KI-39 early-exit PARTIAL",
+    },
+    // docs/known-limitations.md:446-446 [head]
+    KeyopsUnitRow {
+        id: "kl-ki39#u01",
+        class: "K",
+        file: "docs/known-limitations.md",
+        after: None,
+        start: "<a id=\"ki-39\"></a>",
+        end: Some("<a id=\"ki-40\"></a>"),
+        shape_is_table: false,
+        index: 1,
+        parts: &[
+            "### KI-39: An `inventory --system` run can end PARTIAL when processes exit before discovery finishes",
+        ],
+        evidence: "KI-39 early-exit PARTIAL",
+    },
+    // docs/known-limitations.md:448-448 [para]
+    KeyopsUnitRow {
+        id: "kl-ki39#u02",
+        class: "K",
+        file: "docs/known-limitations.md",
+        after: None,
+        start: "<a id=\"ki-39\"></a>",
+        end: Some("<a id=\"ki-40\"></a>"),
+        shape_is_table: false,
+        index: 2,
+        parts: &[
+            "A short `inventory --system` capture can read PARTIAL when processes exit before the observer's first examination reaches them: the observer files a named short-lived-process gap counting the missed processes and the capture continues. Counts for examined processes stay exact.",
+        ],
+        evidence: "KI-39 early-exit PARTIAL",
+    },
+    // docs/known-limitations.md:438-438 [para]
+    KeyopsUnitRow {
+        id: "kl-ki39#u03",
+        class: "K",
+        file: "docs/known-limitations.md",
+        after: None,
+        start: "<a id=\"ki-39\"></a>",
+        end: Some("<a id=\"ki-40\"></a>"),
+        shape_is_table: false,
+        index: 3,
+        parts: &[
+            "Other `--system` PARTIAL rows lose no calls either: non-ELF mappings, the unused p11-kit closure library, and providers loaded after their hooks were attached are each named in the report, and none of them can hide calls.",
+        ],
+        evidence: "KI-39 early-exit PARTIAL",
+    },
+    // docs/known-limitations.md:440-440 [para]
+    KeyopsUnitRow {
+        id: "kl-ki39#u04",
+        class: "K",
+        file: "docs/known-limitations.md",
+        after: None,
+        start: "<a id=\"ki-39\"></a>",
+        end: Some("<a id=\"ki-40\"></a>"),
+        shape_is_table: false,
+        index: 4,
+        parts: &["Since: v0.7.1 behaves the same. Planned fix: 0.8.0."],
+        evidence: "KI-39 early-exit PARTIAL",
+    },
+    // docs/known-limitations.md:452-452 [anchor]
+    KeyopsUnitRow {
+        id: "kl-ki40#u00",
+        class: "K",
+        file: "docs/known-limitations.md",
+        after: None,
+        start: "<a id=\"ki-40\"></a>",
+        end: Some("<a id=\"ki-41\"></a>"),
+        shape_is_table: false,
+        index: 0,
+        parts: &["<a id=\"ki-40\"></a>"],
+        evidence: "KI-40 uncharged pin sweep",
+    },
+    // docs/known-limitations.md:453-453 [head]
+    KeyopsUnitRow {
+        id: "kl-ki40#u01",
+        class: "K",
+        file: "docs/known-limitations.md",
+        after: None,
+        start: "<a id=\"ki-40\"></a>",
+        end: Some("<a id=\"ki-41\"></a>"),
+        shape_is_table: false,
+        index: 1,
+        parts: &["### KI-40: Pin-omission checks do uncharged work that grows with the capture"],
+        evidence: "KI-40 uncharged pin sweep",
+    },
+    // docs/known-limitations.md:455-455 [para]
+    KeyopsUnitRow {
+        id: "kl-ki40#u02",
+        class: "K",
+        file: "docs/known-limitations.md",
+        after: None,
+        start: "<a id=\"ki-40\"></a>",
+        end: Some("<a id=\"ki-41\"></a>"),
+        shape_is_table: false,
+        index: 2,
+        parts: &[
+            "After a pin-omission gap, the check that re-proves healed windows walks every open window on each commit, and that work is not charged to the capture work budget. The work is in-memory only; on long churn captures it can delay the run without tripping the budget. The run's elapsed time shows the delay; the budget counters stay exact.",
+        ],
+        evidence: "KI-40 uncharged pin sweep",
+    },
+    // docs/known-limitations.md:457-457 [para]
+    KeyopsUnitRow {
+        id: "kl-ki40#u03",
+        class: "K",
+        file: "docs/known-limitations.md",
+        after: None,
+        start: "<a id=\"ki-40\"></a>",
+        end: Some("<a id=\"ki-41\"></a>"),
+        shape_is_table: false,
+        index: 3,
+        parts: &["Since: new in v0.7.2. Planned fix: 0.7.3."],
+        evidence: "KI-40 uncharged pin sweep",
+    },
+    // docs/known-limitations.md:474-474 [anchor]
+    KeyopsUnitRow {
+        id: "kl-ki41#u00",
+        class: "K",
+        file: "docs/known-limitations.md",
+        after: None,
+        start: "<a id=\"ki-41\"></a>",
+        end: Some("<a id=\"ki-42\"></a>"),
+        shape_is_table: false,
+        index: 0,
+        parts: &["<a id=\"ki-41\"></a>"],
+        evidence: "KI-41 time-namespace refusals",
+    },
+    // docs/known-limitations.md:475-475 [head]
+    KeyopsUnitRow {
+        id: "kl-ki41#u01",
+        class: "K",
+        file: "docs/known-limitations.md",
+        after: None,
+        start: "<a id=\"ki-41\"></a>",
+        end: Some("<a id=\"ki-42\"></a>"),
+        shape_is_table: false,
+        index: 1,
+        parts: &[
+            "### KI-41: On kernels without time namespaces, loader reuse and native per-caller binding are refused",
+        ],
+        evidence: "KI-41 time-namespace refusals",
+    },
+    // docs/known-limitations.md:477-477 [para]
+    KeyopsUnitRow {
+        id: "kl-ki41#u02",
+        class: "K",
+        file: "docs/known-limitations.md",
+        after: None,
+        start: "<a id=\"ki-41\"></a>",
+        end: Some("<a id=\"ki-42\"></a>"),
+        shape_is_table: false,
+        index: 2,
+        parts: &[
+            "On kernels built without time namespaces (`CONFIG_TIME_NS` off), freed loader-arm slots are not reused, so v0.7.1's limit of 256 arms per capture still applies there. Every first live per-caller binding is refused as `clocks_incomparable`; v0.7.1 bound those callers.",
+        ],
+        evidence: "KI-41 time-namespace refusals",
+    },
+    // docs/known-limitations.md:479-479 [para]
+    KeyopsUnitRow {
+        id: "kl-ki41#u03",
+        class: "K",
+        file: "docs/known-limitations.md",
+        after: None,
+        start: "<a id=\"ki-41\"></a>",
+        end: Some("<a id=\"ki-42\"></a>"),
+        shape_is_table: false,
+        index: 3,
+        parts: &["Since: the binding refusal is new in v0.7.2. Planned fix: 0.8.0."],
+        evidence: "KI-41 time-namespace refusals",
+    },
+    // docs/known-limitations.md:481-481 [anchor]
+    KeyopsUnitRow {
+        id: "kl-ki42#u00",
+        class: "K",
+        file: "docs/known-limitations.md",
+        after: None,
+        start: "<a id=\"ki-42\"></a>",
+        end: Some("<a id=\"ki-43\"></a>"),
+        shape_is_table: false,
+        index: 0,
+        parts: &["<a id=\"ki-42\"></a>"],
+        evidence: "KI-42 deferred re-arm PARTIAL",
+    },
+    // docs/known-limitations.md:482-482 [head]
+    KeyopsUnitRow {
+        id: "kl-ki42#u01",
+        class: "K",
+        file: "docs/known-limitations.md",
+        after: None,
+        start: "<a id=\"ki-42\"></a>",
+        end: Some("<a id=\"ki-43\"></a>"),
+        shape_is_table: false,
+        index: 1,
+        parts: &[
+            "### KI-42: A deferred loader re-arm that loses its generation files a permanent PARTIAL row",
+        ],
+        evidence: "KI-42 deferred re-arm PARTIAL",
+    },
+    // docs/known-limitations.md:484-484 [para]
+    KeyopsUnitRow {
+        id: "kl-ki42#u02",
+        class: "K",
+        file: "docs/known-limitations.md",
+        after: None,
+        start: "<a id=\"ki-42\"></a>",
+        end: Some("<a id=\"ki-43\"></a>"),
+        shape_is_table: false,
+        index: 2,
+        parts: &[
+            "When a deferred loader re-arm loses its process generation before the retry lands, the observer files the permanent `no unique attached loader context` PARTIAL row instead of retrying. The row is named; the run stays PARTIAL with exact counts for what was observed.",
+        ],
+        evidence: "KI-42 deferred re-arm PARTIAL",
+    },
+    // docs/known-limitations.md:486-486 [para]
+    KeyopsUnitRow {
+        id: "kl-ki42#u03",
+        class: "K",
+        file: "docs/known-limitations.md",
+        after: None,
+        start: "<a id=\"ki-42\"></a>",
+        end: Some("<a id=\"ki-43\"></a>"),
+        shape_is_table: false,
+        index: 3,
+        parts: &["Since: new in v0.7.2. Planned fix: 0.8.0."],
+        evidence: "KI-42 deferred re-arm PARTIAL",
+    },
+    // docs/known-limitations.md:488-488 [anchor]
+    KeyopsUnitRow {
+        id: "kl-ki43#u00",
+        class: "K",
+        file: "docs/known-limitations.md",
+        after: None,
+        start: "<a id=\"ki-43\"></a>",
+        end: Some("<a id=\"ki-44\"></a>"),
+        shape_is_table: false,
+        index: 0,
+        parts: &["<a id=\"ki-43\"></a>"],
+        evidence: "KI-43 refused first scan never rescanned",
+    },
+    // docs/known-limitations.md:489-489 [head]
+    KeyopsUnitRow {
+        id: "kl-ki43#u01",
+        class: "K",
+        file: "docs/known-limitations.md",
+        after: None,
+        start: "<a id=\"ki-43\"></a>",
+        end: Some("<a id=\"ki-44\"></a>"),
+        shape_is_table: false,
+        index: 1,
+        parts: &[
+            "### KI-43: A process whose first scan is refused for changed mappings is never rescanned",
+        ],
+        evidence: "KI-43 refused first scan never rescanned",
+    },
+    // docs/known-limitations.md:491-491 [para]
+    KeyopsUnitRow {
+        id: "kl-ki43#u02",
+        class: "K",
+        file: "docs/known-limitations.md",
+        after: None,
+        start: "<a id=\"ki-43\"></a>",
+        end: Some("<a id=\"ki-44\"></a>"),
+        shape_is_table: false,
+        index: 2,
+        parts: &[
+            "In a live `--cgroup` or `--system` capture, when the first scan of a newly seen process is refused because its mappings changed during acquisition and the process is assigned an internal slot number previously used for a process whose scan found provider modules, p11scope does not rescan it, so its PKCS#11 provider stays unattached and its calls are missed unless another process keeps the same provider file attached. The run reads PARTIAL: the report shows `1 discovery step unavailable` and `discovery retries: 1`, but no retry happens. Inventory and collected modes do not reuse the slot and are unaffected.",
+        ],
+        evidence: "KI-43 refused first scan never rescanned",
+    },
+    // docs/known-limitations.md:466-466 [para]
+    KeyopsUnitRow {
+        id: "kl-ki43#u03",
+        class: "K",
+        file: "docs/known-limitations.md",
+        after: None,
+        start: "<a id=\"ki-43\"></a>",
+        end: Some("<a id=\"ki-44\"></a>"),
+        shape_is_table: false,
+        index: 3,
+        parts: &["Since: 0.1.0 behaves the same. Planned fix: 0.7.3."],
+        evidence: "KI-43 refused first scan never rescanned",
+    },
+    // docs/known-limitations.md:470-470 [anchor]
+    KeyopsUnitRow {
+        id: "kl-ki44#u00",
+        class: "K",
+        file: "docs/known-limitations.md",
+        after: None,
+        start: "<a id=\"ki-44\"></a>",
+        end: Some("<a id=\"ki-45\"></a>"),
+        shape_is_table: false,
+        index: 0,
+        parts: &["<a id=\"ki-44\"></a>"],
+        evidence: "KI-44 late-arrival undercount",
+    },
+    // docs/known-limitations.md:471-471 [head]
+    KeyopsUnitRow {
+        id: "kl-ki44#u01",
+        class: "K",
+        file: "docs/known-limitations.md",
+        after: None,
+        start: "<a id=\"ki-44\"></a>",
+        end: Some("<a id=\"ki-45\"></a>"),
+        shape_is_table: false,
+        index: 1,
+        parts: &[
+            "### KI-44: A late process that reuses a freed slot is missing from the late-arrival count",
+        ],
+        evidence: "KI-44 late-arrival undercount",
+    },
+    // docs/known-limitations.md:473-473 [para]
+    KeyopsUnitRow {
+        id: "kl-ki44#u02",
+        class: "K",
+        file: "docs/known-limitations.md",
+        after: None,
+        start: "<a id=\"ki-44\"></a>",
+        end: Some("<a id=\"ki-45\"></a>"),
+        shape_is_table: false,
+        index: 2,
+        parts: &[
+            "In a live `--cgroup` capture, a process that joins the cgroup after the capture starts is not counted in `pid_descendant_gaps_admitted` (rendered `seen after start`) when it reuses an internal slot freed by a process that exited. The run still reads PARTIAL in every case tested (64 of 64 live runs) because other gap causes are present, but the count of late arrivals in the report can be too low (often 0).",
+        ],
+        evidence: "KI-44 late-arrival undercount",
+    },
+    // docs/known-limitations.md:475-475 [para]
+    KeyopsUnitRow {
+        id: "kl-ki44#u03",
+        class: "K",
+        file: "docs/known-limitations.md",
+        after: None,
+        start: "<a id=\"ki-44\"></a>",
+        end: Some("<a id=\"ki-45\"></a>"),
+        shape_is_table: false,
+        index: 3,
+        parts: &["Since: 0.2.0 behaves the same. Planned fix: 0.7.3."],
+        evidence: "KI-44 late-arrival undercount",
+    },
+    // docs/known-limitations.md:477-477 [anchor]
+    KeyopsUnitRow {
+        id: "kl-ki45#u00",
+        class: "K",
+        file: "docs/known-limitations.md",
+        after: None,
+        start: "<a id=\"ki-45\"></a>",
+        end: Some("<a id=\"ki-46\"></a>"),
+        shape_is_table: false,
+        index: 0,
+        parts: &["<a id=\"ki-45\"></a>"],
+        evidence: "KI-45 metrics short-lived PARTIAL",
+    },
+    // docs/known-limitations.md:478-478 [head]
+    KeyopsUnitRow {
+        id: "kl-ki45#u01",
+        class: "K",
+        file: "docs/known-limitations.md",
+        after: None,
+        start: "<a id=\"ki-45\"></a>",
+        end: Some("<a id=\"ki-46\"></a>"),
+        shape_is_table: false,
+        index: 1,
+        parts: &[
+            "### KI-45: `metrics --system` and `metrics --cgroup` read PARTIAL on a busy host",
+        ],
+        evidence: "KI-45 metrics short-lived PARTIAL",
+    },
+    // docs/known-limitations.md:480-480 [para]
+    KeyopsUnitRow {
+        id: "kl-ki45#u02",
+        class: "K",
+        file: "docs/known-limitations.md",
+        after: None,
+        start: "<a id=\"ki-45\"></a>",
+        end: Some("<a id=\"ki-46\"></a>"),
+        shape_is_table: false,
+        index: 2,
+        parts: &[
+            "On a busy host, a `profile --mode metrics --system` capture and a `--cgroup` capture that miss short-lived processes read PARTIAL with the `metrics short-lived scope` gap. Providers loaded only by those missed processes are never attached in metrics mode, because metrics never runs file learning. Counts for examined processes stay exact.",
+        ],
+        evidence: "KI-45 metrics short-lived PARTIAL",
+    },
+    // docs/known-limitations.md:482-482 [para]
+    KeyopsUnitRow {
+        id: "kl-ki45#u03",
+        class: "K",
+        file: "docs/known-limitations.md",
+        after: None,
+        start: "<a id=\"ki-45\"></a>",
+        end: Some("<a id=\"ki-46\"></a>"),
+        shape_is_table: false,
+        index: 3,
+        parts: &["Since: new in v0.7.2; v0.7.1 read COMPLETE. Planned fix: 0.8.0."],
+        evidence: "KI-45 metrics short-lived PARTIAL",
+    },
+    // docs/known-limitations.md:483-483 [anchor]
+    KeyopsUnitRow {
+        id: "kl-ki46#u00",
+        class: "K",
+        file: "docs/known-limitations.md",
+        after: None,
+        start: "<a id=\"ki-46\"></a>",
+        end: Some("<a id=\"ki-47\"></a>"),
+        shape_is_table: false,
+        index: 0,
+        parts: &["<a id=\"ki-46\"></a>"],
+        evidence: "KI-46 prearm witness Keep",
+    },
+    // docs/known-limitations.md:484-484 [head]
+    KeyopsUnitRow {
+        id: "kl-ki46#u01",
+        class: "K",
+        file: "docs/known-limitations.md",
+        after: None,
+        start: "<a id=\"ki-46\"></a>",
+        end: Some("<a id=\"ki-47\"></a>"),
+        shape_is_table: false,
+        index: 1,
+        parts: &[
+            "### KI-46: The prearm witness can keep its verdict and withhold the proof under heavy host load",
+        ],
+        evidence: "KI-46 prearm witness Keep",
+    },
+    // docs/known-limitations.md:486-486 [para]
+    KeyopsUnitRow {
+        id: "kl-ki46#u02",
+        class: "K",
+        file: "docs/known-limitations.md",
+        after: None,
+        start: "<a id=\"ki-46\"></a>",
+        end: Some("<a id=\"ki-47\"></a>"),
+        shape_is_table: false,
+        index: 2,
+        parts: &[
+            "Under heavy host load, rarely (about 1-3 runs in 100 in our loaded tests; v0.7.1 behaves the same) the prearm witness keeps its verdict and withholds the proof that no windows went unobserved for a run; call counts are still exact and the run is not reported as proven.",
+        ],
+        evidence: "KI-46 prearm witness Keep",
+    },
+    // docs/known-limitations.md:488-488 [para]
+    KeyopsUnitRow {
+        id: "kl-ki46#u03",
+        class: "K",
+        file: "docs/known-limitations.md",
+        after: None,
+        start: "<a id=\"ki-46\"></a>",
+        end: Some("<a id=\"ki-47\"></a>"),
+        shape_is_table: false,
+        index: 3,
+        parts: &[
+            "Since: v0.7.1 behaves the same. Planned fix: 0.7.3 (the report will name why the proof was withheld).",
+        ],
+        evidence: "KI-46 prearm witness Keep",
+    },
+    // docs/known-limitations.md:490-490 [anchor]
+    KeyopsUnitRow {
+        id: "kl-ki47#u00",
+        class: "K",
+        file: "docs/known-limitations.md",
+        after: None,
+        start: "<a id=\"ki-47\"></a>",
+        end: Some("### Retired-owner omission gap in multi-view runs"),
+        shape_is_table: false,
+        index: 0,
+        parts: &["<a id=\"ki-47\"></a>"],
+        evidence: "KI-47 ambient burst PARTIAL",
+    },
+    // docs/known-limitations.md:491-491 [head]
+    KeyopsUnitRow {
+        id: "kl-ki47#u01",
+        class: "K",
+        file: "docs/known-limitations.md",
+        after: None,
+        start: "<a id=\"ki-47\"></a>",
+        end: Some("### Retired-owner omission gap in multi-view runs"),
+        shape_is_table: false,
+        index: 1,
+        parts: &[
+            "### KI-47: A burst of short-lived processes on a busy host reads PARTIAL with exact counts",
+        ],
+        evidence: "KI-47 ambient burst PARTIAL",
+    },
+    // docs/known-limitations.md:493-493 [para]
+    KeyopsUnitRow {
+        id: "kl-ki47#u02",
+        class: "K",
+        file: "docs/known-limitations.md",
+        after: None,
+        start: "<a id=\"ki-47\"></a>",
+        end: Some("### Retired-owner omission gap in multi-view runs"),
+        shape_is_table: false,
+        index: 2,
+        parts: &[
+            "On a busy machine, a burst of short-lived processes started by other programs during a `--system` capture is reported as gaps for those processes; the calls that were observed are counted exactly and nothing is lost; the report marks the capture as partial and says so.",
+        ],
+        evidence: "KI-47 ambient burst PARTIAL",
+    },
+    // docs/known-limitations.md:495-495 [para]
+    KeyopsUnitRow {
+        id: "kl-ki47#u03",
+        class: "K",
+        file: "docs/known-limitations.md",
+        after: None,
+        start: "<a id=\"ki-47\"></a>",
+        end: Some("### Retired-owner omission gap in multi-view runs"),
+        shape_is_table: false,
+        index: 3,
+        parts: &[
+            "Since: v0.7.1 behaves the same but did not publish the count. Planned fix: 0.7.3.",
+        ],
+        evidence: "KI-47 ambient burst PARTIAL",
     },
     // docs/known-limitations.md:327-327 [anchor]
     KeyopsUnitRow {
@@ -14406,7 +15369,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         shape_is_table: false,
         index: 2,
         parts: &[
-            "A `run` capture can show zero calls when its provider file is replaced or touched while the observer attaches: the file-changed retry stages an identity the next scan has already moved past, so the file is rejected as changed and the provider never attaches. (Measured shape: continuous replacement during attach.) Zero-call outcomes occurred on v0.7.1 as well: 16 of 60 attached there against 31 of 60 on the measured v0.7.2 tip (same session, N=60 per arm), with longer stop holds at the tip.",
+            "A `run` capture can show zero calls when its provider file is replaced or touched while the observer attaches: the file-changed retry stages an identity the next scan has already moved past, so the file is rejected as changed and the provider never attaches. (Measured shape: continuous replacement during attach.) v0.7.2 attached in 31 of 60 runs against 16 of 60 for v0.7.1, but pauses the program longer.",
         ],
         evidence: "KI-31 churn-attach zero calls",
     },
@@ -14474,7 +15437,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         end: Some("<a id=\"ki-33\"></a>"),
         shape_is_table: false,
         index: 3,
-        parts: &["Since: seen since 11-18. Planned fix: 0.8.0."],
+        parts: &["Since: new with the departed-caller fold in v0.7.2. Planned fix: 0.8.0."],
         evidence: "KI-32 caller overcount",
     },
     // docs/known-limitations.md:369-369 [anchor]
@@ -14528,7 +15491,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         end: Some("<a id=\"ki-34\"></a>"),
         shape_is_table: false,
         index: 3,
-        parts: &["Since: reported against the 0.7.2 candidate. Planned fix: 0.8.0."],
+        parts: &["Since: found in v0.7.2 testing. Planned fix: 0.8.0."],
         evidence: "KI-33 cgroup observation gaps",
     },
     // docs/known-limitations.md:379-379 [anchor]
@@ -14582,7 +15545,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         end: Some("<a id=\"ki-35\"></a>"),
         shape_is_table: false,
         index: 3,
-        parts: &["Since: reported against the 0.7.2 candidate. Planned fix: 0.8.0."],
+        parts: &["Since: found in v0.7.2 testing. Planned fix: 0.8.0."],
         evidence: "KI-34 exit settlement truncation",
     },
     // docs/known-limitations.md:1371-1371 [head]
@@ -14609,7 +15572,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         shape_is_table: false,
         index: 1,
         parts: &[
-            "Fixed in 0.7.2: `run`, `inventory --cgroup` and `inventory --system` captures no longer drop attached providers when processes turn over; the turnover shape was not reproduced in 100 of 100 runs on 6.6 and 20 of 20 on 6.12 and 7.4-rc2 (7.3.1 was not re-run), and loss in that turnover case is disclosed with a gap row. Other loss shapes keep their own entries: a mid-load plan rebuild still loses first calls in its replace window without disclosure (see above), and KI-21, KI-22 and KI-36 name further uncounted shapes. Before 0.7.2, on several kernels, a `p11scope run` capture with many short-lived child processes could rarely miss a few seconds of calls without recording a gap row for the interval.",
+            "Fixed in 0.7.2: `run` captures no longer drop attached providers when processes turn over; the turnover shape did not occur in 100 runs on 6.6 and 20 of 20 on 6.12 and 7.4-rc2 (7.3.1 was not re-run), and loss in that turnover case is disclosed with a gap row. Other loss shapes keep their own entries: a mid-load plan rebuild still loses first calls in its replace window without disclosure (see above), and KI-21, KI-22 and KI-36 name further uncounted shapes. Before 0.7.2, on several kernels, a `p11scope run` capture with many short-lived child processes could rarely miss a few seconds of calls without recording a gap row for the interval.",
         ],
         evidence: "a6e83fe6c carry + c2053dd7f pause-never; counts per release plan e.1 (fix3 measured wording)",
     },
@@ -14624,7 +15587,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         shape_is_table: false,
         index: 0,
         parts: &[
-            "`trace` rose to about 1.13 GB once more at the end, while it wrote its output. Twenty-minute captures on a 3-vCPU VM reached 650 to 720 MB. Whether and how fast it grew depended on the host and on the callers' binaries: on the same 5-vCPU VM, callers built as non-PIE executables kept the observer at 110 to 330 MB. v0.6.0 behaves the pre-fix way. Plan for about 400 MB of observer memory for a quarter-hour system-wide capture on a busy host; `--pid`, cgroup and `run` captures of a quiet scope stay far below that. Since 0.7.2 the inventory observer bounds the caller rows it retains on long captures: exited callers fold into per-module `departed_use` aggregates instead of holding their rows open. This stops caller churn itself from filling the caller budget, but it does not make observer memory constant. Memory still grows slowly on long, busy system-wide captures; the rate depends on the host and workload. Bound the duration or narrow the scope for those captures. A tighter bound is planned for 0.8.0.",
+            "`trace` rose to about 1.13 GB once more at the end, while it wrote its output. Twenty-minute captures on a 3-vCPU VM reached 650 to 720 MB. Whether and how fast it grew depended on the host and on the callers' binaries: on the same 5-vCPU VM, callers built as non-PIE executables kept the observer at 110 to 330 MB. v0.6.0 behaves the pre-fix way. Plan for about 400 MB of observer memory for a quarter-hour system-wide capture on a busy host; `--pid`, cgroup and `run` captures of a quiet scope stay far below that. Since 0.7.2 the inventory observer bounds the caller rows it retains on long captures: exited callers fold into per-module `departed_use` aggregates instead of holding their rows open. This stops caller churn itself from filling the caller budget, but it does not make observer memory constant. Memory still grows slowly on long, busy system-wide captures; the rate depends on the host and workload, and shows in the observer's peak memory. A tighter bound is planned for 0.8.0.",
         ],
         evidence: "0.7.0 memory paragraph",
     },
@@ -14964,7 +15927,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         shape_is_table: false,
         index: 0,
         parts: &[
-            "- `modules[]`: one record per distinct physical module instance, keyed by (device, inode, SHA-256) — never by path. Two callers mapping different objects at the same path are distinct records; the path list is an attribute. `admission` carries the scan-only verdict (`admitted`, `refused`, `unresolved`) with class, endpoint count, and reasons, plus the scan-only note: manifest corroboration was not consulted. The run's attach set is the only admission source: `admitted` means the attach set holds the module's endpoints for this run. An object the attach set never judged (no comparable pin or digest) never reads `admitted` — the catalog's own admission is not taken over: it reads `unresolved` (or the catalog's `refused`, since nothing attaches either way) with a reason saying the attach set did not judge it. Within that one source the verdict only rises (`unresolved` < `refused` < `admitted`) and never falls back, so a module the attach set admits after a first refusal reads `admitted` — an instrumented module never reads `refused`; a lower later verdict is not applied but is disclosed in `reasons` (deduplicated, at most 8 entries). `admission.history` (additive within v1) lists each rise as `{from, to, at_ns}` in order (`[]` while the first verdict stands, at most two entries), and each rise is also a `module admission changed` gap. The verdict is judged against the Inventory endpoint budget (`--max-endpoints`, default 32768, range 1..=131072), not the 512-slot detailed ceiling `inspect --system` reports, so the two can disagree either way: an object `inspect` refuses can read `admitted` here, and one it admits can read `refused` here. Each pass lowers under that budget. An unaimed pass — system or cgroup scope without `--module` — keeps the same shared-scope reserve `inspect` applies to unaimed captures (uncorroborated providers — unlinked heuristic tables, proxy closure arrays — leave the larger of one quarter of the selected limit, rounded down, and 104 entries reserved, capped by the selected limit; below 104 the whole budget is reserved). A pass the operator aimed — `--pid`, or `--module` naming the providers to capture — admits first-come in discovery order with no reserve, as `inspect --system --module` does, and endpoints admitted earlier in the run stay counted for the whole run: an endpoint ID is never reused, so a module can be refused once earlier modules hold the budget. Refusals by the run's attach set — the run-lifetime endpoint or module-record budget, an object that could not be resolved or retained, and a module whose object changed identity since its endpoints were taken — are also recorded in `gaps[]` (`inventory attach set refused module`, or `inventory attach target changed identity`), once per module and refusal kind (bounded: past the bound one `inventory attach set refusal gaps bounded` gap is recorded and later refusals live in their verdicts only); a refusal by one pass's lowering reads `refused` with its reason and no gap. `lifecycle` is `mapped`, `unloaded` (a complete rescan proved it gone; sticky in `unloaded_observed` even across a reload), or `unknown` (no live mapping evidence remains). `unbound_use` is `null`, or `{first_ns, rows, reasons, entries, images, images_saturated, pids, pids_dropped, executables}`: native witness rows of this module that no caller edge carries — positive, monotonic module-level use, never attributed to a caller by pid. Only a row whose witness endpoint belongs to this one admitted module counts here; each row counts on at most one module. `first_ns` is the earliest row's first-association instant, `rows` the row count, and `reasons` counts rows per reason code: a binder reason (see `observation.native_witnesses`) or `no_mapping_edge` (the row bound to an identified caller incarnation that has no mapping edge to this module; a witness never invents a mapping). `entries` is the folded entry-count lower bound over the single-module rows: each staged row's held count at drop, saturating (a refresh read after the drop never merges, so a still-running producer's later entries are not included; a row read after its process exited carries all of them). `images` counts distinct unidentified caller images on this module — one per (capture domain, task cookie) that reached the committed single-module path — so one short-lived command calling the provider counts once however many rows it left. `no_mapping_edge` rows never count (their caller is identified), and the cookie itself never publishes. `images_saturated` is true once the per-module bound (4096, LIM-1, never lowered) is hit: `images` is then a lower bound. `pids` lists one `{pid_host, first_call_ns}` per collected image, oldest first call first: the kernel tgid in host (init-namespace) numbering with the earliest row's first-association instant. Historical only — never the process now holding that number — and never deduplicated (two images of one tgid list twice). The numbers themselves are never re-read through `/proc` and never a name; executable naming (the next paragraph) is the only `/proc` read over these images. `pids_dropped` counts the distinct images the bound turned away; the list is complete while it is zero. `executables` carries one complete executable record per collected image, in the same order as `pids`: `exe` (the resolved path, or null), `dev` (`{major, minor}`, the EXEC-joined kernel `s_dev` word decoded through the shared kdev decode — the mapped-device domain, like `modules[].identity.device`, and never the stat-domain `callers[].image.exe.dev`), `ino`, `resolution` (one of `proc_alive`, `scan_learned`, `system_index`, `path_unknown`, `exe_unavailable`, `no_exec_record`, `exec_record_lost`), `identity_ambiguous` (true when two or more distinct canonical paths verified to the same pair — btrfs snapshot clones across subvolumes share one kernel identity), `identity_candidates` (every verified spelling, sorted, the shown path included; the single spelling when unambiguous, empty when unresolved), `pid_host`, `first_call_ns`, and `calls_at_least` (the folded entry-count lower bound over this image's rows on this module). A path reads exactly on the resolved verdicts; a nonzero `{major, minor}`/`ino` triple reads exactly when an EXEC joined (all zero when no EXEC joined or the kernel read failed). An ambiguous image keeps its shown path (a learned spelling when the scan taught the pair, else the first index spelling, each sorted) and discloses the collision beside it — never `unknown` — while the caller stays one caller with unchanged counts. A single candidate still misattributes when the true spelling was never learned or indexed: only known collisions disclose. The concise `unidentified executables` line groups the run-wide images by executable with call counts (five groups, five host pids each, the rest counted); an ambiguous group keeps the executable name first with the candidates' full paths beside it (`tool (ambiguous: /snap/a/tool, /snap/b/tool)`, the sorted-first two plus `(+N more)` past two — controls escaped, counts unchanged); the verbose per-module line names every collected executable with its host pid, `dev major:minor`/`ino`, resolution source, first-call time, and — when ambiguous — every other verified spelling. Absent in captures that predate exe naming. The first binder-reason row of a module records one `used by an unidentified caller image` gap; a `no_mapping_edge` row records instead a `native witness without mapping evidence` gap naming the caller (once per caller and module). Witness gaps never carry a `pid`; the sole published tgid of an unbound row is its image's historical `pid_host` in `pids` above — the incarnation behind it is still what could not be identified. `departed_use` (v0.7.2) is `null`, or this module's aggregate of folded departed callers: proven-exited caller rows whose edges and instances left the snapshot after a presentation rendered them. The key is new but the fold moves rows out of `callers[]`/`edges[]`/`instances[]`/`semantic_edges[]`, so this is a contract change, not an additive one (see the `callers[]` row above). One caller's edges at several modules fold into each, so per-module caller counts may name one caller twice; `budgets.callers` counts each caller once. `first_ns` is the earliest fold instant, `callers`/`edges` the folded rows, `entries` the sums (`count`, `saturated` and `in_flight` rows, `first_min_ns`/`last_max_ns` bounds, `logical`/`forwarding` split as classified at the fold, per-observation counts and the coverage distribution with its instant bounds), `mapping` the state/evidence distributions with interruptions, instant bounds and the bounded distinct-reason set (`reasons_overflow` past 32), `semantics.labels` the per-label counts, `mechanisms` one row per folded mechanism id in the edge-row shape (calls/errors summed, operation categories unioned, recency maxed, function/return provenance unioned under the live per-edge bounds with `truncated` ORed; `null` while no folded row held one), `mechanisms_overflow` the rows past the 256-per-module / 4096 run-wide bounds (their calls and errors still folded), `operations` the edge keys summed with the settlement accounted (`settled_machines/pending/detached/ open` end here; `settled_active` keeps the machines' category/state distribution under a 64-row bound with its overflow; `null` while no folded row held claims), `instances` the folded load lifetimes (state distribution, `settled_live` rows torn down at the fold, reason distribution, instant bounds, API-return sums, lossy rows and loss reasons), and `identities` the folded callers' named rows (`caller`/`pid`/`start_time`/`incarnation`/`exe`/`authority`/ `lifecycle`/`lifecycle_reason`/instants/`exec_observed`/ `metadata_status`) up to the 4096-per-module / 16384 run-wide bounds (`identities_saturated`, `identities_dropped` past them). `folded_instances` (additive within v1) keeps the folded instances' join keys (`id`/`caller` rows) under the same 4096-per-module / 16384 run-wide bounds (`folded_instances_saturated`, `folded_instances_dropped` past them), so key-operation rows still join their provider and application after their instance row leaves `instances[]`. Launcher chains, app hints and metadata snapshots do not survive the fold (only the metadata status); coverage unknown-reason details stay in their gaps. `initialize` (additive within v1) is the per-module `C_Initialize` roll-up `{calls, ok, already_initialized, last_error_rv, status, detail}` over observed init returns since the semantic lane sealed, from joined (converted) and shed (unrouted) Events. `calls` counts every tapped return; `ok` counts `CKR_OK`; `already_initialized` counts `CKR_CRYPTOKI_ALREADY_INITIALIZED` (0x191), which proves initialised like OK; `last_error_rv` is the most recently observed other return as a `{rv, rv_hex, name}` row (`name` is the registered `CKR_*` name or `null`), or `null` when none was observed. `status` is `initialised` (an OK or already-initialized return was observed — proof that stands even under loss), `failed` (returns were observed but none proves initialised), `unseen` (sealed and quiet: `detail` reads \"no C_Initialize seen since the semantic lane started\" — the call may have run before the seal, so zero never claims \"never initialised\"), or `unknown` (the lane never sealed, or EVENTS loss — a `native capture events lost` or `native capture events loss unknown` gap — may have hidden evidence). Counts are exact observations since the seal; only the verdict fails closed. Boundary: the key is file identity, not load-instance authority — a same-file double-load (two loader mappings of one file, notably a `dlmopen` private-namespace double-load whose objects own distinct PKCS#11 session namespaces) merges into one record and one edge per caller. When the scan evidence shows the double load (duplicate executable file-offset coverage in the caller's process), the edge latches: its semantics read `unknown (same-file double-load)`, its calls establish no claim, and the `same-file double-load detected` gap names it; without that evidence the merge carries no marking. For `dlopen` in one namespace the merge is correct (same file → same loaded object → one session namespace). The additive instance projection below separates proven semantic instances; physical module and entry meanings stay the same. `provider_info` (additive within v1, Task 7 section version 8) is the per-module provider record `{cryptoki_major, cryptoki_minor, manufacturer, description, flags, library_major, library_minor}` from completed `C_GetInfo` calls, absent without a completed call. A refused (non-UTF8) string reads `null` with a `<field>_reason` reason beside it. Repeats are last-wins with no counters. See `Provider observations` below for the token/mechanism rows. An overlayfs copy-up pair is the converse: one merged path names two kernel files — the stale pre-copy-up lower file and the fresh upper file — and the identity key keeps them two records, each with the merge path in its path list. Both records publish the shared merge-view key `{dev, ino}`; each record's `sha256` is its own file's digest, which tells the two files apart whenever the copy-up changed a byte. A copy-up that changes no bytes (chmod, touch, an unwritten write handle) still admits the pair on the pre-copy-up marker alone, so the two records then share path, key, and digest with nothing to separate them. Inventory rows carry no `layer` marker; the capture profile's `discovery[]` row for the lower file does (`\"layer\": \"pre_copy_up\"` — see `observed-profile-v3.md`).",
+            "- `modules[]`: one record per distinct physical module instance, keyed by (device, inode, SHA-256) — never by path. Two callers mapping different objects at the same path are distinct records; the path list is an attribute. `admission` carries the scan-only verdict (`admitted`, `refused`, `unresolved`) with class, endpoint count, and reasons, plus the scan-only note: manifest corroboration was not consulted. The run's attach set is the only admission source: `admitted` means the attach set holds the module's endpoints for this run. An object the attach set never judged (no comparable pin or digest) never reads `admitted` — the catalog's own admission is not taken over: it reads `unresolved` (or the catalog's `refused`, since nothing attaches either way) with a reason saying the attach set did not judge it. Within that one source the verdict only rises (`unresolved` < `refused` < `admitted`) and never falls back, so a module the attach set admits after a first refusal reads `admitted` — an instrumented module never reads `refused`; a lower later verdict is not applied but is disclosed in `reasons` (deduplicated, at most 8 entries). `admission.history` (additive within v1) lists each rise as `{from, to, at_ns}` in order (`[]` while the first verdict stands, at most two entries), and each rise is also a `module admission changed` gap. The verdict is judged against the Inventory endpoint budget (`--max-endpoints`, default 32768, range 1..=131072), not the 512-slot detailed ceiling `inspect --system` reports, so the two can disagree either way: an object `inspect` refuses can read `admitted` here, and one it admits can read `refused` here. Each pass lowers under that budget. An unaimed pass — system or cgroup scope without `--module` — keeps the same shared-scope reserve `inspect` applies to unaimed captures (uncorroborated providers — unlinked heuristic tables, proxy closure arrays — leave the larger of one quarter of the selected limit, rounded down, and 104 entries reserved, capped by the selected limit; below 104 the whole budget is reserved). A pass the operator aimed — `--pid`, or `--module` naming the providers to capture — admits first-come in discovery order with no reserve, as `inspect --system --module` does, and endpoints admitted earlier in the run stay counted for the whole run: an endpoint ID is never reused, so a module can be refused once earlier modules hold the budget. Refusals by the run's attach set — the run-lifetime endpoint or module-record budget, an object that could not be resolved or retained, and a module whose object changed identity since its endpoints were taken — are also recorded in `gaps[]` (`inventory attach set refused module`, or `inventory attach target changed identity`), once per module and refusal kind (bounded: past the bound one `inventory attach set refusal gaps bounded` gap is recorded and later refusals live in their verdicts only); a refusal by one pass's lowering reads `refused` with its reason and no gap. `lifecycle` is `mapped`, `unloaded` (a complete rescan proved it gone; sticky in `unloaded_observed` even across a reload), or `unknown` (no live mapping evidence remains). `unbound_use` is `null`, or `{first_ns, rows, reasons, entries, images, images_saturated, pids, pids_dropped, executables}`: native witness rows of this module that no caller edge carries — positive, monotonic module-level use, never attributed to a caller by pid. Only a row whose witness endpoint belongs to this one admitted module counts here; each row counts on at most one module. `first_ns` is the earliest row's first-association instant, `rows` the row count, and `reasons` counts rows per reason code: a binder reason (see `observation.native_witnesses`) or `no_mapping_edge` (the row bound to an identified caller incarnation that has no mapping edge to this module; a witness never invents a mapping). `entries` is the folded entry-count lower bound over the single-module rows: each staged row's held count at drop, saturating (a refresh read after the drop never merges, so a still-running producer's later entries are not included; a row read after its process exited carries all of them). `images` counts distinct unidentified caller images on this module — one per (capture domain, task cookie) that reached the committed single-module path — so one short-lived command calling the provider counts once however many rows it left. `no_mapping_edge` rows never count (their caller is identified), and the cookie itself never publishes. `images_saturated` is true once the per-module bound (4096, LIM-1, never lowered) is hit: `images` is then a lower bound. `pids` lists one `{pid_host, first_call_ns}` per collected image, oldest first call first: the kernel tgid in host (init-namespace) numbering with the earliest row's first-association instant. Historical only — never the process now holding that number — and never deduplicated (two images of one tgid list twice). The numbers themselves are never re-read through `/proc` and never a name; executable naming (the next paragraph) is the only `/proc` read over these images. `pids_dropped` counts the distinct images the bound turned away; the list is complete while it is zero. `executables` carries one complete executable record per collected image, in the same order as `pids`: `exe` (the resolved path, or null), `dev` (`{major, minor}`, the EXEC-joined kernel `s_dev` word decoded through the shared kdev decode — the mapped-device domain, like `modules[].identity.device`, and never the stat-domain `callers[].image.exe.dev`), `ino`, `resolution` (one of `proc_alive`, `scan_learned`, `system_index`, `path_unknown`, `exe_unavailable`, `no_exec_record`, `exec_record_lost`), `identity_ambiguous` (true when two or more distinct canonical paths verified to the same pair — btrfs snapshot clones across subvolumes share one kernel identity), `identity_candidates` (every verified spelling, sorted, the shown path included; the single spelling when unambiguous, empty when unresolved), `pid_host`, `first_call_ns`, and `calls_at_least` (the folded entry-count lower bound over this image's rows on this module). A path reads exactly on the resolved verdicts; a nonzero `{major, minor}`/`ino` triple reads exactly when an EXEC joined (all zero when no EXEC joined or the kernel read failed). An ambiguous image keeps its shown path (a learned spelling when the scan taught the pair, else the first index spelling, each sorted) and discloses the collision beside it — never `unknown` — while the caller stays one caller with unchanged counts. A single candidate still misattributes when the true spelling was never learned or indexed: only known collisions disclose. The concise `unidentified executables` line groups the run-wide images by executable with call counts (five groups, five host pids each, the rest counted); an ambiguous group keeps the executable name first with the candidates' full paths beside it (`tool (ambiguous: /snap/a/tool, /snap/b/tool)`, the sorted-first two plus `(+N more)` past two — controls escaped, counts unchanged); the verbose per-module line names every collected executable with its host pid, `dev major:minor`/`ino`, resolution source, first-call time, and — when ambiguous — every other verified spelling. Absent in captures that predate exe naming. The first binder-reason row of a module records one `used by an unidentified caller image` gap; a `no_mapping_edge` row records instead a `native witness without mapping evidence` gap naming the caller (once per caller and module). Witness gaps never carry a `pid`; the sole published tgid of an unbound row is its image's historical `pid_host` in `pids` above — the incarnation behind it is still what could not be identified. `departed_use` (v0.7.2) is `null`, or this module's aggregate of folded departed callers: proven-exited caller rows whose edges and instances left the snapshot after a presentation rendered them. The key is new but the fold moves rows out of `callers[]`/`edges[]`/`instances[]`/`semantic_edges[]`, so this is a contract change, not an additive one (see the `callers[]` row above). One caller's edges at several modules fold into each, so per-module caller counts may name one caller twice; `budgets.callers` counts each caller once. `first_ns` is the earliest fold instant, `callers`/`edges` the folded rows, `entries` the sums (`count`, `saturated` and `in_flight` rows, `first_min_ns`/`last_max_ns` bounds, `logical`/`forwarding` split as classified at the fold, per-observation counts and the coverage distribution with its instant bounds), `mapping` the state/evidence distributions with interruptions, instant bounds and the bounded distinct-reason set (`reasons_overflow` past 32), `semantics.labels` the per-label counts over folded edge rows and folded instance semantic rows, `mechanisms` one row per folded mechanism id in the edge-row shape (calls/errors summed, operation categories unioned, recency maxed, function/return provenance unioned under the live per-edge bounds with `truncated` ORed; `null` while no folded row held one), `mechanisms_overflow` the rows past the 256-per-module / 4096 run-wide bounds (their calls and errors still folded), `operations` the edge keys summed with the settlement accounted (`settled_machines/pending/detached/ open` end here; `settled_active` keeps the machines' category/state distribution under a 64-row bound with its overflow; `null` while no folded row held claims), `instances` the folded load lifetimes (state distribution, `settled_live` rows torn down at the fold, reason distribution, instant bounds, API-return sums, lossy rows and loss reasons), and `identities` the folded callers' named rows (`caller`/`pid`/`start_time`/`incarnation`/`exe`/`authority`/ `lifecycle`/`lifecycle_reason`/instants/`exec_observed`/ `metadata_status`) up to the 4096-per-module / 16384 run-wide bounds (`identities_saturated`, `identities_dropped` past them). `folded_instances` (additive within v1) keeps the folded instances' join keys (`id`/`caller` rows) under the same 4096-per-module / 16384 run-wide bounds (`folded_instances_saturated`, `folded_instances_dropped` past them), so key-operation rows still join their provider and application after their instance row leaves `instances[]`. Launcher chains, app hints and metadata snapshots do not survive the fold (only the metadata status); coverage unknown-reason details stay in their gaps. `initialize` (additive within v1) is the per-module `C_Initialize` roll-up `{calls, ok, already_initialized, last_error_rv, status, detail}` over observed init returns since the semantic lane sealed, from joined (converted) and shed (unrouted) Events. `calls` counts every tapped return; `ok` counts `CKR_OK`; `already_initialized` counts `CKR_CRYPTOKI_ALREADY_INITIALIZED` (0x191), which proves initialised like OK; `last_error_rv` is the most recently observed other return as a `{rv, rv_hex, name}` row (`name` is the registered `CKR_*` name or `null`), or `null` when none was observed. `status` is `initialised` (an OK or already-initialized return was observed — proof that stands even under loss), `failed` (returns were observed but none proves initialised), `unseen` (sealed and quiet: `detail` reads \"no C_Initialize seen since the semantic lane started\" — the call may have run before the seal, so zero never claims \"never initialised\"), or `unknown` (the lane never sealed, or EVENTS loss — a `native capture events lost` or `native capture events loss unknown` gap — may have hidden evidence). Counts are exact observations since the seal; only the verdict fails closed. Boundary: the key is file identity, not load-instance authority — a same-file double-load (two loader mappings of one file, notably a `dlmopen` private-namespace double-load whose objects own distinct PKCS#11 session namespaces) merges into one record and one edge per caller. When the scan evidence shows the double load (duplicate executable file-offset coverage in the caller's process), the edge latches: its semantics read `unknown (same-file double-load)`, its calls establish no claim, and the `same-file double-load detected` gap names it; without that evidence the merge carries no marking. For `dlopen` in one namespace the merge is correct (same file → same loaded object → one session namespace). The additive instance projection below separates proven semantic instances; physical module and entry meanings stay the same. `provider_info` (additive within v1, Task 7 section version 8) is the per-module provider record `{cryptoki_major, cryptoki_minor, manufacturer, description, flags, library_major, library_minor}` from completed `C_GetInfo` calls, absent without a completed call. A refused (non-UTF8) string reads `null` with a `<field>_reason` reason beside it. Repeats are last-wins with no counters. See `Provider observations` below for the token/mechanism rows. An overlayfs copy-up pair is the converse: one merged path names two kernel files — the stale pre-copy-up lower file and the fresh upper file — and the identity key keeps them two records, each with the merge path in its path list. Both records publish the shared merge-view key `{dev, ino}`; each record's `sha256` is its own file's digest, which tells the two files apart whenever the copy-up changed a byte. A copy-up that changes no bytes (chmod, touch, an unwritten write handle) still admits the pair on the pre-copy-up marker alone, so the two records then share path, key, and digest with nothing to separate them. Inventory rows carry no `layer` marker; the capture profile's `discovery[]` row for the lower file does (`\"layer\": \"pre_copy_up\"` — see `observed-profile-v3.md`).",
         ],
         evidence: "modules[] record contract",
     },
@@ -24831,6 +25794,897 @@ fn pin_omission_proof_prose_carries_no_bare_merge_observer_claims() {
     );
 }
 
+/// Owner-rule mention ledger (fail-closed, no classifier): every occurrence
+/// of the ruled trigger tokens in shipped user-facing text is an explicit
+/// ledger entry with a hand-written category and one-line reason.
+///
+/// Surface: `README.md`, `CHANGELOG.md`, every `README*` in the repository,
+/// `docs/**/*.md` except `docs/superpowers/**` and `docs/notes/**`,
+/// `deploy/**` (all files), help text in `src/cli.rs` (doc comments plus
+/// string literals), gap text in `src/inventory/**/*.rs` (doc comments plus
+/// string literals; files with `test` in the path are test code, not shipped
+/// text). No man pages exist; `--help` comes from `src/cli.rs`.
+/// Identity: (file, sha256 of the whitespace-normalized sentence) with an
+/// occurrence count. Categories: describes-a-mode, known-issue-fact,
+/// not-advice, known-later (frozen src/ text with a pointer; src/ frozen
+/// this round). Regenerate with `scripts/generate-owner-rule-ledger.py write`
+/// after hand-writing each new entry and rewording advice (never ledger
+/// forbidden advice as guidance).
+const OWNER_LEDGER_PATH: &str = "scripts/owner-rule-ledger.json";
+const OWNER_LEDGER_SCHEMA: &str = "p11scope/owner-rule-ledger/v2";
+
+/// Planted bypass samples (round-19 same-sentence append, substitution
+/// forms, quiet/host nouns, rather-than, fewer-jobs, plus Devin r20 finding
+/// 2/3: bare run, idle host, less overlap, non-initial capture-with).
+/// Each must carry triggers yet match no ledger entry (red).
+const OWNER_LEDGER_PLANTS: &[&str] = &[
+    "No miss was seen on quiet hosts (0/120 on Fedora) and use --pid, not --system, for exact results.",
+    "Use --pid, not --system, for exact results.",
+    "Use a host that is quiet for exact results.",
+    "Capture busy workloads with --pid rather than --system.",
+    "Rerun the capture with fewer jobs on a quieter host.",
+    "Use run instead of --system for exact results.",
+    "Run on an idle host for exact results.",
+    "Use a host with less overlap for exact results.",
+    "For exact results, capture with --pid.",
+];
+
+fn owner_ledger_walk(dir: &str, out: &mut Vec<String>) {
+    owner_ledger_walk_pruned(dir, &[], out);
+}
+
+fn owner_ledger_walk_pruned(dir: &str, prune: &[&str], out: &mut Vec<String>) {
+    let mut stack = vec![dir.to_string()];
+    while let Some(d) = stack.pop() {
+        let entries = std::fs::read_dir(&d).unwrap_or_else(|e| panic!("ledger walk {d}: {e}"));
+        for entry in entries {
+            let entry = entry.unwrap_or_else(|e| panic!("ledger walk entry {d}: {e}"));
+            let path = entry.path();
+            let rel = path.to_string_lossy().replace('\\', "/");
+            let rel = rel.strip_prefix("./").unwrap_or(&rel).to_string();
+            if prune.contains(&rel.as_str()) {
+                continue;
+            }
+            let ft = entry
+                .file_type()
+                .unwrap_or_else(|e| panic!("ledger file type {rel}: {e}"));
+            if ft.is_dir() && entry.file_name().to_string_lossy().starts_with('.') {
+                continue;
+            }
+            if ft.is_dir() {
+                stack.push(rel);
+            } else if std::fs::metadata(&path)
+                .map(|m| m.is_file())
+                .unwrap_or(false)
+            {
+                out.push(rel);
+            }
+        }
+    }
+}
+
+fn owner_ledger_is_readme(path: &str) -> bool {
+    path.rsplit('/')
+        .next()
+        .is_some_and(|base| base.starts_with("README"))
+}
+
+fn owner_ledger_surface() -> Vec<String> {
+    let mut out = vec![
+        "README.md".to_string(),
+        "CHANGELOG.md".to_string(),
+        "src/cli.rs".to_string(),
+    ];
+    let mut docs = Vec::new();
+    owner_ledger_walk("docs", &mut docs);
+    out.extend(docs.into_iter().filter(|p| {
+        p.ends_with(".md") && !p.starts_with("docs/superpowers/") && !p.starts_with("docs/notes/")
+    }));
+    let mut deploy = Vec::new();
+    owner_ledger_walk("deploy", &mut deploy);
+    out.extend(deploy);
+    let mut inv = Vec::new();
+    owner_ledger_walk("src/inventory", &mut inv);
+    out.extend(
+        inv.into_iter()
+            .filter(|p| p.ends_with(".rs") && !p.to_lowercase().contains("test")),
+    );
+    let mut all = Vec::new();
+    owner_ledger_walk_pruned(".", &[".git", "target", "third-party/src"], &mut all);
+    out.extend(all.into_iter().filter(|p| owner_ledger_is_readme(p)));
+    out.sort();
+    out.dedup();
+    out
+}
+
+/// (text, start_line_1based) segments: blank-line blocks of a text file.
+fn owner_ledger_text_segments(text: &str) -> Vec<(String, usize)> {
+    let mut segs = Vec::new();
+    let mut cur: Vec<&str> = Vec::new();
+    let mut start = 0;
+    for (i, line) in text.lines().enumerate() {
+        if line.trim().is_empty() {
+            if !cur.is_empty() {
+                segs.push((cur.join("\n"), start));
+                cur.clear();
+            }
+        } else {
+            if cur.is_empty() {
+                start = i + 1;
+            }
+            cur.push(line);
+        }
+    }
+    if !cur.is_empty() {
+        segs.push((cur.join("\n"), start));
+    }
+    segs
+}
+
+/// Strip Rust `\` + newline + indent continuations (naive, identical to the
+/// generator: an escaped backslash before the newline is not special-cased
+/// on either side).
+fn owner_ledger_strip_continuations(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut rest = s;
+    while let Some(pos) = rest.find("\\\n") {
+        out.push_str(&rest[..pos]);
+        let mut j = pos + 2;
+        let b = rest.as_bytes();
+        while j < b.len() && (b[j] == b' ' || b[j] == b'\t') {
+            j += 1;
+        }
+        rest = &rest[j..];
+    }
+    out.push_str(rest);
+    out
+}
+
+/// Doc-comment blocks plus string-literal contents of a Rust file, each
+/// with its start line. State machine shared exactly with the generator:
+/// NORMAL, LINE, BLOCK (nested), STR (escapes kept raw), CHAR (validated
+/// 'x'/escapes only, else a lifetime quote), RAW (r"..." / r#"..."#).
+fn owner_ledger_rs_segments(text: &str) -> Vec<(String, usize)> {
+    fn flush(segs: &mut Vec<(String, usize)>, doc: &mut Vec<String>, start: usize) {
+        if !doc.is_empty() {
+            segs.push((doc.join("\n"), start));
+            doc.clear();
+        }
+    }
+    let mut segs = Vec::new();
+    let bytes = text.as_bytes();
+    let n = bytes.len();
+    let mut i = 0;
+    let mut line = 1usize;
+    let mut doc_lines: Vec<String> = Vec::new();
+    let mut doc_start = 0usize;
+    while i < n {
+        let c = bytes[i];
+        if c == b'\n' {
+            line += 1;
+            i += 1;
+            let mut j = i;
+            while j < n && bytes[j] != b'\n' {
+                j += 1;
+            }
+            let nxt = &text[i..j];
+            let t = nxt.trim_start();
+            if !(t.starts_with("///") || t.starts_with("//!")) {
+                flush(&mut segs, &mut doc_lines, doc_start);
+            }
+            continue;
+        }
+        if c == b'/' && i + 1 < n && bytes[i + 1] == b'/' {
+            if i + 2 < n && (bytes[i + 2] == b'/' || bytes[i + 2] == b'!') {
+                if doc_lines.is_empty() {
+                    doc_start = line;
+                }
+                let mut j = i;
+                while j < n && bytes[j] != b'\n' {
+                    j += 1;
+                }
+                let mut body = &text[i + 3..j];
+                if let Some(stripped) = body.strip_prefix(' ') {
+                    body = stripped;
+                }
+                doc_lines.push(body.to_string());
+                i = j;
+                continue;
+            }
+            while i < n && bytes[i] != b'\n' {
+                i += 1;
+            }
+            continue;
+        }
+        if c == b'/' && i + 1 < n && bytes[i + 1] == b'*' {
+            flush(&mut segs, &mut doc_lines, doc_start);
+            let mut depth = 1;
+            i += 2;
+            while i < n && depth > 0 {
+                if bytes[i] == b'\n' {
+                    line += 1;
+                } else if bytes[i] == b'/' && i + 1 < n && bytes[i + 1] == b'*' {
+                    depth += 1;
+                    i += 1;
+                } else if bytes[i] == b'*' && i + 1 < n && bytes[i + 1] == b'/' {
+                    depth -= 1;
+                    i += 1;
+                }
+                i += 1;
+            }
+            continue;
+        }
+        if c == b'"' {
+            flush(&mut segs, &mut doc_lines, doc_start);
+            let start = line;
+            i += 1;
+            let content_start = i;
+            while i < n {
+                let d = bytes[i];
+                if d == b'\\' && i + 1 < n {
+                    i += 2;
+                    continue;
+                }
+                if d == b'"' {
+                    break;
+                }
+                if d == b'\n' {
+                    line += 1;
+                }
+                i += 1;
+            }
+            let lit = owner_ledger_strip_continuations(&text[content_start..i]);
+            if i < n {
+                i += 1;
+            }
+            segs.push((lit, start));
+            continue;
+        }
+        if c == b'r' && i + 1 < n && (bytes[i + 1] == b'#' || bytes[i + 1] == b'"') {
+            let mut j = i + 1;
+            let mut hashes = 0;
+            while j < n && bytes[j] == b'#' {
+                hashes += 1;
+                j += 1;
+            }
+            if j < n && bytes[j] == b'"' {
+                flush(&mut segs, &mut doc_lines, doc_start);
+                let start = line;
+                j += 1;
+                let content_start = j;
+                let closer = format!("\"{}", "#".repeat(hashes));
+                let cb = closer.as_bytes();
+                while j < n && !bytes[j..].starts_with(cb) {
+                    if bytes[j] == b'\n' {
+                        line += 1;
+                    }
+                    j += 1;
+                }
+                let lit = owner_ledger_strip_continuations(&text[content_start..j]);
+                j += cb.len();
+                i = j;
+                segs.push((lit, start));
+                continue;
+            }
+            i += 1;
+            continue;
+        }
+        if c == b'\'' {
+            if i + 2 < n && bytes[i + 2] == b'\'' {
+                i += 3;
+                continue;
+            }
+            if i + 1 < n && bytes[i + 1] == b'\\' {
+                let mut j = i + 2;
+                while j < n && bytes[j] != b'\'' && bytes[j] != b'\n' {
+                    j += 1;
+                }
+                i = if j < n && bytes[j] == b'\'' { j + 1 } else { j };
+                continue;
+            }
+            i += 1;
+            continue;
+        }
+        i += 1;
+    }
+    flush(&mut segs, &mut doc_lines, doc_start);
+    segs
+}
+
+/// Split one segment into normalized sentences (blank-line blocks, lines
+/// joined, split after `.`/`!`/`?` followed by whitespace).
+fn owner_ledger_sentences(seg: &str) -> Vec<String> {
+    let mut blocks: Vec<String> = Vec::new();
+    let mut cur = String::new();
+    for line in seg.lines() {
+        if line.trim().is_empty() {
+            if !cur.is_empty() {
+                blocks.push(std::mem::take(&mut cur));
+            }
+        } else {
+            if !cur.is_empty() {
+                cur.push(' ');
+            }
+            cur.push_str(line.trim());
+        }
+    }
+    if !cur.is_empty() {
+        blocks.push(cur);
+    }
+    let mut out = Vec::new();
+    for block in blocks {
+        let joined = block.split_whitespace().collect::<Vec<_>>().join(" ");
+        let bytes = joined.as_bytes();
+        let mut start = 0;
+        let mut i = 0;
+        while i < bytes.len() {
+            let end = bytes[i] == b'.' || bytes[i] == b'!' || bytes[i] == b'?';
+            if end && i + 1 < bytes.len() && bytes[i + 1].is_ascii_whitespace() {
+                let mut j = i + 1;
+                while j < bytes.len() && bytes[j].is_ascii_whitespace() {
+                    j += 1;
+                }
+                out.push(joined[start..i + 1].trim().to_string());
+                start = j;
+                i = j;
+            } else {
+                i += 1;
+            }
+        }
+        let tail = joined[start..].trim();
+        if !tail.is_empty() {
+            out.push(tail.to_string());
+        }
+    }
+    out
+}
+
+fn owner_ledger_word_start(low: &str, word: &str) -> bool {
+    low.match_indices(word).any(|(i, _)| {
+        i == 0 || {
+            let b = low.as_bytes()[i - 1];
+            !b.is_ascii_alphanumeric() && b != b'_'
+        }
+    })
+}
+
+fn owner_ledger_whole_word(low: &str, word: &str) -> bool {
+    low.match_indices(word).any(|(i, _)| {
+        let before = i == 0 || {
+            let b = low.as_bytes()[i - 1];
+            !b.is_ascii_alphanumeric() && b != b'_'
+        };
+        let after = i + word.len() == low.len() || {
+            let b = low.as_bytes()[i + word.len()];
+            !b.is_ascii_alphanumeric() && b != b'_'
+        };
+        before && after
+    })
+}
+
+/// Scope/advice context for a bare `run` word (must match the generator):
+/// a scope flag or a substitution/advice word in the same sentence.
+fn owner_ledger_run_context(low: &str) -> bool {
+    low.contains("--pid")
+        || low.contains("--cgroup")
+        || low.contains("--system")
+        || owner_ledger_whole_word(low, "scope")
+        || owner_ledger_whole_word(low, "scopes")
+        || owner_ledger_whole_word(low, "use")
+        || owner_ledger_whole_word(low, "uses")
+        || owner_ledger_whole_word(low, "using")
+        || owner_ledger_whole_word(low, "instead")
+        || owner_ledger_whole_word(low, "rather")
+        || owner_ledger_whole_word(low, "with")
+        || owner_ledger_whole_word(low, "choose")
+        || owner_ledger_whole_word(low, "prefer")
+        || owner_ledger_whole_word(low, "switch")
+        || owner_ledger_whole_word(low, "wrap")
+        || owner_ledger_whole_word(low, "capture")
+}
+
+/// Trigger tokens in canonical order (must match the generator).
+fn owner_ledger_triggers(sentence: &str) -> Vec<&'static str> {
+    let low = sentence.to_lowercase();
+    let mut hits = Vec::new();
+    if low.contains("--pid") {
+        hits.push("--pid");
+    }
+    if low.contains("--cgroup") {
+        hits.push("--cgroup");
+    }
+    if low.contains("`run`")
+        || low.contains("p11scope run")
+        || (owner_ledger_whole_word(&low, "run") && owner_ledger_run_context(&low))
+    {
+        hits.push("run");
+    }
+    if low.contains("quiet") {
+        hits.push("quiet");
+    }
+    if owner_ledger_word_start(&low, "idle") {
+        hits.push("idle");
+    }
+    if low.contains("larger host") || low.contains("larger-host") {
+        hits.push("larger-host");
+    }
+    if low.contains("bigger host") || low.contains("bigger-host") {
+        hits.push("bigger-host");
+    }
+    if owner_ledger_word_start(&low, "narrow") {
+        hits.push("narrow");
+    }
+    if owner_ledger_word_start(&low, "overlap") {
+        hits.push("overlap");
+    }
+    if low.contains("concurr") {
+        hits.push("concurrency");
+    }
+    if owner_ledger_whole_word(&low, "fewer") {
+        hits.push("fewer");
+    }
+    if sentence.contains("--module") {
+        hits.push("--module");
+    }
+    if sentence.contains("--max-scan-pids") {
+        hits.push("--max-scan-pids");
+    }
+    if low.contains("one capture per") {
+        hits.push("one-capture-per");
+    }
+    if low.contains("at a time") {
+        hits.push("at-a-time");
+    }
+    hits
+}
+
+fn owner_ledger_sha256(sentence: &str) -> String {
+    use sha2::Digest;
+    sha2::Sha256::digest(sentence.as_bytes())
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect::<Vec<_>>()
+        .join("")
+}
+
+#[derive(Debug)]
+enum OwnerLedgerJson {
+    Str(String),
+    Num(i64),
+    Arr(Vec<OwnerLedgerJson>),
+    Obj(Vec<(String, OwnerLedgerJson)>),
+}
+
+struct OwnerLedgerParser<'a> {
+    b: &'a [u8],
+    i: usize,
+}
+
+impl<'a> OwnerLedgerParser<'a> {
+    fn ws(&mut self) {
+        while self.i < self.b.len() && matches!(self.b[self.i], b' ' | b'\t' | b'\n' | b'\r') {
+            self.i += 1;
+        }
+    }
+
+    fn string(&mut self) -> String {
+        assert_eq!(self.b[self.i], b'"', "ledger string must open");
+        self.i += 1;
+        let mut out = String::new();
+        while self.i < self.b.len() {
+            let c = self.b[self.i];
+            if c == b'"' {
+                self.i += 1;
+                return out;
+            }
+            if c == b'\\' {
+                self.i += 1;
+                match self.b[self.i] {
+                    b'"' => out.push('"'),
+                    b'\\' => out.push('\\'),
+                    b'/' => out.push('/'),
+                    b'n' => out.push('\n'),
+                    b'r' => out.push('\r'),
+                    b't' => out.push('\t'),
+                    b'b' => out.push('\x08'),
+                    b'f' => out.push('\x0C'),
+                    _ => panic!("bad ledger escape (no \\u: generator uses raw UTF-8)"),
+                }
+                self.i += 1;
+                continue;
+            }
+            let s = std::str::from_utf8(&self.b[self.i..]).expect("ledger utf-8");
+            let ch = s.chars().next().expect("ledger char");
+            out.push(ch);
+            self.i += ch.len_utf8();
+        }
+        panic!("unterminated ledger string");
+    }
+
+    fn number(&mut self) -> i64 {
+        let start = self.i;
+        if self.b[self.i] == b'-' {
+            self.i += 1;
+        }
+        while self.i < self.b.len() && self.b[self.i].is_ascii_digit() {
+            self.i += 1;
+        }
+        std::str::from_utf8(&self.b[start..self.i])
+            .expect("ledger number utf-8")
+            .parse()
+            .expect("ledger number")
+    }
+
+    fn value(&mut self) -> OwnerLedgerJson {
+        self.ws();
+        assert!(self.i < self.b.len(), "truncated ledger");
+        if self.b[self.i] == b'-' || self.b[self.i].is_ascii_digit() {
+            return OwnerLedgerJson::Num(self.number());
+        }
+        match self.b[self.i] {
+            b'"' => OwnerLedgerJson::Str(self.string()),
+            b'[' => {
+                self.i += 1;
+                let mut items = Vec::new();
+                self.ws();
+                if self.b[self.i] == b']' {
+                    self.i += 1;
+                    return OwnerLedgerJson::Arr(items);
+                }
+                loop {
+                    items.push(self.value());
+                    self.ws();
+                    if self.b[self.i] == b',' {
+                        self.i += 1;
+                        continue;
+                    }
+                    assert_eq!(self.b[self.i], b']', "ledger array must close");
+                    self.i += 1;
+                    return OwnerLedgerJson::Arr(items);
+                }
+            }
+            b'{' => {
+                self.i += 1;
+                let mut items = Vec::new();
+                self.ws();
+                if self.b[self.i] == b'}' {
+                    self.i += 1;
+                    return OwnerLedgerJson::Obj(items);
+                }
+                loop {
+                    self.ws();
+                    let key = self.string();
+                    self.ws();
+                    assert_eq!(self.b[self.i], b':', "ledger pair must split");
+                    self.i += 1;
+                    let val = self.value();
+                    items.push((key, val));
+                    self.ws();
+                    if self.b[self.i] == b',' {
+                        self.i += 1;
+                        continue;
+                    }
+                    assert_eq!(self.b[self.i], b'}', "ledger object must close");
+                    self.i += 1;
+                    return OwnerLedgerJson::Obj(items);
+                }
+            }
+            c => panic!("unexpected ledger byte {c}"),
+        }
+    }
+}
+
+struct OwnerLedgerEntry {
+    file: String,
+    line: i64,
+    triggers: Vec<String>,
+    sentence: String,
+    sha256: String,
+    category: String,
+    reason: String,
+    count: i64,
+}
+
+fn owner_ledger_expect_str(val: OwnerLedgerJson, what: &str) -> String {
+    let OwnerLedgerJson::Str(s) = val else {
+        panic!("ledger {what} must be a string");
+    };
+    s
+}
+
+fn owner_ledger_expect_num(val: OwnerLedgerJson, what: &str) -> i64 {
+    let OwnerLedgerJson::Num(n) = val else {
+        panic!("ledger {what} must be a number");
+    };
+    n
+}
+
+fn owner_ledger_load() -> (Vec<String>, Vec<OwnerLedgerEntry>) {
+    let text = read(OWNER_LEDGER_PATH);
+    let mut parser = OwnerLedgerParser {
+        b: text.as_bytes(),
+        i: 0,
+    };
+    let root = parser.value();
+    parser.ws();
+    assert!(
+        parser.i == parser.b.len(),
+        "ledger has trailing bytes after the root value"
+    );
+    let OwnerLedgerJson::Obj(top) = root else {
+        panic!("ledger root must be an object");
+    };
+    let mut seen_top = std::collections::HashSet::new();
+    for (key, _) in &top {
+        assert!(seen_top.insert(key), "duplicate ledger top key {key}");
+    }
+    let mut keys: Vec<&str> = top.iter().map(|(k, _)| k.as_str()).collect();
+    keys.sort_unstable();
+    assert_eq!(
+        keys,
+        ["entries", "schema", "surface"],
+        "ledger top-level keys must be exactly schema/surface/entries"
+    );
+    let mut surface = Vec::new();
+    let mut entries = Vec::new();
+    for (key, val) in top {
+        if key == "schema" {
+            let schema = owner_ledger_expect_str(val, "schema");
+            assert_eq!(schema, OWNER_LEDGER_SCHEMA, "ledger schema version");
+        } else if key == "surface" {
+            let OwnerLedgerJson::Arr(items) = val else {
+                panic!("ledger surface must be an array");
+            };
+            for item in items {
+                surface.push(owner_ledger_expect_str(item, "surface entry"));
+            }
+        } else if key == "entries" {
+            let OwnerLedgerJson::Arr(items) = val else {
+                panic!("ledger entries must be an array");
+            };
+            for item in items {
+                let OwnerLedgerJson::Obj(fields) = item else {
+                    panic!("ledger entry must be an object");
+                };
+                let mut seen = std::collections::HashSet::new();
+                for (fk, _) in &fields {
+                    assert!(seen.insert(fk), "duplicate ledger entry key {fk}");
+                }
+                let mut names: Vec<&str> = fields.iter().map(|(k, _)| k.as_str()).collect();
+                names.sort_unstable();
+                assert_eq!(
+                    names,
+                    [
+                        "category", "count", "file", "line", "reason", "sentence", "sha256",
+                        "triggers"
+                    ],
+                    "ledger entry keys must be exactly the schema set"
+                );
+                let mut file = None;
+                let mut line = None;
+                let mut triggers = None;
+                let mut sentence = None;
+                let mut sha256 = None;
+                let mut category = None;
+                let mut reason = None;
+                let mut count = None;
+                for (fk, fv) in fields {
+                    match fk.as_str() {
+                        "file" => file = Some(owner_ledger_expect_str(fv, "file")),
+                        "line" => line = Some(owner_ledger_expect_num(fv, "line")),
+                        "triggers" => {
+                            let OwnerLedgerJson::Arr(items) = fv else {
+                                panic!("ledger triggers must be an array");
+                            };
+                            let mut ts = Vec::new();
+                            for item in items {
+                                ts.push(owner_ledger_expect_str(item, "trigger"));
+                            }
+                            triggers = Some(ts);
+                        }
+                        "sentence" => {
+                            sentence = Some(owner_ledger_expect_str(fv, "sentence"));
+                        }
+                        "sha256" => sha256 = Some(owner_ledger_expect_str(fv, "sha256")),
+                        "category" => {
+                            category = Some(owner_ledger_expect_str(fv, "category"));
+                        }
+                        "reason" => reason = Some(owner_ledger_expect_str(fv, "reason")),
+                        "count" => count = Some(owner_ledger_expect_num(fv, "count")),
+                        other => panic!("unknown ledger entry key {other}"),
+                    }
+                }
+                entries.push(OwnerLedgerEntry {
+                    file: file.expect("ledger entry needs file"),
+                    line: line.expect("ledger entry needs line"),
+                    triggers: triggers.expect("ledger entry needs triggers"),
+                    sentence: sentence.expect("ledger entry needs sentence"),
+                    sha256: sha256.expect("ledger entry needs sha256"),
+                    category: category.expect("ledger entry needs category"),
+                    reason: reason.expect("ledger entry needs reason"),
+                    count: count.expect("ledger entry needs count"),
+                });
+            }
+        }
+    }
+    let mut surface_sorted = surface.clone();
+    surface_sorted.sort();
+    surface_sorted.dedup();
+    assert_eq!(
+        surface, surface_sorted,
+        "ledger surface must be sorted and unique"
+    );
+    (surface, entries)
+}
+
+#[test]
+fn owner_ledger_mentions_are_all_classified() {
+    let files = owner_ledger_surface();
+    assert!(!files.is_empty(), "ledger surface must not be empty");
+    let (ledger_surface, entries) = owner_ledger_load();
+    assert_eq!(
+        ledger_surface, files,
+        "ledger surface drifted; regenerate with scripts/generate-owner-rule-ledger.py write"
+    );
+    let mut found: std::collections::BTreeMap<(String, String), usize> =
+        std::collections::BTreeMap::new();
+    let mut found_sent: std::collections::HashMap<(String, String), String> =
+        std::collections::HashMap::new();
+    for path in &files {
+        let text = read(path);
+        let segs = if path.ends_with(".rs") {
+            owner_ledger_rs_segments(&text)
+        } else {
+            owner_ledger_text_segments(&text)
+        };
+        for (seg_text, _line) in segs {
+            for sent in owner_ledger_sentences(&seg_text) {
+                if owner_ledger_triggers(&sent).is_empty() {
+                    continue;
+                }
+                let sha = owner_ledger_sha256(&sent);
+                let key = (path.clone(), sha);
+                *found.entry(key.clone()).or_insert(0) += 1;
+                found_sent.entry(key).or_insert(sent);
+            }
+        }
+    }
+    let mut ledgered: std::collections::BTreeMap<(String, String), i64> =
+        std::collections::BTreeMap::new();
+    let mut ledger_sent: std::collections::HashMap<(String, String), String> =
+        std::collections::HashMap::new();
+    for e in &entries {
+        assert!(
+            [
+                "describes-a-mode",
+                "known-issue-fact",
+                "not-advice",
+                "known-later"
+            ]
+            .contains(&e.category.as_str()),
+            "bad ledger category {}:{} {}",
+            e.file,
+            e.sha256,
+            e.category
+        );
+        assert!(
+            !e.reason.trim().is_empty() && !e.reason.contains('\n'),
+            "ledger reason must be a non-empty one-liner {}:{}",
+            e.file,
+            e.sha256
+        );
+        assert!(
+            files.contains(&e.file),
+            "ledger entry file not in surface {}",
+            e.file
+        );
+        assert!(e.line >= 0, "ledger line must be nonnegative {}", e.file);
+        assert!(e.count >= 1, "ledger count must be positive {}", e.file);
+        assert!(
+            e.sha256.len() == 64 && e.sha256.bytes().all(|b| b.is_ascii_hexdigit()),
+            "ledger sha256 must be 64 hex chars {}",
+            e.file
+        );
+        assert_eq!(
+            owner_ledger_sha256(&e.sentence),
+            e.sha256,
+            "ledger sha256 must hash its sentence {}",
+            e.file
+        );
+        assert!(
+            !e.sentence.trim().is_empty(),
+            "ledger sentence empty {}",
+            e.file
+        );
+        let recomputed: Vec<String> = owner_ledger_triggers(&e.sentence)
+            .into_iter()
+            .map(str::to_string)
+            .collect();
+        assert_eq!(
+            e.triggers, recomputed,
+            "ledger triggers must match the sentence in canonical order {}:{}",
+            e.file, e.sha256
+        );
+        let key = (e.file.clone(), e.sha256.clone());
+        assert!(
+            ledgered.insert(key.clone(), e.count).is_none(),
+            "duplicate ledger key {}:{}",
+            e.file,
+            e.sha256
+        );
+        ledger_sent.insert(key, e.sentence.clone());
+    }
+    let mut unlisted = Vec::new();
+    for (key, n) in &found {
+        let m = ledgered.get(key).copied().unwrap_or(0);
+        if *n as i64 > m {
+            unlisted.push(format!(
+                "{} {} x{}: {}",
+                key.0,
+                &key.1[..16],
+                *n as i64 - m,
+                found_sent.get(key).map(String::as_str).unwrap_or("?")
+            ));
+        }
+    }
+    let mut stale = Vec::new();
+    for (key, m) in &ledgered {
+        let n = found.get(key).copied().unwrap_or(0);
+        if *m > n as i64 {
+            stale.push(format!(
+                "{} {} x{}: {}",
+                key.0,
+                &key.1[..16],
+                m - n as i64,
+                ledger_sent.get(key).map(String::as_str).unwrap_or("?")
+            ));
+        }
+    }
+    unlisted.truncate(10);
+    stale.truncate(10);
+    assert!(
+        unlisted.is_empty() && stale.is_empty(),
+        "owner-rule ledger drift (reword advice, then regenerate):\nunlisted:\n{}\nstale:\n{}",
+        unlisted.join("\n"),
+        stale.join("\n")
+    );
+}
+
+#[test]
+fn owner_ledger_flags_planted_bypass_samples() {
+    let (_surface, entries) = owner_ledger_load();
+    for sample in OWNER_LEDGER_PLANTS {
+        let trigs = owner_ledger_triggers(sample);
+        assert!(!trigs.is_empty(), "plant must carry triggers: {sample:?}");
+        let sha = owner_ledger_sha256(sample);
+        assert!(
+            !entries.iter().any(|e| e.sha256 == sha),
+            "plant must be unlisted (red): {sample:?}"
+        );
+    }
+}
+
+/// KI-41: the claim registry must carry the corrected split (v0.7.1 never
+/// recycled loader slots on kernels without time namespaces; it did bind
+/// native per-caller shapes), matching the known-limitations prose.
+#[test]
+fn ki41_registry_matches_corrected_split() {
+    let kl = read("docs/known-limitations.md");
+    assert!(
+        kl.contains("freed loader-arm slots are not reused"),
+        "KI-41 docs must state freed slots are not reused"
+    );
+    let reg = read("scripts/claim-attribution.json");
+    assert!(
+        !reg.contains("v0.7.1 bound these shapes"),
+        "KI-41 registry must not reuse the uncorrected comparison"
+    );
+    assert!(
+        reg.contains("v0.7.1 never recycled slots and bound native callers"),
+        "KI-41 registry must carry the corrected split"
+    );
+}
+
 /// The strict and lenient pipelines reduce markup identically on
 /// every input shape the mirror checks (shared vectors with
 /// matrix.py, including the refusal-kind table).
@@ -27730,6 +29584,31 @@ fn checker_sudo_exclusion_holds(text: &str) -> Result<(), &'static str> {
     Ok(())
 }
 
+fn lint_sudo_exclusion_holds(text: &str) -> Result<(), &'static str> {
+    let quoted: Vec<&str> = text
+        .lines()
+        .filter(|line| line.contains("\"sudo\"") || line.contains("'sudo'"))
+        .collect();
+    if quoted.len() != 1 {
+        return Err("quotes sudo != 1x");
+    }
+    if !text.contains("DELEGATING_WRAPPERS") {
+        return Err("lost DELEGATING_WRAPPERS");
+    }
+    if !text.contains(
+        "DELEGATING_WRAPPERS = frozenset({\n    \"timeout\", \"sudo\", \"command\", \"builtin\", \"exec\", \"env\", \"xargs\",\n    \"setpriv\", \"nice\", \"nohup\", \"stdbuf\", \"flock\",\n})\n",
+    ) {
+        return Err("wrapper assignment changed");
+    }
+    if quoted[0].contains('(') || quoted[0].contains('[') || quoted[0].contains('=') {
+        return Err("quoted sudo is no longer a bare literal");
+    }
+    if text.matches("DELEGATING_WRAPPERS").count() != 2 {
+        return Err("DELEGATING_WRAPPERS use count != 2");
+    }
+    Ok(())
+}
+
 #[test]
 fn sudo_exclusion_pin_rejects_computed_reuse() {
     let text = read("scripts/check-known-failing.py");
@@ -27738,6 +29617,17 @@ fn sudo_exclusion_pin_rejects_computed_reuse() {
     assert!(
         checker_sudo_exclusion_holds(&(text.clone() + probe)).is_err(),
         "the pin must reject a computed reuse of the boundary set"
+    );
+}
+
+#[test]
+fn fetch_lint_sudo_exclusion_pin_rejects_computed_reuse() {
+    let text = read("scripts/lint_fetch_placement.py");
+    assert!(lint_sudo_exclusion_holds(&text).is_ok());
+    let probe = "\n\ndef review_probe_computed_lint_call():\n    subprocess.run([sorted(DELEGATING_WRAPPERS)[1], \"-n\", \"true\"], check=False)\n";
+    assert!(
+        lint_sudo_exclusion_holds(&(text.clone() + probe)).is_err(),
+        "the pin must reject a computed reuse of the wrapper set"
     );
 }
 
@@ -27806,6 +29696,14 @@ fn hosted_pipeline_names_every_unrun_privileged_lane() {
         // `checker_sudo_exclusion_holds` (one quoted line, full assignment
         // verbatim, bare literal, exactly two literal mentions); a self-test
         // proves it rejects a direct computed reuse of the set.
+        // `scripts/lint_fetch_placement.py` is excluded the same way: its one
+        // quoted "sudo" is a delegating-wrapper name in DELEGATING_WRAPPERS
+        // for resolving shell argv, never a sudo argv invocation (it only runs
+        // shfmt --to-json and --version, all unprivileged). The pin this
+        // exclusion relies on is checked by `lint_sudo_exclusion_holds`
+        // (one quoted line, full assignment verbatim, bare literal,
+        // exactly two literal mentions); a self-test proves it rejects a
+        // direct computed reuse of the set.
         let own_text_quotes_sudo = read(script).lines().map(str::trim).any(|line| {
             !line.starts_with('#') && (line.contains("\"sudo\"") || line.contains("'sudo'"))
         });
@@ -27813,7 +29711,14 @@ fn hosted_pipeline_names_every_unrun_privileged_lane() {
             checker_sudo_exclusion_holds(&read(script))
                 .expect("check-known-failing.py sudo exclusion pin failed: re-review the sudo_invoked exclusion");
         }
-        if own_text_quotes_sudo && script != "scripts/check-known-failing.py" {
+        if script == "scripts/lint_fetch_placement.py" {
+            lint_sudo_exclusion_holds(&read(script))
+                .expect("lint_fetch_placement.py sudo exclusion pin failed: re-review the sudo_invoked exclusion");
+        }
+        if own_text_quotes_sudo
+            && script != "scripts/check-known-failing.py"
+            && script != "scripts/lint_fetch_placement.py"
+        {
             return true;
         }
         let file = script.rsplit('/').next().unwrap_or(script).to_string();
@@ -31734,7 +33639,9 @@ fn build_offline_contracts_hold() {
 /// bless new ones. Cap = 450 + 20%, rounded: 540. The one retained
 /// non-execution heredoc is the `target.py` fixture writer in
 /// `scripts/verify-inspect-doctor.sh` (14 lines); `verify-receipt-lane16.sh`
-/// is fully extracted (zero heredocs).
+/// is fully extracted (zero heredocs). 2026-12-04: the discover oracle
+/// (grown to 622 lines) is extracted to
+/// `scripts/verify_discover_containers_selftest.py`; the cap is unchanged.
 const SCRIPTS_TREE_HEREDOC_CAP: usize = 540;
 
 /// Recursively collect `*.{extension}` files under `dir`. `fixtures/` and

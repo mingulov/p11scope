@@ -235,6 +235,27 @@ def stage_mirror_bytes(root, relative, source_base=ROOT):
     return target
 
 
+def ledger_row_kind(row):
+    """The mirror identity kind of a known-failing ledger row.
+
+    `external` rows (runner `host-matrix`) carry an external driver
+    identity and no repo path; `repo` rows carry a repo path and no
+    driver. Anything else is a typed mirror failure, never a skip:
+    silently skipping an unknown kind would mask fixture drift.
+    """
+    has_path = "path" in row
+    has_driver = "driver" in row
+    if row.get("runner") == "host-matrix":
+        if has_path or not has_driver:
+            raise AssertionError(
+                f"mirror refuses malformed host-matrix row: {row.get('test')!r}")
+        return "external"
+    if has_driver or not has_path:
+        raise AssertionError(
+            f"mirror refuses row with unknown identity kind: {row.get('test')!r}")
+    return "repo"
+
+
 def privileged_runner_mirror(temp, runner_source, omit=(), ledger_rows=None, extra_files=None):
     """A faithful miniature checkout for the real pipeline.
 
@@ -275,9 +296,11 @@ def privileged_runner_mirror(temp, runner_source, omit=(), ledger_rows=None, ext
         target = root / relative
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_bytes(document.read_bytes())
-    # Every known-failing row's target path must exist in the mirror or
+    # Every repo row's target path must exist in the mirror or
     # the ledger judgment refuses the checkout for missing paths. Rows
     # change over time; stage exactly what the staged list names.
+    # External (host-matrix) rows name no repo path — their drivers
+    # live outside the checkout — so there is nothing to mirror.
     listed = json.loads((ROOT / "tests/known-failing.json").read_text(encoding="utf-8"))
     if ledger_rows is not None and staged_list:
         (root / "tests/known-failing.json").write_text(
@@ -285,6 +308,8 @@ def privileged_runner_mirror(temp, runner_source, omit=(), ledger_rows=None, ext
             encoding="utf-8")
         listed = {"rows": ledger_rows}
     for row in listed.get("rows", []):
+        if ledger_row_kind(row) == "external":
+            continue
         if row["path"] in omit:
             continue
         target = stage_mirror_bytes(root, row["path"])
@@ -2110,6 +2135,135 @@ def scan_shell_verdict_violations(source, check_stale=True):
     return violations
 
 
+#: Probes for the mirror row-identity kind switch: (name, row, expected
+#: outcome). A return outcome is ("return", kind); a refusal is
+#: ("raise", message). Every unknown identity shape must refuse, never
+#: silently skip: skipping would mask fixture drift as green.
+LEDGER_ROW_KIND_PROBES = (
+    ("valid-external",
+     {"runner": "host-matrix",
+      "driver": {"name": "basic-matrix/cell2", "sha256": "s" * 64},
+      "test": "cell2"},
+     ("return", "external")),
+    ("valid-repo",
+     {"runner": "python-suite", "path": "tests/python/test_sample.py",
+      "test": "Sample.test_x"},
+     ("return", "repo")),
+    ("host-with-path",
+     {"runner": "host-matrix",
+      "driver": {"name": "basic-matrix/cell2", "sha256": "s" * 64},
+      "path": "tests/python/test_sample.py", "test": "cell2"},
+     ("raise", "mirror refuses malformed host-matrix row: 'cell2'")),
+    ("host-without-driver",
+     {"runner": "host-matrix", "test": "cell2"},
+     ("raise", "mirror refuses malformed host-matrix row: 'cell2'")),
+    ("repo-with-both",
+     {"runner": "python-suite", "path": "tests/python/test_sample.py",
+      "driver": {"name": "basic-matrix/cell2", "sha256": "s" * 64},
+      "test": "Sample.test_x"},
+     ("raise", "mirror refuses row with unknown identity kind: 'Sample.test_x'")),
+    ("repo-with-neither",
+     {"runner": "python-suite", "test": "Sample.test_x"},
+     ("raise", "mirror refuses row with unknown identity kind: 'Sample.test_x'")),
+)
+
+#: Mutations over the mirror kind switch. Each must flip at least one
+#: probe outcome; a mutant that leaves all six probes unchanged is a
+#: surviving mutant and fails the sweep.
+MIRROR_KIND_MUTATIONS = {
+    "runner-switch-false": ('    if row.get("runner") == "host-matrix":',
+                            '    if False:'),
+    "runner-switch-true": ('    if row.get("runner") == "host-matrix":',
+                           '    if True:'),
+    "host-guard-off": ("        if has_path or not has_driver:",
+                       "        if False:"),
+    "repo-guard-off": ("    if has_driver or not has_path:",
+                      "    if False:"),
+    "external-label": ('        return "external"', '        return "repo"'),
+    "repo-label": ('    return "repo"', '    return "external"'),
+}
+
+
+def probe_kind_outcome(kind_func, row):
+    """Run one kind probe: ("return", kind) or ("raise", message)."""
+    try:
+        return ("return", kind_func(row))
+    except AssertionError as exc:
+        return ("raise", str(exc))
+
+
+def ledger_row_kind_source():
+    """The exact `ledger_row_kind` source under test (this file)."""
+    text = Path(__file__).read_text(encoding="utf-8")
+    start = text.index("def ledger_row_kind(row):")
+    end = text.index("\n\n\ndef ", start)
+    return text[start:end] + "\n"
+
+
+class LedgerRowKindTests(unittest.TestCase):
+    def test_valid_external_row_is_external(self):
+        row = {"runner": "host-matrix",
+               "driver": {"name": "basic-matrix/cell2", "sha256": "s" * 64},
+               "test": "cell2"}
+        self.assertEqual(ledger_row_kind(row), "external")
+
+    def test_valid_repo_row_is_repo(self):
+        row = {"runner": "python-suite", "path": "tests/python/test_sample.py",
+               "test": "Sample.test_x"}
+        self.assertEqual(ledger_row_kind(row), "repo")
+
+    def test_host_matrix_row_with_path_is_refused(self):
+        row = {"runner": "host-matrix",
+               "driver": {"name": "basic-matrix/cell2", "sha256": "s" * 64},
+               "path": "tests/python/test_sample.py", "test": "cell2"}
+        with self.assertRaisesRegex(AssertionError, "malformed host-matrix row"):
+            ledger_row_kind(row)
+
+    def test_host_matrix_row_without_driver_is_refused(self):
+        with self.assertRaisesRegex(AssertionError, "malformed host-matrix row"):
+            ledger_row_kind({"runner": "host-matrix", "test": "cell2"})
+
+    def test_repo_row_with_both_identities_is_refused(self):
+        row = {"runner": "python-suite", "path": "tests/python/test_sample.py",
+               "driver": {"name": "basic-matrix/cell2", "sha256": "s" * 64},
+               "test": "Sample.test_x"}
+        with self.assertRaisesRegex(AssertionError, "unknown identity kind"):
+            ledger_row_kind(row)
+
+    def test_repo_row_with_neither_identity_is_refused(self):
+        with self.assertRaisesRegex(AssertionError, "unknown identity kind"):
+            ledger_row_kind({"runner": "python-suite", "test": "Sample.test_x"})
+
+    def test_kind_switch_mutation_sweep(self):
+        source = ledger_row_kind_source()
+        namespace = {}
+        exec(compile(source, "ledger_row_kind.py", "exec"), namespace)
+        reference = namespace["ledger_row_kind"]
+        expected = {name: probe_kind_outcome(reference, row)
+                    for name, row, _want in LEDGER_ROW_KIND_PROBES}
+        for _name, _row, want in LEDGER_ROW_KIND_PROBES:
+            self.assertEqual(expected[_name], want, _name)
+        killed = 0
+        survivors = []
+        for name, (old, new) in MIRROR_KIND_MUTATIONS.items():
+            self.assertIn(old, source, name)
+            self.assertEqual(source.count(old), 1, name)
+            mutated_source = source.replace(old, new, 1)
+            namespace = {}
+            exec(compile(mutated_source, f"ledger_row_kind_{name}.py", "exec"),
+                 namespace)
+            mutant = namespace["ledger_row_kind"]
+            flips = [probe for probe, row, _want in LEDGER_ROW_KIND_PROBES
+                     if probe_kind_outcome(mutant, row) != expected[probe]]
+            if flips:
+                killed += 1
+            else:
+                survivors.append(name)
+        self.assertEqual(survivors, [],
+                         f"surviving mirror mutants: {survivors}")
+        print(f"mirror kind-switch mutations: {killed}/{len(MIRROR_KIND_MUTATIONS)} killed")
+
+
 class PrivilegedLibTypedRunnerBoundaryTests(unittest.TestCase):
     def setUp(self):
         self.source = PRIVILEGED_RUNNER.read_text(encoding="utf-8")
@@ -3665,13 +3819,30 @@ class PrivilegedLibTypedRunnerBoundaryTests(unittest.TestCase):
     def test_pipeline_refuses_a_missing_row_target_path(self):
         selector = "attach::identity_iter::tests::anchor_maps_validate_real_handles"
         listed = json.loads((ROOT / "tests/known-failing.json").read_text(encoding="utf-8"))
-        self.assertTrue(listed["rows"], "the negative twin needs a real row path to drop")
+        path_rows = [row["path"] for row in listed["rows"] if "path" in row]
+        self.assertTrue(path_rows, "the negative twin needs a real row path to drop")
         with tempfile.TemporaryDirectory() as temporary:
             outcome = run_privileged_runner_with_fake_binary(
                 Path(temporary), self.source, selector, "pass",
-                omit=(listed["rows"][0]["path"],))
+                omit=(path_rows[0],))
             self.assertNotEqual(outcome["run"].returncode, 0)
             self.assertIn("path does not exist", outcome["run"].stderr)
+    def test_mirror_refuses_rows_with_unknown_identity_kind(self):
+        malformed = (
+            {"runner": "host-matrix",
+             "driver": {"name": "basic-matrix/cell2", "sha256": "s" * 64},
+             "path": "tests/python/test_sample.py", "test": "cell2"},
+            {"runner": "python-suite", "path": "tests/python/test_sample.py",
+             "driver": {"name": "basic-matrix/cell2", "sha256": "s" * 64},
+             "test": "Sample.test_x"},
+            {"runner": "python-suite", "test": "Sample.test_x"},
+        )
+        for bad in malformed:
+            with self.subTest(bad):
+                with tempfile.TemporaryDirectory() as temporary:
+                    with self.assertRaises(AssertionError):
+                        privileged_runner_mirror(Path(temporary), self.source,
+                                                 ledger_rows=[bad])
     def test_pipeline_refuses_a_missing_typed_registry(self):
         selector = "attach::identity_iter::tests::anchor_maps_validate_real_handles"
         with tempfile.TemporaryDirectory() as temporary:

@@ -665,6 +665,63 @@ class TerminalVerdictTests(unittest.TestCase):
         self.assertIn("skipped rows", detail)
         self.assertIn("missing required", detail)
 
+    def test_backed_extra_cause_passes(self):
+        # Run 47249033240 regression: leg (b) honestly reported one
+        # extra `pause_partial` (counter-backed, required causes
+        # present) while the product was unchanged. The exact-set pin
+        # failed it; the counter-backed oracle passes it.
+        observed = {"evidence": pinned_evidence("smoke", "b")}
+        evidence = observed["evidence"]
+        evidence["pause_partial"] = 1
+        evidence["gap_classes"]["observation"]["causes"].append(
+            "pause_partial")
+        ok, detail = _COMPARE.terminal_verdict_check(
+            observed, "smoke", "b")
+        self.assertTrue(ok, detail)
+
+    def test_phantom_reported_cause_fails(self):
+        # The other direction: a reported cause its counter does not
+        # back is a phantom and fails naming it.
+        observed = {"evidence": pinned_evidence("smoke", "b")}
+        evidence = observed["evidence"]
+        evidence["gap_classes"]["observation"]["causes"].append(
+            "pause_partial")
+        ok, detail = _COMPARE.terminal_verdict_check(
+            observed, "smoke", "b")
+        self.assertFalse(ok, detail)
+        self.assertIn("gap_classes.observation.causes", detail)
+        self.assertIn("pause_partial", detail)
+        self.assertIn("phantom", detail)
+
+    def test_backed_cause_missing_from_report_fails(self):
+        # A counter-backed cause dropped from the report fails naming
+        # the dropped cause: the product cannot silently shed a gap.
+        observed = {"evidence": pinned_evidence("smoke", "b")}
+        observed["evidence"]["pause_partial"] = 1
+        ok, detail = _COMPARE.terminal_verdict_check(
+            observed, "smoke", "b")
+        self.assertFalse(ok, detail)
+        self.assertIn("gap_classes.observation.causes", detail)
+        self.assertIn("pause_partial", detail)
+        self.assertIn("dropped", detail)
+
+    def test_silently_healed_counter_fails(self):
+        # A required cause healed at the counter level (counter quiet
+        # AND cause gone, completeness still PARTIAL) fails naming the
+        # missing required cause: heals update the pin with evidence,
+        # never slip through.
+        observed = {"evidence": pinned_evidence("smoke", "b")}
+        evidence = observed["evidence"]
+        evidence["pid_descendant_gaps"] = 0
+        evidence["gap_classes"]["observation"]["causes"].remove(
+            "pid_descendant_gaps")
+        ok, detail = _COMPARE.terminal_verdict_check(
+            observed, "smoke", "b")
+        self.assertFalse(ok, detail)
+        self.assertIn("gap_classes.observation.causes", detail)
+        self.assertIn("pid_descendant_gaps", detail)
+        self.assertIn("missing required", detail)
+
     def test_smoke_new_skip_kind_fails(self):
         observed = {"evidence": pinned_evidence("smoke", "c")}
         observed["evidence"]["skipped"].append(
@@ -863,6 +920,28 @@ class BothDirectionsEndToEndTests(unittest.TestCase):
                       rows["pkcs11-check-manifest-exact"]["detail"])
         self.assertIn("verdict=True",
                       rows["pkcs11-check-manifest-exact"]["detail"])
+
+    def test_backed_pause_partial_passes_all_rows_end_to_end(self):
+        # Run 47249033240 through the real entry point: leg (b) with a
+        # counter-backed extra `pause_partial` passes every row.
+        rv = "0x0000000000000000"
+        rows = [function_row(["C_GetSlotList"], 3, {rv: 3})]
+        evidence_b = pinned_evidence("smoke", "b")
+        evidence_b["pause_partial"] = 1
+        evidence_b["gap_classes"]["observation"]["causes"].append(
+            "pause_partial")
+        with tempfile.TemporaryDirectory() as tmp:
+            cell = self.write_cell(tmp, rows, rows, evidence_b=evidence_b)
+            result, rows = self.run_cell(cell)
+        self.assertEqual(result.returncode, 0,
+                         result.stdout + result.stderr)
+        for name in ("pkcs11-check-identical-results",
+                     "pkcs11-check-observer-clean",
+                     "pkcs11-check-manifest-exact",
+                     "pkcs11-check-default-coverage"):
+            self.assertTrue(rows[name]["pass"], rows[name]["detail"])
+        self.assertIn("verdict=True",
+                      rows["pkcs11-check-default-coverage"]["detail"])
 
     def test_manifest_overcount_fails_end_to_end(self):
         rv = "0x0000000000000000"

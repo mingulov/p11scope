@@ -102,11 +102,9 @@ impl Loaded {
             return single.clone();
         }
         match &self.abs_base {
-            Some(abs) => match display.strip_prefix(abs) {
-                Ok(rel) => self.base.join(rel),
-                // Outside the manifest tree (`#[path]` escape): absolute.
-                Err(_) => display.to_path_buf(),
-            },
+            // Outside the manifest tree (`#[path]` escape): joining an
+            // absolute path keeps it absolute.
+            Some(abs) => self.base.join(display.strip_prefix(abs).unwrap_or(display)),
             None => self.base.join(display),
         }
     }
@@ -120,6 +118,9 @@ fn load_crate(crate_root: &Path) -> Result<Loaded, ArchError> {
             .file_name()
             .map(|stem| stem.to_string_lossy().into_owned())
             .unwrap_or_else(|| "root.rs".to_owned());
+        // A lone file names its own features, like every excerpt side.
+        let mut features = BTreeSet::new();
+        features.extend(crate::ra_cfg::features_in_source(&text));
         let inventory = load_memory(
             &[MemoryFile {
                 path: name.clone(),
@@ -128,7 +129,7 @@ fn load_crate(crate_root: &Path) -> Result<Loaded, ArchError> {
             }],
             &name,
             "single",
-            memory_cfg(false, &BTreeSet::new()),
+            memory_cfg(false, &features),
         )?;
         let krate = inventory.crates()[0].krate;
         return Ok(Loaded {
@@ -206,8 +207,10 @@ struct Lister<'a> {
     edition: ra_ap_span::Edition,
     /// Module paths with an unrestricted-`pub` chain (root `[]` first).
     public_paths: HashSet<Vec<String>>,
-    /// Module handle per path.
-    modules: HashMap<Vec<String>, Module>,
+    /// Module info per path.
+    modules: HashMap<Vec<String>, crate::ra_tree::ModuleInfo>,
+    /// Crate root display file.
+    root_file: PathBuf,
     /// Home module paths per display path.
     homes: BTreeMap<PathBuf, Vec<Vec<String>>>,
 }
@@ -218,8 +221,14 @@ impl<'a> Lister<'a> {
         let edition = loaded.krate.edition(db);
         let mut public_paths = HashSet::new();
         let mut modules = HashMap::new();
+        let mut root_file = PathBuf::new();
         for info in loaded.inventory.modules_of(loaded.krate) {
-            modules.insert(info.path.clone(), info.module);
+            if info.path.is_empty()
+                && let Some(file) = &info.file
+            {
+                root_file = file.clone();
+            }
+            modules.insert(info.path.clone(), info.clone());
             if info.public_chain {
                 public_paths.insert(info.path.clone());
             }
@@ -231,6 +240,7 @@ impl<'a> Lister<'a> {
             edition,
             public_paths,
             modules,
+            root_file,
             homes,
         }
     }
@@ -288,6 +298,15 @@ impl<'a> Lister<'a> {
             return;
         };
         if def.visibility(db) != Visibility::Public {
+            return;
+        }
+        // Trait aliases (`trait X = ...;`) have no item list; the
+        // side pass owns them as `trait-alias`.
+        if let ModuleDef::Trait(trait_) = def
+            && trait_
+                .source(db)
+                .is_some_and(|source| source.value.assoc_item_list().is_none())
+        {
             return;
         }
         let Some((signature, file, line)) = self.item_text(def, kind, &name, None) else {
@@ -427,12 +446,75 @@ impl<'a> Lister<'a> {
         }
     }
 
-    /// File/line of a module definition.
+    /// File/line of a module definition: the `mod` declaration site
+    /// for file modules (like the previous inventory), the definition
+    /// site for inline modules and as a fallback.
     fn module_position(&self, info: &crate::ra_tree::ModuleInfo) -> (String, usize) {
+        if info.is_file_module
+            && !info.path.is_empty()
+            && let Some((file, line)) = self.decl_site(&info.path)
+        {
+            return (file, line);
+        }
         match &info.file {
-            Some(file) => (self.loaded.display(file).display().to_string(), info.line),
+            Some(file) => {
+                let display = self.loaded.display(file).display().to_string();
+                if info.line != 0 {
+                    return (display, info.line);
+                }
+                // `include!` content reports line 0: resolve the module
+                // line from the fragment text (staying at 0 when the
+                // module has no textual site there).
+                let line = self.fragment_mod_line(file, &info.path).unwrap_or(0);
+                (display, line)
+            }
             None => (String::new(), 0),
         }
+    }
+
+    /// 1-based line of the inline module at `path` inside the fragment
+    /// display file. The including-module prefix is not in the
+    /// fragment, so every suffix stack is tried, longest first;
+    /// `None` when the module has no textual site there.
+    fn fragment_mod_line(&self, display: &Path, path: &[String]) -> Option<usize> {
+        let leaf = path.last()?;
+        let disk = self.side_pass_disk(display);
+        let text = read_source(&disk).ok()?;
+        let parsed = syn::parse_file(&text).ok()?;
+        (0..path.len())
+            .find_map(|start| find_mod_line(&parsed.items, &path[start..path.len() - 1], leaf))
+    }
+
+    /// The `mod name;` declaration site of the file module at `path`:
+    /// the parent file plus the declaration line, found textually.
+    /// `None` when the declaration is not textual (macro-generated
+    /// modules) or the parent cannot be parsed.
+    fn decl_site(&self, path: &[String]) -> Option<(String, usize)> {
+        let (parent, name) = path.split_at(path.len() - 1);
+        let leaf = name.first()?;
+        // The declaring file is the deepest file-module-or-root prefix
+        // of the parent path; the remaining segments are the inline
+        // stack to descend within it.
+        let mut parent_file = self.root_file.clone();
+        let mut stack_start = 0;
+        for end in 1..=parent.len() {
+            let prefix = &parent[..end];
+            if let Some(info) = self.modules.get(prefix)
+                && info.is_file_module
+                && let Some(file) = &info.file
+            {
+                parent_file = file.clone();
+                stack_start = end;
+            }
+        }
+        let disk = self.side_pass_disk(&parent_file);
+        let text = read_source(&disk).ok()?;
+        let parsed = syn::parse_file(&text).ok()?;
+        let line = find_mod_decl(&parsed.items, &parent[stack_start..], leaf)?;
+        Some((
+            self.loaded.display(&parent_file).display().to_string(),
+            line,
+        ))
     }
 
     /// Signature text plus position of a declared definition: function
@@ -453,7 +535,7 @@ impl<'a> Lister<'a> {
         let db = self.db();
         let node = def_syntax(db, def)?;
         let file_id = module_def_file_id(db, def)?;
-        let start = node.text_range().start();
+        let start = content_start(&node);
         let start: u32 = start.into();
         let (file, line) = self.position(file_id, start, kind, name, owner)?;
         Some((
@@ -479,7 +561,7 @@ impl<'a> Lister<'a> {
         let db = self.db();
         let source = function.source(db)?;
         let signature = fn_signature(&source.value);
-        let start: u32 = source.value.syntax().text_range().start().into();
+        let start: u32 = content_start(source.value.syntax()).into();
         let (file, line) = self.position(source.file_id, start, kind, name, owner)?;
         Some((
             signature,
@@ -544,6 +626,64 @@ impl<'a> Lister<'a> {
             | ModuleDef::BuiltinType(_) => None,
         }
     }
+}
+
+/// 1-based line of the `mod leaf;` declaration under `items`,
+/// descending the inline `stack` first. First match wins; duplicates
+/// would not compile.
+fn find_mod_decl(items: &[syn::Item], stack: &[String], leaf: &str) -> Option<usize> {
+    let mut items = items;
+    for frame in stack {
+        let mut descended = None;
+        for item in items {
+            if let syn::Item::Mod(candidate) = item
+                && candidate.ident == frame.as_str()
+                && let Some((_, content)) = &candidate.content
+            {
+                descended = Some(content.as_slice());
+                break;
+            }
+        }
+        items = descended?;
+    }
+    for item in items {
+        if let syn::Item::Mod(candidate) = item
+            && candidate.content.is_none()
+            && candidate.ident == leaf
+        {
+            return Some(candidate.span().start().line);
+        }
+    }
+    None
+}
+
+/// 1-based line of the inline `mod leaf { ... }` under `items`,
+/// descending the inline `stack` first. First match wins; duplicates
+/// would not compile.
+fn find_mod_line(items: &[syn::Item], stack: &[String], leaf: &str) -> Option<usize> {
+    let mut items = items;
+    for frame in stack {
+        let mut descended = None;
+        for item in items {
+            if let syn::Item::Mod(candidate) = item
+                && candidate.ident == frame.as_str()
+                && let Some((_, content)) = &candidate.content
+            {
+                descended = Some(content.as_slice());
+                break;
+            }
+        }
+        items = descended?;
+    }
+    for item in items {
+        if let syn::Item::Mod(candidate) = item
+            && candidate.content.is_some()
+            && candidate.ident == leaf
+        {
+            return Some(candidate.span().start().line);
+        }
+    }
+    None
 }
 
 /// 1-based line of the `(kind, name, owner)` item under `items`,
@@ -729,24 +869,40 @@ fn fn_signature(func: &ra_ap_syntax::ast::Fn) -> String {
     parts.join(" ")
 }
 
+/// Offset of the first rendered token of a syntax node: the first
+/// token `node_text` would keep. A node's range can start before its
+/// content (notably the first node in a file, whose range covers
+/// leading trivia), so item lines anchor here instead.
+fn content_start(node: &SyntaxNode) -> ra_ap_syntax::TextSize {
+    node.descendants_with_tokens()
+        .filter_map(|element| element.into_token())
+        .find(|token| is_kept(token))
+        .map(|token| token.text_range().start())
+        .unwrap_or_else(|| node.text_range().start())
+}
+
+/// True for tokens the signatures keep: everything except trivia,
+/// plus outer doc comments (which `syn` keeps as attributes).
+fn is_kept(token: &ra_ap_syntax::SyntaxToken) -> bool {
+    let kind = token.kind();
+    if !kind.is_trivia() {
+        return true;
+    }
+    if kind == ra_ap_syntax::SyntaxKind::COMMENT {
+        let text = token.text();
+        return (text.starts_with("///") && !text.starts_with("////"))
+            || (text.starts_with("/**") && !text.starts_with("/***"));
+    }
+    false
+}
+
 /// Normalized text of a syntax node: non-trivia tokens joined with
 /// single spaces, keeping outer doc comments (which `syn` keeps as
 /// attributes) and dropping the rest.
 fn node_text(node: &SyntaxNode) -> String {
     node.descendants_with_tokens()
         .filter_map(|element| element.into_token())
-        .filter(|token| {
-            let kind = token.kind();
-            if !kind.is_trivia() {
-                return true;
-            }
-            if kind == ra_ap_syntax::SyntaxKind::COMMENT {
-                let text = token.text();
-                return (text.starts_with("///") && !text.starts_with("////"))
-                    || (text.starts_with("/**") && !text.starts_with("/***"));
-            }
-            false
-        })
+        .filter(is_kept)
         .map(|token| token.text().to_string())
         .collect::<Vec<_>>()
         .join(" ")
@@ -915,7 +1071,7 @@ impl SidePass<'_, '_> {
     fn expand_glob(&mut self, leaf: &GlobLeaf) -> Result<(), ArchError> {
         let mut path = self.home.to_vec();
         path.extend(leaf.stack.iter().cloned());
-        let Some(module) = self.lister.modules.get(&path).copied() else {
+        let Some(module) = self.lister.modules.get(&path).map(|info| info.module) else {
             return Ok(());
         };
         let Some(target) = self.resolve_target(module, &leaf.segments) else {
@@ -975,23 +1131,62 @@ impl SidePass<'_, '_> {
     }
 
     /// Names a glob target exports: scope names visible from the
-    /// importing module, or enum variants.
+    /// importing module that stay public through the re-export, or
+    /// enum variants. A `pub use` glob over a parent-private name
+    /// compiles but keeps the import private (E0603), so such names
+    /// never list.
     fn target_names(&self, target: GlobTarget, from: Module) -> Vec<String> {
         let db = self.lister.db();
-        match target {
+        let defs: Vec<(String, ModuleDef)> = match target {
             GlobTarget::Module(module) => module
                 .scope(db, Some(from))
                 .into_iter()
                 .filter_map(|(name, def)| match def {
-                    ra_ap_hir::ScopeDef::ModuleDef(_) => Some(self.lister.name(&name)),
+                    ra_ap_hir::ScopeDef::ModuleDef(target) => {
+                        Some((self.lister.name(&name), target))
+                    }
                     _ => None,
                 })
                 .collect(),
             GlobTarget::Enum(enumeration) => enumeration
                 .variants(db)
                 .into_iter()
-                .map(|variant| self.lister.name(&variant.name(db)))
+                .map(|variant| {
+                    (
+                        self.lister.name(&variant.name(db)),
+                        ModuleDef::EnumVariant(variant),
+                    )
+                })
                 .collect(),
+        };
+        defs.into_iter()
+            .filter(|(_, def)| self.glob_public(*def))
+            .map(|(name, _)| name)
+            .collect()
+    }
+
+    /// True when a glob-imported definition stays public through a
+    /// `pub use` re-export: unrestricted `pub` on the definition
+    /// itself (variants inherit the enum's). Importing modules are
+    /// always public-chained (private ones never collect uses), so
+    /// on valid code the chain follows; macros and builtins stay
+    /// lenient, as before.
+    fn glob_public(&self, def: ModuleDef) -> bool {
+        let db = self.lister.db();
+        match def {
+            ModuleDef::Module(module) => module.visibility(db) == Visibility::Public,
+            ModuleDef::Function(function) => function.visibility(db) == Visibility::Public,
+            ModuleDef::Adt(Adt::Struct(item)) => item.visibility(db) == Visibility::Public,
+            ModuleDef::Adt(Adt::Enum(item)) => item.visibility(db) == Visibility::Public,
+            ModuleDef::Adt(Adt::Union(item)) => item.visibility(db) == Visibility::Public,
+            ModuleDef::Const(item) => item.visibility(db) == Visibility::Public,
+            ModuleDef::Static(item) => item.visibility(db) == Visibility::Public,
+            ModuleDef::Trait(item) => item.visibility(db) == Visibility::Public,
+            ModuleDef::TypeAlias(item) => item.visibility(db) == Visibility::Public,
+            ModuleDef::EnumVariant(variant) => {
+                variant.parent_enum(db).visibility(db) == Visibility::Public
+            }
+            ModuleDef::Macro(_) | ModuleDef::BuiltinType(_) => true,
         }
     }
 
@@ -1054,7 +1249,7 @@ impl SidePass<'_, '_> {
             return;
         }
         let db = self.lister.db();
-        let Some(module) = self.lister.modules.get(self.home).copied() else {
+        let Some(module) = self.lister.modules.get(self.home).map(|info| info.module) else {
             return;
         };
         let declared: HashSet<ModuleDef> = module.declarations(db).into_iter().collect();
@@ -1152,6 +1347,12 @@ impl<'ast> Visit<'ast> for SidePass<'_, '_> {
         }
     }
 
+    fn visit_block(&mut self, _node: &'ast syn::Block) {
+        // Bodies are not module scope: a function-body import must
+        // neither emit nor shadow module-level names (the previous
+        // inventory never descended into bodies either).
+    }
+
     fn visit_item_trait_alias(&mut self, node: &'ast syn::ItemTraitAlias) {
         if is_public(&node.vis) && self.lister.public_paths.contains(&self.stack_path()) {
             let signature = normalize_ws(&node.to_token_stream().to_string());
@@ -1219,6 +1420,11 @@ fn is_public(vis: &syn::Visibility) -> bool {
     matches!(vis, syn::Visibility::Public(_))
 }
 
+/// Strip the raw-identifier marker for resolver lookup.
+fn unescaped(name: &str) -> String {
+    name.strip_prefix("r#").unwrap_or(name).to_owned()
+}
+
 /// One collected leaf per `pub use` entry: the display name, whether it
 /// is a glob, and the glob target segments (empty unless glob).
 fn collect_use_leaves(
@@ -1231,7 +1437,10 @@ fn collect_use_leaves(
         syn::UseTree::Rename(rename) => out.push((rename.rename.to_string(), false, Vec::new())),
         syn::UseTree::Glob(_) => out.push((String::new(), true, prefix.clone())),
         syn::UseTree::Path(path) => {
-            prefix.push(path.ident.to_string());
+            // Resolution spelling: raw identifiers match the
+            // unescaped resolver names (emitted names keep the
+            // marker; only glob segments flow through here).
+            prefix.push(unescaped(&path.ident.to_string()));
             collect_use_leaves(&path.tree, prefix, out);
             prefix.pop();
         }

@@ -113,14 +113,20 @@ pub fn stage_excerpt(
             tree.homes.insert(file.clone(), paths.clone());
         }
     }
-    for (file, paths) in &tree.homes {
+    tree.file_at = invert_homes(&tree.homes);
+    Ok(tree)
+}
+
+/// First sorted file per module path: `homes` iterates files in
+/// sorted order, so the first writer wins deterministically.
+fn invert_homes(homes: &BTreeMap<PathBuf, Vec<Vec<String>>>) -> BTreeMap<Vec<String>, PathBuf> {
+    let mut file_at = BTreeMap::new();
+    for (file, paths) in homes {
         for path in paths {
-            tree.file_at
-                .entry(path.clone())
-                .or_insert_with(|| file.clone());
+            file_at.entry(path.clone()).or_insert_with(|| file.clone());
         }
     }
-    Ok(tree)
+    file_at
 }
 
 /// One discovered declaration edge: `source` declares a module resolved
@@ -313,14 +319,16 @@ fn include_fragments(texts: &BTreeMap<PathBuf, String>) -> BTreeSet<PathBuf> {
     }
     impl<'ast> syn::visit::Visit<'ast> for Visitor<'_> {
         fn visit_macro(&mut self, node: &'ast syn::Macro) {
+            // Strict joins only: the staged crate resolves include
+            // literals against the including directory, so a
+            // basename-only hit could never load; the named file
+            // stays its own root and still compares.
             if node.path.is_ident("include")
                 && let Ok(literal) = node.parse_body::<syn::LitStr>()
             {
                 let joined = join_rel(self.rel, &literal.value());
                 if self.texts.contains_key(&joined) {
                     self.found.insert(joined);
-                } else if let Some(hit) = basename_hit(self.texts, &literal.value()) {
-                    self.found.insert(hit);
                 }
             }
             syn::visit::visit_macro(self, node);
@@ -406,7 +414,10 @@ fn stage_texts(
     }
     let mut by_source: BTreeMap<&PathBuf, Vec<(usize, &Edge)>> = BTreeMap::new();
     for (index, edge) in edges.iter().enumerate() {
-        by_source.entry(&edge.source).or_default().push((index, edge));
+        by_source
+            .entry(&edge.source)
+            .or_default()
+            .push((index, edge));
     }
     for (source, mut file_edges) in by_source {
         file_edges.sort_by_key(|(_, edge)| std::cmp::Reverse(edge.offset));
@@ -599,4 +610,259 @@ fn line_starts(text: &str) -> Vec<usize> {
 /// site still positions the insertion exactly).
 fn span_offset(lines: &[usize], line: usize, column: usize) -> usize {
     lines.get(line.saturating_sub(1)).copied().unwrap_or(0) + column
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn texts(names: &[&str]) -> BTreeMap<PathBuf, String> {
+        names
+            .iter()
+            .map(|name| (PathBuf::from(name), String::new()))
+            .collect()
+    }
+
+    fn item_mod(source: &str) -> syn::ItemMod {
+        let parsed: syn::File = syn::parse_str(source).unwrap();
+        assert_eq!(parsed.items.len(), 1);
+        let syn::Item::Mod(decl) = parsed.items.into_iter().next().unwrap() else {
+            panic!("not a mod declaration: {source:?}");
+        };
+        decl
+    }
+
+    #[test]
+    fn invert_homes_first_sorted_file_wins() {
+        let homes: BTreeMap<PathBuf, Vec<Vec<String>>> = BTreeMap::from([
+            (
+                PathBuf::from("b.rs"),
+                vec![vec!["shared".to_owned()], vec!["b_only".to_owned()]],
+            ),
+            (
+                PathBuf::from("a.rs"),
+                vec![vec!["shared".to_owned()], vec!["a_only".to_owned()]],
+            ),
+        ]);
+        let inverted = invert_homes(&homes);
+        // `a.rs` sorts first, so it owns the collision either way the
+        // map was built.
+        assert_eq!(
+            inverted.get(&vec!["shared".to_owned()]),
+            Some(&PathBuf::from("a.rs"))
+        );
+        assert_eq!(
+            inverted.get(&vec!["a_only".to_owned()]),
+            Some(&PathBuf::from("a.rs"))
+        );
+        assert_eq!(
+            inverted.get(&vec!["b_only".to_owned()]),
+            Some(&PathBuf::from("b.rs"))
+        );
+        assert_eq!(inverted.len(), 3);
+    }
+
+    #[test]
+    fn join_rel_cleans_dots() {
+        assert_eq!(
+            join_rel(Path::new("sub/parent.rs"), "../x.rs"),
+            PathBuf::from("x.rs")
+        );
+        assert_eq!(
+            join_rel(Path::new("parent.rs"), "child.rs"),
+            PathBuf::from("child.rs")
+        );
+        assert_eq!(
+            join_rel(Path::new("a/b/parent.rs"), "../../x.rs"),
+            PathBuf::from("x.rs")
+        );
+    }
+
+    #[test]
+    fn basename_hit_takes_first_sorted() {
+        let set = texts(&["sub/x.rs", "a/x.rs"]);
+        assert_eq!(
+            basename_hit(&set, "elsewhere/x.rs"),
+            Some(PathBuf::from("a/x.rs"))
+        );
+        assert_eq!(basename_hit(&set, "missing.rs"), None);
+        // No file name to match: the empty value hits nothing.
+        assert_eq!(basename_hit(&set, ""), None);
+    }
+
+    #[test]
+    fn resolve_decl_target_prefers_strict_then_basename() {
+        let set = texts(&["sub/x.rs", "a/x.rs", "plain.rs"]);
+        // Strict neighbor wins over the earlier-sorting basename.
+        assert_eq!(
+            resolve_decl_target(Path::new("sub/parent.rs"), "x", None, &set),
+            Some(PathBuf::from("sub/x.rs"))
+        );
+        // Basename rescue when the strict neighbor is missing.
+        assert_eq!(
+            resolve_decl_target(Path::new("sub/parent.rs"), "plain", None, &set),
+            Some(PathBuf::from("plain.rs"))
+        );
+        // Nothing listed: lone declaration.
+        assert_eq!(
+            resolve_decl_target(Path::new("sub/parent.rs"), "missing", None, &set),
+            None
+        );
+        // A direct `#[path]` joins strictly first ...
+        assert_eq!(
+            resolve_decl_target(Path::new("parent.rs"), "m", Some("sub/x.rs"), &set),
+            Some(PathBuf::from("sub/x.rs"))
+        );
+        // ... then by basename ...
+        assert_eq!(
+            resolve_decl_target(Path::new("parent.rs"), "m", Some("elsewhere/x.rs"), &set),
+            Some(PathBuf::from("a/x.rs"))
+        );
+        // ... and a total miss stays unlinked (never the plain name).
+        assert_eq!(
+            resolve_decl_target(Path::new("parent.rs"), "plain", Some("missing.rs"), &set),
+            None
+        );
+    }
+
+    #[test]
+    fn unescaped_strips_raw_marker_only() {
+        assert_eq!(unescaped("r#type"), "type");
+        assert_eq!(unescaped("plain"), "plain");
+        assert_eq!(unescaped("r#"), "");
+    }
+
+    #[test]
+    fn direct_path_value_needs_exactly_one_string() {
+        assert_eq!(
+            direct_path_value(&item_mod("#[path = \"x.rs\"]\nmod m;\n")),
+            Some("x.rs".to_owned())
+        );
+        assert_eq!(direct_path_value(&item_mod("mod m;\n")), None);
+        assert_eq!(direct_path_value(&item_mod("#[path = 1]\nmod m;\n")), None);
+        assert_eq!(direct_path_value(&item_mod("#[path]\nmod m;\n")), None);
+        assert_eq!(
+            direct_path_value(&item_mod(
+                "#[path = \"a.rs\"]\n#[path = \"b.rs\"]\nmod m;\n"
+            )),
+            None
+        );
+    }
+
+    #[test]
+    fn path_literal_range_covers_quotes() {
+        let source = "#[path = \"x.rs\"]\nmod m;\n";
+        let decl = item_mod(source);
+        let range = path_literal_range(&decl, &line_starts(source)).unwrap();
+        assert_eq!(&source[range.0..range.1], "\"x.rs\"");
+        assert_eq!(path_literal_range(&item_mod("mod m;\n"), &[0]), None);
+    }
+
+    #[test]
+    fn key_path_helpers_split_join() {
+        assert_eq!(parent_key("a/b.rs"), "a");
+        assert_eq!(parent_key("top.rs"), "");
+        assert_eq!(file_name_of("a/b.rs"), "b.rs");
+        assert_eq!(stem_of("a/b.rs"), "b");
+        assert_eq!(stem_of("a/mod.rs"), "mod");
+        assert_eq!(join_key("", "seg"), "seg");
+        assert_eq!(join_key("a", "seg"), "a/seg");
+        assert!(!needs_backout("x.rs"));
+        assert!(!needs_backout("a/x.rs"));
+        assert!(needs_backout("../x.rs"));
+        assert!(needs_backout("a/../../x.rs"));
+        assert!(!needs_backout("..hidden/x.rs"));
+    }
+
+    #[test]
+    fn ownership_base_follows_path_loaded_then_stem() {
+        // Loaded through `#[path]`: children beside the file.
+        assert_eq!(ownership_base("a/parent.rs", true), "a");
+        // `mod`-like stems own their directory without a `#[path]`.
+        assert_eq!(ownership_base("a/mod.rs", false), "a");
+        assert_eq!(ownership_base("a/lib.rs", false), "a");
+        assert_eq!(ownership_base("top.rs", false), "top");
+        // Anything else owns the stem sibling directory.
+        assert_eq!(ownership_base("a/parent.rs", false), "a/parent");
+    }
+
+    #[test]
+    fn relative_key_counts_common_prefix() {
+        assert_eq!(relative_key("", "x.rs"), "x.rs");
+        assert_eq!(relative_key("a", "a/x.rs"), "x.rs");
+        assert_eq!(relative_key("a", "x.rs"), "../x.rs");
+        assert_eq!(relative_key("a/b", "a/x.rs"), "../x.rs");
+        assert_eq!(relative_key("a/b", "c/x.rs"), "../../c/x.rs");
+        assert_eq!(relative_key("a", "a/b/x.rs"), "b/x.rs");
+    }
+
+    fn probe_fixture() -> (PathBuf, PathBuf, BTreeMap<PathBuf, String>) {
+        let source = PathBuf::from("sub/parent.rs");
+        let target = PathBuf::from("x.rs");
+        let mut keys = BTreeMap::new();
+        keys.insert(source.clone(), display_key(&source));
+        keys.insert(target.clone(), display_key(&target));
+        (source, target, keys)
+    }
+
+    #[test]
+    fn probe_base_top_level_is_parent() {
+        let (source, target, keys) = probe_fixture();
+        let edge = Edge {
+            source: source.clone(),
+            stack: Vec::new(),
+            offset: 0,
+            path_literal: None,
+            target: target.clone(),
+        };
+        let key_refs: BTreeMap<&PathBuf, String> =
+            keys.iter().map(|(k, v)| (k, v.clone())).collect();
+        let loaded: BTreeSet<String> = ["sub/parent.rs".to_owned()].into_iter().collect();
+        assert_eq!(probe_base(&edge, &key_refs, &loaded), "sub");
+        assert_eq!(
+            relative_key(&probe_base(&edge, &key_refs, &loaded), &keys[&target]),
+            "../x.rs"
+        );
+    }
+
+    #[test]
+    fn probe_base_nested_extends_ownership() {
+        let (source, target, keys) = probe_fixture();
+        let edge = Edge {
+            source: source.clone(),
+            stack: vec!["outer".to_owned()],
+            offset: 0,
+            path_literal: None,
+            target: target.clone(),
+        };
+        let key_refs: BTreeMap<&PathBuf, String> =
+            keys.iter().map(|(k, v)| (k, v.clone())).collect();
+        // Path-loaded source: ownership is the parent, stack below it.
+        let loaded: BTreeSet<String> = ["sub/parent.rs".to_owned()].into_iter().collect();
+        assert_eq!(probe_base(&edge, &key_refs, &loaded), "sub/outer");
+        // Anything else (an include fragment carrying a nested
+        // declaration): the stem rule.
+        let unloaded: BTreeSet<String> = BTreeSet::new();
+        assert_eq!(probe_base(&edge, &key_refs, &unloaded), "sub/parent/outer");
+    }
+
+    #[test]
+    fn sanitize_module_stem_guards_keywords_digits_and_separators() {
+        assert_eq!(sanitize_module_stem(Path::new("a/type.rs")), "type");
+        assert_eq!(sanitize_module_stem(Path::new("9-lives.rs")), "_9_lives");
+        assert_eq!(sanitize_module_stem(Path::new("foo-bar.rs")), "foo_bar");
+        assert_eq!(sanitize_module_stem(Path::new("x.rs")), "x");
+        assert_eq!(sanitize_module_stem(Path::new("..")), "root");
+    }
+
+    #[test]
+    fn span_offset_counts_bytes() {
+        // `é` is two bytes, `☃` three: columns are byte columns.
+        let text = "// caf\u{e9} \u{2603}\nmod child;\n";
+        let starts = line_starts(text);
+        assert_eq!(starts, vec![0, 13, 24]);
+        assert_eq!(span_offset(&starts, 2, 0), 13);
+        assert_eq!(span_offset(&starts, 1, 6), 6);
+        assert_eq!(span_offset(&starts, 0, 3), 3);
+    }
 }

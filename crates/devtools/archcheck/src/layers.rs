@@ -20,8 +20,9 @@
 //! File modules come from the rust-analyzer inventory
 //! ([`crate::ra_tree`]): full declared paths at any nesting depth,
 //! `#[path]`, `include!`, `cfg` and raw identifiers resolved as the
-//! compiler resolves them. Files the inventory never reaches (including
-//! `cfg`-inactive files), and source trees without a crate root, fall
+//! compiler resolves them. Attribution unions the production and
+//! `cfg(test)` worlds (the check scans test modules too); files
+//! reached in neither, and source trees without a crate root, fall
 //! back to file layout, exactly as before.
 //!
 //! A `crate::`/`super::`/`self::` path inside a macro invocation is still
@@ -39,7 +40,8 @@ use syn::spanned::Spanned;
 use syn::visit::Visit;
 
 use crate::ra_tree::{
-    RaInventory, absolutize, display_key, load_cargo, load_source_dir, same_file,
+    DirLoad, RaInventory, absolutize, display_key, load_cargo, load_cargo_test, load_source_dir,
+    load_source_dir_test, same_file,
 };
 use crate::{ArchError, module_path_for, read_source, walk_rs_files};
 
@@ -279,17 +281,45 @@ impl LayersTree {
 /// Load attribution for `src`: cargo metadata when a manifest is
 /// beside or above `src`, else a fixture crate. A tree without a crate
 /// root is `Ok(None)`: the caller falls back to file layout.
+///
+/// Attribution unions the production and `cfg(test)` worlds: the check
+/// scans every walked file as text (including test modules and inline
+/// test code that names test-only tops), so a file compiled only under
+/// `cfg(test)` homes to its test-world module path. Production wins
+/// when both worlds home a file; files reached in neither (a foreign
+/// target, a disabled feature) fall back to file layout. The loads run
+/// sequentially and each inventory drops before the next, so peak
+/// memory stays near one world, not two.
 fn load_attribution(src: &Path) -> Result<Option<LayersTree>, ArchError> {
     for manifest in [src.join("Cargo.toml"), src.join("../Cargo.toml")] {
         if manifest.is_file() {
             return load_cargo_attribution(src, &manifest);
         }
     }
-    let Some(loaded) = load_source_dir(src, &["lib.rs", "main.rs"])? else {
-        return Ok(None);
+    let mut merged = {
+        let Some(prod) = load_source_dir(src, &["lib.rs", "main.rs"])? else {
+            return Ok(None);
+        };
+        dir_tree(&prod)
     };
+    let test_tree = {
+        let Some(test) = load_source_dir_test(src, &["lib.rs", "main.rs"])? else {
+            return Ok(None);
+        };
+        dir_tree(&test)
+    };
+    for (file, path) in test_tree.homes {
+        merged.homes.entry(file).or_insert(path);
+    }
+    merged.modules.extend(test_tree.modules);
+    Ok(Some(merged))
+}
+
+/// Attribute one fixture load: first sorted home per display key plus
+/// the known-module set.
+fn dir_tree(loaded: &DirLoad) -> LayersTree {
     let homes = loaded.inventory.file_item_homes(loaded.krate);
-    Ok(Some(LayersTree {
+    LayersTree {
         homes: homes
             .into_iter()
             .map(|(file, mut paths)| {
@@ -303,25 +333,51 @@ fn load_attribution(src: &Path) -> Result<Option<LayersTree>, ArchError> {
             .into_iter()
             .map(|info| info.path)
             .collect(),
-        base: Some(loaded.base),
-    }))
+        base: Some(loaded.base.clone()),
+    }
 }
 
 /// Attribution through cargo metadata, selecting the crate rooted at
 /// `src/lib.rs` or `src/main.rs`. No match is `Ok(None)` (layout
-/// fallback), exactly like a fixture tree without a root.
+/// fallback), exactly like a fixture tree without a root. Production
+/// and test loads merge as in [`load_attribution`].
 fn load_cargo_attribution(src: &Path, manifest: &Path) -> Result<Option<LayersTree>, ArchError> {
-    let inventory = load_cargo(manifest)?;
     let abs_src = absolutize(src);
+    let prod_tree = {
+        let prod = load_cargo(manifest)?;
+        select_cargo_tree(&prod, &abs_src)
+    };
+    let test_tree = {
+        let test = load_cargo_test(manifest)?;
+        select_cargo_tree(&test, &abs_src)
+    };
+    match (prod_tree, test_tree) {
+        (Some(mut merged), Some(test)) => {
+            for (file, path) in test.homes {
+                merged.homes.entry(file).or_insert(path);
+            }
+            merged.modules.extend(test.modules);
+            Ok(Some(merged))
+        }
+        (prod_only, None) => Ok(prod_only),
+        (None, test_only) => Ok(test_only),
+    }
+}
+
+/// Attribution for the crate rooted at `src/lib.rs` or `src/main.rs`
+/// within one inventory, if any.
+fn select_cargo_tree(inventory: &RaInventory, abs_src: &Path) -> Option<LayersTree> {
     for candidate in ["lib.rs", "main.rs"] {
         let joined = abs_src.join(candidate);
-        for found in inventory.crates() {
-            if same_file(&found_root_display(&inventory, found), &joined) {
-                return Ok(Some(cargo_tree(&inventory, found.krate)));
-            }
+        if let Some(found) = inventory
+            .crates()
+            .iter()
+            .find(|found| same_file(&found_root_display(inventory, found), &joined))
+        {
+            return Some(cargo_tree(inventory, found.krate));
         }
     }
-    Ok(None)
+    None
 }
 
 /// Attribute every walked file through one cargo crate.

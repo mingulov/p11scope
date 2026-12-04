@@ -14,11 +14,12 @@
 //! allowlisted; outer attributes anywhere; file inner attributes; inline
 //! modules with outer and inner attributes; `impl` and `extern` blocks
 //! (empty or not). Module structure — `mod` declarations, `#[path]` in
-//! any position, `include!`, `cfg`/`cfg_attr`, raw identifiers,
-//! block-scope modules and macro-generated modules — resolves through
-//! rust-analyzer on the staged excerpt crate
-//! ([`crate::excerpt`]), exactly as the compiler resolves it. Only an
-//! item kind without an explicit arm refuses with typed
+//! any position, `include!`, `cfg`/`cfg_attr`, raw identifiers and
+//! macro-generated modules — resolves through rust-analyzer on the
+//! staged excerpt crate ([`crate::excerpt`]), exactly as the compiler
+//! resolves it. Block-scope file modules stay unlinked (rust-analyzer
+//! creates no module for them); their files analyze as their own
+//! roots. Only an item kind without an explicit arm refuses with typed
 //! [`ArchError::Unsupported`], never a silent skip.
 //!
 //! Accepted differences (explicit allowlist):
@@ -143,15 +144,19 @@ pub fn verify(base: &Path, head: &Path, files: &[PathBuf]) -> Result<MoveReport,
     if files.is_empty() {
         return Err(ArchError::Usage("moves: no files listed".to_owned()));
     }
+    // Clean once: edge discovery and staged keys are lexical, while
+    // existence probes tolerate spelling. Displays keep the raw
+    // spelling for error messages and item descriptions.
+    let cleaned: Vec<PathBuf> = files.iter().map(|file| crate::clean_path(file)).collect();
     let mut base_rels = Vec::new();
     let mut head_rels = Vec::new();
-    for file in files {
+    for (raw, file) in files.iter().zip(cleaned.iter()) {
         let base_exists = join(base, file).is_file();
         let head_exists = join(head, file).is_file();
         if !base_exists && !head_exists {
             return Err(ArchError::Usage(format!(
                 "moves: {} exists on neither side (base {}, head {})",
-                file.display(),
+                raw.display(),
                 base.display(),
                 head.display()
             )));
@@ -173,10 +178,10 @@ pub fn verify(base: &Path, head: &Path, files: &[PathBuf]) -> Result<MoveReport,
         .collect();
     let mut base_side = Side::default();
     let mut head_side = Side::default();
-    for file in files {
+    for (raw, file) in files.iter().zip(cleaned.iter()) {
         let in_base = base_rels.contains(file);
         let in_head = head_rels.contains(file);
-        let rel = file.display().to_string();
+        let rel = raw.display().to_string();
         if in_base {
             collect_file(
                 &join(base, file),

@@ -390,10 +390,17 @@ impl RaInventory {
             .path_segments(db)
             .map(|name| escaped_name(&name, self.source_db(), edition))
             .collect();
-        let range = module.definition_source_range(db);
-        let start: u32 = range.value.start().into();
+        // The definition offset is the first rendered token, not the
+        // range start: a node's range can cover leading trivia
+        // (notably the first node in a file). Whole files have no
+        // definition line of their own and stay at the top.
+        let source = module.definition_source(db);
+        let start = match &source.value {
+            ra_ap_hir::ModuleSource::SourceFile(_) => 0,
+            _ => first_content_offset(&source.value.node()).unwrap_or(0),
+        };
         let (file, line) = self
-            .origin_of(range.file_id, start)
+            .origin_of(source.file_id, start)
             .map(|(file, line)| (Some(file), line))
             .unwrap_or((None, 0));
         let is_file_module = matches!(
@@ -618,6 +625,18 @@ pub fn same_file(left: &Path, right: &Path) -> bool {
 /// `manifest` is the workspace `Cargo.toml`. Every workspace member
 /// becomes a loaded crate; consumers select theirs by root file.
 pub fn load_cargo(manifest: &Path) -> Result<RaInventory, ArchError> {
+    load_cargo_inner(manifest, false)
+}
+
+/// Test-configuration twin of [`load_cargo`]: `cfg(test)` on, features
+/// and build-script cfgs unchanged. Layers attribution unions both
+/// worlds (see `layers::load_attribution`); every other consumer loads
+/// production only.
+pub fn load_cargo_test(manifest: &Path) -> Result<RaInventory, ArchError> {
+    load_cargo_inner(manifest, true)
+}
+
+fn load_cargo_inner(manifest: &Path, set_test: bool) -> Result<RaInventory, ArchError> {
     let manifest = absolutize(manifest);
     let Some(manifest_str) = manifest.to_str() else {
         return Err(ArchError::Usage(format!(
@@ -637,7 +656,7 @@ pub fn load_cargo(manifest: &Path) -> Result<RaInventory, ArchError> {
     let config = CargoConfig {
         features: Default::default(),
         sysroot: None,
-        set_test: false,
+        set_test,
         no_deps: true,
         cfg_overrides: CfgOverrides {
             global: ra_ap_cfg::CfgDiff::new(Vec::new(), Vec::new()),
@@ -745,6 +764,29 @@ fn add_stub_core(
     )
 }
 
+/// Byte offset of the first rendered token under `node` (any
+/// non-trivia token or outer doc comment): `None` for empty nodes.
+fn first_content_offset(node: &SyntaxNode) -> Option<u32> {
+    node.descendants_with_tokens()
+        .filter_map(|element| element.into_token())
+        .find(|token| {
+            let kind = token.kind();
+            if !kind.is_trivia() {
+                return true;
+            }
+            if kind == SyntaxKind::COMMENT {
+                let text = token.text();
+                return (text.starts_with("///") && !text.starts_with("////"))
+                    || (text.starts_with("/**") && !text.starts_with("/***"));
+            }
+            false
+        })
+        .map(|token| {
+            let start: u32 = token.text_range().start().into();
+            start
+        })
+}
+
 /// Push `path` unless already present (duplicate file inclusion yields
 /// one entry per distinct module path).
 fn push_unique(paths: &mut Vec<Vec<String>>, path: &[String]) {
@@ -816,6 +858,20 @@ pub struct DirLoad {
 /// `Ok(None)` (callers decide: usage error for `api`, layout fallback
 /// for `layers`).
 pub fn load_source_dir(dir: &Path, roots: &[&str]) -> Result<Option<DirLoad>, ArchError> {
+    load_source_dir_inner(dir, roots, false)
+}
+
+/// Test-configuration twin of [`load_source_dir`]: `cfg(test)` on, the
+/// feature union unchanged. Layers attribution unions both worlds.
+pub fn load_source_dir_test(dir: &Path, roots: &[&str]) -> Result<Option<DirLoad>, ArchError> {
+    load_source_dir_inner(dir, roots, true)
+}
+
+fn load_source_dir_inner(
+    dir: &Path,
+    roots: &[&str],
+    with_test: bool,
+) -> Result<Option<DirLoad>, ArchError> {
     let mut rels: BTreeSet<PathBuf> = crate::walk_rs_files(dir)?
         .into_iter()
         .map(|file| file.strip_prefix(dir).unwrap_or(&file).to_path_buf())
@@ -866,7 +922,7 @@ pub fn load_source_dir(dir: &Path, roots: &[&str]) -> Result<Option<DirLoad>, Ar
         &files,
         &display_key(&root),
         "fixture",
-        crate::ra_cfg::memory_cfg(false, &features),
+        crate::ra_cfg::memory_cfg(with_test, &features),
     )?;
     let krate = inventory.crates()[0].krate;
     Ok(Some(DirLoad {

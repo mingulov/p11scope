@@ -551,4 +551,31 @@ mod tests {
             "capture process-view capacity 4 is exhausted"
         );
     }
+
+    /// The caller inventory is exact: the committed grep script's output
+    /// equals the checked-in list byte for byte. Regenerate with
+    /// `src/discovery/view_ids/callers.sh >
+    /// src/discovery/view_ids/callers.tsv` and review the diff: a new
+    /// caller joins the switch list, a lost one is a bug.
+    #[test]
+    fn caller_inventory_is_exact() {
+        use std::process::Command;
+
+        let root = env!("CARGO_MANIFEST_DIR");
+        let script = format!("{root}/src/discovery/view_ids/callers.sh");
+        let output = Command::new("bash")
+            .arg(&script)
+            .current_dir(root)
+            .output()
+            .expect("run callers.sh");
+        assert!(
+            output.status.success(),
+            "callers.sh failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let got = String::from_utf8(output.stdout).expect("callers.sh output is UTF-8");
+        let want = std::fs::read_to_string(format!("{root}/src/discovery/view_ids/callers.tsv"))
+            .expect("read list");
+        assert_eq!(got, want, "caller list drifted; regenerate and review");
+    }
 }

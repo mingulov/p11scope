@@ -30,10 +30,10 @@ DISCOVER_GLIBC_RUN_PLATFORM_IMAGE=ubuntu:noble-20260810@sha256:1e0a86e57d2479235
 DISCOVER_MUSL_IMAGE=rust:1.99.1-alpine3.22@sha256:731f64e16c12af70970d9a3655eecb1eecab4898352f09688a8e5ca2ab8b77c5
 DISCOVER_MUSL_PLATFORM_IMAGE=rust:1.99.1-alpine3.22@sha256:6d199c50733bbd8f001c28042caeae57707725bc7843596a15ea476c300a0cbb
 # Ubuntu 24.04's signed snapshot service freezes the complete apt dependency
-# closure for the matrix image (scripts/matrix/Dockerfile) and the
-# package-preview clang install, which share this pin. The glibc runtime
-# check container below does not use it: it installs current noble packages
-# from the live archive (see there). Alpine has no equivalent archive
+# closure for the package-preview clang-18 install (a release build input),
+# which shares this pin. The check/test containers (the glibc runtime
+# container below and scripts/matrix/Dockerfile) do not use it: they install
+# current noble packages from the live archive. Alpine has no equivalent archive
 # snapshot, so every requested v3.22 package is exact-versioned and
 # restricted to the official main repository.
 UBUNTU_APT_SNAPSHOT=20260810T000000Z
@@ -158,15 +158,11 @@ PRODUCTION_LIVE_APT = (
     "apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=300 -o Acquire::https::Timeout=300 update -q >/dev/null",
     "apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=300 -o Acquire::https::Timeout=300 install -qy gcc jq softhsm2 util-linux >/dev/null",
 )
-MATRIX_CA_BOOTSTRAP = (
+# The matrix test image installs from the live noble archive too (same
+# outage): exactly these two hardened live apt lines are allowed.
+MATRIX_LIVE_APT = (
     "apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=300 -o Acquire::https::Timeout=300 update ",
-    "apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=300 -o Acquire::https::Timeout=300 install -y --no-install-recommends ca-certificates ",
-)
-# Pinned snapshot operations: the frozen selector plus the retry/timeout
-# hardening, so the hardening cannot silently regress to a bare fetch.
-MATRIX_SNAPSHOT_APT = (
-    'apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=300 -o Acquire::https::Timeout=300 -S "$UBUNTU_APT_SNAPSHOT" update ',
-    'apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=300 -o Acquire::https::Timeout=300 -S "$UBUNTU_APT_SNAPSHOT" install -y --no-install-recommends softhsm2 ',
+    "apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=300 -o Acquire::https::Timeout=300 install -y --no-install-recommends softhsm2 ",
 )
 MATRIX_FROM = (
     "FROM ubuntu:noble-20260810@sha256:"
@@ -261,21 +257,15 @@ def check_container_pins(script, matrix):
     ]
     if matrix_froms != [MATRIX_FROM]:
         raise ValueError("matrix base is not the approved linux/amd64 manifest")
-    if "ARG UBUNTU_APT_SNAPSHOT=20260810T000000Z" not in matrix:
-        raise ValueError("matrix apt snapshot is absent")
-    # Matrix: ubuntu:noble carries no trust store at all, and -S rewrites the
-    # archive to HTTPS snapshot.ubuntu.com, so exactly one bare apt pair is
-    # permitted: fetch ca-certificates and nothing else. Driver: exactly the
-    # two live archive lines of the glibc runtime check container. Every
-    # other apt operation must carry the snapshot selector. Each allowed line
-    # is stripped once, the
-    # pinned snapshot operations must each appear exactly once, then any
-    # surviving apt-get update/install without -S ahead of the subcommand is a
-    # live operation -- options (-o ...) between apt-get and the subcommand do
-    # not satisfy the selector.
-    for label, text, allowed, snapshot in (
-        ("driver", production, PRODUCTION_LIVE_APT, ()),
-        ("matrix", normalized_matrix, MATRIX_CA_BOOTSTRAP, MATRIX_SNAPSHOT_APT),
+    # Both check containers (driver glibc runtime, matrix test image) install
+    # from the live noble archive: exactly their pinned hardened live apt
+    # lines are allowed. Each allowed line is stripped once, then any
+    # surviving apt-get update/install without -S ahead of the subcommand is
+    # an unpinned live operation -- options (-o ...) between apt-get and the
+    # subcommand do not satisfy the selector.
+    for label, text, allowed in (
+        ("driver", production, PRODUCTION_LIVE_APT),
+        ("matrix", normalized_matrix, MATRIX_LIVE_APT),
     ):
         remainder = text
         for line in allowed:
@@ -284,11 +274,6 @@ def check_container_pins(script, matrix):
                     f"{label} allowed live apt line is missing or duplicated: {line}"
                 )
             remainder = remainder.replace(line, "", 1)
-        for line in snapshot:
-            if remainder.count(line) != 1:
-                raise ValueError(
-                    f"{label} snapshot apt operation is missing or duplicated: {line}"
-                )
         for apt_match in re.finditer(
             r"\bapt-get\s+([^&;\n|]*?)\b(update|install)\b", remainder
         ):
@@ -391,10 +376,10 @@ pin_mutations = (
         matrix_source,
     ),
     (
-        "live matrix apt",
+        "unhardened matrix apt update",
         script_source,
         matrix_source.replace(
-            'apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=300 -o Acquire::https::Timeout=300 -S "$UBUNTU_APT_SNAPSHOT" update',
+            'apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=300 -o Acquire::https::Timeout=300 update',
             "apt-get update",
             1,
         ),
@@ -409,11 +394,11 @@ pin_mutations = (
         matrix_source,
     ),
     (
-        "snapshot matrix apt without retries",
+        "matrix apt install without retries",
         script_source,
         matrix_source.replace(
-            'apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=300 -o Acquire::https::Timeout=300 -S "$UBUNTU_APT_SNAPSHOT" update',
-            'apt-get -S "$UBUNTU_APT_SNAPSHOT" update',
+            'apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=300 -o Acquire::https::Timeout=300 install -y --no-install-recommends softhsm2',
+            'apt-get install -y --no-install-recommends softhsm2',
             1,
         ),
     ),
@@ -430,8 +415,8 @@ pin_mutations = (
         "added live matrix apt with options",
         script_source,
         matrix_source.replace(
-            'apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=300 -o Acquire::https::Timeout=300 -S "$UBUNTU_APT_SNAPSHOT" install -y --no-install-recommends softhsm2 \\\n',
-            'apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=300 -o Acquire::https::Timeout=300 -S "$UBUNTU_APT_SNAPSHOT" install -y --no-install-recommends softhsm2 \\\n    && apt-get -o Acquire::Retries=5 install -y --no-install-recommends curl \\\n',
+            'apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=300 -o Acquire::https::Timeout=300 install -y --no-install-recommends softhsm2 \\\n',
+            'apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=300 -o Acquire::https::Timeout=300 install -y --no-install-recommends softhsm2 \\\n    && apt-get -o Acquire::Retries=5 install -y --no-install-recommends curl \\\n',
             1,
         ),
     ),
@@ -492,11 +477,11 @@ pin_mutations = (
         matrix_source,
     ),
     (
-        "ca-certificates bootstrap removed from the matrix",
+        "matrix apt update removed",
         script_source,
         matrix_source.replace(
-            "    && apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=300 -o Acquire::https::Timeout=300 install -y --no-install-recommends ca-certificates \\\n",
-            "",
+            "RUN apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=300 -o Acquire::https::Timeout=300 update \\\n    && ",
+            "RUN ",
             1,
         ),
     ),

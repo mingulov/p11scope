@@ -658,3 +658,22 @@ fn plan_component_struct_mismatch_refuses() {
     );
     plan_refuses_with(&tree, "component_struct_mismatch");
 }
+
+#[test]
+fn plan_component_struct_absent_refuses() {
+    // Applied struct and constructor, but the owner holds no
+    // component struct at all.
+    let engine = "//! SPDX-License-Identifier: GPL-3.0-or-later\n//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>\npub struct Engine {\n    keep: u32,\n    trace: TraceState,\n}\nimpl Engine {\n    fn empty() -> Self {\n        Self {\n            keep: 0,\n            trace: TraceState {\n                ta: 1,\n                tb: 2,\n            },\n        }\n    }\n}\n";
+    let tree = fixture_tree(
+        "plan-struct-absent",
+        &[
+            (
+                "spec.toml",
+                &spec_text("trace", "TraceState", "src/engine/trace.rs", &["ta", "tb"]),
+            ),
+            ("src/engine.rs", engine),
+            ("src/engine/trace.rs", TRACE),
+        ],
+    );
+    plan_refuses_with(&tree, "component_struct_mismatch");
+}

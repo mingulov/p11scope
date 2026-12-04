@@ -55,10 +55,14 @@ use crate::ra_cfg::build_script_diff;
 pub struct MemoryFile {
     /// Virtual relative path (`src/lib.rs`, `outside.rs`, `parent.rs`).
     /// Module/`include!` joining is lexical over these, mirroring the
-    /// real layout; the same string is the display path in records.
+    /// real layout.
     pub path: String,
     /// The file text.
     pub text: String,
+    /// Display path override. Staged aliases (same content under a
+    /// probe path) display as the file they stand in for; `None`
+    /// displays `path`.
+    pub display: Option<PathBuf>,
 }
 
 /// One analyzed crate: its root file plus the crate handle.
@@ -507,7 +511,10 @@ pub fn load_memory(
         let id = FileId::from_raw(index as u32);
         let virtual_path = format!("/ra-mem/{}", file.path.trim_start_matches('/'));
         file_set.insert(id, VfsPath::new_virtual_path(virtual_path));
-        display.insert(id, PathBuf::from(&file.path));
+        match &file.display {
+            Some(display_path) => display.insert(id, display_path.clone()),
+            None => display.insert(id, PathBuf::from(&file.path)),
+        };
         ids.push(id);
     }
     let root_id = ids[root_index];
@@ -676,7 +683,7 @@ pub fn load_cargo(manifest: &Path) -> Result<RaInventory, ArchError> {
     let mut change = FileChange::default();
     change.set_roots(vec![SourceRoot::new_local(file_set)]);
     change.set_crate_graph(graph);
-    for (_, (id, text)) in &walked {
+    for (id, text) in walked.values() {
         change.change_file(*id, Some(text.clone()));
     }
     change.change_file(core_id, Some(STUB_CORE_SOURCE.to_owned()));
@@ -852,6 +859,7 @@ pub fn load_source_dir(dir: &Path, roots: &[&str]) -> Result<Option<DirLoad>, Ar
         files.push(MemoryFile {
             path: display_key(rel),
             text,
+            display: None,
         });
     }
     let inventory = load_memory(

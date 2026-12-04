@@ -42,6 +42,15 @@ documented designs, not workarounds):
 - There is intentionally no sysroot and no dependency source loading
   (see below); external names stay unresolved by design.
 
+Every load also links a stub `core` crate (`ra_tree::STUB_CORE_SOURCE`,
+mirroring rust-analyzer's own minicore regions). rust-analyzer
+resolves builtin macros through the prelude, so without any `core`
+`include!` stays an unresolved macro call and its content stays
+invisible; the stub declares the eager builtins (`include!` and
+friends) and re-exports them through every edition prelude, restoring
+exactly the names resolution needs — no types, no derives, no
+configuration. The stub is never walked for items.
+
 ## Configuration contract
 
 rust-analyzer evaluates `cfg` while resolving, so every load states

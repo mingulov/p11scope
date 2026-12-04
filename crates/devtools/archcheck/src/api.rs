@@ -124,6 +124,7 @@ fn load_crate(crate_root: &Path) -> Result<Loaded, ArchError> {
             &[MemoryFile {
                 path: name.clone(),
                 text,
+                display: None,
             }],
             &name,
             "single",
@@ -1009,14 +1010,14 @@ impl SidePass<'_, '_> {
             Some("self") => (module, &segments[1..]),
             Some("super") => {
                 let mut current = module;
-                let mut rest = &segments[..];
+                let mut rest = segments;
                 while rest.first().is_some_and(|first| first == "super") {
                     current = current.parent(db)?;
                     rest = &rest[1..];
                 }
                 (current, rest)
             }
-            _ => (module, &segments[..]),
+            _ => (module, segments),
         };
         if rest.is_empty() {
             // `use crate::*`, `use self::*`, `use super::*`: the base
@@ -1049,11 +1050,11 @@ impl SidePass<'_, '_> {
     /// target. Private homes never supplement: their imports are not
     /// public API under any path.
     fn emit_supplement(&mut self) {
-        if !self.lister.public_paths.contains(&self.home.to_vec()) {
+        if !self.lister.public_paths.contains(self.home) {
             return;
         }
         let db = self.lister.db();
-        let Some(module) = self.lister.modules.get(&self.home.to_vec()).copied() else {
+        let Some(module) = self.lister.modules.get(self.home).copied() else {
             return;
         };
         let declared: HashSet<ModuleDef> = module.declarations(db).into_iter().collect();

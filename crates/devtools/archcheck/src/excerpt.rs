@@ -172,33 +172,31 @@ fn collect_decls(
     edges: &mut Vec<Edge>,
 ) {
     for item in items {
-        match item {
-            syn::Item::Mod(decl) => {
-                let name = unescaped(&decl.ident.to_string());
-                if let Some((_, content)) = &decl.content {
-                    stack.push(name);
-                    collect_decls(content, rel, lines, stack, texts, edges);
-                    stack.pop();
-                    continue;
-                }
-                let path_attr = direct_path_value(decl);
-                if let Some(target) = resolve_decl_target(rel, &name, path_attr.as_deref(), texts) {
-                    // Insert before the `mod` keyword (after any outer
-                    // attributes): both positions attach the fixup to the
-                    // declaration.
-                    let start = decl.mod_token.span.start();
-                    let offset = span_offset(lines, start.line, start.column);
-                    let path_literal = path_literal_range(decl, lines);
-                    edges.push(Edge {
-                        source: rel.to_path_buf(),
-                        stack: stack.clone(),
-                        offset,
-                        path_literal,
-                        target,
-                    });
-                }
-            }
-            _ => {}
+        let syn::Item::Mod(decl) = item else {
+            continue;
+        };
+        let name = unescaped(&decl.ident.to_string());
+        if let Some((_, content)) = &decl.content {
+            stack.push(name);
+            collect_decls(content, rel, lines, stack, texts, edges);
+            stack.pop();
+            continue;
+        }
+        let path_attr = direct_path_value(decl);
+        if let Some(target) = resolve_decl_target(rel, &name, path_attr.as_deref(), texts) {
+            // Insert before the `mod` keyword (after any outer
+            // attributes): both positions attach the fixup to the
+            // declaration.
+            let start = decl.mod_token.span.start();
+            let offset = span_offset(lines, start.line, start.column);
+            let path_literal = path_literal_range(decl, lines);
+            edges.push(Edge {
+                source: rel.to_path_buf(),
+                stack: stack.clone(),
+                offset,
+                path_literal,
+                target,
+            });
         }
     }
 }
@@ -364,6 +362,13 @@ const STAGED_ROOT: &str = "__archcheck_root.rs";
 /// Files loaded through `#[path]` in the staged crate (every root and
 /// every edge target) own children from their own directory,
 /// `mod.rs`-like; the rest follow the file-stem rule.
+///
+/// rust-analyzer concatenates `#[path]` values and resolves `..` only
+/// in leading position, so a fixup that must back out of an inline
+/// stack cannot name its target directly. Those edges stage an alias:
+/// the target text also lives at the probe path, and the fixup names
+/// just the file name. Aliases display as the target relative path,
+/// so attribution is exact.
 fn stage_texts(
     ordered: &[PathBuf],
     texts: &BTreeMap<PathBuf, String>,
@@ -382,20 +387,43 @@ fn stage_texts(
     for edge in edges {
         path_loaded.insert(display_key(&edge.target));
     }
-    let mut by_source: BTreeMap<&PathBuf, Vec<&Edge>> = BTreeMap::new();
-    for edge in edges {
-        by_source.entry(&edge.source).or_default().push(edge);
+    // Alias assignment first: which edges need a probe-path alias, and
+    // where. An occupied probe path keeps the backing-out value (which
+    // rust-analyzer cannot resolve, matching its native behavior for
+    // such shapes) instead of aliasing over another file.
+    let mut occupied: BTreeSet<String> = keys.values().cloned().collect();
+    let mut aliases: BTreeMap<usize, String> = BTreeMap::new();
+    for (index, edge) in edges.iter().enumerate() {
+        let probe = probe_base(edge, &keys, &path_loaded);
+        let value = relative_key(&probe, &keys[&edge.target]);
+        if !needs_backout(&value) {
+            continue;
+        }
+        let alias = join_key(&probe, file_name_of(&keys[&edge.target]));
+        if occupied.insert(alias.clone()) {
+            aliases.insert(index, alias);
+        }
+    }
+    let mut by_source: BTreeMap<&PathBuf, Vec<(usize, &Edge)>> = BTreeMap::new();
+    for (index, edge) in edges.iter().enumerate() {
+        by_source.entry(&edge.source).or_default().push((index, edge));
     }
     for (source, mut file_edges) in by_source {
-        file_edges.sort_by_key(|edge| std::cmp::Reverse(edge.offset));
+        file_edges.sort_by_key(|(_, edge)| std::cmp::Reverse(edge.offset));
         let text = staged.get_mut(source).ok_or_else(|| {
             ArchError::Usage(format!(
                 "excerpt: edge source vanished: {}",
                 source.display()
             ))
         })?;
-        for edge in file_edges {
-            let fixed = fixup_value(edge, &keys, &path_loaded);
+        for (index, edge) in file_edges {
+            let fixed = match aliases.get(&index) {
+                Some(_) => file_name_of(&keys[&edge.target]).to_owned(),
+                None => {
+                    let probe = probe_base(edge, &keys, &path_loaded);
+                    relative_key(&probe, &keys[&edge.target])
+                }
+            };
             if let Some((start, end)) = edge.path_literal {
                 text.replace_range(start..end, &format!("\"{fixed}\""));
             } else {
@@ -408,8 +436,21 @@ fn stage_texts(
         .map(|rel| MemoryFile {
             path: display_key(rel),
             text: staged.get(rel).cloned().unwrap_or_default(),
+            display: None,
         })
         .collect();
+    let mut alias_files: Vec<(&String, &PathBuf)> = aliases
+        .iter()
+        .map(|(index, alias)| (alias, &edges[*index].target))
+        .collect();
+    alias_files.sort();
+    for (alias, target) in alias_files {
+        files.push(MemoryFile {
+            path: alias.clone(),
+            text: staged.get(target).cloned().unwrap_or_default(),
+            display: Some(target.clone()),
+        });
+    }
     let mut root_text = String::new();
     for (index, rel) in roots.iter().enumerate() {
         // The synthesized root sits at the top of the virtual tree, so
@@ -424,6 +465,7 @@ fn stage_texts(
     files.push(MemoryFile {
         path: STAGED_ROOT.to_owned(),
         text: root_text,
+        display: None,
     });
     Ok(Staged {
         files,
@@ -431,15 +473,15 @@ fn stage_texts(
     })
 }
 
-/// The staged `#[path]` value for one edge: the target key relative to
-/// rust-analyzer's probe base for the declaration.
-fn fixup_value(
+/// rust-analyzer's probe base for an edge's declaration: the containing
+/// file's directory at file top level, else the ownership directory
+/// extended by the inline stack.
+fn probe_base(
     edge: &Edge,
     keys: &BTreeMap<&PathBuf, String>,
     path_loaded: &BTreeSet<String>,
 ) -> String {
     let source = &keys[&edge.source];
-    let target = &keys[&edge.target];
     let mut base = if edge.stack.is_empty() {
         parent_key(source)
     } else {
@@ -448,7 +490,13 @@ fn fixup_value(
     for frame in &edge.stack {
         base = join_key(&base, frame);
     }
-    relative_key(&base, target)
+    base
+}
+
+/// True when a fixup value backs out (`..` segments), which
+/// rust-analyzer cannot resolve past a probe base.
+fn needs_backout(value: &str) -> bool {
+    value.split('/').any(|segment| segment == "..")
 }
 
 /// Parent directory key (`""` at the top).

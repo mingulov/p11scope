@@ -29286,6 +29286,7 @@ fn script_dirs() -> Vec<String> {
             "demo",
             "dev",
             "fixtures",
+            "lib",
             "matrix",
             "native",
             "provider-matrix"
@@ -29312,6 +29313,7 @@ fn every_admitted_script_directory_is_scanned() {
             "scripts/ci",
             "scripts/demo",
             "scripts/dev",
+            "scripts/lib",
             "scripts/matrix",
             "scripts/native",
             "scripts/provider-matrix"

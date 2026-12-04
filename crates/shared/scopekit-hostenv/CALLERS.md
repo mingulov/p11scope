@@ -298,7 +298,7 @@ code in nine serving shapes only, each pinned by a differential test:
 | `src/userns.rs:94` `src/userns.rs:97` `src/userns.rs:98` `src/userns.rs:99` `src/userns.rs:100` `classify` decision arms | verdict from read/parse outcome | PORTED (`userns::classify_outcome`; escaper stays app-side, passed in) |
 | `src/userns.rs:91` `classify` signature | composer over read + procfs parse + ported decision | SHAPE (composer until wave 3; parse re-points to procfs, decision calls the crate) |
 | `src/userns.rs:117` `src/userns.rs:118` `read_own_userns_link` | reads `/proc/self/ns/user` | PORTED (`userns::read_own_userns_link`) |
-| `src/userns.rs:123` `src/userns.rs:124` `src/userns.rs:125` `observer` | the process singleton | SHAPE (moves at wave 3 step 0 with the procfs edge; caching policy app-side per review) |
+| `src/userns.rs:123` `src/userns.rs:124` `src/userns.rs:125` `observer` | the process singleton | SHAPE (singleton + cache move at wave 3 step 0 with the procfs edge; app-side only until then) |
 | `src/userns.rs:130` `in_init_user_ns` | `Option<bool>` query (one-line body delegates to the singleton) | SHAPE (moves with the singleton at wave 3 step 0) |
 | `src/userns.rs:29` `src/userns.rs:37` `src/userns.rs:43` `CAUSE_CODE`, `CAUSE_LINE`, `NEXT_STEP` | the cause vocabulary | STAYS (message text; moves app-side with the cause vocabulary when `src/userns.rs` is replaced whole) |
 | `src/uretprobe_hazard.rs:142` `src/uretprobe_hazard.rs:144` | `parse_user_ns_link` on the thread-self link | OUT (procfs serves the parse at switch-over) |

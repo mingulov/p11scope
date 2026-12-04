@@ -375,3 +375,263 @@ fn plan_guard_opaque_clean_ok() {
         serde_json::to_string_pretty(&report.records).expect("json")
     );
 }
+
+fn plan_refuses_with(tree: &std::path::Path, kind: &str) {
+    let report =
+        p11scope_regroup::plan::plan(&tree.join("spec.toml"), tree, &[]).expect("plan runs");
+    assert!(!report.ok, "want refusal");
+    assert!(
+        report.records.iter().any(|record| record.kind == kind),
+        "want kind {kind:?}: {}",
+        serde_json::to_string_pretty(&report.records).expect("json")
+    );
+}
+
+#[test]
+fn plan_field_missing_refuses() {
+    let tree = fixture_tree(
+        "plan-field-missing",
+        &[
+            (
+                "spec.toml",
+                &spec_text("trace", "TraceState", "src/engine/trace.rs", &["ta", "ghost"]),
+            ),
+            ("src/engine.rs", ENGINE),
+            ("src/engine/trace.rs", TRACE),
+        ],
+    );
+    plan_refuses_with(&tree, "field_missing");
+}
+
+#[test]
+fn plan_name_clash_struct_refuses() {
+    // The owner already holds a different `TraceState`.
+    let owner = format!("{TRACE}\npub(super) struct TraceState {{\n    pub(super) zz: u32,\n}}\n");
+    let tree = fixture_tree(
+        "plan-name-clash",
+        &[
+            (
+                "spec.toml",
+                &spec_text("trace", "TraceState", "src/engine/trace.rs", &["ta", "tb"]),
+            ),
+            ("src/engine.rs", ENGINE),
+            ("src/engine/trace.rs", &owner),
+        ],
+    );
+    plan_refuses_with(&tree, "name_clash");
+}
+
+#[test]
+fn plan_component_field_present_refuses() {
+    // A pristine struct already holding `trace` (not a regroup:
+    // no component struct) is a clash, never reused.
+    let engine = ENGINE.replacen("    keep: u32,\n", "    keep: u32,\n    trace: u32,\n", 1);
+    let tree = fixture_tree(
+        "plan-field-present",
+        &[
+            (
+                "spec.toml",
+                &spec_text("trace", "TraceState", "src/engine/trace.rs", &["ta", "tb"]),
+            ),
+            ("src/engine.rs", &engine),
+            ("src/engine/trace.rs", TRACE),
+        ],
+    );
+    plan_refuses_with(&tree, "name_clash");
+}
+
+#[test]
+fn plan_ctor_entry_missing_refuses() {
+    let engine = ENGINE.replacen("            ta: 1,\n", "", 1);
+    let tree = fixture_tree(
+        "plan-ctor-entry-missing",
+        &[
+            (
+                "spec.toml",
+                &spec_text("trace", "TraceState", "src/engine/trace.rs", &["ta", "tb"]),
+            ),
+            ("src/engine.rs", &engine),
+            ("src/engine/trace.rs", TRACE),
+        ],
+    );
+    plan_refuses_with(&tree, "ctor_entry_missing");
+}
+
+#[test]
+fn plan_struct_not_found_refuses() {
+    let tree = fixture_tree(
+        "plan-struct-notfound",
+        &[
+            (
+                "spec.toml",
+                &spec_text("trace", "TraceState", "src/engine/trace.rs", &["ta", "tb"]),
+            ),
+            ("src/engine.rs", TRACE),
+            ("src/engine/trace.rs", TRACE),
+        ],
+    );
+    plan_refuses_with(&tree, "struct_shape");
+}
+
+#[test]
+fn plan_struct_ambiguous_refuses() {
+    let engine = format!("{ENGINE}\npub struct Engine {{\n    other: u32,\n}}\n");
+    let tree = fixture_tree(
+        "plan-struct-ambiguous",
+        &[
+            (
+                "spec.toml",
+                &spec_text("trace", "TraceState", "src/engine/trace.rs", &["ta", "tb"]),
+            ),
+            ("src/engine.rs", &engine),
+            ("src/engine/trace.rs", TRACE),
+        ],
+    );
+    plan_refuses_with(&tree, "struct_shape");
+}
+
+#[test]
+fn plan_ctor_not_found_refuses() {
+    let engine = ENGINE.replacen("fn empty()", "fn empty2()", 1);
+    let tree = fixture_tree(
+        "plan-ctor-notfound",
+        &[
+            (
+                "spec.toml",
+                &spec_text("trace", "TraceState", "src/engine/trace.rs", &["ta", "tb"]),
+            ),
+            ("src/engine.rs", &engine),
+            ("src/engine/trace.rs", TRACE),
+        ],
+    );
+    plan_refuses_with(&tree, "ctor_shape");
+}
+
+#[test]
+fn plan_ctor_not_literal_refuses() {
+    let engine = ENGINE.replacen(
+        "    fn empty() -> Self {\n        Self {",
+        "    fn empty() -> Self {\n        let k = 0;\n        Self {",
+        1,
+    );
+    let tree = fixture_tree(
+        "plan-ctor-notliteral",
+        &[
+            (
+                "spec.toml",
+                &spec_text("trace", "TraceState", "src/engine/trace.rs", &["ta", "tb"]),
+            ),
+            ("src/engine.rs", &engine),
+            ("src/engine/trace.rs", TRACE),
+        ],
+    );
+    plan_refuses_with(&tree, "ctor_shape");
+}
+
+#[test]
+fn plan_owner_missing_refuses() {
+    let tree = fixture_tree(
+        "plan-owner-missing",
+        &[
+            (
+                "spec.toml",
+                &spec_text("trace", "TraceState", "src/engine/nope.rs", &["ta", "tb"]),
+            ),
+            ("src/engine.rs", ENGINE),
+            ("src/engine/trace.rs", TRACE),
+        ],
+    );
+    plan_refuses_with(&tree, "owner_missing");
+}
+
+#[test]
+fn plan_owner_not_child_refuses() {
+    let tree = fixture_tree(
+        "plan-owner-foreign",
+        &[
+            (
+                "spec.toml",
+                &spec_text("trace", "TraceState", "src/other.rs", &["ta", "tb"]),
+            ),
+            ("src/engine.rs", ENGINE),
+            ("src/engine/trace.rs", TRACE),
+            ("src/other.rs", TRACE),
+        ],
+    );
+    plan_refuses_with(&tree, "owner_not_child");
+}
+
+#[test]
+fn plan_partial_state_refuses() {
+    // Struct regrouped, constructor still flat.
+    let engine = "//! SPDX-License-Identifier: GPL-3.0-or-later\n//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>\npub struct Engine {\n    keep: u32,\n    trace: TraceState,\n}\nimpl Engine {\n    fn empty() -> Self {\n        Self {\n            keep: 0,\n            ta: 1,\n            tb: 2,\n        }\n    }\n}\n\npub(super) struct TraceState {\n    pub(super) ta: u32,\n    pub(super) tb: u32,\n}\n";
+    let tree = fixture_tree(
+        "plan-partial",
+        &[
+            (
+                "spec.toml",
+                &spec_text("trace", "TraceState", "src/engine.rs", &["ta", "tb"]),
+            ),
+            ("src/engine.rs", engine),
+        ],
+    );
+    plan_refuses_with(&tree, "partial_state");
+}
+
+#[test]
+fn plan_struct_packed_refuses() {
+    let engine = ENGINE.replacen("    keep: u32,\n    ta: u32,\n", "    keep: u32, ta: u32,\n", 1);
+    let tree = fixture_tree(
+        "plan-struct-packed",
+        &[
+            (
+                "spec.toml",
+                &spec_text("trace", "TraceState", "src/engine/trace.rs", &["ta", "tb"]),
+            ),
+            ("src/engine.rs", &engine),
+            ("src/engine/trace.rs", TRACE),
+        ],
+    );
+    plan_refuses_with(&tree, "struct_packed");
+}
+
+#[test]
+fn plan_ctor_packed_refuses() {
+    let engine = ENGINE.replacen(
+        "            keep: 0,\n            ta: 1,\n",
+        "            keep: 0, ta: 1,\n",
+        1,
+    );
+    let tree = fixture_tree(
+        "plan-ctor-packed",
+        &[
+            (
+                "spec.toml",
+                &spec_text("trace", "TraceState", "src/engine/trace.rs", &["ta", "tb"]),
+            ),
+            ("src/engine.rs", &engine),
+            ("src/engine/trace.rs", TRACE),
+        ],
+    );
+    plan_refuses_with(&tree, "ctor_packed");
+}
+
+#[test]
+fn plan_component_struct_mismatch_refuses() {
+    // Applied struct and constructor, but the component struct
+    // holds the wrong fields.
+    let engine = "//! SPDX-License-Identifier: GPL-3.0-or-later\n//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>\npub struct Engine {\n    keep: u32,\n    trace: TraceState,\n}\nimpl Engine {\n    fn empty() -> Self {\n        Self {\n            keep: 0,\n            trace: TraceState {\n                ta: 1,\n                tb: 2,\n            },\n        }\n    }\n}\n";
+    let owner = "//! SPDX-License-Identifier: GPL-3.0-or-later\n//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>\npub(super) struct TraceState {\n    pub(super) ta: u32,\n    pub(super) xx: u32,\n}\n";
+    let tree = fixture_tree(
+        "plan-struct-mismatch",
+        &[
+            (
+                "spec.toml",
+                &spec_text("trace", "TraceState", "src/engine/trace.rs", &["ta", "tb"]),
+            ),
+            ("src/engine.rs", engine),
+            ("src/engine/trace.rs", owner),
+        ],
+    );
+    plan_refuses_with(&tree, "component_struct_mismatch");
+}

@@ -59,10 +59,16 @@ use crate::process::ProcessViewId;
 /// `next` is the next fresh ID to mint; `retired` is the free list of
 /// retired IDs in release order; `held` holds the retired IDs the free
 /// list cannot hand out because a committed row still names them;
-/// `named` holds every view a committed row currently names; `ceiling`
-/// is the admission ceiling (`--max-scan-pids`). Initial state mirrors
-/// `Engine::empty`: `next` starts at 0, the free list and both sets
-/// start empty.
+/// `named` holds every view a committed row currently names. Initial
+/// state mirrors `Engine::empty`: `next` starts at 0, the free list and
+/// both sets start empty.
+///
+/// The admission ceiling (`--max-scan-pids`) is deliberately not a
+/// fifth field: it belongs to the turnover component, and discovery
+/// reassigns it after construction, so a stored copy would go stale.
+/// Every call that enforces it (`mint`, `allocate`, `retain`) takes the
+/// current value as an argument instead, read once per call exactly
+/// like the old code reads `self.max_scan_pids`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ViewIdAllocator {
     /// Next fresh ID to mint (was `Engine::next_view_id`).
@@ -76,9 +82,6 @@ pub(crate) struct ViewIdAllocator {
     /// Every view a committed row currently names (was
     /// `Engine::named_view_ids`).
     pub(super) named: BTreeSet<u32>,
-    /// Admission ceiling: minting and retaining refuse at or past it
-    /// (the `Engine::max_scan_pids` bound for this purpose).
-    pub(super) ceiling: usize,
 }
 
 /// Proof that a retired ID passed the holdback check.
@@ -97,26 +100,25 @@ impl RetiredId {
 }
 
 impl ViewIdAllocator {
-    /// Empty allocator under `ceiling`, like a fresh `Engine::empty`.
-    pub(crate) fn new(ceiling: usize) -> Self {
+    /// Empty allocator, like the ID state of a fresh `Engine::empty`.
+    pub(crate) fn new() -> Self {
         Self {
             next: 0,
             retired: Vec::new(),
             held: BTreeSet::new(),
             named: BTreeSet::new(),
-            ceiling,
         }
     }
 
     /// Mint one fresh ID past every retired one.
     ///
     /// This is the mint tail of `allocate_view_id_inner`
-    /// (`engine.rs:18737-18746`): at or past the ceiling it refuses
+    /// (`engine.rs:18737-18746`): at or past `ceiling` it refuses
     /// with the same text, and the ID space ends with the same text;
-    /// a refusal burns nothing.
-    pub(crate) fn mint(&mut self) -> Result<ProcessViewId> {
-        if self.next as usize >= self.ceiling {
-            let ceiling = self.ceiling;
+    /// a refusal burns nothing. The caller passes the current
+    /// `--max-scan-pids` value at each call.
+    pub(crate) fn mint(&mut self, ceiling: usize) -> Result<ProcessViewId> {
+        if self.next as usize >= ceiling {
             bail!("capture process-view capacity {ceiling} is exhausted");
         }
         let id = ProcessViewId(self.next);
@@ -165,12 +167,13 @@ impl ViewIdAllocator {
     /// This is the plain path of `allocate_view_id_inner`
     /// (`engine.rs:18705-18747`): with every free ID held it falls
     /// through to minting exactly as on exhaustion. The inventory
-    /// branch stays on `Engine`.
-    pub(crate) fn allocate(&mut self) -> Result<ProcessViewId> {
+    /// branch stays on `Engine`. The caller passes the current
+    /// `--max-scan-pids` value at each call.
+    pub(crate) fn allocate(&mut self, ceiling: usize) -> Result<ProcessViewId> {
         if let Some(token) = self.next_reusable() {
             return Ok(self.reuse(token));
         }
-        self.mint()
+        self.mint(ceiling)
     }
 
     /// Retire an ID onto the free list with its holdback verdict.
@@ -195,13 +198,13 @@ impl ViewIdAllocator {
     /// Advance the mint floor past a retained ID.
     ///
     /// This is the plain path of `retain_view_id`
-    /// (`engine.rs:18872-18885`): at or past the ceiling it refuses
+    /// (`engine.rs:18872-18885`): at or past `ceiling` it refuses
     /// with the same text, the floor only ever advances, and the ID
     /// space ends with the same text. The inventory branch stays on
-    /// `Engine`.
-    pub(crate) fn retain(&mut self, id: ProcessViewId) -> Result<()> {
-        if id.0 as usize >= self.ceiling {
-            let ceiling = self.ceiling;
+    /// `Engine`. The caller passes the current `--max-scan-pids` value
+    /// at each call.
+    pub(crate) fn retain(&mut self, id: ProcessViewId, ceiling: usize) -> Result<()> {
+        if id.0 as usize >= ceiling {
             bail!("capture process-view capacity {ceiling} is exhausted");
         }
         let next =
@@ -249,11 +252,11 @@ mod tests {
             MAX_SCAN_PIDS, 1024,
             "the refusal text below pins this bound"
         );
-        let mut alloc = ViewIdAllocator::new(MAX_SCAN_PIDS);
-        assert_eq!(alloc.allocate().unwrap(), ProcessViewId(0));
-        assert_eq!(alloc.allocate().unwrap(), ProcessViewId(1));
+        let mut alloc = ViewIdAllocator::new();
+        assert_eq!(alloc.allocate(MAX_SCAN_PIDS).unwrap(), ProcessViewId(0));
+        assert_eq!(alloc.allocate(MAX_SCAN_PIDS).unwrap(), ProcessViewId(1));
         alloc.next = MAX_SCAN_PIDS as u32;
-        let error = alloc.allocate().unwrap_err();
+        let error = alloc.allocate(MAX_SCAN_PIDS).unwrap_err();
         assert_eq!(
             error.to_string(),
             "capture process-view capacity 1024 is exhausted"
@@ -266,14 +269,14 @@ mod tests {
     /// into the next admission, and the pool is empty after.
     #[test]
     fn twin_retired_reuse_at_capacity() {
-        let mut alloc = ViewIdAllocator::new(MAX_SCAN_PIDS);
+        let mut alloc = ViewIdAllocator::new();
         alloc.next = MAX_SCAN_PIDS as u32;
-        assert!(alloc.allocate().is_err());
+        assert!(alloc.allocate(MAX_SCAN_PIDS).is_err());
         // `Engine::empty` has no modules, so the old release takes the
         // modules-empty path and holds nothing: the named set stays empty.
         let _token = alloc.retire_checked(ProcessViewId(7));
-        assert_eq!(alloc.allocate().unwrap(), ProcessViewId(7));
-        assert!(alloc.allocate().is_err());
+        assert_eq!(alloc.allocate(MAX_SCAN_PIDS).unwrap(), ProcessViewId(7));
+        assert!(alloc.allocate(MAX_SCAN_PIDS).is_err());
     }
 
     /// Twin of `release_view_id_double_release_is_a_silent_noop`
@@ -281,19 +284,19 @@ mod tests {
     /// so it is reused exactly once and the sequence stays consistent.
     #[test]
     fn twin_double_release_is_silent_noop() {
-        let mut alloc = ViewIdAllocator::new(MAX_SCAN_PIDS);
-        let first = alloc.allocate().unwrap();
-        let second = alloc.allocate().unwrap();
+        let mut alloc = ViewIdAllocator::new();
+        let first = alloc.allocate(MAX_SCAN_PIDS).unwrap();
+        let second = alloc.allocate(MAX_SCAN_PIDS).unwrap();
         assert_eq!((first, second), (ProcessViewId(0), ProcessViewId(1)));
         alloc.retire_checked(first);
         alloc.retire_checked(first);
         assert_eq!(
-            alloc.allocate().unwrap(),
+            alloc.allocate(MAX_SCAN_PIDS).unwrap(),
             first,
             "the released ID is reused exactly once"
         );
         assert_eq!(
-            alloc.allocate().unwrap(),
+            alloc.allocate(MAX_SCAN_PIDS).unwrap(),
             ProcessViewId(2),
             "no duplicate retired entry mints the ID to a second live view"
         );
@@ -305,26 +308,34 @@ mod tests {
     /// released ID value, not just a count.
     #[test]
     fn twin_reuse_end_to_end_values() {
-        let mut alloc = ViewIdAllocator::new(MAX_SCAN_PIDS);
-        let first = alloc.allocate().unwrap();
-        alloc.retain(first).unwrap();
-        let second = alloc.allocate().unwrap();
-        alloc.retain(second).unwrap();
+        let mut alloc = ViewIdAllocator::new();
+        let first = alloc.allocate(MAX_SCAN_PIDS).unwrap();
+        alloc.retain(first, MAX_SCAN_PIDS).unwrap();
+        let second = alloc.allocate(MAX_SCAN_PIDS).unwrap();
+        alloc.retain(second, MAX_SCAN_PIDS).unwrap();
         assert_eq!((first, second), (ProcessViewId(0), ProcessViewId(1)));
         alloc.retire_checked(first);
-        assert_eq!(alloc.allocate().unwrap(), first);
+        assert_eq!(alloc.allocate(MAX_SCAN_PIDS).unwrap(), first);
     }
 
     /// Twin of `view_id_ceiling_follows_max_scan_pids`
-    /// (`engine_tests.rs:48611`): the ceiling is read live, so lowering
-    /// it below the floor refuses the next mint.
+    /// (`engine_tests.rs:48611`): the ceiling is read live at each call
+    /// from the caller's argument — the same allocator admits under one
+    /// cap and refuses under a lowered one, with no stored copy to go
+    /// stale. This is the path the switch uses: the `Engine` forwarder
+    /// passes the current `max_scan_pids` at each call.
     #[test]
     fn twin_ceiling_follows_max_scan_pids() {
-        let mut alloc = ViewIdAllocator::new(300);
+        let mut alloc = ViewIdAllocator::new();
         alloc.next = 256;
-        assert!(alloc.allocate().is_ok());
-        alloc.ceiling = 256;
-        assert!(alloc.allocate().is_err());
+        assert!(alloc.allocate(300).is_ok());
+        assert!(alloc.allocate(256).is_err());
+        // Retaining follows the same per-call ceiling.
+        let mut alloc = ViewIdAllocator::new();
+        alloc.retain(ProcessViewId(9), 300).unwrap();
+        assert_eq!(alloc.next, 10);
+        assert!(alloc.retain(ProcessViewId(10), 10).is_err());
+        assert!(alloc.retain(ProcessViewId(9), 11).is_ok());
     }
 
     /// Twin of `retain_view_id_advances_the_floor_and_names_the_ceiling`
@@ -332,11 +343,11 @@ mod tests {
     /// and the ceiling refusal names the effective value byte-exactly.
     #[test]
     fn twin_retain_advances_floor_and_names_ceiling() {
-        let mut alloc = ViewIdAllocator::new(2);
-        alloc.retain(ProcessViewId(1)).unwrap();
+        let mut alloc = ViewIdAllocator::new();
+        alloc.retain(ProcessViewId(1), 2).unwrap();
         assert_eq!(alloc.next, 2);
-        assert!(alloc.allocate().is_err());
-        let error = alloc.retain(ProcessViewId(2)).unwrap_err();
+        assert!(alloc.allocate(2).is_err());
+        let error = alloc.retain(ProcessViewId(2), 2).unwrap_err();
         assert_eq!(
             error.to_string(),
             "capture process-view capacity 2 is exhausted"
@@ -353,22 +364,24 @@ mod tests {
     fn twin_id_space_overflow_refuses_without_burn() {
         #[cfg(target_pointer_width = "64")]
         {
-            let mut alloc = ViewIdAllocator::new(usize::MAX);
+            let mut alloc = ViewIdAllocator::new();
             alloc.next = u32::MAX;
-            let error = alloc.allocate().unwrap_err();
+            let error = alloc.allocate(usize::MAX).unwrap_err();
             assert_eq!(error.to_string(), "process view ID space exhausted");
             assert_eq!(alloc.next, u32::MAX);
-            let error = alloc.retain(ProcessViewId(u32::MAX)).unwrap_err();
+            let error = alloc
+                .retain(ProcessViewId(u32::MAX), usize::MAX)
+                .unwrap_err();
             assert_eq!(error.to_string(), "process view ID space exhausted");
             // The top ID itself never mints: the increment fails
             // before the handout, so the refusal names the space end
             // and the floor stays put.
-            let mut alloc = ViewIdAllocator::new(usize::MAX);
+            let mut alloc = ViewIdAllocator::new();
             alloc.next = u32::MAX - 1;
-            assert_eq!(alloc.mint().unwrap(), ProcessViewId(u32::MAX - 1));
+            assert_eq!(alloc.mint(usize::MAX).unwrap(), ProcessViewId(u32::MAX - 1));
             assert_eq!(alloc.next, u32::MAX);
             assert_eq!(
-                alloc.mint().unwrap_err().to_string(),
+                alloc.mint(usize::MAX).unwrap_err().to_string(),
                 "process view ID space exhausted"
             );
             assert_eq!(alloc.next, u32::MAX);
@@ -387,7 +400,7 @@ mod tests {
         const MO_L: u32 = 91;
         const CARRIED: u32 = u32::MAX - 2;
         let view_r = ProcessViewId(MO_R);
-        let mut alloc = ViewIdAllocator::new(MAX_SCAN_PIDS);
+        let mut alloc = ViewIdAllocator::new();
         alloc.next = 100;
         alloc.refresh(BTreeSet::from([MO_R, MO_L]));
         // R exits while its row still names it: the release holds the ID.
@@ -395,7 +408,7 @@ mod tests {
         assert_eq!(alloc.held_count(), 1, "a named release holds its ID");
         // While the ID is held, allocation mints past it.
         assert_eq!(
-            alloc.allocate().unwrap(),
+            alloc.allocate(MAX_SCAN_PIDS).unwrap(),
             ProcessViewId(100),
             "allocation skips the held ID"
         );
@@ -419,7 +432,7 @@ mod tests {
         );
         // The freed ID recycles into a rowless view, which exits at once.
         assert_eq!(
-            alloc.allocate().unwrap(),
+            alloc.allocate(MAX_SCAN_PIDS).unwrap(),
             view_r,
             "the freed ID recycles first"
         );
@@ -430,7 +443,7 @@ mod tests {
         );
         assert_eq!(alloc.held_count(), 0, "a rowless release holds nothing");
         assert_eq!(
-            alloc.allocate().unwrap(),
+            alloc.allocate(MAX_SCAN_PIDS).unwrap(),
             view_r,
             "the rowless release recycles at once, with no commit between"
         );
@@ -442,13 +455,13 @@ mod tests {
     /// one ID at a time.
     #[test]
     fn twin_reuse_is_last_in_first_out() {
-        let mut alloc = ViewIdAllocator::new(MAX_SCAN_PIDS);
+        let mut alloc = ViewIdAllocator::new();
         for id in [5, 6, 7] {
             alloc.retire_checked(ProcessViewId(id));
         }
-        assert_eq!(alloc.allocate().unwrap(), ProcessViewId(7));
-        assert_eq!(alloc.allocate().unwrap(), ProcessViewId(6));
-        assert_eq!(alloc.allocate().unwrap(), ProcessViewId(5));
+        assert_eq!(alloc.allocate(MAX_SCAN_PIDS).unwrap(), ProcessViewId(7));
+        assert_eq!(alloc.allocate(MAX_SCAN_PIDS).unwrap(), ProcessViewId(6));
+        assert_eq!(alloc.allocate(MAX_SCAN_PIDS).unwrap(), ProcessViewId(5));
         assert!(alloc.retired.is_empty());
     }
 
@@ -458,22 +471,22 @@ mod tests {
     /// row retires.
     #[test]
     fn twin_reuse_skips_held_and_keeps_order() {
-        let mut alloc = ViewIdAllocator::new(MAX_SCAN_PIDS);
+        let mut alloc = ViewIdAllocator::new();
         for id in [5, 6, 7] {
             alloc.retire_checked(ProcessViewId(id));
         }
         alloc.refresh(BTreeSet::from([6]));
-        assert_eq!(alloc.allocate().unwrap(), ProcessViewId(7));
-        assert_eq!(alloc.allocate().unwrap(), ProcessViewId(5));
+        assert_eq!(alloc.allocate(MAX_SCAN_PIDS).unwrap(), ProcessViewId(7));
+        assert_eq!(alloc.allocate(MAX_SCAN_PIDS).unwrap(), ProcessViewId(5));
         assert_eq!(alloc.retired, vec![6], "the held ID waits on the free list");
         assert_eq!(
-            alloc.allocate().unwrap(),
+            alloc.allocate(MAX_SCAN_PIDS).unwrap(),
             ProcessViewId(0),
             "with every free ID held, allocation mints"
         );
         alloc.refresh(BTreeSet::new());
         assert_eq!(
-            alloc.allocate().unwrap(),
+            alloc.allocate(MAX_SCAN_PIDS).unwrap(),
             ProcessViewId(6),
             "the freed ID becomes available on its own"
         );
@@ -483,7 +496,7 @@ mod tests {
     /// exactly the handed ID and reports none when the list is empty.
     #[test]
     fn twin_peek_then_handout_removes_only_handed_id() {
-        let mut alloc = ViewIdAllocator::new(MAX_SCAN_PIDS);
+        let mut alloc = ViewIdAllocator::new();
         alloc.retire_checked(ProcessViewId(5));
         alloc.retire_checked(ProcessViewId(6));
         let token = alloc.next_reusable().unwrap();
@@ -503,7 +516,7 @@ mod tests {
     #[test]
     #[should_panic(expected = "reuse hands out an ID the free list holds")]
     fn reuse_without_a_listed_id_panics_in_debug() {
-        let mut alloc = ViewIdAllocator::new(MAX_SCAN_PIDS);
+        let mut alloc = ViewIdAllocator::new();
         alloc.retire_checked(ProcessViewId(5));
         let first = alloc.next_reusable().unwrap();
         let second = alloc.next_reusable().unwrap();
@@ -516,26 +529,26 @@ mod tests {
     /// runs before the ceiling check.
     #[test]
     fn twin_zero_ceiling_refuses_mint_but_recycles() {
-        let mut alloc = ViewIdAllocator::new(0);
+        let mut alloc = ViewIdAllocator::new();
         assert_eq!(
-            alloc.allocate().unwrap_err().to_string(),
+            alloc.allocate(0).unwrap_err().to_string(),
             "capture process-view capacity 0 is exhausted"
         );
         assert_eq!(
-            alloc.retain(ProcessViewId(0)).unwrap_err().to_string(),
+            alloc.retain(ProcessViewId(0), 0).unwrap_err().to_string(),
             "capture process-view capacity 0 is exhausted"
         );
         alloc.retire_checked(ProcessViewId(9));
-        assert_eq!(alloc.allocate().unwrap(), ProcessViewId(9));
+        assert_eq!(alloc.allocate(0).unwrap(), ProcessViewId(9));
     }
 
     /// Generated edge case: the retain floor only ever advances.
     #[test]
     fn twin_retain_never_moves_floor_backwards() {
-        let mut alloc = ViewIdAllocator::new(MAX_SCAN_PIDS);
-        alloc.retain(ProcessViewId(5)).unwrap();
+        let mut alloc = ViewIdAllocator::new();
+        alloc.retain(ProcessViewId(5), MAX_SCAN_PIDS).unwrap();
         assert_eq!(alloc.next, 6);
-        alloc.retain(ProcessViewId(2)).unwrap();
+        alloc.retain(ProcessViewId(2), MAX_SCAN_PIDS).unwrap();
         assert_eq!(alloc.next, 6, "the floor only advances");
     }
 
@@ -543,13 +556,36 @@ mod tests {
     /// below it succeeds once and the next admission refuses.
     #[test]
     fn twin_mint_boundary_is_exclusive() {
-        let mut alloc = ViewIdAllocator::new(4);
+        let mut alloc = ViewIdAllocator::new();
         alloc.next = 3;
-        assert_eq!(alloc.mint().unwrap(), ProcessViewId(3));
+        assert_eq!(alloc.mint(4).unwrap(), ProcessViewId(3));
         assert_eq!(
-            alloc.allocate().unwrap_err().to_string(),
+            alloc.allocate(4).unwrap_err().to_string(),
             "capture process-view capacity 4 is exhausted"
         );
+    }
+
+    /// The ceiling lives entirely outside the allocator: the same
+    /// instance refuses, admits and retains under whatever cap the
+    /// caller passes at each call, so no stored copy can go stale when
+    /// discovery reassigns `--max-scan-pids` after construction.
+    #[test]
+    fn twin_ceiling_is_read_per_call_not_stored() {
+        let mut alloc = ViewIdAllocator::new();
+        alloc.next = 5;
+        assert_eq!(
+            alloc.allocate(4).unwrap_err().to_string(),
+            "capture process-view capacity 4 is exhausted"
+        );
+        assert_eq!(alloc.next, 5, "a refused mint burns nothing");
+        assert_eq!(alloc.allocate(6).unwrap(), ProcessViewId(5));
+        assert_eq!(
+            alloc.retain(ProcessViewId(9), 9).unwrap_err().to_string(),
+            "capture process-view capacity 9 is exhausted"
+        );
+        alloc.retain(ProcessViewId(7), 10).unwrap();
+        assert_eq!(alloc.next, 8);
+        assert_eq!(alloc.allocate(10).unwrap(), ProcessViewId(8));
     }
 
     /// The caller inventory is exact: the committed grep script's output

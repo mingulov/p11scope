@@ -291,6 +291,82 @@ class SplitsourcesTests(unittest.TestCase):
         self.assertNotIn("capability_tier_line", span)
         self.assertNotIn("uretprobe", span)
 
+    def test_production_excludes_one_line_mover_child(self):
+        # The mover's canonical one-line tests-out declaration, answered
+        # by the Rust tool (same corpus as the Rust test of that name).
+        root = self._make_root()
+        self._write(
+            root,
+            "src/foo.rs",
+            "fn production_one() {}\n\nmod production_part;\n\n#[cfg(test)] #[path = \"foo/tests.rs\"] mod tests;\n",
+        )
+        self._write(root, "src/foo/production_part.rs", "fn production_two() {}\n")
+        self._write(root, "src/foo/tests.rs", "use super::*;\n\n#[test]\nfn test_only() {}\n")
+        self._write(
+            root,
+            "architecture/split-index.tsv",
+            "src/foo.rs\tsrc/foo/production_part.rs\nsrc/foo.rs\tsrc/foo/tests.rs\n",
+        )
+        splitsources._reset_for_tests()
+        prod = splitsources.production("src/foo.rs")
+        self.assertIn("fn production_one() {}", prod)
+        self.assertIn("fn production_two() {}", prod)
+        self.assertNotIn("test_only", prod)
+        self.assertNotIn("use super::*;", prod)
+        self.assertNotIn("mod tests;", prod)
+
+    def test_visible_free_function_span_includes_visibility(self):
+        root = self._make_root()
+        self._write(
+            root,
+            "src/foo.rs",
+            "fn first() {}\n\npub(crate) fn target(x: u8) -> u8 {\n    x\n}\n",
+        )
+        self.assertEqual(
+            splitsources.item_body("src/foo.rs", "target"),
+            "pub(crate) fn target(x: u8) -> u8 {\n    x\n}",
+        )
+
+    def test_visible_method_span_includes_visibility(self):
+        root = self._make_root()
+        self._write(
+            root, "src/foo.rs",
+            "struct Foo;\n\nimpl Foo {\n    pub fn method(&self) {}\n}\n",
+        )
+        self.assertEqual(
+            splitsources.item_body("src/foo.rs", "Foo::method"),
+            "pub fn method(&self) {}",
+        )
+
+    def test_unsafe_impl_span_includes_unsafety(self):
+        root = self._make_root()
+        self._write(root, "src/foo.rs", "struct Foo;\n\nunsafe impl Send for Foo {}\n")
+        self.assertEqual(
+            splitsources.item_body("src/foo.rs", "impl Foo"),
+            "unsafe impl Send for Foo {}",
+        )
+
+    def test_visible_non_function_span_includes_visibility(self):
+        root = self._make_root()
+        self._write(root, "src/foo.rs", "pub struct Target;\n")
+        self.assertEqual(
+            splitsources.item_body("src/foo.rs", "Target"),
+            "pub struct Target;",
+        )
+
+    def test_invalid_item_path_is_an_error(self):
+        root = self._make_root()
+        self._write(root, "src/foo.rs", "fn kept() {}\n")
+        with self.assertRaises(AssertionError) as ctx:
+            splitsources.item_body("src/foo.rs", "a::b::c")
+        self.assertIn("invalid item path", str(ctx.exception))
+
+    def test_production_missing_file_names_its_path(self):
+        root = self._make_root()
+        with self.assertRaises(FileNotFoundError) as ctx:
+            splitsources.production("src/no_such_file.rs")
+        self.assertIn("src/no_such_file.rs", str(ctx.exception))
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

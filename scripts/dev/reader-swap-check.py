@@ -115,6 +115,7 @@ NEW_SETUP = [
     r"sys\.path\.insert\s*\(0,\s*str\(ROOT\s*/\s*\"scripts\"\s*/\s*\"lib\"\)\)",
     r"sys\.path\.insert\s*\(0,\s*str\(Path\(__file__\)",
     r"^import\s+sys\s*$",
+    r"let\s+\w+\s*=\s*$",
 ]
 
 OLD_CORE_RES = [re.compile(p) for p in OLD_CORE]

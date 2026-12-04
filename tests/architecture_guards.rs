@@ -426,7 +426,9 @@ fn production_code_never_names_split_sources() {
                     lines.push(index + 1);
                 }
             }
-            violations.push(format!("{path}: production names split_sources at {lines:?}"));
+            violations.push(format!(
+                "{path}: production names split_sources at {lines:?}"
+            ));
         }
     }
     assert!(
@@ -442,42 +444,150 @@ fn production_code_never_names_split_sources() {
 /// (new file or changed count) fails until the table adds it with a reason.
 const SPLIT_SOURCES_ALLOW: &[(&str, usize, &str)] = &[
     ("src/attach.rs", 33, "swapped by lane 1.1b (attach)"),
-    ("src/attach/continuation_guard_tests.rs", 1, "swapped by lane 1.1b (attach)"),
-    ("src/attach/counter_banks.rs", 1, "swapped by lane 1.1b (attach)"),
+    (
+        "src/attach/continuation_guard_tests.rs",
+        1,
+        "swapped by lane 1.1b (attach)",
+    ),
+    (
+        "src/attach/counter_banks.rs",
+        1,
+        "swapped by lane 1.1b (attach)",
+    ),
     ("src/attach/host_btf.rs", 1, "swapped by lane 1.1b (attach)"),
-    ("src/attach/identity_iter.rs", 1, "swapped by lane 1.1b (attach)"),
-    ("src/attach/image_bank_proof.rs", 22, "swapped by lane 1.1b (attach)"),
-    ("src/attach/inventory/capture/tests.rs", 1, "swapped by lane 1.1b (attach)"),
-    ("src/attach/prearm_witness.rs", 1, "swapped by lane 1.1b (attach)"),
-    ("src/discovery/caller_registry.rs", 1, "swapped by lane 1.1d (discovery rest)"),
-    ("src/discovery/caller_registry/instance_input.rs", 1, "swapped by lane 1.1d (discovery rest)"),
-    ("src/discovery/engine_counter_tests.rs", 3, "swapped by lane 1.1c (engine tests)"),
-    ("src/discovery/engine_tests.rs", 37, "swapped by lane 1.1c (engine tests)"),
-    ("src/discovery/inventory_coordinator/semantics/joint.rs", 3, "swapped by lane 1.1d (discovery rest)"),
-    ("src/discovery/overlay_witness.rs", 1, "swapped by lane 1.1d (discovery rest)"),
-    ("src/discovery/pause.rs", 1, "swapped by lane 1.1d (discovery rest)"),
-    ("src/discovery/scan.rs", 10, "swapped by lane 1.1d (discovery rest)"),
+    (
+        "src/attach/identity_iter.rs",
+        1,
+        "swapped by lane 1.1b (attach)",
+    ),
+    (
+        "src/attach/image_bank_proof.rs",
+        22,
+        "swapped by lane 1.1b (attach)",
+    ),
+    (
+        "src/attach/inventory/capture/tests.rs",
+        1,
+        "swapped by lane 1.1b (attach)",
+    ),
+    (
+        "src/attach/prearm_witness.rs",
+        1,
+        "swapped by lane 1.1b (attach)",
+    ),
+    (
+        "src/discovery/caller_registry.rs",
+        1,
+        "swapped by lane 1.1d (discovery rest)",
+    ),
+    (
+        "src/discovery/caller_registry/instance_input.rs",
+        1,
+        "swapped by lane 1.1d (discovery rest)",
+    ),
+    (
+        "src/discovery/engine_counter_tests.rs",
+        3,
+        "swapped by lane 1.1c (engine tests)",
+    ),
+    (
+        "src/discovery/engine_tests.rs",
+        37,
+        "swapped by lane 1.1c (engine tests)",
+    ),
+    (
+        "src/discovery/inventory_coordinator/semantics/joint.rs",
+        3,
+        "swapped by lane 1.1d (discovery rest)",
+    ),
+    (
+        "src/discovery/overlay_witness.rs",
+        1,
+        "swapped by lane 1.1d (discovery rest)",
+    ),
+    (
+        "src/discovery/pause.rs",
+        1,
+        "swapped by lane 1.1d (discovery rest)",
+    ),
+    (
+        "src/discovery/scan.rs",
+        10,
+        "swapped by lane 1.1d (discovery rest)",
+    ),
     ("src/doctor.rs", 1, "swapped by lane 1.1f (other src)"),
     ("src/inspect.rs", 1, "swapped by lane 1.1f (other src)"),
-    ("src/inventory/joint_stop_races_privileged_tests.rs", 3, "swapped by lane 1.1f (other src)"),
-    ("src/inventory/mod.rs", 7, "swapped by lane 1.1f (other src)"),
-    ("src/inventory/present_key_ops_tests.rs", 1, "swapped by lane 1.1f (other src)"),
-    ("src/inventory/semantics.rs", 1, "swapped by lane 1.1f (other src)"),
-    ("src/inventory/semantics/joint_cells.rs", 3, "swapped by lane 1.1f (other src)"),
+    (
+        "src/inventory/joint_stop_races_privileged_tests.rs",
+        3,
+        "swapped by lane 1.1f (other src)",
+    ),
+    (
+        "src/inventory/mod.rs",
+        7,
+        "swapped by lane 1.1f (other src)",
+    ),
+    (
+        "src/inventory/present_key_ops_tests.rs",
+        1,
+        "swapped by lane 1.1f (other src)",
+    ),
+    (
+        "src/inventory/semantics.rs",
+        1,
+        "swapped by lane 1.1f (other src)",
+    ),
+    (
+        "src/inventory/semantics/joint_cells.rs",
+        3,
+        "swapped by lane 1.1f (other src)",
+    ),
     ("src/keymeta.rs", 1, "swapped by lane 1.1f (other src)"),
     ("src/metrics.rs", 3, "swapped by lane 1.1f (other src)"),
-    ("src/metrics/selected_detail_driver.rs", 1, "swapped by lane 1.1f (other src)"),
+    (
+        "src/metrics/selected_detail_driver.rs",
+        1,
+        "swapped by lane 1.1f (other src)",
+    ),
     ("src/output.rs", 13, "swapped by lane 1.1f (other src)"),
     ("src/pidns.rs", 1, "swapped by lane 1.1f (other src)"),
     ("src/render.rs", 2, "swapped by lane 1.1f (other src)"),
     ("src/run.rs", 57, "swapped by lane 1.1e (run)"),
-    ("src/run/capture_loop_tests.rs", 9, "swapped by lane 1.1e (run)"),
-    ("src/semantic_capture/tests.rs", 2, "swapped by lane 1.1f (other src)"),
-    ("src/semantics_objects/credit.rs", 1, "swapped by lane 1.1f (other src)"),
-    ("src/semantics_objects/journal/reservations.rs", 5, "swapped by lane 1.1f (other src)"),
-    ("src/semantics_objects/state.rs", 1, "swapped by lane 1.1f (other src)"),
-    ("src/test_support/split_sources_twin.rs", 1, "twin test comparing old vs new; deleted before tests-out"),
-    ("src/uretprobe_hazard.rs", 4, "swapped by lane 1.1f (other src)"),
+    (
+        "src/run/capture_loop_tests.rs",
+        9,
+        "swapped by lane 1.1e (run)",
+    ),
+    (
+        "src/semantic_capture/tests.rs",
+        2,
+        "swapped by lane 1.1f (other src)",
+    ),
+    (
+        "src/semantics_objects/credit.rs",
+        1,
+        "swapped by lane 1.1f (other src)",
+    ),
+    (
+        "src/semantics_objects/journal/reservations.rs",
+        5,
+        "swapped by lane 1.1f (other src)",
+    ),
+    (
+        "src/semantics_objects/state.rs",
+        1,
+        "swapped by lane 1.1f (other src)",
+    ),
+    (
+        "src/test_support/split_sources_twin.rs",
+        1,
+        "twin test comparing old vs new; deleted before tests-out",
+    ),
+    (
+        "src/uretprobe_hazard.rs",
+        4,
+        "swapped by lane 1.1f (other src)",
+    ),
 ];
 
 fn include_rs_targets(text: &str) -> Vec<String> {
@@ -537,8 +647,13 @@ fn no_unlisted_include_str_of_src_rs() {
     }
     let mut violations = Vec::new();
     for (path, count) in &actual {
-        if !SPLIT_SOURCES_ALLOW.iter().any(|(allowed, _, _)| allowed == path) {
-            violations.push(format!("{path}: {count} include_str! of src/.rs not in allow table"));
+        if !SPLIT_SOURCES_ALLOW
+            .iter()
+            .any(|(allowed, _, _)| allowed == path)
+        {
+            violations.push(format!(
+                "{path}: {count} include_str! of src/.rs not in allow table"
+            ));
         }
     }
     for (allowed, expected, reason) in SPLIT_SOURCES_ALLOW {

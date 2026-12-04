@@ -285,8 +285,7 @@ Since: new with `--provider-info` in v0.7.2. Planned fix: 0.8.0.
 With default flags, other modules can take attach slots before Chromium's
 own provider is discovered, and a browser started with no delay can make
 its first calls before the observer is ready. The browser's signatures are
-then not counted; the report shows the refusals. Name the browser's
-provider with `--module`.
+then not counted; the report shows the refusals.
 
 Since: v0.7.0 behaves the same. Planned fix: 0.8.0.
 
@@ -1148,8 +1147,7 @@ planned for 0.9.
 A short `inventory --system --key-operations` capture without
 `--manifest` can end before the scan seal seats (8 stable passes
 over one provider set) and shows no per-key rows, with a `key
-operations unavailable` gap naming the seal state and the remedies:
-a longer `--duration`, `--module`, or `--manifest manifest.json`.
+operations unavailable` gap naming the seal state.
 Longer captures seal and show per-key rows with no flag since
 v0.7.0, and `--cgroup` captures attempt the seal since v0.7.0
 (previously it never ran there). Broad inventory continues with
@@ -1382,7 +1380,7 @@ truncation (only when distinct shapes exceed 1024). The default is
 `RLIMIT_NOFILE` soft limit to the hard limit at startup and holds a
 fixed fd reserve so fanotify/file learning and later attaches never
 hit `EMFILE`; 2048 stays behind `--max-scan-pids` pending a clean
-re-measure. Pass `--max-scan-pids` to cover more; the coverage line
+re-measure. A larger `--max-scan-pids` value covers more; the coverage line
 and `evidence.deep_scan_selection` name what was not examined.
 
 ### Diagnostics on stderr can be lost silently in three cases
@@ -1525,8 +1523,8 @@ names the source SHA behind each check the release rounds re-measured.
   `unknown` with reason `use_before_admission`; the JSON also carries a
   `before_semantic_boundary` gap ("physical provider use preceded first
   observed semantic registration") and the late provider's unwatched
-  window. Affected runs read PARTIAL. Hold the child with `run --pause
-  auto` or keep it alive past attach.
+  window. Affected runs read PARTIAL. Workaround: none; the missed
+  calls stay named in the unwatched window.
 - `run` captures the command with its child processes: the child is
   placed in a dedicated cgroup under the observer's own cgroup before
   release, so fork/exec children, `sh -c` and `env` wrappers and
@@ -2285,7 +2283,7 @@ With `--module`, inventory never ends an edge from a missing module:
 the hinted scan does not examine every mapping, so a provider a
 program unloads (`dlclose`) during the capture reads as uncertain
 ("absent from an incomplete scan") instead of ended and "unloaded".
-Run without `--module` to see unloads ended.
+Without `--module`, unloads read as ended.
 
 ## Planned for later versions
 
@@ -2693,8 +2691,8 @@ The old bounds are measurements, not a product startup SLA.
   naming the probe failure), `observation.retirement: "unsettled"` plus
   the `native capture retirement unsettled` gap, and the stderr detach
   progress lines.
-- Workaround: fewer endpoints (`--module`), or a 6.8+
-  kernel for system scale.
+- Workaround: none; on kernels without uprobe_multi the stop stays
+  correct but slow, and the report names the per-offset fallback.
 - Planned: v0.3.0 only if 5.15 system-scale stop time matters
   (5.15-only reaper, DR-C511-REAPER, gated on the Multi probe failing).
   Otherwise stays a documented correct-but-slow fallback per the
@@ -2819,9 +2817,7 @@ The old bounds are measurements, not a product startup SLA.
   per-kernel readiness bound, printed up front in every run as
   `CANARY_READY_BOUND_DECLARED kernel=... seconds=...`. No environment
   variable can replace the declared timer.
-- Workaround: keep the workload alive past attach (as in
-  [usage](usage.md#discovery-timing-and-optional-offline-discovery)),
-  while respecting the current Multi capability requirement.
+- Workaround: none; missing real readiness or GO still fails.
 - Planned: parallel program loading stays an optional later speedup,
   not a correctness fix.
 
@@ -2884,7 +2880,8 @@ The old bounds are measurements, not a product startup SLA.
   about 1.06–1.09 s to about 0.61 s on CPUs 8–11 (sweep p95 about
   545 ms to 220 ms, confirm about 475 ms to 345 ms) and from about
   1.06 s to about 0.75 s on CPUs 10,11, with identical output.
-- Workaround: `--module` to select fewer providers.
+- Workaround: none; the pass stays over the 1 s target with the
+  stage timings above.
 - Planned: the 1 s route is v0.3.0 kernel-side identity (C7). M1 at 10,000
   and the ≤15%-over-scan gate move to v0.3.0 with it.
 
@@ -3063,7 +3060,8 @@ The old bounds are measurements, not a product startup SLA.
   claimed.
 - Kernels/conditions: `--system` at 10,000 processes.
 - Disclosure: stage timings, pass duration, newcomer queue age.
-- Workaround: `--max-scan-pids`, `--module`.
+- Workaround: none; over-cadence passes still disclose stage
+  timings, pass duration and newcomer queue age.
 - Planned: v0.3.0 (C7 kernel-side identity; M1 at 10,000).
 
 ### Lifetime identity/ticket budget 262,144 (DR-06; 16,384 before v0.7.0)
@@ -3134,7 +3132,8 @@ The old bounds are measurements, not a product startup SLA.
   the measured peak disclosed.
 - Kernels/conditions: all kernels; the stop of a large capture.
 - Disclosure: the incomplete-stop report with the measured peak.
-- Workaround: fewer endpoints (`--module`).
+- Workaround: none; the incomplete-stop report with the measured
+  peak stands.
 - Planned: stays one fixed accounting limit for every `--max-endpoints`
   value.
 
@@ -3145,7 +3144,7 @@ The old bounds are measurements, not a product startup SLA.
   rate-limiting/dedupe). No v0.2.0 rate limit or dedupe is claimed.
 - Kernels/conditions: `--system` scans of large process sets.
 - Disclosure: none yet beyond stage timings; M6 moves to v0.3.0.
-- Workaround: `--module`.
+- Workaround: none; target-side stall stays unmeasured.
 - Planned: v0.3.0 (C5 R1: measure target-side stall against an unobserved
   control; rate-limit/dedupe if shown).
 
@@ -3762,8 +3761,8 @@ The old bounds are measurements, not a product startup SLA.
   `observation.native_witnesses` (`rows`/`bound`/`unbound`), the edge's
   `use_before_admission` coverage, and the `used by an unidentified
   caller image` gap. No false join is made: the use stays module-level.
-- Workaround: long-lived callers (alive across at least two passes)
-  for inventory edge counts; `profile --pid` binds the same flow.
+- Workaround: none; one-shot uses stay folded to the module as
+  unattributed use.
 - Planned: bind PID-scope rows to the retained scope incarnation when the
   kernel pid filter proves the generation, or cache the ticket while the
   caller lives. Either needs a design that keeps pid-reuse safety
@@ -3916,12 +3915,9 @@ a silent drop.
   load, mainly ones with a statically linked provider.
 - Disclosure: the observation and attribution causes above, in text and
   JSON.
-- Workaround: when the program's tables are complete in its file data,
-  `--module <program>` alone finds and attaches them at start, with no
-  window and with the layout proved. A getter-only manifest is for
-  tables the file scan cannot read, such as ones the program fills in
-  at run time inside its own data; it scans the program object as well,
-  so the two may also be combined.
+- Workaround: none; tables complete in file data attach at start
+  with no window, while tables only a getter can read keep the named
+  getter loss.
 
 ### Default `run` learns short-lived members' tables, names-first
 
@@ -3979,7 +3975,7 @@ a silent drop.
 - Kernels/conditions: all, including kind/Docker and DaemonSet use.
 - Disclosure: field absent (never guessed); container cells stay exact
   per-capture but unattributed.
-- Workaround: one capture per pod (`k8s-profile-entry --pod-uid`).
+- Workaround: none; inventory output stays node-flat.
 - Planned: v0.3.0 (caller-incarnation attribute from `/proc/<pid>/cgroup`
   at admission, sanitized; pod/container mapping display-only; additive
   inventory-v1 field; kind/Docker cells vs independent ledger).
@@ -4172,7 +4168,7 @@ Release binaries are x86-64 only; AArch64 and cgroup v1 remain outside scope.
   untested.
 - Kernels/conditions: concurrent captures of one target.
 - Disclosure: none yet.
-- Workaround: one capture per target at a time.
+- Workaround: none; concurrent observers stay unaddressed.
 - Planned: v0.3.0 (two-observer cell; document or guard).
 
 ### Helper runs vendor code unsandboxed (DR-64)

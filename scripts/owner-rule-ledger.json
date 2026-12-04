@@ -423,7 +423,8 @@
    "file": "CHANGELOG.md",
    "line": 610,
    "triggers": [
-    "narrow"
+    "narrow",
+    "--module"
    ],
    "sentence": "The manifest's program object is also memory-scanned for file-backed tables (the `--module` search, without narrowing), so a process that fetched its table before the capture is counted too.",
    "sha256": "11b72808c1e85d96fd76bd5ce4b619e98ef5afb4cbc28ba4dc2e6ed2569a4656",
@@ -502,6 +503,18 @@
    "sha256": "19bd3a07a531621eb5f996ddaf5fefd6431d742692d395176297f4e303ca35c9",
    "category": "describes-a-mode",
    "reason": "documents scope/mode/command behavior, syntax, errors, examples, or measurements",
+   "count": 1
+  },
+  {
+   "file": "CHANGELOG.md",
+   "line": 676,
+   "triggers": [
+    "--module"
+   ],
+   "sentence": "- `--module` matching now checks every recorded path of a module and tolerates a ` (deleted)` suffix, so a replaced provider admitted from its still-mapped copy is not reported unmatched.",
+   "sha256": "25c19aab7cb4c4f1afaeacac56febff906d22e75bf9c9e5898dd1f97c0585872",
+   "category": "describes-a-mode",
+   "reason": "release note on behavior",
    "count": 1
   },
   {
@@ -1046,7 +1059,8 @@
    "file": "CHANGELOG.md",
    "line": 1358,
    "triggers": [
-    "run"
+    "run",
+    "--module"
    ],
    "sentence": "- Repeatable `--exclude-module <path-or-name>` for `inspect`, `run`, `profile`, `trace` and `inventory` in every scope: the opposite of `--module`.",
    "sha256": "d5cb7ebd0deeb5f67fb816540b9a00d6106b8613b8ab5e9c489c7fae419df876",
@@ -1155,6 +1169,18 @@
    "file": "CHANGELOG.md",
    "line": 1513,
    "triggers": [
+    "--module"
+   ],
+   "sentence": "- `inspect --system --module` mirrors capture admission: an aimed inspection admits first-come (an over-budget provider admits its strongest prefix with the spill disclosed) instead of refusing whole modules at the shared reserve.",
+   "sha256": "39d354b272068daf24df11a2d2492303d194497271ac58adae05211806fd2729",
+   "category": "describes-a-mode",
+   "reason": "release note on behavior",
+   "count": 1
+  },
+  {
+   "file": "CHANGELOG.md",
+   "line": 1513,
+   "triggers": [
     "run"
    ],
    "sentence": "- `sudo p11scope run -- tool` starts `tool` as the invoking user with the invoker's supplementary groups and home environment, as if the user had run it directly: groups come from the account database (glibc may return only the primary group; HSM and device-group providers keep working), `HOME`/`USER`/`LOGNAME`/`SHELL` from the invoker's passwd entry, and `XDG_RUNTIME_DIR` from `/run/user/<uid>` when that directory exists and is owned by the invoker (otherwise unset).",
@@ -1191,7 +1217,8 @@
    "file": "CHANGELOG.md",
    "line": 1513,
    "triggers": [
-    "--pid"
+    "--pid",
+    "--module"
    ],
    "sentence": "- Aimed captures admit first-come with no shared-scope reserve: `--pid`, or `--module` naming the providers to capture, admits in discovery order, while unaimed system/cgroup captures keep the reserve for late providers.",
    "sha256": "da14db5f315fbc066675777fdac29527f3123a06cbc9109ec0dddafabe61c5f9",
@@ -1433,9 +1460,22 @@
   },
   {
    "file": "CHANGELOG.md",
+   "line": 1992,
+   "triggers": [
+    "--module"
+   ],
+   "sentence": "A table linked statically into an executable, and one reached only through `Vendor_GetFunctionList`, are admitted under `--module` as 104 identity-pinned count-only endpoints.",
+   "sha256": "b37766d5c01387091292d8f652b325a59c80d97263f8873c767fcccb4aea0092",
+   "category": "describes-a-mode",
+   "reason": "release note on behavior",
+   "count": 1
+  },
+  {
+   "file": "CHANGELOG.md",
    "line": 2039,
    "triggers": [
-    "--cgroup"
+    "--cgroup",
+    "--max-scan-pids"
    ],
    "sentence": "The phase-1 maps sweep of `--cgroup` and `--system` capture discovery past `--max-scan-pids` is sharded the same way.",
    "sha256": "09ff012b9987def411a6c851e48cb3fdd7f7ddadae1d57c94e2c4fd01160eca3",
@@ -1477,6 +1517,18 @@
    "sha256": "5145f1742089bce36b7f23aba0389ffcf28165a1aed523747bb275aa0af005ad",
    "category": "describes-a-mode",
    "reason": "documents scope/mode/command behavior, syntax, errors, examples, or measurements",
+   "count": 1
+  },
+  {
+   "file": "CHANGELOG.md",
+   "line": 2100,
+   "triggers": [
+    "--max-scan-pids"
+   ],
+   "sentence": "- `inventory --system` and `inspect --system` attribute callers past `--max-scan-pids`: the cap bounds deep scans only; every other process whose maps show a pinned provider object is attributed after a like-for-like `map_files` proof (pidfd and start-time pin, maps re-read, exe identity unchanged).",
+   "sha256": "74eb80b1a193cb378624f9876ce7f634e26eb7fe6de38c3dde3682b7823cc573",
+   "category": "describes-a-mode",
+   "reason": "release note on behavior",
    "count": 1
   },
   {
@@ -1665,6 +1717,18 @@
   },
   {
    "file": "CHANGELOG.md",
+   "line": 2369,
+   "triggers": [
+    "--module"
+   ],
+   "sentence": "- `p11scope-discover --module /abs/path/provider.so [-o manifest.json]` — the optional offline helper.",
+   "sha256": "cc3bfa9e3fc42b8d10d4dc0e42a1e11e4cf8a356b320a0be410029cfd3469758",
+   "category": "describes-a-mode",
+   "reason": "release note on behavior",
+   "count": 1
+  },
+  {
+   "file": "CHANGELOG.md",
    "line": 2473,
    "triggers": [
     "run"
@@ -1691,7 +1755,8 @@
    "file": "CHANGELOG.md",
    "line": 2484,
    "triggers": [
-    "--cgroup"
+    "--cgroup",
+    "--max-scan-pids"
    ],
    "sentence": "`--cgroup` and `--system` deep-scan at most 256 processes per pass by default (`--max-scan-pids`).",
    "sha256": "70282fd2514e61d60a947e4710c6958f1dac5370e60790ef9feec36b3268013c",
@@ -1740,7 +1805,8 @@
    "file": "CHANGELOG.md",
    "line": 2550,
    "triggers": [
-    "--cgroup"
+    "--cgroup",
+    "--module"
    ],
    "sentence": "`--cgroup`/`--system` captures without `--module` admit each provider whole or not at all, by value (`--manifest` providers, then corroborated tables, then heuristic finds, proxy closure arrays last), and heuristic finds may not use the last 128 slots (25%), kept for corroborated providers found later.",
    "sha256": "6eade93088df7624759ab4a26b79687d87a72b8319ab096d19563000e0f69d49",
@@ -1777,7 +1843,8 @@
    "line": 2550,
    "triggers": [
     "--pid",
-    "run"
+    "run",
+    "--module"
    ],
    "sentence": "`--pid`, `run` and captures aimed with `--module` admit providers in discovery order.",
    "sha256": "a69337b0c9efbab64a8db9842d820b4d86e58e02737831fdb3d10fbdd84bc674",
@@ -1837,7 +1904,8 @@
    "file": "CHANGELOG.md",
    "line": 2609,
    "triggers": [
-    "--cgroup"
+    "--cgroup",
+    "--module"
    ],
    "sentence": "- `--cgroup`/`--system` admission is by value and whole-module with a capacity reserve, so ambient proxies (p11-kit) can no longer take every slot and starve the provider of interest; refusals name the slot holders and `--module`.",
    "sha256": "949752ed357f45f6e3249a65deb044084f806b6b757764baf9912d0bc7d45305",
@@ -2913,6 +2981,18 @@
   },
   {
    "file": "docs/demo/softhsm2.md",
+   "line": 73,
+   "triggers": [
+    "--module"
+   ],
+   "sentence": "```sh pkcs11-tool --module \"$MODULE\" -L pkcs11-tool --module \"$MODULE\" --login --pin 1234 --keypairgen --key-type rsa:2048 --label demo-key echo hello | pkcs11-tool --module \"$MODULE\" --login --pin 1234 --sign --label demo-key --mechanism SHA256-RSA-PKCS -o sig.bin ```",
+   "sha256": "b11096eec7ad1cfda48b6181fb9dfdde6556198a78e54660f1b0422179513326",
+   "category": "describes-a-mode",
+   "reason": "documents mode/command/behavior",
+   "count": 1
+  },
+  {
+   "file": "docs/demo/softhsm2.md",
    "line": 161,
    "triggers": [
     "run"
@@ -3073,6 +3153,18 @@
    "file": "docs/known-limitations.md",
    "line": 47,
    "triggers": [
+    "--module"
+   ],
+   "sentence": "To count every call, point the tool at the real provider instead of the proxy, for example `pkcs11-tool --module /usr/lib64/pkcs11/libsofthsm2.so`.",
+   "sha256": "c721850e2ee7da4065e3852b22f5d3998f79434de579a1a16ad8c8c39c436d9f",
+   "category": "known-issue-fact",
+   "reason": "KI-01 counting guidance (tool target, not scope)",
+   "count": 1
+  },
+  {
+   "file": "docs/known-limitations.md",
+   "line": 47,
+   "triggers": [
     "run"
    ],
    "sentence": "When a tool loads `p11-kit-proxy.so`, `p11scope run` counts the calls that reach the real providers exactly.",
@@ -3097,7 +3189,8 @@
    "file": "docs/known-limitations.md",
    "line": 79,
    "triggers": [
-    "run"
+    "run",
+    "--module"
    ],
    "sentence": "`run` with `--module` naming the browser's provider was exact in the tested shape; see KI-24 for default flags.",
    "sha256": "3b103dee01151e14bc37da18b68273ca5c8bd496f46afb6db610de076cf3516d",
@@ -3157,7 +3250,8 @@
    "file": "docs/known-limitations.md",
    "line": 142,
    "triggers": [
-    "run"
+    "run",
+    "--module"
    ],
    "sentence": "A long-lived Chromium is covered; `run` with `--module` naming the browser's provider was exact in our tests.",
    "sha256": "cd1684fe57a35764377056f84c92fa1f4931d99dda1b9f8a63ac130d1f11a1c2",
@@ -3204,7 +3298,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 293,
+   "line": 292,
    "triggers": [
     "run"
    ],
@@ -3216,7 +3310,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 296,
+   "line": 295,
    "triggers": [
     "run"
    ],
@@ -3228,7 +3322,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 303,
+   "line": 302,
    "triggers": [
     "run"
    ],
@@ -3240,7 +3334,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 324,
+   "line": 323,
    "triggers": [
     "run"
    ],
@@ -3252,7 +3346,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 327,
+   "line": 326,
    "triggers": [
     "run"
    ],
@@ -3264,7 +3358,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 335,
+   "line": 334,
    "triggers": [
     "--cgroup"
    ],
@@ -3276,7 +3370,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 345,
+   "line": 344,
    "triggers": [
     "run"
    ],
@@ -3288,7 +3382,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 366,
+   "line": 365,
    "triggers": [
     "--cgroup"
    ],
@@ -3300,7 +3394,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 369,
+   "line": 368,
    "triggers": [
     "--cgroup"
    ],
@@ -3312,7 +3406,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 385,
+   "line": 384,
    "triggers": [
     "run"
    ],
@@ -3324,7 +3418,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 388,
+   "line": 387,
    "triggers": [
     "run"
    ],
@@ -3336,7 +3430,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 433,
+   "line": 432,
    "triggers": [
     "run"
    ],
@@ -3348,7 +3442,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 459,
+   "line": 458,
    "triggers": [
     "run"
    ],
@@ -3360,7 +3454,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 466,
+   "line": 465,
    "triggers": [
     "--cgroup"
    ],
@@ -3372,7 +3466,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 473,
+   "line": 472,
    "triggers": [
     "--cgroup"
    ],
@@ -3384,7 +3478,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 477,
+   "line": 476,
    "triggers": [
     "--cgroup"
    ],
@@ -3396,7 +3490,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 480,
+   "line": 479,
    "triggers": [
     "--cgroup"
    ],
@@ -3408,7 +3502,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 498,
+   "line": 497,
    "triggers": [
     "run"
    ],
@@ -3420,7 +3514,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 498,
+   "line": 497,
    "triggers": [
     "--pid"
    ],
@@ -3432,7 +3526,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 552,
+   "line": 551,
    "triggers": [
     "run"
    ],
@@ -3444,7 +3538,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 552,
+   "line": 551,
    "triggers": [
     "narrow"
    ],
@@ -3456,7 +3550,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 573,
+   "line": 572,
    "triggers": [
     "--pid",
     "run"
@@ -3469,7 +3563,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 583,
+   "line": 582,
    "triggers": [
     "run"
    ],
@@ -3481,7 +3575,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 610,
+   "line": 609,
    "triggers": [
     "--pid"
    ],
@@ -3493,7 +3587,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 630,
+   "line": 629,
    "triggers": [
     "--cgroup"
    ],
@@ -3505,7 +3599,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 630,
+   "line": 629,
    "triggers": [
     "--pid"
    ],
@@ -3517,7 +3611,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 711,
+   "line": 710,
    "triggers": [
     "run"
    ],
@@ -3529,7 +3623,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 727,
+   "line": 726,
    "triggers": [
     "run"
    ],
@@ -3541,7 +3635,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 760,
+   "line": 759,
    "triggers": [
     "--pid",
     "run",
@@ -3555,7 +3649,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 808,
+   "line": 807,
    "triggers": [
     "run"
    ],
@@ -3567,7 +3661,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 808,
+   "line": 807,
    "triggers": [
     "run"
    ],
@@ -3579,7 +3673,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 808,
+   "line": 807,
    "triggers": [
     "run"
    ],
@@ -3591,7 +3685,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 808,
+   "line": 807,
    "triggers": [
     "run"
    ],
@@ -3603,7 +3697,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 808,
+   "line": 807,
    "triggers": [
     "run"
    ],
@@ -3615,7 +3709,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 808,
+   "line": 807,
    "triggers": [
     "run"
    ],
@@ -3627,7 +3721,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 930,
+   "line": 929,
    "triggers": [
     "--pid"
    ],
@@ -3639,7 +3733,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 985,
+   "line": 984,
    "triggers": [
     "--pid",
     "--cgroup"
@@ -3652,7 +3746,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 985,
+   "line": 984,
    "triggers": [
     "run"
    ],
@@ -3664,7 +3758,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 999,
+   "line": 998,
    "triggers": [
     "run"
    ],
@@ -3676,7 +3770,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 1004,
+   "line": 1003,
    "triggers": [
     "--pid",
     "run"
@@ -3689,7 +3783,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 1008,
+   "line": 1007,
    "triggers": [
     "run"
    ],
@@ -3701,7 +3795,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 1008,
+   "line": 1007,
    "triggers": [
     "--cgroup"
    ],
@@ -3713,7 +3807,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 1030,
+   "line": 1029,
    "triggers": [
     "--pid",
     "--cgroup"
@@ -3726,7 +3820,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 1054,
+   "line": 1053,
    "triggers": [
     "run"
    ],
@@ -3738,7 +3832,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 1054,
+   "line": 1053,
    "triggers": [
     "--pid"
    ],
@@ -3750,7 +3844,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 1090,
+   "line": 1089,
    "triggers": [
     "--pid"
    ],
@@ -3762,7 +3856,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 1134,
+   "line": 1133,
    "triggers": [
     "run"
    ],
@@ -3774,7 +3868,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 1148,
+   "line": 1147,
    "triggers": [
     "--cgroup"
    ],
@@ -3786,7 +3880,19 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 1164,
+   "line": 1147,
+   "triggers": [
+    "--module"
+   ],
+   "sentence": "Workaround for short runs: build a manifest with the offline helper (`p11scope-discover --module <path> -o manifest.json`) and pass `--manifest manifest.json`.",
+   "sha256": "82dcfe7274b3ffae9ed9c06b592d3a4a02bf40e12f15efb27c6dad6c9717b3f9",
+   "category": "known-issue-fact",
+   "reason": "manifest-building workaround",
+   "count": 1
+  },
+  {
+   "file": "docs/known-limitations.md",
+   "line": 1162,
    "triggers": [
     "narrow"
    ],
@@ -3798,7 +3904,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 1279,
+   "line": 1277,
    "triggers": [
     "--pid",
     "--cgroup"
@@ -3811,7 +3917,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 1289,
+   "line": 1287,
    "triggers": [
     "quiet"
    ],
@@ -3823,7 +3929,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 1329,
+   "line": 1327,
    "triggers": [
     "--cgroup"
    ],
@@ -3835,7 +3941,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 1329,
+   "line": 1327,
    "triggers": [
     "--pid",
     "run"
@@ -3848,7 +3954,19 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 1366,
+   "line": 1364,
+   "triggers": [
+    "--max-scan-pids"
+   ],
+   "sentence": "The default is 1024 by the 2026-11-12 guard round: the capture raises its `RLIMIT_NOFILE` soft limit to the hard limit at startup and holds a fixed fd reserve so fanotify/file learning and later attaches never hit `EMFILE`; 2048 stays behind `--max-scan-pids` pending a clean re-measure.",
+   "sha256": "6cb71d3dbb1fa6586293cd12b9db7b12a0a1e69ada0c936e7ed0225fc6a1a019",
+   "category": "known-issue-fact",
+   "reason": "states or evidences a known limitation",
+   "count": 1
+  },
+  {
+   "file": "docs/known-limitations.md",
+   "line": 1364,
    "triggers": [
     "--cgroup"
    ],
@@ -3860,7 +3978,19 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 1394,
+   "line": 1364,
+   "triggers": [
+    "--max-scan-pids"
+   ],
+   "sentence": "A larger `--max-scan-pids` value covers more; the coverage line and `evidence.deep_scan_selection` name what was not examined.",
+   "sha256": "ef0a4b116d48245c8c1dd88a8213375f23655b8c2871e7d5806b882025b51765",
+   "category": "known-issue-fact",
+   "reason": "states larger values cover more",
+   "count": 1
+  },
+  {
+   "file": "docs/known-limitations.md",
+   "line": 1392,
    "triggers": [
     "run"
    ],
@@ -3872,7 +4002,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 1408,
+   "line": 1406,
    "triggers": [
     "run"
    ],
@@ -3884,7 +4014,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 1425,
+   "line": 1423,
    "triggers": [
     "run"
    ],
@@ -3896,7 +4026,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 1428,
+   "line": 1426,
    "triggers": [
     "run"
    ],
@@ -3908,7 +4038,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 1428,
+   "line": 1426,
    "triggers": [
     "run"
    ],
@@ -3920,7 +4050,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 1458,
+   "line": 1456,
    "triggers": [
     "quiet"
    ],
@@ -3932,7 +4062,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 1458,
+   "line": 1456,
    "triggers": [
     "run"
    ],
@@ -3944,7 +4074,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 1458,
+   "line": 1456,
    "triggers": [
     "run"
    ],
@@ -3956,7 +4086,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 1458,
+   "line": 1456,
    "triggers": [
     "run"
    ],
@@ -3968,7 +4098,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 1458,
+   "line": 1456,
    "triggers": [
     "--pid",
     "run"
@@ -3981,7 +4111,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 1458,
+   "line": 1456,
    "triggers": [
     "run"
    ],
@@ -3993,7 +4123,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 1458,
+   "line": 1456,
    "triggers": [
     "run"
    ],
@@ -4005,7 +4135,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 1458,
+   "line": 1456,
    "triggers": [
     "--cgroup",
     "run"
@@ -4018,7 +4148,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 1458,
+   "line": 1456,
    "triggers": [
     "run"
    ],
@@ -4030,7 +4160,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 1458,
+   "line": 1456,
    "triggers": [
     "quiet"
    ],
@@ -4042,7 +4172,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 1458,
+   "line": 1456,
    "triggers": [
     "run"
    ],
@@ -4054,7 +4184,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 1458,
+   "line": 1456,
    "triggers": [
     "run"
    ],
@@ -4066,19 +4196,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 1458,
-   "triggers": [
-    "run"
-   ],
-   "sentence": "Hold the child with `run --pause auto` or keep it alive past attach.",
-   "sha256": "a94022b193c08870ea11ee43e45e248321b4710333061e4808542ecdb1462946",
-   "category": "known-issue-fact",
-   "reason": "pause-mode workaround note",
-   "count": 1
-  },
-  {
-   "file": "docs/known-limitations.md",
-   "line": 1458,
+   "line": 1456,
    "triggers": [
     "run"
    ],
@@ -4090,7 +4208,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 1458,
+   "line": 1456,
    "triggers": [
     "--pid"
    ],
@@ -4102,7 +4220,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 1458,
+   "line": 1456,
    "triggers": [
     "--pid"
    ],
@@ -4114,7 +4232,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 1458,
+   "line": 1456,
    "triggers": [
     "run"
    ],
@@ -4126,7 +4244,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 1458,
+   "line": 1456,
    "triggers": [
     "--pid",
     "--cgroup",
@@ -4140,7 +4258,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 1458,
+   "line": 1456,
    "triggers": [
     "run"
    ],
@@ -4152,7 +4270,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 1458,
+   "line": 1456,
    "triggers": [
     "run"
    ],
@@ -4164,7 +4282,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 1458,
+   "line": 1456,
    "triggers": [
     "run"
    ],
@@ -4176,9 +4294,22 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 1458,
+   "line": 1456,
    "triggers": [
-    "concurrency"
+    "--module"
+   ],
+   "sentence": "With a short `TMPDIR`, a 2026-11-09 check (Fedora, kernel 7.2.9, headless Chromium 1248 on `about:blank`, no `--module`) completed 4 of 4 runs under the default `--pause auto` and 4 of 4 under `--pause never`.",
+   "sha256": "e87b82c90380cb43bd453fdff2ba8f20d24c9b5de5a4d6bc1f3fd165d6f672eb",
+   "category": "known-issue-fact",
+   "reason": "measurement conditions",
+   "count": 1
+  },
+  {
+   "file": "docs/known-limitations.md",
+   "line": 1456,
+   "triggers": [
+    "concurrency",
+    "at-a-time"
    ],
    "sentence": "Those cells ran one workload at a time; concurrent foreign SoftHSM callers were out of scope for this re-measurement.",
    "sha256": "f6a8a4545580adf6c2e429a28110f5e2556c87e8d11063b80dcb7b518291fa6a",
@@ -4188,7 +4319,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 1458,
+   "line": 1456,
    "triggers": [
     "run"
    ],
@@ -4200,7 +4331,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 1458,
+   "line": 1456,
    "triggers": [
     "--pid"
    ],
@@ -4212,7 +4343,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 1655,
+   "line": 1653,
    "triggers": [
     "quiet"
    ],
@@ -4224,7 +4355,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 1668,
+   "line": 1666,
    "triggers": [
     "run"
    ],
@@ -4236,7 +4367,19 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 1719,
+   "line": 1666,
+   "triggers": [
+    "--module"
+   ],
+   "sentence": "An operator-named layer (`--module <path>`) is the sole exception: it keeps a reserve-capped leading-templates prefix, because a remote client's tables are handed out before any export probe can observe the return (costs of covering the layer are measured in `docs/notes/2026-11-01-p11kit-proxy-layer-measurement.md`).",
+   "sha256": "e60a74df0cfa622d10fd28c303d7461e1eb7a7203bbd4d095198d959e4b27802",
+   "category": "known-issue-fact",
+   "reason": "states layer admission behavior",
+   "count": 1
+  },
+  {
+   "file": "docs/known-limitations.md",
+   "line": 1717,
    "triggers": [
     "run"
    ],
@@ -4248,7 +4391,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 1719,
+   "line": 1717,
    "triggers": [
     "--pid"
    ],
@@ -4260,7 +4403,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 1719,
+   "line": 1717,
    "triggers": [
     "run"
    ],
@@ -4272,7 +4415,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 1719,
+   "line": 1717,
    "triggers": [
     "run"
    ],
@@ -4284,7 +4427,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 1719,
+   "line": 1717,
    "triggers": [
     "run"
    ],
@@ -4296,7 +4439,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 1719,
+   "line": 1717,
    "triggers": [
     "run"
    ],
@@ -4308,7 +4451,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 1719,
+   "line": 1717,
    "triggers": [
     "--pid",
     "--cgroup",
@@ -4322,7 +4465,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 1767,
+   "line": 1765,
    "triggers": [
     "run"
    ],
@@ -4334,7 +4477,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 1767,
+   "line": 1765,
    "triggers": [
     "run"
    ],
@@ -4346,7 +4489,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 1767,
+   "line": 1765,
    "triggers": [
     "--pid",
     "--cgroup",
@@ -4360,7 +4503,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 1844,
+   "line": 1842,
    "triggers": [
     "--cgroup",
     "run"
@@ -4373,7 +4516,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 1863,
+   "line": 1861,
    "triggers": [
     "run"
    ],
@@ -4385,7 +4528,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 1868,
+   "line": 1866,
    "triggers": [
     "--pid"
    ],
@@ -4397,7 +4540,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 1868,
+   "line": 1866,
    "triggers": [
     "narrow"
    ],
@@ -4409,7 +4552,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 1878,
+   "line": 1876,
    "triggers": [
     "--cgroup"
    ],
@@ -4421,7 +4564,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 1909,
+   "line": 1907,
    "triggers": [
     "run"
    ],
@@ -4433,7 +4576,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 2069,
+   "line": 2067,
    "triggers": [
     "fewer"
    ],
@@ -4445,7 +4588,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 2085,
+   "line": 2083,
    "triggers": [
     "run"
    ],
@@ -4457,7 +4600,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 2085,
+   "line": 2083,
    "triggers": [
     "run"
    ],
@@ -4469,7 +4612,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 2085,
+   "line": 2083,
    "triggers": [
     "run"
    ],
@@ -4481,7 +4624,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 2105,
+   "line": 2103,
    "triggers": [
     "run"
    ],
@@ -4493,7 +4636,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 2134,
+   "line": 2132,
    "triggers": [
     "quiet"
    ],
@@ -4505,7 +4648,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 2186,
+   "line": 2184,
    "triggers": [
     "--pid",
     "--cgroup"
@@ -4518,7 +4661,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 2186,
+   "line": 2184,
    "triggers": [
     "idle"
    ],
@@ -4530,7 +4673,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 2186,
+   "line": 2184,
    "triggers": [
     "run",
     "quiet"
@@ -4543,7 +4686,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 2186,
+   "line": 2184,
    "triggers": [
     "run"
    ],
@@ -4555,7 +4698,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 2224,
+   "line": 2222,
    "triggers": [
     "--pid",
     "--cgroup",
@@ -4569,7 +4712,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 2272,
+   "line": 2270,
    "triggers": [
     "run"
    ],
@@ -4581,7 +4724,31 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 2314,
+   "line": 2282,
+   "triggers": [
+    "--module"
+   ],
+   "sentence": "With `--module`, inventory never ends an edge from a missing module: the hinted scan does not examine every mapping, so a provider a program unloads (`dlclose`) during the capture reads as uncertain (\"absent from an incomplete scan\") instead of ended and \"unloaded\".",
+   "sha256": "17bdb53795837484e3ef2c31852cf485191eaa1025e258a81fb9574425d8196b",
+   "category": "known-issue-fact",
+   "reason": "states or evidences a known limitation",
+   "count": 1
+  },
+  {
+   "file": "docs/known-limitations.md",
+   "line": 2282,
+   "triggers": [
+    "--module"
+   ],
+   "sentence": "Without `--module`, unloads read as ended.",
+   "sha256": "35067ffd7979845a27918d69fe18ef93c5489fcf2a26d74b2c70d2a88ea72f44",
+   "category": "known-issue-fact",
+   "reason": "states unhinted unload behavior",
+   "count": 1
+  },
+  {
+   "file": "docs/known-limitations.md",
+   "line": 2312,
    "triggers": [
     "run"
    ],
@@ -4593,7 +4760,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 2314,
+   "line": 2312,
    "triggers": [
     "narrow"
    ],
@@ -4605,7 +4772,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 2314,
+   "line": 2312,
    "triggers": [
     "run"
    ],
@@ -4617,7 +4784,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 2409,
+   "line": 2407,
    "triggers": [
     "run"
    ],
@@ -4629,7 +4796,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 2505,
+   "line": 2503,
    "triggers": [
     "run"
    ],
@@ -4641,7 +4808,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 2600,
+   "line": 2598,
    "triggers": [
     "quiet"
    ],
@@ -4653,7 +4820,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 2618,
+   "line": 2616,
    "triggers": [
     "quiet"
    ],
@@ -4665,7 +4832,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 2661,
+   "line": 2659,
    "triggers": [
     "--pid"
    ],
@@ -4677,7 +4844,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 2661,
+   "line": 2659,
    "triggers": [
     "--pid",
     "run"
@@ -4690,19 +4857,19 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 2683,
+   "line": 2701,
    "triggers": [
-    "fewer"
+    "at-a-time"
    ],
-   "sentence": "- Workaround: fewer endpoints (`--module`), or a 6.8+ kernel for system scale.",
-   "sha256": "e98233a9775251396143bb137dae54c25744df34d2e1e8d6f139c7a69ea17cdd",
+   "sentence": "On kernels without uprobe_multi (5.15, 6.1), stopping a capture with many probes closes the probe links one at a time: about 18 ms per link in a 5.15 guest and tens of ms per link on newer hosts using single links (host-dependent; for example, 4,227 links take roughly 1.3–5 minutes).",
+   "sha256": "256d1e963492e5892a001d94be918f8090da501ef59cfb29de04f8bc80f16a50",
    "category": "known-issue-fact",
-   "reason": "workaround via provider selection (--module)",
+   "reason": "states or evidences a known limitation",
    "count": 1
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 2760,
+   "line": 2758,
    "triggers": [
     "--pid"
    ],
@@ -4714,7 +4881,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 2760,
+   "line": 2758,
    "triggers": [
     "--pid"
    ],
@@ -4726,7 +4893,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 2770,
+   "line": 2768,
    "triggers": [
     "--pid"
    ],
@@ -4738,7 +4905,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 2772,
+   "line": 2770,
    "triggers": [
     "--pid"
    ],
@@ -4750,7 +4917,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 2772,
+   "line": 2770,
    "triggers": [
     "--pid"
    ],
@@ -4762,7 +4929,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 2772,
+   "line": 2770,
    "triggers": [
     "--pid"
    ],
@@ -4774,7 +4941,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 2793,
+   "line": 2791,
    "triggers": [
     "run"
    ],
@@ -4786,19 +4953,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 2832,
-   "triggers": [
-    "fewer"
-   ],
-   "sentence": "- Workaround: `--module` to select fewer providers.",
-   "sha256": "4abfd31da4265c5d03ded46b46a32f39b47134200b0ee564dce74619d74ac63e",
-   "category": "known-issue-fact",
-   "reason": "workaround via provider selection (--module)",
-   "count": 1
-  },
-  {
-   "file": "docs/known-limitations.md",
-   "line": 2832,
+   "line": 2828,
    "triggers": [
     "run"
    ],
@@ -4810,9 +4965,10 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 2832,
+   "line": 2828,
    "triggers": [
-    "--cgroup"
+    "--cgroup",
+    "--max-scan-pids"
    ],
    "sentence": "It also covers the phase-1 maps sweep of `--cgroup` and `--system` capture discovery past `--max-scan-pids`.",
    "sha256": "a27e80f2424997e839a76b5e882ce78abd1ed94002b984632619e4d12ca9f2c3",
@@ -4822,7 +4978,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 2832,
+   "line": 2828,
    "triggers": [
     "run"
    ],
@@ -4834,7 +4990,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 2893,
+   "line": 2890,
    "triggers": [
     "run"
    ],
@@ -4846,7 +5002,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 2938,
+   "line": 2935,
    "triggers": [
     "quiet"
    ],
@@ -4858,7 +5014,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 2997,
+   "line": 2994,
    "triggers": [
     "idle"
    ],
@@ -4870,7 +5026,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 2997,
+   "line": 2994,
    "triggers": [
     "quiet"
    ],
@@ -4882,7 +5038,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 3047,
+   "line": 3044,
    "triggers": [
     "quiet"
    ],
@@ -4894,7 +5050,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 3047,
+   "line": 3044,
    "triggers": [
     "--pid"
    ],
@@ -4906,7 +5062,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 3071,
+   "line": 3069,
    "triggers": [
     "--cgroup"
    ],
@@ -4918,7 +5074,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 3108,
+   "line": 3106,
    "triggers": [
     "run"
    ],
@@ -4930,19 +5086,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 3130,
-   "triggers": [
-    "fewer"
-   ],
-   "sentence": "- Workaround: fewer endpoints (`--module`).",
-   "sha256": "217e6a1b3bc70e4c3c44e43c22bc59767e8204c47593dd6058d0857723313500",
-   "category": "known-issue-fact",
-   "reason": "workaround via provider selection (--module)",
-   "count": 1
-  },
-  {
-   "file": "docs/known-limitations.md",
-   "line": 3306,
+   "line": 3305,
    "triggers": [
     "run"
    ],
@@ -4954,7 +5098,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 3355,
+   "line": 3354,
    "triggers": [
     "run"
    ],
@@ -4966,7 +5110,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 3355,
+   "line": 3354,
    "triggers": [
     "run"
    ],
@@ -4978,7 +5122,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 3455,
+   "line": 3454,
    "triggers": [
     "--pid"
    ],
@@ -4990,7 +5134,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 3499,
+   "line": 3498,
    "triggers": [
     "run"
    ],
@@ -5002,7 +5146,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 3499,
+   "line": 3498,
    "triggers": [
     "run"
    ],
@@ -5014,7 +5158,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 3499,
+   "line": 3498,
    "triggers": [
     "run"
    ],
@@ -5026,7 +5170,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 3499,
+   "line": 3498,
    "triggers": [
     "run",
     "idle"
@@ -5039,7 +5183,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 3627,
+   "line": 3626,
    "triggers": [
     "run"
    ],
@@ -5051,7 +5195,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 3643,
+   "line": 3642,
    "triggers": [
     "quiet"
    ],
@@ -5063,7 +5207,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 3645,
+   "line": 3644,
    "triggers": [
     "run",
     "quiet"
@@ -5076,7 +5220,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 3645,
+   "line": 3644,
    "triggers": [
     "run"
    ],
@@ -5088,7 +5232,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 3738,
+   "line": 3737,
    "triggers": [
     "--pid"
    ],
@@ -5100,7 +5244,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 3738,
+   "line": 3737,
    "triggers": [
     "--pid"
    ],
@@ -5112,7 +5256,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 3749,
+   "line": 3748,
    "triggers": [
     "--pid"
    ],
@@ -5124,7 +5268,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 3751,
+   "line": 3750,
    "triggers": [
     "--pid"
    ],
@@ -5136,7 +5280,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 3751,
+   "line": 3750,
    "triggers": [
     "--pid"
    ],
@@ -5148,19 +5292,19 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 3751,
+   "line": 3831,
    "triggers": [
-    "--pid"
+    "--module"
    ],
-   "sentence": "- Workaround: long-lived callers (alive across at least two passes) for inventory edge counts; `profile --pid` binds the same flow.",
-   "sha256": "e2150ab48c81a21e0d556b1a84f4f137e90e5ebbe230053a89ed4699fab110b0",
+   "sentence": "- Workaround: build a manifest with the offline helper and pass it to the capture: `p11scope-discover --module <path> -o manifest.json`, then `--manifest manifest.json` on the capture command.",
+   "sha256": "05668668b5ab5c86e0bf416772927c7a67fc5516956c2c8a0a079f20c4c8a2fe",
    "category": "known-issue-fact",
-   "reason": "workaround: same-flow coverage via profile --pid",
+   "reason": "manifest-building workaround",
    "count": 1
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 3832,
+   "line": 3831,
    "triggers": [
     "run"
    ],
@@ -5172,7 +5316,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 3856,
+   "line": 3855,
    "triggers": [
     "run"
    ],
@@ -5184,9 +5328,10 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 3856,
+   "line": 3855,
    "triggers": [
-    "narrow"
+    "narrow",
+    "--module"
    ],
    "sentence": "The cause is named in every such capture, also when the memory scan already held the table; - attribution is withheld (`semantic_unverified_slots`): the names follow the standard table layout, which a getter-only manifest does not prove, so nothing is decoded (no mechanisms, no arguments); a `C_GetInterface` table adds `function list counted without names` for its interface selection; - the manifest's program object (`module_path`) is also memory-scanned for file-backed function tables, the same search `--module <program>` runs, without narrowing the scan; a table found there is attached at start and counted, also for a process that fetched it before the capture.",
    "sha256": "fdad7e127b89c190a1789545459bfcfb22f0692b365e4c0a8002a3bc1912454b",
@@ -5196,7 +5341,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 3926,
+   "line": 3922,
    "triggers": [
     "run"
    ],
@@ -5208,7 +5353,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 3928,
+   "line": 3924,
    "triggers": [
     "run"
    ],
@@ -5220,7 +5365,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 3928,
+   "line": 3924,
    "triggers": [
     "run"
    ],
@@ -5232,7 +5377,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 3960,
+   "line": 3956,
    "triggers": [
     "--cgroup"
    ],
@@ -5244,7 +5389,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 3962,
+   "line": 3958,
    "triggers": [
     "--cgroup"
    ],
@@ -5256,7 +5401,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 3962,
+   "line": 3958,
    "triggers": [
     "--pid",
     "--cgroup"
@@ -5269,9 +5414,10 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 3962,
+   "line": 3958,
    "triggers": [
-    "--cgroup"
+    "--cgroup",
+    "--module"
    ],
    "sentence": "- Workaround: `profile`/`trace --cgroup` for counting, `inventory --system` with `--module`, or the k8s entry script's `--pod-uid` (which runs a `--cgroup` capture).",
    "sha256": "d6e3f756f27f4020fd3796e56a095e1f9c91a9ddd5475adc69293dff9db302cd",
@@ -5281,7 +5427,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 3987,
+   "line": 3983,
    "triggers": [
     "--pid",
     "--cgroup"
@@ -5294,7 +5440,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 3989,
+   "line": 3985,
    "triggers": [
     "--cgroup"
    ],
@@ -5306,7 +5452,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 3989,
+   "line": 3985,
    "triggers": [
     "--pid"
    ],
@@ -5318,7 +5464,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 3989,
+   "line": 3985,
    "triggers": [
     "--pid"
    ],
@@ -5330,7 +5476,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 3989,
+   "line": 3985,
    "triggers": [
     "--pid",
     "--cgroup",
@@ -5344,7 +5490,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 3989,
+   "line": 3985,
    "triggers": [
     "run"
    ],
@@ -5356,7 +5502,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 4016,
+   "line": 4012,
    "triggers": [
     "--cgroup"
    ],
@@ -5368,7 +5514,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 4018,
+   "line": 4014,
    "triggers": [
     "--cgroup"
    ],
@@ -5380,7 +5526,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 4018,
+   "line": 4014,
    "triggers": [
     "run",
     "idle"
@@ -5393,7 +5539,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 4018,
+   "line": 4014,
    "triggers": [
     "idle"
    ],
@@ -5405,7 +5551,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 4018,
+   "line": 4014,
    "triggers": [
     "run"
    ],
@@ -5417,7 +5563,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 4149,
+   "line": 4145,
    "triggers": [
     "run"
    ],
@@ -5429,7 +5575,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 4151,
+   "line": 4147,
    "triggers": [
     "run"
    ],
@@ -5441,7 +5587,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 4151,
+   "line": 4147,
    "triggers": [
     "run"
    ],
@@ -5453,7 +5599,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 4170,
+   "line": 4166,
    "triggers": [
     "concurrency"
    ],
@@ -5465,7 +5611,19 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 4170,
+   "line": 4166,
+   "triggers": [
+    "concurrency"
+   ],
+   "sentence": "- Workaround: none; concurrent observers stay unaddressed.",
+   "sha256": "8f16c6f3fa14678f89c61cdf981177b4d85c88a1de199b7716d537b17486a2bd",
+   "category": "known-issue-fact",
+   "reason": "states concurrent observers unaddressed",
+   "count": 1
+  },
+  {
+   "file": "docs/known-limitations.md",
+   "line": 4166,
    "triggers": [
     "concurrency"
    ],
@@ -5477,7 +5635,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 4236,
+   "line": 4232,
    "triggers": [
     "run"
    ],
@@ -5696,6 +5854,30 @@
   },
   {
    "file": "docs/overview.md",
+   "line": 252,
+   "triggers": [
+    "--module"
+   ],
+   "sentence": "Whole-machine capture needs no PID or cgroup path; `--module` aims it at one provider:",
+   "sha256": "3ddf04142baedc8bcd658233e9342bd91d3acba3510fe8f95f0e4173bda8860c",
+   "category": "describes-a-mode",
+   "reason": "documents mode/command/behavior",
+   "count": 1
+  },
+  {
+   "file": "docs/overview.md",
+   "line": 255,
+   "triggers": [
+    "--module"
+   ],
+   "sentence": "```bash sudo p11scope profile --system --duration 60 -o system-profile.json sudo p11scope profile --system --module /usr/lib/softhsm/libsofthsm2.so \\ --duration 60 -o softhsm-profile.json ```",
+   "sha256": "cb886ce8c310bea3d54f33c37eeb57dc3b159bebbff26153e9135459b63b5cf2",
+   "category": "describes-a-mode",
+   "reason": "documents mode/command/behavior",
+   "count": 1
+  },
+  {
+   "file": "docs/overview.md",
    "line": 306,
    "triggers": [
     "--pid",
@@ -5747,7 +5929,32 @@
    "file": "docs/overview.md",
    "line": 403,
    "triggers": [
-    "--cgroup"
+    "--module"
+   ],
+   "sentence": "A refusal names what holds the slots; in such a shared capture it also names the reserve and suggests `--module`.",
+   "sha256": "22bc186b2af6c51589288ca2121ee550d55c56db6914b56438c1d9255b611bca",
+   "category": "describes-a-mode",
+   "reason": "documents refusal output",
+   "count": 1
+  },
+  {
+   "file": "docs/overview.md",
+   "line": 403,
+   "triggers": [
+    "--module"
+   ],
+   "sentence": "An operator-named layer (`--module <path>`) is the sole exception: it keeps a reserve-capped leading-templates prefix, because a remote client's tables are handed out before any export probe can observe the return.",
+   "sha256": "2b2febc7e19c598eba5a24788d1b899ea08c72282c6ad33e5fa4d95353bdc9c8",
+   "category": "known-issue-fact",
+   "reason": "states layer admission behavior",
+   "count": 1
+  },
+  {
+   "file": "docs/overview.md",
+   "line": 403,
+   "triggers": [
+    "--cgroup",
+    "--module"
    ],
    "sentence": "A `--cgroup` or `--system` capture without `--module` admits each provider by value — `--manifest` providers first, then providers whose function table is corroborated, then heuristic finds, forwarding layers last.",
    "sha256": "4f0b7bcb3b52f24a4808feb327ac050643692fe5dbc5a9cb98144720b2a43064",
@@ -5759,7 +5966,8 @@
    "file": "docs/overview.md",
    "line": 403,
    "triggers": [
-    "narrow"
+    "narrow",
+    "--module"
    ],
    "sentence": "- `inspect` shows every provider-shaped module mapped by the target; an optional `--module` only narrows that set.",
    "sha256": "741837634af39543d614fa3f56c8f0a7f17d3cac00646ff7b3bba26a450ebc57",
@@ -5772,7 +5980,8 @@
    "line": 403,
    "triggers": [
     "--pid",
-    "run"
+    "run",
+    "--module"
    ],
    "sentence": "Detailed `--pid`, `run`, and any capture aimed with `--module` admit providers in discovery order.",
    "sha256": "7a709a9799efbc036338d9cf917767dd7fdfe7c4bb300a650a0d2092cf626a64",
@@ -6626,6 +6835,30 @@
   },
   {
    "file": "docs/privacy/allowlist-v3.md",
+   "line": 2178,
+   "triggers": [
+    "--module"
+   ],
+   "sentence": "| | Caller app hint from argv | Bounded 4096-byte prefix of `/proc/<pid>/cmdline` of an admitted caller whose exe basename is a tabled runtime (python, `java`, `node`/`nodejs`, `perl`, `ruby`), parsed by that runtime's recognize-or-bail grammar: only the grammar-proven script/module/jar/class token is ever captured — python script/`-m` module (dotted ident, `-W`/`-X` values skipped, `--` honored), java `-jar` jar (`.jar` suffix) or dotted main class (classpath-style values skipped; self-contained `--name=value` only from the tabled JDK list — `--module=` and any unlisted `=` form bail, since later tokens then belong to the application), node script (script suffix or `/`; `--eval=`/`--print=` bail like `-e`; `--run=` and any unlisted `--*=*` bail — only tabled documented `=` forms skip), direct `perl`/`ruby` script only (any flag bails; flagged grammars are a deferred later step, not a guess).",
+   "sha256": "0286e610eb2e584349c8ae8381969ef3b294414ab3c38de3aa12fc90cb492ff1",
+   "category": "not-advice",
+   "reason": "privacy test vocabulary",
+   "count": 1
+  },
+  {
+   "file": "docs/privacy/allowlist-v3.md",
+   "line": 2178,
+   "triggers": [
+    "--module"
+   ],
+   "sentence": "`--module=`/module-entry shapes), unknown-`=` refusals (`--affinity=`, `--future=`), plus live CLI cells with a real console script and a rewritten perl title, each with a `--pin`-style argument proving the value is nowhere in the outputs.",
+   "sha256": "17256011783a7e0f7d97a7a3e0b56f6ad61d4838e1256179096dd084eca4e3ef",
+   "category": "not-advice",
+   "reason": "privacy test vocabulary",
+   "count": 1
+  },
+  {
+   "file": "docs/privacy/allowlist-v3.md",
    "line": 2206,
    "triggers": [
     "--pid"
@@ -6784,12 +7017,25 @@
    "file": "docs/qualification/e16-execution-surfaces.md",
    "line": 20,
    "triggers": [
-    "--pid"
+    "--pid",
+    "--module"
    ],
    "sentence": "| Surface | Shape | Hinted (`--pid` + `--module`) | Unhinted `--system` | | --- | --- | --- | --- | | control | exported 3.2 table, standard factories | admitted; exact endpoint counts | admitted; exact endpoint counts | | synthetic HSM proxy | standard client table whose entries forward over an owned socketpair | admitted like the control | admitted like the control | | static provider | 104-entry table and `C_GetFunctionList` linked into the executable, not in `.dynsym` | 104 identity-pinned count-only endpoints | not scanned: coverage gap, no record | | vendor-only factory | standard table, only `Vendor_GetFunctionList` exported | 104 identity-pinned count-only endpoints | not scanned: coverage gap, no record | | direct exports | `C_Initialize`, `C_GenerateRandom` and others exported, no factory, no table | explicit no-table record; nothing attributed | not scanned: coverage gap, no record | | anonymous JIT | `mov eax,0; ret` in an anonymous r-x page | nothing admitted; capture stays `PARTIAL`; the image's own no-table record is a separate fact | nothing admitted |",
    "sha256": "4d03d2c1aab34be01a9a01a444384e72edb8b83ea14ccbc9aacd954288638796",
    "category": "describes-a-mode",
    "reason": "documents scope/mode/command behavior, syntax, errors, examples, or measurements",
+   "count": 1
+  },
+  {
+   "file": "docs/qualification/e16-execution-surfaces.md",
+   "line": 34,
+   "triggers": [
+    "--module"
+   ],
+   "sentence": "`--module` (and, for a vendor factory, `--hook-symbol Vendor_GetFunctionList`) is the way to cover such an object.",
+   "sha256": "a3e1abf6c9cd1638c1177ae6d05ed30116d098e6d2296d3bb60b55c3634c2732",
+   "category": "not-advice",
+   "reason": "test coverage method",
    "count": 1
   },
   {
@@ -6821,7 +7067,8 @@
    "line": 202,
    "triggers": [
     "--pid",
-    "run"
+    "run",
+    "--module"
    ],
    "sentence": "**Hinted campaign (`--pid` + `--module`, one run per surface): six of six PASS.**",
    "sha256": "55117312f4d6efc0dd204167c78f0f26a36eb26aa32d2a48871c21b9b9be6b8b",
@@ -7094,6 +7341,18 @@
    "sha256": "6e99f1be99a9967e958af64229ffcb7f04fa489cca5a526aeaa94e293c1930dc",
    "category": "not-advice",
    "reason": "wording unrelated to scope/host guidance (verbosity, UI labels, measurements, code mechanics, k8s fields)",
+   "count": 1
+  },
+  {
+   "file": "docs/releases/v0.7.1.md",
+   "line": 12,
+   "triggers": [
+    "--module"
+   ],
+   "sentence": "- `--module` matches every recorded path and tolerates ` (deleted)`; unmatched inputs are named while the capture still exits 0.",
+   "sha256": "774d242b7e84fecd4d510b27455fd2b394a7b030c73e4686e42235cd67f6f1c3",
+   "category": "known-issue-fact",
+   "reason": "release note on behavior",
    "count": 1
   },
   {
@@ -7533,6 +7792,18 @@
   },
   {
    "file": "docs/schema/inventory-v1.md",
+   "line": 142,
+   "triggers": [
+    "--max-scan-pids"
+   ],
+   "sentence": "`--max-scan-pids` limits deep scans separately from traversal work.",
+   "sha256": "a3a6ff7317d744c067aab7f3208e61a404c5ed68f288bf8e8d5c3ec3291a0510",
+   "category": "describes-a-mode",
+   "reason": "documents mode/command/behavior",
+   "count": 1
+  },
+  {
+   "file": "docs/schema/inventory-v1.md",
    "line": 151,
    "triggers": [
     "quiet"
@@ -7571,6 +7842,18 @@
    "file": "docs/schema/inventory-v1.md",
    "line": 247,
    "triggers": [
+    "--max-scan-pids"
+   ],
+   "sentence": "Under `--system`, every process with attributable mappings registers as a caller on every pass, whatever `--max-scan-pids` is: a process the deep-scan cap left unselected registers when its `/proc/<pid>/maps` shows an executable (`x`) mapping, by exact `(device, inode)`, of a provider object a deep scan of another process pinned in the same pass, and every executable range of it is proven to be that very file (a *maps match*, below).",
+   "sha256": "379dd989cef2e6287df963039acb136334f1e66a013aaaff28dee846528de6c5",
+   "category": "describes-a-mode",
+   "reason": "documents mode/command/behavior",
+   "count": 1
+  },
+  {
+   "file": "docs/schema/inventory-v1.md",
+   "line": 247,
+   "triggers": [
     "run"
    ],
    "sentence": "- `unknown`: nothing can be claimed; `reason` is one of `scan_only` (no native usage producer runs — every edge of a scan-only run), `not_admitted`, `not_attached`, `attach_failed`, `identity_unavailable`, `capacity_limited` (`detail` names the resource), `loss` (`detail` says what was lost), `retired_before_coverage`, `use_before_admission`, `caller_exited_before_match` (since v0.7.0: a post-admission exit left the row unbound), `pending_first_use`, or `uncounted` (since v0.3.0, C7: a CALLER_USE pair insert failed, so some pair has use but no row and absence proves nothing — `detail` names the `PairInsertFailure` evidence, `observation` reads `unknown (usage observation unavailable)` with a zero no consumer reads as fact, and no watch starts again in the capture).",
@@ -7590,6 +7873,18 @@
    "sha256": "47ed9b1abae2bd84fbfb68a4cf0d77c7f7a7a0bfca976dc0b29f3cb741d380fb",
    "category": "not-advice",
    "reason": "wording unrelated to scope/host guidance (verbosity, UI labels, measurements, code mechanics, k8s fields)",
+   "count": 1
+  },
+  {
+   "file": "docs/schema/inventory-v1.md",
+   "line": 247,
+   "triggers": [
+    "--module"
+   ],
+   "sentence": "- `unmatched_modules` (additive within v1): present only when `--module` is passed and at least one input matched no mapped file.",
+   "sha256": "4d15ba2b55ee745912f4a51e17071a56298caeaaf1917d217dfbd4334f3c0920",
+   "category": "describes-a-mode",
+   "reason": "documents mode/command/behavior",
    "count": 1
   },
   {
@@ -7645,7 +7940,8 @@
    "line": 247,
    "triggers": [
     "--pid",
-    "run"
+    "run",
+    "--module"
    ],
    "sentence": "A pass the operator aimed — `--pid`, or `--module` naming the providers to capture — admits first-come in discovery order with no reserve, as `inspect --system --module` does, and endpoints admitted earlier in the run stay counted for the whole run: an endpoint ID is never reused, so a module can be refused once earlier modules hold the budget.",
    "sha256": "8bd278ffbe1c8850bb12f823a9e526837d0eea6b5a31c98247d08f36c367733c",
@@ -7685,6 +7981,18 @@
    ],
    "sentence": "Refusals by the run's attach set — the run-lifetime endpoint or module-record budget, an object that could not be resolved or retained, and a module whose object changed identity since its endpoints were taken — are also recorded in `gaps[]` (`inventory attach set refused module`, or `inventory attach target changed identity`), once per module and refusal kind (bounded: past the bound one `inventory attach set refusal gaps bounded` gap is recorded and later refusals live in their verdicts only); a refusal by one pass's lowering reads `refused` with its reason and no gap.",
    "sha256": "dc610cb066058a1bad817d889927018652c8db5f46c23cae83a4bd8379db5140",
+   "category": "describes-a-mode",
+   "reason": "documents mode/command/behavior",
+   "count": 1
+  },
+  {
+   "file": "docs/schema/inventory-v1.md",
+   "line": 247,
+   "triggers": [
+    "--module"
+   ],
+   "sentence": "An unaimed pass — system or cgroup scope without `--module` — keeps the same shared-scope reserve `inspect` applies to unaimed captures (uncorroborated providers — unlinked heuristic tables, proxy closure arrays — leave the larger of one quarter of the selected limit, rounded down, and 104 entries reserved, capped by the selected limit; below 104 the whole budget is reserved).",
+   "sha256": "f4556fd328bcfe4e05c17f03e130e742eedc10b312b597ccd0d162e3ca5666f3",
    "category": "describes-a-mode",
    "reason": "documents mode/command/behavior",
    "count": 1
@@ -7934,6 +8242,18 @@
   },
   {
    "file": "docs/schema/observed-profile-v3.md",
+   "line": 240,
+   "triggers": [
+    "--module"
+   ],
+   "sentence": "When a capture passes `--module`, its evidence also contains the optional additive `unmatched_modules` key, listing the inputs that matched no mapped file, in operator order.",
+   "sha256": "ab187d47be6d2a556aedc4bef48b36a5eb6264739cd35be29052de50ad9058ec",
+   "category": "describes-a-mode",
+   "reason": "documents mode/command/behavior",
+   "count": 1
+  },
+  {
+   "file": "docs/schema/observed-profile-v3.md",
    "line": 374,
    "triggers": [
     "fewer"
@@ -7978,6 +8298,18 @@
    "sha256": "b7840f6a143665ef325bb7d78394ebfe943bda436a7f7a48d938fbc251e89c7c",
    "category": "describes-a-mode",
    "reason": "documents scope/mode/command behavior, syntax, errors, examples, or measurements",
+   "count": 1
+  },
+  {
+   "file": "docs/schema/observed-profile-v3.md",
+   "line": 503,
+   "triggers": [
+    "--max-scan-pids"
+   ],
+   "sentence": "`deep_scan_selection` is present if and only if the initial discovery pass ran over the deep-scan cap (`--max-scan-pids`, default 1024); otherwise the key is absent, never null.",
+   "sha256": "d42485669e743d62e00eddc4a3480057e85af94fd9deb9f04869a97aa4065dd3",
+   "category": "describes-a-mode",
+   "reason": "documents mode/command/behavior",
    "count": 1
   },
   {
@@ -8556,7 +8888,8 @@
    "file": "docs/usage.md",
    "line": 238,
    "triggers": [
-    "run"
+    "run",
+    "--module"
    ],
    "sentence": "```bash demo_dir=$(mktemp -d /var/tmp/softhsm-demo.XXXXXX) export SOFTHSM2_CONF=\"$demo_dir/softhsm2.conf\" mkdir -p \"$demo_dir/tokens\" printf 'directories.tokendir = %s/tokens\\nobjectstore.backend = file\\n' \"$demo_dir\" > \"$SOFTHSM2_CONF\" softhsm2-util --init-token --slot 0 --label demo --so-pin 1234 --pin 1234 MODULE=/usr/lib64/pkcs11/libsofthsm2.so [ -f \"$MODULE\" ] || MODULE=/usr/lib/x86_64-linux-gnu/softhsm/libsofthsm2.so pkcs11-tool --module \"$MODULE\" -L sudo --preserve-env=SOFTHSM2_CONF p11scope run --pause auto -- \\ pkcs11-tool --module \"$MODULE\" -L ```",
    "sha256": "ca78eaed93927b9bcfc0da102da92094ccf0ed203a522c7c86f3d6fdb807764a",
@@ -8604,7 +8937,8 @@
    "file": "docs/usage.md",
    "line": 276,
    "triggers": [
-    "run"
+    "run",
+    "--module"
    ],
    "sentence": "sudo p11scope run --module /opt/vendor/lib/pkcs11.so \\ -o observed-profile.json --pause auto -- /opt/application/bin/workload ```",
    "sha256": "ba0d45707ebdca9c4c91c59fd37c9340844d57e780f14df2fc475eb7742e7716",
@@ -8616,7 +8950,8 @@
    "file": "docs/usage.md",
    "line": 281,
    "triggers": [
-    "narrow"
+    "narrow",
+    "--module"
    ],
    "sentence": "An optional `--module` only narrows that set.",
    "sha256": "1573131af81e6de00e659d93f0742bbf07afc5ebc0cf42172379ec37522ec9ed",
@@ -8628,7 +8963,8 @@
    "file": "docs/usage.md",
    "line": 281,
    "triggers": [
-    "narrow"
+    "narrow",
+    "--module"
    ],
    "sentence": "Naming the layer with `--module` narrows discovery to the named modules, so a provider below it is captured only when also named; an operator-named layer keeps a reserve-capped leading-templates prefix instead of published-only admission, because a remote client's tables are handed out before any export probe can observe the return.",
    "sha256": "361e3b3693f9e061fb82c88f1e563d2339a1f83a23e7d2eafdfa37cb6729874d",
@@ -8867,9 +9203,22 @@
   },
   {
    "file": "docs/usage.md",
+   "line": 629,
+   "triggers": [
+    "--module"
+   ],
+   "sentence": "p11scope-discover --module /opt/vendor/lib/pkcs11.so -o provider-manifest.json ```",
+   "sha256": "c9c5b8e66fe57bbc8a99919623de5529b57fd1d42711846537a671dd54102875",
+   "category": "describes-a-mode",
+   "reason": "documents mode/command/behavior",
+   "count": 1
+  },
+  {
+   "file": "docs/usage.md",
    "line": 639,
    "triggers": [
-    "--pid"
+    "--pid",
+    "--module"
    ],
    "sentence": "```bash sudo p11scope profile --pid <PID> --module /opt/vendor/lib/pkcs11.so \\ --manifest provider-manifest.json --duration 60 -o observed-profile.json ```",
    "sha256": "db1ac39483a641edeaa9827f6ca392ff2ea9bebcc997a85a9b4c80317e358899",
@@ -8905,7 +9254,8 @@
    "file": "docs/usage.md",
    "line": 693,
    "triggers": [
-    "narrow"
+    "narrow",
+    "--module"
    ],
    "sentence": "The observer also memory-scans the manifest's program object (`module_path`) for file-backed function tables, the same search `--module <program>` runs, without narrowing the scan: a table found there is attached at start, so a process that fetched it before the capture is still counted.",
    "sha256": "1417d3ea1f1891aa2a999b8cd0c5bae4db381ea55a284cdab9eddb6ad7aef296",
@@ -8989,7 +9339,20 @@
    "file": "docs/usage.md",
    "line": 755,
    "triggers": [
-    "narrow"
+    "--module"
+   ],
+   "sentence": "`p11scope-discover --module` must be an absolute path — a relative path is refused rather than resolved against a surprising directory.",
+   "sha256": "a38dc470cd36c4e45a8d623ac6c5d09cbaa7608157641be3e121ad1d5daabf42",
+   "category": "describes-a-mode",
+   "reason": "documents mode/command/behavior",
+   "count": 1
+  },
+  {
+   "file": "docs/usage.md",
+   "line": 755,
+   "triggers": [
+    "narrow",
+    "--module"
    ],
    "sentence": "`--module` is also optional and only narrows the memory scan to named providers.",
    "sha256": "a8ec6c5614919d4c0c9d4596137e849f1ed36e41bf937c55063c6bfbb4777bc3",
@@ -8999,9 +9362,34 @@
   },
   {
    "file": "docs/usage.md",
+   "line": 755,
+   "triggers": [
+    "--module"
+   ],
+   "sentence": "`p11scope-discover --module <provider.so> -o manifest.json` is that optional offline path.",
+   "sha256": "b7dcf860e952270d80a0d041985aed2cbfd6cb9b219fda1c78824f14a5ec431e",
+   "category": "describes-a-mode",
+   "reason": "documents mode/command/behavior",
+   "count": 1
+  },
+  {
+   "file": "docs/usage.md",
+   "line": 755,
+   "triggers": [
+    "--module"
+   ],
+   "sentence": "A `--module` input that matched no mapped file is named in the report (text and JSON) as an unmatched `--module` input; the capture still exits 0, like `inspect`'s named skip — a path the observer cannot open may still match inside a container target, so a missing path is disclosure, not a usage error.",
+   "sha256": "efd5d4e28c7130c2af2c8e1685b4a701fe2f51b51d150b9ad2585a257187405a",
+   "category": "describes-a-mode",
+   "reason": "documents mode/command/behavior",
+   "count": 1
+  },
+  {
+   "file": "docs/usage.md",
    "line": 826,
    "triggers": [
-    "--pid"
+    "--pid",
+    "--module"
    ],
    "sentence": "`doctor --module` is rejected as unsupported instead of accepting and ignoring operator input; use `p11scope inspect --pid <pid> --module <provider.so>` to list mapped providers.",
    "sha256": "0a5d2d3a6bf945d775373c6e0400efb0177a35cec9cb1264b58766820cd3842b",
@@ -9013,7 +9401,8 @@
    "file": "docs/usage.md",
    "line": 832,
    "triggers": [
-    "narrow"
+    "narrow",
+    "--module"
    ],
    "sentence": "It inherits the command's scope: it never narrows the memory scan (that is `--module`) and carries no function-name/offset claims (that is `--manifest`).",
    "sha256": "408e2a9f070c27a940a9b405581dda36fe6a37e344f91da800077f578fa1ee44",
@@ -9075,7 +9464,8 @@
    "line": 893,
    "triggers": [
     "--pid",
-    "run"
+    "run",
+    "--module"
    ],
    "sentence": "A refusal names what holds the slots, the reserve, and `--module <path>` as the way to capture one provider, which admits in discovery order as `--pid` and `run` do.",
    "sha256": "23d99dbdbc050e6c47e09976c64ce6f915959c26c6a64f02fc70cf871418f6c6",
@@ -9087,8 +9477,21 @@
    "file": "docs/usage.md",
    "line": 893,
    "triggers": [
+    "at-a-time"
+   ],
+   "sentence": "On kernels without batched uprobe detach, when closing the links is expected to take at least two seconds, one estimate line prints first (`p11scope: closing 4227 probe links one at a time (no batched uprobe detach on this kernel); about 212 s, progress follows`).",
+   "sha256": "4f21d5ef239d8dd5048795da0e72569bcf3f9439c117059fd37f3406b01717c8",
+   "category": "describes-a-mode",
+   "reason": "documents mode/command/behavior",
+   "count": 1
+  },
+  {
+   "file": "docs/usage.md",
+   "line": 893,
+   "triggers": [
     "--pid",
-    "--cgroup"
+    "--cgroup",
+    "--module"
    ],
    "sentence": "Both `profile` and `trace` require exactly one of `--pid`, `--cgroup`, or `--system`; `--module` and `--manifest` are repeatable optional discovery inputs.",
    "sha256": "5132d19da8862cc0f23d01b6d851379c6b14a30d98caad116fdc3ad5f986582c",
@@ -9100,7 +9503,8 @@
    "file": "docs/usage.md",
    "line": 893,
    "triggers": [
-    "--cgroup"
+    "--cgroup",
+    "--module"
    ],
    "sentence": "Without `--module`, a `--cgroup` or `--system` capture admits each provider whole, in part when it does not fit whole, or not at all, by value: `--manifest` providers, then providers with a corroborated function table, then heuristic finds, proxy closure arrays last; smallest fresh demand first within each class; heuristic finds and closure arrays may not use the last 528 slots (25%), kept for corroborated providers found later.",
    "sha256": "7b9628b767e126a6d4d4ca4a509a08155d3ff848ad7b5c12beb33fccabc60f6a",
@@ -9142,6 +9546,18 @@
    "sha256": "bf430d9ec5fe5a42c2a8381094685b68a4c4d3e727ec290534401647c42d2cba",
    "category": "describes-a-mode",
    "reason": "documents scope/mode/command behavior, syntax, errors, examples, or measurements",
+   "count": 1
+  },
+  {
+   "file": "docs/usage.md",
+   "line": 893,
+   "triggers": [
+    "--max-scan-pids"
+   ],
+   "sentence": "`--system` requests whole-machine capture with no cgroup path: the BPF scope gate admits all tasks subject to the owner-health and config checks, and userspace discovery sweeps `/proc` under the same `--max-scan-pids` cap (default 1024, rarest providers first).",
+   "sha256": "ee5077ea21050f9fe464503a24a14e912823932d77d158deedcb17a7c3faa799",
+   "category": "describes-a-mode",
+   "reason": "documents mode/command/behavior",
    "count": 1
   },
   {
@@ -9232,7 +9648,8 @@
    "file": "docs/usage.md",
    "line": 1070,
    "triggers": [
-    "run"
+    "run",
+    "--module"
    ],
    "sentence": "sudo p11scope run --pause auto --module /usr/lib/x86_64-linux-gnu/softhsm/libsofthsm2.so \\ --prearm-module /usr/lib/x86_64-linux-gnu/softhsm/libsofthsm2.so -o tree.json -- \\ sh -c 'pkcs11-tool --module /usr/lib/x86_64-linux-gnu/softhsm/libsofthsm2.so -L'",
    "sha256": "e565003c7bc2b913d447a51d8f40244454c285b408a3e0d327f4a046be6c7b9c",
@@ -9328,6 +9745,18 @@
    "file": "docs/usage.md",
    "line": 1204,
    "triggers": [
+    "--max-scan-pids"
+   ],
+   "sentence": "`--max-scan-pids <n>` sets the cap:",
+   "sha256": "0a732040dfeb03d6d97e7921d1801622e74f7231139b64dd442f19ecbf98d14b",
+   "category": "describes-a-mode",
+   "reason": "documents mode/command/behavior",
+   "count": 1
+  },
+  {
+   "file": "docs/usage.md",
+   "line": 1204,
+   "triggers": [
     "--cgroup"
    ],
    "sentence": "A `--cgroup` capture sweeps every member's mappings, then deep-scans at most 1024 members per pass, rarest providers first; past the cap the capture publishes a skip naming the bound.",
@@ -9340,12 +9769,36 @@
    "file": "docs/usage.md",
    "line": 1217,
    "triggers": [
+    "--max-scan-pids"
+   ],
+   "sentence": "--max-scan-pids 1024 --duration 60 -o observed-profile.json",
+   "sha256": "15dcae437551a610ac14c26c82cbeda569d0ce3d098bb1a845a550d1ec47064c",
+   "category": "describes-a-mode",
+   "reason": "documents mode/command/behavior",
+   "count": 1
+  },
+  {
+   "file": "docs/usage.md",
+   "line": 1217,
+   "triggers": [
     "--cgroup"
    ],
    "sentence": "sudo p11scope profile --cgroup /sys/fs/cgroup/...",
    "sha256": "585f86f52a4c4223023c4b129bb4435fa7d013fd893275b8b380c56580063162",
    "category": "describes-a-mode",
    "reason": "documents scope/mode/command behavior, syntax, errors, examples, or measurements",
+   "count": 1
+  },
+  {
+   "file": "docs/usage.md",
+   "line": 1261,
+   "triggers": [
+    "--module"
+   ],
+   "sentence": "Inputs the operator names or the scan selects — `--manifest`, provider objects, `p11scope-discover --module` — follow symbolic links, because real providers are routinely reached through versioned `.so` links; what is trusted is the regular file at the end, pinned by descriptor and identified by device, inode and SHA-256 as above.",
+   "sha256": "8e084e4d66c8a532ca03782b962af30cc037cbce5870a881efb758f9d38bcc59",
+   "category": "describes-a-mode",
+   "reason": "documents mode/command/behavior",
    "count": 1
   },
   {
@@ -9524,6 +9977,18 @@
    "file": "docs/usage.md",
    "line": 1482,
    "triggers": [
+    "--module"
+   ],
+   "sentence": "A full path (contains `/`) excludes exactly that file: it is resolved like `--module` (following symlinks) and matched by file identity (device + inode), so a different file at the same path in another mount namespace, container or snap is NOT excluded; a path that does not exist is a usage error at start.",
+   "sha256": "1e9922e9b977a7830195ffec452b0618eea7d65a41a57d6a49c12395c9be32ce",
+   "category": "describes-a-mode",
+   "reason": "documents mode/command/behavior",
+   "count": 1
+  },
+  {
+   "file": "docs/usage.md",
+   "line": 1482,
+   "triggers": [
     "run"
    ],
    "sentence": "Those withhold the detail as `broad_stopping`, so a `run` child that loads and exits at once may still void intermittently, about 1 in 10 runs in local testing; a child that runs on for a few seconds after loading is unaffected.",
@@ -9598,7 +10063,8 @@
    "file": "docs/usage.md",
    "line": 1482,
    "triggers": [
-    "narrow"
+    "narrow",
+    "--module"
    ],
    "sentence": "The name resolves once at start against the plan then live; a provider loaded after start needs `--prearm-module <provider.so>` to be selected (`--module` only narrows the scan).",
    "sha256": "6b75f54a28c84f3cb254463734054a4ab55b81d7dac0bbd20216a523e22ef8f8",
@@ -9610,7 +10076,8 @@
    "file": "docs/usage.md",
    "line": 1482,
    "triggers": [
-    "run"
+    "run",
+    "--module"
    ],
    "sentence": "- `--exclude-module <path-or-name>` — repeatable, for `inspect`, `run`, `profile`, `trace` and `inventory` in every scope: the opposite of `--module`.",
    "sha256": "6c4b0d67aac5b1c00d4747bc544281007fcc516fb24dc2c0a7ae5dfba6534729",
@@ -9646,6 +10113,18 @@
    "file": "docs/usage.md",
    "line": 1482,
    "triggers": [
+    "--module"
+   ],
+   "sentence": "`--module X` together with an `--exclude-module` that matches X is refused with a named error, and so is a `--prearm-module` or `--manifest` attesting an excluded module.",
+   "sha256": "851400cbf24c353055fa60b6ce5d337c9696062c9f028ecd7f3b067488b81267",
+   "category": "describes-a-mode",
+   "reason": "documents mode/command/behavior",
+   "count": 1
+  },
+  {
+   "file": "docs/usage.md",
+   "line": 1482,
+   "triggers": [
     "run"
    ],
    "sentence": "- `--max-events <n>` — trace only (including `run --trace`): end the capture after `<n>` call events instead of running until `--duration`, interrupt, or target exit.",
@@ -9658,7 +10137,8 @@
    "file": "docs/usage.md",
    "line": 1482,
    "triggers": [
-    "narrow"
+    "narrow",
+    "--module"
    ],
    "sentence": "The name resolves against the live broad plan: zero matches refuse as unknown, two or more refuse as ambiguous (narrow providers with `--module`), never first-match.",
    "sha256": "a5b271c10a98efbf9ce6206fc47d293887f25a02bcc946ef7e8664fa42800928",
@@ -10214,6 +10694,18 @@
   },
   {
    "file": "docs/usage.md",
+   "line": 2731,
+   "triggers": [
+    "--max-scan-pids"
+   ],
+   "sentence": "One inventory proof does depend on them: `inventory --system` attributes a caller past `--max-scan-pids` by its maps only after proving each executable mapped range with `/proc/<pid>/map_files`.",
+   "sha256": "0c7ae8e1ed20f44fc0e7c039f73dc0ce839b8001418e3a647ad36c84bd1ee8d2",
+   "category": "describes-a-mode",
+   "reason": "documents mode/command/behavior",
+   "count": 1
+  },
+  {
+   "file": "docs/usage.md",
    "line": 2800,
    "triggers": [
     "--pid"
@@ -10527,7 +11019,8 @@
    "file": "docs/usage.md",
    "line": 3165,
    "triggers": [
-    "--cgroup"
+    "--cgroup",
+    "--max-scan-pids"
    ],
    "sentence": "Decoding stops at 512 accepted table candidates, 53,248 table entries, and 512 interface records; the deep-scan cap (`--max-scan-pids`) defaults per scope: 1024 processes per pass for `inventory --system` and for `profile`/`trace` captures, counting user processes only (kernel threads never count toward it and stay in the \"processes in scope\" total); `inventory --cgroup` pins at most 128 members per transaction and deep-scans 32 of them by default, a request above 128 is held to 128, and when the cgroup has more members than one transaction pins the pass names that limit as a gap.",
    "sha256": "95c980918feeb891b69855d7d2842ee96371a363250c3a33de520b6acbaeb0d0",
@@ -10720,6 +11213,42 @@
   },
   {
    "file": "src/cli.rs",
+   "line": 136,
+   "triggers": [
+    "--module"
+   ],
+   "sentence": "`--module` hints; empty ⇒ discover every PKCS#11-looking object in scope.",
+   "sha256": "6bc637360ce3bf78f703ae58febaa37072619b1bc39bb32038f0ad84d7fcec20",
+   "category": "describes-a-mode",
+   "reason": "help/usage/error text",
+   "count": 1
+  },
+  {
+   "file": "src/cli.rs",
+   "line": 144,
+   "triggers": [
+    "--module"
+   ],
+   "sentence": "Never a scan filter (that is `--module`) and never function claims (that is `--manifest`).",
+   "sha256": "4afd263baece231d0a113d37ebd79478f16e352f903eb6c9c9e4cb96317f2d78",
+   "category": "describes-a-mode",
+   "reason": "help/usage/error text",
+   "count": 1
+  },
+  {
+   "file": "src/cli.rs",
+   "line": 175,
+   "triggers": [
+    "--max-scan-pids"
+   ],
+   "sentence": "`--max-scan-pids`: scope members scanned per pass; None ⇒ 1024 default.",
+   "sha256": "46760ab2f6f0d811cbf05c4f6bfb2b1258bfee8a176aaed7b5830fdbb354f9c3",
+   "category": "describes-a-mode",
+   "reason": "help/usage/error text",
+   "count": 2
+  },
+  {
+   "file": "src/cli.rs",
    "line": 193,
    "triggers": [
     "quiet"
@@ -10765,6 +11294,18 @@
    "category": "describes-a-mode",
    "reason": "documents scope/mode/command behavior, syntax, errors, examples, or measurements",
    "count": 1
+  },
+  {
+   "file": "src/cli.rs",
+   "line": 309,
+   "triggers": [
+    "--max-scan-pids"
+   ],
+   "sentence": "`--max-scan-pids`: members deep-scanned per pass; None ⇒ 1024 default.",
+   "sha256": "aaaba68e1544807bb00adb082c875d67b6f8e980b1727304137d701d44002b4f",
+   "category": "describes-a-mode",
+   "reason": "help/usage/error text",
+   "count": 2
   },
   {
    "file": "src/cli.rs",
@@ -10845,7 +11386,8 @@
    "triggers": [
     "--pid",
     "--cgroup",
-    "quiet"
+    "quiet",
+    "--module"
    ],
    "sentence": "[--duration <...>] [--json] [-v] [--quiet] [-o <out.json>] p11scope inventory diff BEFORE.json AFTER.json [--json] [-o DIFF.json] [-v] [--quiet] p11scope inventory cbom INPUT.json [--json] [-o OUT.cdx.json] [-v] [--quiet] p11scope doctor [--pid <n>] [--cgroup <path>] [--extra-strict] [-v] [--quiet] p11scope-discover --module <provider.so> [-o <manifest.json>] [--isolation trusted|isolated] (offline helper; executes provider code)",
    "sha256": "250e8ba90138f688854a4cf86ef6d5e0d6cadb9d84970773040449e4198532c4",
@@ -10858,7 +11400,8 @@
    "line": 627,
    "triggers": [
     "--pid",
-    "run"
+    "run",
+    "--module"
    ],
    "sentence": "examples: sudo p11scope run --pause auto -- pkcs11-tool --module /usr/lib/x86_64-linux-gnu/softhsm/libsofthsm2.so -L sudo p11scope profile --pid 4242 --duration 30s -o profile.json sudo p11scope inventory --system --duration 30s",
    "sha256": "7b912ccd8e94534bdb6276adea41cda06bbe49bdc206304458b2a3468a46e09d",
@@ -10946,7 +11489,8 @@
    "file": "src/cli.rs",
    "line": 671,
    "triggers": [
-    "narrow"
+    "narrow",
+    "--module"
    ],
    "sentence": "--select-endpoint <FUNCTION> with --mode metrics and --counter-mode names one endpoint for full detail while aggregate counters continue; the name must match exactly one watched function (narrow with --module if it matches several), once at start (a provider loaded after start needs --prearm-module <provider.so>).",
    "sha256": "3afbd57d51d2161c907b0d4ffcecc0ea8758fcde586434421f2880fd305d6db9",
@@ -10983,13 +11527,26 @@
    "file": "src/cli.rs",
    "line": 671,
    "triggers": [
-    "narrow"
+    "narrow",
+    "--module"
    ],
    "sentence": "--module narrows the scan to named providers.",
    "sha256": "a0649dc570b4580f982687183e9322148aef2c42d3aae81039bb75ec4cc826f1",
    "category": "not-advice",
    "reason": "wording unrelated to scope/host guidance (verbosity, UI labels, measurements, code mechanics, k8s fields)",
    "count": 5
+  },
+  {
+   "file": "src/cli.rs",
+   "line": 671,
+   "triggers": [
+    "--module"
+   ],
+   "sentence": "It is not a scan filter (that is --module) and carries no function claims (that is --manifest).",
+   "sha256": "b59bd276d7f77269de386da12dd1b8f5ff15dff52257d2c018bfb6fcbf7b93a6",
+   "category": "describes-a-mode",
+   "reason": "help/usage/error text",
+   "count": 3
   },
   {
    "file": "src/cli.rs",
@@ -11020,7 +11577,8 @@
    "file": "src/cli.rs",
    "line": 671,
    "triggers": [
-    "quiet"
+    "quiet",
+    "--max-scan-pids"
    ],
    "sentence": "[--unsafe-unvalidated-metadata] [--allow-uretprobe-on-confined-target] [--track-short-lived] [--ring-bytes <n[K|M]>] [--drain-interval-ms <n>] [--attach-backend auto|multi|singles] [--max-scan-pids <n>] [-v] [--quiet]",
    "sha256": "eae403d3c5f9456092f2f481f86645798537c7c1f24218d33db85afd0c9d7d60",
@@ -11033,13 +11591,26 @@
    "line": 671,
    "triggers": [
     "--pid",
-    "--cgroup"
+    "--cgroup",
+    "--module"
    ],
    "sentence": "usage: p11scope profile [--pid <n> | --cgroup <path> | --system] [--module <provider.so>]...",
    "sha256": "ecb3f78098397dc0672991808f2defc0db0b78e54ffb20ad4cbe519097eae256",
    "category": "describes-a-mode",
    "reason": "documents scope/mode/command behavior, syntax, errors, examples, or measurements",
    "count": 1
+  },
+  {
+   "file": "src/cli.rs",
+   "line": 671,
+   "triggers": [
+    "--module"
+   ],
+   "sentence": "Providers that build the table at run time need a manifest: run p11scope-discover --module <provider.so> -o <manifest.json> and pass --manifest <manifest.json>.",
+   "sha256": "fe888174ebe2357ec70d4ffceb02dc1d5963095677906081a39444930f5966f2",
+   "category": "describes-a-mode",
+   "reason": "help/usage/error text",
+   "count": 7
   },
   {
    "file": "src/cli.rs",
@@ -11057,7 +11628,8 @@
    "file": "src/cli.rs",
    "line": 722,
    "triggers": [
-    "quiet"
+    "quiet",
+    "--max-scan-pids"
    ],
    "sentence": "[--unsafe-unvalidated-metadata] [--allow-uretprobe-on-confined-target] [--track-short-lived] [--max-scan-pids <n>] [-v] [--quiet]",
    "sha256": "180a0ff32e5201356e7969ac0cfd7a899ba08edac9d6260a8718f811ee9d15ee",
@@ -11081,7 +11653,8 @@
    "file": "src/cli.rs",
    "line": 773,
    "triggers": [
-    "run"
+    "run",
+    "--module"
    ],
    "sentence": "example: sudo p11scope run --pause auto -- pkcs11-tool --module /usr/lib/x86_64-linux-gnu/softhsm/libsofthsm2.so -L # Debian/Ubuntu sudo p11scope run --pause auto -- pkcs11-tool --module /usr/lib64/pkcs11/libsofthsm2.so -L # Fedora/RHEL sudo p11scope run --pause auto --user alice -- pkcs11-tool --module ...",
    "sha256": "07d8df446a64127b35f953263cf6cb11e7e5b7e45fad0c8231579b238469351b",
@@ -11094,7 +11667,8 @@
    "line": 773,
    "triggers": [
     "run",
-    "narrow"
+    "narrow",
+    "--module"
    ],
    "sentence": "--select-endpoint <FUNCTION> with --mode metrics and --counter-mode names one endpoint for full detail while aggregate counters continue; the name must match exactly one watched function (narrow with --module if it matches several), once at start (a provider loaded after start needs --prearm-module <provider.so>; with run it is usually required).",
    "sha256": "134fda5343ef6660168106049b8c451f426c476ef6b228f5db1e6ffccb72537b",
@@ -11132,7 +11706,8 @@
    "file": "src/cli.rs",
    "line": 773,
    "triggers": [
-    "quiet"
+    "quiet",
+    "--max-scan-pids"
    ],
    "sentence": "[--unsafe-unvalidated-metadata] [--allow-uretprobe-on-confined-target] [--max-scan-pids <n>] [--attach-backend auto|multi|singles] [--track-short-lived] [--ring-bytes <n[K|M]>] [--drain-interval-ms <n>] [-v] [--quiet] -- CMD [ARGS...]",
    "sha256": "bdbbd87d1c039d2327c46d26613811619ad9e9f4a07785b1a17d64ed2c96d767",
@@ -11156,7 +11731,8 @@
    "file": "src/cli.rs",
    "line": 830,
    "triggers": [
-    "--pid"
+    "--pid",
+    "--module"
    ],
    "sentence": "usage: p11scope inspect --pid <n> [--module <provider.so>]...",
    "sha256": "26c174bb390929c1fabfe8e621b90f14b04f8b3560427b9611e54f4e8342be67",
@@ -11168,7 +11744,8 @@
    "file": "src/cli.rs",
    "line": 830,
    "triggers": [
-    "quiet"
+    "quiet",
+    "--module"
    ],
    "sentence": "[--json] [-v] [--quiet] p11scope inspect --system [--module <provider.so>]...",
    "sha256": "4a2e23cb454bc8fb85ffcdb22320fa923369b92a23744e1a22b0e0ff963765f3",
@@ -11180,7 +11757,8 @@
    "file": "src/cli.rs",
    "line": 830,
    "triggers": [
-    "quiet"
+    "quiet",
+    "--max-scan-pids"
    ],
    "sentence": "[--json] [--max-scan-pids <n>] [-v] [--quiet]",
    "sha256": "4a4384d7d39c30f6496934a69820b745f6d614104f2069fdf1432ba0e8cf1985",
@@ -11279,8 +11857,21 @@
    "file": "src/cli.rs",
    "line": 866,
    "triggers": [
+    "--max-scan-pids"
+   ],
+   "sentence": "Cgroup discovery is bounded and cooperative; --max-scan-pids limits deep scans, not the cgroup tree.",
+   "sha256": "185876b48b4cd5a2ba79b710ce296210b354fba91fd0eed9a27b531d17944ffb",
+   "category": "describes-a-mode",
+   "reason": "help/usage/error text",
+   "count": 1
+  },
+  {
+   "file": "src/cli.rs",
+   "line": 866,
+   "triggers": [
     "--cgroup",
-    "quiet"
+    "quiet",
+    "--module"
    ],
    "sentence": "[--duration <...>] [--json] [--quiet] [-v] [-o <out.json>] [--output-owner <UID[:GID]>] [--max-gaps <n>] [--max-endpoints <n>] [--capture auto|scan|native] [--caller-metadata none|cgroup] [--attach-backend auto|multi|singles] [--dashboard] [--event-log <f.jsonl|-> [--event-rotate-bytes <n[K|M]>] [--event-max-files <n>] [--event-interval <dur>]] [--diagnostics <f.jsonl> [--diagnostics-pid <n>]] p11scope inventory --cgroup <path> [--module <provider.so>]...",
    "sha256": "4b48a9c3b4dc138ffaa6122491685a8c20def7e21d3848ce4fc3c9a6232712c6",
@@ -11292,7 +11883,8 @@
    "file": "src/cli.rs",
    "line": 866,
    "triggers": [
-    "quiet"
+    "quiet",
+    "--max-scan-pids"
    ],
    "sentence": "[--duration <...>] [--json] [--quiet] [-v] [-o <out.json>] [--output-owner <UID[:GID]>] [--max-scan-pids <n>] [--max-gaps <n>] [--max-endpoints <n>] [--capture auto|scan|native] [--caller-metadata none|cgroup] [--attach-backend auto|multi|singles] [--identity-backend auto|userspace|kernel] [--dashboard] [--event-log <f.jsonl|-> [--event-rotate-bytes <n[K|M]>] [--event-max-files <n>] [--event-interval <dur>]] [--diagnostics <f.jsonl> [--diagnostics-pid <n>]] p11scope inventory diff BEFORE.json AFTER.json [--json] [-o DIFF.json] [--output-owner <UID[:GID]>] [-v] [--quiet] p11scope inventory cbom INPUT.json [--json] [-o OUT.cdx.json] [--output-owner <UID[:GID]>] [-v] [--quiet]",
    "sha256": "5adf3dbb9569417eff771ecb4b5f270a2aff7c9e19c2ce30f048f52b8caf29be",
@@ -11316,7 +11908,9 @@
    "file": "src/cli.rs",
    "line": 866,
    "triggers": [
-    "quiet"
+    "quiet",
+    "--module",
+    "--max-scan-pids"
    ],
    "sentence": "[--duration <...>] [--json] [--quiet] [-v] [-o <out.json>] [--output-owner <UID[:GID]>] [--max-scan-pids <n>] [--max-gaps <n>] [--max-endpoints <n>] [--capture auto|scan|native] [--caller-metadata none|cgroup] [--attach-backend auto|multi|singles] [--dashboard] [--event-log <f.jsonl|-> [--event-rotate-bytes <n[K|M]>] [--event-max-files <n>] [--event-interval <dur>]] [--diagnostics <f.jsonl> [--diagnostics-pid <n>]] p11scope inventory --system [--module <provider.so>]...",
    "sha256": "a002378ec0626a6ae0d02314ff5d18304e03d5d0dc12a3b9e4caebc9af8c1173",
@@ -11328,7 +11922,8 @@
    "file": "src/cli.rs",
    "line": 866,
    "triggers": [
-    "--pid"
+    "--pid",
+    "--module"
    ],
    "sentence": "usage: p11scope inventory --pid <n> [--module <provider.so>]...",
    "sha256": "a0a86eecc398ffc100b9787f963feb7ddd25098556e9b525335fd619aa8b7797",
@@ -11421,6 +12016,66 @@
    "sha256": "37fff78e6307b69778623f8daf009502a6626308e8d4155592c13f435c8a0ce4",
    "category": "not-advice",
    "reason": "wording unrelated to scope/host guidance (verbosity, UI labels, measurements, code mechanics, k8s fields)",
+   "count": 1
+  },
+  {
+   "file": "src/cli.rs",
+   "line": 1103,
+   "triggers": [
+    "--module"
+   ],
+   "sentence": "- `--module X` with a matching `--exclude-module` is refused with a named error (exact string, same file identity, or bare-name basename match).",
+   "sha256": "5d2cc9e7b277869fc3e5f22bdf2ae9abe633566a8dc2428f9a889bab9098da36",
+   "category": "describes-a-mode",
+   "reason": "help/usage/error text",
+   "count": 1
+  },
+  {
+   "file": "src/cli.rs",
+   "line": 1103,
+   "triggers": [
+    "--module"
+   ],
+   "sentence": "- A full path (contains `/`) must exist (follow symlinks, like `--module`); otherwise a named usage error.",
+   "sha256": "788297c11d04a7cc3de21aa5b3a12a3395df82ac3e09a03321e63c4aa7787dca",
+   "category": "describes-a-mode",
+   "reason": "help/usage/error text",
+   "count": 1
+  },
+  {
+   "file": "src/cli.rs",
+   "line": 1128,
+   "triggers": [
+    "--module"
+   ],
+   "sentence": "--module",
+   "sha256": "f49095f4d0d3dd74d36c211d71816c60ccf40e6c8d2be03efafc864d6501e2e0",
+   "category": "describes-a-mode",
+   "reason": "help/usage/error text",
+   "count": 22
+  },
+  {
+   "file": "src/cli.rs",
+   "line": 1136,
+   "triggers": [
+    "--module"
+   ],
+   "sentence": "Shared by `--module`, `--prearm-module` and manifest-attested paths; only the message subject differs.",
+   "sha256": "22c67d202b2642a27a95c88de3260f1dde7d5a0f2c8e807c85b8e15a9420af7a",
+   "category": "describes-a-mode",
+   "reason": "help/usage/error text",
+   "count": 1
+  },
+  {
+   "file": "src/cli.rs",
+   "line": 1175,
+   "triggers": [
+    "--module"
+   ],
+   "sentence": "The named-error shape for an include flag (`--module`, `--prearm-module`) matching an exclusion.",
+   "sha256": "58b33fd9d971bf6dbebcbd6fff7c88eec9f5397a4aaffb0eae9327041958c610",
+   "category": "describes-a-mode",
+   "reason": "help/usage/error text",
    "count": 1
   },
   {
@@ -11521,6 +12176,54 @@
   },
   {
    "file": "src/cli.rs",
+   "line": 1567,
+   "triggers": [
+    "--max-scan-pids"
+   ],
+   "sentence": "--max-scan-pids",
+   "sha256": "d6d57105612cc7f2e68ac06ba40a088e4a57249350e36ccb77f8050bba1d5609",
+   "category": "describes-a-mode",
+   "reason": "help/usage/error text",
+   "count": 23
+  },
+  {
+   "file": "src/cli.rs",
+   "line": 1569,
+   "triggers": [
+    "--max-scan-pids"
+   ],
+   "sentence": "--max-scan-pids given twice",
+   "sha256": "aeacb9f13bc2b510f20ecf7c334c1c0d42bc7685fed99984c60e9ca4dc806c68",
+   "category": "describes-a-mode",
+   "reason": "help/usage/error text",
+   "count": 4
+  },
+  {
+   "file": "src/cli.rs",
+   "line": 1574,
+   "triggers": [
+    "--max-scan-pids"
+   ],
+   "sentence": "--max-scan-pids: invalid number {v:?}",
+   "sha256": "0afde3743089bce165715e596f6985775f42e4300a5242c1df00e63f31b5490a",
+   "category": "describes-a-mode",
+   "reason": "help/usage/error text",
+   "count": 3
+  },
+  {
+   "file": "src/cli.rs",
+   "line": 1576,
+   "triggers": [
+    "--max-scan-pids"
+   ],
+   "sentence": "--max-scan-pids must be greater than zero",
+   "sha256": "1794301511423555d6bd1e1799a8a10994e3ae3de4b532491ab4a7908809a44a",
+   "category": "describes-a-mode",
+   "reason": "help/usage/error text",
+   "count": 4
+  },
+  {
+   "file": "src/cli.rs",
    "line": 1629,
    "triggers": [
     "quiet"
@@ -11545,9 +12248,22 @@
   },
   {
    "file": "src/cli.rs",
+   "line": 1683,
+   "triggers": [
+    "--module"
+   ],
+   "sentence": "`p11scope discover` was removed: run `p11scope-discover --module <provider.so> -o <manifest.json>` (offline helper; executes provider code)",
+   "sha256": "3caf1b63a23681f66010e40bc8615edc8864f040d5e24ae889b38177a757f64f",
+   "category": "describes-a-mode",
+   "reason": "help/usage/error text",
+   "count": 1
+  },
+  {
+   "file": "src/cli.rs",
    "line": 1720,
    "triggers": [
-    "--pid"
+    "--pid",
+    "--max-scan-pids"
    ],
    "sentence": "`--pid` and `--system` name the scope and are mutually exclusive; `--max-scan-pids` bounds the system two-phase scan like a capture.",
    "sha256": "a75566fc55bf9d968f2b9ebf4ba85cfe258e6cb8935ba38327924114e0eeb101",
@@ -11645,7 +12361,8 @@
    "file": "src/cli.rs",
    "line": 2445,
    "triggers": [
-    "--pid"
+    "--pid",
+    "--module"
    ],
    "sentence": "doctor --module is not supported; use 'p11scope inspect --pid <n> --module <provider.so>' to list mapped providers",
    "sha256": "8e9a9f91778f36a13cb1107b58f21807d719b76811779fa79eb4cad105669084",
@@ -11852,6 +12569,42 @@
   },
   {
    "file": "src/cli.rs",
+   "line": 4908,
+   "triggers": [
+    "--module"
+   ],
+   "sentence": "doctor --module is not supported",
+   "sha256": "fe8bce53a8161a22749540eec4dc00f078241d4f3e6bbbe9673bffdee1a89e4f",
+   "category": "not-advice",
+   "reason": "unit-test literal",
+   "count": 1
+  },
+  {
+   "file": "src/cli.rs",
+   "line": 4912,
+   "triggers": [
+    "--module"
+   ],
+   "sentence": "Item 31: the `doctor --module` refusal names the runnable `p11scope` command, like every sibling refusal.",
+   "sha256": "0f102e428fad10207629cd2e064380e7398531f97718fbea054021dcd8f7c69a",
+   "category": "not-advice",
+   "reason": "unit-test literal",
+   "count": 1
+  },
+  {
+   "file": "src/cli.rs",
+   "line": 4919,
+   "triggers": [
+    "--module"
+   ],
+   "sentence": "doctor --module must be refused",
+   "sha256": "5a921f2a3947d9bf79059dd21a8dd23781b38f28d06da81608d4c5144fc7e6a0",
+   "category": "not-advice",
+   "reason": "unit-test literal",
+   "count": 1
+  },
+  {
+   "file": "src/cli.rs",
    "line": 5149,
    "triggers": [
     "--pid",
@@ -11867,7 +12620,8 @@
    "file": "src/cli.rs",
    "line": 5932,
    "triggers": [
-    "run"
+    "run",
+    "--module"
    ],
    "sentence": "sudo p11scope run --pause auto --user alice -- pkcs11-tool --module ...",
    "sha256": "d23881cbfbfaa638b8b17e2e372a575a0fea323c65007fe4cf43d7e140373e9c",
@@ -11975,6 +12729,42 @@
   },
   {
    "file": "src/cli.rs",
+   "line": 6608,
+   "triggers": [
+    "--module"
+   ],
+   "sentence": "p11scope-discover --module <provider.so> [-o <manifest.json>] [--isolation trusted|isolated]",
+   "sha256": "51703876a569f3a8639c216b916735f9b9dd36414a59449b128dec66ca53245f",
+   "category": "not-advice",
+   "reason": "unit-test literal",
+   "count": 1
+  },
+  {
+   "file": "src/cli.rs",
+   "line": 7256,
+   "triggers": [
+    "--module"
+   ],
+   "sentence": "Trace shares the capture surface for `--module` and `--exclude-module`, but has no `--mode metrics`, so the `--counter-mode` remedy never shows there.",
+   "sha256": "4395c6a9d60f309e3561c99c26d881365b849b98fe4c80f6c2f0c2c36bbfd330",
+   "category": "not-advice",
+   "reason": "unit-test literal",
+   "count": 1
+  },
+  {
+   "file": "src/cli.rs",
+   "line": 7305,
+   "triggers": [
+    "--module"
+   ],
+   "sentence": "A `--prearm-module` matching an `--exclude-module` is refused at startup with the same named-error shape as the `--module` conflict.",
+   "sha256": "7214353c9cc9e224746597d97552f108aea3ebec52ffd20c7651fe97fe7ec747",
+   "category": "not-advice",
+   "reason": "unit-test literal",
+   "count": 1
+  },
+  {
+   "file": "src/cli.rs",
    "line": 7537,
    "triggers": [
     "--pid"
@@ -11984,6 +12774,18 @@
    "category": "describes-a-mode",
    "reason": "documents scope/mode/command behavior, syntax, errors, examples, or measurements",
    "count": 2
+  },
+  {
+   "file": "src/cli.rs",
+   "line": 7590,
+   "triggers": [
+    "--module"
+   ],
+   "sentence": "doctor --module must be a usage error",
+   "sha256": "3827f457d747f50c01185561ef2edd44c0a65b2d9858a24e5fd16d40e2dd0acf",
+   "category": "not-advice",
+   "reason": "unit-test literal",
+   "count": 1
   },
   {
    "file": "src/cli.rs",
@@ -12013,7 +12815,8 @@
    "file": "src/cli.rs",
    "line": 7627,
    "triggers": [
-    "run"
+    "run",
+    "--module"
    ],
    "sentence": "sudo p11scope run --pause auto -- pkcs11-tool --module /usr/lib/x86_64-linux-gnu/softhsm/libsofthsm2.so -L",
    "sha256": "a803ead9ad56b8f1ee510050744a234a07dc3d6010739297dbde7661e5731b4e",
@@ -12037,7 +12840,8 @@
    "file": "src/cli.rs",
    "line": 7765,
    "triggers": [
-    "run"
+    "run",
+    "--module"
    ],
    "sentence": "sudo p11scope run --pause auto -- pkcs11-tool --module /usr/lib64/pkcs11/libsofthsm2.so -L",
    "sha256": "4ca63a4460626ec4ff1062440f20451cc3d2e3a5b3ec92e0d5633ee3b7a8d5ce",
@@ -12049,7 +12853,8 @@
    "file": "src/cli.rs",
    "line": 7779,
    "triggers": [
-    "run"
+    "run",
+    "--module"
    ],
    "sentence": "p11scope run --pause auto -- pkcs11-tool --module /usr/lib/x86_64-linux-gnu/softhsm/libsofthsm2.so -L",
    "sha256": "67614cdcb61ae4a23f7b22ff2451c90ee250e107e22fa8fe51403c90b3fc59b2",
@@ -12061,7 +12866,8 @@
    "file": "src/cli.rs",
    "line": 7780,
    "triggers": [
-    "run"
+    "run",
+    "--module"
    ],
    "sentence": "p11scope run --pause auto -- pkcs11-tool --module /usr/lib64/pkcs11/libsofthsm2.so -L",
    "sha256": "3ec98866180aa7f5d7b20802c0cca55a49ca1a28d7e782eeca9c4150627fe8c5",
@@ -12625,7 +13431,8 @@
    "file": "src/inventory/mod.rs",
    "line": 3498,
    "triggers": [
-    "quiet"
+    "quiet",
+    "at-a-time"
    ],
    "sentence": "A lane batch is already staged ahead of the next commit: at most one ordinary collection quantum is owned at a time, so later ticks in the same pass stay quiet instead of backpressuring.",
    "sha256": "4b8ab4f571174a6201c2eb1bf9524b8b512f76694f39366f53a6064069eeef31",
@@ -12710,7 +13517,8 @@
    "line": 4648,
    "triggers": [
     "--pid",
-    "narrow"
+    "narrow",
+    "--module"
    ],
    "sentence": "the scan seal never seated: {} passes ran, {} stable passes over one provider set needed; rerun with a longer --duration, a narrower scope (--pid or --module), or --manifest <manifest.json> for per-key rows; broad inventory continues with S1 mechanisms and API results",
    "sha256": "f57e0ca5a08ec4cc2e6c7aa43adc1f62fa342ec60f6208824e0e6f0c70cbfc96",
@@ -12723,12 +13531,25 @@
    "line": 4655,
    "triggers": [
     "--pid",
-    "narrow"
+    "narrow",
+    "--module"
    ],
    "sentence": "the scan seal never seated: no provider table discovered within {} passes; rerun with a longer --duration, a narrower scope (--pid or --module), or --manifest <manifest.json> for per-key rows; broad inventory continues with S1 mechanisms and API results",
    "sha256": "b6c79d07ba4e1efafb5f7e8c6dee9a712bdb799539ecb76e52cdb9bb8f074ab4",
    "category": "known-later",
    "reason": "frozen product gap text suggesting narrowing; src/ frozen this round (pointer: disclose_unsealed_scan_seal)",
+   "count": 1
+  },
+  {
+   "file": "src/inventory/mod.rs",
+   "line": 4854,
+   "triggers": [
+    "at-a-time"
+   ],
+   "sentence": "the service is single-flight: one handoff at a time",
+   "sha256": "5f4abef7410c4a3b0613f8d2badff99b07a79385855f4427949542da750be640",
+   "category": "not-advice",
+   "reason": "internal code comment, not user guidance",
    "count": 1
   },
   {
@@ -13346,6 +14167,18 @@
   },
   {
    "file": "src/inventory/mod.rs",
+   "line": 27948,
+   "triggers": [
+    "at-a-time"
+   ],
+   "sentence": "the scheduler acquires one pair at a time",
+   "sha256": "b73d4cee29f1401f0f69bed823e4c9ee3ea708698b6debc9fb7a8d7d2c312825",
+   "category": "not-advice",
+   "reason": "internal code comment, not user guidance",
+   "count": 1
+  },
+  {
+   "file": "src/inventory/mod.rs",
    "line": 28183,
    "triggers": [
     "quiet"
@@ -13737,6 +14570,18 @@
    "file": "src/inventory/present.rs",
    "line": 760,
    "triggers": [
+    "--module"
+   ],
+   "sentence": "`--module` inputs that matched no mapped file.",
+   "sha256": "17eff976b4fc912f6ab8a216edefee4025cd85f0b9881462c2af8fdd6ff33e09",
+   "category": "describes-a-mode",
+   "reason": "report output text",
+   "count": 1
+  },
+  {
+   "file": "src/inventory/present.rs",
+   "line": 760,
+   "triggers": [
     "narrow"
    ],
    "sentence": "Like `unmatched_forwarding`: a narrowing input that matched nothing must never print as a silent empty capture.",
@@ -13888,6 +14733,18 @@
    "sha256": "fc375e7f2f5c82470992da7d5c0a168eb5e573d937e281e74cb0cc1dbf469563",
    "category": "not-advice",
    "reason": "wording unrelated to scope/host guidance (verbosity, UI labels, measurements, code mechanics, k8s fields)",
+   "count": 1
+  },
+  {
+   "file": "src/inventory/present.rs",
+   "line": 6152,
+   "triggers": [
+    "--module"
+   ],
+   "sentence": "Unmatched --module inputs ({}): {}",
+   "sha256": "3e4fbbeaa98f2f3cd831fe6e56afd65bdadbd789bff5219005244457c53b8a74",
+   "category": "describes-a-mode",
+   "reason": "report output text",
    "count": 1
   },
   {
@@ -14770,6 +15627,18 @@
    "count": 1
   },
   {
+   "file": "tests/fixtures/cgroup-trace/README.md",
+   "line": 183,
+   "triggers": [
+    "--module"
+   ],
+   "sentence": "The installed driver accepts repeatable absolute `--manifest` inputs for a provider whose supported entry points were attested by the actual trusted `p11scope-discover --module PROVIDER -o MANIFEST` helper.",
+   "sha256": "3ef3a8d4d7c0442d087bd6495828cbcc48940e6d25af55b44901808f37b35fbb",
+   "category": "not-advice",
+   "reason": "fixture documentation",
+   "count": 1
+  },
+  {
    "file": "tests/fixtures/key-operations/README.md",
    "line": 103,
    "triggers": [
@@ -14792,6 +15661,18 @@
    "sha256": "576b8a19e8be4bd854e1eb26f343a687749ac5a92e5a3d5f7f4491fb353ba2d0",
    "category": "not-advice",
    "reason": "cell documentation",
+   "count": 1
+  },
+  {
+   "file": "tests/fixtures/operator-output/README.md",
+   "line": 116,
+   "triggers": [
+    "--module"
+   ],
+   "sentence": "```sh /absolute/staged/p11scope-discover --module /absolute/provider.so -o /absolute/helper-output.json ```",
+   "sha256": "26bc9df6aafc6bb5a59fd71a810eca3dc8bb3b3ac2f93467ef4aa5706f37826d",
+   "category": "not-advice",
+   "reason": "fixture documentation",
    "count": 1
   },
   {
@@ -14832,6 +15713,18 @@
   },
   {
    "file": "tests/fixtures/operator-output/README.md",
+   "line": 450,
+   "triggers": [
+    "at-a-time"
+   ],
+   "sentence": "Symbol resolution streams that disk-backed output one bounded64KiB line at a time, with a64MiB disk-input ceiling and the original10-second command bound.",
+   "sha256": "80f97b5a350e9af7ea9efa08f445328d93cc1877f7bb7f6a5c43dbf1012b18dd",
+   "category": "not-advice",
+   "reason": "fixture documentation",
+   "count": 1
+  },
+  {
+   "file": "tests/fixtures/operator-output/README.md",
    "line": 457,
    "triggers": [
     "run"
@@ -14864,6 +15757,18 @@
    "sha256": "235768e2681dc6fb487379b0677b3b071459fab93ecf85d8f076cf8f8f9d8bfd",
    "category": "not-advice",
    "reason": "cell documentation",
+   "count": 1
+  },
+  {
+   "file": "tests/fixtures/real-providers/README.md",
+   "line": 29,
+   "triggers": [
+    "--module"
+   ],
+   "sentence": "- `spy-sample-softhsm.log` (`pkcs11-tool --module spy -L` against SoftHSM: 9 calls) and `spy-sample-opensc.log` (`-L` against OpenSC with no reader: 4 calls) are real captures; the oracle suite parses both exactly.",
+   "sha256": "9fb5b6e4732ff07effdc57e0bf664c9e14a2aa09aa0fe2e1230abe49563fec35",
+   "category": "not-advice",
+   "reason": "fixture documentation",
    "count": 1
   },
   {
@@ -14915,6 +15820,18 @@
    "count": 1
   },
   {
+   "file": "tests/fixtures/t8-strict-profile/README.md",
+   "line": 16,
+   "triggers": [
+    "--module"
+   ],
+   "sentence": "profile --system --module \"$MODULE\" --duration 25 -o system.json`).",
+   "sha256": "ce4e3b8613aabcddf74388531ba0b8323c603b7178e581ef3996f9ef03d036fc",
+   "category": "not-advice",
+   "reason": "fixture documentation",
+   "count": 1
+  },
+  {
    "file": "tests/fixtures/u6-twins/README.md",
    "line": 20,
    "triggers": [
@@ -14940,6 +15857,18 @@
   },
   {
    "file": "tests/fixtures/upgrade/README.md",
+   "line": 22,
+   "triggers": [
+    "--module"
+   ],
+   "sentence": "- `v071-manifest-softhsm.json`: `p11scope-discover --module` SoftHSM output.",
+   "sha256": "d4352304364c26cdecb41c419e2b953f3f171c6344959d92a7ff37f17e5dbff7",
+   "category": "not-advice",
+   "reason": "fixture documentation",
+   "count": 1
+  },
+  {
+   "file": "tests/fixtures/upgrade/README.md",
    "line": 52,
    "triggers": [
     "run"
@@ -14948,6 +15877,18 @@
    "sha256": "ade5d0e58a04a305fce749061da9953de1e2add32ade243b376c85b36607119a",
    "category": "not-advice",
    "reason": "fixture procedure instruction",
+   "count": 1
+  },
+  {
+   "file": "tests/fixtures/upgrade/README.md",
+   "line": 80,
+   "triggers": [
+    "--module"
+   ],
+   "sentence": "Capture every sanitizer input with OUT set to one raw directory `<rawdir>` (create it first; tag is the observer release; scan is unprivileged, the rest take the privileged lock): - `tools/capture-single.sh <v071-observer> v071 <rawdir>` → `v071-inventory-scan.json`, `v071-inventory-native.json` - `tools/capture-churn.sh <observer> <tag> <rawdir>` with tags `v071` and `v072` → `v071-inventory-churn.json`, `v072-inventory-churn.json` - `p11scope-discover-0.7.1 --module <provider> -o <rawdir>/v071-manifest-softhsm.json` (first: the `--manifest` captures below read it) - `tools/capture-ops.sh <v071-observer> v071 keyops <rawdir>` → `v071-inventory-keyops.json` (v0.7.1 only) - `tools/capture-ops.sh <observer> <tag> profile <rawdir>` with tags `v071` and `v072` → `v071-observed-profile.json`, `v072-observed-profile.json` - `tools/capture-ops.sh <observer> <tag> metrics <rawdir>` with tags `v071` and `v072` → `v071-observed-metrics.json`, `v072-observed-metrics.json` Rename the raw v0.7.1 profile inside `<rawdir>` to `v071-observed-profile-signer.json` (see above).",
+   "sha256": "ec0d5a3dc94c7ec1639e14fb36477c917d0d26ab44099e12ebaceb925aa0fb52",
+   "category": "not-advice",
+   "reason": "fixture documentation",
    "count": 1
   },
   {

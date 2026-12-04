@@ -26044,6 +26044,18 @@ fn owner_ledger_triggers(sentence: &str) -> Vec<&'static str> {
     if owner_ledger_whole_word(&low, "fewer") {
         hits.push("fewer");
     }
+    if sentence.contains("--module") {
+        hits.push("--module");
+    }
+    if sentence.contains("--max-scan-pids") {
+        hits.push("--max-scan-pids");
+    }
+    if low.contains("one capture per") {
+        hits.push("one-capture-per");
+    }
+    if low.contains("at a time") {
+        hits.push("at-a-time");
+    }
     hits
 }
 

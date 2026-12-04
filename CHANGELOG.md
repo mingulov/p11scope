@@ -2559,7 +2559,7 @@ provider during capture.
 2. **`--system` is a preview.** Whole-machine capture shares the 512 slots
    with every ambient provider on the host (NSS, `p11-kit-trust`, p11-kit
    proxies, …), takes seconds to start, and on busy hosts loses live-discovery
-   records (reported as loss). Aim it with `--system --module <path>`. Long
+   records (reported as loss). Long
    `--cgroup`/`--system` captures of busy hosts can spend the 16,384-identity
    budget (about an hour at 5 new processes per second); later processes are
    then counted only as identity refusals. Measured on a desktop host

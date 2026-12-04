@@ -43,7 +43,8 @@ SCHEMA = "p11scope/owner-rule-ledger/v2"
 
 TRIGGER_ORDER = ["--pid", "--cgroup", "run", "quiet", "idle",
                  "larger-host", "bigger-host", "narrow", "overlap",
-                 "concurrency", "fewer"]
+                 "concurrency", "fewer", "--module", "--max-scan-pids",
+                 "one-capture-per", "at-a-time"]
 
 PATTERNS = {
     "--pid": re.compile(r"--pid"),
@@ -56,6 +57,10 @@ PATTERNS = {
     "overlap": re.compile(r"\boverlap\w*", re.I),
     "concurrency": re.compile(r"concurr", re.I),
     "fewer": re.compile(r"\bfewer\b", re.I),
+    "--module": re.compile(r"--module"),
+    "--max-scan-pids": re.compile(r"--max-scan-pids"),
+    "one-capture-per": re.compile(r"one capture per", re.I),
+    "at-a-time": re.compile(r"at a time", re.I),
 }
 
 RUN_SCOPE = re.compile(r"`run`|p11scope run", re.I)

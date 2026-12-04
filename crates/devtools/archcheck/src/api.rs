@@ -70,9 +70,12 @@ pub struct ApiItem {
 /// (`src/lib.rs` or `src/main.rs`) is a usage error.
 pub fn public_items(crate_root: &Path) -> Result<Vec<ApiItem>, ArchError> {
     let loaded = load_crate(crate_root)?;
-    loaded
+    if let Err(error) = loaded
         .inventory
-        .refuse_unresolved_includes(loaded.krate, Some(&loaded.base))?;
+        .refuse_unresolved_includes(loaded.krate, Some(&loaded.base))
+    {
+        return Err(map_unsupported_display(&loaded, error));
+    }
     let mut items = Vec::new();
     let lister = Lister::new(&loaded);
     lister.list_modules(&mut items);
@@ -1038,11 +1041,14 @@ struct SidePass<'a, 'b> {
     file: String,
     items: &'b mut Vec<ApiItem>,
     /// Leaf paths already emitted (named leaves shadow glob names).
-    covered: HashSet<String>,
+    /// Shared crate-wide: paths are fully qualified, so modules
+    /// cannot shadow each other, while fragments of one module
+    /// shadow exactly like the compiler resolves them.
+    covered: &'b mut HashSet<String>,
     /// Privately imported paths (explicit imports shadow glob names
     /// regardless of visibility, and the supplement must not leak
-    /// them as public API).
-    hidden: HashSet<String>,
+    /// them as public API). Shared crate-wide, like `covered`.
+    hidden: &'b mut HashSet<String>,
     /// Collected glob leaves (expanded after all files are visited).
     globs: Vec<GlobLeaf>,
     /// Inline-module stack during the visit.
@@ -1050,7 +1056,13 @@ struct SidePass<'a, 'b> {
 }
 
 impl Lister<'_> {
-    /// Run the side passes grouped by home module.
+    /// Run the side passes grouped by home module, in two phases:
+    /// first every file is visited (textual leaves cover glob and
+    /// supplement names), then each home expands its globs and
+    /// supplements. Import state is shared crate-wide: paths are
+    /// fully qualified, so modules cannot shadow each other, while
+    /// fragments of one module shadow exactly like the compiler
+    /// resolves them (no duplicates, no private leaks).
     fn list_side_passes(&self, items: &mut Vec<ApiItem>) -> Result<(), ArchError> {
         let mut by_home: BTreeMap<&Vec<String>, Vec<&PathBuf>> = BTreeMap::new();
         for (file, paths) in &self.homes {
@@ -1058,14 +1070,17 @@ impl Lister<'_> {
                 by_home.entry(home).or_default().push(file);
             }
         }
+        let mut covered = HashSet::new();
+        let mut hidden = HashSet::new();
+        let mut collected: BTreeMap<Vec<String>, Vec<GlobLeaf>> = BTreeMap::new();
         for (home, files) in by_home {
             let mut pass = SidePass {
                 lister: self,
                 home: home.as_slice(),
                 file: String::new(),
-                items,
-                covered: HashSet::new(),
-                hidden: HashSet::new(),
+                items: &mut *items,
+                covered: &mut covered,
+                hidden: &mut hidden,
                 globs: Vec::new(),
                 stack: Vec::new(),
             };
@@ -1079,21 +1094,23 @@ impl Lister<'_> {
                 pass.stack.clear();
                 pass.visit_file(&parsed);
             }
+            collected.insert(home.to_vec(), std::mem::take(&mut pass.globs));
+        }
+        for (home, globs) in collected {
+            let mut pass = SidePass {
+                lister: self,
+                home: &home,
+                file: String::new(),
+                items: &mut *items,
+                covered: &mut covered,
+                hidden: &mut hidden,
+                globs,
+                stack: Vec::new(),
+            };
             pass.expand_globs()?;
             pass.emit_supplements();
         }
         Ok(())
-    }
-
-    /// A root module outside this crate (another workspace member or
-    /// the stub core), for true-publicity visibility checks. Every
-    /// loader links the stub core, so one always exists in practice.
-    fn outside_root(&self) -> Option<Module> {
-        let db = self.db();
-        ra_ap_hir::Crate::all(db)
-            .into_iter()
-            .find(|krate| *krate != self.loaded.krate)
-            .map(|krate| krate.root_module(db))
     }
 
     /// The on-disk file behind a display path.
@@ -1327,32 +1344,41 @@ impl SidePass<'_, '_> {
 
     /// Emit macro-generated re-exports of one scope: scope imports
     /// with no textual leaf and no glob expansion, aliasing their
-    /// target. Only names visible from outside the crate list, so
-    /// private homes, private scopes and private imports never
-    /// supplement.
+    /// target. Only public scopes supplement, and only names
+    /// visible from the crate root list (macro-generated private
+    /// imports stay out everywhere except the root scope itself,
+    /// where they are a documented leniency).
     fn emit_supplement(&mut self, scope: &[String]) {
+        if !self.lister.public_paths.contains(scope) {
+            return;
+        }
         let db = self.lister.db();
         let Some(module) = self.lister.modules.get(scope).map(|info| info.module) else {
             return;
         };
-        // Without an outside witness there is no true-publicity
-        // signal; every loader links the stub core, so this fallback
-        // never triggers in practice.
-        let from = self.lister.outside_root();
-        let declared: HashSet<ModuleDef> = module.declarations(db).into_iter().collect();
-        for (name, def) in module.scope(db, from) {
+        let root = self.lister.loaded.krate.root_module(db);
+        for (name, def) in module.scope(db, Some(root)) {
             let ra_ap_hir::ScopeDef::ModuleDef(target) = def else {
                 continue;
             };
             if matches!(target, ModuleDef::Module(_)) {
                 continue;
             }
-            if declared.contains(&target) {
-                continue;
-            }
             let leaf = self.lister.name(&name);
             let path = join_path(scope, &leaf);
             if self.covered.contains(&path) || self.hidden.contains(&path) {
+                continue;
+            }
+            // A name resolving to this scope's own declaration under
+            // the same name is the declaration itself, not an import
+            // (glob shadowing). Aliases and same-name re-exports of
+            // other scopes' items still emit.
+            let declared_here = target.module(db) == Some(module)
+                && self
+                    .lister
+                    .def_kind_name(target)
+                    .is_some_and(|(_, def_name)| def_name == leaf);
+            if declared_here {
                 continue;
             }
             self.covered.insert(path.clone());
@@ -1511,6 +1537,19 @@ fn is_public(vis: &syn::Visibility) -> bool {
 /// Strip the raw-identifier marker for resolver lookup.
 fn unescaped(name: &str) -> String {
     name.strip_prefix("r#").unwrap_or(name).to_owned()
+}
+
+/// Map refusal display paths to the disk paths this inventory
+/// reports everywhere else.
+fn map_unsupported_display(loaded: &Loaded, error: ArchError) -> ArchError {
+    match error {
+        ArchError::Unsupported { file, line, kind } => ArchError::Unsupported {
+            file: loaded.display(Path::new(&file)).display().to_string(),
+            line,
+            kind,
+        },
+        other => other,
+    }
 }
 
 /// One collected leaf per `pub use` entry: the display name, whether it

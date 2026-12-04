@@ -1088,7 +1088,7 @@ fn include_home_stack(call: &MacroCall) -> Option<Vec<String>> {
         call.syntax().parent().map(|node| node.kind()),
         Some(
             SyntaxKind::SOURCE_FILE
-                | SyntaxKind::MODULE
+                | SyntaxKind::ITEM_LIST
                 | SyntaxKind::ASSOC_ITEM_LIST
                 | SyntaxKind::EXTERN_ITEM_LIST
         )

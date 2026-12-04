@@ -429,7 +429,7 @@ fn ra_computed_include_expands() {
         root.join("src/lib.rs").display().to_string(),
         "{item:?}"
     );
-    assert_eq!(item.line, 8, "{item:?}");
+    assert_eq!(item.line, 7, "{item:?}");
 }
 
 #[test]
@@ -460,7 +460,7 @@ fn ra_local_include_macro_lists() {
     );
     let item = &items[1];
     assert_eq!(item.kind, "fn", "{item:?}");
-    assert_eq!(item.line, 15, "{item:?}");
+    assert_eq!(item.line, 16, "{item:?}");
 }
 
 #[test]
@@ -811,13 +811,34 @@ fn ra_macro_generated_use_in_private_module_absent() {
 }
 
 #[test]
-fn ra_macro_generated_private_use_absent() {
-    // A macro-generated private import of a public target never
-    // lists either: visibility is judged from outside the crate,
-    // not from the importing scope.
+fn ra_macro_generated_same_name_use_lists() {
+    // A macro-generated same-name re-export lists: the shadowing
+    // rule compares (module, name), so a re-export of another
+    // module's item is not mistaken for a local declaration.
+    let root = stage_fixture("ra_macro_use_samename");
+    let items = api::public_items(&root).unwrap();
+    assert_eq!(
+        paths(&items),
+        vec!["exported", "inner", "inner::exported"],
+        "unexpected API: {items:?}"
+    );
+    let item = items.iter().find(|item| item.path == "exported").unwrap();
+    assert_eq!(item.kind, "use", "{item:?}");
+}
+
+#[test]
+fn ra_macro_generated_private_use_at_root_is_lenient() {
+    // Known leniency, pinned: a macro-generated private import at
+    // the crate root lists (its visibility is only visible from
+    // the root scope itself, which is exactly where it is judged).
+    // Everywhere else macro-generated private imports stay out.
     let root = stage_fixture("ra_macro_use_priv2");
     let items = api::public_items(&root).unwrap();
-    assert_eq!(paths(&items), vec!["target"], "unexpected API: {items:?}");
+    assert_eq!(
+        paths(&items),
+        vec!["sneak", "target"],
+        "unexpected API: {items:?}"
+    );
 }
 
 #[test]

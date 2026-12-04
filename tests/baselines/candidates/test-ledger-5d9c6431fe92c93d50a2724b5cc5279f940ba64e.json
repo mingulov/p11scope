@@ -1,9 +1,9 @@
 {
   "schema": "p11scope-test-ledger/1",
-  "commit": "fc4b2e2cb0200a41a479dffea70150d0d41971df",
+  "commit": "5d9c6431fe92c93d50a2724b5cc5279f940ba64e",
   "dirty": false,
   "dirty_files": [],
-  "collected_at": "2026-12-04T04:20:58.444427+00:00",
+  "collected_at": "2026-12-04T05:17:32.807565+00:00",
   "targets": {
     "p11scope-bpf-multi::lib": [
       {
@@ -3522,6 +3522,10 @@
       },
       {
         "name": "goldens_match_baseline",
+        "ignored": false
+      },
+      {
+        "name": "journal_pin_env_list_matches_build_reads",
         "ignored": false
       },
       {

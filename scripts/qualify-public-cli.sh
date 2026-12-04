@@ -33,6 +33,10 @@ RECORDS=$HERE/qualify_records.py
 # before any cell.
 [ -f "$HERE/runner_inputs.py" ] && [ -r "$HERE/runner_inputs.py" ] || { echo "qualify-public-cli.sh: required input missing: $HERE/runner_inputs.py" >&2; exit 64; }
 python3 -I "$HERE/runner_inputs.py" check "$HERE/.." scripts/qualify-public-cli.sh run || exit 64
+if [ "${1:-}" = "--list-cells" ] && [ $# = 1 ]; then
+  printf '%s\n' doctor profile-pid names-pid verdict-pid metrics-pid trace-pid run-short run-cover run-prearm parent-chain mt-exact system mt-metrics mt-errors mt-shared mt-churn mt-trace counter-latency-mt mt-system mt-system-metrics metrics-shortlived-scope inventory-mt-pid inventory-mt-system inventory-provider-info-pid sigint second-sigint fifo-refused inventory-event-stdout profile-cgroup metrics-cgroup trace-cgroup inventory-cgroup counter-counts-pid counter-timestamps-pid counter-latency-pid counter-counts-system counter-timestamps-system counter-latency-system select-endpoint-pid select-endpoint-system profile-pid-ia32 run-ia32 startup-to-capturing
+  exit 0
+fi
 CONTROL=0
 CONTROL_KIND=gated
 if [ "${1:-}" = --control-gated ]; then CONTROL=1; shift
@@ -356,7 +360,7 @@ judge() {
     inventory-provider-info-pid)
       out=$(python3 -I "$HERE/inventory-provider-info-oracle.py" --report "$1" --ledger "$2" --receipt "$3" --cell "$4" --event-log "$4.eventlog.jsonl" "${extra[@]}"); rc=$? ;;
     *)
-      out=$(python3 -I "$ORACLE" --report "$1" --ledger "$2" --receipt "$3" --cell "$4" "${extra[@]}"); rc=$? ;;
+      out=$(python3 -I "$ORACLE" --report "$1" --ledger "$2" --receipt "$3" --cell "$4" "${extra[@]}" --known-failing-sidecar "$4.typed-failure.json"); rc=$? ;;
   esac
   emit_judged "$4" "$rc" "$out"
 }
@@ -368,7 +372,7 @@ gated() {
   case "$cell" in trace-*|mt-trace|mt-system-trace) ext=txt;; esac
   rm -f -- "$gate" "$gate2" "$cell.$ext" "$cell.wl" "$cell.stderr" "$cell.stdout" "$cell.receipt.json" "$cell.eventlog.jsonl" \
     "$cell.census.jsonl" "$cell.census.stop" "$cell.census.capturing" "$cell.census.settled" "$cell.census.ready" "$cell.census.stderr" \
-    "$cell.barrier"
+    "$cell.barrier" "$cell.typed-failure.json"
   local output; output=$(product_output "$cell.$ext")
   rm -f -- "$output"
   local before after gen='' readygen='' wl pp='' ready=0 capturing=0 released=0 observer_rc=125 workload_rc=125

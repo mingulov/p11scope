@@ -33,7 +33,7 @@ Readiness bounds are disclosed harness parameters, never a cold-start SLA.
 ## Known limitations in 0.7.2
 
 <!-- p11scope-known-issues-v1
-{"schema":"p11scope/known-issues/v1","issues":[{"id":"KI-01","test":true},{"id":"KI-02","test":true},{"id":"KI-03","test":true},{"id":"KI-04","test":true},{"id":"KI-05","test":false},{"id":"KI-06","test":true},{"id":"KI-07","test":false},{"id":"KI-08","test":true},{"id":"KI-09","test":false},{"id":"KI-11","test":false},{"id":"KI-12","test":false},{"id":"KI-13","test":false},{"id":"KI-14","test":false},{"id":"KI-15","test":false},{"id":"KI-16","test":false},{"id":"KI-17","test":false},{"id":"KI-18","test":false},{"id":"KI-19","test":false},{"id":"KI-20","test":false},{"id":"KI-21","test":false},{"id":"KI-22","test":false},{"id":"KI-23","test":false},{"id":"KI-24","test":false},{"id":"KI-25","test":true},{"id":"KI-26","test":false},{"id":"KI-27","test":false},{"id":"KI-28","test":true},{"id":"KI-30","test":false},{"id":"KI-31","test":false},{"id":"KI-32","test":false},{"id":"KI-33","test":false},{"id":"KI-34","test":false},{"id":"KI-35","test":false},{"id":"KI-36","test":false},{"id":"KI-37","test":false},{"id":"KI-38","test":false},{"id":"KI-39","test":false},{"id":"KI-40","test":false},{"id":"KI-41","test":false},{"id":"KI-42","test":false},{"id":"KI-43","test":false},{"id":"KI-44","test":false},{"id":"KI-45","test":false},{"id":"KI-46","test":true}]}
+{"schema":"p11scope/known-issues/v1","issues":[{"id":"KI-01","test":true},{"id":"KI-02","test":true},{"id":"KI-03","test":true},{"id":"KI-04","test":true},{"id":"KI-05","test":false},{"id":"KI-06","test":true},{"id":"KI-07","test":false},{"id":"KI-08","test":true},{"id":"KI-09","test":false},{"id":"KI-11","test":false},{"id":"KI-12","test":false},{"id":"KI-13","test":false},{"id":"KI-14","test":false},{"id":"KI-15","test":false},{"id":"KI-16","test":false},{"id":"KI-17","test":false},{"id":"KI-18","test":false},{"id":"KI-19","test":false},{"id":"KI-20","test":false},{"id":"KI-21","test":false},{"id":"KI-22","test":false},{"id":"KI-23","test":false},{"id":"KI-24","test":false},{"id":"KI-25","test":true},{"id":"KI-26","test":false},{"id":"KI-27","test":false},{"id":"KI-28","test":true},{"id":"KI-30","test":false},{"id":"KI-31","test":false},{"id":"KI-32","test":false},{"id":"KI-33","test":false},{"id":"KI-34","test":false},{"id":"KI-35","test":false},{"id":"KI-36","test":false},{"id":"KI-37","test":false},{"id":"KI-38","test":false},{"id":"KI-39","test":false},{"id":"KI-40","test":false},{"id":"KI-41","test":false},{"id":"KI-42","test":false},{"id":"KI-43","test":false},{"id":"KI-44","test":false},{"id":"KI-45","test":false},{"id":"KI-46","test":true},{"id":"KI-47","test":true}]}
 -->
 
 The following limits are current for v0.7.2. Each entry says what you
@@ -486,6 +486,13 @@ Since: new in v0.7.2; v0.7.1 read COMPLETE. Planned fix: 0.8.0.
 Under heavy host load, rarely (about 1-3 runs in 100 in our loaded tests; v0.7.1 behaves the same) the prearm witness keeps its verdict and withholds the proof that no windows went unobserved for a run; call counts are still exact and the run is not reported as proven.
 
 Since: v0.7.1 behaves the same. Planned fix: 0.7.3 (the report will name why the proof was withheld).
+
+<a id="ki-47"></a>
+### KI-47: A burst of short-lived processes on a busy host reads PARTIAL with exact counts
+
+On a busy machine, a burst of short-lived processes started by other programs during a `--system` capture is reported as gaps for those processes; the calls that were observed are counted exactly and nothing is lost; the report marks the capture as partial and says so.
+
+Since: v0.7.1 behaves the same but did not publish the count. Planned fix: 0.7.3.
 
 ### Retired-owner omission gap in multi-view runs
 

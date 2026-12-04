@@ -3782,6 +3782,214 @@ class BurstClassificationTests(unittest.TestCase):
         self.assertIn("census exit is recorded twice", result["detail"])
 
 
+class KI47BurstTests(unittest.TestCase):
+    """KI-47 ambient-burst KNOWN-FAILING: the exact burst shape on the four
+    --system counter/select cells reports KNOWN-FAILING, never PASS; any
+    other shape stays FAIL. Fixtures are the two real failing records plus
+    a clean PASS record from the public-cli host artifacts."""
+
+    FIXTURES = ROOT / "tests/fixtures/public-cli-ki47"
+
+    @classmethod
+    def evidence(cls, name):
+        doc = json.loads((cls.FIXTURES / name).read_text(encoding="utf-8"))
+        return doc["evidence"]
+
+    @classmethod
+    def oracle(cls):
+        return runpy.run_path(str(ORACLE))
+
+    def test_burst_62_5_reports_known_failing(self):
+        oracle = self.oracle()
+        evidence = self.evidence("counter-latency-system-burst-62-5.json")
+        signature = oracle["ki47_burst_signature"](evidence, "counter-latency-system")
+        self.assertEqual(signature, {"cell": "counter-latency-system",
+                                     "branch": "ambient_burst_exact_counts"})
+
+    def test_burst_9_0_reports_known_failing(self):
+        oracle = self.oracle()
+        evidence = self.evidence("counter-counts-system-burst-9-0.json")
+        signature = oracle["ki47_burst_signature"](evidence, "counter-counts-system")
+        self.assertEqual(signature, {"cell": "counter-counts-system",
+                                     "branch": "ambient_burst_exact_counts"})
+
+    def test_pass_1_0_is_not_a_burst(self):
+        # The clean single-gap shape stays PASS via ok_partial_exact;
+        # it must never report KNOWN-FAILING.
+        oracle = self.oracle()
+        evidence = self.evidence("counter-counts-system-pass-1-0.json")
+        self.assertIsNone(oracle["ki47_burst_signature"](evidence, "counter-counts-system"))
+
+    def test_loss_counter_stays_fail(self):
+        oracle = self.oracle()
+        for name, cell in (("counter-latency-system-burst-62-5.json", "counter-latency-system"),
+                           ("counter-counts-system-burst-9-0.json", "counter-counts-system")):
+            base = self.evidence(name)
+            for key in oracle["LOSS_COUNTERS"]:
+                mutated = copy.deepcopy(base)
+                mutated[key] = 1
+                self.assertIsNone(oracle["ki47_burst_signature"](mutated, cell),
+                                  f"{name} {key}=1 must stay FAIL")
+
+    def test_incomplete_ring_stays_fail(self):
+        oracle = self.oracle()
+        for name, cell in (("counter-latency-system-burst-62-5.json", "counter-latency-system"),
+                           ("counter-counts-system-burst-9-0.json", "counter-counts-system")):
+            base = self.evidence(name)
+            for mutate, label in (
+                (lambda ev: ev["ring_accounting"]["discovery"].update(dropped=1), "dropped=1"),
+                (lambda ev: ev["ring_accounting"]["discovery"].update(still_queued=1), "still_queued=1"),
+                (lambda ev: ev["ring_accounting"]["discovery"].update(unexplained=1), "unexplained=1"),
+                (lambda ev: ev["ring_accounting"]["discovery"].update(
+                    consumed=ev["ring_accounting"]["discovery"]["produced"] - 1),
+                 "consumed!=produced"),
+            ):
+                mutated = copy.deepcopy(base)
+                mutate(mutated)
+                self.assertIsNone(oracle["ki47_burst_signature"](mutated, cell),
+                                  f"{name} {label} must stay FAIL")
+
+    def test_unproven_drain_stays_fail(self):
+        oracle = self.oracle()
+        for name, cell in (("counter-latency-system-burst-62-5.json", "counter-latency-system"),
+                           ("counter-counts-system-burst-9-0.json", "counter-counts-system")):
+            base = self.evidence(name)
+            cases = []
+            drained = copy.deepcopy(base)
+            drained["drain_proven"] = False
+            cases.append((drained, "drain_proven=False"))
+            unproven = copy.deepcopy(base)
+            unproven["stop_quiescence"] = {"state": "unproven", "post_q_events": False,
+                                          "post_q_discovery": False}
+            cases.append((unproven, "stop unproven"))
+            postq = copy.deepcopy(base)
+            postq["stop_quiescence"] = {"state": "proven", "post_q_events": True,
+                                       "post_q_discovery": False}
+            cases.append((postq, "post_q_events=True"))
+            sink = copy.deepcopy(base)
+            sink["scheduling"]["sink_dropped_bytes"] = 1
+            cases.append((sink, "sink_dropped_bytes=1"))
+            truncated = copy.deepcopy(base)
+            truncated["scheduling"]["terminal_drain_truncated"] = True
+            cases.append((truncated, "terminal_drain_truncated=True"))
+            capture = copy.deepcopy(base)
+            capture["scheduling"]["capture_event_loss"] = 1
+            cases.append((capture, "capture_event_loss=1"))
+            for mutated, label in cases:
+                self.assertIsNone(oracle["ki47_burst_signature"](mutated, cell),
+                                  f"{name} {label} must stay FAIL")
+
+    def test_other_gap_class_stays_fail(self):
+        oracle = self.oracle()
+        for name, cell in (("counter-latency-system-burst-62-5.json", "counter-latency-system"),
+                           ("counter-counts-system-burst-9-0.json", "counter-counts-system")):
+            base = self.evidence(name)
+            lone = copy.deepcopy(base)
+            lone["gap_classes"]["observation"] = {"status": "lossy", "causes": ["pid_descendant_gaps"]}
+            lone["skipped"] = []
+            self.assertIsNone(oracle["ki47_burst_signature"](lone, cell),
+                              f"{name} lone gap must stay FAIL")
+            quiet = copy.deepcopy(base)
+            quiet["gap_classes"]["observation"] = {"status": "lossy", "causes": ["skipped"]}
+            self.assertIsNone(oracle["ki47_burst_signature"](quiet, cell),
+                              f"{name} quiet causes must stay FAIL")
+            extra = copy.deepcopy(base)
+            extra["gap_classes"]["observation"] = {"status": "lossy",
+                                                  "causes": ["skipped", "pid_descendant_gaps",
+                                                             "loader_discovery"]}
+            self.assertIsNone(oracle["ki47_burst_signature"](extra, cell),
+                              f"{name} extra cause must stay FAIL")
+            norow = copy.deepcopy(base)
+            norow["skipped"] = []
+            self.assertIsNone(oracle["ki47_burst_signature"](norow, cell),
+                              f"{name} missing row must stay FAIL")
+
+    def test_other_cell_stays_fail(self):
+        oracle = self.oracle()
+        for name in ("counter-latency-system-burst-62-5.json",
+                     "counter-counts-system-burst-9-0.json"):
+            evidence = self.evidence(name)
+            for cell in ("counter-counts-pid", "counter-latency-pid", "system",
+                         "mt-system", "mt-system-metrics", "metrics-cgroup"):
+                self.assertIsNone(oracle["ki47_burst_signature"](evidence, cell),
+                                  f"{name} cell={cell} must stay FAIL")
+
+    def test_full_judge_reports_known_failing_with_sidecar(self):
+        # End-to-end: the exact burst through judge() raises KnownFailing
+        # (never PASS), and main() writes the typed sidecar with
+        # qualification expected-failure. A lossy twin stays FAIL with
+        # no sidecar.
+        oracle = self.oracle()
+        report, ledger, receipt = inputs(metrics=True, system=True)
+        receipt["cell"] = "counter-counts-system"
+        row = dict(oracle["METRICS_SHORT_LIVED_SKIP"])
+        evidence = report["evidence"]
+        evidence.update(
+            completeness="PARTIAL", verdict_detail="concrete_gap",
+            skipped=[row], modules_skipped=[],
+            pid_descendant_gaps=9, pid_descendant_gaps_admitted=0,
+            coverage_retired_slots=0, multi_rebuild_gaps=0,
+            drain_proven=True,
+            stop_quiescence={"state": "proven", "post_q_events": False,
+                             "post_q_discovery": False},
+            ring_accounting={"discovery": {"produced": 19, "consumed": 19, "dropped": 0,
+                                           "still_queued": 0, "unexplained": 0}},
+            scheduling={"terminal_drain_truncated": False, "sink_dropped_bytes": 0,
+                        "capture_event_loss": 0, "capture_discovery_loss": 0,
+                        "detach_event_loss": 0, "detach_discovery_loss": 0},
+        )
+        evidence["gap_classes"]["observation"] = {"status": "lossy",
+                                                 "causes": ["skipped", "pid_descendant_gaps"]}
+        for key in oracle["LOSS_COUNTERS"]:
+            evidence[key] = 0
+        # Counter cells need fresh collection metadata and window-safe timing.
+        evidence["counter_collection"] = {"mode": "counts", "generation": 1,
+                                          "status": "fresh", "discontinuity": False,
+                                          "failure": None,
+                                          "health": {"saturated": False, "contended": False}}
+        with self.assertRaises(oracle["KnownFailing"]) as raised:
+            oracle["judge"](json.dumps(report), "\n".join(ledger) + "\n",
+                            receipt, "counter-counts-system")
+        self.assertEqual(raised.exception.signature,
+                         {"cell": "counter-counts-system", "branch": "ambient_burst_exact_counts"})
+        self.assertIn("KNOWN-FAILING (KI-47)", str(raised.exception))
+        with tempfile.TemporaryDirectory() as raw:
+            tmp = Path(raw)
+            (tmp / "report").write_text(json.dumps(report), encoding="utf-8")
+            (tmp / "ledger").write_text("\n".join(ledger) + "\n", encoding="utf-8")
+            (tmp / "receipt").write_text(json.dumps(receipt), encoding="utf-8")
+            sidecar = tmp / "counter-counts-system.typed-failure.json"
+            proc = subprocess.run(
+                [sys.executable, "-I", str(ORACLE),
+                 "--report", str(tmp / "report"), "--ledger", str(tmp / "ledger"),
+                 "--receipt", str(tmp / "receipt"), "--cell", "counter-counts-system",
+                 "--known-failing-sidecar", str(sidecar)],
+                capture_output=True, text=True, timeout=5)
+            self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
+            result = json.loads(proc.stdout)
+            self.assertFalse(result["pass"])
+            self.assertEqual(result["qualification"], "expected-failure")
+            self.assertIn("KNOWN-FAILING (KI-47)", result["detail"])
+            self.assertEqual(json.loads(sidecar.read_text(encoding="utf-8")),
+                             {"branch": "ambient_burst_exact_counts",
+                              "cell": "counter-counts-system"})
+            # A lossy twin stays FAIL with no sidecar.
+            evidence["event_loss"] = 1
+            (tmp / "report").write_text(json.dumps(report), encoding="utf-8")
+            sidecar.unlink()
+            proc = subprocess.run(
+                [sys.executable, "-I", str(ORACLE),
+                 "--report", str(tmp / "report"), "--ledger", str(tmp / "ledger"),
+                 "--receipt", str(tmp / "receipt"), "--cell", "counter-counts-system",
+                 "--known-failing-sidecar", str(sidecar)],
+                capture_output=True, text=True, timeout=5)
+            self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
+            result = json.loads(proc.stdout)
+            self.assertFalse(result["pass"])
+            self.assertEqual(result["qualification"], "failed")
+            self.assertFalse(sidecar.exists())
+
+
 # Test-only independent mapping code runs in both separate lifecycle children.
 FAKE_MAPPING = '''
 def mapped_identity(path):

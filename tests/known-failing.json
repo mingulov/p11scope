@@ -259,6 +259,98 @@
       "last_green_sha": "ff2c1a8e36d1bc83be658efb0cf7bc84e74ce437",
       "since": "v0.7.1",
       "evidence": "spark-v072-ci-red-prearm-repro.report.md"
+    },
+    {
+      "path": "scripts/qualify-public-cli.sh",
+      "test": "counter-counts-system",
+      "cell": "counter-counts-system",
+      "issues": [
+        "KI-47"
+      ],
+      "target": "0.7.3",
+      "runner": "cell:scripts/qualify-public-cli.sh",
+      "signature": {
+        "cell": "counter-counts-system",
+        "branch": "ambient_burst_exact_counts"
+      },
+      "lane": "task/v072-c16",
+      "mode": "intermittent",
+      "reason": "on a busy host a burst of short-lived processes during a --system capture reads PARTIAL with exact counts (pre-existing: v0.7.1 behaves the same)",
+      "last_green_sha": "b563d4eb3460fe60f7f71773b7c49db558eb51cb",
+      "hosts": [
+        "github"
+      ],
+      "since": "v0.7.1",
+      "evidence": "spark-v072-ci-red-latency.report.md"
+    },
+    {
+      "path": "scripts/qualify-public-cli.sh",
+      "test": "counter-timestamps-system",
+      "cell": "counter-timestamps-system",
+      "issues": [
+        "KI-47"
+      ],
+      "target": "0.7.3",
+      "runner": "cell:scripts/qualify-public-cli.sh",
+      "signature": {
+        "cell": "counter-timestamps-system",
+        "branch": "ambient_burst_exact_counts"
+      },
+      "lane": "task/v072-c16",
+      "mode": "intermittent",
+      "reason": "on a busy host a burst of short-lived processes during a --system capture reads PARTIAL with exact counts (pre-existing: v0.7.1 behaves the same)",
+      "last_green_sha": "b563d4eb3460fe60f7f71773b7c49db558eb51cb",
+      "hosts": [
+        "github"
+      ],
+      "since": "v0.7.1",
+      "evidence": "spark-v072-ci-red-latency.report.md"
+    },
+    {
+      "path": "scripts/qualify-public-cli.sh",
+      "test": "counter-latency-system",
+      "cell": "counter-latency-system",
+      "issues": [
+        "KI-47"
+      ],
+      "target": "0.7.3",
+      "runner": "cell:scripts/qualify-public-cli.sh",
+      "signature": {
+        "cell": "counter-latency-system",
+        "branch": "ambient_burst_exact_counts"
+      },
+      "lane": "task/v072-c16",
+      "mode": "intermittent",
+      "reason": "on a busy host a burst of short-lived processes during a --system capture reads PARTIAL with exact counts (pre-existing: v0.7.1 behaves the same)",
+      "last_green_sha": "58d94601d08ecff8f8b1031fcc609a539e2e98b6",
+      "hosts": [
+        "github"
+      ],
+      "since": "v0.7.1",
+      "evidence": "spark-v072-ci-red-latency.report.md"
+    },
+    {
+      "path": "scripts/qualify-public-cli.sh",
+      "test": "select-endpoint-system",
+      "cell": "select-endpoint-system",
+      "issues": [
+        "KI-47"
+      ],
+      "target": "0.7.3",
+      "runner": "cell:scripts/qualify-public-cli.sh",
+      "signature": {
+        "cell": "select-endpoint-system",
+        "branch": "ambient_burst_exact_counts"
+      },
+      "lane": "task/v072-c16",
+      "mode": "intermittent",
+      "reason": "on a busy host a burst of short-lived processes during a --system capture reads PARTIAL with exact counts (pre-existing: v0.7.1 behaves the same)",
+      "last_green_sha": "b563d4eb3460fe60f7f71773b7c49db558eb51cb",
+      "hosts": [
+        "github"
+      ],
+      "since": "v0.7.1",
+      "evidence": "spark-v072-ci-red-latency.report.md"
     }
   ]
 }

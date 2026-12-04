@@ -1,0 +1,4061 @@
+{
+  "capture": {
+    "drain_interval_ms": 1000,
+    "end": "2026-12-04T08:39:08Z",
+    "kernel": "7.0.0-1020-azure",
+    "mode": "metrics",
+    "modules": [
+      {
+        "build_id": "f939a699f91dbd38f3e685c72a303cc53be0743d",
+        "dev": [
+          259,
+          1
+        ],
+        "ino": 8282421,
+        "path": "/usr/lib/x86_64-linux-gnu/softhsm/libsofthsm2.so",
+        "sha256": "5be24d0a7e1fe82da02301597b2d07806571c563986c716e767a9e31c454bbe0"
+      }
+    ],
+    "privacy_mode": "aggregate-only",
+    "ring_bytes": 4194304,
+    "scope": "system",
+    "start": "2026-12-04T08:38:43Z"
+  },
+  "evidence": {
+    "abi_refusals": 0,
+    "active_slots": 68,
+    "aliased": [],
+    "async_duplicates": 0,
+    "async_evictions": 0,
+    "async_orphans": 0,
+    "async_target_failures": 0,
+    "attach_backend": {
+      "fallback": null,
+      "scope_filter": null,
+      "selection": "auto"
+    },
+    "attach_failures": [],
+    "attach_gap_ms": null,
+    "attached_probes": 136,
+    "auth_state_ambiguities": 0,
+    "authority": "hash-pinned",
+    "cgroup_scope_failures": 0,
+    "completeness": "PARTIAL",
+    "counter_collection": {
+      "discontinuity": false,
+      "failure": null,
+      "generation": 1,
+      "health": {
+        "contended": false,
+        "saturated": false
+      },
+      "mode": "latency",
+      "read_window": {
+        "finished_ns": 1002929893288,
+        "started_ns": 1002929117486
+      },
+      "status": "fresh"
+    },
+    "coverage_retired_slots": 0,
+    "discovery": [
+      {
+        "attached_at_ns": 977915365781,
+        "build_id": "f939a699f91dbd38f3e685c72a303cc53be0743d",
+        "corroborated": false,
+        "corroboration": [
+          "single_source"
+        ],
+        "dev": [
+          259,
+          1
+        ],
+        "first_attach_points": [
+          {
+            "attached_ns": 977915358390,
+            "began_ns": 977907192703,
+            "file_offset": 166816
+          },
+          {
+            "attached_ns": 977915357609,
+            "began_ns": 977907192703,
+            "file_offset": 166864
+          },
+          {
+            "attached_ns": 977915358150,
+            "began_ns": 977907192703,
+            "file_offset": 166912
+          },
+          {
+            "attached_ns": 977915358270,
+            "began_ns": 977907192703,
+            "file_offset": 166960
+          },
+          {
+            "attached_ns": 977915358470,
+            "began_ns": 977907192703,
+            "file_offset": 167008
+          },
+          {
+            "attached_ns": 977915358921,
+            "began_ns": 977907192703,
+            "file_offset": 167088
+          },
+          {
+            "attached_ns": 977915359001,
+            "began_ns": 977907192703,
+            "file_offset": 167152
+          },
+          {
+            "attached_ns": 977915359091,
+            "began_ns": 977907192703,
+            "file_offset": 167216
+          },
+          {
+            "attached_ns": 977915359171,
+            "began_ns": 977907192703,
+            "file_offset": 167296
+          },
+          {
+            "attached_ns": 977915359422,
+            "began_ns": 977907192703,
+            "file_offset": 167376
+          },
+          {
+            "attached_ns": 977915359512,
+            "began_ns": 977907192703,
+            "file_offset": 167456
+          },
+          {
+            "attached_ns": 977915359672,
+            "began_ns": 977907192703,
+            "file_offset": 167536
+          },
+          {
+            "attached_ns": 977915359752,
+            "began_ns": 977907192703,
+            "file_offset": 167632
+          },
+          {
+            "attached_ns": 977915359832,
+            "began_ns": 977907192703,
+            "file_offset": 167728
+          },
+          {
+            "attached_ns": 977915359902,
+            "began_ns": 977907192703,
+            "file_offset": 167776
+          },
+          {
+            "attached_ns": 977915359973,
+            "began_ns": 977907192703,
+            "file_offset": 167824
+          },
+          {
+            "attached_ns": 977915360043,
+            "began_ns": 977907192703,
+            "file_offset": 167888
+          },
+          {
+            "attached_ns": 977915360323,
+            "began_ns": 977907192703,
+            "file_offset": 167968
+          },
+          {
+            "attached_ns": 977915360724,
+            "began_ns": 977907192703,
+            "file_offset": 168064
+          },
+          {
+            "attached_ns": 977915360854,
+            "began_ns": 977907192703,
+            "file_offset": 168144
+          },
+          {
+            "attached_ns": 977915360924,
+            "began_ns": 977907192703,
+            "file_offset": 168192
+          },
+          {
+            "attached_ns": 977915360994,
+            "began_ns": 977907192703,
+            "file_offset": 168272
+          },
+          {
+            "attached_ns": 977915361064,
+            "began_ns": 977907192703,
+            "file_offset": 168368
+          },
+          {
+            "attached_ns": 977915361124,
+            "began_ns": 977907192703,
+            "file_offset": 168432
+          },
+          {
+            "attached_ns": 977915361184,
+            "began_ns": 977907192703,
+            "file_offset": 168512
+          },
+          {
+            "attached_ns": 977915361294,
+            "began_ns": 977907192703,
+            "file_offset": 168592
+          },
+          {
+            "attached_ns": 977915361385,
+            "began_ns": 977907192703,
+            "file_offset": 168672
+          },
+          {
+            "attached_ns": 977915361455,
+            "began_ns": 977907192703,
+            "file_offset": 168752
+          },
+          {
+            "attached_ns": 977915361535,
+            "began_ns": 977907192703,
+            "file_offset": 168832
+          },
+          {
+            "attached_ns": 977915361605,
+            "began_ns": 977907192703,
+            "file_offset": 168880
+          },
+          {
+            "attached_ns": 977915361665,
+            "began_ns": 977907192703,
+            "file_offset": 168960
+          },
+          {
+            "attached_ns": 977915361725,
+            "began_ns": 977907192703,
+            "file_offset": 169056
+          },
+          {
+            "attached_ns": 977915361825,
+            "began_ns": 977907192703,
+            "file_offset": 169152
+          },
+          {
+            "attached_ns": 977915362396,
+            "began_ns": 977907192703,
+            "file_offset": 169232
+          },
+          {
+            "attached_ns": 977915362476,
+            "began_ns": 977907192703,
+            "file_offset": 169312
+          },
+          {
+            "attached_ns": 977915362556,
+            "began_ns": 977907192703,
+            "file_offset": 169408
+          },
+          {
+            "attached_ns": 977915362626,
+            "began_ns": 977907192703,
+            "file_offset": 169504
+          },
+          {
+            "attached_ns": 977915362697,
+            "began_ns": 977907192703,
+            "file_offset": 169584
+          },
+          {
+            "attached_ns": 977915362757,
+            "began_ns": 977907192703,
+            "file_offset": 169648
+          },
+          {
+            "attached_ns": 977915362897,
+            "began_ns": 977907192703,
+            "file_offset": 169744
+          },
+          {
+            "attached_ns": 977915362957,
+            "began_ns": 977907192703,
+            "file_offset": 169824
+          },
+          {
+            "attached_ns": 977915363027,
+            "began_ns": 977907192703,
+            "file_offset": 169888
+          },
+          {
+            "attached_ns": 977915363107,
+            "began_ns": 977907192703,
+            "file_offset": 169968
+          },
+          {
+            "attached_ns": 977915363177,
+            "began_ns": 977907192703,
+            "file_offset": 170048
+          },
+          {
+            "attached_ns": 977915363227,
+            "began_ns": 977907192703,
+            "file_offset": 170144
+          },
+          {
+            "attached_ns": 977915363297,
+            "began_ns": 977907192703,
+            "file_offset": 170224
+          },
+          {
+            "attached_ns": 977915363418,
+            "began_ns": 977907192703,
+            "file_offset": 170304
+          },
+          {
+            "attached_ns": 977915363488,
+            "began_ns": 977907192703,
+            "file_offset": 170384
+          },
+          {
+            "attached_ns": 977915363558,
+            "began_ns": 977907192703,
+            "file_offset": 170480
+          },
+          {
+            "attached_ns": 977915363638,
+            "began_ns": 977907192703,
+            "file_offset": 170560
+          },
+          {
+            "attached_ns": 977915363698,
+            "began_ns": 977907192703,
+            "file_offset": 170656
+          },
+          {
+            "attached_ns": 977915363748,
+            "began_ns": 977907192703,
+            "file_offset": 170736
+          },
+          {
+            "attached_ns": 977915363808,
+            "began_ns": 977907192703,
+            "file_offset": 170816
+          },
+          {
+            "attached_ns": 977915363978,
+            "began_ns": 977907192703,
+            "file_offset": 170896
+          },
+          {
+            "attached_ns": 977915364049,
+            "began_ns": 977907192703,
+            "file_offset": 170992
+          },
+          {
+            "attached_ns": 977915364119,
+            "began_ns": 977907192703,
+            "file_offset": 171088
+          },
+          {
+            "attached_ns": 977915364189,
+            "began_ns": 977907192703,
+            "file_offset": 171184
+          },
+          {
+            "attached_ns": 977915364259,
+            "began_ns": 977907192703,
+            "file_offset": 171280
+          },
+          {
+            "attached_ns": 977915364319,
+            "began_ns": 977907192703,
+            "file_offset": 171376
+          },
+          {
+            "attached_ns": 977915364379,
+            "began_ns": 977907192703,
+            "file_offset": 171472
+          },
+          {
+            "attached_ns": 977915364599,
+            "began_ns": 977907192703,
+            "file_offset": 171584
+          },
+          {
+            "attached_ns": 977915364709,
+            "began_ns": 977907192703,
+            "file_offset": 171696
+          },
+          {
+            "attached_ns": 977915364780,
+            "began_ns": 977907192703,
+            "file_offset": 171808
+          },
+          {
+            "attached_ns": 977915364870,
+            "began_ns": 977907192703,
+            "file_offset": 171920
+          },
+          {
+            "attached_ns": 977915364950,
+            "began_ns": 977907192703,
+            "file_offset": 172000
+          },
+          {
+            "attached_ns": 977915365581,
+            "began_ns": 977907192703,
+            "file_offset": 172080
+          },
+          {
+            "attached_ns": 977915365721,
+            "began_ns": 977907192703,
+            "file_offset": 172128
+          },
+          {
+            "attached_ns": 977915365781,
+            "began_ns": 977907192703,
+            "file_offset": 172176
+          }
+        ],
+        "first_attached_at_ns": 977915365781,
+        "ino": 8282421,
+        "interfaces": 0,
+        "objects": [
+          {
+            "build_id": "f939a699f91dbd38f3e685c72a303cc53be0743d",
+            "dev": [
+              259,
+              1
+            ],
+            "identity_source": "mountinfo",
+            "ino": 8282421,
+            "note": null,
+            "path": "/usr/lib/x86_64-linux-gnu/softhsm/libsofthsm2.so",
+            "sha256": "5be24d0a7e1fe82da02301597b2d07806571c563986c716e767a9e31c454bbe0",
+            "sources": [
+              "scan"
+            ]
+          }
+        ],
+        "path": "/usr/lib/x86_64-linux-gnu/softhsm/libsofthsm2.so",
+        "sha256": "5be24d0a7e1fe82da02301597b2d07806571c563986c716e767a9e31c454bbe0",
+        "skipped": [],
+        "sources": [
+          "scan"
+        ],
+        "tables": [
+          {
+            "entries": 68,
+            "exports_agreeing": 68,
+            "file_offset": 946208,
+            "linkage": "exports",
+            "source": "scan",
+            "version": [
+              2,
+              40
+            ]
+          }
+        ],
+        "unobserved_windows": [
+          {
+            "end_ns": 977915365781,
+            "reason": "pre_attach",
+            "start_ns": 977205298381
+          }
+        ]
+      }
+    ],
+    "discovery_conflicts": 0,
+    "discovery_read_failures": 0,
+    "discovery_retry_classes": {
+      "other": 62
+    },
+    "discovery_ring_loss": 0,
+    "discovery_state_failures": 0,
+    "discovery_truncated": 0,
+    "discovery_uncorroborated": 0,
+    "discovery_uncorroborated_candidates": 0,
+    "drain_proven": true,
+    "event_loss": 0,
+    "fork_state_ambiguities": 0,
+    "gap_classes": {
+      "attribution": {
+        "causes": [
+          "semantic_unverified_slots"
+        ],
+        "status": "withheld"
+      },
+      "observation": {
+        "causes": [
+          "skipped",
+          "pid_descendant_gaps"
+        ],
+        "status": "lossy"
+      },
+      "open_calls": 0,
+      "semantics": {
+        "causes": [],
+        "status": "not_applicable"
+      },
+      "settlement": "proven",
+      "stdout_data_sink": false
+    },
+    "handoff_child_pid": null,
+    "in_flight_at_end": 0,
+    "interface_list": "absent",
+    "kernel_control": {
+      "capture_halted": false,
+      "identity_budget_exhausted": false,
+      "identity_unavailable": 0,
+      "owner_admission_failures": 0,
+      "owner_poison": [],
+      "root_affiliation_failures": []
+    },
+    "learned_cap_skipped": 0,
+    "learned_event_loss": 0,
+    "learned_staged_files": 0,
+    "loader_discovery": {
+      "benign_hits": 0,
+      "dlopen_timing": {
+        "known_pre_relocation": 0,
+        "none": 0,
+        "pause_protected": 0,
+        "qualified_pre_constructor": 0,
+        "unproven": 1
+      },
+      "hits": 0,
+      "initial_set_capture": {
+        "eligible": 0,
+        "none": 0,
+        "pause_protected": 0
+      },
+      "initial_set_timing": {
+        "known_pre_relocation": 0,
+        "none": 0,
+        "pause_protected": 0,
+        "qualified_pre_constructor": 0,
+        "unproven": 0
+      },
+      "state_read_failures": 0,
+      "strategies": {
+        "debug_state_every_hit": 1,
+        "dlopen_return": 0,
+        "unavailable": 0
+      }
+    },
+    "malformed_records": 0,
+    "manifest_object_fallbacks": [],
+    "mechanism_id_overflow": 0,
+    "member_stop_attached": 0,
+    "member_stop_unattached": 0,
+    "module_ambiguous": 0,
+    "module_unresolved_slots": 0,
+    "modules_skipped": [],
+    "multi_rebuild_gaps": 0,
+    "object_capture": {
+      "available": true,
+      "reason": null
+    },
+    "operation_state_imports": 0,
+    "orphan_ops": 0,
+    "p11scope_env": [
+      {
+        "effect": "experiment-only broad provider admission; anything but exactly \"1\" keeps the narrow default",
+        "name": "P11SCOPE_BROAD_ADMIT",
+        "value": null
+      },
+      {
+        "effect": "p11scope-discover loader-environment marker; a forged value is rejected, never trusted",
+        "name": "P11SCOPE_LOADER_ENV_SANITIZED",
+        "value": null
+      },
+      {
+        "effect": "disables kernel file-open learning under --system; exactly \"1\" disables it, anything else keeps learning on",
+        "name": "P11SCOPE_DISABLE_FILE_LEARNING",
+        "value": null
+      }
+    ],
+    "pause": "none",
+    "pause_attempts": 0,
+    "pause_confirmed": 0,
+    "pause_engine_incomplete_retirements": 0,
+    "pause_partial": 0,
+    "pause_unavailable": 0,
+    "pending_at_end": 0,
+    "pid_descendant_gaps": 62,
+    "pid_descendant_gaps_admitted": 5,
+    "pid_namespace": {
+      "kernel_pids": "initial",
+      "observer": "initial",
+      "proc_pids": "observer"
+    },
+    "process_tracking_evictions": 0,
+    "process_tracking_failures": 0,
+    "process_tracking_fallbacks": 0,
+    "provider_changed": false,
+    "ring_accounting": {
+      "discovery": {
+        "consumed": 92,
+        "dropped": 0,
+        "produced": 92,
+        "still_queued": 0,
+        "unexplained": 0
+      }
+    },
+    "rv_update_failures": 0,
+    "scan_ms": 17,
+    "scan_unavailable": null,
+    "scheduling": {
+      "capture_discovery_loss": 0,
+      "capture_event_loss": 0,
+      "detach_discovery_loss": 0,
+      "detach_event_loss": 0,
+      "discovery_deferrals": 0,
+      "drain_budget_exhaustions": 0,
+      "drain_repolls": 0,
+      "inter_drain_gap": {
+        "max_ms": null,
+        "p50_ms": null,
+        "p99_ms": null,
+        "samples": 0
+      },
+      "longest_op": {
+        "duration_ms": 6,
+        "op": "inventory_enumerate",
+        "stage": "scan"
+      },
+      "max_inter_drain_gap_ms": 0,
+      "newcomer_queue": {
+        "admitted": 5,
+        "admitted_unknown": 0,
+        "dropped": 0,
+        "dropped_unknown": 0,
+        "marks_dropped": 0,
+        "max_admitted_age_ms": 70,
+        "max_dropped_age_ms": null,
+        "mean_admitted_age_ms": 37,
+        "oldest_pending_age_ms": 12,
+        "pending": 8
+      },
+      "phase_mono_ns": {
+        "attach_mono_ns": 977916331584,
+        "loop_end_mono_ns": 1002916646187,
+        "loop_end_reason": "expiry",
+        "loop_start_mono_ns": 977916363080
+      },
+      "phase_ms": {
+        "detach": 0,
+        "discovery": 21,
+        "discovery_terminal": 11,
+        "drain": 0,
+        "maps": 26,
+        "render": 0
+      },
+      "resource": {
+        "end": {
+          "read_bytes": 0,
+          "rss_kb": 56884,
+          "stime_ms": 800,
+          "utime_ms": 190,
+          "write_bytes": 4096
+        },
+        "last_periodic": {
+          "read_bytes": 0,
+          "rss_kb": 56884,
+          "stime_ms": 800,
+          "utime_ms": 190,
+          "write_bytes": 4096
+        },
+        "max_rss_kb": 88540,
+        "readiness": {
+          "read_bytes": 0,
+          "rss_kb": 87520,
+          "stime_ms": 670,
+          "utime_ms": 120,
+          "write_bytes": 4096
+        },
+        "samples": 121,
+        "start": {
+          "read_bytes": 0,
+          "rss_kb": 33228,
+          "stime_ms": 50,
+          "utime_ms": 50,
+          "write_bytes": 0
+        }
+      },
+      "sink_dropped_bytes": 0,
+      "sink_policy": "bounded-wait-drop",
+      "sink_stall_ms": 0,
+      "sink_timeouts": 0,
+      "stage_invocations": {
+        "attach": 20,
+        "bind": 7,
+        "cleanup": 2,
+        "drain": 0,
+        "merge": 25,
+        "pin": 64,
+        "plan": 7,
+        "projection": 28,
+        "scan": 78
+      },
+      "stage_ms": {
+        "attach": 1,
+        "bind": 0,
+        "cleanup": 0,
+        "drain": 0,
+        "merge": 1,
+        "pin": 1,
+        "plan": 1,
+        "projection": 0,
+        "scan": 51
+      },
+      "stage_unknown_clock": 0,
+      "tail_publishes": 1,
+      "tail_skips": 47,
+      "terminal_drain_bound": 65536,
+      "terminal_drain_truncated": false
+    },
+    "semantic_capture_failures": 0,
+    "semantic_history_drops": 0,
+    "semantic_key_budget": 262144,
+    "semantic_state_drops": 0,
+    "semantic_unverified_slots": 68,
+    "session_cancel_ambiguities": 0,
+    "session_cancel_unknown_flags": 0,
+    "shape_decode_failures": 0,
+    "shape_decode_total_failures": 0,
+    "skipped": [
+      {
+        "name": "metrics short-lived scope",
+        "reason": "providers loaded only by short-lived processes are not attached in metrics mode (no file learning)"
+      }
+    ],
+    "slots": 68,
+    "start_insert_failures": 0,
+    "state_reconciliations": 0,
+    "stop_quiescence": {
+      "post_q_discovery": false,
+      "post_q_events": false,
+      "state": "proven"
+    },
+    "surfaces": [
+      {
+        "acquisition": "ok",
+        "functions": 68,
+        "source": "/usr/lib/x86_64-linux-gnu/softhsm/libsofthsm2.so table 2.40",
+        "walk": "full"
+      }
+    ],
+    "table_entries": 68,
+    "task_uprobe_link_losses": 0,
+    "template_tail_failures": 0,
+    "templates_truncated": false,
+    "unmatched_closes": 0,
+    "unmatched_returns": 0,
+    "unprotected_live_windows": 0,
+    "unpublished_mechanisms": 0,
+    "unregistered_mechanisms": 0,
+    "unregistered_standard_layout_mechanisms": 0,
+    "uretprobe_override": null,
+    "vendor_interfaces": 0,
+    "verdict_detail": "concrete_gap"
+  },
+  "functions": [
+    {
+      "aliased": false,
+      "calls": 0,
+      "errors": 0,
+      "forwarding_layer": false,
+      "in_flight": 0,
+      "latency_ns": {
+        "approximate": true,
+        "max": 0,
+        "p50": null,
+        "p95": null,
+        "p99": null,
+        "total": 0
+      },
+      "module": {
+        "dev": [
+          259,
+          1
+        ],
+        "ino": 8282421,
+        "sha256": "5be24d0a7e1fe82da02301597b2d07806571c563986c716e767a9e31c454bbe0"
+      },
+      "module_ambiguous": false,
+      "module_unresolved": false,
+      "names": [
+        "C_Initialize"
+      ],
+      "ordinals": [
+        {
+          "ordinal": 0,
+          "table_file_offset": 946208
+        }
+      ],
+      "pending_returns": 0,
+      "rv_counts": {},
+      "rv_names": {},
+      "target": {
+        "file_offset": 166864,
+        "object": {
+          "dev": [
+            259,
+            1
+          ],
+          "ino": 8282421,
+          "sha256": "5be24d0a7e1fe82da02301597b2d07806571c563986c716e767a9e31c454bbe0"
+        }
+      }
+    },
+    {
+      "aliased": false,
+      "calls": 0,
+      "errors": 0,
+      "forwarding_layer": false,
+      "in_flight": 0,
+      "latency_ns": {
+        "approximate": true,
+        "max": 0,
+        "p50": null,
+        "p95": null,
+        "p99": null,
+        "total": 0
+      },
+      "module": {
+        "dev": [
+          259,
+          1
+        ],
+        "ino": 8282421,
+        "sha256": "5be24d0a7e1fe82da02301597b2d07806571c563986c716e767a9e31c454bbe0"
+      },
+      "module_ambiguous": false,
+      "module_unresolved": false,
+      "names": [
+        "C_Finalize"
+      ],
+      "ordinals": [
+        {
+          "ordinal": 1,
+          "table_file_offset": 946208
+        }
+      ],
+      "pending_returns": 0,
+      "rv_counts": {},
+      "rv_names": {},
+      "target": {
+        "file_offset": 166912,
+        "object": {
+          "dev": [
+            259,
+            1
+          ],
+          "ino": 8282421,
+          "sha256": "5be24d0a7e1fe82da02301597b2d07806571c563986c716e767a9e31c454bbe0"
+        }
+      }
+    },
+    {
+      "aliased": false,
+      "calls": 0,
+      "errors": 0,
+      "forwarding_layer": false,
+      "in_flight": 0,
+      "latency_ns": {
+        "approximate": true,
+        "max": 0,
+        "p50": null,
+        "p95": null,
+        "p99": null,
+        "total": 0
+      },
+      "module": {
+        "dev": [
+          259,
+          1
+        ],
+        "ino": 8282421,
+        "sha256": "5be24d0a7e1fe82da02301597b2d07806571c563986c716e767a9e31c454bbe0"
+      },
+      "module_ambiguous": false,
+      "module_unresolved": false,
+      "names": [
+        "C_GetInfo"
+      ],
+      "ordinals": [
+        {
+          "ordinal": 2,
+          "table_file_offset": 946208
+        }
+      ],
+      "pending_returns": 0,
+      "rv_counts": {},
+      "rv_names": {},
+      "target": {
+        "file_offset": 166960,
+        "object": {
+          "dev": [
+            259,
+            1
+          ],
+          "ino": 8282421,
+          "sha256": "5be24d0a7e1fe82da02301597b2d07806571c563986c716e767a9e31c454bbe0"
+        }
+      }
+    },
+    {
+      "aliased": false,
+      "calls": 0,
+      "errors": 0,
+      "forwarding_layer": false,
+      "in_flight": 0,
+      "latency_ns": {
+        "approximate": true,
+        "max": 0,
+        "p50": null,
+        "p95": null,
+        "p99": null,
+        "total": 0
+      },
+      "module": {
+        "dev": [
+          259,
+          1
+        ],
+        "ino": 8282421,
+        "sha256": "5be24d0a7e1fe82da02301597b2d07806571c563986c716e767a9e31c454bbe0"
+      },
+      "module_ambiguous": false,
+      "module_unresolved": false,
+      "names": [
+        "C_GetFunctionList"
+      ],
+      "ordinals": [
+        {
+          "ordinal": 3,
+          "table_file_offset": 946208
+        }
+      ],
+      "pending_returns": 0,
+      "rv_counts": {},
+      "rv_names": {},
+      "target": {
+        "file_offset": 166816,
+        "object": {
+          "dev": [
+            259,
+            1
+          ],
+          "ino": 8282421,
+          "sha256": "5be24d0a7e1fe82da02301597b2d07806571c563986c716e767a9e31c454bbe0"
+        }
+      }
+    },
+    {
+      "aliased": false,
+      "calls": 0,
+      "errors": 0,
+      "forwarding_layer": false,
+      "in_flight": 0,
+      "latency_ns": {
+        "approximate": true,
+        "max": 0,
+        "p50": null,
+        "p95": null,
+        "p99": null,
+        "total": 0
+      },
+      "module": {
+        "dev": [
+          259,
+          1
+        ],
+        "ino": 8282421,
+        "sha256": "5be24d0a7e1fe82da02301597b2d07806571c563986c716e767a9e31c454bbe0"
+      },
+      "module_ambiguous": false,
+      "module_unresolved": false,
+      "names": [
+        "C_GetSlotList"
+      ],
+      "ordinals": [
+        {
+          "ordinal": 4,
+          "table_file_offset": 946208
+        }
+      ],
+      "pending_returns": 0,
+      "rv_counts": {},
+      "rv_names": {},
+      "target": {
+        "file_offset": 167008,
+        "object": {
+          "dev": [
+            259,
+            1
+          ],
+          "ino": 8282421,
+          "sha256": "5be24d0a7e1fe82da02301597b2d07806571c563986c716e767a9e31c454bbe0"
+        }
+      }
+    },
+    {
+      "aliased": false,
+      "calls": 0,
+      "errors": 0,
+      "forwarding_layer": false,
+      "in_flight": 0,
+      "latency_ns": {
+        "approximate": true,
+        "max": 0,
+        "p50": null,
+        "p95": null,
+        "p99": null,
+        "total": 0
+      },
+      "module": {
+        "dev": [
+          259,
+          1
+        ],
+        "ino": 8282421,
+        "sha256": "5be24d0a7e1fe82da02301597b2d07806571c563986c716e767a9e31c454bbe0"
+      },
+      "module_ambiguous": false,
+      "module_unresolved": false,
+      "names": [
+        "C_GetSlotInfo"
+      ],
+      "ordinals": [
+        {
+          "ordinal": 5,
+          "table_file_offset": 946208
+        }
+      ],
+      "pending_returns": 0,
+      "rv_counts": {},
+      "rv_names": {},
+      "target": {
+        "file_offset": 167088,
+        "object": {
+          "dev": [
+            259,
+            1
+          ],
+          "ino": 8282421,
+          "sha256": "5be24d0a7e1fe82da02301597b2d07806571c563986c716e767a9e31c454bbe0"
+        }
+      }
+    },
+    {
+      "aliased": false,
+      "calls": 0,
+      "errors": 0,
+      "forwarding_layer": false,
+      "in_flight": 0,
+      "latency_ns": {
+        "approximate": true,
+        "max": 0,
+        "p50": null,
+        "p95": null,
+        "p99": null,
+        "total": 0
+      },
+      "module": {
+        "dev": [
+          259,
+          1
+        ],
+        "ino": 8282421,
+        "sha256": "5be24d0a7e1fe82da02301597b2d07806571c563986c716e767a9e31c454bbe0"
+      },
+      "module_ambiguous": false,
+      "module_unresolved": false,
+      "names": [
+        "C_GetTokenInfo"
+      ],
+      "ordinals": [
+        {
+          "ordinal": 6,
+          "table_file_offset": 946208
+        }
+      ],
+      "pending_returns": 0,
+      "rv_counts": {},
+      "rv_names": {},
+      "target": {
+        "file_offset": 167152,
+        "object": {
+          "dev": [
+            259,
+            1
+          ],
+          "ino": 8282421,
+          "sha256": "5be24d0a7e1fe82da02301597b2d07806571c563986c716e767a9e31c454bbe0"
+        }
+      }
+    },
+    {
+      "aliased": false,
+      "calls": 0,
+      "errors": 0,
+      "forwarding_layer": false,
+      "in_flight": 0,
+      "latency_ns": {
+        "approximate": true,
+        "max": 0,
+        "p50": null,
+        "p95": null,
+        "p99": null,
+        "total": 0
+      },
+      "module": {
+        "dev": [
+          259,
+          1
+        ],
+        "ino": 8282421,
+        "sha256": "5be24d0a7e1fe82da02301597b2d07806571c563986c716e767a9e31c454bbe0"
+      },
+      "module_ambiguous": false,
+      "module_unresolved": false,
+      "names": [
+        "C_GetMechanismList"
+      ],
+      "ordinals": [
+        {
+          "ordinal": 7,
+          "table_file_offset": 946208
+        }
+      ],
+      "pending_returns": 0,
+      "rv_counts": {},
+      "rv_names": {},
+      "target": {
+        "file_offset": 167216,
+        "object": {
+          "dev": [
+            259,
+            1
+          ],
+          "ino": 8282421,
+          "sha256": "5be24d0a7e1fe82da02301597b2d07806571c563986c716e767a9e31c454bbe0"
+        }
+      }
+    },
+    {
+      "aliased": false,
+      "calls": 0,
+      "errors": 0,
+      "forwarding_layer": false,
+      "in_flight": 0,
+      "latency_ns": {
+        "approximate": true,
+        "max": 0,
+        "p50": null,
+        "p95": null,
+        "p99": null,
+        "total": 0
+      },
+      "module": {
+        "dev": [
+          259,
+          1
+        ],
+        "ino": 8282421,
+        "sha256": "5be24d0a7e1fe82da02301597b2d07806571c563986c716e767a9e31c454bbe0"
+      },
+      "module_ambiguous": false,
+      "module_unresolved": false,
+      "names": [
+        "C_GetMechanismInfo"
+      ],
+      "ordinals": [
+        {
+          "ordinal": 8,
+          "table_file_offset": 946208
+        }
+      ],
+      "pending_returns": 0,
+      "rv_counts": {},
+      "rv_names": {},
+      "target": {
+        "file_offset": 167296,
+        "object": {
+          "dev": [
+            259,
+            1
+          ],
+          "ino": 8282421,
+          "sha256": "5be24d0a7e1fe82da02301597b2d07806571c563986c716e767a9e31c454bbe0"
+        }
+      }
+    },
+    {
+      "aliased": false,
+      "calls": 0,
+      "errors": 0,
+      "forwarding_layer": false,
+      "in_flight": 0,
+      "latency_ns": {
+        "approximate": true,
+        "max": 0,
+        "p50": null,
+        "p95": null,
+        "p99": null,
+        "total": 0
+      },
+      "module": {
+        "dev": [
+          259,
+          1
+        ],
+        "ino": 8282421,
+        "sha256": "5be24d0a7e1fe82da02301597b2d07806571c563986c716e767a9e31c454bbe0"
+      },
+      "module_ambiguous": false,
+      "module_unresolved": false,
+      "names": [
+        "C_InitToken"
+      ],
+      "ordinals": [
+        {
+          "ordinal": 9,
+          "table_file_offset": 946208
+        }
+      ],
+      "pending_returns": 0,
+      "rv_counts": {},
+      "rv_names": {},
+      "target": {
+        "file_offset": 167376,
+        "object": {
+          "dev": [
+            259,
+            1
+          ],
+          "ino": 8282421,
+          "sha256": "5be24d0a7e1fe82da02301597b2d07806571c563986c716e767a9e31c454bbe0"
+        }
+      }
+    },
+    {
+      "aliased": false,
+      "calls": 0,
+      "errors": 0,
+      "forwarding_layer": false,
+      "in_flight": 0,
+      "latency_ns": {
+        "approximate": true,
+        "max": 0,
+        "p50": null,
+        "p95": null,
+        "p99": null,
+        "total": 0
+      },
+      "module": {
+        "dev": [
+          259,
+          1
+        ],
+        "ino": 8282421,
+        "sha256": "5be24d0a7e1fe82da02301597b2d07806571c563986c716e767a9e31c454bbe0"
+      },
+      "module_ambiguous": false,
+      "module_unresolved": false,
+      "names": [
+        "C_InitPIN"
+      ],
+      "ordinals": [
+        {
+          "ordinal": 10,
+          "table_file_offset": 946208
+        }
+      ],
+      "pending_returns": 0,
+      "rv_counts": {},
+      "rv_names": {},
+      "target": {
+        "file_offset": 167456,
+        "object": {
+          "dev": [
+            259,
+            1
+          ],
+          "ino": 8282421,
+          "sha256": "5be24d0a7e1fe82da02301597b2d07806571c563986c716e767a9e31c454bbe0"
+        }
+      }
+    },
+    {
+      "aliased": false,
+      "calls": 0,
+      "errors": 0,
+      "forwarding_layer": false,
+      "in_flight": 0,
+      "latency_ns": {
+        "approximate": true,
+        "max": 0,
+        "p50": null,
+        "p95": null,
+        "p99": null,
+        "total": 0
+      },
+      "module": {
+        "dev": [
+          259,
+          1
+        ],
+        "ino": 8282421,
+        "sha256": "5be24d0a7e1fe82da02301597b2d07806571c563986c716e767a9e31c454bbe0"
+      },
+      "module_ambiguous": false,
+      "module_unresolved": false,
+      "names": [
+        "C_SetPIN"
+      ],
+      "ordinals": [
+        {
+          "ordinal": 11,
+          "table_file_offset": 946208
+        }
+      ],
+      "pending_returns": 0,
+      "rv_counts": {},
+      "rv_names": {},
+      "target": {
+        "file_offset": 167536,
+        "object": {
+          "dev": [
+            259,
+            1
+          ],
+          "ino": 8282421,
+          "sha256": "5be24d0a7e1fe82da02301597b2d07806571c563986c716e767a9e31c454bbe0"
+        }
+      }
+    },
+    {
+      "aliased": false,
+      "calls": 0,
+      "errors": 0,
+      "forwarding_layer": false,
+      "in_flight": 0,
+      "latency_ns": {
+        "approximate": true,
+        "max": 0,
+        "p50": null,
+        "p95": null,
+        "p99": null,
+        "total": 0
+      },
+      "module": {
+        "dev": [
+          259,
+          1
+        ],
+        "ino": 8282421,
+        "sha256": "5be24d0a7e1fe82da02301597b2d07806571c563986c716e767a9e31c454bbe0"
+      },
+      "module_ambiguous": false,
+      "module_unresolved": false,
+      "names": [
+        "C_OpenSession"
+      ],
+      "ordinals": [
+        {
+          "ordinal": 12,
+          "table_file_offset": 946208
+        }
+      ],
+      "pending_returns": 0,
+      "rv_counts": {},
+      "rv_names": {},
+      "target": {
+        "file_offset": 167632,
+        "object": {
+          "dev": [
+            259,
+            1
+          ],
+          "ino": 8282421,
+          "sha256": "5be24d0a7e1fe82da02301597b2d07806571c563986c716e767a9e31c454bbe0"
+        }
+      }
+    },
+    {
+      "aliased": false,
+      "calls": 0,
+      "errors": 0,
+      "forwarding_layer": false,
+      "in_flight": 0,
+      "latency_ns": {
+        "approximate": true,
+        "max": 0,
+        "p50": null,
+        "p95": null,
+        "p99": null,
+        "total": 0
+      },
+      "module": {
+        "dev": [
+          259,
+          1
+        ],
+        "ino": 8282421,
+        "sha256": "5be24d0a7e1fe82da02301597b2d07806571c563986c716e767a9e31c454bbe0"
+      },
+      "module_ambiguous": false,
+      "module_unresolved": false,
+      "names": [
+        "C_CloseSession"
+      ],
+      "ordinals": [
+        {
+          "ordinal": 13,
+          "table_file_offset": 946208
+        }
+      ],
+      "pending_returns": 0,
+      "rv_counts": {},
+      "rv_names": {},
+      "target": {
+        "file_offset": 167728,
+        "object": {
+          "dev": [
+            259,
+            1
+          ],
+          "ino": 8282421,
+          "sha256": "5be24d0a7e1fe82da02301597b2d07806571c563986c716e767a9e31c454bbe0"
+        }
+      }
+    },
+    {
+      "aliased": false,
+      "calls": 0,
+      "errors": 0,
+      "forwarding_layer": false,
+      "in_flight": 0,
+      "latency_ns": {
+        "approximate": true,
+        "max": 0,
+        "p50": null,
+        "p95": null,
+        "p99": null,
+        "total": 0
+      },
+      "module": {
+        "dev": [
+          259,
+          1
+        ],
+        "ino": 8282421,
+        "sha256": "5be24d0a7e1fe82da02301597b2d07806571c563986c716e767a9e31c454bbe0"
+      },
+      "module_ambiguous": false,
+      "module_unresolved": false,
+      "names": [
+        "C_CloseAllSessions"
+      ],
+      "ordinals": [
+        {
+          "ordinal": 14,
+          "table_file_offset": 946208
+        }
+      ],
+      "pending_returns": 0,
+      "rv_counts": {},
+      "rv_names": {},
+      "target": {
+        "file_offset": 167776,
+        "object": {
+          "dev": [
+            259,
+            1
+          ],
+          "ino": 8282421,
+          "sha256": "5be24d0a7e1fe82da02301597b2d07806571c563986c716e767a9e31c454bbe0"
+        }
+      }
+    },
+    {
+      "aliased": false,
+      "calls": 0,
+      "errors": 0,
+      "forwarding_layer": false,
+      "in_flight": 0,
+      "latency_ns": {
+        "approximate": true,
+        "max": 0,
+        "p50": null,
+        "p95": null,
+        "p99": null,
+        "total": 0
+      },
+      "module": {
+        "dev": [
+          259,
+          1
+        ],
+        "ino": 8282421,
+        "sha256": "5be24d0a7e1fe82da02301597b2d07806571c563986c716e767a9e31c454bbe0"
+      },
+      "module_ambiguous": false,
+      "module_unresolved": false,
+      "names": [
+        "C_GetSessionInfo"
+      ],
+      "ordinals": [
+        {
+          "ordinal": 15,
+          "table_file_offset": 946208
+        }
+      ],
+      "pending_returns": 0,
+      "rv_counts": {},
+      "rv_names": {},
+      "target": {
+        "file_offset": 167824,
+        "object": {
+          "dev": [
+            259,
+            1
+          ],
+          "ino": 8282421,
+          "sha256": "5be24d0a7e1fe82da02301597b2d07806571c563986c716e767a9e31c454bbe0"
+        }
+      }
+    },
+    {
+      "aliased": false,
+      "calls": 0,
+      "errors": 0,
+      "forwarding_layer": false,
+      "in_flight": 0,
+      "latency_ns": {
+        "approximate": true,
+        "max": 0,
+        "p50": null,
+        "p95": null,
+        "p99": null,
+        "total": 0
+      },
+      "module": {
+        "dev": [
+          259,
+          1
+        ],
+        "ino": 8282421,
+        "sha256": "5be24d0a7e1fe82da02301597b2d07806571c563986c716e767a9e31c454bbe0"
+      },
+      "module_ambiguous": false,
+      "module_unresolved": false,
+      "names": [
+        "C_GetOperationState"
+      ],
+      "ordinals": [
+        {
+          "ordinal": 16,
+          "table_file_offset": 946208
+        }
+      ],
+      "pending_returns": 0,
+      "rv_counts": {},
+      "rv_names": {},
+      "target": {
+        "file_offset": 167888,
+        "object": {
+          "dev": [
+            259,
+            1
+          ],
+          "ino": 8282421,
+          "sha256": "5be24d0a7e1fe82da02301597b2d07806571c563986c716e767a9e31c454bbe0"
+        }
+      }
+    },
+    {
+      "aliased": false,
+      "calls": 0,
+      "errors": 0,
+      "forwarding_layer": false,
+      "in_flight": 0,
+      "latency_ns": {
+        "approximate": true,
+        "max": 0,
+        "p50": null,
+        "p95": null,
+        "p99": null,
+        "total": 0
+      },
+      "module": {
+        "dev": [
+          259,
+          1
+        ],
+        "ino": 8282421,
+        "sha256": "5be24d0a7e1fe82da02301597b2d07806571c563986c716e767a9e31c454bbe0"
+      },
+      "module_ambiguous": false,
+      "module_unresolved": false,
+      "names": [
+        "C_SetOperationState"
+      ],
+      "ordinals": [
+        {
+          "ordinal": 17,
+          "table_file_offset": 946208
+        }
+      ],
+      "pending_returns": 0,
+      "rv_counts": {},
+      "rv_names": {},
+      "target": {
+        "file_offset": 167968,
+        "object": {
+          "dev": [
+            259,
+            1
+          ],
+          "ino": 8282421,
+          "sha256": "5be24d0a7e1fe82da02301597b2d07806571c563986c716e767a9e31c454bbe0"
+        }
+      }
+    },
+    {
+      "aliased": false,
+      "calls": 0,
+      "errors": 0,
+      "forwarding_layer": false,
+      "in_flight": 0,
+      "latency_ns": {
+        "approximate": true,
+        "max": 0,
+        "p50": null,
+        "p95": null,
+        "p99": null,
+        "total": 0
+      },
+      "module": {
+        "dev": [
+          259,
+          1
+        ],
+        "ino": 8282421,
+        "sha256": "5be24d0a7e1fe82da02301597b2d07806571c563986c716e767a9e31c454bbe0"
+      },
+      "module_ambiguous": false,
+      "module_unresolved": false,
+      "names": [
+        "C_Login"
+      ],
+      "ordinals": [
+        {
+          "ordinal": 18,
+          "table_file_offset": 946208
+        }
+      ],
+      "pending_returns": 0,
+      "rv_counts": {},
+      "rv_names": {},
+      "target": {
+        "file_offset": 168064,
+        "object": {
+          "dev": [
+            259,
+            1
+          ],
+          "ino": 8282421,
+          "sha256": "5be24d0a7e1fe82da02301597b2d07806571c563986c716e767a9e31c454bbe0"
+        }
+      }
+    },
+    {
+      "aliased": false,
+      "calls": 0,
+      "errors": 0,
+      "forwarding_layer": false,
+      "in_flight": 0,
+      "latency_ns": {
+        "approximate": true,
+        "max": 0,
+        "p50": null,
+        "p95": null,
+        "p99": null,
+        "total": 0
+      },
+      "module": {
+        "dev": [
+          259,
+          1
+        ],
+        "ino": 8282421,
+        "sha256": "5be24d0a7e1fe82da02301597b2d07806571c563986c716e767a9e31c454bbe0"
+      },
+      "module_ambiguous": false,
+      "module_unresolved": false,
+      "names": [
+        "C_Logout"
+      ],
+      "ordinals": [
+        {
+          "ordinal": 19,
+          "table_file_offset": 946208
+        }
+      ],
+      "pending_returns": 0,
+      "rv_counts": {},
+      "rv_names": {},
+      "target": {
+        "file_offset": 168144,
+        "object": {
+          "dev": [
+            259,
+            1
+          ],
+          "ino": 8282421,
+          "sha256": "5be24d0a7e1fe82da02301597b2d07806571c563986c716e767a9e31c454bbe0"
+        }
+      }
+    },
+    {
+      "aliased": false,
+      "calls": 0,
+      "errors": 0,
+      "forwarding_layer": false,
+      "in_flight": 0,
+      "latency_ns": {
+        "approximate": true,
+        "max": 0,
+        "p50": null,
+        "p95": null,
+        "p99": null,
+        "total": 0
+      },
+      "module": {
+        "dev": [
+          259,
+          1
+        ],
+        "ino": 8282421,
+        "sha256": "5be24d0a7e1fe82da02301597b2d07806571c563986c716e767a9e31c454bbe0"
+      },
+      "module_ambiguous": false,
+      "module_unresolved": false,
+      "names": [
+        "C_CreateObject"
+      ],
+      "ordinals": [
+        {
+          "ordinal": 20,
+          "table_file_offset": 946208
+        }
+      ],
+      "pending_returns": 0,
+      "rv_counts": {},
+      "rv_names": {},
+      "target": {
+        "file_offset": 168192,
+        "object": {
+          "dev": [
+            259,
+            1
+          ],
+          "ino": 8282421,
+          "sha256": "5be24d0a7e1fe82da02301597b2d07806571c563986c716e767a9e31c454bbe0"
+        }
+      }
+    },
+    {
+      "aliased": false,
+      "calls": 0,
+      "errors": 0,
+      "forwarding_layer": false,
+      "in_flight": 0,
+      "latency_ns": {
+        "approximate": true,
+        "max": 0,
+        "p50": null,
+        "p95": null,
+        "p99": null,
+        "total": 0
+      },
+      "module": {
+        "dev": [
+          259,
+          1
+        ],
+        "ino": 8282421,
+        "sha256": "5be24d0a7e1fe82da02301597b2d07806571c563986c716e767a9e31c454bbe0"
+      },
+      "module_ambiguous": false,
+      "module_unresolved": false,
+      "names": [
+        "C_CopyObject"
+      ],
+      "ordinals": [
+        {
+          "ordinal": 21,
+          "table_file_offset": 946208
+        }
+      ],
+      "pending_returns": 0,
+      "rv_counts": {},
+      "rv_names": {},
+      "target": {
+        "file_offset": 168272,
+        "object": {
+          "dev": [
+            259,
+            1
+          ],
+          "ino": 8282421,
+          "sha256": "5be24d0a7e1fe82da02301597b2d07806571c563986c716e767a9e31c454bbe0"
+        }
+      }
+    },
+    {
+      "aliased": false,
+      "calls": 0,
+      "errors": 0,
+      "forwarding_layer": false,
+      "in_flight": 0,
+      "latency_ns": {
+        "approximate": true,
+        "max": 0,
+        "p50": null,
+        "p95": null,
+        "p99": null,
+        "total": 0
+      },
+      "module": {
+        "dev": [
+          259,
+          1
+        ],
+        "ino": 8282421,
+        "sha256": "5be24d0a7e1fe82da02301597b2d07806571c563986c716e767a9e31c454bbe0"
+      },
+      "module_ambiguous": false,
+      "module_unresolved": false,
+      "names": [
+        "C_DestroyObject"
+      ],
+      "ordinals": [
+        {
+          "ordinal": 22,
+          "table_file_offset": 946208
+        }
+      ],
+      "pending_returns": 0,
+      "rv_counts": {},
+      "rv_names": {},
+      "target": {
+        "file_offset": 168368,
+        "object": {
+          "dev": [
+            259,
+            1
+          ],
+          "ino": 8282421,
+          "sha256": "5be24d0a7e1fe82da02301597b2d07806571c563986c716e767a9e31c454bbe0"
+        }
+      }
+    },
+    {
+      "aliased": false,
+      "calls": 0,
+      "errors": 0,
+      "forwarding_layer": false,
+      "in_flight": 0,
+      "latency_ns": {
+        "approximate": true,
+        "max": 0,
+        "p50": null,
+        "p95": null,
+        "p99": null,
+        "total": 0
+      },
+      "module": {
+        "dev": [
+          259,
+          1
+        ],
+        "ino": 8282421,
+        "sha256": "5be24d0a7e1fe82da02301597b2d07806571c563986c716e767a9e31c454bbe0"
+      },
+      "module_ambiguous": false,
+      "module_unresolved": false,
+      "names": [
+        "C_GetObjectSize"
+      ],
+      "ordinals": [
+        {
+          "ordinal": 23,
+          "table_file_offset": 946208
+        }
+      ],
+      "pending_returns": 0,
+      "rv_counts": {},
+      "rv_names": {},
+      "target": {
+        "file_offset": 168432,
+        "object": {
+          "dev": [
+            259,
+            1
+          ],
+          "ino": 8282421,
+          "sha256": "5be24d0a7e1fe82da02301597b2d07806571c563986c716e767a9e31c454bbe0"
+        }
+      }
+    },
+    {
+      "aliased": false,
+      "calls": 0,
+      "errors": 0,
+      "forwarding_layer": false,
+      "in_flight": 0,
+      "latency_ns": {
+        "approximate": true,
+        "max": 0,
+        "p50": null,
+        "p95": null,
+        "p99": null,
+        "total": 0
+      },
+      "module": {
+        "dev": [
+          259,
+          1
+        ],
+        "ino": 8282421,
+        "sha256": "5be24d0a7e1fe82da02301597b2d07806571c563986c716e767a9e31c454bbe0"
+      },
+      "module_ambiguous": false,
+      "module_unresolved": false,
+      "names": [
+        "C_GetAttributeValue"
+      ],
+      "ordinals": [
+        {
+          "ordinal": 24,
+          "table_file_offset": 946208
+        }
+      ],
+      "pending_returns": 0,
+      "rv_counts": {},
+      "rv_names": {},
+      "target": {
+        "file_offset": 168512,
+        "object": {
+          "dev": [
+            259,
+            1
+          ],
+          "ino": 8282421,
+          "sha256": "5be24d0a7e1fe82da02301597b2d07806571c563986c716e767a9e31c454bbe0"
+        }
+      }
+    },
+    {
+      "aliased": false,
+      "calls": 0,
+      "errors": 0,
+      "forwarding_layer": false,
+      "in_flight": 0,
+      "latency_ns": {
+        "approximate": true,
+        "max": 0,
+        "p50": null,
+        "p95": null,
+        "p99": null,
+        "total": 0
+      },
+      "module": {
+        "dev": [
+          259,
+          1
+        ],
+        "ino": 8282421,
+        "sha256": "5be24d0a7e1fe82da02301597b2d07806571c563986c716e767a9e31c454bbe0"
+      },
+      "module_ambiguous": false,
+      "module_unresolved": false,
+      "names": [
+        "C_SetAttributeValue"
+      ],
+      "ordinals": [
+        {
+          "ordinal": 25,
+          "table_file_offset": 946208
+        }
+      ],
+      "pending_returns": 0,
+      "rv_counts": {},
+      "rv_names": {},
+      "target": {
+        "file_offset": 168592,
+        "object": {
+          "dev": [
+            259,
+            1
+          ],
+          "ino": 8282421,
+          "sha256": "5be24d0a7e1fe82da02301597b2d07806571c563986c716e767a9e31c454bbe0"
+        }
+      }
+    },
+    {
+      "aliased": false,
+      "calls": 500,
+      "errors": 0,
+      "forwarding_layer": false,
+      "in_flight": 0,
+      "latency_ns": {
+        "approximate": true,
+        "max": 36434,
+        "p50": 8192,
+        "p95": 16384,
+        "p99": 16384,
+        "total": 6716532
+      },
+      "module": {
+        "dev": [
+          259,
+          1
+        ],
+        "ino": 8282421,
+        "sha256": "5be24d0a7e1fe82da02301597b2d07806571c563986c716e767a9e31c454bbe0"
+      },
+      "module_ambiguous": false,
+      "module_unresolved": false,
+      "names": [
+        "C_FindObjectsInit"
+      ],
+      "ordinals": [
+        {
+          "ordinal": 26,
+          "table_file_offset": 946208
+        }
+      ],
+      "pending_returns": 0,
+      "rv_counts": {
+        "0x0000000000000000": 500
+      },
+      "rv_names": {
+        "0x0000000000000000": "CKR_OK"
+      },
+      "target": {
+        "file_offset": 168672,
+        "object": {
+          "dev": [
+            259,
+            1
+          ],
+          "ino": 8282421,
+          "sha256": "5be24d0a7e1fe82da02301597b2d07806571c563986c716e767a9e31c454bbe0"
+        }
+      }
+    },
+    {
+      "aliased": false,
+      "calls": 500,
+      "errors": 0,
+      "forwarding_layer": false,
+      "in_flight": 0,
+      "latency_ns": {
+        "approximate": true,
+        "max": 16995,
+        "p50": 2048,
+        "p95": 2048,
+        "p99": 8192,
+        "total": 1686989
+      },
+      "module": {
+        "dev": [
+          259,
+          1
+        ],
+        "ino": 8282421,
+        "sha256": "5be24d0a7e1fe82da02301597b2d07806571c563986c716e767a9e31c454bbe0"
+      },
+      "module_ambiguous": false,
+      "module_unresolved": false,
+      "names": [
+        "C_FindObjects"
+      ],
+      "ordinals": [
+        {
+          "ordinal": 27,
+          "table_file_offset": 946208
+        }
+      ],
+      "pending_returns": 0,
+      "rv_counts": {
+        "0x0000000000000000": 500
+      },
+      "rv_names": {
+        "0x0000000000000000": "CKR_OK"
+      },
+      "target": {
+        "file_offset": 168752,
+        "object": {
+          "dev": [
+            259,
+            1
+          ],
+          "ino": 8282421,
+          "sha256": "5be24d0a7e1fe82da02301597b2d07806571c563986c716e767a9e31c454bbe0"
+        }
+      }
+    },
+    {
+      "aliased": false,
+      "calls": 500,
+      "errors": 0,
+      "forwarding_layer": false,
+      "in_flight": 0,
+      "latency_ns": {
+        "approximate": true,
+        "max": 17445,
+        "p50": 2048,
+        "p95": 2048,
+        "p99": 4096,
+        "total": 1591230
+      },
+      "module": {
+        "dev": [
+          259,
+          1
+        ],
+        "ino": 8282421,
+        "sha256": "5be24d0a7e1fe82da02301597b2d07806571c563986c716e767a9e31c454bbe0"
+      },
+      "module_ambiguous": false,
+      "module_unresolved": false,
+      "names": [
+        "C_FindObjectsFinal"
+      ],
+      "ordinals": [
+        {
+          "ordinal": 28,
+          "table_file_offset": 946208
+        }
+      ],
+      "pending_returns": 0,
+      "rv_counts": {
+        "0x0000000000000000": 500
+      },
+      "rv_names": {
+        "0x0000000000000000": "CKR_OK"
+      },
+      "target": {
+        "file_offset": 168832,
+        "object": {
+          "dev": [
+            259,
+            1
+          ],
+          "ino": 8282421,
+          "sha256": "5be24d0a7e1fe82da02301597b2d07806571c563986c716e767a9e31c454bbe0"
+        }
+      }
+    },
+    {
+      "aliased": false,
+      "calls": 0,
+      "errors": 0,
+      "forwarding_layer": false,
+      "in_flight": 0,
+      "latency_ns": {
+        "approximate": true,
+        "max": 0,
+        "p50": null,
+        "p95": null,
+        "p99": null,
+        "total": 0
+      },
+      "module": {
+        "dev": [
+          259,
+          1
+        ],
+        "ino": 8282421,
+        "sha256": "5be24d0a7e1fe82da02301597b2d07806571c563986c716e767a9e31c454bbe0"
+      },
+      "module_ambiguous": false,
+      "module_unresolved": false,
+      "names": [
+        "C_EncryptInit"
+      ],
+      "ordinals": [
+        {
+          "ordinal": 29,
+          "table_file_offset": 946208
+        }
+      ],
+      "pending_returns": 0,
+      "rv_counts": {},
+      "rv_names": {},
+      "target": {
+        "file_offset": 168880,
+        "object": {
+          "dev": [
+            259,
+            1
+          ],
+          "ino": 8282421,
+          "sha256": "5be24d0a7e1fe82da02301597b2d07806571c563986c716e767a9e31c454bbe0"
+        }
+      }
+    },
+    {
+      "aliased": false,
+      "calls": 0,
+      "errors": 0,
+      "forwarding_layer": false,
+      "in_flight": 0,
+      "latency_ns": {
+        "approximate": true,
+        "max": 0,
+        "p50": null,
+        "p95": null,
+        "p99": null,
+        "total": 0
+      },
+      "module": {
+        "dev": [
+          259,
+          1
+        ],
+        "ino": 8282421,
+        "sha256": "5be24d0a7e1fe82da02301597b2d07806571c563986c716e767a9e31c454bbe0"
+      },
+      "module_ambiguous": false,
+      "module_unresolved": false,
+      "names": [
+        "C_Encrypt"
+      ],
+      "ordinals": [
+        {
+          "ordinal": 30,
+          "table_file_offset": 946208
+        }
+      ],
+      "pending_returns": 0,
+      "rv_counts": {},
+      "rv_names": {},
+      "target": {
+        "file_offset": 168960,
+        "object": {
+          "dev": [
+            259,
+            1
+          ],
+          "ino": 8282421,
+          "sha256": "5be24d0a7e1fe82da02301597b2d07806571c563986c716e767a9e31c454bbe0"
+        }
+      }
+    },
+    {
+      "aliased": false,
+      "calls": 0,
+      "errors": 0,
+      "forwarding_layer": false,
+      "in_flight": 0,
+      "latency_ns": {
+        "approximate": true,
+        "max": 0,
+        "p50": null,
+        "p95": null,
+        "p99": null,
+        "total": 0
+      },
+      "module": {
+        "dev": [
+          259,
+          1
+        ],
+        "ino": 8282421,
+        "sha256": "5be24d0a7e1fe82da02301597b2d07806571c563986c716e767a9e31c454bbe0"
+      },
+      "module_ambiguous": false,
+      "module_unresolved": false,
+      "names": [
+        "C_EncryptUpdate"
+      ],
+      "ordinals": [
+        {
+          "ordinal": 31,
+          "table_file_offset": 946208
+        }
+      ],
+      "pending_returns": 0,
+      "rv_counts": {},
+      "rv_names": {},
+      "target": {
+        "file_offset": 169056,
+        "object": {
+          "dev": [
+            259,
+            1
+          ],
+          "ino": 8282421,
+          "sha256": "5be24d0a7e1fe82da02301597b2d07806571c563986c716e767a9e31c454bbe0"
+        }
+      }
+    },
+    {
+      "aliased": false,
+      "calls": 0,
+      "errors": 0,
+      "forwarding_layer": false,
+      "in_flight": 0,
+      "latency_ns": {
+        "approximate": true,
+        "max": 0,
+        "p50": null,
+        "p95": null,
+        "p99": null,
+        "total": 0
+      },
+      "module": {
+        "dev": [
+          259,
+          1
+        ],
+        "ino": 8282421,
+        "sha256": "5be24d0a7e1fe82da02301597b2d07806571c563986c716e767a9e31c454bbe0"
+      },
+      "module_ambiguous": false,
+      "module_unresolved": false,
+      "names": [
+        "C_EncryptFinal"
+      ],
+      "ordinals": [
+        {
+          "ordinal": 32,
+          "table_file_offset": 946208
+        }
+      ],
+      "pending_returns": 0,
+      "rv_counts": {},
+      "rv_names": {},
+      "target": {
+        "file_offset": 169152,
+        "object": {
+          "dev": [
+            259,
+            1
+          ],
+          "ino": 8282421,
+          "sha256": "5be24d0a7e1fe82da02301597b2d07806571c563986c716e767a9e31c454bbe0"
+        }
+      }
+    },
+    {
+      "aliased": false,
+      "calls": 0,
+      "errors": 0,
+      "forwarding_layer": false,
+      "in_flight": 0,
+      "latency_ns": {
+        "approximate": true,
+        "max": 0,
+        "p50": null,
+        "p95": null,
+        "p99": null,
+        "total": 0
+      },
+      "module": {
+        "dev": [
+          259,
+          1
+        ],
+        "ino": 8282421,
+        "sha256": "5be24d0a7e1fe82da02301597b2d07806571c563986c716e767a9e31c454bbe0"
+      },
+      "module_ambiguous": false,
+      "module_unresolved": false,
+      "names": [
+        "C_DecryptInit"
+      ],
+      "ordinals": [
+        {
+          "ordinal": 33,
+          "table_file_offset": 946208
+        }
+      ],
+      "pending_returns": 0,
+      "rv_counts": {},
+      "rv_names": {},
+      "target": {
+        "file_offset": 169232,
+        "object": {
+          "dev": [
+            259,
+            1
+          ],
+          "ino": 8282421,
+          "sha256": "5be24d0a7e1fe82da02301597b2d07806571c563986c716e767a9e31c454bbe0"
+        }
+      }
+    },
+    {
+      "aliased": false,
+      "calls": 0,
+      "errors": 0,
+      "forwarding_layer": false,
+      "in_flight": 0,
+      "latency_ns": {
+        "approximate": true,
+        "max": 0,
+        "p50": null,
+        "p95": null,
+        "p99": null,
+        "total": 0
+      },
+      "module": {
+        "dev": [
+          259,
+          1
+        ],
+        "ino": 8282421,
+        "sha256": "5be24d0a7e1fe82da02301597b2d07806571c563986c716e767a9e31c454bbe0"
+      },
+      "module_ambiguous": false,
+      "module_unresolved": false,
+      "names": [
+        "C_Decrypt"
+      ],
+      "ordinals": [
+        {
+          "ordinal": 34,
+          "table_file_offset": 946208
+        }
+      ],
+      "pending_returns": 0,
+      "rv_counts": {},
+      "rv_names": {},
+      "target": {
+        "file_offset": 169312,
+        "object": {
+          "dev": [
+            259,
+            1
+          ],
+          "ino": 8282421,
+          "sha256": "5be24d0a7e1fe82da02301597b2d07806571c563986c716e767a9e31c454bbe0"
+        }
+      }
+    },
+    {
+      "aliased": false,
+      "calls": 0,
+      "errors": 0,
+      "forwarding_layer": false,
+      "in_flight": 0,
+      "latency_ns": {
+        "approximate": true,
+        "max": 0,
+        "p50": null,
+        "p95": null,
+        "p99": null,
+        "total": 0
+      },
+      "module": {
+        "dev": [
+          259,
+          1
+        ],
+        "ino": 8282421,
+        "sha256": "5be24d0a7e1fe82da02301597b2d07806571c563986c716e767a9e31c454bbe0"
+      },
+      "module_ambiguous": false,
+      "module_unresolved": false,
+      "names": [
+        "C_DecryptUpdate"
+      ],
+      "ordinals": [
+        {
+          "ordinal": 35,
+          "table_file_offset": 946208
+        }
+      ],
+      "pending_returns": 0,
+      "rv_counts": {},
+      "rv_names": {},
+      "target": {
+        "file_offset": 169408,
+        "object": {
+          "dev": [
+            259,
+            1
+          ],
+          "ino": 8282421,
+          "sha256": "5be24d0a7e1fe82da02301597b2d07806571c563986c716e767a9e31c454bbe0"
+        }
+      }
+    },
+    {
+      "aliased": false,
+      "calls": 0,
+      "errors": 0,
+      "forwarding_layer": false,
+      "in_flight": 0,
+      "latency_ns": {
+        "approximate": true,
+        "max": 0,
+        "p50": null,
+        "p95": null,
+        "p99": null,
+        "total": 0
+      },
+      "module": {
+        "dev": [
+          259,
+          1
+        ],
+        "ino": 8282421,
+        "sha256": "5be24d0a7e1fe82da02301597b2d07806571c563986c716e767a9e31c454bbe0"
+      },
+      "module_ambiguous": false,
+      "module_unresolved": false,
+      "names": [
+        "C_DecryptFinal"
+      ],
+      "ordinals": [
+        {
+          "ordinal": 36,
+          "table_file_offset": 946208
+        }
+      ],
+      "pending_returns": 0,
+      "rv_counts": {},
+      "rv_names": {},
+      "target": {
+        "file_offset": 169504,
+        "object": {
+          "dev": [
+            259,
+            1
+          ],
+          "ino": 8282421,
+          "sha256": "5be24d0a7e1fe82da02301597b2d07806571c563986c716e767a9e31c454bbe0"
+        }
+      }
+    },
+    {
+      "aliased": false,
+      "calls": 500,
+      "errors": 0,
+      "forwarding_layer": false,
+      "in_flight": 0,
+      "latency_ns": {
+        "approximate": true,
+        "max": 21281,
+        "p50": 2048,
+        "p95": 4096,
+        "p99": 8192,
+        "total": 2118714
+      },
+      "module": {
+        "dev": [
+          259,
+          1
+        ],
+        "ino": 8282421,
+        "sha256": "5be24d0a7e1fe82da02301597b2d07806571c563986c716e767a9e31c454bbe0"
+      },
+      "module_ambiguous": false,
+      "module_unresolved": false,
+      "names": [
+        "C_DigestInit"
+      ],
+      "ordinals": [
+        {
+          "ordinal": 37,
+          "table_file_offset": 946208
+        }
+      ],
+      "pending_returns": 0,
+      "rv_counts": {
+        "0x0000000000000000": 500
+      },
+      "rv_names": {
+        "0x0000000000000000": "CKR_OK"
+      },
+      "target": {
+        "file_offset": 169584,
+        "object": {
+          "dev": [
+            259,
+            1
+          ],
+          "ino": 8282421,
+          "sha256": "5be24d0a7e1fe82da02301597b2d07806571c563986c716e767a9e31c454bbe0"
+        }
+      }
+    },
+    {
+      "aliased": false,
+      "calls": 500,
+      "errors": 0,
+      "forwarding_layer": false,
+      "in_flight": 0,
+      "latency_ns": {
+        "approximate": true,
+        "max": 20179,
+        "p50": 2048,
+        "p95": 4096,
+        "p99": 8192,
+        "total": 2057894
+      },
+      "module": {
+        "dev": [
+          259,
+          1
+        ],
+        "ino": 8282421,
+        "sha256": "5be24d0a7e1fe82da02301597b2d07806571c563986c716e767a9e31c454bbe0"
+      },
+      "module_ambiguous": false,
+      "module_unresolved": false,
+      "names": [
+        "C_Digest"
+      ],
+      "ordinals": [
+        {
+          "ordinal": 38,
+          "table_file_offset": 946208
+        }
+      ],
+      "pending_returns": 0,
+      "rv_counts": {
+        "0x0000000000000000": 500
+      },
+      "rv_names": {
+        "0x0000000000000000": "CKR_OK"
+      },
+      "target": {
+        "file_offset": 169648,
+        "object": {
+          "dev": [
+            259,
+            1
+          ],
+          "ino": 8282421,
+          "sha256": "5be24d0a7e1fe82da02301597b2d07806571c563986c716e767a9e31c454bbe0"
+        }
+      }
+    },
+    {
+      "aliased": false,
+      "calls": 0,
+      "errors": 0,
+      "forwarding_layer": false,
+      "in_flight": 0,
+      "latency_ns": {
+        "approximate": true,
+        "max": 0,
+        "p50": null,
+        "p95": null,
+        "p99": null,
+        "total": 0
+      },
+      "module": {
+        "dev": [
+          259,
+          1
+        ],
+        "ino": 8282421,
+        "sha256": "5be24d0a7e1fe82da02301597b2d07806571c563986c716e767a9e31c454bbe0"
+      },
+      "module_ambiguous": false,
+      "module_unresolved": false,
+      "names": [
+        "C_DigestUpdate"
+      ],
+      "ordinals": [
+        {
+          "ordinal": 39,
+          "table_file_offset": 946208
+        }
+      ],
+      "pending_returns": 0,
+      "rv_counts": {},
+      "rv_names": {},
+      "target": {
+        "file_offset": 169744,
+        "object": {
+          "dev": [
+            259,
+            1
+          ],
+          "ino": 8282421,
+          "sha256": "5be24d0a7e1fe82da02301597b2d07806571c563986c716e767a9e31c454bbe0"
+        }
+      }
+    },
+    {
+      "aliased": false,
+      "calls": 0,
+      "errors": 0,
+      "forwarding_layer": false,
+      "in_flight": 0,
+      "latency_ns": {
+        "approximate": true,
+        "max": 0,
+        "p50": null,
+        "p95": null,
+        "p99": null,
+        "total": 0
+      },
+      "module": {
+        "dev": [
+          259,
+          1
+        ],
+        "ino": 8282421,
+        "sha256": "5be24d0a7e1fe82da02301597b2d07806571c563986c716e767a9e31c454bbe0"
+      },
+      "module_ambiguous": false,
+      "module_unresolved": false,
+      "names": [
+        "C_DigestKey"
+      ],
+      "ordinals": [
+        {
+          "ordinal": 40,
+          "table_file_offset": 946208
+        }
+      ],
+      "pending_returns": 0,
+      "rv_counts": {},
+      "rv_names": {},
+      "target": {
+        "file_offset": 169824,
+        "object": {
+          "dev": [
+            259,
+            1
+          ],
+          "ino": 8282421,
+          "sha256": "5be24d0a7e1fe82da02301597b2d07806571c563986c716e767a9e31c454bbe0"
+        }
+      }
+    },
+    {
+      "aliased": false,
+      "calls": 0,
+      "errors": 0,
+      "forwarding_layer": false,
+      "in_flight": 0,
+      "latency_ns": {
+        "approximate": true,
+        "max": 0,
+        "p50": null,
+        "p95": null,
+        "p99": null,
+        "total": 0
+      },
+      "module": {
+        "dev": [
+          259,
+          1
+        ],
+        "ino": 8282421,
+        "sha256": "5be24d0a7e1fe82da02301597b2d07806571c563986c716e767a9e31c454bbe0"
+      },
+      "module_ambiguous": false,
+      "module_unresolved": false,
+      "names": [
+        "C_DigestFinal"
+      ],
+      "ordinals": [
+        {
+          "ordinal": 41,
+          "table_file_offset": 946208
+        }
+      ],
+      "pending_returns": 0,
+      "rv_counts": {},
+      "rv_names": {},
+      "target": {
+        "file_offset": 169888,
+        "object": {
+          "dev": [
+            259,
+            1
+          ],
+          "ino": 8282421,
+          "sha256": "5be24d0a7e1fe82da02301597b2d07806571c563986c716e767a9e31c454bbe0"
+        }
+      }
+    },
+    {
+      "aliased": false,
+      "calls": 0,
+      "errors": 0,
+      "forwarding_layer": false,
+      "in_flight": 0,
+      "latency_ns": {
+        "approximate": true,
+        "max": 0,
+        "p50": null,
+        "p95": null,
+        "p99": null,
+        "total": 0
+      },
+      "module": {
+        "dev": [
+          259,
+          1
+        ],
+        "ino": 8282421,
+        "sha256": "5be24d0a7e1fe82da02301597b2d07806571c563986c716e767a9e31c454bbe0"
+      },
+      "module_ambiguous": false,
+      "module_unresolved": false,
+      "names": [
+        "C_SignInit"
+      ],
+      "ordinals": [
+        {
+          "ordinal": 42,
+          "table_file_offset": 946208
+        }
+      ],
+      "pending_returns": 0,
+      "rv_counts": {},
+      "rv_names": {},
+      "target": {
+        "file_offset": 169968,
+        "object": {
+          "dev": [
+            259,
+            1
+          ],
+          "ino": 8282421,
+          "sha256": "5be24d0a7e1fe82da02301597b2d07806571c563986c716e767a9e31c454bbe0"
+        }
+      }
+    },
+    {
+      "aliased": false,
+      "calls": 0,
+      "errors": 0,
+      "forwarding_layer": false,
+      "in_flight": 0,
+      "latency_ns": {
+        "approximate": true,
+        "max": 0,
+        "p50": null,
+        "p95": null,
+        "p99": null,
+        "total": 0
+      },
+      "module": {
+        "dev": [
+          259,
+          1
+        ],
+        "ino": 8282421,
+        "sha256": "5be24d0a7e1fe82da02301597b2d07806571c563986c716e767a9e31c454bbe0"
+      },
+      "module_ambiguous": false,
+      "module_unresolved": false,
+      "names": [
+        "C_Sign"
+      ],
+      "ordinals": [
+        {
+          "ordinal": 43,
+          "table_file_offset": 946208
+        }
+      ],
+      "pending_returns": 0,
+      "rv_counts": {},
+      "rv_names": {},
+      "target": {
+        "file_offset": 170048,
+        "object": {
+          "dev": [
+            259,
+            1
+          ],
+          "ino": 8282421,
+          "sha256": "5be24d0a7e1fe82da02301597b2d07806571c563986c716e767a9e31c454bbe0"
+        }
+      }
+    },
+    {
+      "aliased": false,
+      "calls": 0,
+      "errors": 0,
+      "forwarding_layer": false,
+      "in_flight": 0,
+      "latency_ns": {
+        "approximate": true,
+        "max": 0,
+        "p50": null,
+        "p95": null,
+        "p99": null,
+        "total": 0
+      },
+      "module": {
+        "dev": [
+          259,
+          1
+        ],
+        "ino": 8282421,
+        "sha256": "5be24d0a7e1fe82da02301597b2d07806571c563986c716e767a9e31c454bbe0"
+      },
+      "module_ambiguous": false,
+      "module_unresolved": false,
+      "names": [
+        "C_SignUpdate"
+      ],
+      "ordinals": [
+        {
+          "ordinal": 44,
+          "table_file_offset": 946208
+        }
+      ],
+      "pending_returns": 0,
+      "rv_counts": {},
+      "rv_names": {},
+      "target": {
+        "file_offset": 170144,
+        "object": {
+          "dev": [
+            259,
+            1
+          ],
+          "ino": 8282421,
+          "sha256": "5be24d0a7e1fe82da02301597b2d07806571c563986c716e767a9e31c454bbe0"
+        }
+      }
+    },
+    {
+      "aliased": false,
+      "calls": 0,
+      "errors": 0,
+      "forwarding_layer": false,
+      "in_flight": 0,
+      "latency_ns": {
+        "approximate": true,
+        "max": 0,
+        "p50": null,
+        "p95": null,
+        "p99": null,
+        "total": 0
+      },
+      "module": {
+        "dev": [
+          259,
+          1
+        ],
+        "ino": 8282421,
+        "sha256": "5be24d0a7e1fe82da02301597b2d07806571c563986c716e767a9e31c454bbe0"
+      },
+      "module_ambiguous": false,
+      "module_unresolved": false,
+      "names": [
+        "C_SignFinal"
+      ],
+      "ordinals": [
+        {
+          "ordinal": 45,
+          "table_file_offset": 946208
+        }
+      ],
+      "pending_returns": 0,
+      "rv_counts": {},
+      "rv_names": {},
+      "target": {
+        "file_offset": 170224,
+        "object": {
+          "dev": [
+            259,
+            1
+          ],
+          "ino": 8282421,
+          "sha256": "5be24d0a7e1fe82da02301597b2d07806571c563986c716e767a9e31c454bbe0"
+        }
+      }
+    },
+    {
+      "aliased": false,
+      "calls": 0,
+      "errors": 0,
+      "forwarding_layer": false,
+      "in_flight": 0,
+      "latency_ns": {
+        "approximate": true,
+        "max": 0,
+        "p50": null,
+        "p95": null,
+        "p99": null,
+        "total": 0
+      },
+      "module": {
+        "dev": [
+          259,
+          1
+        ],
+        "ino": 8282421,
+        "sha256": "5be24d0a7e1fe82da02301597b2d07806571c563986c716e767a9e31c454bbe0"
+      },
+      "module_ambiguous": false,
+      "module_unresolved": false,
+      "names": [
+        "C_SignRecoverInit"
+      ],
+      "ordinals": [
+        {
+          "ordinal": 46,
+          "table_file_offset": 946208
+        }
+      ],
+      "pending_returns": 0,
+      "rv_counts": {},
+      "rv_names": {},
+      "target": {
+        "file_offset": 170304,
+        "object": {
+          "dev": [
+            259,
+            1
+          ],
+          "ino": 8282421,
+          "sha256": "5be24d0a7e1fe82da02301597b2d07806571c563986c716e767a9e31c454bbe0"
+        }
+      }
+    },
+    {
+      "aliased": false,
+      "calls": 0,
+      "errors": 0,
+      "forwarding_layer": false,
+      "in_flight": 0,
+      "latency_ns": {
+        "approximate": true,
+        "max": 0,
+        "p50": null,
+        "p95": null,
+        "p99": null,
+        "total": 0
+      },
+      "module": {
+        "dev": [
+          259,
+          1
+        ],
+        "ino": 8282421,
+        "sha256": "5be24d0a7e1fe82da02301597b2d07806571c563986c716e767a9e31c454bbe0"
+      },
+      "module_ambiguous": false,
+      "module_unresolved": false,
+      "names": [
+        "C_SignRecover"
+      ],
+      "ordinals": [
+        {
+          "ordinal": 47,
+          "table_file_offset": 946208
+        }
+      ],
+      "pending_returns": 0,
+      "rv_counts": {},
+      "rv_names": {},
+      "target": {
+        "file_offset": 170384,
+        "object": {
+          "dev": [
+            259,
+            1
+          ],
+          "ino": 8282421,
+          "sha256": "5be24d0a7e1fe82da02301597b2d07806571c563986c716e767a9e31c454bbe0"
+        }
+      }
+    },
+    {
+      "aliased": false,
+      "calls": 0,
+      "errors": 0,
+      "forwarding_layer": false,
+      "in_flight": 0,
+      "latency_ns": {
+        "approximate": true,
+        "max": 0,
+        "p50": null,
+        "p95": null,
+        "p99": null,
+        "total": 0
+      },
+      "module": {
+        "dev": [
+          259,
+          1
+        ],
+        "ino": 8282421,
+        "sha256": "5be24d0a7e1fe82da02301597b2d07806571c563986c716e767a9e31c454bbe0"
+      },
+      "module_ambiguous": false,
+      "module_unresolved": false,
+      "names": [
+        "C_VerifyInit"
+      ],
+      "ordinals": [
+        {
+          "ordinal": 48,
+          "table_file_offset": 946208
+        }
+      ],
+      "pending_returns": 0,
+      "rv_counts": {},
+      "rv_names": {},
+      "target": {
+        "file_offset": 170480,
+        "object": {
+          "dev": [
+            259,
+            1
+          ],
+          "ino": 8282421,
+          "sha256": "5be24d0a7e1fe82da02301597b2d07806571c563986c716e767a9e31c454bbe0"
+        }
+      }
+    },
+    {
+      "aliased": false,
+      "calls": 0,
+      "errors": 0,
+      "forwarding_layer": false,
+      "in_flight": 0,
+      "latency_ns": {
+        "approximate": true,
+        "max": 0,
+        "p50": null,
+        "p95": null,
+        "p99": null,
+        "total": 0
+      },
+      "module": {
+        "dev": [
+          259,
+          1
+        ],
+        "ino": 8282421,
+        "sha256": "5be24d0a7e1fe82da02301597b2d07806571c563986c716e767a9e31c454bbe0"
+      },
+      "module_ambiguous": false,
+      "module_unresolved": false,
+      "names": [
+        "C_Verify"
+      ],
+      "ordinals": [
+        {
+          "ordinal": 49,
+          "table_file_offset": 946208
+        }
+      ],
+      "pending_returns": 0,
+      "rv_counts": {},
+      "rv_names": {},
+      "target": {
+        "file_offset": 170560,
+        "object": {
+          "dev": [
+            259,
+            1
+          ],
+          "ino": 8282421,
+          "sha256": "5be24d0a7e1fe82da02301597b2d07806571c563986c716e767a9e31c454bbe0"
+        }
+      }
+    },
+    {
+      "aliased": false,
+      "calls": 0,
+      "errors": 0,
+      "forwarding_layer": false,
+      "in_flight": 0,
+      "latency_ns": {
+        "approximate": true,
+        "max": 0,
+        "p50": null,
+        "p95": null,
+        "p99": null,
+        "total": 0
+      },
+      "module": {
+        "dev": [
+          259,
+          1
+        ],
+        "ino": 8282421,
+        "sha256": "5be24d0a7e1fe82da02301597b2d07806571c563986c716e767a9e31c454bbe0"
+      },
+      "module_ambiguous": false,
+      "module_unresolved": false,
+      "names": [
+        "C_VerifyUpdate"
+      ],
+      "ordinals": [
+        {
+          "ordinal": 50,
+          "table_file_offset": 946208
+        }
+      ],
+      "pending_returns": 0,
+      "rv_counts": {},
+      "rv_names": {},
+      "target": {
+        "file_offset": 170656,
+        "object": {
+          "dev": [
+            259,
+            1
+          ],
+          "ino": 8282421,
+          "sha256": "5be24d0a7e1fe82da02301597b2d07806571c563986c716e767a9e31c454bbe0"
+        }
+      }
+    },
+    {
+      "aliased": false,
+      "calls": 0,
+      "errors": 0,
+      "forwarding_layer": false,
+      "in_flight": 0,
+      "latency_ns": {
+        "approximate": true,
+        "max": 0,
+        "p50": null,
+        "p95": null,
+        "p99": null,
+        "total": 0
+      },
+      "module": {
+        "dev": [
+          259,
+          1
+        ],
+        "ino": 8282421,
+        "sha256": "5be24d0a7e1fe82da02301597b2d07806571c563986c716e767a9e31c454bbe0"
+      },
+      "module_ambiguous": false,
+      "module_unresolved": false,
+      "names": [
+        "C_VerifyFinal"
+      ],
+      "ordinals": [
+        {
+          "ordinal": 51,
+          "table_file_offset": 946208
+        }
+      ],
+      "pending_returns": 0,
+      "rv_counts": {},
+      "rv_names": {},
+      "target": {
+        "file_offset": 170736,
+        "object": {
+          "dev": [
+            259,
+            1
+          ],
+          "ino": 8282421,
+          "sha256": "5be24d0a7e1fe82da02301597b2d07806571c563986c716e767a9e31c454bbe0"
+        }
+      }
+    },
+    {
+      "aliased": false,
+      "calls": 0,
+      "errors": 0,
+      "forwarding_layer": false,
+      "in_flight": 0,
+      "latency_ns": {
+        "approximate": true,
+        "max": 0,
+        "p50": null,
+        "p95": null,
+        "p99": null,
+        "total": 0
+      },
+      "module": {
+        "dev": [
+          259,
+          1
+        ],
+        "ino": 8282421,
+        "sha256": "5be24d0a7e1fe82da02301597b2d07806571c563986c716e767a9e31c454bbe0"
+      },
+      "module_ambiguous": false,
+      "module_unresolved": false,
+      "names": [
+        "C_VerifyRecoverInit"
+      ],
+      "ordinals": [
+        {
+          "ordinal": 52,
+          "table_file_offset": 946208
+        }
+      ],
+      "pending_returns": 0,
+      "rv_counts": {},
+      "rv_names": {},
+      "target": {
+        "file_offset": 170816,
+        "object": {
+          "dev": [
+            259,
+            1
+          ],
+          "ino": 8282421,
+          "sha256": "5be24d0a7e1fe82da02301597b2d07806571c563986c716e767a9e31c454bbe0"
+        }
+      }
+    },
+    {
+      "aliased": false,
+      "calls": 0,
+      "errors": 0,
+      "forwarding_layer": false,
+      "in_flight": 0,
+      "latency_ns": {
+        "approximate": true,
+        "max": 0,
+        "p50": null,
+        "p95": null,
+        "p99": null,
+        "total": 0
+      },
+      "module": {
+        "dev": [
+          259,
+          1
+        ],
+        "ino": 8282421,
+        "sha256": "5be24d0a7e1fe82da02301597b2d07806571c563986c716e767a9e31c454bbe0"
+      },
+      "module_ambiguous": false,
+      "module_unresolved": false,
+      "names": [
+        "C_VerifyRecover"
+      ],
+      "ordinals": [
+        {
+          "ordinal": 53,
+          "table_file_offset": 946208
+        }
+      ],
+      "pending_returns": 0,
+      "rv_counts": {},
+      "rv_names": {},
+      "target": {
+        "file_offset": 170896,
+        "object": {
+          "dev": [
+            259,
+            1
+          ],
+          "ino": 8282421,
+          "sha256": "5be24d0a7e1fe82da02301597b2d07806571c563986c716e767a9e31c454bbe0"
+        }
+      }
+    },
+    {
+      "aliased": false,
+      "calls": 0,
+      "errors": 0,
+      "forwarding_layer": false,
+      "in_flight": 0,
+      "latency_ns": {
+        "approximate": true,
+        "max": 0,
+        "p50": null,
+        "p95": null,
+        "p99": null,
+        "total": 0
+      },
+      "module": {
+        "dev": [
+          259,
+          1
+        ],
+        "ino": 8282421,
+        "sha256": "5be24d0a7e1fe82da02301597b2d07806571c563986c716e767a9e31c454bbe0"
+      },
+      "module_ambiguous": false,
+      "module_unresolved": false,
+      "names": [
+        "C_DigestEncryptUpdate"
+      ],
+      "ordinals": [
+        {
+          "ordinal": 54,
+          "table_file_offset": 946208
+        }
+      ],
+      "pending_returns": 0,
+      "rv_counts": {},
+      "rv_names": {},
+      "target": {
+        "file_offset": 170992,
+        "object": {
+          "dev": [
+            259,
+            1
+          ],
+          "ino": 8282421,
+          "sha256": "5be24d0a7e1fe82da02301597b2d07806571c563986c716e767a9e31c454bbe0"
+        }
+      }
+    },
+    {
+      "aliased": false,
+      "calls": 0,
+      "errors": 0,
+      "forwarding_layer": false,
+      "in_flight": 0,
+      "latency_ns": {
+        "approximate": true,
+        "max": 0,
+        "p50": null,
+        "p95": null,
+        "p99": null,
+        "total": 0
+      },
+      "module": {
+        "dev": [
+          259,
+          1
+        ],
+        "ino": 8282421,
+        "sha256": "5be24d0a7e1fe82da02301597b2d07806571c563986c716e767a9e31c454bbe0"
+      },
+      "module_ambiguous": false,
+      "module_unresolved": false,
+      "names": [
+        "C_DecryptDigestUpdate"
+      ],
+      "ordinals": [
+        {
+          "ordinal": 55,
+          "table_file_offset": 946208
+        }
+      ],
+      "pending_returns": 0,
+      "rv_counts": {},
+      "rv_names": {},
+      "target": {
+        "file_offset": 171088,
+        "object": {
+          "dev": [
+            259,
+            1
+          ],
+          "ino": 8282421,
+          "sha256": "5be24d0a7e1fe82da02301597b2d07806571c563986c716e767a9e31c454bbe0"
+        }
+      }
+    },
+    {
+      "aliased": false,
+      "calls": 0,
+      "errors": 0,
+      "forwarding_layer": false,
+      "in_flight": 0,
+      "latency_ns": {
+        "approximate": true,
+        "max": 0,
+        "p50": null,
+        "p95": null,
+        "p99": null,
+        "total": 0
+      },
+      "module": {
+        "dev": [
+          259,
+          1
+        ],
+        "ino": 8282421,
+        "sha256": "5be24d0a7e1fe82da02301597b2d07806571c563986c716e767a9e31c454bbe0"
+      },
+      "module_ambiguous": false,
+      "module_unresolved": false,
+      "names": [
+        "C_SignEncryptUpdate"
+      ],
+      "ordinals": [
+        {
+          "ordinal": 56,
+          "table_file_offset": 946208
+        }
+      ],
+      "pending_returns": 0,
+      "rv_counts": {},
+      "rv_names": {},
+      "target": {
+        "file_offset": 171184,
+        "object": {
+          "dev": [
+            259,
+            1
+          ],
+          "ino": 8282421,
+          "sha256": "5be24d0a7e1fe82da02301597b2d07806571c563986c716e767a9e31c454bbe0"
+        }
+      }
+    },
+    {
+      "aliased": false,
+      "calls": 0,
+      "errors": 0,
+      "forwarding_layer": false,
+      "in_flight": 0,
+      "latency_ns": {
+        "approximate": true,
+        "max": 0,
+        "p50": null,
+        "p95": null,
+        "p99": null,
+        "total": 0
+      },
+      "module": {
+        "dev": [
+          259,
+          1
+        ],
+        "ino": 8282421,
+        "sha256": "5be24d0a7e1fe82da02301597b2d07806571c563986c716e767a9e31c454bbe0"
+      },
+      "module_ambiguous": false,
+      "module_unresolved": false,
+      "names": [
+        "C_DecryptVerifyUpdate"
+      ],
+      "ordinals": [
+        {
+          "ordinal": 57,
+          "table_file_offset": 946208
+        }
+      ],
+      "pending_returns": 0,
+      "rv_counts": {},
+      "rv_names": {},
+      "target": {
+        "file_offset": 171280,
+        "object": {
+          "dev": [
+            259,
+            1
+          ],
+          "ino": 8282421,
+          "sha256": "5be24d0a7e1fe82da02301597b2d07806571c563986c716e767a9e31c454bbe0"
+        }
+      }
+    },
+    {
+      "aliased": false,
+      "calls": 0,
+      "errors": 0,
+      "forwarding_layer": false,
+      "in_flight": 0,
+      "latency_ns": {
+        "approximate": true,
+        "max": 0,
+        "p50": null,
+        "p95": null,
+        "p99": null,
+        "total": 0
+      },
+      "module": {
+        "dev": [
+          259,
+          1
+        ],
+        "ino": 8282421,
+        "sha256": "5be24d0a7e1fe82da02301597b2d07806571c563986c716e767a9e31c454bbe0"
+      },
+      "module_ambiguous": false,
+      "module_unresolved": false,
+      "names": [
+        "C_GenerateKey"
+      ],
+      "ordinals": [
+        {
+          "ordinal": 58,
+          "table_file_offset": 946208
+        }
+      ],
+      "pending_returns": 0,
+      "rv_counts": {},
+      "rv_names": {},
+      "target": {
+        "file_offset": 171376,
+        "object": {
+          "dev": [
+            259,
+            1
+          ],
+          "ino": 8282421,
+          "sha256": "5be24d0a7e1fe82da02301597b2d07806571c563986c716e767a9e31c454bbe0"
+        }
+      }
+    },
+    {
+      "aliased": false,
+      "calls": 0,
+      "errors": 0,
+      "forwarding_layer": false,
+      "in_flight": 0,
+      "latency_ns": {
+        "approximate": true,
+        "max": 0,
+        "p50": null,
+        "p95": null,
+        "p99": null,
+        "total": 0
+      },
+      "module": {
+        "dev": [
+          259,
+          1
+        ],
+        "ino": 8282421,
+        "sha256": "5be24d0a7e1fe82da02301597b2d07806571c563986c716e767a9e31c454bbe0"
+      },
+      "module_ambiguous": false,
+      "module_unresolved": false,
+      "names": [
+        "C_GenerateKeyPair"
+      ],
+      "ordinals": [
+        {
+          "ordinal": 59,
+          "table_file_offset": 946208
+        }
+      ],
+      "pending_returns": 0,
+      "rv_counts": {},
+      "rv_names": {},
+      "target": {
+        "file_offset": 171472,
+        "object": {
+          "dev": [
+            259,
+            1
+          ],
+          "ino": 8282421,
+          "sha256": "5be24d0a7e1fe82da02301597b2d07806571c563986c716e767a9e31c454bbe0"
+        }
+      }
+    },
+    {
+      "aliased": false,
+      "calls": 0,
+      "errors": 0,
+      "forwarding_layer": false,
+      "in_flight": 0,
+      "latency_ns": {
+        "approximate": true,
+        "max": 0,
+        "p50": null,
+        "p95": null,
+        "p99": null,
+        "total": 0
+      },
+      "module": {
+        "dev": [
+          259,
+          1
+        ],
+        "ino": 8282421,
+        "sha256": "5be24d0a7e1fe82da02301597b2d07806571c563986c716e767a9e31c454bbe0"
+      },
+      "module_ambiguous": false,
+      "module_unresolved": false,
+      "names": [
+        "C_WrapKey"
+      ],
+      "ordinals": [
+        {
+          "ordinal": 60,
+          "table_file_offset": 946208
+        }
+      ],
+      "pending_returns": 0,
+      "rv_counts": {},
+      "rv_names": {},
+      "target": {
+        "file_offset": 171584,
+        "object": {
+          "dev": [
+            259,
+            1
+          ],
+          "ino": 8282421,
+          "sha256": "5be24d0a7e1fe82da02301597b2d07806571c563986c716e767a9e31c454bbe0"
+        }
+      }
+    },
+    {
+      "aliased": false,
+      "calls": 0,
+      "errors": 0,
+      "forwarding_layer": false,
+      "in_flight": 0,
+      "latency_ns": {
+        "approximate": true,
+        "max": 0,
+        "p50": null,
+        "p95": null,
+        "p99": null,
+        "total": 0
+      },
+      "module": {
+        "dev": [
+          259,
+          1
+        ],
+        "ino": 8282421,
+        "sha256": "5be24d0a7e1fe82da02301597b2d07806571c563986c716e767a9e31c454bbe0"
+      },
+      "module_ambiguous": false,
+      "module_unresolved": false,
+      "names": [
+        "C_UnwrapKey"
+      ],
+      "ordinals": [
+        {
+          "ordinal": 61,
+          "table_file_offset": 946208
+        }
+      ],
+      "pending_returns": 0,
+      "rv_counts": {},
+      "rv_names": {},
+      "target": {
+        "file_offset": 171696,
+        "object": {
+          "dev": [
+            259,
+            1
+          ],
+          "ino": 8282421,
+          "sha256": "5be24d0a7e1fe82da02301597b2d07806571c563986c716e767a9e31c454bbe0"
+        }
+      }
+    },
+    {
+      "aliased": false,
+      "calls": 0,
+      "errors": 0,
+      "forwarding_layer": false,
+      "in_flight": 0,
+      "latency_ns": {
+        "approximate": true,
+        "max": 0,
+        "p50": null,
+        "p95": null,
+        "p99": null,
+        "total": 0
+      },
+      "module": {
+        "dev": [
+          259,
+          1
+        ],
+        "ino": 8282421,
+        "sha256": "5be24d0a7e1fe82da02301597b2d07806571c563986c716e767a9e31c454bbe0"
+      },
+      "module_ambiguous": false,
+      "module_unresolved": false,
+      "names": [
+        "C_DeriveKey"
+      ],
+      "ordinals": [
+        {
+          "ordinal": 62,
+          "table_file_offset": 946208
+        }
+      ],
+      "pending_returns": 0,
+      "rv_counts": {},
+      "rv_names": {},
+      "target": {
+        "file_offset": 171808,
+        "object": {
+          "dev": [
+            259,
+            1
+          ],
+          "ino": 8282421,
+          "sha256": "5be24d0a7e1fe82da02301597b2d07806571c563986c716e767a9e31c454bbe0"
+        }
+      }
+    },
+    {
+      "aliased": false,
+      "calls": 0,
+      "errors": 0,
+      "forwarding_layer": false,
+      "in_flight": 0,
+      "latency_ns": {
+        "approximate": true,
+        "max": 0,
+        "p50": null,
+        "p95": null,
+        "p99": null,
+        "total": 0
+      },
+      "module": {
+        "dev": [
+          259,
+          1
+        ],
+        "ino": 8282421,
+        "sha256": "5be24d0a7e1fe82da02301597b2d07806571c563986c716e767a9e31c454bbe0"
+      },
+      "module_ambiguous": false,
+      "module_unresolved": false,
+      "names": [
+        "C_SeedRandom"
+      ],
+      "ordinals": [
+        {
+          "ordinal": 63,
+          "table_file_offset": 946208
+        }
+      ],
+      "pending_returns": 0,
+      "rv_counts": {},
+      "rv_names": {},
+      "target": {
+        "file_offset": 171920,
+        "object": {
+          "dev": [
+            259,
+            1
+          ],
+          "ino": 8282421,
+          "sha256": "5be24d0a7e1fe82da02301597b2d07806571c563986c716e767a9e31c454bbe0"
+        }
+      }
+    },
+    {
+      "aliased": false,
+      "calls": 500,
+      "errors": 0,
+      "forwarding_layer": false,
+      "in_flight": 0,
+      "latency_ns": {
+        "approximate": true,
+        "max": 52938,
+        "p50": 4096,
+        "p95": 8192,
+        "p99": 8192,
+        "total": 3046170
+      },
+      "module": {
+        "dev": [
+          259,
+          1
+        ],
+        "ino": 8282421,
+        "sha256": "5be24d0a7e1fe82da02301597b2d07806571c563986c716e767a9e31c454bbe0"
+      },
+      "module_ambiguous": false,
+      "module_unresolved": false,
+      "names": [
+        "C_GenerateRandom"
+      ],
+      "ordinals": [
+        {
+          "ordinal": 64,
+          "table_file_offset": 946208
+        }
+      ],
+      "pending_returns": 0,
+      "rv_counts": {
+        "0x0000000000000000": 500
+      },
+      "rv_names": {
+        "0x0000000000000000": "CKR_OK"
+      },
+      "target": {
+        "file_offset": 172000,
+        "object": {
+          "dev": [
+            259,
+            1
+          ],
+          "ino": 8282421,
+          "sha256": "5be24d0a7e1fe82da02301597b2d07806571c563986c716e767a9e31c454bbe0"
+        }
+      }
+    },
+    {
+      "aliased": false,
+      "calls": 0,
+      "errors": 0,
+      "forwarding_layer": false,
+      "in_flight": 0,
+      "latency_ns": {
+        "approximate": true,
+        "max": 0,
+        "p50": null,
+        "p95": null,
+        "p99": null,
+        "total": 0
+      },
+      "module": {
+        "dev": [
+          259,
+          1
+        ],
+        "ino": 8282421,
+        "sha256": "5be24d0a7e1fe82da02301597b2d07806571c563986c716e767a9e31c454bbe0"
+      },
+      "module_ambiguous": false,
+      "module_unresolved": false,
+      "names": [
+        "C_GetFunctionStatus"
+      ],
+      "ordinals": [
+        {
+          "ordinal": 65,
+          "table_file_offset": 946208
+        }
+      ],
+      "pending_returns": 0,
+      "rv_counts": {},
+      "rv_names": {},
+      "target": {
+        "file_offset": 172080,
+        "object": {
+          "dev": [
+            259,
+            1
+          ],
+          "ino": 8282421,
+          "sha256": "5be24d0a7e1fe82da02301597b2d07806571c563986c716e767a9e31c454bbe0"
+        }
+      }
+    },
+    {
+      "aliased": false,
+      "calls": 0,
+      "errors": 0,
+      "forwarding_layer": false,
+      "in_flight": 0,
+      "latency_ns": {
+        "approximate": true,
+        "max": 0,
+        "p50": null,
+        "p95": null,
+        "p99": null,
+        "total": 0
+      },
+      "module": {
+        "dev": [
+          259,
+          1
+        ],
+        "ino": 8282421,
+        "sha256": "5be24d0a7e1fe82da02301597b2d07806571c563986c716e767a9e31c454bbe0"
+      },
+      "module_ambiguous": false,
+      "module_unresolved": false,
+      "names": [
+        "C_CancelFunction"
+      ],
+      "ordinals": [
+        {
+          "ordinal": 66,
+          "table_file_offset": 946208
+        }
+      ],
+      "pending_returns": 0,
+      "rv_counts": {},
+      "rv_names": {},
+      "target": {
+        "file_offset": 172128,
+        "object": {
+          "dev": [
+            259,
+            1
+          ],
+          "ino": 8282421,
+          "sha256": "5be24d0a7e1fe82da02301597b2d07806571c563986c716e767a9e31c454bbe0"
+        }
+      }
+    },
+    {
+      "aliased": false,
+      "calls": 0,
+      "errors": 0,
+      "forwarding_layer": false,
+      "in_flight": 0,
+      "latency_ns": {
+        "approximate": true,
+        "max": 0,
+        "p50": null,
+        "p95": null,
+        "p99": null,
+        "total": 0
+      },
+      "module": {
+        "dev": [
+          259,
+          1
+        ],
+        "ino": 8282421,
+        "sha256": "5be24d0a7e1fe82da02301597b2d07806571c563986c716e767a9e31c454bbe0"
+      },
+      "module_ambiguous": false,
+      "module_unresolved": false,
+      "names": [
+        "C_WaitForSlotEvent"
+      ],
+      "ordinals": [
+        {
+          "ordinal": 67,
+          "table_file_offset": 946208
+        }
+      ],
+      "pending_returns": 0,
+      "rv_counts": {},
+      "rv_names": {},
+      "target": {
+        "file_offset": 172176,
+        "object": {
+          "dev": [
+            259,
+            1
+          ],
+          "ino": 8282421,
+          "sha256": "5be24d0a7e1fe82da02301597b2d07806571c563986c716e767a9e31c454bbe0"
+        }
+      }
+    }
+  ],
+  "lane": "metrics",
+  "layer_totals": {
+    "forwarding": {
+      "calls": 0,
+      "errors": 0,
+      "in_flight": 0
+    },
+    "logical": {
+      "calls": 3000,
+      "errors": 0,
+      "in_flight": 0
+    }
+  },
+  "schema": "p11scope/observed-profile/v3-metrics"
+}

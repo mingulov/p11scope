@@ -59,13 +59,17 @@ fn ra_build_script_diff_is_the_default_build() {
         "p11scope_image_bank_proof",
     ]);
     probe.apply_diff(build_script_diff());
+    // Enabled pins start from an empty probe (a pre-enabled probe
+    // would mask a dropped enable atom).
+    let mut empty = linux_target_cfg();
+    empty.apply_diff(build_script_diff());
     for name in [
         "p11scope_journal",
         "p11scope_birth_marker",
         "p11scope_counter_objects",
     ] {
         assert!(
-            probe.check_atom(&parse_print_cfg_atom(name).unwrap()),
+            empty.check_atom(&parse_print_cfg_atom(name).unwrap()),
             "default cfg {name:?} not enabled"
         );
     }
@@ -139,4 +143,27 @@ fn ra_parse_print_cfg_atom_covers_forms() {
         keyed.contains("KeyValue") && keyed.contains("target_os") && keyed.contains("linux"),
         "{keyed:?}"
     );
+    // Surrounding whitespace and the value quotes never leak into the
+    // atom: spaced spellings check against the pinned target set.
+    let target = linux_target_cfg();
+    for atom in [
+        "  unix  ",
+        "target_os=\"linux\"",
+        "  target_os  =  \"linux\"  ",
+    ] {
+        let parsed = parse_print_cfg_atom(atom).unwrap();
+        assert!(target.check_atom(&parsed), "spaced atom {atom:?} lost");
+    }
+}
+
+#[test]
+fn ra_cfg_with_flags_sets_each_flag() {
+    // The seam inserts exactly the requested atoms (no more, and the
+    // target pin underneath stays intact).
+    let cfg = cfg_with_flags(&["alpha", "beta"]);
+    for flag in ["alpha", "beta", "unix"] {
+        let parsed = parse_print_cfg_atom(flag).unwrap();
+        assert!(cfg.check_atom(&parsed), "flag {flag:?} not set");
+    }
+    assert!(!cfg.check_atom(&parse_print_cfg_atom("gamma").unwrap()));
 }

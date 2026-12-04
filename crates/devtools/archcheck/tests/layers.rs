@@ -165,3 +165,55 @@ fn layers_unknown_module_is_an_error() {
         "unexpected error: {error}"
     );
 }
+
+#[test]
+fn layers_attributes_test_world_path_modules() {
+    // `renamed_tests.rs` compiles only under `cfg(test)`, as `tests_mod`:
+    // attribution must union the test world, or the file falls back to
+    // the layout top `renamed_tests` and fails as an unknown module.
+    let root = stage_fixture("layers_testworld");
+    let table = layers::load_table(&root.join("layers.toml")).unwrap();
+    let edges = layers::upward_edges(&root.join("src"), &table).unwrap();
+    assert_eq!(edges.len(), 1, "expected one edge group, got {edges:?}");
+    let edge = &edges[0];
+    assert_eq!(edge.from_module, "tests_mod", "{edge:?}");
+    assert_eq!(edge.to_module, "low_mod", "{edge:?}");
+    assert_eq!(edge.from_layer, "low", "{edge:?}");
+    assert_eq!(edge.to_layer, "high", "{edge:?}");
+    assert_eq!(edge.count, 1, "{edge:?}");
+    assert!(edge.sample.contains("renamed_tests.rs"), "{edge:?}");
+
+    // Negative twin: without the `tests_mod` row the failure names the
+    // test-world top, proving the file did not fall back to layout.
+    let table_path = root.join("layers.toml");
+    let text = std::fs::read_to_string(&table_path).unwrap();
+    let shortened = text.replace("\"tests_mod\" = \"low\"\n", "");
+    assert_ne!(text, shortened, "twin edit did not apply");
+    std::fs::write(&table_path, shortened).unwrap();
+    let table = layers::load_table(&table_path).unwrap();
+    let error = layers::upward_edges(&root.join("src"), &table).unwrap_err();
+    assert!(
+        error.to_string().contains("tests_mod"),
+        "unexpected error: {error}"
+    );
+}
+
+#[test]
+fn layers_attributes_test_world_through_cargo() {
+    // Same union through `cargo metadata`: the manifest beside `src`
+    // selects the cargo path, whose test load homes the renamed file.
+    let root = stage_fixture("layers_testworld");
+    std::fs::write(
+        root.join("Cargo.toml"),
+        "[package]\nname = \"layers-testworld\"\nversion = \"0.0.0\"\nedition = \"2021\"\n",
+    )
+    .unwrap();
+    let table = layers::load_table(&root.join("layers.toml")).unwrap();
+    let edges = layers::upward_edges(&root.join("src"), &table).unwrap();
+    assert_eq!(edges.len(), 1, "expected one edge group, got {edges:?}");
+    let edge = &edges[0];
+    assert_eq!(edge.from_module, "tests_mod", "{edge:?}");
+    assert_eq!(edge.to_module, "low_mod", "{edge:?}");
+    assert_eq!(edge.count, 1, "{edge:?}");
+    assert!(edge.sample.contains("renamed_tests.rs"), "{edge:?}");
+}

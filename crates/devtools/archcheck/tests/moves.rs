@@ -236,3 +236,60 @@ fn moves_missing_file_on_both_sides_is_a_usage_error() {
         "unexpected error: {error}"
     );
 }
+
+#[test]
+fn moves_collects_multi_homed_files_under_every_home() {
+    // `c.rs` is declared by both `a.rs` and `b.rs`, so its items
+    // compare under both module paths (with the file entry per home).
+    let root = stage_fixture("moves_multihome");
+    let report = moves::verify(
+        &root.join("base"),
+        &root.join("head"),
+        &files(&["a.rs", "b.rs", "c.rs"]),
+    )
+    .unwrap();
+    assert!(report.is_move_only(), "expected move-only, got {report:?}");
+    // Each declarer contributes its file entry, its function and the
+    // `mod c` envelope (3 each); the shared child contributes its
+    // file entry and function under both homes (4).
+    assert_eq!(report.items_base, 10, "{report:?}");
+    assert_eq!(report.items_head, 10, "{report:?}");
+    assert_eq!(report.moved, 0, "{report:?}");
+}
+
+#[test]
+fn moves_skips_files_unreachable_after_cfg() {
+    // `frag.rs` is included only under `cfg(windows)`: on Linux it is
+    // not compiled and contributes nothing, while the `include!`
+    // itself still compares as a macro item.
+    let root = stage_fixture("moves_unreachable");
+    let report = moves::verify(
+        &root.join("base"),
+        &root.join("head"),
+        &files(&["p.rs", "frag.rs"]),
+    )
+    .unwrap();
+    assert!(report.is_move_only(), "expected move-only, got {report:?}");
+    // The file entry, the `include!` macro item and `g` (3); the
+    // fragment's `f` is absent on both sides.
+    assert_eq!(report.items_base, 3, "{report:?}");
+    assert_eq!(report.items_head, 3, "{report:?}");
+}
+
+#[test]
+fn moves_accepts_unclean_file_spellings() {
+    // `--files` entries with `.`/`..` segments clean to the same
+    // listed files the edges link: spelling never changes the tree.
+    let root = stage_fixture("moves_unclean");
+    std::fs::create_dir_all(root.join("base/sub")).unwrap();
+    std::fs::create_dir_all(root.join("head/sub")).unwrap();
+    let report = moves::verify(
+        &root.join("base"),
+        &root.join("head"),
+        &files(&["sub/../top.rs", "sub/../x.rs"]),
+    )
+    .unwrap();
+    assert!(report.is_move_only(), "expected move-only, got {report:?}");
+    assert_eq!(report.items_base, 5, "{report:?}");
+    assert_eq!(report.items_head, 5, "{report:?}");
+}

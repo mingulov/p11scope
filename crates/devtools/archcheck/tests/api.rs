@@ -87,8 +87,7 @@ fn api_lists_public_items_with_signatures() {
         .unwrap();
     assert_eq!(method.kind, "method", "{method:?}");
     assert_eq!(
-        method.signature,
-        "fn method ( & self ) -> u32",
+        method.signature, "fn method ( & self ) -> u32",
         "{method:?}"
     );
     let helper = items
@@ -259,4 +258,140 @@ fn api_without_crate_root_is_a_usage_error() {
         error.to_string().contains("no crate root"),
         "unexpected error: {error}"
     );
+}
+
+#[test]
+fn api_renders_qualifiers_comments_and_side_pass_items() {
+    // Shapes the real tree never shows, so the differential prover
+    // cannot pin them: qualifier spellings in signatures, the
+    // doc-comment keep/drop rules, trait aliases, `extern crate`
+    // renames, anonymous constants, and the silent skip of a glob in
+    // a configuration-inactive module.
+    let root = stage_fixture("api_render");
+    let items = api::public_items(&root).unwrap();
+    let paths: Vec<&str> = items.iter().map(|item| item.path.as_str()).collect();
+    for expected in [
+        "async_thing",
+        "unsafe_thing",
+        "extern_thing",
+        "DOC_KEPT",
+        "DOC_DROPPED4",
+        "DOC_KEPT_BLOCK",
+        "DOC_DROPPED_BLOCK",
+        "DOC_DROPPED_LINE",
+        "DOC_DROPPED_PLAIN",
+        "AliasKept",
+        "core_kept",
+        "_",
+    ] {
+        assert!(
+            paths.contains(&expected),
+            "missing {expected}; got {paths:?}"
+        );
+    }
+    for absent in ["AliasDropped", "alloc_dropped", "win"] {
+        assert!(
+            !paths.iter().any(|path| path.contains(absent)),
+            "unexpected {absent} leaked; got {paths:?}"
+        );
+    }
+    // Renames list under the new name only, never the original.
+    for absent in ["core", "alloc"] {
+        assert!(
+            !paths.iter().any(|path| path == &absent),
+            "unrenamed {absent} leaked; got {paths:?}"
+        );
+    }
+    let sig_of = |path: &str| {
+        items
+            .iter()
+            .find(|item| item.path == path)
+            .unwrap_or_else(|| panic!("missing {path}; got {paths:?}"))
+            .signature
+            .clone()
+    };
+    assert!(
+        sig_of("async_thing").starts_with("async fn async_thing"),
+        "async qualifier lost: {:?}",
+        sig_of("async_thing")
+    );
+    assert!(
+        sig_of("unsafe_thing").starts_with("unsafe fn unsafe_thing"),
+        "unsafe qualifier lost: {:?}",
+        sig_of("unsafe_thing")
+    );
+    assert!(
+        sig_of("extern_thing").starts_with("extern \"C\" fn extern_thing"),
+        "abi lost: {:?}",
+        sig_of("extern_thing")
+    );
+    assert!(
+        sig_of("DOC_KEPT").contains("Kept outer doc"),
+        "outer doc dropped: {:?}",
+        sig_of("DOC_KEPT")
+    );
+    assert!(
+        !sig_of("DOC_DROPPED4").contains("four slashes"),
+        "non-doc comment kept: {:?}",
+        sig_of("DOC_DROPPED4")
+    );
+    assert!(
+        sig_of("DOC_KEPT_BLOCK").contains("Kept block doc"),
+        "block doc dropped: {:?}",
+        sig_of("DOC_KEPT_BLOCK")
+    );
+    assert!(
+        !sig_of("DOC_DROPPED_BLOCK").contains("three stars"),
+        "non-doc block kept: {:?}",
+        sig_of("DOC_DROPPED_BLOCK")
+    );
+    assert!(
+        !sig_of("DOC_DROPPED_LINE").contains("plain line"),
+        "plain comment kept: {:?}",
+        sig_of("DOC_DROPPED_LINE")
+    );
+    assert!(
+        !sig_of("DOC_DROPPED_PLAIN").contains("plain block"),
+        "plain block kept: {:?}",
+        sig_of("DOC_DROPPED_PLAIN")
+    );
+    let aliases: Vec<_> = items
+        .iter()
+        .filter(|item| item.path == "AliasKept")
+        .collect();
+    assert_eq!(aliases.len(), 1, "trait alias duplicated: {items:?}");
+    assert_eq!(aliases[0].kind, "trait-alias", "{:?}", aliases[0]);
+    let externed = items.iter().find(|item| item.path == "core_kept").unwrap();
+    assert_eq!(externed.kind, "extern-crate", "{externed:?}");
+    let blank = items.iter().find(|item| item.path == "_").unwrap();
+    assert_eq!(blank.kind, "const", "{blank:?}");
+    for item in &items {
+        assert!(
+            std::path::Path::new(&item.file).is_absolute(),
+            "relative display path: {item:?}"
+        );
+    }
+}
+
+#[test]
+fn api_single_file_unions_mentioned_features() {
+    // A lone file names its own features, like every excerpt side: a
+    // feature-gated item lists, and every item displays the passed
+    // path.
+    let dir = std::env::temp_dir().join(format!(
+        "archcheck-api-single-{}-{}",
+        std::process::id(),
+        COUNTER.fetch_add(1, Ordering::SeqCst)
+    ));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("one.rs");
+    std::fs::write(
+        &file,
+        "#[cfg(feature = \"x\")]\npub fn gated() -> u32 {\n    1\n}\n",
+    )
+    .unwrap();
+    let items = api::public_items(&file).unwrap();
+    let paths: Vec<&str> = items.iter().map(|item| item.path.as_str()).collect();
+    assert_eq!(paths, vec!["gated"], "unexpected API: {items:?}");
+    assert_eq!(items[0].file, file.display().to_string(), "{:?}", items[0]);
 }

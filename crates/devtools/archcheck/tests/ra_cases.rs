@@ -111,6 +111,12 @@ fn ra_raw_ident_resolves() {
     assert!(raw.file.ends_with("type.rs"), "{raw:?}");
     assert!(raw.line > 0, "{raw:?}");
     assert!(!raw.signature.is_empty(), "{raw:?}");
+    // The module entry points at the declaration site, like the
+    // previous inventory (not at the module file top).
+    let module = items.iter().find(|item| item.path == "r#type").unwrap();
+    assert_eq!(module.kind, "mod", "{module:?}");
+    assert!(module.file.ends_with("lib.rs"), "{module:?}");
+    assert!(module.line > 0, "{module:?}");
 }
 
 #[test]
@@ -187,8 +193,12 @@ fn ra_glob_reexports_expand() {
     // would import it; named leaves shadow glob names; the nested
     // globs in `mid` and `mid::sub` expand transitively (including
     // through `super`); the enum glob expands to variants; the
-    // private import stays out. (Trait globs are unstable, E0658, and
-    // refuse; the `Things` trait pins the trait-method-only quirk.)
+    // private import stays out. Grouped globs resolve each branch
+    // from the shared prefix; raw-identifier segments resolve
+    // unescaped; a broken private glob skips silently; a
+    // function-body import never shadows the module glob. (Trait
+    // globs are unstable, E0658, and refuse; the `Things` trait pins
+    // the trait-method-only quirk.)
     let root = stage_fixture("ra_glob");
     let items = api::public_items(&root).unwrap();
     assert_eq!(
@@ -199,6 +209,7 @@ fn ra_glob_reexports_expand() {
             "Things",
             "Up",
             "again",
+            "deep",
             "direct",
             "exported",
             "inner",
@@ -219,6 +230,9 @@ fn ra_glob_reexports_expand() {
             "mid::sub::nested",
             "mid::sub::sub",
             "nested",
+            "r#type",
+            "r#type::raw_exported",
+            "raw_exported",
             "sub",
         ],
         "unexpected API inventory: {items:?}"
@@ -227,6 +241,7 @@ fn ra_glob_reexports_expand() {
     assert_eq!(
         kinds,
         vec![
+            "use",
             "use",
             "use",
             "use",
@@ -252,17 +267,32 @@ fn ra_glob_reexports_expand() {
             "use",
             "use",
             "use",
+            "mod",
+            "fn",
+            "use",
             "use",
         ],
         "unexpected kinds: {items:?}"
     );
     for name in [
-        "Down", "Level", "Things", "Up", "again", "direct", "nested", "sub",
+        "Down",
+        "Level",
+        "Things",
+        "Up",
+        "again",
+        "deep",
+        "direct",
+        "nested",
+        "raw_exported",
+        "sub",
     ] {
         let item = items.iter().find(|item| item.path == name).unwrap();
         assert!(item.file.ends_with("lib.rs"), "{item:?}");
         assert!(item.signature.contains("pub use"), "{item:?}");
     }
+    let raw_mod = items.iter().find(|item| item.path == "r#type").unwrap();
+    assert_eq!(raw_mod.kind, "mod", "{raw_mod:?}");
+    assert!(raw_mod.file.ends_with("lib.rs"), "{raw_mod:?}");
     let nested_glob = items
         .iter()
         .find(|item| item.path == "mid::exported")
@@ -278,6 +308,14 @@ fn ra_glob_reexports_expand() {
     assert!(
         !paths(&items).iter().any(|path| path.contains("priv_name")),
         "private import leaked: {items:?}"
+    );
+    // The body import above is invisible, and the `super::*` glob
+    // does not re-export the private probe as public API (E0603).
+    assert!(
+        !paths(&items)
+            .iter()
+            .any(|path| path.contains("shadow_probe")),
+        "private glob import leaked: {items:?}"
     );
 }
 
@@ -295,6 +333,19 @@ fn ra_unresolved_glob_refuses() {
 }
 
 #[test]
+fn ra_trait_glob_refuses() {
+    // `use Trait::*` (trait associated items) is unstable, E0658: the
+    // glob target is not a module or an enum, so the listing refuses
+    // instead of guessing.
+    let root = stage_fixture("ra_glob_trait");
+    let error = api::public_items(&root).unwrap_err();
+    assert!(
+        error.to_string().contains("unresolved glob re-export"),
+        "unexpected error: {error}"
+    );
+}
+
+#[test]
 fn ra_cargo_external_glob_refuses() {
     // The cargo loader carries no sysroot either: `pub use std::*`
     // has no resolvable target and refuses the same way.
@@ -304,6 +355,17 @@ fn ra_cargo_external_glob_refuses() {
         error.to_string().contains("unresolved glob re-export"),
         "unexpected error: {error}"
     );
+}
+
+#[test]
+fn ra_first_node_line_skips_leading_trivia() {
+    // A syntax node's range can cover leading trivia when it is the
+    // first node in the file; item lines anchor at the first rendered
+    // token instead (here the documentation line).
+    let root = stage_fixture("ra_first_node");
+    let items = api::public_items(&root).unwrap();
+    assert_eq!(paths(&items), vec!["first"], "unexpected API: {items:?}");
+    assert_eq!(items[0].line, 6, "{:?}", items[0]);
 }
 
 #[test]
@@ -339,6 +401,59 @@ fn ra_include_api_lists_fragment_positions() {
     assert_eq!(item.kind, "fn", "{item:?}");
     assert!(item.file.ends_with("frag.rs"), "{item:?}");
     assert_eq!(item.line, 3, "{item:?}");
+}
+
+#[test]
+fn ra_fragment_positions_cover_every_item_kind() {
+    // The fragment line search resolves each item kind (rust-analyzer
+    // maps no lines inside `include!` content): every kind keeps its
+    // fragment line, the triple-named associated items (`type`, `const`
+    // and `fn` all called `same`, in opposite orders) prove the kind
+    // gates and owner matching, the pathed impl proves last-segment
+    // owner comparison, and nested (including same-named) inline
+    // modules resolve through the suffix stacks.
+    let root = stage_fixture("ra_frag_kinds");
+    let items = api::public_items(&root).unwrap();
+    for (path, kind, line) in [
+        ("holder::frag_fn", "fn", 1),
+        ("holder::FragStruct", "struct", 2),
+        ("holder::FragEnum", "enum", 3),
+        ("holder::FragUnion", "union", 4),
+        ("holder::FRAG_CONST", "const", 5),
+        ("holder::FRAG_STATIC", "static", 6),
+        ("holder::FragAlias", "type", 7),
+        ("holder::FragTrait", "trait", 8),
+        ("holder::FragTrait::req", "trait-method", 8),
+        ("holder::inner", "mod", 9),
+        ("holder::inner::nested_fn", "fn", 9),
+        ("holder::Owner", "struct", 10),
+        ("holder::Owner::same", "assoc-type", 12),
+        ("holder::Owner::same", "assoc-const", 13),
+        ("holder::Owner::same", "method", 14),
+        ("holder::Other", "struct", 16),
+        ("holder::Other::same", "method", 18),
+        ("holder::Other::same", "assoc-type", 19),
+        ("holder::Other::same", "assoc-const", 20),
+        ("holder::Outer::pathed", "method", 23),
+        ("holder::outer", "mod", 25),
+        ("holder::outer::deep", "mod", 26),
+        ("holder::outer::deep::df", "fn", 27),
+        ("holder::dup", "mod", 30),
+        ("holder::dup::dup", "mod", 31),
+        ("holder::dup::dup::dd", "fn", 32),
+    ] {
+        let found: Vec<_> = items
+            .iter()
+            .filter(|item| item.path == path && item.kind == kind)
+            .collect();
+        assert_eq!(found.len(), 1, "expected one {kind} {path}: {items:?}");
+        assert!(
+            found[0].file.ends_with("frag.rs"),
+            "wrong file for {kind} {path}: {:?}",
+            found[0]
+        );
+        assert_eq!(found[0].line, line, "wrong line for {kind} {path}");
+    }
 }
 
 #[test]

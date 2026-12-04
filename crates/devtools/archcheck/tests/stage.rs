@@ -169,3 +169,389 @@ fn stage_direct_path_basename_links() {
         "direct-path-basename homes"
     );
 }
+
+#[test]
+fn stage_windows_gated_include_is_absent() {
+    // A file included only under a disabled configuration is not
+    // compiled: it has no home (absent, not an empty list).
+    let homes = homes_of(&[
+        (
+            "p.rs",
+            "#[cfg(windows)]\ninclude!(\"frag.rs\");\n\npub fn g() -> u32 {\n    1\n}\n",
+        ),
+        ("frag.rs", "pub fn f() -> u32 {\n    2\n}\n"),
+    ]);
+    assert_eq!(
+        homes,
+        vec![("p.rs".to_owned(), vec![vec!["p_0".to_owned()]])],
+        "gated-include homes"
+    );
+}
+
+#[test]
+fn stage_feature_gated_declaration_links() {
+    // Sides enable the union of the features they mention, so a
+    // feature-gated declaration still links its file.
+    let homes = homes_of(&[
+        ("parent.rs", "#[cfg(feature = \"x\")]\nmod child;\n"),
+        ("child.rs", "pub fn f() -> u32 {\n    1\n}\n"),
+    ]);
+    assert_eq!(
+        homes,
+        vec![
+            (
+                "child.rs".to_owned(),
+                vec![vec!["parent_0".to_owned(), "child".to_owned()]]
+            ),
+            ("parent.rs".to_owned(), vec![vec!["parent_0".to_owned()]]),
+        ],
+        "feature-gated homes"
+    );
+}
+
+#[test]
+fn stage_test_gated_declaration_links() {
+    // Excerpts always enable `cfg(test)`: test-only declarations link
+    // like any other.
+    let homes = homes_of(&[
+        ("parent.rs", "#[cfg(test)]\nmod child;\n"),
+        ("child.rs", "pub fn f() -> u32 {\n    1\n}\n"),
+    ]);
+    assert_eq!(
+        homes,
+        vec![
+            (
+                "child.rs".to_owned(),
+                vec![vec!["parent_0".to_owned(), "child".to_owned()]]
+            ),
+            ("parent.rs".to_owned(), vec![vec!["parent_0".to_owned()]]),
+        ],
+        "test-gated homes"
+    );
+}
+
+#[test]
+fn stage_plain_basename_links() {
+    // A bare declaration whose strict neighbor is missing still links
+    // by basename (the flat-excerpt rule).
+    let homes = homes_of(&[
+        ("sub/parent.rs", "mod x;\n"),
+        ("x.rs", "pub fn top() -> u32 {\n    1\n}\n"),
+    ]);
+    assert_eq!(
+        homes,
+        vec![
+            (
+                "sub/parent.rs".to_owned(),
+                vec![vec!["parent_0".to_owned()]]
+            ),
+            (
+                "x.rs".to_owned(),
+                vec![vec!["parent_0".to_owned(), "x".to_owned()]]
+            ),
+        ],
+        "plain-basename homes"
+    );
+}
+
+#[test]
+fn stage_missing_path_stays_unlinked() {
+    // A `#[path]` naming no listed file links nowhere: the declaration
+    // stays lone (no fallthrough to the plain file name) and both
+    // files are their own roots.
+    let homes = homes_of(&[
+        ("parent.rs", "#[path = \"missing.rs\"]\nmod child;\n"),
+        ("child.rs", "pub fn helper() -> u32 {\n    1\n}\n"),
+    ]);
+    assert_eq!(
+        homes,
+        vec![
+            ("child.rs".to_owned(), vec![vec!["child_0".to_owned()]]),
+            ("parent.rs".to_owned(), vec![vec!["parent_1".to_owned()]]),
+        ],
+        "missing-path homes"
+    );
+}
+
+#[test]
+fn stage_dots_path_prefers_strict() {
+    // `..` in a `#[path]` cleans before the strict join: the top-level
+    // file wins over the same-basename file that a basename-only
+    // search would find first.
+    let homes = homes_of(&[
+        ("sub/parent.rs", "#[path = \"../x.rs\"]\nmod m;\n"),
+        ("a/x.rs", "pub fn other() -> u32 {\n    1\n}\n"),
+        ("x.rs", "pub fn top() -> u32 {\n    2\n}\n"),
+    ]);
+    assert_eq!(
+        homes,
+        vec![
+            ("a/x.rs".to_owned(), vec![vec!["x_0".to_owned()]]),
+            (
+                "sub/parent.rs".to_owned(),
+                vec![vec!["parent_1".to_owned()]]
+            ),
+            (
+                "x.rs".to_owned(),
+                vec![vec!["parent_1".to_owned(), "m".to_owned()]]
+            ),
+        ],
+        "dots-path homes"
+    );
+}
+
+#[test]
+fn stage_raw_ident_declaration_links() {
+    // `mod r#type;` lives in `type.rs`; the home keeps the marker.
+    let homes = homes_of(&[
+        ("parent.rs", "mod r#type;\n"),
+        ("type.rs", "pub fn raw_item() -> u32 {\n    1\n}\n"),
+    ]);
+    assert_eq!(
+        homes,
+        vec![
+            ("parent.rs".to_owned(), vec![vec!["parent_0".to_owned()]]),
+            (
+                "type.rs".to_owned(),
+                vec![vec!["parent_0".to_owned(), "r#type".to_owned()]]
+            ),
+        ],
+        "raw-ident homes"
+    );
+}
+
+#[test]
+fn stage_occupied_alias_stays_unlinked() {
+    // A backing-out fixup whose probe-path alias is occupied by another
+    // listed file keeps the unresolvable value: the target stays
+    // unlinked (absent, not mis-homed).
+    let homes = homes_of(&[
+        ("a.rs", "mod x {\n    mod y;\n}\n"),
+        ("y.rs", "pub fn why() -> u32 {\n    1\n}\n"),
+        ("x/y.rs", "pub fn ex() -> u32 {\n    2\n}\n"),
+    ]);
+    assert_eq!(
+        homes,
+        vec![
+            ("a.rs".to_owned(), vec![vec!["a_0".to_owned()]]),
+            ("x/y.rs".to_owned(), vec![vec!["y_1".to_owned()]]),
+        ],
+        "occupied-alias homes"
+    );
+}
+
+#[test]
+fn stage_two_declarations_link() {
+    // Two declarations in one file each link: fixups apply back to
+    // front so offsets stay valid, inside an inline stack (where a
+    // bare declaration could not resolve natively).
+    let homes = homes_of(&[
+        ("parent.rs", "mod x {\n    mod a;\n    mod b;\n}\n"),
+        ("a.rs", "pub fn af() -> u32 {\n    1\n}\n"),
+        ("b.rs", "pub fn bf() -> u32 {\n    2\n}\n"),
+    ]);
+    assert_eq!(
+        homes,
+        vec![
+            (
+                "a.rs".to_owned(),
+                vec![vec!["parent_0".to_owned(), "x".to_owned(), "a".to_owned()]]
+            ),
+            (
+                "b.rs".to_owned(),
+                vec![vec!["parent_0".to_owned(), "x".to_owned(), "b".to_owned()]]
+            ),
+            ("parent.rs".to_owned(), vec![vec!["parent_0".to_owned()]]),
+        ],
+        "two-declaration homes"
+    );
+}
+
+#[test]
+fn stage_same_stem_roots_stay_distinct() {
+    // Two roots sharing a file stem (here the keyword `type`) declare
+    // distinct root modules: the numeric suffix keeps keywords and
+    // collisions unambiguous.
+    let homes = homes_of(&[
+        ("a/type.rs", "pub fn af() -> u32 {\n    1\n}\n"),
+        ("b/type.rs", "pub fn bf() -> u32 {\n    2\n}\n"),
+    ]);
+    assert_eq!(
+        homes,
+        vec![
+            ("a/type.rs".to_owned(), vec![vec!["type_0".to_owned()]]),
+            ("b/type.rs".to_owned(), vec![vec!["type_1".to_owned()]]),
+        ],
+        "same-stem homes"
+    );
+}
+
+#[test]
+fn stage_sanitized_stem_roots() {
+    // A root whose stem is not an identifier declares a sanitized
+    // module (leading digit guarded, other cells blanked).
+    let homes = homes_of(&[("9-lives.rs", "pub fn f() -> u32 {\n    1\n}\n")]);
+    assert_eq!(
+        homes,
+        vec![("9-lives.rs".to_owned(), vec![vec!["_9_lives_0".to_owned()]])],
+        "sanitized-stem homes"
+    );
+}
+
+#[test]
+fn stage_inline_module_does_not_capture_file() {
+    // An inline module never links a same-named listed file: the file
+    // stays its own root.
+    let homes = homes_of(&[
+        (
+            "parent.rs",
+            "mod child {\n    pub fn inf() -> u32 {\n        1\n    }\n}\n",
+        ),
+        ("child.rs", "pub fn outf() -> u32 {\n    2\n}\n"),
+    ]);
+    assert_eq!(
+        homes,
+        vec![
+            ("child.rs".to_owned(), vec![vec!["child_0".to_owned()]]),
+            ("parent.rs".to_owned(), vec![vec!["parent_1".to_owned()]]),
+        ],
+        "inline-collision homes"
+    );
+}
+
+#[test]
+fn stage_block_declaration_stays_unlinked() {
+    // A block-scope declaration is never staged, and rust-analyzer
+    // creates no module for it either (even the valid `#[path]` form;
+    // bare block modules do not compile at all): the file stays its
+    // own root and still compares.
+    let homes = homes_of(&[
+        (
+            "parent.rs",
+            "pub fn f() {\n    #[path = \"m.rs\"]\n    mod m;\n}\n",
+        ),
+        ("m.rs", "pub fn mf() -> u32 {\n    1\n}\n"),
+    ]);
+    assert_eq!(
+        homes,
+        vec![
+            ("m.rs".to_owned(), vec![vec!["m_0".to_owned()]]),
+            ("parent.rs".to_owned(), vec![vec!["parent_1".to_owned()]]),
+        ],
+        "block-declaration homes"
+    );
+}
+
+#[test]
+fn stage_include_str_is_not_a_fragment() {
+    // `include_str!` names a string, not a module fragment: the named
+    // file stays its own root.
+    let homes = homes_of(&[
+        (
+            "parent.rs",
+            "pub fn f() -> &'static str {\n    include_str!(\"sib.rs\")\n}\n",
+        ),
+        ("sib.rs", "pub fn sf() -> u32 {\n    1\n}\n"),
+    ]);
+    assert_eq!(
+        homes,
+        vec![
+            ("parent.rs".to_owned(), vec![vec!["parent_0".to_owned()]]),
+            ("sib.rs".to_owned(), vec![vec!["sib_1".to_owned()]]),
+        ],
+        "include-str homes"
+    );
+}
+
+#[test]
+fn stage_unresolvable_include_stays_a_root() {
+    // An include literal the staged crate cannot resolve (here a
+    // flattened nested path) leaves the named file its own root: the
+    // file still compares instead of silently dropping out.
+    let homes = homes_of(&[
+        ("sub/parent.rs", "mod m {\n    include!(\"frag.rs\");\n}\n"),
+        ("frag.rs", "pub fn ff() -> u32 {\n    1\n}\n"),
+    ]);
+    assert_eq!(
+        homes,
+        vec![
+            ("frag.rs".to_owned(), vec![vec!["frag_0".to_owned()]]),
+            (
+                "sub/parent.rs".to_owned(),
+                vec![vec!["parent_1".to_owned()]]
+            ),
+        ],
+        "unresolvable-include homes"
+    );
+}
+
+#[test]
+fn stage_empty_file_homes() {
+    // A file module homes its file even when the file declares
+    // nothing.
+    let homes = homes_of(&[("parent.rs", "mod child;\n"), ("child.rs", "")]);
+    assert_eq!(
+        homes,
+        vec![
+            (
+                "child.rs".to_owned(),
+                vec![vec!["parent_0".to_owned(), "child".to_owned()]]
+            ),
+            ("parent.rs".to_owned(), vec![vec!["parent_0".to_owned()]]),
+        ],
+        "empty-file homes"
+    );
+}
+
+#[test]
+fn stage_multibyte_prefix_links() {
+    // Declaration offsets count bytes: multibyte text above the
+    // declaration still positions the fixup exactly (inside an inline
+    // stack, where a bare declaration could not resolve natively).
+    let homes = homes_of(&[
+        (
+            "parent.rs",
+            "// caf\u{e9} \u{2603}\nmod x {\n    mod child;\n}\n",
+        ),
+        ("child.rs", "pub fn f() -> u32 {\n    1\n}\n"),
+    ]);
+    assert_eq!(
+        homes,
+        vec![
+            (
+                "child.rs".to_owned(),
+                vec![vec![
+                    "parent_0".to_owned(),
+                    "x".to_owned(),
+                    "child".to_owned()
+                ]]
+            ),
+            ("parent.rs".to_owned(), vec![vec!["parent_0".to_owned()]]),
+        ],
+        "multibyte-prefix homes"
+    );
+}
+
+#[test]
+fn stage_reserved_name_refuses() {
+    // The synthesized root file name can never be a listed file.
+    let dir = stage_side(&[("__archcheck_root.rs", "pub fn f() -> u32 {\n    1\n}\n")]);
+    let error =
+        stage_excerpt(&dir, &[PathBuf::from("__archcheck_root.rs")], "stage-test").unwrap_err();
+    assert!(
+        error.to_string().contains("reserved"),
+        "unexpected error: {error}"
+    );
+}
+
+#[test]
+fn stage_syntax_error_is_typed() {
+    // An unparseable excerpt file is a typed parse error naming the
+    // file, never error-tolerant guesswork.
+    let dir = stage_side(&[("bad.rs", "pub fn broken( {}\n")]);
+    let error = stage_excerpt(&dir, &[PathBuf::from("bad.rs")], "stage-test").unwrap_err();
+    assert!(
+        error.to_string().contains("bad.rs"),
+        "unexpected error: {error}"
+    );
+}

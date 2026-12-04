@@ -28,3 +28,9 @@ pub trait Things {
     const COUNT: u32;
     type Output;
 }
+
+// A function-body import must not shadow the module glob above: bodies
+// are not module scope.
+fn shadow_probe() {
+    use crate::inner::exported;
+}

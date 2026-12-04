@@ -1,0 +1,43 @@
+//! SPDX-License-Identifier: GPL-3.0-or-later
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! Syn query tool for the Python split-sources mirror (v0.7.3 wave 1).
+//!
+//! `scripts/lib/splitsources.py` performs no Rust parsing itself: its
+//! `production()`/`item_body()` shell out to this tool, which answers
+//! from the existing `syn` implementation in `split_sources.rs` (one
+//! parser authority; exact spans including visibility and attributes).
+//!
+//! Request via environment: `P11SCOPE_SPLIT_TOOL_OP` is `production`
+//! or `item_body`, `P11SCOPE_SPLIT_TOOL_PATH` is the repo-relative
+//! file, `P11SCOPE_SPLIT_TOOL_ITEM` is the item path (item_body
+//! only). `P11SCOPE_SOURCE_ROOT` selects a fake root, exactly like
+//! the library. Response on stdout is `SPLIT-TOOL <bytes>\n<payload>`
+//! (length-delimited, so payloads need no escaping). Any failure
+//! panics, so the exit status is nonzero with the reason on stderr.
+//!
+//! Run one query (the `--exact` keeps the helper unit tests below
+//! from also running):
+//! `cargo test -p p11scope --test split_sources_tool print_split_tool
+//! -- --exact --ignored --nocapture`.
+
+#[path = "../src/test_support/split_sources.rs"]
+mod split_sources;
+
+#[test]
+#[ignore]
+fn print_split_tool() {
+    let op = std::env::var("P11SCOPE_SPLIT_TOOL_OP")
+        .unwrap_or_else(|_| panic!("set P11SCOPE_SPLIT_TOOL_OP=production|item_body"));
+    let path =
+        std::env::var("P11SCOPE_SPLIT_TOOL_PATH").unwrap_or_else(|_| panic!("set P11SCOPE_SPLIT_TOOL_PATH=<rel-path>"));
+    let payload: &str = match op.as_str() {
+        "production" => split_sources::production(&path),
+        "item_body" => {
+            let item = std::env::var("P11SCOPE_SPLIT_TOOL_ITEM")
+                .unwrap_or_else(|_| panic!("set P11SCOPE_SPLIT_TOOL_ITEM=<item-path>"));
+            split_sources::item_body(&path, &item)
+        }
+        other => panic!("P11SCOPE_SPLIT_TOOL_OP: want production|item_body, got {other:?}"),
+    };
+    print!("SPLIT-TOOL {}\n{}", payload.len(), payload);
+}

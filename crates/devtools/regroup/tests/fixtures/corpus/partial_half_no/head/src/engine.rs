@@ -1,0 +1,17 @@
+//! SPDX-License-Identifier: GPL-3.0-or-later
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+mod trace;
+use self::trace::TraceState;
+pub struct Engine {
+    keep: u32,
+    trace: TraceState,
+}
+impl Engine {
+    fn empty() -> Self {
+        Self {
+            keep: 0,
+            ta: 1,
+            tb: 2,
+        }
+    }
+}

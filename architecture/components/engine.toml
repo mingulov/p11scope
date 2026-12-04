@@ -92,8 +92,8 @@ fields = [
 ]
 
 [component.drop_notes]
-trace_seeds = "TraceSeed removes fixed ledger metadata and its EntryReservation refunds entries/bytes through Arc<Authority> (detailed_identity.rs:583-594,292-303); CgroupCandidate via its contained entry (:414-419); CgroupInterest weakly upgrades and detaches only its aliases with no refund (:100-138); all mutex-guarded inside the proof ledger (Authority may be session-shared, attach.rs:1864), naming no Engine field."
-trace_owner = "ProofSession holds Arc-shared BPF map fds (events.rs:61-65) with no Drop impl in the chain; last-close timing may vary but close touches no Engine state."
+trace_seeds = "TraceSeed removes fixed ledger metadata and its EntryReservation refunds entries/bytes through Arc<Authority> (detailed_identity.rs:583-594,292-303); CgroupCandidate via its contained entry (:414-419); CgroupInterest weakly upgrades and detaches only its aliases with no refund (:100-138); all ledger effects mutex-guarded inside the proof ledger (Authority may be session-shared, attach.rs:1864); a final Authority share may additionally close the two retained BPF map fds outside the mutex (events.rs:31-37,61-65) — Arc-local, naming no Engine field."
+trace_owner = "ProofSession holds Arc-shared BPF map fds (events.rs:31-37,61-65) with no Drop impl in the chain; last-close timing may vary but close touches no Engine state."
 trace_active = "TraceWorkTicket holds a ProofSession whose Authority is Arc-shared with sibling trace fields and possibly the attach session (engine.rs:142-157, attach.rs:1864); Arc-held map fds only, no Drop impl; order among Engine holders is preserved."
 trace_terminal = "Same shape as trace_active: a TraceWorkTicket on Arc-shared ProofSession/Authority (engine.rs:142-157); Arc-held map fds only, no Drop impl; order among Engine holders is preserved."
 
@@ -312,7 +312,7 @@ fields = [
 ]
 
 [component.drop_notes]
-ended_pid_retirement = "PendingEndedPidRetirement owns one ProcessView (parked table fd plus lease plus pidfd Arc, process.rs:846-860); closes and refunds run through owned handles naming no other Engine field."
+ended_pid_retirement = "PendingEndedPidRetirement owns one ProcessView (parked table fd plus lease plus pidfd Arc, process.rs:846-860); its EndedPidRetirement proof adds one Arc-shared discovery map fd and one PidPin (pidfd plus custody lease) (ended_pid_retirement.rs:22-28); all closes and refunds run through owned handles naming no other Engine field."
 ended_loader_origins = "EndedLoaderOrigin holds Arc<PidPin> (pidfd close and lease refund at last share, process.rs:1411-1422); effects field-local."
 pending_global_retirement = "RetirementTicket reaches BatchState file-lease shares and retention leases through ticket/batch Arcs (native_retirement.rs:19-27, cleanup_worker.rs:489-501,168-188); last-share closes and refunds run through owned Arcs while WorkerState::drop only forgets quarantined links (:659-665), so detach-drops never run here; nothing names another Engine field."
 

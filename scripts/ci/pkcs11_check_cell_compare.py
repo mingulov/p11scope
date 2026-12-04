@@ -22,9 +22,28 @@ exits 0 when every qualified row passes, 1 when a qualified check fails,
 """
 
 import argparse
+import importlib.util
 import json
 import sys
+from collections import Counter
 from pathlib import Path
+
+
+def _load_evidence_checker():
+    path = Path(__file__).resolve().parents[1] / "check-capture-evidence.py"
+    spec = importlib.util.spec_from_file_location(
+        "check_capture_evidence", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+try:
+    _EVIDENCE = _load_evidence_checker()
+    _EVIDENCE_LOAD_ERROR = None
+except Exception as error:  # fail closed in the terminal check below
+    _EVIDENCE = None
+    _EVIDENCE_LOAD_ERROR = error
 
 PINNED_VERSION = "0.3.1"
 # Suffix of the known oracle-side misattribution node (docs/notes/phase4-oracle.md):
@@ -379,14 +398,44 @@ def subset_check(oracle, capture, rv_totals):
     return mismatches, call_recall, pair_recall, oracle_calls
 
 
-# Expected terminal verdict per (mode, leg): (completeness,
-# verdict_detail, {gap class: sorted causes}, skipped rows). Smoke is
-# pinned from the pkcs11-check-smoke artifacts of privileged-tests
-# runs 46940050181 (base bccb71bba) and 46895171391 (85a4fb307),
-# whose legs read identical shapes at both commits. Both legs read
-# PARTIAL/concrete_gap with full recall: the discovery-unavailable
-# skips predate the v0.7.2 window, so they are pinned, not excused.
-# The skipped multiset is pinned (stable across both samples).
+# Required terminal verdict per (mode, leg): (completeness,
+# verdict_detail, {gap class: required causes}, required skipped rows).
+# Smoke is pinned from the pkcs11-check-smoke artifacts of
+# privileged-tests runs 46940050181 (base bccb71bba) and 46895171391
+# (85a4fb307), whose legs read identical shapes at both commits. Both
+# legs read PARTIAL/concrete_gap with full recall: the
+# discovery-unavailable skips predate the v0.7.2 window, so they are
+# pinned, not excused.
+#
+# The pinned causes and skipped rows are REQUIRED, not exact. Run
+# 47249033240 (base ff2c1a8e3) proved the exact-set pin wrong: with
+# the shipped product unchanged since the green run, leg (b) honestly
+# reported one extra `pause_partial` cause (full recall, no overcount;
+# leg (c) still read the pinned set exactly) while the suite behaved
+# identically on both sides of the flip (129 identical outcomes, 42
+# oracle calls, 17 tests). The cause fires if and only if its typed
+# counter is nonzero (render.rs `cause(o, "pause_partial",
+# self.pause_partial > 0)`), so the product cannot report it
+# dishonestly and the gate cannot pin its absence: a `--pause auto`
+# stop unconfirmed in the bounded loop (local reproduction:
+# attempts=6, confirmed=5, partial=1 with `confirmed + partial ==
+# attempts`; release passes confirm 5/5) rides runner timing, not the
+# suite. The gate therefore
+# checks the terminal verdict against the product's own typed
+# records: every reported cause must equal the recomputation from
+# the counters (scripts/check-capture-evidence.py
+# `expected_gap_classes`, the canonical cause<->counter mirror), and
+# the pinned causes must be present (a silently healed PARTIAL still
+# fails). A phantom (unbacked) cause and a dropped backed cause both
+# fail; an extra honestly-backed cause passes.
+#
+# The skipped pin is a required multiset over a closed shape set: the
+# pinned (name, reason) pairs must all be present, and every reported
+# pair must reuse a pinned shape, but multiplicity floats with timing
+# (identical suite behavior filed 2 rows in release and 4 in a slower
+# debug observer: one row per dropped inventory pass, each a real
+# per-event filing, not a coverage change). A new skip shape fails.
+#
 # Full mode has NO allowed calibration artifact (full cells run on
 # schedule only; none of the synthesis-named runs 46940050181,
 # 46895171391, 45702008127, 46115860733 carries one), so full-mode
@@ -394,7 +443,7 @@ def subset_check(oracle, capture, rv_totals):
 # shape-checked only. The single 64658b4cc sample is recorded in
 # EXPECTED_TERMINAL_UNVERIFIED for a future calibration, never
 # consulted by the gate.
-EXPECTED_TERMINAL = {
+REQUIRED_TERMINAL = {
     ("smoke", "b"): (
         "PARTIAL", "concrete_gap",
         {"observation": ["loader_discovery", "pid_descendant_gaps",
@@ -459,15 +508,20 @@ VERDICT_DETAIL_VALUES = frozenset({
 
 
 def terminal_verdict_check(observed, mode, leg):
-    """(ok, detail): the leg reads its pinned terminal verdict exactly.
+    """(ok, detail): the leg reads its required terminal verdict.
 
-    Smoke legs compare completeness, verdict_detail, per-class cause
-    sets and the skipped multiset by exact equality. Full-mode values
-    are UNVERIFIED (see EXPECTED_TERMINAL_UNVERIFIED), so full legs
-    are shape-checked only and never fail on values; the detail says
-    UNVERIFIED. Malformed evidence refuses in every mode. A drift in
-    either direction (a new loss row or a silently healed PARTIAL)
-    fails naming the field.
+    Smoke legs pin completeness and verdict_detail exactly, require
+    the pinned causes per class, require the reported causes to equal
+    the recomputation from the leg's own typed counters (via the
+    canonical cause<->counter mirror
+    `check-capture-evidence.expected_gap_classes`), and require the
+    pinned skipped multiset over a closed shape set (multiplicity
+    floats with timing; a new shape fails). Full-mode values are
+    UNVERIFIED (see EXPECTED_TERMINAL_UNVERIFIED), so full legs are
+    shape-checked only and never fail on values; the detail says
+    UNVERIFIED. Malformed evidence refuses in every mode. A silently
+    healed PARTIAL, a phantom (unbacked) cause, a dropped backed
+    cause, and a new skip shape each fail naming the field.
     """
     evidence = observed.get("evidence")
     if not isinstance(evidence, dict):
@@ -510,7 +564,7 @@ def terminal_verdict_check(observed, mode, leg):
         return True, (
             f"terminal {got_complete}/{got_detail} UNVERIFIED "
             f"(shapes only, values not compared)")
-    expected = EXPECTED_TERMINAL[(mode, leg)]
+    expected = REQUIRED_TERMINAL[(mode, leg)]
     want_complete, want_detail, want_causes, want_skipped = expected
     if got_complete != want_complete:
         return False, (
@@ -521,18 +575,45 @@ def terminal_verdict_check(observed, mode, leg):
             f"verdict_detail: want {want_detail!r}, "
             f"got {got_detail!r}")
     for name in ("observation", "attribution", "semantics"):
-        want = sorted(want_causes[name])
-        if got_causes[name] != want:
+        missing_required = sorted(set(want_causes[name]) - set(got_causes[name]))
+        if missing_required:
             return False, (
-                f"gap_classes.{name}.causes: want {want}, "
-                f"got {got_causes[name]}")
-    if sorted(pairs) != sorted(want_skipped):
+                f"gap_classes.{name}.causes: missing required "
+                f"{missing_required} (required {sorted(want_causes[name])}, "
+                f"got {got_causes[name]})")
+    if _EVIDENCE is None:
         return False, (
-            f"skipped rows: want {sorted(want_skipped)}, "
-            f"got {sorted(pairs)}")
+            "cause recompute unavailable: "
+            f"{_EVIDENCE_LOAD_ERROR}")
+    try:
+        recomputed = _EVIDENCE.expected_gap_classes(evidence)
+    except Exception as error:
+        return False, f"cause recompute refused: {error}"
+    for name in ("observation", "attribution", "semantics"):
+        backed = sorted(recomputed[name]["causes"])
+        if got_causes[name] != backed:
+            extra = sorted(set(got_causes[name]) - set(backed))
+            missing = sorted(set(backed) - set(got_causes[name]))
+            return False, (
+                f"gap_classes.{name}.causes disagree with the typed "
+                f"counters: reported {got_causes[name]}, recomputed "
+                f"{backed} (phantom {extra}, dropped {missing})")
+    want_mult = Counter(want_skipped)
+    got_mult = Counter(pairs)
+    missing_rows = sorted((want_mult - got_mult).elements())
+    if missing_rows:
+        return False, (
+            f"skipped rows: missing required {missing_rows} "
+            f"(required {sorted(want_skipped)}, got {sorted(pairs)})")
+    allowed_shapes = set(want_skipped)
+    novel_shapes = sorted(set(pairs) - allowed_shapes)
+    if novel_shapes:
+        return False, (
+            f"skipped rows: new shapes {novel_shapes} "
+            f"(allowed {sorted(allowed_shapes)}, got {sorted(pairs)})")
     return True, (
-        f"terminal {got_complete}/{got_detail} with pinned causes "
-        f"and {len(pairs)} skipped rows")
+        f"terminal {got_complete}/{got_detail} with required causes, "
+        f"counter-backed causes and {len(pairs)} skipped rows")
 
 
 def slot_exhaustion_evidence(observed):

@@ -81,17 +81,111 @@ def observed_doc():
             "functions": [], "evidence": {}}
 
 
+def _counter_template():
+    """Neutral typed counters: the recompute fires no cause on these.
+
+    Every gate sits at its quiet value (0/False/empty, discovery True,
+    slots nonzero, loader and interface selection complete-shaped), so
+    `expected_gap_classes` recomputes empty cause lists and the per-leg
+    deltas in `pinned_evidence` back exactly the required causes.
+    """
+    return {
+        "discovery": True,
+        "slots": 2,
+        "scan_unavailable": None,
+        "modules_skipped": [],
+        "attach_failures": [],
+        "in_flight_at_end": 0,
+        "surfaces": [],
+        "vendor_interfaces": 0,
+        "interface_list": "ok",
+        "event_loss": 0,
+        "coverage_retired_slots": 0,
+        "start_insert_failures": 0,
+        "unmatched_returns": 0,
+        "rv_update_failures": 0,
+        "cgroup_scope_failures": 0,
+        "abi_refusals": 0,
+        "malformed_records": 0,
+        "provider_changed": False,
+        "pid_namespace": {"observer": "initial", "proc_pids": "observer"},
+        "unprotected_live_windows": 0,
+        "discovery_ring_loss": 0,
+        "discovery_state_failures": 0,
+        "discovery_read_failures": 0,
+        "discovery_truncated": 0,
+        "task_uprobe_link_losses": 0,
+        "pause_partial": 0,
+        "pause_unavailable": 0,
+        "loader_discovery": {
+            "strategies": {"dlopen_return": 0, "unavailable": 0},
+            "hits": 0,
+            "benign_hits": 0,
+            "dlopen_timing": {"known_pre_relocation": 0, "unproven": 0,
+                             "none": 0},
+            "initial_set_timing": {"known_pre_relocation": 0, "unproven": 0,
+                                  "none": 0},
+            "initial_set_capture": {"none": 0},
+            "state_read_failures": 0,
+        },
+        "scheduling": {"terminal_drain_truncated": False,
+                       "sink_dropped_bytes": 0},
+        "drain_proven": False,
+        "pid_descendant_gaps": 0,
+        "semantic_unverified_slots": 0,
+        "aliased": [],
+        "module_ambiguous": 0,
+        "module_unresolved_slots": 0,
+        "unregistered_mechanisms": 0,
+        "unpublished_mechanisms": 0,
+        "discovery_conflicts": 0,
+        "discovery_uncorroborated": 0,
+        "semantic_capture_failures": 0,
+        "template_tail_failures": 0,
+        "process_tracking_failures": 0,
+        "process_tracking_evictions": 0,
+        "state_reconciliations": 0,
+        "session_cancel_ambiguities": 0,
+        "session_cancel_unknown_flags": 0,
+        "operation_state_imports": 0,
+        "auth_state_ambiguities": 0,
+        "async_target_failures": 0,
+        "async_orphans": 0,
+        "async_duplicates": 0,
+        "async_evictions": 0,
+        "fork_state_ambiguities": 0,
+        "semantic_state_drops": 0,
+        "mechanism_id_overflow": 0,
+        "semantic_history_drops": 0,
+        "pending_at_end": 0,
+        "templates_truncated": False,
+        "shape_decode_total_failures": 0,
+        "interface_selection": {
+            "selection_truncated": False,
+            "providers": [{"coverage": "observed"}],
+            "standard_exports": [{"status": "present"}],
+            "tuples": [{"rv": 0, "result": None, "inventory_matches": True,
+                        "authority": "none"}],
+        },
+        "multi_rebuild_gaps": 0,
+    }
+
+
 def pinned_evidence(mode, leg):
-    """Evidence carrying exactly the recorded terminal shape for (mode, leg).
+    """Evidence carrying the recorded terminal shape for (mode, leg).
 
     Smoke shapes come from the enforced pin table; full shapes from the
     UNVERIFIED record (single out-of-window sample, never consulted by
-    the gate).
+    the gate). Smoke evidence is counter-coherent: the typed counters
+    back exactly the required causes (an incomplete loader record, live
+    descendant gaps, the skipped rows, and the leg's attribution
+    counter), so the cause recompute agrees with the reported causes.
+    Full evidence stays shape-only: the gate never recomputes it.
     """
-    table = dict(_COMPARE.EXPECTED_TERMINAL)
+    table = dict(_COMPARE.REQUIRED_TERMINAL)
     table.update(_COMPARE.EXPECTED_TERMINAL_UNVERIFIED)
     complete, detail, causes, skipped = table[(mode, leg)]
-    return {
+    evidence = {
         "completeness": complete,
         "verdict_detail": detail,
         "gap_classes": {
@@ -101,6 +195,27 @@ def pinned_evidence(mode, leg):
         "skipped": [{"name": name, "reason": reason}
                     for name, reason in skipped],
     }
+    if mode == "smoke":
+        evidence["gap_classes"]["stdout_data_sink"] = False
+        evidence.update(_counter_template())
+        # One hit still unaccounted: the loader record is incomplete.
+        evidence["loader_discovery"] = {
+            "strategies": {"dlopen_return": 0, "unavailable": 0},
+            "hits": 2,
+            "benign_hits": 1,
+            "dlopen_timing": {"known_pre_relocation": 0, "unproven": 1,
+                             "none": 0},
+            "initial_set_timing": {"known_pre_relocation": 0, "unproven": 0,
+                                  "none": 0},
+            "initial_set_capture": {"none": 0},
+            "state_read_failures": 0,
+        }
+        evidence["pid_descendant_gaps"] = 7
+        if leg == "b":
+            evidence["semantic_unverified_slots"] = 1
+        else:
+            evidence["discovery_uncorroborated"] = 2
+    return evidence
 
 
 def function_row(names, calls, rv_counts):
@@ -478,7 +593,7 @@ class TerminalVerdictTests(unittest.TestCase):
         # The enforced table pins smoke only; the full-mode record
         # exists solely as UNVERIFIED evidence for a future allowed
         # calibration and must never gain an enforced entry silently.
-        self.assertEqual(set(_COMPARE.EXPECTED_TERMINAL),
+        self.assertEqual(set(_COMPARE.REQUIRED_TERMINAL),
                          {("smoke", "b"), ("smoke", "c")})
         self.assertEqual(
             set(_COMPARE.EXPECTED_TERMINAL_UNVERIFIED),
@@ -494,7 +609,8 @@ class TerminalVerdictTests(unittest.TestCase):
         evidence["completeness"] = "COMPLETE"
         evidence["verdict_detail"] = "clean_proven"
         for entry in evidence["gap_classes"].values():
-            entry["causes"] = []
+            if isinstance(entry, dict):
+                entry["causes"] = []
         evidence["skipped"] = []
         ok, detail = _COMPARE.terminal_verdict_check(
             observed, "smoke", "c")
@@ -527,15 +643,27 @@ class TerminalVerdictTests(unittest.TestCase):
         self.assertFalse(ok, detail)
         self.assertIn("verdict_detail", detail)
 
-    def test_smoke_skipped_multiplicity_is_exact(self):
+    def test_smoke_skipped_multiplicity_floats_with_timing(self):
+        # One row per dropped inventory pass: identical suite behavior
+        # filed 2 rows in release and 4 in a slower debug observer, so
+        # the pin requires the rows over a closed shape set instead of
+        # pinning the count. An extra identical row passes.
         observed = {"evidence": pinned_evidence("smoke", "c")}
         observed["evidence"]["skipped"].append(
             {"name": "discovery subject",
              "reason": "discovery unavailable"})
         ok, detail = _COMPARE.terminal_verdict_check(
             observed, "smoke", "c")
+        self.assertTrue(ok, detail)
+
+    def test_smoke_missing_required_skip_fails(self):
+        observed = {"evidence": pinned_evidence("smoke", "c")}
+        observed["evidence"]["skipped"].pop()
+        ok, detail = _COMPARE.terminal_verdict_check(
+            observed, "smoke", "c")
         self.assertFalse(ok, detail)
         self.assertIn("skipped rows", detail)
+        self.assertIn("missing required", detail)
 
     def test_smoke_new_skip_kind_fails(self):
         observed = {"evidence": pinned_evidence("smoke", "c")}

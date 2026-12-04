@@ -374,6 +374,96 @@ fn lift_guard_keep_untouched_ok() {
 }
 
 #[test]
+fn lift_method_opaque_refuses() {
+    // `self.trace` on an opaque line (block comment): the shorten
+    // cannot see the code, so the method is refused and the moves
+    // roll back byte for byte.
+    let engine = ENGINE_L1.replace(
+        "self.trace.ta + self.trace.tb",
+        "self.trace.ta + self.trace.tb /* note */",
+    );
+    let tree = fixture_tree(
+        "lift-opaque-self",
+        &[
+            ("spec.toml", &spec_same()),
+            ("src/engine.rs", &engine),
+            ("src/user.rs", USER_L1),
+        ],
+    );
+    let before = std::fs::read_to_string(tree.join("src/engine.rs")).expect("read");
+    let cargo = fake_cargo("lift-opaque-self", &[String::new()]);
+    let report = p11scope_regroup::lift::lift(
+        &tree.join("spec.toml"),
+        &tree,
+        &[],
+        &one_config(),
+        &cargo,
+        false,
+        None,
+    )
+    .expect("lift runs");
+    assert!(!report.ok, "want refusal");
+    assert!(
+        report
+            .records
+            .iter()
+            .any(|record| record.kind == "method_opaque"),
+        "{}",
+        serde_json::to_string_pretty(&report.records).expect("json")
+    );
+    assert_eq!(
+        std::fs::read_to_string(tree.join("src/engine.rs")).expect("read"),
+        before,
+        "engine.rs restored"
+    );
+}
+
+#[test]
+fn lift_spaced_self_refuses_without_sites() {
+    // The probe sees `self . trace` (whitespace is not in the AST)
+    // but the text shorten does not: count zero refuses rather than
+    // move an unshortened body.
+    let engine = ENGINE_L1.replace(
+        "self.trace.ta + self.trace.tb",
+        "self . trace . ta + self . trace . tb",
+    );
+    let tree = fixture_tree(
+        "lift-spaced-self",
+        &[
+            ("spec.toml", &spec_same()),
+            ("src/engine.rs", &engine),
+            ("src/user.rs", USER_L1),
+        ],
+    );
+    let before = std::fs::read_to_string(tree.join("src/engine.rs")).expect("read");
+    let cargo = fake_cargo("lift-spaced-self", &[String::new()]);
+    let report = p11scope_regroup::lift::lift(
+        &tree.join("spec.toml"),
+        &tree,
+        &[],
+        &one_config(),
+        &cargo,
+        false,
+        None,
+    )
+    .expect("lift runs");
+    assert!(!report.ok, "want refusal");
+    assert!(
+        report
+            .records
+            .iter()
+            .any(|record| record.kind == "lift_without_self_sites"),
+        "{}",
+        serde_json::to_string_pretty(&report.records).expect("json")
+    );
+    assert_eq!(
+        std::fs::read_to_string(tree.join("src/engine.rs")).expect("read"),
+        before,
+        "engine.rs restored"
+    );
+}
+
+#[test]
 fn lift_second_engine_definition_refuses() {
     // Lift proves type identity too: a second `Engine` refuses
     // before any move.

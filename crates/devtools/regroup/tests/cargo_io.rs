@@ -30,9 +30,9 @@ fn diag(spans: Vec<DiagSpan>) -> Diagnostic {
     }
 }
 
-fn proof() -> p11scope_regroup::cargo::EngineProof {
+fn proof(name: &str) -> p11scope_regroup::cargo::EngineProof {
     let tree = fixture_tree(
-        "cargo-io-proof",
+        name,
         &[(
             "spec.toml",
             &spec_text("trace", "TraceState", "src/engine.rs", &["ta"]),
@@ -67,10 +67,204 @@ fn run_check_garbage_is_err() {
 }
 
 #[test]
+fn e0599_receiver_phrasings() {
+    // Every receiver kind the parser accepts must classify.
+    let methods: BTreeMap<&str, &str> = [("go", "trace")].into_iter().collect();
+    let empty: BTreeMap<&str, &str> = BTreeMap::new();
+    let tree = fixture_tree(
+        "cargo-io-proof2",
+        &[(
+            "spec.toml",
+            &spec_text("trace", "TraceState", "src/engine.rs", &["ta"]),
+        )],
+    );
+    std::fs::create_dir_all(tree.join("src")).expect("mkdir");
+    std::fs::write(
+        tree.join("src/engine.rs"),
+        "//! SPDX-License-Identifier: GPL-3.0-or-later\n//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>\npub struct Engine;\n",
+    )
+    .expect("write");
+    let spec = p11scope_regroup::spec::load(&tree.join("spec.toml")).expect("spec");
+    let proof = p11scope_regroup::cargo::prove_engine_unique(&tree, &spec).expect("unique");
+    for receiver in [
+        "struct `Engine`",
+        "enum `Engine`",
+        "union `Engine`",
+        "type `Engine`",
+        "mutable reference `&mut Engine`",
+        "shared reference `&Engine`",
+        "reference `&Engine`",
+        "`Engine`",
+    ] {
+        let diag = Diagnostic {
+            code: Some("E0599".to_string()),
+            level: "error".to_string(),
+            message: format!("no method named `go` found for {receiver} in the current scope"),
+            spans: vec![span(false)],
+        };
+        assert!(
+            matches!(
+                classify(&diag, &proof, &empty, &methods),
+                Classified::Method { .. }
+            ),
+            "{receiver}"
+        );
+    }
+    // The E0599 tail is deliberately lenient (rustc trailers vary);
+    // the prefix plus backtick-delimited type carry the contract.
+    let loose = Diagnostic {
+        code: Some("E0599".to_string()),
+        level: "error".to_string(),
+        message: "no method named `go` found for struct `Engine`".to_string(),
+        spans: vec![span(false)],
+    };
+    assert!(matches!(
+        classify(&loose, &proof, &empty, &methods),
+        Classified::Method { .. }
+    ));
+}
+
+#[test]
+fn trailing_garbage_rejects() {
+    // Every message parser anchors its end: trailing junk never
+    // classifies (fail closed on malformed compiler output).
+    let fields: BTreeMap<&str, &str> = [("ta", "trace")].into_iter().collect();
+    let empty: BTreeMap<&str, &str> = BTreeMap::new();
+    let proof = proof("cargo-io-twins");
+    for (code, message) in [
+        ("E0609", "no field `ta` on type `Engine` EXTRA"),
+        (
+            "E0615",
+            "attempted to take value of method `ta` on type `Engine` EXTRA",
+        ),
+        ("E0560", "struct `Engine` has no field named `ta` EXTRA"),
+        ("E0026", "struct `Engine` has no field named `ta` EXTRA"),
+        ("E0616", "field `ta` of struct `Engine` is private EXTRA"),
+    ] {
+        let diag = Diagnostic {
+            code: Some(code.to_string()),
+            level: "error".to_string(),
+            message: message.to_string(),
+            spans: vec![span(false)],
+        };
+        assert!(
+            matches!(
+                classify(&diag, &proof, &fields, &empty),
+                Classified::OtherError { .. }
+            ),
+            "{code}: {message}"
+        );
+    }
+}
+
+#[test]
+fn uniqueness_misplaced_and_trait_only() {
+    // Exactly one Engine, but not a struct/enum/union in the target
+    // file: both refuse with their sites named.
+    let spec_text = spec_text("trace", "TraceState", "src/engine.rs", &["ta"]);
+    let tree = fixture_tree(
+        "cargo-io-misplaced",
+        &[
+            ("spec.toml", &spec_text),
+            (
+                "src/engine.rs",
+                "//! SPDX-License-Identifier: GPL-3.0-or-later\n//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>\npub struct Other;\n",
+            ),
+            (
+                "src/other.rs",
+                "//! SPDX-License-Identifier: GPL-3.0-or-later\n//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>\npub struct Engine;\n",
+            ),
+        ],
+    );
+    let spec = p11scope_regroup::spec::load(&tree.join("spec.toml")).expect("spec");
+    let err = match p11scope_regroup::cargo::prove_engine_unique(&tree, &spec) {
+        Err(err) => err,
+        Ok(_) => panic!("misplaced Engine must refuse"),
+    };
+    assert_eq!(err.kind, "engine_identity");
+    assert!(err.detail.contains("src/other.rs"), "{}", err.detail);
+    let tree = fixture_tree(
+        "cargo-io-trait",
+        &[
+            ("spec.toml", &spec_text),
+            (
+                "src/engine.rs",
+                "//! SPDX-License-Identifier: GPL-3.0-or-later\n//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>\npub trait Engine {}\n",
+            ),
+        ],
+    );
+    let spec = p11scope_regroup::spec::load(&tree.join("spec.toml")).expect("spec");
+    let err = match p11scope_regroup::cargo::prove_engine_unique(&tree, &spec) {
+        Err(err) => err,
+        Ok(_) => panic!("trait-only Engine must refuse"),
+    };
+    assert_eq!(err.kind, "engine_identity");
+    assert!(err.detail.contains("trait"), "{}", err.detail);
+}
+
+#[test]
+fn wrapper_twins() {
+    // Every unwrap arm plus nesting, accepted and rejected.
+    let proof = proof("cargo-io-garbage-proof");
+    for yes in [
+        "*const Engine",
+        "*mut Engine",
+        "Box<Box<Engine>>",
+        "Box<&mut Engine>",
+        "&&Engine",
+    ] {
+        assert!(
+            p11scope_regroup::cargo::is_struct_type(yes, &proof),
+            "{yes}"
+        );
+    }
+    for no in [
+        "*const other::Engine",
+        "Box<Option<Engine>>",
+        "&&other::Engine",
+    ] {
+        assert!(
+            !p11scope_regroup::cargo::is_struct_type(no, &proof),
+            "{no:?}"
+        );
+    }
+}
+
+#[test]
+fn type_item_kinds() {
+    // The identity scan sees all five type-namespace kinds and
+    // nothing else (modules, functions, values can never be
+    // receiver types).
+    let file: syn::File = syn::parse_str(
+        "pub struct A; pub enum B { X } pub union C { x: u8 } pub trait D {} pub type E = u8; mod F {} fn g() {} const H: u8 = 0; static I: u8 = 0;",
+    )
+    .expect("parse");
+    let kinds: Vec<Option<&str>> = file
+        .items
+        .iter()
+        .map(|item| p11scope_regroup::files::type_item_kind(item).map(|(_, kind)| kind))
+        .collect();
+    assert_eq!(
+        kinds,
+        vec![
+            Some("struct"),
+            Some("enum"),
+            Some("union"),
+            Some("trait"),
+            Some("type alias"),
+            None,
+            None,
+            None,
+            None,
+        ]
+    );
+}
+
+#[test]
 fn span_usability_rules() {
     let fields: BTreeMap<&str, &str> = [("ta", "trace")].into_iter().collect();
     let empty: BTreeMap<&str, &str> = BTreeMap::new();
-    let proof = proof();
+    let proof = proof("cargo-io-spans-proof");
     // Positive control: single plain span rewrites.
     assert!(matches!(
         classify(&diag(vec![span(false)]), &proof, &fields, &empty),
@@ -82,7 +276,12 @@ fn span_usability_rules() {
         Classified::OtherError { .. }
     ));
     assert!(matches!(
-        classify(&diag(vec![span(false), span(false)]), &proof, &fields, &empty),
+        classify(
+            &diag(vec![span(false), span(false)]),
+            &proof,
+            &fields,
+            &empty
+        ),
         Classified::OtherError { .. }
     ));
     assert!(matches!(

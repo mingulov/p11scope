@@ -236,6 +236,7 @@ RUN = [
     ("test_qualify_inventory_judge.py", []),
     ("test_qualify_c1b_liveness.py", []),
     ("test_qualify_records.py", []),
+    ("test_reader_swap_check.py", []),
     ("test_release_matrix_contract.py", []),
     ("test_release_build_jobs.py", []),
     ("test_release_notices.py", []),

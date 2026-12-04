@@ -54,6 +54,7 @@ OLD_CORE = [
     r"include_str!\s*\(\s*\"[^\"]*\.rs\"\s*\)",
     r"\bread\s*\(\s*\"[^\"]*\.rs\"\s*\)",
     r"read_to_string\s*\(",
+    r"(?:join|from|new|push)\s*\(\s*\"(?:src/|crates/|tests/|build_support/|examples/)[^\"]*\.rs\"\s*\)",
     r"\.read_text\s*\(",
     r"split_once\s*\(\s*\"[^\"]*mod tests[^\"]*\"\s*\)",
     r"split_once\s*\(\s*\"[^\"]*pub\(crate\) mod tests[^\"]*\"\s*\)",
@@ -93,6 +94,9 @@ OLD_FRAG = [
     r"\?\s*;?\s*$",
     r"let\s+\w+\s*=\s*$",
     r"^\s*encoding\s*=\s*\"utf-8\"\)?\s*$",
+    r"\bread\s*\($",
+    r"^\s*[\)\]\};,]+\s*$",
+    r"^\s*\"[^\"]*\.rs\"\s*,?\s*$",
 ]
 
 # New swap-call patterns (added helper calls).
@@ -116,6 +120,8 @@ NEW_SETUP = [
     r"sys\.path\.insert\s*\(0,\s*str\(Path\(__file__\)",
     r"^import\s+sys\s*$",
     r"let\s+\w+\s*=\s*$",
+    r"^\s*[\w:]+\s*\($",
+    r"^\s*[\)\]\};,]+\s*$",
 ]
 
 OLD_CORE_RES = [re.compile(p) for p in OLD_CORE]
@@ -134,122 +140,363 @@ def _git(args: list, **kwargs):
     return result
 
 
-def _grep_at_base(base: str, pattern: str, paths: list) -> list:
-    result = _git(["grep", "-n", "-E", pattern, base, "--", *paths])
-    if result.returncode not in (0, 1):
-        raise RuntimeError(f"git grep failed: {result.stderr[:500]}")
-    if not result.stdout.strip():
-        return []
-    rows = []
-    for line in result.stdout.splitlines():
-        # Format: <rev>:<file>:<line>:<content>
-        parts = line.split(":", 3)
-        if len(parts) != 4:
-            continue
-        _, path, lineno, content = parts
-        try:
-            rows.append((path, int(lineno), content))
-        except ValueError:
-            continue
-    return rows
+def _ls_files(base: str) -> list:
+    result = _git(["ls-tree", "-r", "--name-only", base, "--", "src", "tests", "crates", "scripts"])
+    if result.returncode != 0:
+        raise RuntimeError(f"git ls-tree failed: {result.stderr[:500]}")
+    return [line.strip() for line in result.stdout.splitlines() if line.strip()]
 
 
-READ_VERBS = (
-    "read(",
-    "read_to_string",
-    "read_text",
-    "read_bytes",
-    "open(",
-    "Path(",
-    "ROOT /",
-    "root /",
-    ".join(",
-    "read_dir",
+def _show_file(base: str, path: str) -> str:
+    result = _git(["show", f"{base}:{path}"])
+    if result.returncode != 0:
+        raise RuntimeError(f"git show {path} failed: {result.stderr[:500]}")
+    return result.stdout
+
+
+def _line_of(content: str, offset: int) -> int:
+    return content.count("\n", 0, offset) + 1
+
+
+# Cut verbs whose string arguments name item spans (Rust). Must match the
+# syn generator's ITEM_CUT_VERBS (equality enforces it).
+ITEM_CUT_VERBS = ("split_once", "split", "find", "rfind")
+
+# Read verbs whose `.rs` literal arguments are inventoried (Rust). Must
+# match the syn generator's READ_VERBS (equality enforces it).
+READ_VERBS_RS = ("read", "read_to_string", "open")
+
+ITEM_KINDS = (
+    "fn", "struct", "enum", "mod", "impl", "const", "static", "type",
+    "trait", "union",
 )
 
 
+def _unescape_rust(value: str) -> str:
+    out, i = [], 0
+    while i < len(value):
+        if value[i] != "\\" or i + 1 >= len(value):
+            out.append(value[i])
+            i += 1
+            continue
+        nxt = value[i + 1]
+        if nxt == "\n" or (nxt == "\r" and value[i + 2:i + 3] == "\n"):
+            # String continuation: backslash-newline plus all following
+            # whitespace is skipped, exactly like `syn` values.
+            i += 2 if nxt == "\n" else 3
+            while i < len(value) and value[i] in (" ", "\t", "\n", "\r"):
+                i += 1
+            continue
+        simple = {"n": "\n", "r": "\r", "t": "\t", "\\": "\\", '"': '"', "0": "\0", "'": "'"}
+        if nxt in simple:
+            out.append(simple[nxt])
+            i += 2
+        elif nxt == "x" and re.match(r"[0-9a-fA-F]{2}", value[i + 2:i + 4] or ""):
+            out.append(chr(int(value[i + 2:i + 4], 16)))
+            i += 4
+        elif nxt == "u":
+            m = re.match(r"u\{([0-9a-fA-F]{1,6})\}", value[i + 1:])
+            if m:
+                out.append(chr(int(m.group(1), 16)))
+                i += 1 + m.end()
+            else:
+                out.append(value[i])
+                i += 1
+        else:
+            out.append(value[i])
+            i += 1
+    return "".join(out)
+
+
+def _escape_target(value: str) -> str:
+    """Escape a TSV target exactly like the syn generator."""
+    return (
+        value.replace("\\", "\\\\")
+        .replace("\n", "\\n")
+        .replace("\t", "\\t")
+        .replace("\r", "\\r")
+    )
+
+
+def _is_item_marker(value: str) -> bool:
+    """Mirror of the syn generator's item-start predicate (unescaped)."""
+    if value.strip() in ITEM_KINDS:
+        return True
+    for index, _ in enumerate(value):
+        prev = value[index - 1] if index > 0 else ""
+        if index > 0 and (prev.isalnum() or prev in ("_", "#")):
+            continue
+        for kind in ITEM_KINDS:
+            if not value.startswith(kind, index):
+                continue
+            after = value[index + len(kind):index + len(kind) + 1]
+            if after not in (" ", "\t", "\n"):
+                continue
+            tail = value[index + len(kind) + 1:].lstrip(" \t\n")
+            if tail[:1] and (tail[0] == "_" or tail[0].isalpha()):
+                return True
+    return False
+
+
+def _blank_comments(content: str) -> str:
+    """Blank `//` and nested `/* */` comments to spaces (newlines kept).
+
+    Strings/chars/raw strings pass through untouched (so their quotes
+    stay findable); `//` inside strings never starts a comment. Length
+    and line layout are preserved, so offsets map 1:1 to the original.
+    Unterminated block comments raise (fail closed).
+    """
+    out = list(content)
+    i, n = 0, len(content)
+
+    def blank_span(start: int, end: int) -> None:
+        for j in range(start, end):
+            if out[j] != "\n":
+                out[j] = " "
+
+    def skip_string(quote: str) -> None:
+        nonlocal i
+        i += 1
+        while i < n:
+            if content[i] == "\n" and quote == '"':
+                return
+            if content[i] == "\\":
+                i += 2
+                continue
+            if content[i] == quote:
+                i += 1
+                return
+            i += 1
+
+    def skip_raw() -> None:
+        nonlocal i
+        j = i + (2 if content[i] == "b" else 1)
+        hashes = 0
+        while j < n and content[j] == "#":
+            hashes += 1
+            j += 1
+        if j >= n or content[j] != '"':
+            i += 1
+            return
+        j += 1
+        closer = '"' + "#" * hashes
+        end = content.find(closer, j)
+        i = end + len(closer) if end >= 0 else n
+
+    def skip_char() -> None:
+        nonlocal i
+        j = i + (2 if content[i] == "b" else 1)
+        if j < n and content[j] == "\\":
+            j += 1
+            if j < n and content[j] == "u":
+                m = re.match(r"u\{[0-9a-fA-F]{1,6}\}", content[j:])
+                j = j + (m.end() if m else 1)
+            elif j < n:
+                j += 1
+        elif j < n and content[j] not in ("'", "\n"):
+            j += 1
+        else:
+            i += 1
+            return
+        i = j + 1 if j < n and content[j] == "'" else i + 1
+
+    while i < n:
+        c = content[i]
+        nxt = content[i + 1] if i + 1 < n else ""
+        if c == "/" and nxt == "/":
+            end = content.find("\n", i)
+            end = n if end < 0 else end
+            blank_span(i, end)
+            i = end
+        elif c == "/" and nxt == "*":
+            depth, j = 1, i + 2
+            while j < n and depth > 0:
+                if content[j] == "/" and j + 1 < n and content[j + 1] == "*":
+                    depth += 1
+                    j += 2
+                elif content[j] == "*" and j + 1 < n and content[j + 1] == "/":
+                    depth -= 1
+                    j += 2
+                else:
+                    j += 1
+            if depth > 0:
+                raise AssertionError("reader-swap-check: unterminated block comment")
+            blank_span(i, j)
+            i = j
+        elif c == '"' or (c == "b" and nxt == '"'):
+            if c == "b":
+                i += 1
+            skip_string('"')
+        elif c == "r" or (c == "b" and nxt == "r"):
+            before = i
+            skip_raw()
+            if i == before:
+                i += 1
+        elif c == "'" or (c == "b" and nxt == "'"):
+            skip_char()
+        else:
+            i += 1
+    return "".join(out)
+
+
+def _scan_rust_file(content: str) -> list:
+    """Rows for one Rust file: (line, form, target). Multi-line aware.
+
+    All patterns run on comment-blanked code (comments can quote fake
+    markers; strings stay intact), so commented-out readers never count
+    — exactly like the `syn` generator, which never sees comments.
+
+    - `include_str!("...rs")` incl. whitespace/newlines inside parens; a
+      bare `include_str!` without a string literal yields target `""`
+      (unparseable marker, fail closed via equality).
+    - read-verb calls with `.rs` literals (multi-line aware).
+    - string literals containing `mod tests` (regular + raw, incl.
+      multi-line raws reported at literal start).
+    - cut-verb calls with item-start literals (multi-line aware).
+    """
+    rows: list = []
+    code = _blank_comments(content)
+    # Blank char literals containing `"` (`'"'`, `'\"'`) so their quotes
+    # never open string matches (offsets preserved: same-length spaces).
+    chars = list(code)
+    for match in re.finditer(r"'(?:\"|\\\")'", code):
+        for j in range(match.start(), match.end()):
+            if chars[j] != "\n":
+                chars[j] = " "
+    code = "".join(chars)
+    # String literals: regular "..." (bare newlines never span lines;
+    # backslash continuations may, exactly like `syn` sees them) and
+    # raw r#"..."# (which may span lines).
+    literals: list = []
+    for match in re.finditer(r'"(?:[^"\\\n]|\\(?:\n[ \t]*)?[\s\S])*"', code):
+        literals.append((match.start(), match.group(0)[1:-1], False))
+    for match in re.finditer(r'r(#+)?"(.*?)"\1', code, flags=re.DOTALL):
+        literals.append((match.start(), match.group(2), True))
+    # include_str! (whitespace/newline tolerant inside parens). A bare
+    # invocation without a string literal yields target "" (unparseable
+    # marker, fail closed via equality); non-Rust literals are out of
+    # scope and yield no row.
+    for match in re.finditer(r"include_str!\s*\(", code):
+        rest = code[match.end():]
+        lit = re.match(r"\s*\"((?:[^\"\\\n]|\\.)*)\"", rest)
+        if lit is None:
+            rows.append((_line_of(code, match.start()), "include_str_rs", ""))
+            continue
+        target = _unescape_rust(lit.group(1))
+        if target.endswith(".rs"):
+            line = _line_of(code, match.end() + lit.start(1))
+            rows.append((line, "include_str_rs", target))
+    # Read verbs (plus path builders for two-step reads) with source
+    # `.rs` literals (multi-line aware). Bare fixture names never match.
+    for verb in ("read", "read_to_string", "open", "join", "from", "new", "push"):
+        for match in re.finditer(rf"(?<![\w#]){verb}\s*\(\s*\"([^\"]*\.rs)\"", code):
+            target = match.group(1)
+            if target == "build.rs" or target.startswith(
+                ("src/", "crates/", "tests/", "build_support/", "examples/")
+            ):
+                rows.append((_line_of(code, match.start(1)), "rs_literal", target))
+    # `mod tests` inside any string literal (regular or raw).
+    for start, raw_value, is_raw in literals:
+        value = raw_value if is_raw else _unescape_rust(raw_value)
+        if "mod tests" in value:
+            rows.append((_line_of(code, start), "mod_tests_cut", ""))
+    # Item-cut calls with item-start literals (multi-line aware).
+    for verb in ITEM_CUT_VERBS:
+        for match in re.finditer(rf"(?<![\w#]){verb}\s*\(\s*\"((?:[^\"\\]|\\(?:\n[ \t]*)?[\s\S])*)\"", code):
+            value = _unescape_rust(match.group(1))
+            if "mod tests" in value:
+                continue
+            if _is_item_marker(value):
+                rows.append((_line_of(code, match.start(1)), "item_cut", _escape_target(value)))
+    return rows
+
+
+def _scan_python_file(content: str) -> list:
+    """Rows for one Python/shell file (non-Rust readers).
+
+    `ROOT / "a" / "b.rs"` chains (single-line; multi-line chains record
+    their last `.rs` part), quoted `.rs` literals beside read verbs,
+    quoted `mod tests` markers, and unquoted shell `grep`/`cat` paths.
+    Line-based by design; multi-line chains keep their historical
+    last-part targets so equality stays byte-stable with the review.
+    """
+    rows: list = []
+    chain_re = re.compile(
+        r"(?:ROOT|root)\s*/\s*((?:\"[^\"]+\"|'[^']+')(?:\s*/\s*(?:\"[^\"]+\"|'[^']+'))*)"
+    )
+    read_verbs = (
+        "read(", "read_to_string", "read_text", "read_bytes", "open(",
+        "Path(", "ROOT /", "root /", ".join(", "read_dir",
+    )
+    for number, line in enumerate(content.split("\n"), start=1):
+        if "include_str" in line and (".rs\"" in line or ".rs'" in line):
+            for match in re.finditer(r'include_str!\s*\(\s*"([^"]+)"', line):
+                if match.group(1).endswith(".rs"):
+                    rows.append((number, "include_str_rs", match.group(1)))
+        if (".rs\"" in line or ".rs'" in line) and any(v in line for v in read_verbs):
+            if "include_str" in line:
+                pass
+            else:
+                remaining = line
+                for chain in chain_re.finditer(line):
+                    parts = re.findall(r'"([^"]+)"|\'([^\']+)\'', chain.group(1))
+                    flat = [a or b for (a, b) in parts]
+                    if flat and flat[-1].endswith(".rs"):
+                        rows.append((number, "rs_literal", "/".join(flat)))
+                        remaining = remaining.replace(chain.group(0), " ", 1)
+                for match in re.finditer(r'"([^"]*\.rs)"', remaining):
+                    rows.append((number, "rs_literal", match.group(1)))
+                for match in re.finditer(r"'([^']*\.rs)'", remaining):
+                    if f'"{match.group(1)}"' not in line:
+                        rows.append((number, "rs_literal", match.group(1)))
+        if "mod tests" in line and ('"' in line or "'" in line):
+            rows.append((number, "mod_tests_cut", ""))
+    return rows
+
+
+def _scan_shell_file(content: str) -> list:
+    rows: list = []
+    for number, line in enumerate(content.split("\n"), start=1):
+        if "grep" not in line and "cat" not in line:
+            continue
+        match = re.search(r"((?:src/|crates/|tests/)[A-Za-z0-9_/.-]+\.rs)", line)
+        if match:
+            rows.append((number, "rs_literal", match.group(1)))
+    return rows
+
+
 def collect_inventory(base: str) -> list:
-    """Grep every reader pattern at `base`; return sorted (file, line, form, target)."""
-    paths = ["src", "tests", "crates", "scripts"]
+    """Scan every reader pattern at `base`; return sorted (file, line, form, target).
+
+    Independent of the syn generator: Rust rows come from pattern scans
+    over full file contents (multi-line aware), non-Rust rows from
+    line scans. Equality with the committed (syn-generated) list
+    cross-validates both implementations.
+    """
     hits: dict = {}
 
     def add(path, line, form, target):
         hits[(path, line, form, target)] = True
 
-    def has_include(path, line):
-        return any(k[0] == path and k[1] == line and k[2] == "include_str_rs" for k in hits)
-
-    # include_str! of .rs (both quote styles, one row per literal).
-    for path, line, content in _grep_at_base(base, "include_str", paths):
-        if '.rs"' not in content and ".rs'" not in content:
-            continue
-        found = False
-        for match in re.finditer(r'include_str!\s*\(\s*"([^"]+)"', content):
-            if match.group(1).endswith(".rs"):
-                add(path, line, "include_str_rs", match.group(1))
-                found = True
-        for match in re.finditer(r"include_str!\s*\(\s*'([^']+)'", content):
-            if match.group(1).endswith(".rs"):
-                add(path, line, "include_str_rs", match.group(1))
-                found = True
-        if not found:
-            continue
-
-    # .rs literals that are actual reads (with read verbs), both quotes.
-    # Python `ROOT / "a" / "b.rs"` chains are reconstructed to `a/b.rs`
-    # first (one row per chain); remaining quoted `.rs` literals are
-    # recorded singly (one row per literal).
-    chain_re = re.compile(
-        r"(?:ROOT|root)\s*/\s*((?:\"[^\"]+\"|'[^']+')(?:\s*/\s*(?:\"[^\"]+\"|'[^']+'))*)"
-    )
-    for pattern in (r'\.rs"', r"\.rs'"):
-        for path, line, content in _grep_at_base(base, pattern, paths):
-            if has_include(path, line):
-                continue
-            if not any(verb in content for verb in READ_VERBS):
-                continue
-            remaining = content
-            for chain in chain_re.finditer(content):
-                parts = re.findall(r'"([^"]+)"|\'([^\']+)\'', chain.group(1))
-                flat = [a or b for (a, b) in parts]
-                # A chain is a path only when its last part ends with .rs.
-                if flat and flat[-1].endswith(".rs"):
-                    add(path, line, "rs_literal", "/".join(flat))
-                    remaining = remaining.replace(chain.group(0), " ", 1)
-            for match in re.finditer(r'"([^"]*\.rs)"', remaining):
-                add(path, line, "rs_literal", match.group(1))
-            for match in re.finditer(r"'([^']*\.rs)'", remaining):
-                # Avoid double-counting a double-quoted literal already taken.
-                if f'"{match.group(1)}"' not in content:
-                    add(path, line, "rs_literal", match.group(1))
-
-    # Shell reads without quotes: grep/cat of a .rs path in scripts/.
-    for path, line, content in _grep_at_base(base, r"src/[A-Za-z0-9_/.-]+\.rs", ["scripts"]):
-        if not path.endswith(".sh"):
-            continue
-        if "grep" not in content and "cat" not in content:
-            continue
-        match = re.search(r"((?:src/|crates/|tests/)[A-Za-z0-9_/.-]+\.rs)", content)
-        target = match.group(1) if match else ""
-        if not target or has_include(path, line):
-            continue
-        if (path, line, "rs_literal", target) not in hits:
-            add(path, line, "rs_literal", target)
-
-    # mod tests markers/cuts: lines with `mod tests` inside a string literal
-    # (direct cuts, const markers, test data). Bare declarations
-    # (`mod tests {` without quotes) are not readers and are excluded.
-    for path, line, content in _grep_at_base(base, "mod tests", paths):
-        if '"' not in content and "'" not in content:
-            continue
-        add(path, line, "mod_tests_cut", "")
-
-    # Item span cuts to the next item only: generic `"\nfn "` end marker.
-    for path, line, content in _grep_at_base(base, "nfn ", paths):
-        if '"\\nfn "' not in content:
-            continue
-        add(path, line, "item_cut", "fn")
-
+    for path in _ls_files(base):
+        content = _show_file(base, path)
+        if path.endswith(".rs"):
+            for line, form, target in _scan_rust_file(content):
+                # The include walk emits one row per literal; a line with
+                # two identical literals collapses (same key), matching
+                # the generator's per-literal rows only when distinct.
+                add(path, line, form, target)
+        elif path.endswith(".py"):
+            for line, form, target in _scan_python_file(content):
+                add(path, line, form, target)
+        elif path.endswith(".sh"):
+            # Shell greps (unquoted paths) plus embedded-Python chains
+            # (polyglot scripts like run-flake-quarantine.sh carry real
+            # `root / "src/..."` path constructions).
+            for line, form, target in _scan_shell_file(content):
+                add(path, line, "rs_literal", target)
+            for line, form, target in _scan_python_file(content):
+                add(path, line, form, target)
     return sorted(hits.keys())
 
 
@@ -316,6 +563,192 @@ def _guard_line_allowed(body: str) -> bool:
     )
 
 
+def _split_call_first_arg(line: str):
+    """First argument of an added helper call, or None when absent.
+
+    Returns `("literal", value)` for `"src/..."`/`'src/...'` literals,
+    `("other", text)` for anything else (variables, expressions).
+    """
+    match = re.search(
+        r"(?:split_sources::|splitsources\.)(?:read|production|item_body)\s*\(\s*",
+        line,
+    )
+    if not match:
+        return None
+    rest = line[match.end():]
+    lit = re.match(r"\"([^\"]*)\"", rest) or re.match(r"'([^']*)'", rest)
+    if lit:
+        return ("literal", lit.group(1))
+    probe = re.match(r"([A-Za-z_]\w*)", rest.strip())
+    return ("other", probe.group(1) if probe else rest.strip()[:40])
+
+
+def _enclosing_function(content: str, lineno: int, lang: str):
+    """Nearest `fn`/`def` name above (and including) 1-based `lineno`."""
+    lines = content.split("\n")
+    pattern = (
+        r"^\s*(?:pub(?:\([^)]*\))?\s+)?fn\s+(\w+)"
+        if lang == "rs"
+        else r"^\s*def\s+(\w+)"
+    )
+    for number in range(min(lineno, len(lines)), 0, -1):
+        match = re.match(pattern, lines[number - 1])
+        if match:
+            return match.group(1)
+    return None
+
+
+def _call_first_args(content: str, name: str, lang: str) -> list:
+    """`(lineno, kind, value)` for each `name(` call's first argument.
+
+    Skips the `fn`/`def` definition itself. `kind` is `literal` (with
+    the string value), `var` (UPPER_CASE identifier) or `other`.
+    """
+    out = []
+    for match in re.finditer(rf"(?<![\w#.:]){re.escape(name)}\s*\(", content):
+        lineno = content.count("\n", 0, match.start()) + 1
+        line = content.split("\n")[lineno - 1]
+        if lang == "rs" and re.match(rf"^\s*(?:pub(?:\([^)]*\))?\s+)?fn\s+{re.escape(name)}\b", line):
+            continue
+        if lang == "py" and re.match(rf"^\s*def\s+{re.escape(name)}\b", line):
+            continue
+        rest = content[match.end():]
+        lit = re.match(r"\s*\"([^\"]*)\"", rest) or re.match(r"\s*'([^']*)'", rest)
+        if lit:
+            out.append((lineno, "literal", lit.group(1)))
+            continue
+        var = re.match(r"\s*([A-Z][A-Z0-9_]*)", rest)
+        if var:
+            out.append((lineno, "var", var.group(1)))
+            continue
+        out.append((lineno, "other", rest.strip().split("\n")[0][:60]))
+    return out
+
+
+def _resolve_py_var(content: str, var: str):
+    """Resolve `VAR = ROOT / "a" / "b.rs"` (single line) or None."""
+    for line in content.split("\n"):
+        match = re.search(rf"^\s*{re.escape(var)}\s*=\s*(.+)$", line)
+        if not match:
+            continue
+        parts = re.findall(r'"([^"]+)"|\'([^\']+)\'', match.group(1))
+        flat = [a or b for (a, b) in parts]
+        if flat and flat[-1].endswith(".rs") and "ROOT" in match.group(1):
+            return "/".join(flat)
+        return None
+    return None
+
+
+def _resolve_rs_const(content: str, var: str):
+    """Resolve `const VAR... = "...rs"` (single line) or None."""
+    for line in content.split("\n"):
+        if re.search(rf"\b(?:const|static)\s+{re.escape(var)}\b", line):
+            match = re.search(r'"([^"]*\.rs)"', line)
+            if match:
+                return match.group(1)
+            return None
+    return None
+
+
+def _indirect_violations(base: str, head: str, files: list, inventory: list) -> list:
+    """Stay readers reached through changed helpers (finding #3).
+
+    Any added helper call whose first argument is not a `"src/..."`
+    literal is an indirect (usually helper-body) swap: resolve every
+    caller of its enclosing function in the file at HEAD and require
+    each resolved `"src/..."` target to be a swapped inventory row.
+    A stay row, a missing row or an unresolvable argument is red.
+    """
+    decisions = {}
+    for (path, _line, form, target, decision, _reason) in inventory:
+        if form in ("rs_literal", "include_str_rs"):
+            decisions.setdefault((path, target), set()).add(decision)
+    violations = []
+    for path in files:
+        if path in (
+            "src/test_support/split_sources.rs",
+            "src/test_support/split_sources_twin.rs",
+            "scripts/dev/reader-swap-check.py",
+            "scripts/dev/reader-inventory.tsv",
+            "scripts/lib/splitsources.py",
+            "tests/python/test_splitsources.py",
+            "scripts/run-python-suites.py",
+            "tests/architecture_guards.rs",
+        ):
+            continue
+        try:
+            content = _show_file(head, path)
+        except RuntimeError:
+            continue
+        lang = "rs" if path.endswith(".rs") else "py" if path.endswith(".py") else None
+        if lang is None:
+            continue
+        diff = _git(["diff", "-U0", f"{base}..{head}", "--", path])
+        added_with_lines: list = []
+        head_line = 0
+        for line in diff.stdout.splitlines():
+            header = re.match(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@", line)
+            if header:
+                head_line = int(header.group(1))
+                continue
+            if line.startswith("+") and not line.startswith("+++"):
+                added_with_lines.append((head_line, line[1:]))
+                head_line += 1
+            elif line.startswith("-") and not line.startswith("---"):
+                pass
+            else:
+                head_line += 0
+        for lineno, body in added_with_lines:
+            parsed = _split_call_first_arg(body)
+            if parsed is None:
+                continue
+            kind, value = parsed
+            if kind == "literal" and value.startswith("src/"):
+                continue
+            func = _enclosing_function(content, lineno, lang)
+            if func is None:
+                violations.append(
+                    f"{path}:{lineno}: helper call outside any function ({value or 'empty arg'})"
+                )
+                continue
+            callers = _call_first_args(content, func, lang)
+            if not callers:
+                violations.append(f"{path}:{lineno}: no callers found for helper {func}")
+                continue
+            for caller_line, arg_kind, arg_value in callers:
+                target = None
+                if arg_kind == "literal":
+                    target = arg_value
+                elif arg_kind == "var":
+                    target = (
+                        _resolve_py_var(content, arg_value)
+                        if lang == "py"
+                        else _resolve_rs_const(content, arg_value)
+                    )
+                    if target is None:
+                        violations.append(
+                            f"{path}:{caller_line}: cannot resolve {func}({arg_value})"
+                        )
+                        continue
+                else:
+                    violations.append(
+                        f"{path}:{caller_line}: cannot resolve {func}({arg_value or '...'})"
+                    )
+                    continue
+                if not target.startswith("src/"):
+                    continue
+                got = decisions.get((path, target), set())
+                if not got:
+                    violations.append(
+                        f"{path}:{caller_line}: {func}({target}) not in inventory"
+                    )
+                elif "stay" in got:
+                    violations.append(
+                        f"{path}:{caller_line}: stay reader {target} reached through helper {func}"
+                    )
+    return violations
+
+
 def cmd_check(args) -> int:
     head = args.head
     result = _git(["diff", "--name-only", f"{args.base}..{head}"])
@@ -333,13 +766,14 @@ def cmd_check(args) -> int:
             "scripts/dev/reader-inventory.tsv",
             "scripts/lib/splitsources.py",
             "tests/python/test_splitsources.py",
+            "tests/python/test_reader_swap_check.py",
         ):
             continue
         if path == "scripts/run-python-suites.py":
             diff = _git(["diff", "-U0", f"{args.base}..{head}", "--", path])
             for line in diff.stdout.splitlines():
                 if line.startswith("+") and not line.startswith("+++"):
-                    if "test_splitsources" not in line[1:]:
+                    if "test_splitsources" not in line[1:] and "test_reader_swap_check" not in line[1:]:
                         print(f"check: {path}: unexpected addition: {line[1:200]}")
                         failures += 1
             continue
@@ -416,6 +850,9 @@ def cmd_check(args) -> int:
                     continue
                 print(f"check: {path}: added line outside the three shapes: {body[:200]}")
                 failures += 1
+    for violation in _indirect_violations(args.base, head, files, load_inventory()):
+        print(f"check: {violation}")
+        failures += 1
     if failures:
         print(f"check: {failures} line(s) outside the three shapes")
         return 1

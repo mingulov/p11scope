@@ -46561,6 +46561,97 @@ fn joint_reoffer_declines_registered_key_without_evicting() {
     );
 }
 
+/// Second twin: a deferred re-offer for a TOUCHED never-Joint
+/// registered key still evicts and re-mints. The row can never
+/// birth (no upgrade path past its S1 calls, no receipt for re-arm
+/// retries), so declining would strand it S1Only for the run: the
+/// v0.7.2 keysize lane's 0-key bootstrap_unavailable red (first
+/// birth missed, S1 staging touched the row, every later birth
+/// refused Capacity and every re-offer declined). The eviction
+/// re-arms a fresh instance whose pristine registration carries
+/// the birth; the touched row itself never selects Joint late.
+#[test]
+fn joint_reoffer_evicts_touched_never_joint_registered_key() {
+    use crate::inventory_present::JOINT_BIRTH_UNAVAILABLE_SUBJECT;
+    use crate::inventory_semantics::RetainedJointBirths;
+
+    let (mut scene, ingested, _attached, _grant) = prepared_birth_originals(1, false, false);
+    let key = scene
+        .real
+        .scene
+        .coordinator
+        .prepared_semantic_batch()
+        .expect("prepared batch")
+        .admissions()
+        .next()
+        .expect("one prepared admission")
+        .instance_key_for_test();
+    // Apply the staged registration first (unclamped): the key is now
+    // registered when the clamped birth below re-offers it.
+    scene.real.scene.coordinator.registry_mut().publish();
+    // Touch the row exactly as a staged S1 call would, before any
+    // birth installs: the trap needs S1 history on a never-Joint row.
+    scene
+        .real
+        .scene
+        .coordinator
+        .registry_mut()
+        .pose_s1_touched_for_test(&key, 1);
+    // Clamp storage so the association defers with per-key re-offers.
+    scene
+        .real
+        .scene
+        .coordinator
+        .registry()
+        .clamp_semantic_resource_room_for_test(0);
+    let mut births = RetainedJointBirths::new();
+    let disposition = scene
+        .real
+        .scene
+        .coordinator
+        .prepare_joint_births(
+            &ingested,
+            &scene.producers,
+            &mut births,
+            |_, _, _, _, _, _| panic!("a clamped batch decides before any consume"),
+        )
+        .unwrap();
+    assert_eq!(disposition.installed, 0);
+    assert_eq!(
+        disposition.reoffers.len(),
+        1,
+        "the clamped birth re-offers its key"
+    );
+    let coordinator = &mut scene.real.scene.coordinator;
+    let mut capture = scene.real.h0.0.borrow_mut();
+    assert!(
+        coordinator.execute_birth_reoffer(&mut capture.capture, &disposition.reoffers[0]),
+        "a touched never-Joint row evicts for re-offer instead of stranding"
+    );
+    drop(capture);
+    let funnel = scene.real.scene.coordinator.joint_birth_funnel();
+    assert_eq!(
+        (
+            funnel.reoffer_armed,
+            funnel.reoffer_declined,
+            funnel.reoffer_exhausted
+        ),
+        (1, 0, 0),
+        "the armed re-offer counts as armed"
+    );
+    assert!(
+        scene
+            .real
+            .scene
+            .coordinator
+            .registry()
+            .staged_gaps_for_test()
+            .iter()
+            .all(|gap| gap.subject != JOINT_BIRTH_UNAVAILABLE_SUBJECT),
+        "an armed re-offer lands no final gap"
+    );
+}
+
 /// Twin: a deferred re-offer for a key with no applied registry
 /// record still evicts and re-mints (nothing to orphan), counting
 /// armed with no final gap.

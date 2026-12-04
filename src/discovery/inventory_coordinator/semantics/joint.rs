@@ -2034,9 +2034,14 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
     /// evict and re-mint only when no applied registry key holds the
     /// observed instances (nothing to orphan); a registered key's
     /// feed survives on its own re-arm retries instead, and the
-    /// original refusal lands final as declined. Only the Joint
-    /// machine calls this, once per disposition re-offer. Returns
-    /// whether the capture evicted.
+    /// original refusal lands final as declined. A birth-stranded
+    /// row (touched, never Joint: no upgrade path, no receipt for
+    /// re-arm retries) can never birth on its own row, so declining
+    /// would strand it S1Only for the run; evict it like an
+    /// unregistered key so a fresh instance re-registers pristine
+    /// and carries the birth. Only the Joint machine calls this,
+    /// once per disposition re-offer. Returns whether the capture
+    /// evicted.
     pub(crate) fn execute_birth_reoffer(
         &mut self,
         capture: &mut crate::semantic_capture::SemanticCapture,
@@ -2046,11 +2051,15 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         let protected = self
             .registry
             .joint_image_router_registered(reoffer.image, &routers);
-        if !protected && capture.reoffer_birth_for(reoffer.image, reoffer.file) {
+        let stranded = protected
+            && self
+                .registry
+                .joint_image_router_birth_stranded(reoffer.image, &routers);
+        if (!protected || stranded) && capture.reoffer_birth_for(reoffer.image, reoffer.file) {
             self.note_birth_reoffer_armed();
             return true;
         }
-        if protected {
+        if protected && !stranded {
             self.disclose_birth_reoffer_declined(reoffer);
         } else {
             self.disclose_birth_reoffer_exhausted(reoffer);

@@ -3036,6 +3036,42 @@ impl CallerRegistry {
         })
     }
 
+    /// Whether every applied registry key holding these observed
+    /// instances is birth-stranded: S1Only with no selected receipt
+    /// and no upgrade path, so neither a later birth nor any re-arm
+    /// retry can ever flip it Joint, and evicting the observation
+    /// orphans no Joint segment. A row still upgrade-eligible
+    /// (untouched: it may select Joint on a later birth's valid
+    /// grant) or holding a receipt (re-arm retries can
+    /// resume/reseed it) protects the observation. False when no
+    /// applied key holds the instances.
+    pub(crate) fn joint_image_router_birth_stranded(
+        &self,
+        image: p11scope_ebpf_common::ImageIdentity,
+        routers: &[crate::discovery::instances::InstanceId],
+    ) -> bool {
+        let mut any = false;
+        for key in self.instance_state.by_key.keys() {
+            if key.image.task_cookie != image.task_cookie
+                || key.image.exec_id != image.exec_id
+                || !routers.contains(&key.router)
+            {
+                continue;
+            }
+            any = true;
+            let receipted = self
+                .instance_state
+                .by_key
+                .get(key)
+                .and_then(|id| self.instance_state.semantics.get(id))
+                .is_some_and(|record| record.feed.selected_receipt().is_some());
+            if receipted || self.joint_upgrade_eligible(key) {
+                return false;
+            }
+        }
+        any
+    }
+
     /// Whether the drain would refuse a reseed onto this key's feed
     /// as segment-unresumable for a birth carrying this proof (see
     /// the feed predicate). Unregistered keys have no feed to doom.
@@ -3111,6 +3147,27 @@ impl CallerRegistry {
         if self.joint_reseed_queue.len() < crate::discovery::instances::MAX_PENDING {
             self.joint_reseed_queue.push(image);
         }
+    }
+
+    /// Test-only S1 touch pose: the exact record writes an S1-direct
+    /// reduction leaves (a counted return plus its ordinal), so the
+    /// row reads touched exactly as after a real staged S1 call. Feed
+    /// staging is untouched (drained, as after publish).
+    #[cfg(test)]
+    pub(crate) fn pose_s1_touched_for_test(&mut self, key: &InstanceKey, ordinal: u64) {
+        let Some(id) = self.instance_state.by_key.get(key).copied() else {
+            return;
+        };
+        let Some(record) = self.instance_state.semantics.get_mut(&id) else {
+            return;
+        };
+        let previous = record.api_returns.unwrap_or(0);
+        record.api_returns = Some(previous.saturating_add(1));
+        record.last_reduced = Some(
+            record
+                .last_reduced
+                .map_or(ordinal, |last| last.max(ordinal)),
+        );
     }
 
     /// Test-only health trip pose: the counter value a stuck-session

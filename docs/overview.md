@@ -211,7 +211,7 @@ Public live cgroup qualification remains a development gate.
 - **System-wide visibility** — find which applications map and actually call
   PKCS#11 providers, distinguish observed use from unknown or unwatched
   activity, and compare saved inventories. Start with `inventory --system`,
-  then narrow the investigation to an application or provider.
+  then follow up on one application or provider.
 - **Black-box diagnostics** — "this app intermittently fails against our HSM;
   what is it actually doing?" Calls, return codes, latency distributions,
   concurrency, session lifecycle — with zero app changes.

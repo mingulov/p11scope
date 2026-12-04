@@ -106,11 +106,11 @@ allow rule for `bpf()`; the vendored 31 groups are byte-identical to
 upstream. `perf_event_open()` stays at the default (conditional),
 proven unneeded on the default uprobe-multi lane. With this file the
 five-cap matrix measured 8/8 on the reference host (Docker 29.9.2,
-quiet host) and 6/8 on Fedora (Docker 29.7.2): the two `--system`
+low-load host) and 6/8 on Fedora (Docker 29.7.2): the two `--system`
 legs there miss
 only at full-multiset level amid another lane's container workload
-(host-module rows exact), so `--system` full-multiset exactness
-needs a quiet host.
+(host-module rows exact). Those legs read PARTIAL with named causes;
+host-module rows stay exact.
 
 Saving a report: `-o` writes inside the container, and `--rm`
 discards it with the container, so mount a folder for the report.
@@ -160,8 +160,8 @@ with the same cause instead of a bare `Operation not permitted`.
 What still works: `inventory` and `inspect` scans of same-namespace
 processes, partial with named gaps (host targets stay unknown).
 
-What to do instead: run p11scope on the host, or with the
-five-capability rootful command above. Delegated BPF-token capture
+p11scope needs the host user namespace: it runs on the host, or with
+the five-capability rootful command above. Delegated BPF-token capture
 (one privileged host setup per container, operator-named provider
 files only, no host discovery) is planned for later; host-process
 visibility from a container userns stays impossible.

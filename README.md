@@ -88,9 +88,8 @@ One-shot tools (a single `pkcs11-tool` call) under `--system` are
 caught from their second run inside one capture: the provider file is
 learned from the kernel, listed with the program that first loaded it,
 and attached so later runs are counted. The first use itself stays a
-named miss — wrap such tools in `sudo p11scope run --user $USER --
-<tool>` (or pass `--prearm-module PATH`) when first-run coverage
-matters.
+named miss. Pass `--prearm-module PATH` for a known provider file when
+first-run coverage matters.
 
 `doctor` reports host readiness (real captured output from the v0.7.2 candidate binary; rows and paths vary by host):
 

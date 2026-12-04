@@ -11,16 +11,24 @@ jobs that produce them.
 
 ## Row schema
 
-Required fields: `path`, `test`, `cell`, `issues`, `target`, `runner`,
-`signature`, `lane`, `mode`, `reason`, `last_green_sha`. Optional fields:
-`hosts`, `since`, `evidence`, `invocation`.
+Required fields: `test`, `cell`, `issues`, `target`, `runner`,
+`signature`, `lane`, `mode`, `reason`, `last_green_sha`, plus exactly
+one identity key: `path` for repo rows, `driver` for `host-matrix`
+rows (never both, never neither). Optional fields: `hosts`, `since`,
+`evidence`, `invocation`.
 
 - `path`: clean repository-relative POSIX path of the test file or cell script.
+- `driver`: external driver identity, `{"name", "sha256"}`. Only
+  `host-matrix` rows carry it: the workspace-private basic-matrix
+  driver name (e.g. `basic-matrix/cell1`) plus the sha256 of its
+  bytes as pinned in the committed rehearsal fixture
+  (`tests/fixtures/known-failing/gate12-rehearsal.json`, `drivers`).
+  It is never resolved against this repo.
 - `test`: exact test id: Rust `module::path::name`, Python
   `Class.test_name`, or a cell name.
-- `cell`: stable typed cell token. For `cell:` runners it must equal
-  `test`; when the signature carries a `cell` field it must equal the
-  row `cell`.
+- `cell`: stable typed cell token. For `cell:` and `host-matrix`
+  runners it must equal `test`; when the signature carries a `cell`
+  field it must equal the row `cell`.
 - `issues`: nonempty unique list of `KI-nn` ids. One row may cover two
   issues.
 - `target`: `0.7.3` or `0.8.0`. A row expires at its target release:
@@ -28,26 +36,38 @@ Required fields: `path`, `test`, `cell`, `issues`, `target`, `runner`,
   marker line (`Status: draft (not released)`), the row is refused.
   Draft-marked notes are not a release.
 - `runner`: `privileged-lib`, `python-suite`,
-  `python-suite-strict-browser`, or `cell:<script>`. The strict-browser
-  runner is the strict browser-cells CI stream, selected by
+  `python-suite-strict-browser`, `host-matrix`, or `cell:<script>`. The
+  strict-browser runner is the strict browser-cells CI stream, selected by
   `P11SCOPE_KNOWN_FAILING_RUNNER`; rows naming it are judged only
-  there. There is no `host-matrix` runner: the schema as implemented
-  is accepted (controller ruling, fix4 brief N8).
+  there. The `host-matrix` runner records basic-matrix host-gate
+  failures as plain data: the cell id must be in the pinned rehearsal
+  cell list, the row carries no `path`, and `driver` must name the
+  pinned external driver with the sha256 pinned in the rehearsal
+  fixture. Signatures pin the verdict token and distinguishing detail
+  tokens observed on both
+  rehearsal builds; judgment is exact type-sensitive equality, so any
+  differing candidate result is not covered. Host-matrix rows never
+  excuse a gate 1+2 WORSE result: that gate compares rehearsal builds
+  V-versus-C and consumes no ledger row.
 - `signature`: nonempty nested record of typed values only (snake-case
   field names, enum-like leaves, never log text), with a mandatory
   `branch` naming the typed failure branch. A bare producer state or
   scope token is refused as a branch: Python rows need a test-raised
   `p11scope_signature`.
 - `lane`: the lane that owns the fix. `reason`: nonempty printable
-  plain human text. `last_green_sha`: newest passing commit, 40-hex.
+  plain human text. `last_green_sha`: newest passing commit, 40-hex,
+  or `unknown` (host-matrix rows only, when no passing commit was
+  observed — never write an unverified SHA).
 - `hosts`: optional unique nonempty subset of `github`, `vng`,
-  `fedora`, `fedora-sm1`. Rows naming `fedora` or `fedora-sm1` are
-  refused: no CI job judges those hosts, so rule 4 (a stale row
-  fails) is unenforceable there. They stay KI prose until a host
-  judge exists.
+  `fedora`, `fedora-sm1` — but required for `host-matrix` rows, which
+  must name a nonempty subset of `fedora`, `fedora-sm1` only (the
+  judges run only there). Other rows naming `fedora` or `fedora-sm1`
+  are refused: no CI job judges those hosts, so rule 4 (a stale row
+  fails) is unenforceable there. Remaining host-limited failures stay KI
+  prose until a host judge exists.
 - `mode`: `always` (must fail; a pass is a stale row) or `intermittent`
   (may pass; a failure must match `signature` exactly, type-sensitive).
-- Every row has a CI judge. A `python-suite` or
+- Every row has a judge. A `python-suite` or
   `python-suite-strict-browser` row needs `github` in `hosts`, or no
   `hosts` (suite streams are judged only with host `github`; the
   browser-cells job judges the strict-browser stream). A `cell:` row
@@ -55,10 +75,14 @@ Required fields: `path`, `test`, `cell`, `issues`, `target`, `runner`,
   `--known-failing-runner` and a compatible host (`"$kf_host"` matches
   any host). A `cell:` row's `path` equals its runner script, except
   `.rs` rows whose typed path comes from `tests/ignored-tests.json`.
-  The static check proves a typed stream exists for the runner and
-  host; cell selection itself is enforced at judgment, where a row
-  whose cell the stream never selects fails as a listed row with no
-  terminal result.
+  A `host-matrix` row names its pinned rehearsal cell id in both
+  `test` and `cell` and its pinned external driver (name plus
+  fixture sha256) in `driver`. The static check refuses cells,
+  drivers and digests outside the pinned list (copied from the gate
+  1+2 rehearsal report and fixture). The static check proves
+  a typed stream exists for the runner and host; cell selection itself
+  is enforced at judgment, where a row whose cell the stream never
+  selects fails as a listed row with no terminal result.
 
 `privileged-lib` rows are refused until the privileged summary counts
 `XFAIL` rows: a typed row prints `XFAIL`, which `Prove full coverage`
@@ -66,8 +90,10 @@ does not count today, so the first such row would turn that job red.
 
 ## Static rules
 
-1. Every row names a test that exists at `path` (executable discovery:
+1. Every repo row names a test that exists at `path` (executable discovery:
    unittest ids, `--list-cells`, or cargo libtest `--list`).
+   `host-matrix` rows carry no `path`: their cells, drivers and
+   digests are validated against the pinned rehearsal list and fixture.
 2. Every row issue is a named known issue with `test: true` in the
    typed registry, and every `test: true` issue has at least one row.
    Exact equality both ways. Until the 0.7.2 section lands, only an
@@ -148,24 +174,55 @@ refuses a tree without the registry.
 
 ## 0.7.2 row dispositions (plan section d.3)
 
+The d.3 unit/integration cells below never landed (parked branches or
+absent tests), so they have no rows. The gate 1+2 rehearsal failures
+are covered instead by `host-matrix` rows: plain data pinning the
+verdict token and distinguishing detail tokens observed on both
+rehearsal builds (tip and official v0.7.1, same session).
+
+Shipped host-matrix rows (evidence names both builds; each pin verified
+unanimous across all repetitions on V and C):
+
+| Cell | Driver (name, sha256 prefix) | Issues | Pinned shape (both builds) |
+|---|---|---|---|
+| `cell1-proxy-list` | `basic-matrix/cell1`, `611a01b7…` | KI-01, KI-28 | `MISSING-OBSERVED`, spy 110/cover 109, obs 0/0, no phantom |
+| `cell1-proxy-sign` | `basic-matrix/cell1`, `611a01b7…` | KI-01, KI-28 | `MISSING-OBSERVED`, spy 19/cover 18, obs 0/0, no phantom |
+| `cell2` | `basic-matrix/cell2`, `abd3fb52…` | KI-02, KI-03 | `MISMATCH`, spy 4, backend 5, spy-layer 0, isel 2, inflight 1 (joint KI-02+KI-03 shape; pins do not separate them) |
+| `cell5-firefox` | `basic-matrix/cell5`, `fba49f32…` | KI-04 | `MISMATCH`, bundled 6/8/6 (total 20), no off-softokn (seeding sys 5 is C-only, not pinned) |
+| `cell6-softcall` | `basic-matrix/cell6`, `a4deb5d9…` | KI-06 | `B6-MILD`, STOP 91, undercount, shortfall ≤ 6, complete coverage (live on V, departed on C — path not pinned) |
+| `cell6-browsers` | `basic-matrix/cell6`, `a4deb5d9…` | KI-08 | `B8`, chromium 0 rows/strings, firefox evidence present, bare flows green (live on V, folded on C — path not pinned) |
+
+Full driver digests live in the rehearsal fixture (`drivers`) and the
+checker (`HOST_MATRIX_DRIVERS`); the contract suite pins all three copies
+against each other.
+
+`cell6-shortlived` (26/28 on all 12 runs, both builds) has no row: the
+rehearsal classes it as the documented expected first-miss shape for
+inventory scope (table verdict `same`, not `FAIL`; absent from the
+gate-20 map), and no 0.7.2 KI names it (the nearest first-miss text is
+0.7.0 historical prose without a KI id, and file learning does not run
+for inventory scope).
+
+Remaining d.3 dispositions (no rows; KI prose only):
+
 | # | Test | Issue | Disposition |
 |---|---|---|---|
-| 1 | `LiveOuterCells.test_rpo_proxy_outer_exact` (wrapper part) | KI-02 | Not shipped: test file absent from the tree; failure is fedora/fedora-sm1-only with no host judge. KI prose only. |
-| 2 | `LiveOuterCells.test_rpo_opensc_outer` | KI-02, KI-03 | Same as 1. KI prose only. |
-| 3 | New strict proxy-layer cell on the fedora shape | KI-01 | Same as 1; test still to be written. KI prose only. |
-| 4 | `BrowserFirefoxCC.test_ff_cc_sign_attributed_under_run_default` | KI-04 | Dropped: test lives only on the parked `v080-firefox-cc-sign` branch (21:17 ruling). |
-| 5 | `test_system_default_covers_browser_children` | KI-08 | Not shipped: lane did not park and the test is absent from the tree. |
+| 1 | `LiveOuterCells.test_rpo_proxy_outer_exact` (wrapper part) | KI-02 | Superseded by the `cell2` host-matrix row; the unit test file is absent from the tree. |
+| 2 | `LiveOuterCells.test_rpo_opensc_outer` | KI-02, KI-03 | Superseded by the `cell2` host-matrix row; the unit test file is absent from the tree. |
+| 3 | New strict proxy-layer cell on the fedora shape | KI-01 | Superseded by the `cell1-proxy-list`/`cell1-proxy-sign` host-matrix rows; the unit test was never written. |
+| 4 | `BrowserFirefoxCC.test_ff_cc_sign_attributed_under_run_default` | KI-04 | Superseded by the `cell5-firefox` host-matrix row; the unit test lives only on the parked `v080-firefox-cc-sign` branch (21:17 ruling). |
+| 5 | `test_system_default_covers_browser_children` | KI-08 | Superseded by the `cell6-browsers` host-matrix row; the lane did not park and the test is absent from the tree. |
 | 6 | `test_cr_first_with_background_provider_covers_browser` | KI-11 | Dropped: test lives only on the parked `v080-chromium-bootstrap` branch (21:17 ruling). |
 | 7 | `test_cr_first_ec_with_background_provider_covers_browser` | KI-11 | Same as 6. |
-| 8 | `native_system_trickle_counts_every_post_attach_call_lp64` | KI-06 | Not shipped: lane did not park and the test is absent from the tree. |
+| 8 | `native_system_trickle_counts_every_post_attach_call_lp64` | KI-06 | Superseded by the `cell6-softcall` host-matrix row; the lane did not park and the test is absent from the tree. |
 | 9 | CR-RUN-DEFAULT cell | KI-24 | Not shipped: lane did not park and the cell is absent from the tree. |
-| 10 | cell `mt-exact` (`scripts/qualify-public-cli.sh`) | KI-12 | Not shipped: `hosts: ["fedora-sm1"]` is refused without a host judge; the script has no `--list-cells` inventory either. KI prose only. |
+| 10 | cell `mt-exact` (`scripts/qualify-public-cli.sh`) | KI-12 | Not shipped: non-host-matrix `hosts: ["fedora-sm1"]` is refused without a CI judge; the script has no `--list-cells` inventory either. KI prose only. |
 | 11 | `privileged_run_tree_arming_exhaustion_still_stages_and_counts` (`tests/run_tree.rs`) | KI-13 | Not shipped: its known failure is a legacy `--intermittent-failure` cell whose default typed signature carries no `branch`, so no typed row signature can match it; qualifying it needs a sidecar producer. KI prose only. |
 
 No other 0.7.2 failures need rows: every other d.3 issue either has no
 committed failing test ("no test yet" prose) or is owned by a later
-lane. FF-NOMOD (`BrowserCells.test_ff_nomod_observes_nothing`) gets a
-row post-tag (controller ruling 2026-11-25 17:02).
+lane. FF-NOMOD (`BrowserCells.test_ff_nomod_observes_nothing`) keeps its
+strict-browser row (controller ruling 2026-11-25 17:02).
 
 ## Python-suite producer notes
 

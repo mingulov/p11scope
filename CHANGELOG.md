@@ -20,7 +20,8 @@ versioned separately and are opaque, exact dispatch keys.
   failure they fall back to the stdout rescue instead. The recovery
   dir is per-user
   (`/var/tmp/p11scope-recovered-<euid>/`, created `0700`
-  owner-only), so one user's fallback never blocks another's; when
+  owner-only, with the same leaf under `$TMPDIR` and `/tmp` as
+  fallbacks), so one user's fallback never blocks another's; when
   the base name is occupied by a foreign object, the save falls
   back to a fresh unique sibling with one warning naming both.
   Files are `0600` `p11scope-<yyyymmddThhmmssZ>-<pid>.<ext>`,
@@ -170,7 +171,8 @@ versioned separately and are opaque, exact dispatch keys.
   one past the cap and counts in the record's `coverage_retired_folded`.
 - In inventory documents, recovered scoped activations report as typed
   top-level `notes[]` rows (`activation_deferred`, `activation_unsettled`,
-  `member_demoted`, `fold_deferred_oversized`)
+  `member_demoted`, `fold_deferred_oversized`, `coverage_superseded`,
+  `refresh_interests_shed`)
   instead of gaps; `notes_suppressed` counts notes dropped past the shared
   `--max-gaps` bound. Notes never count toward PARTIAL.
 - In inventory documents, departed native retention is accounted under
@@ -260,7 +262,7 @@ versioned separately and are opaque, exact dispatch keys.
   (`p11scope <semver> (full)`, or what a limited build cannot do),
   so the operator can tell which build they have; scripts must parse
   only the `p11scope <semver>` prefix.
-- With `--key-operations`, a Joint overload finish now exits 0 with a
+- With `--key-operations`, an overloaded finish now exits 0 with a
   typed cause and counted gaps when calls were observed (v0.7.1
   exited nonzero).
 - When the return-value table exhausts, profile and metrics publish
@@ -272,12 +274,12 @@ versioned separately and are opaque, exact dispatch keys.
   exited 128+signal); a further stop still exits 128+signal.
 - Metrics captures now disclose short-lived-process loss instead of
   reading silently complete: `metrics --system` and `metrics --cgroup`
-  read `PARTIAL` with the `pid_descendant_gaps` cause when any
-  short-lived process is missed, and file the one
-  `metrics short-lived scope` gap row when any gap went
-  never-observed (all-admitted captures file no row: every mapper was
-  scanned). Profile, trace and owned-run captures never file it (they
-  learn with their own rows).
+  read `PARTIAL` with the `pid_descendant_gaps` cause when any short-lived
+  process is missed, and file the one `metrics short-lived scope` gap
+  row when any gap went never-observed (all-admitted captures file no
+  row: every admitted process was scanned at admission; its pre-admission
+  life stays unobserved (PARTIAL)). Profile, trace and owned-run captures
+  never file it (they learn with their own rows).
 
 ### Fixed
 
@@ -327,10 +329,9 @@ versioned separately and are opaque, exact dispatch keys.
   longer also rescues the report to stdout; the stdout rescue now
   fires only as the last resort, after the recovery save failed. The
   saved-fallback line names the actual owner (`mode 0600, readable only by <user>`; `root-only` only for root-owned files).
-- `run`, `inventory --cgroup` and `inventory --system` captures no
-  longer drop an attached provider when processes turn over: the turnover
-  shape was not reproduced in 100 of 100 runs on 6.6 and 20 of 20 on 6.12
-  and 7.4-rc2 (7.3.1 was not re-run), and loss in that turnover case is
+- `run` captures no longer drop an attached provider when processes turn
+  over: the turnover shape did not occur in 100 runs on 6.6 and 20 of 20 on
+  6.12 and 7.4-rc2 (7.3.1 was not re-run), and loss in that turnover case is
   disclosed with a gap row.
 - A scoped native-owner activation that was deferred or refused for an
   unsettled expected image resolves to a typed `notes[]` row once the same
@@ -509,6 +510,29 @@ versioned separately and are opaque, exact dispatch keys.
   the probe window — death by signal (exit 130) when the signal was
   not ignored, or a silently lost stop that ran on when SIGINT was
   inherited ignored by a backgrounded launch — and is intended.
+- A folded caller whose edge was withheld but whose instances were
+  observed now folds the instances' live semantic labels into the
+  module's per-label distribution beside the edge's own label, instead
+  of folding withheld-only labels with observed mechanisms from
+  different sources. Labels and mechanisms always come from the same
+  sources now; no bound is raised and overflow keeps its typed
+  counters.
+- A provider attachment skipped during startup, or on a pass that
+  closed additions, is now retried where possible instead of filing a
+  permanent gap beside exact counts. Retries stay within the existing
+  pass limits and apply only where the attach would hook; cases that
+  cannot be retried still report a gap. Startup races no longer leave
+  a stale PARTIAL skip, except when an overfull scan pass leaves one.
+- Pass markers and periodic totals in the event stream now carry the
+  settled losses still awaiting disclosure (`pending_aggregates`),
+  so a mid-run stream reads partial like the text coverage line
+  instead of a clean zero. The count is additive and settles to zero
+  once the final flush discloses the rows.
+- Inventory gap subjects name the latest completed pass: the stop-time
+  gap subject changed from `processes missed by every scan` to
+  `processes missed by the latest scan`, with its reason text updated
+  to match. Gap subjects are not a closed vocabulary, but scripts
+  matching the old text must update.
 
 ### Known limitations
 
@@ -516,7 +540,7 @@ Known issues in 0.7.2 (details in [Known limitations in 0.7.2](docs/known-limita
 
 - [KI-01](docs/known-limitations.md#ki-01): calls into the p11-kit proxy may not be counted on some hosts.
 - [KI-02](docs/known-limitations.md#ki-02): a wrapper module loaded at run time can show zero calls.
-- [KI-03](docs/known-limitations.md#ki-03): a call can show as still running after a mid-call detach (test reports name this `KI-v072-proxy-phantom-inflight`).
+- [KI-03](docs/known-limitations.md#ki-03): a call can show as still running after a mid-call detach.
 - [KI-04](docs/known-limitations.md#ki-04): Firefox client-certificate calls can be missing or incomplete under `run`.
 - [KI-05](docs/known-limitations.md#ki-05): mechanism rows can be empty or incomplete.
 - [KI-06](docs/known-limitations.md#ki-06): `inventory --system` can undercount a slow, long-running caller.
@@ -549,6 +573,16 @@ Known issues in 0.7.2 (details in [Known limitations in 0.7.2](docs/known-limita
 - [KI-35](docs/known-limitations.md#ki-35): Firefox without a PKCS#11 module can read PARTIAL under `run`.
 - [KI-36](docs/known-limitations.md#ki-36): a stop can drop the last inventory calls without counting them.
 - [KI-37](docs/known-limitations.md#ki-37): `inventory diff` marks every user of a module changed when one caller folds.
+- [KI-38](docs/known-limitations.md#ki-38): a cgroup capture reads PARTIAL when a process in the cgroup forks.
+- [KI-39](docs/known-limitations.md#ki-39): an `inventory --system` run can end PARTIAL when processes exit before discovery finishes.
+- [KI-40](docs/known-limitations.md#ki-40): the pin-omission check after a gap does work that grows with the capture and is not charged to the work budget.
+- [KI-41](docs/known-limitations.md#ki-41): on kernels without time namespaces, loader-arm slot reuse and native per-caller binding are refused.
+- [KI-42](docs/known-limitations.md#ki-42): a deferred loader re-arm that loses its generation files a permanent PARTIAL row.
+- [KI-43](docs/known-limitations.md#ki-43): a process whose first scan is refused for changed mappings is never rescanned.
+- [KI-44](docs/known-limitations.md#ki-44): a late process that reuses a freed slot is missing from the late-arrival count.
+- [KI-45](docs/known-limitations.md#ki-45): `metrics --system` and `metrics --cgroup` read PARTIAL on a busy host.
+- [KI-46](docs/known-limitations.md#ki-46): the prearm witness can keep its verdict and withhold the proof under heavy host load.
+- [KI-47](docs/known-limitations.md#ki-47): a burst of short-lived processes on a busy host reads PARTIAL with exact counts.
 
 Other limits retained from earlier releases include:
 
@@ -911,8 +945,8 @@ after the tag is published; the release notes carry the draft
   processes already running keep exact call counts but lose
   per-key rows for the rest of the run, while processes started
   later are tracked. Refusals at other steps still stop the lane,
-  with the step and the reason named. Rerun the capture or narrow
-  the scope (`--pid`).
+  with the step and the reason named. Rerun the capture when coverage
+  matters.
 - The v0.7.0 limits not fixed above still apply, including the
   late-provider admission delay under steady churn (newcomer-priority
   scheduling remains planned for 0.8.0), silent stderr diagnostics in
@@ -1046,10 +1080,9 @@ after the tag is published; the release notes carry the draft
   are covered; a kernel whose LTO status cannot be verified still
   refuses. (New dependency: `flate2` for gzip decoding.)
 - `inventory --system --key-operations` without `--manifest` shows
-  per-key rows once the scan seal seats: longer captures and narrowed
-  scopes (`--pid`, `--module`) seal with no flag, and `--cgroup`
-  captures attempt the seal. Short runs that end first carry a `key
-  operations unavailable` gap naming the seal state and the remedies
+  per-key rows once the scan seal seats: longer captures seal with no
+  flag, and `--cgroup` captures attempt the seal. Short runs that end
+  first carry a `key operations unavailable` gap naming the seal state
   instead of the misleading `needs --manifest` line.
 - Quiet Docker and `--cgroup` captures no longer report PARTIAL when
   post-ready completion attached only publication hooks: the window
@@ -1280,9 +1313,8 @@ The v0.7.0 limits live in
   wait for the event reader planned for 0.8.0.
 - A one-shot tool's first use of a provider no running program holds
   is still missed under `--system`; later runs in the same capture are
-  caught by kernel file-open learning. Wrap such tools in
-  `sudo p11scope run --user $USER -- <tool>` (or pass `--prearm-module
-  PATH`) when first-run coverage matters.
+  caught by kernel file-open learning. Pass `--prearm-module PATH`
+  for a known provider file when first-run coverage matters.
 - Diagnostics on stderr can be lost silently in three cases:
   p11scope running as a different user than the owner of the terminal
   or pipe it writes to, an extremely low open-files limit (about 4)
@@ -1292,7 +1324,7 @@ The v0.7.0 limits live in
 - On a busy host, a long `inventory --system --key-operations`
   capture could stop recording key operations partway through; the
   report stays PARTIAL with exact counts and no lost calls. Rerun
-  the capture or narrow the scope (`--pid`). The lane continues past
+  the capture when coverage matters. The lane continues past
   transient audit-step interruptions since 0.7.1; see the 0.7.1
   limitations.
 
@@ -1347,8 +1379,8 @@ User-facing limits live in
   in named `not attributed` reasons instead of ending tracking; see
   [known limitations](docs/known-limitations.md#known-limitations-in-060).
 - `--select-endpoint <FUNCTION>` names one endpoint function (for example
-  `C_Sign`) for full detail while a `profile` or `run` metrics capture
-  with `--counter-mode` keeps counting everything else in the aggregate.
+  `C_Sign`) for full detail while a `profile` metrics capture and a `run`
+  metrics capture with `--counter-mode` keep counting everything else in the aggregate.
   Only `--pid` and owned-`run` scopes resolve; `--cgroup` and `--system`
   refuse by name. The name resolves once at start, the attempt is
   recorded in the report's additive `selected_detail` evidence object,
@@ -1596,11 +1628,11 @@ SHA behind each check the release rounds re-measured):
   tracking stopped") while exact rows continue; read the rows and
   the `not attributed` counts.
 - `inventory --pid` misses a short-lived caller's use; its calls
-  fold to the module as unattributed use. Use `profile --pid` for
-  one-shot flows.
+  fold to the module as unattributed use. `profile --pid` binds
+  the same flow per caller.
 - `run` (and `profile --pid`) observe exactly the started command,
-  never its descendants. Capture multi-process workloads with
-  `inventory --system` (or `--cgroup`).
+  never its descendants. Multi-process workloads need `inventory --system`;
+  `--cgroup` scope also admits them.
 
 ### Qualification of this release
 
@@ -1888,7 +1920,7 @@ Limits below live in [docs/known-limitations.md](docs/known-limitations.md).
   `observation.identity`. Explicit `kernel` validates numbering, BTF,
   strict load and a functional probe before capture starts, or refuses
   with a named reason before any capture output is created. An explicit
-  value under `--pid` or `--cgroup` is a usage error.
+  value under `--pid` is a usage error; the same holds under `--cgroup`.
 - Repeatable `inventory --manifest <m.json>` retains explicit operator
   inputs to prepare a separate attested Detailed subset under `--capture
   auto` or `native` (`scan` plus a manifest is an argument error before
@@ -2529,7 +2561,7 @@ provider during capture.
 2. **`--system` is a preview.** Whole-machine capture shares the 512 slots
    with every ambient provider on the host (NSS, `p11-kit-trust`, p11-kit
    proxies, …), takes seconds to start, and on busy hosts loses live-discovery
-   records (reported as loss). Aim it with `--system --module <path>`. Long
+   records (reported as loss). Long
    `--cgroup`/`--system` captures of busy hosts can spend the 16,384-identity
    budget (about an hour at 5 new processes per second); later processes are
    then counted only as identity refusals. Measured on a desktop host
@@ -2556,9 +2588,9 @@ provider during capture.
    published image. Docker, shared-layer, kind and Knative capture is
    supported and passed on the release candidate; see
    [Qualification of this release](#qualification-of-this-release).
-8. **`run` under `sudo`** clears supplementary groups, so a workload that
-   needs an HSM/device group should be observed with `profile`/`trace` or run
-   with a capability-carrying observer instead.
+8. **`run` under `sudo`** clears supplementary groups; workloads needing
+   an HSM/device group stay observable under `profile`/`trace` or a
+   capability-carrying observer.
 9. **Overhead** against SoftHSM2 `C_GenerateRandom` called back to back
    (about 0.8 µs per unobserved call) is about 4.1 µs added per call in
    `metrics` mode (6.3x wall clock), 6.8 µs in `profile` mode (9.7x) and
@@ -2578,8 +2610,8 @@ Fixes to defects found while qualifying this release, before it was tagged:
 
 - `run --pause auto` of a command that exits before its deferred loader scan
   keeps the capture and writes the report instead of failing with none.
-- A `--pid` or `run` capture whose target exits while live discovery is
-  arming or preflighting ends normally with its report instead of failing.
+- A `--pid` capture and a `run` capture whose target exits while live discovery is
+  arming or preflighting end normally with their reports instead of failing.
 - Already-loaded providers are named: tables whose ordinals agree with the
   provider's own exports get standard function names instead of `unknown`
   rows, and every row carries its exact target and ordinals.

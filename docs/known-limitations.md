@@ -33,18 +33,13 @@ Readiness bounds are disclosed harness parameters, never a cold-start SLA.
 ## Known limitations in 0.7.2
 
 <!-- p11scope-known-issues-v1
-{"schema":"p11scope/known-issues/v1","issues":[{"id":"KI-01","test":false},{"id":"KI-02","test":false},{"id":"KI-03","test":false},{"id":"KI-04","test":false},{"id":"KI-05","test":false},{"id":"KI-06","test":false},{"id":"KI-07","test":false},{"id":"KI-08","test":false},{"id":"KI-09","test":false},{"id":"KI-11","test":false},{"id":"KI-12","test":false},{"id":"KI-13","test":false},{"id":"KI-14","test":false},{"id":"KI-15","test":false},{"id":"KI-16","test":false},{"id":"KI-17","test":false},{"id":"KI-18","test":false},{"id":"KI-19","test":false},{"id":"KI-20","test":false},{"id":"KI-21","test":false},{"id":"KI-22","test":false},{"id":"KI-23","test":false},{"id":"KI-24","test":false},{"id":"KI-25","test":true},{"id":"KI-26","test":false},{"id":"KI-27","test":false},{"id":"KI-28","test":false},{"id":"KI-30","test":false},{"id":"KI-31","test":false},{"id":"KI-32","test":false},{"id":"KI-33","test":false},{"id":"KI-34","test":false},{"id":"KI-35","test":false},{"id":"KI-36","test":false},{"id":"KI-37","test":false}]}
+{"schema":"p11scope/known-issues/v1","issues":[{"id":"KI-01","test":true},{"id":"KI-02","test":true},{"id":"KI-03","test":true},{"id":"KI-04","test":true},{"id":"KI-05","test":false},{"id":"KI-06","test":true},{"id":"KI-07","test":false},{"id":"KI-08","test":true},{"id":"KI-09","test":false},{"id":"KI-11","test":false},{"id":"KI-12","test":false},{"id":"KI-13","test":false},{"id":"KI-14","test":false},{"id":"KI-15","test":false},{"id":"KI-16","test":false},{"id":"KI-17","test":false},{"id":"KI-18","test":false},{"id":"KI-19","test":false},{"id":"KI-20","test":false},{"id":"KI-21","test":false},{"id":"KI-22","test":false},{"id":"KI-23","test":false},{"id":"KI-24","test":false},{"id":"KI-25","test":true},{"id":"KI-26","test":false},{"id":"KI-27","test":false},{"id":"KI-28","test":true},{"id":"KI-30","test":false},{"id":"KI-31","test":false},{"id":"KI-32","test":false},{"id":"KI-33","test":false},{"id":"KI-34","test":false},{"id":"KI-35","test":false},{"id":"KI-36","test":false},{"id":"KI-37","test":false},{"id":"KI-38","test":false},{"id":"KI-39","test":false},{"id":"KI-40","test":false},{"id":"KI-41","test":false},{"id":"KI-42","test":false},{"id":"KI-43","test":false},{"id":"KI-44","test":false},{"id":"KI-45","test":false},{"id":"KI-46","test":true},{"id":"KI-47","test":true}]}
 -->
 
 The following limits are current for v0.7.2. Each entry says what you
 see, when it happens, what to do, and when a fix is planned. Entries
 marked as code-review findings were not reproduced live. Older sections
-below retain their historical context. Four further known check failures
-are not product entries: the two 32-bit provider cells run only in the
-dedicated 32-bit job, because the shared test legs have no 32-bit
-provider installed; and two kernel-identity checks over btrfs fixtures
-still fail while it stays open whether the check or the product is at
-fault.
+below retain their historical context.
 
 <a id="ki-01"></a>
 ### KI-01: Calls into the p11-kit proxy itself can be missed under `run`
@@ -69,10 +64,8 @@ exact. Name the wrapper with `--prearm-module` when its first use matters.
 Since: v0.7.1 behaves the same. Planned fix: 0.8.0.
 
 <a id="ki-03"></a>
-<a id="ki-v072-proxy-phantom-inflight"></a>
 ### KI-03: A call can show as still running after a mid-call detach
 
-Test reports name this shape `KI-v072-proxy-phantom-inflight`.
 `in_flight_at_end` may read 1, and counted rows may show `in_flight`,
 although every call returned. This can happen when p11scope detaches
 a module during that call; no gap is filed. It has been seen with
@@ -108,9 +101,7 @@ Since: v0.7.1 behaves the same or worse. Planned fix: 0.8.0.
 A program that calls its token slowly, about once a second, can be
 undercounted, and the report does not always name the loss. Short-lived
 tools, bursts, and `profile --system` totals are exact in the measured
-shapes. Use `profile --system` for totals, or `run` with `--module`
-naming the provider for one program; the scoped `run` issues above still
-apply.
+shapes. `profile --system` totals stay exact.
 
 Since: v0.7.1 behaves the same. Planned fix: 0.8.0.
 
@@ -130,7 +121,7 @@ operations matter.
 A browser's child processes can appear by pid only, without a program
 name. A browser that exits before the observer first attaches to it can
 be missed with no row of its own. The capture reads PARTIAL. Start the
-capture first and keep the browser open, or use `run`.
+capture first and keep the browser open.
 
 Since: v0.7.1 behaves the same or worse. Planned fix: 0.8.0 for the
 program-name gap.
@@ -139,8 +130,8 @@ program-name gap.
 ### KI-09: `sudo` does not work inside `run`
 
 `run` starts the command with the kernel's `no_new_privs` flag, so `sudo`
-and setuid programs inside it cannot gain privilege. Elevate outside:
-`sudo p11scope run -- cmd`.
+and setuid programs inside it cannot gain privilege. Elevation happens
+outside: `sudo p11scope run -- cmd`.
 
 Since: by design since `run` exists. Planned fix: none for the privilege
 boundary itself.
@@ -151,8 +142,8 @@ boundary itself.
 Calls and digests are counted. The client-certificate signature and its
 key rows can be missing, with a named gap. A long-lived Chromium is
 covered; `run` with `--module` naming the browser's provider was exact
-in our tests. See KI-24 for default flags. Keep the browser open or use
-`run` when those rows matter.
+in our tests. See KI-24 for default flags. Keep the browser open when
+those rows matter.
 
 Since: v0.7.0 at least. Planned fix: 0.8.0.
 
@@ -160,8 +151,7 @@ Since: v0.7.0 at least. Planned fix: 0.8.0.
 ### KI-12: Heavily threaded callers on a small host lose events
 
 On a small host, a program hammering its token from many threads can lose
-a substantial share of events. The loss is counted and named. Reduce the
-concurrency or use a larger host when complete detail matters.
+a substantial share of events. Workaround: none; the loss is counted and named.
 
 Since: v0.7.1 behaves the same. Planned fix: 0.8.0.
 
@@ -176,8 +166,8 @@ replacement — inside the calls before the last re-attach has that
 replace as its cause; timing the window exactly is follow-up work (see
 the [mid-load plan rebuild](#a-mid-load-plan-rebuild-can-lose-first-calls-in-its-replace-window)
 entry below). The never-pause short-lived cells passed strictly once
-descendants kept their first-map stop under `--pause never`. Reduce the
-overlap.
+descendants kept their first-map stop under `--pause never`. Workaround:
+none; the loss is counted and named.
 
 Since: measured in a new test shape; v0.7.1 was not tested in that shape.
 Planned fix: 0.8.0.
@@ -204,7 +194,7 @@ healthy, without waiting for another void. Staged calls discarded by a
 stuck-session re-arm stay counted in the re-arm loss row; if the reseed itself
 keeps staging into stuck audits, the feed degrades after the bounded streak
 under a `joint_reentry_stuck_degraded` gap. Call counts stay exact throughout.
-Rerun the capture or narrow the scope with `--pid` when coverage matters.
+Rerun the capture when coverage matters; the report names the voided window and the recovered feeds.
 
 Since: improved in 0.7.2; v0.7.1 never resumed after a void. Planned fix:
 further coverage work in 0.8.x.
@@ -214,8 +204,8 @@ further coverage work in 0.8.x.
 
 Observer memory still grows slowly with process churn, even though exited
 callers fold into per-module `departed_use` aggregates. The growth rate
-depends on the host and workload. For long busy captures, bound the
-duration or narrow the scope.
+depends on the host and workload. The growth shows in the observer's
+peak memory.
 
 Since: v0.7.1 behaves the same. Planned fix: 0.8.0.
 
@@ -225,10 +215,10 @@ Since: v0.7.1 behaves the same. Planned fix: 0.8.0.
 On a host that starts many processes per second, a provider that a
 running program loads after the capture started can attach late, or not
 at all in a short capture. The calls before it attaches are not counted,
-and the report names them. Use `--prearm-module PATH`, `run`, or a
-narrower scope.
+and the report names them. Use `--prearm-module PATH`
+when first-use coverage matters.
 
-Since: v0.7.0. Planned fix: a later release (currently planned: 0.8.0).
+Since: v0.7.0. Planned fix: 0.8.0.
 
 <a id="ki-18"></a>
 ### KI-18: A key row can be lost when a process exits mid-call
@@ -257,7 +247,7 @@ to the wrong generation. Refusal marks no longer carry over: since
 cannot contradict its successor's filings. Also since 0.7.2, gap
 counting (a newcomer's gap closes at its exit, prune or finish sweep)
 never reuses an id whose generation still has a committed carried
-row.
+row. Separately, when a gone member's pid is reused, a queue-full consumed refresh can be filed as unfinished instead of the dropped-work row; the run still reads PARTIAL with a named row.
 
 Since: the pid-only match behaves the same in v0.7.1; refusal-mark
 pruning and carried-row id holding are new in 0.7.2. Planned fix: 0.8.0
@@ -295,39 +285,23 @@ Since: new with `--provider-info` in v0.7.2. Planned fix: 0.8.0.
 With default flags, other modules can take attach slots before Chromium's
 own provider is discovered, and a browser started with no delay can make
 its first calls before the observer is ready. The browser's signatures are
-then not counted; the report shows the refusals. Narrow the capture with
-`--module`.
+then not counted; the report shows the refusals.
 
 Since: v0.7.0 behaves the same. Planned fix: 0.8.0.
 
 <a id="ki-25"></a>
-### KI-25: a no-module Firefox run sometimes reports a first-use gap for an exited child
+### KI-25: A no-module Firefox run sometimes reports a first-use gap for an exited child
 
-On hosts with heavy short-lived-process churn (measured on Fedora),
-the FF-NOMOD cell intermittently fails while its asserted property
-still holds: zero function rows, zero attached probes. A browser
-child stopped at its first exec map exits before the observer proves
-its stopping file, so intake files a conservative first-use skip
-record — a mid-flight discovery subject or a learned provider file —
-that the structural skip check refuses (`src/discovery/member_stop.rs`
-intake, the unproven-resume arm). Pre-existing: v0.7.1 fails the same
-way through the same arm. The 0.8.0 fix skips the row when the stopped
-file sits outside the narrowed capture selection.
+A Firefox `run` with no PKCS#11 module sometimes reports a first-use gap for a browser child that exited before the observer finished checking its files. No provider calls are missed; the function rows stay empty as expected. The report carries the gap row for the exited child.
+
+Since: v0.7.1 behaves the same. Planned fix: 0.8.0.
 
 <a id="ki-26"></a>
-### KI-26: a no-delay Chromium run sometimes reports an unreadable post-scan
+### KI-26: A no-delay Chromium run sometimes reports an unreadable post-scan
 
-The CR-RUN-NODELAY cell intermittently fails with its signs exact: a
-discovery post-scan of a Chromium child intermittently reports its
-memory unreadable (the typed `scan_unavailable` reason), and the
-observer honestly files a loud `scan_unavailable` gap the run cells
-do not allowlist (`src/discovery/scan.rs` mem-open class). Measured 1
-of 6 on Fedora; the owed signs were fully observed. Whether the
-unreadable child had exited is not recorded, and per-view reasons
-merge first-wins, so no typed row can yet prove the exact reason set:
-there is no typed row until v0.8.0 records victim exit and reason
-multiplicity for unreadable scans, and the cell stays strict (any
-failure is red).
+A Chromium `run` started with no delay sometimes reports a `scan_unavailable` gap when a child process's memory cannot be read during discovery. The child may have exited. The report carries the gap row; counts for examined processes stay exact.
+
+Since: found in v0.7.2 testing. Planned fix: 0.8.0.
 
 <a id="ki-27"></a>
 ### KI-27: A folded key operation can lose its provider/application join
@@ -371,10 +345,8 @@ A `run` capture can show zero calls when its provider file is replaced
 or touched while the observer attaches: the file-changed retry stages
 an identity the next scan has already moved past, so the file is
 rejected as changed and the provider never attaches. (Measured shape:
-continuous replacement during attach.) Zero-call outcomes
-occurred on v0.7.1 as well: 16 of 60 attached there against 31 of 60 on
-the measured v0.7.2 tip (same session, N=60 per arm), with longer stop
-holds at the tip.
+continuous replacement during attach.) v0.7.2 attached in 31 of 60 runs
+against 16 of 60 for v0.7.1, but pauses the program longer.
 
 Since: v0.7.1 behaves the same or worse. Planned fix: 0.8.0.
 
@@ -388,7 +360,7 @@ that execs while the observer collects its evidence is retired and
 re-minted for the same program image, so one child folds as two caller
 identities. The split usually shows beside the gap `exec successor minted without a held predecessor`.
 
-Since: seen since 11-18. Planned fix: 0.8.0.
+Since: new with the departed-caller fold in v0.7.2. Planned fix: 0.8.0.
 
 <a id="ki-33"></a>
 ### KI-33: `profile`/`trace` under `--cgroup` can show lossy observation gaps
@@ -398,7 +370,7 @@ their calls are missed; on `trace --cgroup`, observation can read
 lossy or unknown. The gap class is named but the missed calls are not
 counted.
 
-Since: reported against the 0.7.2 candidate. Planned fix: 0.8.0.
+Since: found in v0.7.2 testing. Planned fix: 0.8.0.
 
 <a id="ki-34"></a>
 ### KI-34: A clean process exit can leave a counted discovery truncation
@@ -407,7 +379,7 @@ After a process exits, a benign provider-free exit looks the same as a
 sparse-provider exit with the same metadata, so the report always
 carries a counted truncation for the exit instead of settling it clean.
 
-Since: reported against the 0.7.2 candidate. Planned fix: 0.8.0.
+Since: found in v0.7.2 testing. Planned fix: 0.8.0.
 
 <a id="ki-35"></a>
 ### KI-35: Firefox without a PKCS#11 module can read PARTIAL under `run`
@@ -441,6 +413,165 @@ changed — not only the folded one. Read the module's `departed_use`
 rows to see which callers actually folded.
 
 Since: new with the departed-caller fold in v0.7.2. Planned fix: 0.8.0.
+
+<a id="ki-38"></a>
+### KI-38: A cgroup capture reads PARTIAL when a process in the cgroup forks
+
+When a process in a watched cgroup forks after the capture started,
+the report reads PARTIAL with `pid_descendant_gaps` counting one gap
+per new process (`pid_descendant_gaps_admitted` shows how many of
+them were then followed). Calls the new process makes through
+providers that were already attached are still counted, and the
+totals stay exact. The gap says only that the observer cannot prove
+the new process used no other provider before it was first examined.
+This applies to `profile` and to `profile --mode metrics`; metrics
+reports show the gap since 0.7.2.
+
+Since: profile behaves the same in v0.7.1; metrics did not show the gap there. Planned fix: 0.8.0.
+
+<a id="ki-39"></a>
+### KI-39: An `inventory --system` run can end PARTIAL when processes exit before discovery finishes
+
+A short `inventory --system` capture can read PARTIAL when processes exit before the observer's first examination reaches them: the observer files a named short-lived-process gap counting the missed processes and the capture continues. Counts for examined processes stay exact.
+
+Other `--system` PARTIAL rows lose no calls either: non-ELF mappings, the unused p11-kit closure library, and providers loaded after their hooks were attached are each named in the report, and none of them can hide calls.
+
+Since: v0.7.1 behaves the same. Planned fix: 0.8.0.
+
+<a id="ki-40"></a>
+### KI-40: Pin-omission checks do uncharged work that grows with the capture
+
+After a pin-omission gap, the check that re-proves healed windows walks every open window on each commit, and that work is not charged to the capture work budget. The work is in-memory only; on long churn captures it can delay the run without tripping the budget. The run's elapsed time shows the delay; the budget counters stay exact.
+
+Since: new in v0.7.2. Planned fix: 0.7.3.
+
+<a id="ki-41"></a>
+### KI-41: On kernels without time namespaces, loader reuse and native per-caller binding are refused
+
+On kernels built without time namespaces (`CONFIG_TIME_NS` off), freed loader-arm slots are not reused, so v0.7.1's limit of 256 arms per capture still applies there. Every first live per-caller binding is refused as `clocks_incomparable`; v0.7.1 bound those callers.
+
+Since: the binding refusal is new in v0.7.2. Planned fix: 0.8.0.
+
+<a id="ki-42"></a>
+### KI-42: A deferred loader re-arm that loses its generation files a permanent PARTIAL row
+
+When a deferred loader re-arm loses its process generation before the retry lands, the observer files the permanent `no unique attached loader context` PARTIAL row instead of retrying. The row is named; the run stays PARTIAL with exact counts for what was observed.
+
+Since: new in v0.7.2. Planned fix: 0.8.0.
+
+<a id="ki-43"></a>
+### KI-43: A process whose first scan is refused for changed mappings is never rescanned
+
+In a live `--cgroup` or `--system` capture, when the first scan of a newly seen process is refused because its mappings changed during acquisition and the process is assigned an internal slot number previously used for a process whose scan found provider modules, p11scope does not rescan it, so its PKCS#11 provider stays unattached and its calls are missed unless another process keeps the same provider file attached. The run reads PARTIAL: the report shows `1 discovery step unavailable` and `discovery retries: 1`, but no retry happens. Inventory and collected modes do not reuse the slot and are unaffected.
+
+Since: 0.1.0 behaves the same. Planned fix: 0.7.3.
+
+<a id="ki-44"></a>
+### KI-44: A late process that reuses a freed slot is missing from the late-arrival count
+
+In a live `--cgroup` capture, a process that joins the cgroup after the capture starts is not counted in `pid_descendant_gaps_admitted` (rendered `seen after start`) when it reuses an internal slot freed by a process that exited. The run still reads PARTIAL in every case tested (64 of 64 live runs) because other gap causes are present, but the count of late arrivals in the report can be too low (often 0).
+
+Since: 0.2.0 behaves the same. Planned fix: 0.7.3.
+
+<a id="ki-45"></a>
+### KI-45: `metrics --system` and `metrics --cgroup` read PARTIAL on a busy host
+
+On a busy host, a `profile --mode metrics --system` capture and a `--cgroup` capture that miss short-lived processes read PARTIAL with the `metrics short-lived scope` gap. Providers loaded only by those missed processes are never attached in metrics mode, because metrics never runs file learning. Counts for examined processes stay exact.
+
+Since: new in v0.7.2; v0.7.1 read COMPLETE. Planned fix: 0.8.0.
+
+<a id="ki-46"></a>
+### KI-46: The prearm witness can keep its verdict and withhold the proof under heavy host load
+
+Under heavy host load, rarely (about 1-3 runs in 100 in our loaded tests; v0.7.1 behaves the same) the prearm witness keeps its verdict and withholds the proof that no windows went unobserved for a run; call counts are still exact and the run is not reported as proven.
+
+Since: v0.7.1 behaves the same. Planned fix: 0.7.3 (the report will name why the proof was withheld).
+
+<a id="ki-47"></a>
+### KI-47: A burst of short-lived processes on a busy host reads PARTIAL with exact counts
+
+On a busy machine, a burst of short-lived processes started by other programs during a `--system` capture is reported as gaps for those processes; the calls that were observed are counted exactly and nothing is lost; the report marks the capture as partial and says so.
+
+Since: v0.7.1 behaves the same but did not publish the count. Planned fix: 0.7.3.
+
+### Retired-owner omission gap in multi-view runs
+
+An omitted pinless row whose owner view already retired files a
+conservative `lost its comparable pin` gap while any view is alive:
+retirement drops the raw view link, so the live check cannot tell a
+dead owner's rows from a live view's unattributed rows and discloses
+the uncertainty. Noise only, never misattribution. When capture end
+proves the omission transient — the same file re-pinned with the
+identical opened identity and no per-module loss moved — the gap
+settles to a `transient_pin_omission` proof note instead; without that
+proof the conservative gap stands as before.
+
+### Operation-length key sizes are experimental and need the full feature build
+
+`--key-sizes` (with `--key-operations`) infers key sizes from
+operation lengths. Length capture loads only in the full feature build (the minimal build
+omits the length programs); when the sizes start fails — for
+example a length program the verifier refuses — the journal retries
+without sizes behind a `key sizes unavailable` gap and key rows
+continue without operation-length sizes. The flag is experimental.
+A live `inventory --pid --capture native --key-operations --key-sizes --verbose` capture over a sentinel-guarded sign+verify workload (pure
+repeated 64-byte `K3YS1Z3CANARY!` guards around the S length cell and
+the V buffers, marked message inputs) found the marker in none of the
+JSON report, the event log, the verbose observer log or any of the 66
+dumpable BPF maps owned by the observer (`bpftool -j` raw-cell scan
+of a snapshot after the workload, including `EVIDENCE_START`), while
+both RSA-2048 sizes published from `sign_output`/`verify_input`
+evidence. The `EVENTS`/`DISCOVERY`/`INFO` ringbufs are not
+bpftool-dumpable and are covered via the scanned outputs they drain
+into; the task-storage identity maps are undumpable by bpftool; they
+hold minted identity and epoch words only (no byte buffers). The
+`CGROUP_FILTER` cgroup_array map answers per-cell lookup refusals
+instead of values; the cell verifies the exact refusal shape, counts
+the refusals (2 per run, one per filter bank) and admits them only on
+`cgroup_array`, scans the keys, and checks every decoded row against
+the map's `bytes_key`/`bytes_value` widths. Positive controls on
+every scanner (an injected marker copy each must find, hex-encoded
+for the map-cell path) and the mirrored size verdict keep the cell
+non-vacuous; the committed cell is
+`privileged_inventory_pid_key_sizes_canary_no_payload_leak`.
+Live coverage is the S and V protocols on LP64; the remaining nine
+endpoints ride the same adapters with exact read-set twins at the
+host seam, and ia32 live lanes stay future work.
+
+### ECDSA signature lengths publish the size class, never the curve
+
+A 64-octet ECDSA signature is P-256, secp256k1 or brainpoolP256r1
+(96-octet likewise P-384/brainpoolP384r1), so a length alone never
+names a curve: unestablished EC rows read `EC 256-bit class`
+(`ec_class` in JSON) and the curve name appears only beside an
+established curve. Endpoints whose aliased names disagree on the
+length shape keep the base pair and read `no length evidence`.
+
+### Established key metadata can miss a repeated attribute past the eighth slot
+
+Key metadata promotes a successful creation call's own observed
+template cells to established facts. The observer retains only the
+first eight template attributes, so a kind that repeats with a
+different value after the eighth slot is invisible: on a provider
+that honors the last occurrence, the promoted value is the earlier
+one, not the effective one. Repeats inside the retained window flag
+a conflict and never promote, and unseen fields on truncated
+templates otherwise stay unknown with the named truncation reason.
+A later `C_GetAttributeValue` read surfaces the disagreement as a
+conflict rather than leaving the stale value established.
+
+### Backgrounded observer ignores an early SIGINT
+
+- What the user sees: an observer started in the background (`&`) inherits
+  SIGINT ignored, so a SIGINT landing before its handler is installed is
+  lost silently and the run continues until `--duration` ends instead of
+  exiting promptly; without `--duration` it waits for a provider until
+  one arrives. Present in earlier releases; 0.7.2 narrows the window to
+  process start through argument parsing and the pre-install checks.
+- Kernels/conditions: backgrounded launches without a terminal.
+- Disclosure: this row.
+- Workaround: stop it with SIGTERM, or send SIGINT again.
+- Planned: documented limit; no further change planned.
 
 
 ## Known limitations in 0.7.0
@@ -487,18 +618,6 @@ identity`, single-instant edges, and nothing attached. That output is
 honest; folding the undigested record into the same-key digested
 record is planned for a later release.
 
-### Retired-owner omission gap in multi-view runs
-
-An omitted pinless row whose owner view already retired files a
-conservative `lost its comparable pin` gap while any view is alive:
-retirement drops the raw view link, so the live check cannot tell a
-dead owner's rows from a live view's unattributed rows and discloses
-the uncertainty. Noise only, never misattribution. When capture end
-proves the omission transient — the same file re-pinned with the
-identical opened identity and no per-module loss moved — the gap
-settles to a `transient_pin_omission` proof note instead; without that
-proof the conservative gap stands as before.
-
 ### Same-namespace subreapers shown as launcher
 
 Init, the systemd user manager, container inits, pid-namespace
@@ -525,8 +644,8 @@ A `--system` capture on a machine with process churn reports PARTIAL
 with `pid_descendant_gaps` and `{discovery subject, discovery
 unavailable}` skips: that verdict is true (newcomers the observer
 never admitted, or discovery deferred by racing exits), not noise.
-Owned-provider counts stay exact with zero loss counters; exact
-observation needs a quiescent scope. Initial loader arming also
+Owned-provider counts stay exact with zero loss counters; the PARTIAL
+names the unadmitted newcomers. Initial loader arming also
 finishes after the `capturing:` line on `--system` and `--cgroup`
 captures the observer does not own; the report carries that window as
 a counted gap only when the post-ready completion added counting
@@ -592,8 +711,8 @@ of 262144 identities spent)`; the JSON report is PARTIAL with
 `kernel_control.identity_unavailable`,
 `identity_budget_exhausted: true`, and the `newcomer_queue` counts.
 
-Workaround: bound the capture (`--duration`) or split by `--pid` or
-`--cgroup`. Ticket recycling (bank/incarnation reuse) is planned for
+Workaround: bound the capture (`--duration`). Ticket recycling
+(bank/incarnation reuse) is planned for
 a later release. This supersedes the v0.3.0 DR-06 rate wording ("about an hour
 at 5/s") for v0.7.0.
 
@@ -612,8 +731,8 @@ Measured: one run counted 0 of 1,197 calls on the late provider, and
 a scale cell joined 0 of 309,861 calls. Missed calls are shed with
 exact counts and named causes, never silently dropped.
 
-Avoid it with `--prearm-module PATH`, `run`, or a narrower
-`--pid`/`--cgroup` scope. A newcomer-priority scheduling fix is planned
+Avoid it with `--prearm-module PATH`. A newcomer-priority
+scheduling fix is planned
 for a later release.
 
 ### Manifest captures at very large endpoint counts shed calls in v0.7.0 (fixed in v0.7.1)
@@ -664,7 +783,7 @@ exited callers fold into per-module `departed_use` aggregates instead of
 holding their rows open. This stops caller churn itself from filling the
 caller budget, but it does not make observer memory constant. Memory still grows
 slowly on long, busy system-wide captures; the rate depends on the host
-and workload. Bound the duration or narrow the scope for those captures.
+and workload, and shows in the observer's peak memory.
 A tighter bound is planned for 0.8.0.
 
 ### Short-lived processes never scanned
@@ -694,18 +813,10 @@ and files the unavailable-learning gap), caps at 32 learned files per
 capture (named aggregate refusal beyond), and cannot see providers
 only on filesystems invisible to the observer's mount namespace (such
 as a container-private tmpfs): those stay unknown, never guessed.
-Wrap such tools in `sudo p11scope run --user $USER -- <tool>` (or
-pass `--prearm-module PATH`) when first-run coverage matters.
-File learning never runs under `--mode metrics`: outside an owned
-run and without an explicit `--prearm-module`, providers mapped
-only by short-lived processes are never attached there, and a
-metrics capture that loses short-lived processes files the `metrics
-short-lived scope` gap row with its `pid_descendant_gaps` count
-(`PARTIAL`). On a busy host this can make a `--system` run `PARTIAL`
-with exact workload counts. Owned runs may still learn through
-run-tree staging. Capture in profile mode instead, or pass
-`--prearm-module PATH` for each provider file — metrics with a
-prearmed provider counts every short-lived run exactly.
+Pass `--prearm-module PATH` for a known provider file when first-run
+coverage matters.
+In metrics mode, short-lived-process loss reads PARTIAL; see
+[KI-45](#ki-45).
 
 `run` learns the same way from its own tree, without fanotify: the
 observer watches its owned descendants, proves a mapped provider
@@ -851,8 +962,8 @@ unavailable-learning gap, which makes desktop `--system` runs
 `PARTIAL` for learning only: ordinary discovery, call counts and
 attribution are unaffected, and busy desktops are usually `PARTIAL`
 already for process churn. There is no per-filesystem workaround;
-wrapping the tool in `run` or passing `--prearm-module` covers a
-known provider regardless of learning.
+passing `--prearm-module` covers a known provider regardless of
+learning.
 
 ### A PKCS#11 module copied into /dev is not learned
 
@@ -921,8 +1032,9 @@ all three with the `call counts unavailable on this host` reason.
 - Why: the functional host probe cannot link uprobe-multi (`Invalid
   argument`), so admission refuses before capture, output changes or
   workload start.
-- Workaround: capture on a 6.6+ host with usable uprobe-multi, or stay
-  with the scan-only paths below. The historical 5.15/6.1 startup
+- Live capture requires a 6.6+ host with usable uprobe-multi; without
+  it, admission refuses and only the scan-only paths below work. The
+  historical 5.15/6.1 startup
   figures in [Discovery timing](usage.md#discovery-timing-and-optional-offline-discovery)
   predate host admission; current builds refuse before any
   `capturing:` line.
@@ -1050,16 +1162,15 @@ planned for 0.9.
 A short `inventory --system --key-operations` capture without
 `--manifest` can end before the scan seal seats (8 stable passes
 over one provider set) and shows no per-key rows, with a `key
-operations unavailable` gap naming the seal state and the remedies:
-a longer `--duration`, a narrower scope (`--pid` or `--module`), or
-`--manifest manifest.json`. Longer captures and narrowed scopes
-seal and show per-key rows with no flag since v0.7.0, and `--cgroup`
-captures attempt the seal since v0.7.0 (previously it never ran
-there). Broad inventory continues with mechanisms and API results
-either way. Workaround for short runs: build a manifest with the
+operations unavailable` gap naming the seal state.
+Longer captures seal and show per-key rows with no flag since
+v0.7.0, and `--cgroup` captures attempt the seal since v0.7.0
+(previously it never ran there). Broad inventory continues with
+mechanisms and API results either way. A manifest built with the
 offline helper (`p11scope-discover --module <path> -o manifest.json`)
-and pass `--manifest manifest.json`, or capture the process by
-`--pid`.
+and passed as `--manifest manifest.json` lets a short run read per-key
+rows. The gap names the seal state
+when the run ends first.
 
 ### Key operations can still stop recording partway through a long system-wide capture
 
@@ -1092,7 +1203,7 @@ lane continues. The stop gap names the step where the lane stopped
 and why it could not continue. Whether it stops depends on host
 activity. The broad inventory keeps running to the end of the
 window with exact counts and no lost calls. Workaround: rerun the
-capture, or narrow the scope (`--pid`).
+capture. The stop gap names the step and cause.
 
 ### A call caught mid-flight by a tracking interruption can lose its per-key detail
 
@@ -1161,65 +1272,6 @@ stopped because it already continued past 32 interruptions in the
 last 2 minutes. The broad inventory keeps running to the end of the
 window with exact call counts, and detailed-tracking probes stay
 attached until exit.
-
-### Operation-length key sizes are experimental and need the full feature build; the Task 4 canary passed
-
-`--key-sizes` (with `--key-operations`) infers key sizes from
-operation lengths. Length capture loads only in the full feature build (the minimal build
-omits the length programs); when the sizes start fails — for
-example a length program the verifier refuses — the journal retries
-without sizes behind a `key sizes unavailable` gap and key rows
-continue without operation-length sizes. The flag is experimental. The Task 4 privacy canary
-for `--key-sizes` passed on 2026-11-25: the committed cell passed
-1/1 at rev 9bb09cc4e on Fedora kernel 7.3.4-200.fc44 with
-cells=106695, after 1/1 at 16e255cb9 on the same kernel and 3/3 at
-0c39778f3 on kernel 7.2.9.
-A live `inventory --pid --capture native --key-operations --key-sizes
---verbose` capture over a sentinel-guarded sign+verify workload (pure
-repeated 64-byte `K3YS1Z3CANARY!` guards around the S length cell and
-the V buffers, marked message inputs) found the marker in none of the
-JSON report, the event log, the verbose observer log or any of the 66
-dumpable BPF maps owned by the observer (`bpftool -j` raw-cell scan
-of a snapshot after the workload, including `EVIDENCE_START`), while
-both RSA-2048 sizes published from `sign_output`/`verify_input`
-evidence. The `EVENTS`/`DISCOVERY`/`INFO` ringbufs are not
-bpftool-dumpable and are covered via the scanned outputs they drain
-into; the task-storage identity maps are undumpable by bpftool; they
-hold minted identity and epoch words only (no byte buffers). The
-`CGROUP_FILTER` cgroup_array map answers per-cell lookup refusals
-instead of values; the cell verifies the exact refusal shape, counts
-the refusals (2 per run, one per filter bank) and admits them only on
-`cgroup_array`, scans the keys, and checks every decoded row against
-the map's `bytes_key`/`bytes_value` widths. Positive controls on
-every scanner (an injected marker copy each must find, hex-encoded
-for the map-cell path) and the mirrored size verdict keep the cell
-non-vacuous; the committed cell is
-`privileged_inventory_pid_key_sizes_canary_no_payload_leak`.
-Live coverage is the S and V protocols on LP64; the remaining nine
-endpoints ride the same adapters with exact read-set twins at the
-host seam, and ia32 live lanes stay future work.
-
-### ECDSA signature lengths publish the size class, never the curve
-
-A 64-octet ECDSA signature is P-256, secp256k1 or brainpoolP256r1
-(96-octet likewise P-384/brainpoolP384r1), so a length alone never
-names a curve: unestablished EC rows read `EC 256-bit class`
-(`ec_class` in JSON) and the curve name appears only beside an
-established curve. Endpoints whose aliased names disagree on the
-length shape keep the base pair and read `no length evidence`.
-
-### Established key metadata can miss a repeated attribute past the eighth slot
-
-Key metadata promotes a successful creation call's own observed
-template cells to established facts. The observer retains only the
-first eight template attributes, so a kind that repeats with a
-different value after the eighth slot is invisible: on a provider
-that honors the last occurrence, the promoted value is the earlier
-one, not the effective one. Repeats inside the retained window flag
-a conflict and never promote, and unseen fields on truncated
-templates otherwise stay unknown with the named truncation reason.
-A later `C_GetAttributeValue` read surfaces the disagreement as a
-conflict rather than leaving the stale value established.
 
 ### Calls through the p11-kit proxy can publish no mechanism names
 
@@ -1322,30 +1374,13 @@ wait for the mapping observation) is planned for a later release;
 a gate failure still
 counts.
 
-### Test-only: run_tree does not honor coverage_retired windows yet
-
-`tests/run_tree.rs` (`first_use_window_end`) honors only
-`pre_attach`/`late_discovery` windows: the oracle currently gives
-retirement windows no credit and runs its existing exact-accounting
-classifications unchanged — zero observed calls take the "probe loss"
-arm, a partial miss with a replace witness (a second slot row or a
-failed replacement) that fits the calls before the last re-attach
-takes the "undisclosed miss" arm, and anything else takes the
-"unexplained miss" arm — so a miss inside a `coverage_retired` retire
-window still fails the suite, fail-closed, with nothing masked. An
-individual miss counts as explained only with separate evidence
-placing it inside the relevant provider's window and covering the
-affected call; a post-window or other-record loss fails identically.
-Honoring the window is deferred pending an owner ruling; until it
-lands, existing test behavior stands.
-
 ### System captures past 1024 processes share one deep examination per library set
 
-A `profile`, `metrics` or `trace --system` (or `--cgroup`) capture on
-a host with more than 1024 user processes deep-scans at most 1024 of
-them, one view per exact `.so`-set in rarity order; processes with
-the same libraries share their representative's examination, credited
-only from a complete examination with every shape member proved. The
+A `profile`, `metrics` or `trace --system` capture, and the same in
+`--cgroup` scope, on a host with more than 1024 user processes deep-scans
+at most 1024 of them, one view per exact `.so`-set in rarity order;
+processes with the same libraries share their representative's examination,
+credited only from a complete examination with every shape member proved. The
 capture stays `PARTIAL` and names what it did not examine: the
 coverage line reads `discovery: N processes, M examined in detail
 (limit 1024 total); same-library processes share one examination`,
@@ -1360,8 +1395,8 @@ truncation (only when distinct shapes exceed 1024). The default is
 `RLIMIT_NOFILE` soft limit to the hard limit at startup and holds a
 fixed fd reserve so fanotify/file learning and later attaches never
 hit `EMFILE`; 2048 stays behind `--max-scan-pids` pending a clean
-re-measure. Narrow the scope (`--pid`, `--cgroup`) or pass
-`--max-scan-pids` to cover more.
+re-measure. A larger `--max-scan-pids` value covers more; the coverage line
+and `evidence.deep_scan_selection` name what was not examined.
 
 ### Diagnostics on stderr can be lost silently in three cases
 
@@ -1403,11 +1438,10 @@ capture usually lands a clean run.
 <a name="run-with-many-short-lived-children-can-rarely-miss-seconds-of-calls"></a>
 ### `run` with many short-lived children (fixed in 0.7.2)
 
-Fixed in 0.7.2: `run`, `inventory --cgroup` and `inventory --system`
-captures no longer drop attached providers when processes turn over; the
-turnover shape was not reproduced in 100 of 100 runs on 6.6 and 20 of 20
-on 6.12 and 7.4-rc2 (7.3.1 was not re-run), and loss in that turnover case
-is disclosed with a gap row. Other loss shapes keep their own entries: a
+Fixed in 0.7.2: `run` captures no longer drop attached providers when
+processes turn over; the turnover shape did not occur in 100 runs on 6.6
+and 20 of 20 on 6.12 and 7.4-rc2 (7.3.1 was not re-run), and loss in that
+turnover case is disclosed with a gap row. Other loss shapes keep their own entries: a
 mid-load plan rebuild still loses first calls in its replace window without
 disclosure (see above), and KI-21, KI-22 and KI-36 name further uncounted
 shapes. Before 0.7.2, on several kernels, a `p11scope run` capture with
@@ -1426,24 +1460,6 @@ spends its first pool mint on the 68-slot table, so its second-table
 v3-only calls land on stubs the manifest never recorded and stay
 unattached. Static providers return the same tables whatever the
 order, so their manifests are unchanged.
-
-### Firefox RSA client-certificate rows can be lost
-
-A Firefox run that presents an RSA client certificate can lose those
-per-key rows while call counts stay exact. A fix is planned for 0.8.0.
-
-### Backgrounded observer ignores an early SIGINT
-
-- What the user sees: an observer started in the background (`&`) inherits
-  SIGINT ignored, so a SIGINT landing before its handler is installed is
-  lost silently and the run continues until `--duration` ends instead of
-  exiting promptly; without `--duration` it waits for a provider until
-  one arrives. Present in earlier releases; 0.7.2 narrows the window to
-  process start through argument parsing and the pre-install checks.
-- Kernels/conditions: backgrounded launches without a terminal.
-- Disclosure: this row.
-- Workaround: stop it with SIGTERM, or send SIGINT again.
-- Planned: documented limit; no further change planned.
 
 ## Known limitations in 0.6.0
 
@@ -1516,14 +1532,14 @@ names the source SHA behind each check the release rounds re-measured.
   for the whole run, so the child runs unwatched. Those runs report
   PARTIAL (incomplete) with the named cause "loader BPF delivery
   failure suspected"; no run reports a wrong count. No miss was seen on
-  quiet hosts (0/120 on Fedora).
+  low-load hosts (0/120 on Fedora).
 - A child process can use a provider before it is watched: calls made
   before the watch starts are missed, and the affected watch reads
   `unknown` with reason `use_before_admission`; the JSON also carries a
   `before_semantic_boundary` gap ("physical provider use preceded first
   observed semantic registration") and the late provider's unwatched
-  window. Affected runs read PARTIAL. Hold the child with `run --pause
-  auto` or keep it alive past attach.
+  window. Affected runs read PARTIAL. Workaround: none; the missed
+  calls stay named in the unwatched window.
 - `run` captures the command with its child processes: the child is
   placed in a dedicated cgroup under the observer's own cgroup before
   release, so fork/exec children, `sh -c` and `env` wrappers and
@@ -1563,10 +1579,10 @@ names the source SHA behind each check the release rounds re-measured.
   `multiprocessing` spawn child that loads a provider gets no probes
   and its calls are entirely absent, however long it lives. This is the
   exact-PID scope (discovery sweeps only the named PID and probes bind
-  to that process alone), not a timing race. Capture such workloads
-  with `inventory --system` (or `--cgroup`), which admits short-lived
-  processes, or run the leaf command that loads the provider directly
-  under `run`.
+  to that process alone), not a timing race. Exact `--pid` scope observes
+  only the named process, never descendants. `inventory --system` and
+  cgroup scope include short-lived processes; owned `run` scope includes
+  the started command's tree.
 - Chromium as an owned `run` child needs a short `TMPDIR`. Chromium
   itself aborts (SIGABRT, exit 134) when its
   `$TMPDIR/org.chromium.Chromium.XXXXXX/SingletonSocket` path exceeds
@@ -1647,7 +1663,7 @@ names the source SHA behind each check the release rounds re-measured.
 - `inventory --pid` leaves a one-shot caller's use unattributed: a
   caller that uses a provider and exits between two passes shows no
   edge entries while its calls fold to the module as unattributed
-  use. Use `profile --pid` for one-shot flows (full entry below).
+  use. `profile --pid` binds the same flow per caller (full entry below).
 
 Under a saturating multi-threaded flood (twelve threads spinning PKCS#11
 calls for 5 s, about 190,000 calls/s), the userspace drain can lose ring
@@ -1803,7 +1819,7 @@ observer's admission (and loader arming), it could have mapped, used, and
 unmapped a provider the observer never attached, leaving no trace the
 later scan could find. A capture whose scope forks, or a `--system`
 capture on a machine with any process churn, is therefore inherently
-`PARTIAL` on this axis; exact observation needs a quiescent scope. Loader
+`PARTIAL` on this axis; the PARTIAL names the unadmitted scope. Loader
 hits are different: a load whose record resolves benignly — accepted,
 scan complete, no new provider, no suspicious close — is counted in
 `loader_discovery.benign_hits` and no longer gates exactness. What still
@@ -1860,7 +1876,7 @@ capture into shorter runs to stay under it.
 On 5.15 kernels, a program that starts while the kernel is momentarily busy
 recording it can miss coverage entirely: its later calls are counted but never
 joined to key-operation rows. This loses coverage for that program only; it
-never produces a wrong row. Re-run the capture so the program starts cleanly.
+never produces a wrong row. A second capture starts the program cleanly.
 
 Under `--pid`, only the named process contributes key operations; it stays
 covered when it replaces itself with a new program in place (an exec keeps the
@@ -2282,7 +2298,7 @@ With `--module`, inventory never ends an edge from a missing module:
 the hinted scan does not examine every mapping, so a provider a
 program unloads (`dlclose`) during the capture reads as uncertain
 ("absent from an incomplete scan") instead of ended and "unloaded".
-Run without `--module` to see unloads ended.
+Without `--module`, a complete scan that proves the provider absent ends the edge as unloaded; an incomplete scan still reads uncertain.
 
 ## Planned for later versions
 
@@ -2690,8 +2706,8 @@ The old bounds are measurements, not a product startup SLA.
   naming the probe failure), `observation.retirement: "unsettled"` plus
   the `native capture retirement unsettled` gap, and the stderr detach
   progress lines.
-- Workaround: fewer endpoints (`--module`, narrower scope), or a 6.8+
-  kernel for system scale.
+- Workaround: none; on kernels without uprobe_multi the stop stays
+  correct but slow, and the report names the per-offset fallback.
 - Planned: v0.3.0 only if 5.15 system-scale stop time matters
   (5.15-only reaper, DR-C511-REAPER, gated on the Multi probe failing).
   Otherwise stays a documented correct-but-slow fallback per the
@@ -2748,8 +2764,8 @@ The old bounds are measurements, not a product startup SLA.
   privileged library cells (57/61 on 5.15).
 - Disclosure: the four failing cells; no product gap marks this at
   runtime — this entry is the disclosure.
-- Workaround: qualify 5.15 captures without per-copy or exec-handoff
-  claims, or capture on 6.8+.
+- 5.15 captures qualify without per-copy or exec-handoff claims;
+  those claims are available on 6.8+.
 - Planned: v0.3.0 (diagnose the 5.15-only failures; qualify or bound).
 
 ### 6.6 to 6.9.11 thread-exact pid filter
@@ -2816,9 +2832,7 @@ The old bounds are measurements, not a product startup SLA.
   per-kernel readiness bound, printed up front in every run as
   `CANARY_READY_BOUND_DECLARED kernel=... seconds=...`. No environment
   variable can replace the declared timer.
-- Workaround: keep the workload alive past attach (as in
-  [usage](usage.md#discovery-timing-and-optional-offline-discovery)),
-  while respecting the current Multi capability requirement.
+- Workaround: none; missing real readiness or GO still fails.
 - Planned: parallel program loading stays an optional later speedup,
   not a correctness fix.
 
@@ -2881,7 +2895,8 @@ The old bounds are measurements, not a product startup SLA.
   about 1.06–1.09 s to about 0.61 s on CPUs 8–11 (sweep p95 about
   545 ms to 220 ms, confirm about 475 ms to 345 ms) and from about
   1.06 s to about 0.75 s on CPUs 10,11, with identical output.
-- Workaround: narrow scope (`--pid`, `--module`).
+- Workaround: none; the pass stays over the 1 s target with the
+  stage timings above.
 - Planned: the 1 s route is v0.3.0 kernel-side identity (C7). M1 at 10,000
   and the ≤15%-over-scan gate move to v0.3.0 with it.
 
@@ -2966,7 +2981,7 @@ The old bounds are measurements, not a product startup SLA.
   before). Campaign: Linux 7.0.0-34-generic x86-64, AMD Ryzen AI 9 HX
   PRO 370, 12 CPUs, commit 301dde4 (binary sha256
   cf6dbcb7e8fcddba14ca0b44991420c169307c3384a507f8a7e7cac902ba843f),
-  2026-10-06, quiet host (load gate 4, kind paused),
+  2026-10-06, low-load host (load gate 4, kind paused),
   `scripts/bench-stagea-overhead.sh` defaults (OPS 1,000,000, 6 cells,
   56 valid samples, ABBA within a round with the starting arm alternating
   per round; off-arm drift under 1% on every resolved cell). Reproduce:
@@ -3021,7 +3036,7 @@ The old bounds are measurements, not a product startup SLA.
   40615595c0521271700f1d2ab40f92576c495c639d3eba34de515753cda26196;
   witness-only base c34b4d4 sha256
   30e8db074de4b7df1338fe17a91b3e4ffce435a5e5eda9bf14b27bbda1d10a85),
-  2026-10-08, quiet host (load gates 4/4, kind paused, builds paused),
+  2026-10-08, low-load host (load gates 4/4, kind paused, builds paused),
   `scripts/bench-count-overhead.sh` defaults (5 cells, 250 valid
   samples, ABBA within a round with the starting arm alternating per
   round plus one unobserved sample per round; off-arm drift ≤1.11%;
@@ -3047,7 +3062,7 @@ The old bounds are measurements, not a product startup SLA.
   read as missing, a dead-pid refusal read as refused, and a correct
   no-observer control. The released-code M1/R4 campaign re-ran the same gate:
   PASS, 43 of 43 units valid on the first attempt.
-- Kernels/conditions: candidate binary, quiet host, one 30 s sample per
+- Kernels/conditions: candidate binary, low-load host, one 30 s sample per
   leg (64-process cells; loss and control in the host namespace).
 - Disclosure: campaign receipt; invalid runs are kept with reasons.
 - Workaround: none.
@@ -3060,7 +3075,8 @@ The old bounds are measurements, not a product startup SLA.
   claimed.
 - Kernels/conditions: `--system` at 10,000 processes.
 - Disclosure: stage timings, pass duration, newcomer queue age.
-- Workaround: `--max-scan-pids`, `--module`, narrower scopes.
+- Workaround: none; over-cadence passes still disclose stage
+  timings, pass duration and newcomer queue age.
 - Planned: v0.3.0 (C7 kernel-side identity; M1 at 10,000).
 
 ### Lifetime identity/ticket budget 262,144 (DR-06; 16,384 before v0.7.0)
@@ -3079,7 +3095,7 @@ The old bounds are measurements, not a product startup SLA.
   ticket burn in `--system` Detailed subsets is unmeasured.
 - Disclosure: `evidence.kernel_control` (`identity_budget_exhausted`,
   `identity_unavailable`, `owner_admission_failures`), gaps, `PARTIAL`.
-- Workaround: `--pid` or a narrow `--cgroup`, or split the capture.
+- Workaround: bound the capture (`--duration`).
 - Planned: reusable identity slots are not in 0.6.0; v0.6.0 keeps
   the 16,384 budget with the named gaps above. v0.7.0 widens the budget
   to 262,144 per capture, still never reused; ticket recycling (bank
@@ -3117,7 +3133,7 @@ The old bounds are measurements, not a product startup SLA.
 - Kernels/conditions: all kernels; compounds per-process loader hooks
   (`OneProcess` scope, deep-scanned views only).
 - Disclosure: `discovery_truncated`, `evidence.skipped`, `PARTIAL`.
-- Workaround: narrower scope, longer-lived providers.
+- Workaround: longer-lived providers.
 - Planned: reusable loader contexts are not in 0.6.0; they landed in
   0.7.2 (freed slots recycle under pressure; only 256 simultaneously
   live contexts exhaust the registry).
@@ -3131,7 +3147,8 @@ The old bounds are measurements, not a product startup SLA.
   the measured peak disclosed.
 - Kernels/conditions: all kernels; the stop of a large capture.
 - Disclosure: the incomplete-stop report with the measured peak.
-- Workaround: fewer endpoints (`--module`, narrower scope).
+- Workaround: none; the incomplete-stop report with the measured
+  peak stands.
 - Planned: stays one fixed accounting limit for every `--max-endpoints`
   value.
 
@@ -3142,7 +3159,7 @@ The old bounds are measurements, not a product startup SLA.
   rate-limiting/dedupe). No v0.2.0 rate limit or dedupe is claimed.
 - Kernels/conditions: `--system` scans of large process sets.
 - Disclosure: none yet beyond stage timings; M6 moves to v0.3.0.
-- Workaround: `--module`, narrower scopes.
+- Workaround: none; target-side stall stays unmeasured.
 - Planned: v0.3.0 (C5 R1: measure target-side stall against an unobserved
   control; rate-limit/dedupe if shown).
 
@@ -3194,7 +3211,7 @@ The old bounds are measurements, not a product startup SLA.
   bounded recovery rescan (never two in a row). The ring's high-water
   fill is `P11SCOPE_STAGE_TIMINGS=1` stderr telemetry only (pass lines
   and stop line), not a schema key.
-- Workaround: quiet host, narrower scope.
+- Workaround: none; the loss stays explicit with its demotion rate.
 - Planned: the v0.2.0 numbers landed in the short tier; the 2 MiB
   inventory-only ring (C7 B2) removed the 1,000 exec/s loss. At 3,000
   exec/s and beyond any loss stays explicit, with its demotion rate
@@ -3221,8 +3238,8 @@ The old bounds are measurements, not a product startup SLA.
 - Disclosure: the stderr stop line ends with `hook misses N, eras N,
   instances N`; the `semantic calls unrouted` gap counts `fault_era`
   calls; the Joint gap names `joint_seal_fault_changed_history_loss`.
-- Workaround: a quieter host, or fewer competing CPU-bound jobs during
-  the capture.
+- Workaround: none; the loss stays explicit with its
+  counted misses.
 - Planned: moving the mapping hooks off preemptible trampolines
   (v0.7.0 list).
 
@@ -3294,7 +3311,7 @@ The old bounds are measurements, not a product startup SLA.
 - Kernels/conditions: all native runs with loss.
 - Disclosure: `usage coverage health regression` gap, `native capture
   lifecycle evidence lost` gap, coverage `unknown`/`loss`.
-- Workaround: quiet host, narrower scope.
+- Workaround: none; the loss stays explicit with its demotion rate.
 - Planned: v0.3.0 (measure demotion frequency in 30-min churn; localize per
   provider/scope or accept and document).
 
@@ -3759,8 +3776,8 @@ The old bounds are measurements, not a product startup SLA.
   `observation.native_witnesses` (`rows`/`bound`/`unbound`), the edge's
   `use_before_admission` coverage, and the `used by an unidentified
   caller image` gap. No false join is made: the use stays module-level.
-- Workaround: `profile --pid` for one-shot flows; long-lived callers
-  (alive across at least two passes) for inventory edge counts.
+- Workaround: none; one-shot uses stay folded to the module as
+  unattributed use.
 - Planned: bind PID-scope rows to the retained scope incarnation when the
   kernel pid filter proves the generation, or cache the ticket while the
   caller lives. Either needs a design that keeps pid-reuse safety
@@ -3838,10 +3855,10 @@ a silent drop.
 - Disclosure: the `discovery skipped` line above, which ends with the
   `p11scope-discover` command that observes the provider, and the
   0-probe attach count.
-- Workaround: build a manifest with the offline helper and pass it to
-  the capture: `p11scope-discover --module <path> -o manifest.json`,
-  then `--manifest manifest.json` on the capture command. This supplies
-  validated targets to Detailed captures, inventory's ordinary count plan and
+- A manifest built with the offline helper (`p11scope-discover
+  --module <path> -o manifest.json`) and passed as `--manifest
+  manifest.json` on the capture command supplies validated targets to
+  Detailed captures, inventory's ordinary count plan and
   its optional S1 lane. Count inputs must match a provider mapped in the
   selected scope and pass identity/ABI checks before shared admission; they
   do not grant object or interface-selection authority.
@@ -3913,12 +3930,9 @@ a silent drop.
   load, mainly ones with a statically linked provider.
 - Disclosure: the observation and attribution causes above, in text and
   JSON.
-- Workaround: when the program's tables are complete in its file data,
-  `--module <program>` alone finds and attaches them at start, with no
-  window and with the layout proved. A getter-only manifest is for
-  tables the file scan cannot read, such as ones the program fills in
-  at run time inside its own data; it scans the program object as well,
-  so the two may also be combined.
+- Workaround: none; tables complete in file data attach at start
+  with no window, while tables only a getter can read keep the named
+  getter loss.
 
 ### Default `run` learns short-lived members' tables, names-first
 
@@ -3963,9 +3977,10 @@ a silent drop.
   handling, or per-pass cost bound.
 - Kernels/conditions: all.
 - Disclosure: CLI usage error before any capture.
-- Workaround: `profile`/`trace --cgroup` for counting, `inventory --system`
-  with `--module`, or the k8s entry script's `--pod-uid` (which runs a
-  `--cgroup` capture).
+- Counting comes from `profile`/`trace --cgroup`; module-filtered
+  inventory from `inventory --system` with `--module`; pod-scoped capture
+  from the k8s entry script's `--pod-uid` (which runs a `--cgroup`
+  capture).
 - Planned: v0.3.0 (Task 6 tail with DR-04, before C3; fallback C4).
 
 ### No per-caller cgroup/container/pod attribution (DR-04)
@@ -3976,7 +3991,7 @@ a silent drop.
 - Kernels/conditions: all, including kind/Docker and DaemonSet use.
 - Disclosure: field absent (never guessed); container cells stay exact
   per-capture but unattributed.
-- Workaround: one capture per pod (`k8s-profile-entry --pod-uid`).
+- Workaround: none; inventory output stays node-flat.
 - Planned: v0.3.0 (caller-incarnation attribute from `/proc/<pid>/cgroup`
   at admission, sanitized; pod/container mapping display-only; additive
   inventory-v1 field; kind/Docker cells vs independent ledger).
@@ -3989,8 +4004,8 @@ a silent drop.
   `--cgroup`/`--system` run but read `PARTIAL` with cause `pid_namespace`
   and/or `proc_namespace_mismatch`, and `inventory --system` carries a
   scope-level `pid namespace` gap. Exception: `inventory --cgroup` is
-  refused for a nested observer with `pid-namespace-mismatch`; use
-  `inventory --system`, which proceeds with that scope-level gap. With no
+  refused for a nested observer with `pid-namespace-mismatch`;
+  `inventory --system` proceeds with that scope-level gap. With no
   `/proc` entry for the observer at all, every capture except
   `inventory --system` is refused instead.
   Trace PIDs are initial-ns PIDs; inventory/`--pid` PIDs are the mounted
@@ -4003,9 +4018,9 @@ a silent drop.
 - Disclosure: `pid_namespace` (`observer`, `kernel_pids: initial`,
   `proc_pids`), `gap_classes.observation`, `verdict_detail: concrete_gap`,
   `doctor` PID-namespace row, stderr warning.
-- Workaround: `hostPID: true` on real nodes; run p11scope in the initial
-  PID namespace with its own `/proc`; or capture the target's cgroup
-  (counts stay exact, discovery may miss mid-capture loads).
+- With `hostPID: true` on real nodes the observer runs in the initial
+  PID namespace with its own `/proc`; a capture of the target's cgroup
+  counts exact while discovery may miss mid-capture loads.
 - Planned: v0.3.0 (C5b: startup `NSpid` depth check + host-pid normalization
   or honest refusal; namespace-aware BPF filter; normalize or label PID
   numbering across commands).
@@ -4026,7 +4041,7 @@ a silent drop.
   and every `--system` capture, proceed with the PID-namespace warning as before.
 - Disclosure: the refusal names hostPID/PID visibility; troubleshooting
   doc covers it.
-- Workaround: run with hostPID.
+- Captures without PID visibility require hostPID.
 
 ### Untested cluster shapes (DR-K8S-6, DR-K8S-7)
 
@@ -4038,7 +4053,7 @@ a silent drop.
 - Kernels/conditions: multi-node, CRI-O, cgroupfs-driver, paranoid ≤2
   clusters.
 - Disclosure: `deploy/k8s/README.md` limits; `--command doctor` self-check.
-- Workaround: run `--command doctor` on the target node.
+- Workaround: invoke `--command doctor` on the target node.
 - Planned: v0.3.0 (C3 container cells; vng guest cell for paranoid ≤2).
 
 ## Counting semantics
@@ -4169,7 +4184,7 @@ Release binaries are x86-64 only; AArch64 and cgroup v1 remain outside scope.
   untested.
 - Kernels/conditions: concurrent captures of one target.
 - Disclosure: none yet.
-- Workaround: one capture per target at a time.
+- Workaround: none; concurrent observers stay unaddressed.
 - Planned: v0.3.0 (two-observer cell; document or guard).
 
 ### Helper runs vendor code unsandboxed (DR-64)
@@ -4183,7 +4198,7 @@ Release binaries are x86-64 only; AArch64 and cgroup v1 remain outside scope.
 - Kernels/conditions: all helper runs.
 - Disclosure: usage attested-capture workflow; helper must match the
   provider ABI/libc and never carries capabilities or set-id.
-- Workaround: run the helper as an ordinary user on an isolated host.
+- The helper runs vendor code unsandboxed as an ordinary user.
 - Planned: v0.3.0 owner decision (jail policy; hostile-provider tests if
   pursued).
 

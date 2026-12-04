@@ -42,9 +42,9 @@ report read/diff and genuine `inventory --capture scan` remain usable without
 the live gate. Non-Multi live support may be reconsidered around 0.9.x; no
 release commitment is made.
 
-`--counter-mode counts|timestamps|latency` selects kernel aggregation for
-`profile` or `run` with `--mode metrics` on eligible LP64 hosts, subject to
-mode-specific load and memory limits. Latency banks grow with the host possible-CPU count
+`--counter-mode counts|timestamps|latency` selects kernel aggregation for `profile`
+with `--mode metrics` and for `run` with `--mode metrics` on eligible LP64 hosts,
+subject to mode-specific load and memory limits. Latency banks grow with the host possible-CPU count
 and refuse with `counter-memory-limit` past the per-capture kernel-map
 memory cap on hosts with many CPUs. Omit `--counter-mode` to keep
 existing metrics behavior. `--select-endpoint <FUNCTION>` beside
@@ -938,15 +938,15 @@ learning being unavailable (no fanotify privilege) is a named gap,
 never a failed capture. Set `P11SCOPE_DISABLE_FILE_LEARNING=1` to turn
 learning off (also a named gap); see
 [Environment (`P11SCOPE_*`)](#environment-p11scope_).
-File learning does not run under `--mode metrics`: without an
-explicit `--prearm-module`, a metrics capture never attaches
-providers mapped only by short-lived processes that exit before any
-scan examines them. A metrics capture that loses
-short-lived processes reads `PARTIAL`, never silently complete,
-with the `pid_descendant_gaps` cause, plus the
-`metrics short-lived scope` gap row when any gap went
-never-observed (all-admitted captures file no row: every mapper
-was scanned). For short-lived providers under `--system`,
+File learning does not run under `--mode metrics`: without an explicit
+`--prearm-module`, a metrics capture never attaches providers mapped
+only by short-lived processes that exit before any scan examines them.
+A metrics capture that loses short-lived processes reads `PARTIAL`,
+never silently complete, with the `pid_descendant_gaps` cause, plus
+the `metrics short-lived scope` gap row when any gap went
+never-observed (all-admitted captures file no row: every admitted
+process was scanned at admission; its pre-admission life stays
+unobserved (PARTIAL)). For short-lived providers under `--system`,
 capture in profile mode instead, or pass `--prearm-module PATH` for
 each provider file so metrics watches it from before it loads.
 Any admission after the initial sweep, and any unmatched leader exit, keeps
@@ -954,7 +954,7 @@ the observation lossy by design: the process could have used an unattached
 provider before admission left no trace (see the
 [known limitations](known-limitations.md)). A forking workload,
 or a `--system` capture with ambient process churn, therefore reports exact
-counts with `PARTIAL` observation; only a quiescent scope can be exact.
+counts with `PARTIAL` observation; the PARTIAL names the unadmitted processes.
 `p11scope doctor` needs no scope flags for a system capture: its host
 program preflight already covers the whole-machine lane.
 `--duration` (bare
@@ -1464,9 +1464,9 @@ Limits that matter in pods:
   in a PID namespace (kind, k3d, sysbox) they differ, and p11scope says so:
   `profile --pid` is refused with `pid-namespace-mismatch:`, every report
   carries `pid_namespace` with the `pid_namespace` observation cause (lossy,
-  `concrete_gap`), and `doctor` reports `PID scope unavailable`. Use
-  `--cgroup` (the entry script's `--pod-uid`), whose counts stay exact there;
-  see [PID namespaces](#pid-namespaces).
+  `concrete_gap`), and `doctor` reports `PID scope unavailable`.
+  `--cgroup` counts (the entry script's `--pod-uid`) stay exact inside
+  a PID namespace; see [PID namespaces](#pid-namespaces).
 - `inventory` usage is counted per edge since v0.3.0: the native lane
   records which caller image used which module and how many entries it
   observed (a saturating lower bound at pass resolution, never per
@@ -1610,9 +1610,9 @@ Limits that matter in pods:
   says plainly that calls into excluded files were not observed. To leave
   the proxy layer out entirely and spend its slots on the backends, pass
   `--exclude-module libp11-kit.so.0`.
-- `--select-endpoint <FUNCTION>` — `profile` or `run` with `--mode metrics`
-  and `--counter-mode` only: name one endpoint function (for example
-  `C_Sign`) for full detail while aggregate counters continue. The name
+- `--select-endpoint <FUNCTION>` — `profile` with `--mode metrics` and `--counter-mode`,
+  and `run` with `--mode metrics` and `--counter-mode`, only: name one endpoint
+  function (for example `C_Sign`) for full detail while aggregate counters continue. The name
   resolves against the live broad plan: zero matches refuse as unknown,
   two or more refuse as ambiguous (narrow providers with `--module`),
   never first-match. Only `--pid` and owned-`run` scopes resolve to one
@@ -2364,8 +2364,8 @@ Limits that matter in pods:
   before capture starts, or refuses with
   `--identity-backend kernel: kernel identity is unavailable: <reason>`
   (exit 1, before any capture output is created). An explicit value under
-  `--pid` or `--cgroup` is a usage error; the implicit default there
-  loads nothing and emits no `observation.identity` field. The document
+  `--pid` is a usage error, and the same holds under `--cgroup`; the implicit
+  default there loads nothing and emits no `observation.identity` field. The document
   discloses the choice in `observation.identity` (`backend`
   `userspace` or `kernel`, plus a finite `fallback` reason or null).
 
@@ -3008,10 +3008,10 @@ availability, never honesty. Then p11scope:
   its own `/proc`, `warn` otherwise, and `FAIL` (exit 1, tier below T4,
   `PID scope unavailable` on the verdict line) when `--pid` was requested.
 
-To capture by PID from a nested environment, run p11scope in the real host's
-initial PID namespace with its own `/proc` instead (`nsenter` needs `-p`
-with `-m`, `unshare --pid` needs `--mount-proc`), or capture the target's
-cgroup. `scripts/matrix/verify-pidns.sh` reproduces all of this without kind:
+Capturing by PID from a nested environment requires the real host's
+initial PID namespace with its own `/proc` (`nsenter` needs `-p`
+with `-m`, `unshare --pid` needs `--mount-proc`).
+`scripts/matrix/verify-pidns.sh` reproduces all of this without kind:
 `unshare --pid --fork --mount-proc` for a nested observer, and
 `unshare --mount` with a foreign `/proc` for the stale-`/proc` case.
 
@@ -3240,7 +3240,7 @@ Kernel-side capture state has its own fixed limits, all disclosed in
   in-flight calls. Each refusal is counted in
   `evidence.kernel_control.identity_unavailable`, and
   `identity_budget_exhausted` reads `true`. For long captures of busy
-  hosts, prefer `--pid` or a narrow `--cgroup`, or split the capture.
+  hosts, bound the capture (`--duration`).
 - **Concurrent owners.** At most 16,448 threads can hold an in-flight call
   record at once; an admission beyond that is refused and counted
   (`start_insert_failures`, `kernel_control.owner_admission_failures`).

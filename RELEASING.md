@@ -84,6 +84,7 @@ describing an old CI run as an exact-new-commit result.
 
   ```sh
   git grep -n 'TODO[(]release)'   # must print nothing
+  git grep -n 'TODO[(]delta)' -- docs CHANGELOG.md   # must print nothing
   git grep -n 'TBD-MEASURED\|TBD-QUALIFIED' -- docs CHANGELOG.md   # must print nothing
   ```
 

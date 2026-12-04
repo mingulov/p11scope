@@ -197,8 +197,8 @@ every native inventory mode including under `--key-operations`,
   GREEN eba746421, script 2d37b0e28): creation-template new-site keys
   behind the PROPOSED v3 R2 amendment + section version 6. §6 ports
   it onto the v0.8.0 base with the §3 source labels.
-- `tmp/controller/later-batch.md` "v0.8.0 key metadata" and
-  `tmp/controller/v080-tasks.md` D2–D6: D2 (family), D3 (size class),
+- Workspace controller tasks `later-batch.md` "v0.8.0 key metadata" and
+  `v080-tasks.md` D2–D6: D2 (family), D3 (size class),
   D4 (creation-template) are this design; D5 stays PLAN (not here);
   D6 (rows without a manifest) is an interface dependency, §7.4.
 - Keyrows design FINAL 4cca0dd88 (`task/v080-design-keyrows`): rows

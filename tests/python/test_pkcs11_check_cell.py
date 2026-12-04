@@ -730,6 +730,122 @@ class TerminalVerdictTests(unittest.TestCase):
         self.assertIn("pause_partial", detail)
         self.assertIn("dropped", detail)
 
+    def test_inconsistent_status_open_calls_settlement_fail(self):
+        # The terminal record beyond the cause lists is recomputed
+        # too: a wrong per-class status, open_calls, or settlement
+        # each fail naming the field, even with coherent causes.
+        cases = [
+            ("status",
+             lambda ev: ev["gap_classes"]["observation"].update(
+                 status="exact"),
+             "gap_classes.observation.status"),
+            ("open_calls",
+             lambda ev: ev["gap_classes"].update(open_calls=99),
+             "gap_classes.open_calls"),
+            ("settlement",
+             lambda ev: ev["gap_classes"].update(settlement="unproven"),
+             "gap_classes.settlement"),
+        ]
+        for label, mutate, want in cases:
+            with self.subTest(field=label):
+                observed = {"evidence": pinned_evidence("smoke", "b")}
+                mutate(observed["evidence"])
+                ok, detail = _COMPARE.terminal_verdict_check(
+                    observed, "smoke", "b")
+                self.assertFalse(ok, detail)
+                self.assertIn(want, detail)
+
+    def test_missing_checker_fails_closed(self):
+        # Fail-closed import: when the canonical checker cannot load,
+        # the terminal verdict refuses naming the outage instead of
+        # passing blind.
+        saved, saved_err = _COMPARE._EVIDENCE, _COMPARE._EVIDENCE_LOAD_ERROR
+        self.addCleanup(setattr, _COMPARE, "_EVIDENCE", saved)
+        self.addCleanup(setattr, _COMPARE, "_EVIDENCE_LOAD_ERROR", saved_err)
+        _COMPARE._EVIDENCE = None
+        _COMPARE._EVIDENCE_LOAD_ERROR = AssertionError("broken for test")
+        observed = {"evidence": pinned_evidence("smoke", "b")}
+        ok, detail = _COMPARE.terminal_verdict_check(
+            observed, "smoke", "b")
+        self.assertFalse(ok, detail)
+        self.assertIn("cause recompute unavailable", detail)
+
+    def test_malformed_counters_refuse_recompute(self):
+        # Fail-closed recompute: a malformed typed counter refuses
+        # naming the refusal instead of passing blind. One case per
+        # exception shape the mirror raises (TypeError, KeyError,
+        # AssertionError from require).
+        cases = [
+            ("non-integer counter",
+             lambda ev: ev.update(pause_partial="x")),
+            ("missing counter block",
+             lambda ev: ev.pop("scheduling")),
+            ("non-bool sink flag",
+             lambda ev: ev["gap_classes"].update(
+                 stdout_data_sink="yes")),
+        ]
+        for label, mutate in cases:
+            with self.subTest(shape=label):
+                observed = {"evidence": pinned_evidence("smoke", "b")}
+                mutate(observed["evidence"])
+                ok, detail = _COMPARE.terminal_verdict_check(
+                    observed, "smoke", "b")
+                self.assertFalse(ok, detail)
+                self.assertIn("cause recompute refused", detail)
+
+    def test_broken_checker_install_fails_closed_end_to_end(self):
+        # The loader chain through the real entry point: a compare
+        # script whose sibling check-capture-evidence.py is missing
+        # fails its terminal rows naming the outage (rc 1, not a
+        # traceback rc 2).
+        with tempfile.TemporaryDirectory() as tmp:
+            staged = Path(tmp) / "pkcs11_check_cell_compare.py"
+            staged.write_text(HELPER.read_text(encoding="utf-8"),
+                              encoding="utf-8")
+            tmp = Path(tmp)
+            write_results(tmp / "results-a.json", base_units())
+            write_results(tmp / "results-b.json", base_units())
+            write_results(tmp / "results-c.json", base_units())
+            entries = [{"fn": "C_GetSlotList", "rv": 0}] * 3
+            for name in ("report-a.jsonl", "report-b.jsonl",
+                         "report-c.jsonl"):
+                record = teardown_trace_record(
+                    "testcases/test_slot.py::test_x", entries)
+                (tmp / name).write_text(json.dumps(record) + "\n",
+                                        encoding="utf-8")
+            rv = "0x0000000000000000"
+            rows = [function_row(["C_GetSlotList"], 3, {rv: 3})]
+            for leg, name in (("b", "observed-b.json"),
+                              ("c", "observed-c.json")):
+                observed = {
+                    "schema": "p11scope/observed-profile/v3",
+                    "functions": rows,
+                    "evidence": pinned_evidence("smoke", leg),
+                }
+                (tmp / name).write_text(json.dumps(observed),
+                                        encoding="utf-8")
+            result = subprocess.run(
+                [sys.executable, "-I", str(staged), "--mode", "smoke",
+                 "--results-a", str(tmp / "results-a.json"),
+                 "--report-a", str(tmp / "report-a.jsonl"),
+                 "--exit-a", "0", "--wall-a", "1.0",
+                 "--results-b", str(tmp / "results-b.json"),
+                 "--report-b", str(tmp / "report-b.jsonl"),
+                 "--exit-b", "0", "--wall-b", "1.0",
+                 "--observed-b", str(tmp / "observed-b.json"),
+                 "--results-c", str(tmp / "results-c.json"),
+                 "--report-c", str(tmp / "report-c.jsonl"),
+                 "--exit-c", "0", "--wall-c", "1.0",
+                 "--observed-c", str(tmp / "observed-c.json"),
+                 "--floor", "1.0",
+                 "--out-results", str(tmp / "results.jsonl"),
+                 "--out-summary", str(tmp / "summary.txt")],
+                capture_output=True, text=True, timeout=60)
+            self.assertEqual(result.returncode, 1,
+                             result.stdout + result.stderr)
+            details = (tmp / "results.jsonl").read_text(encoding="utf-8")
+            self.assertIn("cause recompute unavailable", details)
+
     def test_silently_healed_counter_fails(self):
         # A required cause healed at the counter level (counter quiet
         # AND cause gone, completeness still PARTIAL) fails naming the

@@ -907,64 +907,6 @@ fn escape_target(value: &str) -> String {
         .replace('\r', "\\r")
 }
 
-/// Unescape a Rust string literal body (no surrounding quotes). Handles
-/// the common escapes; anything else passes through byte-identical (so
-/// keyword checks stay conservative rather than crashing).
-fn unescape_literal(body: &str) -> String {
-    let mut out = String::with_capacity(body.len());
-    let mut chars = body.chars().peekable();
-    while let Some(char) = chars.next() {
-        if char != '\\' {
-            out.push(char);
-            continue;
-        }
-        match chars.next() {
-            Some('n') => out.push('\n'),
-            Some('r') => out.push('\r'),
-            Some('t') => out.push('\t'),
-            Some('\\') => out.push('\\'),
-            Some('"') => out.push('"'),
-            Some('0') => out.push('\0'),
-            Some('\'') => out.push('\''),
-            Some('x') => {
-                let hex: String = chars.by_ref().take(2).collect();
-                if hex.len() == 2 {
-                    if let Ok(byte) = u8::from_str_radix(&hex, 16) {
-                        out.push(byte as char);
-                        continue;
-                    }
-                }
-                out.push_str("\\x");
-                out.push_str(&hex);
-            }
-            Some('u') => {
-                // `\{...}` already consumed the `u`; put it back for matching.
-                let rest: String = chars.clone().collect();
-                if let Some(end) = rest.find('}') {
-                    if rest.starts_with('{') {
-                        if let Ok(code) = u32::from_str_radix(&rest[1..end], 16) {
-                            if let Some(parsed) = char::from_u32(code) {
-                                out.push(parsed);
-                                for _ in 0..=end {
-                                    chars.next();
-                                }
-                                continue;
-                            }
-                        }
-                    }
-                }
-                out.push_str("\\u");
-            }
-            Some(other) => {
-                out.push('\\');
-                out.push(other);
-            }
-            None => out.push('\\'),
-        }
-    }
-    out
-}
-
 struct ReaderFind {
     out: Vec<(usize, &'static str, String)>,
     in_attr: bool,

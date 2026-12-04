@@ -171,11 +171,22 @@ fn layers_attributes_test_world_path_modules() {
     // `renamed_tests.rs` compiles only under `cfg(test)`, as `tests_mod`:
     // attribution must union the test world, or the file falls back to
     // the layout top `renamed_tests` and fails as an unknown module.
+    // The known-module set unions too: `mid` names the test-only
+    // terminal module `tests_mod::sub` (its own child row), which a
+    // production-only set would truncate to `tests_mod` and drop as
+    // non-upward.
     let root = stage_fixture("layers_testworld");
     let table = layers::load_table(&root.join("layers.toml")).unwrap();
     let edges = layers::upward_edges(&root.join("src"), &table).unwrap();
-    assert_eq!(edges.len(), 1, "expected one edge group, got {edges:?}");
+    assert_eq!(edges.len(), 2, "expected two edge groups, got {edges:?}");
     let edge = &edges[0];
+    assert_eq!(edge.from_module, "mid", "{edge:?}");
+    assert_eq!(edge.to_module, "tests_mod", "{edge:?}");
+    assert_eq!(edge.from_layer, "low", "{edge:?}");
+    assert_eq!(edge.to_layer, "high", "{edge:?}");
+    assert_eq!(edge.count, 1, "{edge:?}");
+    assert!(edge.sample.contains("mid.rs"), "{edge:?}");
+    let edge = &edges[1];
     assert_eq!(edge.from_module, "tests_mod", "{edge:?}");
     assert_eq!(edge.to_module, "low_mod", "{edge:?}");
     assert_eq!(edge.from_layer, "low", "{edge:?}");
@@ -199,6 +210,22 @@ fn layers_attributes_test_world_path_modules() {
 }
 
 #[test]
+fn layers_falls_back_without_crate_root() {
+    // No `lib.rs`/`main.rs`: attribution falls back to file layout,
+    // and the unknown single segment skips (it names no known
+    // module and no table row) instead of erroring.
+    let root = stage_fixture("layers_noroot");
+    let table = layers::load_table(&root.join("layers.toml")).unwrap();
+    let edges = layers::upward_edges(&root.join("src"), &table).unwrap();
+    assert_eq!(edges.len(), 1, "expected one edge group, got {edges:?}");
+    let edge = &edges[0];
+    assert_eq!(edge.from_module, "a", "{edge:?}");
+    assert_eq!(edge.to_module, "b", "{edge:?}");
+    assert_eq!(edge.count, 1, "{edge:?}");
+    assert!(edge.sample.contains("a.rs"), "{edge:?}");
+}
+
+#[test]
 fn layers_attributes_test_world_through_cargo() {
     // Same union through `cargo metadata`: the manifest beside `src`
     // selects the cargo path, whose test load homes the renamed file.
@@ -210,8 +237,13 @@ fn layers_attributes_test_world_through_cargo() {
     .unwrap();
     let table = layers::load_table(&root.join("layers.toml")).unwrap();
     let edges = layers::upward_edges(&root.join("src"), &table).unwrap();
-    assert_eq!(edges.len(), 1, "expected one edge group, got {edges:?}");
+    assert_eq!(edges.len(), 2, "expected two edge groups, got {edges:?}");
     let edge = &edges[0];
+    assert_eq!(edge.from_module, "mid", "{edge:?}");
+    assert_eq!(edge.to_module, "tests_mod", "{edge:?}");
+    assert_eq!(edge.count, 1, "{edge:?}");
+    assert!(edge.sample.contains("mid.rs"), "{edge:?}");
+    let edge = &edges[1];
     assert_eq!(edge.from_module, "tests_mod", "{edge:?}");
     assert_eq!(edge.to_module, "low_mod", "{edge:?}");
     assert_eq!(edge.count, 1, "{edge:?}");

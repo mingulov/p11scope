@@ -277,6 +277,26 @@ fn moves_skips_files_unreachable_after_cfg() {
 }
 
 #[test]
+fn moves_links_cfg_attr_payload_gated_child() {
+    // The declaration's gate comes from a `cfg_attr` payload; the
+    // payload feature joins the union, the child homes, and its
+    // items compare (without the payload the file would vanish
+    // from both sides).
+    let root = stage_fixture("moves_cfg_attr_payload");
+    let report = moves::verify(
+        &root.join("base"),
+        &root.join("head"),
+        &files(&["parent.rs", "child.rs"]),
+    )
+    .unwrap();
+    assert!(report.is_move_only(), "expected move-only, got {report:?}");
+    // The file entry plus the attributed declaration on the parent
+    // side (2), the file entry plus `f` on the child side (2).
+    assert_eq!(report.items_base, 4, "{report:?}");
+    assert_eq!(report.items_head, 4, "{report:?}");
+}
+
+#[test]
 fn moves_accepts_unclean_file_spellings() {
     // `--files` entries with `.`/`..` segments clean to the same
     // listed files the edges link: spelling never changes the tree.

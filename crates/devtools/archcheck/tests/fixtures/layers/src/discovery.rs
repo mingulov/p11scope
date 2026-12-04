@@ -4,6 +4,7 @@
 
 use crate::inspect_system::Catalog;
 use crate::process::Pid;
+use std::collections::HashMap;
 
 pub fn scan() -> u64 {
     let _ = Catalog::default();

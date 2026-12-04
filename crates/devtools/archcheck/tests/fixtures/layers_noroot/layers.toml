@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+# Fixture layer table (layers_falls_back_without_crate_root).
+schema = "p11scope-layers/1"
+layers = ["low", "high"]
+
+[modules]
+"a" = "low"
+"b" = "high"

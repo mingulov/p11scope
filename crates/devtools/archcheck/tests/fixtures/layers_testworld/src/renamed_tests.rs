@@ -4,6 +4,12 @@
 
 use crate::low_mod::helper;
 
+pub mod sub {
+    pub fn deep() -> u32 {
+        3
+    }
+}
+
 pub fn t() {
     helper();
 }

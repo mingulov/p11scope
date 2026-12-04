@@ -20,7 +20,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use p11scope_archcheck::{api, layers, moves};
+use p11scope_archcheck::{ArchError, api, layers, moves};
 
 static COUNTER: AtomicU64 = AtomicU64::new(0);
 
@@ -326,9 +326,11 @@ fn ra_unresolved_glob_refuses() {
     // globs) is a typed refusal, never a pseudo-item or a silent skip.
     let root = stage_fixture("ra_glob_broken");
     let error = api::public_items(&root).unwrap_err();
-    assert!(
-        error.to_string().contains("unresolved glob re-export"),
-        "unexpected error: {error}"
+    assert_unsupported(
+        &error,
+        "unresolved glob re-export",
+        &root.join("src/lib.rs").display().to_string(),
+        7,
     );
 }
 
@@ -339,9 +341,165 @@ fn ra_trait_glob_refuses() {
     // instead of guessing.
     let root = stage_fixture("ra_glob_trait");
     let error = api::public_items(&root).unwrap_err();
-    assert!(
-        error.to_string().contains("unresolved glob re-export"),
-        "unexpected error: {error}"
+    assert_unsupported(
+        &error,
+        "unresolved glob re-export",
+        &root.join("src/lib.rs").display().to_string(),
+        8,
+    );
+}
+
+/// A refusal is a typed record, not a message: exact variant, kind,
+/// file and line.
+fn assert_unsupported(error: &ArchError, kind: &str, file: &str, line: usize) {
+    match error {
+        ArchError::Unsupported {
+            file: actual_file,
+            line: actual_line,
+            kind: actual_kind,
+        } => {
+            assert_eq!(actual_kind, kind, "wrong refusal kind: {error:?}");
+            assert_eq!(actual_file, file, "wrong refusal file: {error:?}");
+            assert_eq!(*actual_line, line, "wrong refusal line: {error:?}");
+        }
+        other => panic!("expected Unsupported, got {other:?}"),
+    }
+}
+
+#[test]
+fn ra_qualified_include_refuses() {
+    // `std::include!` is valid Rust, but there is no `std` crate in
+    // the loader, so the path never resolves: typed refusal, never
+    // a silent drop of the included items.
+    let root = stage_fixture("ra_std_include");
+    let error = api::public_items(&root).unwrap_err();
+    assert_unsupported(
+        &error,
+        "unresolved include path",
+        &root.join("src/lib.rs").display().to_string(),
+        8,
+    );
+}
+
+#[test]
+fn ra_aliased_include_refuses() {
+    // `use std::include as inc;` cannot resolve without `std`, so the
+    // aliased call is unresolved: typed refusal. Grouped form with an
+    // unrelated second rename.
+    let root = stage_fixture("ra_alias_include");
+    let error = api::public_items(&root).unwrap_err();
+    assert_unsupported(
+        &error,
+        "unresolved include path",
+        &root.join("src/lib.rs").display().to_string(),
+        9,
+    );
+}
+
+#[test]
+fn ra_missing_include_refuses() {
+    // A plain include of a missing file resolves (prelude) but fails
+    // expansion: typed refusal.
+    let root = stage_fixture("ra_include_missing");
+    let error = api::public_items(&root).unwrap_err();
+    assert_unsupported(
+        &error,
+        "unexpanded include",
+        &root.join("src/lib.rs").display().to_string(),
+        7,
+    );
+}
+
+#[test]
+fn ra_computed_include_expands() {
+    // A computed path from pure builtins evaluates eagerly, exactly
+    // like a literal: the item lists (attributed to the call site,
+    // since only literals map to fragment lines).
+    let root = stage_fixture("ra_include_concat");
+    let items = api::public_items(&root).unwrap();
+    assert_eq!(
+        paths(&items),
+        vec!["holder", "holder::frag_item"],
+        "unexpected API inventory: {items:?}"
+    );
+    let item = &items[1];
+    assert_eq!(item.kind, "fn", "{item:?}");
+    assert_eq!(
+        item.file,
+        root.join("src/lib.rs").display().to_string(),
+        "{item:?}"
+    );
+    assert_eq!(item.line, 8, "{item:?}");
+}
+
+#[test]
+fn ra_env_include_refuses() {
+    // A computed path needing build-script values (`OUT_DIR` is never
+    // set; build scripts do not run) fails expansion: typed refusal.
+    let root = stage_fixture("ra_include_env");
+    let error = api::public_items(&root).unwrap_err();
+    assert_unsupported(
+        &error,
+        "unexpanded include",
+        &root.join("src/lib.rs").display().to_string(),
+        8,
+    );
+}
+
+#[test]
+fn ra_local_include_macro_lists() {
+    // A user macro named `include` resolves locally and expands: no
+    // refusal (the refusal is about builtins rust-analyzer cannot
+    // prove, not about the spelling alone).
+    let root = stage_fixture("ra_local_include");
+    let items = api::public_items(&root).unwrap();
+    assert_eq!(
+        paths(&items),
+        vec!["holder", "holder::via_local"],
+        "unexpected API inventory: {items:?}"
+    );
+    let item = &items[1];
+    assert_eq!(item.kind, "fn", "{item:?}");
+    assert_eq!(item.line, 15, "{item:?}");
+}
+
+#[test]
+fn ra_dead_include_stays_silent() {
+    // A qualified include in configuration-dead code is never seen by
+    // rust-analyzer, so it stays silent (no refusal for code that is
+    // not compiled).
+    let root = stage_fixture("ra_dead_include");
+    let items = api::public_items(&root).unwrap();
+    assert_eq!(paths(&items), vec!["live"], "unexpected API: {items:?}");
+}
+
+#[test]
+fn ra_raw_string_include_lists() {
+    // Raw-string literals unescape exactly as rust-analyzer reads
+    // them: the fragment homes and keeps its positions.
+    let root = stage_fixture("ra_raw_string_include");
+    let items = api::public_items(&root).unwrap();
+    assert_eq!(
+        paths(&items),
+        vec!["holder", "holder::frag_item"],
+        "unexpected API inventory: {items:?}"
+    );
+    let item = &items[1];
+    assert_eq!(item.kind, "fn", "{item:?}");
+    assert!(item.file.ends_with("frag.rs"), "{item:?}");
+    assert_eq!(item.line, 5, "{item:?}");
+}
+
+#[test]
+fn ra_shadowed_include_lists() {
+    // An unrenamed broken import of `include` does not shadow the
+    // prelude: the call still resolves to the builtin and expands.
+    let root = stage_fixture("ra_shadow_include");
+    let items = api::public_items(&root).unwrap();
+    assert_eq!(
+        paths(&items),
+        vec!["holder", "holder::frag_item"],
+        "unexpected API inventory: {items:?}"
     );
 }
 
@@ -351,9 +509,11 @@ fn ra_cargo_external_glob_refuses() {
     // has no resolvable target and refuses the same way.
     let root = stage_fixture("ra_cargo_extglob");
     let error = api::public_items(&root).unwrap_err();
-    assert!(
-        error.to_string().contains("unresolved glob re-export"),
-        "unexpected error: {error}"
+    assert_unsupported(
+        &error,
+        "unresolved glob re-export",
+        &root.join("src/lib.rs").display().to_string(),
+        8,
     );
 }
 
@@ -384,6 +544,17 @@ fn ra_cfg_gated_items_apply() {
     let root = stage_fixture("ra_cfg_gated");
     let items = api::public_items(&root).unwrap();
     assert_eq!(paths(&items), vec!["lin"], "unexpected API: {items:?}");
+}
+
+#[test]
+fn ra_cfg_attr_payload_feature_lists() {
+    // A `cfg_attr` payload expanding to `cfg(feature = "x")` puts `x`
+    // in the feature union, so the item compiles and lists (without
+    // the payload the union is empty and the inventory is silent).
+    let root = stage_fixture("ra_nested_cfg");
+    let items = api::public_items(&root).unwrap();
+    assert_eq!(paths(&items), vec!["nested"], "unexpected API: {items:?}");
+    assert_eq!(items[0].line, 7, "{:?}", items[0]);
 }
 
 #[test]
@@ -454,6 +625,199 @@ fn ra_fragment_positions_cover_every_item_kind() {
         );
         assert_eq!(found[0].line, line, "wrong line for {kind} {path}");
     }
+}
+
+#[test]
+fn ra_fragment_dup_names_follow_module_suffix() {
+    // Same-named items in sibling inline modules inside one include
+    // fragment: positions follow the module suffix, not the first
+    // textual match.
+    let root = stage_fixture("ra_frag_dups");
+    let items = api::public_items(&root).unwrap();
+    for (path, kind, line) in [
+        ("holder::a::same", "fn", 2),
+        ("holder::b::same", "fn", 9),
+        ("holder::a::SA::same", "method", 5),
+        ("holder::b::SB::same", "method", 12),
+    ] {
+        let found: Vec<_> = items
+            .iter()
+            .filter(|item| item.path == path && item.kind == kind)
+            .collect();
+        assert_eq!(found.len(), 1, "expected one {kind} {path}: {items:?}");
+        assert!(
+            found[0].file.ends_with("frag.rs"),
+            "wrong file for {kind} {path}: {:?}",
+            found[0]
+        );
+        assert_eq!(found[0].line, line, "wrong line for {kind} {path}");
+    }
+}
+
+#[test]
+fn ra_import_only_fragment_lists() {
+    // A fragment with imports but no declarations still homes to its
+    // module: the public re-export lists, the private import never.
+    let root = stage_fixture("ra_multifrag1");
+    let items = api::public_items(&root).unwrap();
+    assert_eq!(
+        paths(&items),
+        vec!["holder", "holder::public_alias", "target"],
+        "unexpected API inventory: {items:?}"
+    );
+    let_alias = items
+        .iter()
+        .find(|item| item.path == "holder::public_alias")
+        .unwrap();
+    assert_eq!(the_alias.kind, "use", "{the_alias:?}");
+    assert!(the_alias.file.ends_with("a.rs"), "{the_alias:?}");
+    assert!(
+        the_alias.signature.contains("pub use crate::target"),
+        "{the_alias:?}"
+    );
+    assert!(
+        !paths(&items).iter().any(|path| path.contains("private")),
+        "private import leaked: {items:?}"
+    );
+}
+
+#[test]
+fn ra_two_fragments_share_import_state() {
+    // Two fragments, one module: the public re-export lists exactly
+    // once with its source signature (no supplement duplicate with
+    // the target signature), and the private import in one fragment
+    // never leaks through the other.
+    let root = stage_fixture("ra_multifrag2");
+    let items = api::public_items(&root).unwrap();
+    assert_eq!(
+        paths(&items),
+        vec![
+            "holder",
+            "holder::anchor",
+            "holder::other_anchor",
+            "holder::public_alias",
+            "target",
+        ],
+        "unexpected API inventory: {items:?}"
+    );
+    let found: Vec<_> = items
+        .iter()
+        .filter(|item| item.path == "holder::public_alias")
+        .collect();
+    assert_eq!(found.len(), 1, "duplicate re-export: {items:?}");
+    assert!(
+        found[0].signature.contains("pub use crate::target"),
+        "wrong signature: {:?}",
+        found[0]
+    );
+    assert!(
+        !paths(&items).iter().any(|path| path.contains("private")),
+        "private import leaked: {items:?}"
+    );
+}
+
+#[test]
+fn ra_three_fragments_and_inline_macro_use_list() {
+    // Three fragments plus a macro-generated import inside an inline
+    // module: every public name lists once, privates never.
+    let root = stage_fixture("ra_multifrag3");
+    let items = api::public_items(&root).unwrap();
+    assert_eq!(
+        paths(&items),
+        vec![
+            "holder",
+            "holder::alpha",
+            "holder::anchor_a",
+            "holder::anchor_b",
+            "holder::anchor_c",
+            "holder::beta",
+            "holder::inner",
+            "holder::inner::generated_inner",
+            "target",
+        ],
+        "unexpected API inventory: {items:?}"
+    );
+    let generated = items
+        .iter()
+        .find(|item| item.path == "holder::inner::generated_inner")
+        .unwrap();
+    assert_eq!(generated.kind, "use", "{generated:?}");
+    assert!(generated.file.ends_with("lib.rs"), "{generated:?}");
+    assert_eq!(generated.line, 22, "{generated:?}");
+    assert!(
+        generated.signature.contains("fn target"),
+        "wrong signature: {:?}",
+        generated
+    );
+    assert!(
+        !paths(&items).iter().any(|path| path.contains("hidden")),
+        "private import leaked: {items:?}"
+    );
+}
+
+#[test]
+fn ra_glob_in_second_fragment_reports_own_file() {
+    // Glob leaves expand after every file of the module is visited,
+    // but each row still carries the glob's own file and line.
+    let root = stage_fixture("ra_glob_fragfile");
+    let items = api::public_items(&root).unwrap();
+    assert_eq!(
+        paths(&items),
+        vec![
+            "holder",
+            "holder::anchor",
+            "holder::holder",
+            "holder::target",
+            "target",
+        ],
+        "unexpected API inventory: {items:?}"
+    );
+    for path in ["holder::holder", "holder::target"] {
+        let item = items.iter().find(|item| item.path == path).unwrap();
+        assert_eq!(item.kind, "use", "{item:?}");
+        assert!(item.file.ends_with("b.rs"), "{item:?}");
+        assert_eq!(item.line, 5, "{item:?}");
+    }
+}
+
+#[test]
+fn ra_macro_generated_use_lists() {
+    // A macro-generated public re-export lists once with the target
+    // signature and the call-site position.
+    let root = stage_fixture("ra_macro_use");
+    let items = api::public_items(&root).unwrap();
+    assert_eq!(
+        paths(&items),
+        vec!["generated_alias", "target"],
+        "unexpected API inventory: {items:?}"
+    );
+    let item = &items[0];
+    assert_eq!(item.kind, "use", "{item:?}");
+    assert_eq!(item.line, 16, "{item:?}");
+    assert!(
+        item.signature.contains("fn target"),
+        "wrong signature: {item:?}"
+    );
+}
+
+#[test]
+fn ra_macro_generated_use_in_private_module_absent() {
+    // Supplementation only sees names visible from outside the
+    // crate: a macro-generated import inside a private module never
+    // lists.
+    let root = stage_fixture("ra_macro_use_priv");
+    let items = api::public_items(&root).unwrap();
+    assert_eq!(paths(&items), vec!["target"], "unexpected API: {items:?}");
+}
+
+#[test]
+fn ra_macro_generated_private_use_absent() {
+    // A macro-generated private import of a public target never
+    // lists either: visibility is judged from outside the crate,
+    // not from the importing scope.
+    let root = stage_fixture("ra_macro_use_priv2");
+    let items = api::public_items(&root).unwrap();
+    assert_eq!(paths(&items), vec!["target"], "unexpected API: {items:?}");
 }
 
 #[test]

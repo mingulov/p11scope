@@ -464,25 +464,82 @@ fn stage_include_str_is_not_a_fragment() {
 }
 
 #[test]
-fn stage_unresolvable_include_stays_a_root() {
-    // An include literal the staged crate cannot resolve (here a
-    // flattened nested path) leaves the named file its own root: the
-    // file still compares instead of silently dropping out.
-    let homes = homes_of(&[
+fn stage_unresolvable_include_refuses() {
+    // An include literal naming a listed file that the staged crate
+    // cannot resolve (here a flattened nested path) is a typed
+    // refusal, never a root fallback: the staged layout contradicts
+    // the listing, so there is no honest home.
+    let dir = stage_side(&[
         ("sub/parent.rs", "mod m {\n    include!(\"frag.rs\");\n}\n"),
         ("frag.rs", "pub fn ff() -> u32 {\n    1\n}\n"),
     ]);
+    let error = stage_excerpt(
+        &dir,
+        &[PathBuf::from("sub/parent.rs"), PathBuf::from("frag.rs")],
+        "stage-test",
+    )
+    .unwrap_err();
+    assert_unsupported(&error, "unexpanded include", "sub/parent.rs", 2);
+}
+
+#[test]
+fn stage_unlisted_include_stays_lenient() {
+    // An include naming an existing but unlisted file is out of the
+    // compared scope (a narrow `--files` list), not an omission: the
+    // side stages and the listed files home normally.
+    let dir = stage_side(&[
+        ("parent.rs", "mod m {\n    include!(\"helper.rs\");\n}\n"),
+        ("helper.rs", "pub fn helped() -> u32 {\n    1\n}\n"),
+    ]);
+    let tree = stage_excerpt(&dir, &[PathBuf::from("parent.rs")], "stage-test").unwrap();
     assert_eq!(
-        homes,
-        vec![
-            ("frag.rs".to_owned(), vec![vec!["frag_0".to_owned()]]),
-            (
-                "sub/parent.rs".to_owned(),
-                vec![vec!["parent_1".to_owned()]]
-            ),
-        ],
-        "unresolvable-include homes"
+        tree.homes.get(&PathBuf::from("parent.rs")),
+        Some(&vec![vec!["parent_0".to_owned()]]),
+        "narrow-list homes"
     );
+}
+
+#[test]
+fn stage_missing_include_refuses() {
+    // An include literal naming no file anywhere is broken input:
+    // typed refusal.
+    let dir = stage_side(&[("parent.rs", "mod m {\n    include!(\"nope.rs\");\n}\n")]);
+    let error = stage_excerpt(&dir, &[PathBuf::from("parent.rs")], "stage-test").unwrap_err();
+    assert_unsupported(&error, "unexpanded include", "parent.rs", 2);
+}
+
+#[test]
+fn stage_qualified_include_refuses() {
+    // A qualified include of a listed file still cannot expand (no
+    // `std` crate): typed refusal even though the target is listed.
+    let dir = stage_side(&[
+        ("parent.rs", "mod m {\n    std::include!(\"frag.rs\");\n}\n"),
+        ("frag.rs", "pub fn ff() -> u32 {\n    1\n}\n"),
+    ]);
+    let error = stage_excerpt(
+        &dir,
+        &[PathBuf::from("parent.rs"), PathBuf::from("frag.rs")],
+        "stage-test",
+    )
+    .unwrap_err();
+    assert_unsupported(&error, "unresolved include path", "parent.rs", 2);
+}
+
+/// A refusal is a typed record, not a message: exact variant, kind,
+/// file and line.
+fn assert_unsupported(error: &p11scope_archcheck::ArchError, kind: &str, file: &str, line: usize) {
+    match error {
+        p11scope_archcheck::ArchError::Unsupported {
+            file: actual_file,
+            line: actual_line,
+            kind: actual_kind,
+        } => {
+            assert_eq!(actual_kind, kind, "wrong refusal kind: {error:?}");
+            assert_eq!(actual_file, file, "wrong refusal file: {error:?}");
+            assert_eq!(*actual_line, line, "wrong refusal line: {error:?}");
+        }
+        other => panic!("expected Unsupported, got {other:?}"),
+    }
 }
 
 #[test]
@@ -550,8 +607,16 @@ fn stage_syntax_error_is_typed() {
     // file, never error-tolerant guesswork.
     let dir = stage_side(&[("bad.rs", "pub fn broken( {}\n")]);
     let error = stage_excerpt(&dir, &[PathBuf::from("bad.rs")], "stage-test").unwrap_err();
-    assert!(
-        error.to_string().contains("bad.rs"),
-        "unexpected error: {error}"
-    );
+    match &error {
+        p11scope_archcheck::ArchError::Parse {
+            file,
+            line,
+            message,
+        } => {
+            assert_eq!(file, &dir.join("bad.rs").display().to_string(), "{error:?}");
+            assert_eq!(*line, 1, "{error:?}");
+            assert!(!message.is_empty(), "empty message: {error:?}");
+        }
+        other => panic!("expected Parse, got {other:?}"),
+    }
 }

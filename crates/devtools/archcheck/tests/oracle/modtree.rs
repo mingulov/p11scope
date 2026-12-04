@@ -341,10 +341,8 @@ fn strict_path_attr(
 /// refusing unmodeled shapes.
 fn scan_file(file: &Path) -> Result<ScannedFile, ArchError> {
     let text = read_source(file)?;
-    let parsed = syn::parse_file(&text).map_err(|error| ArchError::Parse {
-        file: file.display().to_string(),
-        message: error.to_string(),
-    })?;
+    let parsed = syn::parse_file(&text)
+        .map_err(|error| ArchError::parse(file.display().to_string(), error))?;
     BlockModCheck::refuse_misplaced(file, &parsed)?;
     let mut scanned = ScannedFile {
         decls: Vec::new(),

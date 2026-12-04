@@ -7,3 +7,6 @@ layers = ["low", "high"]
 [modules]
 "tests_mod" = "low"
 "low_mod" = "high"
+"mid" = "low"
+"tests_mod::sub" = "high"
+"main" = "low"

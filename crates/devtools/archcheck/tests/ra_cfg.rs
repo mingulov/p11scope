@@ -112,7 +112,15 @@ fn compound() {}
 mod conditional;
 #[cfg_attr(feature = "d", allow(dead_code))]
 fn attr_gated() {}
+#[cfg_attr(unix, cfg(feature = "e"))]
+fn payload_gated() {}
+#[cfg_attr(unix, cfg_attr(windows, cfg(feature = "f")))]
+fn nested_payload() {}
+#[cfg_attr(unix, doc = "feature = \"g\"")]
+fn doc_payload() {}
 "#;
+    // Payloads that expand to real `cfg`s contribute their names;
+    // inert payloads (paths, lints, doc strings) contribute nothing.
     assert_eq!(
         features_in_source(text),
         BTreeSet::from([
@@ -120,6 +128,8 @@ fn attr_gated() {}
             "b".to_owned(),
             "c".to_owned(),
             "d".to_owned(),
+            "e".to_owned(),
+            "f".to_owned(),
         ])
     );
     // Unparseable text yields no names; parse errors surface through

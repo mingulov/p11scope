@@ -231,6 +231,26 @@ fn wrapper_twins() {
 }
 
 #[test]
+fn variant_phrasing_classifies() {
+    // Enum-variant literal/pattern shapes refuse like struct shapes.
+    let fields: BTreeMap<&str, &str> = [("ta", "trace")].into_iter().collect();
+    let empty: BTreeMap<&str, &str> = BTreeMap::new();
+    let proof = proof("cargo-io-variant-proof");
+    for (code, kind) in [("E0560", "literal_site"), ("E0026", "pattern_site")] {
+        let diag = Diagnostic {
+            code: Some(code.to_string()),
+            level: "error".to_string(),
+            message: "variant `Engine` has no field named `ta`".to_string(),
+            spans: vec![span(false)],
+        };
+        assert!(matches!(
+            classify(&diag, &proof, &fields, &empty),
+            Classified::LiteralOrPattern { kind: k, .. } if k == kind
+        ));
+    }
+}
+
+#[test]
 fn type_item_kinds() {
     // The identity scan sees all five type-namespace kinds and
     // nothing else (modules, functions, values can never be

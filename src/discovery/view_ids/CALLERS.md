@@ -16,7 +16,10 @@ rows over 13 files at base) must equal that output byte for byte
 `src/discovery/view_ids/callers.sh > src/discovery/view_ids/callers.tsv`
 and review the diff: a new caller joins the switch list, a lost one is a
 bug. The tree must be clean at base line numbers; rebase shifts lines and
-the list is regenerated in the same commit.
+the list is regenerated in the same commit. The integrator's
+differential wire (one `#[path]` line in `engine.rs`, documented in
+`view_ids/differential.rs`) likewise shifts the rows below it and must
+regenerate this list in the same commit.
 
 The PORTED/SHAPE table below grounds every `MIRRORS.toml` row for
 `scripts/dev/mirror-check.py`: each row's `` `path:line` `` marker sits

@@ -93,6 +93,86 @@ fn sweep_rejects_malformed_range() {
 }
 
 #[test]
+fn sweep_rejects_option_typo() {
+    // A typo'd flag must fail fast, never silently select the full sweep.
+    let results = scratch_results("typo");
+    let path = results.to_string_lossy().into_owned();
+    assert_rejected(&[&path, "--onyl=U01"], &results, "unrecognized arguments");
+}
+
+fn git(root: &std::path::Path, args: &[&str]) {
+    let status = Command::new("git")
+        .args(["-c", "user.email=controls@test", "-c", "user.name=controls"])
+        .args(args)
+        .current_dir(root)
+        .status()
+        .expect("git runs in tests");
+    assert!(status.success(), "git {args:?} succeeds");
+}
+
+#[test]
+fn sweep_setup_failure_is_logged_and_red() {
+    // End-to-end through main(): the real committed runner against a
+    // scratch mirror whose K01 needle is absent must exit 1 with a
+    // typed SETUP-FAIL row (deleting the record call reintroduces the
+    // fix-4 `0/0 as expected` false green instead). No cargo runs: the
+    // setup branch precedes every cargo invocation.
+    let mirror = std::env::temp_dir().join(format!(
+        "scopekit-hostenv-sweep-mirror-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .expect("clock runs forward")
+            .as_nanos()
+    ));
+    let _ = std::fs::remove_dir_all(&mirror);
+    let scripts = mirror.join("lane").join("scripts");
+    std::fs::create_dir_all(&scripts).expect("mirror scripts dir creates");
+    std::fs::copy(script_path(), scripts.join("mutation-sweep.py"))
+        .expect("runner copies to mirror");
+    let checker = std::fs::read_to_string(lane_dir().join("scripts").join("check-callers.py"))
+        .expect("checker reads");
+    let needle = "bad_manifest = check_manifest_delta(root, base, set(touched) & manifest)";
+    assert_eq!(checker.matches(needle).count(), 1, "K01 needle unique");
+    std::fs::write(
+        scripts.join("check-callers.py"),
+        checker.replacen(needle, "bad_manifest = \"\"", 1),
+    )
+    .expect("broken checker writes");
+    git(&mirror, &["init", "-q", "-b", "main"]);
+    let results = mirror.join("results.txt");
+    let output = Command::new("python3")
+        .arg("-I")
+        .arg(scripts.join("mutation-sweep.py"))
+        .arg(&results)
+        .arg("--only=K01")
+        .env("LC_ALL", "C")
+        .output()
+        .expect("python3 runs the mirrored runner");
+    let text = format!(
+        "{}\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let logged = std::fs::read_to_string(&results).expect("results file written");
+    let _ = std::fs::remove_dir_all(&mirror);
+    assert_eq!(
+        output.status.code(),
+        Some(1),
+        "missing needle must exit 1, got:\n{text}"
+    );
+    assert!(
+        text.contains("verdict=SETUP-FAIL"),
+        "stdout must carry the SETUP-FAIL row, got:\n{text}"
+    );
+    assert!(
+        logged.contains("K01 expect=kill verdict=SETUP-FAIL")
+            && logged.contains("# 0/1 as expected"),
+        "results file must carry the row and the 0/1 summary, got:\n{logged}"
+    );
+}
+
+#[test]
 fn sweep_selection_and_verdict_algebra() {
     // Pure-function checks over the runner's own selection/verdict
     // code: range expansion, empty selection, and the meets-expectation
@@ -132,8 +212,27 @@ fn sweep_selection_and_verdict_algebra() {
         "assert not M('kill', 'SURVIVED') and not M('kill', 'SETUP-FAIL') and not M('kill', 'NOT-RUN')"
             .to_string(),
         "assert M('survive-nopriv', 'SURVIVED')".to_string(),
-        "assert not M('survive-nopriv', 'KILLED') and not M('survive-nopriv', 'SETUP-FAIL') and not M('survive-nopriv', 'NOT-RUN')"
+        "assert not M('survive-nopriv', 'KILLED') and not M('survive-nopriv', 'KILLED-ELSEWHERE') and not M('survive-nopriv', 'SETUP-FAIL') and not M('survive-nopriv', 'NOT-RUN')"
             .to_string(),
+        "C = m.classify_run".to_string(),
+        "assert C(0, []) == 'PASS' and C(0, ['x']) == 'PASS'".to_string(),
+        "assert C(101, ['t ... FAILED']) == 'TEST-FAILED'".to_string(),
+        "assert C(101, []) == 'NO-VERDICT'".to_string(),
+        "assert C(1, []) == 'NO-VERDICT' and C(2, ['t ... FAILED']) == 'NO-VERDICT' and C(None, []) == 'NO-VERDICT'"
+            .to_string(),
+        "P = m.parse_cli".to_string(),
+        "assert P(['r.txt', '--only=U01']) == ('r.txt', ['U01'], [])".to_string(),
+        "assert P(['--only', 'U01']) == (None, ['U01'], [])".to_string(),
+        "assert P(['r.txt', '--only=A', '--only=B']) == ('r.txt', ['A', 'B'], [])".to_string(),
+        "for bad in [['--onyl=U01'], ['a', 'b'], ['--only'], ['--only=U01', '--bogus']]:".to_string(),
+        "    try:".to_string(),
+        "        P(bad)".to_string(),
+        "    except m.SelectionError:".to_string(),
+        "        pass".to_string(),
+        "    else:".to_string(),
+        "        raise AssertionError(f'bad argv accepted: {bad}')".to_string(),
+        "assert m.run_with_timeout(['true'], '.', 10)[0:2] == ('ok', 0)".to_string(),
+        "assert m.run_with_timeout(['sleep', '30'], '.', 1)[0] == 'timeout'".to_string(),
         "print('SWEEP_SELFTEST_OK')".to_string(),
     ];
     let program = lines.join("\n");

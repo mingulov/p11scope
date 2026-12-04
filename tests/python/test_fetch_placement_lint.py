@@ -148,6 +148,21 @@ SHELL_CASES = (
     ("sh -c literal pull", LANE,
      "sh -c 'docker pull -q img'\n",
      False, "docker pull outside retry_fetch", ()),
+    ("verb double-quoted", LANE,
+     'docker "pull" -q img\n',
+     False, "docker pull outside retry_fetch", ()),
+    ("verb single-quoted", LANE,
+     "docker 'pull' -q img\n",
+     False, "docker pull outside retry_fetch", ()),
+    ("command empty-concatenation", LANE,
+     'do""cker pull -q img\n',
+     False, "docker pull outside retry_fetch", ()),
+    ("verb empty-concatenation", LANE,
+     'docker pu""ll -q img\n',
+     False, "docker pull outside retry_fetch", ()),
+    ("command quoted", LANE,
+     '"docker" pull -q img\n',
+     False, "docker pull outside retry_fetch", ()),
     ("pull as echo data", LANE,
      "echo 'docker pull -q img'\n",
      True, "", ()),
@@ -264,6 +279,25 @@ class PlacementLintTests(unittest.TestCase):
         self.assertIn(job, document["jobs"], f"scoped job {job} is gone")
         edit(document["jobs"][job])
         return yaml.dump(document, sort_keys=False)
+
+    def test_dead_wrapper_with_live_quoted_pulls_flagged(self):
+        # Devin's exact fix3 shape: pristine retry calls wrapped in a
+        # dead branch, real single-attempt pulls in quoted spellings.
+        # The lint resolves argv, so all three live pulls fail.
+        payload = (
+            "if false; then\n"
+            "    retry_fetch discover:decoy 3 30 300 -- docker pull -q decoy\n"
+            "fi\n"
+            'docker "pull" -q live1\n'
+            "docker 'pull' -q live2\n"
+            'do""cker pull -q live3\n'
+        )
+        root = self.overlay(LANE, self.mutate_shell(LANE, payload))
+        code, output = self.run_checker(root, "--file", LANE)
+        self.assertNotEqual(code, 0, f"dead wrapper survived:\n{output}")
+        self.assertEqual(output.count("docker pull outside retry_fetch"), 3,
+                         output)
+        self.assertIn("3 findings", output)
 
     def test_workflow_bare_apt_flagged(self):
         def edit(job):

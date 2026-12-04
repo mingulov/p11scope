@@ -57,3 +57,29 @@ fn corpus() {
         }
     }
 }
+
+#[test]
+fn rowed_identical_files_gate_without_counting() {
+    // An identical file named by a guard row still enters the gate
+    // (its rows are checked claims) but counts no change.
+    let case = corpus_dir().join("guard_unapplied_no");
+    let report = p11scope_regroup::verify::verify(
+        &case.join("spec.toml"),
+        &case.join("base"),
+        &case.join("head"),
+        &[],
+    )
+    .expect("verify runs");
+    assert!(!report.ok, "want deny");
+    assert_eq!(report.summary.get("files_changed"), None);
+    let case = corpus_dir().join("guard_mixed_ok");
+    let report = p11scope_regroup::verify::verify(
+        &case.join("spec.toml"),
+        &case.join("base"),
+        &case.join("head"),
+        &[],
+    )
+    .expect("verify runs");
+    assert!(report.ok, "want ok");
+    assert_eq!(report.summary.get("files_changed"), Some(&1));
+}

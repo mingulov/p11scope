@@ -118,13 +118,20 @@ pub fn verify(
     // collector skips (local definers) never match below either.
     let (base_methods, base_ufcs) = crate::lift::collect_engine_methods(base, &spec)?;
     // Phase 2: per-file classification with the global table.
+    // Identical files skip the gate, unless a guard row names them:
+    // rows are checked claims, and an update row on an unchanged
+    // line must still prove the rewrite (a hand-made head may carry
+    // rows for edits it never made).
     for rel in &base_rs {
         let base_text = read_text(&base.join(rel))?;
         let head_text = read_text(&head.join(rel))?;
-        if base_text == head_text {
+        let rowed = spec.guard.iter().any(|row| row.file == *rel);
+        if base_text == head_text && !rowed {
             continue;
         }
-        report.count("files_changed", 1);
+        if base_text != head_text {
+            report.count("files_changed", 1);
+        }
         let file = parse_rs(&base.join(rel))?;
         let head_file = match parse_rs(&head.join(rel)) {
             Ok(file) => file,

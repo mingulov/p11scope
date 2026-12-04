@@ -23,6 +23,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import reason_families
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "scripts" / "lib"))
+import splitsources
 CHECKER = runpy.run_path(str(ROOT / "scripts/check-capture-evidence.py"))
 SCHEMA = json.loads(
     (ROOT / "docs" / "schema" / "observed-profile-v3.schema.json").read_text(
@@ -1651,7 +1653,7 @@ class SchemaOracleAgreement(unittest.TestCase):
         """The oracle's pause/member-stop vocabulary is exactly what
         `src/render.rs` emits: transcription drift between the producer
         consts and this checker fails closed here."""
-        render_rs = (ROOT / "src" / "render.rs").read_text(encoding="utf-8")
+        render_rs = splitsources.read("src/render.rs")
         consts = {}
         for name in (
             "PAUSE_SKIP_SUBJECT",
@@ -1734,7 +1736,7 @@ class SchemaOracleAgreement(unittest.TestCase):
         """The oracle's unproven-release vocabulary is exactly what
         `src/render.rs` emits: transcription drift between the producer
         const and this checker fails closed here."""
-        render_rs = (ROOT / "src" / "render.rs").read_text(encoding="utf-8")
+        render_rs = splitsources.read("src/render.rs")
         match = re.search(
             r"pub\(crate\) const PAUSE_RELEASE_UNPROVEN_REASON"
             r': &str =((?:\s*"[^"]*")+);',
@@ -1779,7 +1781,7 @@ class SchemaOracleAgreement(unittest.TestCase):
         """The oracle's handoff vocabulary is exactly what `src/run.rs`
         emits: transcription drift between the producer consts and this
         checker fails closed here."""
-        run_rs = (ROOT / "src" / "run.rs").read_text(encoding="utf-8")
+        run_rs = splitsources.read("src/run.rs")
         kinds = {"REASON": set(), "GAP": set(), "STEP": set()}
         for const, value in re.findall(
             r'const (HANDOFF_(?:REASON|GAP|STEP)_\w+): &str =\s*"([^"]*)";',

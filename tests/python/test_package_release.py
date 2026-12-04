@@ -19,6 +19,8 @@ import unittest
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "scripts" / "lib"))
+import splitsources
 RELEASE_RUST = (ROOT / ".release-rust-version").read_text(encoding="utf-8").strip()
 SPEC = importlib.util.spec_from_file_location("package_release", ROOT / "scripts/package-release.py")
 PACKAGE = importlib.util.module_from_spec(SPEC)
@@ -580,7 +582,7 @@ License: Apache-2.0 and MIT and (MIT OR BSD-3-Clause)
         self.assertIn("//! SPDX-License-Identifier: GPL-2.0-only",
                       (ROOT / "crates/ebpf/src/counter_bank_proof.rs").read_text())
         self.assertIn("SPDX-License-Identifier: GPL-3.0-or-later",
-                      (ROOT / "src/output.rs").read_text())
+                      splitsources.read("src/output.rs"))
 
     def test_notice_without_license_refuses_packaging(self):
         manifest = json.loads(json.dumps(self.notice_manifest))

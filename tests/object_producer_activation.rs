@@ -19,6 +19,9 @@ mod adapter;
 #[path = "support/transport_boundaries.rs"]
 mod transport_boundaries;
 
+#[path = "../src/test_support/split_sources.rs"]
+mod split_sources;
+
 fn source_between<'a>(source: &'a str, start: &str, end: &str) -> &'a str {
     let from = source
         .find(start)
@@ -1013,7 +1016,7 @@ fn object_producer_publication_lifts_gate_only_on_attested_lane() {
     );
     // The userspace decode gate needs the receipt-bound table: the
     // session freezes object rows against its attested receipt.
-    let attach = std::fs::read_to_string("src/attach.rs").expect("read attach");
+    let attach = split_sources::read("src/attach.rs").to_owned();
     assert!(
         attach.contains("object_decode_table") || attach.contains("ObjectDecodeTable"),
         "the session must freeze object rows for the attested decode lane"
@@ -1402,7 +1405,7 @@ for path in sys.argv[2:]:
 #[test]
 fn object_producer_tail_builds_no_model() {
     // Existence: the transport carries the tail end to end.
-    let capture = std::fs::read_to_string("src/semantic_capture.rs").expect("read capture router");
+    let capture = split_sources::read("src/semantic_capture.rs").to_owned();
     assert!(
         capture.contains("decoded: DecodedEventRecord"),
         "RoutedCall must carry the decoded envelope with its tail"
@@ -1411,8 +1414,7 @@ fn object_producer_tail_builds_no_model() {
         capture.contains("fn into_object_tail(self) -> Option<ValidatedObjectCall>"),
         "RoutedCall must hand its tail move-only to the sole consumer"
     );
-    let input = std::fs::read_to_string("src/discovery/caller_registry/instance_input.rs")
-        .expect("read evidence adapter");
+    let input = split_sources::read("src/discovery/caller_registry/instance_input.rs").to_owned();
     assert!(
         input.matches("object: Option<ValidatedObjectCall>").count() >= 2,
         "CallEvidence and the admission result must carry the tail"
@@ -1421,7 +1423,7 @@ fn object_producer_tail_builds_no_model() {
     for (name, body) in [
         (
             "src/events.rs",
-            std::fs::read_to_string("src/events.rs").expect("read events"),
+            split_sources::read("src/events.rs").to_owned(),
         ),
         ("src/semantic_capture.rs", capture),
         ("src/discovery/caller_registry/instance_input.rs", input),
@@ -1432,8 +1434,7 @@ fn object_producer_tail_builds_no_model() {
             "{name} transport must not name the H9 model outside sanctioned borrowed parameters"
         );
     }
-    let coordinator = std::fs::read_to_string("src/discovery/inventory_coordinator/semantics.rs")
-        .expect("read coordinator");
+    let coordinator = split_sources::read("src/discovery/inventory_coordinator/semantics.rs").to_owned();
     assert_eq!(
         transport_boundaries::model_marker(
             "src/discovery/inventory_coordinator/semantics.rs",
@@ -1489,8 +1490,7 @@ fn object_producer_tail_has_no_raw_debug_or_serialize() {
         );
         let _ = redacted;
     }
-    let input = std::fs::read_to_string("src/discovery/caller_registry/instance_input.rs")
-        .expect("read evidence adapter");
+    let input = split_sources::read("src/discovery/caller_registry/instance_input.rs").to_owned();
     assert!(
         input.contains("CallEvidence(<private>)"),
         "CallEvidence Debug must stay redacted"
@@ -1502,8 +1502,7 @@ fn object_producer_tail_has_no_raw_debug_or_serialize() {
 /// public object projection.
 #[test]
 fn object_producer_public_surface_has_no_object_labels() {
-    let input = std::fs::read_to_string("src/discovery/caller_registry/instance_input.rs")
-        .expect("read evidence adapter");
+    let input = split_sources::read("src/discovery/caller_registry/instance_input.rs").to_owned();
     // Existence: the admission result carries the tail.
     let admitted = source_between(
         &input,

@@ -40,6 +40,8 @@ from pathlib import Path
 
 sys.dont_write_bytecode = True
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "scripts" / "lib"))
+import splitsources
 RECORDS = ROOT / "scripts" / "qualify_records.py"
 QUAL = ROOT / "scripts" / "qualify-public-cli.sh"
 RUN_ID = "3f1c-test-run"
@@ -1272,7 +1274,7 @@ class CoverageTests(unittest.TestCase):
         # Literal pin, then the producer's own sum: BudgetView::refusals
         # adds exactly these `<resource>_refused` counters, in order.
         self.assertEqual(Q.COVERAGE_RESOURCES, COVERAGE_RESOURCES)
-        present = (ROOT / "src" / "inventory" / "present.rs").read_text()
+        present = splitsources.read("src/inventory/present.rs")
         body = re.search(r"fn refusals\(&self\) -> u64 \{(.*?)\n    \}", present, re.S)
         self.assertIsNotNone(body, "BudgetView::refusals not found")
         self.assertEqual(tuple(re.findall(r"self\.(\w+)_refused", body.group(1))), COVERAGE_RESOURCES)

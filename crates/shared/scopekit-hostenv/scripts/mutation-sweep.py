@@ -13,7 +13,8 @@ Mutant ID families: L (lease mechanism), C (caps live syscalls), R
 (fix-1 regression sample; the round-1 script was uncommitted scratch
 and did not survive, so the full round-1 set is not re-runnable —
 these five guard test rot per area), K (checker guards, killed by
-tests/checker_controls.rs), U (userns verdict construction).
+tests/checker_controls.rs), U (userns verdict construction), G
+(recorder base-blob guard entries).
 
 Usage: mutation-sweep.py [results-path] [--only=A,B] [--skip=C]
 (default: $TMPDIR/scopekit-hostenv-mutation-results.txt).
@@ -171,6 +172,23 @@ MUTANTS = [
      'std::fs::read_link("/proc/self/ns/user")',
      'std::fs::read_link("/proc/self/ns/pid")',
      "kill", "read owns the wrong namespace link"),
+    ("U07", "src/userns.rs",
+     "pub const INIT_USER_NS_INODE: u64 = 0xEFFF_FFFD;",
+     "pub const INIT_USER_NS_INODE: u64 = 0xEFFF_FFFE;",
+     "kill", "initial inode constant off by one"),
+    ("U08", "src/userns.rs",
+     'Self::Initial => "initial",\n            Self::Nested => "non-initial",',
+     'Self::Initial => "non-initial",\n            Self::Nested => "initial",',
+     "kill", "verdict labels swapped"),
+    # --- recorder base-blob guard (fix round 4) ---
+    ("G01", "scripts/record-parity.sh",
+     '    "4aee9d85c456266dd096f1d1b5bedbcd89fd0f8a src/userns.rs" \\\n',
+     "",
+     "kill", "userns blob entry dropped from the guard"),
+    ("G02", "scripts/record-parity.sh",
+     '    "b0e181365d0414bd065fab8d3f04773b2c1ef7d9 src/render.rs" \\\n',
+     "",
+     "kill", "render blob entry dropped from the guard"),
     # --- checker guards (finding #3 class closure) ---
     ("K01", "scripts/check-callers.py",
      'bad_manifest = check_manifest_delta(root, base, set(touched) & manifest)',
@@ -209,7 +227,12 @@ def selectors_for(mid):
         # shadows the controls.)
         return [["--test", "checker_controls"], ["--test", "callers_closure"]]
     if mid.startswith("U"):
-        return [["--lib", "--test", "differential_userns"]]
+        # Differential target alone (cost rule: fast standalone file,
+        # no lib suite). Every U mutant breaks a differential
+        # assertion directly.
+        return [["--test", "differential_userns"]]
+    if mid.startswith("G"):
+        return [["--test", "recorder_guard"]]
     raise AssertionError(f"no selectors for {mid}")
 
 

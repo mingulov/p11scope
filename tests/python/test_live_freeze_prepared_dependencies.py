@@ -29,6 +29,7 @@ class LiveFreezePreparedTests(unittest.TestCase):
         self.root = self.prepared.root
         for relative in (
             "scripts/verify-live-discovery-preflight.sh", "scripts/check-live-discovery-evidence.py",
+            "scripts/lib/splitsources.py",
             "scripts/lib.sh", "scripts/cleanup-traps.sh", "scripts/prepared-dependency-tools.sh",
             "scripts/prepared-dependency-snapshot.sh", "scripts/product-build.sh",
             "scripts/merge-checksum-ledgers.py", "crates/ebpf/src/main.rs",

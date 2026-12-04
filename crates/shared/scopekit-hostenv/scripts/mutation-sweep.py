@@ -17,12 +17,15 @@ tests/checker_controls.rs), U (userns verdict construction), G
 (recorder base-blob guard entries), W (wrong pinned hashes), S
 (`--check-sources` probe), T (sweep self-hosting).
 
-Usage: mutation-sweep.py [results-path] [--only=A,B] [--skip=C]
+Usage: mutation-sweep.py [results-path] [--only=A,B] [--skip=C] [--append]
 (default: $TMPDIR/scopekit-hostenv-mutation-results.txt).
 Tokens are mutant IDs or same-prefix numeric ranges (`U01-U08`);
 every token is validated (unknown/malformed/empty selections fail
 with exit 2 before anything runs). Verdicts append incrementally
-(survive kills); remove a stale results file before a fresh full run.
+(survive kills); a non-empty results file is refused unless --append
+is passed, so stale rows can never taint new evidence. Each cargo
+run is bounded (1800 s, covering queue waits); a timeout is
+NOT-RUN, never killed or survived.
 Per-mutant outcome: KILLED (a test failed: exit 101 with failure
 lines), KILLED-ELSEWHERE (full-suite kill), SURVIVED (full suite
 green), SETUP-FAIL (needle not unique — always logged, never meets
@@ -312,8 +315,10 @@ def worktree_root():
 
 # One cargo run may never hang the sweep: a mutant that hangs its
 # tests is bounded here (its whole process group is killed) and
-# reported as NOT-RUN, never as killed or survived.
-RUN_TIMEOUT_S = 600
+# reported as NOT-RUN, never as killed or survived. The budget covers
+# p11-lock queue waits too (observed >10 min under contention), so a
+# truly hung test is the only thing that should ever hit it.
+RUN_TIMEOUT_S = 1800
 
 
 def run_with_timeout(cmd, cwd, timeout_s):
@@ -463,7 +468,8 @@ def meets_expectation(expect, verdict):
 
 
 def parse_cli(argv):
-    """Parse argv into (results_path_or_None, only_tokens, skip_tokens).
+    """Parse argv into (results_path_or_None, only_tokens, skip_tokens,
+    append).
 
     Split `--only U01` form is supported (argparse consumes the value);
     unknown flags, missing values, and extra positionals raise
@@ -476,24 +482,22 @@ def parse_cli(argv):
     parser.add_argument("results", nargs="?")
     parser.add_argument("--only", action="append", default=[])
     parser.add_argument("--skip", action="append", default=[])
+    parser.add_argument("--append", action="store_true",
+                        help="append to a non-empty results file")
     try:
         ns = parser.parse_args(argv)
     except argparse.ArgumentError as error:
         raise SelectionError(str(error))
     only_tokens = [t for group in ns.only for t in group.split(",")]
     skip_tokens = [t for group in ns.skip for t in group.split(",")]
-    return ns.results, only_tokens, skip_tokens
+    return ns.results, only_tokens, skip_tokens, ns.append
 
 
-def main():
-    root = worktree_root()
-    try:
-        results_arg, only_tokens, skip_tokens = parse_cli(sys.argv[1:])
-        selected = select_mutants(only_tokens, skip_tokens)
-    except SelectionError as error:
-        print(f"FATAL: {error}", file=sys.stderr)
-        return 2
-    results_path = (
+def resolve_results_path(results_arg, append):
+    """Resolve the results path, refusing to mix runs: appending to a
+    non-empty file without --append raises (stale rows would taint the
+    new evidence)."""
+    path = (
         results_arg
         if results_arg
         else os.path.join(
@@ -501,6 +505,22 @@ def main():
             "scopekit-hostenv-mutation-results.txt",
         )
     )
+    if (not append and os.path.isfile(path)
+            and os.path.getsize(path) > 0):
+        raise SelectionError(
+            f"results file {path} is non-empty; pass --append or remove it")
+    return path
+
+
+def main():
+    root = worktree_root()
+    try:
+        results_arg, only_tokens, skip_tokens, append = parse_cli(sys.argv[1:])
+        selected = select_mutants(only_tokens, skip_tokens)
+        results_path = resolve_results_path(results_arg, append)
+    except SelectionError as error:
+        print(f"FATAL: {error}", file=sys.stderr)
+        return 2
     signal.signal(signal.SIGTERM, _on_term)
     log = open(results_path, "a")
 

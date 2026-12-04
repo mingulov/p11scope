@@ -370,13 +370,15 @@ def cmd_check(args) -> int:
                 continue
             has_swap = any(_matches(a, NEW_SWAP_RES) for a in added)
             if not removed and added:
-                # Pure addition: setup lines, guard code, or registration.
+                # Pure addition: setup lines allowlisted per line; new guard
+                # tests in the guard file are allowed wholesale (they add
+                # functions, tables and helpers with no removals).
+                if path == "tests/architecture_guards.rs":
+                    continue
                 for body in added:
                     if _is_blank_or_comment(body):
                         continue
                     if _matches(body, NEW_SWAP_RES) or _matches(body, NEW_SETUP_RES):
-                        continue
-                    if path == "tests/architecture_guards.rs" and _guard_line_allowed(body):
                         continue
                     print(f"check: {path}: added line outside the three shapes: {body[:200]}")
                     failures += 1

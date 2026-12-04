@@ -239,12 +239,12 @@ match the mechanism before calling a rerun green.
   `src/render.rs`) to the public `discovery subject / process
   exited mid-flight` skip. The folded record does not identify
   which pair fired; diagnostics would.
-- Cause (controller ruling 2026-11-25 17:02): a dead run member's
+- Cause (maintainer ruling 2026-11-25 17:02): a dead run member's
   pending stop is recorded as a gap instead of withdrawn as a
   proven-dead member. The fix is parked for v0.7.2 in
   `task/v080-ff-flake-nomod` (`member_died_with_row_pending`
   withdrawal `23c1b22a9` plus `6eec85591`, `5f371f4e4`,
-  `676316901`; codex has 3 blocking) and merges after the tag.
+  `676316901`; 3 still blocked on that branch) and merges after the tag.
   The link-loss half of that lane (the `task_uprobe_link_losses`
   qualification) is already in dev and passed on this run.
 - Disposition: intermittent known-failing row owned by the

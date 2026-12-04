@@ -2,7 +2,7 @@
 <!-- SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com> -->
 # S2 carry: module load-instance authority (from S1/F7b)
 
-Carried from S1 fix round 3 (finding F7b, path (2): fail-closed
+Carried from S1 fix iteration 3 (finding F7b, path (2): fail-closed
 detection implemented; separation remains S2's). The S1 pins are
 `s1_tests::d2_same_file_double_load_merges_boundary_for_s2`
 (same-key notes without scan evidence still merge — the `dlopen`
@@ -12,7 +12,7 @@ re-scan shape) and
 with separation regressions; the pins fail the moment instance
 authority exists, by design.
 
-## What S1 built (fix round 3)
+## What S1 built (fix iteration 3)
 
 Scan instance detection — the former item 1, done:
 
@@ -53,7 +53,7 @@ namespace). The layers S1 can see:
 - scan (`discovery/scan.rs::candidate_groups`): mappings group by
   `(device, inode)`; one `ScannedModule` per group. The group keeps
   full `MapEntry` refs, so duplicate coverage IS visible here
-  (fix round 3 corrected the round-2 claim that addresses never
+  (fix iteration 3 corrected the iteration-2 claim that addresses never
   survive grouping).
 - identity (`discovery/identity.rs::insert_entry_with_aliases`):
   same-file observations pin to one object on equal identity.

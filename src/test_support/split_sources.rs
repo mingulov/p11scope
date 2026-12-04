@@ -1133,4 +1133,22 @@ mod tests {
         write(&dir, "architecture/split-index.tsv", "no-tab-here\n");
         let _ = read_at(dir.path(), "src/foo.rs");
     }
+
+    #[test]
+    fn real_doctor_span() {
+        // Exact-span shape on a real file (permanent pin; also asserted
+        // by the twin, which additionally records the legacy boundary
+        // difference). Uses an explicit manifest root (no env).
+        let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+        let span = item_body_at(&root, "src/doctor.rs", "capability_tier");
+        assert!(
+            span.starts_with("fn capability_tier(checks: &[Check]) -> CapabilityTierResult {"),
+            "unexpected span start: {:?}",
+            span.chars().take(80).collect::<String>()
+        );
+        assert!(span.ends_with('}'));
+        assert!(!span.contains("capability_tier_line"));
+        assert!(!span.contains("uretprobe"));
+    }
+
 }

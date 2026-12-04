@@ -1059,8 +1059,10 @@ impl<'a> Session<'a> {
                     ));
                 }
                 // Skip `.comp.name` (already rewritten): replay-safe.
+                // `start` is the name after its member dot, so the
+                // `.comp` check excludes that dot.
                 let back = format!(".{comp}");
-                if text[..*start].ends_with(back.as_str()) {
+                if text[..start.saturating_sub(1)].ends_with(back.as_str()) {
                     continue;
                 }
                 inserts.push((*start, comp.as_str()));

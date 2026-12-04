@@ -24,20 +24,22 @@
 //! byte-identical to the old `bail!`/`anyhow!` sites.
 //!
 //! Interface map (the plan's `mint`, `reuse`, `retire_checked` trio):
-//! `retire_checked` is the free-list tail of `release_view_id` (dedup
-//! push plus the named-set holdback verdict); `next_reusable` is the
-//! old `rposition` pick as a peek; `reuse` hands a checked ID out;
-//! `allocate` chains the peek to the handout and falls through to
+//! `retire_checked` is the free-list tail of `release_view_id` where
+//! rows exist (dedup push plus the named-set holdback verdict), and
+//! `retire_rowless` is the same tail where no rows exist (dedup push,
+//! no verdict — the old code skips it entirely there); `allocate`
+//! chains the private peek to the private handout and falls through to
 //! `mint`, exactly like `allocate_view_id_inner`; `retain` is the floor
 //! advance of `retain_view_id`; `refresh` rebuilds both sets like
 //! `refresh_held_view_ids`. What stays on `Engine` at the switch: the
 //! inventory branches, the collected-Finish branch, the exit-proof and
 //! view-log touches, the newcomer eviction retry, the per-release table
 //! cleanup, the modules-empty fast path with its lazy refresh, and the
-//! commit-epoch cache clear. `reuse` takes a `RetiredId` that only
-//! `retire_checked` and `next_reusable` return; the token is transient
-//! (created and consumed inside `allocate`), and the table audit lands
-//! with the switch.
+//! commit-epoch cache clear. The handout takes a `RetiredId` that only
+//! the two retire paths and the private peek return; the token is
+//! single-use and non-`Copy`, and handout re-proves availability with
+//! a typed refusal in every build. The table audit lands with the
+//! switch.
 //!
 //! Parity method: the old methods are private to `super::engine`, so no
 //! sibling module can call them directly. The twin tests below replay
@@ -84,19 +86,34 @@ pub(crate) struct ViewIdAllocator {
     pub(super) named: BTreeSet<u32>,
 }
 
-/// Proof that a retired ID passed the holdback check.
+/// A retired ID that was reusable when issued.
 ///
-/// Only [`ViewIdAllocator::retire_checked`] and
-/// [`ViewIdAllocator::next_reusable`] return it, and only
-/// [`ViewIdAllocator::reuse`] consumes it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// Only [`ViewIdAllocator::retire_checked`],
+/// [`ViewIdAllocator::retire_rowless`] and the private peek return it,
+/// and only the private [`ViewIdAllocator::reuse`] consumes it. The
+/// token is single-use and non-`Copy`: `reuse` re-proves availability
+/// at handout and refuses in every build — not just debug — when the
+/// ID is already handed out or currently held, so a duplicated,
+/// already-consumed or refresh-staled token can never mint a second
+/// live view or defeat the holdback.
+#[derive(Debug, PartialEq, Eq)]
 pub(crate) struct RetiredId(u32);
 
 impl RetiredId {
-    /// The checked retired ID value.
-    pub(crate) fn id(self) -> u32 {
+    /// The retired ID value this token was issued for.
+    fn id(&self) -> u32 {
         self.0
     }
+}
+
+/// Why a reuse token was refused at handout.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ReuseRefused {
+    /// The ID is not on the free list: already handed out, or never
+    /// retired under this token.
+    Absent { id: u32 },
+    /// The ID is on the free list but a committed row names it.
+    Held { id: u32 },
 }
 
 impl ViewIdAllocator {
@@ -134,32 +151,32 @@ impl ViewIdAllocator {
     /// This is the old `rposition` pick (`engine.rs:18725-18729`):
     /// last-in-first-out among the retired IDs no committed row names.
     /// Held IDs stay on the free list.
-    pub(crate) fn next_reusable(&self) -> Option<RetiredId> {
+    fn next_reusable(&self) -> Option<RetiredId> {
         self.retired
             .iter()
             .rposition(|id| !self.held.contains(id))
             .map(|index| RetiredId(self.retired[index]))
     }
 
-    /// Hand out a checked retired ID.
+    /// Hand out a retired ID whose token is still valid.
     ///
-    /// The ID leaves the free list (order of the rest is preserved,
-    /// like the old `remove(index)`) and leaves the held set, which is
-    /// a no-op by construction since the pick skipped held IDs. The
-    /// token's ID is always listed: `allocate` consumes the peek
-    /// immediately, so a missing ID is a logic error and fails loudly
-    /// in debug builds. Infallible, like the old handout.
-    pub(crate) fn reuse(&mut self, retired: RetiredId) -> ProcessViewId {
+    /// Availability is re-proved at handout, in every build: a held ID
+    /// is refused without touching any set, and an ID that already
+    /// left the free list is refused too. On success the ID leaves the
+    /// free list (order of the rest is preserved, like the old
+    /// `remove(index)`) and leaves the held set, which is a no-op by
+    /// construction since held IDs are refused above.
+    fn reuse(&mut self, retired: RetiredId) -> Result<ProcessViewId, ReuseRefused> {
         let id = retired.0;
-        debug_assert!(
-            self.retired.contains(&id),
-            "reuse hands out an ID the free list holds"
-        );
-        if let Some(index) = self.retired.iter().rposition(|value| *value == id) {
-            self.retired.remove(index);
+        if self.held.contains(&id) {
+            return Err(ReuseRefused::Held { id });
         }
+        let Some(index) = self.retired.iter().rposition(|value| *value == id) else {
+            return Err(ReuseRefused::Absent { id });
+        };
+        self.retired.remove(index);
         self.held.remove(&id);
-        ProcessViewId(id)
+        Ok(ProcessViewId(id))
     }
 
     /// Hand out one ID: reuse the last available retired ID, else mint.
@@ -168,31 +185,56 @@ impl ViewIdAllocator {
     /// (`engine.rs:18705-18747`): with every free ID held it falls
     /// through to minting exactly as on exhaustion. The inventory
     /// branch stays on `Engine`. The caller passes the current
-    /// `--max-scan-pids` value at each call.
+    /// `--max-scan-pids` value at each call. The peek just proved the
+    /// ID listed and unheld with no mutation between, so the handout
+    /// succeeds; a refusal there falls through to minting rather than
+    /// handing out a wrong ID.
     pub(crate) fn allocate(&mut self, ceiling: usize) -> Result<ProcessViewId> {
-        if let Some(token) = self.next_reusable() {
-            return Ok(self.reuse(token));
+        if let Some(token) = self.next_reusable()
+            && let Ok(id) = self.reuse(token)
+        {
+            return Ok(id);
         }
         self.mint(ceiling)
     }
 
     /// Retire an ID onto the free list with its holdback verdict.
     ///
-    /// This is the free-list tail of `release_view_id`
-    /// (`engine.rs:18845-18864`): the push skips when present, so a
-    /// double release is a silent no-op, and an ID the maintained
-    /// named set still names stays held until a refresh frees it. The
-    /// caller maintains the named set (the modules-empty fast path and
-    /// the lazy refresh stay at the call site with the module table);
-    /// the per-release table cleanup stays on `Engine` too.
-    pub(crate) fn retire_checked(&mut self, id: ProcessViewId) -> RetiredId {
-        if !self.retired.contains(&id.0) {
-            self.retired.push(id.0);
+    /// This is the free-list tail of `release_view_id` for a capture
+    /// that has committed rows (`engine.rs:18845-18864`): the push
+    /// skips when present, so a double release is a silent no-op, and
+    /// an ID the maintained named set still names stays held until a
+    /// refresh frees it. The caller maintains the named set (the lazy
+    /// refresh stays at the call site with the module table); the
+    /// per-release table cleanup stays on `Engine` too. A capability
+    /// is issued only when the ID is immediately reusable: a duplicate
+    /// or held retirement lists (or keeps listed) the ID but yields no
+    /// token.
+    pub(crate) fn retire_checked(&mut self, id: ProcessViewId) -> Option<RetiredId> {
+        if self.retired.contains(&id.0) {
+            return None;
         }
+        self.retired.push(id.0);
         if self.named.contains(&id.0) {
             self.held.insert(id.0);
+            return None;
         }
-        RetiredId(id.0)
+        Some(RetiredId(id.0))
+    }
+
+    /// Retire an ID onto the free list without consulting the named set.
+    ///
+    /// This is the free-list tail of `release_view_id` for a capture
+    /// with no committed rows (`engine.rs:18845-18857`): the old code
+    /// skips the verdict entirely there, so even a stale named entry
+    /// holds nothing. Like `retire_checked`, a duplicate retirement
+    /// lists nothing new and yields no token.
+    pub(crate) fn retire_rowless(&mut self, id: ProcessViewId) -> Option<RetiredId> {
+        if self.retired.contains(&id.0) {
+            return None;
+        }
+        self.retired.push(id.0);
+        Some(RetiredId(id.0))
     }
 
     /// Advance the mint floor past a retained ID.
@@ -274,7 +316,7 @@ mod tests {
         assert!(alloc.allocate(MAX_SCAN_PIDS).is_err());
         // `Engine::empty` has no modules, so the old release takes the
         // modules-empty path and holds nothing: the named set stays empty.
-        let _token = alloc.retire_checked(ProcessViewId(7));
+        assert!(alloc.retire_checked(ProcessViewId(7)).is_some());
         assert_eq!(alloc.allocate(MAX_SCAN_PIDS).unwrap(), ProcessViewId(7));
         assert!(alloc.allocate(MAX_SCAN_PIDS).is_err());
     }
@@ -288,8 +330,11 @@ mod tests {
         let first = alloc.allocate(MAX_SCAN_PIDS).unwrap();
         let second = alloc.allocate(MAX_SCAN_PIDS).unwrap();
         assert_eq!((first, second), (ProcessViewId(0), ProcessViewId(1)));
-        alloc.retire_checked(first);
-        alloc.retire_checked(first);
+        assert!(alloc.retire_checked(first).is_some());
+        assert!(
+            alloc.retire_checked(first).is_none(),
+            "a duplicate retirement lists nothing new and yields no token"
+        );
         assert_eq!(
             alloc.allocate(MAX_SCAN_PIDS).unwrap(),
             first,
@@ -314,7 +359,7 @@ mod tests {
         let second = alloc.allocate(MAX_SCAN_PIDS).unwrap();
         alloc.retain(second, MAX_SCAN_PIDS).unwrap();
         assert_eq!((first, second), (ProcessViewId(0), ProcessViewId(1)));
-        alloc.retire_checked(first);
+        assert!(alloc.retire_checked(first).is_some());
         assert_eq!(alloc.allocate(MAX_SCAN_PIDS).unwrap(), first);
     }
 
@@ -404,7 +449,10 @@ mod tests {
         alloc.next = 100;
         alloc.refresh(BTreeSet::from([MO_R, MO_L]));
         // R exits while its row still names it: the release holds the ID.
-        alloc.retire_checked(view_r);
+        assert!(
+            alloc.retire_checked(view_r).is_none(),
+            "a held retirement lists the ID but yields no token"
+        );
         assert_eq!(alloc.held_count(), 1, "a named release holds its ID");
         // While the ID is held, allocation mints past it.
         assert_eq!(
@@ -436,7 +484,7 @@ mod tests {
             view_r,
             "the freed ID recycles first"
         );
-        alloc.retire_checked(view_r);
+        assert!(alloc.retire_checked(view_r).is_some());
         assert!(
             alloc.retired.contains(&MO_R),
             "the released ID returns to the free list"
@@ -457,7 +505,7 @@ mod tests {
     fn twin_reuse_is_last_in_first_out() {
         let mut alloc = ViewIdAllocator::new();
         for id in [5, 6, 7] {
-            alloc.retire_checked(ProcessViewId(id));
+            assert!(alloc.retire_checked(ProcessViewId(id)).is_some());
         }
         assert_eq!(alloc.allocate(MAX_SCAN_PIDS).unwrap(), ProcessViewId(7));
         assert_eq!(alloc.allocate(MAX_SCAN_PIDS).unwrap(), ProcessViewId(6));
@@ -473,7 +521,7 @@ mod tests {
     fn twin_reuse_skips_held_and_keeps_order() {
         let mut alloc = ViewIdAllocator::new();
         for id in [5, 6, 7] {
-            alloc.retire_checked(ProcessViewId(id));
+            assert!(alloc.retire_checked(ProcessViewId(id)).is_some());
         }
         alloc.refresh(BTreeSet::from([6]));
         assert_eq!(alloc.allocate(MAX_SCAN_PIDS).unwrap(), ProcessViewId(7));
@@ -497,31 +545,105 @@ mod tests {
     #[test]
     fn twin_peek_then_handout_removes_only_handed_id() {
         let mut alloc = ViewIdAllocator::new();
-        alloc.retire_checked(ProcessViewId(5));
-        alloc.retire_checked(ProcessViewId(6));
+        assert!(alloc.retire_checked(ProcessViewId(5)).is_some());
+        assert!(alloc.retire_checked(ProcessViewId(6)).is_some());
         let token = alloc.next_reusable().unwrap();
         assert_eq!(token.id(), 6);
         assert_eq!(alloc.retired, vec![5, 6], "the peek removes nothing");
-        assert_eq!(alloc.reuse(token), ProcessViewId(6));
+        assert_eq!(alloc.reuse(token).unwrap(), ProcessViewId(6));
         assert_eq!(alloc.retired, vec![5]);
         let token = alloc.next_reusable().unwrap();
-        assert_eq!(alloc.reuse(token), ProcessViewId(5));
+        assert_eq!(alloc.reuse(token).unwrap(), ProcessViewId(5));
         assert_eq!(alloc.next_reusable(), None);
     }
 
-    /// The reuse contract: the token's ID sits on the free list.
-    /// Handing out an already-handed ID is a logic error and fails
-    /// loudly in debug builds.
-    #[cfg(debug_assertions)]
+    /// The single-use contract, in release-shaped logic: two tokens for
+    /// one ID hand it out exactly once, and the loser is refused with
+    /// the exact typed reason instead of minting a second live view.
+    /// The retire-issued token is invalidated by the handout too.
     #[test]
-    #[should_panic(expected = "reuse hands out an ID the free list holds")]
-    fn reuse_without_a_listed_id_panics_in_debug() {
+    fn contract_reuse_refuses_second_token_for_same_id() {
         let mut alloc = ViewIdAllocator::new();
-        alloc.retire_checked(ProcessViewId(5));
+        let issued = alloc.retire_checked(ProcessViewId(5)).unwrap();
         let first = alloc.next_reusable().unwrap();
         let second = alloc.next_reusable().unwrap();
-        assert_eq!(alloc.reuse(first), ProcessViewId(5));
-        let _ = alloc.reuse(second);
+        assert_eq!(alloc.reuse(first).unwrap(), ProcessViewId(5));
+        assert_eq!(
+            alloc.reuse(second),
+            Err(ReuseRefused::Absent { id: 5 }),
+            "the peeked duplicate is refused"
+        );
+        assert_eq!(
+            alloc.reuse(issued),
+            Err(ReuseRefused::Absent { id: 5 }),
+            "the retire-issued token is refused after the handout"
+        );
+        assert!(alloc.retired.is_empty());
+    }
+
+    /// The holdback contract, in release-shaped logic: a token peeked
+    /// while available is refused once a refresh holds its ID, the
+    /// refusal touches no set, and the other listed ID still hands out.
+    #[test]
+    fn contract_reuse_refuses_id_held_after_peek() {
+        let mut alloc = ViewIdAllocator::new();
+        assert!(alloc.retire_checked(ProcessViewId(5)).is_some());
+        assert!(alloc.retire_checked(ProcessViewId(6)).is_some());
+        let token = alloc.next_reusable().unwrap();
+        assert_eq!(token.id(), 6);
+        alloc.refresh(BTreeSet::from([6]));
+        assert_eq!(
+            alloc.reuse(token),
+            Err(ReuseRefused::Held { id: 6 }),
+            "the refresh-staled token is refused"
+        );
+        assert_eq!(alloc.retired, vec![5, 6], "a refusal removes nothing");
+        assert_eq!(alloc.held, BTreeSet::from([6]));
+        assert_eq!(
+            alloc.allocate(MAX_SCAN_PIDS).unwrap(),
+            ProcessViewId(5),
+            "the other listed ID still hands out"
+        );
+    }
+
+    /// The issuance contract: a fresh rowless retirement yields the one
+    /// token that hands the ID out, while duplicate and held
+    /// retirements list (or keep listed) the ID but yield no token.
+    #[test]
+    fn contract_retire_issues_only_immediately_reusable() {
+        let mut alloc = ViewIdAllocator::new();
+        let token = alloc.retire_checked(ProcessViewId(5)).unwrap();
+        assert_eq!(alloc.reuse(token).unwrap(), ProcessViewId(5));
+        assert!(alloc.retire_checked(ProcessViewId(6)).is_some());
+        assert!(
+            alloc.retire_checked(ProcessViewId(6)).is_none(),
+            "a duplicate retirement yields no token"
+        );
+        alloc.refresh(BTreeSet::from([7]));
+        assert!(
+            alloc.retire_checked(ProcessViewId(7)).is_none(),
+            "a held retirement yields no token"
+        );
+        assert_eq!(alloc.retired, vec![6, 7]);
+        assert_eq!(alloc.held, BTreeSet::from([7]));
+    }
+
+    /// The rowless path of `release_view_id`: with no committed rows no
+    /// verdict can hold anything, even when the named set carries a
+    /// stale entry — so the retirement is immediately reusable. Twin of
+    /// the rowless-engine phase (`engine_tests.rs:123233-123246`).
+    #[test]
+    fn contract_rowless_retire_pushes_without_verdict() {
+        let mut alloc = ViewIdAllocator::new();
+        alloc.named.insert(7);
+        let token = alloc.retire_rowless(ProcessViewId(7)).unwrap();
+        assert_eq!(alloc.held_count(), 0, "no rows means no held IDs");
+        assert_eq!(alloc.reuse(token).unwrap(), ProcessViewId(7));
+        assert!(alloc.retire_rowless(ProcessViewId(8)).is_some());
+        assert!(
+            alloc.retire_rowless(ProcessViewId(8)).is_none(),
+            "a duplicate rowless retirement yields no token"
+        );
     }
 
     /// Generated edge case: at a zero ceiling every mint and retain
@@ -538,7 +660,7 @@ mod tests {
             alloc.retain(ProcessViewId(0), 0).unwrap_err().to_string(),
             "capture process-view capacity 0 is exhausted"
         );
-        alloc.retire_checked(ProcessViewId(9));
+        assert!(alloc.retire_checked(ProcessViewId(9)).is_some());
         assert_eq!(alloc.allocate(0).unwrap(), ProcessViewId(9));
     }
 

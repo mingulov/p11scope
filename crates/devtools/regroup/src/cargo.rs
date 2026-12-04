@@ -93,6 +93,22 @@ struct SpanJson {
     expansion: Option<serde_json::Value>,
 }
 
+/// One `cargo check` run: parsed diagnostics plus the process
+/// outcome. Callers must not treat an empty diagnostic vector as a
+/// clean compile when the command itself failed (lock failure,
+/// manifest error, runner failure): that is a typed refusal, never
+/// clean.
+pub struct CheckOutput {
+    /// Every parsed `compiler-message` diagnostic.
+    pub diagnostics: Vec<Diagnostic>,
+    /// The command exited successfully.
+    pub success: bool,
+    /// Process exit code, when available.
+    pub code: Option<i32>,
+    /// Last kilobyte of stderr (lossy).
+    pub stderr_tail: String,
+}
+
 /// Run `<prefix> check --locked --all-targets --message-format=json`
 /// plus the config args with `tree` as the working directory. Returns
 /// every `compiler-message` diagnostic. A failing check is not an
@@ -101,7 +117,7 @@ pub fn run_check(
     tree: &Path,
     config: &Config,
     prefix: &[String],
-) -> Result<Vec<Diagnostic>, RegroupError> {
+) -> Result<CheckOutput, RegroupError> {
     let (program, rest) = prefix.split_first().expect("cargo prefix is never empty");
     let mut command = Command::new(program);
     command
@@ -171,7 +187,13 @@ pub fn run_check(
             spans,
         });
     }
-    Ok(out)
+    let start = output.stderr.len().saturating_sub(1024);
+    Ok(CheckOutput {
+        diagnostics: out,
+        success: output.status.success(),
+        code: output.status.code(),
+        stderr_tail: String::from_utf8_lossy(&output.stderr[start..]).into_owned(),
+    })
 }
 
 /// How a diagnostic classifies for the rewrite loop.

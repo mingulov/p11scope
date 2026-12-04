@@ -10,8 +10,8 @@ Lane: `v073-beside-view-ids`.
 Machine-checked inventory in two parts. `src/discovery/view_ids/callers.sh`
 emits every site that names a mirrored old method (`MIRRORS.toml`) or one
 of the four moved fields, one `path:line:tag:item` row, sorted; `D` marks
-declarations, `U` marks uses. `src/discovery/view_ids/callers.tsv` (559
-rows over 13 files at base) must equal that output byte for byte
+declarations, `U` marks uses. `src/discovery/view_ids/callers.tsv` (569
+rows over 14 files at base) must equal that output byte for byte
 (`view_ids::tests::caller_inventory_is_exact`). Regenerate with
 `src/discovery/view_ids/callers.sh > src/discovery/view_ids/callers.tsv`
 and review the diff: a new caller joins the switch list, a lost one is a
@@ -20,6 +20,14 @@ the list is regenerated in the same commit. The integrator's
 differential wire (one `#[path]` line in `engine.rs`, documented in
 `view_ids/differential.rs`) likewise shifts the rows below it and must
 regenerate this list in the same commit.
+
+Only `src/discovery/view_ids.rs` (the replacement implementation) is
+excluded from the scan. Every other `.rs` file that names an old item
+is listed — including the lane's own differential harness
+(`src/discovery/view_ids/differential.rs`), which is a live test
+caller of the old methods and fields. Never narrow the scan with a
+directory-wide exclusion: the exactness test would still pass while
+real callers silently disappear.
 
 The PORTED/SHAPE table below grounds every `MIRRORS.toml` row for
 `scripts/dev/mirror-check.py`: each row's `` `path:line` `` marker sits
@@ -47,6 +55,11 @@ switch lane still sees every site the regroup rewrites.
   defines these method names or field names; every `name:` line for
   the four fields is the struct declaration or the one constructor
   literal.
+- The ten `view_ids/differential.rs` rows are the lane's own live
+  differential harness calling the old methods and reading the old
+  fields. It is a test caller, switch-inert: the switch rewrites the
+  old sides it calls, and the harness follows through the same
+  differential comparison.
 - Recall bias carried into the list on purpose: doc references such as
   `` [`Self::release_view_id`] `` and the plan-text guards at
   `engine_tests.rs:18130` and `:18134` count as uses. The switch
@@ -69,6 +82,7 @@ switch lane still sees every site the regroup rewrites.
 | `src/discovery/pressure_native_tests.rs` | 29 |
 | `src/discovery/publication_tests.rs` | 2 |
 | `src/discovery/trace_system_seed_tests.rs` | 1 |
+| `src/discovery/view_ids/differential.rs` | 10 |
 
 ## Ported items
 

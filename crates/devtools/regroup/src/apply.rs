@@ -768,9 +768,29 @@ impl<'a> Session<'a> {
                     ),
                 ));
             }
-            let diags = run_check(self.tree, config, &self.cargo).map_err(|error| {
+            let output = run_check(self.tree, config, &self.cargo).map_err(|error| {
                 Record::plain("cargo_failed", format!("config `{}`: {error}", config.name))
             })?;
+            if !output.success
+                && !output
+                    .diagnostics
+                    .iter()
+                    .any(|diagnostic| diagnostic.level == "error")
+            {
+                // The command failed before rustc produced error
+                // diagnostics (or produced none at all): nothing was
+                // checked, so this is a refusal, never clean.
+                return Err(Record::plain(
+                    "cargo_failed",
+                    format!(
+                        "config `{}`: check failed with no error diagnostics (exit {:?}; stderr: {})",
+                        config.name,
+                        output.code,
+                        output.stderr_tail.trim(),
+                    ),
+                ));
+            }
+            let diags = output.diagnostics;
             let mut rewrites: BTreeMap<(PathBuf, usize, usize), (String, String)> = BTreeMap::new();
             let mut others: Vec<Record> = Vec::new();
             let mut use_errors = Vec::new();

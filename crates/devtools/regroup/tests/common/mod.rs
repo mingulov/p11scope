@@ -91,6 +91,32 @@ pub fn fake_cargo(name: &str, responses: &[String]) -> Vec<String> {
     vec![script.display().to_string()]
 }
 
+/// Fake cargo that fails without diagnostics: prints `stderr` to
+/// stderr, prints nothing to stdout, and exits `code`. Killing
+/// infrastructure-failure tests: an empty stream on failure is a
+/// refusal, never clean.
+pub fn fake_cargo_failing(name: &str, stderr: &str, code: i32) -> Vec<String> {
+    let root = test_root().join("fake");
+    std::fs::create_dir_all(&root).expect("mkdir fake");
+    let script = root.join(format!("fake-cargo-{name}.sh"));
+    let err_file = root.join(format!("fake-cargo-{name}.stderr"));
+    std::fs::write(&err_file, stderr).expect("write stderr");
+    std::fs::write(
+        &script,
+        format!(
+            "#!/bin/sh\ncat \"{}\" >&2\nexit {code}\n",
+            err_file.display(),
+        ),
+    )
+    .expect("write fake");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+    }
+    vec![script.display().to_string()]
+}
+
 /// One `compiler-message` JSON line.
 pub fn compiler_message(
     code: Option<&str>,

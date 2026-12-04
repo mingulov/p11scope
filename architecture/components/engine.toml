@@ -92,10 +92,10 @@ fields = [
 ]
 
 [component.drop_notes]
-trace_seeds = "TraceCandidate bodies (engine.rs:366): TraceSeed removes fixed ledger metadata and its EntryReservation refunds entries/bytes through Arc<Authority> (detailed_identity.rs:583-594,292-303); CgroupCandidate via its contained entry (:414-419); CgroupInterest weakly upgrades and detaches only its aliases with no refund (:100-138); all ledger effects mutex-guarded inside the proof ledger (Authority may be session-shared, attach.rs:1864); a final Authority share may additionally close the two retained BPF map fds outside the mutex (src/events.rs:31-37,61-65) — Arc-local, naming no Engine field."
-trace_owner = "ProofSession holds Arc-shared BPF map fds (src/events.rs:31-37,61-65) with no Drop impl in the chain; last-close timing may vary but close touches no Engine state."
-trace_active = "TraceWorkTicket holds a ProofSession whose Authority is Arc-shared with sibling trace fields and possibly the attach session (engine.rs:142-157, attach.rs:1864); Arc-held map fds only, no Drop impl; order among Engine holders is preserved."
-trace_terminal = "Same shape as trace_active: a TraceWorkTicket on Arc-shared ProofSession/Authority (engine.rs:142-157); Arc-held map fds only, no Drop impl; order among Engine holders is preserved."
+trace_seeds = "TraceCandidate bodies (TraceCandidate@engine.rs:366): TraceSeed removes fixed ledger metadata and its EntryReservation refunds entries/bytes through Arc<Authority> (TraceSeed@detailed_identity.rs:583-594, EntryReservation@detailed_identity.rs:292-303); CgroupCandidate via its contained entry (CgroupCandidate@detailed_identity.rs:414-419); CgroupInterest weakly upgrades and detaches only its aliases with no refund (CgroupInterest@detailed_identity.rs:100-138); all ledger effects mutex-guarded inside the proof ledger (Authority may be session-shared, trace_proof@attach.rs:1864); a final Authority share may additionally close the two retained BPF map fds, RetainedEvents@src/events.rs:31-37 and RetainedDiscovery@src/events.rs:61-65, outside the mutex — Arc-local, naming no Engine field."
+trace_owner = "ProofSession holds Arc-shared BPF map fds, RetainedEvents@src/events.rs:31-37 and RetainedDiscovery@src/events.rs:61-65, with no Drop impl in the chain; last-close timing may vary but close touches no Engine state."
+trace_active = "TraceWorkTicket holds a ProofSession whose Authority is Arc-shared with sibling trace fields and possibly the attach session (TraceWorkTicket@engine.rs:142-157, trace_proof@attach.rs:1864); Arc-held map fds (RetainedEvents/RetainedDiscovery) only, no Drop impl; order among Engine holders is preserved."
+trace_terminal = "Same shape as trace_active: a TraceWorkTicket on Arc-shared ProofSession/Authority (TraceWorkTicket@engine.rs:142-157); Arc-held map fds (RetainedEvents/RetainedDiscovery) only, no Drop impl; order among Engine holders is preserved."
 
 [[component]]
 field = "learn"
@@ -133,10 +133,10 @@ fields = [
 ]
 
 [component.drop_notes]
-file_learner = "FileLearner::drop signals shutdown through its own Arc state and bounded-joins or detaches only its own drain thread (fanotify.rs:1324-1328,1248-1313); its pending arming closes one group fd and drops the sole pre-drain sender without naming another Engine field."
-learned_rx = "learned_rx drops after file_learner (order preserved): orderly shutdown joins the drain while pumping (engine.rs:28376-28401), so at Drop the Receiver holds at most queued messages; only LearnMsg::Candidate owns a resource (one fd, fanotify.rs:101-111), closed independently of every other Engine field; disconnect then only signals the joined or detached sender."
-pending_learned = "Vec<LearnedCandidate>: each candidate owns one fd independently (fanotify.rs:101-111); drops close fds with no Engine-visible effect."
-owned_learn_deferred = "DeferredOwnedLearn holds Arc<PidPin> (pidfd close at last share), Rc<PinnedObjects> (Arc<File> shares) and PidPin custody-lease charges (engine.rs:5992-5998); all closes and refunds run through owned Arc/Rc handles naming no other Engine field."
+file_learner = "FileLearner::drop signals shutdown through its own Arc state and bounded-joins or detaches only its own LearnerThread drain thread (FileLearner@fanotify.rs:1324-1328, shutdown_and_join@fanotify.rs:1248-1313); its PendingArming pending arming (PendingArming@fanotify.rs:1002-1010) closes one group fd and drops the sole pre-drain sender of LearnMsg/LearnedCandidate messages without naming another Engine field."
+learned_rx = "learned_rx drops after file_learner (order preserved): orderly shutdown joins the drain while pumping (shutdown_file_learning@engine.rs:28376-28401), so at Drop the Receiver holds at most queued messages; only LearnMsg::Candidate (LearnMsg@fanotify.rs:144-157, LearnedCandidate@fanotify.rs:101-111) owns a resource (one fd), closed independently of every other Engine field; disconnect then only signals the joined or detached sender (send_learn_in@fanotify.rs:2334-2366)."
+pending_learned = "Vec<LearnedCandidate>: each candidate owns one fd independently (LearnedCandidate@fanotify.rs:101-111); drops close fds with no Engine-visible effect."
+owned_learn_deferred = "DeferredOwnedLearn (DeferredOwnedLearn@engine.rs:5992-5998) holds Arc<PidPin> (PidPin@process.rs:1411-1416, pidfd close at last share), Rc<PinnedObjects> (TableHandle@handle_table.rs:66-72 Arc<File> shares) and CustodyCharge@process.rs:1420-1422 custody-lease charges; all closes and refunds run through owned Arc/Rc handles naming no other Engine field."
 
 
 [[component]]
@@ -196,7 +196,7 @@ fields = [
 ]
 
 [component.drop_notes]
-handle_table = "HandleTable rows' only fd handle is Weak<File> (handle_table.rs:42-43): no fd ownership; drop frees memory alone."
+handle_table = "HandleTable rows' only fd handle is Weak<File> (Row@handle_table.rs:42-43): no fd ownership; drop frees memory alone."
 
 [[component]]
 field = "turnover"
@@ -226,7 +226,7 @@ fields = [
 ]
 
 [component.drop_notes]
-prearm_witness_live = "StartupWitness<LiveBackend> owns witness fds, a pidfd and a private aya backend (prearm_witness.rs:968-981,501-515); drop closes and detaches only its own kernel objects, shared with no other Engine field."
+prearm_witness_live = "StartupWitness<LiveBackend> owns WitnessFile fds, a pidfd and a private aya backend (LiveBackend@prearm_witness.rs:968-981, WitnessFile@prearm_witness.rs:501-515); drop closes and detaches only its own kernel objects, shared with no other Engine field."
 
 [[component]]
 field = "terminal"
@@ -264,11 +264,11 @@ fields = [
 ]
 
 [component.drop_notes]
-collected_graph_pool = "SemanticResourcePool has no Drop impl (src/semantics_edge/resources.rs:164: a bare Arc<Mutex<SharedPool>> holder); dropping it runs no user code."
-collected_test_pool = "Same shape as collected_graph_pool (SemanticResourcePool): an Arc<Mutex<SharedPool>> holder with no Drop impl (semantics_edge/resources.rs:164-166); test-only."
-graph_backing = "GraphBacking and its Installed*Backing members have no Drop impls; the only drop behavior is ResourceLease::drop refunding through the lease's own Arc clone (src/semantics_edge/resources.rs:400-418), never touching the pool field or any other Engine field."
-collected_graph = "CollectedGraph owns leases (refunded via their own Arcs, resources.rs:400-418), Arc<File> shares via its cursors (close only at last share) and a RetiredFileHandoff chain; no Drop impl; all effects field-local."
-retired_files = "Option<Box<RetiredFileHandoff>> (engine.rs:925): each link holds Vec<Arc<File>> plus one lease (src/discovery/identity.rs:7502-7507), links chain through prev, staged by close_some(max) once the terminal detach completes (:7497-7501,:7534-7546); no Drop impl; closes/refunds field-local."
+collected_graph_pool = "SemanticResourcePool (SemanticResourcePool@src/semantics_edge/resources.rs:164) has no Drop impl: a bare Arc<Mutex<SharedPool>> holder; dropping it runs no user code."
+collected_test_pool = "Same shape as collected_graph_pool (SemanticResourcePool@src/semantics_edge/resources.rs:164-166): an Arc<Mutex<SharedPool>> holder with no Drop impl; test-only."
+graph_backing = "GraphBacking (GraphBacking@engine.rs:6389) and its InstalledPinsBacking, InstalledModulesBacking and InstalledPlanBacking members (InstalledPinsBacking@src/discovery/identity.rs:6305-6309, InstalledModulesBacking@src/discovery/identity.rs:8338-8342, InstalledPlanBacking@src/plan.rs:9184-9187) have no Drop impls; the only drop behavior is ResourceLease::drop refunding through the lease's own Arc clone (ResourceLease@src/semantics_edge/resources.rs:400-418), never touching the pool field or any other Engine field."
+collected_graph = "CollectedGraph (CollectedGraph@engine.rs:6886) owns leases — GraphBacking, PinnedConservativeCursor, ScannedRebindCursor, ConservativePlanCursor, CollectedFacts, RetainedScannedInputs, RetainedRetirementInput, ConservativePinSelection and RawResume storages plus InstalledPinsBacking, InstalledModulesBacking and InstalledPlanBacking members — refunded via their own Arcs (ResourceLease@src/semantics_edge/resources.rs:400-418); TableHandle Arc<File> shares via its PinnedConservativeCursor output cursors, close only at last share; plus a RetiredFileHandoff chain; no Drop impl; all effects field-local."
+retired_files = "Option<Box<RetiredFileHandoff>> (RetiredFileHandoff@engine.rs:925): each link holds Vec<Arc<File>> plus one lease (RetiredFileHandoff@src/discovery/identity.rs:7502-7507), links chain through prev, staged by close_some(max) (close_some@src/discovery/identity.rs:7497-7501,7534-7546) once the terminal detach completes; no Drop impl; closes/refunds field-local."
 
 
 [[component]]
@@ -312,9 +312,9 @@ fields = [
 ]
 
 [component.drop_notes]
-ended_pid_retirement = "PendingEndedPidRetirement (engine.rs:4957) owns one ProcessView (parked table fd plus lease plus pidfd Arc, process.rs:846-860); its EndedPidRetirement proof adds one Arc-shared discovery map fd and one PidPin (pidfd plus custody lease) (ended_pid_retirement.rs:22-28); all closes and refunds run through owned handles naming no other Engine field."
-ended_loader_origins = "EndedLoaderOrigin (engine.rs:4963) holds Arc<PidPin> (pidfd close and lease refund at last share, process.rs:1411-1422); effects field-local."
-pending_global_retirement = "RetirementTicket reaches BatchState file-lease shares and retention leases through ticket/batch Arcs (native_retirement.rs:19-27, cleanup_worker.rs:489-501,168-188); last-share closes and refunds run through owned Arcs while WorkerState::drop only forgets quarantined slots and retentions (:659-665), so nested OwnedLink detach-drops never run here; nothing names another Engine field."
+ended_pid_retirement = "PendingEndedPidRetirement (PendingEndedPidRetirement@engine.rs:4957) owns one ProcessView (ProcessView@process.rs:846-860: ParkedMountTable@process.rs:545-551 parked table fd plus lease plus pidfd Arc); its EndedPidRetirement proof (EndedPidRetirement@ended_pid_retirement.rs:22-28) adds one Arc-shared discovery map fd (RetainedDiscovery@src/events.rs:61-65) and one PidPin (PidPin@process.rs:1411-1416, pidfd plus CustodyCharge@process.rs:1420-1422 custody lease); all closes and refunds run through owned handles naming no other Engine field."
+ended_loader_origins = "EndedLoaderOrigin (EndedLoaderOrigin@engine.rs:4963) holds Arc<PidPin>: pidfd close and CustodyCharge lease refund at last share (PidPin@process.rs:1411-1416, CustodyCharge@process.rs:1420-1422); effects field-local."
+pending_global_retirement = "RetirementTicket (RetirementTicket@native_retirement.rs:19-27) reaches BatchState FileLeases shares (BatchTicket@cleanup_worker.rs:489-492, BatchState@cleanup_worker.rs:494-501, FileLeases@cleanup_worker.rs:168) and CollectedCleanupRetention leases/files (CollectedCleanupRetention@cleanup_worker.rs:183-188: RetainedOwners@cleanup_worker.rs:174-178 files, TableHandle@handle_table.rs:66-72 shares) through ticket/batch Arcs; last-share closes and refunds run through owned Arcs while WorkerState::drop only forgets quarantined DetailedClose slots and retentions (WorkerState@cleanup_worker.rs:659-665, DetailedClose@cleanup_worker.rs:639-646), so nested OwnedLink (OwnedLink@cleanup_worker.rs:31-47, CounterKeepalive@counter_banks.rs:2198-2201, NativeCustody@counter_banks.rs:2153-2158) detach-drops never run here; nothing names another Engine field."
 
 [[component]]
 field = "expected_exit"
@@ -535,7 +535,7 @@ fields = [
 ]
 
 [component.drop_notes]
-captured_candidates_for_test = "Vec<CapturedCandidateForTest> (engine.rs:6077) holds PinnedObjects (src/discovery/identity.rs:2140) whose entries hold TableHandle Arc<File> shares (handle_table.rs:66-72), close only at last share; test-only; effects field-local."
+captured_candidates_for_test = "Vec<CapturedCandidateForTest> (CapturedCandidateForTest@engine.rs:6077) holds PinnedObjects (PinnedObjects@src/discovery/identity.rs:2140) whose entries hold TableHandle Arc<File> shares (TableHandle@handle_table.rs:66-72), close only at last share; test-only; effects field-local."
 
 [[component]]
 field = "taps"

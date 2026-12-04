@@ -61,6 +61,25 @@ fn assert_rejected(args: &[&str], results: &Path, want: &str) {
 }
 
 #[test]
+fn sweep_refuses_stale_results_without_append() {
+    // A non-empty results file refuses a fresh run (stale rows would
+    // taint the new evidence); nothing is appended.
+    let results = scratch_results("stale");
+    std::fs::write(&results, "stale rows\n").expect("stale file writes");
+    let path = results.to_string_lossy().into_owned();
+    let (code, text) = run_sweep(&[&path, "--only=U01"]);
+    assert!(
+        code == Some(2) && text.contains("non-empty"),
+        "stale results without --append must exit 2, got exit {code:?}:\n{text}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(&results).expect("stale file reads"),
+        "stale rows\n",
+        "refused run must not append"
+    );
+}
+
+#[test]
 fn sweep_rejects_unknown_only_token() {
     let results = scratch_results("only");
     let path = results.to_string_lossy().into_owned();
@@ -221,9 +240,11 @@ fn sweep_selection_and_verdict_algebra() {
         "assert C(1, []) == 'NO-VERDICT' and C(2, ['t ... FAILED']) == 'NO-VERDICT' and C(None, []) == 'NO-VERDICT'"
             .to_string(),
         "P = m.parse_cli".to_string(),
-        "assert P(['r.txt', '--only=U01']) == ('r.txt', ['U01'], [])".to_string(),
-        "assert P(['--only', 'U01']) == (None, ['U01'], [])".to_string(),
-        "assert P(['r.txt', '--only=A', '--only=B']) == ('r.txt', ['A', 'B'], [])".to_string(),
+        "assert P(['r.txt', '--only=U01']) == ('r.txt', ['U01'], [], False)".to_string(),
+        "assert P(['--only', 'U01']) == (None, ['U01'], [], False)".to_string(),
+        "assert P(['r.txt', '--only=A', '--only=B']) == ('r.txt', ['A', 'B'], [], False)"
+            .to_string(),
+        "assert P(['--append']) == (None, [], [], True)".to_string(),
         "for bad in [['--onyl=U01'], ['a', 'b'], ['--only'], ['--only=U01', '--bogus']]:".to_string(),
         "    try:".to_string(),
         "        P(bad)".to_string(),
@@ -233,6 +254,19 @@ fn sweep_selection_and_verdict_algebra() {
         "        raise AssertionError(f'bad argv accepted: {bad}')".to_string(),
         "assert m.run_with_timeout(['true'], '.', 10)[0:2] == ('ok', 0)".to_string(),
         "assert m.run_with_timeout(['sleep', '30'], '.', 1)[0] == 'timeout'".to_string(),
+        "import tempfile, os".to_string(),
+        "fd, rp = tempfile.mkstemp(prefix='sweep-resolve-')".to_string(),
+        "os.close(fd)".to_string(),
+        "assert m.resolve_results_path(rp, False) == rp".to_string(),
+        "open(rp, 'w').write('stale\\n')".to_string(),
+        "try:".to_string(),
+        "    m.resolve_results_path(rp, False)".to_string(),
+        "except m.SelectionError:".to_string(),
+        "    pass".to_string(),
+        "else:".to_string(),
+        "    raise AssertionError('stale file accepted without --append')".to_string(),
+        "assert m.resolve_results_path(rp, True) == rp".to_string(),
+        "os.remove(rp)".to_string(),
         "print('SWEEP_SELFTEST_OK')".to_string(),
     ];
     let program = lines.join("\n");

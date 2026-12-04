@@ -124,15 +124,14 @@ fn strip_file_backed_test_mods(text: &str) -> String {
     let mut index = 0;
     while index < lines.len() {
         let trimmed = lines[index].trim_start();
-        if trimmed.starts_with("#[cfg(test)]") && trimmed.contains("mod ") && trimmed.ends_with(';') {
+        if trimmed.starts_with("#[cfg(test)]") && trimmed.contains("mod ") && trimmed.ends_with(';')
+        {
             index += 1;
             continue;
         }
         if trimmed == "#[cfg(test)]" {
             let mut cursor = index + 1;
-            while cursor < lines.len()
-                && lines[cursor].trim_start().starts_with("#[path")
-            {
+            while cursor < lines.len() && lines[cursor].trim_start().starts_with("#[path") {
                 cursor += 1;
             }
             if cursor < lines.len() {

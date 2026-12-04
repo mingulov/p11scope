@@ -1434,7 +1434,8 @@ fn object_producer_tail_builds_no_model() {
             "{name} transport must not name the H9 model outside sanctioned borrowed parameters"
         );
     }
-    let coordinator = split_sources::read("src/discovery/inventory_coordinator/semantics.rs").to_owned();
+    let coordinator =
+        split_sources::read("src/discovery/inventory_coordinator/semantics.rs").to_owned();
     assert_eq!(
         transport_boundaries::model_marker(
             "src/discovery/inventory_coordinator/semantics.rs",

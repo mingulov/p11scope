@@ -567,18 +567,15 @@ impl<'ast> syn::visit::Visit<'ast> for SelfProbe {
         // in the token trees fails the method, since expansion may
         // bind or retype them. (The call path itself is module-stable
         // under a same-file move and is not scanned.) Idents match
-        // exactly (raw-aware), so `itself` never counts; string
-        // contents are word-scanned as before, since a macro may
-        // read them.
+        // exactly, so `itself` never counts; string contents are
+        // word-scanned as before, since a macro may read them.
         flag_macro_tokens(&node.tokens, self);
     }
 }
 
-/// Flag one ident of a macro call path or token tree.
-fn flag_macro_ident(ident: &proc_macro2::Ident, probe: &mut SelfProbe) {
-    let name = ident.to_string();
-    let name = name.strip_prefix("r#").unwrap_or(&name);
-    match name {
+/// Flag one word of a macro token tree.
+fn flag_macro_word(word: &str, probe: &mut SelfProbe) {
+    match word {
         "self" => probe.macro_self = true,
         "Self" => probe.mentions_self_ty = true,
         "super" | "crate" => probe.macro_path = true,
@@ -586,7 +583,14 @@ fn flag_macro_ident(ident: &proc_macro2::Ident, probe: &mut SelfProbe) {
     }
 }
 
-/// Recurse macro token trees, flagging idents and scanning string
+/// Flag one ident of a macro token tree. No raw-ident handling:
+/// `self`/`Self`/`super`/`crate` are strict keywords, so the lexer
+/// never produces `r#` forms of them.
+fn flag_macro_ident(ident: &proc_macro2::Ident, probe: &mut SelfProbe) {
+    flag_macro_word(&ident.to_string(), probe);
+}
+
+/// Recurse macro token trees, flagging idents and scanning literal
 /// contents word-wise (a macro may interpret strings).
 fn flag_macro_tokens(tokens: &proc_macro2::TokenStream, probe: &mut SelfProbe) {
     for tree in tokens.clone() {
@@ -598,12 +602,7 @@ fn flag_macro_tokens(tokens: &proc_macro2::TokenStream, probe: &mut SelfProbe) {
                     .to_string()
                     .split(|char: char| !char.is_alphanumeric() && char != '_')
                 {
-                    match word {
-                        "self" => probe.macro_self = true,
-                        "Self" => probe.mentions_self_ty = true,
-                        "super" | "crate" => probe.macro_path = true,
-                        _ => {}
-                    }
+                    flag_macro_word(word, probe);
                 }
             }
             proc_macro2::TokenTree::Punct(_) => {}
@@ -1908,5 +1907,45 @@ pub(crate) fn lift_create_impl(
     at += 1;
     if lines.get(at).is_some_and(|line| !line.trim().is_empty()) {
         lines.insert(at, String::new());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn flags(tokens: &str) -> (bool, bool, bool) {
+        let stream: proc_macro2::TokenStream = tokens.parse().expect("tokens");
+        let mut probe = SelfProbe {
+            receiver: Receiver::Other,
+            comp_uses: BTreeSet::new(),
+            self_calls: BTreeSet::new(),
+            self_other: false,
+            macro_self: false,
+            macro_path: false,
+            mentions_self_ty: false,
+        };
+        flag_macro_tokens(&stream, &mut probe);
+        (probe.macro_self, probe.mentions_self_ty, probe.macro_path)
+    }
+
+    #[test]
+    fn macro_word_flags() {
+        // (tokens, macro_self, mentions_self_ty, macro_path)
+        for (tokens, want) in [
+            ("Self :: marker ()", (false, true, false)),
+            ("{ Self :: NAME }", (false, true, false)),
+            ("[vec ![Self :: new ()]]", (false, true, false)),
+            ("self . trace . ta", (true, false, false)),
+            ("super :: limit :: MAX", (false, false, true)),
+            ("crate :: LIM", (false, false, true)),
+            ("\"self Self super crate\"", (true, true, true)),
+            ("1 + 2", (false, false, false)),
+            ("'a", (false, false, false)),
+            ("itself selff Selfx cratey super_ Myself", (false, false, false)),
+            ("\"cratey Selfish\"", (false, false, false)),
+        ] {
+            assert_eq!(flags(tokens), want, "{tokens}");
+        }
     }
 }

@@ -1135,6 +1135,105 @@ mod tests {
     }
 
     #[test]
+    fn production_excludes_one_line_mover_child() {
+        // The mover's canonical one-line tests-out declaration (plan
+        // 3.4): attributes and `mod` on a single line.
+        let dir = tempfile::tempdir().expect("fake root");
+        write(
+            &dir,
+            "src/foo.rs",
+            "fn production_one() {}\n\nmod production_part;\n\n#[cfg(test)] #[path = \"foo/tests.rs\"] mod tests;\n",
+        );
+        write(
+            &dir,
+            "src/foo/production_part.rs",
+            "fn production_two() {}\n",
+        );
+        write(
+            &dir,
+            "src/foo/tests.rs",
+            "use super::*;\n\n#[test]\nfn test_only() {}\n",
+        );
+        write(
+            &dir,
+            "architecture/split-index.tsv",
+            "src/foo.rs\tsrc/foo/production_part.rs\nsrc/foo.rs\tsrc/foo/tests.rs\n",
+        );
+        let prod = production_at(dir.path(), "src/foo.rs");
+        assert!(prod.contains("fn production_one() {}"), "{prod:?}");
+        assert!(prod.contains("fn production_two() {}"), "{prod:?}");
+        assert!(!prod.contains("test_only"), "{prod:?}");
+        assert!(!prod.contains("use super::*;"), "{prod:?}");
+        assert!(!prod.contains("mod tests;"), "{prod:?}");
+    }
+
+    #[test]
+    fn visible_free_function_span_includes_visibility() {
+        let dir = tempfile::tempdir().expect("fake root");
+        write(
+            &dir,
+            "src/foo.rs",
+            "fn first() {}\n\npub(crate) fn target(x: u8) -> u8 {\n    x\n}\n",
+        );
+        assert_eq!(
+            item_body_at(dir.path(), "src/foo.rs", "target"),
+            "pub(crate) fn target(x: u8) -> u8 {\n    x\n}"
+        );
+    }
+
+    #[test]
+    fn visible_method_span_includes_visibility() {
+        let dir = tempfile::tempdir().expect("fake root");
+        write(
+            &dir,
+            "src/foo.rs",
+            "struct Foo;\n\nimpl Foo {\n    pub fn method(&self) {}\n}\n",
+        );
+        assert_eq!(
+            item_body_at(dir.path(), "src/foo.rs", "Foo::method"),
+            "pub fn method(&self) {}"
+        );
+    }
+
+    #[test]
+    fn unsafe_impl_span_includes_unsafety() {
+        let dir = tempfile::tempdir().expect("fake root");
+        write(
+            &dir,
+            "src/foo.rs",
+            "struct Foo;\n\nunsafe impl Send for Foo {}\n",
+        );
+        assert_eq!(
+            item_body_at(dir.path(), "src/foo.rs", "impl Foo"),
+            "unsafe impl Send for Foo {}"
+        );
+    }
+
+    #[test]
+    fn visible_non_function_span_includes_visibility() {
+        let dir = tempfile::tempdir().expect("fake root");
+        write(&dir, "src/foo.rs", "pub struct Target;\n");
+        assert_eq!(
+            item_body_at(dir.path(), "src/foo.rs", "Target"),
+            "pub struct Target;"
+        );
+    }
+
+    #[test]
+    fn prefixed_function_span_includes_qualifiers() {
+        let dir = tempfile::tempdir().expect("fake root");
+        write(
+            &dir,
+            "src/foo.rs",
+            "pub(crate) async unsafe fn combo() {}\n",
+        );
+        assert_eq!(
+            item_body_at(dir.path(), "src/foo.rs", "combo"),
+            "pub(crate) async unsafe fn combo() {}"
+        );
+    }
+
+    #[test]
     fn real_doctor_span() {
         // Exact-span shape on a real file (permanent pin; also asserted
         // by the twin, which additionally records the legacy boundary

@@ -166,6 +166,21 @@ pub fn rust_files(root: &Path) -> Result<Vec<PathBuf>, RegroupError> {
     Ok(out)
 }
 
+/// The type-namespace kind of an item, for same-name identity
+/// checks (a second `Engine` of any of these kinds breaks the
+/// uniqueness proof; modules, functions and values live in other
+/// namespaces and can never be a receiver type).
+pub fn type_item_kind(item: &syn::Item) -> Option<(&syn::Ident, &'static str)> {
+    match item {
+        syn::Item::Struct(item) => Some((&item.ident, "struct")),
+        syn::Item::Enum(item) => Some((&item.ident, "enum")),
+        syn::Item::Union(item) => Some((&item.ident, "union")),
+        syn::Item::Trait(item) => Some((&item.ident, "trait")),
+        syn::Item::Type(item) => Some((&item.ident, "type alias")),
+        _ => None,
+    }
+}
+
 /// Parse a Rust file with `syn`.
 pub fn parse_rs(path: &Path) -> Result<syn::File, RegroupError> {
     let text = read_text(path)?;

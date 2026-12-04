@@ -227,6 +227,20 @@ pub enum Classified {
         /// The single primary span, when usable.
         span: Option<DiagSpan>,
     },
+    /// A diagnostic naming a moved member on an unmodelled type: the
+    /// member matches but the type text is not one of the proof's
+    /// accepted spellings, so this is a refusal naming the observed
+    /// text (a foreign `Engine`, or a `diag_path` to set).
+    TypeMismatch {
+        /// Moved member name.
+        name: String,
+        /// Observed type text, verbatim.
+        observed: String,
+        /// Diagnostic code, when present.
+        code: Option<String>,
+        /// The single primary span, when usable.
+        span: Option<DiagSpan>,
+    },
     /// An error that is not a rewrite: named in the fixpoint refusal.
     OtherError {
         /// The diagnostic, verbatim.
@@ -241,9 +255,11 @@ pub enum Classified {
 
 /// Classify one diagnostic. `fields` maps moved field -> component,
 /// `methods` maps lifted method -> component (empty outside `lift`).
+/// Type identity comes from the uniqueness `proof`: only its exact
+/// spellings rewrite.
 pub fn classify(
     diagnostic: &Diagnostic,
-    struct_name: &str,
+    proof: &EngineProof,
     fields: &BTreeMap<&str, &str>,
     methods: &BTreeMap<&str, &str>,
 ) -> Classified {
@@ -253,26 +269,150 @@ pub fn classify(
         };
     }
     match diagnostic.code.as_deref() {
-        Some("E0609") => classify_e0609(diagnostic, struct_name, fields),
+        Some("E0609") => classify_e0609(diagnostic, proof, fields),
         // E0615 (method value taken) with a moved name is a field
         // access: methods are not values, so on a green base tree the
         // site read the field. Same-name field/method pairs
         // (`loader_arms`, `expected_target_exit`) surface here.
-        Some("E0615") => classify_e0615(diagnostic, struct_name, fields),
-        Some("E0599") => classify_e0599(diagnostic, struct_name, fields, methods),
-        Some("E0560") => classify_member(diagnostic, struct_name, fields, methods, "literal_site"),
-        Some("E0026") => classify_member(diagnostic, struct_name, fields, methods, "pattern_site"),
-        Some("E0616") => classify_member(diagnostic, struct_name, fields, methods, "field_private"),
+        Some("E0615") => classify_e0615(diagnostic, proof, fields),
+        Some("E0599") => classify_e0599(diagnostic, proof, fields, methods),
+        Some("E0560") => classify_member(diagnostic, proof, fields, methods, "literal_site"),
+        Some("E0026") => classify_member(diagnostic, proof, fields, methods, "pattern_site"),
+        Some("E0616") => classify_member(diagnostic, proof, fields, methods, "field_private"),
         _ => Classified::OtherError {
             diagnostic: diagnostic.clone(),
         },
     }
 }
 
-/// True when `text` names exactly `struct_name` behind references or a
-/// `Box`: `&Engine`, `&mut engine::Engine`, `Box<Engine>`, `*mut Engine`.
-/// Anything else (generics, tuples, trait objects, closures) fails closed.
-pub fn is_struct_type(text: &str, struct_name: &str) -> bool {
+/// Proof that exactly one type named the target exists tree-wide,
+/// in the spec's target file. The diagnostic matcher takes this
+/// token instead of a bare name, so no call site can classify
+/// without the uniqueness proof. Carries the accepted exact
+/// spellings: bare `name`, plus the spec's `diag_path` when set.
+pub struct EngineProof {
+    pub(crate) paths: Vec<String>,
+}
+
+impl EngineProof {
+    /// Accepted spellings, for refusal details.
+    pub fn wanted(&self) -> String {
+        self.paths
+            .iter()
+            .map(|path| format!("`{path}`"))
+            .collect::<Vec<_>>()
+            .join(", ")
+    }
+}
+
+/// One same-named type definition found by the uniqueness scan.
+struct EngineDef {
+    file: PathBuf,
+    line: usize,
+    kind: &'static str,
+}
+
+/// Prove tree-wide type identity for the target: exactly one
+/// struct/enum/union/trait/type-alias named `spec.target.name`
+/// exists, and it is a struct, enum or union in the spec's target
+/// file. Anything else is a typed refusal (fail closed: a second
+/// `Engine` anywhere could spell the diagnostics the matcher
+/// reads). IO/parse failures refuse too: an unscanned tree proves
+/// nothing.
+pub fn prove_engine_unique(
+    tree: &Path,
+    spec: &crate::spec::Spec,
+) -> Result<EngineProof, crate::report::Record> {
+    use crate::report::Record;
+    let name = spec.target.name.as_str();
+    let mut defs = Vec::new();
+    for rel in crate::files::rust_files(tree).map_err(|error| {
+        Record::plain(
+            "io_error",
+            format!("identity scan cannot walk tree: {error}"),
+        )
+    })? {
+        let full = tree.join(&rel);
+        let text = crate::read_text(&full).map_err(|error| {
+            Record::plain(
+                "io_error",
+                format!(
+                    "identity scan cannot read {rel}: {error}",
+                    rel = rel.display()
+                ),
+            )
+        })?;
+        let file: syn::File = syn::parse_str(&text).map_err(|error| {
+            Record::site(
+                "parse_refusal",
+                &rel,
+                1,
+                1,
+                format!("identity scan cannot parse: {error}"),
+            )
+        })?;
+        for item in &file.items {
+            let Some((ident, kind)) = crate::files::type_item_kind(item) else {
+                continue;
+            };
+            if ident == name {
+                let (line, _) = crate::files::node_lines(item);
+                defs.push(EngineDef {
+                    file: rel.clone(),
+                    line,
+                    kind,
+                });
+            }
+        }
+    }
+    defs.sort_by(|a, b| (&a.file, a.line).cmp(&(&b.file, b.line)));
+    let here = defs
+        .iter()
+        .filter(|def| def.file == spec.target.file)
+        .count();
+    let all: Vec<String> = defs
+        .iter()
+        .map(|def| format!("{}:{} ({})", def.file.display(), def.line, def.kind))
+        .collect();
+    if defs.len() != 1 || here != 1 {
+        let detail = if defs.is_empty() {
+            format!("no type named `{name}` in the tree")
+        } else {
+            format!(
+                "{} types named `{name}` (want exactly one, in {}): {}",
+                defs.len(),
+                spec.target.file.display(),
+                all.join(", ")
+            )
+        };
+        return Err(Record::plain("engine_identity", detail));
+    }
+    let only = &defs[0];
+    if !matches!(only.kind, "struct" | "enum" | "union") {
+        return Err(Record::plain(
+            "engine_identity",
+            format!(
+                "only `{name}` is a {} at {}:{}, not a struct/enum/union",
+                only.kind,
+                only.file.display(),
+                only.line
+            ),
+        ));
+    }
+    let mut paths = vec![name.to_string()];
+    if let Some(diag) = spec.target.diag_path.as_deref()
+        && diag != name
+    {
+        paths.push(diag.to_string());
+    }
+    Ok(EngineProof { paths })
+}
+
+/// True when `text` is exactly one of the proof's accepted spellings
+/// behind references or a `Box`: `&Engine`, `&mut engine::Engine`,
+/// `Box<Engine>`, `*mut Engine`. Anything else (generics, tuples,
+/// trait objects, closures, other paths) fails closed.
+pub fn is_struct_type(text: &str, proof: &EngineProof) -> bool {
     let mut rest = text.trim();
     loop {
         if let Some(inner) = rest.strip_prefix("&mut ") {
@@ -311,10 +451,7 @@ pub fn is_struct_type(text: &str, struct_name: &str) -> bool {
     {
         return false;
     }
-    match rest.rsplit_once("::") {
-        Some((_, last)) => last == struct_name,
-        None => rest == struct_name,
-    }
+    proof.paths.iter().any(|path| path == rest)
 }
 
 /// Parse `` no field `f` on type `T` ``.
@@ -403,9 +540,20 @@ fn single_plain_span(diagnostic: &Diagnostic) -> Option<DiagSpan> {
     if span.expanded { None } else { Some(span) }
 }
 
+/// A moved member on an unmodelled type: immediate named refusal
+/// (our rewrites can never resolve it).
+fn type_mismatch(diagnostic: &Diagnostic, name: &str, ty: &str) -> Classified {
+    Classified::TypeMismatch {
+        name: name.to_string(),
+        observed: ty.to_string(),
+        code: diagnostic.code.clone(),
+        span: single_plain_span(diagnostic),
+    }
+}
+
 fn classify_e0609(
     diagnostic: &Diagnostic,
-    struct_name: &str,
+    proof: &EngineProof,
     fields: &BTreeMap<&str, &str>,
 ) -> Classified {
     let other = || Classified::OtherError {
@@ -414,12 +562,12 @@ fn classify_e0609(
     let Some((field, ty)) = parse_no_field_on(&diagnostic.message) else {
         return other();
     };
-    if !is_struct_type(ty, struct_name) {
-        return other();
-    }
     let Some(comp) = fields.get(field) else {
         return other();
     };
+    if !is_struct_type(ty, proof) {
+        return type_mismatch(diagnostic, field, ty);
+    }
     let Some(span) = single_plain_span(diagnostic) else {
         return other();
     };
@@ -432,7 +580,7 @@ fn classify_e0609(
 
 fn classify_e0615(
     diagnostic: &Diagnostic,
-    struct_name: &str,
+    proof: &EngineProof,
     fields: &BTreeMap<&str, &str>,
 ) -> Classified {
     let other = || Classified::OtherError {
@@ -441,12 +589,12 @@ fn classify_e0615(
     let Some((field, ty)) = parse_method_value(&diagnostic.message) else {
         return other();
     };
-    if !is_struct_type(ty, struct_name) {
-        return other();
-    }
     let Some(comp) = fields.get(field) else {
         return other();
     };
+    if !is_struct_type(ty, proof) {
+        return type_mismatch(diagnostic, field, ty);
+    }
     let Some(span) = single_plain_span(diagnostic) else {
         return other();
     };
@@ -459,7 +607,7 @@ fn classify_e0615(
 
 fn classify_e0599(
     diagnostic: &Diagnostic,
-    struct_name: &str,
+    proof: &EngineProof,
     fields: &BTreeMap<&str, &str>,
     methods: &BTreeMap<&str, &str>,
 ) -> Classified {
@@ -469,8 +617,12 @@ fn classify_e0599(
     let Some((method, ty)) = parse_no_method(&diagnostic.message) else {
         return other();
     };
-    if !is_struct_type(ty, struct_name) {
+    let moved = methods.contains_key(method) || fields.contains_key(method);
+    if !moved {
         return other();
+    }
+    if !is_struct_type(ty, proof) {
+        return type_mismatch(diagnostic, method, ty);
     }
     let Some(span) = single_plain_span(diagnostic) else {
         return other();
@@ -498,7 +650,7 @@ fn classify_e0599(
 
 fn classify_member(
     diagnostic: &Diagnostic,
-    struct_name: &str,
+    proof: &EngineProof,
     fields: &BTreeMap<&str, &str>,
     methods: &BTreeMap<&str, &str>,
     kind: &'static str,
@@ -514,11 +666,11 @@ fn classify_member(
     let Some((ty, name)) = parsed else {
         return other();
     };
-    if !is_struct_type(ty, struct_name) {
-        return other();
-    }
     if !fields.contains_key(name) && !methods.contains_key(name) {
         return other();
+    }
+    if !is_struct_type(ty, proof) {
+        return type_mismatch(diagnostic, name, ty);
     }
     Classified::LiteralOrPattern {
         kind,
@@ -561,22 +713,29 @@ mod tests {
         }
     }
 
+    fn proof(paths: &[&str]) -> EngineProof {
+        EngineProof {
+            paths: paths.iter().map(ToString::to_string).collect(),
+        }
+    }
+
     #[test]
     fn struct_types() {
+        // Default proof (no diag_path): bare `Engine` only.
+        let bare = proof(&["Engine"]);
         for yes in [
             "Engine",
             "&Engine",
             "&mut Engine",
-            "engine::Engine",
-            "&mut engine::Engine",
-            "crate::discovery::engine::Engine",
             "Box<Engine>",
-            "Box<&mut engine::Engine>",
             "*mut Engine",
         ] {
-            assert!(is_struct_type(yes, "Engine"), "{yes}");
+            assert!(is_struct_type(yes, &bare), "{yes}");
         }
         for no in [
+            "engine::Engine",
+            "other::Engine",
+            "crate::discovery::engine::Engine",
             "Engines",
             "MyEngine",
             "Engine2",
@@ -588,7 +747,32 @@ mod tests {
             "Engine<String>",
             "",
         ] {
-            assert!(!is_struct_type(no, "Engine"), "{no:?}");
+            assert!(!is_struct_type(no, &bare), "{no:?}");
+        }
+        // Explicit diag_path: exactly it plus bare.
+        let qualified = proof(&["Engine", "engine::Engine"]);
+        for yes in [
+            "Engine",
+            "&Engine",
+            "engine::Engine",
+            "&mut engine::Engine",
+            "Box<Engine>",
+            "Box<&mut engine::Engine>",
+        ] {
+            assert!(is_struct_type(yes, &qualified), "{yes}");
+        }
+        for no in [
+            "other::Engine",
+            "crate::other::Engine",
+            "dep::Engine",
+            "engine2::Engine",
+            "crate::discovery::engine::Engine",
+            "Engines",
+            "Option<Engine>",
+            "dyn Engine",
+            "",
+        ] {
+            assert!(!is_struct_type(no, &qualified), "{no:?}");
         }
     }
 
@@ -596,25 +780,32 @@ mod tests {
     fn e0609_shapes() {
         let fields: BTreeMap<&str, &str> = [("trace_seeds", "trace")].into_iter().collect();
         let empty: BTreeMap<&str, &str> = BTreeMap::new();
+        let proof = proof(&["Engine", "engine::Engine"]);
         let hit = diag(
             "E0609",
             "no field `trace_seeds` on type `&mut engine::Engine`",
         );
         assert!(matches!(
-            classify(&hit, "Engine", &fields, &empty),
+            classify(&hit, &proof, &fields, &empty),
             Classified::Field { .. }
         ));
         // Another type's field is not a rewrite.
         let other = diag("E0609", "no field `trace_seeds` on type `&Candidate`");
         assert!(matches!(
-            classify(&other, "Engine", &fields, &empty),
-            Classified::OtherError { .. }
+            classify(&other, &proof, &fields, &empty),
+            Classified::TypeMismatch { .. }
         ));
         // An unmoved field on Engine is not a rewrite.
         let unmoved = diag("E0609", "no field `views` on type `Engine`");
         assert!(matches!(
-            classify(&unmoved, "Engine", &fields, &empty),
+            classify(&unmoved, &proof, &fields, &empty),
             Classified::OtherError { .. }
+        ));
+        // A moved field on a foreign Engine refuses by name.
+        let foreign = diag("E0609", "no field `trace_seeds` on type `&other::Engine`");
+        assert!(matches!(
+            classify(&foreign, &proof, &fields, &empty),
+            Classified::TypeMismatch { .. }
         ));
     }
 
@@ -622,17 +813,18 @@ mod tests {
     fn e0599_and_literals() {
         let fields: BTreeMap<&str, &str> = [("trace_seeds", "trace")].into_iter().collect();
         let methods: BTreeMap<&str, &str> = [("service", "trace")].into_iter().collect();
+        let proof = proof(&["Engine", "engine::Engine"]);
         let hit = diag(
             "E0599",
             "no method named `service` found for struct `engine::Engine` in the current scope",
         );
         assert!(matches!(
-            classify(&hit, "Engine", &fields, &methods),
+            classify(&hit, &proof, &fields, &methods),
             Classified::Method { .. }
         ));
         let lit = diag("E0560", "struct `Engine` has no field named `trace_seeds`");
         assert!(matches!(
-            classify(&lit, "Engine", &fields, &methods),
+            classify(&lit, &proof, &fields, &methods),
             Classified::LiteralOrPattern {
                 kind: "literal_site",
                 ..
@@ -640,8 +832,26 @@ mod tests {
         ));
         // E0599 is inert without a lifted set.
         assert!(matches!(
-            classify(&hit, "Engine", &fields, &BTreeMap::new()),
+            classify(&hit, &proof, &fields, &BTreeMap::new()),
             Classified::OtherError { .. }
+        ));
+        // A lifted method on a foreign Engine refuses by name.
+        let foreign = diag(
+            "E0599",
+            "no method named `service` found for struct `other::Engine` in the current scope",
+        );
+        assert!(matches!(
+            classify(&foreign, &proof, &fields, &methods),
+            Classified::TypeMismatch { .. }
+        ));
+        // A moved field in a foreign literal refuses by name.
+        let foreign_lit = diag(
+            "E0560",
+            "struct `other::Engine` has no field named `trace_seeds`",
+        );
+        assert!(matches!(
+            classify(&foreign_lit, &proof, &fields, &methods),
+            Classified::TypeMismatch { .. }
         ));
     }
 
@@ -649,6 +859,7 @@ mod tests {
     fn e0599_reference_phrasing() {
         let methods: BTreeMap<&str, &str> = [("advance", "trace")].into_iter().collect();
         let empty: BTreeMap<&str, &str> = BTreeMap::new();
+        let proof = proof(&["Engine", "engine::Engine"]);
         for message in [
             "no method named `advance` found for mutable reference `&mut engine::Engine` in the current scope",
             "no method named `advance` found for shared reference `&engine::Engine` in the current scope",
@@ -656,7 +867,7 @@ mod tests {
             let diag = diag("E0599", message);
             assert!(
                 matches!(
-                    classify(&diag, "Engine", &empty, &methods),
+                    classify(&diag, &proof, &empty, &methods),
                     Classified::Method { .. }
                 ),
                 "{message}"
@@ -668,14 +879,24 @@ mod tests {
     fn e0615_e0599_field_and_e0616() {
         let fields: BTreeMap<&str, &str> = [("trace_seeds", "trace")].into_iter().collect();
         let empty: BTreeMap<&str, &str> = BTreeMap::new();
+        let proof = proof(&["Engine", "engine::Engine"]);
         // E0615 with a moved name is a field access (same-name pair).
         let value = diag(
             "E0615",
             "attempted to take value of method `trace_seeds` on type `&mut engine::Engine`",
         );
         assert!(matches!(
-            classify(&value, "Engine", &fields, &empty),
+            classify(&value, &proof, &fields, &empty),
             Classified::Field { .. }
+        ));
+        // E0615 on a foreign Engine refuses by name.
+        let foreign_value = diag(
+            "E0615",
+            "attempted to take value of method `trace_seeds` on type `&other::Engine`",
+        );
+        assert!(matches!(
+            classify(&foreign_value, &proof, &fields, &empty),
+            Classified::TypeMismatch { .. }
         ));
         // E0599 with a moved field (fn-pointer call) rewrites too.
         let called = diag(
@@ -683,8 +904,17 @@ mod tests {
             "no method named `trace_seeds` found for struct `engine::Engine` in the current scope",
         );
         assert!(matches!(
-            classify(&called, "Engine", &fields, &empty),
+            classify(&called, &proof, &fields, &empty),
             Classified::Field { .. }
+        ));
+        // E0599 with a moved field on a foreign Engine refuses by name.
+        let foreign_called = diag(
+            "E0599",
+            "no method named `trace_seeds` found for struct `other::Engine` in the current scope",
+        );
+        assert!(matches!(
+            classify(&foreign_called, &proof, &fields, &empty),
+            Classified::TypeMismatch { .. }
         ));
         // E0616 refuses with its own kind.
         let private = diag(
@@ -692,11 +922,40 @@ mod tests {
             "field `trace_seeds` of struct `engine::Engine` is private",
         );
         assert!(matches!(
-            classify(&private, "Engine", &fields, &empty),
+            classify(&private, &proof, &fields, &empty),
             Classified::LiteralOrPattern {
                 kind: "field_private",
                 ..
             }
+        ));
+        // E0616 on a foreign Engine refuses by name.
+        let foreign_private = diag(
+            "E0616",
+            "field `trace_seeds` of struct `other::Engine` is private",
+        );
+        assert!(matches!(
+            classify(&foreign_private, &proof, &fields, &empty),
+            Classified::TypeMismatch { .. }
+        ));
+        // E0026 patterns refuse, and refuse by name on foreign types.
+        let pattern = diag(
+            "E0026",
+            "struct `engine::Engine` has no field named `trace_seeds`",
+        );
+        assert!(matches!(
+            classify(&pattern, &proof, &fields, &empty),
+            Classified::LiteralOrPattern {
+                kind: "pattern_site",
+                ..
+            }
+        ));
+        let foreign_pattern = diag(
+            "E0026",
+            "struct `other::Engine` has no field named `trace_seeds`",
+        );
+        assert!(matches!(
+            classify(&foreign_pattern, &proof, &fields, &empty),
+            Classified::TypeMismatch { .. }
         ));
     }
 }

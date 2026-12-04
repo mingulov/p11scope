@@ -8,6 +8,7 @@ mod common;
 
 use common::{
     compiler_message, fake_cargo, fixture_tree, locate, one_config, primary_span, spec_text,
+    spec_text_diag,
 };
 
 /// Post-level-1 tree (same-file owner): `sum` is pure over the
@@ -17,6 +18,16 @@ const USER_L1: &str = "//! SPDX-License-Identifier: GPL-3.0-or-later\n//! SPDX-F
 
 fn spec_same() -> String {
     spec_text("trace", "TraceState", "src/engine.rs", &["ta", "tb"])
+}
+
+fn spec_same_diag() -> String {
+    spec_text_diag(
+        "trace",
+        "TraceState",
+        "src/engine.rs",
+        &["ta", "tb"],
+        Some("engine::Engine"),
+    )
 }
 
 fn e0599(method: &str, ty: &str, file: &str, text: &str, nth: usize) -> String {
@@ -34,7 +45,7 @@ fn lift_moves_and_fixes_callers() {
     let tree = fixture_tree(
         "lift-ok",
         &[
-            ("spec.toml", &spec_same()),
+            ("spec.toml", &spec_same_diag()),
             ("src/engine.rs", ENGINE_L1),
             ("src/user.rs", USER_L1),
         ],
@@ -73,6 +84,48 @@ fn lift_moves_and_fixes_callers() {
     assert!(!engine.contains("self.trace.ta"), "{engine}");
     let user = std::fs::read_to_string(tree.join("src/user.rs")).expect("user");
     assert!(user.contains("engine.trace.sum()"), "{user}");
+}
+
+#[test]
+fn lift_second_engine_definition_refuses() {
+    // Lift proves type identity too: a second `Engine` refuses
+    // before any move.
+    let other = "//! SPDX-License-Identifier: GPL-3.0-or-later\n//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>\npub struct Engine;\n";
+    let tree = fixture_tree(
+        "lift-two-engines",
+        &[
+            ("spec.toml", &spec_same()),
+            ("src/engine.rs", ENGINE_L1),
+            ("src/user.rs", USER_L1),
+            ("src/other.rs", other),
+        ],
+    );
+    let before = std::fs::read_to_string(tree.join("src/engine.rs")).expect("read");
+    let cargo = fake_cargo("lift-two-engines", &[String::new()]);
+    let report = p11scope_regroup::lift::lift(
+        &tree.join("spec.toml"),
+        &tree,
+        &[],
+        &one_config(),
+        &cargo,
+        false,
+        None,
+    )
+    .expect("lift runs");
+    assert!(!report.ok, "want refusal");
+    assert!(
+        report
+            .records
+            .iter()
+            .any(|record| record.kind == "engine_identity"),
+        "{}",
+        serde_json::to_string_pretty(&report.records).expect("json")
+    );
+    assert_eq!(
+        std::fs::read_to_string(tree.join("src/engine.rs")).expect("read"),
+        before,
+        "engine.rs untouched"
+    );
 }
 
 #[test]

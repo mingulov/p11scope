@@ -196,8 +196,23 @@ pub fn one_config() -> p11scope_regroup::configs::Configs {
 
 /// Minimal spec text over `src/engine.rs` with one component.
 pub fn spec_text(field: &str, strukt: &str, owner: &str, fields: &[&str]) -> String {
+    spec_text_diag(field, strukt, owner, fields, None)
+}
+
+/// [`spec_text`] with an explicit `diag_path` for qualified
+/// diagnostic spellings.
+pub fn spec_text_diag(
+    field: &str,
+    strukt: &str,
+    owner: &str,
+    fields: &[&str],
+    diag_path: Option<&str>,
+) -> String {
+    let diag = diag_path
+        .map(|path| format!("\ndiag_path = \"{path}\""))
+        .unwrap_or_default();
     format!(
-        "schema_version = 1\n\n[struct]\nname = \"Engine\"\nfile = \"src/engine.rs\"\nconstructor = \"empty\"\n\n[[component]]\nfield = \"{field}\"\nstruct_name = \"{strukt}\"\nowner_file = \"{owner}\"\nfields = [{}]\n",
+        "schema_version = 1\n\n[struct]\nname = \"Engine\"\nfile = \"src/engine.rs\"\nconstructor = \"empty\"{diag}\n\n[[component]]\nfield = \"{field}\"\nstruct_name = \"{strukt}\"\nowner_file = \"{owner}\"\nfields = [{}]\n",
         fields
             .iter()
             .map(|name| format!("\"{name}\""))

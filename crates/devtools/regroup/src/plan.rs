@@ -627,8 +627,11 @@ fn check_drop_order(
             report.push(Record::plain(
                 "drop_flip_uncovered",
                 format!(
-                    "drop order flips {}~{} with no [[order_reason]] row",
-                    flip.before, flip.after
+                    "drop order flips {}~{} ({}/{}) with no [[order_reason]] row",
+                    flip.before,
+                    flip.after,
+                    if before_plain { "plain" } else { "effectful" },
+                    if after_plain { "plain" } else { "effectful" },
                 ),
             ));
         } else {

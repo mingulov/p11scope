@@ -8,7 +8,8 @@
 mod common;
 
 use common::{
-    compiler_message, fake_cargo, fixture_tree, locate, one_config, primary_span, spec_text,
+    compiler_message, fake_cargo, fake_cargo_failing, fixture_tree, locate, one_config,
+    primary_span, spec_text,
 };
 
 const ENGINE_BASE: &str = "//! SPDX-License-Identifier: GPL-3.0-or-later\n//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>\npub struct Engine {\n    keep: u32,\n    ta: u32,\n    tb: u32,\n}\nimpl Engine {\n    fn empty() -> Self {\n        Self {\n            keep: 0,\n            ta: 1,\n            tb: 2,\n        }\n    }\n}\n";
@@ -110,6 +111,65 @@ fn knockon_tolerated() {
     );
 }
 
+#[test]
+fn cargo_failure_refuses_and_restores() {
+    // The check command fails with no diagnostics (lock failure,
+    // manifest error, runner failure): a typed refusal, never a
+    // clean configuration, with the tree restored byte for byte.
+    let tree = fixture_tree(
+        "apply-cargo-fails",
+        &[
+            ("spec.toml", &spec("src/engine/trace.rs")),
+            ("src/engine.rs", ENGINE_BASE),
+            ("src/engine/trace.rs", TRACE_BASE),
+            ("src/user.rs", USER_BASE),
+        ],
+    );
+    let before: Vec<(String, String)> = ["src/engine.rs", "src/engine/trace.rs", "src/user.rs"]
+        .iter()
+        .map(|rel| {
+            (
+                rel.to_string(),
+                std::fs::read_to_string(tree.join(rel)).expect("read"),
+            )
+        })
+        .collect();
+    let cargo = fake_cargo_failing("apply-cargo-fails", "error: poisoned lock file\n", 1);
+    let report = p11scope_regroup::apply::apply(
+        &tree.join("spec.toml"),
+        &tree,
+        &[],
+        &one_config(),
+        &cargo,
+        false,
+        None,
+    )
+    .expect("apply runs");
+    assert!(!report.ok, "want refusal");
+    let detail = report
+        .records
+        .iter()
+        .find(|record| record.kind == "cargo_failed")
+        .unwrap_or_else(|| {
+            panic!(
+                "want cargo_failed: {}",
+                serde_json::to_string_pretty(&report.records).expect("json")
+            )
+        })
+        .detail
+        .clone();
+    assert!(
+        detail.contains("no error diagnostics") && detail.contains("poisoned lock file"),
+        "detail carries exit cause: {detail}"
+    );
+    for (rel, content) in &before {
+        assert_eq!(
+            &std::fs::read_to_string(tree.join(rel)).expect("read"),
+            content,
+            "{rel}"
+        );
+    }
+}
 #[test]
 fn other_error_refuses_and_restores() {
     let tree = fixture_tree(

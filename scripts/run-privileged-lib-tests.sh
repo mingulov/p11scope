@@ -697,6 +697,11 @@ inventory::manifest_e2e_tests::privileged_inventory_system_manifest_e2e_softhsm_
 # target up to 8192 for the full-scale run. Prints SCALE2_E2E lines
 # (a few minutes).
 inventory::manifest_e2e_tests::privileged_inventory_system_manifest_scale4097_softsm_edges_lp64
+# Inventory scale twin without --prearm-module: the same 4,097+
+# fixture, so the late ledger provider faces churn un-prearmed
+# (KI-17). Accepts an attached S1 edge or a named late-attach gap
+# and refuses silence. Prints SCALE2_E2E lines (a few minutes).
+inventory::manifest_e2e_tests::privileged_inventory_system_manifest_scale4097_lateprovider_lp64
 # MT per-key accounting: inventory --pid --capture native
 # --key-operations --manifest over 8 threads x 50 C_Sign calls in
 # one process attributes every sign to a key row or to a named MT

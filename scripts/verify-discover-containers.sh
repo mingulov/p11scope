@@ -30,8 +30,12 @@ DISCOVER_GLIBC_RUN_PLATFORM_IMAGE=ubuntu:noble-20260810@sha256:1e0a86e57d2479235
 DISCOVER_MUSL_IMAGE=rust:1.99.1-alpine3.22@sha256:731f64e16c12af70970d9a3655eecb1eecab4898352f09688a8e5ca2ab8b77c5
 DISCOVER_MUSL_PLATFORM_IMAGE=rust:1.99.1-alpine3.22@sha256:6d199c50733bbd8f001c28042caeae57707725bc7843596a15ea476c300a0cbb
 # Ubuntu 24.04's signed snapshot service freezes the complete apt dependency
-# closure. Alpine has no equivalent archive snapshot, so every requested v3.22
-# package is exact-versioned and restricted to the official main repository.
+# closure for the package-preview clang-18 install (a release build input),
+# which shares this pin. The check/test containers (the glibc runtime
+# container below and scripts/matrix/Dockerfile) do not use it: they install
+# current noble packages from the live archive. Alpine has no equivalent archive
+# snapshot, so every requested v3.22 package is exact-versioned and
+# restricted to the official main repository.
 UBUNTU_APT_SNAPSHOT=20260810T000000Z
 ALPINE_MAIN_REPOSITORY=https://dl-cdn.alpinelinux.org/alpine/v3.22/main
 
@@ -44,510 +48,17 @@ self_test() {
     command -v jq >/dev/null || { echo "jq required"; exit 1; }
     st_work=$(mktemp -d "${TMPDIR:-/tmp}/p11scope-discover-selftest-XXXXXX")
     trap 'rm -rf "$st_work"' EXIT INT TERM
-    python3 -I - "$st_work" "$ORACLE" "$SOFTHSM_FUNCTION_RECORDS" "$0" \
-        scripts/matrix/Dockerfile <<'PY'
-import copy
-import json
-from pathlib import Path
-import re
-import shlex
-import subprocess
-import sys
-
-work, oracle, records = Path(sys.argv[1]), sys.argv[2], int(sys.argv[3])
-script_path, matrix_path = Path(sys.argv[4]), Path(sys.argv[5])
-
-EXPECTED_PINS = (
-    "DISCOVER_GLIBC_BUILD_IMAGE=rust:1.99.1-bookworm@sha256:48b7f435b8fc6378ce43b44f15e3a47fd8919b2825f835c39bd4bd3da50af5b8",
-    "DISCOVER_GLIBC_BUILD_PLATFORM_IMAGE=rust:1.99.1-bookworm@sha256:8bf7188ae46ad73b801c8d405eedc13ce63a7852b562885743a56890723549a8",
-    "DISCOVER_GLIBC_RUN_IMAGE=ubuntu:noble-20260810@sha256:33ceb71981b602c1a7443a53469e4dba065f7503eab3078a2d7a57a2ab987517",
-    "DISCOVER_GLIBC_RUN_PLATFORM_IMAGE=ubuntu:noble-20260810@sha256:1e0a86e57d247923571b75e0aaf48a1449cf8c543d51fb3e07a4a7d7bfa79316",
-    "DISCOVER_MUSL_IMAGE=rust:1.99.1-alpine3.22@sha256:731f64e16c12af70970d9a3655eecb1eecab4898352f09688a8e5ca2ab8b77c5",
-    "DISCOVER_MUSL_PLATFORM_IMAGE=rust:1.99.1-alpine3.22@sha256:6d199c50733bbd8f001c28042caeae57707725bc7843596a15ea476c300a0cbb",
-    "UBUNTU_APT_SNAPSHOT=20260810T000000Z",
-    "ALPINE_MAIN_REPOSITORY=https://dl-cdn.alpinelinux.org/alpine/v3.22/main",
-)
-EXPECTED_APK_PACKAGES = (
-    "binutils=2.44-r3",
-    "file=5.46-r2",
-    "gcc=14.2.0-r6",
-    "gmp=6.3.0-r3",
-    "isl26=0.26-r1",
-    "jansson=2.14.1-r0",
-    "jq=1.8.2-r0",
-    "libatomic=14.2.0-r6",
-    "libcap-ng=0.8.5-r0",
-    "libcrypto3=3.5.9-r0",
-    "libgcc=14.2.0-r6",
-    "libgomp=14.2.0-r6",
-    "libmagic=5.46-r2",
-    "libncursesw=6.5_p20250503-r0",
-    "libstdc++=14.2.0-r6",
-    "mpc1=1.3.1-r1",
-    "mpfr4=4.2.1_p1-r0",
-    "musl=1.2.5-r13",
-    "musl-dev=1.2.5-r13",
-    "ncurses-terminfo-base=6.5_p20250503-r0",
-    "oniguruma=6.9.10-r0",
-    "readline=8.2.13-r1",
-    "setpriv=2.41.6-r1",
-    "softhsm=2.6.1-r6",
-    "sqlite=3.49.2-r1",
-    "sqlite-libs=3.49.2-r1",
-    "zlib=1.3.2-r1",
-    "zstd-libs=1.5.7-r0",
-)
-# Expected `apk info -v | sort` closure: actual pinned-image package DB
-# (30 packages) plus the 12 absent exact requests, checked against the
-# official v3.22 APKINDEX dependencies. This is an inferred expectation;
-# the runtime comparison below must prove the installed set. Any extra
-# solver dependency fails the lane. Names use apk's `name-version` format.
-EXPECTED_MUSL_APK_INFO = (
-    "alpine-baselayout-3.7.0-r0",
-    "alpine-baselayout-data-3.7.0-r0",
-    "alpine-keys-2.5-r0",
-    "alpine-release-3.22.7-r0",
-    "apk-tools-2.14.12-r0",
-    "binutils-2.44-r3",
-    "busybox-1.37.0-r20",
-    "busybox-binsh-1.37.0-r20",
-    "ca-certificates-20261020-r0",
-    "ca-certificates-bundle-20261020-r0",
-    "file-5.46-r2",
-    "gcc-14.2.0-r6",
-    "gmp-6.3.0-r3",
-    "isl26-0.26-r1",
-    "jansson-2.14.1-r0",
-    "jq-1.8.2-r0",
-    "libapk2-2.14.12-r0",
-    "libatomic-14.2.0-r6",
-    "libcap-ng-0.8.5-r0",
-    "libcrypto3-3.5.9-r0",
-    "libgcc-14.2.0-r6",
-    "libgomp-14.2.0-r6",
-    "libmagic-5.46-r2",
-    "libncursesw-6.5_p20250503-r0",
-    "libssl3-3.5.9-r0",
-    "libstdc++-14.2.0-r6",
-    "mpc1-1.3.1-r1",
-    "mpfr4-4.2.1_p1-r0",
-    "musl-1.2.5-r13",
-    "musl-dev-1.2.5-r13",
-    "musl-utils-1.2.5-r13",
-    "ncurses-terminfo-base-6.5_p20250503-r0",
-    "oniguruma-6.9.10-r0",
-    "readline-8.2.13-r1",
-    "scanelf-1.3.8-r1",
-    "setpriv-2.41.6-r1",
-    "softhsm-2.6.1-r6",
-    "sqlite-3.49.2-r1",
-    "sqlite-libs-3.49.2-r1",
-    "ssl_client-1.37.0-r20",
-    "zlib-1.3.2-r1",
-    "zstd-libs-1.5.7-r0",
-)
-PRODUCTION_CA_BOOTSTRAP = (
-    "apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=300 -o Acquire::https::Timeout=300 update -q >/dev/null",
-    "apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=300 -o Acquire::https::Timeout=300 install -qy --no-install-recommends ca-certificates >/dev/null",
-)
-MATRIX_CA_BOOTSTRAP = (
-    "apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=300 -o Acquire::https::Timeout=300 update ",
-    "apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=300 -o Acquire::https::Timeout=300 install -y --no-install-recommends ca-certificates ",
-)
-# Pinned snapshot operations: the frozen selector plus the retry/timeout
-# hardening, so the hardening cannot silently regress to a bare fetch.
-PRODUCTION_SNAPSHOT_APT = (
-    'apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=300 -o Acquire::https::Timeout=300 -S "$UBUNTU_APT_SNAPSHOT" update -q >/dev/null',
-    'apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=300 -o Acquire::https::Timeout=300 -S "$UBUNTU_APT_SNAPSHOT" install -qy gcc jq softhsm2 util-linux >/dev/null',
-)
-MATRIX_SNAPSHOT_APT = (
-    'apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=300 -o Acquire::https::Timeout=300 -S "$UBUNTU_APT_SNAPSHOT" update ',
-    'apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=300 -o Acquire::https::Timeout=300 -S "$UBUNTU_APT_SNAPSHOT" install -y --no-install-recommends softhsm2 ',
-)
-MATRIX_FROM = (
-    "FROM ubuntu:noble-20260810@sha256:"
-    "1e0a86e57d247923571b75e0aaf48a1449cf8c543d51fb3e07a4a7d7bfa79316"
-)
-
-
-def check_container_pins(script, matrix):
-    try:
-        production = script.split("\nPY\n", 1)[1].replace("\\\n", " ")
-        declarations = script.split("    python3 -I -", 1)[0]
-    except IndexError as error:
-        raise ValueError("cannot isolate production shell after self-test heredoc") from error
-    contract_source = declarations + production
-    normalized_matrix = matrix.replace("\\\n", " ")
-
-    for pin in EXPECTED_PINS:
-        if contract_source.count(pin) != 1:
-            raise ValueError(f"missing or duplicated pin: {pin}")
-    production_tokens = production.split()
-    for package in EXPECTED_APK_PACKAGES:
-        if production_tokens.count(package) != 1:
-            raise ValueError(f"missing or duplicated Alpine package pin: {package}")
-    matrix_froms = [
-        line.strip() for line in matrix.splitlines()
-        if line.lstrip().startswith("FROM ")
-    ]
-    if matrix_froms != [MATRIX_FROM]:
-        raise ValueError("matrix base is not the approved linux/amd64 manifest")
-    if "ARG UBUNTU_APT_SNAPSHOT=20260810T000000Z" not in matrix:
-        raise ValueError("matrix apt snapshot is absent")
-    # ubuntu:noble carries no trust store at all, and -S rewrites the archive to
-    # HTTPS snapshot.ubuntu.com, so exactly one bare apt pair is permitted per
-    # source: fetch ca-certificates and nothing else. Every other apt operation
-    # must carry the snapshot selector. Each allowed line is stripped once, the
-    # pinned snapshot operations must each appear exactly once, then any
-    # surviving apt-get update/install without -S ahead of the subcommand is a
-    # live operation -- options (-o ...) between apt-get and the subcommand do
-    # not satisfy the selector.
-    for label, text, allowed, snapshot in (
-        ("driver", production, PRODUCTION_CA_BOOTSTRAP, PRODUCTION_SNAPSHOT_APT),
-        ("matrix", normalized_matrix, MATRIX_CA_BOOTSTRAP, MATRIX_SNAPSHOT_APT),
-    ):
-        remainder = text
-        for line in allowed:
-            if remainder.count(line) != 1:
-                raise ValueError(
-                    f"{label} ca-certificates bootstrap is missing or duplicated: {line}"
-                )
-            remainder = remainder.replace(line, "", 1)
-        for line in snapshot:
-            if remainder.count(line) != 1:
-                raise ValueError(
-                    f"{label} snapshot apt operation is missing or duplicated: {line}"
-                )
-        for apt_match in re.finditer(
-            r"\bapt-get\s+([^&;\n|]*?)\b(update|install)\b", remainder
-        ):
-            if not re.search(r"(?:^|\s)-S(?:\s|$)", apt_match.group(1)):
-                raise ValueError(
-                    f"{label} live apt operation lacks an intervening snapshot selector"
-                )
-    if not re.search(
-        r'--repositories-file\s+/dev/null\s+'
-        r'--repository\s+"\$ALPINE_MAIN_REPOSITORY"\s+add\b',
-        production,
-    ):
-        raise ValueError("Alpine package origin is not exclusive")
-    apk_lines = [
-        line.strip() for line in production.splitlines()
-        if line.lstrip().startswith("apk ")
-    ]
-    apk_add_lines = [line for line in apk_lines if " add " in f" {line} "]
-    apk_info_lines = [line for line in apk_lines if "info -v" in line]
-    if len(apk_add_lines) != 1:
-        raise ValueError("expected exactly one Alpine package install")
-    if len(apk_info_lines) != 1:
-        raise ValueError("expected exactly one Alpine installed-set recording")
-    if len(apk_lines) != 2:
-        raise ValueError("unexpected Alpine package operation")
-    apk_words = shlex.split(apk_add_lines[0])
-    try:
-        add_index = apk_words.index("add")
-    except ValueError as error:
-        raise ValueError("Alpine package install lacks add operation") from error
-    apk_packages = tuple(
-        word for word in apk_words[add_index + 1:]
-        if not word.startswith("-")
-    )
-    for package in apk_packages:
-        if "=" not in package:
-            raise ValueError(f"Alpine package is not exact-versioned: {package}")
-    if apk_packages != EXPECTED_APK_PACKAGES:
-        raise ValueError("Alpine package set differs from the approved closure")
-    if production.count("apk info -v 2>/dev/null | sort > /receipt/musl-apk-info.txt") != 1:
-        raise ValueError("Alpine installed set is not recorded to the receipt mount")
-    production_lines = [line.strip() for line in production.splitlines()]
-    for installed in EXPECTED_MUSL_APK_INFO:
-        if production_lines.count(installed) != 1:
-            raise ValueError(f"missing or duplicated recorded Alpine install: {installed}")
-    required_apk_checks = (
-        'cmp -s "$DISCOVER_WORK/musl-apk-expected.txt" "$DISCOVER_WORK/musl-apk-info.txt"',
-        '"$DISCOVER_WORK/musl-apk-info.txt" "$LANE14_ARTIFACTS/discover.musl-apk-info.txt"',
-        "musl_apk_info_sha256",
-    )
-    for check in required_apk_checks:
-        if check not in production:
-            raise ValueError(f"missing Alpine installed-set receipt check: {check}")
-    if re.search(r"\bdocker\s+manifest\b", production):
-        raise ValueError("driver path performs a runtime docker manifest operation")
-    compact_production = re.sub(r"\s+", " ", production)
-    required_driver_uses = (
-        'docker pull -q "$DISCOVER_GLIBC_RUN_PLATFORM_IMAGE"',
-        'docker pull -q "$DISCOVER_GLIBC_BUILD_PLATFORM_IMAGE"',
-        'docker pull -q "$DISCOVER_MUSL_PLATFORM_IMAGE"',
-        '"$DISCOVER_GLIBC_BUILD_PLATFORM_IMAGE" sh -ec',
-        '"$DISCOVER_GLIBC_RUN_PLATFORM_IMAGE" sh -ec',
-        '"$DISCOVER_MUSL_PLATFORM_IMAGE" sh -ec',
-    )
-    for use in required_driver_uses:
-        if compact_production.count(use) != 1:
-            raise ValueError(f"missing or duplicated recorded platform use: {use}")
-
-
-script_source = script_path.read_text()
-matrix_source = matrix_path.read_text()
-check_container_pins(script_source, matrix_source)
-
-
-def mutate_production(source, old, new):
-    before, production = source.split("\nPY\n", 1)
-    if old not in production:
-        raise SystemExit(f"self-test mutation target absent: {old}")
-    return before + "\nPY\n" + production.replace(old, new, 1)
-
-
-pin_mutations = (
-    (
-        "mutable matrix base",
-        script_source,
-        matrix_source.replace(MATRIX_FROM, "FROM ubuntu:24.04"),
-    ),
-    (
-        "live apt",
-        mutate_production(
-            script_source,
-            'apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=300 -o Acquire::https::Timeout=300 -S "$UBUNTU_APT_SNAPSHOT" update',
-            "apt-get update",
-        ),
-        matrix_source,
-    ),
-    (
-        "live matrix apt",
-        script_source,
-        matrix_source.replace(
-            'apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=300 -o Acquire::https::Timeout=300 -S "$UBUNTU_APT_SNAPSHOT" update',
-            "apt-get update",
-            1,
-        ),
-    ),
-    (
-        "snapshot apt without retries",
-        mutate_production(
-            script_source,
-            'apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=300 -o Acquire::https::Timeout=300 -S "$UBUNTU_APT_SNAPSHOT" update -q >/dev/null',
-            'apt-get -S "$UBUNTU_APT_SNAPSHOT" update -q >/dev/null',
-        ),
-        matrix_source,
-    ),
-    (
-        "snapshot matrix apt without retries",
-        script_source,
-        matrix_source.replace(
-            'apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=300 -o Acquire::https::Timeout=300 -S "$UBUNTU_APT_SNAPSHOT" update',
-            'apt-get -S "$UBUNTU_APT_SNAPSHOT" update',
-            1,
-        ),
-    ),
-    (
-        "added live apt with options",
-        mutate_production(
-            script_source,
-            'apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=300 -o Acquire::https::Timeout=300 -S "$UBUNTU_APT_SNAPSHOT" install -qy gcc jq softhsm2 util-linux >/dev/null',
-            'apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=300 -o Acquire::https::Timeout=300 -S "$UBUNTU_APT_SNAPSHOT" install -qy gcc jq softhsm2 util-linux >/dev/null\n  apt-get -o Acquire::Retries=5 install -qy curl >/dev/null',
-        ),
-        matrix_source,
-    ),
-    (
-        "added live matrix apt with options",
-        script_source,
-        matrix_source.replace(
-            'apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=300 -o Acquire::https::Timeout=300 -S "$UBUNTU_APT_SNAPSHOT" install -y --no-install-recommends softhsm2 \\\n',
-            'apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=300 -o Acquire::https::Timeout=300 -S "$UBUNTU_APT_SNAPSHOT" install -y --no-install-recommends softhsm2 \\\n    && apt-get -o Acquire::Retries=5 install -y --no-install-recommends curl \\\n',
-            1,
-        ),
-    ),
-    (
-        "unpinned Alpine package",
-        mutate_production(script_source, "musl-dev=1.2.5-r13", "musl-dev"),
-        matrix_source,
-    ),
-    (
-        "new unpinned Alpine package",
-        mutate_production(
-            script_source,
-            "zstd-libs=1.5.7-r0",
-            "zstd-libs=1.5.7-r0 curl",
-        ),
-        matrix_source,
-    ),
-    (
-        "non-exclusive Alpine package origin",
-        mutate_production(script_source, "--repositories-file /dev/null ", ""),
-        matrix_source,
-    ),
-    (
-        "unrecorded Alpine installed set",
-        mutate_production(
-            script_source,
-            "apk info -v 2>/dev/null | sort > /receipt/musl-apk-info.txt",
-            "apk info -v 2>/dev/null | sort",
-        ),
-        matrix_source,
-    ),
-    (
-        "unchecked Alpine installed set",
-        mutate_production(
-            script_source,
-            'cmp -s "$DISCOVER_WORK/musl-apk-expected.txt" "$DISCOVER_WORK/musl-apk-info.txt"',
-            'cmp -s "$DISCOVER_WORK/musl-apk-info.txt" "$DISCOVER_WORK/musl-apk-info.txt"',
-        ),
-        matrix_source,
-    ),
-    (
-        "incomplete Alpine installed-set closure",
-        mutate_production(script_source, "softhsm-2.6.1-r6", "softhsm-removed"),
-        matrix_source,
-    ),
-    (
-        "added mutable matrix stage",
-        script_source,
-        matrix_source + "\nFROM ubuntu:24.04\n",
-    ),
-    (
-        "ca-certificates bootstrap widened to a second package",
-        mutate_production(
-            script_source,
-            "apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=300 -o Acquire::https::Timeout=300 install -qy --no-install-recommends ca-certificates >/dev/null",
-            "apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=300 -o Acquire::https::Timeout=300 install -qy --no-install-recommends ca-certificates curl >/dev/null",
-        ),
-        matrix_source,
-    ),
-    (
-        "ca-certificates bootstrap removed from the matrix",
-        script_source,
-        matrix_source.replace(
-            "    && apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=300 -o Acquire::https::Timeout=300 install -y --no-install-recommends ca-certificates \\\n",
-            "",
-            1,
-        ),
-    ),
-    (
-        "wrong linux platform manifest",
-        script_source.replace(
-            "6d199c50733bbd8f001c28042caeae57707725bc7843596a15ea476c300a0cbb",
-            "4cd7a3f9ccccbdf1825d14a015a30ac19bf8b959ec3d18aa5da8e6a17ce7ec70",
-            1,
-        ),
-        matrix_source,
-    ),
-)
-for label, mutated_script, mutated_matrix in pin_mutations:
-    try:
-        check_container_pins(mutated_script, mutated_matrix)
-    except ValueError as error:
-        print(f"container pin mutation rejected: {label}: {error}")
-    else:
-        raise SystemExit(f"container pin mutation accepted: {label}")
-print(f"container pin mutations rejected: OK ({len(pin_mutations)} lanes)")
-
-
-def surface(major, minor, count, name=None, error=None):
-    return {
-        "version": {"major": major, "minor": minor},
-        "walk": {"status": "full"},
-        "functions": [{"name": f"C_{index}"} for index in range(count)],
-        "source": {
-            "classification": "corroborated_standard_prefix" if name or error else "exact",
-            "name_lossy": name,
-            "name_error": error,
-        },
-    }
-
-
-GOOD = {
-    "surfaces": [
-        surface(2, 40, 68),
-        surface(3, 0, 92),
-        surface(3, 1, 92),
-        surface(3, 2, 104),
-        surface(3, 2, 104, name="Acme Standard ABI"),
-        surface(3, 0, 92, error="null name pointer"),
-    ],
-    "vendor_interfaces": [{"name_lossy": "Vendor Pretend"}],
-}
-
-
-def accepted(document):
-    path = work / "candidate.json"
-    path.write_text(json.dumps(document))
-    return subprocess.run(
-        ["jq", "-e", "-f", oracle, str(path)], capture_output=True
-    ).returncode == 0
-
-
-def mutate(index, **changes):
-    document = copy.deepcopy(GOOD)
-    document["surfaces"][index].update(changes)
-    return document
-
-
-def mutate_version(major, minor, **changes):
-    """Every surface publishing this version, so no sibling surface can still
-    satisfy the claim under test."""
-    document = copy.deepcopy(GOOD)
-    for entry in document["surfaces"]:
-        if entry["version"] == {"major": major, "minor": minor}:
-            entry.update(changes)
-    return document
-
-
-if not accepted(GOOD):
-    raise SystemExit("the unmutated version-matrix oracle document was rejected")
-
-mutations = [
-    ("2.40 slot count", mutate_version(2, 40, functions=[{}] * 67)),
-    ("3.0 slot count", mutate_version(3, 0, functions=[{}] * 68)),
-    ("3.1 slot count", mutate_version(3, 1, functions=[{}] * 104)),
-    ("3.2 slot count", mutate_version(3, 2, functions=[{}] * 92)),
-    ("full walk status", mutate_version(2, 40, walk={"status": "partial"})),
-    ("published version", mutate_version(2, 40, version={"major": 2, "minor": 41})),
-    (
-        "alternate name classification",
-        mutate(4, source={"classification": "vendor", "name_lossy": "Acme Standard ABI"}),
-    ),
-    (
-        "alternate name spelling",
-        mutate(4, source={"classification": "corroborated_standard_prefix", "name_lossy": "Other"}),
-    ),
-    (
-        "null name error",
-        mutate(5, source={"classification": "corroborated_standard_prefix", "name_error": None}),
-    ),
-    ("vendor interface", {**copy.deepcopy(GOOD), "vendor_interfaces": []}),
-]
-for label, document in mutations:
-    if accepted(document):
-        raise SystemExit(f"mutation accepted: {label}")
-
-# The SoftHSM record-count claim both container lanes make, with the exact
-# pattern they count with: an exact-count manifest passes and a short one does
-# not, so `test "$n" = 68` cannot pass on a truncated manifest.
-def counted(total):
-    path = work / f"softhsm-{total}.json"
-    path.write_text(
-        json.dumps({"functions": [{"name": f"C_{index}"} for index in range(total)]}, indent=2)
-    )
-    return int(
-        subprocess.run(
-            ["sh", "-c", f'grep -c \'"name": "C_\' {path}'], capture_output=True, text=True
-        ).stdout.strip()
-    )
-
-
-if counted(records) != records:
-    raise SystemExit(f"record-count oracle counted {counted(records)}, want {records}")
-if counted(records - 1) == records:
-    raise SystemExit("record-count oracle cannot distinguish a short manifest")
-print(f"discover-containers oracle mutations rejected: OK ({len(mutations)} lanes)")
-PY
+    python3 -I scripts/verify_discover_containers_selftest.py "$st_work" "$ORACLE" "$SOFTHSM_FUNCTION_RECORDS" "$0" \
+        scripts/matrix/Dockerfile
     echo "verify-discover-containers self-test: OK"
     exit 0
 }
 
 [ "${1-}" != "--self-test" ] || { [ "$#" -eq 1 ] || exit 2; self_test; }
+
+# The self-test oracle and the release timeout-budget suite split the driver
+# at the marker below; everything after it is the pinned production lane.
+# SELFTEST_PRODUCTION_BEGIN
 
 discover_usage() {
     echo "usage: $0 --self-test | [--jobs 1..16] --lane14-facts ABSENT_ARTIFACTS_FILE" >&2
@@ -720,6 +231,7 @@ cleanup() {
     exit "$status"
 }
 . scripts/cleanup-traps.sh
+. scripts/fetch-retry.sh
 
 # Resolve only the selected installed tools; preparation and acquisition belong
 # outside this sealed caller. The helper retains these identities for recheck.
@@ -781,13 +293,17 @@ create_discover_network() {
 
 # Keep the index pins above as the recorded supply-chain identities. Pull and
 # create use the statically recorded linux/amd64 manifests directly, so the
-# driver does not need a live manifest-resolution operation.
-timeout --signal=TERM --kill-after=5s 300s docker pull -q \
-    "$DISCOVER_GLIBC_RUN_PLATFORM_IMAGE"
-timeout --signal=TERM --kill-after=5s 300s docker pull -q \
-    "$DISCOVER_GLIBC_BUILD_PLATFORM_IMAGE"
-timeout --signal=TERM --kill-after=5s 300s docker pull -q \
-    "$DISCOVER_MUSL_PLATFORM_IMAGE"
+# driver does not need a live manifest-resolution operation. Registry reads
+# are the lane's only unpinned transport: a Hub 429/5xx or daemon hiccup
+# fails fast, so each pull runs retried through the shared fetch helper
+# (three bounded attempts with a backoff and a typed refusal naming the
+# pull); the pulled identity never changes.
+retry_fetch discover:glibc-run-pull 3 30 300 -- \
+    docker pull -q "$DISCOVER_GLIBC_RUN_PLATFORM_IMAGE"
+retry_fetch discover:glibc-build-pull 3 30 300 -- \
+    docker pull -q "$DISCOVER_GLIBC_BUILD_PLATFORM_IMAGE"
+retry_fetch discover:musl-pull 3 30 300 -- \
+    docker pull -q "$DISCOVER_MUSL_PLATFORM_IMAGE"
 
 # Vendored so container builds need no network (sandbox git quirks).
 # The vendor config is rewritten with absolute /src paths because it is
@@ -825,14 +341,24 @@ printf 'container_glibc_build\t%s\n' "$GLIBC_BUILD_ID" >> "$LANE14_FACTS"
 timeout --signal=TERM --kill-after=5s 600s docker start -a "$GLIBC_BUILD_ID"
 GLIBC_RUN_ID=$(create_owned --name "$GLIBC_RUN" \
     --network "$NETWORK_ID" \
-    --platform linux/amd64 -e UBUNTU_APT_SNAPSHOT="$UBUNTU_APT_SNAPSHOT" \
+    --platform linux/amd64 \
     -v "$PWD:/src:ro" \
     -v "$DISCOVER_WORK/glibc-build/release/p11scope-discover:/usr/local/bin/p11scope-discover:ro" \
     "$DISCOVER_GLIBC_RUN_PLATFORM_IMAGE" sh -ec '
-  apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=300 -o Acquire::https::Timeout=300 update -q >/dev/null
-  apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=300 -o Acquire::https::Timeout=300 install -qy --no-install-recommends ca-certificates >/dev/null
-  apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=300 -o Acquire::https::Timeout=300 -S "$UBUNTU_APT_SNAPSHOT" update -q >/dev/null
-  apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=300 -o Acquire::https::Timeout=300 -S "$UBUNTU_APT_SNAPSHOT" install -qy gcc jq softhsm2 util-linux >/dev/null
+  # This is a runtime check, not a shipped image: it installs current
+  # noble packages from the live archive (the image sources:
+  # archive.ubuntu.com noble, noble-updates, noble-backports and
+  # security.ubuntu.com noble-security), not the 20260810 snapshot.
+  # snapshot.ubuntu.com was failing on 2026-12-04 (503s, about 10 s per
+  # request), and exact versions are not needed to check that discover
+  # reads SoftHSM2 and the fixture. Apt keeps its native per-file retries;
+  # the helper adds the total timeout backstop plus the typed refusal
+  # (attempts=1: no outer retry on top of native recovery).
+  . /src/scripts/fetch-retry.sh
+  retry_fetch discover:glibc-apt-update 1 0 600 -- \
+      apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=300 -o Acquire::https::Timeout=300 update -q >/dev/null
+  retry_fetch discover:glibc-apt-install 1 0 600 -- \
+      apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=300 -o Acquire::https::Timeout=300 install -qy gcc jq softhsm2 util-linux >/dev/null
   run_discover() {
     setpriv --reuid=65534 --regid=65534 --clear-groups --no-new-privs \
       p11scope-discover "$@"
@@ -846,7 +372,17 @@ GLIBC_RUN_ID=$(create_owned --name "$GLIBC_RUN" \
   jq -e -f /src/scripts/fixtures/discover-manifest.jq /tmp/matrix.json >/dev/null
   echo "ubuntu glibc: SoftHSM 68 + fixture 68/92/104 + alternate/null names OK"')
 printf 'container_glibc_run\t%s\n' "$GLIBC_RUN_ID" >> "$LANE14_FACTS"
-timeout --signal=TERM --kill-after=5s 300s docker start -a "$GLIBC_RUN_ID"
+# Container cap = the budgets of the two apt fetches inside it, 2 x (600s
+# timeout + 30s fetch-retry kill grace) = 1260s, plus 300s for the SoftHSM
+# and fixture runs: 1560s. It must stay at least the total of the inner
+# fetch budgets, so a slow fetch ends in its own typed refusal naming the
+# stage instead of an anonymous container kill
+# (tests/python/test_release_timeout_budget.py checks this for every
+# container here). The cap used to be 300s under four 600s fetches: on
+# 2026-12-04 snapshot.ubuntu.com was slow (503s, about 10 s per request),
+# its index update alone took 351s, and the 300s cap killed the container
+# and the release package build at build:discover.
+timeout --signal=TERM --kill-after=5s 1560s docker start -a "$GLIBC_RUN_ID"
 
 echo "=== musl-dynamic: build + run in $DISCOVER_MUSL_PLATFORM_IMAGE ==="
 MUSL_BUILD_ID=$(create_owned --name "$MUSL_BUILD" \
@@ -858,8 +394,13 @@ MUSL_BUILD_ID=$(create_owned --name "$MUSL_BUILD" \
   # No --no-deps: apk v2 has no such option. Exclusivity comes from the
   # exact-versioned closure below plus the single pinned repository, and
   # the host verifies the recorded installed set equals the approved
-  # 42-package closure, so no solver-pulled extra can slip in.
-  apk --no-cache --repositories-file /dev/null \
+  # 42-package closure, so no solver-pulled extra can slip in. The fetch
+  # runs through the shared fetch helper (three attempts with a backoff
+  # and a typed refusal; apk has no native retry flag, and the 600s
+  # container bound covers the attempts, so no per-attempt timeout).
+  . /src/scripts/fetch-retry.sh
+  retry_fetch discover:musl-apk 3 30 0 -- \
+      apk --no-cache --repositories-file /dev/null \
       --repository "$ALPINE_MAIN_REPOSITORY" add -q \
       binutils=2.44-r3 file=5.46-r2 gcc=14.2.0-r6 \
       gmp=6.3.0-r3 isl26=0.26-r1 jansson=2.14.1-r0 \

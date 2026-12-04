@@ -180,8 +180,19 @@ def function_owner_matches(function, sha256, dev, ino):
     return None
 
 
-def judge_run_observed(observed, module_path, oracle=None, capture=None):
-    """(pass, detail, recall-or-None) for the run-leg observed row."""
+def judge_run_observed(observed, module_path, oracle=None, capture=None,
+                       oracle_required=False):
+    """(pass, detail, recall-or-None) for the run-leg observed row.
+
+    The manifest leg must observe the provider (calls > 0), and its
+    capture must be internally consistent: the upper bound runs on
+    every leg with a capture record, oracle or not, because a return
+    belongs to exactly one rv bucket on tool probes too. Whenever
+    the cell ran a suite (oracle_required), the rv-trace oracle must
+    additionally be populated with recall 1.0 in both directions; an
+    empty or absent oracle on a suite leg is a qualified
+    vacuous-oracle failure, never a pass.
+    """
     sha256, dev, ino = file_identity(module_path)
     calls = 0
     rows = 0
@@ -189,6 +200,7 @@ def judge_run_observed(observed, module_path, oracle=None, capture=None):
     null_rows = 0
     total_rows = 0
     target_totals = {}
+    alias_totals = {}
     for function in observed.get("functions", []):
         total_rows += 1
         if not isinstance(function.get("module"), dict):
@@ -197,30 +209,60 @@ def judge_run_observed(observed, module_path, oracle=None, capture=None):
         how = function_owner_matches(function, sha256, dev, ino)
         if how is None:
             continue
-        calls += int(function.get("calls", 0))
+        row_names = function.get("names", [])
+        row_calls = _BASE.require_exact_count(
+            function.get("calls", 0),
+            f"function row {row_names!r} calls")
+        calls += row_calls
         rows += 1
         names = [str(name) for name in function.get("names", [])]
         if not names or names == [UNNAMED]:
             continue
-        for rv_hex, count in (function.get("rv_counts") or {}).items():
-            target_totals[rv_hex] = target_totals.get(rv_hex, 0) + int(count)
+        for name in names:
+            alias_totals[name] = alias_totals.get(name, 0) + row_calls
+        rv_counts = function.get("rv_counts") or {}
+        for rv_hex, count in rv_counts.items():
+            _BASE.require_exact_count(
+                count,
+                f"function row {row_names!r} rv_counts[{rv_hex!r}]")
+        for rv_hex, count in rv_counts.items():
+            target_totals[rv_hex] = target_totals.get(rv_hex, 0) + count
         joins.add(how)
     join_text = "+".join(sorted(joins)) if joins else "none"
     detail = (f"{calls} calls on {rows} rows via {join_text} join "
               f"({total_rows} rows total, {null_rows} null-module)")
     recall = None
-    if oracle is not None and capture is not None:
-        mismatches, call_recall, pair_recall, total = _BASE.subset_check(
-            oracle, capture, target_totals)
-        if mismatches is None:
-            detail += "; oracle logged 0 calls (no recall denominator)"
-        else:
-            recall = call_recall
-            detail += (f"; oracle call_recall={call_recall:.4f} "
-                       f"pair_recall={pair_recall:.4f} over {total} calls")
-    if calls > 0:
-        return True, detail, recall
-    return False, f"not observed: {detail}", recall
+    if calls <= 0:
+        return False, f"not observed: {detail}", recall
+    undercount = False
+    over = []
+    vacuous_oracle = False
+    if oracle_required and (not oracle or capture is None):
+        vacuous_oracle = True
+        detail += ("; suite oracle empty or missing: vacuous oracle "
+                   "(exact recall unverifiable)")
+    if capture is not None:
+        if oracle is not None:
+            mismatches, call_recall, pair_recall, total = _BASE.subset_check(
+                oracle, capture, target_totals)
+            if mismatches is None:
+                detail += "; oracle logged 0 calls (no recall denominator)"
+            else:
+                recall = call_recall
+                undercount = call_recall != 1.0
+                detail += (f"; oracle call_recall={call_recall:.4f} "
+                           f"pair_recall={pair_recall:.4f} over {total} calls")
+        over = _BASE.overcount_check(capture, alias_totals)
+        detail += f"; overcount={len(over)}"
+        for part in _BASE.format_overcount(over):
+            detail += f"; {part}"
+    if vacuous_oracle:
+        return False, f"vacuous-oracle: {detail}", recall
+    if undercount:
+        return False, f"undercount: {detail}", recall
+    if over:
+        return False, f"overcount: {detail}", recall
+    return True, detail, recall
 
 
 UNNAMED = "unknown"
@@ -248,7 +290,10 @@ def target_capture(observed, module_path):
         "null_rows": 0, "null_calls": 0,
     }
     for function in observed.get("functions", []):
-        calls = int(function.get("calls", 0))
+        row_names = function.get("names", [])
+        calls = _BASE.require_exact_count(
+            function.get("calls", 0),
+            f"function row {row_names!r} calls")
         owner = function.get("module")
         if not isinstance(owner, dict):
             stats["null_rows"] += 1
@@ -272,13 +317,18 @@ def target_capture(observed, module_path):
             continue
         stats["named_rows"] += 1
         stats["named_calls"] += calls
+        rv_counts = function.get("rv_counts", {})
+        for rv_hex, count in rv_counts.items():
+            _BASE.require_exact_count(
+                count,
+                f"function row {row_names!r} rv_counts[{rv_hex!r}]")
         for name in names:
-            for rv_hex, count in function.get("rv_counts", {}).items():
+            for rv_hex, count in rv_counts.items():
                 key = (name, rv_hex)
-                capture[key] = capture.get(key, 0) + int(count)
-        for rv_hex, count in function.get("rv_counts", {}).items():
+                capture[key] = capture.get(key, 0) + count
+        for rv_hex, count in rv_counts.items():
             totals = stats.setdefault("target_rv_totals", {})
-            totals[rv_hex] = totals.get(rv_hex, 0) + int(count)
+            totals[rv_hex] = totals.get(rv_hex, 0) + count
     return capture, stats
 
 
@@ -538,7 +588,8 @@ def main(argv):
         else:
             oracle_b, oracle_c = None, None
         run_ok, run_detail, recall = judge_run_observed(
-            observed_c, args.module, oracle_c, capture_c)
+            observed_c, args.module, oracle_c, capture_c,
+            oracle_required=(args.suite == "yes"))
         cov_detail, cov_recall = judge_default_coverage(
             observed_b, args.module, oracle_b)
         if args.suite == "no":

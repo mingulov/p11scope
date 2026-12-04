@@ -51,11 +51,25 @@ Typed checks (exit 0 only if all pass):
      couples them all-or-none by dependentRequired; new cbom still reads
      an old-shaped profile and renders its typed profile markers.
 
+Profile leg (--profile-compare): both binaries capture the F2
+workload (1100 short-lived exits plus one SoftHSM child) under `run
+--manifest`, and the new observed profile must match the old one or
+better: per-function (calls, errors) exactly equal, the terminal
+(completeness, verdict_detail) equal or improved to COMPLETE with a
+clean_proven detail, and every new gap cause and skipped pair already
+present on the old side. The old side must count at least one call
+(no vacuous pass).
+
 Usage:
   python3 -I scripts/upgrade-gate6.py \
     --old-binary /tmp/v071/p11scope \
     --new-binary target/.../p11scope \
     --workdir /tmp/gate6
+  python3 -I scripts/upgrade-gate6.py --profile-compare \
+    --old-binary /tmp/v071/p11scope \
+    --new-binary target/.../p11scope \
+    --helper-binary target/.../p11scope-discover \
+    --workdir /tmp/gate6-profile
 """
 from __future__ import annotations
 
@@ -65,6 +79,7 @@ import importlib.util
 import json
 import os
 import select
+import shlex
 import signal
 import subprocess
 import sys
@@ -1006,8 +1021,10 @@ def admission_parity(old: dict, new: dict, old_ledger: dict,
                      new_ledger: dict, post_stop=False) -> tuple:
     """Ledger-grounded admission parity: regressions fail, blindness notes.
 
-    Per ledger child: old measured + new measured passes (counts
-    compare at the both-measured total, tolerant to per-child jitter);
+    Per ledger child: old measured + new measured passes (both-measured
+    entry totals compared shortfall-only, tolerant to per-child
+    jitter and overcount; no both-measured children passes with a
+    vacuous note);
     old measured + new unknown is a REGRESSION; old unknown is not
     comparable and records a typed baseline-unmeasured note with the
     new build's accounting, never a pass reason by itself. The new
@@ -1463,6 +1480,370 @@ def generate_scan_report(binary: Path, output: Path, module: str) -> str:
             cgroup.rmdir()
         except (OSError, NameError):
             pass
+
+
+PROFILE_SCHEMA_ID = "p11scope/observed-profile/v3"
+PROFILE_EXITS_COUNT = 1100
+PROFILE_COMPLETE_PAIR = ("COMPLETE", "clean_proven")
+PROFILE_COMPLETENESS_VALUES = frozenset({"COMPLETE", "PARTIAL"})
+PROFILE_DETAIL_VALUES = frozenset({
+    "clean_proven", "clean_but_unproven", "attribution_only",
+    "concrete_gap",
+})
+
+
+# Strict schema for the gap_classes loss-class entries: each named
+# class must be an object with exactly the LOSS_CLASS_KEYS keys, a
+# string status inside its enum, and a unique string causes array.
+# Mirrors the stable v0.7.1/current observed-profile-v3 gap_classes
+# contract for the three loss classes; scalar leaves are out of scope
+# by design. A frozen data table, never code: the closure scan
+# exempts exactly this assignment.
+LOSS_CLASS_SCHEMAS = {
+    "observation": frozenset({"exact", "lossy"}),
+    "attribution": frozenset({"attested", "withheld"}),
+    "semantics": frozenset({"complete", "degraded", "not_applicable"}),
+}
+LOSS_CLASS_KEYS = frozenset({"status", "causes"})
+
+
+def loss_classes_error(gap_classes: dict) -> str:
+    """First loss-class schema violation, else "".
+
+    Parses the three loss-class entries against LOSS_CLASS_SCHEMAS:
+    unknown field, missing field, wrong type and unknown enum value
+    each refuse with a typed message naming the class and rule.
+    """
+    for name, statuses in LOSS_CLASS_SCHEMAS.items():
+        entry = gap_classes.get(name)
+        if not isinstance(entry, dict):
+            return f"gap_classes.{name} is not an object"
+        keys = set(entry)
+        if keys != LOSS_CLASS_KEYS:
+            missing = sorted(LOSS_CLASS_KEYS - keys)
+            if missing:
+                return f"gap_classes.{name} is missing {missing}"
+            extra = sorted(keys - LOSS_CLASS_KEYS)
+            return f"gap_classes.{name} has unknown fields {extra}"
+        status = entry["status"]
+        if not isinstance(status, str):
+            return f"gap_classes.{name}.status is not a string"
+        if status not in statuses:
+            return (f"gap_classes.{name}.status {status!r} is not in "
+                    f"{sorted(statuses)}")
+        causes = entry["causes"]
+        if not isinstance(causes, list):
+            return f"gap_classes.{name}.causes is not an array"
+        if any(not isinstance(item, str) for item in causes):
+            return f"gap_classes.{name}.causes has a non-string cause"
+        if len(set(causes)) != len(causes):
+            return f"gap_classes.{name}.causes has duplicate causes"
+    return ""
+
+
+def profile_report_shape_error(document: dict) -> str:
+    """First typed-shape mismatch of an observed-profile doc, else "".
+
+    Reads only envelope keys (never counts): the F2 compare below
+    owns every count and cause read. Both sides parse their
+    loss-class entries through LOSS_CLASS_SCHEMAS first, so unknown
+    fields, missing fields, wrong types and unknown enum values
+    refuse per side instead of silently skipping causes during the
+    comparison. Genuine scalar leaves (open_calls, settlement,
+    stdout_data_sink) are not constrained.
+    """
+    if not isinstance(document, dict):
+        return "report is not an object"
+    if document.get("schema") != PROFILE_SCHEMA_ID:
+        return f"schema is {document.get('schema')!r}"
+    evidence = document.get("evidence")
+    if not isinstance(evidence, dict):
+        return "evidence is not an object"
+    if evidence.get("completeness") not in PROFILE_COMPLETENESS_VALUES:
+        return f"completeness is {evidence.get('completeness')!r}"
+    if evidence.get("verdict_detail") not in PROFILE_DETAIL_VALUES:
+        return f"verdict_detail is {evidence.get('verdict_detail')!r}"
+    classes = evidence.get("gap_classes")
+    if not isinstance(classes, dict):
+        return "gap_classes is not an object"
+    loss_error = loss_classes_error(classes)
+    if loss_error:
+        return loss_error
+    if not isinstance(evidence.get("skipped"), list):
+        return "skipped is not an array"
+    if not isinstance(document.get("functions"), list):
+        return "functions is not an array"
+    return ""
+
+
+def skipped_pairs(rows: list, side: str) -> tuple:
+    """(pairs, error): the typed (name, reason) set of skipped rows.
+
+    error names the first malformed row (fail closed); pairs is empty
+    then. Multiplicity is timing-driven and intentionally unchecked:
+    new skip KINDS are the signal.
+    """
+    pairs = set()
+    for pos, row in enumerate(rows):
+        if not isinstance(row, dict):
+            return set(), f"{side} skipped[{pos}] is not an object"
+        name = row.get("name")
+        reason = row.get("reason")
+        if not isinstance(name, str) or not isinstance(reason, str):
+            return set(), (
+                f"{side} skipped[{pos}] lacks string name/reason")
+        pairs.add((name, reason))
+    return pairs, ""
+
+
+def compare_observed_profiles(old: dict, new: dict) -> tuple:
+    """(ok, detail, extra): the new build observes the F2 run like old.
+
+    Both observed-profile v3 documents come from the same workload
+    (PROFILE_EXITS_COUNT short-lived exits plus one SoftHSM child)
+    under `run --manifest`. Both sides parse their loss-class entries
+    through LOSS_CLASS_SCHEMAS first; the cause comparison below then
+    walks exactly the schema classes. Per-function (calls, errors)
+    compare exactly over rows joined by sorted names (a duplicated
+    join or a row the other side lacks fails); the new (completeness,
+    verdict_detail) must equal old or improve to COMPLETE with a
+    clean_proven detail; every new gap cause and skipped pair must
+    already occur on the old side. The old side must carry at least
+    one counted call: comparing against an unobserved workload is
+    vacuous, never a pass. Malformed documents refuse. This function
+    reads the profile count keys (calls, errors) that the mechanical
+    closure test allows only here.
+    """
+    for side, document in (("old", old), ("new", new)):
+        error = profile_report_shape_error(document)
+        if error:
+            return False, f"{side} report untyped: {error}", {}
+    old_rows = {}
+    for pos, row in enumerate(old["functions"]):
+        if not isinstance(row, dict):
+            return False, f"old functions[{pos}] is not an object", {}
+        names = row.get("names")
+        if (not isinstance(names, list) or not names
+                or any(not isinstance(item, str) for item in names)):
+            return False, (
+                f"old functions[{pos}].names is not a nonempty string "
+                "array"), {}
+        calls_value = row.get("calls")
+        errors_value = row.get("errors")
+        if not _exact_int(calls_value) or calls_value < 0:
+            return False, (
+                f"old functions[{pos}].calls is not an integer >= 0"), {}
+        if not _exact_int(errors_value) or errors_value < 0:
+            return False, (
+                f"old functions[{pos}].errors is not an integer >= 0"), {}
+        key = tuple(sorted(names))
+        if key in old_rows:
+            return False, (
+                f"old functions share names {sorted(names)}: cannot "
+                "join rows exactly"), {}
+        old_rows[key] = (calls_value, errors_value)
+    new_rows = {}
+    for pos, row in enumerate(new["functions"]):
+        if not isinstance(row, dict):
+            return False, f"new functions[{pos}] is not an object", {}
+        names = row.get("names")
+        if (not isinstance(names, list) or not names
+                or any(not isinstance(item, str) for item in names)):
+            return False, (
+                f"new functions[{pos}].names is not a nonempty string "
+                "array"), {}
+        calls_value = row.get("calls")
+        errors_value = row.get("errors")
+        if not _exact_int(calls_value) or calls_value < 0:
+            return False, (
+                f"new functions[{pos}].calls is not an integer >= 0"), {}
+        if not _exact_int(errors_value) or errors_value < 0:
+            return False, (
+                f"new functions[{pos}].errors is not an integer >= 0"), {}
+        key = tuple(sorted(names))
+        if key in new_rows:
+            return False, (
+                f"new functions share names {sorted(names)}: cannot "
+                "join rows exactly"), {}
+        new_rows[key] = (calls_value, errors_value)
+    if not any(seen > 0 for seen, _ in old_rows.values()):
+        return False, (
+            "old workload unobserved: no function row counts a call "
+            "(vacuous)"), {}
+    old_pair = (old["evidence"]["completeness"],
+                old["evidence"]["verdict_detail"])
+    new_pair = (new["evidence"]["completeness"],
+                new["evidence"]["verdict_detail"])
+    extra = {
+        "old_verdict": list(old_pair),
+        "new_verdict": list(new_pair),
+        "functions_compared": len(old_rows),
+    }
+    if new_pair != old_pair and not (
+            old_pair != PROFILE_COMPLETE_PAIR
+            and new_pair == PROFILE_COMPLETE_PAIR):
+        return False, (
+            f"terminal verdict regressed: old "
+            f"{old_pair[0]}/{old_pair[1]} new "
+            f"{new_pair[0]}/{new_pair[1]}"), extra
+    old_classes = old["evidence"]["gap_classes"]
+    new_classes = new["evidence"]["gap_classes"]
+    for key in LOSS_CLASS_SCHEMAS:
+        old_causes = old_classes[key]["causes"]
+        new_causes = new_classes[key]["causes"]
+        added = sorted(set(new_causes) - set(old_causes))
+        if added:
+            return False, (
+                f"new gap causes exceed old in {key!r}: {added} "
+                f"(old {sorted(set(old_causes))})"), extra
+    old_skipped, error = skipped_pairs(
+        old["evidence"]["skipped"], "old")
+    if error:
+        return False, error, extra
+    new_skipped, error = skipped_pairs(
+        new["evidence"]["skipped"], "new")
+    if error:
+        return False, error, extra
+    added_skips = sorted(new_skipped - old_skipped)
+    if added_skips:
+        return False, (
+            f"new skipped rows exceed old: {added_skips}"), extra
+    if set(old_rows) != set(new_rows):
+        only_old = sorted(set(old_rows) - set(new_rows))[:3]
+        only_new = sorted(set(new_rows) - set(old_rows))[:3]
+        return False, (
+            f"function rows differ: only-old={only_old} "
+            f"only-new={only_new}"), extra
+    for key in sorted(old_rows):
+        if old_rows[key] != new_rows[key]:
+            old_seen, old_failed = old_rows[key]
+            new_seen, new_failed = new_rows[key]
+            return False, (
+                f"{list(key)}: old (calls, errors)="
+                f"({old_seen}, {old_failed}) new="
+                f"({new_seen}, {new_failed})"), extra
+    return True, (
+        f"profile parity: {len(old_rows)} function rows exact; "
+        f"terminal {new_pair[0]}/{new_pair[1]}; new causes and "
+        "skips covered by old"), extra
+
+
+def write_profile_workload(workdir: Path, module: str) -> Path:
+    """Write the F2 workload script: many short exits, one SoftHSM child.
+
+    The observer runs it under `run --manifest`: PROFILE_EXITS_COUNT
+    /bin/true exits (past the 1024 exit-order bound) then the shared
+    upgrade workload's --child (one SoftHSM call sequence).
+    """
+    workload = SCRIPT_DIR / "upgrade-softhsm-workload.py"
+    script = workdir / "f2-many-exits-workload.sh"
+    script.write_text(
+        "#!/bin/sh\n"
+        "# F2 many-exits workload (written by upgrade-gate6.py).\n"
+        "set -u\n"
+        "i=1\n"
+        f"while [ \"$i\" -le {PROFILE_EXITS_COUNT} ]; do\n"
+        "  /bin/true\n"
+        "  i=$((i + 1))\n"
+        "done\n"
+        f"exec {shlex.quote(sys.executable)} "
+        f"{shlex.quote(str(workload))} "
+        f"--module {shlex.quote(module)} --child\n"
+    )
+    os.chmod(script, 0o755)
+    return script
+
+
+def chown_tree_to_invoker(root: Path) -> str:
+    """Hand a prepared token tree to the sudo invoker; "" means done.
+
+    Returns "" when the gate is not root-under-sudo (no handover to
+    do) or after a successful handover, else a typed refusal. The
+    observed child runs as the invoker while prepare_token creates
+    root-only paths, so without the handover the child cannot read
+    its token and C_Initialize fails.
+    """
+    if not hasattr(os, "geteuid") or os.geteuid() != 0:
+        return ""
+    try:
+        uid = int(os.environ.get("SUDO_UID", ""))
+    except ValueError:
+        return ""
+    if uid == 0:
+        return ""
+    try:
+        gid = int(os.environ.get("SUDO_GID", "-1"))
+    except ValueError:
+        gid = -1
+    try:
+        for base, dirs, files in os.walk(root):
+            os.chown(base, uid, gid)
+            for name in dirs + files:
+                os.chown(os.path.join(base, name), uid, gid)
+    except OSError as exc:
+        return f"token handover to {uid}:{gid} failed: {exc}"
+    return ""
+
+
+def generate_run_report(binary: Path, output: Path, manifest: Path,
+                        module: str) -> str:
+    """Capture the F2 workload with one binary; "" means success.
+
+    The SoftHSM token is prepared before the capture (via the shared
+    workload module) and handed to the observed tree as SOFTHSM2_CONF,
+    so the child makes its deterministic call sequence with no token
+    subprocess of its own: short-lived grandchildren shed racily, and
+    exact cross-build counts need a fixed call set.
+    """
+    try:
+        script = write_profile_workload(output.parent, module)
+    except OSError as exc:
+        return f"workload setup failed for {binary}: {exc}"
+    previous_conf = os.environ.get("SOFTHSM2_CONF")
+    try:
+        token_dir = workload.prepare_token()
+    except (OSError, RuntimeError, subprocess.SubprocessError) as exc:
+        return f"token setup failed for {binary}: {exc}"
+    try:
+        handover = chown_tree_to_invoker(Path(token_dir.name))
+        if handover:
+            return f"token setup failed for {binary}: {handover}"
+        conf = os.path.join(token_dir.name, "softhsm2.conf")
+        completed = run(
+            [
+                str(binary),
+                "run",
+                "--manifest",
+                str(manifest),
+                "-o",
+                str(output),
+                *output_owner_arguments(output),
+                "--",
+                "/bin/sh",
+                str(script),
+            ],
+            timeout=300,
+            env=dict(os.environ, SOFTHSM2_CONF=conf),
+        )
+    finally:
+        if previous_conf is None:
+            os.environ.pop("SOFTHSM2_CONF", None)
+        else:
+            os.environ["SOFTHSM2_CONF"] = previous_conf
+        token_dir.cleanup()
+    if completed.returncode != 0 or not output.exists():
+        return (
+            f"{binary} F2 run rc={completed.returncode} "
+            f"stderr={completed.stderr[:300]}"
+        )
+    try:
+        document = load_json_file(output)
+    except ValueError as exc:
+        return f"{binary} report unreadable: {exc}"
+    error = profile_report_shape_error(document)
+    if error:
+        return f"{binary} invalid F2 run report: {error}"
+    return ""
 
 
 def run_gate(args, workdir: Path, result: dict) -> int:
@@ -2026,8 +2407,75 @@ def run_gate(args, workdir: Path, result: dict) -> int:
     return emit(workdir, result, 0)
 
 
+def run_profile_gate(args, workdir: Path, result: dict) -> int:
+    """Gate 6 profile leg: old-vs-new `run --manifest` on the F2 workload."""
+    check(
+        result,
+        "profile_inputs_present",
+        args.old_binary.is_file()
+        and os.access(args.old_binary, os.X_OK)
+        and args.new_binary.is_file()
+        and os.access(args.new_binary, os.X_OK),
+        f"old={args.old_binary} new={args.new_binary}",
+    )
+    module = find_provider_module()
+    check(result, "profile_reports_generated", module is not None,
+          "no SoftHSM provider found")
+    helper = getattr(args, "helper_binary", None) or args.new_binary.parent / "p11scope-discover"
+    manifest = workdir / "f2-softhsm-manifest.json"
+    manifest_detail = generate_manifest(helper, module, manifest)
+    if manifest_detail:
+        check(result, "profile_reports_generated", False, manifest_detail)
+    old_report = workdir / "v071-run.json"
+    new_report = workdir / "v072-run.json"
+    for binary, output in ((args.old_binary, old_report),
+                           (args.new_binary, new_report)):
+        detail = generate_run_report(binary, output, manifest, module)
+        if detail:
+            check(result, "profile_reports_generated", False, detail)
+    check(
+        result,
+        "profile_reports_generated",
+        True,
+        f"old={old_report} new={new_report}",
+    )
+    try:
+        old = load_json_file(old_report)
+        new = load_json_file(new_report)
+    except ValueError as exc:
+        check(result, "profile_reports_typed", False, f"report load: {exc}")
+    shape_errors = []
+    old_error = profile_report_shape_error(old)
+    new_error = profile_report_shape_error(new)
+    if old_error:
+        shape_errors.append(f"old: {old_error}")
+    if new_error:
+        shape_errors.append(f"new: {new_error}")
+    check(
+        result,
+        "profile_reports_typed",
+        not shape_errors,
+        "; ".join(shape_errors)
+        if shape_errors
+        else "old/new F2 run reports are typed observed-profile v3",
+    )
+    parity_ok, parity_detail, parity_extra = compare_observed_profiles(
+        old, new)
+    result["notes"]["profile_parity"] = parity_extra
+    check(result, "profile_parity", parity_ok, parity_detail)
+    result["status"] = "pass"
+    return emit_profile(workdir, result, 0)
+
+
 def emit(workdir: Path, result: dict, code: int) -> int:
     out = workdir / "gate6-result.json"
+    out.write_text(json.dumps(result, indent=2, sort_keys=True) + "\n")
+    print(json.dumps(result, indent=2, sort_keys=True))
+    return code
+
+
+def emit_profile(workdir: Path, result: dict, code: int) -> int:
+    out = workdir / "gate6-profile-result.json"
     out.write_text(json.dumps(result, indent=2, sort_keys=True) + "\n")
     print(json.dumps(result, indent=2, sort_keys=True))
     return code
@@ -2039,10 +2487,11 @@ def main() -> int:
     parser.add_argument("--new-binary", required=True, type=Path)
     parser.add_argument("--helper-binary", type=Path)
     parser.add_argument("--workdir", required=True, type=Path)
-    parser.add_argument("--new-inventory-schema", required=True, type=Path)
-    parser.add_argument("--new-diff-schema", required=True, type=Path)
-    parser.add_argument("--old-schema-dir", required=True, type=Path)
-    parser.add_argument("--new-schema-dir", required=True, type=Path)
+    parser.add_argument("--profile-compare", action="store_true")
+    parser.add_argument("--new-inventory-schema", type=Path)
+    parser.add_argument("--new-diff-schema", type=Path)
+    parser.add_argument("--old-schema-dir", type=Path)
+    parser.add_argument("--new-schema-dir", type=Path)
     args = parser.parse_args()
     workdir = args.workdir
     result = initial_result()
@@ -2051,6 +2500,28 @@ def main() -> int:
     except OSError as exc:
         result["checks"]["internal"] = {"pass": False, "detail": repr(exc)}
         result["fail_reason"] = f"internal: {exc!r}"
+        print(json.dumps(result, indent=2, sort_keys=True))
+        return 1
+    if args.profile_compare:
+        try:
+            return run_profile_gate(args, workdir, result)
+        except GateFailure:
+            return emit_profile(workdir, result, 1)
+        except Exception as exc:  # typed failure record even for an unexpected checker bug
+            result["checks"]["internal"] = {"pass": False, "detail": repr(exc)}
+            result["fail_reason"] = f"internal: {exc!r}"
+            return emit_profile(workdir, result, 1)
+    missing = sorted(
+        name for name in ("new_inventory_schema", "new_diff_schema",
+                          "old_schema_dir", "new_schema_dir")
+        if getattr(args, name) is None
+    )
+    if missing:
+        result["checks"]["internal"] = {
+            "pass": False,
+            "detail": f"missing inventory-mode inputs: {missing}",
+        }
+        result["fail_reason"] = f"internal: missing {missing}"
         print(json.dumps(result, indent=2, sort_keys=True))
         return 1
     try:

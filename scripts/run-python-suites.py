@@ -107,6 +107,8 @@ RUN = [
     ("test_e16_oracle.py", []),
     ("test_event_stdout_judge.py", []),
     ("test_fake_sudo.py", []),
+    ("test_fetch_placement_lint.py", []),
+    ("test_fetch_retry.py", []),
     ("test_first_use_oracle.py", []),
     ("test_first_use_sweep.py", []),
     ("test_gate0_identity.py", []),
@@ -214,6 +216,7 @@ RUN = [
     ("test_observed_key_operations.py", []),
     ("test_openssl_pkcs11_cells.py", []),
     ("test_operator_output_qualification.py", []),
+    ("test_owner_rule_advice.py", []),
     ("test_package_release.py", []),
     ("test_package_preview.py", []),
     ("test_prepare_dependencies.py", []),
@@ -237,6 +240,7 @@ RUN = [
     ("test_release_build_jobs.py", []),
     ("test_release_notices.py", []),
     ("test_release_recipient.py", []),
+    ("test_release_timeout_budget.py", []),
     ("test_residual_gates.py", []),
     ("test_return_probe_admission.py", []),
     ("test_run_outer_layers.py", []),
@@ -266,6 +270,7 @@ RUN = [
     ("test_vng_wrapper_exits.py", []),
     ("test_wide_curation_message.py", []),
     ("test_witness_cli_vng.py", []),
+    ("test_workflow_fetch_shapes.py", []),
     ("test_workflow_shell_contract.py", []),
 ]
 

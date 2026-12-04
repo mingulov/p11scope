@@ -37,14 +37,23 @@ MT_SYSTEM_CELLS = {"mt-system", "mt-system-metrics", "mt-system-trace"}
 # carries the product-emitted typed row, and no gap is admitted (an
 # admitted member could be the workload itself). No 'ambient' label:
 # on --system every process is in scope, so an unidentified exit is
-# possible real loss, honestly PARTIAL. metrics-cgroup stays out:
-# its gap IS an admitted workload member, owned by the cgroup lane
-# with its own proof.
+# possible real loss, honestly PARTIAL. metrics-cgroup has its own
+# exact arm (KI-38 pin): its gap IS the admitted fork child of the
+# workload, asserted with exact equality on typed records (see
+# ok_cgroup_fork in judge).
 PARTIAL_EXACT_SYSTEM_METRICS_CELLS = {"counter-counts-system",
                                       "counter-timestamps-system",
                                       "counter-latency-system",
                                       "select-endpoint-system",
                                       "mt-system-metrics"}
+# KI-47 (owner decision 2026-12-04): the --system ambient-burst shape on the
+# counter/select system cells. A burst of short-lived processes started by
+# other programs during the capture reads PARTIAL with exact owned counts.
+# The oracle reports the exact shape as KNOWN-FAILING (KI-47), never PASS;
+# any other shape stays FAIL. Only these four public-cli host cells qualify.
+KI47_CELLS = {"counter-counts-system", "counter-timestamps-system",
+              "counter-latency-system", "select-endpoint-system"}
+KI47_BRANCH = "ambient_burst_exact_counts"
 MT_CELLS = {"mt-metrics", "mt-errors", "mt-shared", "mt-churn", "mt-trace", "mt-system",
             "mt-system-metrics", "mt-system-trace",
             "counter-latency-mt"}
@@ -205,6 +214,13 @@ class EvidenceError(Exception):
 
 class Nonqualifying(Exception):
     pass
+
+
+class KnownFailing(Exception):
+    def __init__(self, signature, detail):
+        super().__init__(detail)
+        self.signature = dict(signature)
+        self.detail = detail
 
 
 def require(condition, detail):
@@ -445,7 +461,7 @@ def fixture(text, receipt, cell):
         physical[name] = key
         seen.add(key)
     require(set(physical) == names, "missing fixture target")
-    return expected, physical, errinfo
+    return expected, physical, errinfo, children
 
 
 def common(receipt, cell):
@@ -983,6 +999,103 @@ def mt_system_multiskip_verdict(skipped, census_text, *, launched_pid):
     return (True, None, ambient)
 
 
+def ki47_burst_signature(evidence, cell):
+    """Typed KI-47 signature for the exact ambient-burst shape, else None.
+
+    The burst of short-lived processes started by other programs during a
+    --system capture on the four counter/select system cells reads PARTIAL
+    with exact owned counts. Every condition below must hold; any other
+    shape returns None so the caller stays FAIL. Conditions: the cell is
+    one of KI47_CELLS; observation is lossy limited to
+    [skipped, pid_descendant_gaps]; the single typed metrics short-lived
+    row; no modules skipped; PARTIAL/concrete_gap; gaps > 1 with
+    0 <= admitted <= gaps; zero loss counters; complete rings (every
+    present ring dropped/queued/unexplained zero with consumed ==
+    produced, discovery present with produced > 0); proven drain and
+    quiescence (drain proven, proven stop with no post-Q record, zero
+    sink drops, untruncated terminal drain, zero capture/detach loss);
+    no retired coverage and no rebuild gaps. Attribution and semantics
+    classes are not gated here: the system counts cell discloses them
+    via PARTIAL without failing, like the strict arms above.
+    """
+    if cell not in KI47_CELLS:
+        return None
+    if not isinstance(evidence, dict):
+        return None
+    gap_classes = evidence.get("gap_classes")
+    observation = gap_classes.get("observation", {}) if isinstance(gap_classes, dict) else {}
+    if observation.get("status") != "lossy":
+        return None
+    if observation.get("causes") != ["skipped", "pid_descendant_gaps"]:
+        return None
+    if evidence.get("skipped") != [METRICS_SHORT_LIVED_SKIP]:
+        return None
+    if evidence.get("modules_skipped") != []:
+        return None
+    if (evidence.get("completeness"), evidence.get("verdict_detail")) != ("PARTIAL", "concrete_gap"):
+        return None
+    gaps = evidence.get("pid_descendant_gaps")
+    admitted = evidence.get("pid_descendant_gaps_admitted")
+    if type(gaps) is not int or type(admitted) is not int:
+        return None
+    if not (gaps > 1 and 0 <= admitted <= gaps):
+        return None
+    for key in LOSS_COUNTERS:
+        value = evidence.get(key)
+        if type(value) is not int or value != 0:
+            return None
+    accounting = evidence.get("ring_accounting")
+    if not isinstance(accounting, dict):
+        return None
+    for ring, account in accounting.items():
+        if ring not in ("discovery", "events"):
+            return None
+        if not isinstance(account, dict):
+            return None
+        for key in ("produced", "consumed", "dropped"):
+            value = account.get(key)
+            if type(value) is not int:
+                return None
+        if account.get("dropped") != 0:
+            return None
+        if account.get("consumed") != account.get("produced"):
+            return None
+        for key in ("still_queued", "unexplained"):
+            if key not in account:
+                return None
+            value = account.get(key)
+            if type(value) is not int or value != 0:
+                return None
+    discovery = accounting.get("discovery")
+    if not isinstance(discovery, dict) or discovery.get("produced", 0) <= 0:
+        return None
+    if evidence.get("drain_proven") is not True:
+        return None
+    if evidence.get("stop_quiescence") != {"state": "proven", "post_q_events": False,
+                                           "post_q_discovery": False}:
+        return None
+    scheduling = evidence.get("scheduling")
+    if not isinstance(scheduling, dict):
+        return None
+    sink = scheduling.get("sink_dropped_bytes")
+    if type(sink) is not int or sink != 0:
+        return None
+    if scheduling.get("terminal_drain_truncated") is not False:
+        return None
+    for key in ("capture_event_loss", "capture_discovery_loss",
+                "detach_event_loss", "detach_discovery_loss"):
+        value = scheduling.get(key)
+        if type(value) is not int or value != 0:
+            return None
+    retired = evidence.get("coverage_retired_slots")
+    if type(retired) is not int or retired != 0:
+        return None
+    rebuild = evidence.get("multi_rebuild_gaps")
+    if type(rebuild) is not int or rebuild != 0:
+        return None
+    return {"cell": cell, "branch": KI47_BRANCH}
+
+
 def run_judge(evidence):
     require(evidence.get("pause") == "sigstop", "run pause is not confirmed sigstop")
     attempts, confirmed, partial = (evidence.get("pause_attempts"), evidence.get("pause_confirmed"),
@@ -1010,7 +1123,7 @@ def judge(report_text, ledger_text, receipt, cell, *, allow_pid_descendant_gaps=
     # blanket skip.
     gap66 = cell == "select-endpoint-system" and allow_66_discovery_gap is True
     common(receipt, cell)
-    expected, physical, errinfo = fixture(ledger_text, receipt, cell)
+    expected, physical, errinfo, workload_children = fixture(ledger_text, receipt, cell)
     if cell in SMOKE_CELLS:
         trace_judge(report_text, expected)
         raise Nonqualifying("trace delivery/count checked with loss identity; text lacks attributable physical targets")
@@ -1160,6 +1273,38 @@ def judge(report_text, ledger_text, receipt, cell, *, allow_pid_descendant_gaps=
             "PARTIAL", "concrete_gap")
         and type(evidence.get("pid_descendant_gaps_admitted", 0)) is int
         and evidence.get("pid_descendant_gaps_admitted", 0) == 0)
+    # KI-47 ambient-burst arm (owner decision 2026-12-04): the exact burst
+    # shape on the four --system counter/select cells opens the gap gate
+    # like ok_partial_exact, but the cell reports KNOWN-FAILING (KI-47)
+    # after counts prove exact (raised below), never PASS. Any other
+    # shape stays FAIL.
+    ki47_signature = ki47_burst_signature(evidence, cell)
+    ok_ki47_burst = ki47_signature is not None
+    # KI-38 pin (v0.7.2): metrics-cgroup asserts the documented fork
+    # shape with exact equality on typed records. The engine counts
+    # one pid_descendant_gaps per mid-run admission, so the fork child
+    # of the cgroup workload always reads PARTIAL with exact owned
+    # counts (docs/known-limitations.md KI-38, docs/usage.md). The
+    # ledger reads 500 attempts per function (parent 250 + child
+    # 250), and the count check below then proves the child's calls
+    # were observed. All loss counters stay zero (checked above).
+    # Reachable only through the metrics-cgroup gate below: any
+    # other shape on this cell -- including the old exact shape --
+    # fails.
+    ok_cgroup_fork = (
+        observation.get("status") == "lossy"
+        and observation.get("causes") == ["pid_descendant_gaps"]
+        and evidence.get("skipped") == []
+        and evidence.get("modules_skipped") == []
+        and (evidence.get("completeness"), evidence.get("verdict_detail")) == (
+            "PARTIAL", "concrete_gap")
+        and type(evidence.get("pid_descendant_gaps")) is int
+        and evidence.get("pid_descendant_gaps") == 1
+        and type(evidence.get("pid_descendant_gaps_admitted")) is int
+        and evidence.get("pid_descendant_gaps_admitted") == 1
+        and len(workload_children) == 1
+        and all(type(attempts) is int and attempts == 500
+                for attempts in expected.values()))
     # Loader-quiet lane 2026-11-17 (K1, v0.8.0 integration): system-scope
     # captures of short-lived workloads (mt-system's forked children) race
     # loader arming against exit: a view alive at arm time but gone before
@@ -1283,16 +1428,21 @@ def judge(report_text, ledger_text, receipt, cell, *, allow_pid_descendant_gaps=
                   observation.get("causes") == ["skipped"] and
                   evidence.get("skipped") == [{"name": "discovery subject",
                                                "reason": "discovery unavailable"}])
-        require(ok_exact or ok_gap or ok_ambient or ok_partial_exact,
+        require(ok_exact or ok_gap or ok_ambient or ok_partial_exact or ok_ki47_burst,
                 "lossy or unknown observation gap class")
     elif scope in ("system", "cgroup"):
         gap_detail = "lossy or unknown observation gap class"
         if burst_note is not None:
             gap_detail += "; " + burst_note
-        require(ok_exact or ok_ambient or ok_quiet or ok_lone_gap
-                or ok_loader_quiet or ok_learned_first_use or ok_multi_skip
-                or ok_partial_exact,
-                gap_detail)
+        if cell == "metrics-cgroup":
+            # KI-38 pin: this cell accepts ONLY the fork arm above;
+            # ok_exact and the ambient arms no longer pass it.
+            require(ok_cgroup_fork, gap_detail)
+        else:
+            require(ok_exact or ok_ambient or ok_quiet or ok_lone_gap
+                    or ok_loader_quiet or ok_learned_first_use or ok_multi_skip
+                    or ok_partial_exact or ok_ki47_burst,
+                    gap_detail)
     else:
         require(ok_exact, "lossy or unknown observation gap class")
     if cell in MT_SYSTEM_CELLS:
@@ -1322,16 +1472,19 @@ def judge(report_text, ledger_text, receipt, cell, *, allow_pid_descendant_gaps=
     terminal(evidence, profile=mode == "profile")
     # Past the gap gate above, an accepted ambient shape is exactly
     # ok_ambient, ok_quiet, ok_lone_gap, ok_loader_quiet,
-    # ok_learned_first_use or ok_multi_skip, and an accepted
+    # ok_learned_first_use or ok_multi_skip, an accepted
     # partial-exact shape is exactly ok_partial_exact (never
-    # ambient): any other cause set failed already, so the flags
-    # (not re-spelled causes) decide the qualification. Both lanes
-    # carry the gap keys (v0.7.2 metrics disclosure);
-    # profile-cgroup/run cells must read 0.
+    # ambient), and an accepted cgroup-fork shape is exactly
+    # ok_cgroup_fork on metrics-cgroup: any other cause set failed
+    # already, so the flags (not re-spelled causes) decide the
+    # qualification. Both lanes carry the gap keys (v0.7.2 metrics
+    # disclosure); profile-cgroup/run cells must read 0.
     ambient = (not relaxed and (ok_ambient or ok_quiet or ok_lone_gap or ok_loader_quiet
                                or ok_learned_first_use or ok_multi_skip))
     partial_exact = (not relaxed and ok_partial_exact)
-    if (relaxed or ambient or partial_exact) and evidence.get("pid_descendant_gaps", 0) > 0:
+    cgroup_fork_partial = (cell == "metrics-cgroup" and ok_cgroup_fork)
+    ki47_burst = (not relaxed and ok_ki47_burst)
+    if (relaxed or ambient or partial_exact or ki47_burst) and evidence.get("pid_descendant_gaps", 0) > 0:
         # The pre-terminal observation pin plus terminal consistency already
         # prove the single observation class: any nonzero multi_rebuild_gaps
         # or other loss would have failed above, and PARTIAL/concrete_gap
@@ -1352,6 +1505,8 @@ def judge(report_text, ledger_text, receipt, cell, *, allow_pid_descendant_gaps=
                 subject = "ambient gap subject"
             elif relaxed:
                 subject = "runner noise subject"
+            elif ki47_burst:
+                subject = "known-failing gap subject"
             else:
                 subject = "partial gap subject"
             require(hints.get("links_provider", 0) == 0,
@@ -1423,6 +1578,16 @@ def judge(report_text, ledger_text, receipt, cell, *, allow_pid_descendant_gaps=
         counter_judge(evidence, rows, cell)
     if uncertainty:
         raise Nonqualifying("; ".join(dict.fromkeys(uncertainty)))
+    if ki47_burst:
+        gaps = evidence.get("pid_descendant_gaps", 0)
+        admitted = evidence.get("pid_descendant_gaps_admitted", 0)
+        raise KnownFailing(
+            ki47_signature,
+            "KNOWN-FAILING (KI-47): owned physical-provider counts match independent "
+            "successful ledger; disclosed PARTIAL burst gap: "
+            f"pid_descendant_gaps={gaps}; pid_descendant_gaps_admitted={admitted}; "
+            "skipped=[metrics short-lived scope]; "
+            "per-caller attribution is not established")
     if cell == "sigint":
         require(evidence.get("drain_proven") is True, "SIGINT terminal drain unproven")
     if cell == "verdict-pid":
@@ -1475,6 +1640,15 @@ def judge(report_text, ledger_text, receipt, cell, *, allow_pid_descendant_gaps=
             f"pid_descendant_gaps_admitted={admitted}; "
             "skipped=[metrics short-lived scope]; "
             "per-caller attribution is not established")
+    if cgroup_fork_partial:
+        gaps = evidence.get("pid_descendant_gaps", 0)
+        admitted = evidence.get("pid_descendant_gaps_admitted", 0)
+        return "owned-provider-counts-with-partial-verdict", (
+            "owned physical-provider counts match independent successful ledger; "
+            f"disclosed PARTIAL fork gap: pid_descendant_gaps={gaps}; "
+            f"pid_descendant_gaps_admitted={admitted}; "
+            "skipped=[]; "
+            "per-caller attribution is not established")
     if ambient:
         gaps = evidence.get("pid_descendant_gaps", 0)
         skips = sum(1 for skip in evidence.get("skipped", [])
@@ -1517,6 +1691,9 @@ def main(argv=None):
                         help="ambient-burst lane, evidence-only: on the system cells "
                              "(`system`, `mt-system`) only, append the harness-census "
                              "join accounting to the failure detail; never accepts a cell")
+    parser.add_argument("--known-failing-sidecar", default=None,
+                        help="KI-47: write the typed known-failing signature here when "
+                             "the exact ambient-burst shape holds; no file otherwise")
     args = parser.parse_args(argv)
     result = {"cell": args.cell, "pass": False, "detail": "", "qualification": "failed"}
     try:
@@ -1528,6 +1705,17 @@ def main(argv=None):
                                       census_text=census_text)
         result.update({"pass": True, "qualification": qualification, "detail": detail})
         code = 0
+    except KnownFailing as error:
+        if args.known_failing_sidecar is not None:
+            try:
+                Path(args.known_failing_sidecar).write_text(
+                    json.dumps(error.signature, sort_keys=True) + "\n", encoding="utf-8")
+            except OSError as write_error:
+                result["detail"] = "KNOWN-FAILING sidecar unwritable: " + str(write_error)
+                print(json.dumps(result, sort_keys=True))
+                return 1
+        result.update(qualification="expected-failure", detail=error.detail)
+        code = 1
     except Nonqualifying as error:
         result.update(qualification="nonqualifying", detail=str(error))
         code = 2

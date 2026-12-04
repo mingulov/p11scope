@@ -43,6 +43,10 @@ compares them both ways against tests/ignored-tests.json:
   integration test) must be curated as `file:path` in the runner's
   INTEGRATION_TESTS list, and every list member must resolve back to
   such an entry.
+- a `known-failing` entry is a ledger-owned co-site recorded
+  alongside the lane cell (at most one lane cell plus one co-site per
+  test); its curation is the typed known-failing row, so the
+  lane-marker rules do not apply to it.
 
 Every run prints the exact size of each curation list, so the relation
 between the privileged selection and the inventory stays explicit.
@@ -770,7 +774,7 @@ def check(root=ROOT, inventory=None, runner=None):
         for line, full, macro, reason in items:
             indexed.setdefault((rel, full), []).append((line, macro, reason))
 
-    seen = set()
+    seen = {}
     for pos, entry in enumerate(entries):
         where = f"{inventory} entry {pos}"
         if not isinstance(entry, dict):
@@ -810,9 +814,17 @@ def check(root=ROOT, inventory=None, runner=None):
                 failures.append(f"FAIL {where}: {entry['path']} {problem}")
         key = (entry["file"], entry["path"])
         if key in seen:
-            failures.append(f"FAIL {where}: duplicate of {key[0]} {key[1]}")
-            continue
-        seen.add(key)
+            prior = seen[key]
+            pair = {prior, entry.get("cell")} if isinstance(prior, str) else set()
+            if len(pair) != 2 or "known-failing" not in pair:
+                failures.append(f"FAIL {where}: duplicate of {key[0]} {key[1]}")
+                continue
+            # One lane cell plus one known-failing co-site: the ledger
+            # owns the failure record while the lane keeps its curation.
+            # A third site for the key still fails (pair is not a string).
+            seen[key] = ("known-failing", "co-site")
+        else:
+            seen[key] = entry.get("cell")
         if not isinstance(entry["cell"], str) or entry["cell"] not in cells:
             failures.append(f"FAIL {where}: cell {entry['cell']!r} is not in "
                             f"the closed set {sorted(cells)}")
@@ -853,6 +865,10 @@ def check(root=ROOT, inventory=None, runner=None):
                         f"{INTEGRATION_LIST}")
             continue
         if entry["cell"] not in LIB_CELLS:
+            if entry["cell"] == "known-failing":
+                # Ledger-owned co-site: curation lives in the typed
+                # known-failing row, not the lane lists.
+                continue
             _line, _macro, reason = matches[0]
             marker = next((mark for mark in PRIVILEGED_REASON_MARKERS
                            if reason.strip().startswith(mark)), None)

@@ -6,8 +6,11 @@
 `tests/known-failing.json` is schema `p11scope/known-failing/v1`. A row is
 one typed exception owned by one or more named known issues; it is never a
 mechanism for declaring an ordinary regression expected. Required fields are
-`path`, `test`, `cell`, `issues`, `target`, `runner`, `signature`, `lane`,
-`mode`, `reason` and `last_green_sha`; optional fields are `hosts`, `since`,
+`test`, `cell`, `issues`, `target`, `runner`, `signature`, `lane`,
+`mode`, `reason` and `last_green_sha`, plus exactly one identity key:
+`path` for repo rows (a clean repository-relative POSIX path that must
+exist) or `driver` for `host-matrix` rows (an external driver identity,
+never a repo path); optional fields are `hosts`, `since`,
 `evidence` and `invocation`. `issues` is a nonempty unique list of KI-nn ids
 (one plan row names two issues). `reason` is the plain human reason;
 `last_green_sha` is the newest passing commit as a 40-hex SHA. `signature`
@@ -26,11 +29,24 @@ invocation stream (no undeclared workflow cells; row-to-declaration
 unification is deferred to 0.7.3), and exact `cell: known-failing`
 ignored-test entries. The eleven pre-existing inverted declarations are a
 closed legacy baseline until their 0.7.3 migration. Host-limited rows for
-hosts without a CI judge (fedora, fedora-sm1) and privileged-lib rows
-(the summary job does not count XFAIL yet) are refused. The
+hosts without a CI judge (fedora, fedora-sm1) are refused, except for
+`host-matrix` rows where the host run itself is the judge; privileged-lib
+rows (the summary job does not count XFAIL yet) are refused. The
 `python-suite-strict-browser` runner is the strict browser-cells CI
 stream: a row naming it is judged only there, never in the plain
-scripts stream where its live cells skip.
+scripts stream where its live cells skip. The `host-matrix` runner
+records basic-matrix host-gate failures as plain data: `cell` must
+equal `test`, the cell id must be in the pinned rehearsal cell list
+(`HOST_MATRIX_CELLS`, copied from the gate 1+2 report), the row
+carries no `path` (there is no repo file to name), and `driver`
+names the pinned external driver (`HOST_MATRIX_DRIVERS`) plus the
+sha256 of its bytes as pinned in the committed rehearsal fixture
+(`tests/fixtures/known-failing/gate12-rehearsal.json`, `drivers`).
+Hosts must name `fedora`/`fedora-sm1` only, and `last_green_sha`
+may be `unknown` when no passing commit was observed.
+Signatures pin verdict and detail tokens observed on both rehearsal
+builds; `--results` judgment is exact type-sensitive equality, so any
+differing candidate result is not covered.
 
 With `--results`, the checker judges schema
 `p11scope/known-failing-results/v1`:
@@ -53,7 +69,10 @@ The selection is the producer's executable inventory, recorded before or by
 the runner framework itself. Selection and result keys must be nonempty,
 unique and exactly one-to-one, and `complete` must be true; therefore
 deleting a failing row cannot turn red into green. Empty selections fail
-closed. Comparison is recursive type-sensitive JSON equality.
+closed. Comparison is recursive type-sensitive JSON equality. A
+`host-matrix` result document carries the same external identity as its
+rows: selection and result entries hold `driver` instead of `path`,
+with the driver name and sha256 pinned exactly as in the ledger.
 
 Usage:
   python3 -I scripts/check-known-failing.py [--root DIR] [--list PATH]
@@ -82,7 +101,7 @@ ISSUE_MARKER = "<!-- p11scope-known-issues-v1"
 TARGETS = {"0.7.3", "0.8.0"}
 MODES = {"always", "intermittent"}
 HOSTS = {"fedora", "fedora-sm1", "vng", "github"}
-BASE_RUNNERS = {"privileged-lib", "python-suite", "python-suite-strict-browser"}
+BASE_RUNNERS = {"privileged-lib", "python-suite", "python-suite-strict-browser", "host-matrix"}
 #: Runners produced by scripts/run-python-suites.py typed streams. The
 #: strict-browser stream is the P11SCOPE_BROWSER_STRICT=1 browser-cells
 #: CI job (live prerequisites required, skips are failures); the plain
@@ -91,14 +110,19 @@ BASE_RUNNERS = {"privileged-lib", "python-suite", "python-suite-strict-browser"}
 #: skipped live cells stay green in the scripts judgment without any
 #: skip being treated as a pass.
 PYTHON_SUITE_RUNNERS = {"python-suite", "python-suite-strict-browser"}
+#: Required ledger fields shared by every row kind. The identity key is
+#: kind-dependent and added by validate_row: `path` for repo rows,
+#: `driver` for `host-matrix` rows, never both, never neither.
 REQUIRED_ROW_FIELDS = {
-    "path", "test", "cell", "issues", "target", "runner", "signature",
+    "test", "cell", "issues", "target", "runner", "signature",
     "lane", "mode", "reason", "last_green_sha",
 }
 OPTIONAL_ROW_FIELDS = {"hosts", "since", "evidence", "invocation"}
 RESULT_TOP_FIELDS = {"schema", "runner", "host", "complete", "selection", "results"}
 RESULT_SELECTION_FIELDS = {"path", "test", "invocation"}
 RESULT_ROW_FIELDS = {"path", "test", "invocation", "state", "signature"}
+HOST_MATRIX_SELECTION_FIELDS = {"driver", "test", "invocation"}
+HOST_MATRIX_RESULT_FIELDS = {"driver", "test", "invocation", "state", "signature"}
 RESULT_STATES = {"passed", "failed", "error", "skipped", "unexpected_success", "not_run", "not_applicable"}
 NEUTRAL_STATES = {"skipped", "not_applicable"}
 # A row branch naming a bare producer state or scope token accepts any
@@ -107,6 +131,7 @@ NEUTRAL_STATES = {"skipped", "not_applicable"}
 GENERIC_SIGNATURE_BRANCHES = RESULT_STATES | {"class_skip", "module_skip"}
 ISSUE_RE = re.compile(r"^KI-[0-9]{2}$")
 SHA_RE = re.compile(r"^[0-9a-f]{40}$")
+SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 SIGNATURE_KEY_RE = re.compile(r"^[a-z][a-z0-9_]{0,63}$")
 TYPED_STRING_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_.:+|-]{0,127}$")
 TEXTUAL_SIGNATURE_KEY_TOKENS = {
@@ -254,27 +279,61 @@ def signature_problems(value, where="signature"):
     return problems
 
 
+def driver_problems(value, label):
+    """Structural problems of a host-matrix `driver` identity value."""
+    if not isinstance(value, dict) or set(value) != {"name", "sha256"}:
+        return [f"{label}: driver must be an object with exactly name and sha256"]
+    problems = []
+    if not valid_relative_path(value["name"]):
+        problems.append(f"{label}: driver name must be a clean external driver name")
+    if not isinstance(value["sha256"], str) or not SHA256_RE.fullmatch(value["sha256"]):
+        problems.append(f"{label}: driver sha256 must be a 64-hex digest of the driver bytes")
+    return problems
+
+
 def validate_row(raw, index):
     label = f"row {index}"
     if not isinstance(raw, dict):
         return [f"{label}: row must be an object"], None
-    allowed = REQUIRED_ROW_FIELDS | OPTIONAL_ROW_FIELDS
+    host_matrix = raw.get("runner") == "host-matrix"
+    identity = "driver" if host_matrix else "path"
+    required = REQUIRED_ROW_FIELDS | {identity}
+    allowed = required | OPTIONAL_ROW_FIELDS
     keys = set(raw)
-    missing = sorted(REQUIRED_ROW_FIELDS - keys)
+    missing = sorted(required - keys)
     problems = []
     if missing:
         return [f"{label}: missing required fields: {', '.join(missing)}"], None
     unknown = sorted(keys - allowed)
     if unknown:
         problems.append(f"{label}: unknown fields: {', '.join(unknown)}")
-    if not valid_relative_path(raw["path"]):
-        problems.append(f"{label}: path must be a clean repository-relative POSIX path")
+    if host_matrix:
+        if "path" in raw:
+            problems.append(f"{label}: host-matrix rows must not carry path: the driver is external")
+        problems.extend(driver_problems(raw["driver"], label))
+    else:
+        if "driver" in raw:
+            problems.append(f"{label}: only host-matrix rows may carry driver: repo rows are identified by path")
+        if not valid_relative_path(raw["path"]):
+            problems.append(f"{label}: path must be a clean repository-relative POSIX path")
     if not isinstance(raw["test"], str) or not raw["test"]:
         problems.append(f"{label}: test must be a nonempty exact test or cell id")
     if not typed_string(raw["cell"]):
         problems.append(f"{label}: cell must be a stable typed cell token")
-    if isinstance(raw["runner"], str) and raw["runner"].startswith("cell:") and raw["cell"] != raw["test"]:
-        problems.append(f"{label}: cell must equal the cell id in test for cell runners")
+    if isinstance(raw["runner"], str) and (raw["runner"].startswith("cell:") or raw["runner"] == "host-matrix") and raw["cell"] != raw["test"]:
+        problems.append(f"{label}: cell must equal the cell id in test for cell and host-matrix runners")
+    if raw.get("runner") == "host-matrix":
+        if raw.get("test") not in HOST_MATRIX_CELLS:
+            problems.append(f"{label}: host-matrix cell id is not in the pinned rehearsal cell list: {raw.get('test')!r}")
+        elif raw.get("test") in HOST_MATRIX_CELLS and isinstance(raw.get("driver"), dict) \
+                and raw["driver"].get("name") != HOST_MATRIX_CELLS[raw["test"]]:
+            problems.append(f"{label}: host-matrix row driver must name its pinned driver "
+                            f"{HOST_MATRIX_CELLS[raw['test']]}: {raw['driver'].get('name')}")
+        elif raw.get("test") in HOST_MATRIX_CELLS and isinstance(raw.get("driver"), dict) \
+                and raw["driver"].get("name") == HOST_MATRIX_CELLS[raw["test"]] \
+                and raw["driver"].get("sha256") != HOST_MATRIX_DRIVERS[HOST_MATRIX_CELLS[raw["test"]]]:
+            problems.append(f"{label}: host-matrix row driver sha256 must match the pinned rehearsal bytes for "
+                            f"{HOST_MATRIX_CELLS[raw['test']]}")
     issues = raw["issues"]
     if (not isinstance(issues, list) or not issues
             or any(not isinstance(issue, str) or not ISSUE_RE.fullmatch(issue) for issue in issues)
@@ -305,17 +364,28 @@ def validate_row(raw, index):
     if not isinstance(raw["reason"], str) or not raw["reason"].strip() or any(
             ord(character) < 32 or ord(character) == 127 for character in raw["reason"]):
         problems.append(f"{label}: reason must be nonempty printable plain text")
-    if not isinstance(raw["last_green_sha"], str) or not SHA_RE.fullmatch(raw["last_green_sha"]):
-        problems.append(f"{label}: last_green_sha must be a 40-hex commit SHA")
+    if raw.get("runner") == "host-matrix" and raw.get("last_green_sha") == "unknown":
+        pass
+    elif not isinstance(raw["last_green_sha"], str) or not SHA_RE.fullmatch(raw["last_green_sha"]):
+        problems.append(f"{label}: last_green_sha must be a 40-hex commit SHA"
+                        + (" or unknown" if raw.get("runner") == "host-matrix" else ""))
     if "hosts" in raw:
         hosts = raw["hosts"]
         if (not isinstance(hosts, list) or not hosts
                 or any(not isinstance(host, str) or host not in HOSTS for host in hosts)
                 or len(set(hosts)) != len(hosts)):
             problems.append(f"{label}: hosts must be a unique nonempty subset of {', '.join(sorted(HOSTS))}")
+    if raw.get("runner") == "host-matrix":
+        hosts = raw.get("hosts")
+        if not isinstance(hosts, list) or not hosts:
+            problems.append(f"{label}: host-matrix rows must name their hosts "
+                            f"(nonempty subset of {', '.join(HOST_MATRIX_HOSTS)})")
+        elif any(host not in HOST_MATRIX_HOSTS for host in hosts if isinstance(host, str)):
+            problems.append(f"{label}: host-matrix hosts must be a subset of "
+                            f"{', '.join(HOST_MATRIX_HOSTS)}: the judge runs only there")
     if "hosts" in raw and isinstance(raw["hosts"], list):
         limited = [host for host in raw["hosts"] if host in ("fedora", "fedora-sm1")]
-        if limited:
+        if limited and raw.get("runner") != "host-matrix":
             problems.append(f"{label}: hosts {', '.join(limited)} have no CI judge: host-limited rows are refused until one exists")
         if raw.get("runner") in PYTHON_SUITE_RUNNERS and "github" not in raw["hosts"]:
             problems.append(f"{label}: {raw['runner']} rows without github have no CI judge: "
@@ -337,9 +407,21 @@ def row_invocation(row):
     return row.get("invocation", [])
 
 
+def row_location(row):
+    """The match identity of a ledger row: repo path or driver name.
+
+    Host-matrix rows carry no path; their driver name keys them. The
+    driver sha256 is pinned by validate_row, so the name identifies
+    the exact bytes.
+    """
+    if row.get("runner") == "host-matrix":
+        return (row.get("driver") or {}).get("name")
+    return row.get("path")
+
+
 def row_key(row):
     invocation = tuple(row_invocation(row))
-    return (row["path"], row["test"], invocation)
+    return (row_location(row), row["test"], invocation)
 
 
 def load_list(path):
@@ -476,12 +558,16 @@ def cargo_list_probe(root, row):
     """Executable Rust test discovery through cargo and libtest --list.
 
     This probe runs only when a Rust row exists. Integration tests use their
-    target stem; root library tests use --lib. Nonstandard crate layouts fail
-    closed rather than guessing.
+    target stem; root library tests use --lib. The test executable is
+    selected by target name (the build also emits the bin harness, so a
+    bare count never resolves). Nonstandard crate layouts fail closed
+    rather than guessing.
     """
     relative = Path(row["path"])
+    want_name = None
     if len(relative.parts) == 2 and relative.parts[0] == "tests" and relative.suffix == ".rs":
         target_args = ["--test", relative.stem]
+        want_name = relative.stem
     elif relative.parts and relative.parts[0] == "src":
         target_args = ["--lib"]
     else:
@@ -510,8 +596,11 @@ def cargo_list_probe(root, row):
             continue
         if artifact.get("reason") == "compiler-artifact" and artifact.get("executable"):
             target = artifact.get("target", {})
-            if target.get("test"):
-                executables.append(artifact["executable"])
+            if not target.get("test"):
+                continue
+            if want_name is not None and target.get("name") != want_name:
+                continue
+            executables.append(artifact["executable"])
     if len(executables) != 1:
         return False
     found = set()
@@ -539,6 +628,40 @@ def test_exists(root, row):
     except (OSError, ValueError):
         return False
     return False
+
+
+HOST_MATRIX_HOSTS = ("fedora", "fedora-sm1")
+
+#: Pinned host-matrix failing cells copied from the gate 1+2 rehearsal
+#: report (spark-v072-hosts-gate12-r7.report.md: table lines 19-32,
+#: gate-20 map lines 195-201). Keys are the typed cell ids; values are
+#: the external basic-matrix driver names that define them. The drivers
+#: live outside this repo (workspace-private), so rows carry the name
+#: plus the driver-bytes sha256 pinned below — never a repo path.
+#: B1 covers both proxy ops (list spy 110 and sign spy 19 differ, so
+#: one row per op). Shortlived 26/28 is not a failing cell (documented
+#: expected shape, no FAIL verdict, no KI) and stays out of this list:
+#: a row for it is refused.
+HOST_MATRIX_CELLS = {
+    "cell1-proxy-list": "basic-matrix/cell1",
+    "cell1-proxy-sign": "basic-matrix/cell1",
+    "cell2": "basic-matrix/cell2",
+    "cell5-firefox": "basic-matrix/cell5",
+    "cell6-softcall": "basic-matrix/cell6",
+    "cell6-browsers": "basic-matrix/cell6",
+}
+
+#: Pinned sha256 of each external basic-matrix driver's bytes, copied
+#: from the `drivers` section of the committed rehearsal fixture
+#: (tests/fixtures/known-failing/gate12-rehearsal.json), which pins the
+#: workspace driver bytes that produced the rehearsal. Rows and
+#: host-matrix result documents must match these digests exactly.
+HOST_MATRIX_DRIVERS = {
+    "basic-matrix/cell1": "611a01b703b5e7a35d474d08b611f22f45756983dcc50b618cfc2f238954539c",
+    "basic-matrix/cell2": "abd3fb5238442ffbf52fb7354b51facc733c66ffa7dd3dec5230af90a7cde04c",
+    "basic-matrix/cell5": "fba49f3252f7e43732afa99ec2048fa37175795fde6a1660b4434b2b642fa614",
+    "basic-matrix/cell6": "a4deb5d9583a20124a3336cfb2fb12aa7b7144cd54091156968500c1fdd7995a",
+}
 
 
 def registry_run_entries(registry_path):
@@ -926,7 +1049,7 @@ def validate_ignored_known_failing(root, rows):
     try:
         text = path.read_text(encoding="utf-8")
     except FileNotFoundError:
-        if any(row["path"].endswith(".rs") for row in rows):
+        if any((row.get("path") or "").endswith(".rs") for row in rows):
             return [f"{path}: missing ignored-test registry for Rust known-failing rows"]
         return []
     except (OSError, UnicodeDecodeError) as exc:
@@ -953,7 +1076,8 @@ def validate_ignored_known_failing(root, rows):
             actual.add((file_name, test_path))
     if malformed:
         problems.append(f"{path}: malformed site entries at positions: {', '.join(malformed)}")
-    wanted = {(row["path"], row["test"]) for row in rows if row["path"].endswith(".rs")}
+    wanted = {(row["path"], row["test"]) for row in rows
+              if (row.get("path") or "").endswith(".rs")}
     missing = sorted(wanted - actual)
     extra = sorted(actual - wanted)
     if missing:
@@ -1012,11 +1136,17 @@ def validate_static(root, list_path, discover_executables=True):
     for row in rows:
         key = (row["runner"], *row_key(row))
         if key in seen_row_keys:
-            problems.append(f"duplicate row for {row['runner']} {row['path']} {row['test']}: split composite cells instead")
+            problems.append(f"duplicate row for {row['runner']} {row_location(row)} {row['test']}: "
+                            "split composite cells instead")
         seen_row_keys.add(key)
         if release_is_final(root, row["target"]):
             problems.append(f"{row['test']}: target {row['target']} already released "
                             f"(docs/releases/v{row['target']}.md is final): rows expire at their target release")
+        if row["runner"] == "host-matrix":
+            # External driver identity, not a repo path: the pinned
+            # cell/driver/sha check in validate_row already bound the
+            # row, so no filesystem or discovery probes apply here.
+            continue
         candidate = root / row["path"]
         if not candidate.is_file():
             problems.append(f"{row['path']}: path does not exist for {row['test']}")
@@ -1040,6 +1170,37 @@ def validate_static(root, list_path, discover_executables=True):
 def validate_invocation_value(value, label, problems):
     if not valid_invocation(value):
         problems.append(f"{label}: invocation must be a list of nonempty argument strings")
+
+
+def result_driver_problems(value, label):
+    """Pinned-driver problems of a host-matrix result entry identity."""
+    problems = driver_problems(value, label)
+    if isinstance(value, dict) and isinstance(value.get("name"), str):
+        if value["name"] not in HOST_MATRIX_DRIVERS:
+            problems.append(f"{label}: unknown host-matrix driver: {value['name']}")
+        elif value.get("sha256") != HOST_MATRIX_DRIVERS[value["name"]]:
+            problems.append(f"{label}: host-matrix driver sha256 must match the pinned rehearsal bytes for "
+                            f"{value['name']}")
+    return problems
+
+
+def result_identity_key(entry, host_matrix):
+    """The match key of a result entry, or None when it has no typed identity.
+
+    Path entries key on the repo path; host-matrix entries key on the
+    pinned driver name (the sha256 is pinned by validation, so the name
+    identifies the exact bytes — the same key row_key builds).
+    """
+    if host_matrix:
+        driver = entry.get("driver")
+        if type(driver) is dict and type(driver.get("name")) is str and type(entry.get("test")) is str:
+            return (driver["name"], entry["test"],
+                    tuple(entry["invocation"]) if valid_invocation(entry.get("invocation")) else ())
+        return None
+    if type(entry.get("path")) is str and type(entry.get("test")) is str:
+        return (entry["path"], entry["test"],
+                tuple(entry["invocation"]) if valid_invocation(entry.get("invocation")) else ())
+    return None
 
 
 def validate_result_document(path):
@@ -1072,19 +1233,26 @@ def validate_result_document(path):
         problems.append("results: results must be a list")
         return None, problems
 
+    host_matrix = data.get("runner") == "host-matrix"
     selection = {}
     for index, raw in enumerate(raw_selection, 1):
         label = f"selection row {index}"
-        if not isinstance(raw, dict) or set(raw) != RESULT_SELECTION_FIELDS:
-            problems.append(f"{label}: must have exactly path/test/invocation")
-            continue
-        if not valid_relative_path(raw["path"]):
-            problems.append(f"{label}: path must be a clean repository-relative POSIX path")
+        if host_matrix:
+            if not isinstance(raw, dict) or set(raw) != HOST_MATRIX_SELECTION_FIELDS:
+                problems.append(f"{label}: must have exactly driver/test/invocation")
+                continue
+            problems.extend(result_driver_problems(raw["driver"], label))
+        else:
+            if not isinstance(raw, dict) or set(raw) != RESULT_SELECTION_FIELDS:
+                problems.append(f"{label}: must have exactly path/test/invocation")
+                continue
+            if not valid_relative_path(raw["path"]):
+                problems.append(f"{label}: path must be a clean repository-relative POSIX path")
         if not isinstance(raw["test"], str) or not raw["test"]:
             problems.append(f"{label}: test must be a nonempty exact test or cell id")
         validate_invocation_value(raw["invocation"], label, problems)
-        if type(raw["path"]) is str and type(raw["test"]) is str:
-            key = (raw["path"], raw["test"], tuple(raw["invocation"]) if valid_invocation(raw["invocation"]) else ())
+        key = result_identity_key(raw, host_matrix)
+        if key is not None:
             if key in selection:
                 problems.append(f"{label}: duplicate selected test {raw['test']}")
             selection[key] = raw
@@ -1092,11 +1260,17 @@ def validate_result_document(path):
     results = {}
     for index, raw in enumerate(raw_results, 1):
         label = f"results row {index}"
-        if not isinstance(raw, dict) or set(raw) != RESULT_ROW_FIELDS:
-            problems.append(f"{label}: must have exactly path/test/invocation/state/signature")
-            continue
-        if not valid_relative_path(raw["path"]):
-            problems.append(f"{label}: path must be a clean repository-relative POSIX path")
+        if host_matrix:
+            if not isinstance(raw, dict) or set(raw) != HOST_MATRIX_RESULT_FIELDS:
+                problems.append(f"{label}: must have exactly driver/test/invocation/state/signature")
+                continue
+            problems.extend(result_driver_problems(raw["driver"], label))
+        else:
+            if not isinstance(raw, dict) or set(raw) != RESULT_ROW_FIELDS:
+                problems.append(f"{label}: must have exactly path/test/invocation/state/signature")
+                continue
+            if not valid_relative_path(raw["path"]):
+                problems.append(f"{label}: path must be a clean repository-relative POSIX path")
         if not isinstance(raw["test"], str) or not raw["test"]:
             problems.append(f"{label}: test must be a nonempty exact test or cell id")
         validate_invocation_value(raw["invocation"], label, problems)
@@ -1107,8 +1281,8 @@ def validate_result_document(path):
                 problems.append(f"{label}: a passing result must carry a null signature")
         else:
             problems.extend(f"{label}: {problem}" for problem in signature_problems(raw["signature"]))
-        if type(raw["path"]) is str and type(raw["test"]) is str:
-            key = (raw["path"], raw["test"], tuple(raw["invocation"]) if valid_invocation(raw["invocation"]) else ())
+        key = result_identity_key(raw, host_matrix)
+        if key is not None:
             if key in results:
                 problems.append(f"{label}: duplicate result for {raw['test']}")
             results[key] = raw

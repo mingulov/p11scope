@@ -32,7 +32,48 @@ PASS_MESSAGES = {
 #: object, no capture content in any form.
 STEP_FAILURE = "step failed; output withheld"
 
+#: The wrapper pass line for a non-canary step: the wrapped command
+#: is not a canary checker, so the canary pass line would misattribute
+#: the pass. A constant, like every other emitted line.
+STEP_PASSED = "step passed; output withheld"
+
+#: Failure-class enum for the release build lane. A wrapped release
+#: step reports which of its stages exited nonzero by writing one of
+#: these tokens to the stage file the wrapper exports; the emitter
+#: renders the token plus the exit code. Every token is a constant
+#: naming a script stage (`build:<inner>` carries the receipt stage
+#: record the driver maintains, the rest name release-build-step.sh
+#: stages directly); no paths, no log text and no capture content
+#: cross the boundary in any form. Anything else in the stage file
+#: -- missing, empty, or a non-member -- renders the plain
+#: STEP_FAILURE line, while an unusable stage record renders the
+#: typed `build:unknown` member.
+RELEASE_STAGES = (
+    "build:preflight",
+    "build:privacy-gate",
+    "build:attach-e2e",
+    "build:static-build",
+    "build:discover",
+    "build:helper-smoke",
+    "build:static-smoke",
+    "build:hostile-smoke",
+    "build:dist",
+    "build:finalize",
+    "build:unknown",
+    "export-source",
+    "release-notices",
+    "package-release",
+)
+
+#: The staged wrapper failure line: the enum token plus the exit
+#: code, both validated. The exit code is already public (the runner
+#: reports the step's exit code); naming it here only keeps the
+#: stage and the code on one greppable line.
+STEP_STAGE_FAILURE = "step failed at stage {stage}; exit {code}; output withheld"
+
 _MAX_COUNT = 999999
+
+_MAX_EXIT_CODE = 255
 
 
 def render_privacy_failure(hits=1, files=1):
@@ -64,23 +105,66 @@ def render_step_failure():
     return STEP_FAILURE
 
 
-def emit_step_summary(returncode, summary_path, canary=False):
+def render_step_passed():
+    """The exact non-canary pass line; a constant, no capture content."""
+    return STEP_PASSED
+
+
+def render_step_stage_failure(stage, code):
+    """The exact staged failure line; an enum token plus a bounded int."""
+    if stage not in RELEASE_STAGES:
+        raise ValueError("unstaged failure class is not renderable")
+    if type(code) is not int or not 1 <= code <= _MAX_EXIT_CODE:
+        raise TypeError("staged failure codes must be bounded ints")
+    return STEP_STAGE_FAILURE.format(stage=stage, code=code)
+
+
+def read_stage_token(stage_file):
+    """The validated stage token from a wrapper stage file, or None.
+
+    Reads only the first line (bounded); anything unreadable, empty
+    or outside RELEASE_STAGES is not a failure class and yields None,
+    so the caller renders the plain STEP_FAILURE line. Never raises
+    on file content and never prints: a hostile or truncated stage
+    file fails closed to the unattributed line.
+    """
+    if stage_file is None:
+        return None
+    try:
+        with open(stage_file, encoding="utf-8", errors="strict") as stream:
+            line = stream.readline(4096)
+    except (OSError, ValueError):
+        return None
+    token = line.strip()
+    return token if token in RELEASE_STAGES else None
+
+
+def emit_step_summary(returncode, summary_path, canary=False, stage_file=None):
     """Write the constant step summary for a CI boundary wrapper run.
 
     The returncode selects pass/fail (zero passes, anything else
     fails); the step kind selects the failure constant: a canary step
     keeps its hits/files counts, a non-canary step reports only that
-    it failed with its output withheld. Only the constant line is
-    written and printed, to stdout on pass and stderr on failure.
-    Renderer only: always succeeds when its arguments parse, so a
-    summary failure can never mask the step code.
+    it failed with its output withheld. A non-canary step may also
+    name its failure class: when stage_file carries a RELEASE_STAGES
+    token and the code is a bounded failure exit, the summary names
+    that stage and code; any other stage input renders the plain
+    line. Only the constant line is written and printed, to stdout on
+    pass and stderr on failure. Renderer only: always succeeds when
+    its arguments parse, so a summary failure can never mask the step
+    code.
     """
     if returncode == 0:
-        summary = render_privacy_passed()
+        summary = render_privacy_passed() if canary else render_step_passed()
     elif canary:
         summary = render_privacy_failure()
     else:
-        summary = render_step_failure()
+        token = read_stage_token(stage_file)
+        if token is not None and type(returncode) is int \
+                and 1 <= returncode <= _MAX_EXIT_CODE:
+            summary = render_step_stage_failure(token, returncode)
+        else:
+            summary = render_step_failure()
     with open(summary_path, "w", encoding="utf-8") as stream:
         stream.write(summary + "\n")
     if returncode == 0:
@@ -90,7 +174,8 @@ def emit_step_summary(returncode, summary_path, canary=False):
     return 0
 
 
-_EMIT_USAGE = "usage: _canary_emit.py emit [--canary] RETURNCODE SUMMARY_PATH"
+_EMIT_USAGE = ("usage: _canary_emit.py emit [--canary] [--stage-file PATH] "
+               "RETURNCODE SUMMARY_PATH")
 
 
 def _emit_main(argv):
@@ -99,6 +184,10 @@ def _emit_main(argv):
     if len(args) >= 2 and args[0] == "emit" and args[1] == "--canary":
         canary = True
         del args[1]
+    stage_file = None
+    if len(args) >= 3 and args[0] == "emit" and args[1] == "--stage-file":
+        stage_file = args[2]
+        del args[1:3]
     if len(args) != 3 or args[0] != "emit":
         print(_EMIT_USAGE, file=sys.stderr)
         return 2
@@ -108,7 +197,8 @@ def _emit_main(argv):
         print(_EMIT_USAGE, file=sys.stderr)
         return 2
     try:
-        return emit_step_summary(returncode, args[2], canary=canary)
+        return emit_step_summary(returncode, args[2], canary=canary,
+                                 stage_file=stage_file)
     except OSError as error:
         print(f"_canary_emit.py: cannot write summary: {error}",
               file=sys.stderr)

@@ -12,10 +12,12 @@ returns non-zero; it survives when the focused test remains green.
 from __future__ import annotations
 
 import argparse
+import ast
 import json
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import time
 from pathlib import Path
@@ -113,30 +115,32 @@ MUTATIONS = [
     {
         "site": "ledger shortfall refusal",
         "file": "scripts/upgrade-gate6.py",
-        "old": "    if crashed:",
-        "new": "    if False:",
+        "old": "    if crashed:\n        names = \" \".join(",
+        "new": "    if False:\n        names = \" \".join(",
         "killer": "UpgradeGate6LedgerTests.test_ledger_shortfall_refuses_naming_crashed",
     },
     {
         "site": "ledger incomplete refusal",
         "file": "scripts/upgrade-gate6.py",
-        "old": "        if not path.is_file():",
-        "new": "        if False:",
+        "old": "        path = ledger_dir / f\"child-{index:02d}.json\"\n        if not path.is_file():",
+        "new": "        path = ledger_dir / f\"child-{index:02d}.json\"\n        if False:",
         "killer": "UpgradeGate6LedgerTests.test_ledger_incomplete_child_file_refuses",
     },
     {
         "site": "ledger record typing",
         "file": "scripts/upgrade-gate6.py",
-        "old": "        if error:",
-        "new": "        if False:",
+        "old": "        error = _ledger_record_error(path, record, index, crashed=False)\n        if error:",
+        "new": "        error = _ledger_record_error(path, record, index, crashed=False)\n        if False:",
         "killer": "UpgradeGate6LedgerTests.test_ledger_record_untyped_refuses",
     },
     {
         "site": "ledger duplicate pid refusal",
         "file": "scripts/upgrade-gate6.py",
-        "old": """        if record["pid"] in seen_pids:
+        "old": """            return False, {}, f"{side} ledger {error}"
+        if record["pid"] in seen_pids:
             return False, {}, f"{side} ledger duplicate pid {record['pid']}\"""",
-        "new": "        pass",
+        "new": """            return False, {}, f"{side} ledger {error}"
+        pass""",
         "killer": "UpgradeGate6LedgerTests.test_ledger_duplicate_pid_refuses",
     },
     {
@@ -438,8 +442,8 @@ MUTATIONS = [
     {
         "site": "b1 schema declared-key allowance",
         "file": "scripts/upgrade-gate6.py",
-        "old": "        return True, \"new in v0.7.2 schema\"",
-        "new": "        return False, \"new in v0.7.2 schema\"",
+        "old": "    if schema071 is None:\n        return True, \"new in v0.7.2 schema\"",
+        "new": "    if schema071 is None:\n        return False, \"new in v0.7.2 schema\"",
         "killer": "UpgradeGate6PureTests.test_b1_schema_declared_new_key_passes",
     },
     {
@@ -873,7 +877,7 @@ MUTATIONS = [
     {
         "site": "gate5 leftover stray scan",
         "file": "scripts/upgrade-gate5.sh",
-        "old": '    stray="$(find "$probe" -not -type d 2>/dev/null | head -20)"',
+        "old": "    stray=\"$(printf '%s' \"$stray_out\" | head -20)\"",
         "new": '    stray=""',
         "killer": GATE5_KILLER,
     },
@@ -1217,6 +1221,7 @@ def copy_cell_tree(destination: Path) -> None:
         "scripts/upgrade-softhsm-workload.py",
         "tests/python/test_upgrade_cells.py",
         "tests/fixtures/upgrade/v071-observed-profile.json",
+        "tests/fixtures/upgrade/v071-inventory-native.json",
         "tests/fixtures/upgrade/valid-inventory.json",
         "tests/fixtures/upgrade/live-exact-entries.json",
         "Cargo.toml",
@@ -1225,6 +1230,76 @@ def copy_cell_tree(destination: Path) -> None:
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(ROOT / relative, target)
     shutil.copytree(ROOT / "docs/schema", destination / "docs/schema")
+
+
+class MutationTableError(ValueError):
+    """The mutation table names a stale site (absent/ambiguous needle or
+    dangling killer). Carries EVERY bad row in `bad_rows`, never just the
+    first failure."""
+
+    def __init__(self, bad_rows: list[dict]):
+        self.bad_rows = bad_rows
+        lines = [f"stale mutation table: {len(bad_rows)} bad row(s)"]
+        for row in bad_rows:
+            lines.append(f"  {row['file']}: {row['site']}: {'; '.join(row['problems'])}")
+        super().__init__("\n".join(lines))
+
+
+def validate_mutations(mutations: list[dict], root: Path = ROOT) -> list[dict]:
+    """Self-check every row against the committed tree: each needle must
+    occur exactly once in its target file and each named killer test must
+    exist. Returns per-row {"site", "file", "line"} in order. Raises
+    MutationTableError listing EVERY bad row."""
+    texts: dict[str, str] = {}
+    for mutation in mutations:
+        relative = mutation["file"]
+        if relative not in texts:
+            texts[relative] = (root / relative).read_text(encoding="utf-8")
+    test_tree = ast.parse(
+        (root / "tests/python/test_upgrade_cells.py").read_text(encoding="utf-8")
+    )
+    methods_by_class: dict[str, set[str]] = {}
+    for node in test_tree.body:
+        if isinstance(node, ast.ClassDef):
+            methods_by_class[node.name] = {
+                item.name
+                for item in node.body
+                if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef))
+            }
+    bad_rows = []
+    checked = []
+    for mutation in mutations:
+        problems = []
+        count = texts[mutation["file"]].count(mutation["old"])
+        if count == 0:
+            problems.append("needle absent from target file")
+        elif count > 1:
+            problems.append(
+                f"needle occurs {count}x in target file (must be exactly once)"
+            )
+        killer = mutation["killer"]
+        cls, _, method = killer.partition(".")
+        if cls not in methods_by_class:
+            problems.append(f"unknown killer class {cls!r}")
+        elif method and method not in methods_by_class[cls]:
+            problems.append(f"unknown killer test {killer!r}")
+        if problems:
+            bad_rows.append(
+                {
+                    "site": mutation["site"],
+                    "file": mutation["file"],
+                    "problems": problems,
+                }
+            )
+        else:
+            text = texts[mutation["file"]]
+            line = text[: text.index(mutation["old"])].count("\n") + 1
+            checked.append(
+                {"site": mutation["site"], "file": mutation["file"], "line": line}
+            )
+    if bad_rows:
+        raise MutationTableError(bad_rows)
+    return checked
 
 
 def mutation_line(path: Path, needle: str) -> int:
@@ -1254,6 +1329,7 @@ def run_tests(tree: Path, selectors: list[str], timeout: int) -> subprocess.Comp
 
 
 def sweep(mutations: list[dict], timeout: int, keep: bool) -> dict:
+    validate_mutations(mutations)
     started = time.time()
     with tempfile.TemporaryDirectory(prefix="upgrade-mutation-sweep-") as tmp:
         base = Path(tmp)
@@ -1320,10 +1396,15 @@ def main() -> int:
     parser.add_argument("--keep", action="store_true", help="keep mutated copies inside the sweep tempdir while it exists")
     parser.add_argument("--list", action="store_true", help="validate and list mutation sites without running tests")
     args = parser.parse_args()
+    try:
+        checked = validate_mutations(MUTATIONS)
+    except MutationTableError as exc:
+        print(f"upgrade-mutation-sweep: {exc}", file=sys.stderr)
+        return 2
     if args.list:
-        for mutation in MUTATIONS:
-            line = mutation_line(ROOT / mutation["file"], mutation["old"])
-            print(f"{mutation['file']}:{line}: {mutation['site']} -> {mutation['killer']}")
+        killers = {row["site"]: row["killer"] for row in MUTATIONS}
+        for row in checked:
+            print(f"{row['file']}:{row['line']}: {row['site']} -> {killers[row['site']]}")
         return 0
     result = sweep(MUTATIONS, args.timeout, args.keep)
     text = json.dumps(result, indent=2, sort_keys=True) + "\n"

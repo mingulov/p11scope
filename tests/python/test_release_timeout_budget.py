@@ -241,13 +241,13 @@ class TimeoutBudgetTests(unittest.TestCase):
 
     def test_mutants_container_cap_below_inner_budget_fail(self):
         driver, helper = DISCOVER.read_text(), FETCH_RETRY.read_text()
-        cap = '2820s docker start -a "$GLIBC_RUN_ID"'
-        fetch = "retry_fetch discover:glibc-apt-snapshot-install 1 0 600 -- \\\n"
+        cap = '1560s docker start -a "$GLIBC_RUN_ID"'
+        fetch = "retry_fetch discover:glibc-apt-install 1 0 600 -- \\\n"
         grace = 'timeout -s TERM -k 30 "$retry_fetch_timeout"'
         for anchor, text in ((cap, driver), (fetch, driver), (grace, helper)):
             self.assertEqual(text.count(anchor), 1, f"anchor drifted: {anchor}")
         mutants = (
-            ("cap back at 300s", driver.replace(cap, cap.replace("2820s", "300s")), helper),
+            ("cap back at 300s", driver.replace(cap, cap.replace("1560s", "300s")), helper),
             ("inner apt budget raised past the cap",
              driver.replace(fetch, fetch.replace(" 600 --", " 1200 --")), helper),
             ("kill grace raised past the cap", driver,

@@ -202,6 +202,98 @@ fn uniqueness_misplaced_and_trait_only() {
     assert!(err.detail.contains("trait"), "{}", err.detail);
 }
 
+fn second_kind_tree(name: &str, item: &str) -> std::path::PathBuf {
+    let spec_text = spec_text("trace", "TraceState", "src/engine.rs", &["ta"]);
+    fixture_tree(
+        name,
+        &[
+            ("spec.toml", &spec_text),
+            (
+                "src/engine.rs",
+                "//! SPDX-License-Identifier: GPL-3.0-or-later\n//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>\npub struct Engine {\n    keep: u32,\n    ta: u32,\n}\n",
+            ),
+            (
+                "src/other.rs",
+                &format!(
+                    "//! SPDX-License-Identifier: GPL-3.0-or-later\n//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>\n{item}\n"
+                ),
+            ),
+        ],
+    )
+}
+
+fn assert_second_kind_refuses(name: &str, item: &str, label: &str) {
+    let tree = second_kind_tree(name, item);
+    let spec = p11scope_regroup::spec::load(&tree.join("spec.toml")).expect("spec");
+    let err = match p11scope_regroup::cargo::prove_engine_unique(&tree, &spec) {
+        Err(err) => err,
+        Ok(_) => panic!("second Engine ({label}) must refuse"),
+    };
+    assert_eq!(err.kind, "engine_identity");
+    assert!(
+        err.detail.contains("2 types"),
+        "count names both: {}",
+        err.detail
+    );
+    assert!(err.detail.contains(label), "kind named: {}", err.detail);
+}
+
+#[test]
+fn second_engine_enum_refuses() {
+    assert_second_kind_refuses(
+        "cargo-io-enum",
+        "pub enum Engine { A, B }",
+        "enum",
+    );
+}
+
+#[test]
+fn second_engine_union_refuses() {
+    assert_second_kind_refuses(
+        "cargo-io-union",
+        "pub union Engine { pub x: u32 }",
+        "union",
+    );
+}
+
+#[test]
+fn second_engine_trait_refuses() {
+    assert_second_kind_refuses("cargo-io-trait2", "pub trait Engine {}", "trait");
+}
+
+#[test]
+fn second_engine_type_alias_refuses() {
+    assert_second_kind_refuses(
+        "cargo-io-alias2",
+        "pub type Engine = u32;",
+        "type alias",
+    );
+}
+
+#[test]
+fn single_type_alias_engine_refuses() {
+    // A lone `type Engine` is inadmissible as the engine, like a
+    // lone trait: the kind check names it.
+    let spec_text = spec_text("trace", "TraceState", "src/engine.rs", &["ta"]);
+    let tree = fixture_tree(
+        "cargo-io-alias",
+        &[
+            ("spec.toml", &spec_text),
+            (
+                "src/engine.rs",
+                "//! SPDX-License-Identifier: GPL-3.0-or-later\n//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>\npub type Engine = u32;\n",
+            ),
+        ],
+    );
+    let spec = p11scope_regroup::spec::load(&tree.join("spec.toml")).expect("spec");
+    let err = match p11scope_regroup::cargo::prove_engine_unique(&tree, &spec) {
+        Err(err) => err,
+        Ok(_) => panic!("type-alias-only Engine must refuse"),
+    };
+    assert_eq!(err.kind, "engine_identity");
+    assert!(err.detail.contains("type alias"), "{}", err.detail);
+}
+
 #[test]
 fn wrapper_twins() {
     // Every unwrap arm plus nesting, accepted and rejected.

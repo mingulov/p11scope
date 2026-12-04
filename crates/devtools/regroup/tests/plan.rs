@@ -531,6 +531,27 @@ fn plan_ctor_not_found_refuses() {
 }
 
 #[test]
+fn plan_ctor_ambiguous_refuses() {
+    let engine = ENGINE.replacen(
+        "    fn sum(&self) -> u32 {",
+        "    fn empty() -> Self {\n        Self {\n            keep: 9,\n            ta: 9,\n            tb: 9,\n        }\n    }\n    fn sum(&self) -> u32 {",
+        1,
+    );
+    let tree = fixture_tree(
+        "plan-ctor-ambiguous",
+        &[
+            (
+                "spec.toml",
+                &spec_text("trace", "TraceState", "src/engine/trace.rs", &["ta", "tb"]),
+            ),
+            ("src/engine.rs", &engine),
+            ("src/engine/trace.rs", TRACE),
+        ],
+    );
+    plan_refuses_with(&tree, "ctor_shape");
+}
+
+#[test]
 fn plan_ctor_not_literal_refuses() {
     let engine = ENGINE.replacen(
         "    fn empty() -> Self {\n        Self {",

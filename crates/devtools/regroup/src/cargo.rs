@@ -769,17 +769,13 @@ pub fn resolve_span_file(tree: &Path, reported: &str) -> Option<PathBuf> {
         {
             return None;
         }
-        let cleaned: PathBuf = candidate
+        candidate
             .components()
             .filter_map(|part| match part {
                 Component::Normal(piece) => Some(piece),
                 _ => None,
             })
-            .collect();
-        if cleaned.as_os_str().is_empty() {
-            return None;
-        }
-        cleaned
+            .collect()
     };
     if rel.as_os_str().is_empty() {
         return None;

@@ -391,3 +391,172 @@ fn census_cap_guard_detects_planted_violations() {
         ]
     );
 }
+
+/// Production head of `text`: before the first test-module marker, or the
+/// whole text when no marker is present. Mirrors the test-only reader's
+/// per-file cut without depending on it.
+fn production_head(text: &str) -> &str {
+    const MOD: &str = "#[cfg(test)]\nmod tests";
+    const PUB: &str = "pub(crate) mod tests";
+    let mut end = text.len();
+    if let Some(at) = text.find(MOD) {
+        end = end.min(at);
+    }
+    if let Some(at) = text.find(PUB) {
+        end = end.min(at);
+    }
+    &text[..end]
+}
+
+/// Rule H8: production code never names the test-only split-source reader.
+/// Test-only files (paths with `tests` or `test_support`) may name it;
+/// every other file under `src/` must not name it in production text.
+#[test]
+fn production_code_never_names_split_sources() {
+    let mut violations = Vec::new();
+    for (path, text) in rust_sources("src") {
+        if path.contains("tests") || path.contains("test_support") {
+            continue;
+        }
+        let head = production_head(&text);
+        if head.contains("split_sources") {
+            let mut lines = Vec::new();
+            for (index, line) in head.lines().enumerate() {
+                if line.contains("split_sources") {
+                    lines.push(index + 1);
+                }
+            }
+            violations.push(format!("{path}: production names split_sources at {lines:?}"));
+        }
+    }
+    assert!(
+        violations.is_empty(),
+        "production code must never name split_sources (rule H8):\n{}",
+        violations.join("\n")
+    );
+}
+
+/// Every `include_str!` of a `.rs` file under `src/` resolves its target
+/// relative to the containing file; this lists the remaining (unswapped)
+/// sites by containing file with the expected count and reason. A new site
+/// (new file or changed count) fails until the table adds it with a reason.
+const SPLIT_SOURCES_ALLOW: &[(&str, usize, &str)] = &[
+    ("src/attach.rs", 33, "swapped by lane 1.1b (attach)"),
+    ("src/attach/continuation_guard_tests.rs", 1, "swapped by lane 1.1b (attach)"),
+    ("src/attach/counter_banks.rs", 1, "swapped by lane 1.1b (attach)"),
+    ("src/attach/host_btf.rs", 1, "swapped by lane 1.1b (attach)"),
+    ("src/attach/identity_iter.rs", 1, "swapped by lane 1.1b (attach)"),
+    ("src/attach/image_bank_proof.rs", 22, "swapped by lane 1.1b (attach)"),
+    ("src/attach/inventory/capture/tests.rs", 1, "swapped by lane 1.1b (attach)"),
+    ("src/attach/prearm_witness.rs", 1, "swapped by lane 1.1b (attach)"),
+    ("src/discovery/caller_registry.rs", 1, "swapped by lane 1.1d (discovery rest)"),
+    ("src/discovery/caller_registry/instance_input.rs", 1, "swapped by lane 1.1d (discovery rest)"),
+    ("src/discovery/engine_counter_tests.rs", 3, "swapped by lane 1.1c (engine tests)"),
+    ("src/discovery/engine_tests.rs", 37, "swapped by lane 1.1c (engine tests)"),
+    ("src/discovery/inventory_coordinator/semantics/joint.rs", 3, "swapped by lane 1.1d (discovery rest)"),
+    ("src/discovery/overlay_witness.rs", 1, "swapped by lane 1.1d (discovery rest)"),
+    ("src/discovery/pause.rs", 1, "swapped by lane 1.1d (discovery rest)"),
+    ("src/discovery/scan.rs", 10, "swapped by lane 1.1d (discovery rest)"),
+    ("src/doctor.rs", 1, "swapped by lane 1.1f (other src)"),
+    ("src/inspect.rs", 1, "swapped by lane 1.1f (other src)"),
+    ("src/inventory/joint_stop_races_privileged_tests.rs", 3, "swapped by lane 1.1f (other src)"),
+    ("src/inventory/mod.rs", 7, "swapped by lane 1.1f (other src)"),
+    ("src/inventory/present_key_ops_tests.rs", 1, "swapped by lane 1.1f (other src)"),
+    ("src/inventory/semantics.rs", 1, "swapped by lane 1.1f (other src)"),
+    ("src/inventory/semantics/joint_cells.rs", 3, "swapped by lane 1.1f (other src)"),
+    ("src/keymeta.rs", 1, "swapped by lane 1.1f (other src)"),
+    ("src/metrics.rs", 3, "swapped by lane 1.1f (other src)"),
+    ("src/metrics/selected_detail_driver.rs", 1, "swapped by lane 1.1f (other src)"),
+    ("src/output.rs", 13, "swapped by lane 1.1f (other src)"),
+    ("src/pidns.rs", 1, "swapped by lane 1.1f (other src)"),
+    ("src/render.rs", 2, "swapped by lane 1.1f (other src)"),
+    ("src/run.rs", 57, "swapped by lane 1.1e (run)"),
+    ("src/run/capture_loop_tests.rs", 9, "swapped by lane 1.1e (run)"),
+    ("src/semantic_capture/tests.rs", 2, "swapped by lane 1.1f (other src)"),
+    ("src/semantics_objects/credit.rs", 1, "swapped by lane 1.1f (other src)"),
+    ("src/semantics_objects/journal/reservations.rs", 5, "swapped by lane 1.1f (other src)"),
+    ("src/semantics_objects/state.rs", 1, "swapped by lane 1.1f (other src)"),
+    ("src/test_support/split_sources_twin.rs", 1, "twin test comparing old vs new; deleted before tests-out"),
+    ("src/uretprobe_hazard.rs", 4, "swapped by lane 1.1f (other src)"),
+];
+
+fn include_rs_targets(text: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut rest = text;
+    while let Some(start) = rest.find("include_str!(\"") {
+        rest = &rest[start + "include_str!(\"".len()..];
+        if let Some(end) = rest.find("\")") {
+            let target = &rest[..end];
+            if target.ends_with(".rs") {
+                out.push(target.to_string());
+            }
+            rest = &rest[end + 2..];
+        } else {
+            break;
+        }
+    }
+    out
+}
+
+fn resolve_include(containing: &str, target: &str) -> String {
+    let mut parts: Vec<&str> = Vec::new();
+    for component in std::path::Path::new(containing)
+        .parent()
+        .unwrap_or_else(|| std::path::Path::new(""))
+        .join(target)
+        .components()
+    {
+        use std::path::Component as C;
+        match component {
+            C::CurDir => {}
+            C::ParentDir => {
+                parts.pop();
+            }
+            C::Normal(part) => parts.push(part.to_str().unwrap_or("")),
+            C::RootDir | C::Prefix(_) => {}
+        }
+    }
+    parts.join("/")
+}
+
+#[test]
+fn no_unlisted_include_str_of_src_rs() {
+    use std::collections::HashMap;
+    let mut actual: HashMap<String, usize> = HashMap::new();
+    for root in ["src", "tests", "crates"] {
+        for (path, text) in rust_sources(root) {
+            let mut count = 0;
+            for target in include_rs_targets(&text) {
+                if resolve_include(&path, &target).starts_with("src/") {
+                    count += 1;
+                }
+            }
+            if count > 0 {
+                actual.insert(path, count);
+            }
+        }
+    }
+    let mut violations = Vec::new();
+    for (path, count) in &actual {
+        if !SPLIT_SOURCES_ALLOW.iter().any(|(allowed, _, _)| allowed == path) {
+            violations.push(format!("{path}: {count} include_str! of src/.rs not in allow table"));
+        }
+    }
+    for (allowed, expected, reason) in SPLIT_SOURCES_ALLOW {
+        assert!(!reason.is_empty(), "{allowed} allow row needs a reason");
+        match actual.get(*allowed) {
+            Some(seen) if seen == expected => {}
+            Some(seen) => violations.push(format!(
+                "{allowed}: allow table says {expected}, found {seen}"
+            )),
+            None => violations.push(format!(
+                "{allowed}: allow table says {expected}, found 0 (remove the row or re-list)"
+            )),
+        }
+    }
+    assert!(
+        violations.is_empty(),
+        "unlisted include_str! of src/.rs:\n{}",
+        violations.join("\n")
+    );
+}

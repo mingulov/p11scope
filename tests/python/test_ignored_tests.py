@@ -62,6 +62,7 @@ CELLS = {
     "feature": "test cell",
     "performance": "test cell",
     "helper": "test cell",
+    "known-failing": "test cell",
 }
 
 WIDE_OWNER = "wide-detailed-2112 runner"
@@ -797,6 +798,78 @@ class IgnoredTestsTests(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0, result.stdout)
         self.assertIn("no matching #[ignore] site for src/a.rs a::t_gone",
                       result.stdout)
+
+    def test_known_failing_co_site_third_site_is_refused(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            entries = list(ENTRIES) + [
+                {"file": "src/a.rs", "path": "a::t_priv",
+                 "reason": "typed known-failing row",
+                 "cell": "known-failing"},
+                {"file": "src/a.rs", "path": "a::t_priv",
+                 "reason": "second known-failing row",
+                 "cell": "known-failing"},
+            ]
+            write_fixture(root, SOURCES, entries, REGISTERED, ["m::t_wide"])
+            result = run_checker(root)
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertIn("duplicate of src/a.rs a::t_priv", result.stdout)
+
+    def test_two_known_failing_rows_without_lane_cell_are_refused(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            entries = [entry for entry in ENTRIES
+                       if not (entry["file"] == "src/a.rs"
+                               and entry["path"] == "a::t_priv")]
+            entries = entries + [
+                {"file": "src/a.rs", "path": "a::t_priv",
+                 "reason": "first known-failing row",
+                 "cell": "known-failing"},
+                {"file": "src/a.rs", "path": "a::t_priv",
+                 "reason": "second known-failing row",
+                 "cell": "known-failing"},
+            ]
+            write_fixture(root, SOURCES, entries, REGISTERED, ["m::t_wide"])
+            result = run_checker(root)
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertIn("duplicate of src/a.rs a::t_priv", result.stdout)
+
+    def test_known_failing_co_site_order_swap_passes(self):
+        lane = {"file": "src/a.rs", "path": "a::t_priv",
+                "reason": "privileged: needs the lane", "cell": "privileged"}
+        co_site = {"file": "src/a.rs", "path": "a::t_priv",
+                   "reason": "typed known-failing row",
+                   "cell": "known-failing"}
+        base = [entry for entry in ENTRIES
+                if not (entry["file"] == "src/a.rs"
+                        and entry["path"] == "a::t_priv")]
+        for entries in ([lane, co_site] + base, [co_site, lane] + base):
+            with self.subTest(order=[entry["cell"] for entry in entries[:2]]):
+                with tempfile.TemporaryDirectory() as tmp:
+                    root = Path(tmp)
+                    write_fixture(root, SOURCES, entries, REGISTERED,
+                                  ["m::t_wide"])
+                    result = run_checker(root)
+                self.assertEqual(result.returncode, 0,
+                                 result.stdout + result.stderr)
+
+    def test_known_failing_cell_missing_from_legend_is_refused(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            entries = list(ENTRIES) + [
+                {"file": "src/a.rs", "path": "a::t_priv",
+                 "reason": "typed known-failing row",
+                 "cell": "known-failing"},
+            ]
+            write_fixture(root, SOURCES, entries, REGISTERED, ["m::t_wide"])
+            inventory = root / "tests" / "ignored-tests.json"
+            data = json.loads(inventory.read_text(encoding="utf-8"))
+            del data["cells"]["known-failing"]
+            inventory.write_text(json.dumps(data, indent=2) + "\n",
+                                 encoding="utf-8")
+            result = run_checker(root)
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertIn("not in the closed set", result.stdout)
 
     def test_an_unregistered_privileged_entry_fails(self):
         with tempfile.TemporaryDirectory() as tmp:

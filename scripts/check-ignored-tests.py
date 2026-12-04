@@ -43,6 +43,10 @@ compares them both ways against tests/ignored-tests.json:
   integration test) must be curated as `file:path` in the runner's
   INTEGRATION_TESTS list, and every list member must resolve back to
   such an entry.
+- a `known-failing` entry is a ledger-owned co-site recorded
+  alongside the lane cell (at most one lane cell plus one co-site per
+  test); its curation is the typed known-failing row, so the
+  lane-marker rules do not apply to it.
 
 Every run prints the exact size of each curation list, so the relation
 between the privileged selection and the inventory stays explicit.
@@ -861,6 +865,10 @@ def check(root=ROOT, inventory=None, runner=None):
                         f"{INTEGRATION_LIST}")
             continue
         if entry["cell"] not in LIB_CELLS:
+            if entry["cell"] == "known-failing":
+                # Ledger-owned co-site: curation lives in the typed
+                # known-failing row, not the lane lists.
+                continue
             _line, _macro, reason = matches[0]
             marker = next((mark for mark in PRIVILEGED_REASON_MARKERS
                            if reason.strip().startswith(mark)), None)

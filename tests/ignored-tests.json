@@ -6,7 +6,7 @@
     "feature": "ignored test needing a cargo feature or a dedicated build configuration; `owner` names the lane that runs it",
     "performance": "ignored timing loop with no pass/fail bar, run by hand",
     "helper": "ignored private helper re-executed by its owning test; never a standalone cell",
-    "known-failing": "ignored test owned by a tests/known-failing.json typed row; recorded as a co-site alongside the lane cell"
+    "known-failing": "ignored test owned by a typed known-failing row; recorded as a co-site alongside the lane cell"
   },
   "sites": [
     {

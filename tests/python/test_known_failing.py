@@ -1909,7 +1909,7 @@ class ProductionHostMatrixLedgerTests(unittest.TestCase):
             [sys.executable, "-I", str(CHECKER), "--root", str(ROOT)],
             capture_output=True, text=True, timeout=120)
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("7 rows", result.stdout)
+        self.assertIn("8 rows", result.stdout)
 
 
 def check_ledger_row_identity(row):
@@ -2427,12 +2427,17 @@ class RustDiscoveryTests(unittest.TestCase):
             (root / "scripts").mkdir()
             (root / "scripts/cargo.sh").write_text("#!/bin/sh\n", encoding="utf-8")
             (root / "scripts/cargo.sh").chmod(0o755)
-            artifact = {"reason": "compiler-artifact", "executable": "/tmp/libtest", "target": {"test": True}}
+            artifact = {"reason": "compiler-artifact", "executable": "/tmp/libtest",
+                        "target": {"test": True, "name": "inventory_command"}}
+            harness = {"reason": "compiler-artifact", "executable": "/tmp/p11scope",
+                       "target": {"test": True, "name": "p11scope"}}
 
             def fake_run(command, **kwargs):
                 del kwargs
                 if command[0].endswith("cargo.sh"):
-                    return subprocess.CompletedProcess(command, 0, json.dumps(artifact) + "\n", "")
+                    return subprocess.CompletedProcess(
+                        command, 0,
+                        json.dumps(artifact) + "\n" + json.dumps(harness) + "\n", "")
                 if command[:3] == ["/tmp/libtest", "--list", "--format"]:
                     return subprocess.CompletedProcess(command, 0, "inventory::privileged_tests::example_cell: test\n", "")
                 raise AssertionError(command)
@@ -2441,6 +2446,28 @@ class RustDiscoveryTests(unittest.TestCase):
                 self.assertTrue(checker.cargo_list_probe(root, rust_row))
                 missing = dict(rust_row, test="inventory::privileged_tests::example_cell:")
                 self.assertFalse(checker.cargo_list_probe(root, missing))
+
+    def test_bin_harness_artifact_is_filtered_out(self):
+        checker = load_script(CHECKER, "known_failing_checker_bin_filter")
+        rust_row = row(path="tests/inventory_command.rs", test="inventory::privileged_tests::example_cell",
+                       runner="privileged-lib")
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            (root / ".release-rust-version").write_text("1.99.1\n", encoding="utf-8")
+            (root / "scripts").mkdir()
+            (root / "scripts/cargo.sh").write_text("#!/bin/sh\n", encoding="utf-8")
+            (root / "scripts/cargo.sh").chmod(0o755)
+            harness = {"reason": "compiler-artifact", "executable": "/tmp/p11scope",
+                       "target": {"test": True, "name": "p11scope"}}
+
+            def fake_run(command, **kwargs):
+                del kwargs
+                if command[0].endswith("cargo.sh"):
+                    return subprocess.CompletedProcess(command, 0, json.dumps(harness) + "\n", "")
+                raise AssertionError(command)
+
+            with mock.patch.object(checker.subprocess, "run", side_effect=fake_run):
+                self.assertFalse(checker.cargo_list_probe(root, rust_row))
 
     def test_undecodable_toolchain_file_fails_probe_closed(self):
         checker = load_script(CHECKER, "known_failing_checker_toolchain")
@@ -5142,7 +5169,8 @@ class ProducerMutationSweepTests(unittest.TestCase):
                 (root / ".release-rust-version").write_text("1.99.1\n", encoding="utf-8")
                 wrapper = root / "scripts/cargo.sh"
                 wrapper.write_text("#!/bin/sh\n", encoding="utf-8"); wrapper.chmod(0o755)
-                artifact = {"reason": "compiler-artifact", "executable": "/tmp/libtest", "target": {"test": True}}
+                artifact = {"reason": "compiler-artifact", "executable": "/tmp/libtest",
+                            "target": {"test": True, "name": "inventory_command"}}
                 def fake_run(command, **kwargs):
                     del kwargs
                     if command[0].endswith("cargo.sh"):

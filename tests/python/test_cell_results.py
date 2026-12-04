@@ -571,10 +571,19 @@ def run_typed_checker(rows, *selection_args, sidecars=None):
 
 class TypedCellResultsTests(unittest.TestCase):
     def test_exact_independent_selection_passes_and_is_emitted(self):
+        # The committed ledger also covers the four KI-47 qualify-runner
+        # cells; independent selections must carry them to stay complete.
         result, document = run_typed_checker(
-            [row("a", True), row("b", True)], "--require", "a", "--require", "b")
+            [row("a", True), row("b", True),
+             row("counter-counts-system", True), row("counter-timestamps-system", True),
+             row("counter-latency-system", True), row("select-endpoint-system", True)],
+            "--require", "a", "--require", "b",
+            "--require", "counter-counts-system", "--require", "counter-timestamps-system",
+            "--require", "counter-latency-system", "--require", "select-endpoint-system")
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual([item["test"] for item in document["selection"]], ["a", "b"])
+        self.assertEqual([item["test"] for item in document["selection"]],
+                         ["a", "b", "counter-counts-system", "counter-timestamps-system",
+                          "counter-latency-system", "select-endpoint-system"])
         self.assertTrue(document["complete"])
 
     def test_missing_row_leaves_complete_false_even_when_emitted(self):
@@ -595,8 +604,12 @@ class TypedCellResultsTests(unittest.TestCase):
 
     def test_nonqualifying_smoke_is_not_applicable_not_failure_or_pass(self):
         result, document = run_typed_checker(
-            [row("smoke", False, "nonqualifying", "smoke")],
-            "--allow-nonqualifying", "smoke")
+            [row("smoke", False, "nonqualifying", "smoke"),
+             row("counter-counts-system", True), row("counter-timestamps-system", True),
+             row("counter-latency-system", True), row("select-endpoint-system", True)],
+            "--allow-nonqualifying", "smoke",
+            "--require", "counter-counts-system", "--require", "counter-timestamps-system",
+            "--require", "counter-latency-system", "--require", "select-endpoint-system")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(document["results"][0]["state"], "not_applicable")
         self.assertEqual(document["results"][0]["signature"],
@@ -607,11 +620,17 @@ class TypedCellResultsTests(unittest.TestCase):
             require_file = Path(tmp) / "dynamic-selection.txt"
             require_file.write_text("doctor-minimal-p2\nmissing-cap-cap_bpf-p2\n", encoding="utf-8")
             result, document = run_typed_checker(
-                [row("base", True), row("doctor-minimal-p2", True), row("missing-cap-cap_bpf-p2", True)],
-                "--require", "base", "--require-file", str(require_file))
+                [row("base", True), row("doctor-minimal-p2", True), row("missing-cap-cap_bpf-p2", True),
+                 row("counter-counts-system", True), row("counter-timestamps-system", True),
+                 row("counter-latency-system", True), row("select-endpoint-system", True)],
+                "--require", "base", "--require-file", str(require_file),
+                "--require", "counter-counts-system", "--require", "counter-timestamps-system",
+                "--require", "counter-latency-system", "--require", "select-endpoint-system")
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual([item["test"] for item in document["selection"]],
-                             ["base", "doctor-minimal-p2", "missing-cap-cap_bpf-p2"])
+                             ["base", "doctor-minimal-p2", "missing-cap-cap_bpf-p2",
+                              "counter-counts-system", "counter-timestamps-system",
+                              "counter-latency-system", "select-endpoint-system"])
 
     def test_require_file_rows_are_required_and_malformed_files_fail(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -634,10 +653,16 @@ class TypedCellResultsTests(unittest.TestCase):
 
     def test_require_is_orthogonal_to_outcome_declarations(self):
         result, document = run_typed_checker(
-            [row("smoke", False, "nonqualifying", "smoke")],
-            "--allow-nonqualifying", "smoke", "--require", "smoke")
+            [row("smoke", False, "nonqualifying", "smoke"),
+             row("counter-counts-system", True), row("counter-timestamps-system", True),
+             row("counter-latency-system", True), row("select-endpoint-system", True)],
+            "--allow-nonqualifying", "smoke", "--require", "smoke",
+            "--require", "counter-counts-system", "--require", "counter-timestamps-system",
+            "--require", "counter-latency-system", "--require", "select-endpoint-system")
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual([item["test"] for item in document["selection"]], ["smoke"])
+        self.assertEqual([item["test"] for item in document["selection"]],
+                         ["smoke", "counter-counts-system", "counter-timestamps-system",
+                          "counter-latency-system", "select-endpoint-system"])
         self.assertEqual(document["results"][0]["state"], "not_applicable")
 
     def test_conflicting_outcome_declarations_must_not_overlap(self):

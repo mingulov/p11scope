@@ -315,6 +315,16 @@ def privileged_runner_mirror(temp, runner_source, omit=(), ledger_rows=None, ext
         target = stage_mirror_bytes(root, row["path"])
         if os.access(ROOT / row["path"], os.X_OK):
             target.chmod(0o755)
+        # Cell runners name their driver script separately from the
+        # row path, and the ledger judgment requires that script in
+        # the checkout: stage exactly what the staged list names.
+        runner = row.get("runner", "")
+        if runner.startswith("cell:"):
+            cell_script = runner[len("cell:"):]
+            if cell_script not in omit:
+                target = stage_mirror_bytes(root, cell_script)
+                if os.access(ROOT / cell_script, os.X_OK):
+                    target.chmod(0o755)
     # The row suites' import fixtures: discovery imports each suite to
     # list it, so the mirror stages the closure the probes read.
     for fixture in sorted((ROOT / "tests/fixtures/browser").glob("*.py")):
@@ -340,6 +350,8 @@ def privileged_runner_mirror(temp, runner_source, omit=(), ledger_rows=None, ext
     workflow_target = root / ".github/workflows"
     workflow_target.mkdir(parents=True, exist_ok=True)
     for workflow in (ROOT / ".github/workflows").glob("*.yml"):
+        if f".github/workflows/{workflow.name}" in omit:
+            continue
         (workflow_target / workflow.name).write_text(workflow.read_text(encoding="utf-8"), encoding="utf-8")
     for relative, payload in dict(extra_files or {}).items():
         target = root / relative
@@ -733,6 +745,10 @@ def run_real_cell_invocation(invocation, matrix, temp, host, conditional_nonqual
             "missing-cap-cap_sys_ptrace-p2"]
         dynamic_file.write_text("".join(cell + "\n" for cell in dynamic_cells), encoding="utf-8")
     for name, value in options:
+        if name == "--intermittent-failure":
+            # The checker selects the bare cell (CELL=LANE is
+            # mandatory there); synthesize rows under the same name.
+            value = value.partition("=")[0]
         if name in ("--require", "--expected-failure", "--intermittent-failure", "--allow-nonqualifying"):
             if value not in selected:
                 selected.append(value)
@@ -2817,11 +2833,22 @@ class PrivilegedLibTypedRunnerBoundaryTests(unittest.TestCase):
         # window: with no rows, no registry AND no final v0.7.2 document,
         # the empty list is valid. Staging the release document closes
         # the window (see the missing-registry-with-empty-ledger twin).
+        # The staged tree must predate every ledger-coupled declaration:
+        # workflow intermittent cells name rows, so the declaring
+        # workflow is omitted with the rows; ignored-tests entries
+        # naming rows are filtered the same way (the converter still
+        # needs a readable registry).
         selector = "attach::identity_iter::tests::anchor_maps_validate_real_handles"
+        ignored = json.loads((ROOT / "tests/ignored-tests.json").read_text(encoding="utf-8"))
+        ignored["sites"] = [site for site in ignored["sites"]
+                            if site.get("cell") != "known-failing"]
         with tempfile.TemporaryDirectory() as temporary:
             outcome = run_privileged_runner_with_fake_binary(
                 Path(temporary), self.source, selector, "pass",
-                omit=("docs/known-limitations.md", "docs/releases/v0.7.2.md"),
+                omit=("docs/known-limitations.md", "docs/releases/v0.7.2.md",
+                      ".github/workflows/privileged-tests.yml"),
+                extra_files={"tests/ignored-tests.json":
+                             (json.dumps(ignored, indent=2) + "\n").encode("utf-8")},
                 ledger_rows=[])
             self.assertEqual(outcome["run"].returncode, 0,
                              outcome["run"].stdout + outcome["run"].stderr)

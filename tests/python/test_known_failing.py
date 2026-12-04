@@ -1012,6 +1012,19 @@ class CellDeclarationTests(unittest.TestCase):
         self.assertIn("ignored-tests missing cell=known-failing rows: tests/run_tree.rs:mt-exact",
                       result.stderr)
 
+    def test_ignored_entry_without_cell_rs_row_is_refused(self):
+        f = fixture(self)
+        f.registry(issues=())
+        write_json(f.root / "tests/ignored-tests.json", {
+            "schema": "p11scope/ignored-tests/v1",
+            "sites": [{"file": "tests/run_tree.rs", "path": "mt-exact",
+                       "reason": "fixture entry", "cell": "known-failing"}]})
+        f.rows([])
+        result = f.run_checker()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("ignored-tests has cell=known-failing entries without rows: tests/run_tree.rs:mt-exact",
+                      result.stderr)
+
     def test_cell_row_path_must_equal_runner_script(self):
         f = fixture(self)
         f.registry()

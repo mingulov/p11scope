@@ -575,6 +575,53 @@ mod tests {
         assert!(named.contains("--exclude-module"), "{named}");
     }
 
+    /// The holder bound names three holders and counts the rest,
+    /// with the singular/plural rule. No old vector pins this tail,
+    /// so the exact strings below pin the port while the old
+    /// classifiers and count readers accept the renders.
+    #[test]
+    fn holder_bound_names_three_and_counts_rest() {
+        for (holders, tail) in [
+            (&[("h1", 5)][..], "; held by h1 5)"),
+            (
+                &[("h1", 5), ("h2", 4), ("h3", 3)][..],
+                "; held by h1 5, h2 4, h3 3)",
+            ),
+            (
+                &[("h1", 5), ("h2", 4), ("h3", 3), ("h4", 2)][..],
+                "; held by h1 5, h2 4, h3 3, and 1 more module)",
+            ),
+            (
+                &[("h1", 5), ("h2", 4), ("h3", 3), ("h4", 2), ("h5", 1)][..],
+                "; held by h1 5, h2 4, h3 3, and 2 more modules)",
+            ),
+        ] {
+            let reason = growth_omission_reason(&GrowthOmission {
+                omitted: 2,
+                capacity: 512,
+                in_use: 511,
+                retired: 3,
+                kept: 7,
+                policy: detailed(),
+                holders,
+                provider_remedies: false,
+                counter_hint: false,
+            });
+            assert!(
+                reason.ends_with(&format!(
+                    " - 2 endpoints not attached; kept its 7 attached endpoints"
+                )) || reason.contains(tail),
+                "{reason}"
+            );
+            assert!(reason.contains(tail), "{reason}");
+            assert!(crate::plan::is_growth_omission(&reason), "{reason}");
+            assert_eq!(crate::plan::growth_omitted_count(&reason), Some(2));
+        }
+        // Retired beyond in-use saturates the active count at zero.
+        let saturated = slot_use(3, 9, &[]);
+        assert_eq!(saturated, "3 are in use (0 active, 9 retired)");
+    }
+
     /// The differential corpus: old literal vectors plus every renderer
     /// shape this module emits, across policies, counts and holder lists.
     fn corpus() -> Vec<String> {

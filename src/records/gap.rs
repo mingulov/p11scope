@@ -31,6 +31,7 @@ pub(crate) enum SubjectClass {
     MetricsScope,
     StaticProbe,
     FunctionEntry,
+    OwnedHandoff,
 }
 
 impl SubjectClass {
@@ -50,6 +51,7 @@ impl SubjectClass {
             Self::MetricsScope => "metrics_scope",
             Self::StaticProbe => "static_probe",
             Self::FunctionEntry => "function_entry",
+            Self::OwnedHandoff => "owned_handoff",
         }
     }
 
@@ -68,6 +70,7 @@ impl SubjectClass {
             "metrics_scope" => Some(Self::MetricsScope),
             "static_probe" => Some(Self::StaticProbe),
             "function_entry" => Some(Self::FunctionEntry),
+            "owned_handoff" => Some(Self::OwnedHandoff),
             _ => None,
         }
     }
@@ -88,6 +91,7 @@ impl SubjectClass {
             C::MetricsScope,
             C::StaticProbe,
             C::FunctionEntry,
+            C::OwnedHandoff,
         ]
     }
 }
@@ -185,14 +189,17 @@ impl Gap {
     }
 
     /// A deferral gap: receipts and folds file under the deferred-attach
-    /// subject, prearm refusals under the deferred module.
+    /// subject, prearm refusals under the deferred module, and the
+    /// renewing work-interval sentence under the discovery subject.
     pub(crate) fn deferral(kind: &DeferralKind, module: Option<&ModuleSubject>) -> Self {
-        let (subject, subject_class) = match kind.fixed_subject() {
-            Some(fixed) => (fixed.to_string(), SubjectClass::Endpoint),
-            None => (
-                module.map(|m| m.0.clone()).unwrap_or_default(),
-                SubjectClass::Module,
-            ),
+        let subject_class = match kind {
+            DeferralKind::WorkInterval => SubjectClass::Discovery,
+            DeferralKind::Prearm { .. } => SubjectClass::Module,
+            DeferralKind::Receipt { .. } | DeferralKind::Fold { .. } => SubjectClass::Endpoint,
+        };
+        let subject = match kind.fixed_subject() {
+            Some(fixed) => fixed.to_string(),
+            None => module.map(|m| m.0.clone()).unwrap_or_default(),
         };
         Self {
             subject,
@@ -265,6 +272,15 @@ mod tests {
         assert_eq!(gap.subject(), "/opt/vendor/libx.so");
         assert_eq!(gap.subject_class(), SubjectClass::Module);
 
+        // The work-interval sentence files under discovery, not the
+        // endpoint class of receipts and folds.
+        let gap = Gap::deferral(&D::WorkInterval, None);
+        assert_eq!(
+            gap.subject(),
+            super::super::deferral::WORK_INTERVAL_GAP_SUBJECT
+        );
+        assert_eq!(gap.subject_class(), SubjectClass::Discovery);
+
         let gap = Gap::coverage("caller 7".to_string(), CoverageKind::ScanOnly);
         assert_eq!(gap.subject(), "caller 7");
         assert_eq!(gap.subject_class(), SubjectClass::CallerEdge);
@@ -278,7 +294,7 @@ mod tests {
         for class in SubjectClass::all() {
             assert_eq!(SubjectClass::parse(class.as_str()), Some(*class));
         }
-        assert_eq!(SubjectClass::all().len(), 13);
+        assert_eq!(SubjectClass::all().len(), 14);
         for bad in ["", "MODULE", "module ", " module", "caller", "table"] {
             assert_eq!(SubjectClass::parse(bad), None, "{bad:?}");
         }

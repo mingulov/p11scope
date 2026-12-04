@@ -333,6 +333,78 @@
       "template": "discovery unavailable"
     },
     {
+      "id": "handoff.step_profile",
+      "kind": "skip",
+      "subject_class": "owned_handoff",
+      "template": "the owned startup step failed before the capture loop; the report holds what was captured up to the failure"
+    },
+    {
+      "id": "handoff.step_trace",
+      "kind": "skip",
+      "subject_class": "owned_handoff",
+      "template": "the owned startup step failed before the capture loop; the trace holds what was captured up to the failure"
+    },
+    {
+      "id": "handoff.identity",
+      "kind": "skip",
+      "subject_class": "owned_handoff",
+      "template": "the terminal identity recheck failed; provider sameness is unproven"
+    },
+    {
+      "id": "handoff.tail_retire",
+      "kind": "skip",
+      "subject_class": "owned_handoff",
+      "template": "the reaped child's tail could not be retired; its events may be missing or double-counted"
+    },
+    {
+      "id": "handoff.tail_cancelled",
+      "kind": "skip",
+      "subject_class": "owned_handoff",
+      "template": "the reaped child's tail drain was cancelled; its events are unproven"
+    },
+    {
+      "id": "handoff.tail_deadline",
+      "kind": "skip",
+      "subject_class": "owned_handoff",
+      "template": "the reaped child's tail drain reached its deadline; its events are unproven"
+    },
+    {
+      "id": "handoff.tail_drain",
+      "kind": "skip",
+      "subject_class": "owned_handoff",
+      "template": "the reaped child's tail drain failed; its events are unproven"
+    },
+    {
+      "id": "handoff.events_drain",
+      "kind": "skip",
+      "subject_class": "owned_handoff",
+      "template": "the terminal event drain failed; calls past the failure are unproven"
+    },
+    {
+      "id": "handoff.events_open",
+      "kind": "skip",
+      "subject_class": "owned_handoff",
+      "template": "the EVENTS reader could not be opened; calls are unproven"
+    },
+    {
+      "id": "handoff.counter",
+      "kind": "skip",
+      "subject_class": "owned_handoff",
+      "template": "the terminal counter read failed; counts are unproven"
+    },
+    {
+      "id": "handoff.ring_loss",
+      "kind": "skip",
+      "subject_class": "owned_handoff",
+      "template": "the ring-loss line could not be emitted; loss is unproven"
+    },
+    {
+      "id": "handoff.kernel",
+      "kind": "skip",
+      "subject_class": "owned_handoff",
+      "template": "the terminal kernel evidence read failed; loss is unproven"
+    },
+    {
       "id": "scan.replaced_provider",
       "kind": "skip",
       "subject_class": "module",

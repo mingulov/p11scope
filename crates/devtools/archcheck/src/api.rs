@@ -1001,6 +1001,7 @@ fn module_def_file_id(db: &dyn HirDatabase, def: ModuleDef) -> Option<ra_ap_hir:
 }
 
 /// One glob leaf found by the side pass.
+#[derive(Clone)]
 struct GlobLeaf {
     /// Full path segments before the `*` (leading `crate`/`self`/
     /// `super` runs kept for the resolver).
@@ -1056,13 +1057,14 @@ struct SidePass<'a, 'b> {
 }
 
 impl Lister<'_> {
-    /// Run the side passes grouped by home module, in two phases:
+    /// Run the side passes grouped by home module, in three phases:
     /// first every file is visited (textual leaves cover glob and
-    /// supplement names), then each home expands its globs and
-    /// supplements. Import state is shared crate-wide: paths are
-    /// fully qualified, so modules cannot shadow each other, while
-    /// fragments of one module shadow exactly like the compiler
-    /// resolves them (no duplicates, no private leaks).
+    /// supplement names), then each home expands its globs, then
+    /// each home supplements. Import state is shared crate-wide:
+    /// paths are fully qualified, so modules cannot shadow each
+    /// other, while fragments of one module shadow exactly like the
+    /// compiler resolves them (no duplicates, no private leaks).
+    /// Supplements run last so textual and glob rows always win.
     fn list_side_passes(&self, items: &mut Vec<ApiItem>) -> Result<(), ArchError> {
         let mut by_home: BTreeMap<&Vec<String>, Vec<&PathBuf>> = BTreeMap::new();
         for (file, paths) in &self.homes {
@@ -1096,18 +1098,30 @@ impl Lister<'_> {
             }
             collected.insert(home.to_vec(), std::mem::take(&mut pass.globs));
         }
-        for (home, globs) in collected {
+        for (home, globs) in &collected {
             let mut pass = SidePass {
                 lister: self,
-                home: &home,
+                home: home.as_slice(),
                 file: String::new(),
                 items: &mut *items,
                 covered: &mut covered,
                 hidden: &mut hidden,
-                globs,
+                globs: globs.clone(),
                 stack: Vec::new(),
             };
             pass.expand_globs()?;
+        }
+        for home in collected.keys() {
+            let mut pass = SidePass {
+                lister: self,
+                home: home.as_slice(),
+                file: String::new(),
+                items: &mut *items,
+                covered: &mut covered,
+                hidden: &mut hidden,
+                globs: Vec::new(),
+                stack: Vec::new(),
+            };
             pass.emit_supplements();
         }
         Ok(())

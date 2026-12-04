@@ -392,7 +392,7 @@ fn ra_aliased_include_refuses() {
         &error,
         "unresolved include path",
         &root.join("src/lib.rs").display().to_string(),
-        9,
+        10,
     );
 }
 
@@ -671,8 +671,10 @@ fn ra_import_only_fragment_lists() {
         .unwrap();
     assert_eq!(the_alias.kind, "use", "{the_alias:?}");
     assert!(the_alias.file.ends_with("a.rs"), "{the_alias:?}");
+    assert_eq!(the_alias.line, 7, "{the_alias:?}");
     assert!(
-        the_alias.signature.contains("pub use crate::target"),
+        the_alias.signature.contains("pub use")
+            && the_alias.signature.contains("public_alias"),
         "{the_alias:?}"
     );
     assert!(
@@ -706,7 +708,8 @@ fn ra_two_fragments_share_import_state() {
         .collect();
     assert_eq!(found.len(), 1, "duplicate re-export: {items:?}");
     assert!(
-        found[0].signature.contains("pub use crate::target"),
+        found[0].signature.contains("pub use")
+            && found[0].signature.contains("public_alias"),
         "wrong signature: {:?}",
         found[0]
     );
@@ -778,6 +781,23 @@ fn ra_glob_in_second_fragment_reports_own_file() {
         assert!(item.file.ends_with("b.rs"), "{item:?}");
         assert_eq!(item.line, 5, "{item:?}");
     }
+}
+
+#[test]
+fn probe_scope_contents_temp() {
+    use p11scope_archcheck::ra_tree::load_source_dir;
+    let root = stage_fixture("ra_macro_use");
+    let loaded = load_source_dir(&root, &["src/lib.rs", "lib.rs"]).unwrap().unwrap();
+    let db = loaded.inventory.hir_db();
+    for info in loaded.inventory.modules_of(loaded.krate) {
+        let mut all = Vec::new();
+        for (name, def) in info.module.scope(db, None) {
+            all.push(format!("{name:?}=>{def:?}"));
+        }
+        all.sort();
+        println!("scope {:?} (None): {all:?}", info.path);
+    }
+    panic!("show output");
 }
 
 #[test]

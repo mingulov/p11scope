@@ -17,6 +17,9 @@ use support::DieWithParent as _;
 #[allow(dead_code)]
 mod support;
 
+#[path = "../src/test_support/split_sources.rs"]
+mod split_sources;
+
 static CC_LOCK: Mutex<()> = Mutex::new(());
 static DISCOVER_FIXTURE_ID: AtomicUsize = AtomicUsize::new(0);
 
@@ -2503,7 +2506,7 @@ fn an_object_over_the_byte_budget_is_skipped_with_the_named_gap() {
     // partial digest is never trusted).
     const MOUNT_TABLE_CEILING: u64 = 64 * 1024 * 1024;
     assert!(
-        include_str!("../src/discovery/scan.rs")
+        split_sources::read("src/discovery/scan.rs")
             .contains("const MAX_MOUNTINFO_BYTES: u64 = 64 * 1024 * 1024;"),
         "MOUNT_TABLE_CEILING must track scan.rs MAX_MOUNTINFO_BYTES"
     );

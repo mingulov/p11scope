@@ -20,6 +20,8 @@ from pathlib import Path
 
 sys.dont_write_bytecode = True
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "scripts" / "lib"))
+import splitsources
 SCRIPT = ROOT / "scripts/bpf-load-report.py"
 DRIVER = ROOT / "scripts/check-bpf-load-kernels.sh"
 RELEASE_MATCH = ROOT / "scripts/bpf-guest-release.sh"
@@ -814,7 +816,7 @@ class ReportTests(unittest.TestCase):
         # BPF_LOOP_PROBE_INSNS bytes in src/attach.rs, not a magic string:
         # recompute it from the source literal and require the report
         # script to carry the same value.
-        source = (ROOT / "src" / "attach.rs").read_text(encoding="utf-8")
+        source = splitsources.read("src/attach.rs")
         match = re.search(
             r"BPF_LOOP_PROBE_INSNS[^=]*=\s*\[(.*?)\];", source, re.S)
         self.assertIsNotNone(match, "BPF_LOOP_PROBE_INSNS literal not found")

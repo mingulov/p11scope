@@ -23,6 +23,8 @@ from pathlib import Path
 
 sys.dont_write_bytecode = True
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "scripts" / "lib"))
+import splitsources
 PART = runpy.run_path(str(ROOT / "scripts/ci-test-partition.py"))
 
 # Self-pin flows the guard reports but excuses, as (file, test
@@ -230,7 +232,7 @@ class SelfPinGuardTests(unittest.TestCase):
         self.assertIn("no per-object size cap", manifest)
         self.assertIn("read_object_bytes_with(file, reader)?", manifest)
         self.assertIn("time/progress\n//! budget with a named gap", manifest)
-        discovery_id = (ROOT / "src" / "discovery" / "identity.rs").read_text()
+        discovery_id = splitsources.read("src/discovery/identity.rs")
         self.assertIn("budget.check_deadline_now()", discovery_id)
         # Structural (not exact text): the identity hash charge calls
         # allowed_capture_io against a byte-length, whatever the local
@@ -238,7 +240,7 @@ class SelfPinGuardTests(unittest.TestCase):
         # proves the allowance is enforced, not just computed.
         self.assertRegex(discovery_id, r"budget\.allowed_capture_io\(\w+\.len\(\)\)")
         self.assertIn("IO_CEILING_REASON", discovery_id)
-        scan = (ROOT / "src" / "discovery" / "scan.rs").read_text()
+        scan = splitsources.read("src/discovery/scan.rs")
         self.assertIn("pub(crate) const IO_CEILING_REASON", scan)
         self.assertIn("pub(crate) const SCAN_DEADLINE_REASON", scan)
 

@@ -13,6 +13,9 @@ use support::DieWithParent as _;
 #[path = "support/transport_boundaries.rs"]
 mod transport_boundaries;
 
+#[path = "../src/test_support/split_sources.rs"]
+mod split_sources;
+
 /// Write an executable stub that a test will later exec: stage the bytes to
 /// a never-executed sibling, then copy them into place through a waited-for
 /// `cp` child, never in-process. An in-process write holds the destination
@@ -266,7 +269,7 @@ fn run_group_within(
 }
 
 fn read(path: &str) -> String {
-    fs::read_to_string(path).unwrap_or_else(|error| panic!("reading {path}: {error}"))
+    split_sources::read(path).to_owned()
 }
 
 fn between<'a>(source: &'a str, start: &str, end: &str) -> &'a str {
@@ -33718,15 +33721,7 @@ fn every_view_retirement_settles_its_leader_exit_assessment_first() {
     // published capture gap that never happened. This reads every retirement
     // site rather than the two that were wrong, because the next one added is
     // the one that will forget.
-    let source = read("src/discovery/engine.rs");
-    // Not `split("#[cfg(test)]")`: the first one in this file guards a `use`
-    // at line 49, which would leave 48 lines of "production" and pass on an
-    // empty search. Split on the module declaration itself so both the inline
-    // (`{`) and file-backed (`;` via `#[path]`) test-module forms work.
-    let production = source
-        .split_once("pub(crate) mod tests")
-        .expect("engine.rs must have a test module")
-        .0;
+    let production = split_sources::production("src/discovery/engine.rs");
     let sites: Vec<usize> = ["self.views.retain(", "discovered.views.retain("]
         .iter()
         .flat_map(|form| production.match_indices(form).map(|(at, _)| at))
@@ -33787,12 +33782,7 @@ fn the_uretprobe_hazard_is_never_decided_by_a_kernel_version() {
 /// host lacks. Folding it into the tier would repeat `c1e1192` exactly.
 #[test]
 fn the_uretprobe_hazard_row_is_not_a_capability_tier_input() {
-    let source = read("src/doctor.rs");
-    let tier = source
-        .split_once("fn capability_tier(")
-        .expect("doctor.rs must define capability_tier")
-        .1;
-    let tier = tier.split_once("\nfn ").map_or(tier, |(body, _)| body);
+    let tier = split_sources::item_body("src/doctor.rs", "fn capability_tier(");
     assert!(
         !tier.contains("uretprobe"),
         "capability_tier must not read the uretprobe row: an affected kernel is fully capable \

@@ -13,11 +13,14 @@ import ast
 import json
 import re
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "scripts" / "lib"))
+import splitsources
 QUAL = ROOT / "scripts/qualify-public-cli.sh"
 
 
@@ -1381,8 +1384,7 @@ def write_fake_observer(path, stdout_text, stderr_text, rc, make_output=False):
 
 class CounterRefusalTests(unittest.TestCase):
     def test_refusal_constant_matches_the_source_gate(self):
-        gate = (ROOT / "src" / "attach" / "counter_banks.rs").read_text(
-            encoding="utf-8")
+        gate = splitsources.read("src/attach/counter_banks.rs")
         self.assertIn(REFUSAL, gate,
                       "source build gate must emit the pinned refusal")
         script = QUAL.read_text(encoding="utf-8")

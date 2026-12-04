@@ -461,13 +461,18 @@ sys.stdout.write((api / name).read_text())
         scripts = self.repo / "scripts"
         scripts.mkdir()
         stub = '''#!/usr/bin/env python3
-import json, os, pathlib, sys
+import json, os, pathlib, sys, time
 name = pathlib.Path(sys.argv[0]).name
 args = sys.argv[1:]
 with open(os.environ["FAKE_EVENTS"], "a") as log:
     log.write(json.dumps([name, args]) + "\\n")
 def value(option):
     return args[args.index(option) + 1]
+def maybe_sleep(short):
+    spec = os.environ.get("SLEEP_CHILD", "")
+    who, _, secs = spec.partition(":")
+    if who == short and secs:
+        time.sleep(int(secs))
 if name == "build-release.sh":
     if os.environ.get("FAIL_CHILD") == "preseal":
         # A seal/usage refusal before the receipt exists: no receipt
@@ -489,16 +494,23 @@ if name == "build-release.sh":
         sys.exit(37)
     receipt = pathlib.Path(args[-1])
     receipt.mkdir()
+    record = os.environ.get("FAIL_STAGE_RECORD")
+    if record is not None:
+        (receipt / "stage").write_text(record)
+    maybe_sleep("builder")
     (receipt / "status").write_text("1\\n" if os.environ.get("FAIL_CHILD") == "receipt" else "0\\n")
     (receipt / "facts.log").write_text(mode + " " + value("--jobs"))
     (receipt / "private.log").write_text("private capture material")
 elif name == "export-source.py":
+    maybe_sleep("source")
     if os.environ.get("FAIL_CHILD") == "source": sys.exit(39)
     pathlib.Path(value("--output")).write_bytes(b"genuine-source-stand-in")
 elif name == "release-notices.py":
+    maybe_sleep("notices")
     if os.environ.get("FAIL_CHILD") == "notices": sys.exit(41)
     pathlib.Path(value("--output")).mkdir()
 else:
+    maybe_sleep("package")
     if os.environ.get("FAIL_CHILD") == "package": sys.exit(43)
     receipt = pathlib.Path(value("--receipt"))
     if (receipt / "status").read_text() != "0\\n": sys.exit(45)
@@ -522,7 +534,8 @@ else:
         (scripts / "_canary_emit.py").symlink_to(ROOT / "scripts/_canary_emit.py")
 
     def assemble(self, mode, *, jobs="2", failure="", fail_mode="",
-                   fail_headers=None, fail_record=None, tag=""):
+                   fail_headers=None, fail_record=None, tag="",
+                   timeouts=None, sleep=None):
         self.assertTrue(WORKFLOW.is_file(), "the package-only workflow is missing")
         runner = self.base / (mode + "-" + (failure or fail_mode or "success") + tag)
         runner.mkdir()
@@ -534,6 +547,10 @@ else:
             env["FAIL_HEADERS"] = fail_headers
         if fail_record is not None:
             env["FAIL_STAGE_RECORD"] = fail_record
+        if timeouts:
+            env.update(timeouts)
+        if sleep is not None:
+            env["SLEEP_CHILD"] = sleep
         result = subprocess.run(["bash", "--noprofile", "--norc", "-e", "-o", "pipefail", "-c",
                                  step("Build and assemble public package")["run"]],
                                 cwd=self.repo, env=env, text=True, capture_output=True, timeout=10)
@@ -598,6 +615,98 @@ else:
                     self.summary_of(public).read_text(),
                     f"step failed at stage {token}; exit {status}; "
                     "output withheld\n")
+
+    def test_expired_stage_budget_refuses_with_typed_stage_and_124(self):
+        # A hung stage ends as a typed refusal, never a silent
+        # job-timeout: with a 1s budget a 5s stub exits 124, and the
+        # summary keeps the staged shape with that code. The build
+        # case also proves the progress marker: the receipt stage
+        # record the stub wrote before hanging selects the token.
+        self.prepare_package_children()
+        stages = (
+            ("builder", "P11SCOPE_RELEASE_STEP_TIMEOUT_BUILD",
+             "build:discover"),
+            ("source", "P11SCOPE_RELEASE_STEP_TIMEOUT_EXPORT",
+             "export-source"),
+            ("notices", "P11SCOPE_RELEASE_STEP_TIMEOUT_NOTICES",
+             "release-notices"),
+            ("package", "P11SCOPE_RELEASE_STEP_TIMEOUT_PACKAGE",
+             "package-release"),
+        )
+        for short, knob, token in stages:
+            with self.subTest(stage=short):
+                record = "build:discover\n" if short == "builder" else None
+                result, public = self.assemble(
+                    "full", timeouts={knob: "1"},
+                    sleep=f"{short}:5", fail_record=record,
+                    tag=f"-timeout-{short}")
+                self.assertEqual(result.returncode, 124,
+                                 result.stdout + result.stderr)
+                self.assertEqual(
+                    self.summary_of(public).read_text(),
+                    f"step failed at stage {token}; exit 124; "
+                    "output withheld\n")
+
+    def test_malformed_timeout_falls_back_to_default_without_execution(self):
+        # Unset, empty and malformed budgets fail closed to the
+        # default: garbage would make raw coreutils exit 125, so a
+        # passing assembly proves the fallback ran. Metacharacters
+        # prove no shell expansion of the knob: the marker file the
+        # payload names must not exist. (0 and over-range integers
+        # behave identically to defaults on fast stubs, so the range
+        # arms are review-covered, not executed here.)
+        self.prepare_package_children()
+        marker = self.base / "pwned-by-timeout-knob"
+        for index, knob in enumerate((
+                "abc",
+                "1;touch " + str(marker),
+                "1$(touch " + str(marker) + ")",
+                "",
+        )):
+            with self.subTest(knob=knob or "<empty>"):
+                result, _ = self.assemble(
+                    "full",
+                    timeouts={"P11SCOPE_RELEASE_STEP_TIMEOUT_BUILD": knob},
+                    sleep="builder:3", tag=f"-knob-{index}")
+                self.assertEqual(result.returncode, 0,
+                                 result.stdout + result.stderr)
+                self.assertFalse(marker.exists())
+                self.assertEqual(result.stdout, "step passed; output withheld\n")
+                self.assertEqual(result.stderr, "")
+        logs = sorted((self.base / "full-success-knob-0"
+                       / "run-private").glob("step-*.log"))
+        self.assertEqual(len(logs), 1)
+        self.assertIn("invalid P11SCOPE_RELEASE_STEP_TIMEOUT_BUILD (abc)",
+                      logs[0].read_text())
+
+    def test_step_wraps_every_stage_in_its_pinned_timeout(self):
+        # Shape pin for the timeout wiring itself: each stage command
+        # runs under coreutils timeout with the fixed TERM/kill-after
+        # pair and its own budget variable, and each budget variable
+        # defaults to its documented seconds. Stripping a timeout or
+        # retargeting a budget breaks this shape.
+        step = (ROOT / "scripts/ci/release-build-step.sh").read_text()
+        flat = re.sub(r"\s+", " ", step.replace("\\\n", " "))
+        for var, command in (
+                ("BUILD_TIMEOUT", "scripts/build-release.sh"),
+                ("SOURCE_TIMEOUT", "python3 -I scripts/export-source.py"),
+                ("NOTICES_TIMEOUT", "python3 -I scripts/release-notices.py"),
+                ("PACKAGE_TIMEOUT", "python3 -I scripts/package-release.py")):
+            with self.subTest(stage=var):
+                self.assertEqual(
+                    flat.count(
+                        "timeout --signal=TERM --kill-after=120s "
+                        f'"${var}" {command}'),
+                    1)
+        for knob, default in (
+                ("P11SCOPE_RELEASE_STEP_TIMEOUT_BUILD", "3600"),
+                ("P11SCOPE_RELEASE_STEP_TIMEOUT_EXPORT", "600"),
+                ("P11SCOPE_RELEASE_STEP_TIMEOUT_NOTICES", "900"),
+                ("P11SCOPE_RELEASE_STEP_TIMEOUT_PACKAGE", "900")):
+            with self.subTest(knob=knob):
+                self.assertEqual(
+                    flat.count(f'"${{{knob}-}}" {default}'), 1)
+        self.assertIn('"$2" -le 5400', step)
 
     def test_builder_failure_reports_only_the_typed_stage_record(self):
         # The build token comes only from the receipt stage record:

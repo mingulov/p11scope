@@ -1614,23 +1614,38 @@ impl NegativeRecord {
             && self.module == other.module
     }
     fn matches(&self, key: &InstanceKey, module: ModuleId) -> bool {
-        self.domain == key.domain
+        self.matches_router_opt(key.domain, key.image, Some(key.router), module)
+    }
+    /// Negative scope match with an optional router: held keys match
+    /// exactly, router included; a fresh key (None) shares
+    /// domain/image/module scope with a globally-fresh router
+    /// (router ids are never reused), so no Exact negative can name
+    /// it. Single scope definition for the registration drain
+    /// (Some) and the fresh-registration simulation (None).
+    fn matches_router_opt(
+        &self,
+        domain: NativeDomainId,
+        image: ImageIdentity,
+        router: Option<InstanceId>,
+        module: ModuleId,
+    ) -> bool {
+        self.domain == domain
             && match self.kind {
                 NegativeKind::Domain => true,
-                NegativeKind::Task => self.cookie == key.image.task_cookie,
+                NegativeKind::Task => self.cookie == image.task_cookie,
                 NegativeKind::Image => {
-                    self.cookie == key.image.task_cookie && self.exec == key.image.exec_id
+                    self.cookie == image.task_cookie && self.exec == image.exec_id
                 }
                 NegativeKind::Module => {
-                    self.cookie == key.image.task_cookie
-                        && self.exec == key.image.exec_id
+                    self.cookie == image.task_cookie
+                        && self.exec == image.exec_id
                         && self.module == module
                 }
                 NegativeKind::Exact => {
-                    self.cookie == key.image.task_cookie
-                        && self.exec == key.image.exec_id
+                    self.cookie == image.task_cookie
+                        && self.exec == image.exec_id
                         && self.module == module
-                        && self.router == key.router.get()
+                        && router.is_some_and(|r| self.router == r.get())
                 }
             }
     }
@@ -1666,6 +1681,88 @@ const _: () = assert!((InstanceReason::SemanticResourceCapacity as u32) < 32);
 
 const _: () = assert!(std::mem::size_of::<NegativeRecord>() <= 64);
 const _: () = assert!(!std::mem::needs_drop::<NegativeRecord>());
+
+/// Candidate key form for the shared registration refusal
+/// lattice: an actually staged key (negatives match exactly,
+/// router included), or a hypothetical fresh key for a
+/// domain/image scope whose router is globally fresh, so no Exact
+/// negative can name it.
+#[derive(Clone, Copy)]
+pub(super) enum RegistrationKey<'a> {
+    Held(&'a InstanceKey),
+    Fresh {
+        domain: NativeDomainId,
+        image: ImageIdentity,
+    },
+}
+
+/// A by-key-hit summary for the shared registration refusal
+/// lattice: the held row's identity, caller, lifecycle and
+/// retirement reason.
+#[derive(Clone, Copy)]
+pub(super) struct HeldRegistration {
+    id: RegistryInstanceId,
+    caller: CallerId,
+    lifecycle: InstanceLifecycle,
+    reason: Option<InstanceReason>,
+}
+
+/// One arm of the shared registration refusal lattice, with the
+/// exact values its gap reports. Order below is drain order: the
+/// lattice returns the first firing arm.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum RegistrationRefusal {
+    /// Unidentified module or zero task cookie.
+    ProviderInstanceUnproven { module: Option<ModuleId> },
+    /// Retired caller or unresolvable/unbound module edge.
+    CallerUnbound { module: Option<ModuleId> },
+    /// Boundary names a foreign domain.
+    InstanceUnproven { module: Option<ModuleId> },
+    /// Global negative-state exhaustion.
+    NegativeStateCapacity { module: ModuleId },
+    /// Global identity exhaustion already latched.
+    IdentityExhausted { module: ModuleId },
+    /// A retained permanent negative matches (last match wins).
+    PermanentNegative {
+        module: ModuleId,
+        reason: InstanceReason,
+    },
+    /// A held row's caller differs.
+    HeldCallerMismatch { module: ModuleId },
+    /// A held row already retired.
+    HeldRetired {
+        module: ModuleId,
+        reason: InstanceReason,
+    },
+    /// The record table is full.
+    InstanceCapacity {
+        module: ModuleId,
+        limit: usize,
+        requested: usize,
+    },
+    /// Minting would overflow the id space; the drain latches
+    /// global identity exhaustion and invalidates all rows.
+    NextIdOverflow { module: ModuleId },
+}
+
+/// Outcome of the shared registration refusal lattice: accept a
+/// new key, update a held key, or refuse. The accumulated
+/// boundary/reasons ride the accepting outcomes into the drain.
+pub(super) enum RegistrationOutcome {
+    Accept {
+        module: ModuleId,
+        boundary: Option<u64>,
+        reasons: u32,
+        next: u32,
+    },
+    Update {
+        id: RegistryInstanceId,
+        module: ModuleId,
+        boundary: Option<u64>,
+        reasons: u32,
+    },
+    Refuse(RegistrationRefusal),
+}
 
 /// Bounded capture-owned H9 evidence folded from departed feeds: the
 /// finite unattributed counters and the final authority latches of
@@ -3040,31 +3137,26 @@ impl CallerRegistry {
 
     /// Whether every applied registry key holding these observed
     /// instances is birth-stranded: S1Only with no selected receipt
-    /// and no upgrade path, so neither a later birth nor any re-arm
-    /// retry can ever flip it Joint, and evicting the observation
-    /// orphans no Joint segment. A row still upgrade-eligible
-    /// (untouched: it may select Joint on a later birth's valid
-    /// grant) or holding a receipt (re-arm retries can
-    /// resume/reseed it) protects the observation, as does a row
-    /// whose upgrade blocker a fresh key inherits (a retired
-    /// caller, authority exhaustion, or a matching non-Exact
-    /// negative): evicting those destroys live S1 attribution the
-    /// replacement registration refuses the same way. A staged
-    /// unapplied grant for a matching key (a birth mid-flight
-    /// there) protects too, as does a full registry (no slot for
-    /// the fresh instance). False when no applied key holds the
-    /// instances.
+    /// and no upgrade path, so neither a
+    /// later birth nor any re-arm retry can ever flip it Joint,
+    /// and evicting the observation orphans no Joint segment. A
+    /// row still upgrade-eligible (untouched: it may select Joint
+    /// on a later birth's valid grant), holding a receipt (re-arm
+    /// retries can resume/reseed it), or authority-exhausted
+    /// protects the observation, as does a staged unapplied grant
+    /// for a matching key (a birth mid-flight there). Every other
+    /// row must also pass the shared registration lattice for a
+    /// hypothetical fresh key (same caller, provider module and
+    /// domain/image scope): evicting when the replacement
+    /// registration would refuse destroys live S1 attribution for
+    /// no recovery. Fail closed: any refusal — or an inconsistent
+    /// row — keeps the observation. False when no applied key
+    /// holds the instances.
     pub(crate) fn joint_image_router_birth_stranded(
         &self,
         image: p11scope_ebpf_common::ImageIdentity,
         routers: &[crate::discovery::instances::InstanceId],
     ) -> bool {
-        // Replacement viability: the eviction destroys the rows'
-        // live S1 attribution, so the fresh instance must be able
-        // to register. A full table refuses it InstanceCapacity.
-        if self.instance_state.records.len() >= self.instance_state.limit {
-            return false;
-        }
         // A staged unapplied grant for a matching key is a birth
         // mid-flight there; evicting would orphan it.
         if self.joint_grants.keys().any(|key| {
@@ -3083,37 +3175,38 @@ impl CallerRegistry {
                 continue;
             }
             any = true;
-            let receipted = self
-                .instance_state
-                .by_key
-                .get(key)
-                .and_then(|id| self.instance_state.semantics.get(id))
-                .is_some_and(|record| record.feed.selected_receipt().is_some());
-            // Carry-over blockers: a fresh key (same caller, same
-            // task/image/module scope, fresh router) inherits them,
-            // so eviction cannot recover the birth — decline and
-            // keep the live S1 attribution instead. Exact negatives
-            // name the old router only, so the fresh key escapes
-            // them and the row stays stranded.
-            let carryover = self
-                .instance_state
-                .by_key
-                .get(key)
-                .and_then(|id| {
-                    let record = self.instance_state.records.get(id)?;
-                    let semantics = self.instance_state.semantics.get(id)?;
-                    Some((record, semantics))
-                })
-                .is_some_and(|(record, semantics)| {
-                    self.retired.contains(record.caller)
-                        || semantics.authority_exhausted
-                        || self.instance_state.negatives.iter().any(|negative| {
-                            negative.kind != NegativeKind::Exact
-                                && negative.matches(key, semantics.module)
-                                && (negative.authority_exhausted || negative.retirement.is_some())
-                        })
-                });
-            if receipted || carryover || self.joint_upgrade_eligible(key) {
+            let Some((record, semantics)) = self.instance_state.by_key.get(key).and_then(|id| {
+                Some((
+                    self.instance_state.records.get(id)?,
+                    self.instance_state.semantics.get(id)?,
+                ))
+            }) else {
+                return false;
+            };
+            // Row-state protections (not drain refusals): a receipt
+            // selects Joint already, exhaustion names a hopeless
+            // row, and an upgrade-eligible row may still birth.
+            if semantics.feed.selected_receipt().is_some()
+                || semantics.authority_exhausted
+                || self.joint_upgrade_eligible(key)
+            {
+                return false;
+            }
+            // Shared drain lattice for the hypothetical fresh key:
+            // evict only if its registration would be accepted.
+            if !matches!(
+                self.registration_decision(
+                    RegistrationKey::Fresh {
+                        domain: key.domain,
+                        image: key.image,
+                    },
+                    &key.module,
+                    record.caller,
+                    None,
+                    None,
+                ),
+                RegistrationOutcome::Accept { .. }
+            ) {
                 return false;
             }
         }
@@ -3216,6 +3309,15 @@ impl CallerRegistry {
                 .last_reduced
                 .map_or(ordinal, |last| last.max(ordinal)),
         );
+    }
+
+    /// Test-only identity-exhaustion pose: the global flag a
+    /// next-id overflow sets (see the registration drain). The
+    /// overflow itself (one registration per u32 id space) is not
+    /// drivable; the flag steady state is what twins need.
+    #[cfg(test)]
+    pub(crate) fn pose_identity_exhausted_for_test(&mut self) {
+        self.instance_state.identity_exhausted = true;
     }
 
     /// Test-only health trip pose: the counter value a stuck-session
@@ -4368,6 +4470,105 @@ impl CallerRegistry {
         });
     }
 
+    /// The registration refusal lattice in drain order, shared by
+    /// [`Self::apply_instance`] and the re-offer eviction
+    /// predicate: the FIRST refusal for this candidate, or
+    /// acceptance/update with the accumulated boundary and
+    /// reasons. Pure: no gaps, counts or invalidation — the drain
+    /// applies those from the outcome. The predicate simulates a
+    /// fresh key (same caller, same provider module, same
+    /// domain/image scope, globally-fresh router, no boundary —
+    /// production mints carry none-or-same-domain boundaries and
+    /// fresh router ids) with no held row, and evicts only on
+    /// [`RegistrationOutcome::Accept`].
+    fn registration_decision(
+        &self,
+        key: RegistrationKey<'_>,
+        module_key: &ModuleKey,
+        caller: CallerId,
+        boundary: Option<SemanticPosition>,
+        held: Option<HeldRegistration>,
+    ) -> RegistrationOutcome {
+        use RegistrationOutcome::{Accept, Refuse, Update};
+        use RegistrationRefusal as Refusal;
+        let (domain, image, router) = match key {
+            RegistrationKey::Held(key) => (key.domain, key.image, Some(key.router)),
+            RegistrationKey::Fresh { domain, image } => (domain, image, None),
+        };
+        let module = self.modules_by_key.get(module_key).copied();
+        if matches!(module_key, ModuleKey::Unidentified { .. }) || image.task_cookie == 0 {
+            return Refuse(Refusal::ProviderInstanceUnproven { module });
+        }
+        if self.retired.contains(caller)
+            || module.is_none_or(|m| !self.edges.contains_key(&(caller, m)))
+        {
+            return Refuse(Refusal::CallerUnbound { module });
+        }
+        if boundary.is_some_and(|p| p.domain != domain) {
+            return Refuse(Refusal::InstanceUnproven { module });
+        }
+        let module = module.expect("a bound registration resolved its module");
+        if self.instance_state.negative_exhausted {
+            return Refuse(Refusal::NegativeStateCapacity { module });
+        }
+        if self.instance_state.identity_exhausted {
+            return Refuse(Refusal::IdentityExhausted { module });
+        }
+        let mut boundary = boundary.map(|p| p.ordinal);
+        let mut reasons = 0u32;
+        let mut permanent = None;
+        for negative in &self.instance_state.negatives {
+            if negative.matches_router_opt(domain, image, router, module) {
+                if negative.barrier != 0 {
+                    boundary =
+                        Some(boundary.map_or(negative.barrier, |old| old.max(negative.barrier)));
+                }
+                reasons |= negative.reasons;
+                if negative.authority_exhausted {
+                    permanent = Some(InstanceReason::AuthorityExhausted);
+                } else if let Some(reason) = negative.retirement {
+                    permanent = Some(reason);
+                }
+            }
+        }
+        if let Some(reason) = permanent {
+            return Refuse(Refusal::PermanentNegative { module, reason });
+        }
+        if let Some(held) = held {
+            if held.caller != caller {
+                return Refuse(Refusal::HeldCallerMismatch { module });
+            }
+            if held.lifecycle == InstanceLifecycle::Retired {
+                return Refuse(Refusal::HeldRetired {
+                    module,
+                    reason: held.reason.unwrap_or(InstanceReason::InstanceRetired),
+                });
+            }
+            return Update {
+                id: held.id,
+                module,
+                boundary,
+                reasons,
+            };
+        }
+        if self.instance_state.records.len() >= self.instance_state.limit {
+            return Refuse(Refusal::InstanceCapacity {
+                module,
+                limit: self.instance_state.limit,
+                requested: self.instance_state.records.len() + 1,
+            });
+        }
+        match self.instance_state.next_id.checked_add(1) {
+            Some(next) => Accept {
+                module,
+                boundary,
+                reasons,
+                next,
+            },
+            None => Refuse(Refusal::NextIdOverflow { module }),
+        }
+    }
+
     pub(super) fn apply_instance(
         &mut self,
         input: AdmittedInstance,
@@ -4388,339 +4589,372 @@ impl CallerRegistry {
         // exempted original silently. Name it at the drain below.
         let filtered_registered =
             had_grant && installed.is_none() && self.instance_state.by_key.contains_key(&input.key);
-        let module = self.modules_by_key.get(&input.key.module).copied();
-        let refuse = if matches!(input.key.module, ModuleKey::Unidentified { .. })
-            || input.key.image.task_cookie == 0
-        {
-            Some(InstanceReason::ProviderInstanceUnproven)
-        } else if self.retired.contains(input.caller)
-            || module.is_none_or(|m| !self.edges.contains_key(&(input.caller, m)))
-        {
-            Some(InstanceReason::CallerUnbound)
-        } else if input.boundary.is_some_and(|p| p.domain != input.key.domain) {
-            Some(InstanceReason::InstanceUnproven)
-        } else {
-            None
-        };
-        if let Some(reason) = refuse {
-            self.instance_gap(Some(input.caller), module, reason, None);
-            self.note_registration_refused(input.caller);
-            return;
-        }
-        let module = module.expect("physical mapping checked");
-        if self.instance_state.negative_exhausted || self.instance_state.identity_exhausted {
-            self.instance_gap(
-                Some(input.caller),
-                Some(module),
-                if self.instance_state.negative_exhausted {
-                    InstanceReason::NegativeStateCapacity
-                } else {
-                    InstanceReason::AuthorityExhausted
-                },
-                None,
-            );
-            self.note_registration_refused(input.caller);
-            return;
-        }
-        let mut boundary = input.boundary.map(|p| p.ordinal);
-        let mut reasons = 0u32;
-        let mut permanent = None;
-        for negative in &self.instance_state.negatives {
-            if negative.matches(&input.key, module) {
-                if negative.barrier != 0 {
-                    boundary =
-                        Some(boundary.map_or(negative.barrier, |old| old.max(negative.barrier)));
+        let held = self
+            .instance_state
+            .by_key
+            .get(&input.key)
+            .copied()
+            .map(|id| {
+                let record = &self.instance_state.records[&id];
+                HeldRegistration {
+                    id,
+                    caller: record.caller,
+                    lifecycle: record.state,
+                    reason: record.reason,
                 }
-                reasons |= negative.reasons;
-                if negative.authority_exhausted {
-                    permanent = Some(InstanceReason::AuthorityExhausted);
-                } else if let Some(reason) = negative.retirement {
-                    permanent = Some(reason);
+            });
+        let decision = self.registration_decision(
+            RegistrationKey::Held(&input.key),
+            &input.key.module,
+            input.caller,
+            input.boundary,
+            held,
+        );
+        let caller = input.caller;
+        match decision {
+            RegistrationOutcome::Refuse(refusal) => {
+                match refusal {
+                    RegistrationRefusal::ProviderInstanceUnproven { module } => {
+                        self.instance_gap(
+                            Some(caller),
+                            module,
+                            InstanceReason::ProviderInstanceUnproven,
+                            None,
+                        );
+                    }
+                    RegistrationRefusal::CallerUnbound { module } => {
+                        self.instance_gap(
+                            Some(caller),
+                            module,
+                            InstanceReason::CallerUnbound,
+                            None,
+                        );
+                    }
+                    RegistrationRefusal::InstanceUnproven { module } => {
+                        self.instance_gap(
+                            Some(caller),
+                            module,
+                            InstanceReason::InstanceUnproven,
+                            None,
+                        );
+                    }
+                    RegistrationRefusal::NegativeStateCapacity { module } => {
+                        self.instance_gap(
+                            Some(caller),
+                            Some(module),
+                            InstanceReason::NegativeStateCapacity,
+                            None,
+                        );
+                    }
+                    RegistrationRefusal::IdentityExhausted { module } => {
+                        self.instance_gap(
+                            Some(caller),
+                            Some(module),
+                            InstanceReason::AuthorityExhausted,
+                            None,
+                        );
+                    }
+                    RegistrationRefusal::HeldCallerMismatch { module } => {
+                        self.instance_gap(
+                            Some(caller),
+                            Some(module),
+                            InstanceReason::CallerUnbound,
+                            None,
+                        );
+                    }
+                    RegistrationRefusal::PermanentNegative { module, reason } => {
+                        self.instance_gap(Some(caller), Some(module), reason, None);
+                    }
+                    RegistrationRefusal::HeldRetired { module, reason } => {
+                        self.instance_gap(Some(caller), Some(module), reason, None);
+                    }
+                    RegistrationRefusal::InstanceCapacity {
+                        module,
+                        limit,
+                        requested,
+                    } => {
+                        self.instance_state.refused = self.instance_state.refused.saturating_add(1);
+                        self.instance_gap(
+                            Some(caller),
+                            Some(module),
+                            InstanceReason::InstanceCapacity,
+                            Some(BudgetRefusal {
+                                resource: "instances",
+                                limit,
+                                requested,
+                            }),
+                        );
+                    }
+                    RegistrationRefusal::NextIdOverflow { module } => {
+                        self.instance_state.identity_exhausted = true;
+                        let ids: Vec<_> = self.instance_state.records.keys().copied().collect();
+                        for id in ids {
+                            self.invalidate_instance(
+                                id,
+                                None,
+                                InstanceReason::AuthorityExhausted,
+                                false,
+                                shared.as_deref_mut(),
+                            );
+                            self.instance_state
+                                .semantics
+                                .get_mut(&id)
+                                .expect("retained edge")
+                                .authority_exhausted = true;
+                        }
+                        self.instance_gap(
+                            Some(caller),
+                            Some(module),
+                            InstanceReason::AuthorityExhausted,
+                            None,
+                        );
+                    }
                 }
+                self.note_registration_refused(caller);
             }
-        }
-        if let Some(reason) = permanent {
-            self.instance_gap(Some(input.caller), Some(module), reason, None);
-            self.note_registration_refused(input.caller);
-            return;
-        }
-
-        if let Some(id) = self.instance_state.by_key.get(&input.key).copied() {
-            let record = &self.instance_state.records[&id];
-            let refusal = if record.caller != input.caller {
-                Some(InstanceReason::CallerUnbound)
-            } else if record.state == InstanceLifecycle::Retired {
-                Some(record.reason.unwrap_or(InstanceReason::InstanceRetired))
-            } else {
-                None
-            };
-            if let Some(reason) = refusal {
-                self.instance_gap(Some(input.caller), Some(module), reason, None);
-                self.note_registration_refused(input.caller);
-                return;
-            }
-            let last_seen_ns = record.last_seen_ns.max(input.observed_ns);
-            if let Some(grant) = installed.as_ref() {
-                // A later birth's validated grant selects Joint for an
-                // untouched S1Only feed. Unlinked attachments route
-                // through the backstop exactly as at first
-                // registration; a touched S1Only feed keeps its mode
-                // and names the refused birth; a Joint feed ignores it.
-                if !self.journal_linked() {
-                    self.instance_state.joint_backstop_routed =
-                        self.instance_state.joint_backstop_routed.saturating_add(1);
-                    self.disclose_joint_journal_unavailable_once();
-                } else {
-                    let block = self.joint_upgrade_block(&input.key);
-                    if block.is_none()
-                        && self
-                            .instance_state
-                            .semantics
-                            .get_mut(&id)
-                            .expect("retained edge")
-                            .feed
-                            .upgrade_to_joint(&grant.receipt)
-                    {
-                        self.joint_feeds = self.joint_feeds.saturating_add(1);
-                        self.joint_accounting = true;
-                    } else if self.joint_reseed_eligible(&input.key) {
-                        // Health gate: a reseed that would arm into a
-                        // stuck/unauditable session stays S1Only with
-                        // its wait named; the next fresh proof retries
-                        // once the session proves healthy again.
-                        if !self.reseed_session_healthy() {
-                            self.record_gap(crate::discovery::caller_registry::RegistryGap {
-                                caller: Some(input.caller),
-                                module: Some(module),
-                                pid: None,
-                                subject: crate::inventory_present::JOINT_BIRTH_UNAVAILABLE_SUBJECT
-                                    .into(),
-                                reason: "joint_birth_reseed_session_unhealthy".into(),
-                                budget: None,
-                                units: None,
-                            });
-                        } else {
-                            // A voided feed reseeds onto the fresh receipt.
-                            let reseed = self
+            RegistrationOutcome::Update {
+                id,
+                module,
+                boundary,
+                reasons,
+            } => {
+                let record = &self.instance_state.records[&id];
+                let last_seen_ns = record.last_seen_ns.max(input.observed_ns);
+                if let Some(grant) = installed.as_ref() {
+                    // A later birth's validated grant selects Joint for an
+                    // untouched S1Only feed. Unlinked attachments route
+                    // through the backstop exactly as at first
+                    // registration; a touched S1Only feed keeps its mode
+                    // and names the refused birth; a Joint feed ignores it.
+                    if !self.journal_linked() {
+                        self.instance_state.joint_backstop_routed =
+                            self.instance_state.joint_backstop_routed.saturating_add(1);
+                        self.disclose_joint_journal_unavailable_once();
+                    } else {
+                        let block = self.joint_upgrade_block(&input.key);
+                        if block.is_none()
+                            && self
                                 .instance_state
                                 .semantics
                                 .get_mut(&id)
                                 .expect("retained edge")
                                 .feed
-                                .try_reselect_joint(&grant.receipt);
-                            match reseed {
-                                Ok(()) => {
-                                    self.joint_feeds = self.joint_feeds.saturating_add(1);
-                                    self.joint_accounting = true;
-                                    // The voided window stays counted beside
-                                    // this recovery: one row per reseed.
-                                    self
-                                        .record_gap(crate::discovery::caller_registry::RegistryGap {
-                                        caller: Some(input.caller),
-                                        module: Some(module),
-                                        pid: None,
-                                        subject: crate::inventory_present::JOINT_REENTRY_SUBJECT
-                                            .into(),
-                                        reason:
-                                            crate::inventory_present::JOINT_REENTRY_COMPLETED_REASON
-                                                .into(),
-                                        budget: None,
-                                        units: None,
-                                    });
-                                }
-                                Err(refusal)
-                                    if self.instance_state.semantics[&id].feed.mode()
-                                        == FeedMode::S1Only =>
-                                {
-                                    // The fresh receipt names another
-                                    // incarnation, a below-fence cut, or no
-                                    // progress — or the ended segment's proof
-                                    // is destroyed (a tainted fallback the base
-                                    // marks non-resumable): it cannot reseed
-                                    // this feed, so name the actual blocker.
-                                    let reason = match refusal {
-                                    crate::semantics_key_use::ReselectRefusal::SegmentUnresumable => {
-                                        "joint_birth_segment_unresumable"
-                                    }
-                                    crate::semantics_key_use::ReselectRefusal::StuckBarred => {
-                                        "joint_birth_reseed_stuck_barred"
-                                    }
-                                    _ => "joint_birth_original_mismatch",
-                                };
-                                    self.record_gap(crate::discovery::caller_registry::RegistryGap {
+                                .upgrade_to_joint(&grant.receipt)
+                        {
+                            self.joint_feeds = self.joint_feeds.saturating_add(1);
+                            self.joint_accounting = true;
+                        } else if self.joint_reseed_eligible(&input.key) {
+                            // Health gate: a reseed that would arm into a
+                            // stuck/unauditable session stays S1Only with
+                            // its wait named; the next fresh proof retries
+                            // once the session proves healthy again.
+                            if !self.reseed_session_healthy() {
+                                self.record_gap(crate::discovery::caller_registry::RegistryGap {
                                     caller: Some(input.caller),
                                     module: Some(module),
                                     pid: None,
                                     subject:
                                         crate::inventory_present::JOINT_BIRTH_UNAVAILABLE_SUBJECT
                                             .into(),
-                                    reason: reason.into(),
+                                    reason: "joint_birth_reseed_session_unhealthy".into(),
                                     budget: None,
                                     units: None,
                                 });
+                            } else {
+                                // A voided feed reseeds onto the fresh receipt.
+                                let reseed = self
+                                    .instance_state
+                                    .semantics
+                                    .get_mut(&id)
+                                    .expect("retained edge")
+                                    .feed
+                                    .try_reselect_joint(&grant.receipt);
+                                match reseed {
+                                    Ok(()) => {
+                                        self.joint_feeds = self.joint_feeds.saturating_add(1);
+                                        self.joint_accounting = true;
+                                        // The voided window stays counted beside
+                                        // this recovery: one row per reseed.
+                                        self
+                                            .record_gap(crate::discovery::caller_registry::RegistryGap {
+                                            caller: Some(input.caller),
+                                            module: Some(module),
+                                            pid: None,
+                                            subject: crate::inventory_present::JOINT_REENTRY_SUBJECT
+                                                .into(),
+                                            reason:
+                                                crate::inventory_present::JOINT_REENTRY_COMPLETED_REASON
+                                                    .into(),
+                                            budget: None,
+                                            units: None,
+                                        });
+                                    }
+                                    Err(refusal)
+                                        if self.instance_state.semantics[&id].feed.mode()
+                                            == FeedMode::S1Only =>
+                                    {
+                                        // The fresh receipt names another
+                                        // incarnation, a below-fence cut, or no
+                                        // progress — or the ended segment's proof
+                                        // is destroyed (a tainted fallback the base
+                                        // marks non-resumable): it cannot reseed
+                                        // this feed, so name the actual blocker.
+                                        let reason = match refusal {
+                                        crate::semantics_key_use::ReselectRefusal::SegmentUnresumable => {
+                                            "joint_birth_segment_unresumable"
+                                        }
+                                        crate::semantics_key_use::ReselectRefusal::StuckBarred => {
+                                            "joint_birth_reseed_stuck_barred"
+                                        }
+                                        _ => "joint_birth_original_mismatch",
+                                    };
+                                        self.record_gap(crate::discovery::caller_registry::RegistryGap {
+                                        caller: Some(input.caller),
+                                        module: Some(module),
+                                        pid: None,
+                                        subject:
+                                            crate::inventory_present::JOINT_BIRTH_UNAVAILABLE_SUBJECT
+                                                .into(),
+                                        reason: reason.into(),
+                                        budget: None,
+                                        units: None,
+                                    });
+                                    }
+                                    Err(_) => {}
                                 }
-                                Err(_) => {}
                             }
+                        } else if self.instance_state.semantics[&id].feed.mode() == FeedMode::S1Only
+                        {
+                            // The validated birth cannot select Joint: the
+                            // feed keeps S1Only, and the refused birth is
+                            // named by its actual blocker (calls before the
+                            // birth, lifecycle, exhaustion or feed history)
+                            // instead of dropped silently.
+                            self.record_gap(crate::discovery::caller_registry::RegistryGap {
+                                caller: Some(input.caller),
+                                module: Some(module),
+                                pid: None,
+                                subject: crate::inventory_present::JOINT_BIRTH_UNAVAILABLE_SUBJECT
+                                    .into(),
+                                reason: block.unwrap_or_else(|| "joint_birth_feed_selected".into()),
+                                budget: None,
+                                units: None,
+                            });
                         }
-                    } else if self.instance_state.semantics[&id].feed.mode() == FeedMode::S1Only {
-                        // The validated birth cannot select Joint: the
-                        // feed keeps S1Only, and the refused birth is
-                        // named by its actual blocker (calls before the
-                        // birth, lifecycle, exhaustion or feed history)
-                        // instead of dropped silently.
-                        self.record_gap(crate::discovery::caller_registry::RegistryGap {
-                            caller: Some(input.caller),
-                            module: Some(module),
-                            pid: None,
-                            subject: crate::inventory_present::JOINT_BIRTH_UNAVAILABLE_SUBJECT
-                                .into(),
-                            reason: block.unwrap_or_else(|| "joint_birth_feed_selected".into()),
-                            budget: None,
-                            units: None,
-                        });
                     }
+                } else if filtered_registered
+                    && self.instance_state.semantics[&id].feed.mode() == FeedMode::S1Only
+                {
+                    // The grant never reached the upgrade: its staged
+                    // original did not match. The exempted original was
+                    // neither disposed nor consumed, so name the drop.
+                    self.record_gap(crate::discovery::caller_registry::RegistryGap {
+                        caller: Some(input.caller),
+                        module: Some(module),
+                        pid: None,
+                        subject: crate::inventory_present::JOINT_BIRTH_UNAVAILABLE_SUBJECT.into(),
+                        reason: "joint_birth_original_mismatch".into(),
+                        budget: None,
+                        units: None,
+                    });
                 }
-            } else if filtered_registered
-                && self.instance_state.semantics[&id].feed.mode() == FeedMode::S1Only
-            {
-                // The grant never reached the upgrade: its staged
-                // original did not match. The exempted original was
-                // neither disposed nor consumed, so name the drop.
-                self.record_gap(crate::discovery::caller_registry::RegistryGap {
-                    caller: Some(input.caller),
-                    module: Some(module),
-                    pid: None,
-                    subject: crate::inventory_present::JOINT_BIRTH_UNAVAILABLE_SUBJECT.into(),
-                    reason: "joint_birth_original_mismatch".into(),
-                    budget: None,
-                    units: None,
-                });
+                self.instance_state
+                    .records
+                    .get_mut(&id)
+                    .expect("retained instance")
+                    .last_seen_ns = last_seen_ns;
+                if boundary.is_some_and(|b| {
+                    self.instance_state.semantics[&id]
+                        .boundary
+                        .is_none_or(|old| b > old)
+                }) {
+                    self.invalidate_instance(
+                        id,
+                        boundary,
+                        InstanceReason::SemanticLoss,
+                        false,
+                        shared.as_deref_mut(),
+                    );
+                }
+                self.inherit_instance_reasons(id, reasons);
             }
-            self.instance_state
-                .records
-                .get_mut(&id)
-                .expect("retained instance")
-                .last_seen_ns = last_seen_ns;
-            if boundary.is_some_and(|b| {
-                self.instance_state.semantics[&id]
-                    .boundary
-                    .is_none_or(|old| b > old)
-            }) {
-                self.invalidate_instance(
+            RegistrationOutcome::Accept {
+                module,
+                boundary,
+                reasons,
+                next,
+            } => {
+                let id = RegistryInstanceId(self.instance_state.next_id);
+                self.instance_state.next_id = next;
+                self.instance_state.by_key.insert(input.key.clone(), id);
+                // Feed selection, once at registration: an installed Joint
+                // receipt selects Joint (consumed — one receipt, one feed);
+                // without one the feed stays S1Only, exactly as before.
+                // OD33/R-50 backstop: a receipt on an unlinked attachment is
+                // stray (the Births guard installs none), so it routes to
+                // S1Only, counts, and discloses — S1 calls still reduce
+                // through the normal S1Only path, never dropped.
+                let stray = installed.is_some() && !self.journal_linked();
+                let feed = if stray {
+                    self.instance_state.joint_backstop_routed =
+                        self.instance_state.joint_backstop_routed.saturating_add(1);
+                    self.disclose_joint_journal_unavailable_once();
+                    JointStaging::select_s1_only()
+                } else {
+                    JointStaging::select_joint(installed.as_ref().map(|grant| &grant.receipt))
+                };
+                if feed.mode() == FeedMode::Joint {
+                    self.joint_feeds = self.joint_feeds.saturating_add(1);
+                    self.joint_accounting = true;
+                }
+                self.instance_state.records.insert(
                     id,
-                    boundary,
-                    InstanceReason::SemanticLoss,
-                    false,
-                    shared.as_deref_mut(),
-                );
-            }
-            self.inherit_instance_reasons(id, reasons);
-            return;
-        }
-        if self.instance_state.records.len() >= self.instance_state.limit {
-            self.instance_state.refused = self.instance_state.refused.saturating_add(1);
-            self.instance_gap(
-                Some(input.caller),
-                Some(module),
-                InstanceReason::InstanceCapacity,
-                Some(BudgetRefusal {
-                    resource: "instances",
-                    limit: self.instance_state.limit,
-                    requested: self.instance_state.records.len() + 1,
-                }),
-            );
-            self.note_registration_refused(input.caller);
-            return;
-        }
-        let Some(next) = self.instance_state.next_id.checked_add(1) else {
-            self.instance_state.identity_exhausted = true;
-            let ids: Vec<_> = self.instance_state.records.keys().copied().collect();
-            for id in ids {
-                self.invalidate_instance(
-                    id,
-                    None,
-                    InstanceReason::AuthorityExhausted,
-                    false,
-                    shared.as_deref_mut(),
+                    InstanceRecord {
+                        id,
+                        key: input.key,
+                        caller: input.caller,
+                        module,
+                        state: InstanceLifecycle::Observed,
+                        reason: None,
+                        first_seen_ns: input.observed_ns,
+                        last_seen_ns: input.observed_ns,
+                    },
                 );
                 self.instance_state
-                    .semantics
-                    .get_mut(&id)
-                    .expect("retained edge")
-                    .authority_exhausted = true;
+                    .pairs
+                    .entry((input.caller, module))
+                    .or_default()
+                    .insert(id);
+                self.instance_state.semantics.insert(
+                    id,
+                    InstanceSemanticRecord {
+                        id,
+                        caller: input.caller,
+                        module,
+                        api_returns: None,
+                        saturated: false,
+                        historical_only_returns: 0,
+                        boundary: None,
+                        last_reduced: None,
+                        reasons: BTreeSet::from([InstanceReason::NoCalls]),
+                        lossy: false,
+                        semantics: None,
+                        authority_exhausted: false,
+                        feed,
+                    },
+                );
+                if boundary.is_some() {
+                    self.invalidate_instance(
+                        id,
+                        boundary,
+                        InstanceReason::SemanticLoss,
+                        false,
+                        shared,
+                    );
+                }
+                self.inherit_instance_reasons(id, reasons);
             }
-            self.instance_gap(
-                Some(input.caller),
-                Some(module),
-                InstanceReason::AuthorityExhausted,
-                None,
-            );
-            self.note_registration_refused(input.caller);
-            return;
-        };
-        let id = RegistryInstanceId(self.instance_state.next_id);
-        self.instance_state.next_id = next;
-        self.instance_state.by_key.insert(input.key.clone(), id);
-        // Feed selection, once at registration: an installed Joint
-        // receipt selects Joint (consumed — one receipt, one feed);
-        // without one the feed stays S1Only, exactly as before.
-        // OD33/R-50 backstop: a receipt on an unlinked attachment is
-        // stray (the Births guard installs none), so it routes to
-        // S1Only, counts, and discloses — S1 calls still reduce
-        // through the normal S1Only path, never dropped.
-        let stray = installed.is_some() && !self.journal_linked();
-        let feed = if stray {
-            self.instance_state.joint_backstop_routed =
-                self.instance_state.joint_backstop_routed.saturating_add(1);
-            self.disclose_joint_journal_unavailable_once();
-            JointStaging::select_s1_only()
-        } else {
-            JointStaging::select_joint(installed.as_ref().map(|grant| &grant.receipt))
-        };
-        if feed.mode() == FeedMode::Joint {
-            self.joint_feeds = self.joint_feeds.saturating_add(1);
-            self.joint_accounting = true;
         }
-        self.instance_state.records.insert(
-            id,
-            InstanceRecord {
-                id,
-                key: input.key,
-                caller: input.caller,
-                module,
-                state: InstanceLifecycle::Observed,
-                reason: None,
-                first_seen_ns: input.observed_ns,
-                last_seen_ns: input.observed_ns,
-            },
-        );
-        self.instance_state
-            .pairs
-            .entry((input.caller, module))
-            .or_default()
-            .insert(id);
-        self.instance_state.semantics.insert(
-            id,
-            InstanceSemanticRecord {
-                id,
-                caller: input.caller,
-                module,
-                api_returns: None,
-                saturated: false,
-                historical_only_returns: 0,
-                boundary: None,
-                last_reduced: None,
-                reasons: BTreeSet::from([InstanceReason::NoCalls]),
-                lossy: false,
-                semantics: None,
-                authority_exhausted: false,
-                feed,
-            },
-        );
-        if boundary.is_some() {
-            self.invalidate_instance(id, boundary, InstanceReason::SemanticLoss, false, shared);
-        }
-        self.inherit_instance_reasons(id, reasons);
     }
 
     fn inherit_instance_reasons(&mut self, id: RegistryInstanceId, reasons: u32) {
@@ -7297,6 +7531,185 @@ mod journal_unavailable_tests {
             // flavor leaves only mintable rows as records.
             assert_eq!(records, expected_records, "{name}: drain fate");
         }
+    }
+
+    /// Shared lattice, boundary arm: a registration whose boundary
+    /// names a foreign domain refuses instead of minting, through
+    /// the same decision the drain and the eviction predicate
+    /// share. Dropping the arm mints the skewed row.
+    #[test]
+    fn registration_lattice_refuses_foreign_domain_boundary() {
+        let mut scene = UnlinkedScene::new();
+        let foreign = NativeDomainId::try_mint().expect("second domain");
+        let key = scene.key(1);
+        scene.registry.note_instance(super::registration(
+            key,
+            scene.caller,
+            0,
+            Some(super::position(foreign, 1)),
+        ));
+        scene.registry.publish();
+        assert!(
+            scene.registry.instance_state.records.is_empty(),
+            "a foreign-domain boundary mints nothing"
+        );
+        assert!(
+            scene.registry.registration_refused(scene.caller),
+            "the refusal is marked"
+        );
+        assert!(
+            scene
+                .registry
+                .gaps()
+                .iter()
+                .any(|gap| gap.reason == "instance_unproven"),
+            "the refusal names its reason"
+        );
+    }
+
+    /// Shared lattice, held-mismatch arm: re-staging a held key
+    /// under a different (edged) caller refuses instead of
+    /// updating. Dropping the arm updates another caller's row.
+    #[test]
+    fn registration_lattice_refuses_caller_mismatched_reregistration() {
+        let mut scene = UnlinkedScene::new();
+        let stranger = CallerId(99);
+        let _ = scene
+            .registry
+            .scripted_module_edge(scene.module.clone(), stranger);
+        let (key, _) = scene.register(1);
+        scene
+            .registry
+            .note_instance(AdmittedInstance::scripted(key, stranger));
+        scene.registry.publish();
+        assert_eq!(
+            scene.registry.instance_state.records.len(),
+            1,
+            "a mismatched re-registration mints nothing"
+        );
+        assert!(
+            scene.registry.registration_refused(stranger),
+            "the refusal is marked"
+        );
+        assert!(
+            scene
+                .registry
+                .gaps()
+                .iter()
+                .any(|gap| gap.reason == "caller_unbound"),
+            "the refusal names its reason"
+        );
+    }
+
+    /// Shared lattice, held-retired arm: re-staging a retired row
+    /// refuses instead of reviving it. The row retires through the
+    /// production invalidation (no retained negative shadows the
+    /// arm); dropping the arm updates the dead row.
+    #[test]
+    fn registration_lattice_refuses_retired_row_reregistration() {
+        let mut scene = UnlinkedScene::new();
+        let (key, id) = scene.register(1);
+        scene
+            .registry
+            .invalidate_instance(id, None, InstanceReason::InstanceRetired, true, None);
+        assert_eq!(
+            scene.registry.instance_lifecycle_for_test(id),
+            Some(InstanceLifecycle::Retired),
+            "the row retired"
+        );
+        scene
+            .registry
+            .note_instance(AdmittedInstance::scripted(key, scene.caller));
+        scene.registry.publish();
+        assert_eq!(
+            scene.registry.instance_state.records.len(),
+            1,
+            "a retired re-registration mints nothing"
+        );
+        assert!(
+            scene.registry.registration_refused(scene.caller),
+            "the refusal is marked"
+        );
+        assert!(
+            scene
+                .registry
+                .gaps()
+                .iter()
+                .any(|gap| gap.reason == "instance_retired"),
+            "the refusal names its reason"
+        );
+    }
+
+    /// Shared lattice, id-overflow arm: a spent id space refuses a
+    /// fresh key. Dropping the arm accepts into identifier
+    /// exhaustion.
+    #[test]
+    fn registration_lattice_refuses_next_id_overflow() {
+        let mut scene = UnlinkedScene::new();
+        scene.registry.instance_state.next_id = u32::MAX;
+        let outcome = scene.registry.registration_decision(
+            RegistrationKey::Fresh {
+                domain: scene.domain,
+                image: ImageIdentity {
+                    task_cookie: 101,
+                    exec_id: 1,
+                },
+            },
+            &scene.module,
+            scene.caller,
+            None,
+            None,
+        );
+        assert!(
+            matches!(
+                outcome,
+                RegistrationOutcome::Refuse(RegistrationRefusal::NextIdOverflow { .. })
+            ),
+            "a spent id space refuses"
+        );
+    }
+
+    /// The drain's overflow arm keeps its side effects through the
+    /// shared lattice: the overflowing registration latches global
+    /// identity exhaustion, invalidates every row uncertain, flags
+    /// each row exhausted, and names the refusal — minting nothing.
+    /// Dropping the invalidation leaves rows observed and unflagged.
+    #[test]
+    fn registration_drain_overflow_latches_exhaustion_and_invalidates_rows() {
+        let mut scene = UnlinkedScene::new();
+        let (_, id0) = scene.register(1);
+        scene.registry.instance_state.next_id = u32::MAX;
+        let key = scene.key(2);
+        scene
+            .registry
+            .note_instance(AdmittedInstance::scripted(key, scene.caller));
+        scene.registry.publish();
+        assert!(
+            scene.registry.instance_state.identity_exhausted,
+            "the overflow latches identity exhaustion"
+        );
+        assert_eq!(
+            scene.registry.instance_state.records.len(),
+            1,
+            "the overflowing registration mints nothing"
+        );
+        assert_eq!(
+            scene.registry.instance_lifecycle_for_test(id0),
+            Some(InstanceLifecycle::Uncertain),
+            "rows invalidate uncertain"
+        );
+        assert!(
+            scene.registry.instance_state.semantics[&id0].authority_exhausted,
+            "rows flag exhausted"
+        );
+        assert!(
+            scene
+                .registry
+                .gaps()
+                .iter()
+                .any(|gap| gap.reason == "authority_exhausted"),
+            "the refusal names its reason"
+        );
     }
 
     /// A sighting's coverage registered the instance with no birth

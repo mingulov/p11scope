@@ -891,6 +891,277 @@ fn joint_stranded_reoffer_recovery_installs_fresh_birth() {
     );
 }
 
+/// A stranded row under caller-posed global exhaustion declines its
+/// re-offer and keeps counting: q1 registers the row with a real S1
+/// call; the pose exhausts (negative or identity table); q2's birth
+/// refuses per-key capacity and defers with a re-offer that must
+/// decline without evicting; q3's routed call still reduces on the
+/// live old row. `pose` runs after q2's deferral decides (so the
+/// deferral mechanics match the recovery twin) and before the
+/// re-offer executes; `lived` is the old row's expected live
+/// lifecycle afterwards (exhaustion invalidates, never retires).
+fn stranded_decline_keeps_counting(
+    pose: impl FnOnce(&mut JointScene),
+    lived: crate::discovery::caller_registry::instance_input::InstanceLifecycle,
+) {
+    use crate::discovery::caller_registry::instance_input::InstanceLifecycle;
+    use crate::semantics_objects::journal::SessionClosureGrant;
+    use p11scope_ebpf_common::ImageIdentity;
+    let image = ImageIdentity {
+        task_cookie: 7,
+        exec_id: 0,
+    };
+    let (held, attached) = HeldProviders::with_attachment(1, &["C_SignInit", "C_GenerateKey"]);
+    let mut fixture = JointScene::from_held(held, Some(attached));
+    let pid = std::process::id();
+    let caller = fixture.bind(pid, image, &[0]);
+    let attached = audit_handoff::attachment(&mut fixture);
+    assert!(
+        fixture
+            .real
+            .scene
+            .coordinator
+            .joint_capture_mut()
+            .adapter_mut()
+            .install_closure_grant(&SessionClosureGrant::observe(&attached))
+    );
+    // q1 establishes and registers the key with a real S1 call; the
+    // birth stays undecided, so the row is touched never-Joint.
+    fixture.push(pid, 0, "C_SignInit", 1);
+    let raw1 = fixture.prepare(1);
+    let (ingested1, proof) = fixture.ingest(raw1);
+    let first_offer = fixture
+        .real
+        .scene
+        .coordinator
+        .prepared_semantic_batch()
+        .unwrap()
+        .current_receipts()[0]
+        .birth_for_test()
+        .expect("the fresh sighting offers a birth");
+    audit_handoff::claim_and_finish(&mut fixture, &ingested1);
+    assert_eq!(proof.incarnation_for_test(), 0);
+    fixture.real.scene.coordinator.registry_mut().publish();
+    {
+        let registry = fixture.real.scene.coordinator.registry();
+        assert_eq!(
+            registry.joint_feeds(),
+            0,
+            "q1 installs no birth: the row stays S1Only"
+        );
+        let edges: Vec<_> = registry.instance_semantic_edges().collect();
+        assert_eq!(edges.len(), 1, "q1 registers one row");
+        assert_eq!(
+            edges[0].api_returns,
+            Some(1),
+            "q1's real S1 call touches the row"
+        );
+    }
+    // q2: the use runs on the registered touched row, so the posed
+    // offer refuses per-key capacity and defers with a re-offer.
+    fixture.push(pid, 0, "C_SignInit", 2);
+    let raw2 = fixture.prepare(1);
+    let (mut ingested2, _) = fixture.ingest(raw2);
+    claim_all(&mut fixture, &ingested2);
+    let quantum = fixture
+        .real
+        .scene
+        .coordinator
+        .prepared_semantic_batch()
+        .unwrap()
+        .admission_at(0)
+        .expect("the use stages first")
+        .collected_origin()
+        .expect("the use has an origin")
+        .quantum_for_test();
+    fixture
+        .real
+        .scene
+        .coordinator
+        .inject_current_birth_for_test(0, (first_offer.0, first_offer.1, quantum));
+    let (births2, installed2) = prepare_births!(fixture, &ingested2, &attached);
+    assert_eq!(births2.installed, 0, "the capacity-refused birth defers");
+    assert!(installed2.is_empty(), "nothing installed while deferred");
+    assert_eq!(births2.reoffers.len(), 1, "the deferral re-offers");
+    let reoffer = &births2.reoffers[0];
+    assert_eq!(reoffer.caller, Some(caller));
+    assert_eq!(reoffer.image, image);
+    assert_eq!(reoffer.file, 0);
+    assert_eq!(
+        gap_count(&fixture, "joint_birth_deferred_registration_Capacity"),
+        1,
+        "the deferral names registration capacity"
+    );
+    // Exhaust globally before the re-offer executes: no fresh
+    // registration could be accepted now.
+    pose(&mut fixture);
+    stage_all(&mut fixture, &mut ingested2);
+    assert!(
+        fixture
+            .real
+            .scene
+            .coordinator
+            .finish_prepared_semantic_batch(&fixture.real.lane)
+    );
+    // Execute q2's re-offer: exhaustion declines it without
+    // evicting, so the observation stays for later calls.
+    let domain = fixture.real.lane.domain();
+    let before = fixture
+        .real
+        .h0
+        .0
+        .borrow()
+        .capture
+        .router()
+        .current_instances(domain, image, 0);
+    assert_eq!(
+        before.len(),
+        1,
+        "the observation is live before the re-offer"
+    );
+    let mut reoffers = births2.reoffers;
+    let reoffer = reoffers.pop().expect("q2 re-offered");
+    let evicted = {
+        let coordinator = &mut fixture.real.scene.coordinator;
+        let mut h0 = fixture.real.h0.0.borrow_mut();
+        coordinator.execute_birth_reoffer(&mut h0.capture, &reoffer)
+    };
+    assert!(!evicted, "an exhausted registry declines without evicting");
+    let after = fixture
+        .real
+        .h0
+        .0
+        .borrow()
+        .capture
+        .router()
+        .current_instances(domain, image, 0);
+    assert_eq!(
+        after, before,
+        "the observation stays exactly as it was: no eviction, no re-mint"
+    );
+    assert_eq!(
+        fixture
+            .real
+            .scene
+            .coordinator
+            .joint_birth_funnel()
+            .reoffer_declined,
+        1,
+        "the declined re-offer counts as declined"
+    );
+    // q3: a routed call on the kept observation still reduces on the
+    // live old row — exhaustion marks it historical-only, never
+    // dropped.
+    fixture.push(pid, 0, "C_SignInit", 3);
+    let raw3 = fixture.prepare(1);
+    let (mut ingested3, _) = fixture.ingest(raw3);
+    claim_all(&mut fixture, &ingested3);
+    let (births3, _) = prepare_births!(fixture, &ingested3, &attached);
+    assert_eq!(births3.installed, 0, "no birth installs on the kept row");
+    stage_all(&mut fixture, &mut ingested3);
+    finish_and_commit(&mut fixture);
+    let registry = fixture.real.scene.coordinator.registry();
+    assert_eq!(
+        registry.joint_feeds(),
+        0,
+        "no birth ever installed: the row stays S1Only"
+    );
+    let edges: Vec<_> = registry.instance_semantic_edges().collect();
+    assert_eq!(edges.len(), 1, "no eviction minted a replacement row");
+    assert_eq!(
+        edges[0].api_returns,
+        Some(3),
+        "q1's, q2's and q3's routed calls all count on the kept row"
+    );
+    assert_eq!(
+        edges[0].historical_only_returns, 2,
+        "the two calls reduced under exhaustion count historical-only"
+    );
+    assert_eq!(
+        registry.instance_lifecycle_for_test(edges[0].id),
+        Some(lived),
+        "the kept row stays live, never retired"
+    );
+    assert!(
+        lived != InstanceLifecycle::Retired,
+        "the helper only models live outcomes"
+    );
+    let kept = fixture
+        .real
+        .h0
+        .0
+        .borrow()
+        .capture
+        .router()
+        .current_instances(domain, image, 0);
+    assert_eq!(kept, before, "the observation is still live after q3");
+}
+
+/// Negative-exhaustion twin: the negative table fills through the
+/// real loss-retention path, the next loss refuses and latches
+/// global exhaustion, and the stranded re-offer declines — the old
+/// observation keeps counting instead of evicting into a
+/// registration that could never be accepted.
+#[test]
+fn joint_reoffer_declines_negative_exhausted_row_keeps_counting() {
+    use crate::discovery::caller_registry::instance_input::{
+        InstanceLifecycle, InstanceReason, Scope, loss, position,
+    };
+    use p11scope_ebpf_common::ImageIdentity;
+    stranded_decline_keeps_counting(
+        |fixture| {
+            let domain = fixture.real.lane.domain();
+            let image = ImageIdentity {
+                task_cookie: 7,
+                exec_id: 0,
+            };
+            // No room for one more negative: the next retained loss
+            // refuses through the production path, latching global
+            // exhaustion and invalidating rows without retiring or
+            // flagging any of them.
+            let occupied = fixture
+                .real
+                .scene
+                .coordinator
+                .registry()
+                .reference_negative_occupied();
+            let coordinator = &mut fixture.real.scene.coordinator;
+            coordinator
+                .registry_mut()
+                .reference_negative_limit(occupied);
+            coordinator.registry_mut().note_instance_semantic_loss(loss(
+                Scope::Image(domain, image),
+                position(domain, 1),
+                InstanceReason::SemanticLoss,
+            ));
+            coordinator.registry_mut().publish();
+        },
+        InstanceLifecycle::Uncertain,
+    );
+}
+
+/// Identity-exhaustion twin: the global identity-exhausted flag is
+/// set (the steady state a next-id overflow leaves; the overflow
+/// itself is one registration per u32 id space and not drivable),
+/// and the stranded re-offer declines — the old observation keeps
+/// counting instead of evicting into a registration that could
+/// never be accepted.
+#[test]
+fn joint_reoffer_declines_identity_exhausted_row_keeps_counting() {
+    use crate::discovery::caller_registry::instance_input::InstanceLifecycle;
+    stranded_decline_keeps_counting(
+        |fixture| {
+            fixture
+                .real
+                .scene
+                .coordinator
+                .registry_mut()
+                .pose_identity_exhausted_for_test();
+        },
+        InstanceLifecycle::Observed,
+    );
+}
+
 /// Claim every prepared admission of one ingested quantum.
 fn claim_all(fixture: &mut JointScene, ingested: &IngestedRaw) {
     while fixture

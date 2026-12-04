@@ -160,6 +160,160 @@ fn lift_two_configs_second_fails_refuses() {
     );
 }
 
+fn assert_not_liftable(report: &p11scope_regroup::report::Report, name: &str, reason: &str) {
+    let detail = report
+        .records
+        .iter()
+        .find(|record| {
+            record.kind == "method_not_liftable"
+                && record.detail.starts_with(&format!("{name}:"))
+        })
+        .unwrap_or_else(|| {
+            panic!(
+                "want {name} not liftable: {}",
+                serde_json::to_string_pretty(&report.records).expect("json")
+            )
+        })
+        .detail
+        .clone();
+    assert!(
+        detail.contains(reason),
+        "reason names the shape: {detail}"
+    );
+}
+
+#[test]
+fn lift_macrocapself_refuses() {
+    // Capital `Self` inside macro tokens retypes on move
+    // (`Self::marker` resolves to a different item), exactly like a
+    // direct mention: the shared probe refuses with the SelfTy
+    // reason, forward and verify alike.
+    let engine = ENGINE_L1
+        .replacen(
+            "    fn sum(&self) -> u32 {\n        self.trace.ta + self.trace.tb",
+            "    fn sum(&self) -> u32 {\n        dbg!(Self::marker());\n        self.trace.ta + self.trace.tb",
+            1,
+        )
+        .replacen(
+            "impl Engine {\n",
+            "impl Engine {\n    fn marker() -> u32 {\n        1\n    }\n",
+            1,
+        )
+        .replacen(
+            "pub(super) struct TraceState {",
+            "impl TraceState {\n    fn marker() -> u32 {\n        2\n    }\n}\n\npub(super) struct TraceState {",
+            1,
+        );
+    let tree = fixture_tree(
+        "lift-macrocapself",
+        &[
+            ("spec.toml", &spec_same()),
+            ("src/engine.rs", &engine),
+            ("src/user.rs", USER_L1),
+        ],
+    );
+    let before_engine = std::fs::read_to_string(tree.join("src/engine.rs")).expect("read");
+    let before_user = std::fs::read_to_string(tree.join("src/user.rs")).expect("read");
+    let cargo = fake_cargo("lift-macrocapself", &[String::new(), String::new()]);
+    let report = p11scope_regroup::lift::lift(
+        &tree.join("spec.toml"),
+        &tree,
+        &[],
+        &one_config(),
+        &cargo,
+        false,
+        None,
+    )
+    .expect("lift runs");
+    assert!(
+        report.ok,
+        "refused methods list, run stays ok: {}",
+        serde_json::to_string_pretty(&report.records).expect("json")
+    );
+    assert_not_liftable(&report, "sum", "mentions Self");
+    assert_eq!(
+        std::fs::read_to_string(tree.join("src/engine.rs")).expect("read"),
+        before_engine,
+        "engine.rs unchanged"
+    );
+    assert_eq!(
+        std::fs::read_to_string(tree.join("src/user.rs")).expect("read"),
+        before_user,
+        "user.rs unchanged"
+    );
+}
+
+#[test]
+fn lift_macropath_super_refuses() {
+    // `super` inside macro tokens is unmodelled expansion: refuse
+    // with the macro-path reason (no `self`/`Self`/`crate` here, so
+    // this pins the `super` arm specifically).
+    let engine = ENGINE_L1.replacen(
+        "        self.trace.ta + self.trace.tb",
+        "        let deep = probe!(super::limit::MAX);\n        self.trace.ta + self.trace.tb + deep",
+        1,
+    );
+    let tree = fixture_tree(
+        "lift-macropath-super",
+        &[
+            ("spec.toml", &spec_same()),
+            ("src/engine.rs", &engine),
+            ("src/user.rs", USER_L1),
+        ],
+    );
+    let before_engine = std::fs::read_to_string(tree.join("src/engine.rs")).expect("read");
+    let cargo = fake_cargo("lift-macropath-super", &[String::new(), String::new()]);
+    let report = p11scope_regroup::lift::lift(
+        &tree.join("spec.toml"),
+        &tree,
+        &[],
+        &one_config(),
+        &cargo,
+        false,
+        None,
+    )
+    .expect("lift runs");
+    assert!(report.ok, "refused methods list, run stays ok");
+    assert_not_liftable(&report, "sum", "super or crate path");
+    assert_eq!(
+        std::fs::read_to_string(tree.join("src/engine.rs")).expect("read"),
+        before_engine,
+        "engine.rs unchanged"
+    );
+}
+
+#[test]
+fn lift_macrostringself_refuses() {
+    // A macro may read string contents, so the word `self` inside a
+    // macro string still refuses (conservative, as before).
+    let engine = ENGINE_L1.replacen(
+        "        self.trace.ta + self.trace.tb",
+        "        let label = format!(\"self\");\n        let _ = label;\n        self.trace.ta + self.trace.tb",
+        1,
+    );
+    let tree = fixture_tree(
+        "lift-macrostringself",
+        &[
+            ("spec.toml", &spec_same()),
+            ("src/engine.rs", &engine),
+            ("src/user.rs", USER_L1),
+        ],
+    );
+    let cargo = fake_cargo("lift-macrostringself", &[String::new(), String::new()]);
+    let report = p11scope_regroup::lift::lift(
+        &tree.join("spec.toml"),
+        &tree,
+        &[],
+        &one_config(),
+        &cargo,
+        false,
+        None,
+    )
+    .expect("lift runs");
+    assert!(report.ok, "refused methods list, run stays ok");
+    assert_not_liftable(&report, "sum", "a macro mentions self");
+}
+
 #[test]
 fn lift_guard_update_ok() {
     // A string naming the lifted method rewrites through its row.

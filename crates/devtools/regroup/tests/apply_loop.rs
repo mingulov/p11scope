@@ -245,6 +245,162 @@ fn foreign_engine_diagnostic_refuses() {
 }
 
 #[test]
+fn apply_span_overlap_refuses() {
+    // Two site spans with intersecting ranges refuse before any
+    // validation; the tree is restored byte for byte.
+    let tree = fixture_tree(
+        "apply-overlap",
+        &[
+            ("spec.toml", &spec("src/engine/trace.rs")),
+            ("src/engine.rs", ENGINE_BASE),
+            ("src/engine/trace.rs", TRACE_BASE),
+            ("src/user.rs", USER_BASE),
+        ],
+    );
+    let before = std::fs::read_to_string(tree.join("src/user.rs")).expect("read");
+    let (start, end, line, col) = locate(USER_BASE, "ta", 0);
+    let call1 = format!(
+        "{}\n{}\n",
+        e0609("ta", "&Engine", "src/user.rs", USER_BASE, 0),
+        compiler_message(
+            Some("E0609"),
+            "error",
+            "no field `tb` on type `&Engine`",
+            vec![primary_span(
+                "src/user.rs",
+                start + 1,
+                end + 1,
+                line,
+                col + 1
+            )],
+        )
+    );
+    let cargo = fake_cargo("apply-overlap", &[call1]);
+    let report = p11scope_regroup::apply::apply(
+        &tree.join("spec.toml"),
+        &tree,
+        &[],
+        &one_config(),
+        &cargo,
+        false,
+        None,
+    )
+    .expect("apply runs");
+    assert!(!report.ok, "want refusal");
+    assert!(
+        report
+            .records
+            .iter()
+            .any(|record| record.kind == "span_overlap"),
+        "{}",
+        serde_json::to_string_pretty(&report.records).expect("json")
+    );
+    assert_eq!(
+        std::fs::read_to_string(tree.join("src/user.rs")).expect("read"),
+        before,
+        "user.rs restored"
+    );
+}
+
+#[test]
+fn apply_two_configs_second_fails_refuses() {
+    // Every configuration runs: a failure in the second refuses and
+    // restores, even when the first is clean.
+    let tree = fixture_tree(
+        "apply-two-configs-fail",
+        &[
+            ("spec.toml", &spec("src/engine/trace.rs")),
+            ("src/engine.rs", ENGINE_BASE),
+            ("src/engine/trace.rs", TRACE_BASE),
+            ("src/user.rs", USER_BASE),
+            (
+                "configs.toml",
+                "schema_version = 1\n\n[[config]]\nname = \"default\"\nargs = []\n\n[[config]]\nname = \"second\"\nargs = []\n",
+            ),
+        ],
+    );
+    let before = std::fs::read_to_string(tree.join("src/user.rs")).expect("read");
+    let call2 = format!(
+        "{}\n",
+        e0609("ta", "&other::Engine", "src/user.rs", USER_BASE, 0)
+    );
+    let cargo = fake_cargo("apply-two-configs-fail", &[String::new(), call2]);
+    let configs =
+        p11scope_regroup::configs::load(&tree.join("configs.toml")).expect("configs load");
+    let report = p11scope_regroup::apply::apply(
+        &tree.join("spec.toml"),
+        &tree,
+        &[],
+        &configs,
+        &cargo,
+        false,
+        None,
+    )
+    .expect("apply runs");
+    assert!(!report.ok, "want refusal");
+    assert!(
+        report
+            .records
+            .iter()
+            .any(|record| record.kind == "type_unmodelled"),
+        "{}",
+        serde_json::to_string_pretty(&report.records).expect("json")
+    );
+    assert_eq!(
+        std::fs::read_to_string(tree.join("src/user.rs")).expect("read"),
+        before,
+        "user.rs restored"
+    );
+}
+
+#[test]
+fn apply_two_configs_both_clean() {
+    // Two clean configurations yield two `config_clean` records.
+    let tree = fixture_tree(
+        "apply-two-configs-ok",
+        &[
+            ("spec.toml", &spec("src/engine/trace.rs")),
+            ("src/engine.rs", ENGINE_BASE),
+            ("src/engine/trace.rs", TRACE_BASE),
+            ("src/user.rs", USER_BASE),
+            (
+                "configs.toml",
+                "schema_version = 1\n\n[[config]]\nname = \"default\"\nargs = []\n\n[[config]]\nname = \"second\"\nargs = []\n",
+            ),
+        ],
+    );
+    let cargo = fake_cargo(
+        "apply-two-configs-ok",
+        &[String::new(), String::new()],
+    );
+    let configs =
+        p11scope_regroup::configs::load(&tree.join("configs.toml")).expect("configs load");
+    let report = p11scope_regroup::apply::apply(
+        &tree.join("spec.toml"),
+        &tree,
+        &[],
+        &configs,
+        &cargo,
+        false,
+        None,
+    )
+    .expect("apply runs");
+    assert!(
+        report.ok,
+        "want ok: {}",
+        serde_json::to_string_pretty(&report.records).expect("json")
+    );
+    assert_eq!(
+        report
+            .records
+            .iter()
+            .filter(|record| record.kind == "config_clean")
+            .count(),
+        2
+    );
+}
+
+#[test]
 fn second_engine_definition_refuses() {
     // A second `Engine` anywhere in the tree fails the uniqueness
     // proof before any edit: nothing is written at all.

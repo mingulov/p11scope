@@ -20,6 +20,15 @@ fn spec(owner: &str) -> String {
     spec_text("trace", "TraceState", owner, &["ta", "tb"])
 }
 
+fn spec_guard(owner: &str, file: &str, line: usize, action: &str) -> String {
+    format!(
+        "{}\n[[guard]]\nfile = \"{file}\"\nline = {line}\naction = \"{action}\"\n",
+        spec(owner)
+    )
+}
+
+const GUARD_USER: &str = "//! SPDX-License-Identifier: GPL-3.0-or-later\n//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>\nuse crate::engine::Engine;\npub fn probe(text: &str) -> bool {\n    text.contains(\"engine.ta\")\n}\n";
+
 fn spec_diag(owner: &str) -> String {
     spec_text_diag(
         "trace",
@@ -433,6 +442,186 @@ fn foreign_type_is_not_a_site() {
             .records
             .iter()
             .any(|record| record.kind == "type_unmodelled"),
+        "{}",
+        serde_json::to_string_pretty(&report.records).expect("json")
+    );
+}
+
+fn guard_tree(name: &str, user: &str, line: usize) -> std::path::PathBuf {
+    fixture_tree(
+        name,
+        &[
+            (
+                "spec.toml",
+                &spec_guard("src/engine/trace.rs", "src/user.rs", line, "update"),
+            ),
+            ("src/engine.rs", ENGINE_BASE),
+            ("src/engine/trace.rs", TRACE_BASE),
+            ("src/user.rs", user),
+        ],
+    )
+}
+
+fn tree_bytes(tree: &std::path::Path) -> Vec<(String, String)> {
+    ["spec.toml", "src/engine.rs", "src/engine/trace.rs", "src/user.rs"]
+        .iter()
+        .map(|rel| {
+            (
+                rel.to_string(),
+                std::fs::read_to_string(tree.join(rel)).expect("read"),
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn apply_guard_update_ok() {
+    let tree = guard_tree("apply-guard-ok", GUARD_USER, 5);
+    let cargo = fake_cargo("apply-guard-ok", &[String::new()]);
+    let report = p11scope_regroup::apply::apply(
+        &tree.join("spec.toml"),
+        &tree,
+        &[],
+        &one_config(),
+        &cargo,
+        false,
+        None,
+    )
+    .expect("apply runs");
+    assert!(
+        report.ok,
+        "want ok: {}",
+        serde_json::to_string_pretty(&report.records).expect("json")
+    );
+    let user = std::fs::read_to_string(tree.join("src/user.rs")).expect("read");
+    assert!(
+        user.contains("engine.trace.ta"),
+        "string rewritten: {user}"
+    );
+}
+
+#[test]
+fn apply_guard_stale_refuses() {
+    // Row points at a line with no moved path: stale, tree restored.
+    let tree = guard_tree("apply-guard-stale", GUARD_USER, 3);
+    let before = tree_bytes(&tree);
+    let cargo = fake_cargo("apply-guard-stale", &[String::new()]);
+    let report = p11scope_regroup::apply::apply(
+        &tree.join("spec.toml"),
+        &tree,
+        &[],
+        &one_config(),
+        &cargo,
+        false,
+        None,
+    )
+    .expect("apply runs");
+    assert!(!report.ok, "want refusal");
+    let detail = report
+        .records
+        .iter()
+        .find(|record| record.kind == "guard_row_stale")
+        .unwrap_or_else(|| {
+            panic!(
+                "{}",
+                serde_json::to_string_pretty(&report.records).expect("json")
+            )
+        })
+        .detail
+        .clone();
+    // Plan gates stale rows before update_guards runs.
+    assert!(
+        detail.contains("no string literal with a moved path here"),
+        "{detail}"
+    );
+    for (rel, content) in &before {
+        assert_eq!(
+            &std::fs::read_to_string(tree.join(rel)).expect("read"),
+            content,
+            "{rel}"
+        );
+    }
+}
+
+#[test]
+fn apply_guard_eof_refuses() {
+    let tree = guard_tree("apply-guard-eof", GUARD_USER, 99);
+    let cargo = fake_cargo("apply-guard-eof", &[String::new()]);
+    let report = p11scope_regroup::apply::apply(
+        &tree.join("spec.toml"),
+        &tree,
+        &[],
+        &one_config(),
+        &cargo,
+        false,
+        None,
+    )
+    .expect("apply runs");
+    assert!(!report.ok, "want refusal");
+    assert!(
+        report
+            .records
+            .iter()
+            .any(|record| record.kind == "guard_row_stale"),
+        "{}",
+        serde_json::to_string_pretty(&report.records).expect("json")
+    );
+}
+
+#[test]
+fn apply_guard_opaque_row_refuses_as_stale() {
+    // Plan sees no candidates on opaque lines, so the row is stale
+    // before update_guards runs; its opaque arm is defense in depth.
+    let opaque = "//! SPDX-License-Identifier: GPL-3.0-or-later\n//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>\nuse crate::engine::Engine;\npub fn probe(text: &str) -> bool {\n    /* engine.ta */ text.contains(\"x\")\n}\n";
+    let tree = guard_tree("apply-guard-opaque", opaque, 5);
+    let cargo = fake_cargo("apply-guard-opaque", &[String::new()]);
+    let report = p11scope_regroup::apply::apply(
+        &tree.join("spec.toml"),
+        &tree,
+        &[],
+        &one_config(),
+        &cargo,
+        false,
+        None,
+    )
+    .expect("apply runs");
+    assert!(!report.ok, "want refusal");
+    assert!(
+        report
+            .records
+            .iter()
+            .any(|record| record.kind == "guard_row_stale"),
+        "{}",
+        serde_json::to_string_pretty(&report.records).expect("json")
+    );
+}
+
+#[test]
+fn apply_guard_replay_ok() {
+    // The rewritten form is already there: skipped, still clean.
+    let done = GUARD_USER.replace("engine.ta", "engine.trace.ta");
+    let tree = guard_tree("apply-guard-replay", &done, 5);
+    let cargo = fake_cargo("apply-guard-replay", &[String::new()]);
+    let report = p11scope_regroup::apply::apply(
+        &tree.join("spec.toml"),
+        &tree,
+        &[],
+        &one_config(),
+        &cargo,
+        false,
+        None,
+    )
+    .expect("apply runs");
+    assert!(
+        report.ok,
+        "want ok: {}",
+        serde_json::to_string_pretty(&report.records).expect("json")
+    );
+    assert!(
+        report
+            .records
+            .iter()
+            .any(|record| record.kind == "guard_replay_skipped"),
         "{}",
         serde_json::to_string_pretty(&report.records).expect("json")
     );

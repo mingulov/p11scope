@@ -20,6 +20,15 @@ fn spec_same() -> String {
     spec_text("trace", "TraceState", "src/engine.rs", &["ta", "tb"])
 }
 
+fn spec_guard_same(line: usize) -> String {
+    format!(
+        "{}\n[[guard]]\nfile = \"src/user.rs\"\nline = {line}\naction = \"update\"\n",
+        spec_same()
+    )
+}
+
+const GUARD_USER_L1: &str = "//! SPDX-License-Identifier: GPL-3.0-or-later\n//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>\nuse crate::engine::Engine;\npub fn run(engine: &Engine) -> u32 {\n    engine.sum()\n}\npub fn probe(text: &str) -> bool {\n    text.contains(\"engine.sum\")\n}\n";
+
 fn spec_same_diag() -> String {
     spec_text_diag(
         "trace",
@@ -84,6 +93,145 @@ fn lift_moves_and_fixes_callers() {
     assert!(!engine.contains("self.trace.ta"), "{engine}");
     let user = std::fs::read_to_string(tree.join("src/user.rs")).expect("user");
     assert!(user.contains("engine.trace.sum()"), "{user}");
+}
+
+#[test]
+fn lift_guard_update_ok() {
+    // A string naming the lifted method rewrites through its row.
+    let tree = fixture_tree(
+        "lift-guard-ok",
+        &[
+            ("spec.toml", &spec_guard_same(8)),
+            ("src/engine.rs", ENGINE_L1),
+            ("src/user.rs", GUARD_USER_L1),
+        ],
+    );
+    let (start, end, line, col) = locate(GUARD_USER_L1, "sum", 0);
+    let call1 = format!(
+        "{}\n",
+        compiler_message(
+            Some("E0599"),
+            "error",
+            "no method named `sum` found for struct `Engine` in the current scope",
+            vec![primary_span("src/user.rs", start, end, line, col)],
+        )
+    );
+    let cargo = fake_cargo("lift-guard-ok", &[call1, String::new()]);
+    let report = p11scope_regroup::lift::lift(
+        &tree.join("spec.toml"),
+        &tree,
+        &[],
+        &one_config(),
+        &cargo,
+        false,
+        None,
+    )
+    .expect("lift runs");
+    assert!(
+        report.ok,
+        "want ok: {}",
+        serde_json::to_string_pretty(&report.records).expect("json")
+    );
+    let user = std::fs::read_to_string(tree.join("src/user.rs")).expect("read");
+    assert!(user.contains("engine.trace.sum()"), "{user}");
+    assert!(user.contains("\"engine.trace.sum\""), "{user}");
+}
+
+#[test]
+fn lift_guard_uncovered_refuses() {
+    // A string naming the lifted method with no row refuses, and the
+    // moves roll back byte for byte.
+    let tree = fixture_tree(
+        "lift-guard-uncovered",
+        &[
+            ("spec.toml", &spec_same()),
+            ("src/engine.rs", ENGINE_L1),
+            ("src/user.rs", GUARD_USER_L1),
+        ],
+    );
+    let before = std::fs::read_to_string(tree.join("src/engine.rs")).expect("read");
+    let (start, end, line, col) = locate(GUARD_USER_L1, "sum", 0);
+    let call1 = format!(
+        "{}\n",
+        compiler_message(
+            Some("E0599"),
+            "error",
+            "no method named `sum` found for struct `Engine` in the current scope",
+            vec![primary_span("src/user.rs", start, end, line, col)],
+        )
+    );
+    let cargo = fake_cargo("lift-guard-uncovered", &[call1, String::new()]);
+    let report = p11scope_regroup::lift::lift(
+        &tree.join("spec.toml"),
+        &tree,
+        &[],
+        &one_config(),
+        &cargo,
+        false,
+        None,
+    )
+    .expect("lift runs");
+    assert!(!report.ok, "want refusal");
+    assert!(
+        report
+            .records
+            .iter()
+            .any(|record| record.kind == "guard_uncovered"),
+        "{}",
+        serde_json::to_string_pretty(&report.records).expect("json")
+    );
+    assert_eq!(
+        std::fs::read_to_string(tree.join("src/engine.rs")).expect("read"),
+        before,
+        "engine.rs restored"
+    );
+}
+
+#[test]
+fn lift_guard_replay_ok() {
+    let done = GUARD_USER_L1.replace("engine.sum\"", "engine.trace.sum\"");
+    let tree = fixture_tree(
+        "lift-guard-replay",
+        &[
+            ("spec.toml", &spec_guard_same(8)),
+            ("src/engine.rs", ENGINE_L1),
+            ("src/user.rs", &done),
+        ],
+    );
+    let (start, end, line, col) = locate(&done, "sum", 0);
+    let call1 = format!(
+        "{}\n",
+        compiler_message(
+            Some("E0599"),
+            "error",
+            "no method named `sum` found for struct `Engine` in the current scope",
+            vec![primary_span("src/user.rs", start, end, line, col)],
+        )
+    );
+    let cargo = fake_cargo("lift-guard-replay", &[call1, String::new()]);
+    let report = p11scope_regroup::lift::lift(
+        &tree.join("spec.toml"),
+        &tree,
+        &[],
+        &one_config(),
+        &cargo,
+        false,
+        None,
+    )
+    .expect("lift runs");
+    assert!(
+        report.ok,
+        "want ok: {}",
+        serde_json::to_string_pretty(&report.records).expect("json")
+    );
+    assert!(
+        report
+            .records
+            .iter()
+            .any(|record| record.kind == "guard_replay_skipped"),
+        "{}",
+        serde_json::to_string_pretty(&report.records).expect("json")
+    );
 }
 
 #[test]

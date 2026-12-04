@@ -305,11 +305,14 @@ pub enum LineCheck {
 
 /// Check that `head` equals `base` plus insertions of `.component`
 /// before member names from `table`, in code only. Strings, chars and
-/// line comments must be byte-equal. A greedy walk fails when the
-/// component name prefixes the field name (`.trace` vs `.trace_seeds`
-/// share bytes), so this strips every code `.component.name` on both
-/// sides and compares: the stripped texts and masks must be equal and
-/// the head must strip strictly more.
+/// line comments must be byte-equal. Comparison is a directional
+/// positional zipper, never a net count: identical bytes pair
+/// exactly; at a base `.name` (moved name, code, word boundary) the
+/// head may carry exactly one `.component` insertion for a component
+/// owning that name; anything else is a mismatch. Pre-existing
+/// `.component.name` pairs byte-for-byte on both sides and can never
+/// offset a removal, and there is no delete/replace move: a removed
+/// insertion with compensating insertions elsewhere cannot verify.
 pub fn check_line_pair(base: &str, head: &str, table: &InsertTable) -> LineCheck {
     if base == head {
         return LineCheck::Equal;
@@ -322,73 +325,157 @@ pub fn check_line_pair(base: &str, head: &str, table: &InsertTable) -> LineCheck
     if string_spans(base).is_none() || string_spans(head).is_none() {
         return LineCheck::Opaque;
     }
-    let (stripped_base, count_base) = strip_line_insertions(base, &base_mask, table);
-    let (stripped_head, count_head) = strip_line_insertions(head, &head_mask, table);
-    if stripped_base != stripped_head {
-        return LineCheck::Mismatch;
+    zip_insertions(
+        base.as_bytes(),
+        head.as_bytes(),
+        &base_mask,
+        &head_mask,
+        table,
+    )
+}
+
+/// Pair `base` with `head` byte by byte: `Insertions(n)` for `n`
+/// fresh `.component` segments on the head side, `Mismatch` on any
+/// other difference. Both masks must mark code at an insertion;
+/// all other bytes must be identical.
+fn zip_insertions(
+    base: &[u8],
+    head: &[u8],
+    base_mask: &[bool],
+    head_mask: &[bool],
+    table: &InsertTable,
+) -> LineCheck {
+    let mut insertions = 0usize;
+    let mut skipped_dots = BTreeSet::new();
+    let mut i = 0;
+    let mut j = 0;
+    while i < base.len() || j < head.len() {
+        if i < base.len() && j < head.len() && base[i] == head[j] {
+            i += 1;
+            j += 1;
+            continue;
+        }
+        // At a difference the only legal move is a head-side
+        // `.component` insertion before a base `.name` the component
+        // owns, at most once per dot (a doubled insertion is a
+        // re-application bug, never an honest edit). Anything else
+        // (including running out on one side) is a mismatch: no
+        // delete, no replace.
+        let Some((dot, resume)) = try_skip_insertion(
+            base, head, base_mask, head_mask, table, &skipped_dots, i, j,
+        ) else {
+            return LineCheck::Mismatch;
+        };
+        skipped_dots.insert(dot);
+        j = resume;
+        insertions += 1;
     }
-    let (mask_base, _) = classify_line(&stripped_base);
-    let (mask_head, _) = classify_line(&stripped_head);
-    if mask_base != mask_head {
-        return LineCheck::Mismatch;
-    }
-    if count_head > count_base {
-        LineCheck::Insertions(count_head - count_base)
-    } else {
+    if insertions == 0 {
+        // Unreachable: identical lines return Equal above, and every
+        // other path either mismatches or skips. Kept so a future
+        // caller cannot mistake a vacuous pass for proof.
         LineCheck::Mismatch
+    } else {
+        LineCheck::Insertions(insertions)
     }
 }
 
-/// Remove every code `.component.name` (for `table`) from `line`,
-/// keeping `.name`. Left-to-right, non-overlapping, longest component
-/// first. Returns the stripped line and the removal count.
-fn strip_line_insertions(line: &str, mask: &[bool], table: &InsertTable) -> (String, usize) {
-    let mut comps: Vec<(&str, &BTreeSet<&str>)> =
-        table.map.iter().map(|(name, set)| (*name, set)).collect();
-    comps.sort_by_key(|(name, _)| std::cmp::Reverse(name.len()));
-    let bytes = line.as_bytes();
-    let mut out: Vec<u8> = Vec::with_capacity(bytes.len());
-    let mut count = 0usize;
-    let mut i = 0;
-    while i < bytes.len() {
-        let mut done = false;
-        if mask[i] && bytes[i] == b'.' {
-            for (comp, names) in &comps {
-                let segment = format!(".{comp}.");
-                if !bytes[i..].starts_with(segment.as_bytes()) {
-                    continue;
+/// New head offset after skipping one `.component` insertion, or
+/// `None`. Eager pairing may have consumed a shared `.name` prefix
+/// (`.ta` vs `.trace` share `.t`), so anchor backward: find the dot
+/// starting the base dotted name, read the full name, and require
+/// the head to carry `.{comp}.` plus that same name from the
+/// corresponding position, all code, with word boundaries. At most
+/// one insertion per site: after skipping, pairing resumes inside
+/// the shared name.
+fn try_skip_insertion(
+    base: &[u8],
+    head: &[u8],
+    base_mask: &[bool],
+    head_mask: &[bool],
+    table: &InsertTable,
+    skipped_dots: &BTreeSet<usize>,
+    i: usize,
+    j: usize,
+) -> Option<(usize, usize)> {
+    // Back to the dot starting this dotted name: base[dot] must
+    // be `.` with only ident bytes between it and i (at most the
+    // current position; never across a non-ident byte).
+    let mut dot = i;
+    loop {
+        match base.get(dot) {
+            Some(&b'.') => break,
+            Some(&byte) if is_ident_char(byte) => {
+                if dot == 0 {
+                    return None;
                 }
-                // Every byte of the segment must be code.
-                if !(i..i + segment.len()).all(|at| mask[at]) {
-                    continue;
-                }
-                for name in names.iter() {
-                    if bytes[i + segment.len()..].starts_with(name.as_bytes())
-                        && bytes
-                            .get(i + segment.len() + name.len())
-                            .is_none_or(|byte| !is_ident_char(*byte))
-                    {
-                        out.push(b'.');
-                        i += segment.len();
-                        count += 1;
-                        done = true;
-                        break;
-                    }
-                }
-                if done {
-                    break;
-                }
+                dot -= 1;
             }
-        }
-        if !done {
-            out.push(bytes[i]);
-            i += 1;
+            _ => return None,
         }
     }
-    (
-        String::from_utf8(out).unwrap_or_else(|_| line.to_string()),
-        count,
-    )
+    if !base_mask.get(dot).copied().unwrap_or(false) {
+        return None;
+    }
+    // Full base name, code, word boundary.
+    let mut end = dot + 1;
+    while end < base.len() && is_ident_char(base[end]) {
+        end += 1;
+    }
+    if end == dot + 1 {
+        return None;
+    }
+    if !base_mask[dot + 1..end].iter().all(|masked| *masked) {
+        return None;
+    }
+    if base.get(end).is_some_and(|byte| is_ident_char(*byte)) {
+        return None;
+    }
+    let name = &base[dot + 1..end];
+    // One insertion per dot: a second `.component` at the same
+    // site is a re-application bug, never an honest edit.
+    if skipped_dots.contains(&dot) {
+        return None;
+    }
+    // Corresponding head position: the consumed suffix must match
+    // (it paired byte-for-byte to get here).
+    let consumed = i - dot;
+    let head_dot = j.checked_sub(consumed)?;
+    if head.get(head_dot..j) != base.get(dot..i) {
+        return None;
+    }
+    for (comp, names) in &table.map {
+        if !names.iter().any(|owned| owned.as_bytes() == name) {
+            continue;
+        }
+        let segment = format!(".{comp}.");
+        let after = head_dot + segment.len();
+        if !head.get(head_dot..).is_some_and(|tail| tail.starts_with(segment.as_bytes())) {
+            continue;
+        }
+        if !head_mask
+            .get(head_dot..after)
+            .is_some_and(|span| span.iter().all(|masked| *masked))
+        {
+            continue;
+        }
+        if head.get(after..after + name.len()) != Some(name) {
+            continue;
+        }
+        let head_end = after + name.len();
+        if !head_mask
+            .get(after..head_end)
+            .is_some_and(|span| span.iter().all(|masked| *masked))
+        {
+            continue;
+        }
+        if head.get(head_end).is_some_and(|byte| is_ident_char(*byte)) {
+            continue;
+        }
+        // Resume pairing inside the shared name, at base's offset.
+        return Some((dot, after + (i - (dot + 1))));
+    }
+    None
 }
 
 /// Insert `component.` at `offsets` (byte offsets, span starts) in `text`.
@@ -878,6 +965,59 @@ mod tests {
             ),
             LineCheck::Mismatch
         );
+    }
+
+    #[test]
+    fn line_pair_zipper() {
+        let table = InsertTable::new(&[("trace", &["ta", "tb"])]);
+        // Honest insertions, counted positionally.
+        for (base, head, count) in [
+            ("    engine.ta", "    engine.trace.ta", 1),
+            ("    x.ta", "    x.trace.ta", 1),
+            (
+                "    a.ta + b.tb",
+                "    a.trace.ta + b.trace.tb",
+                2,
+            ),
+            (
+                "    a.trace.ta + b.tb",
+                "    a.trace.ta + b.trace.tb",
+                1,
+            ),
+        ] {
+            assert_eq!(
+                check_line_pair(base, head, &table),
+                LineCheck::Insertions(count),
+                "{base:?} -> {head:?}"
+            );
+        }
+        // Anything else mismatches: removals (even offset by fresh
+        // insertions on the same line), doubles, wrong components,
+        // name swaps, boundary overruns, string rewrites, extra
+        // tokens, reorderings.
+        for (base, head) in [
+            (
+                "    other.trace.ta + engine.ta + engine.tb",
+                "    other.ta + engine.trace.ta + engine.trace.tb",
+            ),
+            ("    engine.trace.ta", "    engine.ta"),
+            ("    engine.ta", "    engine.trace.trace.ta"),
+            ("    engine.ta", "    engine.loader.ta"),
+            ("    engine.ta", "    engine.trace.tb"),
+            ("    engine.tap", "    engine.trace.tap"),
+            (
+                "    note(\"engine.ta\")",
+                "    note(\"engine.trace.ta\")",
+            ),
+            ("    a.ta", "    a.ta + 1"),
+            ("    a.ta + b.tb", "    b.tb + a.ta"),
+        ] {
+            assert_eq!(
+                check_line_pair(base, head, &table),
+                LineCheck::Mismatch,
+                "{base:?} -> {head:?}"
+            );
+        }
     }
 
     #[test]

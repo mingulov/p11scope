@@ -17,8 +17,12 @@
 # calls globally (no other type defines these names), their qualified
 # `Engine::name` uses, and every bare-word mention (comments, doc
 # references and string literals included); fields match by word.
-# `src/discovery/view_ids.rs` and `src/discovery/view_ids/` are
-# excluded: the new module is the replacement, not a switch caller.
+# `src/discovery/view_ids.rs` is excluded: the new module is the
+# replacement, not a switch caller. Nothing else is excluded — in
+# particular `src/discovery/view_ids/differential.rs` is a live test
+# caller of the old methods and fields, and its rows are in the list.
+# Never re-add a directory-wide exclusion here: it would silently drop
+# future test callers of the old owner.
 #
 # Recall bias (documented, review at switch): doc-comment and string
 # mentions count as uses (for example the plan-text guard that names
@@ -33,7 +37,6 @@ cd "$ROOT"
 
 MIRRORS="src/discovery/view_ids/MIRRORS.toml"
 VIEW_IDS="src/discovery/view_ids.rs"
-VIEW_IDS_DIR="src/discovery/view_ids/*"
 PATTERNS="*.rs"
 
 OLD_FILE="src/discovery/engine.rs"
@@ -85,18 +88,18 @@ while IFS='|' read -r old_file item; do
     [[ -n "$old_file" && -n "$item" ]] || continue
     name="${item##*::}"
     # Qualified uses, anywhere.
-    emit_matches "$item" "U" -F -- "$item" -- "$PATTERNS" ":!$VIEW_IDS" ":!$VIEW_IDS_DIR" >>"$out" || true
+    emit_matches "$item" "U" -F -- "$item" -- "$PATTERNS" ":!$VIEW_IDS" >>"$out" || true
     # Method calls, anywhere (no other type defines these names).
-    emit_matches "$item" "U" -E -- "\\.${name}\\(" -- "$PATTERNS" ":!$VIEW_IDS" ":!$VIEW_IDS_DIR" >>"$out" || true
+    emit_matches "$item" "U" -E -- "\\.${name}\\(" -- "$PATTERNS" ":!$VIEW_IDS" >>"$out" || true
     # Bare-word mentions (comments, doc references, string literals).
-    emit_matches "$item" "" -w -- "$name" -- "$PATTERNS" ":!$VIEW_IDS" ":!$VIEW_IDS_DIR" >>"$out" || true
+    emit_matches "$item" "" -w -- "$name" -- "$PATTERNS" ":!$VIEW_IDS" >>"$out" || true
     # Declarations in the old file.
     emit_matches "$item" "D" -E -- "fn ${name}\\(" -- "$old_file" >>"$out" || true
 done <<<"$pairs"
 
 for field in $FIELDS; do
     # Bare-word hits; `name:` lines tag as declarations.
-    emit_matches "Engine::${field}" "" -w -- "$field" -- "$PATTERNS" ":!$VIEW_IDS" ":!$VIEW_IDS_DIR" >>"$out" || true
+    emit_matches "Engine::${field}" "" -w -- "$field" -- "$PATTERNS" ":!$VIEW_IDS" >>"$out" || true
     # The struct declaration line, in case the word sweep missed it.
     emit_matches "Engine::${field}" "D" -E -- "^[[:space:]]+${field}:" -- "$OLD_FILE" >>"$out" || true
 done

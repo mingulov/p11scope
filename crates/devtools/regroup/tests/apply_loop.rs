@@ -204,7 +204,7 @@ fn foreign_engine_diagnostic_refuses() {
             ("src/user.rs", USER_BASE),
         ],
     );
-    let before = std::fs::read_to_string(tree.join("src/user.rs")).expect("read");
+    let before = tree_bytes(&tree);
     let call1 = format!(
         "{}\n",
         e0609("ta", "&other::Engine", "src/user.rs", USER_BASE, 0)
@@ -237,11 +237,13 @@ fn foreign_engine_diagnostic_refuses() {
         detail.contains("other::Engine"),
         "detail names the observed text: {detail}"
     );
-    assert_eq!(
-        std::fs::read_to_string(tree.join("src/user.rs")).expect("read"),
-        before,
-        "user.rs restored"
-    );
+    for (rel, content) in &before {
+        assert_eq!(
+            &std::fs::read_to_string(tree.join(rel)).expect("read"),
+            content,
+            "{rel} restored"
+        );
+    }
 }
 
 #[test]
@@ -257,7 +259,7 @@ fn apply_span_overlap_refuses() {
             ("src/user.rs", USER_BASE),
         ],
     );
-    let before = std::fs::read_to_string(tree.join("src/user.rs")).expect("read");
+    let before = tree_bytes(&tree);
     let (start, end, line, col) = locate(USER_BASE, "ta", 0);
     let call1 = format!(
         "{}\n{}\n",
@@ -295,11 +297,13 @@ fn apply_span_overlap_refuses() {
         "{}",
         serde_json::to_string_pretty(&report.records).expect("json")
     );
-    assert_eq!(
-        std::fs::read_to_string(tree.join("src/user.rs")).expect("read"),
-        before,
-        "user.rs restored"
-    );
+    for (rel, content) in &before {
+        assert_eq!(
+            &std::fs::read_to_string(tree.join(rel)).expect("read"),
+            content,
+            "{rel} restored"
+        );
+    }
 }
 
 #[test]
@@ -319,7 +323,7 @@ fn apply_two_configs_second_fails_refuses() {
             ),
         ],
     );
-    let before = std::fs::read_to_string(tree.join("src/user.rs")).expect("read");
+    let before = tree_bytes(&tree);
     let call2 = format!(
         "{}\n",
         e0609("ta", "&other::Engine", "src/user.rs", USER_BASE, 0)
@@ -346,11 +350,13 @@ fn apply_two_configs_second_fails_refuses() {
         "{}",
         serde_json::to_string_pretty(&report.records).expect("json")
     );
-    assert_eq!(
-        std::fs::read_to_string(tree.join("src/user.rs")).expect("read"),
-        before,
-        "user.rs restored"
-    );
+    for (rel, content) in &before {
+        assert_eq!(
+            &std::fs::read_to_string(tree.join(rel)).expect("read"),
+            content,
+            "{rel} restored"
+        );
+    }
 }
 
 #[test]
@@ -413,7 +419,7 @@ fn apply_stale_span_text_refuses() {
             ("src/user.rs", USER_BASE),
         ],
     );
-    let before = std::fs::read_to_string(tree.join("src/user.rs")).expect("read");
+    let before = tree_bytes(&tree);
     // Point the `ta` diagnostic at the `tb` bytes.
     let (start, end, line, col) = locate(USER_BASE, "tb", 0);
     let call1 = format!(
@@ -445,11 +451,13 @@ fn apply_stale_span_text_refuses() {
         "{}",
         serde_json::to_string_pretty(&report.records).expect("json")
     );
-    assert_eq!(
-        std::fs::read_to_string(tree.join("src/user.rs")).expect("read"),
-        before,
-        "user.rs restored"
-    );
+    for (rel, content) in &before {
+        assert_eq!(
+            &std::fs::read_to_string(tree.join(rel)).expect("read"),
+            content,
+            "{rel} restored"
+        );
+    }
 }
 
 #[test]
@@ -465,7 +473,7 @@ fn apply_span_not_member_refuses() {
             ("src/user.rs", user),
         ],
     );
-    let before = std::fs::read_to_string(tree.join("src/user.rs")).expect("read");
+    let before = tree_bytes(&tree);
     // Point at the second `ta` of `tata` (preceded by `t`).
     let (start, end, line, col) = locate(user, "tata", 0);
     let call1 = format!(
@@ -497,11 +505,13 @@ fn apply_span_not_member_refuses() {
         "{}",
         serde_json::to_string_pretty(&report.records).expect("json")
     );
-    assert_eq!(
-        std::fs::read_to_string(tree.join("src/user.rs")).expect("read"),
-        before,
-        "user.rs restored"
-    );
+    for (rel, content) in &before {
+        assert_eq!(
+            &std::fs::read_to_string(tree.join(rel)).expect("read"),
+            content,
+            "{rel} restored"
+        );
+    }
 }
 
 #[test]

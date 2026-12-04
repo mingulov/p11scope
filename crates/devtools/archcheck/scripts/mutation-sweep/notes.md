@@ -95,6 +95,16 @@ Representative groups:
   nested declarations do not link (probed). Dead by context; the
   fragment-nested gap is a known limitation (expansion context
   vs probe model), not pinned.
+- `first_content_offset` trivia skip (`ra_tree.rs`): for real
+  files the fragment-search fallback finds the same definition
+  (verified by survival on module-line tests); for expansions,
+  offset 0 maps to the call site anyway (verified by survival on
+  the macro-module test). Unobservable in every shape; kept as
+  the documented anchoring rule.
+- `join_key` empty-dir arm (`excerpt.rs`): joining fires only for
+  fragment-source probes (loaded files take the parent path
+  directly), and fragment-nested declarations do not link, so no
+  home set distinguishes the leading slash. Dead by context.
 - `real_file_id` macro guard (`ra_tree.rs`): subsumed by
   `HirFileId::file_id()`, which returns `None` for macro files by
   construction (verified in `ra_ap_hir_expand` sources).

@@ -647,11 +647,12 @@ fn stage_syntax_error_is_typed() {
 
 #[test]
 fn stage_multiline_top_level_fixup_positions() {
-    // A top-level basename rescue below the first line needs exact
-    // line starts: the fixup lands on the declaration, and the
-    // rescued file links (no aliases involved at top level).
+    // A top-level basename rescue below the first item needs exact
+    // line starts: the fixup lands on the declaration itself (a
+    // misplaced attribute would attach to the item above and the
+    // rescue would fail), and the rescued file links.
     let homes = homes_of(&[
-        ("parent.rs", "// overview\n// more context\nmod child;\n"),
+        ("parent.rs", "pub fn top() -> u32 {\n    1\n}\nmod child;\n"),
         ("sub/child.rs", "pub fn f() -> u32 {\n    1\n}\n"),
     ]);
     assert_eq!(

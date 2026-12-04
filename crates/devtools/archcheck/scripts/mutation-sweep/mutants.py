@@ -173,20 +173,13 @@ MUTANTS = [
             }""",
          replace="            syn::UseTree::Group(_) => {}",
          note="grouped renames recurse into every branch"),
-    dict(id="T27", file="src/ra_tree.rs", target="ra_cases",
-         selector="ra_macro_module_in_fragment_has_no_site",
-         find="""if !kind.is_trivia() {
-                return true;
-            }""",
-         replace="",
-         note="first non-trivia token anchors the definition line"),
     dict(id="T28", file="src/ra_tree.rs", target="stage",
          selector="stage_empty_file_homes",
          find="if !paths.iter().any(|known| known == path) {",
          replace="if paths.iter().any(|known| known == path) {",
          note="one entry per distinct module path"),
     dict(id="T29", file="src/ra_tree.rs", target="stage",
-         selector="stage_flat_declaration_links",
+         selector="stage_nested_declaration_links",
          find="            Some(display_path) => display.insert(id, display_path.clone()),",
          replace="            Some(display_path) => display.insert(id, PathBuf::from(&file.path)),",
          note="staged aliases display as the file they stand in for"),
@@ -547,7 +540,7 @@ MUTANTS = [
          replace='while rest.first().is_some_and(|first| first != "super") {',
          note="leading super run climbs one module each"),
     dict(id="B13", file="src/api.rs", target="ra_cases",
-         selector="ra_glob_reexports_expand",
+         selector="ra_unresolved_glob_refuses",
          find="_ => (module, segments),",
          replace="_ => (module, &segments[..0]),",
          note="plain paths resolve from the importing module"),
@@ -1119,15 +1112,6 @@ MUTANTS = [
          find='value.split(\'/\').any(|segment| segment == "..")',
          replace='value.split(\'/\').all(|segment| segment == "..")',
          note="backout detection is whole-segment .. only"),
-    dict(id="X38", file="src/excerpt.rs", target="stage",
-         selector="stage_flat_declaration_links",
-         find="""    if dir.is_empty() {
-        segment.to_owned()
-    } else {
-        format!("{dir}/{segment}")
-    }""",
-         replace='    format!("{dir}/{segment}")',
-         note="no leading slash at the top"),
     dict(id="X39", file="src/excerpt.rs", target="stage",
          selector="stage_nested_declaration_links",
          find='if path_loaded || matches!(stem_of(key), "mod" | "lib" | "main") {',
@@ -1564,8 +1548,8 @@ MUTANTS = [
                         }""",
          replace="",
          note="narrow-list leniency on the unresolved-call arm"),
-    dict(id="T42", file="src/ra_tree.rs", target="moves",
-         selector="moves_accepts_absolute_file_entries",
+    dict(id="T42", file="src/ra_tree.rs", target="lib",
+         selector="ra_tree::tests::display_key_keeps_parent_segments",
          find="""            std::path::Component::CurDir
             | std::path::Component::RootDir
             | std::path::Component::Prefix(_) => None,""",

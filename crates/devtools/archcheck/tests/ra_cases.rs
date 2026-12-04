@@ -1025,6 +1025,19 @@ fn ra_nonmodule_intermediate_glob_refuses() {
 }
 
 #[test]
+fn ra_relative_glob_resolves_from_importing_module() {
+    // A plain-path glob resolves from the importing module: root
+    // names stay out.
+    let root = stage_fixture("ra_glob_relative");
+    let items = api::public_items(&root).unwrap();
+    assert_eq!(
+        paths(&items),
+        vec!["mid", "mid::deep", "mid::inner", "mid::inner::deep"],
+        "unexpected API inventory: {items:?}"
+    );
+}
+
+#[test]
 fn ra_self_glob_expands_importing_module() {
     // `use self::*` resolves from the importing module: root names
     // stay out, and the declaration shadows the glob row.

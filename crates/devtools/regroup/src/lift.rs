@@ -347,7 +347,16 @@ pub enum Receiver {
 /// are excluded (moving them would change trait resolution), as are
 /// files defining their own `Engine` (fixtures with a local struct;
 /// only the target file's struct counts).
-fn collect_engine_methods(
+/// True when the file defines its own type named `name` (any of
+/// the identity-scan kinds): `impl Name` blocks there belong to a
+/// foreign type, never to the target.
+pub(crate) fn defines_local_type(file: &syn::File, name: &str) -> bool {
+    file.items
+        .iter()
+        .any(|item| crate::files::type_item_kind(item).is_some_and(|(ident, _)| ident == name))
+}
+
+pub(crate) fn collect_engine_methods(
     tree: &Path,
     spec: &Spec,
 ) -> Result<(Vec<EngineMethod>, BTreeSet<String>), RegroupError> {
@@ -363,14 +372,7 @@ fn collect_engine_methods(
         };
         syn::visit::visit_file(&mut ufcs_probe, &file);
         ufcs.extend(ufcs_probe.names);
-        if rel != spec.target.file
-            && file.items.iter().any(|item| match item {
-                syn::Item::Struct(item) => item.ident == spec.target.name.as_str(),
-                syn::Item::Enum(item) => item.ident == spec.target.name.as_str(),
-                syn::Item::Union(item) => item.ident == spec.target.name.as_str(),
-                _ => false,
-            })
-        {
+        if rel != spec.target.file && defines_local_type(&file, &spec.target.name) {
             continue;
         }
         let lines: Vec<&str> = text.lines().collect();
@@ -627,6 +629,148 @@ pub struct Analysis {
     pub refused: Vec<Refused>,
 }
 
+/// Why a method's shape alone disqualifies it, independent of
+/// components. Shared by forward lift and the verifier: both must
+/// agree on every shape, so the check lives here once.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ShapeRefusal {
+    /// Receiver is not `&self` or `&mut self`.
+    Receiver,
+    /// Visible outside its module.
+    Visibility,
+    /// Named through an `Engine::` path somewhere.
+    Ufcs,
+    /// Mentions `Self` (retyping on move).
+    SelfTy,
+    /// A macro mentions `self` (unmodelled).
+    MacroSelf,
+    /// Bare or otherwise unmodelled `self` use.
+    BareOther,
+}
+
+impl ShapeRefusal {
+    /// Stable reason text, shared by both callers.
+    pub(crate) fn reason(self) -> &'static str {
+        match self {
+            ShapeRefusal::Receiver => "receiver is not &self or &mut self",
+            ShapeRefusal::Visibility => {
+                "visible outside its module (external callers cannot traverse the private field)"
+            }
+            ShapeRefusal::Ufcs => {
+                "called through an `Engine::` path somewhere (UFCS sites are not rewritten)"
+            }
+            ShapeRefusal::SelfTy => "mentions Self",
+            ShapeRefusal::MacroSelf => "a macro mentions self",
+            ShapeRefusal::BareOther => "unmodelled self use",
+        }
+    }
+}
+
+/// The shape gate every liftable method passes, forward and verify
+/// alike. Order matches the historical refusal precedence.
+pub(crate) fn check_method_shapes(
+    method: &EngineMethod,
+    ufcs: &BTreeSet<String>,
+) -> Result<(), ShapeRefusal> {
+    if method.receiver == Receiver::Other {
+        return Err(ShapeRefusal::Receiver);
+    }
+    if !method.private {
+        return Err(ShapeRefusal::Visibility);
+    }
+    if ufcs.contains(&method.name) {
+        return Err(ShapeRefusal::Ufcs);
+    }
+    if method.mentions_self_ty {
+        return Err(ShapeRefusal::SelfTy);
+    }
+    if method.macro_self {
+        return Err(ShapeRefusal::MacroSelf);
+    }
+    if method.self_other {
+        return Err(ShapeRefusal::BareOther);
+    }
+    Ok(())
+}
+
+/// Why a method's component uses disqualify it. Shared like
+/// [`ShapeRefusal`]: the probe records first segments after `self`,
+/// which are component names on post-apply trees and direct field
+/// names on pre-apply trees; both map onto owning components here.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum CompUseError {
+    /// No `self` use at all.
+    None,
+    /// More than one owning component (or a mix with unknown uses).
+    Several,
+    /// The single use names no selected component.
+    NonComponent(String),
+}
+
+impl CompUseError {
+    /// Stable reason text, shared by both callers.
+    pub(crate) fn reason(&self) -> String {
+        match self {
+            CompUseError::None => "uses no component field".to_string(),
+            CompUseError::Several => "uses several components".to_string(),
+            CompUseError::NonComponent(use_) => format!("uses non-component `{use_}`"),
+        }
+    }
+}
+
+/// Resolve first-segment uses onto exactly one selected component
+/// field: a use is a component name itself or one of its fields.
+/// Anything else fails closed with the historical reasons.
+pub(crate) fn resolve_comp_uses(
+    uses: &BTreeSet<String>,
+    selected: &[&ComponentSpec],
+) -> Result<String, CompUseError> {
+    if uses.is_empty() {
+        return Err(CompUseError::None);
+    }
+    let owner_of = |use_: &str| {
+        selected.iter().find_map(|comp| {
+            if comp.field == use_ || comp.fields.iter().any(|field| field == use_) {
+                Some(comp.field.clone())
+            } else {
+                None
+            }
+        })
+    };
+    let mut mapped = BTreeSet::new();
+    let mut unknowns = BTreeSet::new();
+    for use_ in uses {
+        match owner_of(use_) {
+            Some(comp) => {
+                mapped.insert(comp);
+            }
+            None => {
+                unknowns.insert(use_.clone());
+            }
+        }
+    }
+    if uses.len() > 1 && (mapped.len() > 1 || !unknowns.is_empty()) {
+        return Err(CompUseError::Several);
+    }
+    if let Some(use_) = unknowns.into_iter().next() {
+        return Err(CompUseError::NonComponent(use_));
+    }
+    mapped.into_iter().next().ok_or(CompUseError::None)
+}
+
+/// First self-call outside `allowed`, if any. Shared membership
+/// test: forward passes the union of qualified names per fixpoint
+/// round, verify passes the same-component moved names.
+pub(crate) fn calls_outside<'a>(
+    calls: &'a BTreeSet<String>,
+    allowed: &BTreeSet<&str>,
+) -> Option<&'a str> {
+    calls
+        .iter()
+        .find(|call| !allowed.contains(call.as_str()))
+        .map(String::as_str)
+}
+
 /// Greatest fixpoint: a private method qualifies for a component
 /// when it uses only that component's first segments (at least one),
 /// calls only qualified methods, has no unmodelled `self` use, and is
@@ -642,58 +786,33 @@ fn analyze(
         .iter()
         .map(|comp| (comp.field.as_str(), *comp))
         .collect();
-    // Pre-filter by receiver and self shape.
+    // Pre-filter by receiver and self shape (shared gates; the
+    // verifier applies the same checks to moved methods).
     let mut pure: BTreeMap<(PathBuf, String), (&EngineMethod, &str)> = BTreeMap::new();
     for method in methods {
-        let reason = if method.receiver == Receiver::Other {
-            Some("receiver is not &self or &mut self".to_string())
-        } else if !method.private {
-            Some(
-                "visible outside its module (external callers cannot traverse the private field)"
-                    .to_string(),
-            )
-        } else if ufcs.contains(&method.name) {
-            Some(
-                "called through an `Engine::` path somewhere (UFCS sites are not rewritten)"
-                    .to_string(),
-            )
-        } else if method.mentions_self_ty {
-            Some("mentions Self".to_string())
-        } else if method.macro_self {
-            Some("a macro mentions self".to_string())
-        } else if method.self_other {
-            Some("unmodelled self use".to_string())
-        } else if method.comp_uses.is_empty() {
-            Some("uses no component field".to_string())
-        } else if method.comp_uses.len() > 1 {
-            Some("uses several components".to_string())
-        } else {
-            None
-        };
-        match reason {
-            Some(reason) => outcome.refused.push(Refused {
+        if let Err(shape) = check_method_shapes(method, ufcs) {
+            outcome.refused.push(Refused {
                 file: method.file.clone(),
                 name: method.name.clone(),
                 line: method.first_line,
-                reason,
-            }),
-            None => {
-                let comp = method.comp_uses.iter().next().expect("one use");
-                match comp_of.get(comp.as_str()) {
-                    Some(spec) => {
-                        pure.insert(
-                            (method.file.clone(), method.name.clone()),
-                            (method, spec.field.as_str()),
-                        );
-                    }
-                    None => outcome.refused.push(Refused {
-                        file: method.file.clone(),
-                        name: method.name.clone(),
-                        line: method.first_line,
-                        reason: format!("uses non-component `{comp}`"),
-                    }),
-                }
+                reason: shape.reason().to_string(),
+            });
+            continue;
+        }
+        match resolve_comp_uses(&method.comp_uses, selected) {
+            Ok(comp) => {
+                let spec = comp_of[comp.as_str()];
+                pure.insert(
+                    (method.file.clone(), method.name.clone()),
+                    (method, spec.field.as_str()),
+                );
             }
+            Err(error) => outcome.refused.push(Refused {
+                file: method.file.clone(),
+                name: method.name.clone(),
+                line: method.first_line,
+                reason: error.reason(),
+            }),
         }
     }
     // Fixpoint over self-calls: a call to a non-pure method disqualifies.
@@ -707,14 +826,11 @@ fn analyze(
             .collect();
         let mut drop_keys = Vec::new();
         for (key, (method, _)) in &qualified {
-            for call in &method.self_calls {
-                // A call to a method that exists on Engine but is not
-                // qualified disqualifies; a call to an unknown name
-                // (trait or helper) disqualifies too.
-                if !names.contains(call.as_str()) {
-                    drop_keys.push(key.clone());
-                    break;
-                }
+            // A call to a method that exists on Engine but is not
+            // qualified disqualifies; a call to an unknown name
+            // (trait or helper) disqualifies too.
+            if calls_outside(&method.self_calls, &names).is_some() {
+                drop_keys.push(key.clone());
             }
         }
         if drop_keys.is_empty() {

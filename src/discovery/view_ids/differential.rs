@@ -173,11 +173,9 @@ fn run_trace(events: &[Ev]) {
             Ev::Retain(id) => {
                 let old = engine
                     .retain_view_id(ProcessViewId(*id))
-                    .map(|()| ())
                     .map_err(|error| error.to_string());
                 let new = alloc
                     .retain(ProcessViewId(*id), engine.max_scan_pids)
-                    .map(|()| ())
                     .map_err(|error| error.to_string());
                 assert_eq!(old, new, "step {step}: {event:?} outcome");
             }

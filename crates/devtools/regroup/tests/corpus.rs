@@ -6,6 +6,9 @@
 
 use std::path::PathBuf;
 
+#[path = "common/mod.rs"]
+mod common;
+
 fn corpus_dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/corpus")
 }
@@ -82,4 +85,29 @@ fn rowed_identical_files_gate_without_counting() {
     .expect("verify runs");
     assert!(report.ok, "want ok");
     assert_eq!(report.summary.get("files_changed"), Some(&1));
+}
+
+#[test]
+#[cfg(unix)]
+fn symlink_refuses() {
+    // A symlink in either tree has unprovable contents: refuse with
+    // a typed record (no silent skip).
+    let case = corpus_dir().join("insert_ok");
+    let root = common::test_root().join("verify-symlink");
+    let base = root.join("base");
+    let head = root.join("head");
+    common::copy_tree(&case.join("base"), &base);
+    common::copy_tree(&case.join("head"), &head);
+    std::os::unix::fs::symlink("src/user.rs", head.join("link.rs")).expect("symlink");
+    let report = p11scope_regroup::verify::verify(&case.join("spec.toml"), &base, &head, &[])
+        .expect("verify runs");
+    assert!(!report.ok, "want deny");
+    assert!(
+        report
+            .records
+            .iter()
+            .any(|record| record.kind == "non_regular_file"),
+        "{}",
+        serde_json::to_string_pretty(&report.records).expect("json")
+    );
 }

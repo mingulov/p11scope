@@ -261,9 +261,11 @@ class ClaimAttribution(unittest.TestCase):
             )
             punits, perrs = checker["extract_units_from_texts"](probe, notes, kilimits)
             self.assertEqual(perrs, [])
-            self.assertIn("CHANGELOG:Fixed:48", punits)
+            fresh = "CHANGELOG:Fixed:%d" % len(
+                [u for u in units if u.startswith("CHANGELOG:Fixed:")])
+            self.assertIn(fresh, punits)
             self.assertEqual(len(punits), len(units) + 1)
-            self.assertNotIn("CHANGELOG:Fixed:48", table_units)
+            self.assertNotIn(fresh, table_units)
 
     def test_row_sites_match_derived_source_lines(self):
         # Row sites are derived from the release docs at test time and

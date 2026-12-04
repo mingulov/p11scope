@@ -3,7 +3,7 @@
 //! Reachable under `inventory --key-operations`: the opt-in lane threads a
 //! real `JournalSpec` through the attested Session start; all other factories
 //! pass `None` and stay ordinary. Remaining staged row: R4 deferred custody in
-//! planning docs/superpowers/2026-10-31-v060-staged-registry.md.
+//! the internal staged-registry plan.
 //! Production journal-object selection, load contract and class fill.
 //!
 //! The production journal object is a Detailed object whose entry/return

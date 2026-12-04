@@ -16,7 +16,7 @@
 //! and disposition first, then ingest/terminal matching, then frontier and
 //! capacity, then closure and bootstrap.
 //!
-//! Provenance: `docs/superpowers/plans/2026-10-09-object-journal-bootstrap.md`.
+//! Provenance: the internal object-journal bootstrap plan.
 //! Privacy: raw handles, words, cuts and keys stay in the model's private
 //! newtypes; this module adds no target-memory read, pointer output or
 //! capture beyond allowlist v1/v2 and the six approved v3 attributes.

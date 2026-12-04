@@ -2,8 +2,8 @@
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
 //! Optional isolated profile for the discover helper.
 //!
-//! Contract: `docs/superpowers/specs/2026-11-06-v070-helper-isolation-contract.md`
-//! (task 7.07a, helper-policy part). The fence is Landlock (read-only
+//! Contract: the internal helper-isolation contract (task 7.07a,
+//! helper-policy part). The fence is Landlock (read-only
 //! filesystem plus denied TCP bind/connect) followed by a seccomp denylist
 //! (no IP networking or socket connect/bind; no exec, mount, ptrace, BPF,
 //! io_uring, keyring, namespace or file-metadata syscalls; `clone` with

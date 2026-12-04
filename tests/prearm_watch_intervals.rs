@@ -4,7 +4,7 @@
 //! (B18): causal REDs on the merged D1 contract, plus healthy twins.
 //!
 //! Status: RED phase on the judge-converged contract (round-2 verdict
-//! `docs/superpowers/decisions/2026-10-29-design-batch-decision.md`, D1;
+//! in the internal design-batch decision, D1;
 //! merged change list R2-D1-1…11). The phase-1 draft keys (`watch.cancel`,
 //! `watch.replaced`, key-presence asserts, fresh-`Engine` RED-4) are
 //! withdrawn per R2-D1-9: both judges reject the static cancel datum, the

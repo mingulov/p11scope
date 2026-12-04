@@ -767,9 +767,9 @@ fn inventory_two_owner_noop_refresh_fits_the_existing_exact_reference_budget() {
 }
 
 // ============================================================================
-// Merge-ownership table, E8/E9 rows (spec
-// `docs/superpowers/specs/2026-11-19-modeb-merge-ownership.md` §9; the E1–E7
-// and direct-merge rows live in `engine_tests.rs`). Real mapped providers
+// Merge-ownership table, E8/E9 rows (the internal merge-ownership spec,
+// §9; the E1–E7 and direct-merge rows live in `engine_tests.rs`). Real
+// mapped providers
 // on one OwnedMapper child: R retires (carried via a production E1 removal),
 // L/Y stay listed live, X is released (E8) or uninvolved (E9). Base
 // expectations: E8/E9 ownership GREEN (per-view derivation already holds;

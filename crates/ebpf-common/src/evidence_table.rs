@@ -14,8 +14,7 @@
 //! position). The S-protocol output-buffer bases live in the separate
 //! `EVIDENCE_BUFFER_BASES` table (§5.1), never in the position rows.
 //!
-//! Provenance: `docs/superpowers/specs/2026-11-14-v080-keymeta-design.md`
-//! §5.1, §8.1, §8.2.
+//! Provenance: the internal key-metadata design note (§5.1, §8.1, §8.2).
 
 use crate::{ARG_NONE, MAX_DESCRIPTORS};
 

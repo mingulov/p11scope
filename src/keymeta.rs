@@ -6,8 +6,7 @@
 //! ids and length words: no reads, no retention, no I/O. Sizes and
 //! classes only — never key material, payloads or PINs.
 //!
-//! § references are to
-//! `docs/superpowers/specs/2026-11-14-v080-keymeta-design.md`.
+//! § references are to the internal key-metadata design note.
 
 use p11scope_ebpf_common::object_policy::SafeCurve;
 

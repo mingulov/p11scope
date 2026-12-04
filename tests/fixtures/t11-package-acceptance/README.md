@@ -12,8 +12,7 @@ gaps the live campaign must still close.
   branch `prep/v040-t11-package`, worktree `.worktrees/v040-t11prep`.
 - Scope: T11 installed/package/claims/carries, gates
   G23/G25/G26/G32/G33/G34. Gate text is authoritative in the
-  regression catalogue
-  (`docs/superpowers/plans/2026-10-15-v040-regression-test-plan.md` in the
+  regression catalogue (the v0.4.0 regression test plan in the
   private planning checkout); task text in Task 11 of the release
   completion plan. Product paths below are relative to the product root.
   All product paths below are relative to the product checkout.

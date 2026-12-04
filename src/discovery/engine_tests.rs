@@ -115340,9 +115340,9 @@ fn loader_scan_after_spent_tick_gets_fresh_teardown_budget_on_finish_drain() {
 }
 
 // ============================================================================
-// Merge-ownership table: spec `docs/superpowers/specs/2026-11-19-modeb-merge-ownership.md`
-// §9. One case per entry point × invariant cell; shared builders and oracle
-// bundles below keep the cells uniform. Base expectations (production code at
+// Merge-ownership table: the internal merge-ownership spec, §9. One case
+// per entry point × invariant cell; shared builders and oracle bundles
+// below keep the cells uniform. Base expectations (production code at
 // `55be66b9e`): RED where the base violates the model, GREEN where the base
 // already holds it (non-vacuity for those via the guard-disabled mutant run,
 // recorded in the lane report). Pre-existing twins cover two cells and are

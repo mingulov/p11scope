@@ -14,8 +14,8 @@
 //! lengths) that must never be logged verbatim, so their `Debug` is redacted
 //! to a bare type label (enough for `expect`, never the bytes).
 //!
-//! Provenance: `docs/superpowers/plans/2026-10-09-object-journal-bootstrap.md`
-//! prototype wire table. The BEGIN descriptor word reuses the frozen
+//! Provenance: the internal object-journal bootstrap plan (prototype
+//! wire table). The BEGIN descriptor word reuses the frozen
 //! `function ordinal + 1` convention shared by START markers, H7 tails and
 //! the static capture descriptors.
 

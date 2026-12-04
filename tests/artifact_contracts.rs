@@ -35375,13 +35375,15 @@ fn semantic_capture_private_record_test_children_remain_test_only() {
 fn instance_entry_ip_and_stamps_have_no_rendering_consumers() {
     assert!(
         transport_boundaries::native_producer_test_child_is_isolated(
-            &split_sources::read("src/semantics_objects/journal.rs").to_owned(),
+            // Keep block-indented: single-arg overflow would split the helper call.
+            split_sources::read("src/semantics_objects/journal.rs"),
         ),
         "the exact native fixture requires its unique direct cfg(test) inclusion"
     );
     assert!(
         transport_boundaries::root_proof_test_child_is_isolated(
-            &split_sources::read("src/semantics_objects/journal.rs").to_owned(),
+            // Keep block-indented: single-arg overflow would split the helper call.
+            split_sources::read("src/semantics_objects/journal.rs"),
         ),
         "the root proof fixture requires its unique direct test AND proof inclusion"
     );
@@ -35463,7 +35465,7 @@ fn instance_entry_ip_and_stamps_have_no_rendering_consumers() {
     );
     assert!(
         semantic_capture_private_test_children_are_isolated(
-            &split_sources::read("src/semantic_capture.rs").to_owned(),
+            split_sources::read("src/semantic_capture.rs"),
             &read(SEMANTIC_CAPTURE_TESTS),
             &read(SEMANTIC_VALIDATION_TEST_CHILD),
             std::path::Path::new(OWNER_ADMISSION_TEST_CHILD).is_file(),
@@ -35472,7 +35474,7 @@ fn instance_entry_ip_and_stamps_have_no_rendering_consumers() {
     );
     assert!(
         successor_replay_test_child_is_isolated(
-            &split_sources::read("src/semantic_capture.rs").to_owned(),
+            split_sources::read("src/semantic_capture.rs"),
             &read(SEMANTIC_CAPTURE_TESTS),
             &read(SEMANTIC_VALIDATION_TEST_CHILD),
             &read(OWNER_ADMISSION_TEST_CHILD),

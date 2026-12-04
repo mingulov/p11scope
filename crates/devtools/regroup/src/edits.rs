@@ -611,7 +611,7 @@ fn rewritten_string(rewritten: &[u8], original: &str) -> String {
 
 /// Byte offset of a code `self` ending the line (word boundary before,
 /// nothing but whitespace after), if any.
-fn trailing_self(line: &str, mask: &[bool]) -> Option<usize> {
+pub(crate) fn trailing_self(line: &str, mask: &[bool]) -> Option<usize> {
     let bytes = line.as_bytes();
     let mut end = bytes.len();
     while end > 0 && bytes[end - 1].is_ascii_whitespace() {
@@ -632,7 +632,7 @@ fn trailing_self(line: &str, mask: &[bool]) -> Option<usize> {
 
 /// Byte offset of the dot opening a member continuation line
 /// (whitespace, then `.`, then an ident char), if any.
-fn leading_member(line: &str, mask: &[bool]) -> Option<usize> {
+pub(crate) fn leading_member(line: &str, mask: &[bool]) -> Option<usize> {
     let bytes = line.as_bytes();
     let mut i = 0;
     while i < bytes.len() && bytes[i].is_ascii_whitespace() {

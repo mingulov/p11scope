@@ -13,9 +13,11 @@
 //! 4. in the constructor literal: the same `field: expression` entries,
 //!    each expression token-equal, nested under the component, in the
 //!    same relative order;
-//! 5. for a lift: the method moved between `impl` blocks, with only
-//!    `self.component.` shortened to `self.`, and `.component`
-//!    inserted at its call sites;
+//! 5. for a lift: the method moved between `impl` blocks, with the
+//!    body shortened (`self.component.` to `self.`) when the base is
+//!    post-apply or byte-identical when the base is pre-apply (then
+//!    the move needs a direct own-field use), and `.component`
+//!    inserted at its call sites, in any file;
 //! 6. `use` lines copied (and child-adapted) from the struct file into
 //!    owner chunks.
 //!
@@ -71,6 +73,39 @@ pub fn verify(
         }
     }
     base_rs.retain(|rel| head_rs.contains(rel));
+    // Phase 1: the global lifted set. A lifted method's call sites
+    // live in any file, so every file's union table needs every
+    // file's lifts. Pure derivation, no report writes; denials fire
+    // once in phase 2 from the same matcher.
+    let mut global: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    for rel in &base_rs {
+        let base_text = read_text(&base.join(rel))?;
+        let head_text = read_text(&head.join(rel))?;
+        if base_text == head_text {
+            continue;
+        }
+        let file = parse_rs(&base.join(rel))?;
+        let Ok(head_file) = parse_rs(&head.join(rel)) else {
+            continue;
+        };
+        let base_lines: Vec<&str> = base_text.lines().collect();
+        let head_lines: Vec<&str> = head_text.lines().collect();
+        let (matched, _) = match_file_lifts(
+            &file,
+            &head_file,
+            &base_lines,
+            &head_lines,
+            &spec.target.name,
+            &selected,
+        );
+        for one in &matched {
+            global
+                .entry(selected[one.comp].field.clone())
+                .or_default()
+                .insert(one.head.name.clone());
+        }
+    }
+    // Phase 2: per-file classification with the global table.
     for rel in &base_rs {
         let base_text = read_text(&base.join(rel))?;
         let head_text = read_text(&head.join(rel))?;
@@ -94,6 +129,7 @@ pub fn verify(
             &mut report,
             &spec,
             &selected,
+            &global,
             base,
             head,
             rel,
@@ -195,6 +231,7 @@ fn classify_file(
     report: &mut Report,
     spec: &Spec,
     selected: &[&crate::spec::ComponentSpec],
+    global: &BTreeMap<String, BTreeSet<String>>,
     base: &Path,
     _head: &Path,
     rel: &Path,
@@ -281,17 +318,16 @@ fn classify_file(
     }
 
     // Lifted methods, derived from the diff (same file only).
-    let mut lifted: BTreeMap<&str, BTreeSet<String>> = BTreeMap::new();
     derive_lifts(
         report,
         spec,
         selected,
+        global,
         rel,
         &base_lines,
         &head_lines,
         file,
         head_file,
-        &mut lifted,
         &mut base_mask,
         &mut head_mask,
     )?;
@@ -331,20 +367,8 @@ fn classify_file(
         ));
         return Ok(());
     }
-    // Union table: moved fields plus derived lifted methods.
-    let mut table_map: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
-    for comp in selected {
-        let slot = table_map.entry(comp.field.as_str()).or_default();
-        for field in &comp.fields {
-            slot.insert(field.as_str());
-        }
-        if let Some(methods) = lifted.get(comp.field.as_str()) {
-            for method in methods {
-                slot.insert(method.as_str());
-            }
-        }
-    }
-    let table = InsertTable { map: table_map };
+    // Union table: moved fields plus globally lifted methods.
+    let table = union_table(selected, global);
     // Update guard rows keyed by base line in this file.
     let mut updates: BTreeMap<usize, ()> = BTreeMap::new();
     for row in &spec.guard {
@@ -1097,32 +1121,181 @@ fn impl_blocks_spans(file: &syn::File, name: &str) -> Vec<(usize, usize)> {
     out
 }
 
-/// Derive lifted methods in this file (vanished from impl Engine,
-/// appeared in impl Component, same file), check their bodies by
-/// pairing expected (shortened) against head, and align the impl
-/// blocks. Fills `lifted` (component -> methods) for the union table.
-#[allow(clippy::too_many_arguments)]
-fn derive_lifts<'a>(
-    report: &mut Report,
-    spec: &Spec,
+/// One lift match in a file: vanished from impl Engine, appeared
+/// in exactly one impl Component (same file).
+struct FileMatch {
+    /// Index into `selected`.
+    comp: usize,
+    /// The appeared head method.
+    head: FoundMethod,
+    /// Base span in impl Engine.
+    base_span: (usize, usize),
+}
+
+/// A matching anomaly, rendered as a denial by the caller.
+enum MatchAnomaly {
+    /// Several impl blocks for one component: matching stops.
+    ImplCount { comp_field: String },
+    /// Left impl Engine without exactly one target.
+    Deleted { name: String, line: usize },
+    /// Appeared in impl Component from nowhere.
+    Appeared {
+        comp_struct: String,
+        name: String,
+        line: usize,
+    },
+}
+
+/// Union insertion table: spec fields plus globally lifted
+/// methods (a lifted method's call sites live in any file).
+fn union_table<'a>(
     selected: &[&'a crate::spec::ComponentSpec],
-    rel: &Path,
-    base_lines: &[&str],
-    head_lines: &[&str],
+    global: &'a BTreeMap<String, BTreeSet<String>>,
+) -> InsertTable<'a> {
+    let mut table_map: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
+    for comp in selected {
+        let slot = table_map.entry(comp.field.as_str()).or_default();
+        for field in &comp.fields {
+            slot.insert(field.as_str());
+        }
+        if let Some(methods) = global.get(comp.field.as_str()) {
+            for method in methods {
+                slot.insert(method.as_str());
+            }
+        }
+    }
+    InsertTable { map: table_map }
+}
+
+/// How a pre-apply base body justifies a method move.
+enum MoveUses {
+    /// Names an own-component field directly.
+    Own,
+    /// Names another component's member (`self.<detail>`).
+    Foreign(String),
+    /// Names no component member at all.
+    None,
+}
+
+/// One `self.<segment>` classified against the components.
+enum SegmentUse {
+    Own,
+    Foreign,
+    Other,
+}
+
+/// Classify one segment: the component name or an own field is own,
+/// another component's name or field is foreign, anything else is
+/// neither (kept fields, methods, locals).
+fn classify_segment(
+    segment: &str,
+    comp: &crate::spec::ComponentSpec,
+    selected: &[&crate::spec::ComponentSpec],
+) -> SegmentUse {
+    if comp.field.as_str() == segment || comp.fields.iter().any(|field| field.as_str() == segment) {
+        return SegmentUse::Own;
+    }
+    for other in selected {
+        if other.field == comp.field {
+            continue;
+        }
+        if other.field.as_str() == segment
+            || other.fields.iter().any(|field| field.as_str() == segment)
+        {
+            return SegmentUse::Foreign;
+        }
+    }
+    SegmentUse::Other
+}
+
+/// Scan base body code for `self.<segment>` uses: own-field names
+/// justify the move, another component's field or component name
+/// denies it (lift never moves shared methods). Covers the split
+/// chain shape too (`self` ending one line, `.<field>` opening the
+/// next). Opaque lines are skipped here; pairing judges them anyway.
+fn base_move_uses(
+    base_body: &[&str],
+    comp: &crate::spec::ComponentSpec,
+    selected: &[&crate::spec::ComponentSpec],
+) -> MoveUses {
+    use crate::edits::{classify_line, is_ident_char, leading_member, string_spans, trailing_self};
+    let mut own = false;
+    for (number, line) in base_body.iter().enumerate() {
+        let (mask, block) = classify_line(line);
+        if block || string_spans(line).is_none() {
+            continue;
+        }
+        let bytes = line.as_bytes();
+        let mut i = 0;
+        while i + 5 < bytes.len() {
+            if mask[i]
+                && bytes[i..].starts_with(b"self.")
+                && (i == 0 || !is_ident_char(bytes[i - 1]))
+                && (i + 5..i + 6).all(|at| mask[at])
+            {
+                let start = i + 5;
+                let mut end = start;
+                while end < bytes.len() && mask[end] && is_ident_char(bytes[end]) {
+                    end += 1;
+                }
+                if end > start {
+                    match classify_segment(&line[start..end], comp, selected) {
+                        SegmentUse::Own => own = true,
+                        SegmentUse::Foreign => {
+                            return MoveUses::Foreign(format!("`self.{}`", &line[start..end]));
+                        }
+                        SegmentUse::Other => {}
+                    }
+                }
+                i = end.max(i + 1);
+            } else {
+                i += 1;
+            }
+        }
+        // Split chain: `self` ends this line, `.<segment>` opens the
+        // next (the rewriter's second pass shortens the same shape).
+        if trailing_self(line, &mask).is_some()
+            && let Some(next) = base_body.get(number + 1)
+        {
+            let (next_mask, next_block) = classify_line(next);
+            if !next_block
+                && string_spans(next).is_some()
+                && let Some(dot) = leading_member(next, &next_mask)
+            {
+                let next_bytes = next.as_bytes();
+                let mut end = dot + 1;
+                while end < next_bytes.len() && next_mask[end] && is_ident_char(next_bytes[end]) {
+                    end += 1;
+                }
+                if end > dot + 1 {
+                    match classify_segment(&next[dot + 1..end], comp, selected) {
+                        SegmentUse::Own => own = true,
+                        SegmentUse::Foreign => {
+                            return MoveUses::Foreign(format!("`self.{}`", &next[dot + 1..end]));
+                        }
+                        SegmentUse::Other => {}
+                    }
+                }
+            }
+        }
+    }
+    if own { MoveUses::Own } else { MoveUses::None }
+}
+
+/// Match vanished with appeared (same file), purely: matches plus
+/// anomalies, no report writes. Both the global pre-pass and the
+/// per-file derivation use this, so they cannot drift.
+fn match_file_lifts(
     file: &syn::File,
     head_file: &syn::File,
-    lifted: &mut BTreeMap<&'a str, BTreeSet<String>>,
-    base_mask: &mut BTreeSet<usize>,
-    head_mask: &mut BTreeSet<usize>,
-) -> Result<(), RegroupError> {
-    let deny = |report: &mut Report, kind: &'static str, line: usize, detail: String| {
-        report.refuse();
-        report.push(Record::site(kind, rel, line, 1, detail));
-    };
-    // Union table for body pairing (fields plus all derived methods;
-    // methods are added as they derive, so build it after).
-    let base_engine = impl_blocks_methods(file, base_lines, &spec.target.name);
-    let head_engine = impl_blocks_methods(head_file, head_lines, &spec.target.name);
+    base_lines: &[&str],
+    head_lines: &[&str],
+    target: &str,
+    selected: &[&crate::spec::ComponentSpec],
+) -> (Vec<FileMatch>, Vec<MatchAnomaly>) {
+    let mut anomalies = Vec::new();
+    let base_engine = impl_blocks_methods(file, base_lines, target);
+    let head_engine = impl_blocks_methods(head_file, head_lines, target);
     let base_engine_names: BTreeMap<&str, (usize, usize)> = base_engine
         .iter()
         .flatten()
@@ -1139,16 +1312,10 @@ fn derive_lifts<'a>(
         let base_comp = impl_blocks_methods(file, base_lines, &comp.struct_name);
         let head_comp = impl_blocks_methods(head_file, head_lines, &comp.struct_name);
         if base_comp.len() > 1 || head_comp.len() > 1 {
-            deny(
-                report,
-                "impl_count",
-                1,
-                format!(
-                    "component `{}`: several impl blocks: not modelled",
-                    comp.field
-                ),
-            );
-            return Ok(());
+            anomalies.push(MatchAnomaly::ImplCount {
+                comp_field: comp.field.clone(),
+            });
+            return (Vec::new(), anomalies);
         }
         let base_names: BTreeSet<&str> = base_comp
             .iter()
@@ -1163,79 +1330,132 @@ fn derive_lifts<'a>(
         }
         appeared.insert(comp.field.as_str(), new_here);
     }
-    // Match vanished with appeared (same file).
-    let mut matched: Vec<(&crate::spec::ComponentSpec, FoundMethod, (usize, usize))> = Vec::new();
+    let mut matched = Vec::new();
     for (name, span) in &base_engine_names {
         if head_engine_names.contains(name) {
             continue;
         }
         let mut at = Vec::new();
-        for comp in selected {
+        for (index, comp) in selected.iter().enumerate() {
             if appeared[comp.field.as_str()]
                 .iter()
-                .any(|method| &method.name == name)
+                .any(|method| method.name.as_str() == *name)
             {
-                at.push(*comp);
+                at.push(index);
             }
         }
         if at.len() != 1 {
-            deny(
-                report,
-                "method_deleted",
-                span.0,
-                format!(
-                    "`{name}` left impl {} without exactly one target",
-                    spec.target.name
-                ),
-            );
+            anomalies.push(MatchAnomaly::Deleted {
+                name: (*name).to_string(),
+                line: span.0,
+            });
             continue;
         }
         let comp = at[0];
-        let head_found = appeared[comp.field.as_str()]
+        let head_found = appeared[selected[comp].field.as_str()]
             .iter()
-            .find(|method| &method.name == name)
+            .find(|method| method.name.as_str() == *name)
             .expect("matched above")
             .clone();
-        matched.push((comp, head_found, *span));
-        lifted
-            .entry(comp.field.as_str())
-            .or_default()
-            .insert((*name).to_string());
+        matched.push(FileMatch {
+            comp,
+            head: head_found,
+            base_span: *span,
+        });
     }
     for comp in selected {
         for method in &appeared[comp.field.as_str()] {
-            if !matched.iter().any(|(_, head, _)| head.name == method.name) {
+            if !matched.iter().any(|one| one.head.name == method.name) {
+                anomalies.push(MatchAnomaly::Appeared {
+                    comp_struct: comp.struct_name.clone(),
+                    name: method.name.clone(),
+                    line: method.first,
+                });
+            }
+        }
+    }
+    (matched, anomalies)
+}
+
+/// Derive lifted methods in this file (vanished from impl Engine,
+/// appeared in impl Component, same file), check their bodies by
+/// pairing expected against head, and align the impl blocks.
+/// `global` is the cross-file lifted set (call sites live anywhere);
+/// the body table takes methods from it, like fields from the spec.
+#[allow(clippy::too_many_arguments)]
+fn derive_lifts(
+    report: &mut Report,
+    spec: &Spec,
+    selected: &[&crate::spec::ComponentSpec],
+    global: &BTreeMap<String, BTreeSet<String>>,
+    rel: &Path,
+    base_lines: &[&str],
+    head_lines: &[&str],
+    file: &syn::File,
+    head_file: &syn::File,
+    base_mask: &mut BTreeSet<usize>,
+    head_mask: &mut BTreeSet<usize>,
+) -> Result<(), RegroupError> {
+    let deny = |report: &mut Report, kind: &'static str, line: usize, detail: String| {
+        report.refuse();
+        report.push(Record::site(kind, rel, line, 1, detail));
+    };
+    let (matched, anomalies) = match_file_lifts(
+        file,
+        head_file,
+        base_lines,
+        head_lines,
+        &spec.target.name,
+        selected,
+    );
+    for anomaly in &anomalies {
+        match anomaly {
+            MatchAnomaly::ImplCount { comp_field } => {
+                deny(
+                    report,
+                    "impl_count",
+                    1,
+                    format!("component `{comp_field}`: several impl blocks: not modelled"),
+                );
+                return Ok(());
+            }
+            MatchAnomaly::Deleted { name, line } => {
+                deny(
+                    report,
+                    "method_deleted",
+                    *line,
+                    format!(
+                        "`{name}` left impl {} without exactly one target",
+                        spec.target.name
+                    ),
+                );
+            }
+            MatchAnomaly::Appeared {
+                comp_struct,
+                name,
+                line,
+            } => {
                 deny(
                     report,
                     "method_appeared",
-                    method.first,
-                    format!(
-                        "`{}` appeared in impl {} from nowhere",
-                        method.name, comp.struct_name
-                    ),
+                    *line,
+                    format!("`{name}` appeared in impl {comp_struct} from nowhere"),
                 );
             }
         }
     }
-    // Union table (fields plus derived methods of every component).
-    let mut table_map: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
-    for comp in selected {
-        let slot = table_map.entry(comp.field.as_str()).or_default();
-        for field in &comp.fields {
-            slot.insert(field.as_str());
-        }
-        if let Some(methods) = lifted.get(comp.field.as_str()) {
-            for method in methods {
-                slot.insert(method.as_str());
-            }
-        }
-    }
-    let table = InsertTable { map: table_map };
-    // Body check per lifted method: pair expected (shortened base)
-    // against head line by line.
-    for (comp, head_found, (base_first, base_last)) in &matched {
+    // Union table (spec fields plus globally lifted methods).
+    let table = union_table(selected, global);
+    // Body check per lifted method: pair expected against head
+    // line by line. Post-apply bases shorten (`self.comp.x` becomes
+    // `self.x`); pre-apply bases name fields directly, and apply+lift
+    // compose to the identical body.
+    for one in &matched {
+        let comp = selected[one.comp];
+        let head_found = &one.head;
+        let (base_first, base_last) = one.base_span;
         let base_body: Vec<&str> =
-            base_lines[*base_first - 1..(*base_last).min(base_lines.len())].to_vec();
+            base_lines[base_first - 1..base_last.min(base_lines.len())].to_vec();
         let head_body: Vec<&str> =
             head_lines[head_found.first - 1..head_found.last.min(head_lines.len())].to_vec();
         let (expected, count, multi) =
@@ -1250,15 +1470,31 @@ fn derive_lifts<'a>(
             continue;
         }
         if count == 0 {
-            deny(
-                report,
-                "lift_without_self_sites",
-                head_found.first,
-                format!(
-                    "`{}` moved without a `self.{}` path",
-                    head_found.name, comp.field
-                ),
-            );
+            // No `self.<comp>` paths: a pre-apply base justifies the
+            // move by direct own-field use (expected is the base body
+            // unchanged). Foreign uses or none still deny.
+            match base_move_uses(&base_body, comp, selected) {
+                MoveUses::Own => {}
+                MoveUses::Foreign(detail) => {
+                    deny(
+                        report,
+                        "lift_shared_uses",
+                        head_found.first,
+                        format!("`{}` also names {detail}", head_found.name),
+                    );
+                }
+                MoveUses::None => {
+                    deny(
+                        report,
+                        "lift_without_self_sites",
+                        head_found.first,
+                        format!(
+                            "`{}` moved without a `self.{}` path",
+                            head_found.name, comp.field
+                        ),
+                    );
+                }
+            }
         }
         let expected_lines: Vec<&str> = expected.lines().collect();
         if expected_lines.len() != head_body.len() {
@@ -1292,7 +1528,7 @@ fn derive_lifts<'a>(
                 }
             }
         }
-        for number in *base_first..=*base_last {
+        for number in base_first..=base_last {
             base_mask.insert(number);
         }
         for number in head_found.first..=head_found.last {
@@ -1328,11 +1564,12 @@ fn derive_lifts<'a>(
             .collect();
         let mut ids: Vec<usize> = (*base_open..=*base_close).collect();
         let mut removals: Vec<(usize, usize)> = Vec::new();
-        for (_, _, (base_first, base_last)) in matched
+        for span in matched
             .iter()
-            .filter(|(_, _, (first, _))| first >= base_open && first <= base_close)
+            .map(|one| one.base_span)
+            .filter(|(first, _)| first >= base_open && first <= base_close)
         {
-            removals.push((base_first - base_open + 1, base_last - base_open + 1));
+            removals.push((span.0 - *base_open + 1, span.1 - *base_open + 1));
         }
         removals.sort_by_key(|(first, _)| std::cmp::Reverse(*first));
         for (first, last) in &removals {

@@ -126,16 +126,12 @@ fn twin_production_engine() {
 
 #[test]
 fn twin_item_doctor_capability_tier() {
+    // DESIGN (fix 1): syn exact span, not the legacy approximate cut, so
+    // bytes differ by DESIGN (the legacy cut starts after the marker and
+    // runs to the next item). Both agree on the swapped test's verdict
+    // (`uretprobe` absent). Exact-span shape (starts/ends/excludes) is
+    // pinned permanently by `split_sources::tests::real_doctor_span`.
     let new = split_sources::item_body("src/doctor.rs", "capability_tier");
-    // DESIGN (fix 1): syn exact span (attributes through `}`), not the
-    // legacy approximate cut. It starts at `fn`, ends at `}`, excludes
-    // the following item, and preserves the swapped test's verdict.
-    assert!(new.starts_with("fn capability_tier(checks: &[Check]) -> CapabilityTierResult {"));
-    assert!(new.ends_with('}'));
-    assert!(!new.contains("capability_tier_line"));
-    assert!(!new.contains("uretprobe"));
-    // The legacy cut differs by DESIGN (it starts after the marker and
-    // runs to the next item); both agree that `uretprobe` is absent.
     let source = std::fs::read_to_string("src/doctor.rs").expect("read doctor.rs");
     let tier = source
         .split_once("fn capability_tier(")
@@ -143,5 +139,6 @@ fn twin_item_doctor_capability_tier() {
         .1;
     let old = tier.split_once("\nfn ").map_or(tier, |(body, _)| body);
     assert_ne!(new, old);
+    assert!(!new.contains("uretprobe"));
     assert!(!old.contains("uretprobe"));
 }

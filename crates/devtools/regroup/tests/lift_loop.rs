@@ -96,6 +96,62 @@ fn lift_moves_and_fixes_callers() {
 }
 
 #[test]
+fn lift_two_configs_second_fails_refuses() {
+    // Every configuration runs: a failure in the second refuses and
+    // restores, even when the first is clean.
+    let tree = fixture_tree(
+        "lift-two-configs-fail",
+        &[
+            ("spec.toml", &spec_same()),
+            ("src/engine.rs", ENGINE_L1),
+            ("src/user.rs", USER_L1),
+            (
+                "configs.toml",
+                "schema_version = 1\n\n[[config]]\nname = \"default\"\nargs = []\n\n[[config]]\nname = \"second\"\nargs = []\n",
+            ),
+        ],
+    );
+    let before_engine = std::fs::read_to_string(tree.join("src/engine.rs")).expect("read");
+    let before_user = std::fs::read_to_string(tree.join("src/user.rs")).expect("read");
+    let call2 = format!(
+        "{}\n",
+        e0599("sum", "other::Engine", "src/user.rs", USER_L1, 0)
+    );
+    let cargo = fake_cargo("lift-two-configs-fail", &[String::new(), call2]);
+    let configs =
+        p11scope_regroup::configs::load(&tree.join("configs.toml")).expect("configs load");
+    let report = p11scope_regroup::lift::lift(
+        &tree.join("spec.toml"),
+        &tree,
+        &[],
+        &configs,
+        &cargo,
+        false,
+        None,
+    )
+    .expect("lift runs");
+    assert!(!report.ok, "want refusal");
+    assert!(
+        report
+            .records
+            .iter()
+            .any(|record| record.kind == "type_unmodelled"),
+        "{}",
+        serde_json::to_string_pretty(&report.records).expect("json")
+    );
+    assert_eq!(
+        std::fs::read_to_string(tree.join("src/engine.rs")).expect("read"),
+        before_engine,
+        "engine.rs restored"
+    );
+    assert_eq!(
+        std::fs::read_to_string(tree.join("src/user.rs")).expect("read"),
+        before_user,
+        "user.rs restored"
+    );
+}
+
+#[test]
 fn lift_guard_update_ok() {
     // A string naming the lifted method rewrites through its row.
     let tree = fixture_tree(

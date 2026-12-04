@@ -17,6 +17,26 @@
 # reader below consumes only that record -- never log text -- and
 # every report path is best effort: reporting can neither fail the
 # step nor mask the stage exit code.
+#
+# Each stage also runs under its own coreutils timeout so a hung
+# stage ends as a typed refusal instead of a silent job timeout.
+# Budgets in whole seconds: build 3600, export-source 600,
+# release-notices 900, package-release 900. The build budget is twice
+# the step-14 green total of the reference run (29m43s in
+# upgrade-cells 47240780467, almost all of it the build); per-stage
+# green durations are unmeasurable because the wrapper withholds step
+# output by design, so the auxiliary budgets are hang-caps with
+# order-of-magnitude headroom over healthy cost rather than fitted
+# margins. Every budget sits far below the 90-minute job cap, so an
+# expiry always lands its typed refusal and summary upload before any
+# runner cancel. A timeout exits 124 (coreutils convention) with the
+# usual staged line: for the build the receipt stage record names the
+# furthest reached inner stage, which is the last non-private
+# progress marker. TERM lets the receipt finalizer publish terminal
+# status; SIGKILL 120s later ends true wedges.
+# P11SCOPE_RELEASE_STEP_TIMEOUT_{BUILD,EXPORT,NOTICES,PACKAGE}
+# override one budget (whole seconds 1..5400); unset, empty or
+# malformed values fail closed to the default above.
 set -euo pipefail
 
 [ "${RUN_PRIVATE_ACTIVE:-}" = "1" ] || {
@@ -60,10 +80,38 @@ umask 022
 evidence=$1
 mode=$2
 public=$3
+
+# One stage budget in whole seconds: name, inherited value, default.
+# Digits only (no suffixes, no signs, no whitespace, so no shell
+# metacharacter can smuggle through the quoted timeout argument),
+# within 1..5400. Anything else fails closed to the default with a
+# private-log note; the note never reaches the uploaded summary.
+release_step_timeout() {
+    [ "$#" -eq 3 ] || return 1
+    if case $2 in ''|*[!0-9]*) false ;; *) true ;; esac \
+        && [ "$2" -ge 1 ] && [ "$2" -le 5400 ]; then
+        printf '%s' "$2"
+    else
+        echo "release-build-step.sh: invalid $1 ($2), using default $3" >&2
+        printf '%s' "$3"
+    fi
+}
+
 mkdir -m 700 "$evidence"
+BUILD_TIMEOUT=$(release_step_timeout P11SCOPE_RELEASE_STEP_TIMEOUT_BUILD \
+    "${P11SCOPE_RELEASE_STEP_TIMEOUT_BUILD-}" 3600) || exit 2
+SOURCE_TIMEOUT=$(release_step_timeout P11SCOPE_RELEASE_STEP_TIMEOUT_EXPORT \
+    "${P11SCOPE_RELEASE_STEP_TIMEOUT_EXPORT-}" 600) || exit 2
+NOTICES_TIMEOUT=$(release_step_timeout P11SCOPE_RELEASE_STEP_TIMEOUT_NOTICES \
+    "${P11SCOPE_RELEASE_STEP_TIMEOUT_NOTICES-}" 900) || exit 2
+PACKAGE_TIMEOUT=$(release_step_timeout P11SCOPE_RELEASE_STEP_TIMEOUT_PACKAGE \
+    "${P11SCOPE_RELEASE_STEP_TIMEOUT_PACKAGE-}" 900) || exit 2
 # Plain if/else (never `if !`): the else branch observes the stage's
-# own exit code, while a negated condition would report zero.
-if TMPDIR="$evidence" scripts/build-release.sh \
+# own exit code, while a negated condition would report zero. Each
+# stage runs under timeout: 124 means the budget expired, and the
+# stage token plus that code is the typed refusal.
+if TMPDIR="$evidence" timeout --signal=TERM --kill-after=120s \
+    "$BUILD_TIMEOUT" scripts/build-release.sh \
     --capture-mode "$mode" --jobs "$BUILD_JOBS" "$evidence/receipt"; then
     :
 else
@@ -71,14 +119,17 @@ else
     report_stage "$(build_stage_token "$evidence")"
     exit "$build_rc"
 fi
-if python3 -I scripts/export-source.py --output "$evidence/source.tar.gz"; then
+if timeout --signal=TERM --kill-after=120s "$SOURCE_TIMEOUT" \
+    python3 -I scripts/export-source.py \
+    --output "$evidence/source.tar.gz"; then
     :
 else
     source_rc=$?
     report_stage "export-source"
     exit "$source_rc"
 fi
-if python3 -I scripts/release-notices.py \
+if timeout --signal=TERM --kill-after=120s "$NOTICES_TIMEOUT" \
+    python3 -I scripts/release-notices.py \
     --cargo-about "$RUNNER_TEMP/release-tools/cargo-about" \
     --musl-archive "$RUNNER_TEMP/release-tools/musl-1.2.5.tar.gz" \
     --output "$evidence/notices"; then
@@ -88,7 +139,8 @@ else
     report_stage "release-notices"
     exit "$notices_rc"
 fi
-if python3 -I scripts/package-release.py \
+if timeout --signal=TERM --kill-after=120s "$PACKAGE_TIMEOUT" \
+    python3 -I scripts/package-release.py \
     --capture-mode "$mode" --receipt "$evidence/receipt" \
     --notices "$evidence/notices" --source "$evidence/source.tar.gz" \
     --output "$evidence/$public"; then

@@ -14578,9 +14578,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         end: Some("<a id=\"ki-39\"></a>"),
         shape_is_table: false,
         index: 1,
-        parts: &[
-            "### KI-38: A cgroup capture reads PARTIAL when a process in the cgroup forks",
-        ],
+        parts: &["### KI-38: A cgroup capture reads PARTIAL when a process in the cgroup forks"],
         evidence: "KI-38 cgroup fork PARTIAL",
     },
     // docs/known-limitations.md:448-455 [para]
@@ -14608,7 +14606,9 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         end: Some("<a id=\"ki-39\"></a>"),
         shape_is_table: false,
         index: 3,
-        parts: &["Since: profile behaves the same in v0.7.1; metrics did not show the gap there. Planned fix: 0.8.0."],
+        parts: &[
+            "Since: profile behaves the same in v0.7.1; metrics did not show the gap there. Planned fix: 0.8.0.",
+        ],
         evidence: "KI-38 cgroup fork PARTIAL",
     },
     // docs/known-limitations.md:445-445 [anchor]

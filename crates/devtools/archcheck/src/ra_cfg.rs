@@ -166,7 +166,9 @@ pub fn features_in_source(text: &str) -> BTreeSet<String> {
 }
 
 /// One `feature = "name"` per matching nested meta item, recursing
-/// through `any`/`all`/`not` and the `cfg_attr` condition position.
+/// through `any`/`all`/`not` and through both the condition and the
+/// payload of `cfg_attr` (a payload can expand to a real `cfg` such
+/// as `cfg(feature = "...")`, whose names must join the union).
 fn collect_feature_names(meta: &syn::Meta, out: &mut BTreeSet<String>) {
     match meta {
         syn::Meta::Path(_) => {}
@@ -176,20 +178,8 @@ fn collect_feature_names(meta: &syn::Meta, out: &mut BTreeSet<String>) {
                     syn::punctuated::Punctuated::<syn::Meta, syn::token::Comma>::parse_terminated,
                 )
                 .unwrap_or_default();
-            // A `cfg_attr` list starts with the condition, then the
-            // attributes to expand; only the condition can name features.
-            let front = if list.path.is_ident("cfg_attr") {
-                items.first()
-            } else {
-                None
-            };
-            match front {
-                Some(condition) => collect_feature_names(condition, out),
-                None => {
-                    for item in &items {
-                        collect_feature_names(item, out);
-                    }
-                }
+            for item in &items {
+                collect_feature_names(item, out);
             }
         }
         syn::Meta::NameValue(named) => {

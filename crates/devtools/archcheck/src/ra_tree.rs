@@ -37,14 +37,20 @@ use ra_ap_base_db::{
     TargetKind, VfsPath,
 };
 use ra_ap_cfg::CfgOptions;
-use ra_ap_hir::{Crate, HasSource, HasVisibility, Module, ModuleDef, Name, db::HirDatabase};
+use ra_ap_hir::{
+    Crate, HasSource, HasVisibility, Module, ModuleDef, Name, db::HirDatabase,
+    diagnostics::{AnyDiagnostic, UnresolvedMacroCall},
+};
 use ra_ap_ide_db::RootDatabase;
 use ra_ap_paths::{AbsPath, AbsPathBuf, Utf8PathBuf};
 use ra_ap_project_model::{
     CargoConfig, CfgOverrides, ManifestPath, ProjectManifest, ProjectWorkspace,
 };
 use ra_ap_span::Edition;
-use ra_ap_syntax::{AstNode, SyntaxKind, SyntaxNode, ast::MacroCall};
+use ra_ap_syntax::{
+    AstNode, SyntaxKind, SyntaxNode,
+    ast::{HasName, MacroCall, Module as AstModule},
+};
 use syn::visit::Visit;
 
 use crate::ArchError;
@@ -281,10 +287,82 @@ impl RaInventory {
                 }
             }
         }
+        // Fragments with no declarations of their own (import-only
+        // fragments) home through their includers instead.
+        self.home_include_fragments(&mut homes);
         for paths in homes.values_mut() {
             paths.sort();
         }
         homes
+    }
+
+    /// Home `include!` fragments that declare nothing (import-only
+    /// fragments are invisible to the declaration pass): for every
+    /// expanded item-position `include!` with a literal path, the
+    /// target file homes to the includer's homes extended by the
+    /// inline stack at the call site. Runs to a fixpoint so nested
+    /// includes resolve. Block, expression and type positions
+    /// contain no module items and stay unhomed, as do uncollected
+    /// calls (dead code, macro arguments) and user macros that
+    /// merely share the spelling. Callers analyzing untrusted trees
+    /// must run [`RaInventory::refuse_unresolved_includes`] first so
+    /// failed expansions refuse instead of silently staying unhomed.
+    fn home_include_fragments(&self, homes: &mut BTreeMap<PathBuf, Vec<Vec<String>>>) {
+        let semantics = ra_ap_hir::Semantics::new(&self.db);
+        for _ in 0..=self.display.len() {
+            let mut changed = false;
+            for (id, display) in &self.display {
+                let Some(bases) = homes.get(display).cloned() else {
+                    continue;
+                };
+                let editioned =
+                    ra_ap_base_db::EditionedFileId::current_edition(&self.db, *id);
+                let root = semantics.parse(editioned).syntax().clone();
+                for node in root.descendants() {
+                    let Some(call) = MacroCall::cast(node) else {
+                        continue;
+                    };
+                    let Some(stack) = include_home_stack(&call) else {
+                        continue;
+                    };
+                    let Some(call_id) = semantics.to_def(&call) else {
+                        continue;
+                    };
+                    if !call_id.loc(&self.db).def.is_include() {
+                        continue;
+                    }
+                    let Some(literal) = include_literal(call.syntax()) else {
+                        continue;
+                    };
+                    let joined = crate::clean_path(
+                        &display.parent().unwrap_or(display).join(&literal),
+                    );
+                    let Some(target) = self.reverse.get(&joined) else {
+                        continue;
+                    };
+                    let Some(target_display) = self.display.get(target) else {
+                        continue;
+                    };
+                    for base in &bases {
+                        let mut home = base.clone();
+                        home.extend(stack.iter().cloned());
+                        if !homes
+                            .get(target_display)
+                            .is_some_and(|paths| paths.contains(&home))
+                        {
+                            push_unique(
+                                homes.entry(target_display.clone()).or_default(),
+                                &home,
+                            );
+                            changed = true;
+                        }
+                    }
+                }
+            }
+            if !changed {
+                break;
+            }
+        }
     }
 
     /// Original `(display path, 1-based line)` of a hir file plus a byte
@@ -365,6 +443,171 @@ impl RaInventory {
         let editioned = file.file_id()?;
         let (real, _) = editioned.unpack(&self.db);
         self.display.contains_key(&real).then_some(real)
+    }
+
+    /// Refuse when rust-analyzer could not resolve or expand an
+    /// `include!` macro call in `krate`: unresolved paths (qualified
+    /// `std::include!`, aliases of missing imports, broken paths) and
+    /// failed expansions (missing files) are typed refusals, never
+    /// silent omissions. `include_str!` and `include_bytes!` cannot
+    /// affect module/item inventories and are out of scope;
+    /// cfg-inactive code produces no diagnostics and stays silent.
+    /// `disk_base` joins relative display paths for the narrow-list
+    /// leniency check: an include naming an existing but unloaded
+    /// file is out of the compared scope (moves `--files` subsets,
+    /// single-file analysis), not an omission.
+    pub fn refuse_unresolved_includes(
+        &self,
+        krate: Crate,
+        disk_base: Option<&Path>,
+    ) -> Result<(), ArchError> {
+        let db: &dyn HirDatabase = &self.db;
+        // Alias maps per file, built lazily: `use std::include as inc`
+        // makes `inc!` an include-family call.
+        let mut aliases: HashMap<ra_ap_hir::HirFileId, HashSet<String>> = HashMap::new();
+        for info in self.modules_of(krate) {
+            let mut diags = Vec::new();
+            info.module.diagnostics(db, &mut diags, false);
+            for diag in &diags {
+                match diag {
+                    AnyDiagnostic::UnresolvedMacroCall(call)
+                        if call.is_bang
+                            && is_include_call(
+                                call,
+                                self.include_aliases(call.range.file_id, &mut aliases),
+                            ) =>
+                    {
+                        if self.include_lenient(
+                            call.range.file_id,
+                            call.range.value.start(),
+                            disk_base,
+                        ) {
+                            continue;
+                        }
+                        let (file, line) = self
+                            .diagnostic_position(call.range.file_id, call.range.value.start());
+                        return Err(ArchError::Unsupported {
+                            file,
+                            line,
+                            kind: "unresolved include path".to_owned(),
+                        });
+                    }
+                    AnyDiagnostic::MacroError(error)
+                        if self.is_include_error(
+                            error.range.file_id,
+                            error.range.value.start(),
+                            self.include_aliases(error.range.file_id, &mut aliases),
+                        ) =>
+                    {
+                        if self.include_lenient(
+                            error.range.file_id,
+                            error.range.value.start(),
+                            disk_base,
+                        ) {
+                            continue;
+                        }
+                        let (file, line) = self
+                            .diagnostic_position(error.range.file_id, error.range.value.start());
+                        return Err(ArchError::Unsupported {
+                            file,
+                            line,
+                            kind: "unexpanded include".to_owned(),
+                        });
+                    }
+                    _ => {}
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Position of a diagnostic: call-site file and line, mapped out
+    /// of expansions; unknown spans stay empty/zero per the variant.
+    fn diagnostic_position(
+        &self,
+        file: ra_ap_hir::HirFileId,
+        offset: ra_ap_syntax::TextSize,
+    ) -> (String, usize) {
+        let start: u32 = offset.into();
+        self.origin_of_call_site(file, start)
+            .map(|(file, line)| (file.display().to_string(), line))
+            .unwrap_or_default()
+    }
+
+    /// True when a macro-error diagnostic sits on an `include!`
+    /// call (directly or through a file-local alias).
+    fn is_include_error(
+        &self,
+        file: ra_ap_hir::HirFileId,
+        offset: ra_ap_syntax::TextSize,
+        aliases: &HashSet<String>,
+    ) -> bool {
+        self.macro_call_at(file, offset).is_some_and(|call| {
+            call.path().is_some_and(|path| {
+                path.segments().last().is_some_and(|segment| {
+                    segment.name_ref().is_some_and(|name| {
+                        let text = name.syntax().text().to_string();
+                        let text = unescaped(&text);
+                        text == "include" || aliases.contains(text)
+                    })
+                })
+            })
+        })
+    }
+
+    /// Alias names imported from an `include!` path in one file
+    /// (`use std::include as inc;` records `inc`), built lazily and
+    /// cached. Only consulted for calls rust-analyzer already
+    /// flagged, so configuration-dead imports never cause refusals.
+    fn include_aliases<'a>(
+        &self,
+        file: ra_ap_hir::HirFileId,
+        cache: &'a mut HashMap<ra_ap_hir::HirFileId, HashSet<String>>,
+    ) -> &'a HashSet<String> {
+        cache.entry(file).or_insert_with(|| {
+            collect_include_aliases(&file.parse_or_expand(self.source_db()).text().to_string())
+        })
+    }
+
+    /// The macro call enclosing an offset, if any.
+    fn macro_call_at(
+        &self,
+        file: ra_ap_hir::HirFileId,
+        offset: ra_ap_syntax::TextSize,
+    ) -> Option<MacroCall> {
+        let node = file.parse_or_expand(self.source_db());
+        let token = node.token_at_offset(offset).right_biased()?;
+        token.parent_ancestors().find_map(MacroCall::cast)
+    }
+
+    /// Narrow-list leniency: an include literal naming an existing
+    /// but unloaded file is out of the compared scope, not an
+    /// omission. Anything else (listed files, missing files,
+    /// computed paths) stays a refusal.
+    fn include_lenient(
+        &self,
+        file: ra_ap_hir::HirFileId,
+        offset: ra_ap_syntax::TextSize,
+        disk_base: Option<&Path>,
+    ) -> bool {
+        let Some(call) = self.macro_call_at(file, offset) else {
+            return false;
+        };
+        let Some(literal) = include_literal(call.syntax()) else {
+            return false;
+        };
+        let start: u32 = offset.into();
+        let Some((display, _)) = self.origin_of_call_site(file, start) else {
+            return false;
+        };
+        let joined = crate::clean_path(&display.parent().unwrap_or(&display).join(&literal));
+        if self.reverse.contains_key(&joined) {
+            return false;
+        }
+        if joined.is_absolute() {
+            return joined.is_file();
+        }
+        disk_base.is_some_and(|base| base.join(&joined).is_file())
     }
 
     /// 1-based line of byte `offset` in a loaded `file`.
@@ -806,7 +1049,7 @@ fn include_literal(call: &SyntaxNode) -> Option<String> {
     let mut strings = tree.syntax().children_with_tokens().filter_map(|element| {
         let token = element.into_token()?;
         if token.kind() == SyntaxKind::STRING {
-            Some(token.text().to_string())
+            Some(token)
         } else {
             None
         }
@@ -815,10 +1058,90 @@ fn include_literal(call: &SyntaxNode) -> Option<String> {
     if strings.next().is_some() {
         return None;
     }
-    literal
-        .strip_prefix('"')
-        .and_then(|text| text.strip_suffix('"'))
-        .map(str::to_owned)
+    // Unescaped exactly as rust-analyzer reads it (escapes and raw
+    // strings alike); anything else is not a plain literal path.
+    let text = ra_ap_syntax::ast::String::cast(literal)?;
+    text.value().ok().map(|value| value.into_owned())
+}
+
+/// True when an unresolved macro call names the `include!` family,
+/// directly or through a file-local alias.
+fn is_include_call(call: &UnresolvedMacroCall, aliases: &HashSet<String>) -> bool {
+    call.path.segments().last().is_some_and(|name| {
+        let text = name.as_str();
+        text == "include" || aliases.contains(text)
+    })
+}
+
+/// Strip the raw-identifier marker for resolver-name comparison.
+fn unescaped(name: &str) -> &str {
+    name.strip_prefix("r#").unwrap_or(name)
+}
+
+/// Inline stack of an `include!` call for fragment homing: `Some`
+/// when the call sits directly in an item list (file top level,
+/// inline module, impl/trait body, extern block), with the enclosing
+/// inline module names outermost-first. Every other position (blocks,
+/// expressions, types, macro arguments) contains no module items.
+fn include_home_stack(call: &MacroCall) -> Option<Vec<String>> {
+    let listed = matches!(
+        call.syntax().parent().map(|node| node.kind()),
+        Some(
+            SyntaxKind::SOURCE_FILE
+                | SyntaxKind::MODULE
+                | SyntaxKind::ASSOC_ITEM_LIST
+                | SyntaxKind::EXTERN_ITEM_LIST
+        )
+    );
+    if !listed {
+        return None;
+    }
+    let mut stack: Vec<String> = call
+        .syntax()
+        .ancestors()
+        .filter_map(AstModule::cast)
+        .filter_map(|module| module.name())
+        .map(|name| name.syntax().text().to_string())
+        .collect();
+    stack.reverse();
+    Some(stack)
+}
+
+/// Alias names imported from an `include!` path in `text`
+/// (`use std::include as inc;` records `inc`, unescaped to match
+/// resolver names). Unparseable text yields no aliases.
+fn collect_include_aliases(text: &str) -> HashSet<String> {
+    struct Visitor {
+        aliases: HashSet<String>,
+    }
+    impl<'ast> syn::visit::Visit<'ast> for Visitor {
+        fn visit_item_use(&mut self, node: &'ast syn::ItemUse) {
+            collect_aliases(&node.tree, &mut self.aliases);
+        }
+    }
+    fn collect_aliases(tree: &syn::UseTree, out: &mut HashSet<String>) {
+        match tree {
+            syn::UseTree::Name(_) | syn::UseTree::Glob(_) => {}
+            syn::UseTree::Rename(rename) => {
+                if unescaped(&rename.ident.to_string()) == "include" {
+                    out.insert(unescaped(&rename.rename.to_string()).to_owned());
+                }
+            }
+            syn::UseTree::Path(path) => collect_aliases(&path.tree, out),
+            syn::UseTree::Group(group) => {
+                for tree in &group.items {
+                    collect_aliases(tree, out);
+                }
+            }
+        }
+    }
+    let mut visitor = Visitor {
+        aliases: HashSet::new(),
+    };
+    if let Ok(parsed) = syn::parse_file(text) {
+        visitor.visit_file(&parsed);
+    }
+    visitor.aliases
 }
 
 /// The hir file holding (the source of) a module-level definition.

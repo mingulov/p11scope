@@ -81,10 +81,8 @@ pub fn collection_fields(src: &Path, owners: &[String]) -> Result<Vec<FieldRow>,
     let mut rows = Vec::new();
     for file in walk_rs_files(src)? {
         let text = read_source(&file)?;
-        let parsed = syn::parse_file(&text).map_err(|error| ArchError::Parse {
-            file: file.display().to_string(),
-            message: error.to_string(),
-        })?;
+        let parsed = syn::parse_file(&text)
+            .map_err(|error| ArchError::parse(file.display().to_string(), error))?;
         let mut visitor = FieldVisitor {
             owners: &owned,
             rows: &mut rows,
@@ -102,10 +100,8 @@ pub fn admit_sites(src: &Path) -> Result<Vec<AdmitSite>, ArchError> {
     let mut sites = Vec::new();
     for file in walk_rs_files(src)? {
         let text = read_source(&file)?;
-        let parsed = syn::parse_file(&text).map_err(|error| ArchError::Parse {
-            file: file.display().to_string(),
-            message: error.to_string(),
-        })?;
+        let parsed = syn::parse_file(&text)
+            .map_err(|error| ArchError::parse(file.display().to_string(), error))?;
         let mut visitor = AdmitVisitor {
             sites: &mut sites,
             file: file.display().to_string(),

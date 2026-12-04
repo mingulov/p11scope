@@ -74,10 +74,8 @@ pub fn stage_excerpt(
     for file in &ordered {
         let disk = root.join(file);
         let text = read_source(&disk)?;
-        syn::parse_file(&text).map_err(|error| ArchError::Parse {
-            file: disk.display().to_string(),
-            message: error.to_string(),
-        })?;
+        syn::parse_file(&text)
+            .map_err(|error| ArchError::parse(disk.display().to_string(), error))?;
         texts.insert(file.clone(), text);
     }
     let edges = discover_edges(&texts);
@@ -102,6 +100,7 @@ pub fn stage_excerpt(
     let cfg = memory_cfg(true, &features);
     let inventory = load_memory(&staged.files, &staged.root, display_name, cfg)?;
     let krate = inventory.crates()[0].krate;
+    inventory.refuse_unresolved_includes(krate, Some(root))?;
     let homes = inventory.file_item_homes(krate);
     let mut tree = ExcerptTree {
         homes: BTreeMap::new(),

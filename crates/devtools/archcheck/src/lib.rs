@@ -49,7 +49,9 @@ pub enum ArchError {
     Parse {
         /// File that failed to parse (display form).
         file: String,
-        /// The parser message (includes line/column).
+        /// 1-based line of the syntax error.
+        line: usize,
+        /// The parser message.
         message: String,
     },
     /// A TOML table file is missing, unreadable or has the wrong schema.
@@ -82,7 +84,9 @@ impl fmt::Display for ArchError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             ArchError::Io { file, error } => write!(f, "{file}: I/O error: {error}"),
-            ArchError::Parse { file, message } => write!(f, "{file}: parse error: {message}"),
+            ArchError::Parse { file, line, message } => {
+                write!(f, "{file}:{line}: parse error: {message}")
+            }
             ArchError::Schema { file, message } => write!(f, "{file}: {message}"),
             ArchError::UnknownModule { modules } => {
                 write!(f, "no layer for module(s): {}", modules.join(", "))
@@ -104,6 +108,19 @@ impl std::error::Error for ArchError {
             | ArchError::UnknownModule { .. }
             | ArchError::Usage(_)
             | ArchError::Unsupported { .. } => None,
+        }
+    }
+}
+
+impl ArchError {
+    /// A typed parse failure naming the file and the 1-based line of
+    /// the syntax error.
+    pub fn parse(file: String, error: syn::Error) -> Self {
+        let line = error.span().start().line;
+        ArchError::Parse {
+            file,
+            line,
+            message: error.to_string(),
         }
     }
 }

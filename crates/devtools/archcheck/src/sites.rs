@@ -54,10 +54,8 @@ pub fn calls_of(src: &Path, path_suffix: &str) -> Result<Vec<Site>, ArchError> {
     let mut sites = Vec::new();
     for file in walk_rs_files(src)? {
         let text = read_source(&file)?;
-        let parsed = syn::parse_file(&text).map_err(|error| ArchError::Parse {
-            file: file.display().to_string(),
-            message: error.to_string(),
-        })?;
+        let parsed = syn::parse_file(&text)
+            .map_err(|error| ArchError::parse(file.display().to_string(), error))?;
         let mut visitor = CallVisitor {
             sites: &mut sites,
             file: file.display().to_string(),
@@ -78,10 +76,8 @@ pub fn allow_attrs(src: &Path, lint: &str) -> Result<Vec<Site>, ArchError> {
     let mut sites = Vec::new();
     for file in walk_rs_files(src)? {
         let text = read_source(&file)?;
-        let parsed = syn::parse_file(&text).map_err(|error| ArchError::Parse {
-            file: file.display().to_string(),
-            message: error.to_string(),
-        })?;
+        let parsed = syn::parse_file(&text)
+            .map_err(|error| ArchError::parse(file.display().to_string(), error))?;
         let mut visitor = AllowVisitor {
             sites: &mut sites,
             file: file.display().to_string(),

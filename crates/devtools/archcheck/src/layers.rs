@@ -162,10 +162,8 @@ pub fn upward_edges(src: &Path, table: &LayerTable) -> Result<Vec<Edge>, ArchErr
     let mut unknown: BTreeSet<String> = BTreeSet::new();
     for file in &files {
         let text = read_source(file)?;
-        let parsed = syn::parse_file(&text).map_err(|error| ArchError::Parse {
-            file: file.display().to_string(),
-            message: error.to_string(),
-        })?;
+        let parsed = syn::parse_file(&text)
+            .map_err(|error| ArchError::parse(file.display().to_string(), error))?;
         let (module, stack) = match attribution.as_ref().and_then(|tree| tree.attribute(file)) {
             Some(path) => (path.join("::"), path),
             None => {
@@ -300,12 +298,16 @@ fn load_attribution(src: &Path) -> Result<Option<LayersTree>, ArchError> {
         let Some(prod) = load_source_dir(src, &["lib.rs", "main.rs"])? else {
             return Ok(None);
         };
+        prod.inventory
+            .refuse_unresolved_includes(prod.krate, Some(&prod.base))?;
         dir_tree(&prod)
     };
     let test_tree = {
         let Some(test) = load_source_dir_test(src, &["lib.rs", "main.rs"])? else {
             return Ok(None);
         };
+        test.inventory
+            .refuse_unresolved_includes(test.krate, Some(&test.base))?;
         dir_tree(&test)
     };
     for (file, path) in test_tree.homes {
@@ -345,10 +347,12 @@ fn load_cargo_attribution(src: &Path, manifest: &Path) -> Result<Option<LayersTr
     let abs_src = absolutize(src);
     let prod_tree = {
         let prod = load_cargo(manifest)?;
+        refuse_selected(&prod, &abs_src)?;
         select_cargo_tree(&prod, &abs_src)
     };
     let test_tree = {
         let test = load_cargo_test(manifest)?;
+        refuse_selected(&test, &abs_src)?;
         select_cargo_tree(&test, &abs_src)
     };
     match (prod_tree, test_tree) {
@@ -362,6 +366,23 @@ fn load_cargo_attribution(src: &Path, manifest: &Path) -> Result<Option<LayersTr
         (prod_only, None) => Ok(prod_only),
         (None, test_only) => Ok(test_only),
     }
+}
+
+/// Refuse unresolved includes in the crate `select_cargo_tree` would
+/// pick (no match: nothing to check, the caller falls back to file
+/// layout).
+fn refuse_selected(inventory: &RaInventory, abs_src: &Path) -> Result<(), ArchError> {
+    for candidate in ["lib.rs", "main.rs"] {
+        let joined = abs_src.join(candidate);
+        if let Some(found) = inventory
+            .crates()
+            .iter()
+            .find(|found| same_file(&found_root_display(inventory, found), &joined))
+        {
+            return inventory.refuse_unresolved_includes(found.krate, None);
+        }
+    }
+    Ok(())
 }
 
 /// Attribution for the crate rooted at `src/lib.rs` or `src/main.rs`

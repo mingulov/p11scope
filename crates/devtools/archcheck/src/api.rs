@@ -70,6 +70,9 @@ pub struct ApiItem {
 /// (`src/lib.rs` or `src/main.rs`) is a usage error.
 pub fn public_items(crate_root: &Path) -> Result<Vec<ApiItem>, ArchError> {
     let loaded = load_crate(crate_root)?;
+    loaded
+        .inventory
+        .refuse_unresolved_includes(loaded.krate, Some(&loaded.base))?;
     let mut items = Vec::new();
     let lister = Lister::new(&loaded);
     lister.list_modules(&mut items);
@@ -309,7 +312,8 @@ impl<'a> Lister<'a> {
         {
             return;
         }
-        let Some((signature, file, line)) = self.item_text(def, kind, &name, None) else {
+        let Some((signature, file, line)) = self.item_text(module, def, kind, &name, None)
+        else {
             return;
         };
         items.push(ApiItem {
@@ -328,6 +332,7 @@ impl<'a> Lister<'a> {
                 };
                 let method = self.name(&function.name(db));
                 let Some((signature, file, line)) = self.function_text(
+                    module,
                     ModuleDef::Function(function),
                     "trait-method",
                     &method,
@@ -386,6 +391,7 @@ impl<'a> Lister<'a> {
                     }
                     let name = self.name(&function.name(db));
                     let Some((signature, file, line)) = self.function_text(
+                        module,
                         ModuleDef::Function(function),
                         "method",
                         &name,
@@ -409,9 +415,13 @@ impl<'a> Lister<'a> {
                         .name(db)
                         .map(|name| self.name(&name))
                         .unwrap_or_else(|| "_".to_owned());
-                    let Some((signature, file, line)) =
-                        self.item_text(ModuleDef::Const(item), "assoc-const", &name, Some(&owner))
-                    else {
+                    let Some((signature, file, line)) = self.item_text(
+                        module,
+                        ModuleDef::Const(item),
+                        "assoc-const",
+                        &name,
+                        Some(&owner),
+                    ) else {
                         continue;
                     };
                     items.push(ApiItem {
@@ -427,6 +437,7 @@ impl<'a> Lister<'a> {
                     // matching the previous inventory.
                     let name = self.name(&item.name(db));
                     let Some((signature, file, line)) = self.item_text(
+                        module,
                         ModuleDef::TypeAlias(item),
                         "assoc-type",
                         &name,
@@ -518,26 +529,27 @@ impl<'a> Lister<'a> {
     }
 
     /// Signature text plus position of a declared definition: function
-    /// signatures for functions, whole-item text otherwise. `kind`,
-    /// `name` and the optional owner (impl self type or trait) locate
-    /// the item inside `include!` fragments, whose lines rust-analyzer
-    /// does not map.
+    /// signatures for functions, whole-item text otherwise. `module`,
+    /// `kind`, `name` and the optional owner (impl self type or trait)
+    /// locate the item inside `include!` fragments, whose lines
+    /// rust-analyzer does not map.
     fn item_text(
         &self,
+        module: &[String],
         def: ModuleDef,
         kind: &str,
         name: &str,
         owner: Option<&str>,
     ) -> Option<(String, String, usize)> {
         if matches!(def, ModuleDef::Function(_)) {
-            return self.function_text(def, kind, name, owner);
+            return self.function_text(module, def, kind, name, owner);
         }
         let db = self.db();
         let node = def_syntax(db, def)?;
         let file_id = module_def_file_id(db, def)?;
         let start = content_start(&node);
         let start: u32 = start.into();
-        let (file, line) = self.position(file_id, start, kind, name, owner)?;
+        let (file, line) = self.position(module, file_id, start, kind, name, owner)?;
         Some((
             node_text(&node),
             self.loaded.display(&file).display().to_string(),
@@ -550,6 +562,7 @@ impl<'a> Lister<'a> {
     /// body and without attributes.
     fn function_text(
         &self,
+        module: &[String],
         def: ModuleDef,
         kind: &str,
         name: &str,
@@ -562,7 +575,7 @@ impl<'a> Lister<'a> {
         let source = function.source(db)?;
         let signature = fn_signature(&source.value);
         let start: u32 = content_start(source.value.syntax()).into();
-        let (file, line) = self.position(source.file_id, start, kind, name, owner)?;
+        let (file, line) = self.position(module, source.file_id, start, kind, name, owner)?;
         Some((
             signature,
             self.loaded.display(&file).display().to_string(),
@@ -576,6 +589,7 @@ impl<'a> Lister<'a> {
     /// call site when the fragment cannot be searched.
     fn position(
         &self,
+        module: &[String],
         file_id: ra_ap_hir::HirFileId,
         start: u32,
         kind: &str,
@@ -586,19 +600,23 @@ impl<'a> Lister<'a> {
         if line != 0 {
             return Some((file, line));
         }
-        if let Some(found) = self.fragment_line(&file, kind, name, owner) {
+        if let Some(found) = self.fragment_line(&file, module, kind, name, owner) {
             return Some((file, found));
         }
         self.loaded.inventory.origin_of_call_site(file_id, start)
     }
 
-    /// 1-based line of the `(kind, name, owner)` item inside the
-    /// fragment display file, searched recursively (inline modules,
-    /// `impl` and trait bodies included). First match wins:
-    /// duplicates only arise in code that would not compile.
+    /// 1-based line of the `(kind, name, owner)` item of `module`
+    /// inside the fragment display file. The module path below each
+    /// of the fragment's homes selects the inline stack to search,
+    /// so same-named items in sibling modules resolve to their own
+    /// lines; `impl` and trait bodies at that level match by owner.
+    /// `None` when no home is a prefix of the module (then the
+    /// caller falls back to the call site).
     fn fragment_line(
         &self,
         display: &Path,
+        module: &[String],
         kind: &str,
         name: &str,
         owner: Option<&str>,
@@ -606,20 +624,39 @@ impl<'a> Lister<'a> {
         let disk = self.side_pass_disk(display);
         let text = read_source(&disk).ok()?;
         let parsed = syn::parse_file(&text).ok()?;
-        find_item_line(&parsed.items, kind, name, owner)
+        let homes = self.homes.get(display)?;
+        for home in homes {
+            let Some(stack) = module.strip_prefix(home.as_slice()) else {
+                continue;
+            };
+            if let Some(line) = find_item_line(&parsed.items, kind, name, owner, stack) {
+                return Some(line);
+            }
+        }
+        None
+    }
+
+    /// Module path of a definition's home module, for fragment
+    /// searches of re-export targets.
+    fn def_module_path(&self, def: ModuleDef) -> Option<Vec<String>> {
+        let home = def.module(self.db())?;
+        self.modules
+            .iter()
+            .find_map(|(path, info)| (info.module == home).then(|| path.clone()))
     }
 
     /// Signature plus position of a re-export target, for
     /// macro-generated `use` items (which have no textual site).
     fn target_text(&self, target: ModuleDef) -> Option<(String, String, usize)> {
         let (kind, name) = self.def_kind_name(target)?;
+        let module = self.def_module_path(target).unwrap_or_default();
         match target {
-            ModuleDef::Function(_) => self.function_text(target, kind, &name, None),
+            ModuleDef::Function(_) => self.function_text(&module, target, kind, &name, None),
             ModuleDef::Adt(_)
             | ModuleDef::Const(_)
             | ModuleDef::Static(_)
             | ModuleDef::Trait(_)
-            | ModuleDef::TypeAlias(_) => self.item_text(target, kind, &name, None),
+            | ModuleDef::TypeAlias(_) => self.item_text(&module, target, kind, &name, None),
             ModuleDef::Module(_)
             | ModuleDef::EnumVariant(_)
             | ModuleDef::Macro(_)
@@ -687,14 +724,31 @@ fn find_mod_line(items: &[syn::Item], stack: &[String], leaf: &str) -> Option<us
 }
 
 /// 1-based line of the `(kind, name, owner)` item under `items`,
-/// recursing into inline modules; `owner` selects the `impl` or trait
-/// for associated items, and is ignored for the rest.
+/// descending the inline `stack` first and then scanning that level
+/// only (`impl` and trait bodies match by `owner`); `owner` is
+/// ignored for the rest. Scoping by module path keeps same-named
+/// items in sibling modules distinct.
 fn find_item_line(
     items: &[syn::Item],
     kind: &str,
     name: &str,
     owner: Option<&str>,
+    stack: &[String],
 ) -> Option<usize> {
+    let mut items = items;
+    for frame in stack {
+        let mut descended = None;
+        for item in items {
+            if let syn::Item::Mod(candidate) = item
+                && candidate.ident == frame.as_str()
+                && let Some((_, content)) = &candidate.content
+            {
+                descended = Some(content.as_slice());
+                break;
+            }
+        }
+        items = descended?;
+    }
     for item in items {
         match item {
             syn::Item::Fn(candidate) if kind == "fn" && candidate.sig.ident == name => {
@@ -720,13 +774,6 @@ fn find_item_line(
             }
             syn::Item::Trait(candidate) if kind == "trait" && candidate.ident == name => {
                 return Some(candidate.span().start().line);
-            }
-            syn::Item::Mod(candidate) => {
-                if let Some((_, content)) = &candidate.content
-                    && let Some(line) = find_item_line(content, kind, name, owner)
-                {
-                    return Some(line);
-                }
             }
             syn::Item::Impl(candidate) => {
                 if matches!(kind, "method" | "assoc-const" | "assoc-type")
@@ -957,6 +1004,9 @@ struct GlobLeaf {
     segments: Vec<String>,
     /// Normalized `use` text (the signature).
     signature: String,
+    /// Display file of the `use` item (leaves expand after every
+    /// file of the module is visited).
+    file: String,
     /// 1-based line of the `use` item.
     line: usize,
     /// Inline-module stack of the `use` item.
@@ -975,14 +1025,16 @@ enum GlobTarget {
     Enum(Enum),
 }
 
-/// The textual side pass over one attributed file: re-export leaves,
+/// The textual side pass over one home module: re-export leaves,
 /// `extern crate` declarations, trait aliases and `#[macro_export]`
-/// macros.
+/// macros. Import state is shared across the module's files, so
+/// fragments of one module shadow each other exactly like the
+/// compiler resolves them (no duplicates, no private leaks).
 struct SidePass<'a, 'b> {
     lister: &'a Lister<'a>,
-    /// Home module path of the file for this pass.
+    /// Home module path for this pass.
     home: &'a [String],
-    /// Display file of the pass.
+    /// Display file of the file currently visited.
     file: String,
     items: &'b mut Vec<ApiItem>,
     /// Leaf paths already emitted (named leaves shadow glob names).
@@ -991,47 +1043,57 @@ struct SidePass<'a, 'b> {
     /// regardless of visibility, and the supplement must not leak
     /// them as public API).
     hidden: HashSet<String>,
-    /// Collected glob leaves (expanded after the visit).
+    /// Collected glob leaves (expanded after all files are visited).
     globs: Vec<GlobLeaf>,
     /// Inline-module stack during the visit.
     stack: Vec<String>,
 }
 
 impl Lister<'_> {
-    /// Run the side passes over every distinct display file.
+    /// Run the side passes grouped by home module.
     fn list_side_passes(&self, items: &mut Vec<ApiItem>) -> Result<(), ArchError> {
-        let mut files: BTreeSet<&PathBuf> = BTreeSet::new();
-        for file in self.homes.keys() {
-            files.insert(file);
-        }
-        for file in files {
-            let Some(paths) = self.homes.get(file) else {
-                continue;
-            };
-            let disk = self.side_pass_disk(file);
-            let text = read_source(&disk)?;
-            let parsed = syn::parse_file(&text).map_err(|error| ArchError::Parse {
-                file: disk.display().to_string(),
-                message: error.to_string(),
-            })?;
-            let file_display = self.loaded.display(file).display().to_string();
+        let mut by_home: BTreeMap<&Vec<String>, Vec<&PathBuf>> = BTreeMap::new();
+        for (file, paths) in &self.homes {
             for home in paths {
-                let mut pass = SidePass {
-                    lister: self,
-                    home,
-                    file: file_display.clone(),
-                    items,
-                    covered: HashSet::new(),
-                    hidden: HashSet::new(),
-                    globs: Vec::new(),
-                    stack: Vec::new(),
-                };
-                pass.visit_file(&parsed);
-                pass.expand_globs()?;
-                pass.emit_supplement();
+                by_home.entry(home).or_default().push(file);
             }
         }
+        for (home, files) in by_home {
+            let mut pass = SidePass {
+                lister: self,
+                home: home.as_slice(),
+                file: String::new(),
+                items,
+                covered: HashSet::new(),
+                hidden: HashSet::new(),
+                globs: Vec::new(),
+                stack: Vec::new(),
+            };
+            for file in files {
+                let disk = self.side_pass_disk(file);
+                let text = read_source(&disk)?;
+                let parsed = syn::parse_file(&text).map_err(|error| {
+                    ArchError::parse(disk.display().to_string(), error)
+                })?;
+                pass.file = self.loaded.display(file).display().to_string();
+                pass.stack.clear();
+                pass.visit_file(&parsed);
+            }
+            pass.expand_globs()?;
+            pass.emit_supplements();
+        }
         Ok(())
+    }
+
+    /// A root module outside this crate (another workspace member or
+    /// the stub core), for true-publicity visibility checks. Every
+    /// loader links the stub core, so one always exists in practice.
+    fn outside_root(&self) -> Option<Module> {
+        let db = self.db();
+        ra_ap_hir::Crate::all(db)
+            .into_iter()
+            .find(|krate| *krate != self.loaded.krate)
+            .map(|krate| krate.root_module(db))
     }
 
     /// The on-disk file behind a display path.
@@ -1079,7 +1141,7 @@ impl SidePass<'_, '_> {
                 return Ok(());
             }
             return Err(ArchError::Unsupported {
-                file: self.file.clone(),
+                file: leaf.file.clone(),
                 line: leaf.line,
                 kind: "unresolved glob re-export".to_owned(),
             });
@@ -1120,7 +1182,7 @@ impl SidePass<'_, '_> {
                     path: joined,
                     kind: "use".to_owned(),
                     signature: leaf.signature.clone(),
-                    file: self.file.clone(),
+                    file: leaf.file.clone(),
                     line: leaf.line,
                 });
             } else {
@@ -1240,20 +1302,45 @@ impl SidePass<'_, '_> {
         })
     }
 
-    /// Emit macro-generated re-exports: scope imports with no textual
-    /// leaf (public or private) and no glob expansion, aliasing their
-    /// target. Private homes never supplement: their imports are not
-    /// public API under any path.
-    fn emit_supplement(&mut self) {
-        if !self.lister.public_paths.contains(self.home) {
-            return;
+    /// Emit macro-generated re-exports for the home scope and its
+    /// inline descendant scopes: scope imports with no textual leaf
+    /// and no glob expansion, aliasing their target. File-module
+    /// descendants supplement through their own passes; block scopes
+    /// never do (body imports are not API).
+    fn emit_supplements(&mut self) {
+        let mut scopes = vec![self.home.to_vec()];
+        for (path, info) in &self.lister.modules {
+            if path.len() > self.home.len()
+                && path.starts_with(self.home)
+                && !info.is_file_module
+                && !info.is_block
+            {
+                scopes.push(path.clone());
+            }
         }
+        scopes.sort();
+        scopes.dedup();
+        for scope in scopes {
+            self.emit_supplement(&scope);
+        }
+    }
+
+    /// Emit macro-generated re-exports of one scope: scope imports
+    /// with no textual leaf and no glob expansion, aliasing their
+    /// target. Only names visible from outside the crate list, so
+    /// private homes, private scopes and private imports never
+    /// supplement.
+    fn emit_supplement(&mut self, scope: &[String]) {
         let db = self.lister.db();
-        let Some(module) = self.lister.modules.get(self.home).map(|info| info.module) else {
+        let Some(module) = self.lister.modules.get(scope).map(|info| info.module) else {
             return;
         };
+        // Without an outside witness there is no true-publicity
+        // signal; every loader links the stub core, so this fallback
+        // never triggers in practice.
+        let from = self.lister.outside_root();
         let declared: HashSet<ModuleDef> = module.declarations(db).into_iter().collect();
-        for (name, def) in module.scope(db, None) {
+        for (name, def) in module.scope(db, from) {
             let ra_ap_hir::ScopeDef::ModuleDef(target) = def else {
                 continue;
             };
@@ -1264,7 +1351,7 @@ impl SidePass<'_, '_> {
                 continue;
             }
             let leaf = self.lister.name(&name);
-            let path = join_path(self.home, &leaf);
+            let path = join_path(scope, &leaf);
             if self.covered.contains(&path) || self.hidden.contains(&path) {
                 continue;
             }
@@ -1313,6 +1400,7 @@ impl<'ast> Visit<'ast> for SidePass<'_, '_> {
                 self.globs.push(GlobLeaf {
                     segments,
                     signature: signature.clone(),
+                    file: self.file.clone(),
                     line,
                     stack: self.stack.clone(),
                     public,

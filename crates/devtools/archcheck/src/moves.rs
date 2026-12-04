@@ -322,10 +322,8 @@ fn collect_file(
     side: &mut Side,
 ) -> Result<(), ArchError> {
     let text = read_source(path)?;
-    let file = syn::parse_file(&text).map_err(|error| ArchError::Parse {
-        file: path.display().to_string(),
-        message: error.to_string(),
-    })?;
+    let file = syn::parse_file(&text)
+        .map_err(|error| ArchError::parse(path.display().to_string(), error))?;
     let display = path.display().to_string();
     let Some(homes) = tree.homes.get(rel) else {
         return Ok(());

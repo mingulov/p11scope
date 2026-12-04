@@ -506,6 +506,33 @@ pub fn guard_candidates(line: &str, names: &BTreeSet<&str>) -> Option<Vec<(usize
     Some(out)
 }
 
+/// Raw `.name` (dot, name, ASCII word boundary after) anywhere on
+/// `line`, with no string/comment interpretation. Used only on opaque
+/// lines, where [`guard_candidates`] cannot see: when this is false
+/// the line provably holds no `.name` occurrence, so no string on it
+/// can name a moved path and the line is safe to skip; when true the
+/// caller must refuse, since the occurrence may sit inside a string
+/// the line model cannot interpret. This mirrors the opaque-line
+/// discipline of [`rewrite_self_prefix`] (raw `contains` check, the
+/// caller fails closed). The boundary is ASCII-only on purpose: under
+/// non-ASCII bytes it refuses where the scan might extend the word,
+/// which is the conservative direction.
+pub fn guard_suspect(line: &str, names: &BTreeSet<&str>) -> bool {
+    let bytes = line.as_bytes();
+    for name in names {
+        let dotted = format!(".{name}");
+        for (pos, _) in line.match_indices(dotted.as_str()) {
+            let after = pos + dotted.len();
+            let boundary = after >= bytes.len()
+                || !(bytes[after].is_ascii_alphanumeric() || bytes[after] == b'_');
+            if boundary {
+                return true;
+            }
+        }
+    }
+    false
+}
+
 /// Rewrite `self.<comp>.` to `self.` and whole-value `self.<comp>` to
 /// `self` in `text` (a method body), in code only. A `self` at end of
 /// line whose next line opens with `.<comp>` shortens on the next line.
@@ -868,6 +895,46 @@ mod tests {
         );
         let (again, count) = rewrite_guards_in_strings(&line, &table).unwrap();
         assert_eq!((again, count), (line, 0));
+    }
+
+    #[test]
+    fn suspect_hits_raw_dotted_names() {
+        let names: BTreeSet<&str> = ["ta", "tb"].into_iter().collect();
+        // In a string, in a comment, at end of line, before closers.
+        for line in [
+            r#"    text.contains("engine.ta"); /* note */"#,
+            r#"    /* engine.ta */ check("x")"#,
+            r#"    x("y"); /* see .tb"#,
+            "    tail = base.ta",
+            "    f(.ta)",
+            "    .tb",
+        ] {
+            assert!(guard_suspect(line, &names), "{line}");
+        }
+    }
+
+    #[test]
+    fn suspect_misses_prefixes_and_bare_names() {
+        let names: BTreeSet<&str> = ["ta", "tb"].into_iter().collect();
+        // `.tap` extends the word; bare `ta` lacks the dot.
+        for line in [
+            "    /* tap here for details */",
+            "    let ta = retain(x);",
+            "    note(\"tasty\")",
+            "",
+            "    // nothing to see",
+        ] {
+            assert!(!guard_suspect(line, &names), "{line}");
+        }
+        assert!(!guard_suspect("    x.ta", &BTreeSet::new()));
+    }
+
+    #[test]
+    fn suspect_is_conservative_under_non_ascii() {
+        let names: BTreeSet<&str> = ["ta"].into_iter().collect();
+        // A non-ASCII byte after `.ta` refuses rather than risk a
+        // missed scan hit on a non-ASCII name.
+        assert!(guard_suspect("    x.ta\u{e9}", &names));
     }
 
     #[test]

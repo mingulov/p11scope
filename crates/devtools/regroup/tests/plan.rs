@@ -316,3 +316,62 @@ fn plan_guard_uncovered_and_covered() {
             .any(|record| record.kind == "guard_covered")
     );
 }
+
+#[test]
+fn plan_guard_opaque_suspect_refuses() {
+    // An opaque line (block comment) holding `.ta` refuses: the scan
+    // cannot see strings there, so the listing may be incomplete.
+    let user = "//! SPDX-License-Identifier: GPL-3.0-or-later\n//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>\npub fn probe(text: &str) -> bool {\n    text.contains(\"engine.ta\"); /* trailing note */\n}\n";
+    let tree = fixture_tree(
+        "plan-guard-opaque",
+        &[
+            (
+                "spec.toml",
+                &spec_text("trace", "TraceState", "src/engine/trace.rs", &["ta", "tb"]),
+            ),
+            ("src/engine.rs", ENGINE),
+            ("src/engine/trace.rs", TRACE),
+            ("src/user.rs", user),
+        ],
+    );
+    let report =
+        p11scope_regroup::plan::plan(&tree.join("spec.toml"), &tree, &[]).expect("plan runs");
+    assert!(!report.ok, "want guard refusal");
+    let record = report
+        .records
+        .iter()
+        .find(|record| record.kind == "guard_opaque_suspect")
+        .unwrap_or_else(|| {
+            panic!(
+                "{}",
+                serde_json::to_string_pretty(&report.records).expect("json")
+            )
+        });
+    assert_eq!(record.file.as_deref(), Some("src/user.rs"));
+    assert_eq!(record.line, Some(4));
+}
+
+#[test]
+fn plan_guard_opaque_clean_ok() {
+    // An opaque line naming no moved path stays clean: skipping it
+    // cannot hide a moved path.
+    let user = "//! SPDX-License-Identifier: GPL-3.0-or-later\n//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>\npub fn probe(text: &str) -> bool {\n    text.contains(\"other.literal\"); /* tap here */\n}\n";
+    let tree = fixture_tree(
+        "plan-guard-opaque-clean",
+        &[
+            (
+                "spec.toml",
+                &spec_text("trace", "TraceState", "src/engine/trace.rs", &["ta", "tb"]),
+            ),
+            ("src/engine.rs", ENGINE),
+            ("src/engine/trace.rs", TRACE),
+            ("src/user.rs", user),
+        ],
+    );
+    let report = plan_ok(&tree);
+    assert!(
+        report.ok,
+        "want ok: {}",
+        serde_json::to_string_pretty(&report.records).expect("json")
+    );
+}

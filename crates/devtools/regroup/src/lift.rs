@@ -1053,7 +1053,9 @@ fn lift_guards(
     methods: &BTreeMap<&str, &str>,
     report: &mut Report,
 ) -> Result<(), Record> {
-    use crate::edits::{InsertTable, guard_candidates, rewrite_guards_in_strings};
+    use crate::edits::{
+        InsertTable, guard_candidates, guard_suspect, rewrite_guards_in_strings,
+    };
     use crate::spec::GuardAction;
     if methods.is_empty() {
         return Ok(());
@@ -1091,6 +1093,18 @@ fn lift_guards(
         for (number, line) in text.lines().enumerate() {
             let line_no = number + 1;
             let Some(hits) = guard_candidates(line, &names) else {
+                // Opaque line: refuse on a raw `.method` hit, as in
+                // plan (a lifted path may hide where the scan cannot
+                // see); skip only when no hit is possible.
+                if guard_suspect(line, &names) {
+                    return Err(Record::site(
+                        "guard_opaque_suspect",
+                        &rel,
+                        line_no,
+                        1,
+                        "opaque line may name a lifted method; cannot verify guards".to_string(),
+                    ));
+                }
                 continue;
             };
             if hits.is_empty() {

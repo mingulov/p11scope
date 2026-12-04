@@ -235,6 +235,145 @@ fn lift_guard_replay_ok() {
 }
 
 #[test]
+fn lift_guard_opaque_suspect_refuses() {
+    // An opaque line holding `.sum` refuses like an uncovered guard,
+    // and the moves roll back byte for byte.
+    let user = GUARD_USER_L1.replace(
+        "text.contains(\"engine.sum\")",
+        "text.contains(\"engine.sum\"); /* note */",
+    );
+    let tree = fixture_tree(
+        "lift-guard-opaque",
+        &[
+            ("spec.toml", &spec_same()),
+            ("src/engine.rs", ENGINE_L1),
+            ("src/user.rs", &user),
+        ],
+    );
+    let before = std::fs::read_to_string(tree.join("src/engine.rs")).expect("read");
+    let (start, end, line, col) = locate(&user, "sum", 0);
+    let call1 = format!(
+        "{}\n",
+        compiler_message(
+            Some("E0599"),
+            "error",
+            "no method named `sum` found for struct `Engine` in the current scope",
+            vec![primary_span("src/user.rs", start, end, line, col)],
+        )
+    );
+    let cargo = fake_cargo("lift-guard-opaque", &[call1, String::new()]);
+    let report = p11scope_regroup::lift::lift(
+        &tree.join("spec.toml"),
+        &tree,
+        &[],
+        &one_config(),
+        &cargo,
+        false,
+        None,
+    )
+    .expect("lift runs");
+    assert!(!report.ok, "want refusal");
+    assert!(
+        report
+            .records
+            .iter()
+            .any(|record| record.kind == "guard_opaque_suspect"),
+        "{}",
+        serde_json::to_string_pretty(&report.records).expect("json")
+    );
+    assert_eq!(
+        std::fs::read_to_string(tree.join("src/engine.rs")).expect("read"),
+        before,
+        "engine.rs restored"
+    );
+}
+
+#[test]
+fn lift_guard_opaque_clean_ok() {
+    // An opaque line naming no lifted method stays clean. (A code
+    // site on an opaque line would refuse: the raw check cannot
+    // tell code from string there.)
+    let user = USER_L1.replace(
+        "    engine.sum()\n",
+        "    let _ = check(\"x\"); /* trailing note */\n    engine.sum()\n",
+    );
+    let tree = fixture_tree(
+        "lift-guard-opaque-clean",
+        &[
+            ("spec.toml", &spec_same_diag()),
+            ("src/engine.rs", ENGINE_L1),
+            ("src/user.rs", &user),
+        ],
+    );
+    let call1 = format!(
+        "{}\n",
+        e0599("sum", "engine::Engine", "src/user.rs", &user, 0)
+    );
+    let cargo = fake_cargo("lift-guard-opaque-clean", &[call1, String::new()]);
+    let report = p11scope_regroup::lift::lift(
+        &tree.join("spec.toml"),
+        &tree,
+        &[],
+        &one_config(),
+        &cargo,
+        false,
+        None,
+    )
+    .expect("lift runs");
+    assert!(
+        report.ok,
+        "want ok: {}",
+        serde_json::to_string_pretty(&report.records).expect("json")
+    );
+}
+
+#[test]
+fn lift_guard_keep_untouched_ok() {
+    // A keep row leaves the literal byte-equal (verified).
+    let spec = format!(
+        "{}\n[[guard]]\nfile = \"src/user.rs\"\nline = 8\naction = \"keep\"\n",
+        spec_same()
+    );
+    let tree = fixture_tree(
+        "lift-guard-keep",
+        &[
+            ("spec.toml", &spec),
+            ("src/engine.rs", ENGINE_L1),
+            ("src/user.rs", GUARD_USER_L1),
+        ],
+    );
+    let (start, end, line, col) = locate(GUARD_USER_L1, "sum", 0);
+    let call1 = format!(
+        "{}\n",
+        compiler_message(
+            Some("E0599"),
+            "error",
+            "no method named `sum` found for struct `Engine` in the current scope",
+            vec![primary_span("src/user.rs", start, end, line, col)],
+        )
+    );
+    let cargo = fake_cargo("lift-guard-keep", &[call1, String::new()]);
+    let report = p11scope_regroup::lift::lift(
+        &tree.join("spec.toml"),
+        &tree,
+        &[],
+        &one_config(),
+        &cargo,
+        false,
+        None,
+    )
+    .expect("lift runs");
+    assert!(
+        report.ok,
+        "want ok: {}",
+        serde_json::to_string_pretty(&report.records).expect("json")
+    );
+    let user = std::fs::read_to_string(tree.join("src/user.rs")).expect("read");
+    assert!(user.contains("\"engine.sum\""), "{user}");
+    assert!(!user.contains("\"engine.trace.sum\""), "{user}");
+}
+
+#[test]
 fn lift_second_engine_definition_refuses() {
     // Lift proves type identity too: a second `Engine` refuses
     // before any move.

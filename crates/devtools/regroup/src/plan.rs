@@ -6,13 +6,14 @@
 //!
 //! Verdict records (`ok: false` when any is present): `field_missing`,
 //! `name_clash`, `drop_flip_uncovered`, `init_flip`, `guard_uncovered`,
-//! `guard_row_stale`, `ctor_entry_missing`, `ctor_shape`, `struct_shape`,
-//! `partial_state`, `owner_missing`, `parse_refusal`.
+//! `guard_opaque_suspect`, `guard_row_stale`, `ctor_entry_missing`,
+//! `ctor_shape`, `struct_shape`, `partial_state`, `owner_missing`,
+//! `parse_refusal`.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
-use crate::edits::guard_candidates;
+use crate::edits::{guard_candidates, guard_suspect};
 use crate::files::{LineMap, node_lines, parse_rs, rust_files};
 use crate::report::{Record, Report};
 use crate::shape::{
@@ -761,6 +762,19 @@ fn check_guards(
         for (index, line) in text.lines().enumerate() {
             let line_no = index + 1;
             let Some(hits) = guard_candidates(line, &names) else {
+                // Opaque (block comment or unterminated string): the
+                // scan cannot see strings here, so a raw `.name` hit
+                // must refuse rather than let a moved path through.
+                if guard_suspect(line, &names) {
+                    report.refuse();
+                    report.push(Record::site(
+                        "guard_opaque_suspect",
+                        &rel,
+                        line_no,
+                        1,
+                        "opaque line may name a moved path; cannot verify guards".to_string(),
+                    ));
+                }
                 continue;
             };
             if hits.is_empty() {

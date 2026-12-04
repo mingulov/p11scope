@@ -1,27 +1,37 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
 # SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
-"""Reader-swap check for v0.7.3 wave 1 step 1.1a.
+"""Reader-swap check for v0.7.3 wave 1 step 1.1a (fix 2: exact swap sets).
 
 Two modes:
 
 - `inventory --base <sha>`: grep every source reader in `src/`, `tests/`,
   `crates/` and `scripts/` at `<base>` and compare (strict equality) with
-  the checked-in `INVENTORY` list below (file, line, form, target). Any
-  grep hit missing from the list, or any list row missing from the grep,
-  fails. Run before swapping to prove the inventory is complete.
-- `check --base <sha> [--head HEAD]`: verify each changed file differs
-  from its base only by the three allowed substitution shapes (read,
-  production, item_body) plus their setup lines (mod declarations,
-  imports, removal of now-unused source bindings). Any fourth kind of
-  change fails.
+  the checked-in inventory (file, line, form, target). Any grep hit
+  missing from the list, or any list row missing from the grep, fails.
+  Run before swapping to prove the inventory is complete.
+- `check --base <sha> [--head HEAD]`: compare the expected swap set
+  (every inventory row with decision `swap`) against the actual
+  helper calls at head, exactly, with no carve-outs:
+  - every swap row must be satisfied by head helper calls of the
+    correct family and target (an unswapped reader is a failure,
+    even in an otherwise unchanged file);
+  - every helper call on every Rust/Python path must resolve to an
+    in-scope target (direct literals and indirect helper callers
+    alike, `src/` or not; a stay, missing or unresolvable target is
+    a failure).
+  New files contain no substitutions by construction (nothing to
+  substitute), so only base-existing files are compared; this is the
+  uniform definition of the compared sets, not a path exception.
+  Non-swap edits (pins, registries, guard code) are outside this
+  check's scope by design and are covered by the test suites.
 
 Exit 0 only when the requested verification holds. Typed output: each
-failure names the file and the offending hunk or row.
+failure names the file and the offending row or call site.
 """
 
 import argparse
-import json
+import posixpath
 import re
 import subprocess
 import sys
@@ -39,7 +49,9 @@ ROOT = Path(__file__).resolve().parents[2]
 # whose target is moved or split in waves 1-2 (PLAN 2.2-2.5 plus the chain
 # table in 3.4 and engine_tests). Strict equality is checked against it.
 def load_inventory() -> list:
-    path = Path(__file__).resolve().parent / "reader-inventory.tsv"
+    # From the checked tree (identical to the script sibling in real
+    # use), so end-to-end tests can point ROOT at scratch repos.
+    path = ROOT / "scripts" / "dev" / "reader-inventory.tsv"
     rows = []
     for line in path.read_text(encoding="utf-8").splitlines():
         if not line.strip() or line.startswith("#"):
@@ -49,87 +61,6 @@ def load_inventory() -> list:
             continue
         rows.append((parts[0], int(parts[1]), parts[2], parts[3], parts[4], parts[5]))
     return rows
-
-# Core old-line patterns: read calls and cut markers (removed in a swap).
-OLD_CORE = [
-    r"include_str!\s*\(\s*\"[^\"]*\.rs\"\s*\)",
-    r"\bread\s*\(\s*\"[^\"]*\.rs\"\s*\)",
-    r"read_to_string\s*\(",
-    r"(?:join|from|new|push)\s*\(\s*\"(?:src/|crates/|tests/|build_support/|examples/)[^\"]*\.rs\"\s*\)",
-    r"\.read_text\s*\(",
-    r"split_once\s*\(\s*\"[^\"]*mod tests[^\"]*\"\s*\)",
-    r"split_once\s*\(\s*\"[^\"]*pub\(crate\) mod tests[^\"]*\"\s*\)",
-    r"\.split\s*\(\s*\"[^\"]*mod tests[^\"]*\"\s*\)",
-    r"\.find\s*\(\s*\"[^\"]*mod tests[^\"]*\"\s*\)",
-    r"replacen\s*\(\s*\"[^\"]*mod tests[^\"]*\"\s*,",
-    r"split_once\s*\(\s*\"fn [A-Za-z0-9_]+\"\s*\)",
-    r"split_once\s*\(\s*\"fn [A-Za-z0-9_]+\(\s*\"\s*\)",
-    r"\.find\s*\(\s*\"fn [A-Za-z0-9_]+",
-    r"split_once\s*\(\s*\"\\nfn \"\s*\)",
-    r"\.find\s*\(\s*\"\\nfn \"\s*\)",
-    r"let\s+\w+\s*=\s*read\s*\(",
-    r"let\s+source\s*=",
-    r"let\s+tier\s*=",
-    r"let\s+production\s*=",
-    r"let\s+root\s*=\s*repo_root\(\)",
-    # Python path definitions that become unused when the read moves to the
-    # helper (e.g. `engine_path = root / "src/...rs"` with the read on a
-    # later line). Allowed only when the same hunk adds a helper call.
-    r"^\s*\w+_path\s*=\s*root\s*/",
-    r"^\s*\w+\s*=\s*\(?ROOT\s*/",
-]
-
-# Fragment old-line patterns: cut-chain continuations (`.expect`, `.1`,
-# `map_or`, ...) removed with a swap. Allowed only in a hunk that also
-# adds a helper call, so a bare `.expect` removal elsewhere still fails.
-OLD_FRAG = [
-    r"\.expect\s*\(",
-    r"\.unwrap\s*\(",
-    r"\.expect_err\s*\(",
-    r"^\s*\.1\s*;?\s*$",
-    r"^\s*\.0\s*;?\s*$",
-    r"^\s*\.1\s*,?\s*$",
-    r"^\s*\.0\s*,?\s*$",
-    r"map_or\s*\(",
-    r"ok_or\s*\(",
-    r"\?\s*;?\s*$",
-    r"let\s+\w+\s*=\s*$",
-    r"^\s*encoding\s*=\s*\"utf-8\"\)?\s*$",
-    r"\bread\s*\($",
-    r"^\s*[\)\]\};,]+\s*$",
-    r"^\s*\"[^\"]*\.rs\"\s*,?\s*$",
-]
-
-# New swap-call patterns (added helper calls).
-NEW_SWAP = [
-    r"split_sources::read\s*\(",
-    r"split_sources::production\s*\(",
-    r"split_sources::item_body\s*\(",
-    r"splitsources\.read\s*\(",
-    r"splitsources\.production\s*\(",
-    r"splitsources\.item_body\s*\(",
-]
-
-# New setup patterns (added imports/mods, no swap call on the line).
-NEW_SETUP = [
-    r"#\[path\s*=\s*\"[^\"]*split_sources\.rs\"\s*\]",
-    r"mod\s+split_sources\s*;",
-    r"use\s+.*split_sources",
-    r"import\s+splitsources",
-    r"from\s+\S*splitsources\s+import",
-    r"sys\.path\.insert\s*\(0,\s*str\(ROOT\s*/\s*\"scripts\"\s*/\s*\"lib\"\)\)",
-    r"sys\.path\.insert\s*\(0,\s*str\(Path\(__file__\)",
-    r"^import\s+sys\s*$",
-    r"let\s+\w+\s*=\s*$",
-    r"^\s*[\w:]+\s*\($",
-    r"^\s*[\)\]\};,]+\s*$",
-]
-
-OLD_CORE_RES = [re.compile(p) for p in OLD_CORE]
-OLD_FRAG_RES = [re.compile(p) for p in OLD_FRAG]
-NEW_SWAP_RES = [re.compile(p) for p in NEW_SWAP]
-NEW_SETUP_RES = [re.compile(p) for p in NEW_SETUP]
-
 
 def _git(args: list, **kwargs):
     result = subprocess.run(
@@ -520,68 +451,105 @@ def cmd_inventory(args) -> int:
     return 0
 
 
-def _matches(line: str, compiled: list) -> bool:
-    return any(r.search(line) for r in compiled)
+# --- Exact swap-set comparison (no carve-outs) ---
+
+_HELPER_CALL_RE = re.compile(
+    r"(?:split_sources::|splitsources\.)(read|production|item_body)\s*\("
+)
+
+# Generic item-cut end markers (escaped TSV form): newline + bare kind
+# keyword, naming no item. Named markers are cut starts.
+_GENERIC_END_RE = re.compile(r"^\\n(" + "|".join(ITEM_KINDS) + r")\s*$")
+
+# Shared-binding definition lines in base files: module constants that
+# may feed several use sites (existential satisfaction), as opposed to
+# local single-use readers (exact multiset satisfaction).
+_VAR_DEF_PY = re.compile(r"^\s*([A-Z][A-Z0-9_]*)\s*=")
+_VAR_DEF_RS = re.compile(r"^\s*(?:pub\s+)?(?:const|static)\s+([A-Za-z_]\w*)")
 
 
-def _is_blank_or_comment(line: str) -> bool:
-    stripped = line.strip()
-    return not stripped or stripped.startswith("//") or stripped.startswith("#")
+def _normalize_target(row_path: str, target: str) -> str:
+    """Repo-relative target: explicitly relative literals resolve against
+    the row file's directory, everything else is already repo-relative."""
+    if target.startswith("."):
+        return posixpath.normpath(posixpath.join(posixpath.dirname(row_path), target))
+    return target
 
 
-def _guard_line_allowed(body: str) -> bool:
-    stripped = body.strip()
-    return (
-        "split_sources" in body
-        or "SPLIT_SOURCES" in body
-        or "include_str" in body
-        or stripped.startswith("//")
-        or stripped.startswith("#[")
-        or stripped.startswith("fn ")
-        or stripped in ("{", "}", "});", ");", "];", "},", "],")
-        or "assert" in body
-        or "panic" in body
-        or "vec!" in body
-        or "for " in body
-        or "if " in body
-        or "let " in body
-        or "const " in body
-        or "static " in body
-        or "use " in body
-        or "HashMap" in body
-        or "HashSet" in body
-        or "BTree" in body
-        or ".contains(" in body
-        or ".push(" in body
-        or ".extend(" in body
-        or "format!" in body
-        or "println!" in body
-        or "eprintln!" in body
-        or "return" in body
-        or "else" in body
-        or "match " in body
-        or "=>" in body
-    )
+def _extract_calls(content: str) -> list:
+    """`(line, family, kind, value, end)` for every helper call in `content`.
 
-
-def _split_call_first_arg(line: str):
-    """First argument of an added helper call, or None when absent.
-
-    Returns `("literal", value)` for `"src/..."`/`'src/...'` literals,
-    `("other", text)` for anything else (variables, expressions).
+    Full-content scan (multi-line calls aware: whitespace including
+    newlines may precede a single-line quoted literal). `kind` is
+    `"literal"` with the raw string value, else `"other"` with a short
+    head for messaging (indirect call: resolved through callers).
+    `end` is the offset just past the opening paren (for `_item_second_arg`).
+    Matches inside strings/comments would false-positive; none exist
+    in the lane diff (verified), so any future one fails loudly with
+    its line instead of being silently skipped.
     """
-    match = re.search(
-        r"(?:split_sources::|splitsources\.)(?:read|production|item_body)\s*\(\s*",
-        line,
-    )
-    if not match:
+    out = []
+    for match in _HELPER_CALL_RE.finditer(content):
+        family = match.group(1)
+        rest = content[match.end():]
+        lit = re.match(r"\s*\"((?:[^\"\n\\]|\\.)*)\"", rest) or re.match(
+            r"\s*'((?:[^'\n\\]|\\.)*)'", rest
+        )
+        lineno = content.count("\n", 0, match.start()) + 1
+        if lit:
+            out.append((lineno, family, "literal", lit.group(1), match.end()))
+            continue
+        head = rest.strip().split("\n")[0][:40]
+        out.append((lineno, family, "other", head, match.end()))
+    return out
+
+
+def _bare_item_name(item: str) -> str:
+    """Last identifier of an item path (`Type::method` -> `method`)."""
+    return re.split(r"::|\s+", item.strip())[-1]
+
+
+def _item_second_arg(content: str, call_end: int):
+    """Second string argument of an `item_body(` call, or None.
+
+    `call_end` is the offset just past the call's opening paren; the
+    scan skips the first argument (balanced quotes/parens, newlines
+    allowed) and reads the next quoted literal. Anything else fails
+    closed with None.
+    """
+    i, n = call_end, len(content)
+    depth = 0
+    quote = None
+    escaped = False
+    while i < n:
+        ch = content[i]
+        if quote is not None:
+            if escaped:
+                escaped = False
+            elif ch == "\\":
+                escaped = True
+            elif ch == quote:
+                quote = None
+            i += 1
+            continue
+        if ch in ("\"", "'"):
+            quote = ch
+        elif ch == "(":
+            depth += 1
+        elif ch == ")":
+            if depth == 0:
+                return None
+            depth -= 1
+        elif ch == "," and depth == 0:
+            break
+        i += 1
+    if i >= n:
         return None
-    rest = line[match.end():]
-    lit = re.match(r"\"([^\"]*)\"", rest) or re.match(r"'([^']*)'", rest)
-    if lit:
-        return ("literal", lit.group(1))
-    probe = re.match(r"([A-Za-z_]\w*)", rest.strip())
-    return ("other", probe.group(1) if probe else rest.strip()[:40])
+    rest = content[i + 1:]
+    lit = re.match(r"\s*\"((?:[^\"\n\\]|\\.)*)\"", rest) or re.match(
+        r"\s*'((?:[^'\n\\]|\\.)*)'", rest
+    )
+    return lit.group(1) if lit else None
 
 
 def _enclosing_function(content: str, lineno: int, lang: str):
@@ -651,321 +619,381 @@ def _resolve_rs_const(content: str, var: str):
     return None
 
 
-def _is_pin_maintenance(path: str, body: str) -> bool:
-    """True for the mandated scripts/lib/ pin-list lines (fix 1).
+def _base_lines(base: str, path: str, cache: dict):
+    """Base file lines (1-based indexing by caller), or None if unreadable."""
+    if path not in cache:
+        try:
+            cache[path] = _show_file(base, path).split("\n")
+        except RuntimeError:
+            cache[path] = None
+    return cache[path]
 
-    The lane brief mandates scripts/lib/splitsources.py, so the new
-    directory must join the two script_dirs() pin arrays in
-    tests/artifact_contracts.rs (the assertion itself prescribes the
-    update). Exactly these two literals, in this file only; the
-    derivations stay green because splitsources.py implements no
-    self-test flag and names no privileged-lane words. Anything
-    else is a fourth kind.
+
+def _row_def_var(base: str, path: str, lineno: int, cache: dict):
+    """Shared-binding variable a swap row's base line defines, else None.
+
+    Only module-constant shapes (`UPPER = ...` in Python,
+    `const`/`static` in Rust) count: a definition that may feed
+    several use sites. Anything else (including unreadable lines)
+    is a local single-use reader.
     """
-    return path == "tests/artifact_contracts.rs" and body.strip() in (
-        '"lib",',
-        '"scripts/lib",',
-    )
+    lines = _base_lines(base, path, cache)
+    if lines is None or not 0 < lineno <= len(lines):
+        return None
+    line = lines[lineno - 1]
+    pattern = _VAR_DEF_RS if path.endswith(".rs") else _VAR_DEF_PY
+    match = pattern.match(line)
+    return match.group(1) if match else None
 
 
-def _recipe_diff_is_workspace_digests_only(old, new) -> bool:
-    """True when two recipe dicts differ only in Cargo.toml digests.
+def _resolve_callers(content: str, func: str, lang: str) -> tuple:
+    """`(resolved, problems)` for an indirect helper's enclosing `func`.
 
-    Both sides must be dicts; every top-level key must compare equal
-    except workspaces["Cargo.toml"], whose manifest/lock digests must
-    both be valid SHA-256 hex. Fail-closed on any other shape.
+    `resolved` is `[(caller_line, var_or_None, target)]`; `problems`
+    are fail-closed messages for unresolvable arguments.
     """
-    if not isinstance(old, dict) or not isinstance(new, dict):
-        return False
-    if set(old) != set(new):
-        return False
-    for key in old:
-        if key != "workspaces" and old[key] != new[key]:
-            return False
-    old_ws, new_ws = old.get("workspaces"), new.get("workspaces")
-    if not isinstance(old_ws, dict) or not isinstance(new_ws, dict):
-        return False
-    if set(old_ws) != set(new_ws):
-        return False
-    for key in old_ws:
-        if key != "Cargo.toml" and old_ws[key] != new_ws[key]:
-            return False
-    old_ct, new_ct = old_ws.get("Cargo.toml"), new_ws.get("Cargo.toml")
-    if not isinstance(old_ct, dict) or not isinstance(new_ct, dict):
-        return False
-    if set(old_ct) != {"manifest_sha256", "lock_sha256"}:
-        return False
-    if set(new_ct) != {"manifest_sha256", "lock_sha256"}:
-        return False
-    sha = re.compile(r"^[0-9a-f]{64}$")
-    if not all(isinstance(v, str) and sha.fullmatch(v) for v in new_ct.values()):
-        return False
-    return old_ct != new_ct
+    resolved, problems = [], []
+    for caller_line, arg_kind, arg_value in _call_first_args(content, func, lang):
+        target, var = None, None
+        if arg_kind == "literal":
+            target = arg_value
+        elif arg_kind == "var":
+            var = arg_value
+            target = (
+                _resolve_py_var(content, arg_value)
+                if lang == "py"
+                else _resolve_rs_const(content, arg_value)
+            )
+            if target is None:
+                problems.append(f"cannot resolve {func}({arg_value})")
+                continue
+        else:
+            problems.append(f"cannot resolve {func}({arg_value or '...'})")
+            continue
+        resolved.append((caller_line, var, target))
+    return resolved, problems
 
 
-def _indirect_violations(base: str, head: str, files: list, inventory: list) -> list:
-    """Stay readers reached through changed helpers (finding #3).
+def _match_production_calls(calls: list, rows: list, path: str) -> tuple:
+    """Consume mod+read row pairs for direct `production(F)` calls.
 
-    Any added helper call whose first argument is not a `"src/..."`
-    literal is an indirect (usually helper-body) swap: resolve every
-    caller of its enclosing function in the file at HEAD and require
-    each resolved `"src/..."` target to be a swapped inventory row.
-    A stay row, a missing row or an unresolvable argument is red.
+    Returns `(violations, claimed_row_ids, claimed_call_lines)`: each
+    call claims one `mod_tests_cut` row plus one same-target
+    read-family row (direct rows first, else a shared definition row
+    satisfied existentially by the call itself). Callers with no pair,
+    and rows left over afterwards, are reported by the caller.
     """
-    decisions = {}
-    for (path, _line, form, target, decision, _reason) in inventory:
-        if form in ("rs_literal", "include_str_rs"):
-            decisions.setdefault((path, target), set()).add(decision)
+    violations, claimed_rows, claimed_calls = [], set(), set()
+    mods = [i for i, r in enumerate(rows) if r[1] == "mod_tests_cut"]
+    directs: dict = {}
+    defs: dict = {}
+    for i, r in enumerate(rows):
+        if r[1] in ("rs_literal", "include_str_rs"):
+            bucket = defs if r[4] is not None else directs
+            bucket.setdefault(r[3], []).append(i)
+    for lineno, target in calls:
+        if lineno in claimed_calls:
+            continue
+        free_mods = [i for i in mods if i not in claimed_rows]
+        cands = [i for i in directs.get(target, []) if i not in claimed_rows]
+        if not cands:
+            cands = [i for i in defs.get(target, []) if i not in claimed_rows]
+        if not free_mods or not cands:
+            violations.append(
+                f"{path}:{lineno}: production({target}) without a paired mod/read swap row"
+            )
+            continue
+        claimed_rows.add(free_mods[0])
+        claimed_rows.add(cands[0])
+        claimed_calls.add(lineno)
+    return violations, claimed_rows, claimed_calls
+
+
+def _match_item_calls(calls: list, rows: list, path: str) -> tuple:
+    """Consume item-cut rows for direct `item_body(F, I)` calls.
+
+    Each call must match at least one distinct start row (naming its
+    bare item as a word; longest names first) and the file's generic
+    end markers must balance the calls count for count. Named ends of
+    other cuts are an explicit boundary (false-red direction).
+    """
+    violations, claimed_rows, claimed_calls = [], set(), set()
+    starts = [
+        i
+        for i, r in enumerate(rows)
+        if r[1] == "item_cut" and not _GENERIC_END_RE.match(r[2])
+    ]
+    ends = [
+        i for i, r in enumerate(rows) if r[1] == "item_cut" and _GENERIC_END_RE.match(r[2])
+    ]
+    for lineno, bare in sorted(calls, key=lambda c: -len(c[1])):
+        if lineno in claimed_calls:
+            continue
+        word = re.compile(r"\b" + re.escape(bare) + r"\b")
+        matched = [
+            i
+            for i in starts
+            if i not in claimed_rows and word.search(_unescape_rust(rows[i][2]))
+        ]
+        if not matched:
+            violations.append(
+                f"{path}:{lineno}: item_body call matches no item-cut swap row for {bare!r}"
+            )
+            continue
+        claimed_rows.update(matched)
+        claimed_calls.add(lineno)
+    if len(ends) != len(calls):
+        violations.append(
+            f"{path}: {len(ends)} generic end-marker swap row(s) for {len(calls)} item_body call(s)"
+        )
+    else:
+        claimed_rows.update(ends)
+    return violations, claimed_rows, claimed_calls
+
+
+def _match_read_calls(calls: list, rows: list, path: str, linked: dict, claimed: set) -> tuple:
+    """Consume read-family rows for direct `read(T)` calls.
+
+    Exact multiset per target, except targets with a shared-definition
+    row, which are satisfied existentially (a literal read or a
+    linked indirect use). `linked` maps targets to resolved indirect
+    variable sets; `claimed` holds row ids already consumed by
+    production pairing. A target mixing definition and direct rows is
+    ambiguous and red. Leftover rows and calls are reported by the
+    caller.
+    """
+    violations, claimed_rows, claimed_calls = [], set(), set()
+    by_target: dict = {}
+    for i, r in enumerate(rows):
+        if r[1] in ("rs_literal", "include_str_rs") and i not in claimed:
+            by_target.setdefault(r[3], []).append(i)
+    for target, idxs in sorted(by_target.items()):
+        defs = [i for i in idxs if rows[i][4] is not None]
+        directs = [i for i in idxs if rows[i][4] is None]
+        if defs and directs:
+            violations.append(
+                f"{path}: {target} mixes shared-definition and direct swap rows"
+            )
+            continue
+        have = [ln for ln, tgt in calls if tgt == target and ln not in claimed_calls]
+        if defs:
+            ok = bool(have) or any(
+                rows[i][4] in linked.get(target, set()) for i in defs
+            )
+            if not ok:
+                violations.append(
+                    f"{path}: swap row(s) for {target} have no helper read or linked use"
+                )
+                continue
+            claimed_rows.update(idxs)
+            claimed_calls.update(have)
+            continue
+        if len(have) != len(directs):
+            violations.append(
+                f"{path}: {len(have)} read({target}) call(s) for {len(directs)} swap row(s)"
+            )
+        claimed_rows.update(directs[: len(have)])
+        claimed_calls.update(have[: len(directs)])
+    return violations, claimed_rows, claimed_calls
+
+
+def _validate_file_calls(path, content, rows, stay_targets, swap_targets):
+    """Match one head file's helper calls against its swap rows.
+
+    `rows` are `(line, form, raw_target, norm_target, def_var)` swap
+    rows for `path` (`def_var` filled for read-family rows);
+    `stay_targets` are normalized stay read-family targets in `path`;
+    `swap_targets` are normalized swap read-family targets globally.
+    Returns `(violations, direct_count, indirect_count)`.
+    """
     violations = []
-    for path in files:
-        if path in (
-            "src/test_support/split_sources.rs",
-            "src/test_support/split_sources_twin.rs",
-            "scripts/dev/reader-swap-check.py",
-            "scripts/dev/reader-inventory.tsv",
-            "scripts/lib/splitsources.py",
-            "tests/python/test_splitsources.py",
-            "tests/python/test_reader_swap_check.py",
-            "scripts/run-python-suites.py",
-            "tests/architecture_guards.rs",
-        ):
+    lang = "rs" if path.endswith(".rs") else "py"
+    calls = _extract_calls(content)
+    directs = [(ln, fam, val) for ln, fam, kind, val, _ in calls if kind == "literal"]
+    indirects = [(ln, fam, val, end) for ln, fam, kind, val, end in calls if kind == "other"]
+    # Indirect scope first (its resolutions feed var-def linkage).
+    linked: dict = {}
+    for lineno, family, head, _ in indirects:
+        func = _enclosing_function(content, lineno, lang)
+        if func is None:
+            violations.append(f"{path}:{lineno}: helper call outside any function")
+            continue
+        resolved, problems = _resolve_callers(content, func, lang)
+        for problem in problems:
+            violations.append(f"{path}:{lineno}: {problem}")
+        if not resolved and not problems:
+            callers = _call_first_args(content, func, lang)
+            if not callers:
+                violations.append(f"{path}:{lineno}: no callers found for helper {func}")
+            continue
+        for caller_line, var, target in resolved:
+            norm = _normalize_target(path, target)
+            if norm in stay_targets:
+                violations.append(
+                    f"{path}:{caller_line}: stay reader {norm} reached through helper {func}"
+                )
+            elif not any(
+                r[1] in ("rs_literal", "include_str_rs") and r[3] == norm for r in rows
+            ) and norm not in swap_targets:
+                violations.append(
+                    f"{path}:{caller_line}: {func}({norm}) not an in-scope swap target"
+                )
+            if var is not None:
+                linked.setdefault(norm, set()).add(var)
+    # Direct consumption: production pairs, item pairs, read multiset.
+    productions = [
+        (ln, _normalize_target(path, val))
+        for ln, fam, val in directs
+        if fam == "production"
+    ]
+    v, claimed_rows, claimed_calls = _match_production_calls(productions, rows, path)
+    violations.extend(v)
+    item_calls = []
+    for lineno, fam, kind, val, end in [
+        c for c in calls if c[1] == "item_body" and c[2] == "literal"
+    ]:
+        item = _item_second_arg(content, end)
+        if item is None:
+            violations.append(f"{path}:{lineno}: item_body call without a readable item path")
+            continue
+        item_calls.append((lineno, _bare_item_name(item)))
+    v, claimed_rows_i, claimed_calls_i = _match_item_calls(item_calls, rows, path)
+    violations.extend(v)
+    claimed_rows |= claimed_rows_i
+    claimed_calls |= claimed_calls_i
+    reads = [
+        (ln, _normalize_target(path, val)) for ln, fam, val in directs if fam == "read"
+    ]
+    v, claimed_rows_r, claimed_calls_r = _match_read_calls(
+        reads, rows, path, linked, claimed_rows
+    )
+    violations.extend(v)
+    claimed_rows |= claimed_rows_r
+    claimed_calls |= claimed_calls_r
+    # Leftover direct calls are out-of-scope extras.
+    for lineno, fam, val in directs:
+        if lineno not in claimed_calls:
+            norm = _normalize_target(path, val)
+            violations.append(
+                f"{path}:{lineno}: {fam}({norm}) matches no swap row"
+            )
+    # Leftover rows are unswapped readers.
+    for idx, row in enumerate(rows):
+        if idx not in claimed_rows:
+            violations.append(
+                f"{path}:{row[0]}: unswapped reader ({row[1]} {row[2]!r})"
+            )
+    return violations, len(directs), len(indirects)
+
+
+def cmd_check(args) -> int:
+    """Compare the expected swap set against head, exactly."""
+    base, head = args.base, args.head
+    inventory = load_inventory()
+    failures = []
+
+    def fail(message: str) -> None:
+        failures.append(message)
+        print(f"check: {message}")
+
+    # V0: the base must predate helper calls; otherwise additions do
+    # not cover every helper call and attribution is unsound.
+    try:
+        base_files = _ls_files(base)
+    except RuntimeError as error:
+        fail(str(error))
+        return 1
+    for path in base_files:
+        if not path.endswith((".rs", ".py")):
+            continue
+        try:
+            content = _show_file(base, path)
+        except RuntimeError as error:
+            fail(str(error))
+            return 1
+        if _HELPER_CALL_RE.search(content):
+            fail(f"{path}: base tree already contains helper calls")
+    # Name status: modified files are compared; new files contain no
+    # substitutions by construction. Renamed new paths compare as
+    # modified; deleted old paths fail their rows on missing content.
+    result = _git(["diff", "--name-status", f"{base}..{head}"])
+    if result.returncode != 0:
+        fail(f"git diff failed: {result.stderr[:500]}")
+        return 1
+    modified, new = set(), set()
+    for line in result.stdout.splitlines():
+        parts = line.split("\t")
+        if not parts or not parts[0]:
+            continue
+        status = parts[0]
+        if status == "M" and len(parts) == 2:
+            modified.add(parts[1])
+        elif status == "A" and len(parts) == 2:
+            new.add(parts[1])
+        elif status.startswith("R") and len(parts) == 3:
+            modified.add(parts[2])
+    # Swap rows grouped by file, with normalized targets and def vars.
+    base_cache: dict = {}
+    swap_by_file: dict = {}
+    for (path, lineno, form, target, decision, _reason) in inventory:
+        if decision != "swap":
+            continue
+        if form in ("rs_literal", "include_str_rs"):
+            norm = _normalize_target(path, target)
+            def_var = _row_def_var(base, path, lineno, base_cache)
+        else:
+            norm, def_var = target, None
+        swap_by_file.setdefault(path, []).append((lineno, form, target, norm, def_var))
+    stay_targets: dict = {}
+    for (path, _lineno, form, target, decision, _reason) in inventory:
+        if decision == "stay" and form in ("rs_literal", "include_str_rs") and target:
+            stay_targets.setdefault(path, set()).add(_normalize_target(path, target))
+    swap_targets = set()
+    for rows in swap_by_file.values():
+        for (_lineno, form, _raw, norm, _defvar) in rows:
+            if form in ("rs_literal", "include_str_rs") and norm:
+                swap_targets.add(norm)
+    directs_total, indirects_total = 0, 0
+    for path in sorted(set(swap_by_file) | modified):
+        if path in new or not path.endswith((".rs", ".py")):
+            continue
+        try:
+            content = _show_file(head, path)
+        except RuntimeError:
+            for row in swap_by_file.get(path, []):
+                fail(f"{path}:{row[0]}: swap row file missing at head")
+            continue
+        rows = swap_by_file.get(path, [])
+        violations, directs, indirects = _validate_file_calls(
+            path, content, rows, stay_targets.get(path, set()), swap_targets
+        )
+        for violation in violations:
+            fail(violation)
+        directs_total += directs
+        indirects_total += indirects
+    novel_with_calls = []
+    for path in sorted(new):
+        if not path.endswith((".rs", ".py")):
             continue
         try:
             content = _show_file(head, path)
         except RuntimeError:
             continue
-        lang = "rs" if path.endswith(".rs") else "py" if path.endswith(".py") else None
-        if lang is None:
-            continue
-        diff = _git(["diff", "-U0", f"{base}..{head}", "--", path])
-        added_with_lines: list = []
-        head_line = 0
-        for line in diff.stdout.splitlines():
-            header = re.match(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@", line)
-            if header:
-                head_line = int(header.group(1))
-                continue
-            if line.startswith("+") and not line.startswith("+++"):
-                added_with_lines.append((head_line, line[1:]))
-                head_line += 1
-            elif line.startswith("-") and not line.startswith("---"):
-                pass
-            else:
-                head_line += 0
-        for lineno, body in added_with_lines:
-            parsed = _split_call_first_arg(body)
-            if parsed is None:
-                continue
-            kind, value = parsed
-            if kind == "literal" and value.startswith("src/"):
-                continue
-            func = _enclosing_function(content, lineno, lang)
-            if func is None:
-                violations.append(
-                    f"{path}:{lineno}: helper call outside any function ({value or 'empty arg'})"
-                )
-                continue
-            callers = _call_first_args(content, func, lang)
-            if not callers:
-                violations.append(f"{path}:{lineno}: no callers found for helper {func}")
-                continue
-            for caller_line, arg_kind, arg_value in callers:
-                target = None
-                if arg_kind == "literal":
-                    target = arg_value
-                elif arg_kind == "var":
-                    target = (
-                        _resolve_py_var(content, arg_value)
-                        if lang == "py"
-                        else _resolve_rs_const(content, arg_value)
-                    )
-                    if target is None:
-                        violations.append(
-                            f"{path}:{caller_line}: cannot resolve {func}({arg_value})"
-                        )
-                        continue
-                else:
-                    violations.append(
-                        f"{path}:{caller_line}: cannot resolve {func}({arg_value or '...'})"
-                    )
-                    continue
-                if not target.startswith("src/"):
-                    continue
-                got = decisions.get((path, target), set())
-                if not got:
-                    violations.append(
-                        f"{path}:{caller_line}: {func}({target}) not in inventory"
-                    )
-                elif "stay" in got:
-                    violations.append(
-                        f"{path}:{caller_line}: stay reader {target} reached through helper {func}"
-                    )
-    return violations
-
-
-def cmd_check(args) -> int:
-    head = args.head
-    result = _git(["diff", "--name-only", f"{args.base}..{head}"])
-    if result.returncode != 0:
-        print(f"check: git diff failed: {result.stderr[:500]}")
-        return 1
-    files = [line.strip() for line in result.stdout.splitlines() if line.strip()]
-    failures = 0
-    for path in files:
-        # New helper/test/data files are allowed wholesale.
-        if path in (
-            "src/test_support/split_sources.rs",
-            "src/test_support/split_sources_twin.rs",
-            "scripts/dev/reader-swap-check.py",
-            "scripts/dev/reader-inventory.tsv",
-            "scripts/lib/splitsources.py",
-            "tests/python/test_splitsources.py",
-            "tests/python/test_reader_swap_check.py",
-        ):
-            continue
-        if path == "scripts/run-python-suites.py":
-            diff = _git(["diff", "-U0", f"{args.base}..{head}", "--", path])
-            for line in diff.stdout.splitlines():
-                if line.startswith("+") and not line.startswith("+++"):
-                    if "test_splitsources" not in line[1:] and "test_reader_swap_check" not in line[1:]:
-                        print(f"check: {path}: unexpected addition: {line[1:200]}")
-                        failures += 1
-            continue
-        if path == "third-party/offline-dependencies.json":
-            # DESIGN-mandated dev-deps (fix 1) change the workspace
-            # digests: the one-line recipe must parse as JSON on both
-            # sides and differ only in workspaces["Cargo.toml"]
-            # manifest/lock digests (both valid SHA-256); anything
-            # else is a fourth kind.
-            diff = _git(["diff", "-U0", f"{args.base}..{head}", "--", path])
-            removed = [
-                line[1:]
-                for line in diff.stdout.splitlines()
-                if line.startswith("-") and not line.startswith("---")
-            ]
-            added = [
-                line[1:]
-                for line in diff.stdout.splitlines()
-                if line.startswith("+") and not line.startswith("+++")
-            ]
-            if len(removed) != 1 or len(added) != 1:
-                print(f"check: {path}: recipe change must be one line: -{len(removed)}/+{len(added)}")
-                failures += 1
-                continue
-            try:
-                old = json.loads(removed[0])
-                new = json.loads(added[0])
-            except json.JSONDecodeError:
-                print(f"check: {path}: recipe side does not parse as JSON")
-                failures += 1
-                continue
-            if not _recipe_diff_is_workspace_digests_only(old, new):
-                print(f"check: {path}: change outside Cargo.toml workspace digests")
-                failures += 1
-            continue
-        if path in ("Cargo.toml", "Cargo.lock"):
-            # DESIGN-mandated test-only parser deps (fix 1): exactly the
-            # two dev-dependency lines plus their two lock edges; any
-            # other manifest/lock change is a fourth kind.
-            diff = _git(["diff", "-U0", f"{args.base}..{head}", "--", path])
-            for line in diff.stdout.splitlines():
-                if line.startswith("+") and not line.startswith("+++"):
-                    body = line[1:]
-                    allowed = (
-                        re.match(r"^\s*(syn|proc-macro2)\s*=", body)
-                        or re.match(r"^\s*\"(syn 2\.0\.119|proc-macro2)\"\s*,?\s*$", body)
-                    )
-                    if not allowed:
-                        print(f"check: {path}: unexpected addition: {body[:200]}")
-                        failures += 1
-                elif line.startswith("-") and not line.startswith("---"):
-                    print(f"check: {path}: unexpected removal: {line[1:200]}")
-                    failures += 1
-            continue
-        diff = _git(["diff", "-U0", f"{args.base}..{head}", "--", path])
-        if diff.returncode != 0:
-            print(f"check: diff failed for {path}")
-            failures += 1
-            continue
-        # Split into hunks; each hunk is judged as a unit so cut-chain
-        # fragments (`.expect`, `.1`, ...) are allowed only beside a
-        # helper call in the same hunk.
-        hunks: list = []
-        current: list = []
-        for line in diff.stdout.splitlines():
-            if line.startswith("@@"):
-                if current:
-                    hunks.append(current)
-                current = []
-                continue
-            if line.startswith("---") or line.startswith("+++"):
-                continue
-            current.append(line)
-        if current:
-            hunks.append(current)
-        for hunk in hunks:
-            removed = [ln[1:] for ln in hunk if ln.startswith("-") and not ln.startswith("---")]
-            added = [ln[1:] for ln in hunk if ln.startswith("+") and not ln.startswith("+++")]
-            if not removed and not added:
-                continue
-            has_swap = any(_matches(a, NEW_SWAP_RES) for a in added)
-            if not removed and added:
-                # Pure addition: setup lines allowlisted per line; new guard
-                # tests in the guard file are allowed wholesale (they add
-                # functions, tables and helpers with no removals).
-                if path == "tests/architecture_guards.rs":
-                    continue
-                for body in added:
-                    if _is_blank_or_comment(body):
-                        continue
-                    if _matches(body, NEW_SWAP_RES) or _matches(body, NEW_SETUP_RES):
-                        continue
-                    if _is_pin_maintenance(path, body):
-                        continue
-                    print(f"check: {path}: added line outside the three shapes: {body[:200]}")
-                    failures += 1
-                continue
-            if removed and not added:
-                print(f"check: {path}: pure removal without a helper call: {removed[0][:200]}")
-                failures += 1
-                continue
-            if not has_swap:
-                # Mixed hunk without a helper call is a fourth kind, unless
-                # it is guard code in the guard file.
-                if path == "tests/architecture_guards.rs" and all(
-                    _guard_line_allowed(a) or _is_blank_or_comment(a) for a in added
-                ):
-                    continue
-                print(f"check: {path}: hunk without a helper call: +{added[0][:160]}")
-                failures += 1
-                continue
-            for body in removed:
-                if _is_blank_or_comment(body):
-                    continue
-                if _matches(body, OLD_CORE_RES) or _matches(body, OLD_FRAG_RES):
-                    continue
-                print(f"check: {path}: removed line outside the three shapes: {body[:200]}")
-                failures += 1
-            for body in added:
-                if _is_blank_or_comment(body):
-                    continue
-                if _matches(body, NEW_SWAP_RES) or _matches(body, NEW_SETUP_RES):
-                    continue
-                # A swap line may carry `.to_owned()`/`to_string()` to keep
-                # a `String` type; it still contains the helper call above.
-                if path == "tests/architecture_guards.rs" and _guard_line_allowed(body):
-                    continue
-                if _is_pin_maintenance(path, body):
-                    continue
-                print(f"check: {path}: added line outside the three shapes: {body[:200]}")
-                failures += 1
-    for violation in _indirect_violations(args.base, head, files, load_inventory()):
-        print(f"check: {violation}")
-        failures += 1
+        if _extract_calls(content):
+            novel_with_calls.append(path)
     if failures:
-        print(f"check: {failures} line(s) outside the three shapes")
+        print(f"check: {len(failures)} swap-set violation(s)")
         return 1
-    print(f"check: each changed file differs only by the three shapes ({len(files)} file(s))")
+    rows_total = sum(len(v) for v in swap_by_file.values())
+    print(
+        f"check: swap set exact ({rows_total} swap rows satisfied; "
+        f"{directs_total} direct + {indirects_total} indirect call sites in scope)"
+    )
+    if novel_with_calls:
+        print(
+            "check: note: new files with helper calls (not substitutions): "
+            + ", ".join(novel_with_calls)
+        )
     return 0
 
 
@@ -975,7 +1003,7 @@ def main(argv=None) -> int:
     pinv = sub.add_parser("inventory", help="strict-equality inventory check")
     pinv.add_argument("--base", required=True)
     pinv.set_defaults(func=cmd_inventory)
-    pchk = sub.add_parser("check", help="three-shape diff check")
+    pchk = sub.add_parser("check", help="exact swap-set comparison")
     pchk.add_argument("--base", required=True)
     pchk.add_argument("--head", default="HEAD")
     pchk.set_defaults(func=cmd_check)

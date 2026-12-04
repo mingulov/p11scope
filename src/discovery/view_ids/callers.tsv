@@ -557,3 +557,13 @@ src/discovery/pressure_native_tests.rs:5714:U:Engine::next_view_id
 src/discovery/publication_tests.rs:949:U:Engine::allocate_view_id
 src/discovery/publication_tests.rs:951:U:Engine::retain_view_id
 src/discovery/trace_system_seed_tests.rs:904:U:Engine::release_view_id
+src/discovery/view_ids/differential.rs:95:U:Engine::next_view_id
+src/discovery/view_ids/differential.rs:96:U:Engine::retired_view_ids
+src/discovery/view_ids/differential.rs:97:U:Engine::held_view_ids
+src/discovery/view_ids/differential.rs:98:U:Engine::named_view_ids
+src/discovery/view_ids/differential.rs:126:U:Engine::release_view_id
+src/discovery/view_ids/differential.rs:165:U:Engine::allocate_view_id
+src/discovery/view_ids/differential.rs:170:U:Engine::release_view_id
+src/discovery/view_ids/differential.rs:175:U:Engine::retain_view_id
+src/discovery/view_ids/differential.rs:183:U:Engine::refresh_held_view_ids
+src/discovery/view_ids/differential.rs:193:U:Engine::next_view_id

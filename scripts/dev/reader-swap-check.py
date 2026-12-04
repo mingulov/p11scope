@@ -21,6 +21,7 @@ failure names the file and the offending hunk or row.
 """
 
 import argparse
+import json
 import re
 import subprocess
 import sys
@@ -650,6 +651,58 @@ def _resolve_rs_const(content: str, var: str):
     return None
 
 
+def _is_pin_maintenance(path: str, body: str) -> bool:
+    """True for the mandated scripts/lib/ pin-list lines (fix 1).
+
+    The lane brief mandates scripts/lib/splitsources.py, so the new
+    directory must join the two script_dirs() pin arrays in
+    tests/artifact_contracts.rs (the assertion itself prescribes the
+    update). Exactly these two literals, in this file only; the
+    derivations stay green because splitsources.py carries no
+    --self-test flag and no privileged-lane words. Anything else is a
+    fourth kind.
+    """
+    return path == "tests/artifact_contracts.rs" and body.strip() in (
+        '"lib",',
+        '"scripts/lib",',
+    )
+
+
+def _recipe_diff_is_workspace_digests_only(old, new) -> bool:
+    """True when two recipe dicts differ only in Cargo.toml digests.
+
+    Both sides must be dicts; every top-level key must compare equal
+    except workspaces["Cargo.toml"], whose manifest/lock digests must
+    both be valid SHA-256 hex. Fail-closed on any other shape.
+    """
+    if not isinstance(old, dict) or not isinstance(new, dict):
+        return False
+    if set(old) != set(new):
+        return False
+    for key in old:
+        if key != "workspaces" and old[key] != new[key]:
+            return False
+    old_ws, new_ws = old.get("workspaces"), new.get("workspaces")
+    if not isinstance(old_ws, dict) or not isinstance(new_ws, dict):
+        return False
+    if set(old_ws) != set(new_ws):
+        return False
+    for key in old_ws:
+        if key != "Cargo.toml" and old_ws[key] != new_ws[key]:
+            return False
+    old_ct, new_ct = old_ws.get("Cargo.toml"), new_ws.get("Cargo.toml")
+    if not isinstance(old_ct, dict) or not isinstance(new_ct, dict):
+        return False
+    if set(old_ct) != {"manifest_sha256", "lock_sha256"}:
+        return False
+    if set(new_ct) != {"manifest_sha256", "lock_sha256"}:
+        return False
+    sha = re.compile(r"^[0-9a-f]{64}$")
+    if not all(isinstance(v, str) and sha.fullmatch(v) for v in new_ct.values()):
+        return False
+    return old_ct != new_ct
+
+
 def _indirect_violations(base: str, head: str, files: list, inventory: list) -> list:
     """Stay readers reached through changed helpers (finding #3).
 
@@ -778,6 +831,38 @@ def cmd_check(args) -> int:
                         print(f"check: {path}: unexpected addition: {line[1:200]}")
                         failures += 1
             continue
+        if path == "third-party/offline-dependencies.json":
+            # DESIGN-mandated dev-deps (fix 1) change the workspace
+            # digests: the one-line recipe must parse as JSON on both
+            # sides and differ only in workspaces["Cargo.toml"]
+            # manifest/lock digests (both valid SHA-256); anything
+            # else is a fourth kind.
+            diff = _git(["diff", "-U0", f"{args.base}..{head}", "--", path])
+            removed = [
+                line[1:]
+                for line in diff.stdout.splitlines()
+                if line.startswith("-") and not line.startswith("---")
+            ]
+            added = [
+                line[1:]
+                for line in diff.stdout.splitlines()
+                if line.startswith("+") and not line.startswith("+++")
+            ]
+            if len(removed) != 1 or len(added) != 1:
+                print(f"check: {path}: recipe change must be one line: -{len(removed)}/+{len(added)}")
+                failures += 1
+                continue
+            try:
+                old = json.loads(removed[0])
+                new = json.loads(added[0])
+            except json.JSONDecodeError:
+                print(f"check: {path}: recipe side does not parse as JSON")
+                failures += 1
+                continue
+            if not _recipe_diff_is_workspace_digests_only(old, new):
+                print(f"check: {path}: change outside Cargo.toml workspace digests")
+                failures += 1
+            continue
         if path in ("Cargo.toml", "Cargo.lock"):
             # DESIGN-mandated test-only parser deps (fix 1): exactly the
             # two dev-dependency lines plus their two lock edges; any
@@ -835,6 +920,8 @@ def cmd_check(args) -> int:
                         continue
                     if _matches(body, NEW_SWAP_RES) or _matches(body, NEW_SETUP_RES):
                         continue
+                    if _is_pin_maintenance(path, body):
+                        continue
                     print(f"check: {path}: added line outside the three shapes: {body[:200]}")
                     failures += 1
                 continue
@@ -867,6 +954,8 @@ def cmd_check(args) -> int:
                 # A swap line may carry `.to_owned()`/`to_string()` to keep
                 # a `String` type; it still contains the helper call above.
                 if path == "tests/architecture_guards.rs" and _guard_line_allowed(body):
+                    continue
+                if _is_pin_maintenance(path, body):
                     continue
                 print(f"check: {path}: added line outside the three shapes: {body[:200]}")
                 failures += 1

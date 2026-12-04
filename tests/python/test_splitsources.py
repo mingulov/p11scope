@@ -63,6 +63,11 @@ class SplitsourcesTests(unittest.TestCase):
         splitsources._reset_for_tests()
         return root
 
+    def _write(self, root, rel, text):
+        path = root / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+
     def test_no_recipe_returns_the_file_alone(self):
         root = self._make_root()
         (root / "src/foo.rs").write_text("line one\nline two\n", encoding="utf-8")
@@ -102,13 +107,13 @@ class SplitsourcesTests(unittest.TestCase):
         root = self._make_root()
         (root / "src/foo.rs").write_text("fn kept() {}\n", encoding="utf-8")
         (root / "src/foo_a.rs").write_text(
-            "fn moved_target(\n    1\n)\n\nfn next_item() {}\n", encoding="utf-8"
+            "fn moved_target() {\n    1;\n}\n\nfn next_item() {}\n", encoding="utf-8"
         )
         (root / "architecture/split-index.tsv").write_text(
             "src/foo.rs\tsrc/foo_a.rs\n", encoding="utf-8"
         )
         splitsources._reset_for_tests()
-        body = splitsources.item_body("src/foo.rs", "fn moved_target(")
+        body = splitsources.item_body("src/foo.rs", "moved_target")
         self.assertIn("1", body)
         self.assertNotIn("next_item", body)
 
@@ -116,14 +121,14 @@ class SplitsourcesTests(unittest.TestCase):
         root = self._make_root()
         (root / "src/foo.rs").write_text("fn kept() {}\n", encoding="utf-8")
         with self.assertRaises(AssertionError) as ctx:
-            splitsources.item_body("src/foo.rs", "fn no_such_item_xyz(")
+            splitsources.item_body("src/foo.rs", "no_such_item_xyz")
         self.assertIn("0 times", str(ctx.exception))
 
     def test_item_body_on_several_matches_is_an_error(self):
         root = self._make_root()
         (root / "src/foo.rs").write_text("fn dup() {}\nfn dup() {}\n", encoding="utf-8")
         with self.assertRaises(AssertionError) as ctx:
-            splitsources.item_body("src/foo.rs", "fn dup(")
+            splitsources.item_body("src/foo.rs", "dup")
         self.assertIn("2 times", str(ctx.exception))
 
     def test_production_strips_the_test_module(self):
@@ -144,6 +149,109 @@ class SplitsourcesTests(unittest.TestCase):
             with self.subTest(target=target):
                 expected = (ROOT / target).read_text(encoding="utf-8")
                 self.assertEqual(splitsources.read(target), expected)
+
+    def test_free_item_span_is_exact(self):
+        root = self._make_root()
+        (root / "src/foo.rs").write_text(
+            "fn first() {}\n\n/// Doc for target.\nfn target(x: u8) -> u8 {\n    x\n}\n\nfn last() {}\n",
+            encoding="utf-8",
+        )
+        self.assertEqual(
+            splitsources.item_body("src/foo.rs", "target"),
+            "/// Doc for target.\nfn target(x: u8) -> u8 {\n    x\n}",
+        )
+
+    def test_method_span_excludes_next_method(self):
+        root = self._make_root()
+        (root / "src/foo.rs").write_text(
+            "struct Foo;\n\nimpl Foo {\n    fn moved_target(\n        x: u8,\n    ) -> u8 {\n        x\n    }\n\n    fn next_method(&self) {}\n}\n",
+            encoding="utf-8",
+        )
+        body = splitsources.item_body("src/foo.rs", "Foo::moved_target")
+        self.assertEqual(
+            body, "fn moved_target(\n        x: u8,\n    ) -> u8 {\n        x\n    }"
+        )
+        self.assertNotIn("next_method", body)
+
+    def test_utf8_before_item_slices_bytes(self):
+        root = self._make_root()
+        (root / "src/foo.rs").write_text(
+            "// caf\u00e9 comment with multibyte text\nfn target() {}\n",
+            encoding="utf-8",
+        )
+        self.assertEqual(
+            splitsources.item_body("src/foo.rs", "target"), "fn target() {}"
+        )
+
+    def test_method_in_child_impl_is_found(self):
+        root = self._make_root()
+        self._write(root, "src/foo.rs", "mod part;\n")
+        self._write(
+            root,
+            "src/foo/part.rs",
+            "struct Foo;\n\nimpl Foo {\n    fn moved_target(&self) -> u8 {\n        7\n    }\n}\n",
+        )
+        self._write(root, "architecture/split-index.tsv", "src/foo.rs\tsrc/foo/part.rs\n")
+        splitsources._reset_for_tests()
+        self.assertEqual(
+            splitsources.item_body("src/foo.rs", "Foo::moved_target"),
+            "fn moved_target(&self) -> u8 {\n        7\n    }",
+        )
+
+    def test_production_excludes_tests_out_child(self):
+        root = self._make_root()
+        self._write(
+            root,
+            "src/foo.rs",
+            "fn production_one() {}\n\nmod production_part;\n\n#[cfg(test)]\n#[path = \"foo/tests.rs\"]\nmod tests;\n",
+        )
+        self._write(root, "src/foo/production_part.rs", "fn production_two() {}\n")
+        self._write(root, "src/foo/tests.rs", "use super::*;\n\n#[test]\nfn test_only() {}\n")
+        self._write(
+            root,
+            "architecture/split-index.tsv",
+            "src/foo.rs\tsrc/foo/production_part.rs\nsrc/foo.rs\tsrc/foo/tests.rs\n",
+        )
+        splitsources._reset_for_tests()
+        prod = splitsources.production("src/foo.rs")
+        self.assertIn("fn production_one() {}", prod)
+        self.assertIn("fn production_two() {}", prod)
+        self.assertNotIn("test_only", prod)
+        self.assertNotIn("use super::*;", prod)
+        self.assertIn("test_only", splitsources.read("src/foo.rs"))
+
+    def test_production_undeclared_child_is_an_error(self):
+        root = self._make_root()
+        self._write(root, "src/foo.rs", "fn production_one() {}\n")
+        self._write(root, "src/foo/orphan.rs", "fn orphan() {}\n")
+        self._write(root, "architecture/split-index.tsv", "src/foo.rs\tsrc/foo/orphan.rs\n")
+        splitsources._reset_for_tests()
+        with self.assertRaises(AssertionError) as ctx:
+            splitsources.production("src/foo.rs")
+        self.assertIn("has no module declaration", str(ctx.exception))
+
+    def test_production_ambiguous_cfg_is_an_error(self):
+        root = self._make_root()
+        self._write(
+            root,
+            "src/foo.rs",
+            "#[cfg(all(test, feature = \"x\"))]\n#[path = \"foo/maybe.rs\"]\nmod maybe;\n",
+        )
+        self._write(root, "src/foo/maybe.rs", "fn maybe() {}\n")
+        self._write(root, "architecture/split-index.tsv", "src/foo.rs\tsrc/foo/maybe.rs\n")
+        splitsources._reset_for_tests()
+        with self.assertRaises(AssertionError) as ctx:
+            splitsources.production("src/foo.rs")
+        self.assertIn("ambiguous cfg", str(ctx.exception))
+
+    def test_malformed_index_line_is_an_error(self):
+        root = self._make_root()
+        (root / "src/foo.rs").write_text("fn production_one() {}\n", encoding="utf-8")
+        (root / "architecture/split-index.tsv").write_text("no-tab-here\n", encoding="utf-8")
+        splitsources._reset_for_tests()
+        with self.assertRaises(AssertionError) as ctx:
+            splitsources.read("src/foo.rs")
+        self.assertIn("malformed architecture/split-index.tsv", str(ctx.exception))
 
 
 if __name__ == "__main__":

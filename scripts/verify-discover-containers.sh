@@ -50,15 +50,16 @@ self_test() {
     trap 'rm -rf "$st_work"' EXIT INT TERM
     python3 -I scripts/verify_discover_containers_selftest.py "$st_work" "$ORACLE" "$SOFTHSM_FUNCTION_RECORDS" "$0" \
         scripts/matrix/Dockerfile
+# SELFTEST_PRODUCTION_BEGIN
+    # Everything after this marker is the pinned production lane. The
+    # self-test oracle and the release timeout-budget suite split the
+    # driver here: the marker must immediately follow the self-test
+    # invocation above, and every line after it is scanned.
     echo "verify-discover-containers self-test: OK"
     exit 0
 }
 
 [ "${1-}" != "--self-test" ] || { [ "$#" -eq 1 ] || exit 2; self_test; }
-
-# The self-test oracle and the release timeout-budget suite split the driver
-# at the marker below; everything after it is the pinned production lane.
-# SELFTEST_PRODUCTION_BEGIN
 
 discover_usage() {
     echo "usage: $0 --self-test | [--jobs 1..16] --lane14-facts ABSENT_ARTIFACTS_FILE" >&2

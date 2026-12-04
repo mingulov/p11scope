@@ -27,10 +27,20 @@ script_path, matrix_path = Path(sys.argv[4]), Path(sys.argv[5])
 
 # Where this file splits the driver: the declarations above DRIVER_CALL
 # carry the image pins, and PRODUCTION_MARKER opens the pinned production
-# lane. Both are load-bearing: a renamed file or a moved marker fails the
-# pin counts loudly instead of checking the wrong region.
+# lane. All three are load-bearing and pinned exactly once: the full
+# self-test invocation, then the marker immediately after it, then
+# production. A renamed file, a re-spelled invocation, a moved or
+# duplicated marker, or any line inserted between the invocation and the
+# marker fails loudly instead of checking the wrong region: nothing
+# executable lies outside the scanned regions.
 DRIVER_CALL = "    python3 -I scripts/verify_discover_containers_selftest.py"
+DRIVER_CALL_FULL = (
+    DRIVER_CALL
+    + ' "$st_work" "$ORACLE" "$SOFTHSM_FUNCTION_RECORDS" "$0" \\\n'
+    + "        scripts/matrix/Dockerfile\n"
+)
 PRODUCTION_MARKER = "\n# SELFTEST_PRODUCTION_BEGIN\n"
+PRODUCTION_MARKER_LINE = "# SELFTEST_PRODUCTION_BEGIN\n"
 
 EXPECTED_PINS = (
     "DISCOVER_GLIBC_BUILD_IMAGE=rust:1.99.1-bookworm@sha256:48b7f435b8fc6378ce43b44f15e3a47fd8919b2825f835c39bd4bd3da50af5b8",
@@ -179,11 +189,18 @@ EXPECTED_RETRY_CALLS = (
 
 
 def check_container_pins(script, matrix):
-    try:
-        production = script.split(PRODUCTION_MARKER, 1)[1].replace("\\\n", " ")
-        declarations = script.split(DRIVER_CALL, 1)[0]
-    except IndexError as error:
-        raise ValueError("cannot isolate production shell at SELFTEST_PRODUCTION_BEGIN") from error
+    if script.count(DRIVER_CALL_FULL) != 1:
+        raise ValueError(
+            "driver self-test invocation is missing, duplicated, or re-spelled"
+        )
+    if script.count(PRODUCTION_MARKER_LINE) != 1:
+        raise ValueError("production marker is missing or duplicated")
+    declarations, _, after_call = script.partition(DRIVER_CALL_FULL)
+    if not after_call.startswith(PRODUCTION_MARKER_LINE):
+        raise ValueError(
+            "production marker must immediately follow the self-test invocation"
+        )
+    production = after_call[len(PRODUCTION_MARKER_LINE):].replace("\\\n", " ")
     contract_source = declarations + production
     normalized_matrix = matrix.replace("\\\n", " ")
 
@@ -328,6 +345,43 @@ def mutate_production(source, old, new):
     if old not in production:
         raise SystemExit(f"self-test mutation target absent: {old}")
     return before + PRODUCTION_MARKER + production.replace(old, new, 1)
+
+
+def mutate_before_marker(source, payload):
+    anchor = "        scripts/matrix/Dockerfile\n# SELFTEST_PRODUCTION_BEGIN"
+    if source.count(anchor) != 1:
+        raise SystemExit(f"self-test pre-marker anchor drifted: {anchor!r}")
+    return source.replace(
+        anchor,
+        "        scripts/matrix/Dockerfile\n" + payload + "# SELFTEST_PRODUCTION_BEGIN",
+        1,
+    )
+
+
+def mutate_after_marker(source, payload):
+    if source.count(PRODUCTION_MARKER_LINE) != 1:
+        raise SystemExit("self-test marker-line anchor drifted")
+    return source.replace(
+        PRODUCTION_MARKER_LINE, PRODUCTION_MARKER_LINE + payload, 1
+    )
+
+
+# The marker-gap reproducer shape: the sourced helper line moved
+# earlier plus a valid retry_fetch apt call. Execution order is
+# immaterial to this textual oracle; the smuggled call's position is
+# what each mutant below varies.
+FETCH_SOURCE_LINE = ". scripts/fetch-retry.sh\n"
+SMUGGLED_APT_CALL = (
+    "retry_fetch discover:smuggled-apt 1 0 60 -- "
+    "apt-get -o Acquire::Retries=5 install -qy curl >/dev/null\n"
+)
+
+
+def smuggled_script(source, placer):
+    if source.count(FETCH_SOURCE_LINE) != 1:
+        raise SystemExit("fetch-retry source anchor drifted")
+    moved = source.replace(FETCH_SOURCE_LINE, "", 1)
+    return placer(moved, FETCH_SOURCE_LINE + SMUGGLED_APT_CALL)
 
 
 pin_mutations = (
@@ -526,6 +580,37 @@ pin_mutations = (
             ),
             '      zstd-libs=1.5.7-r0\n  apk info -v',
             '      zstd-libs=1.5.7-r0\n  }\n  apk info -v',
+        ),
+        matrix_source,
+    ),
+    (
+        "live apt smuggled before the marker",
+        smuggled_script(script_source, mutate_before_marker),
+        matrix_source,
+    ),
+    (
+        "live apt smuggled after the marker",
+        smuggled_script(script_source, mutate_after_marker),
+        matrix_source,
+    ),
+    (
+        "re-spelled self-test invocation",
+        script_source.replace(
+            DRIVER_CALL,
+            "    python3 -I ./scripts/verify_discover_containers_selftest.py",
+            1,
+        ),
+        matrix_source,
+    ),
+    (
+        "duplicated production marker",
+        mutate_after_marker(script_source, "# SELFTEST_PRODUCTION_BEGIN\n"),
+        matrix_source,
+    ),
+    (
+        "removed production marker",
+        script_source.replace(
+            PRODUCTION_MARKER, "\n# SELFTEST_PRODUCTION_REMOVED\n", 1
         ),
         matrix_source,
     ),

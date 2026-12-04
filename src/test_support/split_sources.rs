@@ -1150,5 +1150,4 @@ mod tests {
         assert!(!span.contains("capability_tier_line"));
         assert!(!span.contains("uretprobe"));
     }
-
 }

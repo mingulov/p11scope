@@ -33471,6 +33471,7 @@ fn the_uretprobe_hazard_is_never_decided_by_a_kernel_version() {
 /// host lacks. Folding it into the tier would repeat `c1e1192` exactly.
 #[test]
 fn the_uretprobe_hazard_row_is_not_a_capability_tier_input() {
+    let source = read("src/doctor.rs");
     let tier = split_sources::item_body("src/doctor.rs", "fn capability_tier(");
     assert!(
         !tier.contains("uretprobe"),

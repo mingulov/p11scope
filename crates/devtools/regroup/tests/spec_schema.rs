@@ -113,7 +113,7 @@ fn unknown_keys_rejected() {
         ),
         (
             "plain",
-            format!("{GOOD_SPEC}\n[[plain]]\nname = \"X\"\nreason = \"y\"\nzzz = 1\n"),
+            format!("{GOOD_SPEC}\n[[plain_type]]\nname = \"X\"\nreason = \"y\"\nzzz = 1\n"),
         ),
     ] {
         let path = write_temp(&format!("unknown-{name}.toml"), &text);

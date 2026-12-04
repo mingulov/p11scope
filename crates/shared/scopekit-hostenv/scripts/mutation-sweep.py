@@ -13,7 +13,7 @@ Mutant ID families: L (lease mechanism), C (caps live syscalls), R
 (fix-1 regression sample; the round-1 script was uncommitted scratch
 and did not survive, so the full round-1 set is not re-runnable —
 these five guard test rot per area), K (checker guards, killed by
-tests/checker_controls.rs).
+tests/checker_controls.rs), U (userns verdict construction).
 
 Usage: mutation-sweep.py [results-path] [--only=A,B] [--skip=C]
 (default: $TMPDIR/scopekit-hostenv-mutation-results.txt).
@@ -146,6 +146,31 @@ MUTANTS = [
      "pub const MALLOC_ARENA_CAP: i32 = 2;",
      "pub const MALLOC_ARENA_CAP: i32 = 4;",
      "kill", "M30 arena 2->4"),
+    # --- userns verdict construction (fix round 3) ---
+    ("U01", "src/userns.rs",
+     "UserNsLinkOutcome::Parsed(INIT_USER_NS_INODE) => ObserverUserNs::Initial,",
+     "UserNsLinkOutcome::Parsed(0) => ObserverUserNs::Initial,",
+     "kill", "initial-inode comparison moved to 0"),
+    ("U02", "src/userns.rs",
+     "UserNsLinkOutcome::Malformed { escaped_link } => ObserverUserNs::Unknown(format!(\n            \"/proc/self/ns/user: unexpected link {escaped_link:?}\"\n        )),",
+     "UserNsLinkOutcome::Malformed { .. } => ObserverUserNs::Nested,",
+     "kill", "malformed treated as nested"),
+    ("U03", "src/userns.rs",
+     'ObserverUserNs::Unknown(format!("/proc/self/ns/user: {error}"))',
+     'ObserverUserNs::Unknown(format!("{error}"))',
+     "kill", "unreadable evidence prefix dropped"),
+    ("U04", "src/userns.rs",
+     "Self::Unknown(_) => None,",
+     "Self::Unknown(_) => Some(false),",
+     "kill", "unknown-as_bool claims nested"),
+    ("U05", "src/userns.rs",
+     "matches!(self, Self::Nested)",
+     "matches!(self, Self::Initial)",
+     "kill", "is_nested_proven flipped"),
+    ("U06", "src/userns.rs",
+     'std::fs::read_link("/proc/self/ns/user")',
+     'std::fs::read_link("/proc/self/ns/pid")',
+     "kill", "read owns the wrong namespace link"),
     # --- checker guards (finding #3 class closure) ---
     ("K01", "scripts/check-callers.py",
      'bad_manifest = check_manifest_delta(root, base, set(touched) & manifest)',
@@ -183,6 +208,8 @@ def selectors_for(mid):
         # run executes callers_closure first, whose verdict then
         # shadows the controls.)
         return [["--test", "checker_controls"], ["--test", "callers_closure"]]
+    if mid.startswith("U"):
+        return [["--lib", "--test", "differential_userns"]]
     raise AssertionError(f"no selectors for {mid}")
 
 

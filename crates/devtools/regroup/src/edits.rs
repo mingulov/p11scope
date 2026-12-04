@@ -940,6 +940,37 @@ mod tests {
     }
 
     #[test]
+    fn spans_opaque_on_block_comment() {
+        // A block comment anywhere poisons the line, even when a
+        // quoted `.ta` sits inside the comment (it must not read as
+        // a string).
+        assert_eq!(string_spans("    /* \".ta\" */ check(\"x\")"), None);
+        assert_eq!(string_spans("    check(\"x\"); /* done */"), None);
+        assert_eq!(string_spans("    tail */ check(\"x\")"), None);
+    }
+
+    #[test]
+    fn spans_opaque_on_unterminated_string() {
+        // A string that runs past end of line may continue
+        // elsewhere: the line is opaque, not partially spanned.
+        assert_eq!(string_spans("    note(\"engine.ta"), None);
+        assert_eq!(string_spans("    note(r#\"engine.ta"), None);
+        assert!(string_spans("    note(\"engine.ta\")").is_some());
+        // A quote inside a line comment never opens a string.
+        assert!(string_spans("    tail(); // \"open").is_some());
+    }
+
+    #[test]
+    fn guard_rewrite_keeps_word_boundary() {
+        // `.tap` is not `.ta` with something after: no rewrite.
+        let table = InsertTable::new(&[("trace", &["ta"])]);
+        let (line, count) =
+            rewrite_guards_in_strings("    note(\"x.tap and y.ta!\")", &table).unwrap();
+        assert_eq!(count, 1);
+        assert!(line.contains("\"x.tap and y.trace.ta!\""), "{line}");
+    }
+
+    #[test]
     fn self_prefix() {
         let (text, count, multi) = rewrite_self_prefix(
             "    self.trace.trace_seeds.get(&id);\n    let t = &self.trace;\n    note(\"self.trace.x\");",

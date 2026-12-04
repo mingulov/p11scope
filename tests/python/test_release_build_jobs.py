@@ -127,6 +127,14 @@ class ReleaseBuildJobsTests(unittest.TestCase):
         for command in ("cargo", "mkdir", "cp", "apk", "sort", "cat", "chown", "stat"):
             shutil.copy2(probe, child_bin / command)
             (child_bin / command).chmod(0o755)
+        # The musl prefix sources the real fetch library, whose guard
+        # needs timeout on PATH; sleep stays uninvoked on green (the
+        # probe apk succeeds first try) and loud if it ever runs.
+        for command in ("timeout", "sleep"):
+            tool = shutil.which(command)
+            if tool is None:
+                raise AssertionError(f"the fixture needs {command} on PATH")
+            (child_bin / command).symlink_to(tool)
         fixture.config.update(probe_build_jobs=True, probe_bin=str(child_bin))
         return fixture
 

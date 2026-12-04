@@ -161,7 +161,12 @@ elif operation == "start":
         # Execute the real setup and Cargo invocation, stopping before the
         # unrelated provider runtime. Only owned receipt paths are writable;
         # every reached external command is a harmless dedicated probe.
-        prefix = "\n".join(lines[:cargo_line + 1]).replace("/receipt", mounted["/receipt"])
+        # Both container mounts resolve to their fixture paths, so the
+        # prefix sources the same helper library the lane does. /src
+        # rewrites first: fixture paths themselves live under /src, so
+        # the reverse order would rewrite the rewritten receipt path.
+        prefix = "\n".join(lines[:cargo_line + 1]).replace("/src", mounted["/src"])
+        prefix = prefix.replace("/receipt", mounted["/receipt"])
         child_bin = Path(CONFIG["probe_bin"])
         environment = {"PATH": str(child_bin), "P11SCOPE_CONTAINER_FIXTURE": os.environ["P11SCOPE_CONTAINER_FIXTURE"],
                        "P11SCOPE_PROBE_CONTAINER": identity}

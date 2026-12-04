@@ -27,13 +27,20 @@
 # green durations are unmeasurable because the wrapper withholds step
 # output by design, so the auxiliary budgets are hang-caps with
 # order-of-magnitude headroom over healthy cost rather than fitted
-# margins. Every budget sits far below the 90-minute job cap, so an
-# expiry always lands its typed refusal and summary upload before any
-# runner cancel. A timeout exits 124 (coreutils convention) with the
-# usual staged line: for the build the receipt stage record names the
-# furthest reached inner stage, which is the last non-private
-# progress marker. TERM lets the receipt finalizer publish terminal
-# status; SIGKILL 120s later ends true wedges.
+# margins. The typed refusal only lands if the worst case still fits
+# the job, so the sum is the guarantee (asserted per package job by
+# tests/python/test_release_timeout_budget.py): stages 6000s, worst
+# single kill-after 120s (stages exit the step at the first failure,
+# so only one TERM-to-KILL grace can trigger per run), stage
+# reporting 60s, healthy setup 1200s (green setup measured 110s and
+# 165s; every setup step carries its own loud hang cap, so this only
+# covers setup that succeeds), failure-path upload 300s: 7680s
+# accounted, 1320s margin below the 150-minute job cap. A timeout
+# exits 124 (coreutils convention) with the usual staged line: for
+# the build the receipt stage record names the furthest reached
+# inner stage, which is the last non-private progress marker. TERM
+# lets the receipt finalizer publish terminal status; SIGKILL 120s
+# later ends true wedges.
 # P11SCOPE_RELEASE_STEP_TIMEOUT_{BUILD,EXPORT,NOTICES,PACKAGE}
 # override one budget (whole seconds 1..5400); unset, empty or
 # malformed values fail closed to the default above.

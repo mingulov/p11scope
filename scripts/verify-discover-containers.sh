@@ -182,65 +182,38 @@ EXPECTED_FUNCTION_DEFINITIONS = {
     "create_discover_network": 1,
     "run_discover": 2,
 }
-# Registry-pull retry blocks in whitespace-compacted form (one per pinned
-# platform image, in pull order): three bounded attempts with a backoff
-# around the exact pinned pull. The blocks overlap the recorded platform
-# uses below on purpose: the short pull fragments pin the identity, these
-# blocks pin the retry text in place. Text presence is not execution:
-# the behavioral harness below executes these spans and proves the retry
-# semantics; these pins only guard exact content and placement.
-EXPECTED_PULL_RETRY_BLOCKS = (
-    'discover_pull_attempt=0 while [ "$discover_pull_attempt" -lt 3 ]; do '
-    'discover_pull_attempt=$((discover_pull_attempt + 1)) '
-    'if timeout --signal=TERM --kill-after=5s 300s docker pull -q '
-    '"$DISCOVER_GLIBC_RUN_PLATFORM_IMAGE"; then break fi '
-    'if [ "$discover_pull_attempt" -ge 3 ]; then '
-    'echo "discover lane: glibc-run image pull failed after 3 attempts" '
-    '>&2 exit 1 fi sleep 30 done',
-    'discover_pull_attempt=0 while [ "$discover_pull_attempt" -lt 3 ]; do '
-    'discover_pull_attempt=$((discover_pull_attempt + 1)) '
-    'if timeout --signal=TERM --kill-after=5s 300s docker pull -q '
-    '"$DISCOVER_GLIBC_BUILD_PLATFORM_IMAGE"; then break fi '
-    'if [ "$discover_pull_attempt" -ge 3 ]; then '
-    'echo "discover lane: glibc-build image pull failed after 3 attempts" '
-    '>&2 exit 1 fi sleep 30 done',
-    'discover_pull_attempt=0 while [ "$discover_pull_attempt" -lt 3 ]; do '
-    'discover_pull_attempt=$((discover_pull_attempt + 1)) '
-    'if timeout --signal=TERM --kill-after=5s 300s docker pull -q '
-    '"$DISCOVER_MUSL_PLATFORM_IMAGE"; then break fi '
-    'if [ "$discover_pull_attempt" -ge 3 ]; then '
-    'echo "discover lane: musl image pull failed after 3 attempts" '
-    '>&2 exit 1 fi sleep 30 done',
-)
-# The musl fetch retry block in the same compacted form: the exact
-# pinned apk install (same 28 packages as EXPECTED_APK_PACKAGES, plus
-# the status-capture suffix the loop needs under set -e) wrapped in
-# three attempts with a backoff and a typed exhausted-fetch refusal.
-# The tuple check below still parses the install word list (stopping
-# at the capture operator), so the block and the tuple pin each other:
-# a re-pin must move production, EXPECTED_APK_PACKAGES, the closure,
-# the heredoc and this block together, or the self-test fails. Like
-# the pull blocks, this pins text only; the behavioral harness below
-# executes the span and proves the retry runs.
-EXPECTED_APK_RETRY_BLOCK = (
-    'apk_attempt=0 while [ "$apk_attempt" -lt 3 ]; do '
-    'apk_attempt=$((apk_attempt + 1)) apk_retry=0 '
+# Exact fetch invocations through the shared helper, in
+# whitespace-compacted form: stage name plus retry policy plus the
+# fetch command. The apk entry pins the call header through `add -q`;
+# the 28 packages after it belong to EXPECTED_APK_PACKAGES and the
+# tuple check below. Retry semantics live in scripts/fetch-retry.sh
+# (behaviorally tested there); placement (no fetch outside these
+# calls, in any spelling) belongs to the structural lint.
+EXPECTED_RETRY_CALLS = (
+    'retry_fetch discover:glibc-run-pull 3 30 300 -- '
+    'docker pull -q "$DISCOVER_GLIBC_RUN_PLATFORM_IMAGE"',
+    'retry_fetch discover:glibc-build-pull 3 30 300 -- '
+    'docker pull -q "$DISCOVER_GLIBC_BUILD_PLATFORM_IMAGE"',
+    'retry_fetch discover:musl-pull 3 30 300 -- '
+    'docker pull -q "$DISCOVER_MUSL_PLATFORM_IMAGE"',
+    'retry_fetch discover:musl-apk 3 30 0 -- '
     'apk --no-cache --repositories-file /dev/null '
-    '--repository "$ALPINE_MAIN_REPOSITORY" add -q '
-    'binutils=2.44-r3 file=5.46-r2 gcc=14.2.0-r6 '
-    'gmp=6.3.0-r3 isl26=0.26-r1 jansson=2.14.1-r0 '
-    'jq=1.8.2-r0 libatomic=14.2.0-r6 libcap-ng=0.8.5-r0 '
-    'libcrypto3=3.5.9-r0 libgcc=14.2.0-r6 libgomp=14.2.0-r6 '
-    'libmagic=5.46-r2 libncursesw=6.5_p20250503-r0 libstdc++=14.2.0-r6 '
-    'mpc1=1.3.1-r1 mpfr4=4.2.1_p1-r0 musl=1.2.5-r13 '
-    'musl-dev=1.2.5-r13 ncurses-terminfo-base=6.5_p20250503-r0 '
-    'oniguruma=6.9.10-r0 readline=8.2.13-r1 setpriv=2.41.6-r1 '
-    'softhsm=2.6.1-r6 sqlite=3.49.2-r1 sqlite-libs=3.49.2-r1 '
-    'zlib=1.3.2-r1 zstd-libs=1.5.7-r0 || apk_retry=$? '
-    'if [ "$apk_retry" -eq 0 ]; then break; fi '
-    'if [ "$apk_attempt" -ge 3 ]; then '
-    'echo "discover lane: musl apk fetch failed after 3 attempts" '
-    '>&2 exit 1 fi sleep 30 done'
+    '--repository "$ALPINE_MAIN_REPOSITORY" add -q',
+    'retry_fetch discover:glibc-apt-update 1 0 600 -- '
+    'apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=300 '
+    '-o Acquire::https::Timeout=300 update -q >/dev/null',
+    'retry_fetch discover:glibc-apt-ca-certificates 1 0 600 -- '
+    'apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=300 '
+    '-o Acquire::https::Timeout=300 install -qy --no-install-recommends '
+    'ca-certificates >/dev/null',
+    'retry_fetch discover:glibc-apt-snapshot-update 1 0 600 -- '
+    'apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=300 '
+    '-o Acquire::https::Timeout=300 -S "$UBUNTU_APT_SNAPSHOT" '
+    'update -q >/dev/null',
+    'retry_fetch discover:glibc-apt-snapshot-install 1 0 600 -- '
+    'apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=300 '
+    '-o Acquire::https::Timeout=300 -S "$UBUNTU_APT_SNAPSHOT" '
+    'install -qy gcc jq softhsm2 util-linux >/dev/null',
 )
 
 
@@ -258,8 +231,7 @@ def check_container_pins(script, matrix):
     # executed shell. Every legitimate quote in this script opens and
     # closes mid-line, so a lone quote line can only smuggle code-shaped
     # text past the substring pins below (which cannot tell string data
-    # from live shell) and past the behavioral carve (whose anchors
-    # would still match inside the string).
+    # from live shell); placement itself belongs to the structural lint.
     for lineno, line in enumerate(production.splitlines(), 1):
         if line.strip() in ("'", '"'):
             raise ValueError(
@@ -280,19 +252,6 @@ def check_container_pins(script, matrix):
     if found_definitions != EXPECTED_FUNCTION_DEFINITIONS:
         raise ValueError(
             "function definition set differs from the pinned multiset")
-
-    # Every registry pull runs inside a retry loop. The match is
-    # deliberately quoting-agnostic (`docker pull` in any spelling):
-    # an unretried bare pull anywhere else defeats the lane whether
-    # or not it matches the quoted platform fragments below, and a
-    # deleted loop drops the count. Relocation inside the loops is
-    # impossible without disturbing some loop's exact block bytes,
-    # which the block pins below refuse, so the bare count plus the
-    # block pins compose to full containment with no span arithmetic.
-    pull_fetches = re.findall(r"\bdocker\s+pull\b", production)
-    if len(pull_fetches) != 3:
-        raise ValueError(
-            f"want exactly three docker pulls, found {len(pull_fetches)}")
 
     for pin in EXPECTED_PINS:
         if contract_source.count(pin) != 1:
@@ -346,34 +305,30 @@ def check_container_pins(script, matrix):
         production,
     ):
         raise ValueError("Alpine package origin is not exclusive")
-    apk_lines = [
+    # The install rides inside one retry_fetch call (collapsed to a
+    # single logical line above); the tuple below parses the words
+    # after its `add`. Any second install line, here or elsewhere,
+    # fails the structural lint, which owns placement.
+    apk_install_calls = [
         line.strip() for line in production.splitlines()
-        if line.lstrip().startswith("apk ")
+        if re.match(r"retry_fetch\s+\S+\s+\d+\s+\d+\s+\d+\s+--\s+apk\s",
+                    line.strip())
     ]
-    apk_add_lines = [line for line in apk_lines if " add " in f" {line} "]
-    apk_info_lines = [line for line in apk_lines if "info -v" in line]
-    if len(apk_add_lines) != 1:
+    if len(apk_install_calls) != 1:
         raise ValueError("expected exactly one Alpine package install")
+    apk_info_lines = [
+        line.strip() for line in production.splitlines()
+        if line.lstrip().startswith("apk ") and "info -v" in line
+    ]
     if len(apk_info_lines) != 1:
         raise ValueError("expected exactly one Alpine installed-set recording")
-    if len(apk_lines) != 2:
-        raise ValueError("unexpected Alpine package operation")
-    apk_words = shlex.split(apk_add_lines[0])
+    apk_words = shlex.split(apk_install_calls[0])
     try:
         add_index = apk_words.index("add")
     except ValueError as error:
         raise ValueError("Alpine package install lacks add operation") from error
-    # The install word list ends at the first shell operator: the retry
-    # loop's status capture (`|| apk_retry=$?`) trails the install on
-    # the same collapsed line but is not an install argument. Anything
-    # after the operator is retry machinery, never a package.
-    apk_tail = []
-    for word in apk_words[add_index + 1:]:
-        if word in ("||", "&&", ";"):
-            break
-        apk_tail.append(word)
     apk_packages = tuple(
-        word for word in apk_tail
+        word for word in apk_words[add_index + 1:]
         if not word.startswith("-")
     )
     for package in apk_packages:
@@ -399,9 +354,6 @@ def check_container_pins(script, matrix):
         raise ValueError("driver path performs a runtime docker manifest operation")
     compact_production = re.sub(r"\s+", " ", production)
     required_driver_uses = (
-        'docker pull -q "$DISCOVER_GLIBC_RUN_PLATFORM_IMAGE"',
-        'docker pull -q "$DISCOVER_GLIBC_BUILD_PLATFORM_IMAGE"',
-        'docker pull -q "$DISCOVER_MUSL_PLATFORM_IMAGE"',
         '"$DISCOVER_GLIBC_BUILD_PLATFORM_IMAGE" sh -ec',
         '"$DISCOVER_GLIBC_RUN_PLATFORM_IMAGE" sh -ec',
         '"$DISCOVER_MUSL_PLATFORM_IMAGE" sh -ec',
@@ -409,11 +361,9 @@ def check_container_pins(script, matrix):
     for use in required_driver_uses:
         if compact_production.count(use) != 1:
             raise ValueError(f"missing or duplicated recorded platform use: {use}")
-    for block in EXPECTED_PULL_RETRY_BLOCKS:
-        if compact_production.count(block) != 1:
-            raise ValueError("missing or duplicated registry-pull retry block")
-    if compact_production.count(EXPECTED_APK_RETRY_BLOCK) != 1:
-        raise ValueError("missing or duplicated apk-fetch retry block")
+    for call in EXPECTED_RETRY_CALLS:
+        if compact_production.count(call) != 1:
+            raise ValueError(f"missing or duplicated fetch call: {call}")
 
 
 script_source = script_path.read_text()
@@ -563,197 +513,75 @@ pin_mutations = (
         matrix_source,
     ),
     (
-        "unretried registry pull (glibc-run)",
-        mutate_production(
-            script_source,
-            '    if timeout --signal=TERM --kill-after=5s 300s docker pull -q \\\n        "$DISCOVER_GLIBC_RUN_PLATFORM_IMAGE"; then\n        break\n    fi',
-            '    timeout --signal=TERM --kill-after=5s 300s docker pull -q \\\n        "$DISCOVER_GLIBC_RUN_PLATFORM_IMAGE"',
-        ),
-        matrix_source,
-    ),
-    (
-        "single-attempt pull bound (glibc-run)",
-        mutate_production(
-            script_source,
-            'while [ "$discover_pull_attempt" -lt 3 ]; do',
-            'while [ "$discover_pull_attempt" -lt 1 ]; do',
-        ),
-        matrix_source,
-    ),
-    (
-        "pull retry without backoff (glibc-run)",
-        mutate_production(
-            script_source,
-            '    fi\n    sleep 30\ndone',
-            '    fi\ndone',
-        ),
-        matrix_source,
-    ),
-    (
-        "pull retry without typed refusal (glibc-run)",
-        mutate_production(
-            script_source,
-            '        echo "discover lane: glibc-run image pull failed after 3 attempts" >&2\n',
-            '',
-        ),
-        matrix_source,
-    ),
-    (
-        "pull retry without backoff (glibc-build)",
-        mutate_production(
-            script_source,
-            '        echo "discover lane: glibc-build image pull failed after 3 attempts" >&2\n        exit 1\n    fi\n    sleep 30\ndone',
-            '        echo "discover lane: glibc-build image pull failed after 3 attempts" >&2\n        exit 1\n    fi\ndone',
-        ),
-        matrix_source,
-    ),
-    (
-        "pull retry without backoff (musl)",
-        mutate_production(
-            script_source,
-            '        echo "discover lane: musl image pull failed after 3 attempts" >&2\n        exit 1\n    fi\n    sleep 30\ndone',
-            '        echo "discover lane: musl image pull failed after 3 attempts" >&2\n        exit 1\n    fi\ndone',
-        ),
-        matrix_source,
-    ),
-    (
-        "single-attempt apk bound",
-        mutate_production(
-            script_source,
-            'while [ "$apk_attempt" -lt 3 ]; do',
-            'while [ "$apk_attempt" -lt 1 ]; do',
-        ),
-        matrix_source,
-    ),
-    (
-        "apk retry without backoff",
-        mutate_production(
-            script_source,
-            '  fi\n  sleep 30\n  done\n  apk info -v',
-            '  fi\n  done\n  apk info -v',
-        ),
-        matrix_source,
-    ),
-    (
-        "apk retry without typed refusal",
-        mutate_production(
-            script_source,
-            '      echo "discover lane: musl apk fetch failed after 3 attempts" >&2\n',
-            '',
-        ),
-        matrix_source,
-    ),
-    (
-        "apk failure capture removed",
-        mutate_production(
-            script_source,
-            '      zstd-libs=1.5.7-r0 \\\n      || apk_retry=$?',
-            '      zstd-libs=1.5.7-r0',
-        ),
-        matrix_source,
-    ),
-    (
-        "package smuggled past the capture operator",
-        mutate_production(
-            script_source,
-            '      zstd-libs=1.5.7-r0 \\\n      || apk_retry=$?',
-            '      zstd-libs=1.5.7-r0 curl=8.12.1-r0 \\\n      || apk_retry=$?',
-        ),
-        matrix_source,
-    ),
-    (
-        "pull section as string data (single quote)",
+        "retry call demoted to inert string (single quote)",
         mutate_production(
             mutate_production(
                 script_source,
-                "# Only the transport is retried; the pulled identity never changes.\n",
-                "# Only the transport is retried; the pulled identity never changes.\ndead_all_pull=\n'\n",
+                'retry_fetch discover:glibc-run-pull 3 30 300 -- \\\n',
+                'dead_all_pull=\n\'\nretry_fetch discover:glibc-run-pull 3 30 300 -- \\\n',
             ),
-            "    sleep 30\ndone\n\n# Vendored so container builds need no network",
-            "    sleep 30\ndone\n'\n\n# Vendored so container builds need no network",
+            '    docker pull -q "$DISCOVER_GLIBC_RUN_PLATFORM_IMAGE"\n',
+            '    docker pull -q "$DISCOVER_GLIBC_RUN_PLATFORM_IMAGE"\n\'\n',
         ),
         matrix_source,
     ),
     (
-        "pull section as string data (double quote)",
+        "retry call demoted to inert string (double quote)",
         mutate_production(
             mutate_production(
                 script_source,
-                "# Only the transport is retried; the pulled identity never changes.\n",
-                '# Only the transport is retried; the pulled identity never changes.\ndead_all_pull=\n"\n',
+                'retry_fetch discover:glibc-build-pull 3 30 300 -- \\\n',
+                'dead_all_pull=\n"\nretry_fetch discover:glibc-build-pull 3 30 300 -- \\\n',
             ),
-            "    sleep 30\ndone\n\n# Vendored so container builds need no network",
-            '    sleep 30\ndone\n"\n\n# Vendored so container builds need no network',
+            '    docker pull -q "$DISCOVER_GLIBC_BUILD_PLATFORM_IMAGE"\n',
+            '    docker pull -q "$DISCOVER_GLIBC_BUILD_PLATFORM_IMAGE"\n"\n',
         ),
         matrix_source,
     ),
     (
-        "apk loop as string data (single quote)",
+        "apk call demoted to inert string",
         mutate_production(
             mutate_production(
                 script_source,
-                "  apk_attempt=0\n",
-                "  dead_all_apk=\n  '\n  apk_attempt=0\n",
+                '  retry_fetch discover:musl-apk 3 30 0 -- \\\n',
+                '  dead_all_apk=\n  \'\n  retry_fetch discover:musl-apk 3 30 0 -- \\\n',
             ),
-            "  fi\n  sleep 30\n  done\n  apk info -v",
-            "  fi\n  sleep 30\n  done\n  '\n  apk info -v",
+            '      zstd-libs=1.5.7-r0\n  apk info -v',
+            '      zstd-libs=1.5.7-r0\n  \'\n  apk info -v',
         ),
         matrix_source,
     ),
     (
-        "pull retry buried in an unlisted function",
-        mutate_production(
-            mutate_production(
-                script_source,
-                "# Only the transport is retried; the pulled identity never changes.\n",
-                "# Only the transport is retried; the pulled identity never changes.\ndead_retry_template() {\n",
-            ),
-            "    sleep 30\ndone\ndiscover_pull_attempt=0",
-            "    sleep 30\ndone\n}\n    timeout --signal=TERM --kill-after=5s 300s docker pull -q $DISCOVER_GLIBC_RUN_PLATFORM_IMAGE\ndiscover_pull_attempt=0",
-        ),
-        matrix_source,
-    ),
-    (
-        "apk retry buried in an unlisted function",
-        mutate_production(
-            mutate_production(
-                script_source,
-                "  apk_attempt=0\n",
-                "  dead_apk_retry_template() {\n  apk_attempt=0\n",
-            ),
-            "  apk info -v 2>/dev/null | sort > /receipt/musl-apk-info.txt\n",
-            "  apk info -v 2>/dev/null | sort > /receipt/musl-apk-info.txt\n  }\n",
-        ),
-        matrix_source,
-    ),
-    (
-        "bare registry pull outside any loop (quoted)",
+        "retry call buried in a never-called function",
         mutate_production(
             script_source,
-            "    sleep 30\ndone\n\n# Vendored so container builds need no network",
-            "    sleep 30\ndone\n    timeout --signal=TERM --kill-after=5s 300s docker pull -q \"$DISCOVER_MUSL_PLATFORM_IMAGE\"\n\n# Vendored so container builds need no network",
+            'retry_fetch discover:glibc-build-pull 3 30 300 -- \\\n'
+            '    docker pull -q "$DISCOVER_GLIBC_BUILD_PLATFORM_IMAGE"\n',
+            'dead_retry_template() {\n'
+            'retry_fetch discover:glibc-build-pull 3 30 300 -- \\\n'
+            '    docker pull -q "$DISCOVER_GLIBC_BUILD_PLATFORM_IMAGE"\n'
+            '}\n',
         ),
         matrix_source,
     ),
     (
-        "bare registry pull outside any loop (unquoted)",
+        "apk call buried in a never-called function",
         mutate_production(
-            script_source,
-            "    sleep 30\ndone\n\n# Vendored so container builds need no network",
-            "    sleep 30\ndone\n    timeout --signal=TERM --kill-after=5s 300s docker pull -q $DISCOVER_MUSL_PLATFORM_IMAGE\n\n# Vendored so container builds need no network",
-        ),
-        matrix_source,
-    ),
-    (
-        "second apk install line outside the loop",
-        mutate_production(
-            script_source,
-            "  apk info -v 2>/dev/null | sort > /receipt/musl-apk-info.txt\n",
-            "  apk add -q curl=8.12.1-r0\n  apk info -v 2>/dev/null | sort > /receipt/musl-apk-info.txt\n",
+            mutate_production(
+                script_source,
+                '  retry_fetch discover:musl-apk 3 30 0 -- \\\n',
+                '  dead_apk_retry_template() {\n  retry_fetch discover:musl-apk 3 30 0 -- \\\n',
+            ),
+            '      zstd-libs=1.5.7-r0\n  apk info -v',
+            '      zstd-libs=1.5.7-r0\n  }\n  apk info -v',
         ),
         matrix_source,
     ),
 )
+# Placement mutants (a bare fetch outside retry_fetch, in any
+# spelling) live in the structural lint's battery
+# (tests/python/test_fetch_placement_lint.py), which owns placement
+# by construction; the pins above own content, not placement.
 for label, mutated_script, mutated_matrix in pin_mutations:
     try:
         check_container_pins(mutated_script, mutated_matrix)
@@ -762,475 +590,6 @@ for label, mutated_script, mutated_matrix in pin_mutations:
     else:
         raise SystemExit(f"container pin mutation accepted: {label}")
 print(f"container pin mutations rejected: OK ({len(pin_mutations)} lanes)")
-
-
-# Retry behavior: execute the production fetch spans with stubbed
-# transports and assert the retry semantics. The pins above prove the
-# retry text is present; they cannot tell live shell from a dead
-# function, a comment, or string data. This harness carves the shipped
-# pull section and apk span out of this script, runs each under
-# `sh -eu` with stub docker/timeout/apk/sleep commands, and asserts
-# per site the exact command bytes, 1 call and 0 sleeps on first
-# success, 3 calls and 2 sleeps after two failures, the typed refusal
-# after the third failure, and no fourth attempt. A mutant that keeps
-# the text but breaks execution dies here.
-BEHAVIOR_SHELL = "/bin/sh"
-BEHAVIOR_TIMEOUT = 60
-
-# Stub transport shared by the docker and apk stand-ins: log argv,
-# then fail per STUB_FAIL_SPEC ("all:N" fails the first N calls;
-# "match:SUB:N" fails the first N calls whose argv contains SUB).
-STUB_TRANSPORT = """#!/bin/sh
-set -eu
-printf '%s\\n' "$*" >> "$STUB_CALLS"
-spec=$STUB_FAIL_SPEC
-case $spec in
-    all:*) budget=${spec#all:} ;;
-    match:*:*)
-        rest=${spec#match:}
-        pat=${rest%:*}
-        budget=${spec##*:}
-        case "$*" in
-            *"$pat"*) ;;
-            *) exit 0 ;;
-        esac
-        ;;
-    *) echo "bad STUB_FAIL_SPEC" >&2; exit 2 ;;
-esac
-if [ "${spec#match:}" != "$spec" ]; then
-    n=$(grep -cF -- "$pat" "$STUB_CALLS" | tr -d ' ')
-else
-    n=$(wc -l < "$STUB_CALLS" | tr -d ' ')
-fi
-if [ "$n" -le "$budget" ]; then exit 1; fi
-exit 0
-"""
-
-# Stub timeout: drop its own flags plus the duration, exec the rest.
-STUB_TIMEOUT = """#!/bin/sh
-set -eu
-while [ "$#" -gt 0 ]; do
-    case $1 in --signal=*|--kill-after=*) shift ;; *) break ;; esac
-done
-shift
-exec "$@"
-"""
-
-# Stub sleep: record the requested backoff, return at once.
-STUB_SLEEP = """#!/bin/sh
-set -eu
-printf '%s\\n' "$1" >> "$STUB_SLEEPS"
-"""
-
-
-def write_behavior_stubs(stubdir):
-    stubdir.mkdir(parents=True, exist_ok=True)
-    for name, body in (("docker", STUB_TRANSPORT),
-                       ("apk", STUB_TRANSPORT),
-                       ("timeout", STUB_TIMEOUT),
-                       ("sleep", STUB_SLEEP)):
-        path = stubdir / name
-        path.write_text(body)
-        os.chmod(path, 0o755)
-
-
-def carve_production(source):
-    """The production shell: everything after the self-test heredoc."""
-    parts = source.split("\nPY\n", 1)
-    if len(parts) != 2:
-        raise SystemExit("behavior carve: cannot isolate production shell")
-    return parts[1]
-
-
-def carve_declaration(source, var):
-    """The one top-level `VAR=value` line (line-anchored, never a use).
-
-    Declarations live above the self-test heredoc; uses live below
-    it, so the head part holds exactly one assignment per variable.
-    """
-    head = source.split("    python3 -I -", 1)[0]
-    hits = [ln for ln in head.splitlines() if ln.startswith(var + "=")]
-    if len(hits) != 1:
-        raise SystemExit(f"behavior carve: {var} declaration not unique")
-    return hits[0]
-
-
-def carve_pull_span(source):
-    """Declarations plus the three-loop pull section, as run bytes."""
-    production = carve_production(source)
-    decls = [carve_declaration(source, var) for var in (
-        "DISCOVER_GLIBC_RUN_PLATFORM_IMAGE",
-        "DISCOVER_GLIBC_BUILD_PLATFORM_IMAGE",
-        "DISCOVER_MUSL_PLATFORM_IMAGE")]
-    digests = {}
-    for line in decls:
-        var, _, value = line.partition("=")
-        # Tag plus pinned digest, with no glob or whitespace byte: the
-        # stub matches images with shell patterns, so anything wilder
-        # fails here loudly instead of matching wrongly there.
-        if not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_.:-]*"
-                            r"@sha256:[0-9a-f]{64}", value):
-            raise SystemExit("behavior carve: unexpected digest shape")
-        digests[var] = value
-    resets = [match.start() for match in
-              re.finditer(r"^discover_pull_attempt=0$", production, re.M)]
-    if len(resets) != 3:
-        raise SystemExit("behavior carve: want exactly three pull loops")
-    tail = production.find("\ndone\n", resets[2])
-    if tail == -1:
-        raise SystemExit("behavior carve: pull section unterminated")
-    span = production[resets[0]:tail + len("\ndone\n")]
-    if span.count("\ndone\n") != 3:
-        raise SystemExit("behavior carve: pull span nests unexpectedly")
-    for var in digests:
-        if f'"${var}"' not in span:
-            raise SystemExit(f"behavior carve: {var} missing from span")
-    return "\n".join(decls) + "\n" + span, digests
-
-
-def carve_apk_span(source):
-    """The repo declaration plus the container apk span, as run bytes.
-
-    The span starts at the musl container body (the line after its
-    `sh -ec '`), so a dead wrapper smuggled between the body start
-    and the loop executes as dead code instead of being carved away.
-    """
-    production = carve_production(source)
-    repo_line = carve_declaration(source, "ALPINE_MAIN_REPOSITORY")
-    repo = repo_line.partition("=")[2]
-    opener = '"$DISCOVER_MUSL_PLATFORM_IMAGE" sh -ec \'\n'
-    if production.count(opener) != 1:
-        raise SystemExit("behavior carve: musl container open not unique")
-    head = production.index(opener) + len(opener)
-    marks = [match.start() for match in
-             re.finditer(r"^  apk_attempt=0$", production, re.M)]
-    if len(marks) != 1 or marks[0] < head:
-        raise SystemExit("behavior carve: apk loop not unique in body")
-    loop_start = marks[0]
-    tail = production.find("\n  done\n", loop_start)
-    if tail == -1:
-        raise SystemExit("behavior carve: apk loop unterminated")
-    span = production[head:tail + len("\n  done\n")]
-    if span.count("  apk_attempt=0\n") != 1:
-        raise SystemExit("behavior carve: apk loop not unique in span")
-    if "apk --no-cache" not in span:
-        raise SystemExit("behavior carve: apk install missing from span")
-    return repo_line + "\n" + span, repo
-
-
-def run_span(label, prelude, stubdir, fail_spec):
-    """Run carved shell under stub PATH; return (rc, calls, sleeps, stderr).
-
-    Calls are argv lists in order; every token must be whitespace-free
-    (the pinned commands take none, so a split is exact, and a future
-    spaced argument fails loudly here instead of mis-splitting).
-    """
-    casedir = work / ("behavior-" + label)
-    casedir.mkdir(parents=True, exist_ok=True)
-    script = casedir / "span.sh"
-    script.write_text(prelude)
-    calls_path = casedir / "calls.log"
-    sleeps_path = casedir / "sleeps.log"
-    calls_path.write_text("")
-    sleeps_path.write_text("")
-    env = {"PATH": f"{stubdir}:/usr/bin:/bin",
-           "STUB_CALLS": str(calls_path),
-           "STUB_SLEEPS": str(sleeps_path),
-           "STUB_FAIL_SPEC": fail_spec}
-    try:
-        proc = subprocess.run(
-            [BEHAVIOR_SHELL, "-eu", str(script)],
-            capture_output=True, text=True, env=env, cwd=casedir,
-            timeout=BEHAVIOR_TIMEOUT)
-    except subprocess.TimeoutExpired:
-        raise SystemExit(f"behavioral hang: {label}")
-    calls = []
-    for line in calls_path.read_text().splitlines():
-        argv = line.split(" ")
-        if any(not tok or re.search(r"\s", tok) for tok in argv):
-            raise SystemExit(f"behavioral argv shape: {label}: {line!r}")
-        calls.append(argv)
-    sleeps = sleeps_path.read_text().split()
-    return proc.returncode, calls, sleeps, proc.stderr
-
-
-# Per-site facts the battery asserts: the image variable, the exact
-# typed refusal, and the other sites in run order (for sequencing).
-PULL_SITES = (
-    ("glibc-run", "DISCOVER_GLIBC_RUN_PLATFORM_IMAGE",
-     "discover lane: glibc-run image pull failed after 3 attempts"),
-    ("glibc-build", "DISCOVER_GLIBC_BUILD_PLATFORM_IMAGE",
-     "discover lane: glibc-build image pull failed after 3 attempts"),
-    ("musl", "DISCOVER_MUSL_PLATFORM_IMAGE",
-     "discover lane: musl image pull failed after 3 attempts"),
-)
-APK_REFUSAL = "discover lane: musl apk fetch failed after 3 attempts"
-
-
-def pull_call(digest):
-    return ["pull", "-q", digest]
-
-
-def check_pull_battery(prelude, digests, stubdir, tag):
-    """Run the pull battery; return diffs (empty means matched)."""
-    order = [name for name, _, _ in PULL_SITES]
-    images = {name: digests[var] for name, var, _ in PULL_SITES}
-    diffs = []
-
-    def check(case, spec, want):
-        observed = run_span(f"{tag}-{case}", prelude, stubdir, spec)
-        if observed != want:
-            diffs.append((case, want, observed))
-
-    all_once = [pull_call(images[name]) for name in order]
-    check("all-pass", "all:0", (0, all_once, [], ""))
-    for pos, (name, _, refusal) in enumerate(PULL_SITES):
-        digest = images[name]
-        before = [pull_call(images[prior]) for prior in order[:pos]]
-        after = [pull_call(images[later]) for later in order[pos + 1:]]
-        check(f"transient-{name}", f"match:{digest}:2",
-              (0, before + [pull_call(digest)] * 3 + after,
-               ["30", "30"], ""))
-        check(f"persistent-{name}", f"match:{digest}:99",
-              (1, before + [pull_call(digest)] * 3,
-               ["30", "30"], refusal + "\n"))
-    return diffs
-
-
-def check_apk_battery(prelude, repo, stubdir, tag):
-    """Run the apk battery; return diffs (empty means matched)."""
-    install = (["--no-cache", "--repositories-file", "/dev/null",
-                "--repository", repo, "add", "-q"]
-               + list(EXPECTED_APK_PACKAGES))
-    diffs = []
-
-    def check(case, spec, want):
-        observed = run_span(f"{tag}-{case}", prelude, stubdir, spec)
-        if observed != want:
-            diffs.append((case, want, observed))
-
-    check("pass", "all:0", (0, [install], [], ""))
-    check("transient", "all:2", (0, [install] * 3, ["30", "30"], ""))
-    check("persistent", "all:99",
-          (1, [install] * 3, ["30", "30"], APK_REFUSAL + "\n"))
-    return diffs
-
-
-def pull_loop_spans(production):
-    """The three pull loop spans in site order, bounds asserted."""
-    resets = [match.start() for match in
-              re.finditer(r"^discover_pull_attempt=0$", production, re.M)]
-    if len(resets) != 3:
-        raise SystemExit("behavior spans: want exactly three pull loops")
-    spans = []
-    for start in resets:
-        tail = production.find("\ndone\n", start)
-        if tail == -1:
-            raise SystemExit("behavior spans: pull loop unterminated")
-        spans.append((start, tail + len("\ndone\n")))
-    return spans
-
-
-def check_pull_span_battery(source, digests, stubdir):
-    """Run each pull loop span in isolation; return diffs.
-
-    The section battery proves sequencing and cross-loop fail-fast;
-    these runs prove each span alone retries with its own image and
-    refusal: one call on first success, three calls and two backoffs
-    after two failures, three calls plus the typed refusal when the
-    transport always fails, and never a fourth attempt.
-    """
-    production = carve_production(source)
-    decls = "\n".join(carve_declaration(source, var)
-                      for _, var, _ in PULL_SITES)
-    images = {name: digests[var] for name, var, _ in PULL_SITES}
-    diffs = []
-    for (name, var, refusal), (start, end) in zip(
-            PULL_SITES, pull_loop_spans(production)):
-        loop = production[start:end]
-        if f'"${var}"' not in loop:
-            raise SystemExit(f"behavior span: {name} loop misaligned")
-        prelude = decls + "\n" + loop
-        want_call = [pull_call(images[name])]
-        for case, spec, want in (
-                ("pass", "all:0", (0, want_call, [], "")),
-                ("transient", "all:2",
-                 (0, want_call * 3, ["30", "30"], "")),
-                ("persistent", "all:99",
-                 (1, want_call * 3, ["30", "30"], refusal + "\n"))):
-            observed = run_span(f"span-{name}-{case}", prelude,
-                                stubdir, spec)
-            if observed != want:
-                diffs.append((f"span-{name}-{case}", want, observed))
-    return diffs
-
-
-def behavior_mutants(production):
-    """Sixteen control-flow mutants: 4 aspects × 4 sites.
-
-    inert makes the loop textually present but never executed: the
-    loop is wrapped in a never-true `if false` guard and no bare
-    replacement does the work, so the site fetches nothing. This is
-    the short-circuit killing test: code present, never runs. The
-    shape uses no function, no quotes and no extra fetch, so every
-    text layer stays green and only the executed behavior (or the
-    fail-closed span parse, when a wrapper edge falls outside the
-    carved span) can catch it. Bare replacements outside loops are
-    covered separately by the pull-count pin. single cuts the bound,
-    backoff drops the sleep, refusal rewords the typed line, deleted
-    removes the span bytes outright. Each must fail the suite.
-    """
-    out = []
-    spans = pull_loop_spans(production)
-    for pos, (name, var, _) in enumerate(PULL_SITES):
-        start, end = spans[pos]
-        loop = production[start:end]
-        if f'"${var}"' not in loop:
-            raise SystemExit(f"behavior mutant: {name} loop misaligned")
-        out.append((
-            f"inert pull ({name})", "pull", "green",
-            production[:start] + "if false; then\n" + loop + "fi\n"
-            + production[end:],
-        ))
-        out.append((
-            f"deleted pull span ({name})", "pull", "red",
-            production[:start] + production[end:],
-        ))
-        scoped = ('while [ "$discover_pull_attempt" -lt 3 ]; do\n'
-                  '    discover_pull_attempt=$((discover_pull_attempt + 1))\n'
-                  '    if timeout --signal=TERM --kill-after=5s 300s docker pull -q \\\n'
-                  f'        "${var}"; then')
-        if loop.count(scoped) != 1:
-            raise SystemExit(f"behavior mutant: {name} bound not unique")
-        out.append((
-            f"single-attempt pull ({name})", "pull", "red",
-            production[:start]
-            + loop.replace(scoped, scoped.replace("-lt 3", "-lt 1", 1), 1)
-            + production[end:],
-        ))
-        site_echo = f"discover lane: {name} image pull failed after 3 attempts"
-        old_sleep = (f'        echo "{site_echo}" >&2\n'
-                     "        exit 1\n    fi\n    sleep 30\ndone")
-        if loop.count(old_sleep) != 1:
-            raise SystemExit(f"behavior mutant: {name} backoff not unique")
-        out.append((
-            f"pull without backoff ({name})", "pull", "red",
-            production[:start]
-            + loop.replace(old_sleep, old_sleep.replace(
-                "\n    sleep 30", "", 1), 1)
-            + production[end:],
-        ))
-        old_echo = f'echo "{site_echo}" >&2'
-        if loop.count(old_echo) != 1:
-            raise SystemExit(f"behavior mutant: {name} refusal not unique")
-        out.append((
-            f"pull with wrong refusal ({name})", "pull", "red",
-            production[:start]
-            + loop.replace(old_echo,
-                           old_echo.replace(" failed after 3 attempts",
-                                            " failed", 1), 1)
-            + production[end:],
-        ))
-    loop_open = "  apk_attempt=0\n"
-    if production.count(loop_open) != 1:
-        raise SystemExit("behavior mutant: apk loop not unique")
-    info_line = "  apk info -v 2>/dev/null | sort > /receipt/musl-apk-info.txt\n"
-    if production.count(info_line) != 1:
-        raise SystemExit("behavior mutant: apk info line not unique")
-    out.append((
-        "inert apk fetch", "apk", "green",
-        production.replace(
-            loop_open, "  if false; then\n" + loop_open, 1)
-        .replace(info_line, info_line + "  fi\n", 1),
-    ))
-    apk_start = production.index(loop_open)
-    apk_tail = production.find("\n  done\n", apk_start)
-    if apk_tail == -1:
-        raise SystemExit("behavior mutant: apk loop unterminated")
-    apk_end = apk_tail + len("\n  done\n")
-    out.append((
-        "deleted apk span", "apk", "red",
-        production[:apk_start] + production[apk_end:],
-    ))
-    apk_while = 'while [ "$apk_attempt" -lt 3 ]; do'
-    if production.count(apk_while) != 1:
-        raise SystemExit("behavior mutant: apk bound not unique")
-    out.append((
-        "single-attempt apk fetch", "apk", "red",
-        production.replace(apk_while,
-                           apk_while.replace("-lt 3", "-lt 1", 1), 1),
-    ))
-    apk_sleep = "  fi\n  sleep 30\n  done\n  apk info -v"
-    if production.count(apk_sleep) != 1:
-        raise SystemExit("behavior mutant: apk backoff not unique")
-    out.append((
-        "apk fetch without backoff", "apk", "red",
-        production.replace(apk_sleep, "  fi\n  done\n  apk info -v", 1),
-    ))
-    apk_echo = f'echo "{APK_REFUSAL}" >&2'
-    if production.count(apk_echo) != 1:
-        raise SystemExit("behavior mutant: apk refusal not unique")
-    out.append((
-        "apk fetch with wrong refusal", "apk", "red",
-        production.replace(apk_echo,
-                           apk_echo.replace(" failed after 3 attempts",
-                                            " failed", 1), 1),
-    ))
-    return out
-
-
-stub_root = work / "behavior-stubs"
-write_behavior_stubs(stub_root)
-pull_preamble, pull_digests = carve_pull_span(script_source)
-apk_preamble, apk_repo = carve_apk_span(script_source)
-diffs = check_pull_battery(pull_preamble, pull_digests, stub_root, "pull")
-diffs += check_pull_span_battery(script_source, pull_digests, stub_root)
-diffs += check_apk_battery(apk_preamble, apk_repo, stub_root, "apk")
-if diffs:
-    first = diffs[0]
-    raise SystemExit(f"retry behavior mismatch: {first[0]}: "
-                     f"want {first[1]!r} observed {first[2]!r}")
-print("retry behavior batteries matched: OK (19 cases)")
-
-
-def run_behavior_mutant(label, kind, expect_text, mutated_production,
-                        stubdir):
-    head = script_source.split("\nPY\n", 1)[0]
-    mutated = head + "\nPY\n" + mutated_production
-    try:
-        check_container_pins(mutated, matrix_source)
-        text_outcome = "green"
-    except ValueError:
-        text_outcome = "red"
-    if text_outcome != expect_text:
-        raise SystemExit(
-            f"behavioral mutant layer drift: {label}: text {text_outcome}, "
-            f"want {expect_text}")
-    tag = "mut-" + re.sub(r"[^a-z0-9]+", "-", label)
-    try:
-        if kind == "pull":
-            prelude, _ = carve_pull_span(mutated)
-        else:
-            prelude, _ = carve_apk_span(mutated)
-    except SystemExit as error:
-        print(f"retry behavior mutant killed: {label} "
-              f"(carve fail-closed: {error})")
-        return
-    if kind == "pull":
-        diffs = check_pull_battery(prelude, dict(pull_digests),
-                                   stubdir, tag)
-    else:
-        diffs = check_apk_battery(prelude, apk_repo, stubdir, tag)
-    if not diffs:
-        raise SystemExit(f"behavioral mutant survived: {label}")
-    print(f"retry behavior mutant killed: {label}")
-
-
-behavior_cases = behavior_mutants(carve_production(script_source))
-for mutant_label, mutant_kind, mutant_text, mutant_production in behavior_cases:
-    run_behavior_mutant(mutant_label, mutant_kind, mutant_text,
-                        mutant_production, stub_root)
-print(f"retry behavior mutants killed: OK ({len(behavior_cases)} lanes)")
 
 
 def surface(major, minor, count, name=None, error=None):
@@ -1509,6 +868,7 @@ cleanup() {
     exit "$status"
 }
 . scripts/cleanup-traps.sh
+. scripts/fetch-retry.sh
 
 # Resolve only the selected installed tools; preparation and acquisition belong
 # outside this sealed caller. The helper retains these identities for recheck.
@@ -1572,47 +932,15 @@ create_discover_network() {
 # create use the statically recorded linux/amd64 manifests directly, so the
 # driver does not need a live manifest-resolution operation. Registry reads
 # are the lane's only unpinned transport: a Hub 429/5xx or daemon hiccup
-# fails fast, so each pull gets three bounded attempts with a short backoff.
-# Only the transport is retried; the pulled identity never changes.
-discover_pull_attempt=0
-while [ "$discover_pull_attempt" -lt 3 ]; do
-    discover_pull_attempt=$((discover_pull_attempt + 1))
-    if timeout --signal=TERM --kill-after=5s 300s docker pull -q \
-        "$DISCOVER_GLIBC_RUN_PLATFORM_IMAGE"; then
-        break
-    fi
-    if [ "$discover_pull_attempt" -ge 3 ]; then
-        echo "discover lane: glibc-run image pull failed after 3 attempts" >&2
-        exit 1
-    fi
-    sleep 30
-done
-discover_pull_attempt=0
-while [ "$discover_pull_attempt" -lt 3 ]; do
-    discover_pull_attempt=$((discover_pull_attempt + 1))
-    if timeout --signal=TERM --kill-after=5s 300s docker pull -q \
-        "$DISCOVER_GLIBC_BUILD_PLATFORM_IMAGE"; then
-        break
-    fi
-    if [ "$discover_pull_attempt" -ge 3 ]; then
-        echo "discover lane: glibc-build image pull failed after 3 attempts" >&2
-        exit 1
-    fi
-    sleep 30
-done
-discover_pull_attempt=0
-while [ "$discover_pull_attempt" -lt 3 ]; do
-    discover_pull_attempt=$((discover_pull_attempt + 1))
-    if timeout --signal=TERM --kill-after=5s 300s docker pull -q \
-        "$DISCOVER_MUSL_PLATFORM_IMAGE"; then
-        break
-    fi
-    if [ "$discover_pull_attempt" -ge 3 ]; then
-        echo "discover lane: musl image pull failed after 3 attempts" >&2
-        exit 1
-    fi
-    sleep 30
-done
+# fails fast, so each pull runs retried through the shared fetch helper
+# (three bounded attempts with a backoff and a typed refusal naming the
+# pull); the pulled identity never changes.
+retry_fetch discover:glibc-run-pull 3 30 300 -- \
+    docker pull -q "$DISCOVER_GLIBC_RUN_PLATFORM_IMAGE"
+retry_fetch discover:glibc-build-pull 3 30 300 -- \
+    docker pull -q "$DISCOVER_GLIBC_BUILD_PLATFORM_IMAGE"
+retry_fetch discover:musl-pull 3 30 300 -- \
+    docker pull -q "$DISCOVER_MUSL_PLATFORM_IMAGE"
 
 # Vendored so container builds need no network (sandbox git quirks).
 # The vendor config is rewritten with absolute /src paths because it is
@@ -1654,10 +982,18 @@ GLIBC_RUN_ID=$(create_owned --name "$GLIBC_RUN" \
     -v "$PWD:/src:ro" \
     -v "$DISCOVER_WORK/glibc-build/release/p11scope-discover:/usr/local/bin/p11scope-discover:ro" \
     "$DISCOVER_GLIBC_RUN_PLATFORM_IMAGE" sh -ec '
-  apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=300 -o Acquire::https::Timeout=300 update -q >/dev/null
-  apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=300 -o Acquire::https::Timeout=300 install -qy --no-install-recommends ca-certificates >/dev/null
-  apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=300 -o Acquire::https::Timeout=300 -S "$UBUNTU_APT_SNAPSHOT" update -q >/dev/null
-  apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=300 -o Acquire::https::Timeout=300 -S "$UBUNTU_APT_SNAPSHOT" install -qy gcc jq softhsm2 util-linux >/dev/null
+  # Apt keeps its native per-file retries; the helper adds the total
+  # timeout backstop plus the typed refusal (attempts=1: no outer
+  # retry on top of native recovery).
+  . /src/scripts/fetch-retry.sh
+  retry_fetch discover:glibc-apt-update 1 0 600 -- \
+      apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=300 -o Acquire::https::Timeout=300 update -q >/dev/null
+  retry_fetch discover:glibc-apt-ca-certificates 1 0 600 -- \
+      apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=300 -o Acquire::https::Timeout=300 install -qy --no-install-recommends ca-certificates >/dev/null
+  retry_fetch discover:glibc-apt-snapshot-update 1 0 600 -- \
+      apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=300 -o Acquire::https::Timeout=300 -S "$UBUNTU_APT_SNAPSHOT" update -q >/dev/null
+  retry_fetch discover:glibc-apt-snapshot-install 1 0 600 -- \
+      apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=300 -o Acquire::https::Timeout=300 -S "$UBUNTU_APT_SNAPSHOT" install -qy gcc jq softhsm2 util-linux >/dev/null
   run_discover() {
     setpriv --reuid=65534 --regid=65534 --clear-groups --no-new-privs \
       p11scope-discover "$@"
@@ -1684,14 +1020,12 @@ MUSL_BUILD_ID=$(create_owned --name "$MUSL_BUILD" \
   # exact-versioned closure below plus the single pinned repository, and
   # the host verifies the recorded installed set equals the approved
   # 42-package closure, so no solver-pulled extra can slip in. The fetch
-  # itself gets the same bounded retry as the registry pulls: apk has no
-  # native retry flag, so the loop captures its status (a bare failing
-  # apk would trip set -e before any retry) and refuses loudly at the end.
-  apk_attempt=0
-  while [ "$apk_attempt" -lt 3 ]; do
-  apk_attempt=$((apk_attempt + 1))
-  apk_retry=0
-  apk --no-cache --repositories-file /dev/null \
+  # runs through the shared fetch helper (three attempts with a backoff
+  # and a typed refusal; apk has no native retry flag, and the 600s
+  # container bound covers the attempts, so no per-attempt timeout).
+  . /src/scripts/fetch-retry.sh
+  retry_fetch discover:musl-apk 3 30 0 -- \
+      apk --no-cache --repositories-file /dev/null \
       --repository "$ALPINE_MAIN_REPOSITORY" add -q \
       binutils=2.44-r3 file=5.46-r2 gcc=14.2.0-r6 \
       gmp=6.3.0-r3 isl26=0.26-r1 jansson=2.14.1-r0 \
@@ -1702,15 +1036,7 @@ MUSL_BUILD_ID=$(create_owned --name "$MUSL_BUILD" \
       musl-dev=1.2.5-r13 ncurses-terminfo-base=6.5_p20250503-r0 oniguruma=6.9.10-r0 \
       readline=8.2.13-r1 setpriv=2.41.6-r1 softhsm=2.6.1-r6 \
       sqlite=3.49.2-r1 sqlite-libs=3.49.2-r1 zlib=1.3.2-r1 \
-      zstd-libs=1.5.7-r0 \
-      || apk_retry=$?
-  if [ "$apk_retry" -eq 0 ]; then break; fi
-  if [ "$apk_attempt" -ge 3 ]; then
-      echo "discover lane: musl apk fetch failed after 3 attempts" >&2
-      exit 1
-  fi
-  sleep 30
-  done
+      zstd-libs=1.5.7-r0
   apk info -v 2>/dev/null | sort > /receipt/musl-apk-info.txt
   cat /receipt/musl-apk-info.txt
   chown "$(stat -c %u:%g /receipt)" /receipt/musl-apk-info.txt

@@ -2528,6 +2528,9 @@ fn bpf_mutated_embedded_objects_red() {
         let output = std::process::Command::new(&path)
             .args(["--exact", "bpf_objects_match_baseline", "--nocapture"])
             .current_dir(env!("CARGO_MANIFEST_DIR"))
+            .env_remove(CANON_DUMP_ENV)
+            .env_remove(DUMP_ENV)
+            .env_remove(RECORD_ENV)
             .output()
             .unwrap_or_else(|error| panic!("run mutant {label}: {error}"));
         assert!(

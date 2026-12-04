@@ -21,11 +21,15 @@ Usage: mutation-sweep.py [results-path] [--only=A,B] [--skip=C] [--append]
 (default: $TMPDIR/scopekit-hostenv-mutation-results.txt).
 Tokens are mutant IDs or same-prefix numeric ranges (`U01-U08`);
 every token is validated (unknown/malformed/empty selections fail
-with exit 2 before anything runs). Verdicts append incrementally
-(survive kills); a non-empty results file is refused unless --append
-is passed, so stale rows can never taint new evidence. Each cargo
-run is bounded (1800 s, covering queue waits); a timeout is
-NOT-RUN, never killed or survived.
+with exit 2 before anything runs). Split `--only U01` form is refused;
+use `--only=X`. Verdicts append incrementally (survive kills); a
+non-empty results file is refused unless --append is passed, and
+--append continues interrupted runs only: prior rows are strictly
+parsed and included in the final verdict, while malformed rows or an
+already-summarized file are refused. Each cargo run is bounded
+(1800 s, covering queue waits); a timeout is NOT-RUN, never killed
+or survived. Mutants apply via temp file + atomic rename with the
+restore registered first, so a failed write cannot truncate a source.
 Per-mutant outcome: KILLED (a test failed: exit 101 with failure
 lines), KILLED-ELSEWHERE (full-suite kill), SURVIVED (full suite
 green), SETUP-FAIL (needle not unique — always logged, never meets
@@ -37,6 +41,7 @@ sets TMPDIR to a private disk directory.
 """
 import argparse
 import os
+import re
 import signal
 import subprocess
 import sys
@@ -254,6 +259,27 @@ MUTANTS = [
      '            record(mid, expect, "SETUP-FAIL",\n                   f"pattern occurs {occurrences}x, want 1x", note)\n',
      "",
      "kill", "setup-fail record dropped (fix-4 false green)"),
+    # --- sweep self-hosting (fix round 7).
+    ("T02", "scripts/mutation-sweep.py",
+     "    rows = list(prior_rows)\n",
+     "    rows = []\n",
+     "kill", "prior-rows inclusion dropped (cumulative verdict blind)"),
+    ("T03", "scripts/mutation-sweep.py",
+     "    if (not append and os.path.isfile(path)\n            and os.path.getsize(path) > 0):",
+     "    if False:",
+     "kill", "stale-file guard dropped"),
+    ("T04", "scripts/mutation-sweep.py",
+     "        os.replace(tmp, path)\n",
+     "        open(path, \"wb\").write(mutated)\n",
+     "kill", "atomic replace reverted to truncating write"),
+    ("T05", "scripts/mutation-sweep.py",
+     "            if line.startswith(\"#\"):\n                if SUMMARY_RE.match(line):\n                    raise SelectionError(\n                        f\"{path} already closed by a summary; start a new file\")\n                raise SelectionError(f\"{path}:{lineno}: malformed comment line\")",
+     "            if line.startswith(\"#\"):\n                continue",
+     "kill", "closed-file refusal dropped (summaries silently skipped)"),
+    ("T06", "scripts/mutation-sweep.py",
+     "        try:\n            apply_mutant(path, original, mutated, _restoring)\n        except OSError as error:\n            record(mid, expect, \"SETUP-FAIL\",\n                   f\"apply failed: {error}\", note)\n            continue\n",
+     "        apply_mutant(path, original, mutated, _restoring)\n",
+     "kill", "apply-failure handler dropped (bare traceback)"),
     # --- checker guards (finding #3 class closure) ---
     ("K01", "scripts/check-callers.py",
      'bad_manifest = check_manifest_delta(root, base, set(touched) & manifest)',
@@ -385,8 +411,10 @@ _restoring = []
 
 def _on_term(signum, _frame):
     for path, original in _restoring:
-        with open(path, "wb") as fh:
-            fh.write(original)
+        try:
+            restore_file(path, original)
+        except OSError:
+            pass
     sys.exit(128 + signum)
 
 
@@ -471,10 +499,15 @@ def parse_cli(argv):
     """Parse argv into (results_path_or_None, only_tokens, skip_tokens,
     append).
 
-    Split `--only U01` form is supported (argparse consumes the value);
-    unknown flags, missing values, and extra positionals raise
-    SelectionError. Pure parsing: no files opened, no cargo.
+    Split `--only U01` form is REFUSED (brief-literal compliance; a
+    bare value would otherwise be mistaken for a results path): use
+    `--only=X`. Unknown flags, missing values, and extra positionals
+    also raise SelectionError. Pure parsing: no files opened, no cargo.
     """
+    for token in argv:
+        if token in ("--only", "--skip"):
+            raise SelectionError(
+                f"split form {token} <ids> refused; use {token}=<ids>")
     parser = argparse.ArgumentParser(
         prog="mutation-sweep.py", exit_on_error=False,
         description="Scopekit-hostenv mutation sweep.",
@@ -512,12 +545,86 @@ def resolve_results_path(results_arg, append):
     return path
 
 
+ROW_RE = re.compile(
+    r"^(\S+) expect=(\S+) verdict=(\S+) note=(.*?) :: (.*)$")
+SUMMARY_RE = re.compile(r"^# \d+/\d+ as expected$")
+VERDICTS = ("KILLED", "KILLED-ELSEWHERE", "SURVIVED", "SETUP-FAIL", "NOT-RUN")
+
+
+def load_prior_rows(path):
+    """Strictly parse an --append target's existing rows for the
+    cumulative verdict. Malformed lines, unknown IDs, ill-formed
+    expectations, unknown verdicts, and already-closed (summarized)
+    files raise: --append continues interrupted runs only, and every
+    counted row must validate. Returns [(mid, expect, verdict, detail,
+    note)] in file order."""
+    rows = []
+    with open(path, encoding="utf-8") as fh:
+        for lineno, raw in enumerate(fh, 1):
+            line = raw.rstrip("\n")
+            if not line.strip():
+                raise SelectionError(f"{path}:{lineno}: blank line")
+            if line.startswith("#"):
+                if SUMMARY_RE.match(line):
+                    raise SelectionError(
+                        f"{path} already closed by a summary; start a new file")
+                raise SelectionError(f"{path}:{lineno}: malformed comment line")
+            match = ROW_RE.match(line)
+            if not match:
+                raise SelectionError(f"{path}:{lineno}: malformed row")
+            mid, expect, verdict, note, detail = match.groups()
+            if mid not in KNOWN_IDS:
+                raise SelectionError(f"{path}:{lineno}: unknown mutant {mid!r}")
+            if expect != "kill" and not expect.startswith("survive-"):
+                raise SelectionError(
+                    f"{path}:{lineno}: malformed expectation {expect!r}")
+            if verdict not in VERDICTS:
+                raise SelectionError(f"{path}:{lineno}: unknown verdict {verdict!r}")
+            rows.append((mid, expect, verdict, detail, note))
+    return rows
+
+
+def apply_mutant(path, original, mutated, registry):
+    """Write mutated bytes to path atomically: temp file in the same
+    directory, registry entry appended BEFORE the target is touched,
+    then an atomic rename. On any failure the temp file is unlinked
+    and the exception propagates with the target still holding the
+    original bytes (restoring over them later is a harmless no-op)."""
+    tmp = f"{path}.mutant-{os.getpid()}.tmp"
+    appended = False
+    try:
+        with open(tmp, "wb") as fh:
+            fh.write(mutated)
+        registry.append((path, original))
+        appended = True
+        os.replace(tmp, path)
+    except BaseException:
+        if appended:
+            registry.remove((path, original))
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+
+
+def restore_file(path, original):
+    """Write original bytes back atomically (temp file + rename), so
+    a failed restore can never truncate the target either."""
+    tmp = f"{path}.restore-{os.getpid()}.tmp"
+    with open(tmp, "wb") as fh:
+        fh.write(original)
+    os.replace(tmp, path)
+
+
 def main():
     root = worktree_root()
     try:
         results_arg, only_tokens, skip_tokens, append = parse_cli(sys.argv[1:])
         selected = select_mutants(only_tokens, skip_tokens)
         results_path = resolve_results_path(results_arg, append)
+        prior_rows = (load_prior_rows(results_path)
+                      if os.path.isfile(results_path) else [])
     except SelectionError as error:
         print(f"FATAL: {error}", file=sys.stderr)
         return 2
@@ -532,7 +639,7 @@ def main():
         log.flush()
         os.fsync(log.fileno())
 
-    rows = []
+    rows = list(prior_rows)
     for mid, rel, find, replace, expect, note in selected:
         path = os.path.join(LANE, rel)
         with open(path, "rb") as fh:
@@ -544,9 +651,13 @@ def main():
             record(mid, expect, "SETUP-FAIL",
                    f"pattern occurs {occurrences}x, want 1x", note)
             continue
-        with open(path, "wb") as fh:
-            fh.write(original.replace(find.encode(), replace.encode(), 1))
-        _restoring.append((path, original))
+        mutated = original.replace(find.encode(), replace.encode(), 1)
+        try:
+            apply_mutant(path, original, mutated, _restoring)
+        except OSError as error:
+            record(mid, expect, "SETUP-FAIL",
+                   f"apply failed: {error}", note)
+            continue
         try:
             verdict, detail = "SURVIVED", "green"
             for selector in selectors_for(mid):
@@ -574,8 +685,7 @@ def main():
                 else:
                     detail = "full suite green"
         finally:
-            with open(path, "wb") as fh:
-                fh.write(original)
+            restore_file(path, original)
             with open(path, "rb") as fh:
                 assert fh.read() == original, f"{mid}: restore mismatch"
             _restoring.pop()

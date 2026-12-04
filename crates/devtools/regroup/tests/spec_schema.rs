@@ -45,6 +45,44 @@ fn good_spec_loads() {
     assert_eq!(spec.component.len(), 1);
     assert_eq!(spec.order_reason.len(), 1);
     assert_eq!(spec.guard.len(), 1);
+    assert_eq!(spec.target.diag_path, None);
+}
+
+#[test]
+fn diag_path_rules() {
+    let with = |line: &str| {
+        GOOD_SPEC.replace(
+            "constructor = \"empty\"",
+            &format!("constructor = \"empty\"\n{line}"),
+        )
+    };
+    // Valid: qualified path ending in the struct name, or bare.
+    for ok in [
+        "diag_path = \"engine::Engine\"",
+        "diag_path = \"crate::engine::Engine\"",
+        "diag_path = \"Engine\"",
+    ] {
+        let path = write_temp("diag-ok.toml", &with(ok));
+        assert!(
+            p11scope_regroup::spec::load(&path).is_ok(),
+            "{ok}: rejected"
+        );
+    }
+    // Invalid: empty, non-ident segments, wrong last segment.
+    for (name, bad) in [
+        ("empty", "diag_path = \"\""),
+        ("spaces", "diag_path = \"engine :: Engine\""),
+        ("generics", "diag_path = \"engine::Engine<T>\""),
+        ("wrong-name", "diag_path = \"engine::Other\""),
+        ("trailing", "diag_path = \"engine::Engine::\""),
+        ("leading", "diag_path = \"::engine::Engine\""),
+    ] {
+        let path = write_temp(&format!("diag-{name}.toml"), &with(bad));
+        assert!(
+            p11scope_regroup::spec::load(&path).is_err(),
+            "{name}: accepted"
+        );
+    }
 }
 
 #[test]

@@ -95,6 +95,13 @@ pub struct StructSpec {
     pub file: PathBuf,
     /// Name of the one constructor function holding the struct literal.
     pub constructor: String,
+    /// Exact module-qualified spelling rustc uses for the target in
+    /// diagnostics (e.g. `engine::Engine`), behind references or a
+    /// `Box`. The matcher accepts exactly this plus bare `name`;
+    /// anything else refuses. Observed once per tree (first-hour
+    /// style); unset means bare `name` only.
+    #[serde(default)]
+    pub diag_path: Option<String>,
 }
 
 /// One component: a field on the struct plus the struct behind it.
@@ -234,6 +241,34 @@ pub enum GuardAction {
     Keep,
 }
 
+/// Validate a `diag_path`: `::`-separated strict idents, the last
+/// one exactly the struct name.
+fn check_diag_path(path: &str, name: &str) -> Result<(), String> {
+    if path.is_empty() {
+        return Err("is empty".to_string());
+    }
+    let segments: Vec<&str> = path.split("::").collect();
+    for segment in &segments {
+        if !is_ident(segment) {
+            return Err(format!("segment `{segment}` is not an ident"));
+        }
+    }
+    if segments.last() != Some(&name) {
+        return Err(format!("must end with `::{name}` (or be `{name}`)"));
+    }
+    Ok(())
+}
+
+/// Strict ASCII ident: `[A-Za-z_][A-Za-z0-9_]*`.
+fn is_ident(segment: &str) -> bool {
+    let mut chars = segment.chars();
+    match chars.next() {
+        Some(first) if first.is_ascii_alphabetic() || first == '_' => {}
+        _ => return false,
+    }
+    chars.all(|char| char.is_ascii_alphanumeric() || char == '_')
+}
+
 /// Load and validate a spec file.
 pub fn load(path: &Path) -> Result<Spec, RegroupError> {
     let text = read_text(path)?;
@@ -263,6 +298,10 @@ impl Spec {
         }
         if self.target.constructor.is_empty() {
             return Err(fail("struct.constructor is empty".to_string()));
+        }
+        if let Some(path) = &self.target.diag_path {
+            check_diag_path(path, &self.target.name)
+                .map_err(|detail| fail(format!("struct.diag_path {detail}")))?;
         }
         if self.component.is_empty() {
             return Err(fail("no [[component]] rows".to_string()));

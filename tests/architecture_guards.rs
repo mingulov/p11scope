@@ -500,12 +500,11 @@ fn include_rs_targets(text: &str) -> Vec<String> {
 
 fn resolve_include(containing: &str, target: &str) -> String {
     let mut parts: Vec<&str> = Vec::new();
-    for component in std::path::Path::new(containing)
+    let joined = std::path::Path::new(containing)
         .parent()
         .unwrap_or_else(|| std::path::Path::new(""))
-        .join(target)
-        .components()
-    {
+        .join(target);
+    for component in joined.components() {
         use std::path::Component as C;
         match component {
             C::CurDir => {}

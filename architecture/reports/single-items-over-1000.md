@@ -12,7 +12,9 @@ by name as an exception for v0.7.4. Functions come from the
 per-function spans in `function-size-complexity.md` (same rca run);
 every other item kind comes from `rust-code-analysis-cli -f
 <const_item|static_item|macro_definition|macro_invocation|struct_item|enum_item|type_item|mod_item|impl_item>`
-over the same 446 in-scope files (131,391 items). Inline `mod` and
+over the same 446 measured files (442 in-scope .rs files plus 4
+out-of-scope build_support/scripts files, all under 1,000 lines, so
+the over-limit item set is unchanged) (131,391 items). Inline `mod` and
 `impl` blocks over the limit (117 of them, up to 40,939 lines) are
 NOT exceptions: their items move out freely. The three largest
 spans (the `Engine` struct, both const tables, the longest test)

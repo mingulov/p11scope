@@ -364,7 +364,12 @@ fn cargo_binary() -> PathBuf {
 /// `cargo metadata --no-deps` output for the tree under `root`.
 /// Read-only (offline, workspace members only); a failure panics.
 pub(super) fn run_cargo_metadata(root: &Path) -> String {
-    let output = std::process::Command::new(cargo_binary())
+    run_cargo_metadata_with(root, &cargo_binary())
+}
+
+/// Same, with an explicit cargo binary (lets twins observe argv).
+pub(super) fn run_cargo_metadata_with(root: &Path, cargo: &Path) -> String {
+    let output = std::process::Command::new(cargo)
         .args(["metadata", "--format-version=1", "--no-deps", "--offline"])
         .arg("--manifest-path")
         .arg(root.join("Cargo.toml"))

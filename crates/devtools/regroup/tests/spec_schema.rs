@@ -57,7 +57,10 @@ fn ident_rules() {
         GOOD_SPEC.replace("name = \"Engine\"", "name = \"Eng ine\""),
         GOOD_SPEC.replace("constructor = \"empty\"", "constructor = \"emp-ty\""),
         GOOD_SPEC.replace("field = \"trace\"", "field = \"tra.ce\""),
-        GOOD_SPEC.replace("struct_name = \"TraceState\"", "struct_name = \"Trace State\""),
+        GOOD_SPEC.replace(
+            "struct_name = \"TraceState\"",
+            "struct_name = \"Trace State\"",
+        ),
         GOOD_SPEC.replace("[\"ta\", \"tb\"]", "[\"ta\", \"t b\"]"),
         GOOD_SPEC.replace("[\"ta\", \"tb\"]", "[\"ta\", \"t\\\"a\"]"),
     ] {

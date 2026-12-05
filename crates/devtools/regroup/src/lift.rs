@@ -1002,7 +1002,10 @@ fn move_kept(session: &mut Session, spec: &Spec, kept: &[&Candidate]) -> Result<
             rewritten.push((
                 first,
                 last,
-                shortened.split_inclusive('\n').map(str::to_string).collect(),
+                shortened
+                    .split_inclusive('\n')
+                    .map(str::to_string)
+                    .collect(),
                 candidate,
             ));
         }
@@ -1086,7 +1089,9 @@ fn move_kept(session: &mut Session, spec: &Spec, kept: &[&Candidate]) -> Result<
                             &rel,
                             end,
                             1,
-                            format!("struct `{struct_name}` is last without a newline; format it first"),
+                            format!(
+                                "struct `{struct_name}` is last without a newline; format it first"
+                            ),
                         ));
                     }
                     lift_create_impl(&mut owned, end, struct_name, &groups);
@@ -1359,9 +1364,8 @@ pub(crate) fn lift_remove_method_tracked(
         let (start, end) = lex.line_range(line_no)?;
         let bytes = text.as_bytes();
         (start..end).rev().find_map(|at| {
-            (classes[at] == crate::lex::Class::Code
-                && !bytes[at].is_ascii_whitespace())
-            .then(|| bytes[at])
+            (classes[at] == crate::lex::Class::Code && !bytes[at].is_ascii_whitespace())
+                .then(|| bytes[at])
         })
     };
     // Trimmed content of a line, for the closer shape.
@@ -1380,8 +1384,7 @@ pub(crate) fn lift_remove_method_tracked(
         })
     };
     let above_blank = first > 1 && blank(first - 1);
-    let opener_above =
-        above_blank && first > 2 && trailing_code(first - 2) == Some(b'{');
+    let opener_above = above_blank && first > 2 && trailing_code(first - 2) == Some(b'{');
     let below_blank = blank(last + 1);
     let below_close = trimmed_is(last + 1, "}") && all_code(last + 1);
     let (mut drain_start, mut drain_end) = (first, last);
@@ -1790,11 +1793,7 @@ fn split_sig_body(text: &str) -> Result<(String, String, usize), String> {
     let at = (start..end)
         .find(|at| bytes[*at] == b'{' && lexed.class_at(*at) == crate::lex::Class::Code)
         .ok_or_else(|| "body brace not found".to_string())?;
-    Ok((
-        text[..at].to_string(),
-        text[at..].to_string(),
-        brace_line,
-    ))
+    Ok((text[..at].to_string(), text[at..].to_string(), brace_line))
 }
 
 /// Un-shorten one moved-back method body. `keep` holds every method
@@ -1982,7 +1981,10 @@ mod tests {
             ("\"self Self super crate\"", (true, true, true)),
             ("1 + 2", (false, false, false)),
             ("'a", (false, false, false)),
-            ("itself selff Selfx cratey super_ Myself", (false, false, false)),
+            (
+                "itself selff Selfx cratey super_ Myself",
+                (false, false, false),
+            ),
             ("\"cratey Selfish\"", (false, false, false)),
         ] {
             assert_eq!(flags(tokens), want, "{tokens}");

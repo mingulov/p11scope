@@ -81,11 +81,7 @@ impl Record {
     }
 
     /// A record naming a whole file (no line/column).
-    pub fn file(
-        kind: &'static str,
-        file: &std::path::Path,
-        detail: impl Into<String>,
-    ) -> Self {
+    pub fn file(kind: &'static str, file: &std::path::Path, detail: impl Into<String>) -> Self {
         Self {
             kind,
             file: Some(file.display().to_string()),

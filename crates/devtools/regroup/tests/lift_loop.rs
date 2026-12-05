@@ -165,8 +165,7 @@ fn assert_not_liftable(report: &p11scope_regroup::report::Report, name: &str, re
         .records
         .iter()
         .find(|record| {
-            record.kind == "method_not_liftable"
-                && record.detail.starts_with(&format!("{name}:"))
+            record.kind == "method_not_liftable" && record.detail.starts_with(&format!("{name}:"))
         })
         .unwrap_or_else(|| {
             panic!(
@@ -176,10 +175,7 @@ fn assert_not_liftable(report: &p11scope_regroup::report::Report, name: &str, re
         })
         .detail
         .clone();
-    assert!(
-        detail.contains(reason),
-        "reason names the shape: {detail}"
-    );
+    assert!(detail.contains(reason), "reason names the shape: {detail}");
 }
 
 #[test]

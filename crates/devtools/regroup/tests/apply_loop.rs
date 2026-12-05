@@ -375,10 +375,7 @@ fn apply_two_configs_both_clean() {
             ),
         ],
     );
-    let cargo = fake_cargo(
-        "apply-two-configs-ok",
-        &[String::new(), String::new()],
-    );
+    let cargo = fake_cargo("apply-two-configs-ok", &[String::new(), String::new()]);
     let configs =
         p11scope_regroup::configs::load(&tree.join("configs.toml")).expect("configs load");
     let report = p11scope_regroup::apply::apply(
@@ -653,8 +650,7 @@ fn apply_span_traversal_refuses() {
     );
     let outside_root = fixture_tree("apply-traversal-out", &[("outside.rs", "x.ta + y\n")]);
     let before = tree_bytes(&tree);
-    let before_outside =
-        std::fs::read_to_string(outside_root.join("outside.rs")).expect("read");
+    let before_outside = std::fs::read_to_string(outside_root.join("outside.rs")).expect("read");
     let call1 = format!(
         "{}\n",
         compiler_message(
@@ -717,12 +713,8 @@ fn apply_span_absolute_outside_refuses() {
         ],
     );
     let outside_root = fixture_tree("apply-absoutside-out", &[("outside.rs", "x.ta + y\n")]);
-    let before_outside =
-        std::fs::read_to_string(outside_root.join("outside.rs")).expect("read");
-    let file = outside_root
-        .join("outside.rs")
-        .display()
-        .to_string();
+    let before_outside = std::fs::read_to_string(outside_root.join("outside.rs")).expect("read");
+    let file = outside_root.join("outside.rs").display().to_string();
     let call1 = format!(
         "{}\n",
         compiler_message(
@@ -924,8 +916,7 @@ fn apply_span_symlink_dir_refuses() {
     );
     let outside_root = fixture_tree("apply-symlinkdir-out", &[("x.rs", "x.ta + y\n")]);
     std::os::unix::fs::symlink(&outside_root, tree.join("linkdir")).expect("symlink");
-    let before_outside =
-        std::fs::read_to_string(outside_root.join("x.rs")).expect("read");
+    let before_outside = std::fs::read_to_string(outside_root.join("x.rs")).expect("read");
     let call1 = format!(
         "{}\n",
         compiler_message(
@@ -1181,15 +1172,20 @@ fn guard_tree(name: &str, user: &str, line: usize) -> std::path::PathBuf {
 }
 
 fn tree_bytes(tree: &std::path::Path) -> Vec<(String, String)> {
-    ["spec.toml", "src/engine.rs", "src/engine/trace.rs", "src/user.rs"]
-        .iter()
-        .map(|rel| {
-            (
-                rel.to_string(),
-                std::fs::read_to_string(tree.join(rel)).expect("read"),
-            )
-        })
-        .collect()
+    [
+        "spec.toml",
+        "src/engine.rs",
+        "src/engine/trace.rs",
+        "src/user.rs",
+    ]
+    .iter()
+    .map(|rel| {
+        (
+            rel.to_string(),
+            std::fs::read_to_string(tree.join(rel)).expect("read"),
+        )
+    })
+    .collect()
 }
 
 #[test]
@@ -1212,10 +1208,7 @@ fn apply_guard_update_ok() {
         serde_json::to_string_pretty(&report.records).expect("json")
     );
     let user = std::fs::read_to_string(tree.join("src/user.rs")).expect("read");
-    assert!(
-        user.contains("engine.trace.ta"),
-        "string rewritten: {user}"
-    );
+    assert!(user.contains("engine.trace.ta"), "string rewritten: {user}");
 }
 
 #[test]
@@ -1667,7 +1660,10 @@ fn use_rounds_cap_refuses() {
             compiler_message(
                 Some("E0433"),
                 "error",
-                &format!("failed to resolve: use of undeclared type `Seed{}`", index + 1),
+                &format!(
+                    "failed to resolve: use of undeclared type `Seed{}`",
+                    index + 1
+                ),
                 vec![primary_span(
                     "src/engine/trace.rs",
                     seed_at,
@@ -1722,10 +1718,7 @@ fn apply_site_replay_skips() {
     );
     let (start, end, line, col) = locate(USER_BASE, "ta", 0);
     let shift = "trace.".len();
-    let call1 = format!(
-        "{}\n",
-        e0609("ta", "&Engine", "src/user.rs", USER_BASE, 0)
-    );
+    let call1 = format!("{}\n", e0609("ta", "&Engine", "src/user.rs", USER_BASE, 0));
     // Same site after the insert: `ta` 6 bytes right, `.trace` before.
     let call2 = format!(
         "{}\n",

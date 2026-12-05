@@ -103,8 +103,54 @@ def pinned_evidence(mode, leg):
     }
 
 
-def function_row(names, calls, rv_counts):
-    return {"names": list(names), "calls": calls, "rv_counts": dict(rv_counts)}
+def function_row(names, calls, rv_counts, in_flight=0):
+    return {"names": list(names), "calls": calls,
+            "rv_counts": dict(rv_counts), "in_flight": in_flight}
+
+
+def counter_fn(calls, by_rv):
+    """A pkcs11-check by_fn entry: by_rv maps INT rv -> count.
+
+    Wire keys are decimal strings; the name is informational.
+    """
+    return {"calls": calls,
+            "by_rv": {str(rv): {"name": "CKR_X", "count": count}
+                      for rv, count in by_rv.items()}}
+
+
+def call_counters_doc(modules):
+    """A results.json call_counters block.
+
+    modules maps module -> {bucket -> {fn -> (calls, {rv_int: count})}}.
+    Totals are derived, complete is True.
+    """
+    by_module = {}
+    total = 0
+    for module, buckets in modules.items():
+        block = {"buckets": {}}
+        for bucket, fns in buckets.items():
+            by_fn = {fn: counter_fn(calls, rv)
+                     for fn, (calls, rv) in fns.items()}
+            bucket_calls = sum(calls for calls, _ in fns.values())
+            total += bucket_calls
+            block["buckets"][bucket] = {"calls": bucket_calls,
+                                        "by_fn": by_fn}
+        by_module[module] = block
+    return {"total_calls": total, "complete": True,
+            "by_module": {"total_calls": total,
+                          "by_module": by_module}}
+
+
+def write_counter_results(path, units, counters):
+    doc = results_doc(units)
+    doc["call_counters"] = counters
+    Path(path).write_text(json.dumps(doc), encoding="utf-8")
+
+
+def write_observed(path, rows, evidence):
+    doc = {"schema": "p11scope/observed-profile/v3",
+           "functions": rows, "evidence": evidence}
+    Path(path).write_text(json.dumps(doc), encoding="utf-8")
 
 
 def teardown_trace_record(nodeid, entries):
@@ -628,7 +674,8 @@ class TerminalVerdictTests(unittest.TestCase):
 class BothDirectionsEndToEndTests(unittest.TestCase):
     """The oracle rows through the real entry point, both directions."""
 
-    def write_cell(self, tmp, functions_b, functions_c, evidence_b=None,
+    @staticmethod
+    def write_cell(tmp, functions_b, functions_c, evidence_b=None,
                    evidence_c=None, traced_calls=3):
         tmp = Path(tmp)
         write_results(tmp / "results-a.json", base_units())
@@ -655,7 +702,8 @@ class BothDirectionsEndToEndTests(unittest.TestCase):
                                              encoding="utf-8")
         return tmp
 
-    def run_cell(self, tmp, mode="smoke", expect_rows=True):
+    @staticmethod
+    def run_cell(tmp, mode="smoke", expect_rows=True):
         out_results = tmp / "results.jsonl"
         out_summary = tmp / "summary.txt"
         result = subprocess.run(
@@ -901,6 +949,334 @@ class ExactCoverageTests(unittest.TestCase):
         floors = re.findall(r"^FLOOR=(\S+)$", text, flags=re.MULTILINE)
         self.assertEqual(floors, ["1.0"], "leg (b) must observe every oracle call")
         self.assertNotIn("FLOOR=0.", text)
+
+
+class CounterEqualityTests(unittest.TestCase):
+    """One-run per-function counter equality (T17).
+
+    pkcs11-check's call_counters (results.json) against p11scope's
+    functions[] (observed.json) from the SAME leg: per function,
+    pkcs11 calls == p11scope calls + in_flight (entered-but-crashed
+    calls, as the 0.3.5rc1 reconciliation did); per (function, rv),
+    exact. Decimal pkcs11 rv keys and hex observed keys name the
+    same CK_RV.
+    """
+    maxDiff = 3000
+    RV0 = "0x0000000000000000"
+    RV1 = "0x0000000000000001"
+    MOD = "/usr/lib64/pkcs11/libsofthsm2.so"
+
+    def check(self, tmp, counters, rows):
+        results = Path(tmp) / "results.json"
+        observed = Path(tmp) / "observed.json"
+        if counters is None:
+            write_results(results, base_units())
+        else:
+            write_counter_results(results, base_units(), counters)
+        write_observed(observed, rows, {})
+        return _COMPARE.counter_equality_check(str(results),
+                                               str(observed))
+
+    def test_exact_match_with_in_flight_reconciliation_passes(self):
+        # C_A: 5 entered, 3 returned CKR_OK, 2 crashed in flight;
+        # C_B: exact with no crash. Buckets and modules sum.
+        counters = call_counters_doc({
+            self.MOD: {
+                "test": {"C_A": (3, {0: 2}),
+                         "C_B": (4, {0: 4})},
+                "setup_teardown": {"C_A": (2, {0: 1})},
+            },
+            "": {"test": {"C_B": (1, {0: 1})}},
+        })
+        rows = [function_row(["C_A"], 3, {self.RV0: 3}, in_flight=2),
+                function_row(["C_B"], 5, {self.RV0: 5})]
+        with tempfile.TemporaryDirectory() as tmp:
+            ok, detail = self.check(tmp, counters, rows)
+        self.assertTrue(ok, detail)
+        self.assertIn("pkcs11 10 calls", detail)
+        self.assertIn("p11scope 8 calls + 2 in-flight", detail)
+
+    def test_per_function_shortfall_fails_naming_the_function(self):
+        counters = call_counters_doc(
+            {self.MOD: {"test": {"C_A": (5, {0: 5})}}})
+        rows = [function_row(["C_A"], 3, {self.RV0: 3})]
+        with tempfile.TemporaryDirectory() as tmp:
+            ok, detail = self.check(tmp, counters, rows)
+        self.assertFalse(ok, detail)
+        self.assertIn("C_A", detail)
+        self.assertIn("pkcs11 5", detail)
+        self.assertIn("p11scope 3+0", detail)
+
+    def test_per_function_overcount_fails(self):
+        # Calls p11scope saw that pkcs11-check did not count: the
+        # other direction fails too, never a silent surplus.
+        counters = call_counters_doc(
+            {self.MOD: {"test": {"C_A": (5, {0: 5})}}})
+        rows = [function_row(["C_A"], 7, {self.RV0: 7})]
+        with tempfile.TemporaryDirectory() as tmp:
+            ok, detail = self.check(tmp, counters, rows)
+        self.assertFalse(ok, detail)
+        self.assertIn("C_A", detail)
+        self.assertIn("p11scope 7+0", detail)
+
+    def test_rv_split_divergence_fails_naming_the_pair(self):
+        # Per-function totals agree (5 == 5+0) but the return split
+        # does not: pkcs11 saw an error p11scope missed.
+        counters = call_counters_doc(
+            {self.MOD: {"test": {"C_A": (5, {0: 3, 1: 2})}}})
+        rows = [function_row(["C_A"], 5,
+                             {self.RV0: 5, self.RV1: 0})]
+        with tempfile.TemporaryDirectory() as tmp:
+            ok, detail = self.check(tmp, counters, rows)
+        self.assertFalse(ok, detail)
+        self.assertIn("C_A", detail)
+        self.assertIn("rv=0x1", detail)
+
+    def test_missing_counters_fails_vacuous(self):
+        rows = [function_row(["C_A"], 3, {self.RV0: 3})]
+        with tempfile.TemporaryDirectory() as tmp:
+            ok, detail = self.check(tmp, None, rows)
+        self.assertFalse(ok, detail)
+        self.assertIn("no call_counters", detail)
+
+    def test_zero_total_fails_vacuous(self):
+        counters = call_counters_doc({self.MOD: {"test": {}}})
+        with tempfile.TemporaryDirectory() as tmp:
+            ok, detail = self.check(tmp, counters, [])
+        self.assertFalse(ok, detail)
+        self.assertIn("vacuous", detail)
+
+    def test_malformed_counts_raise_typed(self):
+        bad_values = [("string", "5"), ("bool", True),
+                      ("float", 5.0), ("negative", -1)]
+        for label, bad in bad_values:
+            with self.subTest(label=label):
+                counters = call_counters_doc(
+                    {self.MOD: {"test": {"C_A": (3, {0: 3})}}})
+                counters["by_module"]["by_module"][self.MOD][
+                    "buckets"]["test"]["by_fn"]["C_A"]["calls"] = bad
+                rows = [function_row(["C_A"], 3, {self.RV0: 3})]
+                with tempfile.TemporaryDirectory() as tmp:
+                    with self.assertRaises(ValueError):
+                        self.check(tmp, counters, rows)
+        for label, bad in bad_values:
+            with self.subTest(label=f"in_flight-{label}"):
+                counters = call_counters_doc(
+                    {self.MOD: {"test": {"C_A": (3, {0: 3})}}})
+                rows = [function_row(["C_A"], 3, {self.RV0: 3},
+                                     in_flight=bad)]
+                with tempfile.TemporaryDirectory() as tmp:
+                    with self.assertRaises(ValueError):
+                        self.check(tmp, counters, rows)
+
+    def test_malformed_shapes_raise_typed(self):
+        good_counters = call_counters_doc(
+            {self.MOD: {"test": {"C_A": (3, {0: 3})}}})
+        good_rows = [function_row(["C_A"], 3, {self.RV0: 3})]
+        cases = [
+            ("counters-not-dict", [],
+             good_rows),
+            ("by_module-not-dict",
+             {"by_module": {"total_calls": 3, "by_module": []}},
+             good_rows),
+            ("buckets-not-dict",
+             {"by_module": {"total_calls": 3,
+                            "by_module": {self.MOD: {"buckets": []}}}},
+             good_rows),
+            ("bucket-not-dict",
+             {"by_module": {
+                 "total_calls": 3,
+                 "by_module": {self.MOD: {"buckets": {"test": []}}}}},
+             good_rows),
+            ("by_fn-missing",
+             {"by_module": {
+                 "total_calls": 3,
+                 "by_module": {self.MOD: {"buckets": {"test": {
+                     "calls": 3}}}}}}, good_rows),
+            ("by_fn-not-dict",
+             {"by_module": {
+                 "total_calls": 3,
+                 "by_module": {self.MOD: {"buckets": {"test": {
+                     "calls": 3, "by_fn": []}}}}}}, good_rows),
+            ("by_rv-not-dict", None, good_rows),
+            ("calls-missing", None, good_rows),
+            ("count-missing", None, good_rows),
+            ("functions-not-list", good_counters, {"C_A": 3}),
+            ("row-not-dict", good_counters, [["C_A"]]),
+            ("names-not-list", good_counters,
+             [{"names": "C_A", "calls": 3, "rv_counts": {},
+               "in_flight": 0}]),
+            ("names-non-string", good_counters,
+             [{"names": ["C_A", 7], "calls": 3, "rv_counts": {},
+               "in_flight": 0}]),
+            ("rv_counts-not-dict", good_counters,
+             [{"names": ["C_A"], "calls": 3, "rv_counts": [],
+               "in_flight": 0}]),
+            ("bad-hex-rv", good_counters,
+             [function_row(["C_A"], 3, {"zzz": 3})]),
+            ("bad-decimal-rv", None, good_rows),
+        ]
+        for name, counters, rows in cases:
+            with self.subTest(name=name):
+                if name in ("by_rv-not-dict", "calls-missing",
+                            "count-missing"):
+                    counters = call_counters_doc(
+                        {self.MOD: {"test": {"C_A": (3, {0: 3})}}})
+                    entry = counters["by_module"]["by_module"][
+                        self.MOD]["buckets"]["test"]["by_fn"]["C_A"]
+                    if name == "by_rv-not-dict":
+                        entry["by_rv"] = [3]
+                    elif name == "calls-missing":
+                        del entry["calls"]
+                    else:
+                        del entry["by_rv"]["0"]["count"]
+                if name == "bad-decimal-rv":
+                    counters = call_counters_doc(
+                        {self.MOD: {"test": {"C_A": (3, {0: 3})}}})
+                    counters["by_module"]["by_module"][self.MOD][
+                        "buckets"]["test"]["by_fn"]["C_A"][
+                            "by_rv"] = {"zzz": {"name": "X",
+                                               "count": 3}}
+                with tempfile.TemporaryDirectory() as tmp:
+                    with self.assertRaises(ValueError):
+                        self.check(tmp, counters, rows)
+
+    def test_unilateral_functions_fail_on_every_arm(self):
+        # A function seen on one side only is a diff whichever map
+        # holds it: pkcs11-only, p11scope-calls-only,
+        # p11scope-in-flight-only.
+        counters = call_counters_doc(
+            {self.MOD: {"test": {"C_P": (2, {0: 2})}}})
+        rows = [function_row(["C_S"], 4, {self.RV0: 4}),
+                function_row(["C_F"], 0, {}, in_flight=3)]
+        with tempfile.TemporaryDirectory() as tmp:
+            ok, detail = self.check(tmp, counters, rows)
+        self.assertFalse(ok, detail)
+        # Each unilateral function is its own per-function diff (a
+        # name merely appearing in an rv fragment does not count).
+        self.assertIn("fn_diffs=3", detail)
+        for fn in ("C_P", "C_S", "C_F"):
+            self.assertIn(fn, detail)
+
+    def test_two_digit_rv_pins_the_key_base(self):
+        # rv 16: decimal "16" and hex "0x...10" name the same CK_RV;
+        # a base confusion (16 read as 0x16) fails here.
+        counters = call_counters_doc(
+            {self.MOD: {"test": {"C_A": (2, {16: 2})}}})
+        rows = [function_row(["C_A"], 2,
+                             {"0x0000000000000010": 2})]
+        with tempfile.TemporaryDirectory() as tmp:
+            ok, detail = self.check(tmp, counters, rows)
+        self.assertTrue(ok, detail)
+
+    def test_absent_rv_maps_mean_no_returns(self):
+        # An all-crashed function records no return on either side:
+        # absent/null rv maps read as empty, and calls reconcile
+        # through in_flight.
+        counters = call_counters_doc(
+            {self.MOD: {"test": {"C_A": (2, {}), "C_B": (3, {})}}})
+        by_fn = counters["by_module"]["by_module"][self.MOD][
+            "buckets"]["test"]["by_fn"]
+        del by_fn["C_A"]["by_rv"]
+        by_fn["C_B"]["by_rv"] = None
+        rows = [function_row(["C_A"], 0, {}, in_flight=2),
+                {"names": ["C_B"], "calls": 1, "rv_counts": None,
+                 "in_flight": 2}]
+        with tempfile.TemporaryDirectory() as tmp:
+            ok, detail = self.check(tmp, counters, rows)
+        self.assertTrue(ok, detail)
+
+    def test_aliased_row_attributes_to_each_name(self):
+        # One shared row names two entry points: both read the row's
+        # counts, exactly like capture_counts/by_name do.
+        counters = call_counters_doc(
+            {self.MOD: {"test": {"C_A": (5, {0: 5}),
+                                "C_B": (5, {0: 5})}}})
+        rows = [function_row(["C_A", "C_B"], 5, {self.RV0: 5})]
+        with tempfile.TemporaryDirectory() as tmp:
+            ok, detail = self.check(tmp, counters, rows)
+        self.assertTrue(ok, detail)
+
+
+class CounterEqualityEndToEndTests(unittest.TestCase):
+    """The counter-equality row through the real entry point."""
+
+    def write_eq_cell(self, tmp, rows_b, rows_c, counters_b,
+                      evidence_b=None, evidence_c=None,
+                      traced_calls=3):
+        cell = BothDirectionsEndToEndTests.write_cell(
+            tmp, rows_b, rows_c, evidence_b, evidence_c,
+            traced_calls)
+        write_counter_results(cell / "results-b.json", base_units(),
+                              counters_b)
+        return cell
+
+    def eq_counters(self, calls, rv0=None, in_crash=0):
+        rv0 = calls - in_crash if rv0 is None else rv0
+        return call_counters_doc({
+            CounterEqualityTests.MOD: {
+                "test": {"C_GetSlotList": (calls, {0: rv0})}}})
+
+    def test_healthy_twin_passes_end_to_end(self):
+        # The failing twin's mirror: 5 entered, 3 returned, 2 crashed
+        # in flight; the row reconciles and the cell exits 0.
+        rv = CounterEqualityTests.RV0
+        rows = [function_row(["C_GetSlotList"], 3, {rv: 3},
+                             in_flight=2)]
+        with tempfile.TemporaryDirectory() as tmp:
+            cell = self.write_eq_cell(tmp, rows, rows,
+                                      self.eq_counters(5, in_crash=2),
+                                      traced_calls=3)
+            result, rows_out = BothDirectionsEndToEndTests.run_cell(cell)
+        self.assertEqual(result.returncode, 0,
+                         result.stdout + result.stderr)
+        row = rows_out["pkcs11-check-counter-equality"]
+        self.assertTrue(row["pass"], row["detail"])
+        self.assertEqual(row["qualification"], "qualified")
+        self.assertIn("p11scope 3 calls + 2 in-flight", row["detail"])
+
+    def test_failing_twin_fails_end_to_end(self):
+        # pkcs11-check counted 5 entries; p11scope completed 3 with
+        # nothing in flight: a real miss fails qualified.
+        rv = CounterEqualityTests.RV0
+        rows_b = [function_row(["C_GetSlotList"], 3, {rv: 3})]
+        rows_c = [function_row(["C_GetSlotList"], 3, {rv: 3})]
+        with tempfile.TemporaryDirectory() as tmp:
+            cell = self.write_eq_cell(tmp, rows_b, rows_c,
+                                      self.eq_counters(5),
+                                      traced_calls=3)
+            result, rows_out = BothDirectionsEndToEndTests.run_cell(cell)
+        self.assertEqual(result.returncode, 1,
+                         result.stdout + result.stderr)
+        row = rows_out["pkcs11-check-counter-equality"]
+        self.assertFalse(row["pass"], row["detail"])
+        self.assertEqual(row["qualification"], "qualified")
+        self.assertIn("C_GetSlotList", row["detail"])
+        manifest = rows_out["pkcs11-check-manifest-exact"]
+        self.assertTrue(manifest["pass"], manifest["detail"])
+
+    def test_blind_default_leg_is_expected_failure_end_to_end(self):
+        # Zero-probe blindness (the named default-coverage arm):
+        # nothing observed, counters nonzero; both rows land
+        # expected-failure and the compare exits 0.
+        evidence_b = pinned_evidence("smoke", "b")
+        evidence_b["attached_probes"] = 0
+        evidence_b["pid_descendant_gaps"] = 4
+        rows_c = [function_row(["C_GetSlotList"], 3,
+                               {CounterEqualityTests.RV0: 3})]
+        with tempfile.TemporaryDirectory() as tmp:
+            cell = self.write_eq_cell(tmp, [], rows_c,
+                                      self.eq_counters(5),
+                                      evidence_b=evidence_b,
+                                      traced_calls=3)
+            result, rows_out = BothDirectionsEndToEndTests.run_cell(cell)
+        self.assertEqual(result.returncode, 0,
+                         result.stdout + result.stderr)
+        row = rows_out["pkcs11-check-counter-equality"]
+        self.assertFalse(row["pass"], row["detail"])
+        self.assertEqual(row["qualification"], "expected-failure")
+        coverage = rows_out["pkcs11-check-default-coverage"]
+        self.assertEqual(coverage["qualification"], "expected-failure")
 
 
 if __name__ == "__main__":

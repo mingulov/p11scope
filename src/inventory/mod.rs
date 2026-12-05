@@ -3589,8 +3589,17 @@ impl ScanSealSettle {
         }
         let longest = self.longest();
         if self.same_runs >= SCAN_SEAL_STABLE_PEEKS {
-            // The floor: an unchanged set, every member stayed.
-            return self.start(ScanSealAdmission::All);
+            // The floor: an unchanged set, every member stayed. It
+            // admits exactly that set, so the start mint never plans or
+            // pins a provider that appeared after the last peek (one
+            // deleted before attach would refuse the start), and later
+            // arrivals are named as pending. An empty set has nothing to
+            // restrict and seats unrestricted as before.
+            return self.start(if stayed.is_empty() {
+                ScanSealAdmission::All
+            } else {
+                ScanSealAdmission::Stayed(stayed)
+            });
         }
         if !stayed.is_empty() && self.settling.as_ref().is_some_and(BTreeSet::is_empty) {
             return self.start(ScanSealAdmission::Stayed(stayed));
@@ -34904,7 +34913,7 @@ mod seal_readiness_tests {
         // Per provider (owner 2026-12-05): provider 0 stays for the 8
         // peeks while the newcomer, present when the seal opens, is
         // waited for one more peek; then the whole set has held for 8
-        // and the seat takes both (the floor admits every provider).
+        // and the seat takes both (the floor admits exactly that set).
         let mut peeks = vec![Some(one)];
         peeks.extend(std::iter::repeat_n(
             Some(two),
@@ -34950,8 +34959,14 @@ mod seal_readiness_tests {
             "the settle names its wait"
         );
         assert_eq!(
-            driver.scan_seal_settle.admitted, None,
-            "the floor admits every provider, the newcomer included"
+            driver.scan_seal_settle.admitted,
+            Some(
+                [PinnedObjectId(0), PinnedObjectId(1)]
+                    .into_iter()
+                    .map(super::ScanSealProvider::Scripted)
+                    .collect()
+            ),
+            "the floor admits exactly the settled set, the newcomer included"
         );
         assert!(
             gaps_for_subject(&mut *driver.coordinator, super::SCAN_SEAL_PENDING_SUBJECT).is_empty(),
@@ -35186,7 +35201,8 @@ mod seal_readiness_tests {
         assert!(opening.take_pending(&present).is_empty(), "named once");
 
         // The DEMO-4 shape: the newcomer present at the opening stays,
-        // the whole set holds for eight, and the floor admits both.
+        // the whole set holds for eight, and the floor admits exactly
+        // both (never a provider minted after the last peek).
         let mut demo = ScanSealSettle::default();
         assert_eq!(demo.observe(set(&[0])), wait(1, 0, 0));
         for runs in 1..super::SCAN_SEAL_STABLE_PEEKS {
@@ -35195,11 +35211,24 @@ mod seal_readiness_tests {
                 wait(runs + 1, usize::from(runs == 1), 0)
             );
         }
-        assert_eq!(
-            demo.observe(set(&[0, 1])),
-            SettleStep::Start(ScanSealAdmission::All)
-        );
+        assert_eq!(demo.observe(set(&[0, 1])), only(&[0, 1]));
         assert!(demo.take_pending(&set(&[0, 1]).expect("some")).is_empty());
+        // A provider arriving after a floor seat is named as pending.
+        demo.note_paths(
+            &[(0, "/p/zero.so"), (1, "/p/one.so"), (3, "/p/three.so")]
+                .into_iter()
+                .map(|(id, path)| {
+                    (
+                        super::ScanSealProvider::Scripted(PinnedObjectId(id)),
+                        path.to_string(),
+                    )
+                })
+                .collect(),
+        );
+        assert_eq!(
+            demo.take_pending(&set(&[0, 1, 3]).expect("some")),
+            vec!["/p/three.so".to_string()]
+        );
 
         // Floor: an unchanged empty set still seats exactly as before.
         let mut empty = ScanSealSettle::default();

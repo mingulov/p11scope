@@ -36244,11 +36244,21 @@ fn architecture_guards_run_in_ci() {
         "the rest partition no longer enumerates every --test target"
     );
     let ci = read(".github/workflows/ci.yml");
-    let expected = format!("{PARTITION_RUN}rest -- {WORKSPACE_TEST_GATE} --no-fail-fast");
-    assert!(
-        step_calls(job_block(&ci, "tests")).any(|call| call == expected),
-        "the tests job no longer runs the rest partition as `{expected}`"
-    );
+    // The tests job builds the rest archive through the nextest script and
+    // proves it with the ledger; the tests-run shards execute it.
+    let run_shards = tests_run_shard_count(&ci).unwrap();
+    for expected in [
+        "python3 -I scripts/ci-nextest-partition.py archive --archive \"$RUNNER_TEMP/rest.tar.zst\""
+            .to_string(),
+        format!(
+            "python3 -I scripts/ci-nextest-partition.py ledger --archive \"$RUNNER_TEMP/rest.tar.zst\" --shards {run_shards}"
+        ),
+    ] {
+        assert!(
+            step_calls(job_block(&ci, "tests")).any(|call| call == expected),
+            "the tests job no longer builds the rest partition as `{expected}`"
+        );
+    }
 }
 
 /// Keymeta Task 2 off-mode identity + routing contract (spec §8.5,

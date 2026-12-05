@@ -174,17 +174,32 @@ class LastGreenTests(unittest.TestCase):
                           "runs/62/jobs": FULL_CI_JOBS})
         self.assertEqual((row.outcome, row.sha), ("green", "56" * 20))
 
-    def test_packaging_matrix_legs(self):
+    def test_packaging_needs_both_modes(self):
         good = jobs(("validate", "success"), ("package-full", "success"),
                     ("package-p0", "success"))
         row = row_for(2, {"package-preview.yml/runs":
                           runs(("71", "78" * 20, "success")),
                           "runs/71/jobs": good})
         self.assertEqual((row.outcome, row.sha), ("green", "78" * 20))
-        skipped = jobs(("validate", "success"), ("package-full", "skipped"))
+        self.assertEqual(
+            last_green.format_row(row, BRANCH),
+            "- packaging (package-preview.yml, both modes): last green "
+            + "78" * 20)
+
+    def test_packaging_full_only_is_not_green(self):
+        full_only = jobs(("validate", "success"), ("package-full", "success"),
+                         ("install-test-full", "success"))
         row = row_for(2, {"package-preview.yml/runs":
                           runs(("72", "90" * 20, "success")),
-                          "runs/72/jobs": skipped})
+                          "runs/72/jobs": full_only})
+        self.assertEqual(row.outcome, "none")
+
+    def test_packaging_p0_only_is_not_green(self):
+        p0_only = jobs(("validate", "success"), ("package-p0", "success"),
+                       ("install-test-p0", "success"))
+        row = row_for(2, {"package-preview.yml/runs":
+                          runs(("73", "12" * 20, "success")),
+                          "runs/73/jobs": p0_only})
         self.assertEqual(row.outcome, "none")
 
     def test_upgrade_needs_all_four_gates(self):
@@ -227,7 +242,8 @@ class LastGreenTests(unittest.TestCase):
         error = last_green.ApiError("gh api exit 22: Not Found")
         mapping = {"ci.yml/runs": error,
                    "package-preview.yml/runs": runs(("91", "cd" * 20, "success")),
-                   "runs/91/jobs": jobs(("package-full", "success")),
+                   "runs/91/jobs": jobs(("package-full", "success"),
+                                        ("package-p0", "success")),
                    "upgrade-cells.yml/runs": [],
                    "bpf-kernels.yml/runs": []}
         rows = last_green.run_all(BRANCH, CURRENT, REPO, fake_fetch(mapping))
@@ -243,6 +259,38 @@ class LastGreenTests(unittest.TestCase):
         row = row_for(0, {"ci.yml/runs": ["not-a-runs-line"]})
         self.assertEqual(row.outcome, "failed")
         self.assertIn("unexpected runs line", row.reason)
+
+    def test_malformed_jobs_lines_fail_the_row(self):
+        row = row_for(0, {"ci.yml/runs": runs(("74", "34" * 20, "success")),
+                          "runs/74/jobs": ["single-token"]})
+        self.assertEqual(row.outcome, "failed")
+        self.assertIn("unexpected jobs line", row.reason)
+
+    def test_gh_os_error_is_lookup_failed(self):
+        with mock.patch.object(last_green.subprocess, "run") as mocked:
+            mocked.side_effect = OSError(2, "No such file or directory")
+            with self.assertRaises(last_green.ApiError) as raised:
+                last_green.gh_api("http://x", ".jq")
+        self.assertIn("gh not runnable", str(raised.exception))
+
+    def test_gh_timeout_is_lookup_failed(self):
+        with mock.patch.object(last_green.subprocess, "run") as mocked:
+            mocked.side_effect = last_green.subprocess.TimeoutExpired("gh", 60)
+            with self.assertRaises(last_green.ApiError) as raised:
+                last_green.gh_api("http://x", ".jq")
+        self.assertIn("timed out", str(raised.exception))
+
+    def test_gh_call_passes_timeout(self):
+        with mock.patch.object(last_green.subprocess, "run") as mocked:
+            mocked.return_value = mock.Mock(returncode=0, stdout="", stderr="")
+            last_green.gh_api("http://x", ".jq")
+        self.assertEqual(mocked.call_args[1].get("timeout"),
+                         last_green.GH_TIMEOUT)
+
+    def test_unknown_need_kind_raises(self):
+        need = last_green.JobNeed("bogus", "x")
+        with self.assertRaises(AssertionError):
+            last_green.need_met(need, [])
 
     def test_runs_fetched_once_per_workflow(self):
         calls = []

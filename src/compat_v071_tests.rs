@@ -6,13 +6,26 @@
 
 use serde_json::{Value, json};
 
-const SCHEMA071: &[u8] =
-    include_bytes!("../tests/fixtures/upgrade/v071-observed-profile-v3.schema.json");
-const PROFILE071: &[u8] =
-    include_bytes!("../tests/fixtures/upgrade/v071-observed-profile-signer.json");
-const METRICS071: &[u8] = include_bytes!("../tests/fixtures/upgrade/v071-observed-metrics.json");
-const PROFILE072: &[u8] = include_bytes!("../tests/fixtures/upgrade/v072-observed-profile.json");
-const METRICS072: &[u8] = include_bytes!("../tests/fixtures/upgrade/v072-observed-metrics.json");
+const SCHEMA071: &[u8] = include_bytes!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/tests/fixtures/upgrade/v071-observed-profile-v3.schema.json"
+));
+const PROFILE071: &[u8] = include_bytes!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/tests/fixtures/upgrade/v071-observed-profile-signer.json"
+));
+const METRICS071: &[u8] = include_bytes!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/tests/fixtures/upgrade/v071-observed-metrics.json"
+));
+const PROFILE072: &[u8] = include_bytes!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/tests/fixtures/upgrade/v072-observed-profile.json"
+));
+const METRICS072: &[u8] = include_bytes!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/tests/fixtures/upgrade/v072-observed-metrics.json"
+));
 
 fn schema_071() -> Value {
     serde_json::from_slice(SCHEMA071).unwrap()

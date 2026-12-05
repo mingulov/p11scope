@@ -181,17 +181,26 @@ fn identity_core_relocations_resolve_against_host_btf() {
 const IDENTITY_INPUTS: [(&str, &[u8], &str); 3] = [
     (
         "vma_identity.c",
-        include_bytes!("../crates/ebpf/native/vma_identity.c"),
+        include_bytes!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/crates/ebpf/native/vma_identity.c"
+        )),
         "9d4f12b251f2de7b941f43e757f9bf5817be7bb2dca12e2f2ae6ea5b4a5894fd",
     ),
     (
         "vma_identity.h",
-        include_bytes!("../crates/ebpf/native/vma_identity.h"),
+        include_bytes!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/crates/ebpf/native/vma_identity.h"
+        )),
         "8409e73f5924004b34bc138a16e59c739feb6e175d6e22cab90aee6f15a73b38",
     ),
     (
         "uapi_check.c",
-        include_bytes!("../crates/ebpf/native/uapi_check.c"),
+        include_bytes!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/crates/ebpf/native/uapi_check.c"
+        )),
         "fa48e3951bc81d21f1e7ab92dd6359be8e03eae75b0e3a363b6005f4da4a00dd",
     ),
 ];

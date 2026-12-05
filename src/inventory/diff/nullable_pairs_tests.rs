@@ -226,9 +226,10 @@ fn diff_old_pair() {
     // Real-capture inputs on both sides: the v0.7.2 churn capture
     // carries unbound executable rows, departed aggregates and cgroup
     // scope labels the synthetic pairs cannot build.
-    let before: serde_json::Value = serde_json::from_str(include_str!(
-        "../../../tests/fixtures/upgrade/v072-inventory-churn.json"
-    ))
+    let before: serde_json::Value = serde_json::from_str(include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/fixtures/upgrade/v072-inventory-churn.json"
+    )))
     .expect("churn fixture parses");
     let after = before.clone();
     let report = run_diff(&before, &after, "old");

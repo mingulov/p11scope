@@ -539,7 +539,10 @@ fn diagnostics_header_schema() -> String {
     value["schema"].as_str().expect("header schema").into()
 }
 
-const DIFF_FIXTURE: &[u8] = include_bytes!("../tests/fixtures/inventory-diff/scan-current.json");
+const DIFF_FIXTURE: &[u8] = include_bytes!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/tests/fixtures/inventory-diff/scan-current.json"
+));
 
 /// The `schema` of a real offline diff report over owned fixture bytes.
 fn diff_report_schema() -> String {

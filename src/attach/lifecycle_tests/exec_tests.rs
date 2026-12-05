@@ -92,7 +92,10 @@ impl ExecFixture {
         let source = directory.path().join("nonleader-exec.c");
         std::fs::write(
             &source,
-            include_str!("../../../tests/fixtures/detailed-nonleader-exec.c"),
+            include_str!(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/tests/fixtures/detailed-nonleader-exec.c"
+            )),
         )?;
         let provider = directory.path().join("provider.so");
         let before = directory.path().join("before");

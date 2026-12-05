@@ -794,23 +794,38 @@ mod tests {
     const NATIVE_C_SOURCES: &[(&str, &str)] = &[
         (
             "image_identity_fork.c",
-            include_str!("../../crates/ebpf/native/image_identity_fork.c"),
+            include_str!(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/crates/ebpf/native/image_identity_fork.c"
+            )),
         ),
         (
             "image_identity_query.c",
-            include_str!("../../crates/ebpf/native/image_identity_query.c"),
+            include_str!(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/crates/ebpf/native/image_identity_query.c"
+            )),
         ),
         (
             "instance_epoch.c",
-            include_str!("../../crates/ebpf/native/instance_epoch.c"),
+            include_str!(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/crates/ebpf/native/instance_epoch.c"
+            )),
         ),
         (
             "selected_detailed.c",
-            include_str!("../../crates/ebpf/native/selected_detailed.c"),
+            include_str!(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/crates/ebpf/native/selected_detailed.c"
+            )),
         ),
         (
             "selected_detailed_baseline.c",
-            include_str!("../../crates/ebpf/native/selected_detailed_baseline.c"),
+            include_str!(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/crates/ebpf/native/selected_detailed_baseline.c"
+            )),
         ),
     ];
 

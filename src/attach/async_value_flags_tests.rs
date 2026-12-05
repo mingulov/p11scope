@@ -30,9 +30,18 @@ use std::sync::Arc;
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
-const PROVIDER_SOURCE: &str = include_str!("../../tests/fixtures/async-32/async-provider.c");
-const DRIVER_SOURCE: &str = include_str!("../../tests/fixtures/async-32/async-driver.c");
-const HEADER_SOURCE: &str = include_str!("../../tests/fixtures/async-32/async-32.h");
+const PROVIDER_SOURCE: &str = include_str!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/tests/fixtures/async-32/async-provider.c"
+));
+const DRIVER_SOURCE: &str = include_str!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/tests/fixtures/async-32/async-driver.c"
+));
+const HEADER_SOURCE: &str = include_str!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/tests/fixtures/async-32/async-32.h"
+));
 
 /// One owned driver process with a line-oriented ledger.
 struct Target {

@@ -1,0 +1,31 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+[package]
+name = "p11scope-movecheck"
+version = "0.7.3"
+authors = ["Denis Mingulov <denis@mingulov.com>"]
+edition = "2024"
+rust-version = "1.99"
+license = "GPL-3.0-or-later"
+repository = "https://github.com/mingulov/p11scope"
+description = "Development-only move-only verifier for the v0.7.3 file splits (syn-based item accounting over git revisions)"
+publish = false
+
+# Detached workspace: this tool crate must not touch the root Cargo.toml /
+# Cargo.lock. It carries its own Cargo.lock. Direct dependencies pin the
+# exact versions already in the root lock, and transitive versions were
+# aligned to the root lock, so that a plain root `cargo fetch` primes
+# everything this crate needs offline. Re-check that alignment after any
+# `cargo update` of this lockfile.
+[workspace]
+
+[[bin]]
+name = "movecheck"
+path = "src/main.rs"
+
+[dependencies]
+syn = { version = "=2.0.119", features = ["full"] }
+proc-macro2 = { version = "=1.0.107", features = ["span-locations"] }
+quote = "=1.0.47"
+serde = { version = "=1.0.229", features = ["derive"] }
+serde_json = "=1.0.151"

@@ -4201,7 +4201,8 @@ exec "$@"
 /// start (`semantic_attachment_refused`, actually an unverifiable LTO
 /// status); running this cell against a 0.7.2 observer
 /// (`P11SCOPE_E2E_OBSERVER`) fails it. Prints KEYOPS_NOCONFIG lines.
-/// Root BPF lane, serial, about a minute.
+/// Root BPF lane, serial, about two minutes (the scan seal settles over
+/// eight scans before the gate opens).
 #[test]
 #[ignore = "privileged: attach-after-start key rows without a manifest and without an own kernel config"]
 fn privileged_inventory_pid_key_operations_attach_after_start_without_own_kernel_config()
@@ -4243,7 +4244,7 @@ fn key_ops_without_own_config_inner(
             "--event-log",
             event_log.to_str().context("event log path")?,
             "--duration",
-            "30",
+            "120",
             "--json",
             "-o",
             out.to_str().context("out path")?,
@@ -4255,13 +4256,15 @@ fn key_ops_without_own_config_inner(
         .spawn()
         .context("spawning the masked observer")?;
     println!("{tag} observer spawned pid={}", child.id());
-    let needle_deadline = Instant::now() + Duration::from_secs(60);
+    // The scan seal settles over 8 scans before key tracking starts:
+    // open the gate only once the lane is ready, so the signs are tracked.
+    let needle_deadline = Instant::now() + Duration::from_secs(110);
     loop {
         let text = std::fs::read_to_string(&observer_out).unwrap_or_default();
-        if text
-            .lines()
-            .any(|line| line.contains("native usage lane active"))
-        {
+        if text.lines().any(|line| {
+            line == "p11scope: semantic lane ready; mechanisms and API results are recorded \
+                     from now on (key operations: recorded)"
+        }) {
             ensure!(
                 text.lines()
                     .any(|line| line.starts_with("CONFIG_MASK held:")),
@@ -4271,14 +4274,14 @@ fn key_ops_without_own_config_inner(
         }
         if let Some(status) = child.try_wait()? {
             anyhow::bail!(
-                "the masked observer exited before the usage lane activated: {}",
+                "the masked observer exited before key tracking started: {}",
                 observer_evidence(&observer_out, &out, &format!("exited {status}"))
             );
         }
-        target.ensure_alive("before the usage lane activated")?;
+        target.ensure_alive("before key tracking started")?;
         ensure!(
             Instant::now() < needle_deadline,
-            "usage lane never activated (observer pid={}): {}",
+            "key tracking never started (observer pid={}): {}",
             child.id(),
             observer_evidence(&observer_out, &out, "still running")
         );
@@ -4332,7 +4335,11 @@ fn key_ops_without_own_config_inner(
 /// (the churn reached the settle gate), the seat must come while churn
 /// still runs, the report must list churn copies, and the stable
 /// workload's key rows must populate. Prints KEYOPS_CHURN lines.
-/// Root BPF lane, serial, about two minutes.
+/// Root BPF lane, serial, about two minutes. Acceptance cell for
+/// per-provider incremental admission (curated skip until 0.7.3): on
+/// fedora the per-provider settle reaches its start, but the one-shot
+/// start refuses whenever a churn copy is deleted between mint and attach
+/// ("a pinned provider object changed before attach").
 #[test]
 #[ignore = "privileged: --system key rows through unrelated provider churn without a manifest"]
 fn privileged_inventory_system_key_operations_seat_through_provider_churn() -> Result<()> {

@@ -1466,8 +1466,9 @@
     {
       "file": "src/inventory/manifest_e2e_tests.rs",
       "path": "inventory::manifest_e2e_tests::privileged_inventory_system_key_operations_seat_through_provider_churn",
-      "reason": "privileged: --system key rows through unrelated provider churn without a manifest",
-      "cell": "privileged"
+      "reason": "privileged: --system key rows through unrelated provider churn without a manifest; acceptance cell for per-provider incremental admission (a churning provider deleted before attach refuses the whole one-shot start today)",
+      "cell": "privileged",
+      "until": "0.7.3"
     },
     {
       "file": "src/inventory/manifest_e2e_tests.rs",

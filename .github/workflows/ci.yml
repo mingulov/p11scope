@@ -222,13 +222,7 @@ jobs:
       # that build scripts invoke.
       - name: Cache keys
         id: keys
-        shell: bash
-        run: |
-          test -n "${ImageOS:-}"
-          test -n "${ImageVersion:-}"
-          echo "image=$ImageOS-$ImageVersion" >>"$GITHUB_OUTPUT"
-          cc=$(dpkg-query -W -f='${Package}=${Version}\n' clang-18 gcc gcc-multilib libseccomp-dev llvm | sha256sum | cut -c1-16)
-          echo "cc=$cc" >>"$GITHUB_OUTPUT"
+        run: python3 -I scripts/ci-cache-keys.py --cc >>"$GITHUB_OUTPUT"
       # bpf-linker (default feature rust-llvm-22) proxies to the LLVM bundled with the
       # toolchain that runs it (nightly); clang-18 compiles native CO-RE bitcode.
       - id: bpf-linker
@@ -403,11 +397,7 @@ jobs:
       # Cache keys (see the header): the runner image.
       - name: Cache keys
         id: keys
-        shell: bash
-        run: |
-          test -n "${ImageOS:-}"
-          test -n "${ImageVersion:-}"
-          echo "image=$ImageOS-$ImageVersion" >>"$GITHUB_OUTPUT"
+        run: python3 -I scripts/ci-cache-keys.py >>"$GITHUB_OUTPUT"
       - id: cargo-audit
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -448,13 +438,7 @@ jobs:
       # that build scripts invoke.
       - name: Cache keys
         id: keys
-        shell: bash
-        run: |
-          test -n "${ImageOS:-}"
-          test -n "${ImageVersion:-}"
-          echo "image=$ImageOS-$ImageVersion" >>"$GITHUB_OUTPUT"
-          cc=$(dpkg-query -W -f='${Package}=${Version}\n' clang-18 gcc gcc-multilib libseccomp-dev llvm | sha256sum | cut -c1-16)
-          echo "cc=$cc" >>"$GITHUB_OUTPUT"
+        run: python3 -I scripts/ci-cache-keys.py --cc >>"$GITHUB_OUTPUT"
       # bpf-linker (default feature rust-llvm-22) proxies to the LLVM bundled with the
       # toolchain that runs it (nightly); clang-18 compiles native CO-RE bitcode.
       - id: bpf-linker
@@ -524,7 +508,18 @@ jobs:
       - run: rustup toolchain install "$(cat .release-rust-version)" --profile minimal
       - run: rustup toolchain install nightly-2026-05-20 --profile minimal --component rust-src
       - run: sudo apt-get update && sudo apt-get install -y clang-18 gcc libseccomp-dev llvm python3
-      - run: cargo +"$(cat .release-rust-version)" install bpf-linker --version "$CI_TOOL_BPF_LINKER" --locked
+      # Cache keys (see the header): the runner image (this job's apt set
+      # lacks gcc-multilib, so there is no cc component here).
+      - name: Cache keys
+        id: keys
+        run: python3 -I scripts/ci-cache-keys.py >>"$GITHUB_OUTPUT"
+      - id: bpf-linker
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cargo/bin/bpf-linker
+          key: bpf-linker-${{ env.CI_TOOL_BPF_LINKER }}-${{ steps.keys.outputs.image }}-rust-${{ hashFiles('.release-rust-version') }}
+      - if: steps.bpf-linker.outputs.cache-hit != 'true'
+        run: cargo +"$(cat .release-rust-version)" install bpf-linker --version "$CI_TOOL_BPF_LINKER" --locked
       # Ubuntu 26 packages bpftool separately; older images use a versioned
       # linux-tools executable. Select the package-owned binary, not the
       # common wrapper that dispatches by the runner's Azure kernel name.
@@ -823,13 +818,7 @@ jobs:
       # that build scripts invoke.
       - name: Cache keys
         id: keys
-        shell: bash
-        run: |
-          test -n "${ImageOS:-}"
-          test -n "${ImageVersion:-}"
-          echo "image=$ImageOS-$ImageVersion" >>"$GITHUB_OUTPUT"
-          cc=$(dpkg-query -W -f='${Package}=${Version}\n' clang-18 gcc gcc-multilib libseccomp-dev llvm | sha256sum | cut -c1-16)
-          echo "cc=$cc" >>"$GITHUB_OUTPUT"
+        run: python3 -I scripts/ci-cache-keys.py --cc >>"$GITHUB_OUTPUT"
       # bpf-linker (default feature rust-llvm-22) proxies to the LLVM bundled with the
       # toolchain that runs it (nightly); clang-18 compiles native CO-RE bitcode.
       - id: bpf-linker
@@ -986,13 +975,7 @@ jobs:
       # that build scripts invoke.
       - name: Cache keys
         id: keys
-        shell: bash
-        run: |
-          test -n "${ImageOS:-}"
-          test -n "${ImageVersion:-}"
-          echo "image=$ImageOS-$ImageVersion" >>"$GITHUB_OUTPUT"
-          cc=$(dpkg-query -W -f='${Package}=${Version}\n' clang-18 gcc gcc-multilib libseccomp-dev llvm | sha256sum | cut -c1-16)
-          echo "cc=$cc" >>"$GITHUB_OUTPUT"
+        run: python3 -I scripts/ci-cache-keys.py --cc >>"$GITHUB_OUTPUT"
       # bpf-linker (default feature rust-llvm-22) proxies to the LLVM bundled with the
       # toolchain that runs it (nightly); clang-18 compiles native CO-RE bitcode.
       - id: bpf-linker
@@ -1264,7 +1247,17 @@ jobs:
           echo "CARGO_BUILD_JOBS=2" >>"$GITHUB_ENV"
       - run: rustup toolchain install "$(cat .release-rust-version)" --profile minimal --component rustfmt,clippy
       - run: rustup toolchain install nightly-2026-05-20 --profile minimal --component rust-src
-      - run: cargo +"$(cat .release-rust-version)" install bpf-linker --version "$CI_TOOL_BPF_LINKER" --locked
+      # Cache keys (see the header): the runner image.
+      - name: Cache keys
+        id: keys
+        run: python3 -I scripts/ci-cache-keys.py >>"$GITHUB_OUTPUT"
+      - id: bpf-linker
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cargo/bin/bpf-linker
+          key: bpf-linker-${{ env.CI_TOOL_BPF_LINKER }}-${{ steps.keys.outputs.image }}-rust-${{ hashFiles('.release-rust-version') }}
+      - if: steps.bpf-linker.outputs.cache-hit != 'true'
+        run: cargo +"$(cat .release-rust-version)" install bpf-linker --version "$CI_TOOL_BPF_LINKER" --locked
       - run: sudo -n apt-get update && sudo -n apt-get install -y clang-18 gcc gcc-multilib jq libseccomp-dev llvm procps python3 softhsm2 util-linux
       - name: Check hosted capture prerequisites
         shell: bash
@@ -1356,7 +1349,17 @@ jobs:
       - run: rustup toolchain install "$(cat .release-rust-version)" --profile minimal --component rustfmt,clippy
       - run: rustup toolchain install nightly-2026-05-20 --profile minimal --component rust-src
       - run: rustup target add --toolchain "$(cat .release-rust-version)" x86_64-unknown-linux-musl
-      - run: cargo +"$(cat .release-rust-version)" install bpf-linker --version "$CI_TOOL_BPF_LINKER" --locked
+      # Cache keys (see the header): the runner image.
+      - name: Cache keys
+        id: keys
+        run: python3 -I scripts/ci-cache-keys.py >>"$GITHUB_OUTPUT"
+      - id: bpf-linker
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cargo/bin/bpf-linker
+          key: bpf-linker-${{ env.CI_TOOL_BPF_LINKER }}-${{ steps.keys.outputs.image }}-rust-${{ hashFiles('.release-rust-version') }}
+      - if: steps.bpf-linker.outputs.cache-hit != 'true'
+        run: cargo +"$(cat .release-rust-version)" install bpf-linker --version "$CI_TOOL_BPF_LINKER" --locked
       - run: sudo apt-get update && sudo apt-get install -y clang-18 gcc gcc-multilib jq libseccomp-dev llvm musl-tools python3 python3-yaml rpm softhsm2
       # Ubuntu 26 packages bpftool separately; older images use a versioned
       # linux-tools executable. Select the package-owned binary, not the
@@ -1538,11 +1541,7 @@ jobs:
       # Cache keys (see the header): the runner image.
       - name: Cache keys
         id: keys
-        shell: bash
-        run: |
-          test -n "${ImageOS:-}"
-          test -n "${ImageVersion:-}"
-          echo "image=$ImageOS-$ImageVersion" >>"$GITHUB_OUTPUT"
+        run: python3 -I scripts/ci-cache-keys.py >>"$GITHUB_OUTPUT"
       - id: bpf-linker
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -1600,11 +1599,7 @@ jobs:
       # Cache keys (see the header): the runner image.
       - name: Cache keys
         id: keys
-        shell: bash
-        run: |
-          test -n "${ImageOS:-}"
-          test -n "${ImageVersion:-}"
-          echo "image=$ImageOS-$ImageVersion" >>"$GITHUB_OUTPUT"
+        run: python3 -I scripts/ci-cache-keys.py >>"$GITHUB_OUTPUT"
       - id: cargo-llvm-cov
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -1639,12 +1634,7 @@ jobs:
       - run: sudo apt-get update && sudo apt-get install -y clang-18 gcc gcc-multilib jq libseccomp-dev llvm python3 softhsm2
       - name: Cache keys
         id: keys
-        shell: bash
-        run: |
-          set -euo pipefail
-          test -n "${ImageOS:-}"
-          test -n "${ImageVersion:-}"
-          echo "image=$ImageOS-$ImageVersion" >>"$GITHUB_OUTPUT"
+        run: python3 -I scripts/ci-cache-keys.py >>"$GITHUB_OUTPUT"
       - id: bpf-linker
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:

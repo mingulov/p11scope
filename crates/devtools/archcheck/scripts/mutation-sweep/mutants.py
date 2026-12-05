@@ -10,9 +10,10 @@ A = api listing, B = api glob/visibility, P = api positioning,
 D = api identity, Q = api refusal remap, X = excerpt staging,
 Y = layers attribution, Z = refusals, V = moves collection.
 
-Representative policy: one mutant per decision; multi-arm decisions
-are mutated on one representative arm and the siblings are listed in
-notes.md. Dead, equivalent and out-of-class branches live in notes.md.
+Shared-helper policy: one mutant per decision site; repeated arms
+are refactored into one helper (mutated once) and every call site of
+the guarded classes carries its own mutant. Dead, equivalent and
+out-of-class branches live in notes.md.
 """
 
 MUTANTS = [
@@ -92,8 +93,8 @@ MUTANTS = [
          note="failed-expansion refusal carries its exact kind"),
     dict(id="T14", file="src/ra_tree.rs", target="ra_cases",
          selector="ra_missing_include_refuses",
-         find='let text = unescaped(&text);\n                        text == "include" || aliases.contains(text)',
-         replace='let text = unescaped(&text);\n                        text == "include" && aliases.contains(text)',
+         find='let text = unescape_raw(&text);\n                        text == "include" || aliases.contains(text)',
+         replace='let text = unescape_raw(&text);\n                        text == "include" && aliases.contains(text)',
          note="direct or file-local-alias spelling counts as include"),
     dict(id="T15", file="src/ra_tree.rs", target="ra_cases",
          selector="ra_aliased_include_refuses",
@@ -161,8 +162,8 @@ MUTANTS = [
          note="literal unescaped exactly as rust-analyzer reads it"),
     dict(id="T25", file="src/ra_tree.rs", target="ra_cases",
          selector="ra_aliased_include_refuses",
-         find='if unescaped(&rename.ident.to_string()) == "include" {',
-         replace='if unescaped(&rename.ident.to_string()) == "include_str" {',
+         find='if unescape_raw(&rename.ident.to_string()) == "include" {',
+         replace='if unescape_raw(&rename.ident.to_string()) == "include_str" {',
          note="use ..::include as alias records the alias"),
     dict(id="T26", file="src/ra_tree.rs", target="ra_cases",
          selector="ra_aliased_include_refuses",
@@ -296,6 +297,21 @@ MUTANTS = [
          find="cfg.insert_atom(Symbol::intern(flag));",
          replace="",
          note="the seam inserts exactly the requested atoms"),
+    dict(id="G13", file="src/ra_cfg.rs", target="ra_cases",
+         selector="ra_cfg_gated_uses_and_items_list_active_only",
+         find="Some(active) => Ok(active),",
+         replace="Some(active) => Ok(!active),",
+         note="the shared cfg gate reports evaluated activity as-is"),
+    dict(id="G14", file="src/ra_cfg.rs", target="ra_cases",
+         selector="ra_cfg_malformed_use_refuses",
+         find="None => Err(crate::cfg_pred_line(attrs, fallback)),",
+         replace="None => Ok(true),",
+         note="unprovable cfg refuses instead of listing"),
+    dict(id="G15", file="src/lib.rs", target="ra_cases",
+         selector="ra_cfg_malformed_use_refuses",
+         find=".map_or(fallback, |attr| attr.span().start().line)",
+         replace=".map_or(fallback, |_| fallback)",
+         note="cfg refusals anchor at the predicate line"),
     # ---- A: api listing / attribution ----
     dict(id="A1", file="src/api.rs", target="ra_cases",
          selector="ra_qualified_include_refuses",
@@ -399,8 +415,8 @@ MUTANTS = [
          note="trait aliases skipped here, side pass owns them"),
     dict(id="A19", file="src/api.rs", target="api",
          selector="api_lists_public_items_with_signatures",
-         find="let Some((signature, file, line)) = self.item_text(module, def, kind, &name, None)",
-         replace="let Some((signature, file, line)): Option<(String, String, usize)> = None",
+         find="self.item_text(module, def, kind, &name, None)? else {",
+         replace="None::<(String, String, usize)> else {",
          note="definitions without text skipped, not pseudo-listed"),
     dict(id="A20", file="src/api.rs", target="ra_cases",
          selector="ra_glob_reexports_expand",
@@ -432,13 +448,22 @@ MUTANTS = [
          find="if info.line != 0 {",
          replace="if info.line == 0 {",
          note="RA-mapped lines kept, line-0 searches fragments"),
-    dict(id="A28", file="src/api.rs", target="ra_cases",
-         selector="ra_fragment_positions_cover_every_item_kind",
-         find="""(0..path.len())
-            .find_map(|start|""",
-         replace="""(0..path.len()).rev()
-            .find_map(|start|""",
-         note="fragment module search tries suffixes longest-first"),
+    dict(id="A28", file="src/api.rs", target="api",
+         selector="api_resolves_nested_path_modules",
+         find="""            if let Some(info) = self.modules.get(prefix)
+                && info.is_file_module
+                && let Some(file) = &info.file
+            {
+                parent_file = file.clone();
+                stack_start = end;
+            }""",
+         replace="""            if let Some(info) = self.modules.get(prefix)
+                && info.is_file_module
+                && let Some(file) = &info.file
+            {
+                stack_start = end;
+            }""",
+         note="decl search starts at the deepest file-module prefix"),
     dict(id="A30", file="src/api.rs", target="api",
          selector="api_lists_public_items_with_signatures",
          find="""    if module.is_empty() {
@@ -515,15 +540,14 @@ MUTANTS = [
          note="public globs emit rows, private only hide"),
     dict(id="B7", file="src/api.rs", target="ra_cases",
          selector="ra_glob_reexports_expand",
-         find="""defs.into_iter()
-            .filter(|(_, def)| self.glob_public(*def))""",
-         replace="defs.into_iter()",
+         find="""            .filter(|(_, def)| self.glob_public(*def))""",
+         replace="""            .filter(|_| true)""",
          note="globs re-export only names staying public"),
     dict(id="B8", file="src/api.rs", target="ra_cases",
          selector="ra_glob_reexports_expand",
-         find="ModuleDef::Function(function) => function.visibility(db) == Visibility::Public,",
-         replace="ModuleDef::Function(function) => function.visibility(db) != Visibility::Public,",
-         note="glob-imported functions must be pub (representative arm)"),
+         find="def => def.visibility(db) == Visibility::Public,",
+         replace="def => def.visibility(db) != Visibility::Public,",
+         note="glob-imported definitions must be pub (shared helper)"),
     dict(id="B9", file="src/api.rs", target="ra_cases",
          selector="ra_glob_reexports_expand",
          find="variant.parent_enum(db).visibility(db) == Visibility::Public",
@@ -605,8 +629,8 @@ MUTANTS = [
          note="same-name items declared here are not imports"),
     dict(id="B23", file="src/api.rs", target="ra_cases",
          selector="ra_macro_generated_use_lists",
-         find="let Some((signature, file, line)) = self.lister.target_text(target) else {",
-         replace="let Some((signature, file, line)) = None else {",
+         find="self.lister.target_text(target)? else {",
+         replace="None::<(String, String, usize)> else {",
          note="supplement rows alias their target position"),
     dict(id="B24", file="src/api.rs", target="ra_cases",
          selector="ra_glob_reexports_expand",
@@ -675,11 +699,11 @@ MUTANTS = [
          find="matches!(vis, syn::Visibility::Public(_))",
          replace="!matches!(vis, syn::Visibility::Public(_))",
          note="only bare pub counts for side-pass publicity"),
-    dict(id="B35", file="src/api.rs", target="ra_cases",
+    dict(id="B35", file="src/lib.rs", target="ra_cases",
          selector="ra_glob_reexports_expand",
-         find='name.strip_prefix("r#").unwrap_or(name).to_owned()',
-         replace='name.to_owned()',
-         note="resolver lookups use unescaped names"),
+         find='name.strip_prefix("r#").unwrap_or(name)',
+         replace='name',
+         note="resolver lookups use unescaped names (shared helper)"),
     dict(id="B36", file="src/api.rs", target="ra_cases",
          selector="ra_glob_reexports_expand",
          find="syn::UseTree::Rename(rename) => out.push((rename.rename.to_string(), false, Vec::new())),",
@@ -692,8 +716,8 @@ MUTANTS = [
          note="star leaves are globs carrying the target prefix"),
     dict(id="B38", file="src/api.rs", target="ra_cases",
          selector="ra_glob_reexports_expand",
-         find="prefix.push(unescaped(&path.ident.to_string()));",
-         replace="prefix.push(path.ident.to_string());",
+         find="current = child_module(db, current, unescape_raw(segment))?;",
+         replace="current = child_module(db, current, segment)?;",
          note="glob target segments resolve unescaped"),
     dict(id="B39", file="src/api.rs", target="ra_cases",
          selector="ra_glob_reexports_expand",
@@ -702,7 +726,7 @@ MUTANTS = [
          note="each group branch resolves from the shared prefix"),
     dict(id="B40", file="src/api.rs", target="ra_cases",
          selector="ra_glob_reexports_expand",
-         find="""for (home, globs) in &collected {
+         find="""        for (home, globs) in &collected {
             let mut pass = SidePass {
                 lister: self,
                 home: home.as_slice(),
@@ -712,10 +736,25 @@ MUTANTS = [
                 hidden: &mut hidden,
                 globs: globs.clone(),
                 stack: Vec::new(),
+                refused: None,
             };
             pass.expand_globs()?;
         }
         for home in collected.keys() {
+            let files: Vec<&PathBuf> = self
+                .homes
+                .iter()
+                .filter(|(_, homes)| homes.contains(home))
+                .map(|(file, _)| file)
+                .collect();
+            let display = |path: &Path| self.loaded.display(path);
+            let input = ExpansionInput {
+                inventory: &self.loaded.inventory,
+                krate: self.loaded.krate,
+                edition: self.edition,
+                display: &display,
+            };
+            let expansions = collect_expansion_uses(&input, home, &files)?;
             let mut pass = SidePass {
                 lister: self,
                 home: home.as_slice(),
@@ -725,10 +764,25 @@ MUTANTS = [
                 hidden: &mut hidden,
                 globs: Vec::new(),
                 stack: Vec::new(),
+                refused: None,
             };
-            pass.emit_supplements();
+            pass.emit_supplements(&expansions)?;
         }""",
-         replace="""for home in collected.keys() {
+         replace="""        for home in collected.keys() {
+            let files: Vec<&PathBuf> = self
+                .homes
+                .iter()
+                .filter(|(_, homes)| homes.contains(home))
+                .map(|(file, _)| file)
+                .collect();
+            let display = |path: &Path| self.loaded.display(path);
+            let input = ExpansionInput {
+                inventory: &self.loaded.inventory,
+                krate: self.loaded.krate,
+                edition: self.edition,
+                display: &display,
+            };
+            let expansions = collect_expansion_uses(&input, home, &files)?;
             let mut pass = SidePass {
                 lister: self,
                 home: home.as_slice(),
@@ -738,8 +792,9 @@ MUTANTS = [
                 hidden: &mut hidden,
                 globs: Vec::new(),
                 stack: Vec::new(),
+                refused: None,
             };
-            pass.emit_supplements();
+            pass.emit_supplements(&expansions)?;
         }
         for (home, globs) in &collected {
             let mut pass = SidePass {
@@ -751,6 +806,7 @@ MUTANTS = [
                 hidden: &mut hidden,
                 globs: globs.clone(),
                 stack: Vec::new(),
+                refused: None,
             };
             pass.expand_globs()?;
         }""",
@@ -759,25 +815,29 @@ MUTANTS = [
     dict(id="P1", file="src/api.rs", target="ra_cases",
          selector="ra_include_api_lists_fragment_positions",
          find="""if line != 0 {
-            return Some((file, line));
+            return Ok(Some((file, line)));
         }""",
          replace="""if line == 0 {
-            return Some((file, line));
+            return Ok(Some((file, line)));
         }""",
          note="RA-mapped lines used directly, line-0 searches"),
     dict(id="P2", file="src/api.rs", target="ra_cases",
          selector="ra_include_api_lists_fragment_positions",
-         find="""if let Some(found) = self.fragment_line(&file, module, kind, name, owner) {
-            return Some((file, found));
+         find="""if let Some(found) = self.fragment_line(&file, module, kind, name, owner)? {
+            return Ok(Some((file, found)));
         }""",
-         replace="""if let Some(found) = self.fragment_line(&file, module, kind, name, owner) {
-            return self.loaded.inventory.origin_of_call_site(file_id, start);
+         replace="""if let Some(found) = self.fragment_line(&file, module, kind, name, owner)? {
+            return Ok(self.loaded.inventory.origin_of_call_site(file_id, start));
         }""",
          note="found fragment lines win over the call site"),
     dict(id="P3", file="src/api.rs", target="ra_cases",
          selector="ra_include_api_lists_fragment_positions",
-         find="let homes = self.homes.get(display)?;",
-         replace="let homes = self.homes.get(display).filter(|homes| homes.is_empty() && !homes.is_empty())?;",
+         find="""let Some(homes) = self.homes.get(display) else {
+            return Ok(None);
+        };""",
+         replace="""let Some(homes) = self.homes.get(display).filter(|_| false) else {
+            return Ok(None);
+        };""",
          note="fragments without a home fall back to call site"),
     dict(id="P4", file="src/api.rs", target="ra_cases",
          selector="ra_include_api_lists_fragment_positions",
@@ -786,13 +846,13 @@ MUTANTS = [
          note="module path below each home selects the stack"),
     dict(id="P5", file="src/api.rs", target="ra_cases",
          selector="ra_include_api_lists_fragment_positions",
-         find="""            if let Some(line) = find_item_line(&parsed.items, kind, name, owner, stack) {
-                return Some(line);
-            }""",
-         replace="""            if let Some(line) = find_item_line(&parsed.items, kind, name, owner, stack) {
-                let _ = line;
-                continue;
-            }""",
+         find="""            match find_item_line(&parsed.items, kind, name, owner, stack, cfg) {
+                Ok(Some(line)) => return Ok(Some(line)),""",
+         replace="""            match find_item_line(&parsed.items, kind, name, owner, stack, cfg) {
+                Ok(Some(line)) => {
+                    let _ = line;
+                    continue;
+                }""",
          note="first matching home supplies the line"),
     dict(id="P6", file="src/api.rs", target="ra_cases",
          selector="ra_raw_ident_resolves",
@@ -813,34 +873,16 @@ MUTANTS = [
          note="inline mod leaf {} matches, declarations do not"),
     dict(id="P9", file="src/api.rs", target="ra_cases",
          selector="ra_fragment_dup_names_follow_module_suffix",
-         find="""                && candidate.ident == frame.as_str()
-                && let Some((_, content)) = &candidate.content
-            {
-                descended = Some(content.as_slice());
-                break;
-            }
-        }
-        items = descended?;
-    }
-    for item in items {
-        match item {""",
-         replace="""                && candidate.ident != frame.as_str()
-                && let Some((_, content)) = &candidate.content
-            {
-                descended = Some(content.as_slice());
-                break;
-            }
-        }
-        items = descended?;
-    }
-    for item in items {
-        match item {""",
+         find="""            if let syn::Item::Mod(candidate) = item
+                && candidate.ident == frame.as_str()""",
+         replace="""            if let syn::Item::Mod(candidate) = item
+                && candidate.ident != frame.as_str()""",
          note="inline stack descended by exact module name"),
     dict(id="P10", file="src/api.rs", target="ra_cases",
          selector="ra_include_api_lists_fragment_positions",
-         find="syn::Item::Fn(candidate) if kind == \"fn\" && candidate.sig.ident == name => {",
-         replace="syn::Item::Fn(candidate) if kind == \"fn\" && candidate.sig.ident != name => {",
-         note="top-level items match by kind gate and exact name"),
+         find="""            if item_kind == kind && item_name == name""",
+         replace="""            if item_kind == kind && item_name != name""",
+         note="fragment items match by exact name"),
     dict(id="P11", file="src/api.rs", target="ra_cases",
          selector="ra_fragment_positions_cover_every_item_kind",
          find='if matches!(kind, "method" | "assoc-const" | "assoc-type")',
@@ -858,8 +900,10 @@ MUTANTS = [
          note="trait bodies searched only for trait methods"),
     dict(id="P14", file="src/api.rs", target="ra_cases",
          selector="ra_fragment_positions_cover_every_item_kind",
-         find='syn::ImplItem::Const(candidate) if kind == "assoc-const" && candidate.ident == name => {',
-         replace='syn::ImplItem::Const(candidate) if kind == "assoc-type" && candidate.ident == name => {',
+         find="""        syn::ImplItem::Const(candidate) => (
+            "assoc-const",""",
+         replace="""        syn::ImplItem::Const(candidate) => (
+            "assoc-type",""",
          note="same-named assoc items disambiguated by kind"),
     dict(id="P15", file="src/api.rs", target="ra_cases",
          selector="ra_fragment_positions_cover_every_item_kind",
@@ -983,11 +1027,11 @@ MUTANTS = [
          find="let wanted = Path::new(value).file_name()?;",
          replace="let wanted = Path::new(value).as_os_str();",
          note="basename match uses the file name only"),
-    dict(id="X19", file="src/excerpt.rs", target="stage",
+    dict(id="X19", file="src/lib.rs", target="stage",
          selector="stage_raw_ident_declaration_links",
-         find='name.strip_prefix("r#").unwrap_or(name).to_owned()',
-         replace='name.to_owned()',
-         note="raw idents resolve by unescaped name"),
+         find='name.strip_prefix("r#").unwrap_or(name)',
+         replace='name',
+         note="raw idents resolve by unescaped name (shared helper)"),
     dict(id="X20", file="src/excerpt.rs", target="stage",
          selector="stage_direct_path_basename_links",
          find="""if !attr.path().is_ident("path") {
@@ -1464,12 +1508,15 @@ MUTANTS = [
          find="syn::Visibility::Public(_) => Vis::Other,",
          replace="syn::Visibility::Public(_) => Vis::Super,",
          note="full pub is never an accepted widen target"),
-    dict(id="VN5", file="src/moves.rs", target="corpus",
-         selector="corpus_verdicts_match",
-         find="""let mut bare = item_fn.clone();
-                    bare.vis = syn::Visibility::Inherited;""",
-         replace="""let mut bare = item_fn.clone();""",
-         note="bare normalization strips visibility (fn arm)"),
+    dict(id="VN5", file="src/moves.rs", target="lib",
+         selector="moves::tests::strip_vis_matches_syn_strip_on_every_shape",
+         find="""fn strip_vis(canon: &str) -> String {
+    stripped_vis(canon).unwrap_or_else(|| canon.to_owned())
+}""",
+         replace="""fn strip_vis(canon: &str) -> String {
+    canon.to_owned()
+}""",
+         note="bare normalization strips visibility (shared helper)"),
     dict(id="VN6", file="src/moves.rs", target="corpus",
          selector="corpus_verdicts_match",
          find='.unwrap_or_else(|| format!("{}!", path_text(&item.mac.path)))',
@@ -1477,23 +1524,25 @@ MUTANTS = [
          note="macro calls named path!, rules by ident"),
     dict(id="VN8", file="src/moves.rs", target="corpus",
          selector="corpus_verdicts_match",
-         find="""                    let norm = format!("{header} {}", canon_item(method));
-                    let bare_text = format!("{header} {}", canon_item(&bare));""",
-         replace="""                    let norm = canon_item(method);
-                    let bare_text = canon_item(&bare);""",
+         find="""                        "method",
+                        name,
+                        format!("{header} {norm}"),
+                        format!("{header} {}", strip_vis(&norm)),""",
+         replace="""                        "method",
+                        name,
+                        norm.clone(),
+                        strip_vis(&norm),""",
          note="assoc entries carry the full impl header"),
     dict(id="VN10", file="src/moves.rs", target="corpus",
          selector="corpus_verdicts_match",
-         find="""            syn::ForeignItem::Fn(foreign) => {
-                let mut bare = foreign.clone();
-                bare.vis = syn::Visibility::Inherited;
-                let norm = format!("{header} {}", canon_item(foreign));
-                let bare_text = format!("{header} {}", canon_item(&bare));""",
-         replace="""            syn::ForeignItem::Fn(foreign) => {
-                let mut bare = foreign.clone();
-                bare.vis = syn::Visibility::Inherited;
-                let norm = canon_item(foreign);
-                let bare_text = canon_item(&bare);""",
+         find="""                    "extern-fn",
+                    foreign.sig.ident.to_string(),
+                    format!("{header} {norm}"),
+                    format!("{header} {}", strip_vis(&norm)),""",
+         replace="""                    "extern-fn",
+                    foreign.sig.ident.to_string(),
+                    norm.clone(),
+                    strip_vis(&norm),""",
          note="extern entries carry the extern header"),
     dict(id="VN11", file="src/moves.rs", target="moves",
          selector="moves_keeps_cfg_test_items_and_attribute_stacks",
@@ -1514,6 +1563,38 @@ MUTANTS = [
          find='&& restricted.path.segments[0].ident == "crate"',
          replace='&& restricted.path.segments[0].ident == "super"',
          note="only exactly-pub(crate) use counts as re-export"),
+    dict(id="VN16", file="src/moves.rs", target="moves",
+         selector="moves_cfg_dead_items_do_not_count",
+         find="""        crate::ra_cfg::cfg_live(attrs, item.span().start().line, &self.tree.cfg)
+            .map_err(|predicate| self.unsupported(crate::RefusalKind::InvalidCfg, predicate))""",
+         replace="""        crate::ra_cfg::cfg_live(attrs, item.span().start().line, &self.tree.cfg)
+            .map(|live| !live)
+            .map_err(|predicate| self.unsupported(crate::RefusalKind::InvalidCfg, predicate))""",
+         note="the move collector compares live items only"),
+    dict(id="VN17", file="src/moves.rs", target="moves",
+         selector="moves_cfg_dead_items_do_not_count",
+         find="""        let Some(attrs) = assoc_attrs(item) else {
+            return Ok(true);
+        };
+        crate::ra_cfg::cfg_live(attrs, block_line, &self.tree.cfg)""",
+         replace="""        let Some(attrs) = assoc_attrs(item) else {
+            return Ok(true);
+        };
+        crate::ra_cfg::cfg_live(attrs, block_line, &self.tree.cfg)
+            .map(|live| !live)""",
+         note="the move collector compares live assoc items only"),
+    dict(id="VN18", file="src/moves.rs", target="moves",
+         selector="moves_cfg_dead_items_do_not_count",
+         find="""        let Some(attrs) = foreign_attrs(item) else {
+            return Ok(true);
+        };
+        crate::ra_cfg::cfg_live(attrs, block_line, &self.tree.cfg)""",
+         replace="""        let Some(attrs) = foreign_attrs(item) else {
+            return Ok(true);
+        };
+        crate::ra_cfg::cfg_live(attrs, block_line, &self.tree.cfg)
+            .map(|live| !live)""",
+         note="the move collector compares live foreign items only"),
     dict(id="VR1", file="src/moves.rs", target="moves",
          selector="moves_empty_file_list_is_a_usage_error",
          find='"moves: no files listed".to_owned()',
@@ -1576,6 +1657,55 @@ MUTANTS = [
          find="            Some(inner) => simple_type_name(&inner),",
          replace="            Some(inner) => node_text(ty.syntax()),",
          note="reference self types name the inner type"),
+    dict(id="A35", file="src/expansion.rs", target="ra_cases",
+         selector="ra_macro_generated_glob_visibility_exact",
+         find="""        if dollar {
+            segments[0] = "crate".to_owned();""",
+         replace="""        if !dollar {
+            segments[0] = "crate".to_owned();""",
+         note="local $crate maps to the analyzed crate root"),
+    dict(id="A36", file="src/expansion.rs", target="lib",
+         selector="expansion::tests::use_bindings_cover_shapes",
+         find="""        if rename.underscore_token().is_none()
+            && let Some(name) = rename.name()""",
+         replace="""        if rename.underscore_token().is_some()
+            && let Some(name) = rename.name()""",
+         note="renamed leaves bind, as-underscore binds nothing"),
+    dict(id="A37", file="src/expansion.rs", target="lib",
+         selector="expansion::tests::use_bindings_cover_shapes",
+         find="""        Some("self") => {
+            if let Some(bound) = segments.iter().rev().nth(1) {""",
+         replace="""        Some("self") => {
+            if let Some(bound) = segments.iter().rev().nth(0) {""",
+         note="self leaves bind the prefix name"),
+    dict(id="A38", file="src/expansion.rs", target="lib",
+         selector="expansion::tests::use_bindings_cover_shapes",
+         find="""    if tree.star_token().is_some() {
+        globs.push(segments);
+        return;
+    }""",
+         replace="""    if false {
+        globs.push(segments);
+        return;
+    }""",
+         note="star trees record glob paths"),
+    dict(id="A39", file="src/expansion.rs", target="lib",
+         selector="expansion::tests::use_bindings_cover_shapes",
+         find="""    if let Some(list) = tree.use_tree_list() {
+        for subtree in list.use_trees() {""",
+         replace="""    if let Some(list) = tree.use_tree_list() {
+        for subtree in list.use_trees().take(0) {""",
+         note="nested use groups recurse with the prefix"),
+    dict(id="A40", file="src/expansion.rs", target="lib",
+         selector="expansion::tests::use_bindings_cover_shapes",
+         find="""        Some("super" | "crate" | "$crate") | None => {}""",
+         replace="""        Some("super" | "crate" | "$crate") | None => leaves.push("dropped".to_owned()),""",
+         note="bare scope keywords bind nothing"),
+    dict(id="A41", file="src/expansion.rs", target="ra_cases",
+         selector="ra_macro_generated_private_use_at_root_stays_out",
+         find="root.children().filter_map(ast::Use::cast).collect()",
+         replace="root.descendants().filter_map(ast::Use::cast).collect()",
+         note="only top-level expansion uses attribute to the call"),
     dict(id="B10", file="src/api.rs", target="ra_cases",
          selector="ra_glob_macro_lists_lenient",
          find="ModuleDef::Macro(_) | ModuleDef::BuiltinType(_) => true,",
@@ -1612,18 +1742,172 @@ MUTANTS = [
     dict(id="B45", file="src/api.rs", target="ra_cases",
          selector="ra_raw_use_name_keeps_marker",
          find="syn::UseTree::Name(name) => out.push((name.ident.to_string(), false, Vec::new())),",
-         replace="syn::UseTree::Name(name) => out.push((unescaped(&name.ident.to_string()), false, Vec::new())),",
+         replace="syn::UseTree::Name(name) => out.push((unescape_raw(&name.ident.to_string()).to_owned(), false, Vec::new())),",
          note="named leaves keep the emitted spelling"),
+    dict(id="B46", file="src/api.rs", target="ra_cases",
+         selector="ra_cfg_gated_uses_and_items_list_active_only",
+         find="""        match crate::ra_cfg::cfg_live(attrs, line, self.lister.loaded.inventory.cfg_options()) {
+            Ok(active) => active,""",
+         replace="""        match crate::ra_cfg::cfg_live(attrs, line, self.lister.loaded.inventory.cfg_options()) {
+            Ok(active) => !active,""",
+         note="the textual side pass inventories live uses only"),
+    dict(id="B47", file="src/expansion.rs", target="ra_cases",
+         selector="ra_macro_generated_inline_use_visibility_exact",
+         find="""        match item_cfg_active(&attrs, self.cfg) {
+            Some(true) => {}
+            Some(false) => return Ok(()),""",
+         replace="""        match item_cfg_active(&attrs, self.cfg) {
+            Some(true) => {}
+            Some(false) => {}""",
+         note="cfg-dead macro calls contribute no bindings"),
+    dict(id="B48", file="src/expansion.rs", target="ra_cases",
+         selector="ra_macro_generated_malformed_call_cfg_refuses",
+         find="""            None => {
+                return Err(ArchError::Unsupported {
+                    file: self.display_file.clone(),
+                    line,
+                    kind: RefusalKind::InvalidCfg,
+                });
+            }""",
+         replace="""            None => {}""",
+         note="unprovable call cfg refuses instead of binding"),
+    dict(id="B49", file="src/api.rs", target="ra_cases",
+         selector="ra_macro_generated_glob_visibility_exact",
+         find="""        if !explicit.is_empty() {
+            return Self::unanimous(&explicit);
+        }""",
+         replace="""        if false {
+            return Self::unanimous(&explicit);
+        }""",
+         note="explicit bindings shadow glob bindings"),
+    dict(id="B50", file="src/api.rs", target="ra_cases",
+         selector="ra_macro_generated_glob_visibility_exact",
+         find="bindings.push((use_item.public && self.glob_public(def), use_item));",
+         replace="bindings.push((use_item.public, use_item));",
+         note="a pub glob over a private target stays private"),
+    dict(id="B51", file="src/api.rs", target="ra_cases",
+         selector="ra_macro_generated_private_use_at_root_stays_out",
+         find="""        if bindings.is_empty() {
+            // No macro-generated binding: a textual or foreign
+            // import the side passes did not model stays private
+            // unless proven public.
+            return Ok(false);
+        }""",
+         replace="""        if bindings.is_empty() {
+            // No macro-generated binding: a textual or foreign
+            // import the side passes did not model stays private
+            // unless proven public.
+            return Ok(true);
+        }""",
+         note="imports without a binding stay private by default"),
+    dict(id="B52", file="src/api.rs", target="ra_cases",
+         selector="ra_macro_generated_contradicted_bindings_refuse",
+         find="""        let first = bindings[0].0;
+        for (public, use_item) in &bindings[1..] {
+            if *public != first {""",
+         replace="""        let first = bindings[0].0;
+        for (public, use_item) in &bindings[1..] {
+            if false {""",
+         note="contradicted bindings refuse instead of picking"),
+    dict(id="B53", file="src/expansion.rs", target="ra_cases",
+         selector="ra_macro_generated_inline_use_visibility_exact",
+         find="""            let public = item
+                .visibility()
+                .is_some_and(|visible| visible.visibility_inner().is_none());""",
+         replace="""            let public = item
+                .visibility()
+                .is_some_and(|visible| visible.visibility_inner().is_some());""",
+         note="only plain pub generated imports list"),
+    dict(id="B54", file="src/api.rs", target="ra_cases",
+         selector="ra_self_import_binds_prefix_name",
+         find="""        syn::UseTree::Name(name) if name.ident == "self" => {
+            if let Some(bound) = prefix.last() {
+                out.push((bound.clone(), false, Vec::new()));
+            }
+        }""",
+         replace="""        syn::UseTree::Name(name) if name.ident == "self" => {}""",
+         note="self leaves bind the prefix name"),
     dict(id="P17", file="src/api.rs", target="ra_cases",
          selector="ra_fragment_kinddups_keep_own_lines",
-         find="syn::Item::Fn(candidate) if kind == \"fn\" && candidate.sig.ident == name => {",
-         replace="syn::Item::Fn(candidate) if candidate.sig.ident == name => {",
+         find="""            if item_kind == kind && item_name == name && crate::ra_cfg::cfg_live(attrs, line, cfg)?""",
+         replace="""            if item_name == name && crate::ra_cfg::cfg_live(attrs, line, cfg)?""",
          note="fragment search gates on the item kind"),
     dict(id="P18", file="src/api.rs", target="ra_cases",
          selector="ra_impl_for_reference_names_inner",
          find="syn::Type::Reference(reference) => syn_simple_name(&reference.elem),",
          replace="syn::Type::Reference(reference) => normalize_ws(&ty.to_token_stream().to_string()),",
          note="fragment owner search sees through references"),
+    dict(id="P19", file="src/api.rs", target="ra_cases",
+         selector="ra_fragment_cfg_twinned_modules_descend_active",
+         find="""                && let Some((_, content)) = &candidate.content
+                && crate::ra_cfg::cfg_live(&candidate.attrs, candidate.span().start().line, cfg)?""",
+         replace="""                && let Some((_, content)) = &candidate.content
+                && !crate::ra_cfg::cfg_live(&candidate.attrs, candidate.span().start().line, cfg)?""",
+         note="the stack walk descends live inline twins only"),
+    dict(id="P20", file="src/api.rs", target="ra_cases",
+         selector="ra_fragment_cfg_twinned_modules_descend_active",
+         find="""            && candidate.content.is_none()
+            && candidate.ident == leaf
+            && crate::ra_cfg::cfg_live(&candidate.attrs, candidate.span().start().line, cfg)?""",
+         replace="""            && candidate.content.is_none()
+            && candidate.ident == leaf
+            && !crate::ra_cfg::cfg_live(&candidate.attrs, candidate.span().start().line, cfg)?""",
+         note="module declarations resolve on their live twin"),
+    dict(id="P21", file="src/api.rs", target="ra_cases",
+         selector="ra_fragment_cfg_twinned_modules_descend_active",
+         find="""            && candidate.content.is_some()
+            && candidate.ident == leaf
+            && crate::ra_cfg::cfg_live(&candidate.attrs, candidate.span().start().line, cfg)?""",
+         replace="""            && candidate.content.is_some()
+            && candidate.ident == leaf
+            && !crate::ra_cfg::cfg_live(&candidate.attrs, candidate.span().start().line, cfg)?""",
+         note="inline module lines resolve on their live twin"),
+    dict(id="P22", file="src/api.rs", target="ra_cases",
+         selector="ra_fragment_cfg_siblings_resolve_active_lines",
+         find="""            if item_kind == kind && item_name == name && crate::ra_cfg::cfg_live(attrs, line, cfg)?""",
+         replace="""            if item_kind == kind && item_name == name && !crate::ra_cfg::cfg_live(attrs, line, cfg)?""",
+         note="fragment items resolve on their live twin"),
+    dict(id="P23", file="src/api.rs", target="ra_cases",
+         selector="ra_fragment_cfg_siblings_resolve_active_lines",
+         find="""                if matches!(kind, "method" | "assoc-const" | "assoc-type")
+                    && owner.is_some_and(|want| syn_simple_name(&candidate.self_ty) == want)
+                    && crate::ra_cfg::cfg_live(""",
+         replace="""                if matches!(kind, "method" | "assoc-const" | "assoc-type")
+                    && owner.is_some_and(|want| syn_simple_name(&candidate.self_ty) == want)
+                    && !crate::ra_cfg::cfg_live(""",
+         note="fragment impl blocks resolve on their live twin"),
+    dict(id="P24", file="src/api.rs", target="ra_cases",
+         selector="ra_fragment_cfg_siblings_resolve_active_lines",
+         find="""                if kind == "trait-method"
+                    && owner.is_some_and(|want| candidate.ident == want)
+                    && crate::ra_cfg::cfg_live(""",
+         replace="""                if kind == "trait-method"
+                    && owner.is_some_and(|want| candidate.ident == want)
+                    && !crate::ra_cfg::cfg_live(""",
+         note="fragment traits resolve on their live twin"),
+    dict(id="P25", file="src/api.rs", target="ra_cases",
+         selector="ra_fragment_cfg_siblings_resolve_active_lines",
+         find="""        if crate::ra_cfg::cfg_live(attrs, line, cfg)? {
+            return Ok(Some(line));
+        }""",
+         replace="""        if !crate::ra_cfg::cfg_live(attrs, line, cfg)? {
+            return Ok(Some(line));
+        }""",
+         note="fragment assoc items resolve on their live twin"),
+    dict(id="P26", file="src/api.rs", target="ra_cases",
+         selector="ra_fragment_cfg_siblings_resolve_active_lines",
+         find="""        if let syn::TraitItem::Fn(candidate) = item
+            && candidate.sig.ident == name
+            && crate::ra_cfg::cfg_live(&candidate.attrs, candidate.span().start().line, cfg)?""",
+         replace="""        if let syn::TraitItem::Fn(candidate) = item
+            && candidate.sig.ident == name
+            && !crate::ra_cfg::cfg_live(&candidate.attrs, candidate.span().start().line, cfg)?""",
+         note="fragment trait methods resolve on their live twin"),
+    dict(id="P27", file="src/api.rs", target="ra_cases",
+         selector="ra_fragment_cfg_siblings_resolve_active_lines",
+         find="            if !matches!(item, syn::Item::Trait(_)) {",
+         replace="            if matches!(item, syn::Item::Trait(_)) {",
+         note="trait items fall through to the method search"),
     dict(id="X27", file="src/excerpt.rs", target="stage",
          selector="stage_nested_declaration_in_edge_target_links",
          find="""    for edge in edges {

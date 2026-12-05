@@ -1,25 +1,59 @@
-<!-- Sweep companion: representative policy, dead/equivalent/out-of-class
+<!-- Sweep companion: shared-helper policy, dead/equivalent/out-of-class
      branches, and the triage log. table.md holds the live mutants. -->
 # Mutation sweep notes: archcheck RA mapping
 
-## Representative policy
+## Shared-helper policy
 
-One mutant per decision. A decision implemented as several sibling
-arms (one match arm per item kind, one visibility check per
-definition kind) is mutated on one representative arm; the sweep
-proves the test pins the decision, not each arm in isolation.
-Representative groups:
+One mutant per decision site. A decision implemented once in a
+shared helper is mutated at the helper; every call site of the two
+guarded classes (cfg liveness, import visibility) carries its own
+mutant plus the killing selector, and the sweep proves each one.
+Representative-only mutation is retired: fix round 2 refactored the
+repeated arms into single sites (Devin fix1-#4).
 
-- `glob_public` per-kind arms (`api.rs`, `B8`): Function mutated;
-  Module/Struct/Enum/Union/Const/Static/Trait/TypeAlias share the
-  decision and the killing test.
-- `bare.vis` stripping per item kind (`moves.rs`, `VN5`): the Fn arm
-  mutated; Struct/Enum/Union/Const/Static/Type/Trait/TraitAlias
-  share it (changed-path twins per kind exist as variant rows).
-- Top-level kind gates in `find_item_line` (`P10`, `P17`): Fn mutated
-  for the name half and the kind half; the other kind arms share the
-  shape (each kills its `ra_fragment_positions…` row if flipped;
-  verified by inspection, not swept).
+Shared helpers (one implementation site each):
+
+- `cfg_live` (`ra_cfg.rs`, `G13`, `G14`): the live/dead/refuse
+  interpretation shared by all 12 textual cfg gates (8 fragment
+  search sites `P19`–`P26`, 3 move-collector gates `VN16`–`VN18`,
+  the api side-pass gate `B46`). Each call site keeps its own
+  flip mutant and killer.
+- `glob_public` (`api.rs`, `B8`): the 9 per-kind visibility arms
+  collapsed into one `ModuleDef::visibility` read (arm-for-arm
+  identical, verified against the `ra_ap_hir` source); the variant
+  arm (`B9`) and the macro/builtin leniency (`B10`) stay explicit.
+- `strip_vis` (`moves.rs`, `VN5`): the 15 per-kind clone/strip arms
+  collapsed into one token-level stripper, pinned exact against a
+  syn-level oracle on every shape
+  (`moves::tests::strip_vis_matches_syn_strip_on_every_shape`).
+- `unescape_raw` (`lib.rs`, `B35`, `X19`): the 4 per-file copies
+  (`api`, `ra_tree`, `excerpt`, `expansion`) collapsed into one;
+  two suites pin it.
+- `target_defs`/`target_names` (`api.rs`, `B7`): the glob
+  name feed split from its publicity filter so macro-generated
+  glob attribution shares the resolver.
+
+New fix-2 decision sites (each mutated with its killer): the
+expansion-call cfg gate (`B47`, `B48`: keeps its own
+interpretation because re-parsed attributes carry no file spans,
+so refusals anchor at the call), the expansion verdict
+(explicit precedence `B49`, glob E0603 conjunction `B50`,
+private-by-default `B51`, contradiction refusal `B52`,
+plain-pub read `B53`), the use-tree binding arms (`A35`–`A41`),
+the textual `::{self}` binding (`B54`; `B45` covers the plain
+arm), and the trait fall-through (`P27`).
+
+Guards vs data: boolean/branch decisions of the guarded classes
+carry mutants; pure data projections (kind-tag strings in
+`item_kind_name`/`assoc_kind_name`, emitted names, line numbers)
+are pinned by exact test assertions instead. Per-kind data is
+covered by per-kind tests: `ra_fragment_positions_cover_every_item_kind`
+asserts every fragment kind tag, the glob/visibility tests assert
+every listed kind, and the kind-comparison mutants (`P10`, `P14`,
+`P17`) prove the shared comparisons. The remaining
+representative-shape rows outside the two classes keep their
+single mutants with named killers:
+
 - `impl_owner`/`simple_type_name`/`syn_simple_name` owner chains
   (`A31`, `A34`, `P16`, `P18`): last-segment decisions mutated once
   each.
@@ -179,3 +213,18 @@ corrected); `impl &Engine` resolves with inner owner (`A34`,
 mutant); computed includes home as own roots only (boundary
 pinned, no mutant); `A29` needed a valid `mod.rs` nesting
 (the flat shape was invalid Rust and unlinked silently).
+
+## Triage log (fix2)
+
+Probes that reshaped the sweep: canon group opens are `g<[]`
+with no closing bracket, and the stripper must keep outer
+attributes (both caught by the `strip_vis` equivalence test
+before landing); rust-analyzer keeps malformed-cfg items, so
+fragment-search refusal legs are reachable (pinned by
+`ra_fragment_cfg_malformed_refuses`); contradictory duplicate
+imports do resolve in RA scope, so the verdict refusal is live
+(pinned by `ra_macro_generated_contradicted_bindings_refuse`);
+whether `$crate` survives literally into expansions decides
+`A35` (live mapping vs defensive branch); fragment refusal
+files now absolute-ize like listed items
+(`position_refusal` callers fixed).

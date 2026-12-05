@@ -2036,45 +2036,19 @@ class StaticWiringTests(unittest.TestCase):
         return [step for step in steps
                 if isinstance(step, dict) and isinstance(step.get("run"), str)]
 
-    def test_suite_lanes_are_checked_guarded_and_ordered(self):
-        import yaml
-        document = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8"))
-        jobs = document["jobs"]
-
-        def run_steps(job):
-            return [step for step in jobs[job]["steps"]
-                    if isinstance(step, dict) and isinstance(step.get("run"), str)]
-
-        def unguarded(job, steps):
-            for step in steps:
-                self.assertNotIn("if", step,
-                                 f"{job}: ledger steps must carry no guard keys (an if: could disable one)")
-
-        # The static checker still runs exactly once, unguarded, in scripts.
-        scripts = run_steps("scripts")
-        static = [step for step in scripts if step["run"].strip() == self.STATIC_RUN]
+    def test_scripts_job_runs_static_checker_before_suites(self):
+        steps = self.scripts_run_steps()
+        runs = [step["run"] for step in steps]
+        static = [index for index, run in enumerate(runs) if run.strip() == self.STATIC_RUN]
+        suites = [index for index, run in enumerate(runs) if run.strip() == self.SUITES_RUN]
         self.assertEqual(len(static), 1,
                          f"scripts job must run the static checker exactly once, found {len(static)}")
-        unguarded("scripts", static)
-        # Each suite shard runs the driver exactly once, unguarded.
-        shards = run_steps("scripts-suites")
-        sharded = [step for step in shards if "run-python-suites.py --shard" in step["run"]]
-        self.assertEqual(len(sharded), 1,
-                         f"scripts-suites must run the sharded driver exactly once, found {len(sharded)}")
-        unguarded("scripts-suites", sharded)
-        # The merge proves coverage, joins the shard documents and judges
-        # once, unguarded, after every shard. The judgment re-validates the
-        # list itself (check-known-failing --results runs validate_static
-        # first), so no cross-job order with the static step is needed.
-        merge = run_steps("scripts-merge")
-        joined = [step for step in merge if "--merge-shards" in step["run"]]
-        judged = [step for step in merge
-                  if step["run"].strip() == "python3 -I scripts/check-known-failing.py --results known-failing-results/python.json"]
-        self.assertEqual(len(joined), 1, "scripts-merge must join the shard documents exactly once")
-        self.assertEqual(len(judged), 1, "scripts-merge must judge the merged document exactly once")
-        unguarded("scripts-merge", joined + judged)
-        self.assertIn("scripts-suites", jobs["scripts-merge"]["needs"],
-                      "the merge must wait for every suite shard")
+        self.assertEqual(len(suites), 1,
+                         f"scripts job must run the suite driver exactly once, found {len(suites)}")
+        self.assertLess(static[0], suites[0],
+                        "static ledger check must precede typed judgment")
+        self.assertEqual(set(steps[static[0]]), {"run"},
+                         "static checker step must carry no guard keys (an if: could disable it)")
 
     def browser_cells_job(self, workflow_path=None):
         import yaml
@@ -6777,7 +6751,7 @@ ROW_IDENTITY_SITES = (
      "reason": "no workflow reads the ledger file (pinned by the repo grep); "
                "workflows consume it through the checker subprocess",
      "mutants": (), "mirror_mutants": (),
-     "tests": ("StaticWiringTests.test_suite_lanes_are_checked_guarded_and_ordered",)},
+     "tests": ("StaticWiringTests.test_scripts_job_runs_static_checker_before_suites",)},
     {"id": "doc-contract", "file": "docs/testing/known-failing.md",
      "symbol": "(prose contract)", "kind": "doc",
      "guard": "never both, never neither",

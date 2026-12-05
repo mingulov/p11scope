@@ -55,7 +55,7 @@ elif '/workflows/71/runs?' in endpoint:
     rows=[] if os.environ['PRIOR']=='none' else [{'id':1,'status':'completed','conclusion':'success','event':'workflow_dispatch'}]
     value={'workflow_runs':rows}
 elif endpoint.endswith('/runs/1/jobs?per_page=100'):
-    names=['scripts','coverage-report','bpf-noninterference'] if os.environ['PRIOR']=='ordinary' else ['dedupe','package-delivery / validate','package-delivery / package-full']
+    names=['lint','coverage-report','bpf-noninterference'] if os.environ['PRIOR']=='ordinary' else ['dedupe','package-delivery / validate','package-delivery / package-full']
     value={'jobs':[{'name':name,'conclusion':'success'} for name in names]}
 else: sys.exit(91)
 query=args[args.index('--jq')+1]

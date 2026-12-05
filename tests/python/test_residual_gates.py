@@ -905,14 +905,12 @@ class ResidualGates(unittest.TestCase):
     def test_quarantine_tool_cache_preserves_failure_policy(self):
         block = ci_text().split("\n  quarantine:\n", 1)[1]
         self.assertTrue(block.startswith(
-            "    needs: [lint, audit, tests, bpf-noninterference, contracts, scripts, "
-            "scripts-suites, scripts-merge, tests-run]\n"))
+            "    needs: [lint, audit, tests, bpf-noninterference, contracts, scripts]\n"))
         condition = block.splitlines()[1].strip()
         prefix, suffix = "if: ${{ failure() && (", ") }}"
         self.assertTrue(condition.startswith(prefix) and condition.endswith(suffix), condition)
         terms = condition[len(prefix):-len(suffix)].split(" || ")
-        test_jobs = ("tests", "contracts", "scripts", "scripts-suites", "scripts-merge",
-                     "tests-run", "bpf-noninterference")
+        test_jobs = ("tests", "contracts", "scripts", "bpf-noninterference")
         self.assertEqual(terms, [f"needs.{job}.result == 'failure'" for job in test_jobs])
         selected_jobs = [term.split(".")[1] for term in terms]
         check_jobs = ("lint", "audit", *test_jobs)
@@ -926,9 +924,6 @@ class ResidualGates(unittest.TestCase):
             ("tests", {"tests": "failure"}, True),
             ("contracts", {"contracts": "failure"}, True),
             ("scripts", {"scripts": "failure"}, True),
-            ("scripts-suites", {"scripts-suites": "failure"}, True),
-            ("scripts-merge", {"scripts-merge": "failure"}, True),
-            ("tests-run", {"tests-run": "failure"}, True),
             ("bpf", {"bpf-noninterference": "failure"}, True),
             ("mixed-lint", {"lint": "failure", "tests": "failure"}, True),
             ("mixed-audit", {"audit": "failure", "contracts": "failure"}, True),
@@ -952,7 +947,7 @@ class ResidualGates(unittest.TestCase):
         install = 'run: cargo +"$(cat .release-rust-version)" install bpf-linker --version "$CI_TOOL_BPF_LINKER" --locked'
         self.assertIn("      - if: steps.bpf-linker.outputs.cache-hit != 'true'\n        " + install, block)
         self.assertEqual(block.count(install), 1)
-        self.assertIn("run: python3 -I scripts/ci-cache-keys.py >>\"$GITHUB_OUTPUT\"", block)
+        self.assertIn('echo "image=$ImageOS-$ImageVersion" >>"$GITHUB_OUTPUT"', block)
         self.assertNotIn("restore-keys:", block)
         self.assertNotIn("target/debug", block)
 

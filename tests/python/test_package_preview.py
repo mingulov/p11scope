@@ -28,18 +28,10 @@ FULL_RUN_ID = 43
 PRIV_WORKFLOW_ID = 72
 FULL_JOB = "pkcs11-check-full"
 REQUIRED = (
-    "dedupe", "audit", "tests", "bpf-noninterference", "scripts", "archive-log",
-    "lint-fmt", "lint-check", "lint-clippy", "lint-clippy-wide", "lint-check-musl",
-    "lint-clippy-musl", "lint-check-p0", "lint-check-p0-musl", "lint-pins",
-    "lint-regressions", "lint-shell",
+    "dedupe", "lint", "audit", "tests", "bpf-noninterference", "scripts", "archive-log",
     "contracts-1", "contracts-2", "contracts-3", "contracts-4",
     "contracts-5", "contracts-6", "contracts-7", "contracts-8",
-    "scripts-suites-1", "scripts-suites-2", "scripts-suites-3",
-    "scripts-suites-4", "scripts-suites-5", "scripts-suites-6", "scripts-merge",
-    "tests-run-1", "tests-run-2", "tests-run-3", "tests-run-4",
-    "coverage (rest:1/4)", "coverage (rest:2/4)",
-    "coverage (rest:3/4)", "coverage (rest:4/4)",
-    "coverage (contracts:1/6)", "coverage (contracts:2/6)",
+    "coverage (rest)", "coverage (contracts:1/6)", "coverage (contracts:2/6)",
     "coverage (contracts:3/6)", "coverage (contracts:4/6)",
     "coverage (contracts:5/6)", "coverage (contracts:6/6)", "coverage-report",
 )
@@ -1069,14 +1061,10 @@ else:
         self.assertEqual(set(document["jobs"]), {"validate", "package", "attest", "install-test",
                                                 "container-image"})
         standard = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text())
-        ordinary = set(standard["jobs"]) - {"contracts", "coverage", "lint", "scripts-suites", "tests-run",
-                                             "privileged-e2e", "release-preview", "quarantine",
+        ordinary = set(standard["jobs"]) - {"contracts", "coverage", "privileged-e2e", "release-preview", "quarantine",
                                              "package-delivery", "docker-delivery", "kubernetes-delivery"}
         ordinary.update(f"contracts-{index}" for index in standard["jobs"]["contracts"]["strategy"]["matrix"]["shard"])
         ordinary.update(f"coverage ({partition})" for partition in standard["jobs"]["coverage"]["strategy"]["matrix"]["partition"])
-        ordinary.update(f"lint-{config}" for config in standard["jobs"]["lint"]["strategy"]["matrix"]["config"])
-        ordinary.update(f"scripts-suites-{index}" for index in standard["jobs"]["scripts-suites"]["strategy"]["matrix"]["shard"])
-        ordinary.update(f"tests-run-{index}" for index in standard["jobs"]["tests-run"]["strategy"]["matrix"]["shard"])
         self.assertEqual(ordinary, set(REQUIRED), "new CI gates must update the acceptance helper and its controls")
         pins = {item["uses"] for job in standard["jobs"].values() for item in job.get("steps", ()) if "uses" in item}
         # The provenance attestation is package-preview-only (ci.yml never

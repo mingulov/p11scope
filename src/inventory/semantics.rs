@@ -2965,9 +2965,9 @@ impl AttestedSemanticLane {
             // The typed refusal names the site; the operator also needs
             // the stage's own cause (a factory or decode error carries
             // detail the typed code cannot), once per refused start.
-            let _ = crate::sink::try_stderr_line(&crate::render::escape_controls(&format!(
-                "p11scope: key tracking start refused ({refusal}): {error}"
-            )));
+            let _ = crate::sink::try_stderr_line(&crate::render::escape_controls(
+                &start_refused_line(journal.is_some(), &refusal, &error),
+            ));
             refusal
         })?;
         Self::from_live_owner(session, attached, convert_subset).map_err(|(_, reason)| reason)
@@ -6008,6 +6008,50 @@ impl TestCommittingDrain<'_> {
             .as_mut()
             .expect("test drain needs substituted H0 I/O")
             .as_mut()
+    }
+}
+
+/// The stderr line for a refused attested start. Only a journal start
+/// is key tracking; an ordinary semantic lane (no `--key-operations`)
+/// names itself as such.
+pub(crate) fn start_refused_line(
+    key_tracking: bool,
+    refusal: &SemanticRefusal,
+    error: &dyn std::fmt::Display,
+) -> String {
+    let stage = if key_tracking {
+        "key tracking"
+    } else {
+        "semantic lane"
+    };
+    format!("p11scope: {stage} start refused ({refusal}): {error}")
+}
+
+#[cfg(test)]
+mod start_refused_line_tests {
+    use super::*;
+
+    /// Exact wording per lane: a journal start is key tracking; the
+    /// ordinary lane never claims key tracking.
+    #[test]
+    fn start_refused_line_names_the_lane_that_refused() {
+        let refusal =
+            SemanticRefusal::Attachment(crate::inventory_semantics::AttachmentSite::SessionFactory);
+        let error = crate::attach::StartAttestedError::SessionFactory(anyhow::Error::new(
+            crate::attach::PinnedProviderChanged,
+        ));
+        assert_eq!(
+            start_refused_line(true, &refusal, &error),
+            "p11scope: key tracking start refused (semantic_attachment_refused:session_factory): \
+             session factory refused: a pinned provider object changed before attach; refusing \
+             to observe changed bytes"
+        );
+        assert_eq!(
+            start_refused_line(false, &refusal, &error),
+            "p11scope: semantic lane start refused (semantic_attachment_refused:session_factory): \
+             session factory refused: a pinned provider object changed before attach; refusing \
+             to observe changed bytes"
+        );
     }
 }
 

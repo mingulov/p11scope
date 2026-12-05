@@ -26,6 +26,15 @@ const SIZE_TARGET: usize = 1000;
 /// only consumer is the check-configs test, whose table T3 owns, and T5 owns
 /// the workflows. No T1 check reads CI files.
 ///
+/// STUB (round 2): parse one `git cat-file --batch` transcript.
+/// `want` is (sha, path) in request order; returns path line counts.
+pub(super) fn parse_batch_blobs(
+    _want: &[(String, String)],
+    _raw: &[u8],
+) -> BTreeMap<String, usize> {
+    BTreeMap::new()
+}
+
 /// The committed text of `rel` at HEAD, or `None` when it cannot be
 /// resolved (uncommitted file, shallow history without it, no repo).
 /// A missing git binary is a broken environment and panics.
@@ -296,7 +305,7 @@ pub(super) fn check_size_tree(root: &Path) -> (usize, Vec<SizeViolation>) {
                         violations.push(SizeViolation::Raised {
                             path: path.clone(),
                             max: *max,
-                            committed: *committed_max,
+                            base: *committed_max,
                         });
                     }
                     None if *max > SIZE_TARGET => {

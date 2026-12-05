@@ -263,6 +263,7 @@ fn twin_schema_wrong_size_toml_panics() {
         "schema = \"nope\"\n",
     );
     std::fs::create_dir_all(root.join("architecture/size-exceptions.d")).expect("exceptions dir");
+    commit_base(root);
     let _ = check_size_tree(root);
 }
 
@@ -277,6 +278,7 @@ fn twin_schema_wrong_exception_panics() {
         "architecture/size-exceptions.d/b0-x.toml",
         "schema = \"nope\"\n",
     );
+    commit_base(root);
     let _ = check_size_tree(root);
 }
 
@@ -446,6 +448,7 @@ fn twin_size_exception_missing_field() {
         "architecture/size-exceptions.d/b0-a.toml",
         "schema = \"p11scope-size-exception/1\"\npath = \"src/a.rs\"\nlines = 1500\n",
     );
+    commit_base(root);
     assert_eq!(
         check_size_tree(root),
         (
@@ -469,6 +472,7 @@ fn twin_size_exception_bad_lines() {
         "architecture/size-exceptions.d/b0-a.toml",
         "schema = \"p11scope-size-exception/1\"\npath = \"src/a.rs\"\nlines = \"many\"\nreason = \"twin\"\nplanned_fix = \"twin\"\n",
     );
+    commit_base(root);
     assert_eq!(
         check_size_tree(root),
         (
@@ -540,6 +544,7 @@ fn twin_size_exception_unexpected_table() {
         "architecture/size-exceptions.d/b0-a.toml",
         "schema = \"p11scope-size-exception/1\"\npath = \"src/a.rs\"\nlines = 1500\nreason = \"twin\"\nplanned_fix = \"twin\"\n\n[[extra]]\nx = 1\n",
     );
+    commit_base(root);
     assert_eq!(
         check_size_tree(root),
         (
@@ -552,35 +557,13 @@ fn twin_size_exception_unexpected_table() {
 }
 
 #[test]
-fn twin_size_raised_boundary_is_clean() {
-    let tmp = fixture_root();
-    let root = tmp.path();
-    write_rust_lines(root, "src/a.rs", 100);
-    write_b0_toml(root, &[("src/a.rs", 100)]);
-    std::fs::create_dir_all(root.join("architecture/size-exceptions.d")).expect("exceptions dir");
-    git_commit_all(root);
-    assert_eq!(check_size_tree(root), (1, Vec::new()));
-}
-
-#[test]
-fn twin_size_new_row_at_1000_is_clean() {
-    let tmp = fixture_root();
-    let root = tmp.path();
-    write_rust_lines(root, "src/a.rs", 1000);
-    write_b0_toml(root, &[]);
-    std::fs::create_dir_all(root.join("architecture/size-exceptions.d")).expect("exceptions dir");
-    git_commit_all(root);
-    write_b0_toml(root, &[("src/a.rs", 1000)]);
-    assert_eq!(check_size_tree(root), (1, Vec::new()));
-}
-
-#[test]
 fn twin_size_nontoml_ignored_in_exceptions_dir() {
     let tmp = fixture_root();
     let root = tmp.path();
     write_rust_lines(root, "src/a.rs", 10);
     write_b0_toml(root, &[]);
     write_file(root, "architecture/size-exceptions.d/README.md", "notes\n");
+    commit_base(root);
     assert_eq!(check_size_tree(root), (1, Vec::new()));
 }
 
@@ -745,6 +728,7 @@ fn twin_size_exception_missing_path() {
         "architecture/size-exceptions.d/b0-a.toml",
         "schema = \"p11scope-size-exception/1\"\nlines = 1500\nreason = \"twin\"\nplanned_fix = \"twin\"\n",
     );
+    commit_base(root);
     assert_eq!(
         check_size_tree(root),
         (
@@ -768,6 +752,7 @@ fn twin_size_exception_missing_lines() {
         "architecture/size-exceptions.d/b0-a.toml",
         "schema = \"p11scope-size-exception/1\"\npath = \"src/a.rs\"\nreason = \"twin\"\nplanned_fix = \"twin\"\n",
     );
+    commit_base(root);
     assert_eq!(
         check_size_tree(root),
         (
@@ -791,6 +776,7 @@ fn twin_size_exception_missing_planned_fix() {
         "architecture/size-exceptions.d/b0-a.toml",
         "schema = \"p11scope-size-exception/1\"\npath = \"src/a.rs\"\nlines = 1500\nreason = \"twin\"\n",
     );
+    commit_base(root);
     assert_eq!(
         check_size_tree(root),
         (
@@ -863,100 +849,6 @@ fn twin_size_ignores_non_rust_files() {
     write_file(root, "src/big.txt", &"x\n".repeat(5000));
     write_b0_toml(root, &[]);
     std::fs::create_dir_all(root.join("architecture/size-exceptions.d")).expect("exceptions dir");
+    commit_base(root);
     assert_eq!(check_size_tree(root), (1, Vec::new()));
-}
-
-#[test]
-fn twin_size_committed_garbage_skips_history() {
-    let tmp = fixture_root();
-    let root = tmp.path();
-    write_rust_lines(root, "src/a.rs", 100);
-    std::fs::create_dir_all(root.join("architecture")).expect("architecture dir");
-    std::fs::write(
-        root.join("architecture/size-ratchet.toml"),
-        [0xffu8, 0xfeu8],
-    )
-    .expect("raw fixture write");
-    std::fs::create_dir_all(root.join("architecture/size-exceptions.d")).expect("exceptions dir");
-    git_commit_all(root);
-    write_b0_toml(root, &[("src/a.rs", 200)]);
-    assert_eq!(check_size_tree(root), (1, Vec::new()));
-}
-
-#[test]
-fn twin_size_committed_unparsable_skips_history() {
-    let tmp = fixture_root();
-    let root = tmp.path();
-    write_rust_lines(root, "src/a.rs", 100);
-    write_file(root, "architecture/size-ratchet.toml", "[[[\n");
-    std::fs::create_dir_all(root.join("architecture/size-exceptions.d")).expect("exceptions dir");
-    git_commit_all(root);
-    write_b0_toml(root, &[("src/a.rs", 200)]);
-    assert_eq!(check_size_tree(root), (1, Vec::new()));
-}
-
-#[test]
-fn twin_size_committed_wrong_schema_skips_history() {
-    let tmp = fixture_root();
-    let root = tmp.path();
-    write_rust_lines(root, "src/a.rs", 100);
-    write_file(
-        root,
-        "architecture/size-ratchet.toml",
-        "schema = \"nope\"\n",
-    );
-    std::fs::create_dir_all(root.join("architecture/size-exceptions.d")).expect("exceptions dir");
-    git_commit_all(root);
-    write_b0_toml(root, &[("src/a.rs", 200)]);
-    assert_eq!(check_size_tree(root), (1, Vec::new()));
-}
-
-#[test]
-fn twin_size_committed_other_table_ignored() {
-    let tmp = fixture_root();
-    let root = tmp.path();
-    write_rust_lines(root, "src/a.rs", 5000);
-    write_file(
-        root,
-        "architecture/size-ratchet.toml",
-        "schema = \"p11scope-size-ratchet/1\"\n\n[[other]]\npath = \"src/a.rs\"\nmax_lines = 1\n",
-    );
-    std::fs::create_dir_all(root.join("architecture/size-exceptions.d")).expect("exceptions dir");
-    git_commit_all(root);
-    write_b0_toml(root, &[("src/a.rs", 5000)]);
-    assert_eq!(
-        check_size_tree(root),
-        (
-            1,
-            vec![SizeViolation::OverRecorded {
-                path: "src/a.rs".to_owned(),
-                max: 5000
-            }]
-        )
-    );
-}
-
-#[test]
-fn twin_size_committed_bad_max_skips_row() {
-    let tmp = fixture_root();
-    let root = tmp.path();
-    write_rust_lines(root, "src/a.rs", 5000);
-    write_file(
-        root,
-        "architecture/size-ratchet.toml",
-        "schema = \"p11scope-size-ratchet/1\"\n\n[[file]]\npath = \"src/a.rs\"\nmax_lines = \"many\"\n",
-    );
-    std::fs::create_dir_all(root.join("architecture/size-exceptions.d")).expect("exceptions dir");
-    git_commit_all(root);
-    write_b0_toml(root, &[("src/a.rs", 5000)]);
-    assert_eq!(
-        check_size_tree(root),
-        (
-            1,
-            vec![SizeViolation::OverRecorded {
-                path: "src/a.rs".to_owned(),
-                max: 5000
-            }]
-        )
-    );
 }

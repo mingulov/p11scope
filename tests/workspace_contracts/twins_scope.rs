@@ -14,6 +14,7 @@ fn twin_scope_tests_covered() {
     write_rust_lines(root, "tests/x.rs", 1500);
     write_b0_toml(root, &[]);
     std::fs::create_dir_all(root.join("architecture/size-exceptions.d")).expect("exceptions dir");
+    commit_base(root);
     assert_eq!(
         check_size_tree(root),
         (
@@ -33,6 +34,7 @@ fn twin_scope_discover_covered() {
     write_rust_lines(root, "crates/discover/x.rs", 1500);
     write_b0_toml(root, &[]);
     std::fs::create_dir_all(root.join("architecture/size-exceptions.d")).expect("exceptions dir");
+    commit_base(root);
     assert_eq!(
         check_size_tree(root),
         (
@@ -52,6 +54,7 @@ fn twin_scope_manifest_covered() {
     write_rust_lines(root, "crates/manifest/x.rs", 1500);
     write_b0_toml(root, &[]);
     std::fs::create_dir_all(root.join("architecture/size-exceptions.d")).expect("exceptions dir");
+    commit_base(root);
     assert_eq!(
         check_size_tree(root),
         (
@@ -71,6 +74,7 @@ fn twin_scope_bpf_multi_covered() {
     write_rust_lines(root, "crates/bpf-multi/x.rs", 1500);
     write_b0_toml(root, &[]);
     std::fs::create_dir_all(root.join("architecture/size-exceptions.d")).expect("exceptions dir");
+    commit_base(root);
     assert_eq!(
         check_size_tree(root),
         (
@@ -90,6 +94,7 @@ fn twin_scope_shared_covered() {
     write_rust_lines(root, "crates/shared/x.rs", 1500);
     write_b0_toml(root, &[]);
     std::fs::create_dir_all(root.join("architecture/size-exceptions.d")).expect("exceptions dir");
+    commit_base(root);
     assert_eq!(
         check_size_tree(root),
         (
@@ -109,6 +114,7 @@ fn twin_scope_build_rs_covered() {
     write_rust_lines(root, "build.rs", 1500);
     write_b0_toml(root, &[]);
     std::fs::create_dir_all(root.join("architecture/size-exceptions.d")).expect("exceptions dir");
+    commit_base(root);
     assert_eq!(
         check_size_tree(root),
         (

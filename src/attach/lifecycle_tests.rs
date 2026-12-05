@@ -47,7 +47,10 @@ impl Fixture {
         let source = directory.path().join("thread-exit.c");
         std::fs::write(
             &source,
-            include_str!("../../tests/fixtures/detailed-thread-exit.c"),
+            include_str!(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/tests/fixtures/detailed-thread-exit.c"
+            )),
         )?;
         let provider = directory.path().join("provider.so");
         let driver = directory.path().join("driver");

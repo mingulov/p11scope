@@ -13,7 +13,10 @@ use support::DieWithParent as _;
 #[allow(dead_code)]
 mod support;
 
-const FIXTURE: &[u8] = include_bytes!("fixtures/inventory-diff/scan-current.json");
+const FIXTURE: &[u8] = include_bytes!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/tests/fixtures/inventory-diff/scan-current.json"
+));
 
 fn document() -> Value {
     serde_json::from_slice(FIXTURE).unwrap()

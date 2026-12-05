@@ -6,11 +6,26 @@ use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
-const CRYPTO_FIXTURE: &[u8] = include_bytes!("fixtures/cbom/inventory-with-crypto.json");
-const SCAN_FIXTURE: &[u8] = include_bytes!("fixtures/inventory-diff/scan-current.json");
-const BOM_SCHEMA: &str = include_str!("../docs/schema/bom-1.6.schema.json");
-const JSF_SCHEMA: &str = include_str!("../docs/schema/jsf-0.82.schema.json");
-const SPDX_SCHEMA: &str = include_str!("../docs/schema/spdx.schema.json");
+const CRYPTO_FIXTURE: &[u8] = include_bytes!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/tests/fixtures/cbom/inventory-with-crypto.json"
+));
+const SCAN_FIXTURE: &[u8] = include_bytes!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/tests/fixtures/inventory-diff/scan-current.json"
+));
+const BOM_SCHEMA: &str = include_str!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/docs/schema/bom-1.6.schema.json"
+));
+const JSF_SCHEMA: &str = include_str!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/docs/schema/jsf-0.82.schema.json"
+));
+const SPDX_SCHEMA: &str = include_str!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/docs/schema/spdx.schema.json"
+));
 
 fn command(input: &Path) -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_p11scope"));

@@ -7,7 +7,10 @@ use crate::fixture_guard::DieWithParent as _;
 use serde_json::{Value, json};
 use std::{fs, os::unix::fs::MetadataExt};
 
-const FIXTURE: &[u8] = include_bytes!("../../../tests/fixtures/inventory-diff/scan-current.json");
+const FIXTURE: &[u8] = include_bytes!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/tests/fixtures/inventory-diff/scan-current.json"
+));
 
 fn fixture() -> Value {
     serde_json::from_slice(FIXTURE).unwrap()
@@ -731,10 +734,14 @@ fn current_era(value: &mut Value) {
 
 /// Real v0.7.1 captures (official release binary). See
 /// `tests/fixtures/upgrade/README.md` for provenance.
-const PROFILE071: &[u8] =
-    include_bytes!("../../../tests/fixtures/upgrade/v071-observed-profile-signer.json");
-const METRICS071: &[u8] =
-    include_bytes!("../../../tests/fixtures/upgrade/v071-observed-metrics.json");
+const PROFILE071: &[u8] = include_bytes!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/tests/fixtures/upgrade/v071-observed-profile-signer.json"
+));
+const METRICS071: &[u8] = include_bytes!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/tests/fixtures/upgrade/v071-observed-metrics.json"
+));
 
 #[test]
 fn real_v071_profile_and_metrics_refuse_before_section_parsing() {

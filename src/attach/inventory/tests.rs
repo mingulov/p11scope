@@ -815,7 +815,10 @@ fn inventory_final_custody_refuses_stale_or_unknown_lifetimes() {
 /// or the checker proves the wrong split.
 #[test]
 fn object_checker_multi_loaded_programs_match_the_loaders() {
-    let checker = include_str!("../../../scripts/check-bpf-map-defs.py");
+    let checker = include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/scripts/check-bpf-map-defs.py"
+    ));
     let start = checker
         .find("MULTI_LOADED_PROGRAMS = frozenset({")
         .expect("checker names its multi-loaded programs");

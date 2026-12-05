@@ -540,7 +540,7 @@ mod tests {
         unconfined_first(&gap_reason(&block, None), "gap");
         unconfined_first(&gap_reason(&block, Some(164)), "gap with count");
         unconfined_first(
-            include_str!("../docs/demo/README.md"),
+            include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/docs/demo/README.md")),
             "docs/demo/README.md",
         );
     }

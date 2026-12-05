@@ -474,13 +474,15 @@ impl<'o> State<'o> {
             && root_lines.len() >= 2
             && lines[0] == root_lines[0]
             && lines[1] == root_lines[1]
-            && lines[0].starts_with("// SPDX-License-Identifier:")
-            && lines[1].starts_with("// SPDX-FileCopyrightText:");
+            && is_spdx_id_line(lines[0])
+            && is_spdx_copy_line(lines[1]);
         if !spdx_ok {
             problems.push("first two lines are not the root's SPDX pair".to_owned());
         }
-        if !inner_is_only_split_from(file, &root) {
-            problems.push("inner attributes are not exactly the split-from line".to_owned());
+        if !inner_matches_header(file, lines[0], lines[1], &root) {
+            problems.push(
+                "inner attributes are not exactly the header lines plus split-from".to_owned(),
+            );
         }
         let expected_dir = r3_child_dir(&root);
         if !file.rel.starts_with(&expected_dir) {
@@ -1563,10 +1565,23 @@ fn abridge(text: &str) -> String {
     format!("{}…", &text[..end])
 }
 
-/// True when the new file holds exactly one inner-attributes entry and
-/// it is the split-from line for `root`.
-fn inner_is_only_split_from(file: &Collected, root: &str) -> bool {
-    let probe = format!("//! split-from: {root}\n");
+/// True for an SPDX identifier line in `//` or `//!` form.
+fn is_spdx_id_line(line: &str) -> bool {
+    line.starts_with("// SPDX-License-Identifier:")
+        || line.starts_with("//! SPDX-License-Identifier:")
+}
+
+/// True for an SPDX copyright line in `//` or `//!` form.
+fn is_spdx_copy_line(line: &str) -> bool {
+    line.starts_with("// SPDX-FileCopyrightText:")
+        || line.starts_with("//! SPDX-FileCopyrightText:")
+}
+
+/// True when the new file holds exactly one inner-attributes entry and it
+/// is the header: the two SPDX lines (which are inner attributes in `//!`
+/// form and comments in `//` form) plus the split-from line.
+fn inner_matches_header(file: &Collected, spdx_id: &str, spdx_copy: &str, root: &str) -> bool {
+    let probe = format!("{spdx_id}\n{spdx_copy}\n//! split-from: {root}\n");
     let expected = syn::parse_file(&probe)
         .map(|parsed| crate::collect::inner_attrs_canon(&parsed.attrs))
         .unwrap_or_default();

@@ -288,6 +288,14 @@ fn twin_batch_truncated_panics() {
 }
 
 #[test]
+#[should_panic(expected = "truncated batch")]
+fn twin_batch_header_cut_panics() {
+    let (want, mut raw) = batch_fixture(&["aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"], &[b"x\n"]);
+    raw.truncate(10);
+    let _ = parse_batch_blobs(&want, &raw);
+}
+
+#[test]
 #[should_panic(expected = "batch unexpected type")]
 fn twin_batch_wrong_type_panics() {
     let want = vec![(

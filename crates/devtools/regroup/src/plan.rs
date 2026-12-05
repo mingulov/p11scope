@@ -6,14 +6,14 @@
 //!
 //! Verdict records (`ok: false` when any is present): `field_missing`,
 //! `name_clash`, `drop_flip_uncovered`, `init_flip`, `guard_uncovered`,
-//! `guard_opaque_suspect`, `guard_row_stale`, `ctor_entry_missing`,
+//! `guard_row_stale`, `ctor_entry_missing`,
 //! `ctor_shape`, `struct_shape`, `partial_state`, `owner_missing`,
 //! `parse_refusal`.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
-use crate::edits::{guard_candidates, guard_suspect};
+use crate::edits::string_hits;
 use crate::files::{LineMap, node_lines, parse_rs, rust_files};
 use crate::report::{Record, Report};
 use crate::shape::{
@@ -759,37 +759,20 @@ fn check_guards(
             continue;
         }
         let text = read_text(&tree.join(&rel))?;
-        for (index, line) in text.lines().enumerate() {
-            let line_no = index + 1;
-            let Some(hits) = guard_candidates(line, &names) else {
-                // Opaque (block comment or unterminated string): the
-                // scan cannot see strings here, so a raw `.name` hit
-                // must refuse rather than let a moved path through.
-                if guard_suspect(line, &names) {
-                    report.refuse();
-                    report.push(Record::site(
-                        "guard_opaque_suspect",
-                        &rel,
-                        line_no,
-                        1,
-                        "opaque line may name a moved path; cannot verify guards".to_string(),
-                    ));
-                }
-                continue;
-            };
-            if hits.is_empty() {
-                continue;
-            }
+        // Lexer-grounded scan: every string token is visible,
+        // including multi-line literals; comments never hit.
+        let lexed = crate::lex::lex(&text);
+        let map = LineMap::new(&text);
+        for hit in string_hits(&text, &lexed, &names) {
             candidates += 1;
-            let map = LineMap::new(&text);
-            let (_, column) = map.line_col(&text, hits[0].0);
-            match rows.get(&(rel.clone(), line_no)) {
+            let (_, column) = map.line_col(&text, hit.start);
+            match rows.get(&(rel.clone(), hit.start_line)) {
                 Some(row) => {
-                    used.insert((rel.clone(), line_no));
+                    used.insert((rel.clone(), hit.start_line));
                     report.push(Record::site(
                         "guard_covered",
                         &rel,
-                        line_no,
+                        hit.start_line,
                         column,
                         format!("guard {:?} covers this literal", row.action),
                     ));
@@ -799,7 +782,7 @@ fn check_guards(
                     report.push(Record::site(
                         "guard_uncovered",
                         &rel,
-                        line_no,
+                        hit.start_line,
                         column,
                         "string literal names a moved path with no [[guard]] row".to_string(),
                     ));

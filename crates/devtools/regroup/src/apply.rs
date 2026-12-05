@@ -17,7 +17,7 @@ use std::path::{Path, PathBuf};
 
 use crate::cargo::{Classified, classify, resolve_span_file, run_check};
 use crate::configs::{Config, Configs};
-use crate::edits::{InsertTable, insert_segments, rewrite_guards_in_strings};
+use crate::edits::{InsertTable, guard_row_expectations, insert_segments};
 use crate::files::{LineMap, node_lines, parse_rs};
 use crate::plan::{ComponentState, replay_state};
 use crate::report::{Record, Report};
@@ -223,6 +223,28 @@ pub struct Session<'a> {
     committed: bool,
 }
 
+impl Drop for Session<'_> {
+    /// Structural restore: a session dropped without [`Session::commit`]
+    /// (notably the `?` early-returns after staging) rolls its touched
+    /// files back to their snapshots. Best-effort I/O with a stderr
+    /// note on failure; explicit [`Session::refuse`] and
+    /// [`Session::rollback`] report I/O errors to the caller instead.
+    fn drop(&mut self) {
+        if self.committed || self.original.is_empty() {
+            return;
+        }
+        for (rel, before) in &self.original {
+            if let Err(error) = std::fs::write(self.tree.join(rel), before) {
+                eprintln!(
+                    "regroup: drop-rollback failed for {}: {error}",
+                    rel.display()
+                );
+            }
+        }
+        self.original.clear();
+    }
+}
+
 impl<'a> Session<'a> {
     /// Open a session over `tree` with an explicit cargo prefix
     /// (production passes [`crate::cargo::cargo_prefix`]; tests pass a
@@ -327,14 +349,36 @@ impl<'a> Session<'a> {
         let text = self.text(&spec.target.file).map_err(|error| {
             Record::plain("io_error", format!("cannot reread struct file: {error}"))
         })?;
+        // Stem lines are found by the lexer (real `use` openers) and
+        // parsed by `syn`; comment/string text never matches.
+        let text_lex = crate::lex::lex(&text);
+        let stem_at = |text: &str, lex: &crate::lex::Lexed, stem: &str| {
+            let prefix = format!("use self::{stem}::");
+            let mut found = Vec::new();
+            for line_no in 1..=lex.line_count() {
+                if !lex.line_opens_use(text, line_no) {
+                    continue;
+                }
+                let code = lex.code_bytes_on_line(text, line_no).unwrap_or_default();
+                let code_str = std::str::from_utf8(&code).unwrap_or("");
+                if code_str.trim_start().starts_with(&prefix) {
+                    found.push(line_no);
+                }
+            }
+            found
+        };
         for comp in selected {
             if crate::plan::replay_state(comp, shape) != crate::plan::ComponentState::Applied {
                 continue;
             }
             if let OwnerKind::Child { stem } = comp.owner_kind(&spec.target.file) {
                 let mut present = false;
-                for line in text.lines() {
-                    if let Some(set) = parse_self_use(line.trim(), &stem)
+                for line_no in stem_at(&text, &text_lex, &stem) {
+                    let code = text_lex
+                        .code_bytes_on_line(&text, line_no)
+                        .unwrap_or_default();
+                    let code_str = std::str::from_utf8(&code).unwrap_or("");
+                    if let Some(set) = parse_self_use(code_str, &stem)
                         && set.contains(comp.struct_name.as_str())
                     {
                         present = true;
@@ -355,24 +399,21 @@ impl<'a> Session<'a> {
             return Ok(());
         }
         // Insert or merge per stem, before the struct's attached attrs.
-        let struct_start = shape.struct_lines.0;
-        let text_lines: Vec<&str> = text.lines().collect();
-        let anchor = crate::files::extend_up_over_attrs(&text_lines, struct_start);
+        // Terminator-inclusive lines: carried bytes stay exact, and
+        // rewritten import lines are canonical `\n`-terminated bytes
+        // (the same bytes `verify` expects).
+        let text_lines: Vec<&str> = text.split_inclusive('\n').collect();
+        let anchor = shape.struct_first_line;
         let mut owned: Vec<String> = text_lines.iter().map(ToString::to_string).collect();
-        let had_trailing = text.ends_with('\n');
         let mut stems: Vec<&String> = need.keys().collect();
         stems.sort();
         // Insert below earlier inserts: process stems in order at a
         // moving anchor.
         let mut at = anchor;
         for stem in stems {
-            let prefix = format!("use self::{stem}::");
-            let mut found = Vec::new();
-            for (index, line) in owned.iter().enumerate() {
-                if line.trim().starts_with(&prefix) {
-                    found.push(index);
-                }
-            }
+            let current = owned.concat();
+            let current_lex = crate::lex::lex(&current);
+            let found = stem_at(&current, &current_lex, stem);
             if found.len() > 1 {
                 return Err(Record::plain(
                     "struct_use_shape",
@@ -380,7 +421,11 @@ impl<'a> Session<'a> {
                 ));
             }
             if let Some(existing) = found.into_iter().next() {
-                let Some(mut set) = parse_self_use(owned[existing].trim(), stem) else {
+                let code = current_lex
+                    .code_bytes_on_line(&current, existing)
+                    .unwrap_or_default();
+                let code_str = std::str::from_utf8(&code).unwrap_or("");
+                let Some(mut set) = parse_self_use(code_str, stem) else {
                     return Err(Record::plain(
                         "struct_use_shape",
                         format!("cannot parse import line for stem `{stem}`"),
@@ -388,14 +433,29 @@ impl<'a> Session<'a> {
                 };
                 set.extend(need[stem].iter().cloned());
                 let structs: Vec<&str> = set.iter().map(String::as_str).collect();
-                owned[existing] = ComponentSpec::import_line(stem, &structs);
+                let Some(slot) = owned.get_mut(existing - 1) else {
+                    return Err(Record::plain(
+                        "struct_use_shape",
+                        format!("import line out of range for stem `{stem}`"),
+                    ));
+                };
+                *slot = format!("{}\n", ComponentSpec::import_line(stem, &structs));
                 report.push(Record::plain(
                     "struct_use_merged",
                     format!("owner stem `{stem}`: import extended"),
                 ));
             } else {
                 let structs: Vec<&str> = need[stem].iter().map(String::as_str).collect();
-                owned.insert(at - 1, ComponentSpec::import_line(stem, &structs));
+                if at < 1 || at > owned.len() + 1 {
+                    return Err(Record::plain(
+                        "struct_use_shape",
+                        format!("import anchor out of range for stem `{stem}`"),
+                    ));
+                }
+                owned.insert(
+                    at - 1,
+                    format!("{}\n", ComponentSpec::import_line(stem, &structs)),
+                );
                 at += 1;
                 report.push(Record::plain(
                     "struct_use_added",
@@ -403,18 +463,18 @@ impl<'a> Session<'a> {
                 ));
             }
         }
-        let mut new_text = owned.join("\n");
-        if had_trailing {
-            new_text.push('\n');
-        }
-        self.write(&spec.target.file, &new_text).map_err(|error| {
-            Record::plain("io_error", format!("cannot write struct file: {error}"))
-        })?;
+        self.write(&spec.target.file, &owned.concat())
+            .map_err(|error| {
+                Record::plain("io_error", format!("cannot write struct file: {error}"))
+            })?;
         Ok(())
     }
 
     /// Move one component's declarations: out of the struct, into the
     /// appended chunk of the owner file, with visibility `pub(super)`.
+    ///
+    /// Byte-preserving: carried lines keep their exact terminators;
+    /// synthetic lines (`<comp>: <Struct>,`) are emitted with `\n`.
     pub fn move_struct(
         &mut self,
         spec: &Spec,
@@ -422,7 +482,7 @@ impl<'a> Session<'a> {
         shape: &StructShape,
     ) -> Result<(), Record> {
         let index = shape.field_index();
-        let mut moved: Vec<(usize, Vec<String>)> = Vec::new();
+        let mut moved: Vec<usize> = Vec::new();
         for field in &comp.fields {
             let Some(position) = index.get(field.as_str()) else {
                 return Err(Record::plain(
@@ -430,12 +490,12 @@ impl<'a> Session<'a> {
                     format!("component `{}`: `{field}` vanished under apply", comp.field),
                 ));
             };
-            moved.push((*position, shape.fields[*position].text.clone()));
+            moved.push(*position);
         }
         // Packed defence (the plan gate covers the normal path).
-        let mut last = 0;
-        let mut ordered: Vec<usize> = moved.iter().map(|(position, _)| *position).collect();
+        let mut ordered = moved.clone();
         ordered.sort_unstable();
+        let mut last = 0;
         for position in &ordered {
             let field = &shape.fields[*position];
             if field.first_line <= last {
@@ -446,52 +506,41 @@ impl<'a> Session<'a> {
             }
             last = last.max(field.last_line);
         }
-        // The block keeps base declaration order (never spec order):
-        // relative order is then preserved and intra-component flips
-        // are impossible. The spec order is documentary.
-        moved.sort_by_key(|(position, _)| *position);
-        let mut block = vec![format!("pub(super) struct {} {{", comp.struct_name)];
-        for (position, _) in &moved {
-            let decl = adjust_vis(&shape.fields[*position], comp, &spec.target.file)?;
-            block.extend(decl);
-        }
-        block.push("}".to_string());
+        // The chunk block (base declaration order, never spec order),
+        // via the shared emitter `verify` recomputes with.
+        let block = emit_chunk_block(shape, comp, &spec.target.file)?;
 
-        // Rewrite the struct: drop moved lines, add the component field
-        // where the first moved field stood.
+        // Rewrite the struct region via the shared rebuild (carried
+        // lines keep exact bytes; the component line is synthetic).
         let struct_text = self.text(&spec.target.file).map_err(|error| {
             Record::plain("io_error", format!("cannot reread struct file: {error}"))
         })?;
-        let lines: Vec<String> = struct_text.lines().map(str::to_string).collect();
-        let had_trailing = struct_text.ends_with('\n');
-        let mut remove: BTreeSet<usize> = BTreeSet::new();
-        let mut first = usize::MAX;
-        for (position, _) in &moved {
-            let field = &shape.fields[*position];
-            first = first.min(field.first_line);
-            for line in field.first_line..=field.last_line {
-                remove.insert(line);
-            }
+        let lines: Vec<&str> = struct_text.split_inclusive('\n').collect();
+        let (_, struct_end) = shape.struct_lines;
+        let region_first = shape.struct_first_line;
+        let Some(expected) =
+            rebuild_struct_region(&lines, region_first, struct_end, shape, &[comp])
+        else {
+            return Err(Record::plain(
+                "struct_packed",
+                format!("component `{}`: packed struct layout", comp.field),
+            ));
+        };
+        let mut owned: Vec<String> = lines.iter().map(ToString::to_string).collect();
+        if region_first < 1
+            || struct_end > owned.len()
+            || region_first - 1 > struct_end.min(owned.len())
+        {
+            return Err(Record::plain(
+                "struct_packed",
+                format!("component `{}`: struct span out of range", comp.field),
+            ));
         }
-        let indent = shape.field_indent.clone();
-        let comp_line = format!("{indent}{}: {},", comp.field, comp.struct_name);
-        let mut rebuilt = Vec::new();
-        for (number, line) in lines.iter().enumerate() {
-            let line_no = number + 1;
-            if line_no == first {
-                rebuilt.push(comp_line.clone());
-            }
-            if !remove.contains(&line_no) {
-                rebuilt.push(line.clone());
-            }
-        }
-        let mut new_text = rebuilt.join("\n");
-        if had_trailing {
-            new_text.push('\n');
-        }
-        self.write(&spec.target.file, &new_text).map_err(|error| {
-            Record::plain("io_error", format!("cannot write struct file: {error}"))
-        })?;
+        owned.splice(region_first - 1..struct_end.min(owned.len()), expected);
+        self.write(&spec.target.file, &owned.concat())
+            .map_err(|error| {
+                Record::plain("io_error", format!("cannot write struct file: {error}"))
+            })?;
 
         // Append the chunk to the owner file.
         let owner_text = self.text(&comp.owner_file).map_err(|error| {
@@ -506,11 +555,9 @@ impl<'a> Session<'a> {
                 "owner file must end with exactly one newline; format it first".to_string(),
             ));
         }
-        let mut chunk = vec![String::new()];
-        chunk.extend(block);
         let mut new_owner = owner_text;
-        new_owner.push_str(&chunk.join("\n"));
         new_owner.push('\n');
+        new_owner.push_str(&block.concat());
         self.write(&comp.owner_file, &new_owner).map_err(|error| {
             Record::plain("io_error", format!("cannot write owner file: {error}"))
         })?;
@@ -557,44 +604,39 @@ impl<'a> Session<'a> {
             }
             last = last.max(entry.last_line);
         }
+        // Rewrite the literal region via the shared rebuild (carried
+        // lines keep exact bytes; nesting lines are synthetic).
         let text = self.text(&spec.target.file).map_err(|error| {
             Record::plain("io_error", format!("cannot reread struct file: {error}"))
         })?;
-        let lines: Vec<String> = text.lines().map(str::to_string).collect();
-        let had_trailing = text.ends_with('\n');
-        let mut remove: BTreeSet<usize> = BTreeSet::new();
-        for position in &moved {
-            let entry = &shape.entries[*position];
-            for line in entry.first_line..=entry.last_line {
-                remove.insert(line);
-            }
+        let lines: Vec<&str> = text.split_inclusive('\n').collect();
+        let (literal_first, literal_last) = shape.literal_lines;
+        let Some(expected) =
+            rebuild_ctor_region(&lines, literal_first, literal_last, shape, &[comp])
+        else {
+            return Err(Record::plain(
+                "ctor_packed",
+                format!("component `{}`: packed constructor layout", comp.field),
+            ));
+        };
+        let mut owned: Vec<String> = lines.iter().map(ToString::to_string).collect();
+        if literal_first < 1
+            || literal_last > owned.len()
+            || literal_first - 1 > literal_last.min(owned.len())
+        {
+            return Err(Record::plain(
+                "ctor_packed",
+                format!("component `{}`: literal span out of range", comp.field),
+            ));
         }
-        let first = shape.entries[moved[0]].first_line;
-        let indent = shape.entry_indent.clone();
-        let mut nested = vec![format!("{indent}{}: {} {{", comp.field, comp.struct_name)];
-        for position in &moved {
-            for line in &shape.entries[*position].text {
-                nested.push(format!("    {line}"));
-            }
-        }
-        nested.push(format!("{indent}}},"));
-        let mut rebuilt = Vec::new();
-        for (number, line) in lines.iter().enumerate() {
-            let line_no = number + 1;
-            if line_no == first {
-                rebuilt.extend(nested.clone());
-            }
-            if !remove.contains(&line_no) {
-                rebuilt.push(line.clone());
-            }
-        }
-        let mut new_text = rebuilt.join("\n");
-        if had_trailing {
-            new_text.push('\n');
-        }
-        self.write(&spec.target.file, &new_text).map_err(|error| {
-            Record::plain("io_error", format!("cannot write struct file: {error}"))
-        })?;
+        owned.splice(
+            literal_first - 1..literal_last.min(owned.len()),
+            expected,
+        );
+        self.write(&spec.target.file, &owned.concat())
+            .map_err(|error| {
+                Record::plain("io_error", format!("cannot write struct file: {error}"))
+            })?;
         Ok(())
     }
 
@@ -624,33 +666,21 @@ impl<'a> Session<'a> {
             let text = self.text(&row.file).map_err(|error| {
                 Record::plain("io_error", format!("cannot reread guard file: {error}"))
             })?;
-            let lines: Vec<&str> = text.lines().collect();
-            let Some(line) = lines.get(row.line - 1) else {
+            // Lexer-grounded recompute, shared with `verify`: only the
+            // row literals' bytes change; terminators are preserved by
+            // splicing terminator-inclusive lines.
+            let lexed = crate::lex::lex(&text);
+            let Some(expected) = guard_row_expectations(&text, &lexed, row.line, &table) else {
                 return Err(Record::site(
                     "guard_row_stale",
                     &row.file,
                     row.line,
                     1,
-                    "guard row points past end of file".to_string(),
+                    "guard row names no string literal with a moved path here".to_string(),
                 ));
             };
-            let Some((rewritten, count)) = rewrite_guards_in_strings(line, &table) else {
-                return Err(Record::site(
-                    "guard_opaque",
-                    &row.file,
-                    row.line,
-                    1,
-                    "guard line holds a block comment or unterminated string".to_string(),
-                ));
-            };
-            if count == 0 {
-                // Replay: the rewritten form is already there.
-                let done = table.map.iter().any(|(comp, names)| {
-                    names
-                        .iter()
-                        .any(|name| line.contains(&format!(".{comp}.{name}")))
-                });
-                if done {
+            if expected.count == 0 {
+                if expected.replayed {
                     report.push(Record::site(
                         "guard_replay_skipped",
                         &row.file,
@@ -668,12 +698,26 @@ impl<'a> Session<'a> {
                     "guard line names no moved path to update".to_string(),
                 ));
             }
-            let mut owned: Vec<String> = lines.iter().map(ToString::to_string).collect();
-            owned[row.line - 1] = rewritten;
-            let mut new_text = owned.join("\n");
-            if text.ends_with('\n') {
-                new_text.push('\n');
-            }
+            let Some(new_bytes) =
+                crate::edits::apply_guard_segments(text.as_bytes(), &expected.segments)
+            else {
+                return Err(Record::site(
+                    "guard_row_stale",
+                    &row.file,
+                    row.line,
+                    1,
+                    "guard rewrite misaligned; refusing".to_string(),
+                ));
+            };
+            let new_text = String::from_utf8(new_bytes).map_err(|_| {
+                Record::site(
+                    "guard_row_stale",
+                    &row.file,
+                    row.line,
+                    1,
+                    "guard rewrite broke UTF-8".to_string(),
+                )
+            })?;
             self.write(&row.file, &new_text).map_err(|error| {
                 Record::plain("io_error", format!("cannot write guard file: {error}"))
             })?;
@@ -760,6 +804,185 @@ pub(crate) fn adjust_vis(
         }
     }
     Ok(text)
+}
+
+/// A carried line prepared for emission into a rebuilt region: the
+/// terminator is preserved; an unterminated line (it sat at EOF)
+/// gains `\n`, since it no longer does.
+fn emit_line(line: &str) -> String {
+    if line.ends_with('\n') {
+        line.to_string()
+    } else {
+        format!("{line}\n")
+    }
+}
+
+/// Rebuild the struct-item region: base region lines minus moved
+/// declarations plus one `<comp>: <Struct>,` line per moved component
+/// at its first moved field. Carried lines keep exact bytes;
+/// synthetic lines end with `\n` (forward's canonical emission).
+/// Shared by `apply` (writes it) and `verify` (compares it exactly).
+/// `None` on packed layouts (two components claiming one line).
+pub(crate) fn rebuild_struct_region(
+    base_lines: &[&str],
+    base_first: usize,
+    base_last: usize,
+    shape: &StructShape,
+    comps: &[&ComponentSpec],
+) -> Option<Vec<String>> {
+    let index = shape.field_index();
+    let mut owner: BTreeMap<usize, &str> = BTreeMap::new();
+    let mut comp_at: BTreeMap<usize, &ComponentSpec> = BTreeMap::new();
+    for comp in comps {
+        if !comp
+            .fields
+            .iter()
+            .all(|field| index.contains_key(field.as_str()))
+        {
+            continue;
+        }
+        let mut first = usize::MAX;
+        for field in &comp.fields {
+            let decl = &shape.fields[index[field.as_str()]];
+            first = first.min(decl.first_line);
+            for line in decl.first_line..=decl.last_line {
+                if owner.insert(line, comp.field.as_str()).is_some() {
+                    // Packed: two components claim one line.
+                    return None;
+                }
+            }
+        }
+        if comp_at.insert(first, comp).is_some() {
+            return None;
+        }
+    }
+    let mut expected: Vec<String> = Vec::new();
+    for number in base_first..=base_last {
+        if let Some(comp) = comp_at.get(&number) {
+            expected.push(format!(
+                "{}{}: {},\n",
+                shape.field_indent, comp.field, comp.struct_name
+            ));
+        }
+        if !owner.contains_key(&number) {
+            expected.push(base_lines.get(number - 1)?.to_string());
+        }
+    }
+    Some(expected)
+}
+
+/// Rebuild the constructor-literal region: moved entries nested under
+/// their component in base relative order, re-indented one level.
+/// Carried lines keep exact bytes (re-indented entries keep their
+/// terminators); synthetic open/close lines end with `\n`. Shared by
+/// `apply` and `verify`. `None` on packed layouts.
+pub(crate) fn rebuild_ctor_region(
+    base_lines: &[&str],
+    base_first: usize,
+    base_last: usize,
+    shape: &StructShape,
+    comps: &[&ComponentSpec],
+) -> Option<Vec<String>> {
+    let entry_index = shape.entry_index();
+    let mut owner: BTreeMap<usize, &str> = BTreeMap::new();
+    let mut nested_at: BTreeMap<usize, Vec<String>> = BTreeMap::new();
+    for comp in comps {
+        if !comp
+            .fields
+            .iter()
+            .all(|field| entry_index.contains_key(field.as_str()))
+        {
+            continue;
+        }
+        let mut positions: Vec<usize> = comp
+            .fields
+            .iter()
+            .map(|field| entry_index[field.as_str()])
+            .collect();
+        positions.sort_unstable();
+        let first = shape.entries[*positions.first()?].first_line;
+        let mut nested = vec![format!(
+            "{}{}: {} {{\n",
+            shape.entry_indent, comp.field, comp.struct_name
+        )];
+        for position in &positions {
+            for line in &shape.entries[*position].text {
+                nested.push(emit_line(&format!("    {line}")));
+            }
+            for line in
+                shape.entries[*position].first_line..=shape.entries[*position].last_line
+            {
+                if owner.insert(line, comp.field.as_str()).is_some() {
+                    return None;
+                }
+            }
+        }
+        nested.push(format!("{}}},\n", shape.entry_indent));
+        if nested_at.insert(first, nested).is_some() {
+            return None;
+        }
+    }
+    let mut expected: Vec<String> = Vec::new();
+    for number in base_first..=base_last {
+        if let Some(nested) = nested_at.get(&number) {
+            expected.extend(nested.iter().cloned());
+        }
+        if !owner.contains_key(&number) {
+            expected.push(base_lines.get(number - 1)?.to_string());
+        }
+    }
+    Some(expected)
+}
+
+/// Emit a component chunk block: `pub(super) struct` header, moved
+/// declarations with `pub(super)` visibility in base order, closer.
+/// Declaration lines come from the base struct with exact bytes
+/// (visibility spliced into content, terminators preserved); the
+/// header and closer end with `\n`. Shared by `apply` and `verify`.
+pub(crate) fn emit_chunk_block(
+    shape: &StructShape,
+    comp: &ComponentSpec,
+    struct_file: &Path,
+) -> Result<Vec<String>, Record> {
+    let index = shape.field_index();
+    let mut positions: Vec<usize> = Vec::new();
+    for field in &comp.fields {
+        let Some(position) = index.get(field.as_str()) else {
+            return Err(Record::plain(
+                "field_missing",
+                format!(
+                    "component `{}`: `{field}` has no struct declaration",
+                    comp.field
+                ),
+            ));
+        };
+        positions.push(*position);
+    }
+    positions.sort_unstable();
+    let mut block = vec![format!("pub(super) struct {} {{\n", comp.struct_name)];
+    for position in &positions {
+        for decl_line in adjust_vis(&shape.fields[*position], comp, struct_file)? {
+            block.push(emit_line(&decl_line));
+        }
+    }
+    block.push("}\n".to_string());
+    Ok(block)
+}
+
+/// A chunk use-run region's exact bytes: leading blank, sorted
+/// unique uses, trailing blank (all `\n`-terminated); an empty run
+/// is the single leading blank. Shared by forward (rebuilds the
+/// region) and `verify` (compares it exactly).
+pub(crate) fn chunk_run_text(uses_sorted_unique: &[String]) -> Vec<String> {
+    if uses_sorted_unique.is_empty() {
+        return vec!["\n".to_string()];
+    }
+    let mut out = vec!["\n".to_string()];
+    for line in uses_sorted_unique {
+        out.push(format!("{line}\n"));
+    }
+    out.push("\n".to_string());
+    out
 }
 
 /// What the diagnostic loop rewrites: fields (`apply`) or methods (`lift`).
@@ -1038,6 +1261,7 @@ impl<'a> Session<'a> {
             }
             let bytes = text.as_bytes();
             let map = LineMap::new(&text);
+            let lex = crate::lex::lex(&text);
             let mut inserts: Vec<(usize, &str)> = Vec::new();
             for (start, end, comp, name) in &deduped {
                 if start >= end || *end > bytes.len() || *start == 0 {
@@ -1073,6 +1297,24 @@ impl<'a> Session<'a> {
                         col,
                         format!(
                             "config `{}`: `{name}` is not a member access here",
+                            config.name
+                        ),
+                    ));
+                }
+                // The span and its member dot must be code (never
+                // string/comment bytes): defense in depth behind the
+                // compiler, which only emits spans at real code.
+                if !lex.is_code_range(*start, *end)
+                    || lex.class_at(*start - 1) != crate::lex::Class::Code
+                {
+                    let (line, col) = map.line_col(&text, *start);
+                    return Err(Record::site(
+                        "span_opaque",
+                        &rel,
+                        line,
+                        col,
+                        format!(
+                            "config `{}`: `{name}` span is not code here",
                             config.name
                         ),
                     ));
@@ -1172,23 +1414,34 @@ impl<'a> Session<'a> {
                 continue;
             };
             // The struct file's original imports name this ident exactly once.
+            // Candidates are single-line plain uses (found by the lexer,
+            // parsed by `syn`) binding the ident — the same rule `verify`
+            // recomputes with. Bare-name imports bind extern names and
+            // globs bind nothing provable: never candidates.
             let base = match self.original.get(&spec.target.file) {
                 Some(text) => text.clone(),
                 None => self.text(&spec.target.file).map_err(|error| {
                     Record::plain("io_error", format!("cannot reread struct: {error}"))
                 })?,
             };
+            let base_lex = crate::lex::lex(&base);
             let mut candidates = Vec::new();
-            for line in base.lines() {
-                let trimmed = line.trim();
-                if !(trimmed.starts_with("use ") || trimmed.starts_with("pub use ")) {
+            for line_no in 1..=base_lex.line_count() {
+                if !base_lex.line_opens_use(&base, line_no) {
                     continue;
                 }
-                if line
-                    .split(|char: char| !(char.is_alphanumeric() || char == '_'))
-                    .any(|word| word == ident)
-                {
-                    candidates.push(line.to_string());
+                let code = base_lex
+                    .code_bytes_on_line(&base, line_no)
+                    .unwrap_or_default();
+                let code_str = std::str::from_utf8(&code).unwrap_or("");
+                let Some(item) = parse_use_line(code_str) else {
+                    continue;
+                };
+                if matches!(item.tree, syn::UseTree::Name(_)) {
+                    continue;
+                }
+                if use_provides(&item).is_some_and(|provides| provides.contains(ident.as_str())) {
+                    candidates.push(code_str.trim().to_string());
                 }
             }
             if candidates.is_empty() {
@@ -1237,9 +1490,10 @@ impl<'a> Session<'a> {
         Ok(fixed)
     }
 
-    /// Insert a `use` line into the component chunk's use-run, keeping
-    /// byte-sorted order and a single blank before the struct. Returns
-    /// false when the line is already there.
+    /// Insert a `use` line into the component chunk's use-run,
+    /// rebuilding the run region (leading blank, sorted unique uses,
+    /// trailing blank) via the shared [`chunk_run_text`] `verify`
+    /// recomputes with. Returns false when the line is already there.
     fn insert_chunk_use(&mut self, comp: &ComponentSpec, use_line: &str) -> Result<bool, Record> {
         let text = self
             .text(&comp.owner_file)
@@ -1261,51 +1515,81 @@ impl<'a> Session<'a> {
                 format!("component `{}`: struct block not found", comp.field),
             ));
         };
-        let mut lines: Vec<String> = text.lines().map(str::to_string).collect();
-        // The use-run: contiguous `use` lines directly above the struct,
-        // past one separating blank.
-        let mut run_end = start - 1; // 1-based line above the struct
-        if lines
-            .get(run_end - 1)
-            .is_some_and(|line| line.trim().is_empty())
-        {
-            run_end -= 1;
+        let lex = crate::lex::lex(&text);
+        let mut lines: Vec<String> = text.split_inclusive('\n').map(str::to_string).collect();
+        // The run region above the struct: a separating blank (a use
+        // directly above the struct is malformed, never forward-made),
+        // contiguous `use` lines above it, and the leading blank.
+        if start < 2 {
+            return Err(Record::plain(
+                "use_anchor",
+                format!("component `{}`: struct on line 1 has no room above", comp.field),
+            ));
         }
-        let mut run_start = run_end + 1;
-        while run_start > 1 {
-            let trimmed = lines[run_start - 2].trim();
-            if trimmed.starts_with("use ") || trimmed.starts_with("pub use ") {
-                run_start -= 1;
-            } else {
-                break;
+        let below = start - 1;
+        if !lex.line_is_blank(below) && lex.line_opens_use(&text, below) {
+            return Err(Record::plain(
+                "use_anchor",
+                format!(
+                    "component `{}`: use-run lacks its separating blank",
+                    comp.field
+                ),
+            ));
+        }
+        // Region start: over the separating blank and use lines when
+        // present (empty region at the struct otherwise: owner content
+        // directly above means no run yet).
+        let mut region_start = start;
+        if lex.line_is_blank(below) {
+            let mut at = below;
+            while at > 1 && lex.line_opens_use(&text, at - 1) {
+                at -= 1;
+            }
+            region_start = at;
+            if at < below && at > 1 && lex.line_is_blank(at - 1) {
+                region_start = at - 1;
             }
         }
-        if lines[run_start - 1..run_end]
-            .iter()
-            .any(|line| line == use_line)
+        let region_end = start - 1;
+        if region_start < 1
+            || region_start - 1 > lines.len()
+            || region_end > lines.len()
+            || region_start - 1 > region_end
         {
+            return Err(Record::plain(
+                "use_anchor",
+                format!("component `{}`: use-run out of range", comp.field),
+            ));
+        }
+        // Current run uses (exact content, terminators stripped for
+        // the set comparison); every non-blank region line must open
+        // a `use`, or the region is malformed.
+        let mut current: BTreeSet<String> = BTreeSet::new();
+        for number in region_start..=region_end {
+            let line = &lines[number - 1];
+            let content = line.strip_suffix('\n').unwrap_or(line);
+            let content = content.strip_suffix('\r').unwrap_or(content);
+            if content.is_empty() {
+                continue;
+            }
+            if !lex.line_opens_use(&text, number) {
+                return Err(Record::plain(
+                    "use_anchor",
+                    format!(
+                        "component `{}`: non-use line inside the use-run",
+                        comp.field
+                    ),
+                ));
+            }
+            current.insert(content.to_string());
+        }
+        if current.contains(use_line) {
             return Ok(false);
         }
-        // 0-based, end-exclusive run bounds.
-        let run_lo = run_start - 1;
-        let mut run_hi = run_end;
-        let mut position = run_lo;
-        while position < run_hi && lines[position].as_str() < use_line {
-            position += 1;
-        }
-        lines.insert(position, use_line.to_string());
-        run_hi += 1;
-        // Exactly one blank above the run and one below it.
-        if run_lo > 0 && !lines[run_lo - 1].trim().is_empty() {
-            lines.insert(run_lo, String::new());
-            run_hi += 1;
-        }
-        if lines.get(run_hi).is_none_or(|line| !line.trim().is_empty()) {
-            lines.insert(run_hi, String::new());
-        }
-        let mut new_text = lines.join("\n");
-        new_text.push('\n');
-        self.write(&comp.owner_file, &new_text)
+        current.insert(use_line.to_string());
+        let rebuilt = chunk_run_text(&current.into_iter().collect::<Vec<_>>());
+        lines.splice(region_start - 1..region_end, rebuilt);
+        self.write(&comp.owner_file, &lines.concat())
             .map_err(|error| Record::plain("io_error", format!("cannot write owner: {error}")))?;
         Ok(true)
     }
@@ -1382,102 +1666,6 @@ fn apply_inverse(
     session.commit();
     report.count("components", selected.len() as u64);
     Ok(report)
-}
-
-/// True when `line` contains `segment` immediately followed by
-/// `name` (byte search, no allocation).
-fn contains_pattern(line: &[u8], segment: &[u8], name: &[u8]) -> bool {
-    if segment.len() + name.len() > line.len() {
-        return false;
-    }
-    line.windows(segment.len() + name.len())
-        .any(|window| window.starts_with(segment) && window[segment.len()..] == *name)
-}
-
-/// Byte-level: the line ends (modulo trailing whitespace) with a
-/// `.{comp}` needle after a same-line receiver. Returns the needle
-/// index. The caller checks code spans.
-fn trailing_comp(bytes: &[u8], eol: &[(Vec<u8>, &BTreeSet<&str>)]) -> Option<usize> {
-    let mut tail = bytes.len();
-    while tail > 0 && bytes[tail - 1].is_ascii_whitespace() {
-        tail -= 1;
-    }
-    for (index, (needle, _)) in eol.iter().enumerate() {
-        if tail < needle.len() {
-            continue;
-        }
-        let dot = tail - needle.len();
-        if bytes[dot..tail] == needle[..]
-            && bytes[..dot].iter().any(|byte| !byte.is_ascii_whitespace())
-        {
-            return Some(index);
-        }
-    }
-    None
-}
-
-/// Byte offset of a trailing needle already matched by
-/// [`trailing_comp`].
-fn trailing_dot(bytes: &[u8], needle: &[u8]) -> Option<usize> {
-    let mut tail = bytes.len();
-    while tail > 0 && bytes[tail - 1].is_ascii_whitespace() {
-        tail -= 1;
-    }
-    if tail < needle.len() {
-        return None;
-    }
-    let dot = tail - needle.len();
-    if bytes[dot..tail] == *needle {
-        Some(dot)
-    } else {
-        None
-    }
-}
-
-/// Mask-aware: the next line opens with `.{member}` (code dot,
-/// ident member with a boundary) for a member of `names`.
-fn next_opens_member(next: &str, names: &BTreeSet<&str>) -> bool {
-    use crate::edits::{classify_line, is_ident_char, leading_member, string_spans};
-    let (mask, block) = classify_line(next);
-    if block || string_spans(next).is_none() {
-        return false;
-    }
-    let Some(dot) = leading_member(next, &mask) else {
-        return false;
-    };
-    let bytes = next.as_bytes();
-    let mut end = dot + 1;
-    while end < bytes.len() && is_ident_char(bytes[end]) {
-        end += 1;
-    }
-    if end == dot + 1 || !bytes.get(end).is_none_or(|byte| !is_ident_char(*byte)) {
-        return false;
-    }
-    names.contains(&next[dot + 1..end])
-}
-
-/// Byte-level: the line opens with `.{member}` plus a boundary for
-/// a member of any table component (opaque-line check).
-fn opens_member(next: &str, table: &BTreeMap<&str, BTreeSet<&str>>) -> bool {
-    use crate::edits::is_ident_char;
-    let bytes = next.as_bytes();
-    let mut i = 0;
-    while i < bytes.len() && bytes[i].is_ascii_whitespace() {
-        i += 1;
-    }
-    if bytes.get(i) != Some(&b'.') {
-        return false;
-    }
-    let mut end = i + 1;
-    while end < bytes.len() && is_ident_char(bytes[end]) {
-        end += 1;
-    }
-    if end == i + 1 || !bytes.get(end).is_none_or(|byte| !is_ident_char(*byte)) {
-        return false;
-    }
-    table
-        .values()
-        .any(|names| names.contains(&next[i + 1..end]))
 }
 
 /// One pending component slot inside the replayed region: virtual
@@ -1622,8 +1810,8 @@ fn split_nested_entries(
     }
     let mut nested = vec![entry_text[0][colon + 1..].trim_start().to_string()];
     nested.extend(entry_text[1..entry_text.len() - 1].iter().cloned());
-    nested.push("}".to_string());
-    let joined = nested.join("\n");
+    nested.push("}\n".to_string());
+    let joined = nested.concat();
     let expr: syn::Expr =
         syn::parse_str(&joined).map_err(|error| err(format!("nested unparsable: {error}")))?;
     let syn::Expr::Struct(literal) = expr else {
@@ -1632,7 +1820,7 @@ fn split_nested_entries(
     if literal.rest.is_some() {
         return Err(err("nested rest `..` is not modelled".to_string()));
     }
-    let nested_lines: Vec<&str> = joined.lines().collect();
+    let nested_lines: Vec<&str> = joined.split_inclusive('\n').collect();
     let mut out: BTreeMap<String, Vec<String>> = BTreeMap::new();
     for field in &literal.fields {
         let syn::Member::Named(ident) = &field.member else {
@@ -1646,7 +1834,7 @@ fn split_nested_entries(
             return Err(err(format!("`{name}` nested twice")));
         }
         let (start, end) = crate::files::node_lines(field);
-        let first = crate::files::extend_up_over_attrs(&nested_lines, start.min(end));
+        let first = crate::files::item_first_line(&nested_lines, &field.attrs, start.min(end));
         if first < 2 || end > nested_lines.len() - 1 {
             return Err(err(format!("`{name}` spans outside the nested block")));
         }
@@ -1734,37 +1922,59 @@ impl<'a> Session<'a> {
             .map_err(|error| err(format!("cannot reread struct file: {error}")))?;
         let ref_text = read_text(&reference.join(&spec.target.file))
             .map_err(|error| err(format!("reference unreadable: {error}")))?;
-        let mut owned: Vec<String> = text.lines().map(str::to_string).collect();
-        let had_trailing = text.ends_with('\n');
-        for (stem, structs) in &stems {
+        let ref_lex = crate::lex::lex(&ref_text);
+        // Stem lines: real `use` openers (lexer) with the stem prefix
+        // on comment-free code, parsed by `syn`.
+        let stem_lines = |text: &str, lex: &crate::lex::Lexed, stem: &str| {
             let prefix = format!("use self::{stem}::");
-            let current_at: Vec<usize> = owned
-                .iter()
-                .enumerate()
-                .filter(|(_, line)| line.trim().starts_with(&prefix))
-                .map(|(index, _)| index)
-                .collect();
+            let mut out = Vec::new();
+            for line_no in 1..=lex.line_count() {
+                if !lex.line_opens_use(text, line_no) {
+                    continue;
+                }
+                let code = lex.code_bytes_on_line(text, line_no).unwrap_or_default();
+                let code_str = std::str::from_utf8(&code).unwrap_or("");
+                if code_str.trim_start().starts_with(&prefix) {
+                    out.push(line_no);
+                }
+            }
+            out
+        };
+        let mut owned: Vec<String> = text.split_inclusive('\n').map(str::to_string).collect();
+        for (stem, structs) in &stems {
+            // Re-scan the current lines per stem: earlier stems shift
+            // numbering when the reference set differs in size.
+            let current = owned.concat();
+            let current_lex = crate::lex::lex(&current);
+            let current_at = stem_lines(&current, &current_lex, stem);
             if current_at.len() != 1 {
                 return Err(err(format!(
                     "stem `{stem}`: want one import line, found {}",
                     current_at.len()
                 )));
             }
-            let Some(current_set) = parse_self_use(owned[current_at[0]].trim(), stem) else {
+            let code = current_lex
+                .code_bytes_on_line(&current, current_at[0])
+                .unwrap_or_default();
+            let code_str = std::str::from_utf8(&code).unwrap_or("");
+            let Some(current_set) = parse_self_use(code_str, stem) else {
                 return Err(err(format!("stem `{stem}`: import not modelled")));
             };
-            let ref_lines: Vec<&str> = ref_text
-                .lines()
-                .filter(|line| line.trim().starts_with(&prefix))
-                .collect();
             let mut ref_set = BTreeSet::new();
-            for line in &ref_lines {
-                match parse_self_use(line.trim(), stem) {
+            let mut ref_lines = Vec::new();
+            for line_no in stem_lines(&ref_text, &ref_lex, stem) {
+                let code = ref_lex
+                    .code_bytes_on_line(&ref_text, line_no)
+                    .unwrap_or_default();
+                let code_str = std::str::from_utf8(&code).unwrap_or("");
+                match parse_self_use(code_str, stem) {
                     Some(set) => ref_set.extend(set),
                     None => {
                         return Err(err(format!("stem `{stem}`: reference import not modelled")));
                     }
                 }
+                let (start, end) = ref_lex.line_range(line_no).unwrap_or((0, 0));
+                ref_lines.push(ref_text[start..end.min(ref_text.len())].to_string());
             }
             let mut want = ref_set.clone();
             want.extend(structs.iter().cloned());
@@ -1773,16 +1983,18 @@ impl<'a> Session<'a> {
                     "stem `{stem}`: import set is not forward output"
                 )));
             }
-            owned.remove(current_at[0]);
-            for (at, line) in (current_at[0]..).zip(ref_lines.iter()) {
-                owned.insert(at, (*line).to_string());
+            // Restore the reference lines' exact bytes (or absence).
+            if current_at[0] < 1 || current_at[0] > owned.len() {
+                return Err(err(format!("stem `{stem}`: import line out of range")));
+            }
+            let mut at = current_at[0] - 1;
+            owned.remove(at);
+            for line in &ref_lines {
+                owned.insert(at, line.clone());
+                at += 1;
             }
         }
-        let mut new_text = owned.join("\n");
-        if had_trailing {
-            new_text.push('\n');
-        }
-        self.write(&spec.target.file, &new_text)
+        self.write(&spec.target.file, &owned.concat())
             .map_err(|error| err(format!("cannot write struct file: {error}")))?;
         Ok(())
     }
@@ -1819,53 +2031,54 @@ impl<'a> Session<'a> {
         let Some((start, end)) = found else {
             return Err(inverse_err("component struct not found".to_string()));
         };
-        let mut lines: Vec<String> = text.lines().map(str::to_string).collect();
+        let lex = crate::lex::lex(&text);
+        let mut lines: Vec<String> = text.split_inclusive('\n').map(str::to_string).collect();
         // The chunk is the struct block plus, above it, an optional
-        // blank-separated use-run, plus the leading blank.
+        // blank-separated use-run, plus the leading blank. Blanks and
+        // use-openers come from the lexer.
         let mut top = start;
-        if lines
-            .get(top - 2)
-            .is_some_and(|line| line.trim().is_empty())
-        {
+        if start > 1 && lex.line_is_blank(start - 1) {
             top -= 1;
             let mut run = 0;
-            while top > 1 {
-                let trimmed = lines[top - 2].trim();
-                if trimmed.starts_with("use ") || trimmed.starts_with("pub use ") {
-                    run += 1;
-                    top -= 1;
-                } else {
-                    break;
-                }
+            while top > 1 && lex.line_opens_use(&text, top - 1) {
+                run += 1;
+                top -= 1;
             }
             if run > 0 {
                 // Each use must match a struct-file use (else the chunk
-                // was hand-edited).
+                // was hand-edited). Compared trimmed of comments and
+                // terminators: the run is removed wholesale below.
                 let struct_text = self
                     .text(&spec.target.file)
                     .map_err(|error| inverse_err(format!("cannot reread struct file: {error}")))?;
-                let struct_uses: BTreeSet<&str> = struct_text
-                    .lines()
-                    .filter(|line| {
-                        let trimmed = line.trim();
-                        trimmed.starts_with("use ") || trimmed.starts_with("pub use ")
-                    })
-                    .collect();
-                for line in &lines[top..top + run] {
-                    let adapted_back = unadapt_use_for_child(line);
-                    if !struct_uses.contains(line.as_str())
-                        && adapted_back.is_none_or(|back| !struct_uses.contains(back.as_str()))
+                let struct_lex = crate::lex::lex(&struct_text);
+                let mut struct_uses: BTreeSet<String> = BTreeSet::new();
+                for line_no in 1..=struct_lex.line_count() {
+                    if !struct_lex.line_opens_use(&struct_text, line_no) {
+                        continue;
+                    }
+                    let code = struct_lex
+                        .code_bytes_on_line(&struct_text, line_no)
+                        .unwrap_or_default();
+                    let code_str = std::str::from_utf8(&code).unwrap_or("");
+                    struct_uses.insert(code_str.trim().to_string());
+                }
+                for number in top..top + run {
+                    let code = lex
+                        .code_bytes_on_line(&text, number)
+                        .unwrap_or_default();
+                    let trimmed =
+                        std::str::from_utf8(&code).unwrap_or("").trim().to_string();
+                    let adapted_back = unadapt_use_for_child(&trimmed);
+                    if !struct_uses.contains(&trimmed)
+                        && adapted_back.is_none_or(|back| !struct_uses.contains(&back))
                     {
                         return Err(inverse_err(format!(
-                            "chunk use `{}` matches no struct-file use",
-                            line.trim()
+                            "chunk use `{trimmed}` matches no struct-file use"
                         )));
                     }
                 }
-                if lines
-                    .get(top - 2)
-                    .is_some_and(|line| line.trim().is_empty())
-                {
+                if top > 1 && lex.line_is_blank(top - 1) {
                     top -= 1;
                 } else {
                     return Err(inverse_err("chunk lacks its leading blank".to_string()));
@@ -1877,10 +2090,15 @@ impl<'a> Session<'a> {
         // Chunks stack in order; only this chunk (leading blank plus
         // the block, with its use-run) is removed, which restores bytes
         // regardless of neighbours.
+        if start < 1 || end > lines.len() || top < 1 || top > start {
+            return Err(inverse_err("chunk span out of range".to_string()));
+        }
         let block: Vec<String> = lines[start - 1..end].to_vec();
         lines.drain(top - 1..end);
-        let mut new_text = lines.join("\n");
-        new_text.push('\n');
+        let mut new_text = lines.concat();
+        if !new_text.ends_with('\n') {
+            new_text.push('\n');
+        }
         self.write(&comp.owner_file, &new_text)
             .map_err(|error| inverse_err(format!("cannot write owner: {error}")))?;
         Ok(block)
@@ -1912,7 +2130,7 @@ impl<'a> Session<'a> {
         if block.len() < 3 {
             return Err(inverse_err("component block too short".to_string()));
         }
-        let block_text = block.join("\n");
+        let block_text = block.concat();
         let item: syn::ItemStruct = syn::parse_str(&block_text)
             .map_err(|error| inverse_err(format!("block unparsable: {error}")))?;
         if item.ident != comp.struct_name {
@@ -1921,7 +2139,7 @@ impl<'a> Session<'a> {
         let syn::Fields::Named(named) = &item.fields else {
             return Err(inverse_err("block is not a braced struct".to_string()));
         };
-        let block_lines: Vec<&str> = block_text.lines().collect();
+        let block_lines: Vec<&str> = block_text.split_inclusive('\n').collect();
         let ref_index: BTreeMap<&str, &crate::shape::FieldShape> = ref_shape
             .fields
             .iter()
@@ -1938,7 +2156,8 @@ impl<'a> Session<'a> {
                 return Err(inverse_err(format!("`{name}` is not a reference field")));
             };
             let (first, last) = node_lines(field);
-            let first = extend_up(&block_lines, first.min(last));
+            let first =
+                crate::files::item_first_line(&block_lines, &field.attrs, first.min(last));
             let decl: Vec<String> = block_lines[first - 1..last.min(block_lines.len())]
                 .iter()
                 .map(ToString::to_string)
@@ -1977,9 +2196,10 @@ impl<'a> Session<'a> {
         }
         // Replay the reference interior: restored runs at moved
         // spans, pending slots carried, keeps validated byte-wise.
+        // Terminator-inclusive lines: the replay is byte-exact.
         let ref_text = read_text(&reference.join(&spec.target.file))
             .map_err(|error| inverse_err(format!("reference unreadable: {error}")))?;
-        let ref_lines: Vec<&str> = ref_text.lines().collect();
+        let ref_lines: Vec<&str> = ref_text.split_inclusive('\n').collect();
         let (ref_open, ref_close) = ref_shape.struct_lines;
         if ref_open < 1 || ref_close <= ref_open || ref_close > ref_lines.len() + 1 {
             return Err(inverse_err("reference struct span odd".to_string()));
@@ -2006,8 +2226,7 @@ impl<'a> Session<'a> {
         let text = self
             .text(&spec.target.file)
             .map_err(|error| inverse_err(format!("cannot reread struct: {error}")))?;
-        let had_trailing = text.ends_with('\n');
-        let lines: Vec<String> = text.lines().map(str::to_string).collect();
+        let lines: Vec<String> = text.split_inclusive('\n').map(str::to_string).collect();
         let (cur_open, cur_close) = shape.struct_lines;
         if cur_open < 1 || cur_close <= cur_open || cur_close > lines.len() + 1 {
             return Err(inverse_err("current struct span odd".to_string()));
@@ -2055,7 +2274,7 @@ impl<'a> Session<'a> {
                 )));
             }
             let expect = format!(
-                "{}{}: {},",
+                "{}{}: {},\n",
                 ref_shape.field_indent, other.field, other.struct_name
             );
             slots.insert(
@@ -2082,11 +2301,7 @@ impl<'a> Session<'a> {
         )?;
         let mut owned = lines;
         owned.splice(cur_open..cur_close - 1, rebuilt);
-        let mut new_text = owned.join("\n");
-        if had_trailing {
-            new_text.push('\n');
-        }
-        self.write(&spec.target.file, &new_text)
+        self.write(&spec.target.file, &owned.concat())
             .map_err(|error| inverse_err(format!("cannot write struct: {error}")))?;
         Ok(())
     }
@@ -2142,7 +2357,7 @@ impl<'a> Session<'a> {
         // Replay the reference literal interior like the struct.
         let ref_text = read_text(&reference.join(&spec.target.file))
             .map_err(|error| inverse_err(format!("reference unreadable: {error}")))?;
-        let ref_lines: Vec<&str> = ref_text.lines().collect();
+        let ref_lines: Vec<&str> = ref_text.split_inclusive('\n').collect();
         let (ref_open, ref_close) = ref_shape.literal_lines;
         if ref_open < 1 || ref_close <= ref_open || ref_close > ref_lines.len() + 1 {
             return Err(inverse_err("reference literal span odd".to_string()));
@@ -2154,8 +2369,7 @@ impl<'a> Session<'a> {
         let text = self
             .text(&spec.target.file)
             .map_err(|error| inverse_err(format!("cannot reread struct: {error}")))?;
-        let had_trailing = text.ends_with('\n');
-        let lines: Vec<String> = text.lines().map(str::to_string).collect();
+        let lines: Vec<String> = text.split_inclusive('\n').map(str::to_string).collect();
         let (cur_open, cur_close) = shape.literal_lines;
         if cur_open < 1 || cur_close <= cur_open || cur_close > lines.len() + 1 {
             return Err(inverse_err("current literal span odd".to_string()));
@@ -2207,8 +2421,8 @@ impl<'a> Session<'a> {
                 PendingSlot {
                     plast: first.last_line,
                     span_len: slot_entry.last_line - slot_entry.first_line + 1,
-                    first_text: format!("{}{}: {} {{", indent, other.field, other.struct_name),
-                    last_text: format!("{indent}}},"),
+                    first_text: format!("{}{}: {} {{\n", indent, other.field, other.struct_name),
+                    last_text: format!("{indent}}},\n"),
                 },
             );
         }
@@ -2226,11 +2440,7 @@ impl<'a> Session<'a> {
         )?;
         let mut owned = lines;
         owned.splice(cur_open..cur_close - 1, rebuilt);
-        let mut new_text = owned.join("\n");
-        if had_trailing {
-            new_text.push('\n');
-        }
-        self.write(&spec.target.file, &new_text)
+        self.write(&spec.target.file, &owned.concat())
             .map_err(|error| inverse_err(format!("cannot write struct: {error}")))?;
         Ok(())
     }
@@ -2250,29 +2460,27 @@ impl<'a> Session<'a> {
 
     /// Strip `.component` segments for an explicit table (fields or
     /// methods), reversing `update` guard rows. Shared with `lift`.
+    /// Token-grounded: code `.comp.name` sequences, split chains
+    /// (trailing code `.{comp}` with the member on the next line),
+    /// and update-row string interiors. Comments pass through
+    /// untouched (forward never writes them); anything else keeps its
+    /// bytes. The caller byte-compares against the base.
     pub(crate) fn strip_segments_table(
         &mut self,
         table: &BTreeMap<&str, BTreeSet<&str>>,
         updates: &BTreeSet<(PathBuf, usize)>,
     ) -> Result<(), Record> {
-        use crate::edits::classify_line;
         use crate::files::rust_files;
-        // Precomputed `.comp.` segments and member names: this loop
-        // runs over every line of the tree.
-        let segments: Vec<(Vec<u8>, Vec<&[u8]>)> = table
+        // Owned needles: (comp, `.comp.` bytes, member names, `.comp` bytes).
+        let needles: Vec<(String, Vec<u8>, Vec<Vec<u8>>)> = table
             .iter()
             .map(|(comp, names)| {
                 (
+                    (*comp).to_string(),
                     format!(".{comp}.").into_bytes(),
-                    names.iter().map(|name| name.as_bytes()).collect(),
+                    names.iter().map(|name| name.as_bytes().to_vec()).collect(),
                 )
             })
-            .collect();
-        // Trailing `.comp` needles for the split-chain shape (the
-        // member continues on the next line).
-        let eol: Vec<(Vec<u8>, &BTreeSet<&str>)> = table
-            .iter()
-            .map(|(comp, names)| (format!(".{comp}").into_bytes(), names))
             .collect();
         for rel in rust_files(self.tree)
             .map_err(|error| Record::plain("io_error", format!("cannot walk tree: {error}")))?
@@ -2280,135 +2488,9 @@ impl<'a> Session<'a> {
             let text = self.text(&rel).map_err(|error| {
                 Record::plain("io_error", format!("cannot reread file: {error}"))
             })?;
-            let had_trailing = text.ends_with('\n');
-            let mut changed = false;
-            let mut out_lines = Vec::new();
-            let all_lines: Vec<&str> = text.lines().collect();
-            for (number, line) in all_lines.iter().enumerate() {
-                let line_no = number + 1;
-                let line: &str = line;
-                let (mask, block) = classify_line(line);
-                let bytes = line.as_bytes();
-                if block {
-                    // Opaque lines must not carry a pattern.
-                    for (segment, names) in &segments {
-                        for name in names {
-                            if contains_pattern(bytes, segment, name) {
-                                return Err(Record::site(
-                                    "inverse_opaque",
-                                    &rel,
-                                    line_no,
-                                    1,
-                                    format!(
-                                        "block comment line carries `.{}.{}`",
-                                        String::from_utf8_lossy(&segment[1..segment.len() - 1]),
-                                        String::from_utf8_lossy(name)
-                                    ),
-                                ));
-                            }
-                        }
-                    }
-                    if trailing_comp(bytes, &eol).is_some()
-                        && let Some(next) = all_lines.get(number + 1)
-                        && opens_member(next, table)
-                    {
-                        return Err(Record::site(
-                            "inverse_opaque",
-                            &rel,
-                            line_no,
-                            1,
-                            "block comment line ends with `.component`".to_string(),
-                        ));
-                    }
-                    out_lines.push(line.to_string());
-                    continue;
-                }
-                let in_update_row = updates.contains(&(rel.clone(), line_no));
-                let spans = crate::edits::string_spans(line).unwrap_or_default();
-                // Split chain: trailing code `.{comp}` whose member
-                // continues on the next line. Code only: forward
-                // never splits a path inside a string across lines.
-                let mut end = bytes.len();
-                if let Some(index) = trailing_comp(bytes, &eol)
-                    && let Some(next) = all_lines.get(number + 1)
-                    && let Some(dot) = trailing_dot(bytes, &eol[index].0)
-                    && (dot..dot + eol[index].0.len()).all(|at| mask[at])
-                    && next_opens_member(next, eol[index].1)
-                {
-                    end = dot;
-                    changed = true;
-                }
-                let mut out: Vec<u8> = Vec::with_capacity(bytes.len());
-                let mut i = 0;
-                let mut stripped_here = 0u32;
-                while i < end {
-                    let code = mask[i];
-                    let mut done = false;
-                    // In code, or in strings of update rows, strip one
-                    // `.comp` before a moved `.name`.
-                    let in_string = spans.iter().any(|(start, end)| i >= *start && i < *end);
-                    let eligible = code || (in_update_row && in_string);
-                    if eligible && bytes[i] == b'.' {
-                        for (segment, names) in &segments {
-                            if bytes[i..].starts_with(segment) {
-                                for name in names {
-                                    if bytes[i + segment.len()..].starts_with(name)
-                                        && bytes
-                                            .get(i + segment.len() + name.len())
-                                            .is_none_or(|byte| !crate::edits::is_ident_char(*byte))
-                                    {
-                                        out.push(b'.');
-                                        i += segment.len();
-                                        stripped_here += 1;
-                                        changed = true;
-                                        done = true;
-                                        break;
-                                    }
-                                }
-                            }
-                            if done {
-                                break;
-                            }
-                        }
-                    }
-                    if !done {
-                        out.push(bytes[i]);
-                        i += 1;
-                    }
-                }
-                if in_update_row && stripped_here == 0 {
-                    // The forward update must be visible here.
-                    let still_forward = segments.iter().any(|(segment, names)| {
-                        names
-                            .iter()
-                            .any(|name| contains_pattern(bytes, segment, name))
-                    });
-                    if still_forward {
-                        return Err(Record::site(
-                            "inverse_guard",
-                            &rel,
-                            line_no,
-                            1,
-                            "guard update present but not reversible here".to_string(),
-                        ));
-                    }
-                }
-                out_lines.push(String::from_utf8(out).map_err(|_| {
-                    Record::site(
-                        "inverse_shape",
-                        &rel,
-                        line_no,
-                        1,
-                        "stripping broke UTF-8".to_string(),
-                    )
-                })?);
-            }
-            if changed {
-                let mut new_text = out_lines.join("\n");
-                if had_trailing {
-                    new_text.push('\n');
-                }
-                self.write(&rel, &new_text).map_err(|error| {
+            let stripped = strip_segments_text(&text, &needles, &rel, updates)?;
+            if stripped != text {
+                self.write(&rel, &stripped).map_err(|error| {
                     Record::plain("io_error", format!("cannot write file: {error}"))
                 })?;
             }
@@ -2417,82 +2499,448 @@ impl<'a> Session<'a> {
     }
 }
 
-/// Extend upward over attrs/docs within a small line slice.
-fn extend_up(lines: &[&str], line: usize) -> usize {
-    crate::files::extend_up_over_attrs(lines, line)
+/// One `.comp` needle set for [`strip_segments_text`]: the component
+/// name, its `.comp.` segment bytes, and its member-name byte strings.
+type StripNeedles = (String, Vec<u8>, Vec<Vec<u8>>);
+
+/// Strip `.component` segments from one file's text (pure half of
+/// `strip_segments_table`, unit-tested below). Removal spans are byte
+/// splices; every other byte is preserved exactly.
+fn strip_segments_text(
+    text: &str,
+    needles: &[StripNeedles],
+    rel: &Path,
+    updates: &BTreeSet<(PathBuf, usize)>,
+) -> Result<String, Record> {
+    use rustc_lexer::TokenKind;
+    let lexed = crate::lex::lex(text);
+    let bytes = text.as_bytes();
+    let tokens = lexed.tokens();
+    // Update-row literal token ranges (literals starting on update lines).
+    let mut update_toks: Vec<(usize, usize, usize)> = Vec::new();
+    for (start, end) in lexed.string_ranges() {
+        let row = lexed.line_of(start);
+        if updates.contains(&(rel.to_path_buf(), row)) {
+            update_toks.push((start, end, row));
+        }
+    }
+    // Removal spans (absolute), applied right to left.
+    let mut removals: Vec<(usize, usize)> = Vec::new();
+    // Per-update-row strip counts (for the `inverse_guard` check).
+    let mut row_stripped: BTreeMap<usize, u32> = BTreeMap::new();
+    // 1. Code-token sequences: Dot comp Dot name, all adjacent.
+    let mut index = 0;
+    while index < tokens.len() {
+        if let Some(span) = strip_match_at(tokens, bytes, index, needles) {
+            removals.push(span);
+            index += 4;
+        } else {
+            index += 1;
+        }
+    }
+    // 2. Update-row string interiors: byte scan bounded to interiors.
+    for (start, end, row) in &update_toks {
+        let token = &text[*start..*end];
+        let Some((inner_start, inner_end)) = crate::edits::token_interior(token) else {
+            continue;
+        };
+        let base = start + inner_start;
+        let stop = start + inner_end;
+        let mut i = base;
+        while i < stop {
+            if bytes[i] != b'.' {
+                i += 1;
+                continue;
+            }
+            let mut done = false;
+            for (_, segment, names) in needles {
+                if !bytes[i..stop].starts_with(segment) {
+                    continue;
+                }
+                for name in names {
+                    if bytes[i + segment.len()..stop].starts_with(name)
+                        && bytes
+                            .get(i + segment.len() + name.len())
+                            .is_none_or(|byte| !crate::edits::is_ident_char(*byte))
+                    {
+                        // Drop `comp.`, keep the dot and the name.
+                        removals.push((i + 1, i + segment.len()));
+                        *row_stripped.entry(*row).or_insert(0) += 1;
+                        i += segment.len();
+                        done = true;
+                        break;
+                    }
+                }
+                if done {
+                    break;
+                }
+            }
+            if !done {
+                i += 1;
+            }
+        }
+    }
+    // 3. Split chains: trailing code `.{comp}` with the member
+    // opening the next line. Forward never emits this shape; it is
+    // handled so hand-split inputs invert instead of corrupting.
+    for line_no in 1..=lexed.line_count() {
+        let Some((line_start, line_end)) = lexed.line_range(line_no) else {
+            continue;
+        };
+        // Content end: before the terminator (`\r\n` or `\n`), which
+        // the removal preserves.
+        let mut content_end = line_end;
+        if content_end > line_start && bytes[content_end - 1] == b'\n' {
+            content_end -= 1;
+            if content_end > line_start && bytes[content_end - 1] == b'\r' {
+                content_end -= 1;
+            }
+        }
+        // Last two significant tokens: Dot + comp, adjacent, with
+        // whitespace only after, and non-whitespace before.
+        let on_line = lexed.tokens_on_line(line_no);
+        let significant: Vec<usize> = on_line
+            .into_iter()
+            .filter(|at| {
+                !matches!(tokens[*at].kind, TokenKind::Whitespace) && tokens[*at].start < content_end
+            })
+            .collect();
+        if significant.len() < 3 {
+            continue;
+        }
+        let (dot_at, comp_at) = (
+            significant[significant.len() - 2],
+            significant[significant.len() - 1],
+        );
+        let (dot, comp_tok) = (&tokens[dot_at], &tokens[comp_at]);
+        if dot.kind != TokenKind::Dot
+            || comp_tok.kind != TokenKind::Ident
+            || comp_tok.start != dot.end
+            || !bytes[comp_tok.end..content_end]
+                .iter()
+                .all(|byte| byte.is_ascii_whitespace())
+        {
+            continue;
+        }
+        let Ok(comp) = std::str::from_utf8(&bytes[comp_tok.start..comp_tok.end]) else {
+            continue;
+        };
+        let Some(needle) = needles.iter().find(|(name, _, _)| name == comp) else {
+            continue;
+        };
+        // Next line opens with Dot + member of this component.
+        let Some((next_start, next_end)) = lexed.line_range(line_no + 1) else {
+            continue;
+        };
+        let mut next_sig = lexed
+            .tokens_on_line(line_no + 1)
+            .into_iter()
+            .filter(|at| {
+                !matches!(tokens[*at].kind, TokenKind::Whitespace)
+                    && tokens[*at].start >= next_start
+                    && tokens[*at].start < next_end
+            });
+        let (Some(first), Some(second)) = (next_sig.next(), next_sig.next()) else {
+            continue;
+        };
+        let (next_dot, member) = (&tokens[first], &tokens[second]);
+        if next_dot.kind != TokenKind::Dot
+            || member.kind != TokenKind::Ident
+            || member.start != next_dot.end
+            || !needle
+                .2
+                .iter()
+                .any(|name| &bytes[member.start..member.end] == name.as_slice())
+            || bytes
+                .get(member.end)
+                .is_some_and(|byte| crate::edits::is_ident_char(*byte))
+        {
+            continue;
+        }
+        removals.push((dot.start, content_end));
+    }
+    // 4. Update rows whose forward form is present but not strippable
+    // refuse loudly (a boundary-aware search: `.comp.nameX` is
+    // innocent, not a forward update).
+    for (start, end, row) in &update_toks {
+        if row_stripped.get(row).copied().unwrap_or(0) > 0 {
+            continue;
+        }
+        let token = &text[*start..*end];
+        let Some((inner_start, inner_end)) = crate::edits::token_interior(token) else {
+            continue;
+        };
+        let interior = &token.as_bytes()[inner_start..inner_end];
+        let still_forward = needles.iter().any(|(_, segment, names)| {
+            names.iter().any(|name| {
+                let want = segment.len() + name.len();
+                interior.len() >= want
+                    && (0..=interior.len() - want).any(|at| {
+                        interior[at] == b'.'
+                            && interior[at..].starts_with(segment)
+                            && interior[at + segment.len()..].starts_with(name)
+                            && interior
+                                .get(at + want)
+                                .is_none_or(|byte| !crate::edits::is_ident_char(*byte))
+                    })
+            })
+        });
+        if still_forward {
+            return Err(Record::site(
+                "inverse_guard",
+                rel,
+                *row,
+                1,
+                "guard update present but not reversible here".to_string(),
+            ));
+        }
+    }
+    // Apply right to left; overlaps fail closed (never produced above).
+    removals.sort_by_key(|(start, _)| std::cmp::Reverse(*start));
+    let mut out = bytes.to_vec();
+    let mut floor = out.len();
+    for (start, end) in &removals {
+        if start > end || *end > floor || *end > out.len() {
+            return Err(Record::site(
+                "inverse_shape",
+                rel,
+                1,
+                1,
+                "strip spans misaligned; refusing".to_string(),
+            ));
+        }
+        floor = *start;
+        out.splice(start..end, []);
+    }
+    String::from_utf8(out).map_err(|_| {
+        Record::site(
+            "inverse_shape",
+            rel,
+            1,
+            1,
+            "stripping broke UTF-8".to_string(),
+        )
+    })
+}
+
+/// Match a code `.comp.name` strip at token `index` (Dot): the
+/// removal span (`comp.` bytes) on success. All four tokens must be
+/// adjacent code; the name must belong to the component with a word
+/// boundary after.
+fn strip_match_at(
+    tokens: &[crate::lex::LexToken],
+    bytes: &[u8],
+    index: usize,
+    needles: &[StripNeedles],
+) -> Option<(usize, usize)> {
+    use rustc_lexer::TokenKind;
+    let dot1 = tokens.get(index)?;
+    if dot1.kind != TokenKind::Dot {
+        return None;
+    }
+    let comp_tok = tokens.get(index + 1)?;
+    if comp_tok.kind != TokenKind::Ident || comp_tok.start != dot1.end {
+        return None;
+    }
+    let comp = std::str::from_utf8(&bytes[comp_tok.start..comp_tok.end]).ok()?;
+    let needle = needles.iter().find(|(name, _, _)| name == comp)?;
+    let dot2 = tokens.get(index + 2)?;
+    if dot2.kind != TokenKind::Dot || dot2.start != comp_tok.end {
+        return None;
+    }
+    let name_tok = tokens.get(index + 3)?;
+    if name_tok.kind != TokenKind::Ident || name_tok.start != dot2.end {
+        return None;
+    }
+    if !needle
+        .2
+        .iter()
+        .any(|name| &bytes[name_tok.start..name_tok.end] == name.as_slice())
+    {
+        return None;
+    }
+    if bytes
+        .get(name_tok.end)
+        .is_some_and(|byte| crate::edits::is_ident_char(*byte))
+    {
+        return None;
+    }
+    Some((comp_tok.start, dot2.end))
 }
 
 /// Mask a current-tree declaration's visibility with `\0` for
-/// comparison. Current declarations carry exactly `pub(super)` before
-/// the field name (comments mentioning it do not count).
+/// comparison. Current declarations carry exactly one `pub(super)`
+/// before the field name as code tokens (comments or strings
+/// mentioning it do not count); the first match wins.
 fn mask_vis(decl: &[String], name: &str) -> Option<Vec<String>> {
-    let mut owned = decl.to_vec();
-    for line in owned.iter_mut().rev() {
-        let mut from = 0;
-        while let Some(found) = line[from..].find("pub(super)") {
-            let at = from + found;
-            let after = line[at + "pub(super)".len()..].trim_start();
-            if after.strip_prefix(name).is_some_and(|rest| {
-                rest.chars()
-                    .next()
-                    .is_none_or(|char| !(char.is_alphanumeric() || char == '_'))
-            }) {
-                line.replace_range(at..at + "pub(super)".len(), "\0");
-                return Some(owned);
-            }
-            from = at + 1;
+    use rustc_lexer::TokenKind;
+    let text = decl.concat();
+    let lex = crate::lex::lex(&text);
+    let bytes = text.as_bytes();
+    let tokens = lex.tokens();
+    // First `pub ( super )` code-token run immediately (past
+    // whitespace) followed by the field-name ident with a boundary.
+    // Comment/string mentions never match (opaque, not code).
+    let mut hit = None;
+    for (index, run) in tokens.windows(4).enumerate() {
+        let is_pub = run[0].kind == TokenKind::Ident
+            && matches!(&bytes[run[0].start..run[0].end], b"pub")
+            && run[1].kind == TokenKind::OpenParen
+            && run[2].kind == TokenKind::Ident
+            && matches!(&bytes[run[2].start..run[2].end], b"super")
+            && run[3].kind == TokenKind::CloseParen;
+        if !is_pub {
+            continue;
         }
+        // Next code token past whitespace must be the name.
+        let mut probe = index + 4;
+        while tokens.get(probe).is_some_and(|token| {
+            matches!(token.kind, TokenKind::Whitespace)
+        }) {
+            probe += 1;
+        }
+        if let Some(next) = tokens.get(probe)
+            && next.kind == TokenKind::Ident
+            && &bytes[next.start..next.end] == name.as_bytes()
+            && bytes
+                .get(next.end)
+                .is_none_or(|byte| !crate::edits::is_ident_char(*byte))
+        {
+            hit = Some((run[0].start, run[3].end));
+            break;
+        }
+    }
+    let (start, end) = hit?;
+    // Map the absolute span back onto decl lines (same concatenation).
+    let mut owned = decl.to_vec();
+    let mut offset = 0;
+    for line in owned.iter_mut() {
+        let line_end = offset + line.len();
+        if start >= offset && end <= line_end {
+            line.replace_range(start - offset..end - offset, "\0");
+            return Some(owned);
+        }
+        offset = line_end;
     }
     None
 }
 
 /// Parse a `use self::<stem>::X;` or `use self::<stem>::{A, B};`
-/// line into its struct set. `None` for any other shape.
-pub(crate) fn parse_self_use(line: &str, stem: &str) -> Option<BTreeSet<String>> {
-    let prefix = format!("use self::{stem}::");
-    let rest = line.strip_prefix(&prefix)?;
-    let rest = rest.strip_suffix(';')?;
-    if rest.is_empty() {
+/// line (comment-free code bytes, single line) into its struct set,
+/// via `syn`. `None` for any other shape (renames, globs, nesting,
+/// restricted visibility, multi-line items).
+pub(crate) fn parse_self_use(code: &str, stem: &str) -> Option<BTreeSet<String>> {
+    let item: syn::ItemUse = syn::parse_str(code.trim()).ok()?;
+    if !matches!(item.vis, syn::Visibility::Inherited) {
+        return None;
+    }
+    let syn::UseTree::Path(first) = &item.tree else {
+        return None;
+    };
+    if first.ident != "self" {
+        return None;
+    }
+    let syn::UseTree::Path(second) = first.tree.as_ref() else {
+        return None;
+    };
+    if second.ident != stem {
         return None;
     }
     let mut set = BTreeSet::new();
-    if let Some(inner) = rest
-        .strip_prefix('{')
-        .and_then(|rest| rest.strip_suffix('}'))
-    {
-        for part in inner.split(',') {
-            let name = part.trim();
-            if name.is_empty()
-                || !name
-                    .chars()
-                    .all(|char| char.is_alphanumeric() || char == '_')
-            {
-                return None;
+    match second.tree.as_ref() {
+        syn::UseTree::Name(name) => {
+            set.insert(name.ident.to_string());
+        }
+        syn::UseTree::Group(group) => {
+            for item in &group.items {
+                let syn::UseTree::Name(name) = item else {
+                    return None;
+                };
+                set.insert(name.ident.to_string());
             }
-            set.insert(name.to_string());
         }
-    } else {
-        if !rest
-            .chars()
-            .all(|char| char.is_alphanumeric() || char == '_')
-        {
-            return None;
-        }
-        set.insert(rest.to_string());
+        _ => return None,
     }
     if set.is_empty() { None } else { Some(set) }
+}
+
+/// Parse one physical line's comment-free code bytes as a plain
+/// `use`/`pub use` item. Multi-line items never match (callers split
+/// lines first); restricted visibility never matches.
+pub(crate) fn parse_use_line(code: &str) -> Option<syn::ItemUse> {
+    let item: syn::ItemUse = syn::parse_str(code.trim()).ok()?;
+    match &item.vis {
+        syn::Visibility::Inherited | syn::Visibility::Public(_) => Some(item),
+        _ => None,
+    }
+}
+
+/// Top-level names a `use` item binds. `None` when the set is
+/// unknowable (a glob anywhere): callers fail closed.
+pub(crate) fn use_provides(item: &syn::ItemUse) -> Option<BTreeSet<String>> {
+    let mut out = BTreeSet::new();
+    provides_tree(&item.tree, &mut out)?;
+    Some(out)
+}
+
+/// Walk one use tree into `out`; `None` on globs.
+fn provides_tree(tree: &syn::UseTree, out: &mut BTreeSet<String>) -> Option<()> {
+    match tree {
+        syn::UseTree::Path(path) => provides_tree(&path.tree, out),
+        syn::UseTree::Name(name) => {
+            out.insert(name.ident.to_string());
+            Some(())
+        }
+        syn::UseTree::Rename(rename) => {
+            out.insert(rename.rename.to_string());
+            Some(())
+        }
+        syn::UseTree::Glob(_) => None,
+        syn::UseTree::Group(group) => {
+            for item in &group.items {
+                provides_tree(item, out)?;
+            }
+            Some(())
+        }
+    }
 }
 
 /// Reverse [`adapt_use_for_child`]: strip one added `super::` when the
 /// line is `super::`-rooted. The caller also tries the line verbatim,
 /// because plain copies are unchanged.
 fn unadapt_use_for_child(line: &str) -> Option<String> {
+    let item: syn::ItemUse = syn::parse_str(line.trim()).ok()?;
+    match &item.vis {
+        syn::Visibility::Inherited | syn::Visibility::Public(_) => {}
+        _ => return None,
+    }
+    let (root, start, end) = use_root(&item.tree)?;
+    if root != "super" {
+        return None;
+    }
     let trimmed = line.trim();
-    let (prefix, path) = ["pub use ", "use "]
-        .into_iter()
-        .find_map(|prefix| trimmed.strip_prefix(prefix).map(|rest| (prefix, rest)))?;
-    path.strip_prefix("super::")
-        .map(|rest| format!("{prefix}{rest}"))
+    if !trimmed.is_char_boundary(start) || !trimmed.is_char_boundary(end) {
+        return None;
+    }
+    // Drop `super::` (root ident plus the following path separator).
+    let after = &trimmed[end..];
+    let rest = after.strip_prefix("::")?;
+    Some(format!("{}{rest}", &trimmed[..start]))
+}
+
+/// The root segment ident of a use tree plus its byte span in the
+/// parsed snippet (single-line items only: multi-line spans refuse).
+fn use_root(tree: &syn::UseTree) -> Option<(String, usize, usize)> {
+    let syn::UseTree::Path(path) = tree else {
+        // A bare name/rename/glob has no path root to rewrite.
+        return None;
+    };
+    let span = path.ident.span();
+    let (start, end) = (span.start(), span.end());
+    if start.line != 1 || end.line != 1 {
+        return None;
+    }
+    Some((path.ident.to_string(), start.column, end.column))
 }
 
 /// Mask a reference declaration's visibility with `\0` for comparison.
@@ -2543,41 +2991,63 @@ fn mask_ref_vis(field: &crate::shape::FieldShape) -> Option<Vec<String>> {
 
 /// Adapt a struct-file `use` line for a direct child module (the owner):
 /// `super::`-rooted paths gain one `super::`, `self::`-rooted paths
-/// become `super::`-rooted, everything else copies verbatim. Returns
-/// `None` for shapes outside the model (multi-line callers split lines
-/// first; glob and nested roots are copied only when the head segment
-/// is unambiguous).
+/// become `super::`-rooted, everything else copies verbatim. The line
+/// (comment-free code bytes) must parse as one plain `use`/`pub use`
+/// item; the root rewrite splices at the root ident's span.
+/// `None` for shapes outside the model.
 pub fn adapt_use_for_child(line: &str) -> Option<String> {
     let trimmed = line.trim();
-    let (prefix, path) = ["pub use ", "use "]
-        .into_iter()
-        .find_map(|prefix| trimmed.strip_prefix(prefix).map(|rest| (prefix, rest)))?;
-    if path.starts_with("super::") {
-        Some(format!("{prefix}super::{path}"))
-    } else if let Some(rest) = path.strip_prefix("self::") {
-        Some(format!("{prefix}super::{rest}"))
+    let item: syn::ItemUse = syn::parse_str(trimmed).ok()?;
+    match &item.vis {
+        syn::Visibility::Inherited | syn::Visibility::Public(_) => {}
+        _ => return None,
+    }
+    let Some((root, start, end)) = use_root(&item.tree) else {
+        return Some(trimmed.to_string());
+    };
+    if !trimmed.is_char_boundary(start)
+        || !trimmed.is_char_boundary(end)
+        || trimmed.get(start..end) != Some(root.as_str())
+    {
+        return None;
+    }
+    if root == "super" {
+        Some(format!("{}super::{}", &trimmed[..start], &trimmed[start..]))
+    } else if root == "self" {
+        Some(format!("{}super{}", &trimmed[..start], &trimmed[end..]))
     } else {
         Some(trimmed.to_string())
     }
 }
 
 /// One non-rewrite error as a typed record naming the file and span.
+/// The span path goes through the same containment as rewrite sites:
+/// unresolvable paths stay in the detail text, never in `file`.
 fn push_other(
     others: &mut Vec<Record>,
     config: &Config,
     diagnostic: &crate::cargo::Diagnostic,
-    _tree: &Path,
+    tree: &Path,
 ) {
     let code = diagnostic.code.as_deref().unwrap_or("?");
     let message = diagnostic.message.lines().next().unwrap_or("").to_string();
     match diagnostic.spans.first() {
-        Some(span) => others.push(Record {
-            kind: "other_error",
-            file: Some(span.file.clone()),
-            line: Some(span.line_start),
-            column: Some(span.column_start),
-            detail: format!("config `{}`: [{code}] {message}", config.name),
-        }),
+        Some(span) => match resolve_span_file(tree, &span.file) {
+            Some(rel) => others.push(Record::site(
+                "other_error",
+                &rel,
+                span.line_start,
+                span.column_start,
+                format!("config `{}`: [{code}] {message}", config.name),
+            )),
+            None => others.push(Record::plain(
+                "other_error",
+                format!(
+                    "config `{}`: [{code}] {message} (at unresolvable {})",
+                    config.name, span.file
+                ),
+            )),
+        },
         None => others.push(Record::plain(
             "other_error",
             format!("config `{}`: [{code}] {message}", config.name),

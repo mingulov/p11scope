@@ -167,6 +167,11 @@ impl Lexed {
         &self.tokens
     }
 
+    /// Per-byte classes in input order.
+    pub fn classes(&self) -> &[Class] {
+        &self.classes
+    }
+
     /// Byte offset where 1-based `line` starts (`None` past the end).
     pub fn line_start(&self, line: usize) -> Option<usize> {
         if line == 0 {
@@ -178,6 +183,14 @@ impl Lexed {
     /// Number of lines (as `split_inclusive('\n')` counts them).
     pub fn line_count(&self) -> usize {
         self.line_starts.len()
+    }
+
+    /// 1-based line number holding `offset` (clamped into range).
+    pub fn line_of(&self, offset: usize) -> usize {
+        match self.line_starts.binary_search(&offset) {
+            Ok(line) => line + 1,
+            Err(line) => line.max(1),
+        }
     }
 
     /// Byte range of 1-based `line` including its terminator.
@@ -211,12 +224,17 @@ impl Lexed {
         let Some((start, end)) = self.line_range(line) else {
             return Vec::new();
         };
-        self.tokens
-            .iter()
-            .enumerate()
-            .filter(|(_, token)| token.start < end && token.end > start)
-            .map(|(index, _)| index)
-            .collect()
+        // Tokens tile the input in order: binary-search the first
+        // overlap, then take while overlapping.
+        let from = self.tokens.partition_point(|token| token.end <= start);
+        let mut out = Vec::new();
+        for (offset, token) in self.tokens.iter().enumerate().skip(from) {
+            if token.start >= end {
+                break;
+            }
+            out.push(offset);
+        }
+        out
     }
 
     /// The ident token (`Ident` only, not raw idents or lifetimes)
@@ -256,6 +274,43 @@ impl Lexed {
             })
             .map(|token| (token.start, token.end))
             .collect()
+    }
+
+    /// True when 1-based `line` of `text` opens a `use` item: the
+    /// first significant tokens (past whitespace and comments) are
+    /// `use`, or `pub` then `use`. Keywords cannot be field names,
+    /// so this only matches real imports, never member paths or
+    /// comment/string text in disguise.
+    pub fn line_opens_use(&self, text: &str, line: usize) -> bool {
+        use rustc_lexer::TokenKind;
+        let bytes = text.as_bytes();
+        let word = |token: &LexToken| &bytes[token.start..token.end];
+        let mut significant = self.tokens_on_line(line).into_iter().filter_map(|at| {
+            let token = &self.tokens[at];
+            match token.kind {
+                TokenKind::Whitespace
+                | TokenKind::LineComment { .. }
+                | TokenKind::BlockComment { .. } => None,
+                _ => Some(token),
+            }
+        });
+        let (Some(first), second) = (significant.next(), significant.next()) else {
+            return false;
+        };
+        // Opening tokens must start on this line (not continue onto it).
+        let Some((line_start, _)) = self.line_range(line) else {
+            return false;
+        };
+        if first.start < line_start || first.kind != TokenKind::Ident {
+            return false;
+        }
+        if matches!(word(first), b"use") {
+            return true;
+        }
+        if !matches!(word(first), b"pub") {
+            return false;
+        }
+        second.is_some_and(|next| next.kind == TokenKind::Ident && matches!(word(next), b"use"))
     }
 
     /// Code bytes of 1-based `line` (whitespace kept, comments and
@@ -401,6 +456,25 @@ mod tests {
             assert_eq!(lexed.class_at(*start), Class::Opaque);
             let _ = end;
         }
+    }
+
+    #[test]
+    fn use_openers() {
+        let text = "use self::x::{A};\n  pub use y::Z; // c\n  /* c */ use w::W;\n";
+        let lexed = lex(text);
+        assert!(lexed.line_opens_use(text, 1));
+        assert!(lexed.line_opens_use(text, 2));
+        assert!(lexed.line_opens_use(text, 3));
+        let text = "let user = x;\n// use fake::U;\n\"use ghost::G\";\nuser!();\n";
+        let lexed = lex(text);
+        for line in 1..=4 {
+            assert!(!lexed.line_opens_use(text, line), "line {line}");
+        }
+        // A continuation line never opens, even after a use above.
+        let text = "use a::{\nB,\n};\n";
+        let lexed = lex(text);
+        assert!(lexed.line_opens_use(text, 1));
+        assert!(!lexed.line_opens_use(text, 2));
     }
 
     #[test]

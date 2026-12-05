@@ -326,12 +326,12 @@ fn plan_guard_uncovered_and_covered() {
 }
 
 #[test]
-fn plan_guard_opaque_suspect_refuses() {
-    // An opaque line (block comment) holding `.ta` refuses: the scan
-    // cannot see strings there, so the listing may be incomplete.
-    let user = "//! SPDX-License-Identifier: GPL-3.0-or-later\n//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>\npub fn probe(text: &str) -> bool {\n    text.contains(\"engine.ta\"); /* trailing note */\n}\n";
+fn plan_guard_multiline_string_uncovered() {
+    // The lexer sees inside multi-line strings: a `.ta` on an
+    // interior line needs a row on the literal's start line.
+    let user = "//! SPDX-License-Identifier: GPL-3.0-or-later\n//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>\npub fn probe(text: &str) -> bool {\n    let doc = \"first\nsecond engine.ta\nthird\";\n    text.contains(doc)\n}\n";
     let tree = fixture_tree(
-        "plan-guard-opaque",
+        "plan-guard-multiline",
         &[
             (
                 "spec.toml",
@@ -348,7 +348,7 @@ fn plan_guard_opaque_suspect_refuses() {
     let record = report
         .records
         .iter()
-        .find(|record| record.kind == "guard_opaque_suspect")
+        .find(|record| record.kind == "guard_uncovered")
         .unwrap_or_else(|| {
             panic!(
                 "{}",
@@ -357,13 +357,24 @@ fn plan_guard_opaque_suspect_refuses() {
         });
     assert_eq!(record.file.as_deref(), Some("src/user.rs"));
     assert_eq!(record.line, Some(4));
+    // A row on the start line covers the whole literal.
+    let spec = spec_text("trace", "TraceState", "src/engine/trace.rs", &["ta", "tb"])
+        + "\n[[guard]]\nfile = \"src/user.rs\"\nline = 4\naction = \"update\"\n";
+    std::fs::write(tree.join("spec.toml"), spec).expect("write");
+    let report =
+        p11scope_regroup::plan::plan(&tree.join("spec.toml"), &tree, &[]).expect("plan runs");
+    assert!(
+        report.ok,
+        "want ok: {}",
+        serde_json::to_string_pretty(&report.records).expect("json")
+    );
 }
 
 #[test]
 fn plan_guard_opaque_clean_ok() {
-    // An opaque line naming no moved path stays clean: skipping it
-    // cannot hide a moved path.
-    let user = "//! SPDX-License-Identifier: GPL-3.0-or-later\n//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>\npub fn probe(text: &str) -> bool {\n    text.contains(\"other.literal\"); /* tap here */\n}\n";
+    // Comments never name paths: even a `.ta` inside a block comment
+    // needs no row and stays clean.
+    let user = "//! SPDX-License-Identifier: GPL-3.0-or-later\n//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>\npub fn probe(text: &str) -> bool {\n    text.contains(\"other.literal\"); /* see engine.ta, tap here */\n}\n";
     let tree = fixture_tree(
         "plan-guard-opaque-clean",
         &[

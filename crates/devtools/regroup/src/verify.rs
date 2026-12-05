@@ -1,11 +1,15 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
 //! `verify`: the proof, computed from the two trees and the spec, never
-//! from an edit log. Deny by default. The allowed differences are the
-//! six of the plan and nothing else:
+//! from an edit log. Deny by default. Every file compares byte-exactly
+//! (line endings and the final newline included) except declared moved
+//! spans, which compare as exact byte sequences at their new location;
+//! anything else differing is a refusal. The allowed differences are
+//! the six of the plan and nothing else:
 //!
 //! 1. `.component` inserted directly before `.field`, for a field of
-//!    that component (in code; in strings only at `update` guard rows);
+//!    that component — and only for components the plan regrouped
+//!    (in code; in strings only at `update` guard rows);
 //! 2. in `struct Engine`: the listed fields removed, one component
 //!    field added;
 //! 3. the component struct: the same field tokens, attributes included,
@@ -21,22 +25,54 @@
 //! 6. `use` lines copied (and child-adapted) from the struct file into
 //!    owner chunks.
 //!
-//! Regions 2-6 are recomputed from the base tree plus the spec and
-//! compared exactly; every other line must pair 1:1 with insertions
-//! only. Compiling proves the rest: a missed site, or a segment at a
-//! non-`Engine` receiver, does not compile.
+//! Regions 2-6 are recomputed from the base tree plus the spec (via the
+//! same pure functions `apply` uses) and compared exactly; every other
+//! line must pair 1:1 with insertions only. All Rust lexical decisions
+//! come from the real lexer ([`crate::lex`]). Compiling proves the
+//! rest: a missed site, or a segment at a non-`Engine` receiver, does
+//! not compile.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
-use crate::apply::adapt_use_for_child;
-use crate::edits::{InsertTable, LineCheck, check_line_pair, rewrite_guards_in_strings};
-use crate::files::{extend_up_over_attrs, node_lines, parse_rs};
+use crate::edits::{
+    GuardSegment, InsertTable, LineCheck, check_line_pair, guard_line_expected,
+    guard_row_expectations,
+};
+use crate::files::{item_first_line, node_lines, parse_rs};
+use crate::lex::Lexed;
 use crate::plan::{ComponentState, replay_state};
 use crate::report::{Record, Report};
 use crate::shape::{StructShape, load_shape};
 use crate::spec::Spec;
 use crate::{RegroupError, read_text};
+
+/// Rust-file predicate, single-sourced for both the Rust gates and
+/// the non-Rust skip (a file named exactly `.rs` counts as Rust).
+fn is_rs(rel: &Path) -> bool {
+    rel.file_name()
+        .is_some_and(|name| name.to_string_lossy().ends_with(".rs"))
+}
+
+/// Per-component base/head regroup states (`None` when that side's
+/// struct shape does not load). Insertions are proven only for
+/// components whose head state is known `Applied`.
+struct Transitions<'a> {
+    /// Component field name -> (base state, head state).
+    states: BTreeMap<&'a str, (Option<ComponentState>, Option<ComponentState>)>,
+}
+
+impl<'a> Transitions<'a> {
+    /// Components whose head state is known `Applied`: the only ones
+    /// whose `.component` insertions verify accepts.
+    fn regrouped(&self) -> BTreeSet<&'a str> {
+        self.states
+            .iter()
+            .filter(|(_, (_, head))| matches!(head, Some(ComponentState::Applied)))
+            .map(|(field, _)| *field)
+            .collect()
+    }
+}
 
 /// Run `verify` over `base` and `head` with `spec_path`.
 pub fn verify(
@@ -54,41 +90,74 @@ pub fn verify(
     let (base_all, mut walker_records) = verify_files(base)?;
     let (head_all, mut head_records) = verify_files(head)?;
     walker_records.append(&mut head_records);
+    let mut any_changed = !walker_records.is_empty();
     for record in walker_records {
         report.refuse();
         report.push(record);
     }
 
     // Non-Rust files must be byte-equal (regroup touches none).
-    for record in check_non_rust(base, head, &base_all, &head_all)? {
+    let non_rust = check_non_rust(base, head, &base_all, &head_all)?;
+    any_changed |= !non_rust.is_empty();
+    for record in non_rust {
         report.refuse();
         report.push(record);
     }
 
     // Rust files: added, deleted, or classified.
-    let is_rs = |rel: &PathBuf| {
-        rel.file_name()
-            .is_some_and(|name| name.to_string_lossy().ends_with(".rs"))
-    };
     let mut base_rs: BTreeSet<PathBuf> =
         base_all.into_iter().filter(|rel| is_rs(rel)).collect();
     let head_rs: BTreeSet<PathBuf> =
         head_all.into_iter().filter(|rel| is_rs(rel)).collect();
     for rel in base_rs.symmetric_difference(&head_rs) {
         report.refuse();
+        any_changed = true;
         if base_rs.contains(rel) {
-            report.push(Record::plain(
+            report.push(Record::file(
                 "file_deleted",
+                rel,
                 format!("{} is gone in head", rel.display()),
             ));
         } else {
-            report.push(Record::plain(
+            report.push(Record::file(
                 "file_added",
+                rel,
                 format!("{} is new in head", rel.display()),
             ));
         }
     }
     base_rs.retain(|rel| head_rs.contains(rel));
+    // Per-component transitions, up front: insertion proofs below
+    // accept only regrouped components, and coherence ties the moves
+    // together. Shapes that do not load leave transitions unknown
+    // (insertions for those components refuse; coherence reports the
+    // gap when the trees differ).
+    let plain = spec.plain_names();
+    let base_shape_opt = load_shape(
+        &base.join(&spec.target.file),
+        &spec.target.name,
+        &spec.target.constructor,
+        &plain,
+    )?
+    .ok();
+    let head_shape_opt = load_shape(
+        &head.join(&spec.target.file),
+        &spec.target.name,
+        &spec.target.constructor,
+        &plain,
+    )?
+    .ok();
+    let mut states = BTreeMap::new();
+    for comp in &selected {
+        let base_state = base_shape_opt
+            .as_ref()
+            .map(|shape| replay_state(comp, shape));
+        let head_state = head_shape_opt
+            .as_ref()
+            .map(|shape| replay_state(comp, shape));
+        states.insert(comp.field.as_str(), (base_state, head_state));
+    }
+    let transitions = Transitions { states };
     // Phase 1: the global lifted set. A lifted method's call sites
     // live in any file, so every file's union table needs every
     // file's lifts. Pure derivation, no report writes; denials fire
@@ -147,14 +216,16 @@ pub fn verify(
         }
         if base_text != head_text {
             report.count("files_changed", 1);
+            any_changed = true;
         }
         let file = parse_rs(&base.join(rel))?;
         let head_file = match parse_rs(&head.join(rel)) {
             Ok(file) => file,
             Err(error) => {
                 report.refuse();
-                report.push(Record::plain(
+                report.push(Record::file(
                     "parse_refusal",
+                    rel,
                     format!("head {} unparsable: {error}", rel.display()),
                 ));
                 continue;
@@ -167,6 +238,8 @@ pub fn verify(
             &global,
             &base_methods,
             &base_ufcs,
+            &transitions,
+            base_shape_opt.as_ref(),
             base,
             head,
             rel,
@@ -180,7 +253,7 @@ pub fn verify(
     // shapes; this ties them together: a component chunk without the
     // struct/constructor move (or vice versa) is not a regroup, even
     // when every region pairs.
-    check_coherence(&mut report, &spec, &selected, base, head)?;
+    check_coherence(&mut report, &spec, &selected, &transitions, base, head, any_changed)?;
     Ok(report)
 }
 
@@ -233,38 +306,29 @@ fn chunk_present(
 /// (no-op), pristine/applied with the chunk (forward regroup),
 /// applied/applied (replay). Anything else is a typed refusal:
 /// partial states, backwards moves, chunks without moves, moves
-/// without chunks. Components whose shapes do not load are
-/// skipped: malformed trees are owned by the region gates, and
-/// empty diffs stay clean.
+/// without chunks. Unknown transitions (a side's shape does not
+/// load) refuse when the trees differ: an unreadable struct file
+/// plus insertion-only diffs elsewhere is not a proof.
 fn check_coherence(
     report: &mut Report,
     spec: &Spec,
     selected: &[&crate::spec::ComponentSpec],
+    transitions: &Transitions,
     base: &Path,
     head: &Path,
+    any_changed: bool,
 ) -> Result<(), RegroupError> {
-    let plain = spec.plain_names();
-    let base_shape = match load_shape(
-        &base.join(&spec.target.file),
-        &spec.target.name,
-        &spec.target.constructor,
-        &plain,
-    )? {
-        Ok(shape) => shape,
-        Err(_) => return Ok(()),
-    };
-    let head_shape = match load_shape(
-        &head.join(&spec.target.file),
-        &spec.target.name,
-        &spec.target.constructor,
-        &plain,
-    )? {
-        Ok(shape) => shape,
-        Err(_) => return Ok(()),
-    };
+    let mut unknown = false;
     for comp in selected {
-        let base_state = replay_state(comp, &base_shape);
-        let head_state = replay_state(comp, &head_shape);
+        let (base_state, head_state) = transitions
+            .states
+            .get(comp.field.as_str())
+            .copied()
+            .unwrap_or((None, None));
+        let (Some(base_state), Some(head_state)) = (base_state, head_state) else {
+            unknown = true;
+            continue;
+        };
         if matches!(base_state, ComponentState::Partial { .. })
             || matches!(head_state, ComponentState::Partial { .. })
         {
@@ -281,13 +345,13 @@ fn check_coherence(
             ));
             continue;
         }
-        let chunk_base = chunk_present(base, comp)?;
-        let chunk_head = chunk_present(head, comp)?;
-        let (Some((chunk_base, _)), Some((chunk_head, chunk_line))) =
-            (chunk_base, chunk_head)
-        else {
-            continue;
-        };
+        // Unreadable/unparsable owners count as chunk-absent: a
+        // chunk that cannot be proven present is not present (the
+        // file-set and parse gates own the underlying verdicts when
+        // the file was classified; unchanged garbage owners would
+        // otherwise pass silently).
+        let (chunk_base, _) = chunk_present(base, comp)?.unwrap_or((false, 1));
+        let (chunk_head, chunk_line) = chunk_present(head, comp)?.unwrap_or((false, 1));
         match (base_state, head_state) {
             (ComponentState::Pristine, ComponentState::Pristine) => {
                 if chunk_head && !chunk_base {
@@ -320,7 +384,22 @@ fn check_coherence(
                     ));
                 }
             }
-            (ComponentState::Applied, ComponentState::Applied) => {}
+            (ComponentState::Applied, ComponentState::Applied) => {
+                if !chunk_head {
+                    report.refuse();
+                    report.push(Record::site(
+                        "move_without_chunk",
+                        &comp.owner_file,
+                        1,
+                        1,
+                        format!(
+                            "component `{}`: applied on both sides but no chunk in {}",
+                            comp.field,
+                            comp.owner_file.display()
+                        ),
+                    ));
+                }
+            }
             (ComponentState::Applied, ComponentState::Pristine) => {
                 report.refuse();
                 report.push(Record::site(
@@ -337,10 +416,19 @@ fn check_coherence(
             _ => {}
         }
     }
+    if unknown && any_changed {
+        report.refuse();
+        report.push(Record::file(
+            "coherence_unproven",
+            &spec.target.file,
+            "struct shape unreadable on one side while the trees differ".to_string(),
+        ));
+    }
     Ok(())
 }
 
-/// Every non-`.rs` file (outside skipped dirs) must be byte-equal.
+/// Every non-Rust file in either whole tree must be byte-equal
+/// (regroup touches none). Rust selection is [`is_rs`].
 fn check_non_rust(
     base: &Path,
     head: &Path,
@@ -350,7 +438,7 @@ fn check_non_rust(
     let mut records = Vec::new();
     let union: BTreeSet<PathBuf> = base_all.union(&head_all).cloned().collect();
     for rel in union {
-        if rel.extension().is_some_and(|ext| ext == "rs") {
+        if is_rs(&rel) {
             continue;
         }
         let in_base = base_all.contains(&rel);
@@ -365,8 +453,9 @@ fn check_non_rust(
                 error,
             })?;
             if a != b {
-                records.push(Record::plain(
+                records.push(Record::file(
                     "non_rust_change",
+                    &rel,
                     format!(
                         "{} differs (regroup touches no non-Rust files)",
                         rel.display()
@@ -374,13 +463,15 @@ fn check_non_rust(
                 ));
             }
         } else if in_base {
-            records.push(Record::plain(
+            records.push(Record::file(
                 "file_deleted",
+                &rel,
                 format!("{} is gone in head", rel.display()),
             ));
         } else {
-            records.push(Record::plain(
+            records.push(Record::file(
                 "file_added",
+                &rel,
                 format!("{} is new in head", rel.display()),
             ));
         }
@@ -426,16 +517,18 @@ fn verify_files(root: &Path) -> Result<(BTreeSet<PathBuf>, Vec<Record>), Regroup
             } else if file_type.is_file() {
                 out.insert(rel);
             } else if file_type.is_symlink() {
-                records.push(Record::plain(
+                records.push(Record::file(
                     "non_regular_file",
+                    &rel,
                     format!(
                         "{} is a symlink (contents unprovable)",
                         rel.display()
                     ),
                 ));
             } else {
-                records.push(Record::plain(
+                records.push(Record::file(
                     "non_regular_file",
+                    &rel,
                     format!(
                         "{} is not a regular file (contents unprovable)",
                         rel.display()
@@ -447,6 +540,67 @@ fn verify_files(root: &Path) -> Result<(BTreeSet<PathBuf>, Vec<Record>), Regroup
     Ok((out, records))
 }
 
+/// Attribute an applied pending guard rewrite to its component:
+/// the first non-allowed component whose singleton table rewrites
+/// the row, if any.
+fn pending_owner(
+    base_text: &str,
+    base_lex: &Lexed,
+    row_line: usize,
+    selected: &[&crate::spec::ComponentSpec],
+    global: &BTreeMap<String, BTreeSet<String>>,
+    allowed: &BTreeSet<&str>,
+) -> Option<String> {
+    for comp in selected {
+        if allowed.contains(comp.field.as_str()) {
+            continue;
+        }
+        let mut names: Vec<&str> = comp.fields.iter().map(String::as_str).collect();
+        if let Some(methods) = global.get(comp.field.as_str()) {
+            names.extend(methods.iter().map(String::as_str));
+        }
+        let table = InsertTable::new(&[(comp.field.as_str(), names.as_slice())]);
+        if guard_row_expectations(base_text, base_lex, row_line, &table)
+            .is_some_and(|expected| expected.count > 0)
+        {
+            return Some(comp.field.clone());
+        }
+    }
+    None
+}
+
+/// Attribute a line-pair mismatch to a non-regrouped component:
+/// re-prove the pair under each non-allowed component's singleton
+/// table (fields plus its globally lifted methods). Returns the
+/// first component whose insertions explain the pair, if any.
+fn attribute_insertion(
+    base: &[u8],
+    base_classes: &[crate::lex::Class],
+    head: &[u8],
+    head_classes: &[crate::lex::Class],
+    selected: &[&crate::spec::ComponentSpec],
+    global: &BTreeMap<String, BTreeSet<String>>,
+    allowed: &BTreeSet<&str>,
+) -> Option<String> {
+    for comp in selected {
+        if allowed.contains(comp.field.as_str()) {
+            continue;
+        }
+        let mut names: Vec<&str> = comp.fields.iter().map(String::as_str).collect();
+        if let Some(methods) = global.get(comp.field.as_str()) {
+            names.extend(methods.iter().map(String::as_str));
+        }
+        let table = InsertTable::new(&[(comp.field.as_str(), names.as_slice())]);
+        if matches!(
+            check_line_pair(base, base_classes, head, head_classes, &table),
+            LineCheck::Insertions(_)
+        ) {
+            return Some(comp.field.clone());
+        }
+    }
+    None
+}
+
 #[allow(clippy::too_many_arguments)]
 fn classify_file(
     report: &mut Report,
@@ -455,6 +609,8 @@ fn classify_file(
     global: &BTreeMap<String, BTreeSet<String>>,
     base_methods: &[crate::lift::EngineMethod],
     base_ufcs: &BTreeSet<String>,
+    transitions: &Transitions,
+    base_shape_opt: Option<&StructShape>,
     base: &Path,
     _head: &Path,
     rel: &Path,
@@ -463,26 +619,28 @@ fn classify_file(
     file: &syn::File,
     head_file: &syn::File,
 ) -> Result<(), RegroupError> {
-    let base_lines: Vec<&str> = base_text.lines().collect();
-    let head_lines: Vec<&str> = head_text.lines().collect();
+    let base_lex = crate::lex::lex(base_text);
+    let head_lex = crate::lex::lex(head_text);
+    // Terminator-inclusive lines: pairing and regions compare exact
+    // bytes (indices match `lines()` numbering).
+    let base_lines: Vec<&str> = base_text.split_inclusive('\n').collect();
+    let head_lines: Vec<&str> = head_text.split_inclusive('\n').collect();
     // Masks: 1-based line numbers checked by exact recompute.
     let mut base_mask: BTreeSet<usize> = BTreeSet::new();
     let mut head_mask: BTreeSet<usize> = BTreeSet::new();
+    // Insertion proofs accept only regrouped components.
+    let allowed = transitions.regrouped();
+    let table = union_table(selected, global, &allowed);
 
     // Base struct shape: every region recompute needs it.
-    let plain = spec.plain_names();
-    let base_shape = match load_shape(
-        &base.join(&spec.target.file),
-        &spec.target.name,
-        &spec.target.constructor,
-        &plain,
-    )? {
-        Ok(shape) => shape,
-        Err(_) => {
-            report.refuse();
-            report.push(Record::plain("struct_shape", "base struct unreadable"));
-            return Ok(());
-        }
+    let Some(base_shape) = base_shape_opt else {
+        report.refuse();
+        report.push(Record::file(
+            "struct_shape",
+            &spec.target.file,
+            "base struct unreadable",
+        ));
+        return Ok(());
     };
 
     // Struct and constructor regions (struct file only).
@@ -494,6 +652,8 @@ fn classify_file(
             rel,
             &base_lines,
             &head_lines,
+            file,
+            head_file,
             &base_shape,
             &mut base_mask,
             &mut head_mask,
@@ -505,6 +665,7 @@ fn classify_file(
             rel,
             &base_lines,
             &head_lines,
+            head_text,
             &base_shape,
             &mut base_mask,
             &mut head_mask,
@@ -516,6 +677,10 @@ fn classify_file(
             rel,
             &base_lines,
             &head_lines,
+            base_text,
+            head_text,
+            &base_lex,
+            &head_lex,
             &mut base_mask,
             &mut head_mask,
         );
@@ -528,10 +693,16 @@ fn classify_file(
                 report,
                 spec,
                 comp,
+                selected,
                 base,
                 rel,
+                base_text,
+                head_text,
                 &base_lines,
                 &head_lines,
+                &base_lex,
+                &head_lex,
+                file,
                 head_file,
                 &base_shape,
                 &mut base_mask,
@@ -548,36 +719,28 @@ fn classify_file(
         global,
         base_methods,
         base_ufcs,
+        &allowed,
         rel,
+        base_text,
+        head_text,
         &base_lines,
         &head_lines,
+        &base_lex,
+        &head_lex,
         file,
         head_file,
         &mut base_mask,
         &mut head_mask,
     )?;
 
-    // Pair every unmasked line.
-    let base_rest: Vec<&str> = base_lines
-        .iter()
-        .enumerate()
-        .filter(|(index, _)| !base_mask.contains(&(index + 1)))
-        .map(|(_, line)| *line)
+    // Pair every unmasked line (positional, terminator-inclusive).
+    let base_numbers: Vec<usize> = (1..=base_lines.len())
+        .filter(|number| !base_mask.contains(number))
         .collect();
-    let head_rest: Vec<&str> = head_lines
-        .iter()
-        .enumerate()
-        .filter(|(index, _)| !head_mask.contains(&(index + 1)))
-        .map(|(_, line)| *line)
+    let head_numbers: Vec<usize> = (1..=head_lines.len())
+        .filter(|number| !head_mask.contains(number))
         .collect();
-    // Map head_rest index back to head line numbers for records.
-    let head_numbers: Vec<usize> = head_lines
-        .iter()
-        .enumerate()
-        .filter(|(index, _)| !head_mask.contains(&(index + 1)))
-        .map(|(index, _)| index + 1)
-        .collect();
-    if base_rest.len() != head_rest.len() {
+    if base_numbers.len() != head_numbers.len() {
         report.refuse();
         report.push(Record::site(
             "line_count",
@@ -586,98 +749,248 @@ fn classify_file(
             1,
             format!(
                 "unmasked lines differ: base {} vs head {}",
-                base_rest.len(),
-                head_rest.len()
+                base_numbers.len(),
+                head_numbers.len()
             ),
         ));
         return Ok(());
     }
-    // Union table: moved fields plus globally lifted methods.
-    let table = union_table(selected, global);
-    // Update guard rows keyed by base line in this file.
-    let mut updates: BTreeMap<usize, ()> = BTreeMap::new();
+    // Base-to-head line map over the rests (positional).
+    let rest_map: BTreeMap<usize, usize> = base_numbers
+        .iter()
+        .zip(head_numbers.iter())
+        .map(|(base_no, head_no)| (*base_no, *head_no))
+        .collect();
+
+    // Guard update segments for this file: the gated table proves
+    // paired lines (insertions only for regrouped components); the
+    // full table (what `apply` would write) attributes the rest.
+    let all_fields: BTreeSet<&str> =
+        selected.iter().map(|comp| comp.field.as_str()).collect();
+    let full_table = union_table(selected, global, &all_fields);
+    let mut guard_segments: Vec<GuardSegment> = Vec::new();
+    // Rows with pending full-table rewrites but no gated rewrite:
+    // all pending updates are for non-regrouped components.
+    let mut pending_rows: Vec<(usize, crate::edits::GuardExpectation)> = Vec::new();
     for row in &spec.guard {
         if row.file == *rel && row.action == crate::spec::GuardAction::Update {
-            updates.insert(row.line, ());
+            let gated = guard_row_expectations(base_text, &base_lex, row.line, &table);
+            let full = guard_row_expectations(base_text, &base_lex, row.line, &full_table);
+            match (&gated, &full) {
+                (Some(gated), _) if gated.count > 0 => {
+                    guard_segments.extend(gated.segments.clone());
+                }
+                (Some(gated), Some(full))
+                    if gated.count == 0 && (gated.replayed || full.replayed) => {}
+                (Some(_), Some(full)) if full.count > 0 => {
+                    pending_rows.push((row.line, full.clone()));
+                }
+                (None, _) | (_, None) => {
+                    report.refuse();
+                    report.push(Record::site(
+                        "guard_row_stale",
+                        rel,
+                        row.line,
+                        1,
+                        "guard row names no string literal here".to_string(),
+                    ));
+                }
+                _ => {
+                    report.refuse();
+                    report.push(Record::site(
+                        "guard_row_stale",
+                        rel,
+                        row.line,
+                        1,
+                        "guard row names no moved path to update".to_string(),
+                    ));
+                }
+            }
         }
     }
-    // Base line numbers of the rest sequence.
-    let base_numbers: Vec<usize> = base_lines
-        .iter()
-        .enumerate()
-        .filter(|(index, _)| !base_mask.contains(&(index + 1)))
-        .map(|(index, _)| index + 1)
-        .collect();
-    for (index, (base_line, head_line)) in base_rest.iter().zip(head_rest.iter()).enumerate() {
-        let base_no = base_numbers[index];
-        let head_no = head_numbers[index];
-        if updates.contains_key(&base_no) {
-            // Expected: base plus string rewrites, then code insertions.
-            let Some((expected, _)) = rewrite_guards_in_strings(base_line, &table) else {
-                report.refuse();
-                report.push(Record::site(
-                    "opaque_line",
-                    rel,
-                    head_no,
-                    1,
-                    "guard line is opaque".to_string(),
-                ));
+    // Segments landing on masked lines refuse: masked bytes belong
+    // to moved regions, and rows inside moved regions are not
+    // modelled (forward would rewrite them before the move, so an
+    // honest spec never places rows there).
+    for segment in guard_segments.iter().chain(
+        pending_rows
+            .iter()
+            .flat_map(|(_, full)| full.segments.iter()),
+    ) {
+        if base_mask.contains(&segment.line) {
+            report.refuse();
+            report.push(Record::site(
+                "guard_row_stale",
+                rel,
+                segment.line,
+                1,
+                "guard row touches a moved region".to_string(),
+            ));
+        }
+    }
+    let guard_lines: BTreeSet<usize> =
+        guard_segments.iter().map(|segment| segment.line).collect();
+    // Pending rows decide here: head carrying the full rewrite on
+    // every spanned line is an insertion without a regroup (named
+    // precisely); anything else leaves the row unfulfilled. Both
+    // refuse.
+    for (row_line, full) in &pending_rows {
+        let spanned: BTreeSet<usize> =
+            full.segments.iter().map(|segment| segment.line).collect();
+        let mut applied = true;
+        let mut head_line = *row_line;
+        for base_no in &spanned {
+            let (Some(head_no), Some((bs, be))) =
+                (rest_map.get(base_no).copied(), base_lex.line_range(*base_no))
+            else {
                 continue;
             };
-            match check_line_pair(&expected, head_line, &table) {
-                LineCheck::Equal | LineCheck::Insertions(_) => {}
-                LineCheck::Mismatch => {
+            head_line = head_no;
+            let Some((hs, he)) = head_lex.line_range(head_no) else {
+                applied = false;
+                break;
+            };
+            let matches = guard_line_expected(
+                &base_text.as_bytes()[bs..be],
+                &base_lex.classes()[bs..be],
+                bs,
+                &full.segments,
+            )
+            .is_some_and(|(expected, _)| expected == head_text.as_bytes()[hs..he]);
+            if !matches {
+                applied = false;
+                break;
+            }
+        }
+        if applied {
+            let owner = pending_owner(base_text, &base_lex, *row_line, selected, global, &allowed)
+                .unwrap_or_else(|| "<?>".to_string());
+            report.refuse();
+            report.push(Record::site(
+                "insertion_without_regroup",
+                rel,
+                head_line,
+                1,
+                format!(
+                    "guard rewrite for `{owner}`, but component `{owner}` did not regroup here"
+                ),
+            ));
+        } else {
+            report.refuse();
+            report.push(Record::site(
+                "guard_row_stale",
+                rel,
+                head_line,
+                1,
+                "guard row update not applied here".to_string(),
+            ));
+        }
+    }
+    let base_bytes = base_text.as_bytes();
+    let head_bytes = head_text.as_bytes();
+    let base_classes = base_lex.classes();
+    let head_classes = head_lex.classes();
+    let mut insertions = 0u64;
+    for (base_no, head_no) in base_numbers.iter().zip(head_numbers.iter()) {
+        let (Some((bs, be)), Some((hs, he))) = (
+            base_lex.line_range(*base_no),
+            head_lex.line_range(*head_no),
+        ) else {
+            report.refuse();
+            report.push(Record::site(
+                "line_count",
+                rel,
+                *head_no,
+                1,
+                "line range out of bounds".to_string(),
+            ));
+            continue;
+        };
+        // Guard-affected lines pair against the recomputed
+        // expectation (rewritten literal bytes stay opaque); every
+        // other line pairs base against head directly.
+        let (expected, expected_classes) = if guard_lines.contains(base_no) {
+            match guard_line_expected(
+                &base_bytes[bs..be],
+                &base_classes[bs..be],
+                bs,
+                &guard_segments,
+            ) {
+                Some(pair) => pair,
+                None => {
+                    report.refuse();
+                    report.push(Record::site(
+                        "guard_row_stale",
+                        rel,
+                        *head_no,
+                        1,
+                        "guard segments misaligned; refusing".to_string(),
+                    ));
+                    continue;
+                }
+            }
+        } else {
+            (base_bytes[bs..be].to_vec(), base_classes[bs..be].to_vec())
+        };
+        let head_line = &head_bytes[hs..he];
+        let head_line_classes = &head_classes[hs..he];
+        match check_line_pair(
+            &expected,
+            &expected_classes,
+            head_line,
+            head_line_classes,
+            &table,
+        ) {
+            LineCheck::Equal => {}
+            LineCheck::Insertions(count) => {
+                insertions += count as u64;
+            }
+            LineCheck::Mismatch => {
+                // Precise blame when a non-regrouped component
+                // explains the pair; plain unexpected otherwise.
+                if let Some(comp) = attribute_insertion(
+                    &expected,
+                    &expected_classes,
+                    head_line,
+                    head_line_classes,
+                    selected,
+                    global,
+                    &allowed,
+                ) {
+                    report.refuse();
+                    report.push(Record::site(
+                        "insertion_without_regroup",
+                        rel,
+                        *head_no,
+                        1,
+                        format!(
+                            "`.{comp}` inserted, but component `{comp}` did not regroup here"
+                        ),
+                    ));
+                } else {
                     report.refuse();
                     report.push(Record::site(
                         "unexpected_diff",
                         rel,
-                        head_no,
+                        *head_no,
                         1,
-                        format!("guard line differs: {head_line:?}"),
+                        format!(
+                            "line differs: {:?}",
+                            String::from_utf8_lossy(head_line)
+                        ),
                     ));
                 }
-                LineCheck::Opaque => {
-                    report.refuse();
-                    report.push(Record::site(
-                        "opaque_line",
-                        rel,
-                        head_no,
-                        1,
-                        "guard line is opaque".to_string(),
-                    ));
-                }
-            }
-            continue;
-        }
-        match check_line_pair(base_line, head_line, &table) {
-            LineCheck::Equal | LineCheck::Insertions(_) => {}
-            LineCheck::Mismatch => {
-                report.refuse();
-                report.push(Record::site(
-                    "unexpected_diff",
-                    rel,
-                    head_no,
-                    1,
-                    format!("line differs: {head_line:?}"),
-                ));
             }
             LineCheck::Opaque => {
                 report.refuse();
                 report.push(Record::site(
                     "opaque_line",
                     rel,
-                    head_no,
+                    *head_no,
                     1,
-                    "line touches a block comment or unterminated string".to_string(),
+                    "unexplained difference touches a string or comment".to_string(),
                 ));
             }
-        }
-    }
-    // Count insertions for the summary.
-    let mut insertions = 0u64;
-    for (base_line, head_line) in base_rest.iter().zip(head_rest.iter()) {
-        if let LineCheck::Insertions(count) = check_line_pair(base_line, head_line, &table) {
-            insertions += count as u64;
         }
     }
     report.count("insertions", insertions);
@@ -685,7 +998,8 @@ fn classify_file(
 }
 
 /// Check the struct item: recompute the expected head region from the
-/// base region plus the spec, compare exactly, mask both.
+/// base region plus the spec (the same function `apply` uses),
+/// compare exact bytes, mask both.
 #[allow(clippy::too_many_arguments)]
 fn check_struct_region(
     report: &mut Report,
@@ -694,94 +1008,37 @@ fn check_struct_region(
     rel: &Path,
     base_lines: &[&str],
     head_lines: &[&str],
+    file: &syn::File,
+    head_file: &syn::File,
     base_shape: &StructShape,
     base_mask: &mut BTreeSet<usize>,
     head_mask: &mut BTreeSet<usize>,
 ) -> Result<(), RegroupError> {
-    // Base struct span.
-    let base_file: syn::File =
-        syn::parse_str(&base_lines.join("\n")).map_err(|error| RegroupError::Parse {
-            file: rel.display().to_string(),
-            message: error.to_string(),
-        })?;
-    let mut base_span = None;
-    for item in &base_file.items {
-        if let syn::Item::Struct(item) = item
-            && item.ident == spec.target.name.as_str()
-            && matches!(item.fields, syn::Fields::Named(_))
-        {
-            let (start, end) = node_lines(item);
-            let first = extend_up_over_attrs(base_lines, start.min(end));
-            base_span = Some((first, end));
+    let span_of = |parsed: &syn::File, lines: &[&str]| {
+        let mut span = None;
+        for item in &parsed.items {
+            if let syn::Item::Struct(item) = item
+                && item.ident == spec.target.name.as_str()
+                && matches!(item.fields, syn::Fields::Named(_))
+            {
+                let (start, end) = node_lines(item);
+                let first = item_first_line(lines, &item.attrs, start.min(end));
+                span = Some((first, end));
+            }
         }
-    }
-    let head_file: syn::File =
-        syn::parse_str(&head_lines.join("\n")).map_err(|error| RegroupError::Parse {
-            file: rel.display().to_string(),
-            message: error.to_string(),
-        })?;
-    let mut head_span = None;
-    for item in &head_file.items {
-        if let syn::Item::Struct(item) = item
-            && item.ident == spec.target.name.as_str()
-            && matches!(item.fields, syn::Fields::Named(_))
-        {
-            let (start, end) = node_lines(item);
-            let first = extend_up_over_attrs(head_lines, start.min(end));
-            head_span = Some((first, end));
-        }
-    }
-    let (Some((base_first, base_last)), Some((head_first, head_last))) = (base_span, head_span)
+        span
+    };
+    let (Some((base_first, base_last)), Some((head_first, head_last))) =
+        (span_of(file, base_lines), span_of(head_file, head_lines))
     else {
         report.refuse();
-        report.push(Record::plain(
+        report.push(Record::file(
             "struct_shape",
+            rel,
             "struct item missing on either side".to_string(),
         ));
         return Ok(());
     };
-    // Expected head region: base region minus moved decls plus one
-    // component field line per pristine component at its first moved
-    // field (single-pass simulation over base region lines).
-    let mut moved_lines: BTreeSet<usize> = BTreeSet::new();
-    let mut comp_at: BTreeMap<usize, &crate::spec::ComponentSpec> = BTreeMap::new();
-    {
-        let index = base_shape.field_index();
-        for comp in selected {
-            if !comp
-                .fields
-                .iter()
-                .all(|field| index.contains_key(field.as_str()))
-            {
-                continue;
-            }
-            let mut first = usize::MAX;
-            for field in &comp.fields {
-                let decl = &base_shape.fields[index[field.as_str()]];
-                first = first.min(decl.first_line);
-                for line in decl.first_line..=decl.last_line {
-                    moved_lines.insert(line);
-                }
-            }
-            comp_at.insert(first, comp);
-        }
-    }
-    let mut expected: Vec<String> = Vec::new();
-    for number in base_first..=base_last {
-        if let Some(comp) = comp_at.get(&number) {
-            expected.push(format!(
-                "{}{}: {},",
-                base_shape.field_indent, comp.field, comp.struct_name
-            ));
-        }
-        if !moved_lines.contains(&number) {
-            expected.push(base_lines[number - 1].to_string());
-        }
-    }
-    let actual: Vec<String> = head_lines[head_first - 1..head_last.min(head_lines.len())]
-        .iter()
-        .map(ToString::to_string)
-        .collect();
     // Mask both spans regardless of outcome.
     for number in base_first..=base_last {
         base_mask.insert(number);
@@ -789,6 +1046,29 @@ fn check_struct_region(
     for number in head_first..=head_last {
         head_mask.insert(number);
     }
+    let actual: Vec<String> = head_lines
+        .get(head_first - 1..head_last.min(head_lines.len()))
+        .unwrap_or_default()
+        .iter()
+        .map(ToString::to_string)
+        .collect();
+    let Some(expected) = crate::apply::rebuild_struct_region(
+        base_lines,
+        base_first,
+        base_last,
+        base_shape,
+        selected,
+    ) else {
+        report.refuse();
+        report.push(Record::site(
+            "struct_region",
+            rel,
+            head_first,
+            1,
+            "struct region is packed (two components claim one line)".to_string(),
+        ));
+        return Ok(());
+    };
     if expected != actual {
         report.refuse();
         report.push(Record::site(
@@ -806,7 +1086,8 @@ fn check_struct_region(
     Ok(())
 }
 
-/// Check the constructor literal: recompute nesting, compare exactly.
+/// Check the constructor literal: recompute nesting (the same
+/// function `apply` uses), compare exact bytes, mask both.
 #[allow(clippy::too_many_arguments)]
 fn check_ctor_region(
     report: &mut Report,
@@ -815,16 +1096,16 @@ fn check_ctor_region(
     rel: &Path,
     base_lines: &[&str],
     head_lines: &[&str],
+    head_text: &str,
     base_shape: &StructShape,
     base_mask: &mut BTreeSet<usize>,
     head_mask: &mut BTreeSet<usize>,
 ) -> Result<(), RegroupError> {
     // Literal spans from shapes (base) and a fresh head parse.
     let (base_first, base_last) = base_shape.literal_lines;
-    let head_text = head_lines.join("\n");
     // Empty declaration set: only spans are read from the head shape.
     let head_shape = load_shape_from_text(
-        &head_text,
+        head_text,
         "head",
         &spec.target.name,
         &spec.target.constructor,
@@ -832,65 +1113,43 @@ fn check_ctor_region(
     )?;
     let Some(head_shape) = head_shape else {
         report.refuse();
-        report.push(Record::plain("ctor_shape", "head constructor unreadable"));
+        report.push(Record::file(
+            "ctor_shape",
+            rel,
+            "head constructor unreadable",
+        ));
         return Ok(());
     };
     let (head_first, head_last) = head_shape.literal_lines;
-    // Simulate nesting per pristine component (base order within).
-    let entry_index = base_shape.entry_index();
-    let mut moved_lines: BTreeSet<usize> = BTreeSet::new();
-    let mut nested_at: BTreeMap<usize, Vec<String>> = BTreeMap::new();
-    for comp in selected {
-        if !comp
-            .fields
-            .iter()
-            .all(|field| entry_index.contains_key(field.as_str()))
-        {
-            continue;
-        }
-        let mut positions: Vec<usize> = comp
-            .fields
-            .iter()
-            .map(|field| entry_index[field.as_str()])
-            .collect();
-        positions.sort_unstable();
-        let first = base_shape.entries[positions[0]].first_line;
-        let mut nested = vec![format!(
-            "{}{}: {} {{",
-            base_shape.entry_indent, comp.field, comp.struct_name
-        )];
-        for position in &positions {
-            for line in &base_shape.entries[*position].text {
-                nested.push(format!("    {line}"));
-            }
-            for line in
-                base_shape.entries[*position].first_line..=base_shape.entries[*position].last_line
-            {
-                moved_lines.insert(line);
-            }
-        }
-        nested.push(format!("{}}},", base_shape.entry_indent));
-        nested_at.insert(first, nested);
-    }
-    let mut expected: Vec<String> = Vec::new();
-    for number in base_first..=base_last {
-        if let Some(nested) = nested_at.get(&number) {
-            expected.extend(nested.clone());
-        }
-        if !moved_lines.contains(&number) {
-            expected.push(base_lines[number - 1].to_string());
-        }
-    }
-    let actual: Vec<String> = head_lines[head_first - 1..head_last.min(head_lines.len())]
-        .iter()
-        .map(ToString::to_string)
-        .collect();
     for number in base_first..=base_last {
         base_mask.insert(number);
     }
     for number in head_first..=head_last {
         head_mask.insert(number);
     }
+    let actual: Vec<String> = head_lines
+        .get(head_first - 1..head_last.min(head_lines.len()))
+        .unwrap_or_default()
+        .iter()
+        .map(ToString::to_string)
+        .collect();
+    let Some(expected) = crate::apply::rebuild_ctor_region(
+        base_lines,
+        base_first,
+        base_last,
+        base_shape,
+        selected,
+    ) else {
+        report.refuse();
+        report.push(Record::site(
+            "ctor_region",
+            rel,
+            head_first,
+            1,
+            "constructor region is packed (two components claim one line)".to_string(),
+        ));
+        return Ok(());
+    };
     if expected != actual {
         report.refuse();
         report.push(Record::site(
@@ -910,8 +1169,10 @@ fn check_ctor_region(
 
 /// Check the struct file's component imports: per selected child
 /// stem, the head must hold exactly one `use self::<stem>::{...};`
-/// line naming the base set plus the selected structs. Masks both
-/// sides' stem lines. Other stems must pair byte-equal.
+/// line (exact bytes, `\n`-terminated) naming the base set plus the
+/// selected structs. Stem lines are found by the lexer (real `use`
+/// openers, never comment/string text) and parsed by `syn`. Masks
+/// both sides' stem lines. Other stems must pair byte-equal.
 #[allow(clippy::too_many_arguments)]
 fn check_struct_imports(
     report: &mut Report,
@@ -920,6 +1181,10 @@ fn check_struct_imports(
     rel: &Path,
     base_lines: &[&str],
     head_lines: &[&str],
+    base_text: &str,
+    head_text: &str,
+    base_lex: &Lexed,
+    head_lex: &Lexed,
     base_mask: &mut BTreeSet<usize>,
     head_mask: &mut BTreeSet<usize>,
 ) {
@@ -927,6 +1192,35 @@ fn check_struct_imports(
         report.refuse();
         report.push(Record::site(kind, rel, line, 1, detail));
     };
+    /// Stem lines of one side: (1-based line, parsed struct set).
+    /// Lines that open a stem-shaped `use` but do not parse land in
+    /// `malformed` instead of silently pairing.
+    fn stem_lines(
+        lines: &[&str],
+        text: &str,
+        lex: &Lexed,
+        stem: &str,
+    ) -> (Vec<(usize, BTreeSet<String>)>, Vec<usize>) {
+        let prefix = format!("use self::{stem}::");
+        let mut matched = Vec::new();
+        let mut malformed = Vec::new();
+        for (index, _) in lines.iter().enumerate() {
+            let line_no = index + 1;
+            if !lex.line_opens_use(text, line_no) {
+                continue;
+            }
+            let code = lex.code_bytes_on_line(text, line_no).unwrap_or_default();
+            let code_str = std::str::from_utf8(&code).unwrap_or("");
+            if !code_str.trim_start().starts_with(&prefix) {
+                continue;
+            }
+            match crate::apply::parse_self_use(code_str, stem) {
+                Some(set) => matched.push((line_no, set)),
+                None => malformed.push(line_no),
+            }
+        }
+        (matched, malformed)
+    }
     let mut stems: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
     for comp in selected {
         if let crate::spec::OwnerKind::Child { stem } = comp.owner_kind(&spec.target.file) {
@@ -937,52 +1231,38 @@ fn check_struct_imports(
         }
     }
     for (stem, structs) in &stems {
-        let prefix = format!("use self::{stem}::");
-        let mut base_at = Vec::new();
+        let (base_matched, base_malformed) = stem_lines(base_lines, base_text, base_lex, stem);
+        let (head_matched, head_malformed) = stem_lines(head_lines, head_text, head_lex, stem);
+        for line_no in &base_malformed {
+            deny(
+                report,
+                "struct_use_shape",
+                *line_no,
+                format!("base import for stem `{stem}` is not modelled"),
+            );
+        }
+        for line_no in &head_malformed {
+            deny(
+                report,
+                "struct_use_shape",
+                *line_no,
+                format!("head import for stem `{stem}` is not modelled"),
+            );
+        }
         let mut base_set = BTreeSet::new();
-        for (index, line) in base_lines.iter().enumerate() {
-            if line.trim().starts_with(&prefix) {
-                match crate::apply::parse_self_use(line.trim(), stem) {
-                    Some(set) => {
-                        base_set.extend(set);
-                        base_at.push(index + 1);
-                    }
-                    None => {
-                        deny(
-                            report,
-                            "struct_use_shape",
-                            index + 1,
-                            format!("base import for stem `{stem}` is not modelled"),
-                        );
-                        base_at.push(index + 1);
-                    }
-                }
-            }
+        for (line_no, set) in &base_matched {
+            base_set.extend(set.iter().cloned());
+            base_mask.insert(*line_no);
         }
-        let mut head_at = Vec::new();
-        for (index, line) in head_lines.iter().enumerate() {
-            if line.trim().starts_with(&prefix) {
-                match crate::apply::parse_self_use(line.trim(), stem) {
-                    Some(_) => {
-                        head_at.push(index + 1);
-                    }
-                    None => {
-                        deny(
-                            report,
-                            "struct_use_shape",
-                            index + 1,
-                            format!("head import for stem `{stem}` is not modelled"),
-                        );
-                        head_at.push(index + 1);
-                    }
-                }
-            }
+        for line_no in base_malformed {
+            base_mask.insert(line_no);
         }
-        for number in &base_at {
-            base_mask.insert(*number);
+        let head_at: Vec<usize> = head_matched.iter().map(|(line_no, _)| *line_no).collect();
+        for line_no in &head_at {
+            head_mask.insert(*line_no);
         }
-        for number in &head_at {
-            head_mask.insert(*number);
+        for line_no in head_malformed {
+            head_mask.insert(line_no);
         }
         let mut expected = base_set.clone();
         expected.extend(structs.iter().cloned());
@@ -998,13 +1278,20 @@ fn check_struct_imports(
             continue;
         }
         let sorted: Vec<&str> = expected.iter().map(String::as_str).collect();
-        let want = crate::spec::ComponentSpec::import_line(stem, &sorted);
-        if head_at.len() != 1 || head_lines[head_at[0] - 1] != want {
+        let want = format!(
+            "{}\n",
+            crate::spec::ComponentSpec::import_line(stem, &sorted)
+        );
+        let exact = head_at.len() == 1
+            && head_lines
+                .get(head_at[0] - 1)
+                .is_some_and(|line| *line == want);
+        if !exact {
             deny(
                 report,
                 "struct_use",
                 head_at.first().copied().unwrap_or(1),
-                format!("stem `{stem}`: want `{want}`"),
+                format!("stem `{stem}`: want `{}`", want.trim_end()),
             );
         }
     }
@@ -1026,13 +1313,16 @@ fn load_shape_from_text(
 
 /// Locate a component chunk: the struct block plus, above it, a
 /// blank, an optional use-run whose lines satisfy `is_chunk_use`, and
-/// the leading blank. Returns (top line, block end line, use lines).
+/// the leading blank. Blankness and use-openers come from the lexer
+/// (an empty line inside a multi-line string is not a separator).
+/// Returns (top line, block end line).
 fn chunk_span(
-    lines: &[&str],
+    text: &str,
+    lex: &Lexed,
     file: &syn::File,
     struct_name: &str,
-    is_chunk_use: &dyn Fn(&str) -> bool,
-) -> Result<Option<(usize, usize, Vec<String>)>, String> {
+    is_chunk_use: &dyn Fn(usize) -> bool,
+) -> Result<Option<(usize, usize)>, String> {
     let mut blocks = Vec::new();
     for item in &file.items {
         if let syn::Item::Struct(item) = item
@@ -1047,32 +1337,20 @@ fn chunk_span(
     let Some((start, end)) = blocks.into_iter().next() else {
         return Ok(None);
     };
+    let above_blank = |top: usize| top > 1 && lex.line_is_blank(top - 1);
     let mut top = start;
-    if !lines
-        .get(top - 2)
-        .is_some_and(|line| line.trim().is_empty())
-    {
+    if !above_blank(top) {
         return Err("chunk lacks its leading blank".to_string());
     }
     top -= 1;
-    let mut uses = Vec::new();
-    while top > 1 {
-        let line = lines[top - 2];
-        if is_chunk_use(line) {
-            uses.push(line.to_string());
-            top -= 1;
-        } else {
-            break;
-        }
+    let mut run = 0;
+    while top > 1 && is_chunk_use(top - 1) {
+        run += 1;
+        top -= 1;
     }
-    uses.reverse();
-    if !uses.is_empty() {
-        if !lines
-            .get(top - 2)
-            .is_some_and(|line| line.trim().is_empty())
-        {
-            let above = lines.get(top - 2).map(|line| line.trim()).unwrap_or("");
-            if above.starts_with("use ") || above.starts_with("pub use ") {
+    if run > 0 {
+        if !above_blank(top) {
+            if top > 1 && lex.line_opens_use(text, top - 1) {
                 return Err("foreign use above the chunk use-run".to_string());
             }
             return Err("chunk use-run lacks its leading blank".to_string());
@@ -1080,27 +1358,305 @@ fn chunk_span(
         top -= 1;
     }
     // A use line directly above the chunk top does not belong to it.
-    if let Some(above) = lines.get(top.wrapping_sub(2)) {
-        let trimmed = above.trim();
-        if trimmed.starts_with("use ") || trimmed.starts_with("pub use ") {
-            return Err("foreign use above the chunk".to_string());
+    if top > 1 && lex.line_opens_use(text, top - 1) {
+        return Err("foreign use above the chunk".to_string());
+    }
+    Ok(Some((top, end)))
+}
+
+/// The 2021 std prelude value/type names (the 2024 prelude adds no
+/// more of these kinds; pinned with the lane's toolchain): idents that
+/// resolve without any import. Used only to excuse provided-but-prelude
+/// idents from chunk-use demand, so a redundant prelude import in the
+/// struct file does not force a use `apply` never adds. Staleness fails
+/// closed (over-refusal on redundant imports, never a missed proof).
+fn prelude_ambient(name: &str) -> bool {
+    matches!(
+        name,
+        "Copy"
+            | "Send"
+            | "Sync"
+            | "Sized"
+            | "Unpin"
+            | "Drop"
+            | "Fn"
+            | "FnMut"
+            | "FnOnce"
+            | "AsRef"
+            | "AsMut"
+            | "Into"
+            | "From"
+            | "Default"
+            | "Iterator"
+            | "Extend"
+            | "IntoIterator"
+            | "DoubleEndedIterator"
+            | "ExactSizeIterator"
+            | "Option"
+            | "Some"
+            | "None"
+            | "Result"
+            | "Ok"
+            | "Err"
+            | "drop"
+            | "ToOwned"
+            | "Borrow"
+            | "BorrowMut"
+            | "Box"
+            | "String"
+            | "ToString"
+            | "Vec"
+            | "Clone"
+            | "PartialEq"
+            | "PartialOrd"
+            | "Eq"
+            | "Ord"
+            | "TryInto"
+            | "TryFrom"
+            | "FromIterator"
+    )
+}
+
+/// Owner-module scope for chunk-use demand: top-level bound idents
+/// outside fresh-chunk use-runs (replayed runs count as scope; fresh
+/// runs start empty, so every fresh chunk is self-sufficient — the
+/// same rule `apply`'s per-chunk fixups implement).
+struct OwnerScope {
+    /// Idents bound plainly (uses and items).
+    plain: BTreeSet<String>,
+    /// Idents bound only behind `cfg`/`cfg_attr` (feature-dependent).
+    cfg_gated: BTreeSet<String>,
+    /// A top-level glob use exists (scope unknowable beyond named binds).
+    has_glob: bool,
+}
+
+/// True for `cfg`/`cfg_attr` attributes (feature-dependent scope).
+fn is_cfg_attr(attr: &syn::Attribute) -> bool {
+    attr.path().is_ident("cfg") || attr.path().is_ident("cfg_attr")
+}
+
+/// Collect owner scope from the parsed head owner file. `run_lines`
+/// holds the 1-based lines of fresh-chunk use-runs in this file
+/// (excluded: circular to assume); every other top-level use and
+/// every top-level item counts.
+fn owner_scope(owner_file: &syn::File, run_lines: &BTreeSet<usize>) -> OwnerScope {
+    let mut scope = OwnerScope {
+        plain: BTreeSet::new(),
+        cfg_gated: BTreeSet::new(),
+        has_glob: false,
+    };
+    for item in &owner_file.items {
+        match item {
+            syn::Item::Use(use_item) => {
+                // Multi-line-spanning runs are excluded line-wise: skip
+                // the item when any of its lines is a run line.
+                let (start, end) = node_lines(use_item);
+                if (start..=end).any(|line| run_lines.contains(&line)) {
+                    continue;
+                }
+                let gated = use_item.attrs.iter().any(is_cfg_attr);
+                match crate::apply::use_provides(use_item) {
+                    Some(names) => {
+                        let slot = if gated {
+                            &mut scope.cfg_gated
+                        } else {
+                            &mut scope.plain
+                        };
+                        slot.extend(names);
+                    }
+                    None => {
+                        scope.has_glob = true;
+                    }
+                }
+            }
+            syn::Item::Struct(item) => scope_item(&mut scope, &item.ident, &item.attrs),
+            syn::Item::Enum(item) => scope_item(&mut scope, &item.ident, &item.attrs),
+            syn::Item::Union(item) => scope_item(&mut scope, &item.ident, &item.attrs),
+            syn::Item::Trait(item) => scope_item(&mut scope, &item.ident, &item.attrs),
+            syn::Item::Type(item) => scope_item(&mut scope, &item.ident, &item.attrs),
+            syn::Item::Const(item) => scope_item(&mut scope, &item.ident, &item.attrs),
+            syn::Item::Static(item) => scope_item(&mut scope, &item.ident, &item.attrs),
+            syn::Item::Mod(item) => scope_item(&mut scope, &item.ident, &item.attrs),
+            // Functions, macros, impls, extern blocks and verbatim
+            // items never resolve type-path idents in field position.
+            _ => {}
         }
     }
-    Ok(Some((top, end, uses)))
+    scope
+}
+
+/// Add one item ident to the scope, plain or cfg-gated.
+fn scope_item(scope: &mut OwnerScope, ident: &syn::Ident, attrs: &[syn::Attribute]) {
+    let slot = if attrs.iter().any(is_cfg_attr) {
+        &mut scope.cfg_gated
+    } else {
+        &mut scope.plain
+    };
+    slot.insert(ident.to_string());
+}
+
+/// Every ident named by a chunk struct's field types and attributes
+/// (paths, generics, bounds, derive/helper paths). String contents
+/// and lifetimes never surface as idents.
+fn chunk_type_idents(chunk: &syn::ItemStruct) -> BTreeSet<String> {
+    use syn::visit::Visit as _;
+    struct Collector {
+        idents: BTreeSet<String>,
+    }
+    impl<'ast> syn::visit::Visit<'ast> for Collector {
+        fn visit_ident(&mut self, node: &'ast syn::Ident) {
+            self.idents.insert(node.to_string());
+        }
+    }
+    let mut collector = Collector {
+        idents: BTreeSet::new(),
+    };
+    for field in chunk.fields.iter() {
+        collector.visit_type(&field.ty);
+        for attr in &field.attrs {
+            collector.visit_attribute(attr);
+        }
+    }
+    collector.idents
+}
+
+/// Single-line plain `use` candidates in the base struct file: (line
+/// text trimmed of comments, provided names). Bare-name imports
+/// (`use foo;`, extern names that resolve without imports) and globs
+/// never qualify — the same rule `apply`'s fixups use.
+fn struct_use_candidates(base_text: &str, base_lex: &Lexed) -> Vec<(String, BTreeSet<String>)> {
+    let mut out = Vec::new();
+    for line_no in 1..=base_lex.line_count() {
+        if !base_lex.line_opens_use(base_text, line_no) {
+            continue;
+        }
+        let code = base_lex
+            .code_bytes_on_line(base_text, line_no)
+            .unwrap_or_default();
+        let code_str = std::str::from_utf8(&code).unwrap_or("");
+        let Some(item) = crate::apply::parse_use_line(code_str) else {
+            continue;
+        };
+        if matches!(item.tree, syn::UseTree::Name(_)) {
+            continue;
+        }
+        let Some(provides) = crate::apply::use_provides(&item) else {
+            continue;
+        };
+        out.push((code_str.trim().to_string(), provides));
+    }
+    out
+}
+
+/// The exact set of adapted `use` lines a fresh chunk must carry:
+/// one per needed ident (named by chunk types/attrs, uniquely
+/// provided by a base struct-file use, outside owner scope and the
+/// prelude). Same-file owners expect nothing (`apply` never fixes
+/// imports there; a missing import refuses the run instead).
+/// Refusals mirror `apply`'s fixup verdicts exactly.
+#[allow(clippy::too_many_arguments)]
+fn expected_chunk_uses(
+    base_struct_text: &str,
+    head_owner_file: &syn::File,
+    chunk: &syn::ItemStruct,
+    run_lines: &BTreeSet<usize>,
+    comp: &crate::spec::ComponentSpec,
+    same_file: bool,
+) -> Result<BTreeSet<String>, Record> {
+    let mut expected = BTreeSet::new();
+    if same_file {
+        return Ok(expected);
+    }
+    let base_lex = crate::lex::lex(base_struct_text);
+    let candidates = struct_use_candidates(base_struct_text, &base_lex);
+    let scope = owner_scope(head_owner_file, run_lines);
+    for ident in chunk_type_idents(chunk) {
+        let providers: Vec<&(String, BTreeSet<String>)> = candidates
+            .iter()
+            .filter(|(_, provides)| provides.contains(&ident))
+            .collect();
+        if providers.is_empty() {
+            // Unprovided: resolves ambiently (prelude, extern crate,
+            // owner item) or not at all — either way no import is
+            // forward-producible, and compilation proves the rest.
+            continue;
+        }
+        if scope.plain.contains(&ident) || prelude_ambient(&ident) {
+            continue;
+        }
+        if scope.cfg_gated.contains(&ident) {
+            return Err(Record::site(
+                "chunk_use_cfg",
+                &comp.owner_file,
+                1,
+                1,
+                format!(
+                    "component `{}`: `{ident}` is in scope only behind cfg; unprovable statically",
+                    comp.field
+                ),
+            ));
+        }
+        if scope.has_glob {
+            return Err(Record::site(
+                "chunk_use_unmodelled",
+                &comp.owner_file,
+                1,
+                1,
+                format!(
+                    "component `{}`: owner glob use meets needed `{ident}` outside named scope",
+                    comp.field
+                ),
+            ));
+        }
+        if providers.len() > 1 {
+            return Err(Record::site(
+                "chunk_use_ambiguous",
+                &comp.owner_file,
+                1,
+                1,
+                format!(
+                    "component `{}`: `{ident}` is provided by {} struct imports",
+                    comp.field,
+                    providers.len()
+                ),
+            ));
+        }
+        let Some(adapted) = crate::apply::adapt_use_for_child(&providers[0].0) else {
+            return Err(Record::site(
+                "chunk_use_unmodelled",
+                &comp.owner_file,
+                1,
+                1,
+                format!(
+                    "component `{}`: cannot adapt the import providing `{ident}`",
+                    comp.field
+                ),
+            ));
+        };
+        expected.insert(adapted);
+    }
+    Ok(expected)
 }
 
 /// Check one component chunk in an owner file: fresh chunks are
-/// recomputed from the base struct plus the spec; replayed chunks must
-/// be byte-equal. Masks the head chunk (and the base chunk on replay).
+/// recomputed from the base struct plus the spec (block and use-run,
+/// both exact bytes); replayed chunks must be byte-equal. Masks the
+/// head chunk (and the base chunk on replay).
 #[allow(clippy::too_many_arguments)]
 fn check_chunk(
     report: &mut Report,
     spec: &Spec,
     comp: &crate::spec::ComponentSpec,
+    selected: &[&crate::spec::ComponentSpec],
     base: &Path,
     rel: &Path,
+    base_text: &str,
+    head_text: &str,
     base_lines: &[&str],
     head_lines: &[&str],
+    base_lex: &Lexed,
+    head_lex: &Lexed,
+    file: &syn::File,
     head_file: &syn::File,
     base_shape: &StructShape,
     base_mask: &mut BTreeSet<usize>,
@@ -1110,30 +1666,22 @@ fn check_chunk(
         report.refuse();
         report.push(Record::site(kind, rel, line, 1, detail));
     };
-    // Adapted use set from the base struct file.
-    let base_struct_text = read_text(&base.join(&spec.target.file))?;
-    let mut adapted: BTreeSet<String> = BTreeSet::new();
-    for line in base_struct_text.lines() {
-        let trimmed = line.trim();
-        if (trimmed.starts_with("use ") || trimmed.starts_with("pub use "))
-            && let Some(rewritten) = adapt_use_for_child(line)
-        {
-            adapted.insert(rewritten);
-        }
-    }
-    let base_file: syn::File =
-        syn::parse_str(&base_lines.join("\n")).map_err(|error| RegroupError::Parse {
-            file: rel.display().to_string(),
-            message: error.to_string(),
-        })?;
-    // Replay: the base already holds the struct.
-    let base_chunk = chunk_span(base_lines, &base_file, &comp.struct_name, &|line| {
-        let trimmed = line.trim();
-        trimmed.starts_with("use ") || trimmed.starts_with("pub use ")
-    });
-    let head_chunk = chunk_span(head_lines, head_file, &comp.struct_name, &|line| {
-        adapted.contains(line)
-    });
+    // Chunk spans, located structurally (any real `use` opener
+    // belongs to the run; exact bytes decide below).
+    let base_chunk = chunk_span(
+        base_text,
+        base_lex,
+        file,
+        &comp.struct_name,
+        &|line_no| base_lex.line_opens_use(base_text, line_no),
+    );
+    let head_chunk = chunk_span(
+        head_text,
+        head_lex,
+        head_file,
+        &comp.struct_name,
+        &|line_no| head_lex.line_opens_use(head_text, line_no),
+    );
     let base_has_chunk = matches!(&base_chunk, Ok(Some(_)));
     let head_chunk = match head_chunk {
         Ok(Some(chunk)) => chunk,
@@ -1165,14 +1713,39 @@ fn check_chunk(
             return Ok(());
         }
     };
-    let (head_top, head_end, head_uses) = head_chunk;
+    let (head_top, head_end) = head_chunk;
+    // Head block span (without the use-run).
+    let head_block = {
+        let mut found = None;
+        for item in &head_file.items {
+            if let syn::Item::Struct(item) = item
+                && item.ident == comp.struct_name.as_str()
+            {
+                found = Some(node_lines(item));
+            }
+        }
+        found
+    };
+    let Some((block_start, block_end)) = head_block else {
+        deny(
+            report,
+            "component_struct",
+            head_top,
+            format!("component `{}`: head block vanished", comp.field),
+        );
+        return Ok(());
+    };
     match base_chunk {
-        Ok(Some((base_top, base_end, _))) => {
-            // Replay: byte-equal chunks.
-            let base_chunk_lines: Vec<&str> =
-                base_lines[base_top - 1..base_end.min(base_lines.len())].to_vec();
-            let head_chunk_lines: Vec<&str> =
-                head_lines[head_top - 1..head_end.min(head_lines.len())].to_vec();
+        Ok(Some((base_top, base_end))) => {
+            // Replay: byte-equal chunks (terminators included).
+            let base_chunk_lines: Vec<&str> = base_lines
+                .get(base_top - 1..base_end.min(base_lines.len()))
+                .unwrap_or_default()
+                .to_vec();
+            let head_chunk_lines: Vec<&str> = head_lines
+                .get(head_top - 1..head_end.min(head_lines.len()))
+                .unwrap_or_default()
+                .to_vec();
             for number in base_top..=base_end {
                 base_mask.insert(number);
             }
@@ -1200,63 +1773,31 @@ fn check_chunk(
             return Ok(());
         }
     }
-    // Fresh: recompute the expected block from base decls in base order.
-    let index = base_shape.field_index();
-    if !comp
-        .fields
-        .iter()
-        .all(|field| index.contains_key(field.as_str()))
-    {
-        deny(
-            report,
-            "component_struct",
-            head_top,
-            format!("component `{}`: chunk without base fields", comp.field),
-        );
-        return Ok(());
-    }
-    let mut positions: Vec<usize> = comp
-        .fields
-        .iter()
-        .map(|field| index[field.as_str()])
-        .collect();
-    positions.sort_unstable();
-    let mut expected = vec![format!("pub(super) struct {} {{", comp.struct_name)];
-    for position in &positions {
-        match crate::apply::adjust_vis(&base_shape.fields[*position], comp, &spec.target.file) {
-            Ok(decl) => expected.extend(decl),
-            Err(_) => {
-                deny(
-                    report,
-                    "component_struct",
-                    head_top,
-                    format!("component `{}`: visibility not modelled", comp.field),
-                );
-                return Ok(());
-            }
-        }
-    }
-    expected.push("}".to_string());
-    // Head block lines (without the use-run).
-    let (block_start, block_end) = {
-        let mut found = None;
-        for item in &head_file.items {
-            if let syn::Item::Struct(item) = item
-                && item.ident == comp.struct_name.as_str()
-            {
-                found = Some(node_lines(item));
-            }
-        }
-        found.expect("chunk_span found the block")
-    };
-    let actual: Vec<String> = head_lines[block_start - 1..block_end.min(head_lines.len())]
-        .iter()
-        .map(ToString::to_string)
-        .collect();
+    // Fresh: the expected block, recomputed (the same function
+    // `apply` uses); visibility failures keep their verify kind.
     for number in head_top..=head_end {
         head_mask.insert(number);
     }
-    if expected != actual {
+    let expected_block = match crate::apply::emit_chunk_block(base_shape, comp, &spec.target.file)
+    {
+        Ok(block) => block,
+        Err(record) => {
+            let detail = if record.kind == "field_missing" {
+                format!("component `{}`: chunk without base fields", comp.field)
+            } else {
+                format!("component `{}`: visibility not modelled", comp.field)
+            };
+            deny(report, "component_struct", head_top, detail);
+            return Ok(());
+        }
+    };
+    let actual_block: Vec<String> = head_lines
+        .get(block_start - 1..block_end.min(head_lines.len()))
+        .unwrap_or_default()
+        .iter()
+        .map(ToString::to_string)
+        .collect();
+    if expected_block != actual_block {
         deny(
             report,
             "component_struct",
@@ -1264,31 +1805,98 @@ fn check_chunk(
             format!(
                 "component `{}`: block differs: expected {} lines, head {} lines",
                 comp.field,
-                expected.len(),
-                actual.len()
+                expected_block.len(),
+                actual_block.len()
             ),
         );
     }
-    // Use-run checks: unique and byte-sorted (forward keeps it so).
-    let mut seen = BTreeSet::new();
-    for line in &head_uses {
-        if !seen.insert(line.clone()) {
-            deny(
-                report,
-                "use_duplicated",
-                block_start,
-                format!("duplicate chunk use `{}`", line.trim()),
-            );
+    // Fresh: the expected use-run, recomputed exactly (blank, sorted
+    // unique uses, blank). Scope excludes fresh-chunk runs in this
+    // file (this chunk plus other components' fresh chunks here);
+    // replayed runs count as scope.
+    let mut run_lines: BTreeSet<usize> = (head_top..block_start).collect();
+    for other in selected {
+        if other.field == comp.field || other.owner_file != *rel {
+            continue;
+        }
+        let base_has = chunk_present(base, other)
+            .map(|found| found.is_some_and(|(present, _)| present))
+            .unwrap_or(false);
+        if base_has {
+            continue;
+        }
+        if let Ok(Some((other_top, _))) = chunk_span(
+            head_text,
+            head_lex,
+            head_file,
+            &other.struct_name,
+            &|line_no| head_lex.line_opens_use(head_text, line_no),
+        ) {
+            // Run lines above the other block: from its top to its
+            // block start (recomputed, since chunk_span hides it).
+            for item in &head_file.items {
+                if let syn::Item::Struct(item) = item
+                    && item.ident == other.struct_name.as_str()
+                {
+                    let (other_start, _) = node_lines(item);
+                    run_lines.extend(other_top..other_start);
+                }
+            }
         }
     }
-    let mut sorted = head_uses.clone();
-    sorted.sort();
-    if sorted != head_uses {
+    let base_struct_text = read_text(&base.join(&spec.target.file))?;
+    let chunk_item = head_file.items.iter().find_map(|item| {
+        if let syn::Item::Struct(item) = item
+            && item.ident == comp.struct_name.as_str()
+        {
+            Some(item)
+        } else {
+            None
+        }
+    });
+    let Some(chunk_item) = chunk_item else {
         deny(
             report,
-            "use_order",
-            block_start,
-            "chunk use-run is not sorted".to_string(),
+            "component_struct",
+            head_top,
+            format!("component `{}`: head block vanished", comp.field),
+        );
+        return Ok(());
+    };
+    let same_file = comp.owner_file == spec.target.file;
+    let expected_uses = match expected_chunk_uses(
+        &base_struct_text,
+        head_file,
+        chunk_item,
+        &run_lines,
+        comp,
+        same_file,
+    ) {
+        Ok(uses) => uses,
+        Err(record) => {
+            report.refuse();
+            report.push(record);
+            return Ok(());
+        }
+    };
+    let expected_run = crate::apply::chunk_run_text(&expected_uses.into_iter().collect::<Vec<_>>());
+    let actual_run: Vec<String> = head_lines
+        .get(head_top - 1..block_start.saturating_sub(1).min(head_lines.len()))
+        .unwrap_or_default()
+        .iter()
+        .map(ToString::to_string)
+        .collect();
+    if expected_run != actual_run {
+        deny(
+            report,
+            "chunk_use",
+            head_top,
+            format!(
+                "component `{}`: use-run differs: expected {} lines, head {} lines",
+                comp.field,
+                expected_run.len(),
+                actual_run.len()
+            ),
         );
     }
     Ok(())
@@ -1319,7 +1927,7 @@ fn impl_blocks_methods(file: &syn::File, lines: &[&str], name: &str) -> Vec<Vec<
                     let (start, end) = node_lines(method);
                     methods.push(FoundMethod {
                         name: method.sig.ident.to_string(),
-                        first: extend_up_over_attrs(lines, start.min(end)),
+                        first: item_first_line(lines, &method.attrs, start.min(end)),
                         last: end,
                     });
                 }
@@ -1372,13 +1980,19 @@ enum MatchAnomaly {
 }
 
 /// Union insertion table: spec fields plus globally lifted
-/// methods (a lifted method's call sites live in any file).
+/// methods (a lifted method's call sites live in any file) — but
+/// only for regrouped components. A pristine/pristine component has
+/// zero insertions: anything else is `insertion_without_regroup`.
 fn union_table<'a>(
     selected: &[&'a crate::spec::ComponentSpec],
     global: &'a BTreeMap<String, BTreeSet<String>>,
+    allowed: &BTreeSet<&str>,
 ) -> InsertTable<'a> {
     let mut table_map: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
     for comp in selected {
+        if !allowed.contains(comp.field.as_str()) {
+            continue;
+        }
         let slot = table_map.entry(comp.field.as_str()).or_default();
         for field in &comp.fields {
             slot.insert(field.as_str());
@@ -1581,6 +2195,7 @@ fn match_file_lifts(
 /// pairing expected against head, and align the impl blocks.
 /// `global` is the cross-file lifted set (call sites live anywhere);
 /// the body table takes methods from it, like fields from the spec.
+/// Insertions prove only for regrouped components.
 #[allow(clippy::too_many_arguments)]
 fn derive_lifts(
     report: &mut Report,
@@ -1589,9 +2204,14 @@ fn derive_lifts(
     global: &BTreeMap<String, BTreeSet<String>>,
     base_methods: &[crate::lift::EngineMethod],
     base_ufcs: &BTreeSet<String>,
+    allowed: &BTreeSet<&str>,
     rel: &Path,
+    base_text: &str,
+    head_text: &str,
     base_lines: &[&str],
     head_lines: &[&str],
+    base_lex: &Lexed,
+    head_lex: &Lexed,
     file: &syn::File,
     head_file: &syn::File,
     base_mask: &mut BTreeSet<usize>,
@@ -1645,31 +2265,46 @@ fn derive_lifts(
             }
         }
     }
-    // Union table (spec fields plus globally lifted methods).
-    let table = union_table(selected, global);
+    // Union table, gated on regrouped components.
+    let table = union_table(selected, global, allowed);
+    let base_bytes = base_text.as_bytes();
+    let head_bytes = head_text.as_bytes();
+    let base_classes = base_lex.classes();
+    let head_classes = head_lex.classes();
     // Body check per lifted method: pair expected against head
-    // line by line. Post-apply bases shorten (`self.comp.x` becomes
-    // `self.x`); pre-apply bases name fields directly, and apply+lift
-    // compose to the identical body.
+    // line by line, terminator-inclusive. Post-apply bases shorten
+    // (`self.comp.x` becomes `self.x`); pre-apply bases name fields
+    // directly, and apply+lift compose to the identical body.
     for one in &matched {
         let comp = selected[one.comp];
         let head_found = &one.head;
         let (base_first, base_last) = one.base_span;
-        let base_body: Vec<&str> =
-            base_lines[base_first - 1..base_last.min(base_lines.len())].to_vec();
-        let head_body: Vec<&str> =
-            head_lines[head_found.first - 1..head_found.last.min(head_lines.len())].to_vec();
-        let (expected, _count, multi) =
-            crate::edits::rewrite_self_prefix(&base_body.join("\n"), &comp.field);
-        if multi {
-            deny(
-                report,
-                "method_body",
-                head_found.first,
-                format!("`{}`: opaque self use", head_found.name),
-            );
-            continue;
-        }
+        let base_body: Vec<&str> = base_lines
+            .get(base_first - 1..base_last.min(base_lines.len()))
+            .unwrap_or_default()
+            .to_vec();
+        let head_body: Vec<&str> = head_lines
+            .get(head_found.first - 1..head_found.last.min(head_lines.len()))
+            .unwrap_or_default()
+            .to_vec();
+        let expected = match crate::edits::rewrite_self_prefix(
+            &base_body.concat(),
+            &comp.field,
+        ) {
+            Ok((text, _)) => text,
+            Err(_) => {
+                deny(
+                    report,
+                    "method_body",
+                    head_found.first,
+                    format!(
+                        "`{}`: `self.{}` split across lines cannot shorten here",
+                        head_found.name, comp.field
+                    ),
+                );
+                continue;
+            }
+        };
         // Shared lift-candidacy gate: the move must satisfy the
         // same contract forward lift enforces (shapes, single owning
         // component, calls that moved along). Text pairing below is
@@ -1684,7 +2319,11 @@ fn derive_lifts(
             rel,
             one,
         );
-        let expected_lines: Vec<&str> = expected.lines().collect();
+        // Expected classes from a standalone lex: the rewrite only
+        // deletes code spans, so token structure (hence classes) is
+        // exact for every surviving byte.
+        let expected_lex = crate::lex::lex(&expected);
+        let expected_lines: Vec<&str> = expected.split_inclusive('\n').collect();
         if expected_lines.len() != head_body.len() {
             deny(
                 report,
@@ -1699,18 +2338,70 @@ fn derive_lifts(
             );
             continue;
         }
-        for (index, (want, got)) in expected_lines.iter().zip(head_body.iter()).enumerate() {
-            match check_line_pair(want, got, &table) {
+        let expected_bytes = expected.as_bytes();
+        let expected_classes = expected_lex.classes();
+        for (index, got) in head_body.iter().enumerate() {
+            let head_no = head_found.first + index;
+            let (Some((es, ee)), Some((hs, he))) = (
+                expected_lex.line_range(index + 1),
+                head_lex.line_range(head_no),
+            ) else {
+                deny(
+                    report,
+                    "method_body",
+                    head_no,
+                    format!("`{}`: line range out of bounds", head_found.name),
+                );
+                break;
+            };
+            match check_line_pair(
+                &expected_bytes[es..ee],
+                &expected_classes[es..ee],
+                &head_bytes[hs..he],
+                &head_classes[hs..he],
+                &table,
+            ) {
                 LineCheck::Equal => {}
                 LineCheck::Insertions(count) => {
                     report.count("insertions", count as u64);
                 }
-                _ => {
+                LineCheck::Mismatch => {
+                    if let Some(owner) = attribute_insertion(
+                        &expected_bytes[es..ee],
+                        &expected_classes[es..ee],
+                        &head_bytes[hs..he],
+                        &head_classes[hs..he],
+                        selected,
+                        global,
+                        allowed,
+                    ) {
+                        deny(
+                            report,
+                            "insertion_without_regroup",
+                            head_no,
+                            format!(
+                                "`.{owner}` inserted, but component `{owner}` did not regroup here"
+                            ),
+                        );
+                    } else {
+                        deny(
+                            report,
+                            "method_body",
+                            head_no,
+                            format!("`{}` differs here: {got:?}", head_found.name),
+                        );
+                    }
+                    break;
+                }
+                LineCheck::Opaque => {
                     deny(
                         report,
                         "method_body",
-                        head_found.first + index,
-                        format!("`{}` differs here: {got:?}", head_found.name),
+                        head_no,
+                        format!(
+                            "`{}` differs in a string or comment here",
+                            head_found.name
+                        ),
                     );
                     break;
                 }
@@ -1746,7 +2437,9 @@ fn derive_lifts(
     {
         // Simulate removals with tracked identities: dropped lines
         // (methods plus separators) mask on the base side.
-        let mut sim: Vec<String> = base_lines[*base_open - 1..(*base_close).min(base_lines.len())]
+        let mut sim: Vec<String> = base_lines
+            .get(base_open - 1..(*base_close).min(base_lines.len()))
+            .unwrap_or_default()
             .iter()
             .map(ToString::to_string)
             .collect();
@@ -1769,7 +2462,8 @@ fn derive_lifts(
         }
         let _ = (head_open, head_close);
     }
-    // Comp blocks: added head lines must be blank, `impl`, or `}`.
+    // Comp blocks: carried base lines pair (insertion-aware); added
+    // head lines must be exactly forward's scaffolding bytes.
     for comp in selected {
         let base_comp_spans = impl_blocks_spans(file, &comp.struct_name);
         let head_comp_spans = impl_blocks_spans(head_file, &comp.struct_name);
@@ -1784,47 +2478,82 @@ fn derive_lifts(
             );
             continue;
         }
-        // Head lines in Comp blocks that are not moved methods and not
-        // base lines (in order) are added: mask them after the shape
-        // check. Collect base block lines (unmasked) in order.
-        let mut base_seq: Vec<&str> = Vec::new();
+        // Base block line numbers (unmasked) in order.
+        let mut base_seq: Vec<usize> = Vec::new();
         for (open, close) in &base_comp_spans {
             for number in *open..=*close {
                 if !base_mask.contains(&number) {
-                    base_seq.push(base_lines[number - 1]);
+                    base_seq.push(number);
                 }
             }
         }
         let created = base_comp_spans.is_empty() && !head_comp_spans.is_empty();
+        let want_impl = format!("impl {} {{\n", comp.struct_name);
         for (open, close) in &head_comp_spans {
             // A created impl carries its leading blank outside the
-            // block span; forward always adds exactly one.
-            if created
-                && let Some(prev) = open.checked_sub(2).and_then(|index| head_lines.get(index))
-                && prev.trim().is_empty()
-            {
-                head_mask.insert(open - 1);
+            // block span; forward always adds exactly `"\n"`.
+            if created {
+                match head_lines.get(open.wrapping_sub(2)) {
+                    Some(line) if *line == "\n" => {
+                        head_mask.insert(open - 1);
+                    }
+                    _ => {
+                        deny(
+                            report,
+                            "comp_impl_added",
+                            *open,
+                            format!(
+                                "impl {} lacks its created leading blank",
+                                comp.struct_name
+                            ),
+                        );
+                    }
+                }
             }
             let mut base_index = 0;
             for number in *open..=*close {
                 if head_mask.contains(&number) {
                     continue;
                 }
-                let line = head_lines[number - 1];
+                let (Some((hs, he)), mut paired) =
+                    (head_lex.line_range(number), false)
+                else {
+                    deny(
+                        report,
+                        "comp_impl_added",
+                        number,
+                        format!("impl {} line out of range", comp.struct_name),
+                    );
+                    continue;
+                };
+                let head_line = &head_bytes[hs..he];
+                let head_line_classes = &head_classes[hs..he];
                 if base_index < base_seq.len() {
-                    match check_line_pair(base_seq[base_index], line, &table) {
-                        LineCheck::Equal | LineCheck::Insertions(_) => {
-                            base_index += 1;
-                            continue;
+                    let base_no = base_seq[base_index];
+                    if let Some((bs, be)) = base_lex.line_range(base_no) {
+                        match check_line_pair(
+                            &base_bytes[bs..be],
+                            &base_classes[bs..be],
+                            head_line,
+                            head_line_classes,
+                            &table,
+                        ) {
+                            LineCheck::Equal | LineCheck::Insertions(_) => {
+                                base_index += 1;
+                                paired = true;
+                            }
+                            _ => {}
                         }
-                        _ => {}
                     }
                 }
-                // Added line: blank, impl opener, or closer only.
-                let trimmed = line.trim();
-                if trimmed.is_empty()
-                    || trimmed == format!("impl {} {{", comp.struct_name)
-                    || trimmed == "}"
+                if paired {
+                    continue;
+                }
+                // Added line: exactly `"\n"`, the impl opener, or the
+                // closer — forward's scaffolding bytes, nothing else.
+                if matches!(head_line, b"\n")
+                    || head_line == want_impl.as_bytes()
+                    || matches!(head_line, b"}\n")
                 {
                     head_mask.insert(number);
                 } else {
@@ -1832,7 +2561,11 @@ fn derive_lifts(
                         report,
                         "comp_impl_added",
                         number,
-                        format!("impl {} gains code here: {line:?}", comp.struct_name),
+                        format!(
+                            "impl {} gains code here: {:?}",
+                            comp.struct_name,
+                            String::from_utf8_lossy(head_line)
+                        ),
                     );
                     base_index += 1;
                 }

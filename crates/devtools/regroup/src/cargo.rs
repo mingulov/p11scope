@@ -467,48 +467,67 @@ pub fn prove_engine_unique(
 
 /// True when `text` is exactly one of the proof's accepted spellings
 /// behind references or a `Box`: `&Engine`, `&mut engine::Engine`,
-/// `Box<Engine>`, `*mut Engine`. Anything else (generics, tuples,
-/// trait objects, closures, other paths) fails closed.
+/// `&'a Engine`, `Box<Engine>`. Raw pointers are not references and
+/// fail closed, as do generics, tuples, trait objects, closures and
+/// other paths. Parsed with `syn`: peeling is structural, so
+/// lifetimes, nesting and spacing cannot confuse it.
 pub fn is_struct_type(text: &str, proof: &EngineProof) -> bool {
-    let mut rest = text.trim();
+    let Ok(parsed) = syn::parse_str::<syn::Type>(text) else {
+        return false;
+    };
+    let mut ty = &parsed;
     loop {
-        if let Some(inner) = rest.strip_prefix("&mut ") {
-            rest = inner.trim_start();
-        } else if let Some(inner) = rest.strip_prefix('&') {
-            rest = inner.trim_start();
-        } else if let Some(inner) = rest.strip_prefix("*mut ") {
-            rest = inner.trim_start();
-        } else if let Some(inner) = rest.strip_prefix("*const ") {
-            rest = inner.trim_start();
-        } else if rest.starts_with("Box<") && rest.ends_with('>') {
-            rest = rest[4..rest.len() - 1].trim();
-        } else {
-            break;
+        match ty {
+            syn::Type::Reference(reference) => {
+                ty = &reference.elem;
+            }
+            syn::Type::Path(path) => match single_box_inner(path) {
+                Some(inner) => {
+                    ty = inner;
+                }
+                None => break,
+            },
+            _ => break,
         }
     }
-    if rest.is_empty()
-        || rest.bytes().any(|byte| {
-            matches!(
-                byte,
-                b'<' | b'>'
-                    | b'('
-                    | b')'
-                    | b'['
-                    | b']'
-                    | b'{'
-                    | b'}'
-                    | b','
-                    | b';'
-                    | b'!'
-                    | b'?'
-                    | b' '
-                    | b'"'
-            )
-        })
-    {
+    let syn::Type::Path(path) = ty else {
+        return false;
+    };
+    if path.qself.is_some() || path.path.leading_colon.is_some() {
         return false;
     }
-    proof.paths.iter().any(|path| path == rest)
+    let mut segments = Vec::new();
+    for segment in &path.path.segments {
+        if !matches!(segment.arguments, syn::PathArguments::None) {
+            return false;
+        }
+        segments.push(segment.ident.to_string());
+    }
+    let spelled = segments.join("::");
+    proof.paths.iter().any(|path| path == &spelled)
+}
+
+/// The inner type of exactly `Box<T>` (one type argument, no
+/// qualifier, no leading colon): the only peelable path.
+fn single_box_inner(path: &syn::TypePath) -> Option<&syn::Type> {
+    if path.qself.is_some() || path.path.leading_colon.is_some() {
+        return None;
+    }
+    let mut segments = path.path.segments.iter();
+    let first = segments.next()?;
+    if first.ident != "Box" || segments.next().is_some() {
+        return None;
+    }
+    let syn::PathArguments::AngleBracketed(args) = &first.arguments else {
+        return None;
+    };
+    if args.args.len() != 1 {
+        return None;
+    }
+    let syn::GenericArgument::Type(inner) = &args.args[0] else {
+        return None;
+    };
+    Some(inner)
 }
 
 /// Parse `` no field `f` on type `T` ``.
@@ -820,8 +839,11 @@ mod tests {
             "Engine",
             "&Engine",
             "&mut Engine",
+            "&'a Engine",
+            "&'a mut Engine",
             "Box<Engine>",
-            "*mut Engine",
+            "Box<Box<Engine>>",
+            "&&Engine",
         ] {
             assert!(is_struct_type(yes, &bare), "{yes}");
         }
@@ -838,6 +860,10 @@ mod tests {
             "dyn Engine",
             "(Engine, Engine)",
             "Engine<String>",
+            "Engine<'static>",
+            "Box<Engine, Global>",
+            "*mut Engine",
+            "*const Engine",
             "",
         ] {
             assert!(!is_struct_type(no, &bare), "{no:?}");

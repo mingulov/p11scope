@@ -548,7 +548,7 @@ pub(super) fn check_size_tree(root: &Path) -> (usize, Vec<SizeViolation>) {
         }
     }
     for (rel, lines) in &measured {
-        if *lines > SIZE_LIMIT && exceptions.get(rel).is_none() && !b0_valid.contains(rel) {
+        if *lines > SIZE_LIMIT && !exceptions.contains_key(rel) && !b0_valid.contains(rel) {
             violations.push(SizeViolation::HardCap {
                 path: rel.clone(),
                 lines: *lines,

@@ -143,6 +143,7 @@ RUN = [
     ("test_container_cells_oracle.py", []),
     ("test_container_image_cell.py", []),
     ("test_container_publish.py", []),
+    ("test_cut_items.py", []),
     ("test_dashboard_pty_cleanup.py", []),
     ("test_demo_cleanup.py", []),
     ("test_demo_inventory_names.py", []),

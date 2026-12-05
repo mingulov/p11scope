@@ -1,0 +1,94 @@
+//! SPDX-License-Identifier: GPL-3.0-or-later
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/discovery/caller_registry/instance_input.rs
+
+use super::*;
+
+impl CallerRegistry {
+    /// Borrow both original failures before the feed can change mode. The
+    /// bounded dispatcher consumes at most one head, allowing the journal to
+    /// commit only that exact completed H8 original after successful fallback.
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub(crate) fn deliver_joint_failure(
+        &mut self,
+        id: RegistryInstanceId,
+        batch: &mut crate::semantics_objects::journal::joint_audit::FailureBatchDelivery<'_>,
+        model: &crate::semantics_objects::ObjectSemantics,
+        ledger: &mut crate::semantics_objects::journal::StagingLedger,
+        remaining: &mut usize,
+    ) -> crate::semantics_key_use::FailureBatchProgress {
+        use crate::semantics_key_use::FailureBatchProgress;
+        let Some(record) = self.instance_state.semantics.get_mut(&id) else {
+            return FailureBatchProgress::Held;
+        };
+        if !record.feed.accepts_failure(batch.audited().failure()) {
+            return FailureBatchProgress::Held;
+        }
+        let was_joint = record.feed.mode() == FeedMode::Joint;
+        let caller = record.caller;
+        let gap = batch.audited().failure().gap;
+        let take_failed = batch.audited().failure().take_failed;
+        let Some(reducer) = record.semantics.as_mut() else {
+            return FailureBatchProgress::Held;
+        };
+        let mut outer = NoSink;
+        let (outcome, refused) = record.feed.apply_failure_batch(
+            batch,
+            model,
+            ledger,
+            reducer,
+            &mut self.joint_keyuse,
+            id,
+            &mut outer,
+            Some(&mut self.assoc_fallback),
+            remaining,
+        );
+        self.instance_state.semantic_refused =
+            self.instance_state.semantic_refused.saturating_add(refused);
+        if matches!(
+            &outcome,
+            FailureBatchProgress::Complete(_) | FailureBatchProgress::NegativeDelivered(_)
+        ) {
+            self.after_joint_delivery(id, was_joint, model);
+            if was_joint
+                && let FailureBatchProgress::Complete(applied) = &outcome
+                && let Some(class) = match applied {
+                    crate::semantics_key_use::FailureApplyOutcome::Degraded { .. } => {
+                        Some("history_loss")
+                    }
+                    crate::semantics_key_use::FailureApplyOutcome::FellBack { .. } => {
+                        Some("fallback")
+                    }
+                    _ => None,
+                }
+            {
+                // Fail-visible: the seal failure that ended this Joint
+                // feed is named. With the ordered staging fallback named
+                // in `fallback_joint_for_order`, every Joint ending
+                // carries a cause, so the section's `authority_lost` or
+                // `proof_refused_fallback` never stands without one.
+                self.record_gap(joint_ended_gap(caller, joint_seal_reason(gap, class)));
+                // A fenced void ending this feed queues one reseed birth
+                // for its image; an unfenced take-failure ending queues
+                // one bounded take reseed instead (its birth is dead,
+                // so no clean-point resume can recover it); other
+                // unfenced endings resume without one.
+                if batch.audited().fence().is_some() {
+                    let image = self.instance_state.records[&id].key.image;
+                    if self.joint_reseed_queue.len() < crate::discovery::instances::MAX_PENDING {
+                        self.joint_reseed_queue.push(image);
+                    }
+                } else {
+                    let key = self.instance_state.records[&id].key.clone();
+                    self.maybe_queue_take_reseed(&key, key.image, take_failed, false);
+                }
+            }
+            if !was_joint && matches!(&outcome, FailureBatchProgress::NegativeDelivered(_)) {
+                // A negative-only history still publishes the canonical
+                // model's completed loss, once per actual delivery.
+                self.key_projection = Some(model.project());
+            }
+        }
+        outcome
+    }
+}

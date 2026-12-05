@@ -187,24 +187,6 @@ pub struct MoveReport {
     pub move_only: bool,
 }
 
-impl MoveReport {
-    /// Count allowed entries of one kind.
-    pub fn allowed_count(&self, kind: AllowedKind) -> usize {
-        self.allowed
-            .iter()
-            .filter(|entry| entry.kind == kind)
-            .count()
-    }
-
-    /// Count violations of one kind.
-    pub fn violation_count(&self, kind: ViolationKind) -> usize {
-        self.violations
-            .iter()
-            .filter(|entry| entry.kind == kind)
-            .count()
-    }
-}
-
 /// Compare base and head file sets.
 ///
 /// `base` holds (path, content) at the base revision, `head` at the head
@@ -519,13 +501,14 @@ impl<'o> State<'o> {
         head_files: &[Collected],
     ) -> Result<(), MoveError> {
         let base_rels: HashSet<&str> = base_files.iter().map(|file| file.rel.as_str()).collect();
+        let mut seen: HashSet<(String, String)> = HashSet::new();
         for file in head_files {
             if !base_rels.contains(file.rel.as_str()) {
                 continue;
             }
             let decls = file.mod_decls.clone();
             for decl in &decls {
-                self.validate_decl(&file.rel, decl, base_files, head_files)?;
+                self.validate_decl(&file.rel, decl, base_files, head_files, &mut seen)?;
             }
         }
         Ok(())
@@ -537,9 +520,20 @@ impl<'o> State<'o> {
         decl: &ModDecl,
         base_files: &[Collected],
         head_files: &[Collected],
+        seen: &mut HashSet<(String, String)>,
     ) -> Result<(), MoveError> {
         // An unchanged declaration compares through the generic matcher.
         if base_has_decl(base_files, root, decl) {
+            return Ok(());
+        }
+        // A second new declaration of one name never compiles (E0259).
+        if !seen.insert((root.to_owned(), decl.name.clone())) {
+            self.violate(
+                ViolationKind::ModChanged,
+                format!("mod {} @ {root}:{}", decl.name, decl.line),
+                "duplicate declaration".to_owned(),
+            );
+            let _ = self.consume_head_decl(root, &decl.name);
             return Ok(());
         }
         let target = decl_target(root, decl, &self.opts.path_loaded)?;
@@ -555,7 +549,7 @@ impl<'o> State<'o> {
                     format!("mod {} @ {root}:{}", decl.name, decl.line),
                     format!("declaration resolves to {target}, not the child {intended}"),
                 );
-                self.consume_head_decl(root, &decl.name);
+                let _ = self.consume_head_decl(root, &decl.name);
                 return Ok(());
             }
             // A new declaration that names no new child (lone, or naming
@@ -570,7 +564,7 @@ impl<'o> State<'o> {
                 format!("mod {} @ {root}:{}", decl.name, decl.line),
                 format!("declaration names {target}, not a child of this root"),
             );
-            self.consume_head_decl(root, &decl.name);
+            let _ = self.consume_head_decl(root, &decl.name);
             return Ok(());
         }
         if !self
@@ -582,7 +576,7 @@ impl<'o> State<'o> {
                 format!("mod {} @ {root}:{}", decl.name, decl.line),
                 format!("duplicate declaration of {target}"),
             );
-            self.consume_head_decl(root, &decl.name);
+            let _ = self.consume_head_decl(root, &decl.name);
             return Ok(());
         }
         // Tests-out shape: the base root holds an inline module of this
@@ -597,7 +591,7 @@ impl<'o> State<'o> {
                     format!("mod {} @ {root}:{}", decl.name, decl.line),
                     "extracted declaration envelope differs from the inline module".to_owned(),
                 );
-                self.consume_head_decl(root, &decl.name);
+                let _ = self.consume_head_decl(root, &decl.name);
             }
             return Ok(());
         }
@@ -617,9 +611,15 @@ impl<'o> State<'o> {
                 site,
                 format!("expected {expected}"),
             );
-            self.consume_head_decl(root, &decl.name);
+            let _ = self.consume_head_decl(root, &decl.name);
             return;
         }
+        let twin = self.consume_head_decl(root, &decl.name);
+        let Some(twin) = twin else {
+            // Cannot happen: every declaration record has its item. Fail
+            // closed without recording a pair the matcher would trust.
+            return;
+        };
         self.testsout_pairs.insert(
             (root.to_owned(), target.to_owned()),
             decl.envelope_bare.clone(),
@@ -629,8 +629,7 @@ impl<'o> State<'o> {
             site,
             format!("extracted to {target}"),
         );
-        self.consume_head_decl(root, &decl.name);
-        self.consume_base_inline(root, &decl.name);
+        self.consume_base_inline(root, &decl.name, twin);
     }
 
     /// Checks for a recipe declaration: private, no attribute except an
@@ -643,7 +642,7 @@ impl<'o> State<'o> {
                 site,
                 "recipe declaration is not private".to_owned(),
             );
-            self.consume_head_decl(root, &decl.name);
+            let _ = self.consume_head_decl(root, &decl.name);
             return;
         }
         if decl.has_other_attrs {
@@ -652,7 +651,7 @@ impl<'o> State<'o> {
                 site,
                 "recipe declaration carries an attribute other than #[path]".to_owned(),
             );
-            self.consume_head_decl(root, &decl.name);
+            let _ = self.consume_head_decl(root, &decl.name);
             return;
         }
         let (expected, form) = decl_form_ok(root, decl, target, &self.opts.path_loaded);
@@ -671,7 +670,7 @@ impl<'o> State<'o> {
                 format!("expected {expected}"),
             );
         }
-        self.consume_head_decl(root, &decl.name);
+        let _ = self.consume_head_decl(root, &decl.name);
     }
 
     /// Every tied child must be named by its root's declarations.
@@ -696,8 +695,9 @@ impl<'o> State<'o> {
         }
     }
 
-    /// Consume the head declaration item for (`root`, `name`), if present.
-    fn consume_head_decl(&mut self, root: &str, name: &str) {
+    /// Consume the head declaration item for (`root`, `name`), returning
+    /// its index when present.
+    fn consume_head_decl(&mut self, root: &str, name: &str) -> Option<usize> {
         for (index, item) in self.head_items.iter().enumerate() {
             if !self.head_consumed[index]
                 && item.file == root
@@ -705,13 +705,15 @@ impl<'o> State<'o> {
                 && item.name == name
             {
                 self.head_consumed[index] = true;
-                return;
+                return Some(index);
             }
         }
+        None
     }
 
-    /// Consume the base inline twin and record the tests-out mapping.
-    fn consume_base_inline(&mut self, root: &str, name: &str) {
+    /// Consume the base inline twin and record the tests-out mapping to
+    /// the already-consumed head declaration `twin`.
+    fn consume_base_inline(&mut self, root: &str, name: &str, twin: usize) {
         for (index, item) in self.base_items.iter().enumerate() {
             if !self.base_consumed[index]
                 && item.file == root
@@ -720,20 +722,10 @@ impl<'o> State<'o> {
             {
                 self.base_consumed[index] = true;
                 self.base_matched[index] = true;
-                // The twin is the consumed head declaration of the pair.
-                for (head_index, head) in self.head_items.iter().enumerate() {
-                    if self.head_consumed[head_index]
-                        && head.file == root
-                        && head.kind == ItemKind::Mod
-                        && head.name == name
-                    {
-                        self.base_twin[index] = Some(head_index);
-                        self.head_matched[head_index] = true;
-                        self.head_twin[head_index] = Some(index);
-                        self.match_kind[head_index] = MatchKind::TestsOut;
-                        return;
-                    }
-                }
+                self.base_twin[index] = Some(twin);
+                self.head_matched[twin] = true;
+                self.head_twin[twin] = Some(index);
+                self.match_kind[twin] = MatchKind::TestsOut;
                 return;
             }
         }

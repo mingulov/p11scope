@@ -1163,6 +1163,97 @@ class BrowserCells(unittest.TestCase):
                 "waited", gap.get("reason") or "",
                 "the settle gap does not name its wait")
 
+    @gate_system("firefox")
+    def test_ff_running_browser_system_key_operations_populate(self):
+        """FF-ATTACH-AFTER (v0.7.3): the browser runs before the observer.
+
+        The owner's case (2026-12-05): ``inventory --system
+        --key-operations`` without ``--module`` started after Firefox
+        never seated per-key tracking in v0.7.2 (the settle compared
+        mint-local ids that shift between scans). The seal must seat
+        over the already-running browser, the observer must print its
+        settle progress, and the client-cert sign must land in key rows
+        on the live browser instance (the browser stays open until the
+        observer exits, so no folded leg applies).
+        """
+        missing = cells.missing_nss_seed_tools()
+        if missing:
+            raise AssertionError(
+                "installed browser cell requires NSS seed tools: "
+                f"{', '.join(missing)}")
+        cred = softhsm.generate_client_credential(self.work / "cred")
+        key, cert = tls_server.make_server_credential(self.work / "srv")
+        with tls_server.FlowServer(cert=cert, key=key) as plain, \
+                tls_server.FlowServer(cert=cert, key=key, require_client_cert=True,
+                                      client_ca=cred.cert_pem) as cc:
+            result = cells.observe_first_system(
+                "FF-ATTACH-AFTER", "firefox", self.work / "cell",
+                plain_url=plain.url, cc_url=cc.url, nss_credential=cred,
+                duration_seconds=150, extra_prefs=FIREFOX_STABLE_PREFS,
+                browser_first=True, key_sizes=True)
+            self.assertGreaterEqual(
+                plain.requests_served, 1, "plain flow saw no request")
+            self.assertGreaterEqual(
+                cc.handshakes_ok, 1, "client-cert flow never handshook")
+            self.assertGreaterEqual(
+                cc.client_certs_presented, 1, "client cert never presented")
+        self.assertEqual(result.flow.get("observer_exit"), 0,
+                         f"observer failed: {result.observer_stderr_tail}")
+        self.assertGreater(
+            result.flow.get("settle_waits", 0), 0,
+            "the observer printed no settle progress line")
+        with open(result.report_path, encoding="utf-8") as handle:
+            report = json.load(handle)
+        observations = report.get("object_observations") or {}
+        browser_modules = {
+            module.get("id")
+            for module in report.get("modules") or []
+            if any(str(path).endswith("libsoftokn3.so")
+                   for path in (module.get("paths") or []))
+        }
+        self.assertGreater(
+            len(browser_modules), 0, "browser softokn module missing")
+        browser_instances = {
+            instance.get("id")
+            for instance in report.get("instances") or []
+            if instance.get("module") in browser_modules
+        }
+        self.assertGreater(
+            len(browser_instances), 0,
+            "no live browser softokn instance (the browser stays open)")
+        if observations.get("reason") == "journal_unavailable":
+            judge_key_observations_journal_branch(
+                observations, report,
+                journal_omitted=observer_omits_journal())
+            return
+        reason = observations.get("reason")
+        self.assertNotEqual(
+            reason, "bootstrap_unavailable",
+            "per-key tracking never started over the running browser; "
+            f"observation gaps={observations.get('gaps')}")
+        self.assertIn(
+            observations.get("status"), ("populated", "partial"),
+            f"key observations {observations.get('status')} ({reason})")
+        rows = observations.get("key_operations") or []
+        browser_rows = [row for row in rows
+                        if row.get("instance") in browser_instances]
+        self.assertGreater(
+            len(browser_rows), 0,
+            "no key-operation rows on the running browser instance")
+        completed_signs = sum(
+            row.get("completed", 0) for row in browser_rows
+            if row.get("category") == "sign")
+        self.assertGreaterEqual(
+            completed_signs, 1, "no completed client-cert sign on the browser")
+        # The servers sign with RSA-2048 keys: the browser's completed
+        # verify rows carry that size class from the operation length.
+        self.assertEqual(
+            _rsa2048_verify_rows(browser_rows), True,
+            "no completed browser verify row with an inferred RSA 2048 "
+            f"size class: {[row.get('inferred_size') for row in browser_rows]}")
+        capture = (report.get("observation") or {}).get("semantic_capture") or {}
+        self.assertEqual(capture.get("events_lost"), 0, "semantic events lost")
+
     # -- Unprivileged counterexample twins (P2-2/P2-3; run everywhere) --
     #
     # Each twin drives a real seam (the common oracle, a named predicate,
@@ -3628,6 +3719,24 @@ def healthy_sessions(opened=2, inherited=0, closed=1, async_opened=0,
             "balance": total - min(closed, total)}
 
 
+def _rsa2048_verify_rows(rows):
+    """True when a completed verify row infers an RSA 2048 size class.
+
+    The FF-ATTACH-AFTER servers hold RSA-2048 keys, so a browser verify
+    of their signatures carries ``inferred_size`` status ``inferred``
+    with detail kind ``rsa`` and ``size_class`` 2048 (``--key-sizes``).
+    """
+    for row in rows:
+        if row.get("category") != "verify" or not row.get("completed"):
+            continue
+        size = row.get("inferred_size") or {}
+        detail = size.get("detail") or {}
+        if (size.get("status") == "inferred" and detail.get("kind") == "rsa"
+                and detail.get("size_class") == 2048):
+            return True
+    return False
+
+
 def _bootstrap_cover_missing(rows, browser_instances):
     """True when the folded reason must fail the FF-FIRST-BG cell.
 
@@ -3658,6 +3767,33 @@ def _folded_sign_instance_counts(instance, bg_instances):
     instances: an unattributed row carries no browser proof.
     """
     return instance is not None and instance not in bg_instances
+
+
+class BrowserVerifySizeLeg(unittest.TestCase):
+    """FF-ATTACH-AFTER size-class predicate twins: unprivileged."""
+
+    @staticmethod
+    def _row(category="verify", completed=1, status="inferred", kind="rsa",
+             size_class=2048):
+        return {"category": category, "completed": completed,
+                "inferred_size": {"status": status,
+                                  "detail": {"kind": kind,
+                                             "size_class": size_class}}}
+
+    def test_rsa2048_verify_row_counts(self):
+        self.assertTrue(_rsa2048_verify_rows([self._row()]))
+
+    def test_each_wrong_field_is_refused(self):
+        for label, row in [
+            ("sign", self._row(category="sign")),
+            ("uncompleted", self._row(completed=0)),
+            ("unknown", self._row(status="unknown")),
+            ("ec", self._row(kind="ec")),
+            ("rsa3072", self._row(size_class=3072)),
+            ("no-size", {"category": "verify", "completed": 1}),
+        ]:
+            with self.subTest(label=label):
+                self.assertFalse(_rsa2048_verify_rows([row]))
 
 
 class BrowserFoldedLeg(unittest.TestCase):
@@ -4679,6 +4815,7 @@ class BrowserS1Oracle(unittest.TestCase):
             "test_cr_run_nodelay_observes_client_cert_signs",
             "test_cr_run_sign_observes_client_cert_signs",
             "test_ff_first_with_background_provider_covers_browser",
+            "test_ff_running_browser_system_key_operations_populate",
         ])
         self.assertEqual(missing, [])
 
@@ -4850,7 +4987,7 @@ class BrowserS1Oracle(unittest.TestCase):
     def test_system_first_cells_wire_browser_rows_oracle(self):
         found, missing = system_first_cells_missing_oracle(
             Path(__file__).read_text())
-        self.assertEqual(len(found), 1)
+        self.assertEqual(len(found), 2)
         self.assertEqual(missing, [])
 
     def test_attach_cells_require_no_opened_floor(self):

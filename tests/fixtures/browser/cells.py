@@ -502,15 +502,25 @@ def wait_for_observer_line(observer_err: Path, observer: subprocess.Popen,
 def observe_first_system(name: str, browser: str, workdir: Path, *,
                          plain_url: str, cc_url: str, nss_credential,
                          duration_seconds: int = 90,
-                         extra_prefs: dict | None = None) -> CellResult:
-    """Observer-first ``inventory --system --key-operations`` browser cell.
+                         extra_prefs: dict | None = None,
+                         browser_first: bool = False,
+                         key_sizes: bool = False) -> CellResult:
+    """``inventory --system --key-operations`` browser cell, no ``--module``.
 
-    Starts the observer before the browser (v0.6.0 F1): the scan seal
-    must settle over the browser's provider even when another
-    provider-active process predates the observer. Drives a plain
-    visit plus a PIN-less client-cert visit (the browser signs with
-    its own seeded NSS token) after the seal, then asserts nothing
-    itself — the caller owns the oracle over the written report.
+    Observer-first (the default, v0.6.0 F1): the observer starts before
+    the browser, and the scan seal must settle over the browser's
+    provider even when another provider-active process predates the
+    observer. ``browser_first`` (v0.7.3, the owner's attach-after-start
+    case) launches the browser and waits until it maps its softokn
+    before the observer starts; the seal must seat over the
+    already-running browser, and the browser stays open until the
+    observer exits so its instances are live in the report. Both modes
+    drive a plain visit plus a PIN-less client-cert visit (the browser
+    signs with its own seeded NSS token) after the seal, then assert
+    nothing themselves — the caller owns the oracle over the written
+    report. ``flow["settle_waits"]`` counts the observer's
+    ``key tracking: waiting for stable scans`` lines. ``key_sizes`` adds
+    ``--key-sizes`` (operation-length size classes on the key rows).
     """
     _trusted_dir(workdir)
     report = workdir / "inventory.json"
@@ -518,33 +528,53 @@ def observe_first_system(name: str, browser: str, workdir: Path, *,
     observer_err = workdir / "observer.err"
     binary = p11scope_bin()
     check_sudo()
-    with open(observer_out, "w", encoding="utf-8") as out, \
-            open(observer_err, "w", encoding="utf-8") as err:
-        observer = subprocess.Popen(
-            ["sudo", "-n", str(binary), "inventory", "--system",
-             "--key-operations", "--duration", str(duration_seconds),
-             "-o", str(report)],
-            stdin=subprocess.DEVNULL, stdout=out, stderr=err,
-            start_new_session=True)
+    argv = ["sudo", "-n", str(binary), "inventory", "--system",
+            "--key-operations", *(["--key-sizes"] if key_sizes else []),
+            "--duration", str(duration_seconds), "-o", str(report)]
+    observer = None
     facts: dict = {}
+
+    def start_observer() -> subprocess.Popen:
+        with open(observer_out, "w", encoding="utf-8") as out, \
+                open(observer_err, "w", encoding="utf-8") as err:
+            return subprocess.Popen(
+                argv, stdin=subprocess.DEVNULL, stdout=out, stderr=err,
+                start_new_session=True)
+
+    def finish_observer() -> None:
+        try:
+            observer.wait(timeout=duration_seconds + 120)
+        except subprocess.TimeoutExpired:
+            observer.kill()
+            observer.wait(timeout=30)
+
     try:
-        # Observer-first ordering: the browser launches only after the
-        # observer completes pass 0 (its capture-readiness line), so a
-        # fast browser can never arrive before the background provider
-        # is walked and turn this cell into an unlabelled late attach.
-        wait_for_observer_line(
-            observer_err, observer, "p11scope: pass 0:", 300.0,
-            "completing pass 0")
+        if not browser_first:
+            observer = start_observer()
+            # Observer-first ordering: the browser launches only after the
+            # observer completes pass 0 (its capture-readiness line), so a
+            # fast browser can never arrive before the background provider
+            # is walked and turn this cell into an unlabelled late attach.
+            wait_for_observer_line(
+                observer_err, observer, "p11scope: pass 0:", 300.0,
+                "completing pass 0")
         # Import here so collection never requires playwright before preflight.
         from playwright.sync_api import sync_playwright  # noqa: PLC0415
         from flows import make_client_cert_visit, make_visit  # noqa: PLC0415
 
         with sync_playwright() as pw:
-            context, _match, _profile = launch_browser_context(
+            context, match, _profile = launch_browser_context(
                 pw, browser, workdir, register_module=None,
                 extra_prefs=extra_prefs, flow_url=cc_url,
                 nss_credential=nss_credential)
             try:
+                if browser_first:
+                    pid = main_browser_pid(match, browser)
+                    if not wait_for_mapping(pid, ("libsoftokn3",)):
+                        raise CellError(
+                            f"{browser} pid {pid} never mapped libsoftokn3 in 20s")
+                    facts["browser_pid"] = pid
+                    observer = start_observer()
                 _wait_for_seal(observer_err, observer, timeout_seconds=300.0)
                 page = context.pages[0] if context.pages else context.new_page()
                 try:
@@ -555,20 +585,27 @@ def observe_first_system(name: str, browser: str, workdir: Path, *,
                     facts["cc"] = make_client_cert_visit(cc_url)(page, context)
                 except Exception as exc:  # noqa: BLE001 - flow failure is cell evidence
                     facts["cc"] = {"flow_error": f"{type(exc).__name__}: {exc}".split("\n")[0]}
+                if browser_first:
+                    finish_observer()
             finally:
                 context.close()
     finally:
-        try:
-            observer.wait(timeout=duration_seconds + 120)
-        except subprocess.TimeoutExpired:
-            observer.kill()
-            observer.wait(timeout=30)
+        if observer is not None:
+            finish_observer()
+    if observer is None:
+        raise CellError("the observer never started")
     _reown_report(report)
+    err_text = observer_err.read_text()
     return CellResult(
         name=name, report_path=report,
         browser_exit=None,
-        flow={"observer_exit": observer.returncode, **facts},
-        observer_stderr_tail=_tail(observer_err.read_text()),
+        flow={"observer_exit": observer.returncode,
+              "settle_waits": sum(
+                  1 for line in err_text.splitlines()
+                  if line.startswith(
+                      "p11scope: key tracking: waiting for stable scans ")),
+              **facts},
+        observer_stderr_tail=_tail(err_text),
     )
 
 

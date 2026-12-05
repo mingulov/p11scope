@@ -30,6 +30,7 @@ Usage:
 
 import importlib.util
 import json
+import os
 import re
 import subprocess
 import sys
@@ -37,6 +38,9 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 PROFILE = "ci"
+# --message-format libtest-json is experimental in nextest 0.9.152 and
+# refuses without this variable (exit 95, no events file to verify).
+LIBTEST_JSON_ENV = "NEXTEST_EXPERIMENTAL_LIBTEST_JSON"
 EXCLUDE_FILTERSET = "not binary(=artifact_contracts)"
 # nextest list --message-format json documents these suite states; anything
 # else is refused, never silently accepted.
@@ -529,11 +533,12 @@ def run_shard(archive, spec, events_path):
         "--message-format", "libtest-json",
     ]
     print("+ " + " ".join(run_command), flush=True)
+    run_env = dict(os.environ, **{LIBTEST_JSON_ENV: "1"})
     try:
         with open(events_path, "w", encoding="utf-8") as sink:
             completed = subprocess.run(
-                run_command, cwd=ROOT, stdout=sink,
-                stderr=None, text=True,
+                run_command, cwd=ROOT, stdout=sink, stderr=None,
+                env=run_env, text=True,
                 encoding="utf-8", errors="replace",
             )
     except OSError as exc:

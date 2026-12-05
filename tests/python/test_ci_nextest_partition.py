@@ -17,9 +17,11 @@ import json
 import runpy
 import subprocess
 import sys
+import tempfile
 import tomllib
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.dont_write_bytecode = True
 ROOT = Path(__file__).resolve().parents[2]
@@ -332,6 +334,36 @@ class ConfigTests(unittest.TestCase):
         text = (ROOT / ".config/nextest.toml").read_text(encoding="utf-8")
         for banned in ("terminate-after", "default-filter", "default_filter"):
             self.assertNotIn(banned, text)
+
+
+class RunShardEnvTests(unittest.TestCase):
+    def test_run_enables_libtest_json(self):
+        listed = nextest_list_suites({
+            "p11scope": nextest_suite("p11scope", "lib", [("a::one", False)]),
+        })
+        events_text = libtest_events(("a::one", "ok"))
+        seen = {}
+        real_subprocess = NEXT["subprocess"]
+
+        def fake_run(command, **kwargs):
+            if "list" in command:
+                return mock.Mock(returncode=0, stdout=listed)
+            seen["env"] = kwargs.get("env")
+            kwargs["stdout"].write(events_text)
+            return mock.Mock(returncode=0)
+
+        glb = NEXT["run_shard"].__globals__
+        fake_module = mock.Mock()
+        fake_module.run = fake_run
+        glb["subprocess"] = fake_module
+        try:
+            with tempfile.TemporaryDirectory() as temporary:
+                events = str(Path(temporary) / "events.jsonl")
+                status = NEXT["run_shard"]("archive.tar.zst", "1/1", events)
+        finally:
+            glb["subprocess"] = real_subprocess
+        self.assertEqual(status, 0)
+        self.assertEqual(seen["env"].get(NEXT["LIBTEST_JSON_ENV"]), "1")
 
 
 class CliTests(unittest.TestCase):

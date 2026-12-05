@@ -329,6 +329,25 @@ impl SemanticInputs {
         )
     }
 
+    /// The unrestricted no-manifest scan mint a lane start attaches:
+    /// [`Self::prepare_scan`] over every complete provider, keeping only
+    /// the pins its plan and required providers use (as
+    /// [`Self::prepare_scan_admitting`] does). A scan-pinned object the
+    /// start never attaches (an incomplete provider copy deleted moments
+    /// later) can then never fail the start's pinned-object check. The
+    /// settle peek keeps the full [`Self::prepare_scan`] mint.
+    pub(crate) fn prepare_scan_start(
+        &mut self,
+        engine: &mut Engine,
+        scan_sources: Option<(Vec<ReconciledModule>, PinnedObjects)>,
+    ) -> SubsetPreparation {
+        let mut preparation = self.prepare_scan(engine, scan_sources);
+        if let Some(subset) = preparation.subset.as_mut() {
+            subset.retain_plan_pins();
+        }
+        preparation
+    }
+
     /// The no-manifest scan mint restricted to `admitted` providers
     /// (pin plus whole-file digest), owner 2026-12-05 interim before
     /// per-provider admission: the providers that stayed through the

@@ -1121,6 +1121,70 @@ fn native_semantic_scan_subset_admitting_pins_only_admitted_providers() {
     assert_eq!(full.pins().check_unchanged(), Ok(false));
 }
 
+/// The unrestricted start mint (a floor-less seat: a failed peek or the
+/// horizon without a stayed provider) pins only what its plan uses: a
+/// scan-pinned object outside every module (live lu26 2026-12-06: an
+/// incomplete fixture provider copy) is dropped, so its deletion before
+/// attach cannot refuse the start. Twin: the full mint the settle peeks
+/// keeps that pin and sees the deletion.
+#[test]
+fn native_semantic_scan_start_mint_pins_only_planned_providers() {
+    use crate::discovery::engine::inventory_coordinator::semantics::SemanticInputs;
+    use std::collections::BTreeSet;
+    let provider = ProviderFixture::new();
+    let stray = ProviderFixture::new();
+    let mut pins = provider.pins.clone();
+    assert!(pins.absorb(stray.pins.clone()).is_empty());
+    let mut module = sole_complete_source(&provider);
+    let object = pins
+        .id_for_path(&provider.manifest.module_path)
+        .expect("pinned in the union");
+    let stray_id = pins
+        .id_for_path(&stray.manifest.module_path)
+        .expect("the stray copy is pinned by the scan");
+    assert_ne!(object, stray_id);
+    module.object = object;
+    module.entry_objects = vec![vec![object; module.scanned.tables[0].entries.len()]];
+    let mut engine = engine_for_test(Vec::new(), Vec::new(), pins.clone());
+    let full = SemanticInputs::new(Vec::new())
+        .prepare_scan(&mut engine, Some((vec![module.clone()], pins.clone())))
+        .subset
+        .expect("the provider mints");
+    let start = SemanticInputs::new(Vec::new())
+        .prepare_scan_start(&mut engine, Some((vec![module], pins.clone())))
+        .subset
+        .expect("the start mints the same provider");
+    assert_eq!(
+        full.required().keys().copied().collect::<BTreeSet<_>>(),
+        BTreeSet::from([object])
+    );
+    assert_eq!(
+        start.required().keys().copied().collect::<BTreeSet<_>>(),
+        BTreeSet::from([object])
+    );
+    assert_eq!(start.plan().slots.len(), full.plan().slots.len());
+    assert_eq!(
+        full.pins()
+            .pinned()
+            .map(|summary| summary.id)
+            .collect::<BTreeSet<_>>(),
+        BTreeSet::from([object, stray_id]),
+        "the peek mint keeps every scan pin"
+    );
+    assert_eq!(
+        start
+            .pins()
+            .pinned()
+            .map(|summary| summary.id)
+            .collect::<Vec<_>>(),
+        vec![object],
+        "the start never pins the stray copy"
+    );
+    std::fs::remove_file(&stray.manifest.module_path).unwrap();
+    assert_eq!(start.pins().check_unchanged(), Ok(true));
+    assert_eq!(full.pins().check_unchanged(), Ok(false));
+}
+
 /// The production settle identity across two real mints whose pin
 /// stores number the same two providers differently (absorbed in
 /// opposite orders, the live lu26 shifting-id shape): the mint-local ids

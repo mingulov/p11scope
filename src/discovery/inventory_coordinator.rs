@@ -3576,7 +3576,9 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                 self.semantic_inputs
                     .prepare_scan_admitting(&mut self.engine, sources, &admitted)
             }
-            None => self.semantic_inputs.prepare_scan(&mut self.engine, sources),
+            None => self
+                .semantic_inputs
+                .prepare_scan_start(&mut self.engine, sources),
         }
     }
 

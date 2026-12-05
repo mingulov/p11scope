@@ -16,8 +16,11 @@ name: split-proof
 # them. Timeouts are generous because a branch's first run starts cold.
 on:
   push:
+    # task/** lanes get the same light gate: their pushes never start the
+    # full workflows (ci-speed approach B). test/** keeps the full tier.
     branches:
       - 'split/**'
+      - 'task/**'
     tags-ignore:
       - '**'
 permissions:

@@ -7,7 +7,7 @@ pub fn raw_exported() -> u32 {
     5
 }
 
-pub mod deep {
+pub mod probe {
     pub fn raw_deep() -> u32 {
         6
     }

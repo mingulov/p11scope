@@ -608,9 +608,8 @@ mod tests {
                 counter_hint: false,
             });
             assert!(
-                reason.ends_with(&format!(
-                    " - 2 endpoints not attached; kept its 7 attached endpoints"
-                )) || reason.contains(tail),
+                reason.ends_with(" - 2 endpoints not attached; kept its 7 attached endpoints")
+                    || reason.contains(tail),
                 "{reason}"
             );
             assert!(reason.contains(tail), "{reason}");

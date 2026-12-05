@@ -2,6 +2,7 @@
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
 use super::keys::SeedId;
 use std::collections::BTreeMap;
+use std::io::Read;
 use self::trace::TraceState;
 pub struct Engine {
     keep: u32,

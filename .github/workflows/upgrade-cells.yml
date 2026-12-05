@@ -6,8 +6,10 @@ name: upgrade-cells
 # release path, never by packaging a local debug binary.
 on:
   push:
+    # Direct pushes to split/** run only split-proof.yml (plan r1 T5).
     branches:
       - '**'
+      - '!split/**'
     tags-ignore:
       - '**'
   pull_request:

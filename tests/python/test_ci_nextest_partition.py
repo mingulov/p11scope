@@ -171,6 +171,23 @@ class NextestListTests(unittest.TestCase):
             ("p11scope::alpha", "b::one"): True,
         })
 
+    def test_partition_documents_skip_other_slices(self):
+        text = nextest_list_suites({
+            "p11scope": nextest_suite(
+                "p11scope", "lib", [("a::one", False), ("a::two", False)]),
+        })
+        document = json.loads(text)
+        document["rust-suites"]["p11scope"]["testcases"]["a::two"]["filter-match"] = {
+            "status": "mismatch", "reason": "partition"}
+        rows = NEXT["parse_nextest_list"](json.dumps(document), "slice:1/2", partition=True)
+        self.assertEqual(rows, {("p11scope", "a::one"): False})
+        with self.assertRaises(NEXT["NextestPartitionError"]):
+            NEXT["parse_nextest_list"](json.dumps(document), "full")
+        document["rust-suites"]["p11scope"]["testcases"]["a::two"]["filter-match"] = {
+            "status": "mismatch", "reason": "default-filter"}
+        with self.assertRaises(NEXT["NextestPartitionError"]):
+            NEXT["parse_nextest_list"](json.dumps(document), "slice:1/2", partition=True)
+
     def test_malformed_documents_refuse(self):
         good = {
             "p11scope": nextest_suite("p11scope", "lib", [("a::one", False)]),

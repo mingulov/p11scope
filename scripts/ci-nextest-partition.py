@@ -223,13 +223,18 @@ def parse_libtest_lists(output, index):
     return rows
 
 
-def parse_nextest_list(text, label):
+def parse_nextest_list(text, label, partition=False):
     """{(binary ID, test): ignored?} from `nextest list -T json`.
 
     Strict TestListSummary shape (kebab-case): every suite must be listed
     (a skipped suite hides tests), every testcase must match the (absent)
     filter, and every kind must be a plain test. Benches, doctests and
     filter mismatches refuse: they would run differently across runners.
+    With partition=True (a `list --partition` document, which carries
+    every test but marks other slices' rows as mismatches with reason
+    `partition`), those rows are skipped instead: they are the other
+    slices' share, accounted for by the union proof, and the test-count
+    check is skipped with them.
     """
     try:
         document = json.loads(text)
@@ -258,7 +263,13 @@ def parse_nextest_list(text, label):
             if not isinstance(case, dict):
                 raise NextestPartitionError(f"{label}: {binary_id} {name} is malformed")
             matched = case.get("filter-match")
-            if not isinstance(matched, dict) or matched.get("status") != "matches":
+            if not isinstance(matched, dict):
+                raise NextestPartitionError(
+                    f"{label}: {binary_id} {name} has no filter-match: {matched!r}")
+            if partition and matched.get("status") == "mismatch" \
+                    and matched.get("reason") == "partition":
+                continue
+            if matched.get("status") != "matches":
                 raise NextestPartitionError(
                     f"{label}: {binary_id} {name} does not match the filter: "
                     f"{matched!r}")
@@ -270,10 +281,11 @@ def parse_nextest_list(text, label):
             if (binary_id, name) in rows:
                 raise NextestPartitionError(f"{label}: {binary_id} {name} listed twice")
             rows[(binary_id, name)] = case["ignored"]
-    count = document.get("test-count")
-    if count != len(rows):
-        raise NextestPartitionError(
-            f"{label}: test-count {count} does not match {len(rows)} parsed rows")
+    if not partition:
+        count = document.get("test-count")
+        if count != len(rows):
+            raise NextestPartitionError(
+                f"{label}: test-count {count} does not match {len(rows)} parsed rows")
     return rows
 
 
@@ -434,7 +446,7 @@ def run_ledger(archive, shards):
         ])
         if status != 0:
             raise NextestPartitionError(f"nextest list slice:{shard}/{shards} failed")
-        rows = parse_nextest_list(output, f"slice:{shard}/{shards}")
+        rows = parse_nextest_list(output, f"slice:{shard}/{shards}", partition=True)
         for key in rows:
             if key in seen:
                 raise NextestPartitionError(f"{key} is in two slices")
@@ -504,7 +516,7 @@ def run_shard(archive, spec, events_path):
     ])
     if status != 0:
         raise NextestPartitionError(f"nextest list slice:{spec} failed with status {status}")
-    partition_rows = parse_nextest_list(listed_output, f"slice:{spec}")
+    partition_rows = parse_nextest_list(listed_output, f"slice:{spec}", partition=True)
     if not partition_rows:
         raise NextestPartitionError(f"slice:{spec} lists no tests")
     runnable = sum(1 for ignored in partition_rows.values() if not ignored)

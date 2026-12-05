@@ -20,22 +20,40 @@
 #     for source grounding; creates a temporary worktree if absent)
 #
 # Inputs (all from git, nothing ephemeral): the lane base SHA, the
-# real-tree SHA, the asserted HEAD the expectations were recorded for,
-# and evidence/inputs/realtree-layers.toml.
+# real-tree SHA, the behavior pin below, and
+# evidence/inputs/realtree-layers.toml.
 set -euo pipefail
 
 OLD_SHA="a5ba8015a"
 TREE_SHA="810cadbdb"
-# The expectations under expected/ were recorded for this HEAD by a
-# full replay. Update it (to the replayed HEAD) whenever expected/ is
-# regenerated; check mode refuses anything else unless
-# PARITY_IGNORE_HEAD=1.
-EXPECTED_HEAD="32d06dfef12555ecd4f5c774ddc2c24350695e09"
+# Behavior pin: the newest commit touching replay behavior (tool
+# sources or the checker). The expectations under expected/ were
+# verified for this behavior by a full replay (content-identical
+# modulo checkout prefix). Evidence-only commits (notes, tables,
+# this script's comments) keep the pin valid; after a behavior
+# change, re-run the full replay and record the new pin. Re-verify
+# by hand as well after changing the build/run steps below.
+EXPECTED_BEHAVIOR="3a5b61e961696cf4ac39f8980860083861ad8f84"
 
 ROOT="$(cd "$(dirname "$0")/../../../.." && pwd)"
 EVIDENCE="$ROOT/crates/devtools/archcheck/evidence"
 
+behavior_now() {
+    git -C "$ROOT" log -1 --format=%H -- \
+        crates/devtools/archcheck/src \
+        crates/devtools/archcheck/evidence/check_parity.py
+}
+
+assert_behavior() {
+    if [ "$(behavior_now)" != "$EXPECTED_BEHAVIOR" ] && [ "${PARITY_IGNORE_PIN:-0}" != "1" ]; then
+        echo "replay-parity: behavior $(behavior_now) != expected ${EXPECTED_BEHAVIOR:0:9}" >&2
+        echo "replay-parity: expectations were verified for another behavior; re-run the full replay or set PARITY_IGNORE_PIN=1" >&2
+        exit 2
+    fi
+}
+
 if [ "${1:-}" = check ]; then
+    assert_behavior
     TREE="${2:-}"
     if [ -z "$TREE" ]; then
         TREE="$(mktemp -d "${TMPDIR:-/tmp}/archcheck-parity-tree-XXXXXX")"
@@ -58,13 +76,9 @@ export TMPDIR="$SCRATCH/tmp"
 mkdir -p "$TMPDIR"
 
 cd "$ROOT"
-if [ "$(git rev-parse HEAD)" != "$EXPECTED_HEAD" ] && [ "${PARITY_IGNORE_HEAD:-0}" != "1" ]; then
-    echo "replay-parity: HEAD $(git rev-parse --short HEAD) != expected ${EXPECTED_HEAD:0:9}" >&2
-    echo "replay-parity: expectations were recorded for the lane tip; set PARITY_IGNORE_HEAD=1 to run anyway" >&2
-    exit 2
-fi
-if [ -n "$(git status --porcelain -- crates/devtools/archcheck)" ] && [ "${PARITY_IGNORE_HEAD:-0}" != "1" ]; then
-    echo "replay-parity: uncommitted tool changes; commit or set PARITY_IGNORE_HEAD=1" >&2
+assert_behavior
+if [ -n "$(git status --porcelain -- crates/devtools/archcheck)" ] && [ "${PARITY_IGNORE_PIN:-0}" != "1" ]; then
+    echo "replay-parity: uncommitted tool changes; commit or set PARITY_IGNORE_PIN=1" >&2
     exit 2
 fi
 

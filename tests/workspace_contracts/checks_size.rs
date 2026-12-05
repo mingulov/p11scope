@@ -46,6 +46,7 @@ fn in_scope(path: &str) -> bool {
 /// accounted for. Panics when git fails: tests run in repositories.
 fn git_ls_files(root: &Path) -> Vec<String> {
     let output = std::process::Command::new("git")
+        .args(["-c", "core.quotepath=false"])
         .arg("ls-files")
         .arg("-z")
         .arg("--")
@@ -300,6 +301,7 @@ fn base_sizes(
     paths: &BTreeSet<String>,
 ) -> Result<BTreeMap<String, usize>, SizeViolation> {
     let output = std::process::Command::new("git")
+        .args(["-c", "core.quotepath=false"])
         .arg("ls-tree")
         .arg("-r")
         .arg("-z")

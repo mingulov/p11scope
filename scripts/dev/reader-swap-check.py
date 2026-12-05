@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
 # SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
-"""Reader-swap check for v0.7.3 wave 1 step 1.1a (fix 2: exact swap sets).
+"""Reader-swap check for v0.7.3 readers-r1 (exact swap sets, pending).
 
-Two modes:
+Three modes:
 
 - `inventory --base <sha>`: grep every source reader in `src/`, `tests/`,
   `crates/` and `scripts/` at `<base>` and compare (strict equality) with
@@ -17,14 +17,25 @@ Two modes:
     correct family and target (an unswapped reader is a failure,
     even in an otherwise unchanged file);
   - every helper call on every Rust/Python path must resolve to an
-    in-scope target (direct literals and indirect helper callers
-    alike, `src/` or not; a stay, missing or unresolvable target is
-    a failure).
-  New files contain no substitutions by construction (nothing to
-  substitute), so only base-existing files are compared; this is the
-  uniform definition of the compared sets, not a path exception.
-  Non-swap edits (pins, registries, guard code) are outside this
-  check's scope by design and are covered by the test suites.
+    in-scope target: a swap row, a global swap target, or a
+    will-split file from `scripts/dev/split-targets.txt` (row-less
+    variable-path readers; noted, never silent). A stay, missing
+    or unresolvable target is a failure.
+  Rows with decision `pending` (future swaps) are invisible to this
+  mode; `--pending` tracks them. New files contain no substitutions
+  by construction (nothing to substitute), so only base-existing
+  files are compared; this is the uniform definition of the
+  compared sets, not a path exception. Non-swap edits (pins,
+  registries, guard code) are outside this check's scope by design
+  and are covered by the test suites.
+- `--pending <root> [--head HEAD] [--base <sha>]`: list the `swap`
+  and `pending` read rows for one will-split file that no helper
+  call satisfies at head (searched in the row's file and its
+  header-derived children, paired through the same matching the
+  exact check uses). Empty standard output means the root may be
+  picked; notes go to standard error. Cut rows pair for
+  satisfaction but are never reported. `--base` defaults to the
+  base pinned in the inventory header.
 
 Exit 0 only when the requested verification holds. Typed output: each
 failure names the file and the offending row or call site.
@@ -468,12 +479,34 @@ _VAR_DEF_PY = re.compile(r"^\s*([A-Z][A-Z0-9_]*)\s*=")
 _VAR_DEF_RS = re.compile(r"^\s*(?:pub\s+)?(?:const|static)\s+([A-Za-z_]\w*)")
 
 
-def _normalize_target(row_path: str, target: str) -> str:
-    """Repo-relative target: explicitly relative literals resolve against
-    the row file's directory, everything else is already repo-relative."""
+def _normalize_target(row_path: str, target: str, form: str = "rs_literal") -> str:
+    """Repo-relative target. `include_str!` paths always resolve against
+    the row file's directory (includes are file-relative, including
+    bare same-dir names); read-verb literals are already repo-relative
+    unless explicitly relative. Helper calls take repo-relative
+    literals, so they use the default form."""
+    if form == "include_str_rs" and not target.startswith("."):
+        return posixpath.normpath(posixpath.join(posixpath.dirname(row_path), target))
     if target.startswith("."):
         return posixpath.normpath(posixpath.join(posixpath.dirname(row_path), target))
     return target
+
+
+def load_split_targets() -> set:
+    """Will-split files from `scripts/dev/split-targets.txt` (comment
+    and blank lines skipped). A missing file means an empty set, so
+    scratch-repo tests without one never allow by accident; every
+    row-less helper call then fails loudly as out of scope."""
+    path = ROOT / "scripts" / "dev" / "split-targets.txt"
+    try:
+        text = path.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return set()
+    return {
+        line.strip()
+        for line in text.splitlines()
+        if line.strip() and not line.strip().startswith("#")
+    }
 
 
 def _extract_calls(content: str) -> list:
@@ -797,20 +830,50 @@ def _match_read_calls(calls: list, rows: list, path: str, linked: dict, claimed:
     return violations, claimed_rows, claimed_calls
 
 
-def _validate_file_calls(path, content, rows, stay_targets, swap_targets):
+def _validate_file_calls(path, content, rows, stay_targets, swap_targets, split_targets):
     """Match one head file's helper calls against its swap rows.
 
     `rows` are `(line, form, raw_target, norm_target, def_var)` swap
     rows for `path` (`def_var` filled for read-family rows);
     `stay_targets` are normalized stay read-family targets in `path`;
-    `swap_targets` are normalized swap read-family targets globally.
-    Returns `(violations, direct_count, indirect_count)`.
+    `swap_targets` are normalized swap read-family targets globally;
+    `split_targets` are will-split files allowed row-less (variable-
+    path readers invisible to the inventory patterns). A direct call
+    for a split target is scope-checked only when the file has no
+    swap row of the family it would pair with (read rows for
+    `read`, any mod rows for `production`, any item rows for
+    `item_body`) and no stay read row for its target; otherwise it
+    pair-matches as usual. Returns `(violations, direct_count,
+    indirect_count, allowed)`, where `allowed` holds the row-less
+    calls for the summary note.
     """
     violations = []
     lang = "rs" if path.endswith(".rs") else "py"
     calls = _extract_calls(content)
-    directs = [(ln, fam, val) for ln, fam, kind, val, _ in calls if kind == "literal"]
+    all_directs = [
+        (ln, fam, val, end)
+        for ln, fam, kind, val, end in calls
+        if kind == "literal"
+    ]
     indirects = [(ln, fam, val, end) for ln, fam, kind, val, end in calls if kind == "other"]
+    row_targets = {
+        r[3] for r in rows if r[1] in ("rs_literal", "include_str_rs") and r[3]
+    }
+    has_mod_rows = any(r[1] == "mod_tests_cut" for r in rows)
+    has_item_rows = any(r[1] == "item_cut" for r in rows)
+    allowed, directs = [], []
+    for lineno, fam, val, end in all_directs:
+        norm = _normalize_target(path, val)
+        if norm not in split_targets or norm in stay_targets:
+            directs.append((lineno, fam, val, end))
+        elif fam == "read" and norm not in row_targets:
+            allowed.append((lineno, fam, norm))
+        elif fam == "production" and not has_mod_rows:
+            allowed.append((lineno, fam, norm))
+        elif fam == "item_body" and not has_item_rows:
+            allowed.append((lineno, fam, norm))
+        else:
+            directs.append((lineno, fam, val, end))
     # Indirect scope first (its resolutions feed var-def linkage).
     linked: dict = {}
     for lineno, family, head, _ in indirects:
@@ -832,9 +895,13 @@ def _validate_file_calls(path, content, rows, stay_targets, swap_targets):
                 violations.append(
                     f"{path}:{caller_line}: stay reader {norm} reached through helper {func}"
                 )
-            elif not any(
-                r[1] in ("rs_literal", "include_str_rs") and r[3] == norm for r in rows
-            ) and norm not in swap_targets:
+            elif (
+                not any(
+                    r[1] in ("rs_literal", "include_str_rs") and r[3] == norm for r in rows
+                )
+                and norm not in swap_targets
+                and norm not in split_targets
+            ):
                 violations.append(
                     f"{path}:{caller_line}: {func}({norm}) not an in-scope swap target"
                 )
@@ -843,15 +910,13 @@ def _validate_file_calls(path, content, rows, stay_targets, swap_targets):
     # Direct consumption: production pairs, item pairs, read multiset.
     productions = [
         (ln, _normalize_target(path, val))
-        for ln, fam, val in directs
+        for ln, fam, val, _end in directs
         if fam == "production"
     ]
     v, claimed_rows, claimed_calls = _match_production_calls(productions, rows, path)
     violations.extend(v)
     item_calls = []
-    for lineno, fam, kind, val, end in [
-        c for c in calls if c[1] == "item_body" and c[2] == "literal"
-    ]:
+    for lineno, fam, val, end in [c for c in directs if c[1] == "item_body"]:
         item = _item_second_arg(content, end)
         if item is None:
             violations.append(f"{path}:{lineno}: item_body call without a readable item path")
@@ -862,7 +927,9 @@ def _validate_file_calls(path, content, rows, stay_targets, swap_targets):
     claimed_rows |= claimed_rows_i
     claimed_calls |= claimed_calls_i
     reads = [
-        (ln, _normalize_target(path, val)) for ln, fam, val in directs if fam == "read"
+        (ln, _normalize_target(path, val))
+        for ln, fam, val, _end in directs
+        if fam == "read"
     ]
     v, claimed_rows_r, claimed_calls_r = _match_read_calls(
         reads, rows, path, linked, claimed_rows
@@ -871,7 +938,7 @@ def _validate_file_calls(path, content, rows, stay_targets, swap_targets):
     claimed_rows |= claimed_rows_r
     claimed_calls |= claimed_calls_r
     # Leftover direct calls are out-of-scope extras.
-    for lineno, fam, val in directs:
+    for lineno, fam, val, _end in directs:
         if lineno not in claimed_calls:
             norm = _normalize_target(path, val)
             violations.append(
@@ -883,7 +950,7 @@ def _validate_file_calls(path, content, rows, stay_targets, swap_targets):
             violations.append(
                 f"{path}:{row[0]}: unswapped reader ({row[1]} {row[2]!r})"
             )
-    return violations, len(directs), len(indirects)
+    return violations, len(all_directs), len(indirects), allowed
 
 
 def cmd_check(args) -> int:
@@ -939,7 +1006,7 @@ def cmd_check(args) -> int:
         if decision != "swap":
             continue
         if form in ("rs_literal", "include_str_rs"):
-            norm = _normalize_target(path, target)
+            norm = _normalize_target(path, target, form)
             def_var = _row_def_var(base, path, lineno, base_cache)
         else:
             norm, def_var = target, None
@@ -947,13 +1014,15 @@ def cmd_check(args) -> int:
     stay_targets: dict = {}
     for (path, _lineno, form, target, decision, _reason) in inventory:
         if decision == "stay" and form in ("rs_literal", "include_str_rs") and target:
-            stay_targets.setdefault(path, set()).add(_normalize_target(path, target))
+            stay_targets.setdefault(path, set()).add(_normalize_target(path, target, form))
     swap_targets = set()
     for rows in swap_by_file.values():
         for (_lineno, form, _raw, norm, _defvar) in rows:
             if form in ("rs_literal", "include_str_rs") and norm:
                 swap_targets.add(norm)
+    split_targets = load_split_targets()
     directs_total, indirects_total = 0, 0
+    allowed_all = []
     for path in sorted(set(swap_by_file) | modified):
         if path in new or not path.endswith((".rs", ".py")):
             continue
@@ -964,13 +1033,15 @@ def cmd_check(args) -> int:
                 fail(f"{path}:{row[0]}: swap row file missing at head")
             continue
         rows = swap_by_file.get(path, [])
-        violations, directs, indirects = _validate_file_calls(
-            path, content, rows, stay_targets.get(path, set()), swap_targets
+        violations, directs, indirects, allowed = _validate_file_calls(
+            path, content, rows, stay_targets.get(path, set()), swap_targets,
+            split_targets,
         )
         for violation in violations:
             fail(violation)
         directs_total += directs
         indirects_total += indirects
+        allowed_all.extend((path, ln, fam, norm) for (ln, fam, norm) in allowed)
     novel_with_calls = []
     for path in sorted(new):
         if not path.endswith((".rs", ".py")):
@@ -989,6 +1060,13 @@ def cmd_check(args) -> int:
         f"check: swap set exact ({rows_total} swap rows satisfied; "
         f"{directs_total} direct + {indirects_total} indirect call sites in scope)"
     )
+    if allowed_all:
+        print(
+            "check: note: {} row-less read(s) of split targets: {}".format(
+                len(allowed_all),
+                ", ".join(sorted({norm for (_, _, _, norm) in allowed_all})),
+            )
+        )
     if novel_with_calls:
         print(
             "check: note: new files with helper calls (not substitutions): "
@@ -997,9 +1075,216 @@ def cmd_check(args) -> int:
     return 0
 
 
+def _head_show(head: str, path: str, cache: dict):
+    """File content at `head`, or None when missing there (cached)."""
+    if path not in cache:
+        result = _git(["show", f"{head}:{path}"])
+        cache[path] = result.stdout if result.returncode == 0 else None
+    return cache[path]
+
+
+def _parse_header_parent():
+    """The header parser shared with the split-sources mirror (pure;
+    imported from beside this script so scratch-repo tests work)."""
+    import sys
+
+    lib = str(Path(__file__).resolve().parent.parent / "lib")
+    if lib not in sys.path:
+        sys.path.insert(0, lib)
+    import splitsources
+
+    return splitsources.parse_split_parent
+
+
+def _head_files_for(head: str, path: str, rs_files: list, cache: dict):
+    """`path` plus its header-claimed descendants at `head`, or None
+    when `path` itself is missing there. `rs_files` is the sorted
+    `.rs` file list at head; contents come from the shared cache."""
+    if _head_show(head, path, cache) is None:
+        return None
+    parse_parent = _parse_header_parent()
+    directory = posixpath.dirname(path)
+    pairs = []
+    for candidate in rs_files:
+        if directory and not candidate.startswith(directory + "/"):
+            continue
+        text = _head_show(head, candidate, cache)
+        if text is None:
+            continue
+        head_text = text[:4096]
+        if len(text) > 4096 and "\n" in head_text:
+            head_text = head_text[: head_text.rfind("\n") + 1]
+        try:
+            parent = parse_parent(candidate, head_text)
+        except AssertionError:
+            parent = None
+        if parent is not None:
+            pairs.append((candidate, parent))
+    children: dict = {}
+    for file, parent in pairs:
+        children.setdefault(parent, []).append(file)
+    seen = {path}
+    stack = [path]
+    while stack:
+        for file in children.get(stack.pop(), []):
+            if file not in seen:
+                seen.add(file)
+                stack.append(file)
+    return [path] + sorted(seen - {path})
+
+
+def _pending_unclaimed(path, contents, rows, root):
+    """Rows of one file no helper call satisfies. `contents` maps each
+    searched file (the row file plus its header children at head) to
+    its text; `rows` are `(line, form, raw, norm, def_var)` read rows
+    for `root` plus the file's swap cut rows for pairing. Only calls
+    resolving to `root` count, matched through the same pairing the
+    exact check uses; pairing violations are ignored (extra calls
+    are fine) and only unclaimed rows are reported. Pending is
+    satisfaction, not exactness."""
+    productions, item_calls, reads = [], [], []
+    linked: dict = {}
+    offset = 0
+    for name, content in contents.items():
+        file_lang = "rs" if name.endswith(".rs") else "py"
+        calls = _extract_calls(content)
+        for lineno, fam, kind, val, end in calls:
+            lineno += offset
+            if kind == "literal":
+                if _normalize_target(name, val) != root:
+                    continue
+                if fam == "read":
+                    reads.append((lineno, root))
+                elif fam == "production":
+                    productions.append((lineno, root))
+                elif fam == "item_body":
+                    item = _item_second_arg(content, end)
+                    if item is not None:
+                        item_calls.append((lineno, _bare_item_name(item)))
+            else:
+                func = _enclosing_function(content, lineno - offset, file_lang)
+                if func is None:
+                    continue
+                resolved, _ = _resolve_callers(content, func, file_lang)
+                for _caller_line, var, target in resolved:
+                    if var is not None and _normalize_target(name, target) == root:
+                        linked.setdefault(root, set()).add(var)
+        offset += content.count("\n") + 1
+    _v, claimed, _c = _match_production_calls(productions, rows, path)
+    _v, claimed_i, _c = _match_item_calls(item_calls, rows, path)
+    claimed |= claimed_i
+    _v, claimed_r, _c = _match_read_calls(reads, rows, path, linked, claimed)
+    claimed |= claimed_r
+    unclaimed = []
+    for idx, row in enumerate(rows):
+        if idx not in claimed:
+            lineno, form, raw, _norm, _def_var = row
+            unclaimed.append((path, lineno, form, raw))
+    return unclaimed
+
+
+def cmd_pending(args) -> int:
+    """List `swap`/`pending` read rows for one root that no helper
+    call satisfies at head (cut rows pair for satisfaction but are
+    never reported)."""
+    root, head = args.pending, args.head
+    base = args.base
+    if base is None:
+        header = (ROOT / "scripts" / "dev" / "reader-inventory.tsv").read_text(
+            encoding="utf-8"
+        )
+        match = re.search(r"\(base ([0-9a-f]{7,40})", header.split("\n", 1)[0])
+        if match is None:
+            print(
+                "pending: inventory header names no base; pass --base",
+                file=sys.stderr,
+            )
+            return 2
+        base = match.group(1)
+    inventory = load_inventory()
+    selected = []
+    for (path, lineno, form, target, decision, _reason) in inventory:
+        if decision not in ("swap", "pending"):
+            continue
+        if form not in ("rs_literal", "include_str_rs") or not target:
+            continue
+        if _normalize_target(path, target, form) != root:
+            continue
+        selected.append((path, lineno, form, target))
+    if not selected:
+        print(f"pending: no swap or pending rows for {root}", file=sys.stderr)
+        return 0
+    try:
+        rs_files = [
+            f
+            for f in _ls_files(head)
+            if f.endswith(".rs")
+        ]
+    except RuntimeError as error:
+        print(f"pending: {error}", file=sys.stderr)
+        return 2
+    base_cache: dict = {}
+    show_cache: dict = {}
+    by_file: dict = {}
+    for row in selected:
+        by_file.setdefault(row[0], []).append(row)
+    open_rows = []
+    for path in sorted(by_file):
+        files = _head_files_for(head, path, rs_files, show_cache)
+        if files is None:
+            for row in by_file[path]:
+                open_rows.append((row[0], row[1], row[2], row[3], "file missing at head"))
+            continue
+        contents = {name: show_cache[name] for name in files}
+        rows = []
+        for (_f, lineno, form, target) in by_file[path]:
+            rows.append(
+                (
+                    lineno,
+                    form,
+                    target,
+                    root,
+                    _row_def_var(base, path, lineno, base_cache),
+                )
+            )
+        for (cpath, clineno, cform, ctarget, cdecision, _reason) in inventory:
+            if (
+                cpath == path
+                and cdecision == "swap"
+                and cform in ("mod_tests_cut", "item_cut")
+            ):
+                rows.append((clineno, cform, ctarget, root, None))
+        for row in _pending_unclaimed(path, contents, rows, root):
+            open_rows.append((row[0], row[1], row[2], row[3], "no helper read at head"))
+    # Only read rows are reported: cut rows pair for satisfaction but
+    # are not attributable to a root.
+    open_rows = [r for r in open_rows if r[2] in ("rs_literal", "include_str_rs")]
+    for (path, lineno, form, target, why) in sorted(open_rows):
+        print(f"pending: {path}:{lineno}: open {form} {target!r} ({why})")
+    if open_rows:
+        return 1
+    print(
+        f"pending: {len(selected)} row(s) for {root} all satisfied at {head}",
+        file=sys.stderr,
+    )
+    return 0
+
+
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    sub = parser.add_subparsers(dest="command", required=True)
+    parser.add_argument(
+        "--pending",
+        metavar="ROOT",
+        default=None,
+        help="list open rows for one root (empty means pickable)",
+    )
+    parser.add_argument("--head", default="HEAD", help="head commit for --pending")
+    parser.add_argument(
+        "--base",
+        default=None,
+        help="inventory base for --pending (default: pinned base)",
+    )
+    sub = parser.add_subparsers(dest="command", required=False)
     pinv = sub.add_parser("inventory", help="strict-equality inventory check")
     pinv.add_argument("--base", required=True)
     pinv.set_defaults(func=cmd_inventory)
@@ -1008,6 +1293,11 @@ def main(argv=None) -> int:
     pchk.add_argument("--head", default="HEAD")
     pchk.set_defaults(func=cmd_check)
     args = parser.parse_args(argv)
+    if args.pending is not None:
+        return cmd_pending(args)
+    if args.command is None:
+        parser.print_usage(sys.stderr)
+        return 2
     return args.func(args)
 
 

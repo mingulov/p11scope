@@ -578,10 +578,11 @@ def load_weights(path=WEIGHTS):
         raise ValueError(f"{path}: suite weights must carry schema p11scope/python-suite-weights/v1")
     default = data.get("default_seconds")
     seconds = data.get("seconds")
-    if not isinstance(default, (int, float)) or default <= 0 or not isinstance(seconds, dict):
+    if isinstance(default, bool) or not isinstance(default, (int, float)) \
+            or default <= 0 or not isinstance(seconds, dict):
         raise ValueError(f"{path}: malformed suite weights")
     for label, value in seconds.items():
-        if not isinstance(value, (int, float)) or value <= 0:
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or value <= 0:
             raise ValueError(f"{path}: bad weight for {label}")
     return default, seconds
 
@@ -938,7 +939,7 @@ def main(argv):
             assigned, _loads = shard_plan(list(RUN), total, load_weights())
         except ValueError as error:
             print(f"run-python-suites: {error}", file=sys.stderr)
-            return 2
+            return 2 if "bad shard" in str(error) else 1
         print_shard(assigned[index - 1])
         return 0
     if argv[:1] == ["--merge-shards"]:

@@ -283,6 +283,21 @@ jobs:
           if grep -q '^memory allocation of .* bytes failed$' "$RUNNER_TEMP/fmt-check.log"; then exit 1; fi
       - run: cargo +"$(cat .release-rust-version)" check --locked --offline --workspace --all-targets
       - run: cargo +"$(cat .release-rust-version)" clippy --locked --offline --workspace --all-targets -- -D warnings
+      # v0.7.3 size ratchet (Task 1): no file grows past its recorded
+      # count, and a new file may not pass 1,000 lines.
+      - name: Check file-size ratchet
+        run: python3 -I scripts/dev/size-ratchet.py check
+      # v0.7.3 clippy-count ratchet (Task 1): the curated lint table
+      # (split-first spec section 7) runs as command-line warnings
+      # here only, never in Cargo.toml; each (lint, crate) count may
+      # only go down. A clippy build failure aborts before the
+      # ratchet runs, so it cannot mask real errors.
+      - name: Check clippy-count ratchet
+        shell: bash
+        run: |
+          flags=$(python3 -I scripts/dev/clippy-count-ratchet.py flags)
+          cargo +"$(cat .release-rust-version)" clippy --locked --offline --workspace --all-targets --message-format=json -- $flags >"$RUNNER_TEMP/clippy-counts.json"
+          python3 -I scripts/dev/clippy-count-ratchet.py check --json "$RUNNER_TEMP/clippy-counts.json"
       # The wide Detailed profile changes the embedded BPF object and the slot
       # bound; lint it so a default-only change cannot break the other profile.
       - run: cargo +"$(cat .release-rust-version)" clippy --locked --offline -p p11scope --all-targets --features wide-detailed-2112 -- -D warnings

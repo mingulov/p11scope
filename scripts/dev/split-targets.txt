@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
 # Split-target universe for reader-swap-check.py (v0.7.3 readers-r1).
 # Every in-scope file over 1,000 lines at B0 (ae32af4b1) that may split
 # in v0.7.3: the 214 over-limit files minus the 4 named never-split

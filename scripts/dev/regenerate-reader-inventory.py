@@ -175,10 +175,12 @@ def main(argv=None) -> int:
         return existence[target]
 
     out = [
+        "# SPDX-License-Identifier: GPL-3.0-or-later",
+        "# SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>",
         "# file\tline\tform\ttarget\tdecision\treason "
         f"(base {args.base}; Rust rows by syn pass, non-Rust by pattern pass, "
         "equality cross-validates; swap = swapped, pending = swap before "
-        "the target splits, stay)"
+        "the target splits, stay)",
     ]
     counts: dict = {}
     for (path, lineno, form, target) in merged:

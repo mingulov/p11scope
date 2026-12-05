@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
 # file	line	form	target	decision	reason (base ae32af4b1; Rust rows by syn pass, non-Rust by pattern pass, equality cross-validates; swap = swapped, pending = swap before the target splits, stay)
 crates/discover/src/discover.rs	3221	include_str_rs	discover.rs	pending	pending: swap before crates/discover/src/discover.rs splits
 crates/discover/src/discover.rs	3223	mod_tests_cut		stay	src/crate cut; owned by later lanes or stays

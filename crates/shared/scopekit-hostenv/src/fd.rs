@@ -487,6 +487,102 @@ mod tests {
         assert!(budget as u64 >= before.min(u64::from(u32::MAX)));
     }
 
+    /// Child side of the lowered-soft raise case: syscalls plus integer
+    /// math only, no allocation, no panic. Returns the process exit
+    /// code: 0 the wrappers report the hard limit exactly, 2 the
+    /// environment cannot lower/raise (skip), 11+ the failing check.
+    fn child_raise_case() -> i32 {
+        let (_soft_before, hard) = match read_nofile_limits() {
+            Ok(limits) => limits,
+            Err(_) => return 11,
+        };
+        if hard < 16 {
+            return 2;
+        }
+        let lowered = if hard <= 1024 { hard - 1 } else { 1024 };
+        let set_soft = |target: u64| {
+            let next = libc::rlimit {
+                rlim_cur: target,
+                rlim_max: hard,
+            };
+            // SAFETY: setrlimit with a valid rlimit; target <= hard.
+            unsafe { libc::setrlimit(libc::RLIMIT_NOFILE, &next) == 0 }
+        };
+        if !set_soft(lowered) {
+            return 2;
+        }
+        // Probe that raising back works here; a refused raise means a
+        // constrained host (fail-open by design), not a bug.
+        if !set_soft(hard) {
+            return 2;
+        }
+        if !set_soft(lowered) {
+            return 2;
+        }
+        #[allow(clippy::unnecessary_cast)]
+        let want = hard.min(usize::MAX as libc::rlim_t) as usize;
+        let budget = match raise_nofile() {
+            Ok(budget) => budget,
+            Err(_) => return 12,
+        };
+        if budget != want {
+            return 13;
+        }
+        // Re-lower: the previous raise left soft at hard, and each
+        // wrapper must observe the lowered state deterministically.
+        if !set_soft(lowered) {
+            return 2;
+        }
+        let outcome = raise_nofile_soft_to_hard();
+        if outcome.error.is_some()
+            || !outcome.raised
+            || outcome.effective_soft != want as u64
+            || outcome.previous_soft != lowered
+            || outcome.hard != hard
+        {
+            return 14;
+        }
+        0
+    }
+
+    /// The live wrappers report the hard limit when the soft limit
+    /// starts lowered: fork-isolated (the parent's limits never move),
+    /// so the success branches that coincide with the fail-open
+    /// branches at soft == hard are pinned exactly. Kills the
+    /// setrlimit-condition mutants in `raise_nofile` and
+    /// `raise_nofile_soft_to_hard`.
+    #[test]
+    fn live_raise_reports_hard_from_lowered_soft_in_child() {
+        // SAFETY: the child only calls getrlimit/setrlimit and `_exit`;
+        // the parent only reaps. No allocation, locks, or destructors
+        // run post-fork on the child side.
+        let child = unsafe { libc::fork() };
+        assert!(child >= 0, "fork failed");
+        if child == 0 {
+            unsafe { libc::_exit(child_raise_case()) };
+        }
+        let mut status = 0;
+        unsafe { libc::waitpid(child, &mut status, 0) };
+        assert!(
+            libc::WIFEXITED(status),
+            "child must exit, not crash: status {status:#x}"
+        );
+        match libc::WEXITSTATUS(status) {
+            0 => {}
+            2 => eprintln!("SKIP: environment refuses setrlimit raise"),
+            other => panic!("lowered-soft raise case failed, exit {other}"),
+        }
+    }
+
+    /// The live census tick reads on any sane host: `None` means an
+    /// unreadable limit table or fd directory (fail-open at the call
+    /// site). Only presence is asserted: counts move under parallel
+    /// tests, so any cross-call equality here would race.
+    #[test]
+    fn live_sample_reads_soft_and_count() {
+        assert!(FdReserveTick::sample().is_some());
+    }
+
     #[test]
     fn reserve_breaches_only_below_the_reserve() {
         assert!(!fd_reserve_breached(500, 524288, RESERVE));

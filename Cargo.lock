@@ -612,6 +612,7 @@ dependencies = [
  "sha2",
  "signal-hook",
  "tempfile",
+ "toml",
  "unicode-width",
 ]
 

@@ -16,6 +16,8 @@ use std::process::Command;
 
 #[path = "support/object_adapter.rs"]
 mod adapter;
+#[path = "../src/test_support/split_sources.rs"]
+mod split_sources;
 #[path = "support/transport_boundaries.rs"]
 mod transport_boundaries;
 
@@ -1416,6 +1418,10 @@ fn object_producer_tail_builds_no_model() {
     );
     let input = split_sources::read("src/discovery/caller_registry/instance_input.rs").to_owned();
     assert!(
+        input.contains("fn apply_instance"),
+        "adapter read covers split children, not just the residual root"
+    );
+    assert!(
         input.matches("object: Option<ValidatedObjectCall>").count() >= 2,
         "CallEvidence and the admission result must carry the tail"
     );
@@ -1473,25 +1479,38 @@ fn object_producer_tail_has_no_raw_debug_or_serialize() {
         "ValidatedObjectCall derives only Clone and Copy"
     );
     // Existence: the envelopes that must stay redacted.
-    for (path, redacted) in [
-        ("src/events.rs", "pub(crate) struct DecodedEventRecord {"),
+    let adapter = split_sources::read("src/discovery/caller_registry/instance_input.rs").to_owned();
+    assert!(
+        adapter.contains("fn apply_instance"),
+        "adapter read covers split children, not just the residual root"
+    );
+    for (path, body, redacted) in [
+        (
+            "src/events.rs",
+            std::fs::read_to_string("src/events.rs").expect("read events"),
+            "pub(crate) struct DecodedEventRecord {",
+        ),
         (
             "src/discovery/caller_registry/instance_input.rs",
+            adapter,
             "pub(crate) struct CallEvidence {",
         ),
     ] {
-        let body = std::fs::read_to_string(path).expect("read envelope");
         assert!(
             body.contains("Option<ValidatedObjectCall>"),
             "{path} must carry the private validated tail"
         );
         assert!(
-            !body.contains("Serialize"),
+            transport_boundaries::transport_has_no_serialize(&body),
             "{path} transport must not Serialize raw tails"
         );
         let _ = redacted;
     }
     let input = split_sources::read("src/discovery/caller_registry/instance_input.rs").to_owned();
+    assert!(
+        input.contains("fn apply_instance"),
+        "adapter read covers split children, not just the residual root"
+    );
     assert!(
         input.contains("CallEvidence(<private>)"),
         "CallEvidence Debug must stay redacted"
@@ -1570,6 +1589,12 @@ fn admission_check_rejects_tail_outside_struct() {
 /// public object projection.
 #[test]
 fn object_producer_public_surface_has_no_object_labels() {
+    // Coverage: the adapter read covers split children, not just the residual root.
+    let closure = split_sources::read("src/discovery/caller_registry/instance_input.rs");
+    assert!(
+        closure.contains("fn apply_instance"),
+        "adapter read covers split children, not just the residual root"
+    );
     // Existence: the admission result carries the tail.
     let struct_body = split_sources::item_inner(
         "src/discovery/caller_registry/instance_input.rs",

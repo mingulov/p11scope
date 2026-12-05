@@ -4,28 +4,19 @@
 
 use super::*;
 
-/// MECHANICAL: no code path mutates a published gap row, so
-/// a `gap_recorded` identity can never go stale. Two layers:
-/// the `gaps` field is private with a shared-only accessor
-/// (`gaps(&self)`), so no `&mut` escapes the module; inside
-/// the module this lint forbids every direct-receiver mutation
-/// spelling plus any direct `&mut` borrow of the field (which
-/// closes aliased receivers at the borrow site), and rows are
-/// retained at exactly one site. Allowed constructors (the
-/// documented funnel — every gap row is born here, never edited
-/// after): `push_gap` / `push_gap_as` / `push_gap_classified`,
-/// with the settle disclosure the one emitter for every
-/// aggregated gap. (`gap_repeats` bumps and `gap_classes`
-/// updates are parallel-vector state, not row identity: the
-/// stream's `gap_repeated` channel carries repeats by design.
-/// Residual: a source-text lint, not a type proof — interior
-/// `unsafe` or a new `&mut` accessor would need review.)
-#[test]
-pub(super) fn no_code_path_mutates_a_published_gap_row() {
-    let source = include_str!(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/src/discovery/caller_registry.rs"
-    ));
+/// Split-closure source for the lint below: the registry root plus
+/// every split child, so moved code is scanned exactly as before the
+/// split. A guard reading only the residual root would pass while a
+/// forbidden primitive hides in a child (a false green).
+fn registry_sources() -> &'static str {
+    crate::test_support::split_sources::read("src/discovery/caller_registry.rs")
+}
+
+/// The published-gap-row lint as a pure check over source text: no
+/// forbidden mutation primitive anywhere, and exactly one retention
+/// site inside `push_gap_classified`. Spelling halves keep this
+/// function's own literals from matching themselves.
+fn check_published_gap_rows(source: &str) -> Result<(), String> {
     // Each forbidden primitive is spelled in two halves so this
     // test's own literals never match themselves.
     for (left, right) in [
@@ -62,10 +53,11 @@ pub(super) fn no_code_path_mutates_a_published_gap_row() {
         ("self.ga", "ps["),
     ] {
         let forbidden = format!("{left}{right}");
-        assert!(
-            !source.contains(&forbidden),
-            "retained-row mutation primitive present: {forbidden}"
-        );
+        if source.contains(&forbidden) {
+            return Err(format!(
+                "retained-row mutation primitive present: {forbidden}"
+            ));
+        }
     }
     let lines: Vec<&str> = source.lines().collect();
     for (left, right) in [("self.gaps.p", "ush"), ("gap_index.ins", "ert")] {
@@ -76,21 +68,64 @@ pub(super) fn no_code_path_mutates_a_published_gap_row() {
             .filter(|(_, line)| line.contains(&retained))
             .map(|(index, _)| index)
             .collect();
-        assert_eq!(sites.len(), 1, "one {retained} site: {sites:?}");
-        let enclosing = (0..sites[0])
-            .rev()
-            .find_map(|index| {
-                lines[index]
-                    .strip_prefix("    fn ")
-                    .and_then(|rest| rest.split('(').next())
-                    .map(str::to_string)
-            })
-            .unwrap();
-        assert_eq!(
-            enclosing, "push_gap_classified",
-            "{retained} lives outside the one retention point"
-        );
+        if sites.len() != 1 {
+            return Err(format!("one {retained} site: {sites:?}"));
+        }
+        let Some(enclosing) = (0..sites[0]).rev().find_map(|index| {
+            lines[index]
+                .strip_prefix("    fn ")
+                .and_then(|rest| rest.split('(').next())
+                .map(str::to_string)
+        }) else {
+            return Err(format!("{retained} has no enclosing function"));
+        };
+        if enclosing != "push_gap_classified" {
+            return Err(format!("{retained} lives outside the one retention point"));
+        }
     }
+    Ok(())
+}
+
+/// MECHANICAL: no code path mutates a published gap row, so
+/// a `gap_recorded` identity can never go stale. Two layers:
+/// the `gaps` field is private with a shared-only accessor
+/// (`gaps(&self)`), so no `&mut` escapes the module; inside
+/// the module this lint forbids every direct-receiver mutation
+/// spelling plus any direct `&mut` borrow of the field (which
+/// closes aliased receivers at the borrow site), and rows are
+/// retained at exactly one site. Allowed constructors (the
+/// documented funnel — every gap row is born here, never edited
+/// after): `push_gap` / `push_gap_as` / `push_gap_classified`,
+/// with the settle disclosure the one emitter for every
+/// aggregated gap. (`gap_repeats` bumps and `gap_classes`
+/// updates are parallel-vector state, not row identity: the
+/// stream's `gap_repeated` channel carries repeats by design.
+/// Residual: a source-text lint, not a type proof — interior
+/// `unsafe` or a new `&mut` accessor would need review.)
+#[test]
+pub(super) fn no_code_path_mutates_a_published_gap_row() {
+    check_published_gap_rows(registry_sources()).expect("gap rows unmutated")
+}
+
+/// Routing pin: the lint input covers moved code, not just the
+/// residual root. The marker names a method that lives in a split
+/// production child; if the read ever reverts to the root alone, this
+/// fails instead of the lint passing on a partial scan. Spelled in
+/// halves so this file itself never contains the joined marker.
+#[test]
+fn gap_lint_reads_split_children() {
+    let marker = ["fn apply_bound_wit", "ness"].concat();
+    assert!(registry_sources().contains(&marker));
+}
+
+/// Killing test (F1): a forbidden primitive smuggled into
+/// child-shaped text must fail the check. The probe is spelled in
+/// halves so this file itself stays clean under the lint.
+#[test]
+fn gap_lint_catches_mutation_planted_in_a_child() {
+    let probe = [".gaps.iter", "_mut()"].concat();
+    let poisoned = format!("{}\nlet _ = self{};\n", registry_sources(), probe);
+    assert!(check_published_gap_rows(&poisoned).is_err());
 }
 
 #[test]

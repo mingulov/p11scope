@@ -2,6 +2,9 @@
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
 //! Source sentinels shared with a standalone, dependency-free regression seam.
 
+#[path = "../../src/test_support/split_sources.rs"]
+mod split_sources;
+
 const JOURNAL: &str = "src/semantics_objects/journal.rs";
 const INPUT: &str = "src/discovery/caller_registry/instance_input.rs";
 const CORROBORATION: &str = "    if base.continuity.entry_ip != begin.entry_ip() {\n        return false;\n    }\n    if !stamp_agrees(&base.continuity.entry_stamp, &begin.entry_stamp()) {\n        return false;\n    }";
@@ -159,6 +162,12 @@ fn producer_fixture_initializers(source: &str) -> Option<Span> {
             == Some(&b';')
         && code[start..end] == *PRODUCER_INITIALIZERS.as_bytes())
     .then_some(start..end)
+}
+
+/// The H7 transport path carries raw target words, so no `Serialize`
+/// may appear anywhere on it — code or comments, root or split child.
+pub fn transport_has_no_serialize(body: &str) -> bool {
+    !body.contains("Serialize")
 }
 
 pub fn model_marker(path: &str, source: &str) -> Option<&'static str> {
@@ -446,7 +455,48 @@ mod tests {
     }
 
     fn input() -> String {
-        std::fs::read_to_string(INPUT).expect("read real evidence adapter")
+        split_sources::read(INPUT).to_owned()
+    }
+
+    /// Routing pin: the evidence-adapter input covers moved code, not
+    /// just the residual root. `apply_instance` lives in a split child;
+    /// if the read ever reverts to the root alone, this fails instead
+    /// of the absence scans below passing on a partial scan.
+    #[test]
+    fn input_reads_split_children() {
+        assert!(input().contains("fn apply_instance"));
+    }
+
+    /// Killing test (F1): an H9-model violation physically located in
+    /// a split child file must be detected through the closure read.
+    #[test]
+    fn model_marker_catches_violation_in_split_child_fixture() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        std::fs::write(dir.path().join("root.rs"), "ROOT\nmod child;\n").expect("write");
+        std::fs::create_dir_all(dir.path().join("root")).expect("mkdir");
+        std::fs::write(
+            dir.path().join("root/child.rs"),
+            "fn evil() {\n    let _ = crate::semantics_objects::ObjectSemantics::default();\n}\n",
+        )
+        .expect("write");
+        let closure = split_sources::read_with_root(dir.path(), "root.rs");
+        assert!(model_marker(INPUT, &closure).is_some());
+    }
+
+    /// Killing test (F1): a `Serialize` mention in a split child file
+    /// must fail the transport redaction predicate through the closure.
+    #[test]
+    fn transport_serialize_check_catches_child_fixture() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        std::fs::write(dir.path().join("root.rs"), "ROOT\nmod child;\n").expect("write");
+        std::fs::create_dir_all(dir.path().join("root")).expect("mkdir");
+        std::fs::write(
+            dir.path().join("root/child.rs"),
+            "fn evil() {}\n#[derive(Serialize)]\nstruct Leaky;\n",
+        )
+        .expect("write");
+        let closure = split_sources::read_with_root(dir.path(), "root.rs");
+        assert!(!transport_has_no_serialize(&closure));
     }
 
     const NATIVE_CHILD_DECLARATION: &str = "#[cfg(test)]\nmod native_producer_tests;";

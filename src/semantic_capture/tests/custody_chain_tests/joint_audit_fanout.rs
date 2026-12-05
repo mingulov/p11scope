@@ -19104,7 +19104,10 @@ fn joint_machine_auditing_permanent_refusal_keeps_the_latch() {
     fixture.prime(1);
     fixture.refuse_at_auditing_with(SemanticRefusal::Unavailable, 2);
     assert_eq!(fixture.rearm("semantic_unavailable"), Some(false));
-    fixture.refuse_at_auditing_with(SemanticRefusal::Attachment, 3);
+    fixture.refuse_at_auditing_with(
+        SemanticRefusal::Attachment(crate::inventory_semantics::AttachmentSite::JointDomain),
+        3,
+    );
     assert_eq!(fixture.rearm("semantic_attachment"), None);
     assert_eq!(
         fixture.machine.rearm_refusal_for_test(),
@@ -19113,7 +19116,9 @@ fn joint_machine_auditing_permanent_refusal_keeps_the_latch() {
     );
     assert_eq!(
         fixture.machine.disposition_reason(),
-        Some(SemanticRefusal::Attachment),
+        Some(SemanticRefusal::Attachment(
+            crate::inventory_semantics::AttachmentSite::JointDomain
+        )),
         "the latch stands for the hold"
     );
     assert_eq!(fixture.machine.diagnostic_snapshot_for_test().0, "Auditing");
@@ -23467,7 +23472,10 @@ fn joint_birth_staging_with_disposition_counts_subject_marks() {
 fn joint_machine_non_unavailable_refusal_keeps_the_latch() {
     let mut fixture = MachineScene::new(1);
     fixture.prime(1);
-    fixture.refuse_at_audited_with(SemanticRefusal::Attachment, 2);
+    fixture.refuse_at_audited_with(
+        SemanticRefusal::Attachment(crate::inventory_semantics::AttachmentSite::JointDomain),
+        2,
+    );
     assert_eq!(
         fixture.rearm("semantic_attachment_refused"),
         None,
@@ -23480,7 +23488,9 @@ fn joint_machine_non_unavailable_refusal_keeps_the_latch() {
     );
     assert_eq!(
         fixture.machine.disposition_reason(),
-        Some(SemanticRefusal::Attachment),
+        Some(SemanticRefusal::Attachment(
+            crate::inventory_semantics::AttachmentSite::JointDomain
+        )),
         "the latch stands for the hold"
     );
     assert!(fixture.machine.begin_commit(false).is_err());

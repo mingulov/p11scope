@@ -1967,7 +1967,10 @@ fn object_producer_freeze_requires_actual_attached_receipt() {
         attachment_readback_for(sealed.domain, &sealed.retained, &sealed.sides),
         |object| fixture.watched(object),
     );
-    assert!(matches!(result, Err(SemanticRefusal::Attachment)));
+    assert!(matches!(
+        result,
+        Err(SemanticRefusal::Attachment(AttachmentSite::FreezeDomain))
+    ));
 }
 
 #[test]
@@ -1989,7 +1992,10 @@ fn object_producer_freeze_rejects_foreign_domain_provider_and_abi() {
             attachment_readback_for(sealed.domain, &retained, &sealed.sides),
             |object| fixture.watched(object),
         );
-        assert!(matches!(result, Err(SemanticRefusal::Attachment)));
+        assert!(matches!(
+            result,
+            Err(SemanticRefusal::Attachment(AttachmentSite::SealSlot))
+        ));
     }
     // A foreign domain, an unwatched provider and a wrong ABI refuse.
     let sealed = seal_fixture(&fixture);
@@ -2002,7 +2008,12 @@ fn object_producer_freeze_rejects_foreign_domain_provider_and_abi() {
         ),
         |object| fixture.watched(object),
     );
-    assert!(matches!(result, Err(SemanticRefusal::Attachment)));
+    assert!(matches!(
+        result,
+        Err(SemanticRefusal::Attachment(
+            AttachmentSite::SealDomainPolicy
+        ))
+    ));
     let sealed = seal_fixture(&fixture);
     let result = sealed.receipt.freeze_object_table_with(
         publish_frozen_for(sealed.domain),
@@ -2025,7 +2036,10 @@ fn object_producer_freeze_rejects_foreign_domain_provider_and_abi() {
         attachment_readback_for(sealed.domain, &retained, &sealed.sides),
         |object| fixture.watched(object),
     );
-    assert!(matches!(result, Err(SemanticRefusal::Attachment)));
+    assert!(matches!(
+        result,
+        Err(SemanticRefusal::Attachment(AttachmentSite::SealAbi))
+    ));
 }
 
 #[test]
@@ -2040,7 +2054,10 @@ fn object_producer_freeze_refuses_incomplete_required_extension() {
         attachment_readback_for(sealed.domain, &retained, &sealed.sides),
         |object| fixture.watched(object),
     );
-    assert!(matches!(result, Err(SemanticRefusal::Attachment)));
+    assert!(matches!(
+        result,
+        Err(SemanticRefusal::Attachment(AttachmentSite::SealRetained))
+    ));
     // A required slot missing a probe side refuses.
     let sealed = seal_fixture(&fixture);
     let mut sides = sealed.sides.clone();
@@ -2050,7 +2067,10 @@ fn object_producer_freeze_refuses_incomplete_required_extension() {
         attachment_readback_for(sealed.domain, &sealed.retained, &sides),
         |object| fixture.watched(object),
     );
-    assert!(matches!(result, Err(SemanticRefusal::Attachment)));
+    assert!(matches!(
+        result,
+        Err(SemanticRefusal::Attachment(AttachmentSite::SealEntrySide))
+    ));
 }
 
 #[test]
@@ -2183,7 +2203,7 @@ fn object_producer_frozen_eligibility_revalidates_current_attachment() {
     // Slots outside the frozen binding refuse.
     assert!(matches!(
         table.eligible_slot_with(99, fresh(), |object| fixture.watched(object)),
-        Err(SemanticRefusal::Attachment)
+        Err(SemanticRefusal::Attachment(AttachmentSite::FrozenSlot))
     ));
 }
 
@@ -10662,7 +10682,6 @@ fn unavailable_admission_errors_carry_finite_site_labels() {
     }
     // Other refusals pass through bare, with no site attached.
     for refusal in [
-        SemanticRefusal::Attachment,
         SemanticRefusal::ProviderInstanceUnproven,
         SemanticRefusal::ProviderStorage,
     ] {
@@ -10672,6 +10691,13 @@ fn unavailable_admission_errors_carry_finite_site_labels() {
         assert_eq!(error.site(), None);
         assert!(!error.is_deferral(), "a bare refusal never defers");
     }
+    // A wrapped attachment refusal keeps its site through the wrapper.
+    let sited = SemanticRefusal::Attachment(AttachmentSite::SealSlot);
+    let error = AdmissionPreparationError::refused(sited);
+    assert_eq!(error.to_string(), "semantic_attachment_refused:seal_slot");
+    assert_eq!(error.refusal(), sited);
+    assert_eq!(error.site(), None);
+    assert!(!error.is_deferral(), "a bare refusal never defers");
     // A bare Unavailable (no site) is not a deferral either.
     assert!(!AdmissionPreparationError::refused(SemanticRefusal::Unavailable).is_deferral());
 }
@@ -10900,4 +10926,544 @@ fn stop_merge_carries_take_refresh_shed() {
         "the union carries the stop stale count"
     );
     assert_eq!(stop.take_refresh_shed, 0, "the union takes the stop shed");
+}
+
+// ==== Typed attachment-refusal sites (v074) ====
+// Every `SemanticRefusal::Attachment` producer names its exact site in a
+// finite vocabulary, rendered as `semantic_attachment_refused:<site>` in gap
+// reasons and verbose text. One killing test per site below.
+
+use crate::inventory_semantics::AttachmentSite;
+
+/// The full site vocabulary renders exactly, and the base code is unchanged.
+#[test]
+fn attachment_site_labels_are_finite_and_stable() {
+    use crate::inventory_semantics::AttachmentSite::*;
+    let table = [
+        (SealMint, "seal_mint"),
+        (SealDomainPolicy, "seal_domain_policy"),
+        (SealPlanSlot, "seal_plan_slot"),
+        (SealRetained, "seal_retained"),
+        (SealCountOnly, "seal_count_only"),
+        (SealSlot, "seal_slot"),
+        (SealEntrySide, "seal_entry_side"),
+        (SealReturnSide, "seal_return_side"),
+        (SealAbi, "seal_abi"),
+        (SealPath, "seal_path"),
+        (FreezeDomain, "freeze_domain"),
+        (FrozenSlot, "frozen_slot"),
+        (SessionJournalPrepare, "session_journal_prepare"),
+        (SessionFactory, "session_factory"),
+        (SessionObjectDecode, "session_object_decode"),
+        (SessionNativeDomain, "session_native_domain"),
+        (LiveRevalidate, "live_revalidate"),
+        (AdmissionRevalidate, "admission_revalidate"),
+        (JointDomain, "joint_domain"),
+        (JointAbsenceSlot, "joint_absence_slot"),
+        (SelectedConversion, "selected_conversion"),
+        (SelectedBeforeLinks, "selected_before_links"),
+        (SelectedRetaining, "selected_retaining"),
+        (SelectedScripted, "selected_scripted"),
+    ];
+    assert_eq!(table.len(), 24, "the vocabulary holds still");
+    for (site, label) in table {
+        assert_eq!(site.label(), label);
+        assert_eq!(
+            SemanticRefusal::Attachment(site).to_string(),
+            format!("semantic_attachment_refused:{label}"),
+            "the gap reason carries the site"
+        );
+        assert_eq!(
+            SemanticRefusal::Attachment(site).code(),
+            "semantic_attachment_refused",
+            "the base code is unchanged"
+        );
+    }
+}
+
+/// A failed attach-generation mint refuses as the mint site, never silently.
+#[test]
+fn attachment_site_seal_mint_failure_names_the_mint() {
+    let fixture = ProviderFixture::new();
+    let subset = fixture.subset();
+    let (retained, sides) = fixture.inputs(&subset);
+    let domain = crate::attach::capture::NativeDomainId::mint();
+    let programs = BTreeSet::from(["p11_entry", "p11_return", "task_newtask"]);
+    // Non-vacuity: the same inputs seal with a working mint.
+    let sealed = super::seal_attached_subset_from_programs(
+        fixture.subset(),
+        domain,
+        CapturePolicy::Allowlisted,
+        Ok(crate::kinds::DESCRIPTORS.to_vec()),
+        &retained,
+        &sides,
+        |id| fixture.watched(id),
+        &programs,
+        || Ok(41),
+    );
+    assert!(sealed.is_ok(), "the twin seals: {sealed:?}");
+    let refused = super::seal_attached_subset_from_programs(
+        subset,
+        domain,
+        CapturePolicy::Allowlisted,
+        Ok(crate::kinds::DESCRIPTORS.to_vec()),
+        &retained,
+        &sides,
+        |id| fixture.watched(id),
+        &programs,
+        || Err(anyhow::anyhow!("attach cell unreadable")),
+    );
+    assert!(
+        matches!(
+            refused,
+            Err(SemanticRefusal::Attachment(AttachmentSite::SealMint))
+        ),
+        "a failed mint names its site: {refused:?}"
+    );
+}
+
+/// A foreign domain and a non-allowlisted policy both refuse at the seal gate.
+#[test]
+fn attachment_site_seal_domain_policy_names_the_gate() {
+    let fixture = ProviderFixture::new();
+    let sealed = seal_fixture(&fixture);
+    let foreign = crate::attach::capture::NativeDomainId::mint();
+    assert_eq!(
+        sealed.receipt.validate_with(
+            foreign,
+            CapturePolicy::Allowlisted,
+            Ok(crate::kinds::DESCRIPTORS.to_vec()),
+            &sealed.retained,
+            &sealed.sides,
+            |id| fixture.watched(id),
+            &BTreeSet::new(),
+        ),
+        Err(SemanticRefusal::Attachment(
+            AttachmentSite::SealDomainPolicy
+        )),
+        "a foreign domain names the seal gate"
+    );
+    assert_eq!(
+        sealed.receipt.validate_with(
+            sealed.domain,
+            CapturePolicy::AggregateOnly,
+            Ok(crate::kinds::DESCRIPTORS.to_vec()),
+            &sealed.retained,
+            &sealed.sides,
+            |id| fixture.watched(id),
+            &BTreeSet::new(),
+        ),
+        Err(SemanticRefusal::Attachment(
+            AttachmentSite::SealDomainPolicy
+        )),
+        "a non-allowlisted policy names the seal gate"
+    );
+}
+
+/// A required index with no plan slot names its site.
+#[test]
+fn attachment_site_seal_plan_slot_missing_names_the_site() {
+    let fixture = ProviderFixture::new();
+    let subset = fixture.subset();
+    let object = *subset.required().keys().next().unwrap();
+    let bad = AttestedSubset::scripted(
+        subset.plan().clone(),
+        subset.pins().clone(),
+        BTreeMap::from([(object, BTreeSet::from([u32::MAX]))]),
+    );
+    let (retained, sides) = fixture.inputs(&subset);
+    let domain = crate::attach::capture::NativeDomainId::mint();
+    let refused = seal_attached_subset_with(
+        bad,
+        domain,
+        CapturePolicy::Allowlisted,
+        Ok(crate::kinds::DESCRIPTORS.to_vec()),
+        &retained,
+        &sides,
+        |id| fixture.watched(id),
+    );
+    assert!(
+        matches!(
+            refused,
+            Err(SemanticRefusal::Attachment(AttachmentSite::SealPlanSlot))
+        ),
+        "a required index outside the plan names its site: {refused:?}"
+    );
+}
+
+/// A required index with no retained static target names its site.
+#[test]
+fn attachment_site_seal_retained_missing_names_the_site() {
+    let fixture = ProviderFixture::new();
+    let sealed = seal_fixture(&fixture);
+    let index = *sealed.retained.keys().next().unwrap();
+    let mut retained = sealed.retained.clone();
+    retained.remove(&index);
+    assert_eq!(
+        sealed.receipt.validate_with(
+            sealed.domain,
+            CapturePolicy::Allowlisted,
+            Ok(crate::kinds::DESCRIPTORS.to_vec()),
+            &retained,
+            &sealed.sides,
+            |id| fixture.watched(id),
+            &BTreeSet::new(),
+        ),
+        Err(SemanticRefusal::Attachment(AttachmentSite::SealRetained)),
+        "a required index without retained facts names its site"
+    );
+}
+
+/// A switched slot that kept its semantic descriptor names its site.
+#[test]
+fn attachment_site_seal_count_only_names_the_site() {
+    let fixture = ProviderFixture::new();
+    let sealed = seal_fixture(&fixture);
+    let index = *sealed.retained.keys().next().unwrap();
+    assert_ne!(
+        sealed.retained.get(&index).unwrap().slot.descriptor_index,
+        0,
+        "the retained slot stays semantic"
+    );
+    assert_eq!(
+        sealed.receipt.validate_with(
+            sealed.domain,
+            CapturePolicy::Allowlisted,
+            Ok(crate::kinds::DESCRIPTORS.to_vec()),
+            &sealed.retained,
+            &sealed.sides,
+            |id| fixture.watched(id),
+            &BTreeSet::from([index]),
+        ),
+        Err(SemanticRefusal::Attachment(AttachmentSite::SealCountOnly)),
+        "a switched semantic slot names its site"
+    );
+}
+
+/// A retained slot that disagrees with the plan names its site.
+#[test]
+fn attachment_site_seal_slot_mismatch_names_the_site() {
+    let fixture = ProviderFixture::new();
+    let sealed = seal_fixture(&fixture);
+    let index = *sealed.retained.keys().next().unwrap();
+    let mut retained = sealed.retained.clone();
+    retained.get_mut(&index).unwrap().slot.file_offset += 1;
+    assert_eq!(
+        sealed.receipt.validate_with(
+            sealed.domain,
+            CapturePolicy::Allowlisted,
+            Ok(crate::kinds::DESCRIPTORS.to_vec()),
+            &retained,
+            &sealed.sides,
+            |id| fixture.watched(id),
+            &BTreeSet::new(),
+        ),
+        Err(SemanticRefusal::Attachment(AttachmentSite::SealSlot)),
+        "a forged retained slot names its site"
+    );
+}
+
+/// A required slot without its owned entry side names its site.
+#[test]
+fn attachment_site_seal_entry_side_missing_names_the_site() {
+    let fixture = ProviderFixture::new();
+    let sealed = seal_fixture(&fixture);
+    let index = *sealed.retained.keys().next().unwrap();
+    let mut sides = sealed.sides.clone();
+    assert!(
+        sides.remove(&(index, ProbeSide::Entry)),
+        "the fixture owns the entry side"
+    );
+    assert_eq!(
+        sealed.receipt.validate_with(
+            sealed.domain,
+            CapturePolicy::Allowlisted,
+            Ok(crate::kinds::DESCRIPTORS.to_vec()),
+            &sealed.retained,
+            &sides,
+            |id| fixture.watched(id),
+            &BTreeSet::new(),
+        ),
+        Err(SemanticRefusal::Attachment(AttachmentSite::SealEntrySide)),
+        "a missing entry side names its site"
+    );
+}
+
+/// A required slot without its owned return side names its site.
+#[test]
+fn attachment_site_seal_return_side_missing_names_the_site() {
+    let fixture = ProviderFixture::new();
+    let sealed = seal_fixture(&fixture);
+    let index = *sealed.retained.keys().next().unwrap();
+    let mut sides = sealed.sides.clone();
+    assert!(
+        sides.remove(&(index, ProbeSide::Return)),
+        "the fixture owns the return side"
+    );
+    assert_eq!(
+        sealed.receipt.validate_with(
+            sealed.domain,
+            CapturePolicy::Allowlisted,
+            Ok(crate::kinds::DESCRIPTORS.to_vec()),
+            &sealed.retained,
+            &sides,
+            |id| fixture.watched(id),
+            &BTreeSet::new(),
+        ),
+        Err(SemanticRefusal::Attachment(AttachmentSite::SealReturnSide)),
+        "a missing return side names its site"
+    );
+}
+
+/// A retained ABI that disagrees with the pins names its site.
+#[test]
+fn attachment_site_seal_abi_mismatch_names_the_site() {
+    let fixture = ProviderFixture::new();
+    let sealed = seal_fixture(&fixture);
+    let index = *sealed.retained.keys().next().unwrap();
+    let mut retained = sealed.retained.clone();
+    let abi = &mut retained.get_mut(&index).unwrap().abi;
+    *abi = match *abi {
+        p11scope_manifest::elf::ElfAbi::Lp64 => p11scope_manifest::elf::ElfAbi::Ilp32,
+        p11scope_manifest::elf::ElfAbi::Ilp32 => p11scope_manifest::elf::ElfAbi::Lp64,
+    };
+    assert_eq!(
+        sealed.receipt.validate_with(
+            sealed.domain,
+            CapturePolicy::Allowlisted,
+            Ok(crate::kinds::DESCRIPTORS.to_vec()),
+            &retained,
+            &sealed.sides,
+            |id| fixture.watched(id),
+            &BTreeSet::new(),
+        ),
+        Err(SemanticRefusal::Attachment(AttachmentSite::SealAbi)),
+        "a forged retained ABI names its site"
+    );
+}
+
+/// A retained attach path that disagrees with the pins names its site.
+#[test]
+fn attachment_site_seal_path_mismatch_names_the_site() {
+    let fixture = ProviderFixture::new();
+    let sealed = seal_fixture(&fixture);
+    let index = *sealed.retained.keys().next().unwrap();
+    let mut retained = sealed.retained.clone();
+    retained.get_mut(&index).unwrap().path.push("forged");
+    assert_eq!(
+        sealed.receipt.validate_with(
+            sealed.domain,
+            CapturePolicy::Allowlisted,
+            Ok(crate::kinds::DESCRIPTORS.to_vec()),
+            &retained,
+            &sealed.sides,
+            |id| fixture.watched(id),
+            &BTreeSet::new(),
+        ),
+        Err(SemanticRefusal::Attachment(AttachmentSite::SealPath)),
+        "a forged retained path names its site"
+    );
+}
+
+/// Freezing an object table against a foreign domain names its site.
+#[test]
+fn attachment_site_freeze_domain_mismatch_names_the_site() {
+    let fixture = ProviderFixture::new();
+    let sealed = seal_fixture(&fixture);
+    let foreign = crate::attach::capture::NativeDomainId::mint();
+    let frozen = publish_frozen_for(foreign);
+    let readback = attachment_readback_for(sealed.domain, &sealed.retained, &sealed.sides);
+    assert_eq!(
+        sealed
+            .receipt
+            .freeze_object_table_with(frozen, readback, |id| fixture.watched(id))
+            .err(),
+        Some(SemanticRefusal::Attachment(AttachmentSite::FreezeDomain)),
+        "a foreign freeze domain names its site"
+    );
+}
+
+/// An eligibility query outside the frozen binding names its site.
+#[test]
+fn attachment_site_frozen_slot_unknown_names_the_site() {
+    let fixture = ProviderFixture::new();
+    let sealed = seal_fixture(&fixture);
+    let frozen = publish_frozen_for(sealed.domain);
+    let readback = attachment_readback_for(sealed.domain, &sealed.retained, &sealed.sides);
+    let table = sealed
+        .receipt
+        .freeze_object_table_with(frozen, readback, |id| fixture.watched(id))
+        .expect("the fixture freezes");
+    let readback = attachment_readback_for(sealed.domain, &sealed.retained, &sealed.sides);
+    assert_eq!(
+        table.eligible_slot_with(u32::MAX, readback, |id| fixture.watched(id)),
+        Err(SemanticRefusal::Attachment(AttachmentSite::FrozenSlot)),
+        "a slot outside the frozen binding names its site"
+    );
+}
+
+/// Every attested-start failure stage maps to its site, and a seal refusal
+/// keeps its inner site through the start.
+#[test]
+fn attachment_site_start_attested_error_refusal_mapping() {
+    use crate::attach::StartAttestedError;
+    for (error, site) in [
+        (
+            StartAttestedError::JournalPrepare(anyhow::anyhow!("no journal object")),
+            AttachmentSite::SessionJournalPrepare,
+        ),
+        (
+            StartAttestedError::SessionFactory(anyhow::anyhow!("load refused")),
+            AttachmentSite::SessionFactory,
+        ),
+        (
+            StartAttestedError::ObjectDecode(anyhow::anyhow!("row differs")),
+            AttachmentSite::SessionObjectDecode,
+        ),
+        (
+            StartAttestedError::NativeDomain(anyhow::anyhow!("no domain")),
+            AttachmentSite::SessionNativeDomain,
+        ),
+    ] {
+        assert_eq!(
+            error.refusal(),
+            SemanticRefusal::Attachment(site),
+            "the stage maps to its site"
+        );
+    }
+    assert_eq!(
+        StartAttestedError::Seal(SemanticRefusal::Attachment(AttachmentSite::SealSlot)).refusal(),
+        SemanticRefusal::Attachment(AttachmentSite::SealSlot),
+        "a seal refusal keeps its inner site through the start"
+    );
+}
+
+/// The attested start wires every stage to the typed error: a dropped or
+/// swapped stage mapping fails this pin.
+#[test]
+fn attachment_site_start_attested_wiring_pins_every_stage() {
+    let production = include_str!("../attach.rs")
+        .split_once("#[cfg(test)]\nmod tests")
+        .unwrap()
+        .0;
+    let start = production
+        .split_once("pub(crate) fn start_attested(")
+        .unwrap()
+        .1
+        .split_once("fn semantic_descriptors(")
+        .unwrap()
+        .0;
+    for marker in [
+        "StartAttestedError::JournalPrepare",
+        "StartAttestedError::SessionFactory",
+        "StartAttestedError::ObjectDecode",
+        "StartAttestedError::NativeDomain",
+        "StartAttestedError::Seal",
+    ] {
+        assert!(
+            start.contains(marker),
+            "the attested start wires {marker}: {start}"
+        );
+    }
+}
+
+/// The selected pre-link failure names its site.
+#[test]
+fn attachment_site_selected_scripted_names_the_site() {
+    let failure = crate::attach::selected_detailed::SelectedPreparationFailure::scripted_unproved();
+    assert_eq!(
+        failure.semantic_refusal(),
+        SemanticRefusal::Attachment(AttachmentSite::SelectedScripted),
+        "the scripted unproved failure names its site"
+    );
+    assert_eq!(
+        failure.cleanup_status(),
+        crate::attach::selected_detailed::SelectedCleanupStatus::Unproved
+    );
+}
+
+/// A binding refusal that wraps an attachment refusal renders the site.
+#[test]
+fn attachment_site_binding_refusal_renders_the_site() {
+    use crate::discovery::engine::inventory_coordinator::semantics::SemanticBindingRefusal;
+    assert_eq!(
+        SemanticBindingRefusal::OwnerRefused(SemanticRefusal::Attachment(AttachmentSite::SealSlot))
+            .to_string(),
+        "semantic_attachment_refused:seal_slot",
+        "the admission gap carries the site"
+    );
+    assert_eq!(
+        SemanticBindingRefusal::Capacity.to_string(),
+        "capacity",
+        "unwrapped variants keep their code"
+    );
+}
+
+/// Session-gated sites (no Session exists without BPF): pin the exact site
+/// marker in each check's body, so a swapped site fails the pin.
+#[test]
+fn attachment_site_session_gated_checks_pin_their_sites() {
+    let semantics = include_str!("semantics.rs");
+    let from_live_owner = semantics
+        .split_once("fn from_live_owner(")
+        .unwrap()
+        .1
+        .split_once("fn mark_startup_failed(")
+        .unwrap()
+        .0;
+    assert!(
+        from_live_owner.contains("AttachmentSite::LiveRevalidate"),
+        "the live-owner revalidation names its site: {from_live_owner}"
+    );
+    let subject = semantics
+        .split_once("fn current_provider_subject")
+        .unwrap()
+        .1
+        .split_once("fn validate_current_provider_subject")
+        .unwrap()
+        .0;
+    assert_eq!(
+        subject
+            .matches("AttachmentSite::AdmissionRevalidate")
+            .count(),
+        2,
+        "both revalidation legs name the admission site: {subject}"
+    );
+    let joint = include_str!("semantics/joint.rs");
+    let with_native = joint.split_once("fn with_native").unwrap().1;
+    let with_native = with_native
+        .split_once("impl AttestedSemanticLane")
+        .unwrap()
+        .0;
+    assert!(
+        with_native.contains("AttachmentSite::JointDomain"),
+        "the joint domain check names its site"
+    );
+    let machine = include_str!("semantics/joint/machine.rs");
+    assert!(
+        machine.contains("AttachmentSite::JointAbsenceSlot"),
+        "the joint absence check names its site"
+    );
+    let selected = include_str!("semantics/selected.rs");
+    let conversion = selected
+        .split_once("fn from_closed_native(")
+        .unwrap()
+        .1
+        .split_once("fn identity(")
+        .unwrap()
+        .0;
+    assert!(
+        conversion.contains("AttachmentSite::SelectedConversion"),
+        "the selected conversion check names its site: {conversion}"
+    );
+    let failure = include_str!("../attach/selected_detailed/failure.rs");
+    let retaining = failure.split_once("fn retaining(").unwrap().1;
+    let retaining = retaining
+        .split_once("fn from_factory_rejection(")
+        .unwrap()
+        .0;
+    assert!(
+        retaining.contains("AttachmentSite::SelectedRetaining"),
+        "the retaining failure names its site: {retaining}"
+    );
 }

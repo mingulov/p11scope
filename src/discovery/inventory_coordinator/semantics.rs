@@ -1010,6 +1010,17 @@ impl SemanticBindingRefusal {
     }
 }
 
+impl std::fmt::Display for SemanticBindingRefusal {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        // Full display: a wrapped attachment refusal keeps its site in
+        // gap reasons; every other variant renders its base code.
+        match self {
+            Self::OwnerRefused(reason) => write!(f, "{reason}"),
+            other => f.write_str(other.code()),
+        }
+    }
+}
+
 /// Negative-only tombstones of folded callers' images, bounded
 /// separately from the live semantic budget: departed callers charge
 /// this index, never the binding cap. Each entry is a (domain,
@@ -1870,7 +1881,7 @@ fn consume_current_admission<Source: ProcessSource>(
                 )
                 .to_string()
             }
-            other => other.code().to_string(),
+            other => other.to_string(),
         };
         registry.record_gap(RegistryGap {
             caller: Some(caller),
@@ -1893,7 +1904,7 @@ fn consume_current_admission<Source: ProcessSource>(
                 module: provider_module,
                 pid: None,
                 subject: format!("semantic provider file {requested_file} admission refused"),
-                reason: reason.code().into(),
+                reason: reason.to_string(),
                 budget: None,
                 units: None,
             });
@@ -4030,7 +4041,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                     }
                 }
                 Some((caller, Err(reason), _)) => {
-                    self.semantic_admission_refused(caller, reason.code());
+                    self.semantic_admission_refused(caller, &reason.to_string());
                     lane.validate_current(receipt, &mut validation)
                 }
                 None => lane.validate_current(receipt, &mut validation),

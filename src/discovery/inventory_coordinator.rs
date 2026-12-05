@@ -14924,7 +14924,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             generation,
             pending_exact,
         ) {
-            self.semantic_admission_refused(destination, reason.code());
+            self.semantic_admission_refused(destination, &reason.to_string());
         }
     }
 

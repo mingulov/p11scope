@@ -37,7 +37,9 @@ impl SelectedPreparationFailure {
     pub(super) fn before_links(diagnostic: anyhow::Error) -> Self {
         Self {
             session: None,
-            reason: SemanticRefusal::Attachment,
+            reason: SemanticRefusal::Attachment(
+                crate::inventory_semantics::AttachmentSite::SelectedBeforeLinks,
+            ),
             diagnostic,
             status: SelectedCleanupStatus::Settled,
             #[cfg(test)]
@@ -50,7 +52,9 @@ impl SelectedPreparationFailure {
     pub(super) fn retaining(session: Session, diagnostic: anyhow::Error) -> Self {
         Self {
             session: Some(session),
-            reason: SemanticRefusal::Attachment,
+            reason: SemanticRefusal::Attachment(
+                crate::inventory_semantics::AttachmentSite::SelectedRetaining,
+            ),
             diagnostic,
             status: SelectedCleanupStatus::Pending,
             #[cfg(test)]
@@ -93,7 +97,9 @@ impl SelectedPreparationFailure {
     pub(crate) fn scripted_unproved() -> Self {
         Self {
             session: None,
-            reason: SemanticRefusal::Attachment,
+            reason: SemanticRefusal::Attachment(
+                crate::inventory_semantics::AttachmentSite::SelectedScripted,
+            ),
             diagnostic: anyhow::anyhow!("scripted unproved preparation failure"),
             status: SelectedCleanupStatus::Unproved,
             test_id: None,
@@ -115,7 +121,9 @@ impl SelectedPreparationFailure {
     pub(crate) fn scripted_unproved_with_id(test_id: u64) -> Self {
         let mut failure = Self {
             session: None,
-            reason: SemanticRefusal::Attachment,
+            reason: SemanticRefusal::Attachment(
+                crate::inventory_semantics::AttachmentSite::SelectedScripted,
+            ),
             diagnostic: anyhow::anyhow!("scripted unproved preparation failure"),
             status: SelectedCleanupStatus::Unproved,
             test_id: None,

@@ -57,6 +57,21 @@ mod activation_tests {
         u64::from_le_bytes(word)
     }
 
+    /// The pre-link preparation failure names its site and settles cleanup.
+    #[test]
+    fn selected_before_links_names_its_site() {
+        let failure =
+            SelectedPreparationFailure::before_links(anyhow::anyhow!("selected original exited"));
+        assert_eq!(
+            failure.semantic_refusal(),
+            crate::inventory_semantics::SemanticRefusal::Attachment(
+                crate::inventory_semantics::AttachmentSite::SelectedBeforeLinks
+            ),
+            "the pre-link failure names its site"
+        );
+        assert_eq!(failure.cleanup_status(), SelectedCleanupStatus::Settled);
+    }
+
     #[test]
     fn active_value_matches_bpf_gate() {
         // The BPF gate (crates/ebpf/native/selected_detailed.h) admits

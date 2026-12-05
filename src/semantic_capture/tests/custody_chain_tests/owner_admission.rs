@@ -289,21 +289,25 @@ impl LaneTestIo for AdmissionLane {
                     .slots
                     .iter()
                     .find(|candidate| candidate.index == *slot)
-                    .ok_or(SemanticRefusal::Attachment)?;
-                let endpoint = owned
-                    .io
-                    .endpoint(*slot)
-                    .ok_or(SemanticRefusal::Attachment)?;
-                let target = owned
-                    .io
-                    .retained_attachment(*slot)
-                    .map_err(|_| SemanticRefusal::Attachment)?;
+                    .ok_or(SemanticRefusal::Attachment(
+                        crate::inventory_semantics::AttachmentSite::AdmissionRevalidate,
+                    ))?;
+                let endpoint = owned.io.endpoint(*slot).ok_or(SemanticRefusal::Attachment(
+                    crate::inventory_semantics::AttachmentSite::AdmissionRevalidate,
+                ))?;
+                let target = owned.io.retained_attachment(*slot).map_err(|_| {
+                    SemanticRefusal::Attachment(
+                        crate::inventory_semantics::AttachmentSite::AdmissionRevalidate,
+                    )
+                })?;
                 if endpoint.object != *object
                     || endpoint.offset != expected.file_offset
                     || !target.same_object_as(subset.pins(), *object)
                     || target.check_unchanged() != Ok(true)
                 {
-                    return Err(SemanticRefusal::Attachment);
+                    return Err(SemanticRefusal::Attachment(
+                        crate::inventory_semantics::AttachmentSite::AdmissionRevalidate,
+                    ));
                 }
             }
         }

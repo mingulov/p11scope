@@ -5479,7 +5479,7 @@ impl ClassicDriver<'_> {
                         let cause = lane
                             .as_mut()
                             .and_then(|lane| lane.take_wound_down_error_text())
-                            .unwrap_or_else(|| format!("wound-down refused: {}", refusal.code()));
+                            .unwrap_or_else(|| format!("wound-down refused: {refusal}"));
                         coordinator
                             .note_scope_gap("joint wound-down failed".to_string(), cause.clone());
                         if let Some(owned) = lane.take() {
@@ -5975,11 +5975,11 @@ impl ClassicDriver<'_> {
                         .as_ref()
                         .and_then(|lane| lane.joint_disposition_reason())
                         .or(self.joint_tick_refusal)
-                        .map(|refusal| refusal.code())
-                        .unwrap_or("DispositionRequired");
+                        .map(|refusal| refusal.to_string())
+                        .unwrap_or_else(|| "DispositionRequired".to_string());
                     return self.hold_joint_commit_lane_and_publish(
                         engine_changed,
-                        reason,
+                        &reason,
                         reborrow_acquisition(&mut acquisition),
                     );
                 }
@@ -6008,7 +6008,7 @@ impl ClassicDriver<'_> {
             Ok(JointCommitProgress::Pending) => Ok(PassCommitProgress::Pending),
             Err(reason) => self.hold_joint_commit_lane_and_publish(
                 engine_changed,
-                reason.code(),
+                &reason.to_string(),
                 reborrow_acquisition(&mut acquisition),
             ),
         }
@@ -6381,9 +6381,7 @@ impl ClassicDriver<'_> {
                     coordinator.note_scope_gap(
                         "semantic lane stopped".to_string(),
                         format!(
-                            "{}{}; broad inventory continues; semantic probes stay attached until exit",
-                            reason.code(),
-                            suffix
+                            "{reason}{suffix}; broad inventory continues; semantic probes stay attached until exit",
                         ),
                     );
                 }
@@ -37184,7 +37182,9 @@ mod seal_readiness_tests {
                 some_preparation(),
             ],
             vec![
-                Err(SemanticRefusal::Attachment),
+                Err(SemanticRefusal::Attachment(
+                    crate::inventory_semantics::AttachmentSite::SessionFactory,
+                )),
                 Ok(joint_lane(WindDownIo::completing(), false)),
             ],
             || {
@@ -37239,7 +37239,9 @@ mod seal_readiness_tests {
                 some_preparation(),
             ],
             vec![
-                Err(SemanticRefusal::Attachment),
+                Err(SemanticRefusal::Attachment(
+                    crate::inventory_semantics::AttachmentSite::SessionFactory,
+                )),
                 Err(SemanticRefusal::Unavailable),
             ],
             || {
@@ -37288,7 +37290,9 @@ mod seal_readiness_tests {
                 some_preparation(),
             ],
             vec![
-                Err(SemanticRefusal::Attachment),
+                Err(SemanticRefusal::Attachment(
+                    crate::inventory_semantics::AttachmentSite::SessionFactory,
+                )),
                 Ok(joint_lane(WindDownIo::completing(), false)),
             ],
             || {
@@ -37390,8 +37394,12 @@ mod seal_readiness_tests {
                 some_preparation(),
             ],
             vec![
-                Err(SemanticRefusal::Attachment),
-                Err(SemanticRefusal::Attachment),
+                Err(SemanticRefusal::Attachment(
+                    crate::inventory_semantics::AttachmentSite::SessionFactory,
+                )),
+                Err(SemanticRefusal::Attachment(
+                    crate::inventory_semantics::AttachmentSite::SessionFactory,
+                )),
                 Ok(joint_lane(WindDownIo::completing(), false)),
             ],
             || {
@@ -37483,7 +37491,9 @@ mod seal_readiness_tests {
                 some_preparation(),
             ],
             vec![
-                Err(SemanticRefusal::Attachment),
+                Err(SemanticRefusal::Attachment(
+                    crate::inventory_semantics::AttachmentSite::SessionFactory,
+                )),
                 Ok(joint_lane(WindDownIo::completing(), false)),
             ],
             || {
@@ -37555,7 +37565,9 @@ mod seal_readiness_tests {
         };
         let (lane, starts) = seal_startup_test::with_start_queue(
             vec![some_preparation(), some_preparation(), refused(), refused()],
-            vec![Err(SemanticRefusal::Attachment)],
+            vec![Err(SemanticRefusal::Attachment(
+                crate::inventory_semantics::AttachmentSite::SessionFactory,
+            ))],
             || {
                 let lane = start_semantic_lane(
                     &mut coordinator,
@@ -37685,15 +37697,15 @@ mod seal_readiness_tests {
     }
 
     /// Every parsed pair shape maps to its finite reason: a present
-    /// pair names the live refusal's own code, and each corrupt shape
-    /// names its static cause.
+    /// pair names the live refusal's own code with its site, and each
+    /// corrupt shape names its static cause.
     #[test]
     fn key_operations_refusal_reason_names_every_pair_shape() {
         use crate::attach::JournalPairPreflight;
         for (preflight, expected) in [
             (
                 JournalPairPreflight::Available,
-                "semantic_attachment_refused",
+                "semantic_attachment_refused:session_factory",
             ),
             (
                 JournalPairPreflight::PairMissing("p11_entry_journal".into()),
@@ -37709,7 +37721,12 @@ mod seal_readiness_tests {
             ),
         ] {
             assert_eq!(
-                super::key_operations_refusal_reason_from(preflight, &SemanticRefusal::Attachment),
+                super::key_operations_refusal_reason_from(
+                    preflight,
+                    &SemanticRefusal::Attachment(
+                        crate::inventory_semantics::AttachmentSite::SessionFactory
+                    )
+                ),
                 expected,
             );
         }

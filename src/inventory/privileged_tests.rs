@@ -5082,7 +5082,7 @@ fn refuse_linked_without_journal(
     ensure!(
         matches!(
             refused,
-            Err(crate::inventory_semantics::SemanticRefusal::Attachment)
+            Err(crate::inventory_semantics::SemanticRefusal::Attachment(_))
         ),
         "a linked start refuses attachment without the journal pair: {refused:?}"
     );

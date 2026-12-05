@@ -21,9 +21,9 @@ use crate::events::{DiscoveryDomain, DispatchPoll};
 #[cfg(test)]
 use crate::inventory_semantics::FinishSite;
 use crate::inventory_semantics::{
-    AttestedSemanticLane, JOINT_FINISH_NO_PROGRESS_LIMIT, JOINT_FINISH_STORAGE_RETRIES,
-    LaneDrainOutcome, LaneNegative, MAX_LANE_NEGATIVES, SemanticBatch, SemanticRefusal,
-    finish_grant_admissible,
+    AttachmentSite, AttestedSemanticLane, JOINT_FINISH_NO_PROGRESS_LIMIT,
+    JOINT_FINISH_STORAGE_RETRIES, LaneDrainOutcome, LaneNegative, MAX_LANE_NEGATIVES,
+    SemanticBatch, SemanticRefusal, finish_grant_admissible,
 };
 use crate::semantic_capture::{
     CommittedAbsenceBirth, CurrentPartitionReceipt, H0BirthCandidate, InvalidationScope,
@@ -3763,7 +3763,12 @@ impl LiveJointMachine {
                         return (Phase::Idle, Ok(Step::Continue));
                     }
                     let Some(slot) = slot else {
-                        return (Phase::Idle, Err(SemanticRefusal::Attachment));
+                        return (
+                            Phase::Idle,
+                            Err(SemanticRefusal::Attachment(
+                                AttachmentSite::JointAbsenceSlot,
+                            )),
+                        );
                     };
                     let Some(nested) = lane
                         .subset()

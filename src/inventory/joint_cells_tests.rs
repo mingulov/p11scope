@@ -883,7 +883,9 @@ fn capture_disp_body(scene: Scene, event: JointEvent) {
             .seed_collected_graph_refusal_for_test(GRAPH_REFUSAL_J11);
     }
     let mut lane = joint_lane(WindDownIo::completing(), false);
-    lane.set_scripted_finish_begin_for_test(Some(Err(SemanticRefusal::Attachment)));
+    lane.set_scripted_finish_begin_for_test(Some(Err(SemanticRefusal::Attachment(
+        crate::inventory_semantics::AttachmentSite::JointDomain,
+    ))));
     driver.semantic = Some(lane);
     driver.on_stop_requested();
     assert_eq!(

@@ -62,7 +62,7 @@ pub(crate) enum SemanticRefusal {
     ManifestInput,
     Unattested,
     IncompleteProvider,
-    Attachment,
+    Attachment(AttachmentSite),
     Descriptor,
     ProviderInstanceUnproven,
     ProviderStorage,
@@ -71,9 +71,104 @@ pub(crate) enum SemanticRefusal {
     Unavailable,
 }
 
+/// Which attachment check refused with
+/// [`SemanticRefusal::Attachment`]. Finite vocabulary for gap reasons
+/// and verbose text: the reason carries
+/// `semantic_attachment_refused:<label>`, mirroring
+/// [`AdmissionUnavailableSite`]. Every producer of the refusal names
+/// its exact site; no attachment detail beyond the site is rendered.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum AttachmentSite {
+    /// The attach-generation mint failed (native attach cell or test seal).
+    SealMint,
+    /// The seal gate: receipt domain or activation policy mismatch.
+    SealDomainPolicy,
+    /// A required index has no slot in the subset plan.
+    SealPlanSlot,
+    /// A required index has no retained static target.
+    SealRetained,
+    /// A count-only-switched slot kept its semantic descriptor.
+    SealCountOnly,
+    /// A retained slot disagrees with the plan slot.
+    SealSlot,
+    /// A required slot lacks its owned entry side.
+    SealEntrySide,
+    /// A required slot lacks its owned return side.
+    SealReturnSide,
+    /// A retained ABI disagrees with the subset pins.
+    SealAbi,
+    /// A retained attach path disagrees with the subset pins.
+    SealPath,
+    /// An object table froze against a foreign domain.
+    FreezeDomain,
+    /// An eligibility query fell outside the frozen binding.
+    FrozenSlot,
+    /// The attested start refused its journal preparation.
+    SessionJournalPrepare,
+    /// The attested start refused inside the session factory (probe/load/attach).
+    SessionFactory,
+    /// The attested start refused its object-decode freeze.
+    SessionObjectDecode,
+    /// The attested start found no native domain.
+    SessionNativeDomain,
+    /// The live owner failed its post-start revalidation.
+    LiveRevalidate,
+    /// A provider-subject admission failed its revalidation.
+    AdmissionRevalidate,
+    /// The joint commit I/O found mismatched native domains.
+    JointDomain,
+    /// The joint absence scan met an object without slots.
+    JointAbsenceSlot,
+    /// The selected conversion failed its validation.
+    SelectedConversion,
+    /// The selected preparation failed before any link existed.
+    SelectedBeforeLinks,
+    /// The selected preparation failed retaining its session.
+    SelectedRetaining,
+    /// A scripted unproved selected failure. Tests only.
+    #[cfg_attr(not(test), allow(dead_code))]
+    SelectedScripted,
+}
+
+impl AttachmentSite {
+    pub(crate) const fn label(self) -> &'static str {
+        match self {
+            Self::SealMint => "seal_mint",
+            Self::SealDomainPolicy => "seal_domain_policy",
+            Self::SealPlanSlot => "seal_plan_slot",
+            Self::SealRetained => "seal_retained",
+            Self::SealCountOnly => "seal_count_only",
+            Self::SealSlot => "seal_slot",
+            Self::SealEntrySide => "seal_entry_side",
+            Self::SealReturnSide => "seal_return_side",
+            Self::SealAbi => "seal_abi",
+            Self::SealPath => "seal_path",
+            Self::FreezeDomain => "freeze_domain",
+            Self::FrozenSlot => "frozen_slot",
+            Self::SessionJournalPrepare => "session_journal_prepare",
+            Self::SessionFactory => "session_factory",
+            Self::SessionObjectDecode => "session_object_decode",
+            Self::SessionNativeDomain => "session_native_domain",
+            Self::LiveRevalidate => "live_revalidate",
+            Self::AdmissionRevalidate => "admission_revalidate",
+            Self::JointDomain => "joint_domain",
+            Self::JointAbsenceSlot => "joint_absence_slot",
+            Self::SelectedConversion => "selected_conversion",
+            Self::SelectedBeforeLinks => "selected_before_links",
+            Self::SelectedRetaining => "selected_retaining",
+            Self::SelectedScripted => "selected_scripted",
+        }
+    }
+}
+
 impl std::fmt::Display for SemanticRefusal {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(self.code())
+        match self {
+            Self::Attachment(site) => {
+                write!(f, "{}:{}", self.code(), site.label())
+            }
+            _ => f.write_str(self.code()),
+        }
     }
 }
 
@@ -83,7 +178,7 @@ impl SemanticRefusal {
             Self::ManifestInput => "manifest_input_refused",
             Self::Unattested => "unattested",
             Self::IncompleteProvider => "incomplete_provider",
-            Self::Attachment => "semantic_attachment_refused",
+            Self::Attachment(_) => "semantic_attachment_refused",
             Self::Descriptor => "semantic_descriptor_refused",
             Self::ProviderInstanceUnproven => "provider_instance_unproven",
             Self::ProviderStorage => "provider_storage_refused",
@@ -194,7 +289,8 @@ impl std::fmt::Display for AdmissionPreparationError {
             (SemanticRefusal::Unavailable, Some(site)) => {
                 write!(f, "{}:{}", self.refusal.code(), site.label())
             }
-            _ => f.write_str(self.refusal.code()),
+            // Full display, so a wrapped attachment refusal keeps its site.
+            _ => write!(f, "{}", self.refusal),
         }
     }
 }
@@ -2831,7 +2927,7 @@ impl AttestedSemanticLane {
             return Err(SemanticRefusal::Unattested);
         }
         let (session, attached) = Session::start_attested(attach_subset, scope, backend, journal)
-            .map_err(|_| SemanticRefusal::Attachment)?;
+            .map_err(|error| error.refusal())?;
         Self::from_live_owner(session, attached, convert_subset).map_err(|(_, reason)| reason)
     }
 
@@ -2848,7 +2944,10 @@ impl AttestedSemanticLane {
             return Err((session, SemanticRefusal::Unattested));
         }
         if session.validate_semantic_set(&attached).is_err() {
-            return Err((session, SemanticRefusal::Attachment));
+            return Err((
+                session,
+                SemanticRefusal::Attachment(AttachmentSite::LiveRevalidate),
+            ));
         }
         let Some(domain) = session.native_domain() else {
             return Err((session, SemanticRefusal::Unavailable));
@@ -4868,14 +4967,14 @@ impl AttestedSemanticLane {
             let live = self.live.as_ref().ok_or(SemanticRefusal::Unavailable)?;
             live.session
                 .validate_semantic_set(&live.attached)
-                .map_err(|_| SemanticRefusal::Attachment)?;
+                .map_err(|_| SemanticRefusal::Attachment(AttachmentSite::AdmissionRevalidate))?;
         }
         #[cfg(not(test))]
         {
             let live = self.live.as_ref().ok_or(SemanticRefusal::Unavailable)?;
             live.session
                 .validate_semantic_set(&live.attached)
-                .map_err(|_| SemanticRefusal::Attachment)?;
+                .map_err(|_| SemanticRefusal::Attachment(AttachmentSite::AdmissionRevalidate))?;
         }
         let endpoint = receipt.endpoint();
         if receipt.domain() != self.domain

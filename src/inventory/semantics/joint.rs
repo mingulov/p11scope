@@ -4,8 +4,8 @@
 #![cfg_attr(not(test), allow(dead_code))] // The following machine slice supplies these borrows.
 
 use super::{
-    AttestedSemanticLane, LiveLane, PendingH3Continuation, RefreshReceiptStash, SemanticCapture,
-    SemanticRefusal,
+    AttachmentSite, AttestedSemanticLane, LiveLane, PendingH3Continuation, RefreshReceiptStash,
+    SemanticCapture, SemanticRefusal,
 };
 use crate::attach::{AttachedSemanticSet, BirthObservationRefusal, Session, SessionDrainProducers};
 use crate::discovery::caller_registry::instance_input::JointFeedTarget;
@@ -488,7 +488,7 @@ fn with_native<N: JointNativeIo, W: ReadyBirthLookup + ?Sized, R>(
     if capture.router().domain() != producers.native_domain()
         || attached.domain() != producers.native_domain()
     {
-        return Err(SemanticRefusal::Attachment);
+        return Err(SemanticRefusal::Attachment(AttachmentSite::JointDomain));
     }
     let mut births = NativeBirths {
         native,

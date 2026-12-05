@@ -4151,7 +4151,6 @@ pub(crate) fn seal_attached_subset_native(
                 return Ok(0);
             }
             maps.mint_attach_generation()
-                .map_err(|_| crate::inventory_semantics::SemanticRefusal::Attachment)
         },
     )
 }
@@ -4172,7 +4171,7 @@ fn seal_attached_subset_from_programs(
     owned_sides: &BTreeSet<StaticEndpoint>,
     watched: impl Fn(PinnedObjectId) -> Option<crate::discovery::identity::RetainedInventoryTarget>,
     programs: &BTreeSet<&str>,
-    mint: impl FnOnce() -> std::result::Result<u64, crate::inventory_semantics::SemanticRefusal>,
+    mint: impl FnOnce() -> Result<u64>,
 ) -> std::result::Result<AttachedSemanticSet, crate::inventory_semantics::SemanticRefusal> {
     let mut attached = AttachedSemanticSet {
         domain,
@@ -4196,8 +4195,12 @@ fn seal_attached_subset_from_programs(
     // Only a successful sealing mints: the generation always names a
     // complete validated endpoint set, never a refused one or a bare
     // counter value. Production mints from the attach cell; host twins
-    // observe their scripted mint.
-    attached.generation = mint()?;
+    // observe their scripted mint. A failed mint names its site.
+    attached.generation = mint().map_err(|_| {
+        crate::inventory_semantics::SemanticRefusal::Attachment(
+            crate::inventory_semantics::AttachmentSite::SealMint,
+        )
+    })?;
     Ok(attached)
 }
 
@@ -4260,7 +4263,9 @@ pub(crate) fn seal_attached_subset_with(
     attached.generation = ATTACHMENT_GENERATION
         .fetch_add(1, Ordering::SeqCst)
         .checked_add(1)
-        .ok_or(crate::inventory_semantics::SemanticRefusal::Attachment)?;
+        .ok_or(crate::inventory_semantics::SemanticRefusal::Attachment(
+            crate::inventory_semantics::AttachmentSite::SealMint,
+        ))?;
     Ok(attached)
 }
 
@@ -4421,9 +4426,10 @@ impl AttachedSemanticSet {
         // set: a retained slot narrowed to count-only on its live link
         // keeps validating exactly on those. Seal-time callers pass an
         // empty set (no downgrade could have committed before the seal).
+        use crate::inventory_semantics::AttachmentSite as Site;
         use crate::inventory_semantics::SemanticRefusal;
         if domain != self.domain || policy != CapturePolicy::Allowlisted {
-            return Err(SemanticRefusal::Attachment);
+            return Err(SemanticRefusal::Attachment(Site::SealDomainPolicy));
         }
         if descriptors.map_err(|_| SemanticRefusal::Descriptor)? != *crate::kinds::DESCRIPTORS {
             return Err(SemanticRefusal::Descriptor);
@@ -4445,8 +4451,10 @@ impl AttachedSemanticSet {
                 let slot = plan
                     .slots
                     .get(*index as usize)
-                    .ok_or(SemanticRefusal::Attachment)?;
-                let actual = retained.get(index).ok_or(SemanticRefusal::Attachment)?;
+                    .ok_or(SemanticRefusal::Attachment(Site::SealPlanSlot))?;
+                let actual = retained
+                    .get(index)
+                    .ok_or(SemanticRefusal::Attachment(Site::SealRetained))?;
                 // In-place downgrade (A′): a set switch with a
                 // retained semantic descriptor is a userspace/BPF
                 // disagreement (a failed read-back without rollback,
@@ -4461,7 +4469,7 @@ impl AttachedSemanticSet {
                 // (controller rulings 2026-11-16 07:43 REPLACE-INPLACE
                 // I1 and 14:57 t3 B1/I3). Anything else still refuses.
                 if switched.contains(index) && actual.slot.descriptor_index != 0 {
-                    return Err(SemanticRefusal::Attachment);
+                    return Err(SemanticRefusal::Attachment(Site::SealCountOnly));
                 }
                 let downgraded = switched.contains(index)
                     && crate::plan::AttachKey::of(&actual.slot) == crate::plan::AttachKey::of(slot)
@@ -4469,13 +4477,22 @@ impl AttachedSemanticSet {
                     && actual.slot.object_path == slot.object_path
                     && actual.slot.descriptor_index == 0
                     && actual.slot.semantics == SlotSemantics::COUNT_ONLY;
-                if (!downgraded && actual.slot != *slot)
-                    || !owned_sides.contains(&(*index, ProbeSide::Entry))
-                    || !owned_sides.contains(&(*index, ProbeSide::Return))
-                    || Some(actual.abi) != pins.abi_for(slot.object)
-                    || Some(&actual.path) != pins.attach_path_for(slot.object).as_ref().ok()
-                {
-                    return Err(SemanticRefusal::Attachment);
+                // One site per linkage clause: a refused seal names the
+                // exact disagreement, never a bare attachment code.
+                if !downgraded && actual.slot != *slot {
+                    return Err(SemanticRefusal::Attachment(Site::SealSlot));
+                }
+                if !owned_sides.contains(&(*index, ProbeSide::Entry)) {
+                    return Err(SemanticRefusal::Attachment(Site::SealEntrySide));
+                }
+                if !owned_sides.contains(&(*index, ProbeSide::Return)) {
+                    return Err(SemanticRefusal::Attachment(Site::SealReturnSide));
+                }
+                if Some(actual.abi) != pins.abi_for(slot.object) {
+                    return Err(SemanticRefusal::Attachment(Site::SealAbi));
+                }
+                if Some(&actual.path) != pins.attach_path_for(slot.object).as_ref().ok() {
+                    return Err(SemanticRefusal::Attachment(Site::SealPath));
                 }
                 // One watched dependency image cannot establish the provider's
                 // load instance. Equal digests/local IDs never replace held custody.
@@ -4507,9 +4524,10 @@ impl AttachedSemanticSet {
         readback: SemanticAttachmentReadback<'_>,
         watched: impl Fn(PinnedObjectId) -> Option<crate::discovery::identity::RetainedInventoryTarget>,
     ) -> ObjectResult<FrozenObjectTable<S>> {
+        use crate::inventory_semantics::AttachmentSite as Site;
         use crate::inventory_semantics::SemanticRefusal;
         if frozen.domain != self.domain {
-            return Err(SemanticRefusal::Attachment);
+            return Err(SemanticRefusal::Attachment(Site::FreezeDomain));
         }
         // Freeze time (slice B/C): no production path builds this
         // yet; when one revalidates a live session it must thread the
@@ -4567,6 +4585,7 @@ impl<S> FrozenObjectTable<S> {
         readback: SemanticAttachmentReadback<'_>,
         watched: impl Fn(PinnedObjectId) -> Option<crate::discovery::identity::RetainedInventoryTarget>,
     ) -> ObjectResult<(u32, ElfAbi)> {
+        use crate::inventory_semantics::AttachmentSite as Site;
         use crate::inventory_semantics::SemanticRefusal;
         // Freeze time (slice B/C): no production path builds this
         // yet; when one revalidates a live session it must thread the
@@ -4585,7 +4604,7 @@ impl<S> FrozenObjectTable<S> {
                 Ok((*descriptor_index, *abi))
             }
             Some((ObjectSlotEligibility::Refused { reason, .. }, _)) => Err(*reason),
-            None => Err(SemanticRefusal::Attachment),
+            None => Err(SemanticRefusal::Attachment(Site::FrozenSlot)),
         }
     }
 
@@ -7675,6 +7694,51 @@ fn clear_count_only_switches(ebpf: &mut Ebpf, slots: &[Slot]) -> Vec<(u32, Strin
     failed
 }
 
+/// A refused attested start, by stage: the journal preparation, the
+/// shared session factory (host probe, load, attach), the
+/// object-decode freeze, the native domain read, or the seal itself.
+/// A seal refusal keeps its inner site; every other stage maps to
+/// its own attachment site. Display keeps the underlying chain for
+/// the journal gate's finite build reason.
+#[derive(Debug)]
+pub(crate) enum StartAttestedError {
+    JournalPrepare(anyhow::Error),
+    SessionFactory(anyhow::Error),
+    ObjectDecode(anyhow::Error),
+    NativeDomain(anyhow::Error),
+    Seal(crate::inventory_semantics::SemanticRefusal),
+}
+
+impl std::fmt::Display for StartAttestedError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::JournalPrepare(error) => write!(f, "journal prepare refused: {error:#}"),
+            Self::SessionFactory(error) => write!(f, "session factory refused: {error:#}"),
+            Self::ObjectDecode(error) => write!(f, "object decode refused: {error:#}"),
+            Self::NativeDomain(error) => write!(f, "native domain refused: {error:#}"),
+            Self::Seal(refusal) => write!(f, "attested semantic attachment refused: {refusal}"),
+        }
+    }
+}
+
+impl std::error::Error for StartAttestedError {}
+
+impl StartAttestedError {
+    /// The finite refusal for the lane: the seal's own refusal with
+    /// its site, or the failed stage's attachment site.
+    pub(crate) fn refusal(&self) -> crate::inventory_semantics::SemanticRefusal {
+        use crate::inventory_semantics::AttachmentSite as Site;
+        use crate::inventory_semantics::SemanticRefusal;
+        match self {
+            Self::JournalPrepare(_) => SemanticRefusal::Attachment(Site::SessionJournalPrepare),
+            Self::SessionFactory(_) => SemanticRefusal::Attachment(Site::SessionFactory),
+            Self::ObjectDecode(_) => SemanticRefusal::Attachment(Site::SessionObjectDecode),
+            Self::NativeDomain(_) => SemanticRefusal::Attachment(Site::SessionNativeDomain),
+            Self::Seal(refusal) => *refusal,
+        }
+    }
+}
+
 impl Session {
     fn require_return_probe_admission(&mut self) -> Result<()> {
         crate::uretprobe_hazard::ensure_admission(&mut self.return_probe_admission)
@@ -8040,18 +8104,22 @@ impl Session {
 
     /// The receipt is minted from this new Session's maps and retained links;
     /// the caller supplies only the coordinator's move-only accepted subset.
+    /// Every stage maps to the typed error: a refused seal keeps its inner
+    /// refusal (with its site) instead of collapsing to a bare code.
     pub(crate) fn start_attested(
         subset: crate::inventory_semantics::AttestedSubset,
         scope: &Scope,
         selection: BackendSelection,
         journal: Option<&journal::JournalSpec>,
-    ) -> Result<(Self, AttachedSemanticSet)> {
+    ) -> std::result::Result<(Self, AttachedSemanticSet), StartAttestedError> {
         // Gate the journal request before any host probe or load:
         // builds that omit the production object refuse here with the
         // finite build reason. (The preparation re-resolves the same
         // bytes; resolution is side-effect-free.)
         if let Some(spec) = journal {
-            spec.prepare().map(|_| ())?;
+            spec.prepare()
+                .map(|_| ())
+                .map_err(StartAttestedError::JournalPrepare)?;
         }
         // Thread through the shared factory directly: `Self::start`
         // pins the journal request to `None`, which would silently
@@ -8072,14 +8140,18 @@ impl Session {
             false,
             require_multi_capable_host(),
             || crate::uretprobe_hazard::admit(None, false),
-        )?;
+        )
+        .map_err(StartAttestedError::SessionFactory)?;
         // H7 slice D: freeze the receipt-bound object rows before minting
         // the receipt. A readback disagreement refuses the attested
         // session; without verified rows no 608-byte record decodes.
-        session.object_decode = Some(freeze_object_decode_table(&session.ebpf)?);
+        session.object_decode = Some(
+            freeze_object_decode_table(&session.ebpf).map_err(StartAttestedError::ObjectDecode)?,
+        );
         let domain = session
             .native_domain()
-            .context("Detailed image domain unavailable")?;
+            .context("Detailed image domain unavailable")
+            .map_err(StartAttestedError::NativeDomain)?;
         let attached = seal_attached_subset_native(
             &session.ebpf,
             subset,
@@ -8095,7 +8167,7 @@ impl Session {
                     .map(|watched| watched.retained_target())
             },
         )
-        .map_err(|reason| anyhow!("attested semantic attachment refused: {reason}"))?;
+        .map_err(StartAttestedError::Seal)?;
         // Only a successful seal retains: the producers drain derives its
         // linkage from this sealed fact. A refused seal keeps no linkage.
         retain_sealed_linkage(&mut session.sealed_journal_linked, &attached);
@@ -27293,7 +27365,7 @@ mod tests {
         fn seal(
             self,
             programs: &BTreeSet<&str>,
-            mint: impl FnOnce() -> std::result::Result<u64, SemanticRefusal>,
+            mint: impl FnOnce() -> anyhow::Result<u64>,
         ) -> std::result::Result<super::AttachedSemanticSet, SemanticRefusal> {
             let Self {
                 subset,
@@ -27324,7 +27396,7 @@ mod tests {
             programs: &BTreeSet<&str>,
             policy: super::CapturePolicy,
             descriptors: anyhow::Result<Vec<super::SlotSemantics>>,
-            mint: impl FnOnce() -> std::result::Result<u64, SemanticRefusal>,
+            mint: impl FnOnce() -> anyhow::Result<u64>,
         ) -> std::result::Result<super::AttachedSemanticSet, SemanticRefusal> {
             let Self {
                 subset,
@@ -27418,8 +27490,13 @@ mod tests {
                 },
             );
             assert!(
-                matches!(refused, Err(SemanticRefusal::Attachment)),
-                "forced activation under {policy:?} must refuse: {refused:?}"
+                matches!(
+                    refused,
+                    Err(SemanticRefusal::Attachment(
+                        crate::inventory_semantics::AttachmentSite::SealDomainPolicy
+                    ))
+                ),
+                "forced activation under {policy:?} must refuse at the seal gate: {refused:?}"
             );
             assert_eq!(minted.get(), 0, "a refused seal never mints");
         }
@@ -27930,10 +28007,7 @@ mod tests {
                 &owned,
                 |id| pins.retain_inventory_target(id).ok(),
                 &programs,
-                || {
-                    maps.mint_attach_generation()
-                        .map_err(|_| SemanticRefusal::Attachment)
-                },
+                || maps.mint_attach_generation(),
             )
         }
 

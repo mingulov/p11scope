@@ -40,7 +40,7 @@ impl ProvisionalSelectedLane {
         {
             return Err(SelectedPreparationFailure::from_factory_rejection(
                 session,
-                SemanticRefusal::Attachment,
+                SemanticRefusal::Attachment(super::AttachmentSite::SelectedConversion),
             ));
         }
         let lane = match AttestedSemanticLane::from_live_owner(session, attached, convert_subset) {

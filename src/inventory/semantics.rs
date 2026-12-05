@@ -2965,8 +2965,10 @@ impl AttestedSemanticLane {
             // The typed refusal names the site; the operator also needs
             // the stage's own cause (a factory or decode error carries
             // detail the typed code cannot), once per refused start.
-            let _ = crate::sink::try_stderr_line(&crate::render::escape_controls(
-                &start_refused_line(journal.is_some(), &refusal, &error),
+            let _ = crate::sink::try_stderr_line(&start_refused_line(
+                journal.is_some(),
+                &refusal,
+                &error,
             ));
             refusal
         })?;
@@ -6011,9 +6013,11 @@ impl TestCommittingDrain<'_> {
     }
 }
 
-/// The stderr line for a refused attested start. Only a journal start
-/// is key tracking; an ordinary semantic lane (no `--key-operations`)
-/// names itself as such.
+/// The stderr line for a refused attested start, printed once per
+/// refused start with its control characters escaped (the stage cause
+/// can carry a provider path). Only a journal start is key tracking;
+/// an ordinary semantic lane (no `--key-operations`) names itself as
+/// such.
 pub(crate) fn start_refused_line(
     key_tracking: bool,
     refusal: &SemanticRefusal,
@@ -6024,7 +6028,10 @@ pub(crate) fn start_refused_line(
     } else {
         "semantic lane"
     };
-    format!("p11scope: {stage} start refused ({refusal}): {error}")
+    crate::render::escape_controls(&format!(
+        "p11scope: {stage} start refused ({refusal}): {error}"
+    ))
+    .into_owned()
 }
 
 #[cfg(test)]
@@ -6051,6 +6058,21 @@ mod start_refused_line_tests {
             "p11scope: semantic lane start refused (semantic_attachment_refused:session_factory): \
              session factory refused: a pinned provider object changed before attach; refusing \
              to observe changed bytes"
+        );
+        // A cause carrying a control character (a provider path with an
+        // escape sequence) is printed escaped, never raw.
+        let hostile = crate::attach::StartAttestedError::ObjectDecode(anyhow::anyhow!(
+            "/tmp/evil\u{1b}[2J.so: unreadable"
+        ));
+        let line = start_refused_line(true, &refusal, &hostile);
+        assert!(!line.contains('\u{1b}'), "{line:?}");
+        assert_eq!(
+            line,
+            crate::render::escape_controls(
+                "p11scope: key tracking start refused \
+                 (semantic_attachment_refused:session_factory): object decode refused: \
+                 /tmp/evil\u{1b}[2J.so: unreadable"
+            )
         );
     }
 }

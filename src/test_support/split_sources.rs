@@ -10,7 +10,6 @@
 //! declarations via `syn`, never by filename) and strips test-module
 //! heads per file. `item_body` locates one item by path with `syn` and
 //! returns exactly its source span (attributes through closing delimiter).
-//! `is_child` reports whether a file carries a parent header.
 //!
 //! Item paths: `"Name"` (free item of any supported kind), `"kind Name"`
 //! with `kind` in `fn struct enum mod const static type trait union`,
@@ -596,11 +595,6 @@ pub(crate) fn item_body(path: &str, item: &str) -> &'static str {
         .collect();
     let (file, from, upto) = one_item_span(&loaded, path, item, &parsed);
     &file_text(&file)[from..upto]
-}
-
-/// True when `path` is a split child: its header names a parent.
-pub(crate) fn is_child(path: &str) -> bool {
-    header_parent_at(&source_root(), path).is_some()
 }
 
 /// Join `dir` and a relative `rel` path, normalizing `.` and `..`.

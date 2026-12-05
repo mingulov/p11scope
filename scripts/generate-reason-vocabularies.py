@@ -5,11 +5,13 @@
 
 Each reason-map vocabulary comes from its authoritative definition site:
 an enum plus its exhaustive code()/label() match (asserted 1:1), or string
-consts. v072 reads the working tree; v071 reads v0.7.1 tag bytes via
-``git show`` (same anchors; a missing anchor is a loud error, never a
-silent skip). Output is the committed scripts/upgrade-reason-vocabularies.json.
-Any product-side refactor that moves these sites breaks generation loudly,
-which is the point: vocabularies must be re-pinned deliberately.
+consts. v072 reads the working tree through the split-aware helper, so
+file splits keep working; v071 reads v0.7.1 tag bytes via ``git show``
+(same anchors; a missing anchor is a loud error, never a silent skip).
+Output is the committed scripts/upgrade-reason-vocabularies.json. Any
+product-side refactor that moves these sites off their anchors breaks
+generation loudly, which is the point: vocabularies must be re-pinned
+deliberately.
 """
 import json
 import re
@@ -19,6 +21,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 OUT = ROOT / "scripts" / "upgrade-reason-vocabularies.json"
+sys.path.insert(0, str(ROOT / "scripts" / "lib"))
+import splitsources
 
 # map-prefix -> derivation recipe. Keys are flattened B1 paths ([0]-normalized).
 ENUM_SOURCES = [
@@ -52,9 +56,34 @@ CONST_SOURCES = [
 ]
 
 
+_TREE_TEXTS = {}
+
+
+def _tree_text(relpath):
+    """Working-tree source text, split-aware: reads through the helper
+    so file splits never move the parsed sites out from under the
+    anchors. Only the five producer files below are ever requested;
+    anything else fails loudly instead of reading an unlisted file."""
+    if relpath not in _TREE_TEXTS:
+        if relpath == "src/discovery/native_binding.rs":
+            text = splitsources.read("src/discovery/native_binding.rs")
+        elif relpath == "src/discovery/caller_registry.rs":
+            text = splitsources.read("src/discovery/caller_registry.rs")
+        elif relpath == "src/discovery/caller_registry/instance_input.rs":
+            text = splitsources.read("src/discovery/caller_registry/instance_input.rs")
+        elif relpath == "src/semantics_edge.rs":
+            text = splitsources.read("src/semantics_edge.rs")
+        elif relpath == "src/inventory/present.rs":
+            text = splitsources.read("src/inventory/present.rs")
+        else:
+            raise AssertionError(f"reason vocab: no tree source for {relpath}")
+        _TREE_TEXTS[relpath] = text
+    return _TREE_TEXTS[relpath]
+
+
 def read_source(rev, relpath):
     if rev == "tree":
-        return (ROOT / relpath).read_text()
+        return _tree_text(relpath)
     completed = subprocess.run(
         ["git", "show", f"{rev}:{relpath}"], cwd=ROOT,
         stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=False)

@@ -111,6 +111,29 @@ class MatchUnitTests(unittest.TestCase):
             rsc._normalize_target("a/b/c.py", "../../src/d.rs"), "src/d.rs"
         )
 
+    def test_normalize_target_include_form_resolves_same_dir(self):
+        self.assertEqual(
+            rsc._normalize_target(
+                "src/discovery/engine_counter_tests.rs",
+                "engine.rs",
+                "include_str_rs",
+            ),
+            "src/discovery/engine.rs",
+        )
+        self.assertEqual(
+            rsc._normalize_target("tests/x.rs", "../src/scan.rs", "include_str_rs"),
+            "src/scan.rs",
+        )
+        self.assertEqual(
+            rsc._normalize_target("src/a.rs", "sub/b.rs", "include_str_rs"),
+            "src/sub/b.rs",
+        )
+        # Read-verb literals stay repo-relative.
+        self.assertEqual(
+            rsc._normalize_target("tests/x.rs", "engine.rs", "rs_literal"),
+            "engine.rs",
+        )
+
     def test_generic_end_and_bare_name_word_boundary(self):
         self.assertTrue(rsc._GENERIC_END_RE.match("\\nfn "))
         self.assertTrue(rsc._GENERIC_END_RE.match("\\nstruct "))
@@ -178,7 +201,7 @@ class SwapSetEndToEndTests(unittest.TestCase):
             message,
         )
 
-    def _make_repo(self, base_files, head_files, tsv_rows):
+    def _make_repo(self, base_files, head_files, tsv_rows, split_targets=None):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         root = Path(tmp.name)
@@ -195,6 +218,12 @@ class SwapSetEndToEndTests(unittest.TestCase):
             ),
             encoding="utf-8",
         )
+        if split_targets is not None:
+            targets = root / "scripts" / "dev" / "split-targets.txt"
+            targets.write_text(
+                "# will-split files\n" + "".join(t + "\n" for t in split_targets),
+                encoding="utf-8",
+            )
         self._commit_all(root, "base")
         if head_files is not None:
             for rel, text in head_files.items():
@@ -216,6 +245,18 @@ class SwapSetEndToEndTests(unittest.TestCase):
             with contextlib.redirect_stdout(buf):
                 code = rsc.cmd_check(args)
             return code, buf.getvalue()
+        finally:
+            rsc.ROOT = old
+
+    def _pending(self, root, pending, base="HEAD~1", head="HEAD"):
+        old = rsc.ROOT
+        rsc.ROOT = root
+        try:
+            out, err = io.StringIO(), io.StringIO()
+            args = argparse.Namespace(pending=pending, base=base, head=head)
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                code = rsc.cmd_pending(args)
+            return code, out.getvalue(), err.getvalue()
         finally:
             rsc.ROOT = old
 
@@ -390,6 +431,200 @@ class SwapSetEndToEndTests(unittest.TestCase):
         code, out = self._check(root)
         self.assertNotEqual(code, 0)
         self.assertIn("no callers found", out)
+
+    def test_rowless_read_of_split_target_is_green(self):
+        base = "v = 1\n"
+        head = 'v = 1\ny = splitsources.read("src/split.rs")\n'
+        root = self._make_repo(
+            {"tests/g.py": base}, {"tests/g.py": head}, [],
+            split_targets=["src/split.rs"],
+        )
+        code, out = self._check(root)
+        self.assertEqual(code, 0, out)
+        self.assertIn("row-less read(s) of split targets: src/split.rs", out)
+
+    def test_rowless_read_with_same_file_stay_is_red(self):
+        base = 'x = (ROOT / "src" / "s.rs").read_text()\n'
+        head = 'x = splitsources.read("src/s.rs")\n'
+        rows = [["tests/s.py", "1", "rs_literal", "src/s.rs", "stay", "r"]]
+        root = self._make_repo(
+            {"tests/s.py": base}, {"tests/s.py": head}, rows,
+            split_targets=["src/s.rs"],
+        )
+        code, out = self._check(root)
+        self.assertNotEqual(code, 0)
+        self.assertIn("matches no swap row", out)
+
+    def test_rowless_production_without_mod_rows_is_green(self):
+        base = "v = 1\n"
+        head = 'v = 1\ny = splitsources.production("src/split.rs")\n'
+        root = self._make_repo(
+            {"tests/p.py": base}, {"tests/p.py": head}, [],
+            split_targets=["src/split.rs"],
+        )
+        code, out = self._check(root)
+        self.assertEqual(code, 0, out)
+
+    def test_rowless_item_body_without_item_rows_is_green(self):
+        base = "v = 1\n"
+        head = 'v = 1\ny = splitsources.item_body("src/split.rs", "thing")\n'
+        root = self._make_repo(
+            {"tests/i.py": base}, {"tests/i.py": head}, [],
+            split_targets=["src/split.rs"],
+        )
+        code, out = self._check(root)
+        self.assertEqual(code, 0, out)
+
+    def test_indirect_resolving_to_split_target_is_green(self):
+        base = (
+            "def helper(path):\n"
+            "    return Path(path).read_text()\n"
+            "def use():\n"
+            '    return helper("src/split.rs")\n'
+        )
+        head = (
+            "def helper(path):\n"
+            "    return splitsources.read(str(path))\n"
+            "def use():\n"
+            '    return helper("src/split.rs")\n'
+        )
+        root = self._make_repo(
+            {"tests/h.py": base}, {"tests/h.py": head}, [],
+            split_targets=["src/split.rs"],
+        )
+        code, out = self._check(root)
+        self.assertEqual(code, 0, out)
+
+    def test_pending_rows_are_invisible_to_check(self):
+        base = 'x = (ROOT / "src" / "a.rs").read_text()\n# trailing\n'
+        rows = [["tests/o.py", "1", "rs_literal", "src/a.rs", "pending", "r"]]
+        root = self._make_repo(
+            {"tests/o.py": base},
+            {"tests/o.py": base + "# unrelated comment\n"},
+            rows,
+        )
+        code, out = self._check(root)
+        self.assertEqual(code, 0, out)
+
+    def test_pending_open_row_is_listed(self):
+        base = 'x = (ROOT / "src" / "a.rs").read_text()\n# trailing\n'
+        rows = [["tests/o.py", "1", "rs_literal", "src/a.rs", "pending", "r"]]
+        root = self._make_repo(
+            {"tests/o.py": base},
+            {"tests/o.py": base + "# unrelated comment\n"},
+            rows,
+        )
+        code, out, _err = self._pending(root, "src/a.rs")
+        self.assertNotEqual(code, 0)
+        self.assertIn("tests/o.py:1", out)
+        self.assertIn("open rs_literal", out)
+
+    def test_pending_satisfied_is_silent(self):
+        base = 'x = (ROOT / "src" / "a.rs").read_text()\n'
+        head = 'x = splitsources.read("src/a.rs")\n'
+        rows = [["tests/o.py", "1", "rs_literal", "src/a.rs", "pending", "r"]]
+        root = self._make_repo({"tests/o.py": base}, {"tests/o.py": head}, rows)
+        code, out, err = self._pending(root, "src/a.rs")
+        self.assertEqual(code, 0, out + err)
+        self.assertEqual(out, "")
+
+    def test_pending_finds_call_in_header_child(self):
+        base = 'let a = read("src/a.rs");\n'
+        head_parent = "// reader moved to the child\n"
+        head_child = (
+            "//! split-from: tests/r.rs\n"
+            'let a = split_sources::read("src/a.rs");\n'
+        )
+        rows = [["tests/r.rs", "1", "rs_literal", "src/a.rs", "swap", "r"]]
+        root = self._make_repo(
+            {"tests/r.rs": base},
+            {"tests/r.rs": head_parent, "tests/r/part.rs": head_child},
+            rows,
+        )
+        code, out, err = self._pending(root, "src/a.rs")
+        self.assertEqual(code, 0, out + err)
+        self.assertEqual(out, "")
+
+    def test_pending_missing_file_is_open(self):
+        base = 'x = (ROOT / "src" / "a.rs").read_text()\n'
+        rows = [["tests/o.py", "1", "rs_literal", "src/a.rs", "pending", "r"]]
+        root = self._make_repo({"tests/o.py": base}, {"tests/o.py": None}, rows)
+        code, out, _err = self._pending(root, "src/a.rs")
+        self.assertNotEqual(code, 0)
+        self.assertIn("file missing at head", out)
+
+    def test_pending_def_row_satisfied_by_linked_use(self):
+        base = (
+            'A_RS = ROOT / "src" / "a.rs"\n'
+            "def helper(path):\n"
+            "    return Path(path).read_text()\n"
+            "def use_a():\n"
+            "    return helper(A_RS)\n"
+        )
+        head = (
+            'A_RS = ROOT / "src" / "a.rs"\n'
+            "def helper(path):\n"
+            "    return splitsources.read(str(Path(path).relative_to(ROOT)))\n"
+            "def use_a():\n"
+            "    return helper(A_RS)\n"
+        )
+        rows = [["tests/t.py", "1", "rs_literal", "src/a.rs", "pending", "r"]]
+        root = self._make_repo({"tests/t.py": base}, {"tests/t.py": head}, rows)
+        code, out, err = self._pending(root, "src/a.rs")
+        self.assertEqual(code, 0, out + err)
+        self.assertEqual(out, "")
+
+    def test_pending_production_call_satisfies_paired_rows(self):
+        base = (
+            "fn read(path: &str) -> String { String::new() }\n"
+            "fn main() {\n"
+            '    let source = read("src/eng.rs");\n'
+            '    let production = source.split_once("pub(crate) mod tests").unwrap().0;\n'
+            "}\n"
+        )
+        head = (
+            "fn read(path: &str) -> String { String::new() }\n"
+            "fn main() {\n"
+            '    let production = split_sources::production("src/eng.rs");\n'
+            "}\n"
+        )
+        rows = [
+            ["tests/u.rs", "3", "rs_literal", "src/eng.rs", "swap", "r"],
+            ["tests/u.rs", "4", "mod_tests_cut", "", "swap", "r"],
+        ]
+        root = self._make_repo({"tests/u.rs": base}, {"tests/u.rs": head}, rows)
+        code, out, err = self._pending(root, "src/eng.rs")
+        self.assertEqual(code, 0, out + err)
+        self.assertEqual(out, "")
+
+    def test_pending_no_rows_for_root(self):
+        base = 'x = (ROOT / "src" / "a.rs").read_text()\n'
+        rows = [["tests/o.py", "1", "rs_literal", "src/a.rs", "pending", "r"]]
+        root = self._make_repo({"tests/o.py": base}, None, rows)
+        code, out, err = self._pending(root, "src/ghost.rs", base="HEAD", head="HEAD")
+        self.assertEqual(code, 0, out + err)
+        self.assertEqual(out, "")
+        self.assertIn("no swap or pending rows", err)
+
+    def test_pending_base_defaults_to_tsv_header(self):
+        base = 'x = (ROOT / "src" / "a.rs").read_text()\n'
+        head = 'x = splitsources.read("src/a.rs")\n'
+        rows = [["tests/o.py", "1", "rs_literal", "src/a.rs", "pending", "r"]]
+        root = self._make_repo({"tests/o.py": base}, {"tests/o.py": head}, rows)
+        sha = self._git(root, "rev-parse", "HEAD~1").strip()
+        tsv = root / "scripts" / "dev" / "reader-inventory.tsv"
+        text = tsv.read_text(encoding="utf-8")
+        tsv.write_text(
+            text.replace(
+                "# file\tline\tform\ttarget\tdecision\treason\n",
+                f"# file\tline\tform\ttarget\tdecision\treason (base {sha}; test)\n",
+                1,
+            ),
+            encoding="utf-8",
+        )
+        code, out, err = self._pending(root, "src/a.rs", base=None)
+        self.assertEqual(code, 0, out + err)
+        self.assertEqual(out, "")
 
 
 if __name__ == "__main__":

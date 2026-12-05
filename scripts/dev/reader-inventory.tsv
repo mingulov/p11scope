@@ -1,15 +1,15 @@
-# file	line	form	target	decision	reason (base 810cadbdb; Rust rows by syn pass, non-Rust by pattern pass, equality cross-validates)
-crates/discover/src/discover.rs	3221	include_str_rs	discover.rs	stay	crate reader; target not split in waves 1-2
+# file	line	form	target	decision	reason (base ae32af4b1; Rust rows by syn pass, non-Rust by pattern pass, equality cross-validates; swap = swapped, pending = swap before the target splits, stay)
+crates/discover/src/discover.rs	3221	include_str_rs	discover.rs	pending	pending: swap before crates/discover/src/discover.rs splits
 crates/discover/src/discover.rs	3223	mod_tests_cut		stay	src/crate cut; owned by later lanes or stays
-crates/manifest/src/identity.rs	891	include_str_rs	identity.rs	stay	crate reader; target not split in waves 1-2
-crates/manifest/src/identity.rs	892	item_cut	fn inspect_file_with_reader_exporting(	stay	crate reader; target not split in waves 1-2
+crates/manifest/src/identity.rs	891	include_str_rs	identity.rs	pending	pending: swap before crates/manifest/src/identity.rs splits
+crates/manifest/src/identity.rs	892	item_cut	fn inspect_file_with_reader_exporting(	stay	cut over helper-read text; stays (split-transparent or fails loud)
 scripts/check-bpf-noninterference.py	893	rs_literal	build_support/semantic_rustc.rs	stay	target build_support/semantic_rustc.rs not under src/ or not split
-scripts/check-capture-evidence.py	2310	rs_literal	crates/discover/src/discover.rs	stay	target crates/discover/src/discover.rs not under src/ or not split
-scripts/check-claim-attribution.py	427	rs_literal	tests/artifact_contracts.rs	stay	target tests/artifact_contracts.rs not under src/ or not split
-scripts/check-ignored-tests.py	293	rs_literal	src/lib.rs	stay	target src/lib.rs not split in waves 1-2
-scripts/check-ignored-tests.py	293	rs_literal	src/main.rs	stay	target src/main.rs not split in waves 1-2
+scripts/check-capture-evidence.py	2310	rs_literal	crates/discover/src/discover.rs	pending	pending: swap before crates/discover/src/discover.rs splits
+scripts/check-claim-attribution.py	427	rs_literal	tests/artifact_contracts.rs	pending	pending: swap before tests/artifact_contracts.rs splits
+scripts/check-ignored-tests.py	297	rs_literal	src/lib.rs	stay	target src/lib.rs is not split in v0.7.3
+scripts/check-ignored-tests.py	297	rs_literal	src/main.rs	stay	target src/main.rs is not split in v0.7.3
 scripts/check-live-discovery-evidence.py	333	rs_literal	crates/ebpf-common/src/lib.rs	stay	target crates/ebpf-common/src/lib.rs not under src/ or not split
-scripts/check-live-discovery-evidence.py	334	rs_literal	src/discovery/loader.rs	stay	target src/discovery/loader.rs not split in waves 1-2
+scripts/check-live-discovery-evidence.py	334	rs_literal	src/discovery/loader.rs	pending	pending: swap before src/discovery/loader.rs splits
 scripts/check-live-discovery-evidence.py	335	rs_literal	crates/ebpf/src/main.rs	stay	target crates/ebpf/src/main.rs not under src/ or not split
 scripts/check-live-discovery-evidence.py	336	rs_literal	src/discovery/engine.rs	swap	target src/discovery/engine.rs moved; swapped to helper read
 scripts/check-live-discovery-evidence.py	773	rs_literal	crates/ebpf/src/main.rs	stay	target crates/ebpf/src/main.rs not under src/ or not split
@@ -23,641 +23,641 @@ scripts/check-live-discovery-object.py	3930	rs_literal	/canonical/main.rs	stay	t
 scripts/check-live-discovery-object.py	3941	rs_literal	/canonical/main.rs	stay	test data/fixture, not a source read
 scripts/check-live-discovery-object.py	3949	rs_literal	/canonical/main.rs	stay	test data/fixture, not a source read
 scripts/check-live-discovery-object.py	3961	rs_literal	crates/ebpf/src/main.rs	stay	target crates/ebpf/src/main.rs not under src/ or not split
-scripts/ci-test-partition.py	1385	rs_literal	src/v.rs	stay	target src/v.rs not split in waves 1-2
-scripts/ci-test-partition.py	1392	rs_literal	src/c.rs	stay	target src/c.rs not split in waves 1-2
-scripts/ci-test-partition.py	1398	rs_literal	src/s.rs	stay	target src/s.rs not split in waves 1-2
-scripts/ci-test-partition.py	1406	rs_literal	src/b.rs	stay	target src/b.rs not split in waves 1-2
-scripts/late-provider-negative.sh	120	rs_literal	src/cli.rs	stay	shell grep of production usage lines; root still has them after cli.rs tests-out (C10)
-scripts/late-provider-negative.sh	122	rs_literal	src/cli.rs	stay	shell grep of production usage lines; root still has them after cli.rs tests-out (C10)
-scripts/run-flake-quarantine.sh	38	rs_literal	src/lib.rs	stay	target src/lib.rs not split in waves 1-2
-scripts/run-flake-quarantine.sh	39	rs_literal	tests/artifact_contracts.rs	stay	target tests/artifact_contracts.rs not under src/ or not split
-scripts/run-privileged-lib-tests.sh	1339	rs_literal	tests/prearm_witness_cli.rs	stay	test-name list (file:test selectors), not a file read
-src/attach.rs	13305	item_cut	    pub fn downgrade_in_place(	stay	swapped by lane 1.1b (attach)
-src/attach.rs	13335	include_str_rs	attach.rs	stay	src reader; swapped by lanes 1.1b-f
-src/attach.rs	13341	item_cut	    pub fn downgrade_in_place(	stay	swapped by lane 1.1b (attach)
-src/attach.rs	13361	item_cut	    pub fn downgrade_in_place(	stay	swapped by lane 1.1b (attach)
-src/attach.rs	13374	include_str_rs	attach.rs	stay	src reader; swapped by lanes 1.1b-f
-src/attach.rs	13379	item_cut	    pub fn downgrade_in_place(	stay	swapped by lane 1.1b (attach)
-src/attach.rs	13417	include_str_rs	attach.rs	stay	src reader; swapped by lanes 1.1b-f
-src/attach.rs	13496	item_cut	    pub(crate) fn attach_targets(	stay	swapped by lane 1.1b (attach)
-src/attach.rs	13508	include_str_rs	attach.rs	stay	src reader; swapped by lanes 1.1b-f
-src/attach.rs	13513	item_cut	    pub(crate) fn attach_targets(	stay	swapped by lane 1.1b (attach)
-src/attach.rs	13554	include_str_rs	attach.rs	stay	src reader; swapped by lanes 1.1b-f
-src/attach.rs	13784	item_cut	    pub fn downgrade_in_place(	stay	swapped by lane 1.1b (attach)
-src/attach.rs	13794	include_str_rs	attach.rs	stay	src reader; swapped by lanes 1.1b-f
-src/attach.rs	13799	item_cut	    pub fn downgrade_in_place(	stay	swapped by lane 1.1b (attach)
-src/attach.rs	13818	include_str_rs	attach.rs	stay	src reader; swapped by lanes 1.1b-f
-src/attach.rs	13844	item_cut	    fn validate_with(	stay	swapped by lane 1.1b (attach)
-src/attach.rs	13856	include_str_rs	attach.rs	stay	src reader; swapped by lanes 1.1b-f
-src/attach.rs	13864	item_cut	    fn validate_with(	stay	swapped by lane 1.1b (attach)
-src/attach.rs	13903	include_str_rs	attach.rs	stay	src reader; swapped by lanes 1.1b-f
-src/attach.rs	13904	include_str_rs	../crates/ebpf/src/main.rs	stay	src reader; swapped by lanes 1.1b-f
-src/attach.rs	13909	item_cut	    pub fn downgrade_in_place(	stay	swapped by lane 1.1b (attach)
-src/attach.rs	13916	item_cut	fn p11_entry_template_second_impl(	stay	swapped by lane 1.1b (attach)
-src/attach.rs	13946	item_cut	fn load_capture_object_bytes_with_images(	stay	swapped by lane 1.1b (attach)
-src/attach.rs	13962	include_str_rs	attach.rs	stay	src reader; swapped by lanes 1.1b-f
-src/attach.rs	13968	item_cut	fn load_capture_object_bytes_with_images(	stay	swapped by lane 1.1b (attach)
-src/attach.rs	14086	include_str_rs	attach.rs	stay	src reader; swapped by lanes 1.1b-f
-src/attach.rs	14104	include_str_rs	attach/inventory/activation.rs	stay	src reader; swapped by lanes 1.1b-f
-src/attach.rs	14112	include_str_rs	attach/inventory/capture.rs	stay	src reader; swapped by lanes 1.1b-f
-src/attach.rs	14130	item_cut	fn extend_entries_with<	stay	swapped by lane 1.1b (attach)
-src/attach.rs	14198	include_str_rs	attach.rs	stay	src reader; swapped by lanes 1.1b-f
-src/attach.rs	14240	include_str_rs	attach.rs	stay	src reader; swapped by lanes 1.1b-f
-src/attach.rs	15297	include_str_rs	attach.rs	stay	src reader; swapped by lanes 1.1b-f
+scripts/ci-test-partition.py	1385	rs_literal	src/v.rs	stay	target src/v.rs not found at base (review: fixture or dead reader)
+scripts/ci-test-partition.py	1392	rs_literal	src/c.rs	stay	target src/c.rs not found at base (review: fixture or dead reader)
+scripts/ci-test-partition.py	1398	rs_literal	src/s.rs	stay	target src/s.rs not found at base (review: fixture or dead reader)
+scripts/ci-test-partition.py	1406	rs_literal	src/b.rs	stay	target src/b.rs not found at base (review: fixture or dead reader)
+scripts/late-provider-negative.sh	120	rs_literal	src/cli.rs	pending	pending: swap before src/cli.rs splits
+scripts/late-provider-negative.sh	122	rs_literal	src/cli.rs	pending	pending: swap before src/cli.rs splits
+scripts/run-flake-quarantine.sh	38	rs_literal	src/lib.rs	stay	target src/lib.rs is not split in v0.7.3
+scripts/run-flake-quarantine.sh	39	rs_literal	tests/artifact_contracts.rs	stay	artifact-to-file correspondence for build records, not a content read
+scripts/run-privileged-lib-tests.sh	1339	rs_literal	tests/prearm_witness_cli.rs	stay	privileged cell selector, not a source read
+src/attach.rs	13305	item_cut	    pub fn downgrade_in_place(	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/attach.rs	13335	include_str_rs	attach.rs	pending	pending: swap before src/attach.rs splits
+src/attach.rs	13341	item_cut	    pub fn downgrade_in_place(	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/attach.rs	13361	item_cut	    pub fn downgrade_in_place(	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/attach.rs	13374	include_str_rs	attach.rs	pending	pending: swap before src/attach.rs splits
+src/attach.rs	13379	item_cut	    pub fn downgrade_in_place(	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/attach.rs	13417	include_str_rs	attach.rs	pending	pending: swap before src/attach.rs splits
+src/attach.rs	13496	item_cut	    pub(crate) fn attach_targets(	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/attach.rs	13508	include_str_rs	attach.rs	pending	pending: swap before src/attach.rs splits
+src/attach.rs	13513	item_cut	    pub(crate) fn attach_targets(	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/attach.rs	13554	include_str_rs	attach.rs	pending	pending: swap before src/attach.rs splits
+src/attach.rs	13784	item_cut	    pub fn downgrade_in_place(	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/attach.rs	13794	include_str_rs	attach.rs	pending	pending: swap before src/attach.rs splits
+src/attach.rs	13799	item_cut	    pub fn downgrade_in_place(	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/attach.rs	13818	include_str_rs	attach.rs	pending	pending: swap before src/attach.rs splits
+src/attach.rs	13844	item_cut	    fn validate_with(	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/attach.rs	13856	include_str_rs	attach.rs	pending	pending: swap before src/attach.rs splits
+src/attach.rs	13864	item_cut	    fn validate_with(	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/attach.rs	13903	include_str_rs	attach.rs	pending	pending: swap before src/attach.rs splits
+src/attach.rs	13904	include_str_rs	../crates/ebpf/src/main.rs	stay	target crates/ebpf/src/main.rs is frozen and never splits
+src/attach.rs	13909	item_cut	    pub fn downgrade_in_place(	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/attach.rs	13916	item_cut	fn p11_entry_template_second_impl(	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/attach.rs	13946	item_cut	fn load_capture_object_bytes_with_images(	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/attach.rs	13962	include_str_rs	attach.rs	pending	pending: swap before src/attach.rs splits
+src/attach.rs	13968	item_cut	fn load_capture_object_bytes_with_images(	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/attach.rs	14086	include_str_rs	attach.rs	pending	pending: swap before src/attach.rs splits
+src/attach.rs	14104	include_str_rs	attach/inventory/activation.rs	pending	pending: swap before src/attach/inventory/activation.rs splits
+src/attach.rs	14112	include_str_rs	attach/inventory/capture.rs	pending	pending: swap before src/attach/inventory/capture.rs splits
+src/attach.rs	14130	item_cut	fn extend_entries_with<	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/attach.rs	14198	include_str_rs	attach.rs	pending	pending: swap before src/attach.rs splits
+src/attach.rs	14240	include_str_rs	attach.rs	pending	pending: swap before src/attach.rs splits
+src/attach.rs	15297	include_str_rs	attach.rs	pending	pending: swap before src/attach.rs splits
 src/attach.rs	15298	mod_tests_cut		stay	src/crate cut; owned by later lanes or stays
-src/attach.rs	18319	include_str_rs	main.rs	stay	src reader; swapped by lanes 1.1b-f
-src/attach.rs	18320	include_str_rs	run.rs	stay	src reader; swapped by lanes 1.1b-f
-src/attach.rs	23552	include_str_rs	attach.rs	stay	src reader; swapped by lanes 1.1b-f
-src/attach.rs	23570	include_str_rs	attach.rs	stay	src reader; swapped by lanes 1.1b-f
-src/attach.rs	23572	item_cut	    fn start_with_selected(	stay	swapped by lane 1.1b (attach)
-src/attach.rs	23609	include_str_rs	attach.rs	stay	src reader; swapped by lanes 1.1b-f
+src/attach.rs	18319	include_str_rs	main.rs	stay	target src/main.rs is not split in v0.7.3
+src/attach.rs	18320	include_str_rs	run.rs	pending	pending: swap before src/run.rs splits
+src/attach.rs	23552	include_str_rs	attach.rs	pending	pending: swap before src/attach.rs splits
+src/attach.rs	23570	include_str_rs	attach.rs	pending	pending: swap before src/attach.rs splits
+src/attach.rs	23572	item_cut	    fn start_with_selected(	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/attach.rs	23609	include_str_rs	attach.rs	pending	pending: swap before src/attach.rs splits
 src/attach.rs	23610	mod_tests_cut		stay	src/crate cut; owned by later lanes or stays
-src/attach.rs	23612	item_cut	    fn start_on_backend(	stay	swapped by lane 1.1b (attach)
-src/attach.rs	23615	item_cut	pub(crate) fn preflight(	stay	swapped by lane 1.1b (attach)
-src/attach.rs	24407	include_str_rs	attach.rs	stay	src reader; swapped by lanes 1.1b-f
-src/attach.rs	24459	include_str_rs	attach.rs	stay	src reader; swapped by lanes 1.1b-f
-src/attach.rs	24528	include_str_rs	attach.rs	stay	src reader; swapped by lanes 1.1b-f
-src/attach.rs	26959	include_str_rs	attach.rs	stay	src reader; swapped by lanes 1.1b-f
+src/attach.rs	23612	item_cut	    fn start_on_backend(	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/attach.rs	23615	item_cut	pub(crate) fn preflight(	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/attach.rs	24407	include_str_rs	attach.rs	pending	pending: swap before src/attach.rs splits
+src/attach.rs	24459	include_str_rs	attach.rs	pending	pending: swap before src/attach.rs splits
+src/attach.rs	24528	include_str_rs	attach.rs	pending	pending: swap before src/attach.rs splits
+src/attach.rs	26959	include_str_rs	attach.rs	pending	pending: swap before src/attach.rs splits
 src/attach.rs	26960	mod_tests_cut		stay	src/crate cut; owned by later lanes or stays
-src/attach.rs	26962	item_cut	pub(crate) fn seal_attached_subset_native(	stay	swapped by lane 1.1b (attach)
-src/attach.rs	26965	item_cut	pub(crate) fn seal_attached_subset_with(	stay	swapped by lane 1.1b (attach)
-src/attach.rs	26995	item_cut	#[cfg(test)]\npub(crate) fn seal_attached_subset_with(	stay	swapped by lane 1.1b (attach)
-src/attach.rs	27052	include_str_rs	attach.rs	stay	src reader; swapped by lanes 1.1b-f
+src/attach.rs	26962	item_cut	pub(crate) fn seal_attached_subset_native(	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/attach.rs	26965	item_cut	pub(crate) fn seal_attached_subset_with(	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/attach.rs	26995	item_cut	#[cfg(test)]\npub(crate) fn seal_attached_subset_with(	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/attach.rs	27052	include_str_rs	attach.rs	pending	pending: swap before src/attach.rs splits
 src/attach.rs	27053	mod_tests_cut		stay	src/crate cut; owned by later lanes or stays
-src/attach.rs	27055	item_cut	pub(crate) fn drain_producers(	stay	swapped by lane 1.1b (attach)
-src/attach.rs	27058	item_cut	pub fn event_drain(	stay	swapped by lane 1.1b (attach)
-src/attach.rs	27099	item_cut	impl SessionDrainProducers {	stay	swapped by lane 1.1b (attach)
-src/attach.rs	27591	include_str_rs	attach.rs	stay	src reader; swapped by lanes 1.1b-f
+src/attach.rs	27055	item_cut	pub(crate) fn drain_producers(	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/attach.rs	27058	item_cut	pub fn event_drain(	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/attach.rs	27099	item_cut	impl SessionDrainProducers {	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/attach.rs	27591	include_str_rs	attach.rs	pending	pending: swap before src/attach.rs splits
 src/attach.rs	27592	mod_tests_cut		stay	src/crate cut; owned by later lanes or stays
-src/attach.rs	27613	include_str_rs	attach.rs	stay	src reader; swapped by lanes 1.1b-f
+src/attach.rs	27613	include_str_rs	attach.rs	pending	pending: swap before src/attach.rs splits
 src/attach.rs	27614	mod_tests_cut		stay	src/crate cut; owned by later lanes or stays
-src/attach.rs	27618	item_cut	fn seal_attached_subset_native(	stay	swapped by lane 1.1b (attach)
-src/attach.rs	27621	item_cut	fn seal_attached_subset_from_programs(	stay	swapped by lane 1.1b (attach)
-src/attach.rs	27644	include_str_rs	attach.rs	stay	src reader; swapped by lanes 1.1b-f
+src/attach.rs	27618	item_cut	fn seal_attached_subset_native(	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/attach.rs	27621	item_cut	fn seal_attached_subset_from_programs(	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/attach.rs	27644	include_str_rs	attach.rs	pending	pending: swap before src/attach.rs splits
 src/attach.rs	27645	mod_tests_cut		stay	src/crate cut; owned by later lanes or stays
-src/attach.rs	27782	include_str_rs	attach.rs	stay	src reader; swapped by lanes 1.1b-f
+src/attach.rs	27782	include_str_rs	attach.rs	pending	pending: swap before src/attach.rs splits
 src/attach.rs	27783	mod_tests_cut		stay	src/crate cut; owned by later lanes or stays
-src/attach.rs	27785	item_cut	pub(crate) fn seal_attached_subset_native(	stay	swapped by lane 1.1b (attach)
-src/attach.rs	27788	item_cut	fn seal_attached_subset_from_programs(	stay	swapped by lane 1.1b (attach)
-src/attach.rs	27815	include_str_rs	attach.rs	stay	src reader; swapped by lanes 1.1b-f
+src/attach.rs	27785	item_cut	pub(crate) fn seal_attached_subset_native(	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/attach.rs	27788	item_cut	fn seal_attached_subset_from_programs(	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/attach.rs	27815	include_str_rs	attach.rs	pending	pending: swap before src/attach.rs splits
 src/attach.rs	27816	mod_tests_cut		stay	src/crate cut; owned by later lanes or stays
-src/attach.rs	27818	item_cut	pub(crate) fn start_attested(	stay	swapped by lane 1.1b (attach)
-src/attach.rs	27821	item_cut	fn semantic_descriptors(	stay	swapped by lane 1.1b (attach)
-src/attach.rs	27850	include_str_rs	attach.rs	stay	src reader; swapped by lanes 1.1b-f
+src/attach.rs	27818	item_cut	pub(crate) fn start_attested(	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/attach.rs	27821	item_cut	fn semantic_descriptors(	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/attach.rs	27850	include_str_rs	attach.rs	pending	pending: swap before src/attach.rs splits
 src/attach.rs	27851	mod_tests_cut		stay	src/crate cut; owned by later lanes or stays
-src/attach.rs	27853	item_cut	pub(crate) fn drain_producers(	stay	swapped by lane 1.1b (attach)
-src/attach.rs	27856	item_cut	pub fn event_drain(	stay	swapped by lane 1.1b (attach)
-src/attach.rs	28042	include_str_rs	attach.rs	stay	src reader; swapped by lanes 1.1b-f
+src/attach.rs	27853	item_cut	pub(crate) fn drain_producers(	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/attach.rs	27856	item_cut	pub fn event_drain(	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/attach.rs	28042	include_str_rs	attach.rs	pending	pending: swap before src/attach.rs splits
 src/attach.rs	28043	mod_tests_cut		stay	src/crate cut; owned by later lanes or stays
-src/attach.rs	28045	item_cut	pub(crate) fn reseal_test_attachment(	stay	swapped by lane 1.1b (attach)
-src/attach/async_value_flags_tests.rs	365	include_str_rs	../../crates/ebpf/src/main.rs	stay	src reader; swapped by lanes 1.1b-f
-src/attach/continuation_guard_tests.rs	90	include_str_rs	../attach.rs	stay	src reader; swapped by lanes 1.1b-f
-src/attach/continuation_guard_tests.rs	92	item_cut	fn publish_and_freeze_tail_calls(	stay	swapped by lane 1.1b (attach)
-src/attach/counter_banks.rs	8284	include_str_rs	../attach.rs	stay	src reader; swapped by lanes 1.1b-f
-src/attach/host_btf.rs	401	include_str_rs	host_btf.rs	stay	src reader; swapped by lanes 1.1b-f
-src/attach/host_btf.rs	403	item_cut	pub(crate) fn shared()	stay	swapped by lane 1.1b (attach)
-src/attach/identity_iter.rs	5531	item_cut	struct p11_vma_identity_record {	stay	swapped by lane 1.1b (attach)
-src/attach/identity_iter.rs	6191	item_cut	fn 	stay	swapped by lane 1.1b (attach)
-src/attach/identity_iter.rs	6439	item_cut	impl	stay	swapped by lane 1.1b (attach)
-src/attach/identity_iter.rs	6900	rs_literal	src/attach/identity_iter.rs	stay	src reader; swapped by lanes 1.1b-f
+src/attach.rs	28045	item_cut	pub(crate) fn reseal_test_attachment(	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/attach/async_value_flags_tests.rs	365	include_str_rs	../../crates/ebpf/src/main.rs	stay	target crates/ebpf/src/main.rs is frozen and never splits
+src/attach/continuation_guard_tests.rs	90	include_str_rs	../attach.rs	pending	pending: swap before src/attach.rs splits
+src/attach/continuation_guard_tests.rs	92	item_cut	fn publish_and_freeze_tail_calls(	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/attach/counter_banks.rs	8284	include_str_rs	../attach.rs	pending	pending: swap before src/attach.rs splits
+src/attach/host_btf.rs	401	include_str_rs	host_btf.rs	stay	target src/attach/host_btf.rs is not split in v0.7.3
+src/attach/host_btf.rs	403	item_cut	pub(crate) fn shared()	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/attach/identity_iter.rs	5531	item_cut	struct p11_vma_identity_record {	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/attach/identity_iter.rs	6191	item_cut	fn 	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/attach/identity_iter.rs	6439	item_cut	impl	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/attach/identity_iter.rs	6900	rs_literal	src/attach/identity_iter.rs	pending	pending: swap before src/attach/identity_iter.rs splits
 src/attach/identity_iter.rs	6901	mod_tests_cut		stay	src/crate cut; owned by later lanes or stays
-src/attach/identity_iter.rs	6918	item_cut	fn 	stay	swapped by lane 1.1b (attach)
-src/attach/identity_iter.rs	7055	rs_literal	src/attach/identity_iter.rs	stay	src reader; swapped by lanes 1.1b-f
+src/attach/identity_iter.rs	6918	item_cut	fn 	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/attach/identity_iter.rs	7055	rs_literal	src/attach/identity_iter.rs	pending	pending: swap before src/attach/identity_iter.rs splits
 src/attach/identity_iter.rs	7057	mod_tests_cut		stay	src/crate cut; owned by later lanes or stays
-src/attach/identity_iter.rs	7190	rs_literal	src/attach/identity_iter.rs	stay	src reader; swapped by lanes 1.1b-f
+src/attach/identity_iter.rs	7190	rs_literal	src/attach/identity_iter.rs	pending	pending: swap before src/attach/identity_iter.rs splits
 src/attach/identity_iter.rs	7192	mod_tests_cut		stay	src/crate cut; owned by later lanes or stays
-src/attach/identity_iter.rs	7326	rs_literal	src/attach/identity_iter.rs	stay	src reader; swapped by lanes 1.1b-f
+src/attach/identity_iter.rs	7326	rs_literal	src/attach/identity_iter.rs	pending	pending: swap before src/attach/identity_iter.rs splits
 src/attach/identity_iter.rs	7331	mod_tests_cut		stay	src/crate cut; owned by later lanes or stays
-src/attach/identity_iter.rs	8170	rs_literal	src/attach/identity_iter.rs	stay	src reader; swapped by lanes 1.1b-f
-src/attach/identity_iter.rs	8676	include_str_rs	identity_iter.rs	stay	src reader; swapped by lanes 1.1b-f
-src/attach/identity_iter.rs	8678	item_cut	pub fn run_functional_probe(	stay	swapped by lane 1.1b (attach)
+src/attach/identity_iter.rs	8170	rs_literal	src/attach/identity_iter.rs	pending	pending: swap before src/attach/identity_iter.rs splits
+src/attach/identity_iter.rs	8676	include_str_rs	identity_iter.rs	pending	pending: swap before src/attach/identity_iter.rs splits
+src/attach/identity_iter.rs	8678	item_cut	pub fn run_functional_probe(	stay	cut over helper-read text; stays (split-transparent or fails loud)
 src/attach/identity_iter.rs	8681	mod_tests_cut		stay	src/crate cut; owned by later lanes or stays
-src/attach/image_bank_proof.rs	5521	include_str_rs	image_bank_proof.rs	stay	src reader; swapped by lanes 1.1b-f
-src/attach/image_bank_proof.rs	5523	item_cut	fn install_slot	stay	swapped by lane 1.1b (attach)
-src/attach/image_bank_proof.rs	5536	item_cut	fn load_bank_progs	stay	swapped by lane 1.1b (attach)
-src/attach/image_bank_proof.rs	5567	include_str_rs	image_bank_proof.rs	stay	src reader; swapped by lanes 1.1b-f
-src/attach/image_bank_proof.rs	5569	item_cut	pub fn attach_entry	stay	swapped by lane 1.1b (attach)
-src/attach/image_bank_proof.rs	5572	item_cut	pub fn attach_ref	stay	swapped by lane 1.1b (attach)
-src/attach/image_bank_proof.rs	5576	item_cut	pub fn attach_birth	stay	swapped by lane 1.1b (attach)
-src/attach/image_bank_proof.rs	5615	include_str_rs	image_bank_proof.rs	stay	src reader; swapped by lanes 1.1b-f
-src/attach/image_bank_proof.rs	5780	include_str_rs	image_bank_proof.rs	stay	src reader; swapped by lanes 1.1b-f
-src/attach/image_bank_proof.rs	5782	item_cut	fn privileged_image_bank_concurrent_cut_counts_once	stay	swapped by lane 1.1b (attach)
-src/attach/image_bank_proof.rs	5785	item_cut	fn privileged_image_bank_held_return_across_cut	stay	swapped by lane 1.1b (attach)
-src/attach/image_bank_proof.rs	5931	include_str_rs	image_bank_proof.rs	stay	src reader; swapped by lanes 1.1b-f
-src/attach/image_bank_proof.rs	5933	item_cut	fn privileged_image_bank_verifier_stats	stay	swapped by lane 1.1b (attach)
-src/attach/image_bank_proof.rs	5936	item_cut	fn privileged_image_bank_exhaustion_262144_then_quota	stay	swapped by lane 1.1b (attach)
-src/attach/image_bank_proof.rs	6052	include_str_rs	image_bank_proof.rs	stay	src reader; swapped by lanes 1.1b-f
-src/attach/image_bank_proof.rs	6054	item_cut	fn privileged_image_bank_concurrent_cut_counts_once	stay	swapped by lane 1.1b (attach)
-src/attach/image_bank_proof.rs	6057	item_cut	fn privileged_image_bank_held_return_across_cut	stay	swapped by lane 1.1b (attach)
-src/attach/image_bank_proof.rs	6131	include_str_rs	image_bank_proof.rs	stay	src reader; swapped by lanes 1.1b-f
-src/attach/image_bank_proof.rs	6133	item_cut	fn privileged_image_bank_fork_burn_sentinel	stay	swapped by lane 1.1b (attach)
-src/attach/image_bank_proof.rs	6136	item_cut	fn privileged_image_bank_second_rollover	stay	swapped by lane 1.1b (attach)
-src/attach/image_bank_proof.rs	6368	include_str_rs	image_bank_proof.rs	stay	src reader; swapped by lanes 1.1b-f
-src/attach/image_bank_proof.rs	6370	item_cut	fn privileged_image_bank_exhaustion_262144_then_quota	stay	swapped by lane 1.1b (attach)
-src/attach/image_bank_proof.rs	6373	item_cut	fn privileged_image_bank_cut_262145th_leader_in_b	stay	swapped by lane 1.1b (attach)
-src/attach/image_bank_proof.rs	6403	include_str_rs	image_bank_proof.rs	stay	src reader; swapped by lanes 1.1b-f
-src/attach/image_bank_proof.rs	6405	item_cut	fn privileged_image_bank_cut_262145th_leader_in_b	stay	swapped by lane 1.1b (attach)
-src/attach/image_bank_proof.rs	6408	item_cut	fn privileged_image_bank_concurrent_cut_counts_once	stay	swapped by lane 1.1b (attach)
-src/attach/image_bank_proof.rs	6435	include_str_rs	../../crates/ebpf/src/image_bank_proof.rs	stay	src reader; swapped by lanes 1.1b-f
-src/attach/image_bank_proof.rs	6437	item_cut	pub fn p11_bank_entry_a	stay	swapped by lane 1.1b (attach)
-src/attach/image_bank_proof.rs	6440	item_cut	pub fn p11_bank_entry_b	stay	swapped by lane 1.1b (attach)
-src/attach/image_bank_proof.rs	6443	item_cut	pub fn p11_bank_return	stay	swapped by lane 1.1b (attach)
-src/attach/image_bank_proof.rs	6491	include_str_rs	image_bank_proof.rs	stay	src reader; swapped by lanes 1.1b-f
-src/attach/image_bank_proof.rs	6556	include_str_rs	image_bank_proof.rs	stay	src reader; swapped by lanes 1.1b-f
-src/attach/image_bank_proof.rs	6664	include_str_rs	image_bank_proof.rs	stay	src reader; swapped by lanes 1.1b-f
-src/attach/image_bank_proof.rs	6811	include_str_rs	image_bank_proof.rs	stay	src reader; swapped by lanes 1.1b-f
-src/attach/image_bank_proof.rs	7220	include_str_rs	image_bank_proof.rs	stay	src reader; swapped by lanes 1.1b-f
-src/attach/image_bank_proof.rs	7285	include_str_rs	image_bank_proof.rs	stay	src reader; swapped by lanes 1.1b-f
-src/attach/image_bank_proof.rs	7550	item_cut	struct bank_select {	stay	swapped by lane 1.1b (attach)
-src/attach/image_bank_proof.rs	7623	include_str_rs	../../crates/ebpf/src/image_bank_proof.rs	stay	src reader; swapped by lanes 1.1b-f
-src/attach/image_bank_proof.rs	7710	include_str_rs	image_bank_proof.rs	stay	src reader; swapped by lanes 1.1b-f
-src/attach/image_bank_proof.rs	7728	include_str_rs	image_bank_proof.rs	stay	src reader; swapped by lanes 1.1b-f
-src/attach/image_bank_proof.rs	7754	include_str_rs	image_bank_proof.rs	stay	src reader; swapped by lanes 1.1b-f
-src/attach/image_bank_proof.rs	7792	include_str_rs	image_bank_proof.rs	stay	src reader; swapped by lanes 1.1b-f
-src/attach/image_bank_proof.rs	7811	include_str_rs	image_bank_proof.rs	stay	src reader; swapped by lanes 1.1b-f
-src/attach/image_bank_proof.rs	7834	include_str_rs	image_bank_proof.rs	stay	src reader; swapped by lanes 1.1b-f
-src/attach/image_bank_proof.rs	7856	include_str_rs	image_bank_proof.rs	stay	src reader; swapped by lanes 1.1b-f
-src/attach/instance.rs	2894	rs_literal	src/doctor.rs	stay	src reader; swapped by lanes 1.1b-f
-src/attach/inventory/activation/tests.rs	641	rs_literal	src/attach/inventory/activation.rs	stay	src reader; swapped by lanes 1.1b-f
-src/attach/inventory/capture/tests.rs	6266	item_cut	fn retry_info_returns<	stay	swapped by lane 1.1b (attach)
-src/attach/inventory/capture/tests.rs	6286	include_str_rs	../capture.rs	stay	src reader; swapped by lanes 1.1b-f
-src/attach/object_stop.rs	819	include_str_rs	../../crates/ebpf/src/main.rs	stay	src reader; swapped by lanes 1.1b-f
-src/attach/object_stop.rs	918	include_str_rs	../../crates/ebpf/src/main.rs	stay	src reader; swapped by lanes 1.1b-f
-src/attach/object_stop.rs	999	include_str_rs	../../crates/ebpf/src/inventory.rs	stay	src reader; swapped by lanes 1.1b-f
-src/attach/object_stop.rs	1021	include_str_rs	../../crates/ebpf/src/main.rs	stay	src reader; swapped by lanes 1.1b-f
-src/attach/object_stop.rs	1029	include_str_rs	../../crates/ebpf/src/counter_bank_proof.rs	stay	src reader; swapped by lanes 1.1b-f
+src/attach/image_bank_proof.rs	5521	include_str_rs	image_bank_proof.rs	pending	pending: swap before src/attach/image_bank_proof.rs splits
+src/attach/image_bank_proof.rs	5523	item_cut	fn install_slot	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/attach/image_bank_proof.rs	5536	item_cut	fn load_bank_progs	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/attach/image_bank_proof.rs	5567	include_str_rs	image_bank_proof.rs	pending	pending: swap before src/attach/image_bank_proof.rs splits
+src/attach/image_bank_proof.rs	5569	item_cut	pub fn attach_entry	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/attach/image_bank_proof.rs	5572	item_cut	pub fn attach_ref	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/attach/image_bank_proof.rs	5576	item_cut	pub fn attach_birth	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/attach/image_bank_proof.rs	5615	include_str_rs	image_bank_proof.rs	pending	pending: swap before src/attach/image_bank_proof.rs splits
+src/attach/image_bank_proof.rs	5780	include_str_rs	image_bank_proof.rs	pending	pending: swap before src/attach/image_bank_proof.rs splits
+src/attach/image_bank_proof.rs	5782	item_cut	fn privileged_image_bank_concurrent_cut_counts_once	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/attach/image_bank_proof.rs	5785	item_cut	fn privileged_image_bank_held_return_across_cut	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/attach/image_bank_proof.rs	5931	include_str_rs	image_bank_proof.rs	pending	pending: swap before src/attach/image_bank_proof.rs splits
+src/attach/image_bank_proof.rs	5933	item_cut	fn privileged_image_bank_verifier_stats	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/attach/image_bank_proof.rs	5936	item_cut	fn privileged_image_bank_exhaustion_262144_then_quota	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/attach/image_bank_proof.rs	6052	include_str_rs	image_bank_proof.rs	pending	pending: swap before src/attach/image_bank_proof.rs splits
+src/attach/image_bank_proof.rs	6054	item_cut	fn privileged_image_bank_concurrent_cut_counts_once	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/attach/image_bank_proof.rs	6057	item_cut	fn privileged_image_bank_held_return_across_cut	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/attach/image_bank_proof.rs	6131	include_str_rs	image_bank_proof.rs	pending	pending: swap before src/attach/image_bank_proof.rs splits
+src/attach/image_bank_proof.rs	6133	item_cut	fn privileged_image_bank_fork_burn_sentinel	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/attach/image_bank_proof.rs	6136	item_cut	fn privileged_image_bank_second_rollover	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/attach/image_bank_proof.rs	6368	include_str_rs	image_bank_proof.rs	pending	pending: swap before src/attach/image_bank_proof.rs splits
+src/attach/image_bank_proof.rs	6370	item_cut	fn privileged_image_bank_exhaustion_262144_then_quota	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/attach/image_bank_proof.rs	6373	item_cut	fn privileged_image_bank_cut_262145th_leader_in_b	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/attach/image_bank_proof.rs	6403	include_str_rs	image_bank_proof.rs	pending	pending: swap before src/attach/image_bank_proof.rs splits
+src/attach/image_bank_proof.rs	6405	item_cut	fn privileged_image_bank_cut_262145th_leader_in_b	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/attach/image_bank_proof.rs	6408	item_cut	fn privileged_image_bank_concurrent_cut_counts_once	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/attach/image_bank_proof.rs	6435	include_str_rs	../../crates/ebpf/src/image_bank_proof.rs	stay	target crates/ebpf/src/image_bank_proof.rs is frozen and never splits
+src/attach/image_bank_proof.rs	6437	item_cut	pub fn p11_bank_entry_a	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/attach/image_bank_proof.rs	6440	item_cut	pub fn p11_bank_entry_b	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/attach/image_bank_proof.rs	6443	item_cut	pub fn p11_bank_return	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/attach/image_bank_proof.rs	6491	include_str_rs	image_bank_proof.rs	pending	pending: swap before src/attach/image_bank_proof.rs splits
+src/attach/image_bank_proof.rs	6556	include_str_rs	image_bank_proof.rs	pending	pending: swap before src/attach/image_bank_proof.rs splits
+src/attach/image_bank_proof.rs	6664	include_str_rs	image_bank_proof.rs	pending	pending: swap before src/attach/image_bank_proof.rs splits
+src/attach/image_bank_proof.rs	6811	include_str_rs	image_bank_proof.rs	pending	pending: swap before src/attach/image_bank_proof.rs splits
+src/attach/image_bank_proof.rs	7220	include_str_rs	image_bank_proof.rs	pending	pending: swap before src/attach/image_bank_proof.rs splits
+src/attach/image_bank_proof.rs	7285	include_str_rs	image_bank_proof.rs	pending	pending: swap before src/attach/image_bank_proof.rs splits
+src/attach/image_bank_proof.rs	7550	item_cut	struct bank_select {	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/attach/image_bank_proof.rs	7623	include_str_rs	../../crates/ebpf/src/image_bank_proof.rs	stay	target crates/ebpf/src/image_bank_proof.rs is frozen and never splits
+src/attach/image_bank_proof.rs	7710	include_str_rs	image_bank_proof.rs	pending	pending: swap before src/attach/image_bank_proof.rs splits
+src/attach/image_bank_proof.rs	7728	include_str_rs	image_bank_proof.rs	pending	pending: swap before src/attach/image_bank_proof.rs splits
+src/attach/image_bank_proof.rs	7754	include_str_rs	image_bank_proof.rs	pending	pending: swap before src/attach/image_bank_proof.rs splits
+src/attach/image_bank_proof.rs	7792	include_str_rs	image_bank_proof.rs	pending	pending: swap before src/attach/image_bank_proof.rs splits
+src/attach/image_bank_proof.rs	7811	include_str_rs	image_bank_proof.rs	pending	pending: swap before src/attach/image_bank_proof.rs splits
+src/attach/image_bank_proof.rs	7834	include_str_rs	image_bank_proof.rs	pending	pending: swap before src/attach/image_bank_proof.rs splits
+src/attach/image_bank_proof.rs	7856	include_str_rs	image_bank_proof.rs	pending	pending: swap before src/attach/image_bank_proof.rs splits
+src/attach/instance.rs	2894	rs_literal	src/doctor.rs	pending	pending: swap before src/doctor.rs splits
+src/attach/inventory/activation/tests.rs	641	rs_literal	src/attach/inventory/activation.rs	pending	pending: swap before src/attach/inventory/activation.rs splits
+src/attach/inventory/capture/tests.rs	6266	item_cut	fn retry_info_returns<	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/attach/inventory/capture/tests.rs	6286	include_str_rs	../capture.rs	pending	pending: swap before src/attach/inventory/capture.rs splits
+src/attach/object_stop.rs	819	include_str_rs	../../crates/ebpf/src/main.rs	stay	target crates/ebpf/src/main.rs is frozen and never splits
+src/attach/object_stop.rs	918	include_str_rs	../../crates/ebpf/src/main.rs	stay	target crates/ebpf/src/main.rs is frozen and never splits
+src/attach/object_stop.rs	999	include_str_rs	../../crates/ebpf/src/inventory.rs	stay	target crates/ebpf/src/inventory.rs is frozen and never splits
+src/attach/object_stop.rs	1021	include_str_rs	../../crates/ebpf/src/main.rs	stay	target crates/ebpf/src/main.rs is frozen and never splits
+src/attach/object_stop.rs	1029	include_str_rs	../../crates/ebpf/src/counter_bank_proof.rs	stay	target crates/ebpf/src/counter_bank_proof.rs is frozen and never splits
 src/attach/prearm_witness.rs	3920	mod_tests_cut		stay	src/crate cut; owned by later lanes or stays
-src/attach/prearm_witness.rs	4253	include_str_rs	prearm_witness.rs	stay	src reader; swapped by lanes 1.1b-f
-src/attach/prearm_witness.rs	4255	item_cut	pub(crate) fn start(	stay	swapped by lane 1.1b (attach)
-src/discovery/caller_registry.rs	13120	include_str_rs	caller_registry.rs	stay	src reader; swapped by lanes 1.1b-f
-src/discovery/caller_registry/instance_input.rs	6893	include_str_rs	instance_input.rs	stay	src reader; swapped by lanes 1.1b-f
-src/discovery/caller_registry/instance_input.rs	6894	item_cut	fn joint_observations(	stay	swapped by lane 1.1d (discovery rest)
-src/discovery/engine_counter_tests.rs	788	include_str_rs	engine.rs	stay	src reader; swapped by lanes 1.1b-f
-src/discovery/engine_counter_tests.rs	790	item_cut	    fn start_session_with(	stay	swapped by lane 1.1c (engine tests)
-src/discovery/engine_counter_tests.rs	921	include_str_rs	engine.rs	stay	src reader; swapped by lanes 1.1b-f
-src/discovery/engine_counter_tests.rs	923	item_cut	    fn start_session_with(	stay	swapped by lane 1.1c (engine tests)
-src/discovery/engine_counter_tests.rs	934	item_cut	    fn restore_counters_policy_after_retain(	stay	swapped by lane 1.1c (engine tests)
-src/discovery/engine_counter_tests.rs	937	item_cut	    fn counter_preflight_cpus(	stay	swapped by lane 1.1c (engine tests)
-src/discovery/engine_counter_tests.rs	952	include_str_rs	engine.rs	stay	src reader; swapped by lanes 1.1b-f
-src/discovery/engine_counter_tests.rs	954	item_cut	    fn start_session_with(	stay	swapped by lane 1.1c (engine tests)
-src/discovery/engine_counter_tests.rs	957	item_cut	fn complete_initial_arming(	stay	swapped by lane 1.1c (engine tests)
-src/discovery/engine_counter_tests.rs	961	item_cut	fn complete_initial_arming(	stay	swapped by lane 1.1c (engine tests)
-src/discovery/engine_counter_tests.rs	964	item_cut	pub(crate) mod session_fixture	stay	swapped by lane 1.1c (engine tests)
-src/discovery/engine_tests.rs	336	include_str_rs	engine.rs	stay	src reader; swapped by lanes 1.1b-f
-src/discovery/engine_tests.rs	338	item_cut	    fn retire_loader_contexts(	stay	swapped by lane 1.1c (engine tests)
-src/discovery/engine_tests.rs	341	item_cut	    fn queue_stale_views(	stay	swapped by lane 1.1c (engine tests)
-src/discovery/engine_tests.rs	809	include_str_rs	engine.rs	stay	src reader; swapped by lanes 1.1b-f
-src/discovery/engine_tests.rs	811	item_cut	    pub(crate) fn start_owned_session(	stay	swapped by lane 1.1c (engine tests)
-src/discovery/engine_tests.rs	814	item_cut	    pub(crate) fn revalidate_owned_session_with(	stay	swapped by lane 1.1c (engine tests)
-src/discovery/engine_tests.rs	819	item_cut	    fn start_session_with(	stay	swapped by lane 1.1c (engine tests)
-src/discovery/engine_tests.rs	835	include_str_rs	../run.rs	stay	src reader; swapped by lanes 1.1b-f
-src/discovery/engine_tests.rs	837	item_cut	fn run_owned_inner(	stay	swapped by lane 1.1c (engine tests)
-src/discovery/engine_tests.rs	840	item_cut	\nfn no_modules_hint(	stay	swapped by lane 1.1c (engine tests)
-src/discovery/engine_tests.rs	849	item_cut	    fn finish(\n	stay	swapped by lane 1.1c (engine tests)
-src/discovery/engine_tests.rs	869	include_str_rs	engine.rs	stay	src reader; swapped by lanes 1.1b-f
-src/discovery/engine_tests.rs	871	item_cut	fn complete_initial_arming(	stay	swapped by lane 1.1c (engine tests)
-src/discovery/engine_tests.rs	874	item_cut	pub(crate) mod session_fixture	stay	swapped by lane 1.1c (engine tests)
-src/discovery/engine_tests.rs	889	include_str_rs	../run.rs	stay	src reader; swapped by lanes 1.1b-f
+src/attach/prearm_witness.rs	4253	include_str_rs	prearm_witness.rs	pending	pending: swap before src/attach/prearm_witness.rs splits
+src/attach/prearm_witness.rs	4255	item_cut	pub(crate) fn start(	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/discovery/caller_registry.rs	13161	include_str_rs	caller_registry.rs	pending	pending: swap before src/discovery/caller_registry.rs splits
+src/discovery/caller_registry/instance_input.rs	7252	include_str_rs	instance_input.rs	pending	pending: swap before src/discovery/caller_registry/instance_input.rs splits
+src/discovery/caller_registry/instance_input.rs	7253	item_cut	fn joint_observations(	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/discovery/engine_counter_tests.rs	788	include_str_rs	engine.rs	pending	pending: swap before src/discovery/engine.rs splits
+src/discovery/engine_counter_tests.rs	790	item_cut	    fn start_session_with(	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/discovery/engine_counter_tests.rs	921	include_str_rs	engine.rs	pending	pending: swap before src/discovery/engine.rs splits
+src/discovery/engine_counter_tests.rs	923	item_cut	    fn start_session_with(	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/discovery/engine_counter_tests.rs	934	item_cut	    fn restore_counters_policy_after_retain(	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/discovery/engine_counter_tests.rs	937	item_cut	    fn counter_preflight_cpus(	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/discovery/engine_counter_tests.rs	952	include_str_rs	engine.rs	pending	pending: swap before src/discovery/engine.rs splits
+src/discovery/engine_counter_tests.rs	954	item_cut	    fn start_session_with(	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/discovery/engine_counter_tests.rs	957	item_cut	fn complete_initial_arming(	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/discovery/engine_counter_tests.rs	961	item_cut	fn complete_initial_arming(	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/discovery/engine_counter_tests.rs	964	item_cut	pub(crate) mod session_fixture	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/discovery/engine_tests.rs	336	include_str_rs	engine.rs	pending	pending: swap before src/discovery/engine.rs splits
+src/discovery/engine_tests.rs	338	item_cut	    fn retire_loader_contexts(	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/discovery/engine_tests.rs	341	item_cut	    fn queue_stale_views(	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/discovery/engine_tests.rs	809	include_str_rs	engine.rs	pending	pending: swap before src/discovery/engine.rs splits
+src/discovery/engine_tests.rs	811	item_cut	    pub(crate) fn start_owned_session(	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/discovery/engine_tests.rs	814	item_cut	    pub(crate) fn revalidate_owned_session_with(	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/discovery/engine_tests.rs	819	item_cut	    fn start_session_with(	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/discovery/engine_tests.rs	835	include_str_rs	../run.rs	pending	pending: swap before src/run.rs splits
+src/discovery/engine_tests.rs	837	item_cut	fn run_owned_inner(	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/discovery/engine_tests.rs	840	item_cut	\nfn no_modules_hint(	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/discovery/engine_tests.rs	849	item_cut	    fn finish(\n	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/discovery/engine_tests.rs	869	include_str_rs	engine.rs	pending	pending: swap before src/discovery/engine.rs splits
+src/discovery/engine_tests.rs	871	item_cut	fn complete_initial_arming(	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/discovery/engine_tests.rs	874	item_cut	pub(crate) mod session_fixture	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/discovery/engine_tests.rs	889	include_str_rs	../run.rs	pending	pending: swap before src/run.rs splits
 src/discovery/engine_tests.rs	890	mod_tests_cut		stay	src/crate cut; owned by later lanes or stays
-src/discovery/engine_tests.rs	892	item_cut	fn capture_profile(	stay	swapped by lane 1.1c (engine tests)
-src/discovery/engine_tests.rs	895	item_cut	fn capture_trace(	stay	swapped by lane 1.1c (engine tests)
-src/discovery/engine_tests.rs	899	item_cut	fn capture_trace(	stay	swapped by lane 1.1c (engine tests)
-src/discovery/engine_tests.rs	902	item_cut	fn terminal_trace_count_line(	stay	swapped by lane 1.1c (engine tests)
-src/discovery/engine_tests.rs	7730	include_str_rs	engine.rs	stay	src reader; swapped by lanes 1.1b-f
-src/discovery/engine_tests.rs	7821	include_str_rs	engine.rs	stay	src reader; swapped by lanes 1.1b-f
-src/discovery/engine_tests.rs	18121	include_str_rs	engine.rs	stay	src reader; swapped by lanes 1.1b-f
-src/discovery/engine_tests.rs	18123	item_cut	fn discover_plan(	stay	swapped by lane 1.1c (engine tests)
-src/discovery/engine_tests.rs	18126	item_cut	fn build_current_plan(	stay	swapped by lane 1.1c (engine tests)
-src/discovery/engine_tests.rs	20665	include_str_rs	engine.rs	stay	src reader; swapped by lanes 1.1b-f
-src/discovery/engine_tests.rs	20667	item_cut	    fn refresh_inventory(	stay	swapped by lane 1.1c (engine tests)
-src/discovery/engine_tests.rs	20681	include_str_rs	engine.rs	stay	src reader; swapped by lanes 1.1b-f
-src/discovery/engine_tests.rs	20683	item_cut	fn scope_pids(	stay	swapped by lane 1.1c (engine tests)
-src/discovery/engine_tests.rs	20686	item_cut	fn scope_label(	stay	swapped by lane 1.1c (engine tests)
-src/discovery/engine_tests.rs	31595	include_str_rs	engine.rs	stay	src reader; swapped by lanes 1.1b-f
-src/discovery/engine_tests.rs	32172	include_str_rs	engine.rs	stay	src reader; swapped by lanes 1.1b-f
-src/discovery/engine_tests.rs	32173	include_str_rs	../run.rs	stay	src reader; swapped by lanes 1.1b-f
-src/discovery/engine_tests.rs	32207	item_cut	fn finish_capture_loop(	stay	swapped by lane 1.1c (engine tests)
-src/discovery/engine_tests.rs	32215	item_cut	fn capture_tick_with<	stay	swapped by lane 1.1c (engine tests)
-src/discovery/engine_tests.rs	32294	item_cut	fn typed_per_process_boundary_is_mechanical(	stay	swapped by lane 1.1c (engine tests)
+src/discovery/engine_tests.rs	892	item_cut	fn capture_profile(	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/discovery/engine_tests.rs	895	item_cut	fn capture_trace(	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/discovery/engine_tests.rs	899	item_cut	fn capture_trace(	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/discovery/engine_tests.rs	902	item_cut	fn terminal_trace_count_line(	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/discovery/engine_tests.rs	7730	include_str_rs	engine.rs	pending	pending: swap before src/discovery/engine.rs splits
+src/discovery/engine_tests.rs	7821	include_str_rs	engine.rs	pending	pending: swap before src/discovery/engine.rs splits
+src/discovery/engine_tests.rs	18121	include_str_rs	engine.rs	pending	pending: swap before src/discovery/engine.rs splits
+src/discovery/engine_tests.rs	18123	item_cut	fn discover_plan(	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/discovery/engine_tests.rs	18126	item_cut	fn build_current_plan(	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/discovery/engine_tests.rs	20665	include_str_rs	engine.rs	pending	pending: swap before src/discovery/engine.rs splits
+src/discovery/engine_tests.rs	20667	item_cut	    fn refresh_inventory(	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/discovery/engine_tests.rs	20681	include_str_rs	engine.rs	pending	pending: swap before src/discovery/engine.rs splits
+src/discovery/engine_tests.rs	20683	item_cut	fn scope_pids(	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/discovery/engine_tests.rs	20686	item_cut	fn scope_label(	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/discovery/engine_tests.rs	31595	include_str_rs	engine.rs	pending	pending: swap before src/discovery/engine.rs splits
+src/discovery/engine_tests.rs	32172	include_str_rs	engine.rs	pending	pending: swap before src/discovery/engine.rs splits
+src/discovery/engine_tests.rs	32173	include_str_rs	../run.rs	pending	pending: swap before src/run.rs splits
+src/discovery/engine_tests.rs	32207	item_cut	fn finish_capture_loop(	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/discovery/engine_tests.rs	32215	item_cut	fn capture_tick_with<	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/discovery/engine_tests.rs	32294	item_cut	fn typed_per_process_boundary_is_mechanical(	stay	cut over helper-read text; stays (split-transparent or fails loud)
 src/discovery/engine_tests.rs	32369	mod_tests_cut		stay	src/crate cut; owned by later lanes or stays
-src/discovery/engine_tests.rs	32402	item_cut	fn typed_per_process_boundary_is_mechanical(	stay	swapped by lane 1.1c (engine tests)
-src/discovery/engine_tests.rs	32439	item_cut	\nfn 	stay	swapped by lane 1.1c (engine tests)
+src/discovery/engine_tests.rs	32402	item_cut	fn typed_per_process_boundary_is_mechanical(	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/discovery/engine_tests.rs	32439	item_cut	\nfn 	stay	cut over helper-read text; stays (split-transparent or fails loud)
 src/discovery/engine_tests.rs	32449	mod_tests_cut		stay	src/crate cut; owned by later lanes or stays
-src/discovery/engine_tests.rs	32471	include_str_rs	loader_outcome.rs	stay	src reader; swapped by lanes 1.1b-f
+src/discovery/engine_tests.rs	32471	include_str_rs	loader_outcome.rs	stay	target src/discovery/loader_outcome.rs is not split in v0.7.3
 src/discovery/engine_tests.rs	32544	mod_tests_cut		stay	src/crate cut; owned by later lanes or stays
-src/discovery/engine_tests.rs	32803	include_str_rs	engine.rs	stay	src reader; swapped by lanes 1.1b-f
-src/discovery/engine_tests.rs	32805	item_cut	    fn process_loader_record(	stay	swapped by lane 1.1c (engine tests)
-src/discovery/engine_tests.rs	32808	item_cut	    fn record_selection_occurrences(	stay	swapped by lane 1.1c (engine tests)
-src/discovery/engine_tests.rs	33217	include_str_rs	engine.rs	stay	src reader; swapped by lanes 1.1b-f
-src/discovery/engine_tests.rs	33369	include_str_rs	engine.rs	stay	src reader; swapped by lanes 1.1b-f
-src/discovery/engine_tests.rs	33371	item_cut	    fn process_loader_record(	stay	swapped by lane 1.1c (engine tests)
-src/discovery/engine_tests.rs	33374	item_cut	    fn record_selection_occurrences(	stay	swapped by lane 1.1c (engine tests)
-src/discovery/engine_tests.rs	96433	include_str_rs	engine.rs	stay	src reader; swapped by lanes 1.1b-f
-src/discovery/engine_tests.rs	96435	item_cut	    fn start_session_with(	stay	swapped by lane 1.1c (engine tests)
-src/discovery/engine_tests.rs	96438	item_cut	fn complete_initial_arming(	stay	swapped by lane 1.1c (engine tests)
-src/discovery/engine_tests.rs	96442	item_cut	fn complete_initial_arming(	stay	swapped by lane 1.1c (engine tests)
-src/discovery/engine_tests.rs	96445	item_cut	pub(crate) mod session_fixture	stay	swapped by lane 1.1c (engine tests)
-src/discovery/engine_tests.rs	96492	include_str_rs	engine.rs	stay	src reader; swapped by lanes 1.1b-f
-src/discovery/engine_tests.rs	96494	item_cut	    fn start_session_with(	stay	swapped by lane 1.1c (engine tests)
-src/discovery/engine_tests.rs	96497	item_cut	fn complete_initial_arming(	stay	swapped by lane 1.1c (engine tests)
-src/discovery/engine_tests.rs	96528	include_str_rs	engine.rs	stay	src reader; swapped by lanes 1.1b-f
-src/discovery/engine_tests.rs	96530	item_cut	    fn start_session_with(	stay	swapped by lane 1.1c (engine tests)
-src/discovery/engine_tests.rs	96533	item_cut	fn complete_initial_arming(	stay	swapped by lane 1.1c (engine tests)
-src/discovery/engine_tests.rs	96561	include_str_rs	engine.rs	stay	src reader; swapped by lanes 1.1b-f
-src/discovery/engine_tests.rs	96563	item_cut	    fn start_session_with(	stay	swapped by lane 1.1c (engine tests)
-src/discovery/engine_tests.rs	96566	item_cut	fn complete_initial_arming(	stay	swapped by lane 1.1c (engine tests)
-src/discovery/engine_tests.rs	97413	include_str_rs	engine.rs	stay	src reader; swapped by lanes 1.1b-f
-src/discovery/engine_tests.rs	97415	item_cut	fn complete_initial_arming(	stay	swapped by lane 1.1c (engine tests)
-src/discovery/engine_tests.rs	97418	item_cut	pub(crate) mod session_fixture	stay	swapped by lane 1.1c (engine tests)
-src/discovery/engine_tests.rs	108626	include_str_rs	engine_tests.rs	stay	src reader; swapped by lanes 1.1b-f
-src/discovery/engine_tests.rs	108630	include_str_rs	async_global_tests.rs	stay	src reader; swapped by lanes 1.1b-f
-src/discovery/engine_tests.rs	108634	include_str_rs	../inventory/cgroup_runtime_tests.rs	stay	src reader; swapped by lanes 1.1b-f
-src/discovery/engine_tests.rs	108638	include_str_rs	test_subject.rs	stay	src reader; swapped by lanes 1.1b-f
-src/discovery/engine_tests.rs	108642	include_str_rs	trace_system_seed_tests.rs	stay	src reader; swapped by lanes 1.1b-f
-src/discovery/engine_tests.rs	108646	include_str_rs	inventory_workload_tests.rs	stay	src reader; swapped by lanes 1.1b-f
-src/discovery/engine_tests.rs	108970	include_str_rs	engine_tests.rs	stay	src reader; swapped by lanes 1.1b-f
-src/discovery/engine_tests.rs	111367	include_str_rs	engine_tests.rs	stay	src reader; swapped by lanes 1.1b-f
-src/discovery/engine_tests.rs	111380	include_str_rs	engine.rs	stay	src reader; swapped by lanes 1.1b-f
-src/discovery/engine_tests.rs	111382	item_cut	fn teardown_wait_and_reprove(	stay	swapped by lane 1.1c (engine tests)
-src/discovery/engine_tests.rs	111385	item_cut	fn scan_and_pin_with_proof(	stay	swapped by lane 1.1c (engine tests)
-src/discovery/engine_tests.rs	117258	include_str_rs	engine.rs	stay	src reader; swapped by lanes 1.1b-f
-src/discovery/engine_tests.rs	117260	item_cut	fn discover_plan(	stay	swapped by lane 1.1c (engine tests)
-src/discovery/engine_tests.rs	117263	item_cut	fn build_current_plan(	stay	swapped by lane 1.1c (engine tests)
-src/discovery/engine_tests.rs	117296	include_str_rs	engine.rs	stay	src reader; swapped by lanes 1.1b-f
-src/discovery/engine_tests.rs	117298	item_cut	fn discover_with_cancel(	stay	swapped by lane 1.1c (engine tests)
-src/discovery/engine_tests.rs	117309	item_cut	fn discover_plan(	stay	swapped by lane 1.1c (engine tests)
-src/discovery/engine_tests.rs	117312	item_cut	fn build_current_plan(	stay	swapped by lane 1.1c (engine tests)
-src/discovery/engine_tests.rs	117460	include_str_rs	engine.rs	stay	src reader; swapped by lanes 1.1b-f
-src/discovery/engine_tests.rs	117499	include_str_rs	inventory.rs	stay	src reader; swapped by lanes 1.1b-f
-src/discovery/engine_tests.rs	117502	include_str_rs	inventory_coordinator.rs	stay	src reader; swapped by lanes 1.1b-f
-src/discovery/engine_tests.rs	117506	include_str_rs	cgroup_native_owner_tests.rs	stay	src reader; swapped by lanes 1.1b-f
-src/discovery/inventory_coordinator/semantics/joint.rs	2600	include_str_rs	joint.rs	stay	src reader; swapped by lanes 1.1b-f
-src/discovery/inventory_coordinator/semantics/joint.rs	2601	mod_tests_cut		stay	src/crate cut; owned by later lanes or stays
-src/discovery/inventory_coordinator/semantics/joint.rs	2603	item_cut	pub(crate) fn prepare_joint_births(	stay	swapped by lane 1.1d (discovery rest)
-src/discovery/inventory_coordinator/semantics/joint.rs	2606	item_cut	pub(crate) fn joint_absence_parts(	stay	swapped by lane 1.1d (discovery rest)
-src/discovery/inventory_coordinator/semantics/joint.rs	2866	include_str_rs	joint.rs	stay	src reader; swapped by lanes 1.1b-f
-src/discovery/inventory_coordinator/semantics/joint.rs	2867	mod_tests_cut		stay	src/crate cut; owned by later lanes or stays
-src/discovery/inventory_coordinator/semantics/joint.rs	2869	item_cut	pub(crate) fn prepare_joint_births(	stay	swapped by lane 1.1d (discovery rest)
-src/discovery/inventory_coordinator/semantics/joint.rs	2904	include_str_rs	joint.rs	stay	src reader; swapped by lanes 1.1b-f
-src/discovery/inventory_coordinator/semantics/joint.rs	2905	mod_tests_cut		stay	src/crate cut; owned by later lanes or stays
-src/discovery/inventory_coordinator/semantics/joint.rs	2907	item_cut	pub(crate) fn stage_next_prepared_admission_with_disposition(	stay	swapped by lane 1.1d (discovery rest)
-src/discovery/inventory_coordinator/semantics/joint.rs	2910	item_cut	pub(crate) fn finish_prepared_semantic_batch(	stay	swapped by lane 1.1d (discovery rest)
-src/discovery/overlay_witness.rs	1864	include_str_rs	overlay_witness.rs	stay	src reader; swapped by lanes 1.1b-f
-src/discovery/overlay_witness.rs	1866	item_cut	fn load_witness_session_diagnosed()	stay	swapped by lane 1.1d (discovery rest)
-src/discovery/pause.rs	10902	include_str_rs	../run.rs	stay	src reader; swapped by lanes 1.1b-f
+src/discovery/engine_tests.rs	32803	include_str_rs	engine.rs	pending	pending: swap before src/discovery/engine.rs splits
+src/discovery/engine_tests.rs	32805	item_cut	    fn process_loader_record(	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/discovery/engine_tests.rs	32808	item_cut	    fn record_selection_occurrences(	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/discovery/engine_tests.rs	33217	include_str_rs	engine.rs	pending	pending: swap before src/discovery/engine.rs splits
+src/discovery/engine_tests.rs	33369	include_str_rs	engine.rs	pending	pending: swap before src/discovery/engine.rs splits
+src/discovery/engine_tests.rs	33371	item_cut	    fn process_loader_record(	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/discovery/engine_tests.rs	33374	item_cut	    fn record_selection_occurrences(	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/discovery/engine_tests.rs	96489	include_str_rs	engine.rs	pending	pending: swap before src/discovery/engine.rs splits
+src/discovery/engine_tests.rs	96491	item_cut	    fn start_session_with(	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/discovery/engine_tests.rs	96494	item_cut	fn complete_initial_arming(	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/discovery/engine_tests.rs	96498	item_cut	fn complete_initial_arming(	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/discovery/engine_tests.rs	96501	item_cut	pub(crate) mod session_fixture	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/discovery/engine_tests.rs	96548	include_str_rs	engine.rs	pending	pending: swap before src/discovery/engine.rs splits
+src/discovery/engine_tests.rs	96550	item_cut	    fn start_session_with(	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/discovery/engine_tests.rs	96553	item_cut	fn complete_initial_arming(	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/discovery/engine_tests.rs	96584	include_str_rs	engine.rs	pending	pending: swap before src/discovery/engine.rs splits
+src/discovery/engine_tests.rs	96586	item_cut	    fn start_session_with(	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/discovery/engine_tests.rs	96589	item_cut	fn complete_initial_arming(	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/discovery/engine_tests.rs	96617	include_str_rs	engine.rs	pending	pending: swap before src/discovery/engine.rs splits
+src/discovery/engine_tests.rs	96619	item_cut	    fn start_session_with(	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/discovery/engine_tests.rs	96622	item_cut	fn complete_initial_arming(	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/discovery/engine_tests.rs	97469	include_str_rs	engine.rs	pending	pending: swap before src/discovery/engine.rs splits
+src/discovery/engine_tests.rs	97471	item_cut	fn complete_initial_arming(	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/discovery/engine_tests.rs	97474	item_cut	pub(crate) mod session_fixture	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/discovery/engine_tests.rs	108880	include_str_rs	engine_tests.rs	pending	pending: swap before src/discovery/engine_tests.rs splits
+src/discovery/engine_tests.rs	108884	include_str_rs	async_global_tests.rs	pending	pending: swap before src/discovery/async_global_tests.rs splits
+src/discovery/engine_tests.rs	108888	include_str_rs	../inventory/cgroup_runtime_tests.rs	pending	pending: swap before src/inventory/cgroup_runtime_tests.rs splits
+src/discovery/engine_tests.rs	108892	include_str_rs	test_subject.rs	stay	target src/discovery/test_subject.rs is not split in v0.7.3
+src/discovery/engine_tests.rs	108896	include_str_rs	trace_system_seed_tests.rs	stay	target src/discovery/trace_system_seed_tests.rs is not split in v0.7.3
+src/discovery/engine_tests.rs	108900	include_str_rs	inventory_workload_tests.rs	pending	pending: swap before src/discovery/inventory_workload_tests.rs splits
+src/discovery/engine_tests.rs	109224	include_str_rs	engine_tests.rs	pending	pending: swap before src/discovery/engine_tests.rs splits
+src/discovery/engine_tests.rs	111621	include_str_rs	engine_tests.rs	pending	pending: swap before src/discovery/engine_tests.rs splits
+src/discovery/engine_tests.rs	111634	include_str_rs	engine.rs	pending	pending: swap before src/discovery/engine.rs splits
+src/discovery/engine_tests.rs	111636	item_cut	fn teardown_wait_and_reprove(	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/discovery/engine_tests.rs	111639	item_cut	fn scan_and_pin_with_proof(	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/discovery/engine_tests.rs	117614	include_str_rs	engine.rs	pending	pending: swap before src/discovery/engine.rs splits
+src/discovery/engine_tests.rs	117616	item_cut	fn discover_plan(	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/discovery/engine_tests.rs	117619	item_cut	fn build_current_plan(	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/discovery/engine_tests.rs	117652	include_str_rs	engine.rs	pending	pending: swap before src/discovery/engine.rs splits
+src/discovery/engine_tests.rs	117654	item_cut	fn discover_with_cancel(	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/discovery/engine_tests.rs	117665	item_cut	fn discover_plan(	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/discovery/engine_tests.rs	117668	item_cut	fn build_current_plan(	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/discovery/engine_tests.rs	117816	include_str_rs	engine.rs	pending	pending: swap before src/discovery/engine.rs splits
+src/discovery/engine_tests.rs	117855	include_str_rs	inventory.rs	pending	pending: swap before src/discovery/inventory.rs splits
+src/discovery/engine_tests.rs	117858	include_str_rs	inventory_coordinator.rs	pending	pending: swap before src/discovery/inventory_coordinator.rs splits
+src/discovery/engine_tests.rs	117862	include_str_rs	cgroup_native_owner_tests.rs	pending	pending: swap before src/discovery/cgroup_native_owner_tests.rs splits
+src/discovery/inventory_coordinator/semantics/joint.rs	2609	include_str_rs	joint.rs	pending	pending: swap before src/discovery/inventory_coordinator/semantics/joint.rs splits
+src/discovery/inventory_coordinator/semantics/joint.rs	2610	mod_tests_cut		stay	src/crate cut; owned by later lanes or stays
+src/discovery/inventory_coordinator/semantics/joint.rs	2612	item_cut	pub(crate) fn prepare_joint_births(	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/discovery/inventory_coordinator/semantics/joint.rs	2615	item_cut	pub(crate) fn joint_absence_parts(	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/discovery/inventory_coordinator/semantics/joint.rs	2875	include_str_rs	joint.rs	pending	pending: swap before src/discovery/inventory_coordinator/semantics/joint.rs splits
+src/discovery/inventory_coordinator/semantics/joint.rs	2876	mod_tests_cut		stay	src/crate cut; owned by later lanes or stays
+src/discovery/inventory_coordinator/semantics/joint.rs	2878	item_cut	pub(crate) fn prepare_joint_births(	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/discovery/inventory_coordinator/semantics/joint.rs	2913	include_str_rs	joint.rs	pending	pending: swap before src/discovery/inventory_coordinator/semantics/joint.rs splits
+src/discovery/inventory_coordinator/semantics/joint.rs	2914	mod_tests_cut		stay	src/crate cut; owned by later lanes or stays
+src/discovery/inventory_coordinator/semantics/joint.rs	2916	item_cut	pub(crate) fn stage_next_prepared_admission_with_disposition(	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/discovery/inventory_coordinator/semantics/joint.rs	2919	item_cut	pub(crate) fn finish_prepared_semantic_batch(	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/discovery/overlay_witness.rs	1864	include_str_rs	overlay_witness.rs	pending	pending: swap before src/discovery/overlay_witness.rs splits
+src/discovery/overlay_witness.rs	1866	item_cut	fn load_witness_session_diagnosed()	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/discovery/pause.rs	10902	include_str_rs	../run.rs	pending	pending: swap before src/run.rs splits
 src/discovery/pause.rs	10904	mod_tests_cut		stay	src/crate cut; owned by later lanes or stays
-src/discovery/pause.rs	10909	item_cut	    fn finish(\n	stay	swapped by lane 1.1d (discovery rest)
-src/discovery/pause.rs	10965	item_cut	fn run_owned_inner_with_host(	stay	swapped by lane 1.1d (discovery rest)
-src/discovery/pause.rs	10968	item_cut	\nfn 	stay	swapped by lane 1.1d (discovery rest)
-src/discovery/scan.rs	14669	include_str_rs	engine.rs	stay	src reader; swapped by lanes 1.1b-f
-src/discovery/scan.rs	14678	include_str_rs	scan.rs	stay	src reader; swapped by lanes 1.1b-f
-src/discovery/scan.rs	19898	include_str_rs	scan.rs	stay	src reader; swapped by lanes 1.1b-f
-src/discovery/scan.rs	19899	item_cut	pub fn scan_process_view(	stay	swapped by lane 1.1d (discovery rest)
-src/discovery/scan.rs	19942	include_str_rs	scan.rs	stay	src reader; swapped by lanes 1.1b-f
-src/discovery/scan.rs	19975	include_str_rs	scan.rs	stay	src reader; swapped by lanes 1.1b-f
-src/discovery/scan.rs	19991	include_str_rs	scan.rs	stay	src reader; swapped by lanes 1.1b-f
-src/discovery/scan.rs	20010	include_str_rs	scan.rs	stay	src reader; swapped by lanes 1.1b-f
-src/discovery/scan.rs	20011	item_cut	fn opened_file_identity_guard(	stay	swapped by lane 1.1d (discovery rest)
-src/discovery/scan.rs	20128	include_str_rs	scan.rs	stay	src reader; swapped by lanes 1.1b-f
-src/discovery/scan.rs	29110	mod_tests_cut		stay	src/crate cut; owned by later lanes or stays
-src/discovery/scan.rs	29365	item_cut	impl ScanIo for ProcScanIo	stay	swapped by lane 1.1d (discovery rest)
-src/discovery/scan.rs	29447	item_cut	impl ScanMemory for File	stay	swapped by lane 1.1d (discovery rest)
-src/discovery/scan.rs	29498	mod_tests_cut		stay	src/crate cut; owned by later lanes or stays
-src/doctor.rs	3474	include_str_rs	doctor.rs	stay	src reader; swapped by lanes 1.1b-f
-src/fanotify.rs	5728	rs_literal	src/fanotify.rs	stay	src reader; swapped by lanes 1.1b-f
+src/discovery/pause.rs	10909	item_cut	    fn finish(\n	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/discovery/pause.rs	10965	item_cut	fn run_owned_inner_with_host(	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/discovery/pause.rs	10968	item_cut	\nfn 	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/discovery/scan.rs	14671	include_str_rs	engine.rs	pending	pending: swap before src/discovery/engine.rs splits
+src/discovery/scan.rs	14680	include_str_rs	scan.rs	pending	pending: swap before src/discovery/scan.rs splits
+src/discovery/scan.rs	19900	include_str_rs	scan.rs	pending	pending: swap before src/discovery/scan.rs splits
+src/discovery/scan.rs	19901	item_cut	pub fn scan_process_view(	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/discovery/scan.rs	19944	include_str_rs	scan.rs	pending	pending: swap before src/discovery/scan.rs splits
+src/discovery/scan.rs	19977	include_str_rs	scan.rs	pending	pending: swap before src/discovery/scan.rs splits
+src/discovery/scan.rs	19993	include_str_rs	scan.rs	pending	pending: swap before src/discovery/scan.rs splits
+src/discovery/scan.rs	20012	include_str_rs	scan.rs	pending	pending: swap before src/discovery/scan.rs splits
+src/discovery/scan.rs	20013	item_cut	fn opened_file_identity_guard(	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/discovery/scan.rs	20130	include_str_rs	scan.rs	pending	pending: swap before src/discovery/scan.rs splits
+src/discovery/scan.rs	29112	mod_tests_cut		stay	src/crate cut; owned by later lanes or stays
+src/discovery/scan.rs	29367	item_cut	impl ScanIo for ProcScanIo	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/discovery/scan.rs	29449	item_cut	impl ScanMemory for File	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/discovery/scan.rs	29500	mod_tests_cut		stay	src/crate cut; owned by later lanes or stays
+src/doctor.rs	3474	include_str_rs	doctor.rs	pending	pending: swap before src/doctor.rs splits
+src/fanotify.rs	5728	rs_literal	src/fanotify.rs	pending	pending: swap before src/fanotify.rs splits
 src/fanotify.rs	5731	mod_tests_cut		stay	src/crate cut; owned by later lanes or stays
-src/fanotify.rs	5735	item_cut	pub(crate) fn start()	stay	swapped by lane 1.1f (other src)
-src/fanotify.rs	5738	item_cut	pub(crate) fn begin_drain(&mut self)	stay	swapped by lane 1.1f (other src)
-src/fanotify.rs	5741	item_cut	fn begin_drain_with(	stay	swapped by lane 1.1f (other src)
-src/inspect.rs	1153	include_str_rs	discovery/scan.rs	stay	src reader; swapped by lanes 1.1b-f
-src/inventory/joint_stop_races_privileged_tests.rs	3034	include_str_rs	joint_stop_races_privileged_tests.rs	stay	src reader; swapped by lanes 1.1b-f
-src/inventory/joint_stop_races_privileged_tests.rs	3036	item_cut	fn joint_lane_requests_the_linked_journal_session(	stay	swapped by lane 1.1f (other src)
-src/inventory/joint_stop_races_privileged_tests.rs	3045	item_cut	fn start_joint_lane(	stay	swapped by lane 1.1f (other src)
-src/inventory/joint_stop_races_privileged_tests.rs	3511	include_str_rs	joint_stop_races_privileged_tests.rs	stay	src reader; swapped by lanes 1.1b-f
-src/inventory/joint_stop_races_privileged_tests.rs	3513	item_cut	fn stop_cell_prints_its_record_before_returning(	stay	swapped by lane 1.1f (other src)
-src/inventory/joint_stop_races_privileged_tests.rs	3517	item_cut	fn privileged_joint_stop_after_last_waiter_resolves_publishes_final_lp64(	stay	swapped by lane 1.1f (other src)
-src/inventory/joint_stop_races_privileged_tests.rs	3797	include_str_rs	joint_stop_races_privileged_tests.rs	stay	src reader; swapped by lanes 1.1b-f
-src/inventory/joint_stop_races_privileged_tests.rs	3799	item_cut	fn stop_join_drives_a_discovery_pass_when_due(	stay	swapped by lane 1.1f (other src)
-src/inventory/joint_stop_races_privileged_tests.rs	3803	item_cut	fn run_stop_offset(	stay	swapped by lane 1.1f (other src)
-src/inventory/mod.rs	14053	include_str_rs	mod.rs	stay	src reader; swapped by lanes 1.1b-f
-src/inventory/mod.rs	14074	include_str_rs	mod.rs	stay	src reader; swapped by lanes 1.1b-f
-src/inventory/mod.rs	14319	include_str_rs	mod.rs	stay	src reader; swapped by lanes 1.1b-f
-src/inventory/mod.rs	25856	include_str_rs	mod.rs	stay	src reader; swapped by lanes 1.1b-f
-src/inventory/mod.rs	25860	mod_tests_cut		stay	src/crate cut; owned by later lanes or stays
-src/inventory/mod.rs	25955	include_str_rs	../discovery/inventory_coordinator.rs	stay	src reader; swapped by lanes 1.1b-f
-src/inventory/mod.rs	25959	mod_tests_cut		stay	src/crate cut; owned by later lanes or stays
-src/inventory/mod.rs	26005	include_str_rs	../discovery/caller_registry.rs	stay	src reader; swapped by lanes 1.1b-f
-src/inventory/mod.rs	26009	mod_tests_cut		stay	src/crate cut; owned by later lanes or stays
-src/inventory/mod.rs	26036	include_str_rs	../discovery/inventory_coordinator/semantics.rs	stay	src reader; swapped by lanes 1.1b-f
-src/inventory/present_key_ops_tests.rs	3308	include_str_rs	present.rs	stay	src reader; swapped by lanes 1.1b-f
-src/inventory/present_key_ops_tests.rs	3334	rs_literal	build.rs	stay	src reader; swapped by lanes 1.1b-f
-src/inventory/semantics.rs	7104	include_str_rs	semantics.rs	stay	src reader; swapped by lanes 1.1b-f
-src/inventory/semantics.rs	7105	item_cut	mod joint_terminal_tests	stay	swapped by lane 1.1f (other src)
-src/inventory/semantics.rs	7109	item_cut	fn service_linked_live_discovery(	stay	swapped by lane 1.1f (other src)
-src/inventory/semantics/joint_cells.rs	252	include_str_rs	../../semantic_capture/tests/custody_chain_tests/joint_cells_machine.rs	stay	src reader; swapped by lanes 1.1b-f
-src/inventory/semantics/joint_cells.rs	253	include_str_rs	../../attach/joint_cells_native_tests.rs	stay	src reader; swapped by lanes 1.1b-f
-src/inventory/semantics/joint_cells.rs	254	include_str_rs	../joint_cells_tests.rs	stay	src reader; swapped by lanes 1.1b-f
-src/keymeta.rs	2247	include_str_rs	mechanism_names.rs	stay	src reader; swapped by lanes 1.1b-f
-src/metrics.rs	1070	include_str_rs	metrics.rs	stay	src reader; swapped by lanes 1.1b-f
+src/fanotify.rs	5735	item_cut	pub(crate) fn start()	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/fanotify.rs	5738	item_cut	pub(crate) fn begin_drain(&mut self)	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/fanotify.rs	5741	item_cut	fn begin_drain_with(	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/inspect.rs	1153	include_str_rs	discovery/scan.rs	pending	pending: swap before src/discovery/scan.rs splits
+src/inventory/joint_stop_races_privileged_tests.rs	3034	include_str_rs	joint_stop_races_privileged_tests.rs	pending	pending: swap before src/inventory/joint_stop_races_privileged_tests.rs splits
+src/inventory/joint_stop_races_privileged_tests.rs	3036	item_cut	fn joint_lane_requests_the_linked_journal_session(	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/inventory/joint_stop_races_privileged_tests.rs	3045	item_cut	fn start_joint_lane(	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/inventory/joint_stop_races_privileged_tests.rs	3511	include_str_rs	joint_stop_races_privileged_tests.rs	pending	pending: swap before src/inventory/joint_stop_races_privileged_tests.rs splits
+src/inventory/joint_stop_races_privileged_tests.rs	3513	item_cut	fn stop_cell_prints_its_record_before_returning(	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/inventory/joint_stop_races_privileged_tests.rs	3517	item_cut	fn privileged_joint_stop_after_last_waiter_resolves_publishes_final_lp64(	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/inventory/joint_stop_races_privileged_tests.rs	3797	include_str_rs	joint_stop_races_privileged_tests.rs	pending	pending: swap before src/inventory/joint_stop_races_privileged_tests.rs splits
+src/inventory/joint_stop_races_privileged_tests.rs	3799	item_cut	fn stop_join_drives_a_discovery_pass_when_due(	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/inventory/joint_stop_races_privileged_tests.rs	3803	item_cut	fn run_stop_offset(	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/inventory/mod.rs	14053	include_str_rs	mod.rs	pending	pending: swap before src/inventory/mod.rs splits
+src/inventory/mod.rs	14074	include_str_rs	mod.rs	pending	pending: swap before src/inventory/mod.rs splits
+src/inventory/mod.rs	14319	include_str_rs	mod.rs	pending	pending: swap before src/inventory/mod.rs splits
+src/inventory/mod.rs	25939	include_str_rs	mod.rs	pending	pending: swap before src/inventory/mod.rs splits
+src/inventory/mod.rs	25943	mod_tests_cut		stay	src/crate cut; owned by later lanes or stays
+src/inventory/mod.rs	26038	include_str_rs	../discovery/inventory_coordinator.rs	pending	pending: swap before src/discovery/inventory_coordinator.rs splits
+src/inventory/mod.rs	26042	mod_tests_cut		stay	src/crate cut; owned by later lanes or stays
+src/inventory/mod.rs	26088	include_str_rs	../discovery/caller_registry.rs	pending	pending: swap before src/discovery/caller_registry.rs splits
+src/inventory/mod.rs	26092	mod_tests_cut		stay	src/crate cut; owned by later lanes or stays
+src/inventory/mod.rs	26119	include_str_rs	../discovery/inventory_coordinator/semantics.rs	pending	pending: swap before src/discovery/inventory_coordinator/semantics.rs splits
+src/inventory/present_key_ops_tests.rs	3308	include_str_rs	present.rs	pending	pending: swap before src/inventory/present.rs splits
+src/inventory/present_key_ops_tests.rs	3334	rs_literal	build.rs	stay	target build.rs is a named never-split exception
+src/inventory/semantics.rs	7106	include_str_rs	semantics.rs	pending	pending: swap before src/inventory/semantics.rs splits
+src/inventory/semantics.rs	7107	item_cut	mod joint_terminal_tests	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/inventory/semantics.rs	7111	item_cut	fn service_linked_live_discovery(	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/inventory/semantics/joint_cells.rs	252	include_str_rs	../../semantic_capture/tests/custody_chain_tests/joint_cells_machine.rs	pending	pending: swap before src/semantic_capture/tests/custody_chain_tests/joint_cells_machine.rs splits
+src/inventory/semantics/joint_cells.rs	253	include_str_rs	../../attach/joint_cells_native_tests.rs	pending	pending: swap before src/attach/joint_cells_native_tests.rs splits
+src/inventory/semantics/joint_cells.rs	254	include_str_rs	../joint_cells_tests.rs	stay	target src/inventory/joint_cells_tests.rs is a named never-split exception
+src/keymeta.rs	2246	include_str_rs	mechanism_names.rs	stay	target src/mechanism_names.rs is not split in v0.7.3
+src/metrics.rs	1070	include_str_rs	metrics.rs	pending	pending: swap before src/metrics.rs splits
 src/metrics.rs	1071	mod_tests_cut		stay	src/crate cut; owned by later lanes or stays
-src/metrics.rs	1196	include_str_rs	metrics.rs	stay	src reader; swapped by lanes 1.1b-f
-src/metrics.rs	1198	item_cut	pub fn kernel_control(session: &Session) -> Result<KernelControl> {	stay	swapped by lane 1.1f (other src)
-src/metrics.rs	2064	include_str_rs	../build.rs	stay	src reader; swapped by lanes 1.1b-f
-src/metrics.rs	2082	include_str_rs	../build.rs	stay	src reader; swapped by lanes 1.1b-f
-src/metrics.rs	2484	item_cut	pub fn lost_events(session: &Session) -> Result<u64> {	stay	swapped by lane 1.1f (other src)
-src/metrics.rs	2511	include_str_rs	metrics.rs	stay	src reader; swapped by lanes 1.1b-f
-src/metrics.rs	2546	include_str_rs	../tests/loader_gate_standalone.rs	stay	src reader; swapped by lanes 1.1b-f
-src/metrics.rs	2547	include_str_rs	../tests/task_owner_contracts.rs	stay	src reader; swapped by lanes 1.1b-f
-src/metrics/selected_detail_driver.rs	7584	include_str_rs	selected_detail_driver.rs	stay	src reader; swapped by lanes 1.1b-f
+src/metrics.rs	1196	include_str_rs	metrics.rs	pending	pending: swap before src/metrics.rs splits
+src/metrics.rs	1198	item_cut	pub fn kernel_control(session: &Session) -> Result<KernelControl> {	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/metrics.rs	2064	include_str_rs	../build.rs	stay	target build.rs is a named never-split exception
+src/metrics.rs	2082	include_str_rs	../build.rs	stay	target build.rs is a named never-split exception
+src/metrics.rs	2484	item_cut	pub fn lost_events(session: &Session) -> Result<u64> {	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/metrics.rs	2511	include_str_rs	metrics.rs	pending	pending: swap before src/metrics.rs splits
+src/metrics.rs	2546	include_str_rs	../tests/loader_gate_standalone.rs	pending	pending: swap before tests/loader_gate_standalone.rs splits
+src/metrics.rs	2547	include_str_rs	../tests/task_owner_contracts.rs	stay	target tests/task_owner_contracts.rs is not split in v0.7.3
+src/metrics/selected_detail_driver.rs	7584	include_str_rs	selected_detail_driver.rs	pending	pending: swap before src/metrics/selected_detail_driver.rs splits
 src/metrics/selected_detail_driver.rs	7585	mod_tests_cut		stay	src/crate cut; owned by later lanes or stays
-src/metrics/selected_detail_driver.rs	7587	item_cut	pub(crate) fn open_k0_production(	stay	swapped by lane 1.1f (other src)
-src/output.rs	3833	include_str_rs	output.rs	stay	src reader; swapped by lanes 1.1b-f
+src/metrics/selected_detail_driver.rs	7587	item_cut	pub(crate) fn open_k0_production(	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/output.rs	3833	include_str_rs	output.rs	pending	pending: swap before src/output.rs splits
 src/output.rs	3834	mod_tests_cut		stay	src/crate cut; owned by later lanes or stays
-src/output.rs	3869	rs_literal	src/run.rs	stay	src reader; swapped by lanes 1.1b-f
+src/output.rs	3869	rs_literal	src/run.rs	pending	pending: swap before src/run.rs splits
 src/output.rs	3871	mod_tests_cut		stay	src/crate cut; owned by later lanes or stays
-src/output.rs	3891	include_str_rs	output.rs	stay	src reader; swapped by lanes 1.1b-f
+src/output.rs	3891	include_str_rs	output.rs	pending	pending: swap before src/output.rs splits
 src/output.rs	3892	mod_tests_cut		stay	src/crate cut; owned by later lanes or stays
-src/output.rs	3914	include_str_rs	output.rs	stay	src reader; swapped by lanes 1.1b-f
+src/output.rs	3914	include_str_rs	output.rs	pending	pending: swap before src/output.rs splits
 src/output.rs	3915	mod_tests_cut		stay	src/crate cut; owned by later lanes or stays
-src/output.rs	3971	include_str_rs	output.rs	stay	src reader; swapped by lanes 1.1b-f
+src/output.rs	3971	include_str_rs	output.rs	pending	pending: swap before src/output.rs splits
 src/output.rs	3972	mod_tests_cut		stay	src/crate cut; owned by later lanes or stays
-src/output.rs	4242	include_str_rs	output.rs	stay	src reader; swapped by lanes 1.1b-f
-src/output.rs	4244	item_cut	fn create_private_stream_with(	stay	swapped by lane 1.1f (other src)
-src/output.rs	4253	item_cut	fn linkat_unnamed(	stay	swapped by lane 1.1f (other src)
-src/output.rs	5387	include_str_rs	output.rs	stay	src reader; swapped by lanes 1.1b-f
+src/output.rs	4242	include_str_rs	output.rs	pending	pending: swap before src/output.rs splits
+src/output.rs	4244	item_cut	fn create_private_stream_with(	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/output.rs	4253	item_cut	fn linkat_unnamed(	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/output.rs	5387	include_str_rs	output.rs	pending	pending: swap before src/output.rs splits
 src/output.rs	5388	mod_tests_cut		stay	src/crate cut; owned by later lanes or stays
-src/output.rs	5390	item_cut	fn hand_over_at_commit(	stay	swapped by lane 1.1f (other src)
-src/output.rs	5393	item_cut	fn verify_temp_identity(	stay	swapped by lane 1.1f (other src)
-src/output.rs	5517	include_str_rs	output.rs	stay	src reader; swapped by lanes 1.1b-f
+src/output.rs	5390	item_cut	fn hand_over_at_commit(	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/output.rs	5393	item_cut	fn verify_temp_identity(	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/output.rs	5517	include_str_rs	output.rs	pending	pending: swap before src/output.rs splits
 src/output.rs	5518	mod_tests_cut		stay	src/crate cut; owned by later lanes or stays
-src/output.rs	5520	item_cut	pub fn create(path: &Path) -> Result<AtomicFile, String>	stay	swapped by lane 1.1f (other src)
-src/output.rs	5523	item_cut	pub fn file(	stay	swapped by lane 1.1f (other src)
-src/output.rs	5537	item_cut	fn probe_handover(	stay	swapped by lane 1.1f (other src)
-src/output.rs	5644	include_str_rs	output.rs	stay	src reader; swapped by lanes 1.1b-f
+src/output.rs	5520	item_cut	pub fn create(path: &Path) -> Result<AtomicFile, String>	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/output.rs	5523	item_cut	pub fn file(	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/output.rs	5537	item_cut	fn probe_handover(	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/output.rs	5644	include_str_rs	output.rs	pending	pending: swap before src/output.rs splits
 src/output.rs	5645	mod_tests_cut		stay	src/crate cut; owned by later lanes or stays
-src/output.rs	5647	item_cut	fn hand_over_at_commit(	stay	swapped by lane 1.1f (other src)
-src/output.rs	5650	item_cut	fn verify_temp_identity(	stay	swapped by lane 1.1f (other src)
-src/output.rs	5668	include_str_rs	output.rs	stay	src reader; swapped by lanes 1.1b-f
+src/output.rs	5647	item_cut	fn hand_over_at_commit(	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/output.rs	5650	item_cut	fn verify_temp_identity(	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/output.rs	5668	include_str_rs	output.rs	pending	pending: swap before src/output.rs splits
 src/output.rs	5669	mod_tests_cut		stay	src/crate cut; owned by later lanes or stays
-src/output.rs	5671	item_cut	fn probe_handover(	stay	swapped by lane 1.1f (other src)
-src/output.rs	5694	include_str_rs	output.rs	stay	src reader; swapped by lanes 1.1b-f
+src/output.rs	5671	item_cut	fn probe_handover(	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/output.rs	5694	include_str_rs	output.rs	pending	pending: swap before src/output.rs splits
 src/output.rs	5695	mod_tests_cut		stay	src/crate cut; owned by later lanes or stays
-src/output.rs	5699	item_cut	fn check_link_source(	stay	swapped by lane 1.1f (other src)
-src/output.rs	5741	include_str_rs	output.rs	stay	src reader; swapped by lanes 1.1b-f
+src/output.rs	5699	item_cut	fn check_link_source(	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/output.rs	5741	include_str_rs	output.rs	pending	pending: swap before src/output.rs splits
 src/output.rs	5742	mod_tests_cut		stay	src/crate cut; owned by later lanes or stays
-src/output.rs	5744	item_cut	pub fn create(path: &Path) -> Result<AtomicFile, String>	stay	swapped by lane 1.1f (other src)
-src/output.rs	5747	item_cut	pub fn file(	stay	swapped by lane 1.1f (other src)
-src/output.rs	5757	item_cut	pub fn commit(self)	stay	swapped by lane 1.1f (other src)
-src/output.rs	5760	item_cut	fn publish(	stay	swapped by lane 1.1f (other src)
-src/output.rs	6241	include_str_rs	output.rs	stay	src reader; swapped by lanes 1.1b-f
+src/output.rs	5744	item_cut	pub fn create(path: &Path) -> Result<AtomicFile, String>	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/output.rs	5747	item_cut	pub fn file(	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/output.rs	5757	item_cut	pub fn commit(self)	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/output.rs	5760	item_cut	fn publish(	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/output.rs	6241	include_str_rs	output.rs	pending	pending: swap before src/output.rs splits
 src/output.rs	6242	mod_tests_cut		stay	src/crate cut; owned by later lanes or stays
-src/output.rs	6244	item_cut	pub fn create(path: &Path) -> Result<AtomicFile, String>	stay	swapped by lane 1.1f (other src)
-src/output.rs	6247	item_cut	pub fn file(	stay	swapped by lane 1.1f (other src)
-src/output.rs	6267	include_str_rs	output.rs	stay	src reader; swapped by lanes 1.1b-f
+src/output.rs	6244	item_cut	pub fn create(path: &Path) -> Result<AtomicFile, String>	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/output.rs	6247	item_cut	pub fn file(	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/output.rs	6267	include_str_rs	output.rs	pending	pending: swap before src/output.rs splits
 src/output.rs	6268	mod_tests_cut		stay	src/crate cut; owned by later lanes or stays
-src/output.rs	6282	item_cut	pub fn commit(self)	stay	swapped by lane 1.1f (other src)
-src/output.rs	6285	item_cut	fn publish(	stay	swapped by lane 1.1f (other src)
-src/pidns.rs	1108	include_str_rs	pidns.rs	stay	src reader; swapped by lanes 1.1b-f
-src/pidns.rs	1110	item_cut	pub fn numbering() -> &'static PidNumbering {	stay	swapped by lane 1.1f (other src)
-src/render.rs	8685	include_str_rs	run.rs	stay	src reader; swapped by lanes 1.1b-f
-src/render.rs	8698	include_str_rs	run/root_fence_runtime.rs	stay	src reader; swapped by lanes 1.1b-f
-src/run.rs	19871	include_str_rs	run.rs	stay	src reader; swapped by lanes 1.1b-f
+src/output.rs	6282	item_cut	pub fn commit(self)	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/output.rs	6285	item_cut	fn publish(	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/pidns.rs	1108	include_str_rs	pidns.rs	pending	pending: swap before src/pidns.rs splits
+src/pidns.rs	1110	item_cut	pub fn numbering() -> &'static PidNumbering {	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/render.rs	8685	include_str_rs	run.rs	pending	pending: swap before src/run.rs splits
+src/render.rs	8698	include_str_rs	run/root_fence_runtime.rs	stay	target src/run/root_fence_runtime.rs is not split in v0.7.3
+src/run.rs	19871	include_str_rs	run.rs	pending	pending: swap before src/run.rs splits
 src/run.rs	19872	mod_tests_cut		stay	src/crate cut; owned by later lanes or stays
-src/run.rs	19910	include_str_rs	run.rs	stay	src reader; swapped by lanes 1.1b-f
+src/run.rs	19910	include_str_rs	run.rs	pending	pending: swap before src/run.rs splits
 src/run.rs	19911	mod_tests_cut		stay	src/crate cut; owned by later lanes or stays
-src/run.rs	19939	item_cut	fn write_streamed_report_with_recovery(	stay	swapped by lane 1.1e (run)
-src/run.rs	20425	include_str_rs	run.rs	stay	src reader; swapped by lanes 1.1b-f
+src/run.rs	19939	item_cut	fn write_streamed_report_with_recovery(	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/run.rs	20425	include_str_rs	run.rs	pending	pending: swap before src/run.rs splits
 src/run.rs	20426	mod_tests_cut		stay	src/crate cut; owned by later lanes or stays
-src/run.rs	20647	include_str_rs	run.rs	stay	src reader; swapped by lanes 1.1b-f
+src/run.rs	20647	include_str_rs	run.rs	pending	pending: swap before src/run.rs splits
 src/run.rs	20648	mod_tests_cut		stay	src/crate cut; owned by later lanes or stays
-src/run.rs	20657	item_cut	fn abort_pending_and_name(owned: &mut Owned) -> Result<()> {	stay	swapped by lane 1.1e (run)
-src/run.rs	20710	include_str_rs	run.rs	stay	src reader; swapped by lanes 1.1b-f
+src/run.rs	20657	item_cut	fn abort_pending_and_name(owned: &mut Owned) -> Result<()> {	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/run.rs	20710	include_str_rs	run.rs	pending	pending: swap before src/run.rs splits
 src/run.rs	20711	mod_tests_cut		stay	src/crate cut; owned by later lanes or stays
-src/run.rs	20733	item_cut	pub fn exit_code(&self) -> i32 {	stay	swapped by lane 1.1e (run)
-src/run.rs	20744	item_cut	impl Drop for Owned {	stay	swapped by lane 1.1e (run)
-src/run.rs	20757	include_str_rs	run.rs	stay	src reader; swapped by lanes 1.1b-f
+src/run.rs	20733	item_cut	pub fn exit_code(&self) -> i32 {	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/run.rs	20744	item_cut	impl Drop for Owned {	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/run.rs	20757	include_str_rs	run.rs	pending	pending: swap before src/run.rs splits
 src/run.rs	20758	mod_tests_cut		stay	src/crate cut; owned by later lanes or stays
-src/run.rs	20782	item_cut	fn finish_capture_loop(	stay	swapped by lane 1.1e (run)
-src/run.rs	20801	include_str_rs	run.rs	stay	src reader; swapped by lanes 1.1b-f
-src/run.rs	20803	item_cut	fn sigkill_of_the_observer_resumes_a_stopped_owned_child() {\n	stay	swapped by lane 1.1e (run)
-src/run.rs	20806	item_cut	fn capture_end_only_allows_handoff_for_clean_duration_expiry() {\n	stay	swapped by lane 1.1e (run)
-src/run.rs	22025	include_str_rs	run.rs	stay	src reader; swapped by lanes 1.1b-f
+src/run.rs	20782	item_cut	fn finish_capture_loop(	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/run.rs	20801	include_str_rs	run.rs	pending	pending: swap before src/run.rs splits
+src/run.rs	20803	item_cut	fn sigkill_of_the_observer_resumes_a_stopped_owned_child() {\n	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/run.rs	20806	item_cut	fn capture_end_only_allows_handoff_for_clean_duration_expiry() {\n	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/run.rs	22025	include_str_rs	run.rs	pending	pending: swap before src/run.rs splits
 src/run.rs	22026	mod_tests_cut		stay	src/crate cut; owned by later lanes or stays
-src/run.rs	22028	item_cut	fn seal_owned_handoff_profile(	stay	swapped by lane 1.1e (run)
-src/run.rs	22031	item_cut	fn seal_owned_handoff_trace(	stay	swapped by lane 1.1e (run)
-src/run.rs	22035	item_cut	fn seal_owned_handoff_trace(	stay	swapped by lane 1.1e (run)
-src/run.rs	22038	item_cut	fn finish_capture_loop(	stay	swapped by lane 1.1e (run)
-src/run.rs	22067	include_str_rs	run.rs	stay	src reader; swapped by lanes 1.1b-f
+src/run.rs	22028	item_cut	fn seal_owned_handoff_profile(	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/run.rs	22031	item_cut	fn seal_owned_handoff_trace(	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/run.rs	22035	item_cut	fn seal_owned_handoff_trace(	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/run.rs	22038	item_cut	fn finish_capture_loop(	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/run.rs	22067	include_str_rs	run.rs	pending	pending: swap before src/run.rs splits
 src/run.rs	22068	mod_tests_cut		stay	src/crate cut; owned by later lanes or stays
-src/run.rs	22070	item_cut	fn seal_owned_handoff_trace(	stay	swapped by lane 1.1e (run)
-src/run.rs	22073	item_cut	fn finish_capture_loop(	stay	swapped by lane 1.1e (run)
-src/run.rs	22117	include_str_rs	run.rs	stay	src reader; swapped by lanes 1.1b-f
+src/run.rs	22070	item_cut	fn seal_owned_handoff_trace(	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/run.rs	22073	item_cut	fn finish_capture_loop(	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/run.rs	22117	include_str_rs	run.rs	pending	pending: swap before src/run.rs splits
 src/run.rs	22118	mod_tests_cut		stay	src/crate cut; owned by later lanes or stays
-src/run.rs	22182	include_str_rs	run.rs	stay	src reader; swapped by lanes 1.1b-f
+src/run.rs	22182	include_str_rs	run.rs	pending	pending: swap before src/run.rs splits
 src/run.rs	22183	mod_tests_cut		stay	src/crate cut; owned by later lanes or stays
-src/run.rs	22185	item_cut	fn finish_owned_handoff_error(	stay	swapped by lane 1.1e (run)
-src/run.rs	22188	item_cut	fn seal_owned_handoff_partial(	stay	swapped by lane 1.1e (run)
-src/run.rs	22207	include_str_rs	run.rs	stay	src reader; swapped by lanes 1.1b-f
+src/run.rs	22185	item_cut	fn finish_owned_handoff_error(	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/run.rs	22188	item_cut	fn seal_owned_handoff_partial(	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/run.rs	22207	include_str_rs	run.rs	pending	pending: swap before src/run.rs splits
 src/run.rs	22208	mod_tests_cut		stay	src/crate cut; owned by later lanes or stays
-src/run.rs	22210	item_cut	fn finish_owned_handoff_error(	stay	swapped by lane 1.1e (run)
-src/run.rs	22213	item_cut	fn seal_owned_handoff_partial(	stay	swapped by lane 1.1e (run)
-src/run.rs	22282	include_str_rs	run.rs	stay	src reader; swapped by lanes 1.1b-f
+src/run.rs	22210	item_cut	fn finish_owned_handoff_error(	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/run.rs	22213	item_cut	fn seal_owned_handoff_partial(	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/run.rs	22282	include_str_rs	run.rs	pending	pending: swap before src/run.rs splits
 src/run.rs	22283	mod_tests_cut		stay	src/crate cut; owned by later lanes or stays
-src/run.rs	22285	item_cut	fn run_owned_inner_with_host(	stay	swapped by lane 1.1e (run)
-src/run.rs	22288	item_cut	fn preflight_uretprobe_hazard(	stay	swapped by lane 1.1e (run)
-src/run.rs	24413	include_str_rs	run.rs	stay	src reader; swapped by lanes 1.1b-f
-src/run.rs	24415	item_cut	\nfn run_loop(	stay	swapped by lane 1.1e (run)
-src/run.rs	25587	include_str_rs	run.rs	stay	src reader; swapped by lanes 1.1b-f
-src/run.rs	25589	item_cut	fn run_owned_inner_with_host(	stay	swapped by lane 1.1e (run)
-src/run.rs	25592	item_cut	fn preflight_uretprobe_hazard(	stay	swapped by lane 1.1e (run)
-src/run.rs	25605	item_cut	fn post_release_pass(	stay	swapped by lane 1.1e (run)
-src/run.rs	25636	include_str_rs	run.rs	stay	src reader; swapped by lanes 1.1b-f
-src/run.rs	25638	item_cut	fn run_owned_inner_with_host(	stay	swapped by lane 1.1e (run)
-src/run.rs	25641	item_cut	fn preflight_uretprobe_hazard(	stay	swapped by lane 1.1e (run)
-src/run.rs	26246	include_str_rs	run.rs	stay	src reader; swapped by lanes 1.1b-f
-src/run.rs	26248	item_cut	fn run_owned_inner_with_host(	stay	swapped by lane 1.1e (run)
-src/run.rs	26251	item_cut	fn preflight_uretprobe_hazard(	stay	swapped by lane 1.1e (run)
-src/run.rs	26642	include_str_rs	run.rs	stay	src reader; swapped by lanes 1.1b-f
-src/run.rs	26644	item_cut	fn run_loop(	stay	swapped by lane 1.1e (run)
-src/run.rs	26679	include_str_rs	run.rs	stay	src reader; swapped by lanes 1.1b-f
-src/run.rs	26681	item_cut	fn run_loop(	stay	swapped by lane 1.1e (run)
-src/run.rs	26715	include_str_rs	run.rs	stay	src reader; swapped by lanes 1.1b-f
-src/run.rs	26717	item_cut	fn run_loop(	stay	swapped by lane 1.1e (run)
-src/run.rs	26739	item_cut	fn capture_profile(	stay	swapped by lane 1.1e (run)
-src/run.rs	26742	item_cut	fn write_json_report	stay	swapped by lane 1.1e (run)
-src/run.rs	26830	item_cut	fn run_terminal(	stay	swapped by lane 1.1e (run)
-src/run.rs	26869	include_str_rs	run.rs	stay	src reader; swapped by lanes 1.1b-f
+src/run.rs	22285	item_cut	fn run_owned_inner_with_host(	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/run.rs	22288	item_cut	fn preflight_uretprobe_hazard(	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/run.rs	24413	include_str_rs	run.rs	pending	pending: swap before src/run.rs splits
+src/run.rs	24415	item_cut	\nfn run_loop(	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/run.rs	25587	include_str_rs	run.rs	pending	pending: swap before src/run.rs splits
+src/run.rs	25589	item_cut	fn run_owned_inner_with_host(	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/run.rs	25592	item_cut	fn preflight_uretprobe_hazard(	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/run.rs	25605	item_cut	fn post_release_pass(	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/run.rs	25636	include_str_rs	run.rs	pending	pending: swap before src/run.rs splits
+src/run.rs	25638	item_cut	fn run_owned_inner_with_host(	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/run.rs	25641	item_cut	fn preflight_uretprobe_hazard(	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/run.rs	26246	include_str_rs	run.rs	pending	pending: swap before src/run.rs splits
+src/run.rs	26248	item_cut	fn run_owned_inner_with_host(	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/run.rs	26251	item_cut	fn preflight_uretprobe_hazard(	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/run.rs	26642	include_str_rs	run.rs	pending	pending: swap before src/run.rs splits
+src/run.rs	26644	item_cut	fn run_loop(	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/run.rs	26679	include_str_rs	run.rs	pending	pending: swap before src/run.rs splits
+src/run.rs	26681	item_cut	fn run_loop(	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/run.rs	26715	include_str_rs	run.rs	pending	pending: swap before src/run.rs splits
+src/run.rs	26717	item_cut	fn run_loop(	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/run.rs	26739	item_cut	fn capture_profile(	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/run.rs	26742	item_cut	fn write_json_report	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/run.rs	26830	item_cut	fn run_terminal(	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/run.rs	26869	include_str_rs	run.rs	pending	pending: swap before src/run.rs splits
 src/run.rs	26870	mod_tests_cut		stay	src/crate cut; owned by later lanes or stays
-src/run.rs	26871	item_cut	fn run_terminal(	stay	swapped by lane 1.1e (run)
-src/run.rs	27902	include_str_rs	run.rs	stay	src reader; swapped by lanes 1.1b-f
+src/run.rs	26871	item_cut	fn run_terminal(	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/run.rs	27902	include_str_rs	run.rs	pending	pending: swap before src/run.rs splits
 src/run.rs	27903	mod_tests_cut		stay	src/crate cut; owned by later lanes or stays
-src/run.rs	28510	include_str_rs	run.rs	stay	src reader; swapped by lanes 1.1b-f
-src/run.rs	28512	item_cut	fn capture_profile(	stay	swapped by lane 1.1e (run)
-src/run.rs	28515	item_cut	fn write_json_report	stay	swapped by lane 1.1e (run)
-src/run.rs	28519	item_cut	fn capture_trace(	stay	swapped by lane 1.1e (run)
-src/run.rs	28522	item_cut	fn terminal_trace_count_line	stay	swapped by lane 1.1e (run)
-src/run.rs	28554	include_str_rs	run.rs	stay	src reader; swapped by lanes 1.1b-f
-src/run.rs	28656	include_str_rs	run.rs	stay	src reader; swapped by lanes 1.1b-f
-src/run.rs	29337	include_str_rs	run.rs	stay	src reader; swapped by lanes 1.1b-f
-src/run.rs	29339	item_cut	fn capture_profile(	stay	swapped by lane 1.1e (run)
-src/run.rs	29342	item_cut	fn write_json_report	stay	swapped by lane 1.1e (run)
-src/run.rs	29374	item_cut	fn profile_tick_snapshot	stay	swapped by lane 1.1e (run)
-src/run.rs	29402	include_str_rs	run.rs	stay	src reader; swapped by lanes 1.1b-f
-src/run.rs	29404	item_cut	fn capture_profile(	stay	swapped by lane 1.1e (run)
-src/run.rs	29407	item_cut	fn write_json_report	stay	swapped by lane 1.1e (run)
-src/run.rs	29603	include_str_rs	run.rs	stay	src reader; swapped by lanes 1.1b-f
-src/run.rs	30446	include_str_rs	run.rs	stay	src reader; swapped by lanes 1.1b-f
+src/run.rs	28510	include_str_rs	run.rs	pending	pending: swap before src/run.rs splits
+src/run.rs	28512	item_cut	fn capture_profile(	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/run.rs	28515	item_cut	fn write_json_report	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/run.rs	28519	item_cut	fn capture_trace(	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/run.rs	28522	item_cut	fn terminal_trace_count_line	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/run.rs	28554	include_str_rs	run.rs	pending	pending: swap before src/run.rs splits
+src/run.rs	28656	include_str_rs	run.rs	pending	pending: swap before src/run.rs splits
+src/run.rs	29337	include_str_rs	run.rs	pending	pending: swap before src/run.rs splits
+src/run.rs	29339	item_cut	fn capture_profile(	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/run.rs	29342	item_cut	fn write_json_report	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/run.rs	29374	item_cut	fn profile_tick_snapshot	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/run.rs	29402	include_str_rs	run.rs	pending	pending: swap before src/run.rs splits
+src/run.rs	29404	item_cut	fn capture_profile(	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/run.rs	29407	item_cut	fn write_json_report	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/run.rs	29603	include_str_rs	run.rs	pending	pending: swap before src/run.rs splits
+src/run.rs	30446	include_str_rs	run.rs	pending	pending: swap before src/run.rs splits
 src/run.rs	30447	mod_tests_cut		stay	src/crate cut; owned by later lanes or stays
-src/run.rs	30498	include_str_rs	run.rs	stay	src reader; swapped by lanes 1.1b-f
-src/run.rs	30500	item_cut	fn capture_profile(	stay	swapped by lane 1.1e (run)
-src/run.rs	30503	item_cut	fn write_json_report	stay	swapped by lane 1.1e (run)
-src/run.rs	30529	include_str_rs	run.rs	stay	src reader; swapped by lanes 1.1b-f
+src/run.rs	30498	include_str_rs	run.rs	pending	pending: swap before src/run.rs splits
+src/run.rs	30500	item_cut	fn capture_profile(	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/run.rs	30503	item_cut	fn write_json_report	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/run.rs	30529	include_str_rs	run.rs	pending	pending: swap before src/run.rs splits
 src/run.rs	30530	mod_tests_cut		stay	src/crate cut; owned by later lanes or stays
-src/run.rs	30532	item_cut	fn write_json_report(	stay	swapped by lane 1.1e (run)
-src/run.rs	30535	item_cut	\nfn 	stay	swapped by lane 1.1e (run)
-src/run.rs	30553	include_str_rs	run.rs	stay	src reader; swapped by lanes 1.1b-f
+src/run.rs	30532	item_cut	fn write_json_report(	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/run.rs	30535	item_cut	\nfn 	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/run.rs	30553	include_str_rs	run.rs	pending	pending: swap before src/run.rs splits
 src/run.rs	30554	mod_tests_cut		stay	src/crate cut; owned by later lanes or stays
-src/run.rs	30556	item_cut	fn capture_profile(	stay	swapped by lane 1.1e (run)
-src/run.rs	30559	item_cut	fn capture_trace(	stay	swapped by lane 1.1e (run)
-src/run.rs	30563	item_cut	fn capture_trace(	stay	swapped by lane 1.1e (run)
-src/run.rs	30566	item_cut	fn terminal_trace_count_line(	stay	swapped by lane 1.1e (run)
-src/run.rs	30601	include_str_rs	run.rs	stay	src reader; swapped by lanes 1.1b-f
+src/run.rs	30556	item_cut	fn capture_profile(	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/run.rs	30559	item_cut	fn capture_trace(	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/run.rs	30563	item_cut	fn capture_trace(	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/run.rs	30566	item_cut	fn terminal_trace_count_line(	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/run.rs	30601	include_str_rs	run.rs	pending	pending: swap before src/run.rs splits
 src/run.rs	30602	mod_tests_cut		stay	src/crate cut; owned by later lanes or stays
-src/run.rs	30609	item_cut	fn capture_profile(	stay	swapped by lane 1.1e (run)
-src/run.rs	30612	item_cut	fn capture_trace(	stay	swapped by lane 1.1e (run)
-src/run.rs	30616	item_cut	fn capture_trace(	stay	swapped by lane 1.1e (run)
-src/run.rs	30619	item_cut	fn terminal_trace_count_line(	stay	swapped by lane 1.1e (run)
-src/run.rs	30704	include_str_rs	run.rs	stay	src reader; swapped by lanes 1.1b-f
+src/run.rs	30609	item_cut	fn capture_profile(	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/run.rs	30612	item_cut	fn capture_trace(	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/run.rs	30616	item_cut	fn capture_trace(	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/run.rs	30619	item_cut	fn terminal_trace_count_line(	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/run.rs	30704	include_str_rs	run.rs	pending	pending: swap before src/run.rs splits
 src/run.rs	30705	mod_tests_cut		stay	src/crate cut; owned by later lanes or stays
-src/run.rs	31904	include_str_rs	run.rs	stay	src reader; swapped by lanes 1.1b-f
-src/run.rs	31906	item_cut	fn capture_profile(	stay	swapped by lane 1.1e (run)
-src/run.rs	31909	item_cut	fn write_json_report	stay	swapped by lane 1.1e (run)
-src/run.rs	31913	item_cut	fn capture_trace(	stay	swapped by lane 1.1e (run)
-src/run.rs	31916	item_cut	fn terminal_trace_count_line	stay	swapped by lane 1.1e (run)
-src/run.rs	31943	include_str_rs	run.rs	stay	src reader; swapped by lanes 1.1b-f
-src/run.rs	31945	item_cut	fn capture_profile(	stay	swapped by lane 1.1e (run)
-src/run.rs	31948	item_cut	fn write_json_report	stay	swapped by lane 1.1e (run)
-src/run.rs	31952	item_cut	fn capture_trace(	stay	swapped by lane 1.1e (run)
-src/run.rs	31955	item_cut	fn terminal_trace_count_line	stay	swapped by lane 1.1e (run)
-src/run.rs	31980	include_str_rs	run.rs	stay	src reader; swapped by lanes 1.1b-f
-src/run.rs	31982	item_cut	fn capture_profile(	stay	swapped by lane 1.1e (run)
-src/run.rs	31985	item_cut	fn capture_trace(	stay	swapped by lane 1.1e (run)
-src/run.rs	31989	item_cut	fn capture_trace(	stay	swapped by lane 1.1e (run)
-src/run.rs	31992	item_cut	fn terminal_trace_count_line	stay	swapped by lane 1.1e (run)
-src/run.rs	32163	include_str_rs	run.rs	stay	src reader; swapped by lanes 1.1b-f
-src/run.rs	32165	item_cut	fn seal_owned_handoff_profile(	stay	swapped by lane 1.1e (run)
-src/run.rs	32168	item_cut	\nfn 	stay	swapped by lane 1.1e (run)
-src/run.rs	32216	include_str_rs	run.rs	stay	src reader; swapped by lanes 1.1b-f
-src/run.rs	32218	item_cut	fn capture_profile(	stay	swapped by lane 1.1e (run)
-src/run.rs	32221	item_cut	fn capture_trace(	stay	swapped by lane 1.1e (run)
-src/run.rs	32225	item_cut	fn capture_trace(	stay	swapped by lane 1.1e (run)
-src/run.rs	32228	item_cut	fn terminal_trace_count_line	stay	swapped by lane 1.1e (run)
-src/run.rs	32249	include_str_rs	run.rs	stay	src reader; swapped by lanes 1.1b-f
-src/run.rs	32251	item_cut	fn capture_profile(	stay	swapped by lane 1.1e (run)
-src/run.rs	32254	item_cut	fn capture_trace(	stay	swapped by lane 1.1e (run)
-src/run.rs	32258	item_cut	fn capture_trace(	stay	swapped by lane 1.1e (run)
-src/run.rs	32261	item_cut	fn terminal_trace_count_line	stay	swapped by lane 1.1e (run)
-src/run.rs	32328	include_str_rs	run.rs	stay	src reader; swapped by lanes 1.1b-f
-src/run.rs	32330	item_cut	fn capture_trace(	stay	swapped by lane 1.1e (run)
-src/run.rs	32333	item_cut	fn terminal_trace_count_line	stay	swapped by lane 1.1e (run)
-src/run.rs	32427	include_str_rs	run.rs	stay	src reader; swapped by lanes 1.1b-f
+src/run.rs	31904	include_str_rs	run.rs	pending	pending: swap before src/run.rs splits
+src/run.rs	31906	item_cut	fn capture_profile(	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/run.rs	31909	item_cut	fn write_json_report	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/run.rs	31913	item_cut	fn capture_trace(	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/run.rs	31916	item_cut	fn terminal_trace_count_line	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/run.rs	31943	include_str_rs	run.rs	pending	pending: swap before src/run.rs splits
+src/run.rs	31945	item_cut	fn capture_profile(	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/run.rs	31948	item_cut	fn write_json_report	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/run.rs	31952	item_cut	fn capture_trace(	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/run.rs	31955	item_cut	fn terminal_trace_count_line	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/run.rs	31980	include_str_rs	run.rs	pending	pending: swap before src/run.rs splits
+src/run.rs	31982	item_cut	fn capture_profile(	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/run.rs	31985	item_cut	fn capture_trace(	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/run.rs	31989	item_cut	fn capture_trace(	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/run.rs	31992	item_cut	fn terminal_trace_count_line	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/run.rs	32163	include_str_rs	run.rs	pending	pending: swap before src/run.rs splits
+src/run.rs	32165	item_cut	fn seal_owned_handoff_profile(	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/run.rs	32168	item_cut	\nfn 	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/run.rs	32216	include_str_rs	run.rs	pending	pending: swap before src/run.rs splits
+src/run.rs	32218	item_cut	fn capture_profile(	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/run.rs	32221	item_cut	fn capture_trace(	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/run.rs	32225	item_cut	fn capture_trace(	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/run.rs	32228	item_cut	fn terminal_trace_count_line	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/run.rs	32249	include_str_rs	run.rs	pending	pending: swap before src/run.rs splits
+src/run.rs	32251	item_cut	fn capture_profile(	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/run.rs	32254	item_cut	fn capture_trace(	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/run.rs	32258	item_cut	fn capture_trace(	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/run.rs	32261	item_cut	fn terminal_trace_count_line	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/run.rs	32328	include_str_rs	run.rs	pending	pending: swap before src/run.rs splits
+src/run.rs	32330	item_cut	fn capture_trace(	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/run.rs	32333	item_cut	fn terminal_trace_count_line	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/run.rs	32427	include_str_rs	run.rs	pending	pending: swap before src/run.rs splits
 src/run.rs	32428	mod_tests_cut		stay	src/crate cut; owned by later lanes or stays
-src/run.rs	32444	include_str_rs	run.rs	stay	src reader; swapped by lanes 1.1b-f
+src/run.rs	32444	include_str_rs	run.rs	pending	pending: swap before src/run.rs splits
 src/run.rs	32445	mod_tests_cut		stay	src/crate cut; owned by later lanes or stays
-src/run.rs	32504	include_str_rs	inventory/capture.rs	stay	src reader; swapped by lanes 1.1b-f
-src/run.rs	32513	include_str_rs	lib.rs	stay	src reader; swapped by lanes 1.1b-f
-src/run.rs	32585	include_str_rs	run.rs	stay	src reader; swapped by lanes 1.1b-f
-src/run.rs	32587	item_cut	pub fn capture(a: &CaptureArgs)	stay	swapped by lane 1.1e (run)
-src/run.rs	32590	item_cut	\nfn no_duration_notice	stay	swapped by lane 1.1e (run)
-src/run.rs	32741	include_str_rs	run.rs	stay	src reader; swapped by lanes 1.1b-f
-src/run.rs	32743	item_cut	pub fn run_owned(args: &RunArgs) -> Result<OwnedRunOutcome> {	stay	swapped by lane 1.1e (run)
-src/run.rs	32746	item_cut	\nfn always_wrap(	stay	swapped by lane 1.1e (run)
+src/run.rs	32504	include_str_rs	inventory/capture.rs	pending	pending: swap before src/inventory/capture.rs splits
+src/run.rs	32513	include_str_rs	lib.rs	stay	target src/lib.rs is not split in v0.7.3
+src/run.rs	32585	include_str_rs	run.rs	pending	pending: swap before src/run.rs splits
+src/run.rs	32587	item_cut	pub fn capture(a: &CaptureArgs)	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/run.rs	32590	item_cut	\nfn no_duration_notice	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/run.rs	32741	include_str_rs	run.rs	pending	pending: swap before src/run.rs splits
+src/run.rs	32743	item_cut	pub fn run_owned(args: &RunArgs) -> Result<OwnedRunOutcome> {	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/run.rs	32746	item_cut	\nfn always_wrap(	stay	cut over helper-read text; stays (split-transparent or fails loud)
 src/run.rs	32761	mod_tests_cut		stay	src/crate cut; owned by later lanes or stays
-src/run.rs	32775	include_str_rs	run.rs	stay	src reader; swapped by lanes 1.1b-f
-src/run.rs	32777	item_cut	pub fn capture(a: &CaptureArgs)	stay	swapped by lane 1.1e (run)
-src/run.rs	32780	item_cut	\nfn no_duration_notice	stay	swapped by lane 1.1e (run)
-src/run.rs	32980	include_str_rs	run.rs	stay	src reader; swapped by lanes 1.1b-f
+src/run.rs	32775	include_str_rs	run.rs	pending	pending: swap before src/run.rs splits
+src/run.rs	32777	item_cut	pub fn capture(a: &CaptureArgs)	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/run.rs	32780	item_cut	\nfn no_duration_notice	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/run.rs	32980	include_str_rs	run.rs	pending	pending: swap before src/run.rs splits
 src/run.rs	32981	mod_tests_cut		stay	src/crate cut; owned by later lanes or stays
-src/run.rs	33041	include_str_rs	run.rs	stay	src reader; swapped by lanes 1.1b-f
-src/run.rs	33043	item_cut	fn run_loop(	stay	swapped by lane 1.1e (run)
-src/run.rs	33046	item_cut	\nfn pause_failure(	stay	swapped by lane 1.1e (run)
-src/run.rs	34383	include_str_rs	run.rs	stay	src reader; swapped by lanes 1.1b-f
-src/run.rs	34399	item_cut	\nfn 	stay	swapped by lane 1.1e (run)
-src/run.rs	35645	include_str_rs	run.rs	stay	src reader; swapped by lanes 1.1b-f
-src/run.rs	35647	item_cut	fn install_stop_flag_for(signals: &[libc::c_int])	stay	swapped by lane 1.1e (run)
+src/run.rs	33041	include_str_rs	run.rs	pending	pending: swap before src/run.rs splits
+src/run.rs	33043	item_cut	fn run_loop(	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/run.rs	33046	item_cut	\nfn pause_failure(	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/run.rs	34383	include_str_rs	run.rs	pending	pending: swap before src/run.rs splits
+src/run.rs	34399	item_cut	\nfn 	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/run.rs	35645	include_str_rs	run.rs	pending	pending: swap before src/run.rs splits
+src/run.rs	35647	item_cut	fn install_stop_flag_for(signals: &[libc::c_int])	stay	cut over helper-read text; stays (split-transparent or fails loud)
 src/run.rs	35657	mod_tests_cut		stay	src/crate cut; owned by later lanes or stays
-src/run.rs	36736	include_str_rs	run.rs	stay	src reader; swapped by lanes 1.1b-f
-src/run.rs	36768	include_str_rs	run.rs	stay	src reader; swapped by lanes 1.1b-f
-src/run.rs	37089	include_str_rs	run.rs	stay	src reader; swapped by lanes 1.1b-f
-src/run.rs	37091	item_cut	fn capture_profile(	stay	swapped by lane 1.1e (run)
-src/run.rs	37094	item_cut	fn write_json_report	stay	swapped by lane 1.1e (run)
-src/run.rs	37098	item_cut	fn capture_trace(	stay	swapped by lane 1.1e (run)
-src/run.rs	37101	item_cut	fn terminal_trace_count_line	stay	swapped by lane 1.1e (run)
-src/run.rs	37371	include_str_rs	run.rs	stay	src reader; swapped by lanes 1.1b-f
-src/run.rs	37373	item_cut	fn capture_profile(	stay	swapped by lane 1.1e (run)
-src/run.rs	37376	item_cut	fn write_json_report	stay	swapped by lane 1.1e (run)
-src/run.rs	37380	item_cut	fn capture_trace(	stay	swapped by lane 1.1e (run)
-src/run.rs	37383	item_cut	fn terminal_trace_count_line	stay	swapped by lane 1.1e (run)
-src/run.rs	37916	item_cut	fn report_trace_loss<W: Write>(	stay	swapped by lane 1.1e (run)
-src/run.rs	37944	include_str_rs	run.rs	stay	src reader; swapped by lanes 1.1b-f
-src/run/capture_loop_tests.rs	10	include_str_rs	../run.rs	stay	src reader; swapped by lanes 1.1b-f
-src/run/capture_loop_tests.rs	12	item_cut	fn capture_profile(	stay	swapped by lane 1.1e (run)
-src/run/capture_loop_tests.rs	15	item_cut	fn write_json_report	stay	swapped by lane 1.1e (run)
-src/run/capture_loop_tests.rs	32	item_cut	fn run_terminal(	stay	swapped by lane 1.1e (run)
-src/run/capture_loop_tests.rs	3589	include_str_rs	../run.rs	stay	src reader; swapped by lanes 1.1b-f
+src/run.rs	36736	include_str_rs	run.rs	pending	pending: swap before src/run.rs splits
+src/run.rs	36768	include_str_rs	run.rs	pending	pending: swap before src/run.rs splits
+src/run.rs	37089	include_str_rs	run.rs	pending	pending: swap before src/run.rs splits
+src/run.rs	37091	item_cut	fn capture_profile(	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/run.rs	37094	item_cut	fn write_json_report	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/run.rs	37098	item_cut	fn capture_trace(	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/run.rs	37101	item_cut	fn terminal_trace_count_line	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/run.rs	37371	include_str_rs	run.rs	pending	pending: swap before src/run.rs splits
+src/run.rs	37373	item_cut	fn capture_profile(	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/run.rs	37376	item_cut	fn write_json_report	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/run.rs	37380	item_cut	fn capture_trace(	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/run.rs	37383	item_cut	fn terminal_trace_count_line	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/run.rs	37916	item_cut	fn report_trace_loss<W: Write>(	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/run.rs	37944	include_str_rs	run.rs	pending	pending: swap before src/run.rs splits
+src/run/capture_loop_tests.rs	10	include_str_rs	../run.rs	pending	pending: swap before src/run.rs splits
+src/run/capture_loop_tests.rs	12	item_cut	fn capture_profile(	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/run/capture_loop_tests.rs	15	item_cut	fn write_json_report	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/run/capture_loop_tests.rs	32	item_cut	fn run_terminal(	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/run/capture_loop_tests.rs	3589	include_str_rs	../run.rs	pending	pending: swap before src/run.rs splits
 src/run/capture_loop_tests.rs	3590	mod_tests_cut		stay	src/crate cut; owned by later lanes or stays
-src/run/capture_loop_tests.rs	3592	item_cut	fn run_terminal(	stay	swapped by lane 1.1e (run)
-src/run/capture_loop_tests.rs	3595	item_cut	\nfn write_json_report	stay	swapped by lane 1.1e (run)
-src/run/capture_loop_tests.rs	3623	item_cut	fn terminal_seal_errors(	stay	swapped by lane 1.1e (run)
-src/run/capture_loop_tests.rs	3644	include_str_rs	../run.rs	stay	src reader; swapped by lanes 1.1b-f
+src/run/capture_loop_tests.rs	3592	item_cut	fn run_terminal(	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/run/capture_loop_tests.rs	3595	item_cut	\nfn write_json_report	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/run/capture_loop_tests.rs	3623	item_cut	fn terminal_seal_errors(	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/run/capture_loop_tests.rs	3644	include_str_rs	../run.rs	pending	pending: swap before src/run.rs splits
 src/run/capture_loop_tests.rs	3645	mod_tests_cut		stay	src/crate cut; owned by later lanes or stays
-src/run/capture_loop_tests.rs	3647	item_cut	fn run_terminal(	stay	swapped by lane 1.1e (run)
-src/run/capture_loop_tests.rs	3650	item_cut	\nfn write_json_report	stay	swapped by lane 1.1e (run)
-src/run/capture_loop_tests.rs	4120	include_str_rs	../run.rs	stay	src reader; swapped by lanes 1.1b-f
-src/run/capture_loop_tests.rs	4122	item_cut	fn capture_profile(	stay	swapped by lane 1.1e (run)
-src/run/capture_loop_tests.rs	4125	item_cut	fn capture_trace(	stay	swapped by lane 1.1e (run)
-src/run/capture_loop_tests.rs	4129	item_cut	fn capture_trace(	stay	swapped by lane 1.1e (run)
-src/run/capture_loop_tests.rs	4132	item_cut	fn terminal_trace_count_line	stay	swapped by lane 1.1e (run)
-src/run/capture_loop_tests.rs	4156	include_str_rs	../run.rs	stay	src reader; swapped by lanes 1.1b-f
-src/run/capture_loop_tests.rs	4158	item_cut	fn capture_profile(	stay	swapped by lane 1.1e (run)
-src/run/capture_loop_tests.rs	4161	item_cut	fn capture_trace(	stay	swapped by lane 1.1e (run)
-src/run/capture_loop_tests.rs	4165	item_cut	fn capture_trace(	stay	swapped by lane 1.1e (run)
-src/run/capture_loop_tests.rs	4168	item_cut	fn terminal_trace_count_line	stay	swapped by lane 1.1e (run)
-src/run/capture_loop_tests.rs	4188	include_str_rs	../run.rs	stay	src reader; swapped by lanes 1.1b-f
-src/run/capture_loop_tests.rs	4190	item_cut	fn capture_profile(	stay	swapped by lane 1.1e (run)
-src/run/capture_loop_tests.rs	4193	item_cut	fn write_json_report	stay	swapped by lane 1.1e (run)
-src/run/capture_loop_tests.rs	4196	item_cut	fn run_terminal(	stay	swapped by lane 1.1e (run)
-src/run/capture_loop_tests.rs	4219	include_str_rs	../run.rs	stay	src reader; swapped by lanes 1.1b-f
-src/run/capture_loop_tests.rs	4221	item_cut	fn capture_trace(	stay	swapped by lane 1.1e (run)
-src/run/capture_loop_tests.rs	4224	item_cut	fn terminal_trace_count_line	stay	swapped by lane 1.1e (run)
-src/run/capture_loop_tests.rs	4479	include_str_rs	../run.rs	stay	src reader; swapped by lanes 1.1b-f
-src/run/capture_loop_tests.rs	4481	item_cut	fn capture_profile(	stay	swapped by lane 1.1e (run)
-src/run/capture_loop_tests.rs	4484	item_cut	fn write_json_report	stay	swapped by lane 1.1e (run)
-src/run/capture_loop_tests.rs	4487	item_cut	fn run_terminal(	stay	swapped by lane 1.1e (run)
-src/run/capture_loop_tests.rs	4504	include_str_rs	../run.rs	stay	src reader; swapped by lanes 1.1b-f
-src/run/capture_loop_tests.rs	4506	item_cut	fn capture_trace(	stay	swapped by lane 1.1e (run)
-src/run/capture_loop_tests.rs	4509	item_cut	fn terminal_trace_count_line	stay	swapped by lane 1.1e (run)
-src/semantic_capture/tests.rs	6762	include_str_rs	../semantic_capture.rs	stay	src reader; swapped by lanes 1.1b-f
-src/semantic_capture/tests.rs	6764	item_cut	pub(crate) fn acquire_absence_birth(	stay	swapped by lane 1.1f (other src)
-src/semantic_capture/tests.rs	6767	item_cut	fn absence_acquire_gate(	stay	swapped by lane 1.1f (other src)
-src/semantic_capture/tests.rs	6819	include_str_rs	../semantic_capture.rs	stay	src reader; swapped by lanes 1.1b-f
-src/semantics_objects/credit.rs	114	include_str_rs	recovery_cursor.rs	stay	src reader; swapped by lanes 1.1b-f
+src/run/capture_loop_tests.rs	3647	item_cut	fn run_terminal(	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/run/capture_loop_tests.rs	3650	item_cut	\nfn write_json_report	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/run/capture_loop_tests.rs	4120	include_str_rs	../run.rs	pending	pending: swap before src/run.rs splits
+src/run/capture_loop_tests.rs	4122	item_cut	fn capture_profile(	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/run/capture_loop_tests.rs	4125	item_cut	fn capture_trace(	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/run/capture_loop_tests.rs	4129	item_cut	fn capture_trace(	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/run/capture_loop_tests.rs	4132	item_cut	fn terminal_trace_count_line	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/run/capture_loop_tests.rs	4156	include_str_rs	../run.rs	pending	pending: swap before src/run.rs splits
+src/run/capture_loop_tests.rs	4158	item_cut	fn capture_profile(	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/run/capture_loop_tests.rs	4161	item_cut	fn capture_trace(	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/run/capture_loop_tests.rs	4165	item_cut	fn capture_trace(	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/run/capture_loop_tests.rs	4168	item_cut	fn terminal_trace_count_line	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/run/capture_loop_tests.rs	4188	include_str_rs	../run.rs	pending	pending: swap before src/run.rs splits
+src/run/capture_loop_tests.rs	4190	item_cut	fn capture_profile(	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/run/capture_loop_tests.rs	4193	item_cut	fn write_json_report	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/run/capture_loop_tests.rs	4196	item_cut	fn run_terminal(	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/run/capture_loop_tests.rs	4219	include_str_rs	../run.rs	pending	pending: swap before src/run.rs splits
+src/run/capture_loop_tests.rs	4221	item_cut	fn capture_trace(	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/run/capture_loop_tests.rs	4224	item_cut	fn terminal_trace_count_line	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/run/capture_loop_tests.rs	4479	include_str_rs	../run.rs	pending	pending: swap before src/run.rs splits
+src/run/capture_loop_tests.rs	4481	item_cut	fn capture_profile(	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/run/capture_loop_tests.rs	4484	item_cut	fn write_json_report	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/run/capture_loop_tests.rs	4487	item_cut	fn run_terminal(	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/run/capture_loop_tests.rs	4504	include_str_rs	../run.rs	pending	pending: swap before src/run.rs splits
+src/run/capture_loop_tests.rs	4506	item_cut	fn capture_trace(	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/run/capture_loop_tests.rs	4509	item_cut	fn terminal_trace_count_line	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/semantic_capture/tests.rs	6762	include_str_rs	../semantic_capture.rs	pending	pending: swap before src/semantic_capture.rs splits
+src/semantic_capture/tests.rs	6764	item_cut	pub(crate) fn acquire_absence_birth(	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/semantic_capture/tests.rs	6767	item_cut	fn absence_acquire_gate(	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/semantic_capture/tests.rs	6819	include_str_rs	../semantic_capture.rs	pending	pending: swap before src/semantic_capture.rs splits
+src/semantics_objects/credit.rs	114	include_str_rs	recovery_cursor.rs	pending	pending: swap before src/semantics_objects/recovery_cursor.rs splits
 src/semantics_objects/credit.rs	116	mod_tests_cut		stay	src/crate cut; owned by later lanes or stays
-src/semantics_objects/journal.rs	25591	rs_literal	src/semantics_objects/journal.rs	stay	src reader; swapped by lanes 1.1b-f
-src/semantics_objects/journal/reservations.rs	3418	include_str_rs	reservations.rs	stay	src reader; swapped by lanes 1.1b-f
-src/semantics_objects/journal/reservations.rs	3567	include_str_rs	reservations.rs	stay	src reader; swapped by lanes 1.1b-f
-src/semantics_objects/journal/reservations.rs	3573	include_str_rs	ledger.rs	stay	src reader; swapped by lanes 1.1b-f
-src/semantics_objects/journal/reservations.rs	3575	item_cut	fn release_step	stay	swapped by lane 1.1f (other src)
-src/semantics_objects/journal/reservations.rs	3579	item_cut	\n    fn 	stay	swapped by lane 1.1f (other src)
-src/semantics_objects/journal/reservations.rs	3587	include_str_rs	../../semantics_key_use.rs	stay	src reader; swapped by lanes 1.1b-f
-src/semantics_objects/journal/reservations.rs	3601	include_str_rs	reservations.rs	stay	src reader; swapped by lanes 1.1b-f
-src/semantics_objects/state.rs	5386	include_str_rs	state.rs	stay	src reader; swapped by lanes 1.1b-f
+src/semantics_objects/journal.rs	25591	rs_literal	src/semantics_objects/journal.rs	pending	pending: swap before src/semantics_objects/journal.rs splits
+src/semantics_objects/journal/reservations.rs	3418	include_str_rs	reservations.rs	pending	pending: swap before src/semantics_objects/journal/reservations.rs splits
+src/semantics_objects/journal/reservations.rs	3567	include_str_rs	reservations.rs	pending	pending: swap before src/semantics_objects/journal/reservations.rs splits
+src/semantics_objects/journal/reservations.rs	3573	include_str_rs	ledger.rs	pending	pending: swap before src/semantics_objects/journal/ledger.rs splits
+src/semantics_objects/journal/reservations.rs	3575	item_cut	fn release_step	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/semantics_objects/journal/reservations.rs	3579	item_cut	\n    fn 	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/semantics_objects/journal/reservations.rs	3587	include_str_rs	../../semantics_key_use.rs	pending	pending: swap before src/semantics_key_use.rs splits
+src/semantics_objects/journal/reservations.rs	3601	include_str_rs	reservations.rs	pending	pending: swap before src/semantics_objects/journal/reservations.rs splits
+src/semantics_objects/state.rs	5386	include_str_rs	state.rs	pending	pending: swap before src/semantics_objects/state.rs splits
 src/semantics_objects/state.rs	5386	mod_tests_cut		stay	src/crate cut; owned by later lanes or stays
-src/semantics_objects/state.rs	5388	item_cut	pub(super) fn complete(	stay	swapped by lane 1.1f (other src)
-src/uretprobe_hazard.rs	1411	include_str_rs	uretprobe_hazard.rs	stay	src reader; swapped by lanes 1.1b-f
-src/uretprobe_hazard.rs	1412	include_str_rs	attach.rs	stay	src reader; swapped by lanes 1.1b-f
-src/uretprobe_hazard.rs	1463	include_str_rs	uretprobe_hazard.rs	stay	src reader; swapped by lanes 1.1b-f
-src/uretprobe_hazard.rs	1537	include_str_rs	uretprobe_hazard.rs	stay	src reader; swapped by lanes 1.1b-f
+src/semantics_objects/state.rs	5388	item_cut	pub(super) fn complete(	stay	cut over helper-read text; stays (split-transparent or fails loud)
+src/uretprobe_hazard.rs	1411	include_str_rs	uretprobe_hazard.rs	pending	pending: swap before src/uretprobe_hazard.rs splits
+src/uretprobe_hazard.rs	1412	include_str_rs	attach.rs	pending	pending: swap before src/attach.rs splits
+src/uretprobe_hazard.rs	1463	include_str_rs	uretprobe_hazard.rs	pending	pending: swap before src/uretprobe_hazard.rs splits
+src/uretprobe_hazard.rs	1537	include_str_rs	uretprobe_hazard.rs	pending	pending: swap before src/uretprobe_hazard.rs splits
 tests/architecture_guards.rs	244	mod_tests_cut		stay	test data string with mod tests, not a file read
 tests/architecture_guards.rs	275	mod_tests_cut		stay	CENSUS_COLLECTORS marker const for dir-walk check; chain C10 updates if needed
 tests/architecture_guards.rs	278	mod_tests_cut		stay	CENSUS_COLLECTORS marker const for dir-walk check; chain C10 updates if needed
@@ -676,12 +676,12 @@ tests/artifact_contracts.rs	6581	rs_literal	crates/ebpf-common/src/object_flow.r
 tests/artifact_contracts.rs	6742	item_cut	pub fn p11_entry_template_second(ctx: ProbeContext) -> u32 {	stay	ebpf template span to named end (record_aggregate_start); ebpf never splits
 tests/artifact_contracts.rs	6745	item_cut	fn record_aggregate_start(	stay	named end marker for template span (not a start); ebpf never splits
 tests/artifact_contracts.rs	6828	rs_literal	src/attach.rs	swap	target src/attach.rs moved; swapped to helper read
-tests/artifact_contracts.rs	6829	rs_literal	src/scope.rs	stay	target src/scope.rs not split in waves 1-2
+tests/artifact_contracts.rs	6829	rs_literal	src/scope.rs	pending	pending: swap before src/scope.rs splits
 tests/artifact_contracts.rs	6830	rs_literal	src/events.rs	swap	target src/events.rs moved; swapped to helper read
-tests/artifact_contracts.rs	6831	rs_literal	src/discovery/hooks.rs	stay	target src/discovery/hooks.rs not split in waves 1-2
+tests/artifact_contracts.rs	6831	rs_literal	src/discovery/hooks.rs	stay	target src/discovery/hooks.rs is not split in v0.7.3
 tests/artifact_contracts.rs	6832	rs_literal	src/discovery/engine.rs	swap	target src/discovery/engine.rs moved; swapped to helper read
-tests/artifact_contracts.rs	6833	rs_literal	src/lib.rs	stay	target src/lib.rs not split in waves 1-2
-tests/artifact_contracts.rs	6834	rs_literal	src/main.rs	stay	target src/main.rs not split in waves 1-2
+tests/artifact_contracts.rs	6833	rs_literal	src/lib.rs	stay	target src/lib.rs is not split in v0.7.3
+tests/artifact_contracts.rs	6834	rs_literal	src/main.rs	stay	target src/main.rs is not split in v0.7.3
 tests/artifact_contracts.rs	6835	rs_literal	src/discovery/pause.rs	swap	target src/discovery/pause.rs moved; swapped to helper read
 tests/artifact_contracts.rs	6836	rs_literal	src/run.rs	swap	target src/run.rs moved; swapped to helper read
 tests/artifact_contracts.rs	7130	rs_literal	crates/ebpf/src/main.rs	stay	target crates/ebpf/src/main.rs not under src/ or not split
@@ -701,50 +701,50 @@ tests/artifact_contracts.rs	8857	rs_literal	crates/ebpf/src/main.rs	stay	target 
 tests/artifact_contracts.rs	8895	rs_literal	crates/ebpf/src/main.rs	stay	target crates/ebpf/src/main.rs not under src/ or not split
 tests/artifact_contracts.rs	8898	item_cut	#[derive(Clone, Copy)]\n#[repr(C)]\nstruct ScopeAuth {	stay	ebpf struct span to brace end; ebpf never splits
 tests/artifact_contracts.rs	8953	rs_literal	crates/ebpf/src/main.rs	stay	target crates/ebpf/src/main.rs not under src/ or not split
-tests/artifact_contracts.rs	25227	rs_literal	tests/artifact_contracts.rs	stay	target tests/artifact_contracts.rs not under src/ or not split
-tests/artifact_contracts.rs	26251	rs_literal	tests/artifact_contracts.rs	stay	target tests/artifact_contracts.rs not under src/ or not split
-tests/artifact_contracts.rs	26555	rs_literal	tests/artifact_contracts.rs	stay	target tests/artifact_contracts.rs not under src/ or not split
-tests/artifact_contracts.rs	26834	rs_literal	src/discovery/scan.rs	swap	target src/discovery/scan.rs moved; swapped to helper read
-tests/artifact_contracts.rs	26948	rs_literal	build.rs	stay	target build.rs not under src/ or not split
-tests/artifact_contracts.rs	26949	rs_literal	build_support/bpf_tools.rs	stay	target build_support/bpf_tools.rs not under src/ or not split
-tests/artifact_contracts.rs	27268	rs_literal	tests/artifact_contracts.rs	stay	target tests/artifact_contracts.rs not under src/ or not split
-tests/artifact_contracts.rs	29169	item_cut	fn run_terminal(	stay	to-end-of-file span for marker check (needs trailing items); item_body would miss them
-tests/artifact_contracts.rs	29307	rs_literal	src/run.rs	swap	target src/run.rs moved; swapped to helper read
-tests/artifact_contracts.rs	29308	rs_literal	src/metrics/counter_projection.rs	stay	target src/metrics/counter_projection.rs not split in waves 1-2
-tests/artifact_contracts.rs	30341	rs_literal	src/run.rs	swap	target src/run.rs moved; swapped to helper read
-tests/artifact_contracts.rs	30730	item_cut	const char *post_gate = getenv("P11SCOPE_FIXTURE_POST_GATE");	stay	C driver source pattern (not Rust); existence check, never splits
-tests/artifact_contracts.rs	31505	rs_literal	src/discovery/engine.rs	swap	target src/discovery/engine.rs moved; swapped to helper read
-tests/artifact_contracts.rs	31511	mod_tests_cut		swap	engine.rs moved; swapped to production()
-tests/artifact_contracts.rs	31542	rs_literal	src/uretprobe_hazard.rs	stay	target src/uretprobe_hazard.rs not split in waves 1-2
-tests/artifact_contracts.rs	31544	mod_tests_cut		stay	target src/uretprobe_hazard.rs not split in waves 1-2
-tests/artifact_contracts.rs	31574	rs_literal	src/doctor.rs	stay	root-only string for row-presence assert; single-file read suffices
-tests/artifact_contracts.rs	31576	item_cut	fn capability_tier(	swap	doctor.rs tests-out (C10); start marker of item_body pair with 31579
-tests/artifact_contracts.rs	31579	item_cut	\nfn 	swap	doctor.rs tests-out (C10); end marker of item_body pair with 31576
-tests/artifact_contracts.rs	31965	rs_literal	crates/ebpf/src/main.rs	stay	target crates/ebpf/src/main.rs not under src/ or not split
-tests/artifact_contracts.rs	32057	rs_literal	crates/ebpf/src/journal_roots.rs	stay	target crates/ebpf/src/journal_roots.rs not under src/ or not split
-tests/artifact_contracts.rs	33124	mod_tests_cut		stay	semantic_capture test-isolation/root-structure check, needs test decls; not production content
-tests/artifact_contracts.rs	33125	mod_tests_cut		stay	semantic_capture test-isolation/root-structure check, needs test decls; not production content
-tests/artifact_contracts.rs	33177	mod_tests_cut		stay	semantic_capture test-isolation/root-structure check, needs test decls; not production content
-tests/artifact_contracts.rs	33184	item_cut	\nmod custody_chain_tests {\n	stay	test-module isolation check (needs test text); not production content
-tests/artifact_contracts.rs	33219	rs_literal	src/semantic_capture.rs	swap	target src/semantic_capture.rs moved; swapped to helper read
-tests/artifact_contracts.rs	33231	mod_tests_cut		stay	semantic_capture test-isolation/root-structure check, needs test decls; not production content
-tests/artifact_contracts.rs	33286	rs_literal	src/semantic_capture.rs	swap	target src/semantic_capture.rs moved; swapped to helper read
-tests/artifact_contracts.rs	33300	mod_tests_cut		stay	semantic_capture test-isolation/root-structure check, needs test decls; not production content
-tests/artifact_contracts.rs	33312	mod_tests_cut		stay	semantic_capture test-isolation/root-structure check, needs test decls; not production content
-tests/artifact_contracts.rs	33313	mod_tests_cut		stay	semantic_capture test-isolation/root-structure check, needs test decls; not production content
-tests/artifact_contracts.rs	33315	mod_tests_cut		stay	semantic_capture test-isolation/root-structure check, needs test decls; not production content
-tests/artifact_contracts.rs	33316	mod_tests_cut		stay	semantic_capture test-isolation/root-structure check, needs test decls; not production content
-tests/artifact_contracts.rs	33480	rs_literal	src/semantics_objects/journal.rs	swap	target src/semantics_objects/journal.rs moved (2.5); swapped to helper read
-tests/artifact_contracts.rs	33486	rs_literal	src/semantics_objects/journal.rs	swap	target src/semantics_objects/journal.rs moved (2.5); swapped to helper read
-tests/artifact_contracts.rs	33563	rs_literal	src/lib.rs	stay	target src/lib.rs not split in waves 1-2
-tests/artifact_contracts.rs	33568	rs_literal	src/semantic_capture.rs	swap	target src/semantic_capture.rs moved; swapped to helper read
-tests/artifact_contracts.rs	33577	rs_literal	src/semantic_capture.rs	swap	target src/semantic_capture.rs moved; swapped to helper read
-tests/artifact_contracts.rs	33586	rs_literal	src/events.rs	swap	target src/events.rs moved; swapped to helper read
-tests/artifact_contracts.rs	33660	rs_literal	tests/artifact_contracts.rs	stay	target tests/artifact_contracts.rs not under src/ or not split
-tests/artifact_contracts.rs	33866	rs_literal	tests/architecture_guards.rs	stay	target tests/architecture_guards.rs not under src/ or not split
-tests/artifact_contracts.rs	33988	rs_literal	crates/ebpf/src/journal_roots.rs	stay	target crates/ebpf/src/journal_roots.rs not under src/ or not split
-tests/artifact_contracts.rs	34019	rs_literal	crates/ebpf/src/main.rs	stay	target crates/ebpf/src/main.rs not under src/ or not split
-tests/artifact_contracts.rs	34033	rs_literal	crates/ebpf-common/src/lib.rs	stay	target crates/ebpf-common/src/lib.rs not under src/ or not split
+tests/artifact_contracts.rs	27081	rs_literal	tests/artifact_contracts.rs	pending	pending: swap before tests/artifact_contracts.rs splits
+tests/artifact_contracts.rs	28105	rs_literal	tests/artifact_contracts.rs	pending	pending: swap before tests/artifact_contracts.rs splits
+tests/artifact_contracts.rs	28409	rs_literal	tests/artifact_contracts.rs	pending	pending: swap before tests/artifact_contracts.rs splits
+tests/artifact_contracts.rs	28688	rs_literal	src/discovery/scan.rs	swap	target src/discovery/scan.rs moved; swapped to helper read
+tests/artifact_contracts.rs	28802	rs_literal	build.rs	stay	target build.rs not under src/ or not split
+tests/artifact_contracts.rs	28803	rs_literal	build_support/bpf_tools.rs	stay	target build_support/bpf_tools.rs not under src/ or not split
+tests/artifact_contracts.rs	29122	rs_literal	tests/artifact_contracts.rs	pending	pending: swap before tests/artifact_contracts.rs splits
+tests/artifact_contracts.rs	31074	item_cut	fn run_terminal(	stay	to-end-of-file span for marker check (needs trailing items); item_body would miss them
+tests/artifact_contracts.rs	31212	rs_literal	src/run.rs	swap	target src/run.rs moved; swapped to helper read
+tests/artifact_contracts.rs	31213	rs_literal	src/metrics/counter_projection.rs	pending	pending: swap before src/metrics/counter_projection.rs splits
+tests/artifact_contracts.rs	32246	rs_literal	src/run.rs	swap	target src/run.rs moved; swapped to helper read
+tests/artifact_contracts.rs	32635	item_cut	const char *post_gate = getenv("P11SCOPE_FIXTURE_POST_GATE");	stay	C driver source pattern (not Rust); existence check, never splits
+tests/artifact_contracts.rs	33410	rs_literal	src/discovery/engine.rs	swap	target src/discovery/engine.rs moved; swapped to helper read
+tests/artifact_contracts.rs	33416	mod_tests_cut		swap	engine.rs moved; swapped to production()
+tests/artifact_contracts.rs	33447	rs_literal	src/uretprobe_hazard.rs	pending	pending: swap before src/uretprobe_hazard.rs splits
+tests/artifact_contracts.rs	33449	mod_tests_cut		stay	cut over helper-read text; stays (split-transparent or fails loud)
+tests/artifact_contracts.rs	33479	rs_literal	src/doctor.rs	stay	reader converted to item_body(doctor.rs, capability_tier); no read remains
+tests/artifact_contracts.rs	33481	item_cut	fn capability_tier(	swap	doctor.rs tests-out (C10); start marker of item_body pair with 31579
+tests/artifact_contracts.rs	33484	item_cut	\nfn 	swap	doctor.rs tests-out (C10); end marker of item_body pair with 31576
+tests/artifact_contracts.rs	33872	rs_literal	crates/ebpf/src/main.rs	stay	target crates/ebpf/src/main.rs not under src/ or not split
+tests/artifact_contracts.rs	33964	rs_literal	crates/ebpf/src/journal_roots.rs	stay	target crates/ebpf/src/journal_roots.rs not under src/ or not split
+tests/artifact_contracts.rs	35031	mod_tests_cut		stay	semantic_capture test-isolation/root-structure check, needs test decls; not production content
+tests/artifact_contracts.rs	35032	mod_tests_cut		stay	semantic_capture test-isolation/root-structure check, needs test decls; not production content
+tests/artifact_contracts.rs	35084	mod_tests_cut		stay	semantic_capture test-isolation/root-structure check, needs test decls; not production content
+tests/artifact_contracts.rs	35091	item_cut	\nmod custody_chain_tests {\n	stay	test-module isolation check (needs test text); not production content
+tests/artifact_contracts.rs	35126	rs_literal	src/semantic_capture.rs	swap	target src/semantic_capture.rs moved; swapped to helper read
+tests/artifact_contracts.rs	35138	mod_tests_cut		stay	semantic_capture test-isolation/root-structure check, needs test decls; not production content
+tests/artifact_contracts.rs	35193	rs_literal	src/semantic_capture.rs	swap	target src/semantic_capture.rs moved; swapped to helper read
+tests/artifact_contracts.rs	35207	mod_tests_cut		stay	semantic_capture test-isolation/root-structure check, needs test decls; not production content
+tests/artifact_contracts.rs	35219	mod_tests_cut		stay	semantic_capture test-isolation/root-structure check, needs test decls; not production content
+tests/artifact_contracts.rs	35220	mod_tests_cut		stay	semantic_capture test-isolation/root-structure check, needs test decls; not production content
+tests/artifact_contracts.rs	35222	mod_tests_cut		stay	semantic_capture test-isolation/root-structure check, needs test decls; not production content
+tests/artifact_contracts.rs	35223	mod_tests_cut		stay	semantic_capture test-isolation/root-structure check, needs test decls; not production content
+tests/artifact_contracts.rs	35387	rs_literal	src/semantics_objects/journal.rs	swap	target src/semantics_objects/journal.rs moved (2.5); swapped to helper read
+tests/artifact_contracts.rs	35393	rs_literal	src/semantics_objects/journal.rs	swap	target src/semantics_objects/journal.rs moved (2.5); swapped to helper read
+tests/artifact_contracts.rs	35470	rs_literal	src/lib.rs	stay	target src/lib.rs is not split in v0.7.3
+tests/artifact_contracts.rs	35475	rs_literal	src/semantic_capture.rs	swap	target src/semantic_capture.rs moved; swapped to helper read
+tests/artifact_contracts.rs	35484	rs_literal	src/semantic_capture.rs	swap	target src/semantic_capture.rs moved; swapped to helper read
+tests/artifact_contracts.rs	35493	rs_literal	src/events.rs	swap	target src/events.rs moved; swapped to helper read
+tests/artifact_contracts.rs	35567	rs_literal	tests/artifact_contracts.rs	pending	pending: swap before tests/artifact_contracts.rs splits
+tests/artifact_contracts.rs	35773	rs_literal	tests/architecture_guards.rs	stay	target tests/architecture_guards.rs not under src/ or not split
+tests/artifact_contracts.rs	35895	rs_literal	crates/ebpf/src/journal_roots.rs	stay	target crates/ebpf/src/journal_roots.rs not under src/ or not split
+tests/artifact_contracts.rs	35926	rs_literal	crates/ebpf/src/main.rs	stay	target crates/ebpf/src/main.rs not under src/ or not split
+tests/artifact_contracts.rs	35940	rs_literal	crates/ebpf-common/src/lib.rs	stay	target crates/ebpf-common/src/lib.rs not under src/ or not split
 tests/bpf_build_tools.rs	376	include_str_rs	../build.rs	stay	target build.rs not under src/ or not split
 tests/bpf_count_only_contracts.rs	33	rs_literal	crates/ebpf/src/main.rs	stay	target crates/ebpf/src/main.rs not under src/ or not split
 tests/bpf_count_only_contracts.rs	86	rs_literal	crates/ebpf/src/main.rs	stay	target crates/ebpf/src/main.rs not under src/ or not split
@@ -874,45 +874,47 @@ tests/object_producer_owner_store.rs	761	rs_literal	crates/ebpf/src/main.rs	stay
 tests/pause.rs	306	item_cut	fn 	stay	function-name extraction (not a span); operates on passed segments
 tests/python/test_add_copyright_headers.py	167	rs_literal	a.rs	stay	test data/fixture, not a source read
 tests/python/test_bpf_load_report.py	817	rs_literal	src/attach.rs	swap	target src/attach.rs moved; swapped to helper read
-tests/python/test_canary_process_custody.py	954	rs_literal	src/attach/member_stop/watchdog.rs	stay	target src/attach/member_stop/watchdog.rs not split in waves 1-2
-tests/python/test_ci_test_partition.py	228	rs_literal	crates/manifest/src/identity.rs	stay	target crates/manifest/src/identity.rs not under src/ or not split
+tests/python/test_canary_process_custody.py	954	rs_literal	src/attach/member_stop/watchdog.rs	stay	target src/attach/member_stop/watchdog.rs is not split in v0.7.3
+tests/python/test_ci_test_partition.py	228	rs_literal	crates/manifest/src/identity.rs	pending	pending: swap before crates/manifest/src/identity.rs splits
 tests/python/test_ci_test_partition.py	233	rs_literal	src/discovery/identity.rs	swap	target src/discovery/identity.rs moved; swapped to helper read
 tests/python/test_ci_test_partition.py	241	rs_literal	src/discovery/scan.rs	swap	target src/discovery/scan.rs moved; swapped to helper read
-tests/python/test_container_publish.py	178	rs_literal	src/lib.rs	stay	target src/lib.rs not split in waves 1-2
+tests/python/test_container_publish.py	178	rs_literal	src/lib.rs	stay	target src/lib.rs is not split in v0.7.3
 tests/python/test_export_source.py	1217	rs_literal	third-party/offline/vendor/shared-0.1.0/src.rs	stay	test data/fixture, not a source read
-tests/python/test_help_usage_drift.py	28	rs_literal	src/cli.rs	stay	cli.rs tests-out; reads plus plain mod-tests cut stay together, chain C10 updates
+tests/python/test_help_usage_drift.py	28	rs_literal	src/cli.rs	pending	pending: swap before src/cli.rs splits
 tests/python/test_help_usage_drift.py	70	mod_tests_cut		stay	plain mod-tests cut (no cfg, 13-char cfg difference); stays with reads, chain C10 updates
-tests/python/test_ignored_tests.py	760	rs_literal	src/discovery/inventory_coordinator.rs	swap	target src/discovery/inventory_coordinator.rs moved; swapped to helper read
-tests/python/test_ignored_tests.py	1960	rs_literal	src/inspect_system.rs	swap	target src/inspect_system.rs moved; swapped to helper read
-tests/python/test_ignored_tests.py	1964	rs_literal	privileged_tests.rs	stay	target privileged_tests.rs not under src/ or not split
-tests/python/test_ignored_tests.py	2728	rs_literal	*.rs	stay	test data/fixture, not a source read
-tests/python/test_ignored_tests.py	3136	rs_literal	macros.rs	stay	test data/fixture, not a source read
-tests/python/test_ignored_tests.py	3144	rs_literal	macros.rs	stay	test data/fixture, not a source read
+tests/python/test_ignored_tests.py	761	rs_literal	src/discovery/inventory_coordinator.rs	swap	target src/discovery/inventory_coordinator.rs moved; swapped to helper read
+tests/python/test_ignored_tests.py	2033	rs_literal	src/inspect_system.rs	swap	target src/inspect_system.rs moved; swapped to helper read
+tests/python/test_ignored_tests.py	2037	rs_literal	privileged_tests.rs	stay	target privileged_tests.rs not under src/ or not split
+tests/python/test_ignored_tests.py	2801	rs_literal	*.rs	stay	test data/fixture, not a source read
+tests/python/test_ignored_tests.py	3209	rs_literal	macros.rs	stay	test data/fixture, not a source read
+tests/python/test_ignored_tests.py	3217	rs_literal	macros.rs	stay	test data/fixture, not a source read
 tests/python/test_image_identity_core.py	110	rs_literal	build.rs	stay	target build.rs not under src/ or not split
-tests/python/test_joint_stop_verdict.py	650	rs_literal	src/inventory/joint_stop_races_privileged_tests.rs	stay	target src/inventory/joint_stop_races_privileged_tests.rs not split in waves 1-2
-tests/python/test_journal_load_verdict.py	413	rs_literal	src/attach/multi_host.rs	stay	target src/attach/multi_host.rs not split in waves 1-2
-tests/python/test_journal_load_verdict.py	451	rs_literal	src/userns.rs	stay	target src/userns.rs not split in waves 1-2
-tests/python/test_journal_load_verdict.py	453	rs_literal	src/main.rs	stay	target src/main.rs not split in waves 1-2
-tests/python/test_journal_load_verdict.py	456	rs_literal	src/caps.rs	stay	target src/caps.rs not split in waves 1-2
-tests/python/test_known_failing.py	809	rs_literal	tests/run_tree.rs	stay	target tests/run_tree.rs not under src/ or not split
-tests/python/test_live_freeze_prepared_dependencies.py	161	rs_literal	src/discovery/loader.rs	stay	target src/discovery/loader.rs not split in waves 1-2
+tests/python/test_joint_stop_verdict.py	650	rs_literal	src/inventory/joint_stop_races_privileged_tests.rs	pending	pending: swap before src/inventory/joint_stop_races_privileged_tests.rs splits
+tests/python/test_journal_load_verdict.py	413	rs_literal	src/attach/multi_host.rs	stay	target src/attach/multi_host.rs is not split in v0.7.3
+tests/python/test_journal_load_verdict.py	451	rs_literal	src/userns.rs	stay	target src/userns.rs is not split in v0.7.3
+tests/python/test_journal_load_verdict.py	453	rs_literal	src/main.rs	stay	target src/main.rs is not split in v0.7.3
+tests/python/test_journal_load_verdict.py	456	rs_literal	src/caps.rs	pending	pending: swap before src/caps.rs splits
+tests/python/test_known_failing.py	1006	rs_literal	tests/run_tree.rs	stay	fixture write to a scratch root, not a source read
+tests/python/test_known_failing.py	6855	rs_literal	tests/prearm_witness_cli.rs	pending	pending: swap before tests/prearm_witness_cli.rs splits
+tests/python/test_live_freeze_prepared_dependencies.py	161	rs_literal	src/discovery/loader.rs	stay	mutation-path fixture, not a content read
 tests/python/test_offline_dependencies.py	337	rs_literal	src.rs	stay	target src.rs not under src/ or not split
 tests/python/test_offline_dependencies.py	924	rs_literal	lib/rustlib/src/rust/library/core/src/lib.rs	stay	target lib/rustlib/src/rust/library/core/src/lib.rs not under src/ or not split
 tests/python/test_package_release.py	581	rs_literal	crates/ebpf/src/counter_bank_proof.rs	stay	target crates/ebpf/src/counter_bank_proof.rs not under src/ or not split
 tests/python/test_package_release.py	583	rs_literal	src/output.rs	swap	target src/output.rs moved; swapped to helper read
-tests/python/test_prepared_abi_driver.py	98	rs_literal	src/consumed source with spaces.rs	stay	target src/consumed source with spaces.rs not split in waves 1-2
-tests/python/test_prepared_abi_driver.py	144	rs_literal	src/consumed source with spaces.rs	stay	target src/consumed source with spaces.rs not split in waves 1-2
+tests/python/test_prepared_abi_driver.py	98	rs_literal	src/consumed source with spaces.rs	stay	target src/consumed source with spaces.rs not found at base (review: fixture or dead reader)
+tests/python/test_prepared_abi_driver.py	144	rs_literal	src/consumed source with spaces.rs	stay	target src/consumed source with spaces.rs not found at base (review: fixture or dead reader)
 tests/python/test_prepared_four_callers.py	264	rs_literal	generated source.rs	stay	target generated source.rs not under src/ or not split
-tests/python/test_privileged_tests_workflow.py	1456	rs_literal	root_proof_tests.rs	stay	target root_proof_tests.rs not under src/ or not split
-tests/python/test_privileged_tests_workflow.py	1878	rs_literal	tests/output_recovery_process.rs	stay	target tests/output_recovery_process.rs not under src/ or not split
-tests/python/test_privileged_tests_workflow.py	1889	rs_literal	tests/output_recovery_process.rs	stay	target tests/output_recovery_process.rs not under src/ or not split
+tests/python/test_privileged_tests_workflow.py	1510	rs_literal	root_proof_tests.rs	stay	target root_proof_tests.rs not under src/ or not split
+tests/python/test_privileged_tests_workflow.py	1937	rs_literal	tests/output_recovery_process.rs	stay	target tests/output_recovery_process.rs not under src/ or not split
+tests/python/test_privileged_tests_workflow.py	1948	rs_literal	tests/output_recovery_process.rs	stay	target tests/output_recovery_process.rs not under src/ or not split
 tests/python/test_public_cli_breadth.py	82	rs_literal	src/render.rs	swap	target src/render.rs moved; swapped to helper read
 tests/python/test_public_cli_breadth.py	114	rs_literal	src/discovery/engine.rs	swap	target src/discovery/engine.rs moved; swapped to helper read
 tests/python/test_public_cli_oracle.py	265	rs_literal	src/render.rs	swap	target src/render.rs moved; swapped to helper read
 tests/python/test_public_cli_oracle.py	297	rs_literal	src/discovery/engine.rs	swap	target src/discovery/engine.rs moved; swapped to helper read
-tests/python/test_public_cli_qualifier.py	1382	rs_literal	src/attach/counter_banks.rs	swap	target src/attach/counter_banks.rs moved; swapped to helper read
+tests/python/test_public_cli_qualifier.py	1384	rs_literal	src/attach/counter_banks.rs	swap	target src/attach/counter_banks.rs moved; swapped to helper read
 tests/python/test_python_suite_registry.py	138	rs_literal	tests/x.rs	stay	target tests/x.rs not under src/ or not split
 tests/python/test_qualify_records.py	1275	rs_literal	src/inventory/present.rs	swap	target src/inventory/present.rs moved; swapped to helper read
+tests/python/test_qualify_records.py	1301	rs_literal	src/discovery/caller_registry.rs	pending	pending: swap before src/discovery/caller_registry.rs splits
 tests/python/test_residual_gates.py	1047	rs_literal	other-package.rs	stay	target other-package.rs not under src/ or not split
 tests/python/test_root_affiliation.py	148	rs_literal	crates/ebpf/src/main.rs	stay	target crates/ebpf/src/main.rs not under src/ or not split
 tests/python/test_schema_json.py	1654	rs_literal	src/render.rs	swap	target src/render.rs moved; swapped to helper read
@@ -921,11 +923,11 @@ tests/python/test_schema_json.py	1782	rs_literal	src/run.rs	swap	target src/run.
 tests/python/test_skip_reason_vocabulary.py	30	rs_literal	src/render.rs	swap	target src/render.rs moved; swapped to helper read
 tests/python/test_skip_reason_vocabulary.py	31	rs_literal	src/run.rs	swap	target src/run.rs moved; swapped to helper read
 tests/python/test_skip_reason_vocabulary.py	315	rs_literal	src/plan.rs	swap	target src/plan.rs moved; swapped to helper read
-tests/python/test_stopped_canary_capture.py	78	rs_literal	src/attach/member_stop/watchdog.rs	stay	target src/attach/member_stop/watchdog.rs not split in waves 1-2
+tests/python/test_stopped_canary_capture.py	78	rs_literal	src/attach/member_stop/watchdog.rs	stay	target src/attach/member_stop/watchdog.rs is not split in v0.7.3
 tests/python/test_stopped_canary_capture.py	3162	rs_literal	src/attach.rs	swap	target src/attach.rs moved; swapped to helper read
 tests/python/test_stopped_canary_capture.py	3189	rs_literal	src/render.rs	swap	target src/render.rs moved; swapped to helper read
 tests/python/test_stopped_canary_capture.py	3328	rs_literal	src/run.rs	swap	target src/run.rs moved; swapped to helper read
-tests/receipt_build_subjects.rs	7275	rs_literal	tests/receipt_build_subjects.rs	stay	target tests/receipt_build_subjects.rs not under src/ or not split
+tests/receipt_build_subjects.rs	7275	rs_literal	tests/receipt_build_subjects.rs	pending	pending: swap before tests/receipt_build_subjects.rs splits
 tests/run_lifecycle.rs	333	item_cut	fn 	stay	function-name extraction (not a span); operates on passed segments
 tests/support/transport_boundaries.rs	9	mod_tests_cut		stay	not in owned scope
 tests/support/transport_boundaries.rs	135	mod_tests_cut		stay	not in owned scope

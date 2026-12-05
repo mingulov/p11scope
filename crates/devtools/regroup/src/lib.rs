@@ -22,6 +22,7 @@ pub mod cargo;
 pub mod configs;
 pub mod edits;
 pub mod files;
+pub mod lex;
 pub mod lift;
 pub mod plan;
 pub mod report;

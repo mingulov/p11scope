@@ -1285,6 +1285,11 @@ jobs:
       # Network acquisition is explicit and precedes every offline validation.
       - run: cargo +"$(cat .release-rust-version)" fetch --locked --manifest-path Cargo.toml
       - run: cargo +nightly-2026-05-20 fetch --locked --manifest-path crates/ebpf/Cargo.toml
+      # Warmup build: suites that probe test executables (the known-failing
+      # checker, the ignored-tests probe) compile them on demand, and a
+      # cold per-shard build exceeds their fail-fast timeouts. This builds
+      # the workspace once, so every probe below is incremental.
+      - run: cargo +"$(cat .release-rust-version)" test --locked --offline --workspace --all-targets --no-run
       # The shard's suites, including help-drift (test_help_usage_drift.py),
       # schema, release-notice, packaging and residual-gate suites.
       - name: tests/python shard ${{ matrix.shard }}/6

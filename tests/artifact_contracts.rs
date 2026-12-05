@@ -30033,6 +30033,8 @@ fn hosted_pipeline_names_every_unrun_privileged_lane() {
             concat!(
                 "if: ${{ failure() && (needs.tests.result == 'failure' || ",
                 "needs.contracts.result == 'failure' || needs.scripts.result == 'failure' || ",
+                "needs.scripts-suites.result == 'failure' || needs.scripts-merge.result == 'failure' || ",
+                "needs.tests-run.result == 'failure' || ",
                 "needs.bpf-noninterference.result == 'failure') }}",
             ),
             &[
@@ -30859,12 +30861,17 @@ fn hosted_pipeline_partitions_the_workspace_test_gate() {
     // Exactly the pinned shares of the gate, and the gate in no other form.
     // The tests job builds the rest archive through the nextest script
     // (pinned in assert_hosted_offline_gates), never as a direct gate call.
+    // A --no-run warmup compiles without executing, so it is not a gate
+    // run either (the scripts-suites warmup is pinned exactly where the
+    // suite shards are).
     let shard = format!(
         "{PARTITION_RUN}\"contracts:${{{{ matrix.shard }}}}/{shards}\" -- {WORKSPACE_TEST_GATE}"
     );
     for job in CHECK_JOBS {
         let calls: Vec<&str> = step_calls(job_block(&ci, job))
-            .filter(|call| call.contains(" test --locked --offline --workspace"))
+            .filter(|call| {
+                call.contains(" test --locked --offline --workspace") && !call.contains("--no-run")
+            })
             .collect();
         let expected: Vec<&str> = match job {
             "contracts" => vec![shard.as_str()],
@@ -31014,6 +31021,14 @@ fn hosted_suite_shards_cover_the_registry() {
             "run: python3 -I scripts/run-python-suites.py --merge-shards known-failing-results/python.json {inputs}\n"
         )),
         "the merge must join exactly the {shards} shard documents"
+    );
+    // The shard warmup compiles without executing (--no-run), so probe
+    // suites never pay a cold build inside their fail-fast timeouts.
+    assert!(
+        step_calls(suites).any(|call| {
+            call == "cargo +\"$(cat .release-rust-version)\" test --locked --offline --workspace --all-targets --no-run"
+        }),
+        "scripts-suites lacks its warmup build"
     );
 }
 

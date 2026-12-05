@@ -1355,25 +1355,13 @@ fn union_field_vis(item: &syn::ItemUnion) -> Vec<VisDetail> {
         .collect()
 }
 
-/// Envelope canon of a body-less `mod` item with the trailing `;`
-/// stripped, so declarations and inline modules with the same attributes,
-/// visibility and name share one envelope.
+/// Envelope canon of a body-less `mod` item, so declarations and inline
+/// modules with the same attributes, visibility and name share one
+/// envelope. (`syn` emits no trailing `;` for either form, so no
+/// stripping is needed; the declaration/inline test pins the equality.)
 fn mod_envelope_canon(envelope: &syn::ItemMod) -> String {
     debug_assert!(envelope.content.is_none());
-    let mut stream = envelope.to_token_stream();
-    strip_trailing_semi(&mut stream);
-    canon_tokens(&stream)
-}
-
-/// Drop one trailing `;` token from `stream`, if present.
-fn strip_trailing_semi(stream: &mut proc_macro2::TokenStream) {
-    let mut trees: Vec<proc_macro2::TokenTree> = stream.clone().into_iter().collect();
-    let trailing_semi =
-        matches!(trees.last(), Some(proc_macro2::TokenTree::Punct(semi)) if semi.as_char() == ';');
-    if trailing_semi {
-        trees.pop();
-        *stream = trees.into_iter().collect();
-    }
+    canon_item(envelope)
 }
 
 /// Every `#[path]` value of a declaration in order, or the reason it
@@ -1597,6 +1585,11 @@ mod tests {
             ("let c = '\\''; // c2\n", &[("// c2", 1)]),
             ("let c = '\\x41'; // c\n", &[("// c", 1)]),
             ("let c = '\"'; // c\n", &[("// c", 1)]),
+            ("let c = '\\\"'; // c\n", &[("// c", 1)]),
+            ("'a'r\"a\\\"b\" // c\n", &[]),
+            ("let s = r\"a\\\"b\"; // c\n", &[]),
+            ("br\"a//b\"; // c\n", &[("// c", 1)]),
+            ("'\\u{41", &[]),
             ("fn f<'_>(x: &'_ u8) // c\n", &[("// c", 1)]),
             ("let x = ''; // c\n", &[("// c", 1)]),
             ("'", &[]),

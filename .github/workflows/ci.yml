@@ -1753,9 +1753,17 @@ jobs:
     timeout-minutes: 10
     permissions:
       actions: read
+      contents: read
     env:
       GH_TOKEN: ${{ github.token }}
     steps:
+      # Sparse checkout of just the helper: every job starts in a fresh
+      # workspace, so the python call below needs this file present.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 1
+          sparse-checkout: scripts/ci/last-green.py
+          sparse-checkout-cone-mode: false
       - name: List skipped parts with last green SHAs
         shell: bash
         run: |

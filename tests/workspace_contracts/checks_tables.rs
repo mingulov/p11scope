@@ -6,8 +6,7 @@ use super::*;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
-/// Manifest readers (ported from task/v073-baseline).
-
+// Manifest readers (ported from task/v073-baseline).
 fn read_manifest(root: &Path, rel: &str) -> toml::Table {
     let path = root.join(rel);
     let text = std::fs::read_to_string(&path)
@@ -85,14 +84,14 @@ pub(super) fn check_frozen(root: &Path) -> Vec<FrozenViolation> {
             continue;
         }
         rows += 1;
-        if let Some(prev) = &prev {
-            if line < prev.as_str() {
-                violations.push(FrozenViolation::Unsorted {
-                    line: line_number,
-                    prev: prev.clone(),
-                    cur: line.to_owned(),
-                });
-            }
+        if let Some(prev) = &prev
+            && line < prev.as_str()
+        {
+            violations.push(FrozenViolation::Unsorted {
+                line: line_number,
+                prev: prev.clone(),
+                cur: line.to_owned(),
+            });
         }
         if !seen.insert(line.to_owned()) {
             violations.push(FrozenViolation::Duplicate {
@@ -352,10 +351,10 @@ pub(super) fn find_cargo_on_path(
 /// another host keep that host's baked path.
 fn cargo_binary() -> PathBuf {
     let is_file = |path: &Path| path.is_file();
-    if let Some(path) = std::env::var_os("PATH") {
-        if let Some(found) = find_cargo_on_path(&path, &is_file) {
-            return found;
-        }
+    if let Some(path) = std::env::var_os("PATH")
+        && let Some(found) = find_cargo_on_path(&path, &is_file)
+    {
+        return found;
     }
     let baked = PathBuf::from(env!("CARGO"));
     assert!(is_file(&baked), "cargo binary not found on PATH or CARGO");

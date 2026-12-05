@@ -9,7 +9,11 @@ real tree.
 Run: python3 -I tests/python/test_python_suite_registry.py -v
 """
 
+import contextlib
+import io
+import json
 import runpy
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -204,6 +208,217 @@ class SuiteRegistryTests(unittest.TestCase):
         )
         self.assertEqual(len(problems), 1, problems)
         self.assertIn("without driving it", problems[0])
+
+
+def shard_main(argv):
+    stdout, stderr = io.StringIO(), io.StringIO()
+    with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
+        status = RUNNER["main"](list(argv))
+    return status, stdout.getvalue(), stderr.getvalue()
+
+
+class SuiteShardTests(unittest.TestCase):
+    def test_shards_partition_the_checked_in_registry(self):
+        entries = list(RUNNER["RUN"])
+        weights = RUNNER["load_weights"]()
+        for total in (1, 2, 4, 5, 6, 8):
+            assigned, _loads = RUNNER["shard_plan"](entries, total, weights)
+            self.assertEqual(len(assigned), total)
+            for shard in assigned:
+                self.assertTrue(shard, f"shard of {total} runs nothing")
+            every = [entry for shard in assigned for entry in shard]
+            self.assertEqual(sorted(every), sorted(entries), f"N={total}")
+
+    def test_shard_assignment_is_deterministic(self):
+        entries = list(RUNNER["RUN"])
+        weights = RUNNER["load_weights"]()
+        first, _ = RUNNER["shard_plan"](entries, 6, weights)
+        second, _ = RUNNER["shard_plan"](list(reversed(entries)), 6, weights)
+        self.assertEqual(
+            [sorted(shard) for shard in first],
+            [sorted(shard) for shard in second],
+        )
+
+    def test_an_unweighted_suite_gets_the_default_weight(self):
+        entries = [("test_new.py", []), ("test_old.py", [])]
+        assigned, loads = RUNNER["shard_plan"](
+            entries, 2, (1.0, {"test_old.py": 30.0}))
+        self.assertEqual(
+            sorted(entry for shard in assigned for entry in shard),
+            sorted(entries))
+        self.assertEqual(sorted(loads), [1.0, 30.0])
+
+    def test_bad_shard_specs_refuse(self):
+        for spec in ("0/2", "3/2", "1/0", "0/0", "a/b", "1", "/", "1/2/3",
+                     "", "1/", "/2", " 1/2", "1 /2"):
+            with self.subTest(spec=spec):
+                with self.assertRaises(ValueError):
+                    RUNNER["parse_shard"](spec)
+        self.assertEqual(RUNNER["parse_shard"]("2/6"), (2, 6))
+        self.assertEqual(RUNNER["parse_shard"]("1/1"), (1, 1))
+
+    def test_a_shard_that_would_run_nothing_refuses(self):
+        with self.assertRaises(ValueError):
+            RUNNER["shard_plan"]([("test_a.py", [])], 2, (1.0, {}))
+
+    def test_shard_with_suite_names_refuses(self):
+        status, _out, err = shard_main(["--shard", "1/2", "test_a.py"])
+        self.assertEqual(status, 2)
+        self.assertIn("--shard", err)
+
+    def test_shard_without_a_spec_refuses(self):
+        status, _out, _err = shard_main(["--shard"])
+        self.assertEqual(status, 2)
+
+    def test_shard_list_union_equals_the_run_section(self):
+        entries = list(RUNNER["RUN"])
+        want = sorted(f"RUN       {name} {' '.join(args)}".rstrip()
+                      for name, args in entries)
+        for total in (1, 2, 6):
+            got = []
+            for index in range(1, total + 1):
+                status, out, _err = shard_main(
+                    ["--list", "--shard", f"{index}/{total}"])
+                self.assertEqual(status, 0, (index, total))
+                got.extend(out.splitlines())
+            self.assertEqual(sorted(got), want, f"N={total}")
+
+    def test_shard_list_with_a_bad_spec_refuses(self):
+        status, _out, err = shard_main(["--list", "--shard", "9/6"])
+        self.assertEqual(status, 2)
+        self.assertIn("bad shard", err)
+
+    def test_the_checked_in_weights_table_loads(self):
+        default, seconds = RUNNER["load_weights"]()
+        self.assertGreater(default, 0)
+        self.assertGreaterEqual(len(seconds), 5)
+        labels = {RUNNER["entry_label"](name, args)
+                  for name, args in RUNNER["RUN"]}
+        self.assertTrue(set(seconds) <= labels,
+                        "weights name suites outside the registry")
+
+
+def shard_document(path, selection, results, complete=True,
+                   runner="python-suite", host="github"):
+    document = {
+        "schema": "p11scope/known-failing-results/v1",
+        "runner": runner,
+        "host": host,
+        "complete": complete,
+        "selection": selection,
+        "results": results,
+    }
+    path.write_text(json.dumps(document), encoding="utf-8")
+
+
+def selected(path, test, invocation=None):
+    return {"path": path, "test": test,
+            "invocation": invocation if invocation is not None else []}
+
+
+class MergeShardTests(unittest.TestCase):
+    def test_merge_joins_disjoint_documents(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            first = selected("tests/python/test_a.py", "A.test_one")
+            second = selected("tests/python/test_b.py", "B.test_two", ["-v"])
+            shard_document(root / "one.json", [first],
+                           [{**first, "state": "passed", "signature": None}])
+            shard_document(root / "two.json", [second],
+                           [{**second, "state": "passed", "signature": None}])
+            out = root / "merged" / "all.json"
+            stdout = io.StringIO()
+            with contextlib.redirect_stdout(stdout):
+                RUNNER["merge_shard_documents"](
+                    [str(root / "one.json"), str(root / "two.json")], str(out))
+            merged = json.loads(out.read_text(encoding="utf-8"))
+            self.assertEqual(merged["schema"],
+                             "p11scope/known-failing-results/v1")
+            self.assertEqual(merged["runner"], "python-suite")
+            self.assertEqual(merged["host"], "github")
+            self.assertIs(merged["complete"], True)
+            self.assertEqual(merged["selection"], [first, second])
+            self.assertEqual(len(merged["results"]), 2)
+            self.assertIn("merged 2 shard documents", stdout.getvalue())
+
+    def test_merge_ands_the_complete_flags(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            shard_document(root / "one.json",
+                           [selected("tests/python/test_a.py", "A.t")], [],
+                           complete=True)
+            shard_document(root / "two.json",
+                           [selected("tests/python/test_b.py", "B.t")], [],
+                           complete=False)
+            out = root / "all.json"
+            with contextlib.redirect_stdout(io.StringIO()):
+                RUNNER["merge_shard_documents"](
+                    [str(root / "one.json"), str(root / "two.json")], str(out))
+            merged = json.loads(out.read_text(encoding="utf-8"))
+            self.assertIs(merged["complete"], False)
+
+    def test_merge_refuses_a_runner_or_host_mismatch(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            shard_document(root / "one.json",
+                           [selected("tests/python/test_a.py", "A.t")], [])
+            shard_document(root / "other-runner.json",
+                           [selected("tests/python/test_b.py", "B.t")], [],
+                           runner="other")
+            shard_document(root / "other-host.json",
+                           [selected("tests/python/test_c.py", "C.t")], [],
+                           host="other")
+            out = root / "all.json"
+            with self.assertRaises(ValueError):
+                RUNNER["merge_shard_documents"](
+                    [str(root / "one.json"), str(root / "other-runner.json")],
+                    str(out))
+            with self.assertRaises(ValueError):
+                RUNNER["merge_shard_documents"](
+                    [str(root / "one.json"), str(root / "other-host.json")],
+                    str(out))
+            self.assertFalse(out.exists())
+
+    def test_merge_refuses_a_selection_claimed_twice(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            row = selected("tests/python/test_a.py", "A.t")
+            shard_document(root / "one.json", [row], [])
+            shard_document(root / "two.json", [dict(row)], [])
+            with self.assertRaises(ValueError):
+                RUNNER["merge_shard_documents"](
+                    [str(root / "one.json"), str(root / "two.json")],
+                    str(root / "all.json"))
+
+    def test_merge_refuses_malformed_documents(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            (root / "text.json").write_text("not json", encoding="utf-8")
+            (root / "list.json").write_text("[]", encoding="utf-8")
+            (root / "keys.json").write_text(json.dumps({"schema": "x"}),
+                                            encoding="utf-8")
+            shard_document(root / "schema.json", [], [])
+            wrong = json.loads((root / "schema.json").read_text(encoding="utf-8"))
+            wrong["schema"] = "p11scope/other/v1"
+            (root / "schema.json").write_text(json.dumps(wrong), encoding="utf-8")
+            for name in ("text.json", "list.json", "keys.json", "schema.json"):
+                with self.subTest(name=name):
+                    with self.assertRaises(ValueError):
+                        RUNNER["merge_shard_documents"](
+                            [str(root / name)], str(root / "all.json"))
+
+    def test_merge_refuses_its_output_as_an_input(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            shard_document(root / "one.json",
+                           [selected("tests/python/test_a.py", "A.t")], [])
+            with self.assertRaises(ValueError):
+                RUNNER["merge_shard_documents"](
+                    [str(root / "one.json")], str(root / "one.json"))
+
+    def test_merge_cli_needs_an_output_and_an_input(self):
+        self.assertEqual(shard_main(["--merge-shards"])[0], 2)
+        self.assertEqual(shard_main(["--merge-shards", "out.json"])[0], 2)
 
 
 if __name__ == "__main__":

@@ -30,12 +30,29 @@ Usage:
   python3 -I scripts/run-python-suites.py --list     # print the registry
   python3 -I scripts/run-python-suites.py SUITE...   # check, run only these
   # (a bare run covers RUN; SUITE... may also name DRIVEN suites)
+
+Sharded runs (v0.7.3 CI speed): the hosted pipeline runs RUN as N
+parallel shards, each with its own typed-results document, then merges
+and judges once. The shards partition RUN (greedy longest-first over
+scripts/python-suite-weights.json; an unweighted suite gets the default
+weight, so a new suite is never left out):
+  python3 -I scripts/run-python-suites.py --shard I/N
+  python3 -I scripts/run-python-suites.py --list --shard I/N  # this shard's RUN rows
+  python3 -I scripts/run-python-suites.py --merge-shards OUT IN...
+--shard takes no suite names; every shard computes the same plan from the
+same registry, so the N shards together run every RUN entry exactly once.
+--list --shard prints only that shard's RUN rows, so concatenating the N
+shard lists must equal the RUN section of --list. --merge-shards joins the
+per-shard typed documents (same runner/host, disjoint selections) into the
+one document the ledger judges; per-shard runs judge their own document too,
+scoped to their own selection.
 """
 
 import fnmatch
 import importlib.util
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -44,6 +61,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 SUITE_DIR = "tests/python"
+WEIGHTS = ROOT / "scripts" / "python-suite-weights.json"
 # Every terminal state the fragment producer can emit for a suite event.
 # Anything else is malformed evidence, not a quieter pass.
 SUITE_EVENT_STATES = {"passed", "failed", "error", "skipped", "unexpected_success"}
@@ -541,6 +559,155 @@ def print_registry():
         print(f"EXCLUDED  {name}: {reason}")
 
 
+def entry_label(name, args):
+    """The weight/plan identity of one RUN entry: file plus arguments."""
+    return " ".join([name, *args])
+
+
+def load_weights(path=WEIGHTS):
+    """(default_seconds, {label: seconds}); any malformed table refuses."""
+    try:
+        text = Path(path).read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as exc:
+        raise ValueError(f"{path}: cannot read suite weights: {exc}") from exc
+    try:
+        data = json.loads(text)
+    except json.JSONDecodeError as exc:
+        raise ValueError(f"{path}: malformed suite weights: {exc}") from exc
+    if not isinstance(data, dict) or data.get("schema") != "p11scope/python-suite-weights/v1":
+        raise ValueError(f"{path}: suite weights must carry schema p11scope/python-suite-weights/v1")
+    default = data.get("default_seconds")
+    seconds = data.get("seconds")
+    if not isinstance(default, (int, float)) or default <= 0 or not isinstance(seconds, dict):
+        raise ValueError(f"{path}: malformed suite weights")
+    for label, value in seconds.items():
+        if not isinstance(value, (int, float)) or value <= 0:
+            raise ValueError(f"{path}: bad weight for {label}")
+    return default, seconds
+
+
+def parse_shard(spec):
+    """`I/N` -> (I, N); anything else, or I out of range, refuses."""
+    match = re.fullmatch(r"([1-9][0-9]*)/([1-9][0-9]*)", spec)
+    if not match:
+        raise ValueError(f"bad shard {spec!r}: want I/N with 1 <= I <= N")
+    index, total = int(match[1]), int(match[2])
+    if index > total:
+        raise ValueError(f"bad shard {spec!r}: shard {index} > {total}")
+    return index, total
+
+
+def shard_plan(entries, shards, weights):
+    """Greedy longest-first assignment of RUN entries to shards.
+
+    Deterministic for a given registry: entries sort by (-weight, label)
+    and each joins the least-loaded shard (lowest index on ties). The N
+    shards partition the entries: every entry in exactly one shard. A
+    shard that would run nothing is an error, never a silent green.
+    """
+    if shards < 1:
+        raise ValueError("need at least one shard")
+    default, seconds = weights
+    labels = [entry_label(name, args) for name, args in entries]
+    order = sorted(range(len(entries)),
+                   key=lambda i: (-seconds.get(labels[i], default), labels[i]))
+    loads = [0.0] * shards
+    assigned = [[] for _ in range(shards)]
+    for i in order:
+        target = min(range(shards), key=lambda k: (loads[k], k))
+        assigned[target].append(entries[i])
+        loads[target] += seconds.get(labels[i], default)
+    for k, tests in enumerate(assigned):
+        if not tests:
+            raise ValueError(f"shard {k + 1}/{shards} would run no suites")
+    every = [entry for tests in assigned for entry in tests]
+    if sorted(every) != sorted(entries):
+        raise ValueError("internal: the shard plan is not a partition of the registry")
+    return assigned, loads
+
+
+def print_shard(entries):
+    for name, args in entries:
+        print(f"RUN       {name} {' '.join(args)}".rstrip())
+
+
+def merge_shard_documents(inputs, output):
+    """Join per-shard typed result documents into one judged document.
+
+    Every input must be a schema-valid
+    `p11scope/known-failing-results/v1` document for the same runner and
+    host; anything else (unparseable JSON, a schema/runner/host mismatch,
+    a duplicated selected identity) refuses instead of merging. The
+    merged document carries the concatenated selection and results and
+    the AND of the inputs' `complete` flags, so judging it is exactly
+    judging the unsharded run.
+    """
+    if len(inputs) < 1:
+        raise ValueError("merge needs at least one shard document")
+    output_path = Path(output)
+    for path in inputs:
+        if Path(path).resolve() == output_path.resolve():
+            raise ValueError(f"merge output {output} must not be one of its inputs")
+    checker = checker_module()
+    wanted = {"schema", "runner", "host", "complete", "selection", "results"}
+    runner = host = None
+    complete = True
+    selection = []
+    results = []
+    seen = set()
+    for path in inputs:
+        try:
+            text = Path(path).read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError) as exc:
+            raise ValueError(f"{path}: cannot read shard document: {exc}") from exc
+        document, _problems = checker.strict_json(text, str(path))
+        if not isinstance(document, dict) or set(document) != wanted:
+            raise ValueError(f"{path}: not a typed known-failing results document")
+        if document.get("schema") != "p11scope/known-failing-results/v1":
+            raise ValueError(f"{path}: unexpected results schema {document.get('schema')!r}")
+        if not isinstance(document.get("complete"), bool):
+            raise ValueError(f"{path}: complete is not a boolean")
+        if not isinstance(document.get("selection"), list) \
+                or not isinstance(document.get("results"), list):
+            raise ValueError(f"{path}: selection/results are not lists")
+        if runner is None:
+            runner, host = document.get("runner"), document.get("host")
+        elif document.get("runner") != runner or document.get("host") != host:
+            raise ValueError(
+                f"{path}: runner/host {document.get('runner')}/{document.get('host')} "
+                f"does not match {runner}/{host}")
+        complete = complete and document["complete"]
+        for row in document["selection"]:
+            if not isinstance(row, dict):
+                raise ValueError(f"{path}: malformed selection row")
+            try:
+                key = (row["path"], row["test"], json.dumps(row["invocation"], sort_keys=True))
+            except (KeyError, TypeError) as exc:
+                raise ValueError(f"{path}: malformed selection row: {exc}") from exc
+            if key in seen:
+                raise ValueError(f"{path}: {row.get('path')} {row.get('test')} selected twice")
+            seen.add(key)
+            selection.append(row)
+        results.extend(document["results"])
+    merged = {
+        "schema": "p11scope/known-failing-results/v1",
+        "runner": runner,
+        "host": host,
+        "complete": complete,
+        "selection": selection,
+        "results": results,
+    }
+    try:
+        output_path.parent.mkdir(parents=True, exist_ok=True)
+        temporary = output_path.with_suffix(output_path.suffix + ".tmp")
+        temporary.write_text(json.dumps(merged, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+        temporary.replace(output_path)
+    except OSError as exc:
+        raise ValueError(f"cannot write merged results {output}: {exc}") from exc
+    print(f"run-python-suites: merged {len(inputs)} shard documents: "
+          f"{len(selection)} selected, {len(results)} results, complete={complete}")
+
+
 def merge_typed_fragments(fragment_specs, output, host, runner="python-suite"):
     """Merge per-suite fragments into the typed result document.
 
@@ -704,16 +871,17 @@ def merge_typed_fragments(fragment_specs, output, host, runner="python-suite"):
     return process_problems
 
 
-def run_suites(selected):
+def run_suites(selected, entries=None):
     failed = []
     typed_output = os.environ.get("P11SCOPE_KNOWN_FAILING_RESULTS")
     typed_host = os.environ.get("P11SCOPE_KNOWN_FAILING_HOST")
     typed_runner = os.environ.get("P11SCOPE_KNOWN_FAILING_RUNNER", "python-suite")
     typed = bool(typed_output or typed_host or "P11SCOPE_KNOWN_FAILING_RUNNER" in os.environ)
     fragments = []
-    entries = list(RUN) + [
-        (name, []) for name in sorted(DRIVEN) if name in selected
-    ]
+    if entries is None:
+        entries = list(RUN) + [
+            (name, []) for name in sorted(DRIVEN) if name in selected
+        ]
     with tempfile.TemporaryDirectory(prefix="python-suite-fragments-") as temporary:
         for index, (name, args) in enumerate(entries):
             if selected and name not in selected:
@@ -761,8 +929,28 @@ def run_suites(selected):
 
 
 def main(argv):
-    if argv[:1] == ["--list"]:
+    if argv[:1] == ["--list"] and len(argv) == 1:
         print_registry()
+        return 0
+    if argv[:1] == ["--list"] and len(argv) == 3 and argv[1] == "--shard":
+        try:
+            index, total = parse_shard(argv[2])
+            assigned, _loads = shard_plan(list(RUN), total, load_weights())
+        except ValueError as error:
+            print(f"run-python-suites: {error}", file=sys.stderr)
+            return 2
+        print_shard(assigned[index - 1])
+        return 0
+    if argv[:1] == ["--merge-shards"]:
+        if len(argv) < 3:
+            print("run-python-suites: --merge-shards needs an output and at least one input",
+                  file=sys.stderr)
+            return 2
+        try:
+            merge_shard_documents(argv[2:], argv[1])
+        except ValueError as error:
+            print(f"run-python-suites: {error}", file=sys.stderr)
+            return 1
         return 0
     problems = check()
     for problem in problems:
@@ -776,13 +964,36 @@ def main(argv):
     )
     if argv[:1] == ["--check"]:
         return 0
-    selected = set(argv)
+    rest = list(argv)
+    shard = None
+    if rest[:1] == ["--shard"]:
+        if len(rest) < 2:
+            print("run-python-suites: --shard needs I/N", file=sys.stderr)
+            return 2
+        shard = rest[1]
+        rest = rest[2:]
+    if shard is not None and rest:
+        print("run-python-suites: --shard runs the whole registry; it takes no suite names",
+              file=sys.stderr)
+        return 2
+    selected = set(rest)
     runnable = {name for name, _ in RUN} | set(DRIVEN)
     unknown = selected - runnable
     if unknown:
         print(f"run-python-suites: not a runnable suite: {', '.join(sorted(unknown))}", file=sys.stderr)
         return 2
-    failed = run_suites(selected)
+    entries = None
+    if shard is not None:
+        try:
+            index, total = parse_shard(shard)
+            assigned, loads = shard_plan(list(RUN), total, load_weights())
+        except ValueError as error:
+            print(f"run-python-suites: {error}", file=sys.stderr)
+            return 2 if "bad shard" in str(error) else 1
+        entries = assigned[index - 1]
+        print(f"run-python-suites: shard {index}/{total}: {len(entries)} of {len(RUN)} suites, "
+              f"estimated {loads[index - 1]:.0f}s")
+    failed = run_suites(selected, entries)
     if failed:
         print(f"run-python-suites: {len(failed)} failed: {', '.join(failed)}", file=sys.stderr)
         return 1

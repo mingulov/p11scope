@@ -190,13 +190,13 @@ fn read_exception_file(
             });
         }
     }
-    if let Some(item) = fields.get("single_item") {
-        if item.is_empty() {
-            violations.push(SizeViolation::RowEmptyField {
-                row: fields["path"].clone(),
-                field: "single_item".to_owned(),
-            });
-        }
+    if let Some(item) = fields.get("single_item")
+        && item.is_empty()
+    {
+        violations.push(SizeViolation::RowEmptyField {
+            row: fields["path"].clone(),
+            field: "single_item".to_owned(),
+        });
     }
     let path = fields["path"].clone();
     if !in_scope(&path) {
@@ -546,14 +546,14 @@ pub(super) fn check_size_tree(root: &Path) -> (usize, Vec<SizeViolation>) {
         }
     }
     for (path, row) in &exceptions {
-        if let Some(base_lines) = base_sizes.get(path) {
-            if row.max > *base_lines {
-                violations.push(SizeViolation::RaisedMax {
-                    path: path.clone(),
-                    max: row.max,
-                    base: *base_lines,
-                });
-            }
+        if let Some(base_lines) = base_sizes.get(path)
+            && row.max > *base_lines
+        {
+            violations.push(SizeViolation::RaisedMax {
+                path: path.clone(),
+                max: row.max,
+                base: *base_lines,
+            });
         }
     }
     violations.sort();

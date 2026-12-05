@@ -1,14 +1,15 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
 # SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
-"""Unit tests for `scripts/lib/splitsources.py` (v0.7.3 wave 1, step 1.1a).
+"""Unit tests for `scripts/lib/splitsources.py` (v0.7.3 readers-r1).
 
-Covers the 11-24 plan M1.1a step 1 contract: no recipe returns the file
-alone; a recipe with two children returns three texts in order; a
-missing child is an error naming it; `item_body` finds an item moved to
-a child; `item_body` on a missing item is an error, never an empty
-string. Plus a per-target equality check that `read` matches a direct
-file read for every Python-swapped source.
+Covers the header-rule contract: no header returns the file alone; a
+two-child chain returns three texts in path order; a file without a
+header is not a child; sibling roots' children are excluded; header
+cycles terminate; `item_body` finds an item moved to a child;
+`item_body` on a missing item is an error, never an empty string.
+Plus a per-target equality check that `read` matches a direct file
+read for every Python-swapped source.
 """
 
 import os
@@ -58,7 +59,6 @@ class SplitsourcesTests(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         root = Path(tmp.name)
         (root / "src").mkdir(parents=True)
-        (root / "architecture").mkdir(parents=True)
         os.environ["P11SCOPE_SOURCE_ROOT"] = str(root)
         splitsources._reset_for_tests()
         return root
@@ -68,34 +68,30 @@ class SplitsourcesTests(unittest.TestCase):
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(text, encoding="utf-8")
 
-    def test_no_recipe_returns_the_file_alone(self):
+    def _child(self, parent, body):
+        return (
+            "//! SPDX-License-Identifier: GPL-3.0-or-later\n"
+            "//! SPDX-FileCopyrightText: test\n"
+            f"//! split-from: {parent}\n{body}"
+        )
+
+    def test_no_header_returns_the_file_alone(self):
         root = self._make_root()
         (root / "src/foo.rs").write_text("line one\nline two\n", encoding="utf-8")
         self.assertEqual(splitsources.read("src/foo.rs"), "line one\nline two\n")
 
-    def test_recipe_with_two_children_returns_three_texts_in_order(self):
+    def test_two_child_chain_returns_three_texts_in_path_order(self):
         root = self._make_root()
         (root / "src/foo.rs").write_text("root\n", encoding="utf-8")
-        (root / "src/foo_a.rs").write_text("child a\n", encoding="utf-8")
-        (root / "src/foo_b.rs").write_text("child b\n", encoding="utf-8")
-        (root / "architecture/split-index.tsv").write_text(
-            "src/foo.rs\tsrc/foo_a.rs\nsrc/foo.rs\tsrc/foo_b.rs\n", encoding="utf-8"
-        )
+        self._write(root, "src/foo/b_.rs", self._child("src/foo.rs", "child b\n"))
+        self._write(root, "src/foo/a_.rs", self._child("src/foo.rs", "child a\n"))
         splitsources._reset_for_tests()
         self.assertEqual(
-            splitsources.read("src/foo.rs"), "root\nchild a\nchild b\n"
+            splitsources.read("src/foo.rs"),
+            "root\n"
+            + self._child("src/foo.rs", "child a\n")
+            + self._child("src/foo.rs", "child b\n"),
         )
-
-    def test_missing_child_is_an_error_naming_it(self):
-        root = self._make_root()
-        (root / "src/foo.rs").write_text("root\n", encoding="utf-8")
-        (root / "architecture/split-index.tsv").write_text(
-            "src/foo.rs\tsrc/foo_missing.rs\n", encoding="utf-8"
-        )
-        splitsources._reset_for_tests()
-        with self.assertRaises(FileNotFoundError) as ctx:
-            splitsources.read("src/foo.rs")
-        self.assertIn("src/foo_missing.rs", str(ctx.exception))
 
     def test_missing_file_names_its_path(self):
         root = self._make_root()
@@ -106,11 +102,12 @@ class SplitsourcesTests(unittest.TestCase):
     def test_item_body_finds_an_item_moved_to_a_child(self):
         root = self._make_root()
         (root / "src/foo.rs").write_text("fn kept() {}\n", encoding="utf-8")
-        (root / "src/foo_a.rs").write_text(
-            "fn moved_target() {\n    1;\n}\n\nfn next_item() {}\n", encoding="utf-8"
-        )
-        (root / "architecture/split-index.tsv").write_text(
-            "src/foo.rs\tsrc/foo_a.rs\n", encoding="utf-8"
+        self._write(
+            root,
+            "src/foo/a_.rs",
+            self._child(
+                "src/foo.rs", "fn moved_target() {\n    1;\n}\n\nfn next_item() {}\n"
+            ),
         )
         splitsources._reset_for_tests()
         body = splitsources.item_body("src/foo.rs", "moved_target")
@@ -189,9 +186,11 @@ class SplitsourcesTests(unittest.TestCase):
         self._write(
             root,
             "src/foo/part.rs",
-            "struct Foo;\n\nimpl Foo {\n    fn moved_target(&self) -> u8 {\n        7\n    }\n}\n",
+            self._child(
+                "src/foo.rs",
+                "struct Foo;\n\nimpl Foo {\n    fn moved_target(&self) -> u8 {\n        7\n    }\n}\n",
+            ),
         )
-        self._write(root, "architecture/split-index.tsv", "src/foo.rs\tsrc/foo/part.rs\n")
         splitsources._reset_for_tests()
         self.assertEqual(
             splitsources.item_body("src/foo.rs", "Foo::moved_target"),
@@ -205,12 +204,15 @@ class SplitsourcesTests(unittest.TestCase):
             "src/foo.rs",
             "fn production_one() {}\n\nmod production_part;\n\n#[cfg(test)]\n#[path = \"foo/tests.rs\"]\nmod tests;\n",
         )
-        self._write(root, "src/foo/production_part.rs", "fn production_two() {}\n")
-        self._write(root, "src/foo/tests.rs", "use super::*;\n\n#[test]\nfn test_only() {}\n")
         self._write(
             root,
-            "architecture/split-index.tsv",
-            "src/foo.rs\tsrc/foo/production_part.rs\nsrc/foo.rs\tsrc/foo/tests.rs\n",
+            "src/foo/production_part.rs",
+            self._child("src/foo.rs", "fn production_two() {}\n"),
+        )
+        self._write(
+            root,
+            "src/foo/tests.rs",
+            self._child("src/foo.rs", "use super::*;\n\n#[test]\nfn test_only() {}\n"),
         )
         splitsources._reset_for_tests()
         prod = splitsources.production("src/foo.rs")
@@ -223,8 +225,9 @@ class SplitsourcesTests(unittest.TestCase):
     def test_production_undeclared_child_is_an_error(self):
         root = self._make_root()
         self._write(root, "src/foo.rs", "fn production_one() {}\n")
-        self._write(root, "src/foo/orphan.rs", "fn orphan() {}\n")
-        self._write(root, "architecture/split-index.tsv", "src/foo.rs\tsrc/foo/orphan.rs\n")
+        self._write(
+            root, "src/foo/orphan.rs", self._child("src/foo.rs", "fn orphan() {}\n")
+        )
         splitsources._reset_for_tests()
         with self.assertRaises(AssertionError) as ctx:
             splitsources.production("src/foo.rs")
@@ -237,21 +240,35 @@ class SplitsourcesTests(unittest.TestCase):
             "src/foo.rs",
             "#[cfg(all(test, feature = \"x\"))]\n#[path = \"foo/maybe.rs\"]\nmod maybe;\n",
         )
-        self._write(root, "src/foo/maybe.rs", "fn maybe() {}\n")
-        self._write(root, "architecture/split-index.tsv", "src/foo.rs\tsrc/foo/maybe.rs\n")
+        self._write(
+            root, "src/foo/maybe.rs", self._child("src/foo.rs", "fn maybe() {}\n")
+        )
         splitsources._reset_for_tests()
         with self.assertRaises(AssertionError) as ctx:
             splitsources.production("src/foo.rs")
         self.assertIn("ambiguous cfg", str(ctx.exception))
 
-    def test_malformed_index_line_is_an_error(self):
-        root = self._make_root()
-        (root / "src/foo.rs").write_text("fn production_one() {}\n", encoding="utf-8")
-        (root / "architecture/split-index.tsv").write_text("no-tab-here\n", encoding="utf-8")
-        splitsources._reset_for_tests()
+    def test_conflicting_split_parents_are_an_error(self):
         with self.assertRaises(AssertionError) as ctx:
-            splitsources.read("src/foo.rs")
-        self.assertIn("malformed architecture/split-index.tsv", str(ctx.exception))
+            splitsources.parse_split_parent(
+                "src/foo/a.rs",
+                "//! split-from: src/foo.rs\n//! split-from: src/other.rs\n",
+            )
+        self.assertIn("conflicting split-from parents", str(ctx.exception))
+
+    def test_empty_split_parent_is_an_error(self):
+        with self.assertRaises(AssertionError) as ctx:
+            splitsources.parse_split_parent("src/foo/a.rs", "//! split-from:   \n")
+        self.assertIn("empty split-from parent", str(ctx.exception))
+
+    def test_parent_header_ignores_other_doc_lines(self):
+        self.assertIsNone(
+            splitsources.parse_split_parent(
+                "src/foo/a.rs",
+                "//! SPDX-License-Identifier: GPL-3.0-or-later\n// split-from: src/nope.rs\nfn a() {}\n",
+            )
+        )
+        self.assertIsNone(splitsources.parse_split_parent("src/foo/a.rs", "fn a() {}\n"))
 
     def test_read_matches_direct_for_rust_twin_targets(self):
         # Byte-equality parity with the Rust twin read tests on real files.
@@ -300,12 +317,15 @@ class SplitsourcesTests(unittest.TestCase):
             "src/foo.rs",
             "fn production_one() {}\n\nmod production_part;\n\n#[cfg(test)] #[path = \"foo/tests.rs\"] mod tests;\n",
         )
-        self._write(root, "src/foo/production_part.rs", "fn production_two() {}\n")
-        self._write(root, "src/foo/tests.rs", "use super::*;\n\n#[test]\nfn test_only() {}\n")
         self._write(
             root,
-            "architecture/split-index.tsv",
-            "src/foo.rs\tsrc/foo/production_part.rs\nsrc/foo.rs\tsrc/foo/tests.rs\n",
+            "src/foo/production_part.rs",
+            self._child("src/foo.rs", "fn production_two() {}\n"),
+        )
+        self._write(
+            root,
+            "src/foo/tests.rs",
+            self._child("src/foo.rs", "use super::*;\n\n#[test]\nfn test_only() {}\n"),
         )
         splitsources._reset_for_tests()
         prod = splitsources.production("src/foo.rs")
@@ -314,6 +334,121 @@ class SplitsourcesTests(unittest.TestCase):
         self.assertNotIn("test_only", prod)
         self.assertNotIn("use super::*;", prod)
         self.assertNotIn("mod tests;", prod)
+
+    def test_file_without_header_is_not_a_child(self):
+        root = self._make_root()
+        self._write(root, "src/foo.rs", "mod part;\nfn kept() {}\n")
+        self._write(root, "src/foo/part.rs", "fn stray() {}\n")
+        self.assertEqual(
+            splitsources.read("src/foo.rs"), "mod part;\nfn kept() {}\n"
+        )
+        self.assertIsNone(splitsources.header_parent_at(root, "src/foo/part.rs"))
+        self.assertFalse(splitsources.is_child("src/foo/part.rs"))
+
+    def test_sibling_root_children_are_excluded(self):
+        root = self._make_root()
+        self._write(root, "src/foo.rs", "fn foo() {}\n")
+        self._write(root, "src/bar.rs", "mod part;\n")
+        self._write(
+            root, "src/bar/part.rs", self._child("src/bar.rs", "fn bar_part() {}\n")
+        )
+        full = splitsources.read("src/foo.rs")
+        self.assertNotIn("bar_part", full)
+        self.assertIn("bar_part", splitsources.read("src/bar.rs"))
+
+    def test_header_chain_two_levels_reads_in_path_order(self):
+        root = self._make_root()
+        self._write(root, "src/foo.rs", "mod b_child;\nmod a_child;\n")
+        self._write(
+            root, "src/foo/b_child.rs", self._child("src/foo.rs", "mod grand;\n")
+        )
+        self._write(
+            root, "src/foo/a_child.rs", self._child("src/foo.rs", "fn a() {}\n")
+        )
+        self._write(
+            root,
+            "src/foo/b_child/grand.rs",
+            self._child("src/foo/b_child.rs", "fn g() {}\n"),
+        )
+        files, _ = splitsources.descendants_of(
+            "src/foo.rs", splitsources.scan_dir_at(root, "src")
+        )
+        self.assertEqual(
+            files,
+            [
+                "src/foo.rs",
+                "src/foo/a_child.rs",
+                "src/foo/b_child.rs",
+                "src/foo/b_child/grand.rs",
+            ],
+        )
+        full = splitsources.read("src/foo.rs")
+        self.assertIn("fn a() {}", full)
+        self.assertIn("fn g() {}", full)
+
+    def test_header_cycle_terminates(self):
+        root = self._make_root()
+        self._write(root, "src/foo.rs", "fn root() {}\n")
+        self._write(
+            root, "src/foo/a.rs", self._child("src/foo/b.rs", "fn a() {}\n")
+        )
+        self._write(
+            root, "src/foo/b.rs", self._child("src/foo/a.rs", "fn b() {}\n")
+        )
+        files, _ = splitsources.descendants_of(
+            "src/foo/a.rs", splitsources.scan_dir_at(root, "src/foo")
+        )
+        self.assertEqual(files, ["src/foo/a.rs", "src/foo/b.rs"])
+
+    def test_production_excludes_deep_test_grandchild(self):
+        root = self._make_root()
+        self._write(root, "src/foo.rs", "mod part;\n")
+        self._write(
+            root,
+            "src/foo/part.rs",
+            self._child("src/foo.rs", "fn part() {}\n\n#[cfg(test)]\nmod part_tests;\n"),
+        )
+        self._write(
+            root,
+            "src/foo/part/part_tests.rs",
+            self._child("src/foo/part.rs", "#[test]\nfn deep_test() {}\n"),
+        )
+        prod = splitsources.production("src/foo.rs")
+        self.assertIn("fn part() {}", prod)
+        self.assertNotIn("deep_test", prod)
+        self.assertIn("deep_test", splitsources.read("src/foo.rs"))
+
+    def test_scan_ignores_symlinked_trees(self):
+        root = self._make_root()
+        self._write(root, "src/foo.rs", "fn foo() {}\n")
+        self._write(
+            root, "src/real/part.rs", self._child("src/foo.rs", "fn part() {}\n")
+        )
+        (root / "src/linked").symlink_to(root / "src/real")
+        self.assertEqual(
+            splitsources.scan_dir_at(root, "src"),
+            [("src/real/part.rs", "src/foo.rs")],
+        )
+
+    def test_scan_skips_build_and_vcs_dirs(self):
+        root = self._make_root()
+        self._write(root, "src/foo.rs", "fn foo() {}\n")
+        self._write(
+            root, "target/debug/part.rs", self._child("src/foo.rs", "fn part() {}\n")
+        )
+        self._write(
+            root, ".git/part.rs", self._child("src/foo.rs", "fn part() {}\n")
+        )
+        self.assertEqual(splitsources.scan_dir_at(root, ""), [])
+
+    def test_real_tree_headers_name_existing_files(self):
+        # Every parent header in the real tree names an existing file
+        # (vacuous before the first split; declaration is pinned by the
+        # Rust twin of this test, which owns the module parser).
+        for file, parent in splitsources.scan_dir_at(ROOT, ""):
+            self.assertTrue(
+                (ROOT / parent).is_file(), f"{file} claims missing {parent}"
+            )
 
     def test_visible_free_function_span_includes_visibility(self):
         root = self._make_root()

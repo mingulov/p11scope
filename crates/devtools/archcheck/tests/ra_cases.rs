@@ -231,7 +231,10 @@ fn ra_glob_reexports_expand() {
             "mid::sub::sub",
             "nested",
             "r#type",
+            "r#type::deep",
+            "r#type::deep::raw_deep",
             "r#type::raw_exported",
+            "raw_deep",
             "raw_exported",
             "sub",
         ],
@@ -268,7 +271,10 @@ fn ra_glob_reexports_expand() {
             "use",
             "use",
             "mod",
+            "mod",
             "fn",
+            "fn",
+            "use",
             "use",
             "use",
         ],
@@ -283,6 +289,7 @@ fn ra_glob_reexports_expand() {
         "deep",
         "direct",
         "nested",
+        "raw_deep",
         "raw_exported",
         "sub",
     ] {
@@ -907,6 +914,13 @@ fn ra_macro_generated_glob_visibility_exact() {
         let item = items.iter().find(|item| item.path == path).unwrap();
         assert_eq!(item.kind, "use", "{item:?}");
     }
+    // The textual glob wins over the generated one: `kept` carries
+    // the use text, not the target signature.
+    let kept = items.iter().find(|item| item.path == "kept").unwrap();
+    assert!(
+        kept.signature.contains("pub use"),
+        "wrong signature: {kept:?}"
+    );
 }
 
 #[test]

@@ -34,14 +34,18 @@ Shared helpers (one implementation site each):
   glob attribution shares the resolver.
 
 New fix-2 decision sites (each mutated with its killer): the
-expansion-call cfg gate (`B47`, `B48`: keeps its own
-interpretation because re-parsed attributes carry no file spans,
-so refusals anchor at the call), the expansion verdict
-(explicit precedence `B49`, glob E0603 conjunction `B50`,
-private-by-default `B51`, contradiction refusal `B52`,
-plain-pub read `B53`), the use-tree binding arms (`A35`–`A41`),
-the textual `::{self}` binding (`B54`; `B45` covers the plain
-arm), and the trait fall-through (`P27`).
+expansion verdict (explicit precedence `B49`, glob E0603
+conjunction `B50`, contradiction refusal `B52`, plain-pub read
+`B53`), the use-tree binding arms (`A35`–`A41`), the textual
+`::{self}` binding (`B54`; `B45` covers the plain arm), the
+trait fall-through (`P27`), and the supplement-after-globs
+ordering (`B40`). The expansion-call cfg gate keeps its own
+interpretation (re-parsed attributes carry no file spans, so
+refusals anchor at the call) but its legs are defensive —
+rust-analyzer never expands dead calls and the textual gate
+refuses malformed ones first (retired `B47`/`B48`, see Dead
+branches); the no-binding private default likewise (retired
+`B51`).
 
 Guards vs data: boolean/branch decisions of the guarded classes
 carry mutants; pure data projections (kind-tag strings in
@@ -61,6 +65,21 @@ single mutants with named killers:
   mutants kept because the legs have distinct killers.
 
 ## Dead branches (no mutant; verified by inspection)
+
+- Expansion-call cfg gate (`expansion.rs`, retired `B47`/`B48`):
+  rust-analyzer never expands a cfg-dead call (probed: a dead
+  `include!` of a `pub use` contributes nothing, and dead
+  `macro_rules!` calls expand to nothing), so the skip leg never
+  filters anything observable; and the textual `visit_item_macro`
+  gate refuses malformed call cfgs in an earlier phase, so the
+  expansion `None` leg is unreachable. Both legs stay as the
+  fail-closed floor for other loader behaviors.
+- Supplement no-binding default (`api.rs`, retired `B51`): every
+  listable supplement candidate in the fixture corpus and the
+  real tree carries an expanded binding (textual, glob and
+  macro-generated paths all bind); the private default fires only
+  for future attr/derive-generated imports. Fail-closed floor in
+  the `A27` style.
 
 - `B1` (`api.rs` unknown glob scope): side passes visit real files
   only, homes come from `file_item_homes` (all in `modules`), and

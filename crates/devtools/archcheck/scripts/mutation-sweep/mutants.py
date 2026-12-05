@@ -1751,26 +1751,6 @@ MUTANTS = [
          replace="""        match crate::ra_cfg::cfg_live(attrs, line, self.lister.loaded.inventory.cfg_options()) {
             Ok(active) => !active,""",
          note="the textual side pass inventories live uses only"),
-    dict(id="B47", file="src/expansion.rs", target="ra_cases",
-         selector="ra_macro_generated_inline_use_visibility_exact",
-         find="""        match item_cfg_active(&attrs, self.cfg) {
-            Some(true) => {}
-            Some(false) => return Ok(()),""",
-         replace="""        match item_cfg_active(&attrs, self.cfg) {
-            Some(true) => {}
-            Some(false) => {}""",
-         note="cfg-dead macro calls contribute no bindings"),
-    dict(id="B48", file="src/expansion.rs", target="ra_cases",
-         selector="ra_macro_generated_malformed_call_cfg_refuses",
-         find="""            None => {
-                return Err(ArchError::Unsupported {
-                    file: self.display_file.clone(),
-                    line,
-                    kind: RefusalKind::InvalidCfg,
-                });
-            }""",
-         replace="""            None => {}""",
-         note="unprovable call cfg refuses instead of binding"),
     dict(id="B49", file="src/api.rs", target="ra_cases",
          selector="ra_macro_generated_glob_visibility_exact",
          find="""        if !explicit.is_empty() {
@@ -1785,21 +1765,6 @@ MUTANTS = [
          find="bindings.push((use_item.public && self.glob_public(def), use_item));",
          replace="bindings.push((use_item.public, use_item));",
          note="a pub glob over a private target stays private"),
-    dict(id="B51", file="src/api.rs", target="ra_cases",
-         selector="ra_macro_generated_private_use_at_root_stays_out",
-         find="""        if bindings.is_empty() {
-            // No macro-generated binding: a textual or foreign
-            // import the side passes did not model stays private
-            // unless proven public.
-            return Ok(false);
-        }""",
-         replace="""        if bindings.is_empty() {
-            // No macro-generated binding: a textual or foreign
-            // import the side passes did not model stays private
-            // unless proven public.
-            return Ok(true);
-        }""",
-         note="imports without a binding stay private by default"),
     dict(id="B52", file="src/api.rs", target="ra_cases",
          selector="ra_macro_generated_contradicted_bindings_refuse",
          find="""        let first = bindings[0].0;

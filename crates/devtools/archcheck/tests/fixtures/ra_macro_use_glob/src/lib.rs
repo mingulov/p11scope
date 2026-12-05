@@ -58,6 +58,10 @@ macro_rules! make_shadow {
     };
 }
 
+// A textual glob overlaps the generated one: textual rows always
+// win over supplement rows.
+pub use inner::*;
+
 make_pub_glob!();
 make_priv_glob!();
 make_dollar_glob!();

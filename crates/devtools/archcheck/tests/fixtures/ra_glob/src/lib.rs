@@ -18,6 +18,7 @@ pub use mid::{direct, nested};
 pub use mid::*;
 pub use mid::{Level::*, nested::*};
 pub use r#type::*;
+pub use r#type::deep::*;
 
 use inner::exported as priv_name;
 use nowhere_private::*;

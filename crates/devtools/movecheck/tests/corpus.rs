@@ -106,6 +106,15 @@ edit_kinds! {
     RootLine1NotSpdx,
     DuplicateDecls,
     DeclGainsPathAttr,
+    DroppedItemInInlineMod,
+    AssocMacroMoves,
+    TraitMacroMoves,
+    ExternStaticsMove,
+    EnumUnionFieldVisAllowed,
+    UnionFieldVisForbidden,
+    EmptyExternDropped,
+    ChangedEnumBody,
+    ChangedUnionBody,
     // Forbidden edits: `verify_files` must report violations.
     ChangedBody,
     ChangedString,
@@ -245,6 +254,15 @@ fn edit_kind_name(kind: EditKind) -> &'static str {
         EditKind::RootLine1NotSpdx => "RootLine1NotSpdx",
         EditKind::DuplicateDecls => "DuplicateDecls",
         EditKind::DeclGainsPathAttr => "DeclGainsPathAttr",
+        EditKind::DroppedItemInInlineMod => "DroppedItemInInlineMod",
+        EditKind::AssocMacroMoves => "AssocMacroMoves",
+        EditKind::TraitMacroMoves => "TraitMacroMoves",
+        EditKind::ExternStaticsMove => "ExternStaticsMove",
+        EditKind::EnumUnionFieldVisAllowed => "EnumUnionFieldVisAllowed",
+        EditKind::UnionFieldVisForbidden => "UnionFieldVisForbidden",
+        EditKind::EmptyExternDropped => "EmptyExternDropped",
+        EditKind::ChangedEnumBody => "ChangedEnumBody",
+        EditKind::ChangedUnionBody => "ChangedUnionBody",
         EditKind::ChangedBody => "ChangedBody",
         EditKind::ChangedString => "ChangedString",
         EditKind::ChangedDoc => "ChangedDoc",
@@ -3893,6 +3911,219 @@ fn helper() -> u32 {
         allowed: &[AllowedKind::RecipeModule, AllowedKind::NewFileHeader],
         must_mention: Some("duplicate declaration"),
     },
+    Case {
+        kind: EditKind::DroppedItemInInlineMod, name: "dropped-item-in-inline-mod",
+        base: &[("src/parent.rs", "mod m {\n    pub fn f() -> u32 {\n        1\n    }\n    pub fn g() -> u32 {\n        2\n    }\n}\n")],
+        head: &[("src/parent.rs", "mod m {\n    pub fn f() -> u32 {\n        1\n    }\n}\n")],
+        path_loaded: &[], expect: Expect::Violations(&[ViolationKind::Missing]),
+        allowed: &[],
+        must_mention: Some("[in mod m]"),
+    },
+    Case {
+        kind: EditKind::AssocMacroMoves, name: "assoc-macro-moves",
+        base: &[("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+pub struct S;
+
+impl S {
+    my_macro!(x);
+}
+
+pub fn top() -> u32 {
+    2
+}
+"#)],
+        head: &[
+            ("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+mod child;
+
+pub struct S;
+
+pub fn top() -> u32 {
+    2
+}
+"#),
+            ("src/parent/child.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/parent.rs
+impl S {
+    my_macro!(x);
+}
+"#),
+        ],
+        path_loaded: &[], expect: Expect::MoveOnly,
+        allowed: &[AllowedKind::RecipeModule, AllowedKind::NewFileHeader],
+        must_mention: None,
+    },
+    Case {
+        kind: EditKind::TraitMacroMoves, name: "trait-macro-moves",
+        base: &[("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+pub trait T {
+    my_macro!(x);
+}
+
+pub fn top() -> u32 {
+    2
+}
+"#)],
+        head: &[
+            ("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+mod child;
+
+pub fn top() -> u32 {
+    2
+}
+"#),
+            ("src/parent/child.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/parent.rs
+pub trait T {
+    my_macro!(x);
+}
+"#),
+        ],
+        path_loaded: &[], expect: Expect::MoveOnly,
+        allowed: &[AllowedKind::RecipeModule, AllowedKind::NewFileHeader],
+        must_mention: None,
+    },
+    Case {
+        kind: EditKind::ExternStaticsMove, name: "extern-statics-move",
+        base: &[("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+unsafe extern "C" {
+    static FOO: u32;
+    type Bar;
+    my_macro!(x);
+}
+
+pub fn top() -> u32 {
+    2
+}
+"#)],
+        head: &[
+            ("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+mod child;
+
+pub fn top() -> u32 {
+    2
+}
+"#),
+            ("src/parent/child.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/parent.rs
+unsafe extern "C" {
+    static FOO: u32;
+    type Bar;
+    my_macro!(x);
+}
+"#),
+        ],
+        path_loaded: &[], expect: Expect::MoveOnly,
+        allowed: &[AllowedKind::RecipeModule, AllowedKind::NewFileHeader],
+        must_mention: None,
+    },
+    Case {
+        kind: EditKind::EnumUnionFieldVisAllowed, name: "enum-union-field-vis-allowed",
+        base: &[("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+pub enum E {
+    V { x: u32 },
+}
+
+pub union U {
+    x: u32,
+}
+
+pub fn top() -> u32 {
+    2
+}
+"#)],
+        head: &[
+            ("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+mod child;
+
+pub fn top() -> u32 {
+    2
+}
+"#),
+            ("src/parent/child.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/parent.rs
+pub enum E {
+    V { pub(super) x: u32 },
+}
+
+pub union U {
+    pub(super) x: u32,
+}
+"#),
+        ],
+        path_loaded: &[], expect: Expect::MoveOnly,
+        allowed: &[AllowedKind::RecipeModule, AllowedKind::NewFileHeader, AllowedKind::Visibility, AllowedKind::Visibility],
+        must_mention: None,
+    },
+    Case {
+        kind: EditKind::UnionFieldVisForbidden, name: "union-field-vis-forbidden",
+        base: &[("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+pub union U {
+    x: u32,
+}
+
+pub fn top() -> u32 {
+    2
+}
+"#)],
+        head: &[
+            ("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+mod child;
+
+pub fn top() -> u32 {
+    2
+}
+"#),
+            ("src/parent/child.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/parent.rs
+pub union U {
+    pub x: u32,
+}
+"#),
+        ],
+        path_loaded: &[], expect: Expect::Violations(&[ViolationKind::VisibilityWidened]),
+        allowed: &[AllowedKind::RecipeModule, AllowedKind::NewFileHeader],
+        must_mention: Some("U"),
+    },
+    Case {
+        kind: EditKind::EmptyExternDropped, name: "empty-extern-dropped",
+        base: &[("src/parent.rs", "unsafe extern \"C\" {}\n\npub fn f() -> u32 {\n    1\n}\n")],
+        head: &[("src/parent.rs", "pub fn f() -> u32 {\n    1\n}\n")],
+        path_loaded: &[], expect: Expect::Violations(&[ViolationKind::Missing]),
+        allowed: &[],
+        must_mention: Some("extern C"),
+    },
+    Case {
+        kind: EditKind::ChangedEnumBody, name: "enum-body-changed",
+        base: &[("src/parent.rs", "pub enum E {\n    V,\n}\n")],
+        head: &[("src/parent.rs", "pub enum E {\n    W,\n}\n")],
+        path_loaded: &[], expect: Expect::Violations(&[ViolationKind::ChangedTokens]),
+        allowed: &[],
+        must_mention: Some(" E "),
+    },
+    Case {
+        kind: EditKind::ChangedUnionBody, name: "union-body-changed",
+        base: &[("src/parent.rs", "pub union U {\n    x: u32,\n}\n")],
+        head: &[("src/parent.rs", "pub union U {\n    y: u32,\n}\n")],
+        path_loaded: &[], expect: Expect::Violations(&[ViolationKind::ChangedTokens]),
+        allowed: &[],
+        must_mention: Some(" U "),
+    },
 ];
 
 fn case_inputs(case: &Case) -> (Vec<FileContent>, Vec<FileContent>, VerifyOptions) {
@@ -3940,7 +4171,7 @@ fn kind_words<T: std::fmt::Debug>(kinds: &[T]) -> Vec<String> {
 fn corpus_covers_every_edit_kind() {
     // The macro keeps the enum and the list in lockstep; the length pin
     // documents the size and the per-kind loop below requires a case.
-    assert_eq!(ALL_KINDS.len(), 131, "update ALL_KINDS with the enum");
+    assert_eq!(ALL_KINDS.len(), 140, "update ALL_KINDS with the enum");
     let kinds: HashSet<EditKind> = ALL_KINDS.iter().copied().collect();
     assert_eq!(kinds.len(), ALL_KINDS.len(), "duplicate kind in ALL_KINDS");
     let names: HashSet<&str> = ALL_KINDS.iter().map(|kind| edit_kind_name(*kind)).collect();
@@ -4290,6 +4521,7 @@ fn items_inventory_lists_spans_cfgs_and_vis() {
         );
     }
     assert!(summary.contains("struct Widget 1-3"), "{summary}");
+    assert!(summary.contains("vis=[pub]"), "{summary}");
     assert!(summary.contains("mod tests 5-11"), "{summary}");
     assert!(summary.contains("fn counts 7-10"), "{summary}");
     assert!(summary.contains("cfg=[# [cfg (test)]]"), "{summary}");

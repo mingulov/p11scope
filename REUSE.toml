@@ -54,6 +54,7 @@ SPDX-License-Identifier = "GPL-3.0-or-later"
 path = [
     "scripts/matrix/fork-expected.txt",
     "spike/expected.txt",
+    "src/discovery/view_ids/callers.tsv",
     "tests/fixtures/receipt/input-ledger-golden.tsv",
     "tests/python/fixtures/container-cells/d1-facts-same-inode.txt",
     "tests/python/fixtures/container-cells/d1-facts-sha-drift.txt",

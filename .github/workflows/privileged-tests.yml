@@ -2182,8 +2182,9 @@ jobs:
   # pkcs11-check SMOKE under p11scope: the owner's public suite (PyPI,
   # pinned 0.3.2, DEFAULT crash isolation, never --isolation none) against
   # SoftHSM in three legs (alone, under run, under run --manifest) with
-  # identical-result, observer-clean, oracle-subset and default-coverage
-  # checks (scripts/ci/pkcs11-check-cell.sh). Exact selector --marker
+  # identical-result, observer-clean, oracle-subset, default-coverage
+  # and counter-equality checks (scripts/ci/pkcs11-check-cell.sh).
+  # Exact selector --marker
   # smoke (four files, ~133 tests, few minutes); no blanket skips. Runs on
   # every push (host kernel) as a required cell; skips on schedule (the
   # FULL job owns the nightly).
@@ -2229,6 +2230,7 @@ jobs:
             --require pkcs11-check-observer-clean \
             --require pkcs11-check-manifest-exact \
             --require pkcs11-check-default-coverage \
+            --require pkcs11-check-counter-equality \
             --known-failing-results "$out/cells/known-failing-results.json" \
             --known-failing-runner cell:scripts/ci/pkcs11-check-cell.sh \
             --known-failing-host github
@@ -2289,6 +2291,7 @@ jobs:
             --require pkcs11-check-observer-clean \
             --require pkcs11-check-manifest-exact \
             --require pkcs11-check-default-coverage \
+            --require pkcs11-check-counter-equality \
             --known-failing-results "$out/cells/known-failing-results.json" \
             --known-failing-runner cell:scripts/ci/pkcs11-check-cell.sh \
             --known-failing-host github

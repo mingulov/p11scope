@@ -413,7 +413,8 @@
       "pkcs11-check-identical-results",
       "pkcs11-check-observer-clean",
       "pkcs11-check-manifest-exact",
-      "pkcs11-check-default-coverage"
+      "pkcs11-check-default-coverage",
+      "pkcs11-check-counter-equality"
     ],
     "default_coverage_floor": 1.0
   }

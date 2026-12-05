@@ -94,7 +94,7 @@ class SplitsourcesTests(unittest.TestCase):
         )
 
     def test_missing_file_names_its_path(self):
-        root = self._make_root()
+        self._make_root()
         with self.assertRaises(FileNotFoundError) as ctx:
             splitsources.read("src/no_such_file.rs")
         self.assertIn("src/no_such_file.rs", str(ctx.exception))
@@ -496,7 +496,7 @@ class SplitsourcesTests(unittest.TestCase):
         self.assertIn("invalid item path", str(ctx.exception))
 
     def test_production_missing_file_names_its_path(self):
-        root = self._make_root()
+        self._make_root()
         with self.assertRaises(FileNotFoundError) as ctx:
             splitsources.production("src/no_such_file.rs")
         self.assertIn("src/no_such_file.rs", str(ctx.exception))

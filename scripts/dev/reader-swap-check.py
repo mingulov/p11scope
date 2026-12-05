@@ -1193,7 +1193,9 @@ def cmd_pending(args) -> int:
         header = (ROOT / "scripts" / "dev" / "reader-inventory.tsv").read_text(
             encoding="utf-8"
         )
-        match = re.search(r"\(base ([0-9a-f]{7,40})", header.split("\n", 1)[0])
+        match = re.search(
+            r"\(base ([0-9a-f]{7,40})", "\n".join(header.split("\n")[:5])
+        )
         if match is None:
             print(
                 "pending: inventory header names no base; pass --base",

@@ -1,0 +1,41 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+name: daily-full-dispatch
+# ci-speed approach B: the daily full tier for dev/v0.7.3. GitHub schedules
+# fire only from the default branch's files, so THIS FILE MUST LAND ON main
+# TO FIRE (during the split it merges there out of band; the per-workflow
+# schedules in ci.yml, bpf-kernels.yml and upgrade-cells.yml cover main
+# post-merge instead). Each run dispatches ci, bpf-kernels and upgrade-cells
+# with full=true on ref dev/v0.7.3. privileged-tests needs no dispatch (it
+# runs fully on every dev push) and package-preview needs manual inputs.
+# Retire this file (or retarget the ref) when dev/v0.7.3 is gone; until then
+# a missing ref ends the run green with a notice instead of failing it.
+on:
+  schedule:
+    - cron: '30 3 * * *'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: write
+concurrency:
+  group: daily-full-dispatch-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  dispatch:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Dispatch the full tier on dev/v0.7.3
+        shell: bash
+        run: |
+          set -euo pipefail
+          ref=dev/v0.7.3
+          if ! gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/$ref" --jq .object.sha; then
+            echo "daily-full-dispatch: ref $ref missing; nothing to dispatch (retire this file)" | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          for workflow in ci.yml bpf-kernels.yml upgrade-cells.yml; do
+            gh workflow run "$workflow" --ref "$ref" -F full=true
+          done

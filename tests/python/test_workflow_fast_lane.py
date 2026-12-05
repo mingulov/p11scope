@@ -158,7 +158,9 @@ class FastLaneTests(unittest.TestCase):
         self.assertEqual(check_branches("ci.yml", FULL_PUSH_BRANCHES), [])
         dropped = [branch for branch in FULL_PUSH_BRANCHES
                    if branch != "!task/**"]
-        self.assertIn("!task/**", str(check_branches("ci.yml", dropped)))
+        self.assertEqual(
+            check_branches("ci.yml", dropped),
+            [f"ci.yml push branches are {FULL_PUSH_BRANCHES}, want {dropped}"])
 
     def test_split_proof_covers_split_and_task(self):
         self.assertEqual(check_branches("split-proof.yml", SPLIT_PUSH_BRANCHES), [])
@@ -189,8 +191,9 @@ class FastLaneTests(unittest.TestCase):
     def test_gate_check_catches_a_dropped_clause(self):
         self.assertEqual(check_job_if("ci.yml", "coverage", COVERAGE_IF), [])
         mutant = COVERAGE_IF.replace(" || inputs.full == true", "")
-        self.assertIn("inputs.full",
-                      str(check_job_if("ci.yml", "coverage", mutant)))
+        self.assertEqual(
+            check_job_if("ci.yml", "coverage", mutant),
+            [f"ci.yml:coverage if is {COVERAGE_IF!r}, want {mutant!r}"])
 
     def test_ungated_jobs_stay_full(self):
         # The scripts job itself always runs (only its shell self-test
@@ -247,14 +250,42 @@ class FastLaneTests(unittest.TestCase):
         self.assertEqual(job.get("needs"), "dedupe")
         self.assertEqual((job.get("permissions") or {}).get("actions"), "read")
         body = str(job["steps"])
-        for marker in ("skipped parts (ci-speed B fast lane)",
-                       "coverage (ci.yml coverage)",
-                       "packaging (package-preview.yml)",
-                       "upgrade-cells (gates 5+6)",
-                       "bpf-kernels guest matrix",
-                       "shell self-tests (ci.yml scripts)",
-                       "last green", "none yet", "GITHUB_STEP_SUMMARY"):
+        for marker in ("python3 -I scripts/ci/last-green.py",
+                       "--branch dev/v0.7.3",
+                       '--exclude-run "$GITHUB_RUN_ID"',
+                       '--repo "$GITHUB_REPOSITORY"',
+                       '--summary-file "$GITHUB_STEP_SUMMARY"'):
             self.assertIn(marker, body, f"summary lacks {marker!r}")
+
+    def test_release_preview_skips_default_dev_dispatch(self):
+        doc = load("ci.yml")
+        got = inner(str(doc["jobs"]["release-preview"]["if"]))
+        want = ("github.event_name == 'workflow_dispatch' "
+                "&& inputs.delivery_task == 'checks' "
+                "&& inputs.release_preview "
+                "&& (github.ref != 'refs/heads/dev/v0.7.3' "
+                "|| inputs.full == true)")
+        self.assertEqual(got, want)
+
+    def test_daily_full_dispatcher(self):
+        doc = load("daily-full-dispatch.yml")
+        triggers = doc.get(True) or {}
+        self.assertNotIn("push", triggers)
+        self.assertNotIn("pull_request", triggers)
+        self.assertEqual(check_schedule("daily-full-dispatch.yml"), [])
+        self.assertIn("workflow_dispatch", triggers)
+        self.assertEqual(
+            check_concurrency("daily-full-dispatch.yml",
+                              "daily-full-dispatch-${{ github.ref }}", True),
+            [])
+        self.assertEqual(
+            (doc.get("permissions") or {}).get("actions"), "write")
+        body = str(doc["jobs"]["dispatch"]["steps"])
+        for marker in ("for workflow in ci.yml bpf-kernels.yml upgrade-cells.yml",
+                       'gh workflow run "$workflow" --ref "$ref" -F full=true',
+                       "git/ref/heads/$ref",
+                       "retire this file"):
+            self.assertIn(marker, body, f"dispatcher lacks {marker!r}")
 
     def test_concurrency_groups(self):
         for name, group, cancel in (

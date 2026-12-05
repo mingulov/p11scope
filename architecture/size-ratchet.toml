@@ -1,0 +1,865 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+# Size ratchet for the v0.7.3 split (Task 1). Format taken from the
+# baseline lane's architecture/size-ratchet.toml on task/v073-baseline
+# (schema p11scope-size-ratchet/1, [[file]] path/max_lines); counts are
+# regenerated at the v0.7.2 tag 01aff5baf and cover every in-scope file
+# over 1,000 lines (wc -l), not just the baseline's 15 scaffold files.
+#
+# Checked by scripts/dev/size-ratchet.py check: a file may never grow
+# past its recorded count, and an unrecorded in-scope file may never
+# pass 1,000 lines. Each split lowers the counts with `lower`; when the
+# split is complete only the named single-item exceptions remain.
+schema = "p11scope-size-ratchet/1"
+
+[[file]]
+path = "build.rs"
+max_lines = 1623
+
+[[file]]
+path = "crates/bpf-multi/src/lib.rs"
+max_lines = 1198
+
+[[file]]
+path = "crates/discover/src/discover.rs"
+max_lines = 4537
+
+[[file]]
+path = "crates/discover/src/isolation.rs"
+max_lines = 1979
+
+[[file]]
+path = "crates/discover/src/main.rs"
+max_lines = 1448
+
+[[file]]
+path = "crates/discover/tests/cli.rs"
+max_lines = 2093
+
+[[file]]
+path = "crates/manifest/src/elf.rs"
+max_lines = 1753
+
+[[file]]
+path = "crates/manifest/src/identity.rs"
+max_lines = 1537
+
+[[file]]
+path = "crates/manifest/src/validate.rs"
+max_lines = 1309
+
+[[file]]
+path = "crates/manifest/tests/elf.rs"
+max_lines = 2468
+
+[[file]]
+path = "src/app_hint.rs"
+max_lines = 2232
+
+[[file]]
+path = "src/attach.rs"
+max_lines = 28309
+
+[[file]]
+path = "src/attach/cleanup_worker.rs"
+max_lines = 3080
+
+[[file]]
+path = "src/attach/counter_banks.rs"
+max_lines = 13538
+
+[[file]]
+path = "src/attach/detailed_identity.rs"
+max_lines = 2608
+
+[[file]]
+path = "src/attach/detailed_identity/tests.rs"
+max_lines = 1314
+
+[[file]]
+path = "src/attach/identity_iter.rs"
+max_lines = 9081
+
+[[file]]
+path = "src/attach/image_bank_proof.rs"
+max_lines = 7948
+
+[[file]]
+path = "src/attach/image_query.rs"
+max_lines = 3109
+
+[[file]]
+path = "src/attach/instance.rs"
+max_lines = 4732
+
+[[file]]
+path = "src/attach/instance_tests.rs"
+max_lines = 5726
+
+[[file]]
+path = "src/attach/inventory.rs"
+max_lines = 1133
+
+[[file]]
+path = "src/attach/inventory/activation.rs"
+max_lines = 2845
+
+[[file]]
+path = "src/attach/inventory/activation/privileged_tests.rs"
+max_lines = 12265
+
+[[file]]
+path = "src/attach/inventory/activation/tests.rs"
+max_lines = 2312
+
+[[file]]
+path = "src/attach/inventory/capture.rs"
+max_lines = 4861
+
+[[file]]
+path = "src/attach/inventory/capture/privileged_tests.rs"
+max_lines = 1695
+
+[[file]]
+path = "src/attach/inventory/capture/tests.rs"
+max_lines = 6462
+
+[[file]]
+path = "src/attach/inventory/tests.rs"
+max_lines = 1050
+
+[[file]]
+path = "src/attach/joint_cells_native_tests.rs"
+max_lines = 1134
+
+[[file]]
+path = "src/attach/journal.rs"
+max_lines = 1086
+
+[[file]]
+path = "src/attach/lifecycle_tests.rs"
+max_lines = 1086
+
+[[file]]
+path = "src/attach/native_retirement.rs"
+max_lines = 2029
+
+[[file]]
+path = "src/attach/native_retirement_fixture.rs"
+max_lines = 1140
+
+[[file]]
+path = "src/attach/native_retirement_tests.rs"
+max_lines = 2818
+
+[[file]]
+path = "src/attach/object_stop.rs"
+max_lines = 1250
+
+[[file]]
+path = "src/attach/pid_continuity.rs"
+max_lines = 2846
+
+[[file]]
+path = "src/attach/prearm_witness.rs"
+max_lines = 4271
+
+[[file]]
+path = "src/attach/prearm_witness_tests.rs"
+max_lines = 1110
+
+[[file]]
+path = "src/attach/reexec_diagnostic.rs"
+max_lines = 1061
+
+[[file]]
+path = "src/attach/selected_detailed.rs"
+max_lines = 1216
+
+[[file]]
+path = "src/caller_metadata.rs"
+max_lines = 1734
+
+[[file]]
+path = "src/caller_metadata/presentation.rs"
+max_lines = 1491
+
+[[file]]
+path = "src/capacity.rs"
+max_lines = 3088
+
+[[file]]
+path = "src/caps.rs"
+max_lines = 1345
+
+[[file]]
+path = "src/cli.rs"
+max_lines = 8287
+
+[[file]]
+path = "src/discovery/async_global_tests.rs"
+max_lines = 4712
+
+[[file]]
+path = "src/discovery/caller_registry.rs"
+max_lines = 16335
+
+[[file]]
+path = "src/discovery/caller_registry/instance_input.rs"
+max_lines = 9883
+
+[[file]]
+path = "src/discovery/carried_fix3_tests.rs"
+max_lines = 4551
+
+[[file]]
+path = "src/discovery/cgroup_native_owner_tests.rs"
+max_lines = 4953
+
+[[file]]
+path = "src/discovery/confirm_shards.rs"
+max_lines = 2587
+
+[[file]]
+path = "src/discovery/confirm_shards_tests.rs"
+max_lines = 2533
+
+[[file]]
+path = "src/discovery/d4_ext4_cells.rs"
+max_lines = 2152
+
+[[file]]
+path = "src/discovery/d4_overlay_cells.rs"
+max_lines = 6267
+
+[[file]]
+path = "src/discovery/d4_zombie_cells.rs"
+max_lines = 3742
+
+[[file]]
+path = "src/discovery/demotion_retirement_tests.rs"
+max_lines = 10973
+
+[[file]]
+path = "src/discovery/elf_needed.rs"
+max_lines = 3300
+
+[[file]]
+path = "src/discovery/engine.rs"
+max_lines = 49573
+
+[[file]]
+path = "src/discovery/engine_tests.rs"
+max_lines = 125486
+
+[[file]]
+path = "src/discovery/export_linkage_tests.rs"
+max_lines = 1427
+
+[[file]]
+path = "src/discovery/flood_admission_tests.rs"
+max_lines = 1557
+
+[[file]]
+path = "src/discovery/handle_table.rs"
+max_lines = 1012
+
+[[file]]
+path = "src/discovery/identity.rs"
+max_lines = 36221
+
+[[file]]
+path = "src/discovery/instances.rs"
+max_lines = 2683
+
+[[file]]
+path = "src/discovery/instances_tests.rs"
+max_lines = 3203
+
+[[file]]
+path = "src/discovery/inventory.rs"
+max_lines = 1473
+
+[[file]]
+path = "src/discovery/inventory_attach_set.rs"
+max_lines = 5275
+
+[[file]]
+path = "src/discovery/inventory_claims_tests.rs"
+max_lines = 2095
+
+[[file]]
+path = "src/discovery/inventory_coordinator.rs"
+max_lines = 60909
+
+[[file]]
+path = "src/discovery/inventory_coordinator/semantics.rs"
+max_lines = 10910
+
+[[file]]
+path = "src/discovery/inventory_coordinator/semantics/joint.rs"
+max_lines = 3129
+
+[[file]]
+path = "src/discovery/inventory_count_eligibility.rs"
+max_lines = 1586
+
+[[file]]
+path = "src/discovery/inventory_owner_tests.rs"
+max_lines = 1284
+
+[[file]]
+path = "src/discovery/inventory_workload.rs"
+max_lines = 1172
+
+[[file]]
+path = "src/discovery/inventory_workload_tests.rs"
+max_lines = 3717
+
+[[file]]
+path = "src/discovery/kernel_identity.rs"
+max_lines = 2518
+
+[[file]]
+path = "src/discovery/kernel_identity_tests.rs"
+max_lines = 8802
+
+[[file]]
+path = "src/discovery/loader.rs"
+max_lines = 1881
+
+[[file]]
+path = "src/discovery/loader_ack.rs"
+max_lines = 1131
+
+[[file]]
+path = "src/discovery/loader_lifetime.rs"
+max_lines = 2047
+
+[[file]]
+path = "src/discovery/member_stop.rs"
+max_lines = 2318
+
+[[file]]
+path = "src/discovery/native_binding.rs"
+max_lines = 2861
+
+[[file]]
+path = "src/discovery/native_binding_tests.rs"
+max_lines = 3436
+
+[[file]]
+path = "src/discovery/overlay_witness.rs"
+max_lines = 1882
+
+[[file]]
+path = "src/discovery/pause.rs"
+max_lines = 11814
+
+[[file]]
+path = "src/discovery/pressure_native_tests.rs"
+max_lines = 9713
+
+[[file]]
+path = "src/discovery/publication_tests.rs"
+max_lines = 4797
+
+[[file]]
+path = "src/discovery/retained_member_tests.rs"
+max_lines = 1520
+
+[[file]]
+path = "src/discovery/scan.rs"
+max_lines = 36841
+
+[[file]]
+path = "src/discovery/scan/tests/resume_matrix.rs"
+max_lines = 1257
+
+[[file]]
+path = "src/discovery/scan_pass.rs"
+max_lines = 3893
+
+[[file]]
+path = "src/discovery/scheduler.rs"
+max_lines = 2199
+
+[[file]]
+path = "src/discovery/sweep_attribution.rs"
+max_lines = 2603
+
+[[file]]
+path = "src/discovery/sweep_attribution_tests.rs"
+max_lines = 8874
+
+[[file]]
+path = "src/discovery/unbound_exe.rs"
+max_lines = 2041
+
+[[file]]
+path = "src/doctor.rs"
+max_lines = 6373
+
+[[file]]
+path = "src/events.rs"
+max_lines = 6463
+
+[[file]]
+path = "src/fanotify.rs"
+max_lines = 9163
+
+[[file]]
+path = "src/history_tests.rs"
+max_lines = 3710
+
+[[file]]
+path = "src/inspect.rs"
+max_lines = 2261
+
+[[file]]
+path = "src/inspect_system.rs"
+max_lines = 13944
+
+[[file]]
+path = "src/inspect_system/inventory_cgroup.rs"
+max_lines = 2879
+
+[[file]]
+path = "src/inventory/capture.rs"
+max_lines = 6547
+
+[[file]]
+path = "src/inventory/capture_tests.rs"
+max_lines = 13216
+
+[[file]]
+path = "src/inventory/cbom/cbom_tests.rs"
+max_lines = 3858
+
+[[file]]
+path = "src/inventory/cbom/input.rs"
+max_lines = 1416
+
+[[file]]
+path = "src/inventory/cbom/render.rs"
+max_lines = 1050
+
+[[file]]
+path = "src/inventory/cgroup_runtime_tests.rs"
+max_lines = 2730
+
+[[file]]
+path = "src/inventory/dashboard.rs"
+max_lines = 3878
+
+[[file]]
+path = "src/inventory/dashboard_tests.rs"
+max_lines = 5405
+
+[[file]]
+path = "src/inventory/diagnostics.rs"
+max_lines = 1059
+
+[[file]]
+path = "src/inventory/diagnostics_output.rs"
+max_lines = 2159
+
+[[file]]
+path = "src/inventory/diff/compare.rs"
+max_lines = 1132
+
+[[file]]
+path = "src/inventory/diff/compare_tests.rs"
+max_lines = 2515
+
+[[file]]
+path = "src/inventory/diff/input.rs"
+max_lines = 1719
+
+[[file]]
+path = "src/inventory/diff/input_tests.rs"
+max_lines = 1402
+
+[[file]]
+path = "src/inventory/edge_stream_tests.rs"
+max_lines = 2956
+
+[[file]]
+path = "src/inventory/events.rs"
+max_lines = 3098
+
+[[file]]
+path = "src/inventory/events_tests.rs"
+max_lines = 1580
+
+[[file]]
+path = "src/inventory/joint_cells_tests.rs"
+max_lines = 2504
+
+[[file]]
+path = "src/inventory/joint_stop_races_privileged_tests.rs"
+max_lines = 6242
+
+[[file]]
+path = "src/inventory/manifest_e2e_tests.rs"
+max_lines = 6592
+
+[[file]]
+path = "src/inventory/mod.rs"
+max_lines = 38021
+
+[[file]]
+path = "src/inventory/nullable_pairs_tests.rs"
+max_lines = 1037
+
+[[file]]
+path = "src/inventory/present.rs"
+max_lines = 6187
+
+[[file]]
+path = "src/inventory/present_key_ops_tests.rs"
+max_lines = 4539
+
+[[file]]
+path = "src/inventory/present_tests.rs"
+max_lines = 9360
+
+[[file]]
+path = "src/inventory/privileged_tests.rs"
+max_lines = 10953
+
+[[file]]
+path = "src/inventory/privileged_tests/operator_diagnostics_wrap.rs"
+max_lines = 8635
+
+[[file]]
+path = "src/inventory/promotion/lifecycle.rs"
+max_lines = 2123
+
+[[file]]
+path = "src/inventory/promotion/state.rs"
+max_lines = 1591
+
+[[file]]
+path = "src/inventory/provider_info.rs"
+max_lines = 3237
+
+[[file]]
+path = "src/inventory/semantics.rs"
+max_lines = 7506
+
+[[file]]
+path = "src/inventory/semantics/joint/machine.rs"
+max_lines = 7328
+
+[[file]]
+path = "src/inventory/semantics_tests.rs"
+max_lines = 10903
+
+[[file]]
+path = "src/key_operation_projection.rs"
+max_lines = 2524
+
+[[file]]
+path = "src/key_operation_tests.rs"
+max_lines = 40495
+
+[[file]]
+path = "src/keymeta.rs"
+max_lines = 3474
+
+[[file]]
+path = "src/manifest_getter_privileged_tests.rs"
+max_lines = 1230
+
+[[file]]
+path = "src/memory_counters.rs"
+max_lines = 1679
+
+[[file]]
+path = "src/metrics.rs"
+max_lines = 2559
+
+[[file]]
+path = "src/metrics/counter_collector.rs"
+max_lines = 1980
+
+[[file]]
+path = "src/metrics/counter_projection.rs"
+max_lines = 3040
+
+[[file]]
+path = "src/metrics/counter_reader.rs"
+max_lines = 7405
+
+[[file]]
+path = "src/metrics/k0_live_cells.rs"
+max_lines = 1460
+
+[[file]]
+path = "src/metrics/selected_detail.rs"
+max_lines = 7001
+
+[[file]]
+path = "src/metrics/selected_detail_driver.rs"
+max_lines = 7919
+
+[[file]]
+path = "src/output.rs"
+max_lines = 7844
+
+[[file]]
+path = "src/pidns.rs"
+max_lines = 1248
+
+[[file]]
+path = "src/plan.rs"
+max_lines = 28170
+
+[[file]]
+path = "src/prearm_module.rs"
+max_lines = 1505
+
+[[file]]
+path = "src/process.rs"
+max_lines = 5070
+
+[[file]]
+path = "src/process/leader_exit.rs"
+max_lines = 1822
+
+[[file]]
+path = "src/process/view_filesystem.rs"
+max_lines = 2356
+
+[[file]]
+path = "src/regress071_privileged_tests.rs"
+max_lines = 2152
+
+[[file]]
+path = "src/render.rs"
+max_lines = 23790
+
+[[file]]
+path = "src/run.rs"
+max_lines = 39784
+
+[[file]]
+path = "src/run/capture_loop_tests.rs"
+max_lines = 4610
+
+[[file]]
+path = "src/run_learned_tables_privileged_tests.rs"
+max_lines = 1433
+
+[[file]]
+path = "src/s1_tests.rs"
+max_lines = 4808
+
+[[file]]
+path = "src/s1_tests/resource_probe.rs"
+max_lines = 1422
+
+[[file]]
+path = "src/s2s3_tests.rs"
+max_lines = 6464
+
+[[file]]
+path = "src/scope.rs"
+max_lines = 1821
+
+[[file]]
+path = "src/scope/inventory_cgroup.rs"
+max_lines = 2077
+
+[[file]]
+path = "src/semantic_capture.rs"
+max_lines = 6403
+
+[[file]]
+path = "src/semantic_capture/tests.rs"
+max_lines = 13779
+
+[[file]]
+path = "src/semantic_capture/tests/custody_chain_tests/joint_audit_fanout.rs"
+max_lines = 49318
+
+[[file]]
+path = "src/semantic_capture/tests/custody_chain_tests/joint_cells_machine.rs"
+max_lines = 6430
+
+[[file]]
+path = "src/semantic_capture/tests/custody_chain_tests/joint_handoff.rs"
+max_lines = 3668
+
+[[file]]
+path = "src/semantic_capture/tests/custody_chain_tests/owner_admission.rs"
+max_lines = 2002
+
+[[file]]
+path = "src/semantic_capture/tests/custody_chain_tests/sem5_feed.rs"
+max_lines = 1689
+
+[[file]]
+path = "src/semantic_capture/tests/custody_chain_tests/semantic_validation.rs"
+max_lines = 1956
+
+[[file]]
+path = "src/semantics.rs"
+max_lines = 6416
+
+[[file]]
+path = "src/semantics_edge.rs"
+max_lines = 5607
+
+[[file]]
+path = "src/semantics_key_use.rs"
+max_lines = 7857
+
+[[file]]
+path = "src/semantics_objects.rs"
+max_lines = 1635
+
+[[file]]
+path = "src/semantics_objects/joint_driver.rs"
+max_lines = 5317
+
+[[file]]
+path = "src/semantics_objects/journal.rs"
+max_lines = 40766
+
+[[file]]
+path = "src/semantics_objects/journal/joint_audit.rs"
+max_lines = 3611
+
+[[file]]
+path = "src/semantics_objects/journal/leaves.rs"
+max_lines = 1149
+
+[[file]]
+path = "src/semantics_objects/journal/ledger.rs"
+max_lines = 1594
+
+[[file]]
+path = "src/semantics_objects/journal/reservations.rs"
+max_lines = 3697
+
+[[file]]
+path = "src/semantics_objects/recovery_cursor.rs"
+max_lines = 1342
+
+[[file]]
+path = "src/semantics_objects/state.rs"
+max_lines = 8081
+
+[[file]]
+path = "src/semantics_objects/tests/raw_disposition_tests.rs"
+max_lines = 1174
+
+[[file]]
+path = "src/sink.rs"
+max_lines = 2350
+
+[[file]]
+path = "src/trace.rs"
+max_lines = 2665
+
+[[file]]
+path = "src/uretprobe_hazard.rs"
+max_lines = 2854
+
+[[file]]
+path = "tests/artifact_contracts.rs"
+max_lines = 36302
+
+[[file]]
+path = "tests/bpf_load_feasibility.rs"
+max_lines = 1576
+
+[[file]]
+path = "tests/catalog_reader.rs"
+max_lines = 1361
+
+[[file]]
+path = "tests/discovery_scan.rs"
+max_lines = 1705
+
+[[file]]
+path = "tests/identity_guards.rs"
+max_lines = 1107
+
+[[file]]
+path = "tests/identity_iter_standalone.rs"
+max_lines = 1385
+
+[[file]]
+path = "tests/inventory_bpf_contracts.rs"
+max_lines = 1015
+
+[[file]]
+path = "tests/inventory_command.rs"
+max_lines = 2784
+
+[[file]]
+path = "tests/inventory_identity.rs"
+max_lines = 2138
+
+[[file]]
+path = "tests/inventory_scale.rs"
+max_lines = 2910
+
+[[file]]
+path = "tests/loader_gate_standalone.rs"
+max_lines = 1134
+
+[[file]]
+path = "tests/manifest_pinning.rs"
+max_lines = 2689
+
+[[file]]
+path = "tests/native_journal_roots.rs"
+max_lines = 1456
+
+[[file]]
+path = "tests/object_journal_contracts.rs"
+max_lines = 4488
+
+[[file]]
+path = "tests/object_producer_activation.rs"
+max_lines = 4686
+
+[[file]]
+path = "tests/object_producer_adapters.rs"
+max_lines = 1235
+
+[[file]]
+path = "tests/object_producer_owner_store.rs"
+max_lines = 2339
+
+[[file]]
+path = "tests/prearm_watch_intervals.rs"
+max_lines = 1156
+
+[[file]]
+path = "tests/prearm_witness_cli.rs"
+max_lines = 3387
+
+[[file]]
+path = "tests/receipt_build_subjects.rs"
+max_lines = 8781
+
+[[file]]
+path = "tests/run_tree.rs"
+max_lines = 2334
+
+[[file]]
+path = "tests/support/transport_boundaries.rs"
+max_lines = 1157
+
+[[file]]
+path = "tests/t7_adaptive_capacity.rs"
+max_lines = 1186
+
+[[file]]
+path = "tests/ux_journeys.rs"
+max_lines = 1461

@@ -479,29 +479,25 @@ impl Collector<'_> {
         let Some(attrs) = item_attrs(item) else {
             return Ok(true);
         };
-        crate::ra_cfg::cfg_live(attrs, item.span().start().line, &self.tree.cfg)
+        crate::ra_cfg::cfg_live(attrs, &self.tree.cfg)
             .map_err(|predicate| self.unsupported(crate::RefusalKind::InvalidCfg, predicate))
     }
 
-    /// Whether an associated item is compiled. `block_line` is the
-    /// enclosing `impl` line, used only when no predicate line exists
-    /// (unreachable: refusal needs a malformed predicate).
-    fn assoc_live(&self, item: &syn::ImplItem, block_line: usize) -> Result<bool, ArchError> {
+    /// Whether an associated item is compiled.
+    fn assoc_live(&self, item: &syn::ImplItem) -> Result<bool, ArchError> {
         let Some(attrs) = assoc_attrs(item) else {
             return Ok(true);
         };
-        crate::ra_cfg::cfg_live(attrs, block_line, &self.tree.cfg)
+        crate::ra_cfg::cfg_live(attrs, &self.tree.cfg)
             .map_err(|predicate| self.unsupported(crate::RefusalKind::InvalidCfg, predicate))
     }
 
-    /// Whether a foreign item is compiled. `block_line` is the
-    /// enclosing `extern` line, used only when no predicate line
-    /// exists (unreachable: refusal needs a malformed predicate).
-    fn foreign_live(&self, item: &syn::ForeignItem, block_line: usize) -> Result<bool, ArchError> {
+    /// Whether a foreign item is compiled.
+    fn foreign_live(&self, item: &syn::ForeignItem) -> Result<bool, ArchError> {
         let Some(attrs) = foreign_attrs(item) else {
             return Ok(true);
         };
-        crate::ra_cfg::cfg_live(attrs, block_line, &self.tree.cfg)
+        crate::ra_cfg::cfg_live(attrs, &self.tree.cfg)
             .map_err(|predicate| self.unsupported(crate::RefusalKind::InvalidCfg, predicate))
     }
 
@@ -513,7 +509,7 @@ impl Collector<'_> {
     fn inner_attrs(&mut self, attrs: &[syn::Attribute], other_side: bool) {
         let mut kept: Vec<&syn::Attribute> = Vec::new();
         for attr in attrs {
-            if other_side || !attr.path().is_ident("doc") {
+            if other_side || !crate::attr_path_is(attr.path(), "doc") {
                 kept.push(attr);
             }
         }
@@ -757,7 +753,7 @@ impl Collector<'_> {
         }
         let owner = ty_simple_name(&item.self_ty);
         for associated in &item.items {
-            if !self.assoc_live(associated, item.span().start().line)? {
+            if !self.assoc_live(associated)? {
                 continue;
             }
             match associated {
@@ -832,7 +828,7 @@ impl Collector<'_> {
             return Ok(());
         }
         for foreign in &item.items {
-            if !self.foreign_live(foreign, item.span().start().line)? {
+            if !self.foreign_live(foreign)? {
                 continue;
             }
             self.foreign_item(&header, foreign)?;

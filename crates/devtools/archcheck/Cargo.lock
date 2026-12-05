@@ -718,8 +718,6 @@ dependencies = [
 [[package]]
 name = "ra_ap_cfg"
 version = "0.0.369"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "80343e1aca09b9b398acc2d95bdaa4a58d04e1daa50cf991a173784552df60d8"
 dependencies = [
  "ra_ap_intern",
  "ra_ap_syntax",
@@ -985,8 +983,6 @@ dependencies = [
 [[package]]
 name = "ra_ap_parser"
 version = "0.0.369"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "271dabf3ea42f3c25fc472f365788b1f227fd718b32ca5c98056048a6b272a18"
 dependencies = [
  "drop_bomb",
  "ra-ap-rustc_lexer",

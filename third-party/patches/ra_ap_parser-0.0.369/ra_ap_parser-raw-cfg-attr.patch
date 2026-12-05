@@ -1,0 +1,18 @@
+diff --git a/src/syntax_kind/generated.rs b/src/syntax_kind/generated.rs
+--- a/src/syntax_kind/generated.rs
++++ b/src/syntax_kind/generated.rs
+@@ -1105,6 +1105,14 @@
+         Some(kw)
+     }
+     pub fn from_contextual_keyword(ident: &str, edition: Edition) -> Option<SyntaxKind> {
++        // rustc honors raw cfg attribute spellings (`r#cfg` gates like
++        // `cfg`); recognize them. No other `r#` form maps: raw idents
++        // are never keywords elsewhere.
++        let ident = match ident {
++            "r#cfg" => "cfg",
++            "r#cfg_attr" => "cfg_attr",
++            _ => ident,
++        };
+         let kw = match ident {
+             "asm" => ASM_KW,
+             "att_syntax" => ATT_SYNTAX_KW,

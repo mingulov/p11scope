@@ -152,7 +152,9 @@ pub fn features_in_source(text: &str) -> BTreeSet<String> {
     }
     impl<'ast> syn::visit::Visit<'ast> for Visitor {
         fn visit_attribute(&mut self, node: &'ast syn::Attribute) {
-            if node.path().is_ident("cfg") || node.path().is_ident("cfg_attr") {
+            if crate::attr_path_is(node.path(), "cfg")
+                || crate::attr_path_is(node.path(), "cfg_attr")
+            {
                 collect_feature_names(&node.meta, &mut self.names);
             }
             syn::visit::visit_attribute(self, node);
@@ -185,7 +187,7 @@ fn collect_feature_names(meta: &syn::Meta, out: &mut BTreeSet<String>) {
             }
         }
         syn::Meta::NameValue(named) => {
-            if named.path.is_ident("feature")
+            if crate::attr_path_is(&named.path, "feature")
                 && let syn::Expr::Lit(literal) = &named.value
                 && let syn::Lit::Str(name) = &literal.lit
             {
@@ -201,102 +203,110 @@ fn collect_feature_names(meta: &syn::Meta, out: &mut BTreeSet<String>) {
 /// Returns `None` when any predicate is malformed (callers fail
 /// closed with a typed refusal); unknown bare names and string
 /// values evaluate `false`, matching rustc without those `--cfg`s.
+/// Raw spellings (`r#unix`, `r#feature`, `r#any`) evaluate exactly
+/// like their plain form, matching rustc.
 pub fn item_cfg_active(attrs: &[syn::Attribute], cfg: &CfgOptions) -> Option<bool> {
-    let mut active = true;
-    for attr in effective_cfgs(attrs, cfg)? {
-        active &= cfg.check(&attr)?;
-    }
-    Some(active)
+    item_cfg_traced(attrs, cfg).ok()
 }
 
 /// Activity of an item's attributes under `cfg`: live, dead, or
-/// unprovable (with the predicate line for the refusal, falling back
-/// to the item line). Every cfg gate in the textual side passes and
-/// the move collector shares this one interpretation; only
-/// expansion-call gating keeps its own (re-parsed attributes carry
-/// no file spans, so its refusals anchor at the call).
-pub fn cfg_live(
-    attrs: &[syn::Attribute],
-    fallback: usize,
-    cfg: &CfgOptions,
-) -> Result<bool, usize> {
-    match item_cfg_active(attrs, cfg) {
-        Some(active) => Ok(active),
-        None => Err(crate::cfg_pred_line(attrs, fallback)),
-    }
+/// unprovable with the offending attribute's own line (no fallback
+/// guessing: every failure below names its attribute). Every cfg
+/// gate in the listing, validation, and move collector shares this
+/// one interpretation; only expansion-call gating keeps its own
+/// (re-parsed attributes carry no file spans, so its refusals anchor
+/// at the call).
+pub fn cfg_live(attrs: &[syn::Attribute], cfg: &CfgOptions) -> Result<bool, usize> {
+    item_cfg_traced(attrs, cfg)
 }
 
-/// Effective `#[cfg]` predicates of `attrs`: direct ones plus the
-/// payloads of enabled `#[cfg_attr]`s (recursively). `None` on any
-/// malformed predicate or payload.
-fn effective_cfgs(attrs: &[syn::Attribute], cfg: &CfgOptions) -> Option<Vec<CfgExpr>> {
-    let mut out = Vec::new();
-    effective_cfgs_into(attrs, cfg, &mut out)?;
-    Some(out)
-}
-
-fn effective_cfgs_into(
-    attrs: &[syn::Attribute],
-    cfg: &CfgOptions,
-    out: &mut Vec<CfgExpr>,
-) -> Option<()> {
+/// Activity plus first-failure line: `Ok` for live/dead, `Err` with
+/// the malformed attribute's line. A disabled `cfg_attr` never
+/// evaluates its payloads (matching rustc, which strips them
+/// unexpanded).
+fn item_cfg_traced(attrs: &[syn::Attribute], cfg: &CfgOptions) -> Result<bool, usize> {
+    use syn::spanned::Spanned;
+    let mut active = true;
     for attr in attrs {
-        if attr.path().is_ident("cfg") {
-            let predicate = attr.parse_args::<syn::Meta>().ok()?;
-            out.push(cfg_meta_to_expr(&predicate)?);
-        } else if attr.path().is_ident("cfg_attr") {
-            let nested = attr
-                .parse_args_with(Punctuated::<syn::Meta, Comma>::parse_terminated)
-                .ok()?;
-            let mut nested = nested.into_iter();
-            let condition = cfg_meta_to_expr(nested.next().as_ref()?)?;
-            if cfg.check(&condition)? {
-                for payload in nested {
-                    payload_to_cfgs(&payload, cfg, out)?;
-                }
+        let line = attr.span().start().line;
+        for predicate in attr_cfgs(attr, cfg).map_err(|()| line)? {
+            active &= cfg.check(&predicate).ok_or(line)?;
+        }
+    }
+    Ok(active)
+}
+
+/// Effective `#[cfg]` predicates of one attribute: direct ones plus
+/// the payloads of an enabled `#[cfg_attr]` (recursively). `Err` on
+/// any malformed predicate or payload; non-cfg attributes and
+/// non-cfg payloads (derive, doc, …) contribute nothing.
+fn attr_cfgs(attr: &syn::Attribute, cfg: &CfgOptions) -> Result<Vec<CfgExpr>, ()> {
+    let mut out = Vec::new();
+    if crate::attr_path_is(attr.path(), "cfg") {
+        let predicate = attr.parse_args::<syn::Meta>().map_err(|_| ())?;
+        out.push(cfg_meta_to_expr(&predicate).ok_or(())?);
+    } else if crate::attr_path_is(attr.path(), "cfg_attr") {
+        let nested = attr
+            .parse_args_with(Punctuated::<syn::Meta, Comma>::parse_terminated)
+            .map_err(|_| ())?;
+        let mut nested = nested.into_iter();
+        let condition = cfg_meta_to_expr(nested.next().as_ref().ok_or(())?).ok_or(())?;
+        if cfg.check(&condition).ok_or(())? {
+            for payload in nested {
+                payload_to_cfgs(&payload, cfg, &mut out)?;
             }
         }
     }
-    Some(())
+    Ok(out)
 }
 
 /// `cfg`/`cfg_attr` predicates inside one `cfg_attr` payload meta.
 /// Non-cfg payload attrs (derive, doc, …) do not gate compilation.
-fn payload_to_cfgs(meta: &syn::Meta, cfg: &CfgOptions, out: &mut Vec<CfgExpr>) -> Option<()> {
+fn payload_to_cfgs(
+    meta: &syn::Meta,
+    cfg: &CfgOptions,
+    out: &mut Vec<CfgExpr>,
+) -> Result<(), ()> {
     let path = meta.path();
-    if path.is_ident("cfg") {
+    if crate::attr_path_is(path, "cfg") {
         let predicate = match meta {
-            syn::Meta::List(list) => list.parse_args::<syn::Meta>().ok()?,
-            _ => return None,
+            syn::Meta::List(list) => list.parse_args::<syn::Meta>().map_err(|_| ())?,
+            _ => return Err(()),
         };
-        out.push(cfg_meta_to_expr(&predicate)?);
-    } else if path.is_ident("cfg_attr") {
+        out.push(cfg_meta_to_expr(&predicate).ok_or(())?);
+    } else if crate::attr_path_is(path, "cfg_attr") {
         let nested = match meta {
             syn::Meta::List(list) => list
                 .parse_args_with(Punctuated::<syn::Meta, Comma>::parse_terminated)
-                .ok()?,
-            _ => return None,
+                .map_err(|_| ())?,
+            _ => return Err(()),
         };
         let mut nested = nested.into_iter();
-        let condition = cfg_meta_to_expr(nested.next().as_ref()?)?;
-        if cfg.check(&condition)? {
+        let condition = cfg_meta_to_expr(nested.next().as_ref().ok_or(())?).ok_or(())?;
+        if cfg.check(&condition).ok_or(())? {
             for payload in nested {
                 payload_to_cfgs(&payload, cfg, out)?;
             }
         }
     }
-    Some(())
+    Ok(())
 }
 
-/// One `cfg(...)` predicate as rust-analyzer reads it. Bare names
-/// and string values map directly; anything else is malformed.
+/// One `cfg(...)` predicate as rust-analyzer reads it. Bare names,
+/// keys, and combinators unescape `r#` first (rustc evaluates them
+/// transparently); string values map directly; anything else is
+/// malformed.
 fn cfg_meta_to_expr(meta: &syn::Meta) -> Option<CfgExpr> {
     match meta {
-        syn::Meta::Path(path) => Some(CfgExpr::Atom(CfgAtom::Flag(Symbol::intern(
-            &path.get_ident()?.to_string(),
-        )))),
+        syn::Meta::Path(path) => {
+            let name = path.get_ident()?.to_string();
+            Some(CfgExpr::Atom(CfgAtom::Flag(Symbol::intern(
+                crate::unescape_raw(&name),
+            ))))
+        }
         syn::Meta::NameValue(named) => {
             let name = named.path.get_ident()?.to_string();
+            let name = crate::unescape_raw(&name);
             let syn::Expr::Lit(literal) = &named.value else {
                 return None;
             };
@@ -304,12 +314,13 @@ fn cfg_meta_to_expr(meta: &syn::Meta) -> Option<CfgExpr> {
                 return None;
             };
             Some(CfgExpr::Atom(CfgAtom::KeyValue {
-                key: Symbol::intern(&name),
+                key: Symbol::intern(name),
                 value: Symbol::intern(&value.value()),
             }))
         }
         syn::Meta::List(list) => {
             let combinator = list.path.get_ident()?.to_string();
+            let combinator = crate::unescape_raw(&combinator);
             let nested = list
                 .parse_args_with(Punctuated::<syn::Meta, Comma>::parse_terminated)
                 .ok()?;
@@ -317,7 +328,7 @@ fn cfg_meta_to_expr(meta: &syn::Meta) -> Option<CfgExpr> {
             for item in nested {
                 exprs.push(cfg_meta_to_expr(&item)?);
             }
-            match combinator.as_str() {
+            match combinator {
                 "all" => Some(CfgExpr::All(exprs.into_boxed_slice())),
                 "any" => Some(CfgExpr::Any(exprs.into_boxed_slice())),
                 "not" => {

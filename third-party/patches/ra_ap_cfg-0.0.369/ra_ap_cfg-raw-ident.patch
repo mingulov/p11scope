@@ -1,0 +1,28 @@
+diff --git a/src/cfg_expr.rs b/src/cfg_expr.rs
+--- a/src/cfg_expr.rs
++++ b/src/cfg_expr.rs
+@@ -116,7 +116,11 @@
+                     Some(ast::CfgAtomKey::True) => CfgAtom::Flag(sym::true_),
+                     Some(ast::CfgAtomKey::False) => CfgAtom::Flag(sym::false_),
+                     Some(ast::CfgAtomKey::Ident(key)) => {
+-                        let key = Symbol::intern(key.text());
++                        // rustc evaluates raw identifiers transparently
++                        // (`r#unix` is `unix`); unescape the marker so
++                        // evaluation matches the compiler.
++                        let text = key.text();
++                        let key = Symbol::intern(text.strip_prefix("r#").unwrap_or(text));
+                         match atom.string_token().and_then(ast::String::cast) {
+                             Some(value) => {
+                                 if let Ok(value) = value.value() {
+@@ -136,7 +140,10 @@
+                 let Some(keyword) = composite.keyword() else {
+                     return CfgExpr::Invalid;
+                 };
+-                match keyword.text() {
++                // rustc accepts raw combinators (`r#any`); unescape.
++                let keyword = keyword.text();
++                let keyword = keyword.strip_prefix("r#").unwrap_or(keyword);
++                match keyword {
+                     "all" => CfgExpr::All(
+                         composite.cfg_predicates().map(CfgExpr::parse_from_ast).collect(),
+                     ),

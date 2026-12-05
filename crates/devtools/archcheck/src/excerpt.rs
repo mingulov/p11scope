@@ -258,7 +258,7 @@ fn basename_hit(texts: &BTreeMap<PathBuf, String>, value: &str) -> Option<PathBu
 fn direct_path_value(decl: &syn::ItemMod) -> Option<String> {
     let mut found = None;
     for attr in &decl.attrs {
-        if !attr.path().is_ident("path") {
+        if !crate::attr_path_is(attr.path(), "path") {
             continue;
         }
         let syn::Meta::NameValue(named) = &attr.meta else {
@@ -282,7 +282,7 @@ fn direct_path_value(decl: &syn::ItemMod) -> Option<String> {
 /// for staged replacement when the value misses but the basename hits.
 fn path_literal_range(decl: &syn::ItemMod, lines: &[usize]) -> Option<(usize, usize)> {
     for attr in &decl.attrs {
-        if !attr.path().is_ident("path") {
+        if !crate::attr_path_is(attr.path(), "path") {
             continue;
         }
         let syn::Meta::NameValue(named) = &attr.meta else {
@@ -321,7 +321,7 @@ fn include_fragments(texts: &BTreeMap<PathBuf, String>) -> BTreeSet<PathBuf> {
             // literals against the including directory, so a
             // basename-only hit could never load; the named file
             // stays its own root and still compares.
-            if node.path.is_ident("include")
+            if crate::attr_path_is(&node.path, "include")
                 && let Ok(literal) = node.parse_body::<syn::LitStr>()
             {
                 let joined = join_rel(self.rel, &literal.value());

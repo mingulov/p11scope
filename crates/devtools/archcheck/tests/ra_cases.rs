@@ -853,6 +853,32 @@ fn ra_macro_generated_same_name_use_lists() {
 }
 
 #[test]
+fn ra_dead_trait_alias_twin_stays_out() {
+    // A cfg-dead trait alias never lists; the live twin does (GLM
+    // fix2 #2 gate coverage). Not in the compiler oracle: trait
+    // aliases are nightly-only (E0658), so rustc-stable cannot
+    // decide this fixture; the tool models them deliberately.
+    let root = stage_fixture("ox_dead_trait_alias");
+    let items = api::public_items(&root).unwrap();
+    assert_eq!(
+        paths(&items),
+        vec!["holder", "holder::Cloneable", "holder::LiveAlias", "live"],
+        "unexpected API: {items:?}"
+    );
+}
+
+#[test]
+fn ra_unresolved_derive_stays_silent() {
+    // An unresolvable derive never expands (no proc-macro server by
+    // design) and never refuses: derives cannot produce listable
+    // inherent items, so the struct lists normally. Boundary pin,
+    // not oracle-decided.
+    let root = stage_fixture("ox_unresolved_derive");
+    let items = api::public_items(&root).unwrap();
+    assert_eq!(paths(&items), vec!["S"], "unexpected API: {items:?}");
+}
+
+#[test]
 fn ra_macro_generated_private_use_at_root_stays_out() {
     // A macro-generated private import at the crate root never
     // lists: visibility comes from the generating expansion, never

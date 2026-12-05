@@ -2,7 +2,8 @@
   "schema_version": 1,
   "workspace_manifests": [
     "Cargo.toml",
-    "crates/ebpf/Cargo.toml"
+    "crates/ebpf/Cargo.toml",
+    "crates/devtools/archcheck/Cargo.toml"
   ],
   "packages": [
     {
@@ -34,6 +35,32 @@
       "expected_tree_sha256": "e2c4a68d41a052fed8387406f2a627a9cdb695050fc4728ef6a257b4d1ca6176",
       "applies_to": [
         "Cargo.toml"
+      ]
+    },
+    {
+      "name": "ra_ap_cfg",
+      "version": "0.0.369",
+      "revision": 1,
+      "archive_sha256": "80343e1aca09b9b398acc2d95bdaa4a58d04e1daa50cf991a173784552df60d8",
+      "patches": [
+        "third-party/patches/ra_ap_cfg-0.0.369/ra_ap_cfg-raw-ident.patch"
+      ],
+      "expected_tree_sha256": "9212c9cf1589a10b451142aadd1d2bc59e6df4bff3c5dbb2d2369faa2b6db313",
+      "applies_to": [
+        "crates/devtools/archcheck/Cargo.toml"
+      ]
+    },
+    {
+      "name": "ra_ap_parser",
+      "version": "0.0.369",
+      "revision": 1,
+      "archive_sha256": "271dabf3ea42f3c25fc472f365788b1f227fd718b32ca5c98056048a6b272a18",
+      "patches": [
+        "third-party/patches/ra_ap_parser-0.0.369/ra_ap_parser-raw-cfg-attr.patch"
+      ],
+      "expected_tree_sha256": "117fc2bb40c00fce96593b629a3745a0fa5249fc6e8691fda720581f17ceb699",
+      "applies_to": [
+        "crates/devtools/archcheck/Cargo.toml"
       ]
     }
   ]

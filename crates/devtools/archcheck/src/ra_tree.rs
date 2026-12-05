@@ -1298,7 +1298,7 @@ fn escape_targets(text: &str, origin: &Path) -> Vec<PathBuf> {
     impl<'ast> syn::visit::Visit<'ast> for Visitor<'_> {
         fn visit_item_mod(&mut self, node: &'ast syn::ItemMod) {
             for attr in &node.attrs {
-                if attr.path().is_ident("path")
+                if crate::attr_path_is(attr.path(), "path")
                     && let syn::Meta::NameValue(named) = &attr.meta
                     && let syn::Expr::Lit(literal) = &named.value
                     && let syn::Lit::Str(value) = &literal.lit
@@ -1311,7 +1311,7 @@ fn escape_targets(text: &str, origin: &Path) -> Vec<PathBuf> {
                             .join(value.value()),
                     ));
                 }
-                if attr.path().is_ident("cfg_attr") {
+                if crate::attr_path_is(attr.path(), "cfg_attr") {
                     for literal in attr_strings(&attr.meta) {
                         self.out.push(crate::clean_path(
                             &self.origin.parent().unwrap_or(self.origin).join(literal),
@@ -1323,7 +1323,7 @@ fn escape_targets(text: &str, origin: &Path) -> Vec<PathBuf> {
         }
 
         fn visit_macro(&mut self, node: &'ast syn::Macro) {
-            if node.path.is_ident("include")
+            if crate::attr_path_is(&node.path, "include")
                 && let Ok(literal) = node.parse_body::<syn::LitStr>()
             {
                 self.out.push(crate::clean_path(

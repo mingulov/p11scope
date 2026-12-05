@@ -42,3 +42,12 @@ ra_ap_paths = "=0.0.369"
 ra_ap_project_model = "=0.0.369"
 ra_ap_span = "=0.0.369"
 ra_ap_syntax = "=0.0.369"
+
+# rustc-fidelity patches (v073-archcheck-ra fix3): raw identifiers in
+# cfg predicates and cfg attribute paths evaluate exactly as rustc
+# does (see third-party/README.md and the crate README). Prepared
+# trees come from scripts/prepare-dependencies.py, which
+# ./scripts/cargo.sh runs before every cargo invocation.
+[patch.crates-io]
+ra_ap_cfg = { path = "../../../third-party/src/ra_ap_cfg-0.0.369-p1" }
+ra_ap_parser = { path = "../../../third-party/src/ra_ap_parser-0.0.369-p1" }

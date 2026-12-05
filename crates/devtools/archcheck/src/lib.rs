@@ -26,6 +26,7 @@ pub mod api;
 pub mod census;
 pub mod excerpt;
 pub mod expansion;
+pub mod scope_vis;
 pub mod layers;
 pub mod moves;
 pub mod ra_cfg;
@@ -34,8 +35,6 @@ pub mod sites;
 
 use std::fmt;
 use std::path::{Path, PathBuf};
-
-use syn::spanned::Spanned;
 
 /// Every failure of this crate. All variants carry the file or query that
 /// failed so a CI log names the site without a rerun.
@@ -106,10 +105,29 @@ pub enum RefusalKind {
     /// (malformed where rustc would error): listing or comparing it
     /// would invent or hide inventory.
     InvalidCfg,
-    /// Macro-generated import bindings that contradict each other on
-    /// visibility: no single visibility can be attributed, so the
-    /// name refuses instead of listing or hiding.
+    /// Import bindings for one name in one namespace that contradict
+    /// each other (rustc E0252: same leaf bound twice explicitly,
+    /// whatever the targets or visibilities): no single binding can
+    /// be attributed, so the name refuses instead of listing or
+    /// hiding.
     ContradictedImportVisibility,
+    /// A named import rust-analyzer cannot resolve (rustc E0432):
+    /// listing it would invent API, skipping it would hide a broken
+    /// re-export.
+    UnresolvedImport,
+    /// A function-like macro call rust-analyzer cannot resolve or
+    /// expand (unknown macro, no matching arm): its generated items
+    /// are unprovable. Attribute/derive macros are outside the
+    /// loader's expansion boundary and never raise this.
+    UnresolvedMacro,
+    /// An explicit `pub` re-export in a public scope whose target is
+    /// less visible (rustc E0364): publishing it would leak privacy,
+    /// hiding it would accept invalid code silently.
+    InvalidReexport,
+    /// The inventory reconciliation failed: visited scope entries do
+    /// not equal emitted plus refused plus proven-skipped rows.
+    /// Always a tool bug, never user input; refusing is the floor.
+    UnreconciledInventory,
     /// Test-oracle-only open kind: the old hand-written resolver kept
     /// under `tests/oracle/` refuses shapes the shipped code answers.
     /// Production code must use a named variant.
@@ -131,6 +149,10 @@ impl fmt::Display for RefusalKind {
             RefusalKind::ContradictedImportVisibility => {
                 write!(f, "contradicted import visibility")
             }
+            RefusalKind::UnresolvedImport => write!(f, "unresolved import"),
+            RefusalKind::UnresolvedMacro => write!(f, "unresolved macro call"),
+            RefusalKind::InvalidReexport => write!(f, "invalid re-export"),
+            RefusalKind::UnreconciledInventory => write!(f, "unreconciled inventory"),
             RefusalKind::Oracle(kind) => write!(f, "{kind}"),
         }
     }
@@ -244,9 +266,18 @@ pub fn unescape_raw(name: &str) -> &str {
     name.strip_prefix("r#").unwrap_or(name)
 }
 
+/// True when `path` is exactly the single-segment attribute `name`,
+/// spelling aside: `cfg` and `r#cfg` both match `"cfg"` (rustc
+/// honors raw attribute paths). Qualified paths never match.
+pub fn attr_path_is(path: &syn::Path, name: &str) -> bool {
+    path.get_ident()
+        .is_some_and(|ident| unescape_raw(&ident.to_string()) == name)
+}
+
 /// Canonical token sequence of `tokens`, for guard comparisons.
 ///
-/// Each token becomes one `\x1f`-separated part: idents by text, literals
+/// Each token becomes one `\x1f`-separated part: idents by unescaped text
+/// (`r#foo` and `foo` name the same item, matching rustc), literals
 /// byte-for-byte (whitespace inside a literal is significant), punctuation
 /// by character and joint/alone spacing (so `::` differs from `: :`),
 /// groups by delimiter with their contents recursed. Inter-token whitespace
@@ -277,7 +308,9 @@ fn canon_stream(tokens: &proc_macro2::TokenStream, out: &mut Vec<String>) {
                 canon_stream(&group.stream(), out);
                 out.push("g>".to_owned());
             }
-            proc_macro2::TokenTree::Ident(ident) => out.push(format!("i:{ident}")),
+            proc_macro2::TokenTree::Ident(ident) => {
+                out.push(format!("i:{}", unescape_raw(&ident.to_string())));
+            }
             proc_macro2::TokenTree::Punct(punct) => {
                 let spacing = match punct.spacing() {
                     proc_macro2::Spacing::Alone => "a",
@@ -349,17 +382,6 @@ pub fn clean_path(path: &Path) -> PathBuf {
         }
     }
     out
-}
-
-/// Line of the first `cfg`/`cfg_attr` attribute (a refused
-/// predicate), else `fallback`. The fallback is unreachable:
-/// refusal needs a malformed `cfg`/`cfg_attr`, which is always
-/// found.
-pub fn cfg_pred_line(attrs: &[syn::Attribute], fallback: usize) -> usize {
-    attrs
-        .iter()
-        .find(|attr| attr.path().is_ident("cfg") || attr.path().is_ident("cfg_attr"))
-        .map_or(fallback, |attr| attr.span().start().line)
 }
 
 /// Module path of `file` relative to `src_root`, using `::` separators.

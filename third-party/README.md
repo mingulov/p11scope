@@ -128,3 +128,50 @@ backport: the `multi` flag plus the `uprobe.multi`, `uprobe.multi.s`,
 When replacing this copy with an upstream release, verify both production
 corrections and the same reader regressions before removing the patch. Do not
 edit the shared Cargo registry cache.
+
+## rust-analyzer cfg crates 0.0.369 (archcheck devtool only)
+
+`src/ra_ap_cfg-0.0.369-p1/` and `src/ra_ap_parser-0.0.369-p1/` are
+reconstructed from the published rust-analyzer 0.0.369 packages and
+one patch each, then selected by the archcheck tool workspace's own
+`[patch.crates-io]` while the dependencies remain `=0.0.369`. The
+product workspaces do not resolve these packages and are unaffected.
+Their original MIT and Apache-2.0 license files, upstream
+attribution, and registry dependency declarations are retained.
+
+Published inputs:
+
+- Archives: <https://static.crates.io/crates/ra_ap_cfg/ra_ap_cfg-0.0.369.crate>
+  and <https://static.crates.io/crates/ra_ap_parser/ra_ap_parser-0.0.369.crate>
+- SHA-256: `80343e1aca09b9b398acc2d95bdaa4a58d04e1daa50cf991a173784552df60d8`
+  (`ra_ap_cfg`) and
+  `271dabf3ea42f3c25fc472f365788b1f227fd718b32ca5c98056048a6b272a18`
+  (`ra_ap_parser`)
+- Upstream revision recorded in both `.cargo_vcs_info.json` files:
+  `54bb01f6367c1a97950a18ab93190e38db17ee3e`
+  (`crates/cfg` and `crates/parser`)
+- Original packages: 8 regular files, 57,160 uncompressed bytes
+  (`ra_ap_cfg`); 1,159 regular files, 1,240,981 uncompressed bytes
+  (`ra_ap_parser`, mostly parser test data)
+
+The local rustc-fidelity corrections make cfg evaluation match the
+compiler for raw identifiers (rust-analyzer issue class: `r#unix`
+evaluated as an unknown flag instead of `unix`):
+
+1. `ra_ap_cfg`: `CfgExpr::parse_from_ast` unescapes the `r#` marker
+   on predicate names, keys, and `all`/`any`/`not` combinators
+   before interning or matching. The token-tree path already splits
+   the marker into `IdentKind` and needs no change.
+2. `ra_ap_parser`: `SyntaxKind::from_contextual_keyword` additionally
+   maps `r#cfg` to `CFG_KW` and `r#cfg_attr` to `CFG_ATTR_KW`, so
+   raw cfg attribute spellings parse as cfg attributes exactly as
+   rustc honors them. No other `r#` form maps: raw identifiers are
+   never keywords elsewhere, and these two token kinds are consumed
+   only by the cfg attribute grammars.
+
+When replacing these copies with an upstream release, re-run the
+archcheck compiler oracle (`tests/rustc_oracle.rs`, in particular
+the `ox_rawcfg_*`, `ox_rawfeature`, and `ox_raw_attr_cfg` cases):
+if upstream evaluates raw cfg identifiers correctly, drop the
+patches; otherwise carry them forward. Do not edit the shared Cargo
+registry cache.

@@ -766,7 +766,7 @@ fn descend_stack<'a>(
             if let syn::Item::Mod(candidate) = item
                 && candidate.ident == frame.as_str()
                 && let Some((_, content)) = &candidate.content
-                && crate::ra_cfg::cfg_live(&candidate.attrs, candidate.span().start().line, cfg)?
+                && crate::ra_cfg::cfg_live(&candidate.attrs, cfg)?
             {
                 descended = Some(content.as_slice());
                 break;
@@ -796,7 +796,7 @@ fn find_mod_decl(
         if let syn::Item::Mod(candidate) = item
             && candidate.content.is_none()
             && candidate.ident == leaf
-            && crate::ra_cfg::cfg_live(&candidate.attrs, candidate.span().start().line, cfg)?
+            && crate::ra_cfg::cfg_live(&candidate.attrs, cfg)?
         {
             return Ok(Some(candidate.span().start().line));
         }
@@ -820,7 +820,7 @@ fn find_mod_line(
         if let syn::Item::Mod(candidate) = item
             && candidate.content.is_some()
             && candidate.ident == leaf
-            && crate::ra_cfg::cfg_live(&candidate.attrs, candidate.span().start().line, cfg)?
+            && crate::ra_cfg::cfg_live(&candidate.attrs, cfg)?
         {
             return Ok(Some(candidate.span().start().line));
         }
@@ -933,7 +933,7 @@ fn find_item_line(
     };
     for item in items {
         if let Some((item_kind, item_name, attrs, line)) = item_kind_name(item) {
-            if item_kind == kind && item_name == name && crate::ra_cfg::cfg_live(attrs, line, cfg)?
+            if item_kind == kind && item_name == name && crate::ra_cfg::cfg_live(attrs, cfg)?
             {
                 return Ok(Some(line));
             }
@@ -948,11 +948,7 @@ fn find_item_line(
             syn::Item::Impl(candidate) => {
                 if matches!(kind, "method" | "assoc-const" | "assoc-type")
                     && owner.is_some_and(|want| syn_simple_name(&candidate.self_ty) == want)
-                    && crate::ra_cfg::cfg_live(
-                        &candidate.attrs,
-                        candidate.span().start().line,
-                        cfg,
-                    )?
+                    && crate::ra_cfg::cfg_live(&candidate.attrs, cfg)?
                     && let Some(line) = find_assoc_line(&candidate.items, kind, name, cfg)?
                 {
                     return Ok(Some(line));
@@ -961,11 +957,7 @@ fn find_item_line(
             syn::Item::Trait(candidate) => {
                 if kind == "trait-method"
                     && owner.is_some_and(|want| candidate.ident == want)
-                    && crate::ra_cfg::cfg_live(
-                        &candidate.attrs,
-                        candidate.span().start().line,
-                        cfg,
-                    )?
+                    && crate::ra_cfg::cfg_live(&candidate.attrs, cfg)?
                     && let Some(line) = find_trait_method_line(&candidate.items, name, cfg)?
                 {
                     return Ok(Some(line));
@@ -992,7 +984,7 @@ fn find_assoc_line(
         if item_kind != kind || item_name != name {
             continue;
         }
-        if crate::ra_cfg::cfg_live(attrs, line, cfg)? {
+        if crate::ra_cfg::cfg_live(attrs, cfg)? {
             return Ok(Some(line));
         }
     }
@@ -1009,7 +1001,7 @@ fn find_trait_method_line(
     for item in items {
         if let syn::TraitItem::Fn(candidate) = item
             && candidate.sig.ident == name
-            && crate::ra_cfg::cfg_live(&candidate.attrs, candidate.span().start().line, cfg)?
+            && crate::ra_cfg::cfg_live(&candidate.attrs, cfg)?
         {
             return Ok(Some(candidate.span().start().line));
         }
@@ -1358,9 +1350,10 @@ impl SidePass<'_, '_> {
     /// Whether a textual item is compiled under the loaded
     /// configuration. Inactive items are skipped (never inventoried);
     /// a predicate that cannot be proved records a typed refusal
-    /// for the driver (visitors cannot fail, `line` anchors it).
-    fn item_live(&mut self, attrs: &[syn::Attribute], line: usize) -> bool {
-        match crate::ra_cfg::cfg_live(attrs, line, self.lister.loaded.inventory.cfg_options()) {
+    /// for the driver (visitors cannot fail; the traced predicate
+    /// line anchors it).
+    fn item_live(&mut self, attrs: &[syn::Attribute]) -> bool {
+        match crate::ra_cfg::cfg_live(attrs, self.lister.loaded.inventory.cfg_options()) {
             Ok(active) => active,
             Err(predicate) => {
                 if self.refused.is_none() {
@@ -1741,7 +1734,7 @@ impl<'ast> Visit<'ast> for SidePass<'_, '_> {
     fn visit_item_use(&mut self, node: &'ast syn::ItemUse) {
         // cfg-dead imports are not compiled: never inventoried, and
         // an unprovable predicate refuses the whole listing.
-        if !self.item_live(&node.attrs, node.span().start().line) {
+        if !self.item_live(&node.attrs) {
             return;
         }
         // Uses in private modules are invisible under every path and
@@ -1801,7 +1794,7 @@ impl<'ast> Visit<'ast> for SidePass<'_, '_> {
     }
 
     fn visit_item_trait_alias(&mut self, node: &'ast syn::ItemTraitAlias) {
-        if !self.item_live(&node.attrs, node.span().start().line) {
+        if !self.item_live(&node.attrs) {
             return;
         }
         if is_public(&node.vis) && self.lister.public_paths.contains(&self.stack_path()) {
@@ -1820,7 +1813,7 @@ impl<'ast> Visit<'ast> for SidePass<'_, '_> {
     }
 
     fn visit_item_macro(&mut self, node: &'ast syn::ItemMacro) {
-        if !self.item_live(&node.attrs, node.span().start().line) {
+        if !self.item_live(&node.attrs) {
             return;
         }
         // Only `#[macro_export]` macros escape their module, and they
@@ -1828,7 +1821,7 @@ impl<'ast> Visit<'ast> for SidePass<'_, '_> {
         let exported = node
             .attrs
             .iter()
-            .any(|attr| attr.path().is_ident("macro_export"));
+            .any(|attr| crate::attr_path_is(attr.path(), "macro_export"));
         if exported {
             let name = node
                 .ident
@@ -1848,7 +1841,7 @@ impl<'ast> Visit<'ast> for SidePass<'_, '_> {
     }
 
     fn visit_item_extern_crate(&mut self, node: &'ast syn::ItemExternCrate) {
-        if !self.item_live(&node.attrs, node.span().start().line) {
+        if !self.item_live(&node.attrs) {
             return;
         }
         if is_public(&node.vis) && self.lister.public_paths.contains(&self.stack_path()) {

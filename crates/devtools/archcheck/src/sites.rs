@@ -441,7 +441,7 @@ impl<'ast> Visit<'ast> for AllowVisitor<'_> {
     }
 
     fn visit_attribute(&mut self, node: &'ast syn::Attribute) {
-        if node.path().is_ident("allow")
+        if crate::attr_path_is(node.path(), "allow")
             && let Ok(metas) = node.parse_args_with(
                 syn::punctuated::Punctuated::<syn::Meta, syn::token::Comma>::parse_terminated,
             )

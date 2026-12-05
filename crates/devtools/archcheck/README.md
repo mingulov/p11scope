@@ -33,6 +33,21 @@ without the attachment any struct-literal body panics), `ra_ap_ide_db`,
 `ra_ap_syntax` (all `=0.0.369`), plus `triomphe =0.1.17`
 (the same version RA uses, for crate-graph construction).
 
+Two of those crates carry local rustc-fidelity corrections via the
+tool workspace's own `[patch.crates-io]` (reconstructed by
+`scripts/prepare-dependencies.py` from `third-party/sources.json`;
+the product workspaces do not resolve these packages): `ra_ap_cfg`
+unescapes the `r#` marker on cfg predicate names, keys, and
+`all`/`any`/`not` combinators before interning or matching, and
+`ra_ap_parser` recognizes the raw `r#cfg`/`r#cfg_attr` attribute
+spellings that rustc honors. Without them rust-analyzer 0.0.369
+evaluates `#[cfg(r#unix)]` as an unknown (false) flag and ignores
+`#[r#cfg]` attributes entirely, so raw-identifier cfg would silently
+disagree with the compiler. The compiler oracle
+(`tests/rustc_oracle.rs`, `ox_rawcfg_*`/`ox_rawfeature`/`ox_raw_attr_cfg`)
+pins the corrected behavior; drop the patches when an upstream
+release evaluates raw cfg identifiers correctly.
+
 Two published-set gaps shaped the loader (both are deliberate,
 documented designs, not workarounds):
 

@@ -1101,10 +1101,12 @@ def run_judge_case(cell, release):
         fake_uname.write_text('#!/bin/sh\necho "$FAKE_RELEASE"\n')
         fake_uname.chmod(0o755)
         args_file = tmp / "argv.txt"
-        funcs = extract_functions("result", "emit_judged", "judge")
+        funcs = extract_functions("result", "emit_judged", "judge",
+                                  "clear_typed_sidecar")
         script = (funcs + "\n"
                   f'export ORACLE="{stub}" STUB_ARGS="{args_file}"\n'
                   f'export PATH="{bindir}:$PATH" FAKE_RELEASE="{release}"\n'
+                  'export RUN_ID="test-run"\n'
                   f'judge report.json ledger.wl receipt.json "{cell}"; echo JUDGE_RC=$?\n')
         proc = subprocess.run(["bash", "-u", "-c", script],
                               capture_output=True, text=True, timeout=10,
@@ -1352,7 +1354,7 @@ BOGUS_PID = "2147483647"
 def run_counter_shell(body, *, cwd):
     """Run body with the qualifier's counter-refusal code extracted."""
     funcs = extract_functions("result", "counter_refused",
-                              "counter_build_supported")
+                              "counter_build_supported", "clear_typed_sidecar")
     const = subprocess.run(
         ["grep", "-E", "^COUNTER_(BUILD_REFUSAL|BOGUS_PID)=", str(QUAL)],
         capture_output=True, text=True, timeout=5)
@@ -1474,6 +1476,26 @@ class CounterRefusalTests(unittest.TestCase):
             self.assertIn("SMALL build", row["detail"])
             self.assertNotIn("0.7.x", row["detail"])
             self.assertFalse(out.exists())
+
+    def test_refused_cell_deletes_a_stale_sidecar_first(self):
+        # The refusal path never runs the oracle: a leftover sidecar
+        # from a reused output directory must be deleted before the
+        # row is emitted, never trusted beside it.
+        with tempfile.TemporaryDirectory() as raw:
+            tmp = Path(raw)
+            fake = tmp / "observer-wide"
+            write_fake_observer(fake, "", f"p11scope: {REFUSAL}\n", 1)
+            out = tmp / "counter-counts-pid.json"
+            stale = tmp / "counter-counts-pid.typed-failure.json"
+            stale.write_text('{"cell": "counter-counts-pid", '
+                             '"branch": "ambient_burst_exact_counts"}\n')
+            body = (f"P={fake} "
+                    "counter_refused counter-counts-pid profile "
+                    "--mode metrics --counter-mode counts --pid 999 "
+                    f"--duration 12 -o {out}")
+            proc = run_counter_shell(body, cwd=tmp)
+            self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+            self.assertFalse(stale.exists(), "stale sidecar survives refusal")
 
     def test_refused_cell_fails_a_full_style_error(self):
         with tempfile.TemporaryDirectory() as raw:

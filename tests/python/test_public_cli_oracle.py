@@ -3916,9 +3916,9 @@ class KI47BurstTests(unittest.TestCase):
 
     def test_full_judge_reports_known_failing_with_sidecar(self):
         # End-to-end: the exact burst through judge() raises KnownFailing
-        # (never PASS), and main() writes the typed sidecar with
-        # qualification expected-failure. A lossy twin stays FAIL with
-        # no sidecar.
+        # (never PASS), and main() writes the run-bound typed sidecar
+        # with qualification expected-failure. A lossy twin stays FAIL
+        # with no sidecar.
         oracle = self.oracle()
         report, ledger, receipt = inputs(metrics=True, system=True)
         receipt["cell"] = "counter-counts-system"
@@ -3963,20 +3963,70 @@ class KI47BurstTests(unittest.TestCase):
                 [sys.executable, "-I", str(ORACLE),
                  "--report", str(tmp / "report"), "--ledger", str(tmp / "ledger"),
                  "--receipt", str(tmp / "receipt"), "--cell", "counter-counts-system",
-                 "--known-failing-sidecar", str(sidecar)],
+                 "--known-failing-sidecar", str(sidecar), "--run-id", "run-1"],
                 capture_output=True, text=True, timeout=5)
             self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
             result = json.loads(proc.stdout)
             self.assertFalse(result["pass"])
             self.assertEqual(result["qualification"], "expected-failure")
+            self.assertEqual(result["run_id"], "run-1")
             self.assertIn("KNOWN-FAILING (KI-47)", result["detail"])
             self.assertEqual(json.loads(sidecar.read_text(encoding="utf-8")),
-                             {"branch": "ambient_burst_exact_counts",
-                              "cell": "counter-counts-system"})
+                             {"cell": "counter-counts-system", "run_id": "run-1",
+                              "signature": {"branch": "ambient_burst_exact_counts",
+                                            "cell": "counter-counts-system"}})
             # A lossy twin stays FAIL with no sidecar.
             evidence["event_loss"] = 1
             (tmp / "report").write_text(json.dumps(report), encoding="utf-8")
             sidecar.unlink()
+            proc = subprocess.run(
+                [sys.executable, "-I", str(ORACLE),
+                 "--report", str(tmp / "report"), "--ledger", str(tmp / "ledger"),
+                 "--receipt", str(tmp / "receipt"), "--cell", "counter-counts-system",
+                 "--known-failing-sidecar", str(sidecar), "--run-id", "run-1"],
+                capture_output=True, text=True, timeout=5)
+            self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
+            result = json.loads(proc.stdout)
+            self.assertFalse(result["pass"])
+            self.assertEqual(result["qualification"], "failed")
+            self.assertFalse(sidecar.exists())
+
+    def test_sidecar_without_a_run_id_is_refused(self):
+        # A sidecar request without --run-id writes no unbound record:
+        # the row stays failed and names the missing binding.
+        oracle = self.oracle()
+        report, ledger, receipt = inputs(metrics=True, system=True)
+        receipt["cell"] = "counter-counts-system"
+        row = dict(oracle["METRICS_SHORT_LIVED_SKIP"])
+        evidence = report["evidence"]
+        evidence.update(
+            completeness="PARTIAL", verdict_detail="concrete_gap",
+            skipped=[row], modules_skipped=[],
+            pid_descendant_gaps=9, pid_descendant_gaps_admitted=0,
+            coverage_retired_slots=0, multi_rebuild_gaps=0,
+            drain_proven=True,
+            stop_quiescence={"state": "proven", "post_q_events": False,
+                             "post_q_discovery": False},
+            ring_accounting={"discovery": {"produced": 19, "consumed": 19, "dropped": 0,
+                                           "still_queued": 0, "unexplained": 0}},
+            scheduling={"terminal_drain_truncated": False, "sink_dropped_bytes": 0,
+                        "capture_event_loss": 0, "capture_discovery_loss": 0,
+                        "detach_event_loss": 0, "detach_discovery_loss": 0},
+        )
+        evidence["gap_classes"]["observation"] = {"status": "lossy",
+                                                 "causes": ["skipped", "pid_descendant_gaps"]}
+        for key in oracle["LOSS_COUNTERS"]:
+            evidence[key] = 0
+        evidence["counter_collection"] = {"mode": "counts", "generation": 1,
+                                          "status": "fresh", "discontinuity": False,
+                                          "failure": None,
+                                          "health": {"saturated": False, "contended": False}}
+        with tempfile.TemporaryDirectory() as raw:
+            tmp = Path(raw)
+            (tmp / "report").write_text(json.dumps(report), encoding="utf-8")
+            (tmp / "ledger").write_text("\n".join(ledger) + "\n", encoding="utf-8")
+            (tmp / "receipt").write_text(json.dumps(receipt), encoding="utf-8")
+            sidecar = tmp / "counter-counts-system.typed-failure.json"
             proc = subprocess.run(
                 [sys.executable, "-I", str(ORACLE),
                  "--report", str(tmp / "report"), "--ledger", str(tmp / "ledger"),
@@ -3987,6 +4037,7 @@ class KI47BurstTests(unittest.TestCase):
             result = json.loads(proc.stdout)
             self.assertFalse(result["pass"])
             self.assertEqual(result["qualification"], "failed")
+            self.assertIn("needs --run-id", result["detail"])
             self.assertFalse(sidecar.exists())
 
 

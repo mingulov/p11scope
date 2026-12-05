@@ -52,12 +52,19 @@ def run_checker(rows, *extra):
         return result
 
 
-def row(cell, passed, qualification="qualified", detail="ok", proof=None):
+def row(cell, passed, qualification="qualified", detail="ok", proof=None, run_id=None):
     row = {"cell": cell, "pass": passed,
            "qualification": qualification, "detail": detail}
     if proof is not None:
         row["proof"] = proof
+    if run_id is not None:
+        row["run_id"] = run_id
     return row
+
+
+def envelope(cell, run_id, signature):
+    return json.dumps({"cell": cell, "run_id": run_id,
+                       "signature": signature}) + "\n"
 
 
 def edge_proof(total=64017, callers=1):
@@ -549,7 +556,8 @@ class PublicCliHostWrapperTests(unittest.TestCase):
         self.assertIn('"$rc" -eq 2', self.text)
 
 
-def run_typed_checker(rows, *selection_args, sidecars=None):
+def run_typed_checker(rows, *selection_args, sidecars=None,
+                        runner="cell:scripts/qualify-public-cli.sh", host="github"):
     with tempfile.TemporaryDirectory() as tmp:
         temp = Path(tmp)
         path = temp / "results.jsonl"
@@ -562,8 +570,8 @@ def run_typed_checker(rows, *selection_args, sidecars=None):
         result = subprocess.run(
             [sys.executable, "-I", str(CHECKER), str(path), *selection_args,
              "--known-failing-results", str(output),
-             "--known-failing-runner", "cell:scripts/qualify-public-cli.sh",
-             "--known-failing-host", "github"],
+             "--known-failing-runner", runner,
+             "--known-failing-host", host],
             capture_output=True, text=True, timeout=30)
         document = json.loads(output.read_text()) if output.exists() else None
         return result, document
@@ -680,16 +688,16 @@ class TypedCellResultsTests(unittest.TestCase):
     def test_failed_cell_can_carry_exact_typed_branch_sidecar(self):
         signature = {"cell": "a", "branch": "sign_not_attributed", "oracle": "public-cli"}
         result, document = run_typed_checker(
-            [row("a", False)], "--require", "a",
-            sidecars={"a": json.dumps(signature) + "\n"})
+            [row("a", False, run_id="run-1")], "--require", "a",
+            sidecars={"a": envelope("a", "run-1", signature)})
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("failing test not listed: a", result.stderr)
         self.assertEqual(document["results"][0]["signature"], signature)
 
     def test_invalid_cell_typed_branch_sidecar_fails_closed(self):
         result, _document = run_typed_checker(
-            [row("a", False)], "--require", "a",
-            sidecars={"a": '{"branch":"raw prose with spaces"}\n'})
+            [row("a", False, run_id="run-1")], "--require", "a",
+            sidecars={"a": envelope("a", "run-1", {"branch": "raw prose with spaces"})})
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("not a typed signature", result.stderr)
 
@@ -705,6 +713,17 @@ class TypedCellResultsTests(unittest.TestCase):
             with self.subTest(content=content):
                 result, _document = run_typed_checker(
                     [row("a", False)], "--require", "a", sidecars={"a": content})
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("not a run-bound record", result.stderr)
+                self.assertNotIn("Traceback", result.stderr)
+
+    def test_null_and_scalar_inner_signatures_are_rejected_typed(self):
+        for inner in ("null", '"s"', "true"):
+            content = ('{"cell": "a", "run_id": "run-1", "signature": %s}\n' % inner)
+            with self.subTest(content=content):
+                result, _document = run_typed_checker(
+                    [row("a", False, run_id="run-1")], "--require", "a",
+                    sidecars={"a": content})
                 self.assertNotEqual(result.returncode, 0)
                 self.assertIn("not a typed signature", result.stderr)
                 self.assertNotIn("Traceback", result.stderr)
@@ -921,8 +940,8 @@ class TypedCellResultsTests(unittest.TestCase):
 
     def test_passing_cell_with_failure_sidecar_is_a_protocol_violation(self):
         result, _document = run_typed_checker(
-            [row("a", True)], "--require", "a",
-            sidecars={"a": '{"cell":"a","branch":"sign_not_attributed"}\n'})
+            [row("a", True, run_id="run-1")], "--require", "a",
+            sidecars={"a": envelope("a", "run-1", {"cell": "a", "branch": "sign_not_attributed"})})
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("passing cell a carries a typed failure record", result.stderr)
 
@@ -930,6 +949,141 @@ class TypedCellResultsTests(unittest.TestCase):
         result, _document = run_typed_checker([row("a", True)])
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("typed selection is empty", result.stderr)
+
+
+class StaleSidecarTests(unittest.TestCase):
+    """A stale *.typed-failure.json never authenticates another run's row.
+
+    The envelope binds the record to its cell and run id; the checker
+    accepts it only when both equal the result row's. Otherwise the row
+    stays failed, however exact the inner signature is.
+    """
+
+    KI47 = {"cell": "counter-counts-system",
+            "branch": "ambient_burst_exact_counts"}
+    REFUSAL = ("counter modes unavailable in this SMALL build "
+               "(the build omits counter objects)")
+
+    def test_stale_exact_sidecar_on_a_counter_refusal_stays_failed(self):
+        # A counters-enabled run left an exact KI-47 sidecar and the
+        # same directory is reused for a SMALL build whose refusal row
+        # never ran the oracle: the row stays failed.
+        stale_records = (
+            json.dumps(dict(self.KI47)) + "\n",
+            envelope("counter-counts-system", "previous-run", dict(self.KI47)),
+        )
+        for stale in stale_records:
+            with self.subTest(stale=stale[:60]):
+                result, _document = run_typed_checker(
+                    [row("counter-counts-system", False, "expected-failure",
+                         self.REFUSAL)],
+                    "--intermittent-failure",
+                    "counter-counts-system=task/v072-c16",
+                    sidecars={"counter-counts-system": stale})
+                self.assertNotEqual(result.returncode, 0, result.stdout)
+                self.assertIn("typed failure record for counter-counts-system",
+                              result.stderr)
+
+    def test_mismatched_run_id_stays_failed(self):
+        result, _document = run_typed_checker(
+            [row("counter-counts-system", False, "expected-failure", "burst",
+                 run_id="run-2")],
+            "--intermittent-failure", "counter-counts-system=task/v072-c16",
+            sidecars={"counter-counts-system": envelope(
+                "counter-counts-system", "run-1", dict(self.KI47))})
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertIn("is not bound to this run", result.stderr)
+
+    def test_mismatched_cell_stays_failed(self):
+        result, _document = run_typed_checker(
+            [row("counter-counts-system", False, "expected-failure", "burst",
+                 run_id="run-1")],
+            "--intermittent-failure", "counter-counts-system=task/v072-c16",
+            sidecars={"counter-counts-system": envelope(
+                "counter-timestamps-system", "run-1", dict(self.KI47))})
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertIn("typed failure record for counter-counts-system",
+                      result.stderr)
+
+    def test_fresh_matching_sidecar_is_known_failing(self):
+        for host in ("github", "vng"):
+            with self.subTest(host=host):
+                result, document = run_typed_checker(
+                    [row("counter-counts-system", False, "expected-failure",
+                         "burst", run_id="run-1")],
+                    "--intermittent-failure",
+                    "counter-counts-system=task/v072-c16",
+                    sidecars={"counter-counts-system": envelope(
+                        "counter-counts-system", "run-1", dict(self.KI47))},
+                    host=host)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(document["results"][0]["signature"], self.KI47)
+
+
+class SelectionScopeTests(unittest.TestCase):
+    """A job judges exactly the cells it selects.
+
+    The ia32 job selects only its two cells while the committed ledger
+    lists the four KI-47 rows for the same runner and host: those rows
+    are out of scope there instead of failures.
+    """
+
+    def test_ia32_subset_passes_without_ki47_results(self):
+        result, document = run_typed_checker(
+            [row("profile-pid-ia32", True, "owned-provider-counts",
+                 "counts match"),
+             row("run-ia32", True, "owned-provider-counts", "counts match")],
+            "--require", "profile-pid-ia32", "--require", "run-ia32")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue(document["complete"])
+
+    def test_unselected_ki47_cells_are_out_of_scope_on_both_hosts(self):
+        for host in ("github", "vng"):
+            with self.subTest(host=host):
+                result, _document = run_typed_checker(
+                    [row("system", True, "owned-provider-counts",
+                         "counts match")],
+                    "--require", "system", host=host)
+                self.assertEqual(result.returncode, 0, result.stderr)
+
+
+class WitnessKnownFailingTests(unittest.TestCase):
+    """KI-46 end to end: the exact Keep/withheld-proof shape is
+    known-failing through the witness runner; any other failure stays
+    failed."""
+
+    WITNESS_RUNNER = "cell:scripts/ci/run-witness-cli.sh"
+    WITNESS_CELL = "privileged_profile_pid_prearm_clean_exact_counts"
+
+    @classmethod
+    def ki46_signature(cls):
+        rows = json.loads(
+            (ROOT / "tests/known-failing.json").read_text(
+                encoding="utf-8"))["rows"]
+        for record in rows:
+            if record["test"] == cls.WITNESS_CELL:
+                return dict(record["signature"])
+        raise AssertionError("KI-46 row missing from the committed ledger")
+
+    def test_exact_shape_is_known_failing(self):
+        signature = self.ki46_signature()
+        result, document = run_typed_checker(
+            [row(self.WITNESS_CELL, False, "expected-failure",
+                 "typed witness_keep_proof_withheld", run_id="run-1")],
+            "--intermittent-failure", f"{self.WITNESS_CELL}=task/v072-c16",
+            sidecars={self.WITNESS_CELL: envelope(
+                self.WITNESS_CELL, "run-1", signature)},
+            runner=self.WITNESS_RUNNER)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(document["results"][0]["signature"], signature)
+
+    def test_other_failure_stays_failed(self):
+        result, _document = run_typed_checker(
+            [row(self.WITNESS_CELL, False, "failed", "rc=101 42ms: FAILED")],
+            "--intermittent-failure", f"{self.WITNESS_CELL}=task/v072-c16",
+            runner=self.WITNESS_RUNNER)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("failure signature mismatch", result.stderr)
 
 
 if __name__ == "__main__":

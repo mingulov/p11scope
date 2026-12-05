@@ -1532,7 +1532,7 @@ fn owner_admission_fresh_scope_after_expiry_separates_loss_episodes() {
     assert!(
         scene.coordinator.registry().gaps().iter().any(|gap| {
             gap.subject == "semantic admission refused"
-                && gap.reason == "provider_instance_unproven"
+                && gap.reason == "provider_instance_unproven:admission_validation"
         }),
         "owner refusal is reached only after the exact scope/custody guard passed"
     );
@@ -1698,7 +1698,7 @@ fn owner_admission_bound_scope_after_expiry_separates_loss_episodes() {
     assert!(
         scene.coordinator.registry().gaps().iter().any(|gap| {
             gap.subject == "semantic admission refused"
-                && gap.reason == "provider_instance_unproven"
+                && gap.reason == "provider_instance_unproven:admission_validation"
         }),
         "owner refusal is reached only after the exact scope/custody guard passed"
     );

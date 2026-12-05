@@ -65,10 +65,10 @@ env:
   CI_TOOL_LLVM_COV: 0.9.1
   CI_TOOL_AUDIT: 0.22.2
   CI_TOOL_DENY: 0.20.2
-# The hosted checks run as parallel jobs on one commit: lint, audit, tests,
-# the contracts shards, scripts, the scripts-suites shards and scripts-merge
-# (the former single checks-and-e2e job), plus the coverage shards and their
-# merged report. Each job repeats the same pinned
+# The hosted checks run as parallel jobs on one commit: the lint legs, audit,
+# tests, the contracts shards, scripts, the scripts-suites shards and
+# scripts-merge (the former single checks-and-e2e job), plus the coverage
+# shards and their merged report. Each job repeats the same pinned
 # setup: toolchains, apt packages, dependency reconstruction and the explicit
 # network fetch run fresh every time. Two things are cached, both keyed by the
 # runner image (ImageOS-ImageVersion), so an image update starts them cold:
@@ -104,7 +104,8 @@ jobs:
   # commit without a result: the matrix then runs here. Pull requests (which
   # test a merge commit) and default manual checks always run it; selected
   # delivery tasks opt out before the API query. Any API error runs checks.
-  # A covering run must itself have run lint,
+  # A covering run must itself have run scripts (the lint legs share no one
+  # name, so the whole scripts job is the checks-phase sentinel),
   # coverage-report and bpf-noninterference successfully.
   dedupe:
     runs-on: ubuntu-26.04
@@ -154,7 +155,7 @@ jobs:
                 active="$active $id"
               elif [ "$conclusion" = success ]; then
                 ran=$(gh api "$api/runs/$id/jobs?per_page=100" \
-                  --jq '[.jobs[] | select((.name == "lint" or .name == "coverage-report" or .name == "bpf-noninterference") and .conclusion == "success")] | unique_by(.name) | length') \
+                  --jq '[.jobs[] | select((.name == "scripts" or .name == "coverage-report" or .name == "bpf-noninterference") and .conclusion == "success")] | unique_by(.name) | length') \
                   || ran=0
                 if [ "$ran" = 3 ]; then
                   decide false "commit $GITHUB_SHA already passed the full check matrix in $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$id; this run skips it"
@@ -204,10 +205,19 @@ jobs:
   # Static gates: formatting, compilation (gnu plus the shipped musl and
   # P0 configurations), both clippy profiles, the diagnostic-object
   # inventory test, feature host-admission regressions and script lints.
+  # One matrix leg per gate configuration (v0.7.3 CI speed): every leg runs
+  # the same setup, then only its own gate steps (each gate step below
+  # carries its own matrix selector). The gate commands are inline and
+  # byte-identical to the serial job, so the exact-step pins hold.
   lint:
+    name: lint-${{ matrix.config }}
     needs: dedupe
     if: needs.dedupe.outputs.run == 'true'
     runs-on: ubuntu-26.04
+    strategy:
+      fail-fast: false
+      matrix:
+        config: [fmt, check, clippy, clippy-wide, check-musl, clippy-musl, check-p0, check-p0-musl, pins, regressions, shell]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -276,19 +286,27 @@ jobs:
           if [ "$fmt_rc" -ne 0 ]; then exit "$fmt_rc"; fi
           if grep -q '^Diff in ' "$RUNNER_TEMP/fmt-check.log"; then exit 1; fi
           if grep -q '^memory allocation of .* bytes failed$' "$RUNNER_TEMP/fmt-check.log"; then exit 1; fi
+        if: matrix.config == 'fmt'
       - run: cargo +"$(cat .release-rust-version)" check --locked --offline --workspace --all-targets
+        if: matrix.config == 'check'
       - run: cargo +"$(cat .release-rust-version)" clippy --locked --offline --workspace --all-targets -- -D warnings
+        if: matrix.config == 'clippy'
       # The wide Detailed profile changes the embedded BPF object and the slot
       # bound; lint it so a default-only change cannot break the other profile.
       - run: cargo +"$(cat .release-rust-version)" clippy --locked --offline -p p11scope --all-targets --features wide-detailed-2112 -- -D warnings
+        if: matrix.config == 'clippy-wide'
       # Every shipped configuration compiles on push: the static musl
       # observer plus the P0 feature set on both libcs. A musl-only break (a
       # libc wrapper with no musl binding) once landed and was found only by
       # a manual build.
       - run: cargo +"$(cat .release-rust-version)" check --locked --offline --workspace --all-targets --target x86_64-unknown-linux-musl
+        if: matrix.config == 'check-musl'
       - run: cargo +"$(cat .release-rust-version)" clippy --locked --offline --workspace --all-targets --target x86_64-unknown-linux-musl -- -D warnings
+        if: matrix.config == 'clippy-musl'
       - run: cargo +"$(cat .release-rust-version)" check --locked --offline --workspace --all-targets --no-default-features --features stub-object-attributes
+        if: matrix.config == 'check-p0'
       - run: cargo +"$(cat .release-rust-version)" check --locked --offline --workspace --all-targets --no-default-features --features stub-object-attributes --target x86_64-unknown-linux-musl
+        if: matrix.config == 'check-p0-musl'
       # libtest exits 0 when a filter matches nothing, so this step proves a test
       # actually ran rather than trusting the source to keep naming one. A rename,
       # an #[ignore], a #[cfg] that excludes it, or a deleted #[test] all empty the
@@ -298,6 +316,7 @@ jobs:
           set -o pipefail
           cargo +"$(cat .release-rust-version)" test --locked --offline --features unsafe-unvalidated-metadata --test artifact_contracts -- --exact --nocapture frozen_policy_inventory_matches_embedded_object | tee "$RUNNER_TEMP/diagnostic-inventory.log"
           grep -q "^test result: ok. 1 passed" "$RUNNER_TEMP/diagnostic-inventory.log"
+        if: matrix.config == 'pins'
       # Run the EXEC-ticket pin on the P0 feature set so the stamp boundary
       # stays pinned in CI on a build with counter objects (the wide-default
       # leg stays red until wide-counters restores them). Same proven-pass
@@ -307,6 +326,7 @@ jobs:
           set -o pipefail
           cargo +"$(cat .release-rust-version)" test --locked --offline -p p11scope --no-default-features --features stub-object-attributes --test exec_task_continuity -- --exact --nocapture exec_ticket_absent_from_counter_flavors | tee "$RUNNER_TEMP/exec-ticket-p0.log"
           grep -q "^test result: ok. 1 passed" "$RUNNER_TEMP/exec-ticket-p0.log"
+        if: matrix.config == 'pins'
       # Run the P0 shape pins on the P0 feature set so the info-pair
       # omission (exact 12-program list, absent INFO maps) stays
       # pinned in CI, not just compiled. Same proven-pass grep as
@@ -316,6 +336,7 @@ jobs:
           set -o pipefail
           cargo +"$(cat .release-rust-version)" test --locked --offline -p p11scope --lib --no-default-features --features stub-object-attributes -- --exact --nocapture attach::object_stop::tests::capture_objects_programs_are_scanned attach::inventory::callers::tests::caller_preparation_initializes_and_freezes_native_maps_before_loading_any_program attach::inventory::tests::inventory_full_program_shape_carries_the_info_pair attach::inventory::tests::inventory_full_map_manifest_carries_the_info_ring_and_stash | tee "$RUNNER_TEMP/p0-shape.log"
           grep -q "^test result: ok. 4 passed" "$RUNNER_TEMP/p0-shape.log"
+        if: matrix.config == 'pins'
       - name: Run feature host-admission regressions
         shell: bash
         run: |
@@ -365,7 +386,9 @@ jobs:
             fi
           done
           exit "$feature_regression_status"
+        if: matrix.config == 'regressions'
       - run: pipx install ruff==0.16.8
+        if: matrix.config == 'shell'
       # SYSPLAN residual gates. None names a lane body: the lint step
       # addresses directories through a shell variable, never a scripts/
       # path (the pipeline derivation test forbids lane paths here).
@@ -375,7 +398,9 @@ jobs:
           for dir in scripts scripts/matrix; do
             shellcheck -S error "$dir"/*.sh
           done
+        if: matrix.config == 'shell'
       - run: ruff check scripts/ tests/python/
+        if: matrix.config == 'shell'
   # Advisory and licence gates. Their own job because building the two pinned
   # tools takes about five minutes when their cache is cold; nothing here
   # compiles the project, so the job skips bpf-linker and the apt packages but
@@ -1245,7 +1270,7 @@ jobs:
       actions: read
     env:
       GH_TOKEN: ${{ github.token }}
-      CHECK_JOBS: lint audit tests bpf-noninterference contracts-1 contracts-2 contracts-3 contracts-4 contracts-5 contracts-6 contracts-7 contracts-8 scripts scripts-suites-1 scripts-suites-2 scripts-suites-3 scripts-suites-4 scripts-suites-5 scripts-suites-6 scripts-merge
+      CHECK_JOBS: lint-fmt lint-check lint-clippy lint-clippy-wide lint-check-musl lint-clippy-musl lint-check-p0 lint-check-p0-musl lint-pins lint-regressions lint-shell audit tests bpf-noninterference contracts-1 contracts-2 contracts-3 contracts-4 contracts-5 contracts-6 contracts-7 contracts-8 scripts scripts-suites-1 scripts-suites-2 scripts-suites-3 scripts-suites-4 scripts-suites-5 scripts-suites-6 scripts-merge
     steps:
       - run: |
           mkdir "$RUNNER_TEMP/checks-logs"

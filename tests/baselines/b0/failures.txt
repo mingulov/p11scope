@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+# B0 full-run failure list
+# Base ae32af4b1. One failed cell per line; empty means no failures.
+# Local: 16187 passed, 0 failed, 405 ignored (workspace-test.log).
+# Fedora campaign: 297 pass, 0 fail (fedora-campaign.log).
+# Fedora-sm1 system subset: 24 pass (sys chunk logs).
+# (No failures.)

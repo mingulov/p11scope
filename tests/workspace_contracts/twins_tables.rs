@@ -4,8 +4,8 @@
 
 use super::checks_size::check_size_tree;
 use super::checks_tables::{
-    check_crate_edges, check_crate_identities, check_frozen, find_cargo_on_path, run_cargo_metadata,
-    run_cargo_metadata_with,
+    check_crate_edges, check_crate_identities, check_frozen, find_cargo_on_path,
+    run_cargo_metadata, run_cargo_metadata_with,
 };
 use super::*;
 use std::path::Path;

@@ -13158,7 +13158,10 @@ pub(crate) mod tests {
     /// `unsafe` or a new `&mut` accessor would need review.)
     #[test]
     fn no_code_path_mutates_a_published_gap_row() {
-        let source = include_str!("caller_registry.rs");
+        let source = include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/src/discovery/caller_registry.rs"
+        ));
         // Each forbidden primitive is spelled in two halves so this
         // test's own literals never match themselves.
         for (left, right) in [

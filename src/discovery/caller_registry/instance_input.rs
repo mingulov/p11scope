@@ -7249,13 +7249,16 @@ mod journal_unavailable_tests {
     /// the branch condition ever moves.
     #[test]
     fn joint_observations_commit_derives_linkage_without_literals() {
-        let production = include_str!("instance_input.rs")
-            .split_once("fn joint_observations(")
-            .unwrap()
-            .1
-            .split_once("\n    }\n")
-            .unwrap()
-            .0;
+        let production = include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/src/discovery/caller_registry/instance_input.rs"
+        ))
+        .split_once("fn joint_observations(")
+        .unwrap()
+        .1
+        .split_once("\n    }\n")
+        .unwrap()
+        .0;
         assert!(
             production.contains("commit_with_journal_linked("),
             "the commit entry is pinned: {production}"

@@ -10,16 +10,17 @@ Lane: `v073-beside-records`.
 Machine-checked inventory in two parts. `src/records/callers.sh`
 emits every site that names a mirrored old item (`MIRRORS.toml`), one
 `path:line:tag:item` row, sorted; `U` marks proven uses, `R` marks
-sites the probe refuses with a typed reason (`reason=...`).
-`src/records/callers.tsv` (3,811 rows over 75 files at base: 2,864
-`U`, 947 `R`) must equal that output byte for byte
-(`records::tests::caller_inventory_is_exact`, ignored in the default
-suite: a full probe takes tens of minutes through the shared build
-queue). Regenerate with
-`src/records/callers.sh > src/records/callers.tsv` and review the
-diff: a new caller joins the switch list, a lost one is a bug. The
-tree must be clean at base line numbers; rebase shifts lines and the
-list is regenerated in the same commit.
+sites the probe refuses with a typed reason (`:<reason>`).
+`src/records/callers.tsv` (3,205 rows over 74 files: 3,026 `U`,
+179 `R`) must equal that output byte for byte
+(`records::tests::caller_inventory_is_exact`, in the default
+suite: a full probe takes about two hours through the shared
+build queue). Regenerate with
+`src/records/callers.sh --exclusions-out
+src/records/method_exclusions.tsv > src/records/callers.tsv` and
+review both diffs: a new caller joins the switch list, a lost one
+is a bug. The tree must be clean at base line numbers; rebase
+shifts lines and the list is regenerated in the same commit.
 
 The inventory is built by the compiler, not by heuristics
 (`callers_probe.py`): every mirrored item is renamed to a unique
@@ -27,17 +28,34 @@ probe name, imports resolving to it are rewritten (else broken
 imports suppress use-site errors), and rustc runs over the valid
 feature configs. Bare uses error where rustc resolved them;
 `Scope::name` methods attribute through rustc's own E0599 (type,
-method) pair across two runs (all-items plus methods-only, with
-different failure shapes cross-checked). Renaming a const turns
-its pattern uses into bindings silently, so those resolve
+method) pair across two runs (all-items plus methods-only).
+Aliased or glob imports keep resolving a renamed type, so their
+E0599s show probe-suffixed receivers and attribute to that scope
+instead of refusing. Direct methods on renamed scopes suppress
+in run A by construction, so the A/B cross-check covers
+unmirrored scopes directly plus alias-mediated rows by subset,
+and the genuinely suppressed rows ship as the typed
+`method_exclusions.tsv` list instead (each corroborated
+syntactically by `method_exclusions_are_call_sites`): of the
+64 method `U` rows, 25 `Evidence::gap_classes` rows agree
+directly across runs, 5 alias-mediated rows reappear in run B
+by subset, and 34 rows on the five mirrored-scope methods are
+listed as `suppressed-in-run-a`. Renaming a const turns its
+pattern uses into bindings silently, so those resolve
 structurally with visibility checks; bins, tests, examples and
 benches never compile against the broken lib (cargo skips
 dependents of failed units), so their imports and paths resolve
-exactly through the module graph instead. Mentions in code rustc
-never checks refuse with typed reasons: platform-off cfg,
-intra-doc links, doctests, uninvoked macro bodies, and files
-unreachable from any compiled target. Anything else refuses
-(unrewritten imports, E0599 drift, scope mismatch, foreign spans)
+exactly through the module graph instead. Rust source structure
+(declarations, impls, uses, modules, patterns, cfg regions,
+macro spans) comes from real `syn` parses
+(`records::parse_facts`), never text scans; methods are scoped
+by their impl type and every row's item is exactly a MIRRORS
+item. Mentions in code rustc never checks refuse with typed
+reasons: platform-off cfg (evaluated per config and test
+polarity), intra-doc links, doctests, uninvoked macro bodies,
+macro-opaque positions, and files unreachable from any compiled
+target. Anything else refuses (unrewritten imports, E0599
+drift, scope mismatch, foreign spans, unclassifiable parses)
 instead of guessing; there is no `M` bucket and no name-based
 fallback. Declarations are not listed (the PORTED markers below
 ground them); impl headers are declarations too.
@@ -51,9 +69,11 @@ resolves, so no error names it). The fixture battery
 (`probe_apply_pins_renames_verdicts_and_imports`,
 `probe_parse_pins_error_attribution`,
 `probe_parse_refuses_loudly`, `probe_scan_pins_refusal_rows`,
+`probe_scan_shadow_drops_verified_macro_rows`,
 `probe_patterns_pin_silent_const_uses`,
 `probe_resolve_pins_use_paths`,
-`probe_separate_pins_cross_crate_rows`) pins each mechanism, and
+`probe_separate_pins_cross_crate_rows`, the refusal minis,
+`caller_rows_name_mirrored_items`) pins each mechanism, and
 `probe_real_tree_twins` pins the production twins: the
 `reason.code()`/`reason.detail()` pair at
 `inventory/mod.rs:11879` is listed, the foreign `ours.state()`
@@ -78,10 +98,12 @@ name is the mirrored item. Three-column hostenv shape.
   arms are not `scan::Skipped` rows; `gap_classes` exists on both
   `Evidence` (mirrored here) and the caller registry (untouched).
 - `R` rows are refused-unproven, not callers: triage each at the
-  switch. Most are mentions in never-compiled code (the beside
-  module itself until the `mod` line lands, option-gated files,
-  spikes, the separate BPF workspace); the rest are doc links,
-  doctests, and unexpanded macros naming mirrored items.
+  switch. Most are mentions in never-compiled code (option-gated
+  files, spikes, the separate BPF workspace); the rest are doc
+  links, doctests, unexpanded macros, and macro-opaque positions
+  naming mirrored items. The beside module itself is wired
+  (`#[cfg(test)] mod records;`) and compiles, so its differential
+  tests contribute `U` rows like any other caller.
 - Private text matchers stay out of the live rows because no live
   test can call them; their files are on the switch list through
   their references to mirrored items: `present.rs`
@@ -110,11 +132,11 @@ name is the mirrored item. Three-column hostenv shape.
 
 | file | rows |
 |---|---|---|
-| `crates/ebpf/src/main.rs` | 31 |
+| `crates/ebpf/src/main.rs` | 26 |
 | `scripts/provider-matrix/static-embed/kryoptic-embed/src/main.rs` | 1 |
-| `spike/slice1b2-kernel/src/main.rs` | 35 |
-| `spike/slice1b2-loader-host/src/main.rs` | 17 |
-| `src/attach/image_bank_proof.rs` | 25 |
+| `spike/slice1b2-kernel/src/main.rs` | 24 |
+| `spike/slice1b2-loader-host/src/main.rs` | 12 |
+| `src/attach/image_bank_proof.rs` | 11 |
 | `src/attach/inventory/activation/privileged_tests.rs` | 3 |
 | `src/discovery/async_global_tests.rs` | 20 |
 | `src/discovery/attribution.rs` | 17 |
@@ -163,18 +185,16 @@ name is the mirrored item. Three-column hostenv shape.
 | `src/inventory/promotion/lifecycle.rs` | 2 |
 | `src/inventory/semantics_tests.rs` | 1 |
 | `src/inventory/semantics_tests/initial_coverage.rs` | 5 |
-| `src/lib.rs` | 2 |
 | `src/metrics.rs` | 1 |
 | `src/plan.rs` | 181 |
 | `src/process.rs` | 20 |
 | `src/process/view_filesystem.rs` | 3 |
-| `src/records/catalogue.rs` | 72 |
-| `src/records/coverage.rs` | 49 |
-| `src/records/deferral.rs` | 91 |
-| `src/records/gap.rs` | 7 |
-| `src/records/mod.rs` | 3 |
-| `src/records/refusal.rs` | 100 |
-| `src/records/skip.rs` | 474 |
+| `src/records/catalogue.rs` | 60 |
+| `src/records/coverage.rs` | 20 |
+| `src/records/deferral.rs` | 21 |
+| `src/records/gap.rs` | 2 |
+| `src/records/refusal.rs` | 46 |
+| `src/records/skip.rs` | 77 |
 | `src/render.rs` | 299 |
 | `src/run.rs` | 143 |
 | `src/run/capture_loop_tests.rs` | 7 |
@@ -184,6 +204,7 @@ name is the mirrored item. Three-column hostenv shape.
 | `src/semantics_objects/journal.rs` | 1 |
 | `src/trace.rs` | 1 |
 | `tests/artifact_contracts.rs` | 1 |
+| `tests/cross_command_capture.rs` | 1 |
 | `tests/system_scope.rs` | 1 |
 ## Ported items
 

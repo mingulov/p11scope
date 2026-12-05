@@ -20,6 +20,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use quote::ToTokens;
+use ra_ap_cfg::CfgOptions;
 use ra_ap_hir::{
     Adt, AssocItem, Crate, Enum, HasSource, HasVisibility, Module, ModuleDef, Visibility,
     db::HirDatabase,
@@ -32,11 +33,12 @@ use serde::{Deserialize, Serialize};
 use syn::spanned::Spanned;
 use syn::visit::Visit;
 
+use crate::expansion::{ExpansionInput, ExpansionUse, collect_expansion_uses};
 use crate::ra_cfg::memory_cfg;
 use crate::ra_tree::{
     MemoryFile, RaInventory, absolutize, load_cargo, load_memory, load_source_dir, same_file,
 };
-use crate::{ArchError, normalize_ws, read_source};
+use crate::{ArchError, normalize_ws, read_source, unescape_raw};
 
 /// Schema id written by the `api` CLI output.
 pub const SCHEMA: &str = "p11scope-archcheck-api/1";
@@ -78,7 +80,7 @@ pub fn public_items(crate_root: &Path) -> Result<Vec<ApiItem>, ArchError> {
     }
     let mut items = Vec::new();
     let lister = Lister::new(&loaded);
-    lister.list_modules(&mut items);
+    lister.list_modules(&mut items)?;
     lister.list_side_passes(&mut items)?;
     items.sort_by(|left, right| {
         left.path
@@ -265,7 +267,7 @@ impl<'a> Lister<'a> {
     }
 
     /// Module entries plus declared, impl and trait items.
-    fn list_modules(&self, items: &mut Vec<ApiItem>) {
+    fn list_modules(&self, items: &mut Vec<ApiItem>) -> Result<(), ArchError> {
         let db = self.db();
         let mut infos = self.loaded.inventory.modules_of(self.loaded.krate);
         infos.sort_by(|a, b| a.path.cmp(&b.path));
@@ -277,7 +279,7 @@ impl<'a> Lister<'a> {
                 let Some(last) = info.path.last() else {
                     continue;
                 };
-                let (file, line) = self.module_position(&info);
+                let (file, line) = self.module_position(&info)?;
                 items.push(ApiItem {
                     path: info.path.join("::"),
                     kind: "mod".to_owned(),
@@ -287,24 +289,30 @@ impl<'a> Lister<'a> {
                 });
             }
             for def in info.module.declarations(db) {
-                self.list_declaration(&info.path, def, items);
+                self.list_declaration(&info.path, def, items)?;
             }
             for imp in info.module.impl_defs(db) {
-                self.list_impl(&info.path, imp, items);
+                self.list_impl(&info.path, imp, items)?;
             }
         }
+        Ok(())
     }
 
     /// One declared definition, if publicly visible. Child modules come
     /// from the module walk, variants are never API, and macros come
     /// from the `#[macro_export]` side pass.
-    fn list_declaration(&self, module: &[String], def: ModuleDef, items: &mut Vec<ApiItem>) {
+    fn list_declaration(
+        &self,
+        module: &[String],
+        def: ModuleDef,
+        items: &mut Vec<ApiItem>,
+    ) -> Result<(), ArchError> {
         let db = self.db();
         let Some((kind, name)) = self.def_kind_name(def) else {
-            return;
+            return Ok(());
         };
         if def.visibility(db) != Visibility::Public {
-            return;
+            return Ok(());
         }
         // Trait aliases (`trait X = ...;`) have no item list; the
         // side pass owns them as `trait-alias`.
@@ -313,10 +321,10 @@ impl<'a> Lister<'a> {
                 .source(db)
                 .is_some_and(|source| source.value.assoc_item_list().is_none())
         {
-            return;
+            return Ok(());
         }
-        let Some((signature, file, line)) = self.item_text(module, def, kind, &name, None) else {
-            return;
+        let Some((signature, file, line)) = self.item_text(module, def, kind, &name, None)? else {
+            return Ok(());
         };
         items.push(ApiItem {
             path: join_path(module, &name),
@@ -339,7 +347,8 @@ impl<'a> Lister<'a> {
                     "trait-method",
                     &method,
                     Some(&name),
-                ) else {
+                )?
+                else {
                     continue;
                 };
                 let mut path = module.to_vec();
@@ -353,6 +362,7 @@ impl<'a> Lister<'a> {
                 });
             }
         }
+        Ok(())
     }
 
     /// Kind and escaped name of a listed definition; `None` for module
@@ -382,7 +392,12 @@ impl<'a> Lister<'a> {
     }
 
     /// Associated items of one `impl` block.
-    fn list_impl(&self, module: &[String], imp: ra_ap_hir::Impl, items: &mut Vec<ApiItem>) {
+    fn list_impl(
+        &self,
+        module: &[String],
+        imp: ra_ap_hir::Impl,
+        items: &mut Vec<ApiItem>,
+    ) -> Result<(), ArchError> {
         let db = self.db();
         let owner = impl_owner(db, imp);
         for item in imp.items(db) {
@@ -398,7 +413,8 @@ impl<'a> Lister<'a> {
                         "method",
                         &name,
                         Some(&owner),
-                    ) else {
+                    )?
+                    else {
                         continue;
                     };
                     items.push(ApiItem {
@@ -423,7 +439,8 @@ impl<'a> Lister<'a> {
                         "assoc-const",
                         &name,
                         Some(&owner),
-                    ) else {
+                    )?
+                    else {
                         continue;
                     };
                     items.push(ApiItem {
@@ -444,7 +461,8 @@ impl<'a> Lister<'a> {
                         "assoc-type",
                         &name,
                         Some(&owner),
-                    ) else {
+                    )?
+                    else {
                         continue;
                     };
                     items.push(ApiItem {
@@ -457,31 +475,35 @@ impl<'a> Lister<'a> {
                 }
             }
         }
+        Ok(())
     }
 
     /// File/line of a module definition: the `mod` declaration site
     /// for file modules (like the previous inventory), the definition
     /// site for inline modules and as a fallback.
-    fn module_position(&self, info: &crate::ra_tree::ModuleInfo) -> (String, usize) {
+    fn module_position(
+        &self,
+        info: &crate::ra_tree::ModuleInfo,
+    ) -> Result<(String, usize), ArchError> {
         if info.is_file_module
             && !info.path.is_empty()
-            && let Some((file, line)) = self.decl_site(&info.path)
+            && let Some((file, line)) = self.decl_site(&info.path)?
         {
-            return (file, line);
+            return Ok((file, line));
         }
         match &info.file {
             Some(file) => {
                 let display = self.loaded.display(file).display().to_string();
                 if info.line != 0 {
-                    return (display, info.line);
+                    return Ok((display, info.line));
                 }
                 // `include!` content reports line 0: resolve the module
                 // line from the fragment text (staying at 0 when the
                 // module has no textual site there).
-                let line = self.fragment_mod_line(file, &info.path).unwrap_or(0);
-                (display, line)
+                let line = self.fragment_mod_line(file, &info.path)?.unwrap_or(0);
+                Ok((display, line))
             }
-            None => (String::new(), 0),
+            None => Ok((String::new(), 0)),
         }
     }
 
@@ -489,22 +511,54 @@ impl<'a> Lister<'a> {
     /// display file. The including-module prefix is not in the
     /// fragment, so every suffix stack is tried, longest first;
     /// `None` when the module has no textual site there.
-    fn fragment_mod_line(&self, display: &Path, path: &[String]) -> Option<usize> {
-        let leaf = path.last()?;
+    fn fragment_mod_line(
+        &self,
+        display: &Path,
+        path: &[String],
+    ) -> Result<Option<usize>, ArchError> {
+        let Some(leaf) = path.last() else {
+            return Ok(None);
+        };
         let disk = self.side_pass_disk(display);
-        let text = read_source(&disk).ok()?;
-        let parsed = syn::parse_file(&text).ok()?;
-        (0..path.len())
-            .find_map(|start| find_mod_line(&parsed.items, &path[start..path.len() - 1], leaf))
+        let Ok(text) = read_source(&disk) else {
+            return Ok(None);
+        };
+        let Ok(parsed) = syn::parse_file(&text) else {
+            return Ok(None);
+        };
+        let cfg = self.loaded.inventory.cfg_options();
+        let display = self.loaded.display(display).display().to_string();
+        for start in 0..path.len() {
+            match find_mod_line(&parsed.items, &path[start..path.len() - 1], leaf, cfg) {
+                Ok(Some(line)) => return Ok(Some(line)),
+                Ok(None) => continue,
+                Err(predicate) => {
+                    return Err(self.position_refusal(display.clone(), predicate));
+                }
+            }
+        }
+        Ok(None)
+    }
+
+    /// Typed refusal for a position search that cannot prove a
+    /// predicate: `file` names the searched file in display form.
+    fn position_refusal(&self, file: String, line: usize) -> ArchError {
+        ArchError::Unsupported {
+            file,
+            line,
+            kind: crate::RefusalKind::InvalidCfg,
+        }
     }
 
     /// The `mod name;` declaration site of the file module at `path`:
     /// the parent file plus the declaration line, found textually.
     /// `None` when the declaration is not textual (macro-generated
     /// modules) or the parent cannot be parsed.
-    fn decl_site(&self, path: &[String]) -> Option<(String, usize)> {
+    fn decl_site(&self, path: &[String]) -> Result<Option<(String, usize)>, ArchError> {
         let (parent, name) = path.split_at(path.len() - 1);
-        let leaf = name.first()?;
+        let Some(leaf) = name.first() else {
+            return Ok(None);
+        };
         // The declaring file is the deepest file-module-or-root prefix
         // of the parent path; the remaining segments are the inline
         // stack to descend within it.
@@ -521,13 +575,17 @@ impl<'a> Lister<'a> {
             }
         }
         let disk = self.side_pass_disk(&parent_file);
-        let text = read_source(&disk).ok()?;
-        let parsed = syn::parse_file(&text).ok()?;
-        let line = find_mod_decl(&parsed.items, &parent[stack_start..], leaf)?;
-        Some((
-            self.loaded.display(&parent_file).display().to_string(),
-            line,
-        ))
+        let Ok(text) = read_source(&disk) else {
+            return Ok(None);
+        };
+        let Ok(parsed) = syn::parse_file(&text) else {
+            return Ok(None);
+        };
+        let display = self.loaded.display(&parent_file).display().to_string();
+        let cfg = self.loaded.inventory.cfg_options();
+        let line = find_mod_decl(&parsed.items, &parent[stack_start..], leaf, cfg)
+            .map_err(|predicate| self.position_refusal(display.clone(), predicate))?;
+        Ok(line.map(|line| (display, line)))
     }
 
     /// Signature text plus position of a declared definition: function
@@ -542,21 +600,27 @@ impl<'a> Lister<'a> {
         kind: &str,
         name: &str,
         owner: Option<&str>,
-    ) -> Option<(String, String, usize)> {
+    ) -> Result<Option<(String, String, usize)>, ArchError> {
         if matches!(def, ModuleDef::Function(_)) {
             return self.function_text(module, def, kind, name, owner);
         }
         let db = self.db();
-        let node = def_syntax(db, def)?;
-        let file_id = module_def_file_id(db, def)?;
+        let Some(node) = def_syntax(db, def) else {
+            return Ok(None);
+        };
+        let Some(file_id) = module_def_file_id(db, def) else {
+            return Ok(None);
+        };
         let start = content_start(&node);
         let start: u32 = start.into();
-        let (file, line) = self.position(module, file_id, start, kind, name, owner)?;
-        Some((
+        let Some((file, line)) = self.position(module, file_id, start, kind, name, owner)? else {
+            return Ok(None);
+        };
+        Ok(Some((
             node_text(&node),
             self.loaded.display(&file).display().to_string(),
             line,
-        ))
+        )))
     }
 
     /// Signature plus position of a function: qualifiers, name,
@@ -569,20 +633,25 @@ impl<'a> Lister<'a> {
         kind: &str,
         name: &str,
         owner: Option<&str>,
-    ) -> Option<(String, String, usize)> {
+    ) -> Result<Option<(String, String, usize)>, ArchError> {
         let ModuleDef::Function(function) = def else {
-            return None;
+            return Ok(None);
         };
         let db = self.db();
-        let source = function.source(db)?;
+        let Some(source) = function.source(db) else {
+            return Ok(None);
+        };
         let signature = fn_signature(&source.value);
         let start: u32 = content_start(source.value.syntax()).into();
-        let (file, line) = self.position(module, source.file_id, start, kind, name, owner)?;
-        Some((
+        let Some((file, line)) = self.position(module, source.file_id, start, kind, name, owner)?
+        else {
+            return Ok(None);
+        };
+        Ok(Some((
             signature,
             self.loaded.display(&file).display().to_string(),
             line,
-        ))
+        )))
     }
 
     /// Position of a definition source: the mapped origin, except that
@@ -597,15 +666,17 @@ impl<'a> Lister<'a> {
         kind: &str,
         name: &str,
         owner: Option<&str>,
-    ) -> Option<(PathBuf, usize)> {
-        let (file, line) = self.loaded.inventory.origin_of(file_id, start)?;
+    ) -> Result<Option<(PathBuf, usize)>, ArchError> {
+        let Some((file, line)) = self.loaded.inventory.origin_of(file_id, start) else {
+            return Ok(None);
+        };
         if line != 0 {
-            return Some((file, line));
+            return Ok(Some((file, line)));
         }
-        if let Some(found) = self.fragment_line(&file, module, kind, name, owner) {
-            return Some((file, found));
+        if let Some(found) = self.fragment_line(&file, module, kind, name, owner)? {
+            return Ok(Some((file, found)));
         }
-        self.loaded.inventory.origin_of_call_site(file_id, start)
+        Ok(self.loaded.inventory.origin_of_call_site(file_id, start))
     }
 
     /// 1-based line of the `(kind, name, owner)` item of `module`
@@ -622,20 +693,32 @@ impl<'a> Lister<'a> {
         kind: &str,
         name: &str,
         owner: Option<&str>,
-    ) -> Option<usize> {
+    ) -> Result<Option<usize>, ArchError> {
         let disk = self.side_pass_disk(display);
-        let text = read_source(&disk).ok()?;
-        let parsed = syn::parse_file(&text).ok()?;
-        let homes = self.homes.get(display)?;
+        let Ok(text) = read_source(&disk) else {
+            return Ok(None);
+        };
+        let Ok(parsed) = syn::parse_file(&text) else {
+            return Ok(None);
+        };
+        let Some(homes) = self.homes.get(display) else {
+            return Ok(None);
+        };
+        let cfg = self.loaded.inventory.cfg_options();
+        let display_file = self.loaded.display(display).display().to_string();
         for home in homes {
             let Some(stack) = module.strip_prefix(home.as_slice()) else {
                 continue;
             };
-            if let Some(line) = find_item_line(&parsed.items, kind, name, owner, stack) {
-                return Some(line);
+            match find_item_line(&parsed.items, kind, name, owner, stack, cfg) {
+                Ok(Some(line)) => return Ok(Some(line)),
+                Ok(None) => continue,
+                Err(predicate) => {
+                    return Err(self.position_refusal(display_file.clone(), predicate));
+                }
             }
         }
-        None
+        Ok(None)
     }
 
     /// Module path of a definition's home module, for fragment
@@ -649,8 +732,10 @@ impl<'a> Lister<'a> {
 
     /// Signature plus position of a re-export target, for
     /// macro-generated `use` items (which have no textual site).
-    fn target_text(&self, target: ModuleDef) -> Option<(String, String, usize)> {
-        let (kind, name) = self.def_kind_name(target)?;
+    fn target_text(&self, target: ModuleDef) -> Result<Option<(String, String, usize)>, ArchError> {
+        let Some((kind, name)) = self.def_kind_name(target) else {
+            return Ok(None);
+        };
         let module = self.def_module_path(target).unwrap_or_default();
         match target {
             ModuleDef::Function(_) => self.function_text(&module, target, kind, &name, None),
@@ -662,67 +747,85 @@ impl<'a> Lister<'a> {
             ModuleDef::Module(_)
             | ModuleDef::EnumVariant(_)
             | ModuleDef::Macro(_)
-            | ModuleDef::BuiltinType(_) => None,
+            | ModuleDef::BuiltinType(_) => Ok(None),
         }
     }
 }
 
-/// 1-based line of the `mod leaf;` declaration under `items`,
-/// descending the inline `stack` first. First match wins; duplicates
-/// would not compile.
-fn find_mod_decl(items: &[syn::Item], stack: &[String], leaf: &str) -> Option<usize> {
-    let mut items = items;
+/// Descend `stack` of inline modules, returning the items at the
+/// bottom. Skips cfg-dead twins (same name, another branch);
+/// `Err` is a predicate line that cannot be proved.
+fn descend_stack<'a>(
+    mut items: &'a [syn::Item],
+    stack: &[String],
+    cfg: &CfgOptions,
+) -> Result<Option<&'a [syn::Item]>, usize> {
     for frame in stack {
         let mut descended = None;
         for item in items {
             if let syn::Item::Mod(candidate) = item
                 && candidate.ident == frame.as_str()
                 && let Some((_, content)) = &candidate.content
+                && crate::ra_cfg::cfg_live(&candidate.attrs, candidate.span().start().line, cfg)?
             {
                 descended = Some(content.as_slice());
                 break;
             }
         }
-        items = descended?;
+        let Some(next) = descended else {
+            return Ok(None);
+        };
+        items = next;
     }
+    Ok(Some(items))
+}
+
+/// 1-based line of the `mod leaf;` declaration under `items`,
+/// descending the inline `stack` first. First live match wins;
+/// cfg-dead twins are skipped, unprovable predicates refuse.
+fn find_mod_decl(
+    items: &[syn::Item],
+    stack: &[String],
+    leaf: &str,
+    cfg: &CfgOptions,
+) -> Result<Option<usize>, usize> {
+    let Some(items) = descend_stack(items, stack, cfg)? else {
+        return Ok(None);
+    };
     for item in items {
         if let syn::Item::Mod(candidate) = item
             && candidate.content.is_none()
             && candidate.ident == leaf
+            && crate::ra_cfg::cfg_live(&candidate.attrs, candidate.span().start().line, cfg)?
         {
-            return Some(candidate.span().start().line);
+            return Ok(Some(candidate.span().start().line));
         }
     }
-    None
+    Ok(None)
 }
 
 /// 1-based line of the inline `mod leaf { ... }` under `items`,
 /// descending the inline `stack` first. First match wins; duplicates
 /// would not compile.
-fn find_mod_line(items: &[syn::Item], stack: &[String], leaf: &str) -> Option<usize> {
-    let mut items = items;
-    for frame in stack {
-        let mut descended = None;
-        for item in items {
-            if let syn::Item::Mod(candidate) = item
-                && candidate.ident == frame.as_str()
-                && let Some((_, content)) = &candidate.content
-            {
-                descended = Some(content.as_slice());
-                break;
-            }
-        }
-        items = descended?;
-    }
+fn find_mod_line(
+    items: &[syn::Item],
+    stack: &[String],
+    leaf: &str,
+    cfg: &CfgOptions,
+) -> Result<Option<usize>, usize> {
+    let Some(items) = descend_stack(items, stack, cfg)? else {
+        return Ok(None);
+    };
     for item in items {
         if let syn::Item::Mod(candidate) = item
             && candidate.content.is_some()
             && candidate.ident == leaf
+            && crate::ra_cfg::cfg_live(&candidate.attrs, candidate.span().start().line, cfg)?
         {
-            return Some(candidate.span().start().line);
+            return Ok(Some(candidate.span().start().line));
         }
     }
-    None
+    Ok(None)
 }
 
 /// 1-based line of the `(kind, name, owner)` item under `items`,
@@ -730,104 +833,188 @@ fn find_mod_line(items: &[syn::Item], stack: &[String], leaf: &str) -> Option<us
 /// only (`impl` and trait bodies match by `owner`); `owner` is
 /// ignored for the rest. Scoping by module path keeps same-named
 /// items in sibling modules distinct.
+/// Kind tag, name, attributes and line of a plain searchable item;
+/// `None` for modules, uses, impls and the rest (descended or
+/// searched separately).
+fn item_kind_name(item: &syn::Item) -> Option<(&'static str, String, &[syn::Attribute], usize)> {
+    let (kind, name, attrs, span) = match item {
+        syn::Item::Fn(candidate) => (
+            "fn",
+            candidate.sig.ident.to_string(),
+            &candidate.attrs[..],
+            candidate.span(),
+        ),
+        syn::Item::Struct(candidate) => (
+            "struct",
+            candidate.ident.to_string(),
+            &candidate.attrs[..],
+            candidate.span(),
+        ),
+        syn::Item::Enum(candidate) => (
+            "enum",
+            candidate.ident.to_string(),
+            &candidate.attrs[..],
+            candidate.span(),
+        ),
+        syn::Item::Union(candidate) => (
+            "union",
+            candidate.ident.to_string(),
+            &candidate.attrs[..],
+            candidate.span(),
+        ),
+        syn::Item::Const(candidate) => (
+            "const",
+            candidate.ident.to_string(),
+            &candidate.attrs[..],
+            candidate.span(),
+        ),
+        syn::Item::Static(candidate) => (
+            "static",
+            candidate.ident.to_string(),
+            &candidate.attrs[..],
+            candidate.span(),
+        ),
+        syn::Item::Type(candidate) => (
+            "type",
+            candidate.ident.to_string(),
+            &candidate.attrs[..],
+            candidate.span(),
+        ),
+        syn::Item::Trait(candidate) => (
+            "trait",
+            candidate.ident.to_string(),
+            &candidate.attrs[..],
+            candidate.span(),
+        ),
+        _ => return None,
+    };
+    Some((kind, name, attrs, span.start().line))
+}
+
+/// Kind tag, name, attributes and line of a searchable associated
+/// item; `None` for macros, verbatim entries and the rest.
+fn assoc_kind_name(
+    item: &syn::ImplItem,
+) -> Option<(&'static str, String, &[syn::Attribute], usize)> {
+    let (kind, name, attrs, span) = match item {
+        syn::ImplItem::Fn(candidate) => (
+            "method",
+            candidate.sig.ident.to_string(),
+            &candidate.attrs[..],
+            candidate.span(),
+        ),
+        syn::ImplItem::Const(candidate) => (
+            "assoc-const",
+            candidate.ident.to_string(),
+            &candidate.attrs[..],
+            candidate.span(),
+        ),
+        syn::ImplItem::Type(candidate) => (
+            "assoc-type",
+            candidate.ident.to_string(),
+            &candidate.attrs[..],
+            candidate.span(),
+        ),
+        _ => return None,
+    };
+    Some((kind, name, attrs, span.start().line))
+}
+
 fn find_item_line(
     items: &[syn::Item],
     kind: &str,
     name: &str,
     owner: Option<&str>,
     stack: &[String],
-) -> Option<usize> {
-    let mut items = items;
-    for frame in stack {
-        let mut descended = None;
-        for item in items {
-            if let syn::Item::Mod(candidate) = item
-                && candidate.ident == frame.as_str()
-                && let Some((_, content)) = &candidate.content
+    cfg: &CfgOptions,
+) -> Result<Option<usize>, usize> {
+    let Some(items) = descend_stack(items, stack, cfg)? else {
+        return Ok(None);
+    };
+    for item in items {
+        if let Some((item_kind, item_name, attrs, line)) = item_kind_name(item) {
+            if item_kind == kind && item_name == name && crate::ra_cfg::cfg_live(attrs, line, cfg)?
             {
-                descended = Some(content.as_slice());
-                break;
+                return Ok(Some(line));
+            }
+            // Traits fall through: a trait item hosts trait-method
+            // bodies below. Every other plain item matches only
+            // itself.
+            if !matches!(item, syn::Item::Trait(_)) {
+                continue;
             }
         }
-        items = descended?;
-    }
-    for item in items {
         match item {
-            syn::Item::Fn(candidate) if kind == "fn" && candidate.sig.ident == name => {
-                return Some(candidate.span().start().line);
-            }
-            syn::Item::Struct(candidate) if kind == "struct" && candidate.ident == name => {
-                return Some(candidate.span().start().line);
-            }
-            syn::Item::Enum(candidate) if kind == "enum" && candidate.ident == name => {
-                return Some(candidate.span().start().line);
-            }
-            syn::Item::Union(candidate) if kind == "union" && candidate.ident == name => {
-                return Some(candidate.span().start().line);
-            }
-            syn::Item::Const(candidate) if kind == "const" && candidate.ident == name => {
-                return Some(candidate.span().start().line);
-            }
-            syn::Item::Static(candidate) if kind == "static" && candidate.ident == name => {
-                return Some(candidate.span().start().line);
-            }
-            syn::Item::Type(candidate) if kind == "type" && candidate.ident == name => {
-                return Some(candidate.span().start().line);
-            }
-            syn::Item::Trait(candidate) if kind == "trait" && candidate.ident == name => {
-                return Some(candidate.span().start().line);
-            }
             syn::Item::Impl(candidate) => {
                 if matches!(kind, "method" | "assoc-const" | "assoc-type")
                     && owner.is_some_and(|want| syn_simple_name(&candidate.self_ty) == want)
-                    && let Some(line) = find_assoc_line(&candidate.items, kind, name)
+                    && crate::ra_cfg::cfg_live(
+                        &candidate.attrs,
+                        candidate.span().start().line,
+                        cfg,
+                    )?
+                    && let Some(line) = find_assoc_line(&candidate.items, kind, name, cfg)?
                 {
-                    return Some(line);
+                    return Ok(Some(line));
                 }
             }
             syn::Item::Trait(candidate) => {
                 if kind == "trait-method"
                     && owner.is_some_and(|want| candidate.ident == want)
-                    && let Some(line) = find_trait_method_line(&candidate.items, name)
+                    && crate::ra_cfg::cfg_live(
+                        &candidate.attrs,
+                        candidate.span().start().line,
+                        cfg,
+                    )?
+                    && let Some(line) = find_trait_method_line(&candidate.items, name, cfg)?
                 {
-                    return Some(line);
+                    return Ok(Some(line));
                 }
             }
             _ => {}
         }
     }
-    None
+    Ok(None)
 }
 
-/// 1-based line of the associated item `name` of `kind`.
-fn find_assoc_line(items: &[syn::ImplItem], kind: &str, name: &str) -> Option<usize> {
+/// 1-based line of the associated item `name` of `kind`; cfg-dead
+/// twins are skipped, unprovable predicates refuse with their line.
+fn find_assoc_line(
+    items: &[syn::ImplItem],
+    kind: &str,
+    name: &str,
+    cfg: &CfgOptions,
+) -> Result<Option<usize>, usize> {
     for item in items {
-        match item {
-            syn::ImplItem::Fn(candidate) if kind == "method" && candidate.sig.ident == name => {
-                return Some(candidate.span().start().line);
-            }
-            syn::ImplItem::Const(candidate) if kind == "assoc-const" && candidate.ident == name => {
-                return Some(candidate.span().start().line);
-            }
-            syn::ImplItem::Type(candidate) if kind == "assoc-type" && candidate.ident == name => {
-                return Some(candidate.span().start().line);
-            }
-            _ => {}
+        let Some((item_kind, item_name, attrs, line)) = assoc_kind_name(item) else {
+            continue;
+        };
+        if item_kind != kind || item_name != name {
+            continue;
+        }
+        if crate::ra_cfg::cfg_live(attrs, line, cfg)? {
+            return Ok(Some(line));
         }
     }
-    None
+    Ok(None)
 }
 
-/// 1-based line of the trait method `name`.
-fn find_trait_method_line(items: &[syn::TraitItem], name: &str) -> Option<usize> {
+/// 1-based line of the trait method `name`; cfg-dead twins are
+/// skipped, unprovable predicates refuse with their line.
+fn find_trait_method_line(
+    items: &[syn::TraitItem],
+    name: &str,
+    cfg: &CfgOptions,
+) -> Result<Option<usize>, usize> {
     for item in items {
         if let syn::TraitItem::Fn(candidate) = item
             && candidate.sig.ident == name
+            && crate::ra_cfg::cfg_live(&candidate.attrs, candidate.span().start().line, cfg)?
         {
-            return Some(candidate.span().start().line);
+            return Ok(Some(candidate.span().start().line));
         }
     }
-    None
+    Ok(None)
 }
 
 /// Shortest readable name of a self type: the last path segment, or
@@ -1053,6 +1240,9 @@ struct SidePass<'a, 'b> {
     globs: Vec<GlobLeaf>,
     /// Inline-module stack during the visit.
     stack: Vec<String>,
+    /// First unevaluable-`cfg` refusal (visitors cannot fail, so the
+    /// pass records it and the driver returns it after the visit).
+    refused: Option<ArchError>,
 }
 
 impl Lister<'_> {
@@ -1084,6 +1274,7 @@ impl Lister<'_> {
                 hidden: &mut hidden,
                 globs: Vec::new(),
                 stack: Vec::new(),
+                refused: None,
             };
             for file in files {
                 let disk = self.side_pass_disk(file);
@@ -1093,6 +1284,9 @@ impl Lister<'_> {
                 pass.file = self.loaded.display(file).display().to_string();
                 pass.stack.clear();
                 pass.visit_file(&parsed);
+                if let Some(error) = pass.refused.take() {
+                    return Err(error);
+                }
             }
             collected.insert(home.to_vec(), std::mem::take(&mut pass.globs));
         }
@@ -1106,10 +1300,25 @@ impl Lister<'_> {
                 hidden: &mut hidden,
                 globs: globs.clone(),
                 stack: Vec::new(),
+                refused: None,
             };
             pass.expand_globs()?;
         }
         for home in collected.keys() {
+            let files: Vec<&PathBuf> = self
+                .homes
+                .iter()
+                .filter(|(_, homes)| homes.contains(home))
+                .map(|(file, _)| file)
+                .collect();
+            let display = |path: &Path| self.loaded.display(path);
+            let input = ExpansionInput {
+                inventory: &self.loaded.inventory,
+                krate: self.loaded.krate,
+                edition: self.edition,
+                display: &display,
+            };
+            let expansions = collect_expansion_uses(&input, home, &files)?;
             let mut pass = SidePass {
                 lister: self,
                 home: home.as_slice(),
@@ -1119,8 +1328,9 @@ impl Lister<'_> {
                 hidden: &mut hidden,
                 globs: Vec::new(),
                 stack: Vec::new(),
+                refused: None,
             };
-            pass.emit_supplements();
+            pass.emit_supplements(&expansions)?;
         }
         Ok(())
     }
@@ -1143,6 +1353,26 @@ impl SidePass<'_, '_> {
         let mut path = self.home.to_vec();
         path.extend(self.stack.iter().cloned());
         path
+    }
+
+    /// Whether a textual item is compiled under the loaded
+    /// configuration. Inactive items are skipped (never inventoried);
+    /// a predicate that cannot be proved records a typed refusal
+    /// for the driver (visitors cannot fail, `line` anchors it).
+    fn item_live(&mut self, attrs: &[syn::Attribute], line: usize) -> bool {
+        match crate::ra_cfg::cfg_live(attrs, line, self.lister.loaded.inventory.cfg_options()) {
+            Ok(active) => active,
+            Err(predicate) => {
+                if self.refused.is_none() {
+                    self.refused = Some(ArchError::Unsupported {
+                        file: self.file.clone(),
+                        line: predicate,
+                        kind: crate::RefusalKind::InvalidCfg,
+                    });
+                }
+                false
+            }
+        }
     }
 
     /// Expand the collected glob leaves after the visit.
@@ -1227,6 +1457,17 @@ impl SidePass<'_, '_> {
     /// compiles but keeps the import private (E0603), so such names
     /// never list.
     fn target_names(&self, target: GlobTarget, from: Module) -> Vec<String> {
+        self.target_defs(target, from)
+            .into_iter()
+            .filter(|(_, def)| self.glob_public(*def))
+            .map(|(name, _)| name)
+            .collect()
+    }
+
+    /// Scope names (with definitions) a glob target offers to the
+    /// importing module: the unfiltered feed of [`target_names`](Self::target_names),
+    /// shared with macro-generated glob attribution.
+    fn target_defs(&self, target: GlobTarget, from: Module) -> Vec<(String, ModuleDef)> {
         let db = self.lister.db();
         let defs: Vec<(String, ModuleDef)> = match target {
             GlobTarget::Module(module) => module
@@ -1250,42 +1491,33 @@ impl SidePass<'_, '_> {
                 })
                 .collect(),
         };
-        defs.into_iter()
-            .filter(|(_, def)| self.glob_public(*def))
-            .map(|(name, _)| name)
-            .collect()
+        defs
     }
 
     /// True when a glob-imported definition stays public through a
     /// `pub use` re-export: unrestricted `pub` on the definition
-    /// itself (variants inherit the enum's). Importing modules are
-    /// always public-chained (private ones never collect uses), so
-    /// on valid code the chain follows; macros and builtins stay
+    /// itself, read once through [`ModuleDef::visibility`](ra_ap_hir::HasVisibility::visibility)
+    /// (variants inherit the enum's, spelled out). Importing modules
+    /// are always public-chained (private ones never collect uses),
+    /// so on valid code the chain follows; macros and builtins stay
     /// lenient, as before.
     fn glob_public(&self, def: ModuleDef) -> bool {
         let db = self.lister.db();
         match def {
-            ModuleDef::Module(module) => module.visibility(db) == Visibility::Public,
-            ModuleDef::Function(function) => function.visibility(db) == Visibility::Public,
-            ModuleDef::Adt(Adt::Struct(item)) => item.visibility(db) == Visibility::Public,
-            ModuleDef::Adt(Adt::Enum(item)) => item.visibility(db) == Visibility::Public,
-            ModuleDef::Adt(Adt::Union(item)) => item.visibility(db) == Visibility::Public,
-            ModuleDef::Const(item) => item.visibility(db) == Visibility::Public,
-            ModuleDef::Static(item) => item.visibility(db) == Visibility::Public,
-            ModuleDef::Trait(item) => item.visibility(db) == Visibility::Public,
-            ModuleDef::TypeAlias(item) => item.visibility(db) == Visibility::Public,
             ModuleDef::EnumVariant(variant) => {
                 variant.parent_enum(db).visibility(db) == Visibility::Public
             }
             ModuleDef::Macro(_) | ModuleDef::BuiltinType(_) => true,
+            def => def.visibility(db) == Visibility::Public,
         }
     }
 
     /// Resolve a glob target path: leading `crate`/`self`/`super` runs
-    /// select the base, intermediate segments descend through child
-    /// modules by unescaped name, and the final segment may name a
-    /// module or an enum. Anything else (including an empty path)
-    /// resolves nowhere.
+    /// select the base (matched on source spelling, so a raw
+    /// `r#crate` module never acts as the keyword), intermediate
+    /// segments descend through child modules by unescaped name, and
+    /// the final segment may name a module or an enum. Anything else
+    /// (including an empty path) resolves nowhere.
     fn resolve_target(&self, module: Module, segments: &[String]) -> Option<GlobTarget> {
         if segments.is_empty() {
             return None;
@@ -1312,9 +1544,9 @@ impl SidePass<'_, '_> {
         }
         let mut current = base;
         for segment in &rest[..rest.len() - 1] {
-            current = child_module(db, current, segment)?;
+            current = child_module(db, current, unescape_raw(segment))?;
         }
-        let last = &rest[rest.len() - 1];
+        let last = unescape_raw(&rest[rest.len() - 1]);
         current.scope(db, None).into_iter().find_map(|(name, def)| {
             if name.as_str() != last {
                 return None;
@@ -1331,12 +1563,77 @@ impl SidePass<'_, '_> {
         })
     }
 
+    /// Visibility of a supplement candidate from its generating
+    /// expansion: explicit bindings shadow glob bindings, and
+    /// contradictory bindings refuse (invalid code must not resolve
+    /// silently either way).
+    fn expansion_verdict(
+        &self,
+        scope: Module,
+        leaf: &str,
+        uses: &[ExpansionUse],
+    ) -> Result<bool, ArchError> {
+        let want = unescape_raw(leaf);
+        let explicit: Vec<(bool, &ExpansionUse)> = uses
+            .iter()
+            .filter(|use_item| use_item.leaves.iter().any(|bound| bound.as_str() == want))
+            .map(|use_item| (use_item.public, use_item))
+            .collect();
+        if !explicit.is_empty() {
+            return Self::unanimous(&explicit);
+        }
+        let mut bindings = Vec::new();
+        for use_item in uses {
+            for segments in &use_item.globs {
+                let Some(target) = self.resolve_target(scope, segments) else {
+                    continue;
+                };
+                for (name, def) in self.target_defs(target, scope) {
+                    if unescape_raw(&name) == want {
+                        // A `pub` glob over a less-visible target
+                        // keeps the import private (E0603), exactly
+                        // like the textual glob filter.
+                        bindings.push((use_item.public && self.glob_public(def), use_item));
+                    }
+                }
+            }
+        }
+        if bindings.is_empty() {
+            // No macro-generated binding: a textual or foreign
+            // import the side passes did not model stays private
+            // unless proven public.
+            return Ok(false);
+        }
+        Self::unanimous(&bindings)
+    }
+
+    /// Shared visibility of bindings that must agree: unanimous
+    /// `pub` lists, unanimous private hides, and any contradiction
+    /// refuses at the disagreeing call site.
+    fn unanimous(bindings: &[(bool, &ExpansionUse)]) -> Result<bool, ArchError> {
+        let first = bindings[0].0;
+        for (public, use_item) in &bindings[1..] {
+            if *public != first {
+                return Err(ArchError::Unsupported {
+                    file: use_item.file.clone(),
+                    line: use_item.line,
+                    kind: crate::RefusalKind::ContradictedImportVisibility,
+                });
+            }
+        }
+        Ok(first)
+    }
+
     /// Emit macro-generated re-exports for the home scope and its
     /// inline descendant scopes: scope imports with no textual leaf
     /// and no glob expansion, aliasing their target. File-module
     /// descendants supplement through their own passes; block scopes
-    /// never do (body imports are not API).
-    fn emit_supplements(&mut self) {
+    /// never do (body imports are not API). Each candidate lists only
+    /// when its generating expansion says `pub`.
+    fn emit_supplements(
+        &mut self,
+        expansions: &HashMap<Vec<String>, Vec<ExpansionUse>>,
+    ) -> Result<(), ArchError> {
         let mut scopes = vec![self.home.to_vec()];
         for (path, info) in &self.lister.modules {
             if path.len() > self.home.len()
@@ -1350,25 +1647,36 @@ impl SidePass<'_, '_> {
         scopes.sort();
         scopes.dedup();
         for scope in scopes {
-            self.emit_supplement(&scope);
+            self.emit_supplement(&scope, expansions)?;
         }
+        Ok(())
     }
 
     /// Emit macro-generated re-exports of one scope: scope imports
     /// with no textual leaf and no glob expansion, aliasing their
-    /// target. Only public scopes supplement, and only names
-    /// visible from the crate root list (macro-generated private
-    /// imports stay out everywhere except the root scope itself,
-    /// where they are a documented leniency).
-    fn emit_supplement(&mut self, scope: &[String]) {
+    /// target. Only public scopes supplement, and only names whose
+    /// generating expansion says `pub` list (macro-generated private
+    /// imports stay out of every scope, the root included).
+    fn emit_supplement(
+        &mut self,
+        scope: &[String],
+        expansions: &HashMap<Vec<String>, Vec<ExpansionUse>>,
+    ) -> Result<(), ArchError> {
         if !self.lister.public_paths.contains(scope) {
-            return;
+            return Ok(());
         }
         let db = self.lister.db();
         let Some(module) = self.lister.modules.get(scope).map(|info| info.module) else {
-            return;
+            return Ok(());
         };
         let root = self.lister.loaded.krate.root_module(db);
+        // Expansion keys are unescaped; the scope path keeps source
+        // spelling.
+        let unescaped_scope: Vec<String> = scope
+            .iter()
+            .map(|segment| unescape_raw(segment).to_owned())
+            .collect();
+        let uses = expansions.get(&unescaped_scope);
         for (name, def) in module.scope(db, Some(root)) {
             let ra_ap_hir::ScopeDef::ModuleDef(target) = def else {
                 continue;
@@ -1393,8 +1701,15 @@ impl SidePass<'_, '_> {
             if declared_here {
                 continue;
             }
+            // Visibility comes from the generating expansion, never
+            // from root reachability: a private import at the crate
+            // root is root-visible but must not list.
+            let uses = uses.map(Vec::as_slice).unwrap_or(&[]);
+            if !self.expansion_verdict(module, &leaf, uses)? {
+                continue;
+            }
             self.covered.insert(path.clone());
-            let Some((signature, file, line)) = self.lister.target_text(target) else {
+            let Some((signature, file, line)) = self.lister.target_text(target)? else {
                 continue;
             };
             self.items.push(ApiItem {
@@ -1405,6 +1720,7 @@ impl SidePass<'_, '_> {
                 line,
             });
         }
+        Ok(())
     }
 }
 
@@ -1423,6 +1739,11 @@ fn child_module(db: &dyn HirDatabase, module: Module, segment: &str) -> Option<M
 
 impl<'ast> Visit<'ast> for SidePass<'_, '_> {
     fn visit_item_use(&mut self, node: &'ast syn::ItemUse) {
+        // cfg-dead imports are not compiled: never inventoried, and
+        // an unprovable predicate refuses the whole listing.
+        if !self.item_live(&node.attrs, node.span().start().line) {
+            return;
+        }
         // Uses in private modules are invisible under every path and
         // need no record: their supplement never runs.
         if !self.lister.public_paths.contains(&self.stack_path()) {
@@ -1480,6 +1801,9 @@ impl<'ast> Visit<'ast> for SidePass<'_, '_> {
     }
 
     fn visit_item_trait_alias(&mut self, node: &'ast syn::ItemTraitAlias) {
+        if !self.item_live(&node.attrs, node.span().start().line) {
+            return;
+        }
         if is_public(&node.vis) && self.lister.public_paths.contains(&self.stack_path()) {
             let signature = normalize_ws(&node.to_token_stream().to_string());
             let line = node.span().start().line;
@@ -1496,6 +1820,9 @@ impl<'ast> Visit<'ast> for SidePass<'_, '_> {
     }
 
     fn visit_item_macro(&mut self, node: &'ast syn::ItemMacro) {
+        if !self.item_live(&node.attrs, node.span().start().line) {
+            return;
+        }
         // Only `#[macro_export]` macros escape their module, and they
         // land at the crate root whatever module defines them.
         let exported = node
@@ -1521,6 +1848,9 @@ impl<'ast> Visit<'ast> for SidePass<'_, '_> {
     }
 
     fn visit_item_extern_crate(&mut self, node: &'ast syn::ItemExternCrate) {
+        if !self.item_live(&node.attrs, node.span().start().line) {
+            return;
+        }
         if is_public(&node.vis) && self.lister.public_paths.contains(&self.stack_path()) {
             let name = node
                 .rename
@@ -1546,11 +1876,6 @@ fn is_public(vis: &syn::Visibility) -> bool {
     matches!(vis, syn::Visibility::Public(_))
 }
 
-/// Strip the raw-identifier marker for resolver lookup.
-fn unescaped(name: &str) -> String {
-    name.strip_prefix("r#").unwrap_or(name).to_owned()
-}
-
 /// Map refusal display paths to the disk paths this inventory
 /// reports everywhere else.
 fn map_unsupported_display(loaded: &Loaded, error: ArchError) -> ArchError {
@@ -1572,14 +1897,20 @@ fn collect_use_leaves(
     out: &mut Vec<(String, bool, Vec<String>)>,
 ) {
     match tree {
+        // `use a::{self}` binds the prefix name, not a phantom
+        // `self` (a bare `use self;` binds nothing).
+        syn::UseTree::Name(name) if name.ident == "self" => {
+            if let Some(bound) = prefix.last() {
+                out.push((bound.clone(), false, Vec::new()));
+            }
+        }
         syn::UseTree::Name(name) => out.push((name.ident.to_string(), false, Vec::new())),
         syn::UseTree::Rename(rename) => out.push((rename.rename.to_string(), false, Vec::new())),
         syn::UseTree::Glob(_) => out.push((String::new(), true, prefix.clone())),
         syn::UseTree::Path(path) => {
-            // Resolution spelling: raw identifiers match the
-            // unescaped resolver names (emitted names keep the
-            // marker; only glob segments flow through here).
-            prefix.push(unescaped(&path.ident.to_string()));
+            // Source spelling: the resolver unescapes glob segments
+            // itself, and `self` leaves bind the raw prefix name.
+            prefix.push(path.ident.to_string());
             collect_use_leaves(&path.tree, prefix, out);
             prefix.pop();
         }

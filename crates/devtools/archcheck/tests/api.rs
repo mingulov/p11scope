@@ -192,6 +192,21 @@ fn api_resolves_nested_path_modules() {
         vec!["discovery", "inspect_system", "inspect_system::count"],
         "private subtree leaked: {items:?}"
     );
+
+    // Module rows anchor at their declaration site in the deepest
+    // declaring file (the `#[path]` declaration counts its
+    // attribute line, like every attributed item).
+    let root = stage_fixture("api_nested");
+    let items = api::public_items(&root).unwrap();
+    for (path, file, line) in [
+        ("discovery::engine", "discovery/mod.rs", 5),
+        ("discovery::engine::inventory", "discovery/engine.rs", 5),
+    ] {
+        let item = items.iter().find(|item| item.path == path).unwrap();
+        assert_eq!(item.kind, "mod", "{item:?}");
+        assert!(item.file.ends_with(file), "{item:?}");
+        assert_eq!(item.line, line, "{item:?}");
+    }
 }
 
 #[test]

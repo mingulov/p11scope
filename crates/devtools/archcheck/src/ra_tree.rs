@@ -56,6 +56,7 @@ use syn::visit::Visit;
 
 use crate::ArchError;
 use crate::ra_cfg::build_script_diff;
+use crate::unescape_raw;
 
 /// One in-memory source file for [`load_memory`].
 #[derive(Debug, Clone)]
@@ -201,6 +202,10 @@ pub struct RaInventory {
     /// Loaded file per display path (for `include!` literal resolution).
     reverse: HashMap<PathBuf, FileId>,
     crates: Vec<CrateRoot>,
+    /// Configuration the crates were resolved under. Cargo loads use
+    /// one uniform configuration for every member (default features,
+    /// one test flag, one target); memory loads carry the passed one.
+    cfg: CfgOptions,
 }
 
 impl RaInventory {
@@ -210,9 +215,26 @@ impl RaInventory {
         &self.crates
     }
 
+    /// The configuration items were resolved under: textual side
+    /// passes evaluate item `cfg` against exactly this.
+    pub fn cfg_options(&self) -> &CfgOptions {
+        &self.cfg
+    }
+
     /// Display path of a loaded file.
     pub fn display_path(&self, file: FileId) -> Option<&PathBuf> {
         self.display.get(&file)
+    }
+
+    /// Loaded file id of a display path.
+    pub fn file_id(&self, display: &Path) -> Option<FileId> {
+        self.reverse.get(display).copied()
+    }
+
+    /// The concrete database: [`ra_ap_hir::Semantics`] needs a sized
+    /// `DB`, which `hir_db` cannot supply.
+    pub fn root_db(&self) -> &RootDatabase {
+        &self.db
     }
 
     /// Every module of `krate`, parents before children, siblings sorted
@@ -539,7 +561,7 @@ impl RaInventory {
                 path.segments().last().is_some_and(|segment| {
                     segment.name_ref().is_some_and(|name| {
                         let text = name.syntax().text().to_string();
-                        let text = unescaped(&text);
+                        let text = unescape_raw(&text);
                         text == "include" || aliases.contains(text)
                     })
                 })
@@ -777,7 +799,7 @@ pub fn load_memory(
         Edition::Edition2024,
         Some(CrateDisplayName::from_canonical_name(display_name)),
         None,
-        cfg,
+        cfg.clone(),
         None,
         Env::default(),
         CrateOrigin::Local {
@@ -816,6 +838,7 @@ pub fn load_memory(
         display,
         reverse,
         crates: Vec::new(),
+        cfg,
     };
     let found = inventory
         .all_crates()
@@ -926,6 +949,11 @@ fn load_cargo_inner(manifest: &Path, set_test: bool) -> Result<RaInventory, Arch
     });
     let cwd = triomphe::Arc::new(AbsPathBuf::assert(Utf8PathBuf::from("/")));
     let stub = add_stub_core(&mut graph, core_id, cwd, ws_data);
+    // One uniform configuration across members (see `RaInventory::cfg`).
+    let member_cfg = members
+        .first()
+        .map(|member| graph[*member].cfg_options.clone())
+        .unwrap_or_default();
     for member in members {
         graph
             .add_dep(
@@ -957,6 +985,7 @@ fn load_cargo_inner(manifest: &Path, set_test: bool) -> Result<RaInventory, Arch
         display,
         reverse,
         crates: Vec::new(),
+        cfg: member_cfg,
     };
     inventory.crates = inventory.all_crates();
     Ok(inventory)
@@ -1065,11 +1094,6 @@ fn is_include_call(call: &UnresolvedMacroCall, aliases: &HashSet<String>) -> boo
     })
 }
 
-/// Strip the raw-identifier marker for resolver-name comparison.
-fn unescaped(name: &str) -> &str {
-    name.strip_prefix("r#").unwrap_or(name)
-}
-
 /// Inline stack of an `include!` call for fragment homing: `Some`
 /// when the call sits directly in an item list (file top level,
 /// inline module, impl/trait body, extern block), with the enclosing
@@ -1115,8 +1139,8 @@ fn collect_include_aliases(text: &str) -> HashSet<String> {
         match tree {
             syn::UseTree::Name(_) | syn::UseTree::Glob(_) => {}
             syn::UseTree::Rename(rename) => {
-                if unescaped(&rename.ident.to_string()) == "include" {
-                    out.insert(unescaped(&rename.rename.to_string()).to_owned());
+                if unescape_raw(&rename.ident.to_string()) == "include" {
+                    out.insert(unescape_raw(&rename.rename.to_string()).to_owned());
                 }
             }
             syn::UseTree::Path(path) => collect_aliases(&path.tree, out),

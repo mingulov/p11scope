@@ -270,9 +270,9 @@ fn moves_collects_multi_homed_files_under_every_home() {
 
 #[test]
 fn moves_skips_files_unreachable_after_cfg() {
-    // `frag.rs` is included only under `cfg(windows)`: on Linux it is
-    // not compiled and contributes nothing, while the `include!`
-    // itself still compares as a macro item.
+    // `frag.rs` is included only under `cfg(windows)`: on Linux the
+    // gated `include!` itself is never compiled and contributes
+    // nothing, like the fragment's `f` (fix round 2, Devin #1).
     let root = stage_fixture("moves_unreachable");
     let report = moves::verify(
         &root.join("base"),
@@ -281,10 +281,10 @@ fn moves_skips_files_unreachable_after_cfg() {
     )
     .unwrap();
     assert!(report.is_move_only(), "expected move-only, got {report:?}");
-    // The file entry, the `include!` macro item and `g` (3); the
-    // fragment's `f` is absent on both sides.
-    assert_eq!(report.items_base, 3, "{report:?}");
-    assert_eq!(report.items_head, 3, "{report:?}");
+    // The file entry and `g` (2); the gated `include!` and the
+    // fragment's `f` are absent on both sides.
+    assert_eq!(report.items_base, 2, "{report:?}");
+    assert_eq!(report.items_head, 2, "{report:?}");
 }
 
 #[test]
@@ -398,5 +398,51 @@ fn moves_malformed_file_is_a_parse_error() {
             assert!(!message.is_empty(), "empty message: {error:?}");
         }
         other => panic!("expected Parse, got {other:?}"),
+    }
+}
+
+#[test]
+fn moves_cfg_dead_items_do_not_count() {
+    // cfg-inactive items are never compiled: a base-only `#[cfg(any())]`
+    // function, method and foreign item are not missing (fix round 2,
+    // Devin #1).
+    let root = stage_fixture("moves_cfg_dead");
+    let report = moves::verify(
+        &root.join("base"),
+        &root.join("head"),
+        &files(&["parent.rs"]),
+    )
+    .unwrap();
+    assert!(report.is_move_only(), "expected move-only, got {report:?}");
+    assert_eq!(report.items_base, 5, "{report:?}");
+    assert_eq!(report.items_head, 5, "{report:?}");
+    assert_eq!(report.moved, 0, "{report:?}");
+}
+
+#[test]
+fn moves_cfg_malformed_item_refuses() {
+    // A malformed cfg predicate refuses comparison with a typed
+    // refusal (the predicate line), never a silent drop or guess.
+    let root = stage_fixture("moves_cfg_malformed");
+    let error = moves::verify(
+        &root.join("base"),
+        &root.join("head"),
+        &files(&["parent.rs"]),
+    )
+    .unwrap_err();
+    match &error {
+        ArchError::Unsupported { file, line, kind } => {
+            assert!(
+                matches!(kind, p11scope_archcheck::RefusalKind::InvalidCfg),
+                "{error:?}"
+            );
+            assert_eq!(
+                file,
+                &root.join("base/parent.rs").display().to_string(),
+                "{error:?}"
+            );
+            assert_eq!(*line, 9, "{error:?}");
+        }
+        other => panic!("expected Unsupported, got {other:?}"),
     }
 }

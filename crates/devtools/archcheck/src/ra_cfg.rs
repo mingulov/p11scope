@@ -15,8 +15,10 @@
 
 use std::collections::BTreeSet;
 
-use ra_ap_cfg::{CfgAtom, CfgDiff, CfgOptions};
+use ra_ap_cfg::{CfgAtom, CfgDiff, CfgExpr, CfgOptions};
 use ra_ap_intern::Symbol;
+use syn::punctuated::Punctuated;
+use syn::token::Comma;
 use syn::visit::Visit;
 
 /// Target atoms for x86_64-unknown-linux-gnu as printed by
@@ -193,6 +195,141 @@ fn collect_feature_names(meta: &syn::Meta, out: &mut BTreeSet<String>) {
     }
 }
 
+/// Whether an item carrying `attrs` is compiled under `cfg`: the
+/// conjunction of its effective `#[cfg]` predicates after `cfg_attr`
+/// expansion, evaluated with the same options rust-analyzer loaded.
+/// Returns `None` when any predicate is malformed (callers fail
+/// closed with a typed refusal); unknown bare names and string
+/// values evaluate `false`, matching rustc without those `--cfg`s.
+pub fn item_cfg_active(attrs: &[syn::Attribute], cfg: &CfgOptions) -> Option<bool> {
+    let mut active = true;
+    for attr in effective_cfgs(attrs, cfg)? {
+        active &= cfg.check(&attr)?;
+    }
+    Some(active)
+}
+
+/// Activity of an item's attributes under `cfg`: live, dead, or
+/// unprovable (with the predicate line for the refusal, falling back
+/// to the item line). Every cfg gate in the textual side passes and
+/// the move collector shares this one interpretation; only
+/// expansion-call gating keeps its own (re-parsed attributes carry
+/// no file spans, so its refusals anchor at the call).
+pub fn cfg_live(
+    attrs: &[syn::Attribute],
+    fallback: usize,
+    cfg: &CfgOptions,
+) -> Result<bool, usize> {
+    match item_cfg_active(attrs, cfg) {
+        Some(active) => Ok(active),
+        None => Err(crate::cfg_pred_line(attrs, fallback)),
+    }
+}
+
+/// Effective `#[cfg]` predicates of `attrs`: direct ones plus the
+/// payloads of enabled `#[cfg_attr]`s (recursively). `None` on any
+/// malformed predicate or payload.
+fn effective_cfgs(attrs: &[syn::Attribute], cfg: &CfgOptions) -> Option<Vec<CfgExpr>> {
+    let mut out = Vec::new();
+    effective_cfgs_into(attrs, cfg, &mut out)?;
+    Some(out)
+}
+
+fn effective_cfgs_into(
+    attrs: &[syn::Attribute],
+    cfg: &CfgOptions,
+    out: &mut Vec<CfgExpr>,
+) -> Option<()> {
+    for attr in attrs {
+        if attr.path().is_ident("cfg") {
+            let predicate = attr.parse_args::<syn::Meta>().ok()?;
+            out.push(cfg_meta_to_expr(&predicate)?);
+        } else if attr.path().is_ident("cfg_attr") {
+            let nested = attr
+                .parse_args_with(Punctuated::<syn::Meta, Comma>::parse_terminated)
+                .ok()?;
+            let mut nested = nested.into_iter();
+            let condition = cfg_meta_to_expr(nested.next().as_ref()?)?;
+            if cfg.check(&condition)? {
+                for payload in nested {
+                    payload_to_cfgs(&payload, cfg, out)?;
+                }
+            }
+        }
+    }
+    Some(())
+}
+
+/// `cfg`/`cfg_attr` predicates inside one `cfg_attr` payload meta.
+/// Non-cfg payload attrs (derive, doc, …) do not gate compilation.
+fn payload_to_cfgs(meta: &syn::Meta, cfg: &CfgOptions, out: &mut Vec<CfgExpr>) -> Option<()> {
+    let path = meta.path();
+    if path.is_ident("cfg") {
+        let predicate = match meta {
+            syn::Meta::List(list) => list.parse_args::<syn::Meta>().ok()?,
+            _ => return None,
+        };
+        out.push(cfg_meta_to_expr(&predicate)?);
+    } else if path.is_ident("cfg_attr") {
+        let nested = match meta {
+            syn::Meta::List(list) => list
+                .parse_args_with(Punctuated::<syn::Meta, Comma>::parse_terminated)
+                .ok()?,
+            _ => return None,
+        };
+        let mut nested = nested.into_iter();
+        let condition = cfg_meta_to_expr(nested.next().as_ref()?)?;
+        if cfg.check(&condition)? {
+            for payload in nested {
+                payload_to_cfgs(&payload, cfg, out)?;
+            }
+        }
+    }
+    Some(())
+}
+
+/// One `cfg(...)` predicate as rust-analyzer reads it. Bare names
+/// and string values map directly; anything else is malformed.
+fn cfg_meta_to_expr(meta: &syn::Meta) -> Option<CfgExpr> {
+    match meta {
+        syn::Meta::Path(path) => Some(CfgExpr::Atom(CfgAtom::Flag(Symbol::intern(
+            &path.get_ident()?.to_string(),
+        )))),
+        syn::Meta::NameValue(named) => {
+            let name = named.path.get_ident()?.to_string();
+            let syn::Expr::Lit(literal) = &named.value else {
+                return None;
+            };
+            let syn::Lit::Str(value) = &literal.lit else {
+                return None;
+            };
+            Some(CfgExpr::Atom(CfgAtom::KeyValue {
+                key: Symbol::intern(&name),
+                value: Symbol::intern(&value.value()),
+            }))
+        }
+        syn::Meta::List(list) => {
+            let combinator = list.path.get_ident()?.to_string();
+            let nested = list
+                .parse_args_with(Punctuated::<syn::Meta, Comma>::parse_terminated)
+                .ok()?;
+            let mut exprs = Vec::new();
+            for item in nested {
+                exprs.push(cfg_meta_to_expr(&item)?);
+            }
+            match combinator.as_str() {
+                "all" => Some(CfgExpr::All(exprs.into_boxed_slice())),
+                "any" => Some(CfgExpr::Any(exprs.into_boxed_slice())),
+                "not" => {
+                    let [single] = exprs.try_into().ok()?;
+                    Some(CfgExpr::Not(Box::new(single)))
+                }
+                _ => None,
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -208,6 +345,142 @@ mod tests {
                 key: Symbol::intern("target_os"),
                 value: Symbol::intern("linux"),
             })
+        );
+    }
+
+    fn attrs_of(item: &str) -> Vec<syn::Attribute> {
+        let file: syn::File = syn::parse_str(item).unwrap();
+        let syn::Item::Fn(func) = &file.items[0] else {
+            panic!("expected fn item");
+        };
+        func.attrs.clone()
+    }
+
+    #[test]
+    fn item_cfg_truth_table() {
+        let cfg = memory_cfg(false, &BTreeSet::from(["feat".to_owned()]));
+        // No predicates: active.
+        assert_eq!(item_cfg_active(&attrs_of("fn f() {}"), &cfg), Some(true));
+        // Direct predicates, true and false.
+        assert_eq!(
+            item_cfg_active(&attrs_of("#[cfg(unix)] fn f() {}"), &cfg),
+            Some(true)
+        );
+        assert_eq!(
+            item_cfg_active(&attrs_of("#[cfg(any())] fn f() {}"), &cfg),
+            Some(false)
+        );
+        // Conjunction across attributes.
+        assert_eq!(
+            item_cfg_active(
+                &attrs_of("#[cfg(unix)] #[cfg(feature = \"feat\")] fn f() {}"),
+                &cfg
+            ),
+            Some(true)
+        );
+        assert_eq!(
+            item_cfg_active(
+                &attrs_of("#[cfg(unix)] #[cfg(feature = \"nope\")] fn f() {}"),
+                &cfg
+            ),
+            Some(false)
+        );
+        // Unknown names evaluate false, like rustc without the flag.
+        assert_eq!(
+            item_cfg_active(&attrs_of("#[cfg(some_custom)] fn f() {}"), &cfg),
+            Some(false)
+        );
+        // Combinators.
+        assert_eq!(
+            item_cfg_active(
+                &attrs_of("#[cfg(all(unix, feature = \"feat\"))] fn f() {}"),
+                &cfg
+            ),
+            Some(true)
+        );
+        assert_eq!(
+            item_cfg_active(&attrs_of("#[cfg(not(unix))] fn f() {}"), &cfg),
+            Some(false)
+        );
+        // cfg_attr expansion: enabled payload gates, disabled drops.
+        assert_eq!(
+            item_cfg_active(
+                &attrs_of("#[cfg_attr(unix, cfg(feature = \"feat\"))] fn f() {}"),
+                &cfg
+            ),
+            Some(true)
+        );
+        assert_eq!(
+            item_cfg_active(
+                &attrs_of("#[cfg_attr(any(), cfg(feature = \"feat\"))] fn f() {}"),
+                &cfg
+            ),
+            Some(true)
+        );
+        assert_eq!(
+            item_cfg_active(
+                &attrs_of("#[cfg_attr(unix, cfg(feature = \"nope\"))] fn f() {}"),
+                &cfg
+            ),
+            Some(false)
+        );
+        // Non-cfg payload attrs never gate.
+        assert_eq!(
+            item_cfg_active(
+                &attrs_of("#[cfg_attr(unix, derive(Clone))] fn f() {}"),
+                &cfg
+            ),
+            Some(true)
+        );
+        // Malformed predicates fail closed (None), never guess.
+        assert_eq!(
+            item_cfg_active(&attrs_of("#[cfg(foo bar)] fn f() {}"), &cfg),
+            None
+        );
+        assert_eq!(
+            item_cfg_active(&attrs_of("#[cfg(not(unix, x11))] fn f() {}"), &cfg),
+            None
+        );
+        assert_eq!(
+            item_cfg_active(&attrs_of("#[cfg(feature = 1)] fn f() {}"), &cfg),
+            None
+        );
+        assert_eq!(item_cfg_active(&attrs_of("#[cfg] fn f() {}"), &cfg), None);
+        assert_eq!(
+            item_cfg_active(&attrs_of("#[cfg_attr] fn f() {}"), &cfg),
+            None
+        );
+        assert_eq!(
+            item_cfg_active(
+                &attrs_of("#[cfg_attr(any(), cfg(feature = \"nope\"))] fn f() {}"),
+                &cfg
+            ),
+            Some(true)
+        );
+        assert_eq!(
+            item_cfg_active(
+                &attrs_of("#[cfg(all(unix, feature = \"nope\"))] fn f() {}"),
+                &cfg
+            ),
+            Some(false)
+        );
+        assert_eq!(
+            item_cfg_active(
+                &attrs_of("#[cfg(any(feature = \"nope\", unix))] fn f() {}"),
+                &cfg
+            ),
+            Some(true)
+        );
+        assert_eq!(
+            item_cfg_active(
+                &attrs_of("#[cfg_attr(unix, cfg_attr(unix, cfg(feature = \"nope\")))] fn f() {}"),
+                &cfg
+            ),
+            Some(false)
+        );
+        assert_eq!(
+            item_cfg_active(&attrs_of("#[cfg(foo(bar))] fn f() {}"), &cfg),
+            None
         );
     }
 }

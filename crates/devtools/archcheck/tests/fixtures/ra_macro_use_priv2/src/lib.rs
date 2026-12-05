@@ -13,4 +13,14 @@ macro_rules! make_priv_use {
     };
 }
 
+macro_rules! make_clash {
+    () => {
+        mod inner_mod {
+            pub use crate::target as clash;
+        }
+        use crate::target as clash;
+    };
+}
+
 make_priv_use!();
+make_clash!();

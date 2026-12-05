@@ -843,18 +843,243 @@ fn ra_macro_generated_same_name_use_lists() {
 }
 
 #[test]
-fn ra_macro_generated_private_use_at_root_is_lenient() {
-    // Known leniency, pinned: a macro-generated private import at
-    // the crate root lists (its visibility is only visible from
-    // the root scope itself, which is exactly where it is judged).
-    // Everywhere else macro-generated private imports stay out.
+fn ra_macro_generated_private_use_at_root_stays_out() {
+    // A macro-generated private import at the crate root never
+    // lists: visibility comes from the generating expansion, never
+    // from root reachability (fix round 2, Devin #2).
     let root = stage_fixture("ra_macro_use_priv2");
+    let items = api::public_items(&root).unwrap();
+    assert_eq!(paths(&items), vec!["target"], "unexpected API: {items:?}");
+}
+
+#[test]
+fn ra_macro_generated_inline_use_visibility_exact() {
+    // Inline-module twins: the macro-generated public alias lists,
+    // the private and `pub(crate)` ones stay out, and a cfg-dead
+    // private twin never vetoes the live public binding.
+    let root = stage_fixture("ra_macro_use_inline");
     let items = api::public_items(&root).unwrap();
     assert_eq!(
         paths(&items),
-        vec!["sneak", "target"],
+        vec![
+            "holder",
+            "holder::gated_alias",
+            "holder::inline_pub",
+            "target",
+        ],
         "unexpected API: {items:?}"
     );
+    let item = items
+        .iter()
+        .find(|item| item.path == "holder::inline_pub")
+        .unwrap();
+    assert_eq!(item.kind, "use", "{item:?}");
+    assert!(
+        item.signature.contains("fn target"),
+        "wrong signature: {item:?}"
+    );
+}
+
+#[test]
+fn ra_macro_generated_glob_visibility_exact() {
+    // Macro-generated globs: the public glob's names list (including
+    // the `$crate`-rooted one), the private glob's names stay out,
+    // and an explicit private import shadows a public glob.
+    let root = stage_fixture("ra_macro_use_glob");
+    let items = api::public_items(&root).unwrap();
+    assert_eq!(
+        paths(&items),
+        vec![
+            "dollar",
+            "inner",
+            "inner2",
+            "inner2::dropped",
+            "inner3",
+            "inner3::dollar",
+            "inner4",
+            "inner4::both",
+            "inner::kept",
+            "kept",
+        ],
+        "unexpected API: {items:?}"
+    );
+    for path in ["dollar", "kept"] {
+        let item = items.iter().find(|item| item.path == path).unwrap();
+        assert_eq!(item.kind, "use", "{item:?}");
+    }
+}
+
+#[test]
+fn ra_cfg_gated_uses_and_items_list_active_only() {
+    // cfg-gated inventory: named uses, glob uses, ordinary items and
+    // associated items list only on their active branch (fix round
+    // 2, Devin #1).
+    let root = stage_fixture("ra_cfg_use");
+    let items = api::public_items(&root).unwrap();
+    assert_eq!(
+        paths(&items),
+        vec![
+            "S",
+            "S::live_method",
+            "active_alias",
+            "inner",
+            "inner::deep",
+            "inner_active",
+            "target",
+        ],
+        "unexpected API: {items:?}"
+    );
+    for (path, kind) in [
+        ("S", "struct"),
+        ("S::live_method", "method"),
+        ("active_alias", "use"),
+        ("inner", "mod"),
+        ("inner::deep", "fn"),
+        ("inner_active", "use"),
+        ("target", "fn"),
+    ] {
+        let item = items.iter().find(|item| item.path == path).unwrap();
+        assert_eq!(item.kind, kind, "{item:?}");
+    }
+}
+
+#[test]
+fn ra_self_import_binds_prefix_name() {
+    // A textual `::{self}` import binds the path's last segment:
+    // `inner` lists once as a re-export (no phantom `self` row, no
+    // supplement fallback).
+    let root = stage_fixture("ra_self_use");
+    let items = api::public_items(&root).unwrap();
+    assert_eq!(
+        paths(&items),
+        vec!["inner", "outer", "outer::inner", "outer::inner::deep"],
+        "unexpected API: {items:?}"
+    );
+    let item = items.iter().find(|item| item.path == "inner").unwrap();
+    assert_eq!(item.kind, "use", "{item:?}");
+    assert!(
+        item.signature.contains("outer :: inner :: { self }"),
+        "wrong signature: {item:?}"
+    );
+}
+
+#[test]
+fn ra_cfg_malformed_use_refuses() {
+    // A malformed cfg predicate refuses the listing with the
+    // predicate line (11), not the item line (10: a benign
+    // attribute sits first).
+    let root = stage_fixture("ra_cfg_malformed_use");
+    let error = api::public_items(&root).unwrap_err();
+    assert_unsupported(
+        &error,
+        RefusalKind::InvalidCfg,
+        &root.join("src/lib.rs").display().to_string(),
+        11,
+    );
+}
+
+#[test]
+fn ra_macro_generated_contradicted_bindings_refuse() {
+    // Invalid code (the same leaf imported twice with different
+    // visibility) refuses instead of picking a visibility silently.
+    let root = stage_fixture("ra_macro_use_dup");
+    let error = api::public_items(&root).unwrap_err();
+    assert_unsupported(
+        &error,
+        RefusalKind::ContradictedImportVisibility,
+        &root.join("src/lib.rs").display().to_string(),
+        23,
+    );
+}
+
+#[test]
+fn ra_fragment_cfg_twinned_modules_descend_active() {
+    // cfg-twinned module declarations resolve on the live twin
+    // (file and inline alike), and searches descend through the
+    // live inline twin only.
+    let root = stage_fixture("ra_mod_twins");
+    let items = api::public_items(&root).unwrap();
+    assert_eq!(
+        paths(&items),
+        vec![
+            "holder",
+            "holder::m",
+            "holder::m::f",
+            "twinned",
+            "twinned::tfunc",
+        ],
+        "unexpected API: {items:?}"
+    );
+    for (path, kind, file, line) in [
+        ("holder::m", "mod", "frag.rs", 9),
+        ("holder::m::f", "fn", "frag.rs", 11),
+        ("twinned", "mod", "lib.rs", 8),
+    ] {
+        let item = items.iter().find(|item| item.path == path).unwrap();
+        assert_eq!(item.kind, kind, "{item:?}");
+        assert!(item.file.ends_with(file), "{item:?}");
+        assert_eq!(item.line, line, "{item:?}");
+    }
+}
+
+#[test]
+fn ra_macro_generated_malformed_call_cfg_refuses() {
+    // A malformed cfg on a macro call refuses at the call node,
+    // which starts at its attribute: here exactly the predicate
+    // line (re-parsed attributes carry no spans to anchor finer).
+    let root = stage_fixture("ra_macro_use_malformedcfg");
+    let error = api::public_items(&root).unwrap_err();
+    assert_unsupported(
+        &error,
+        RefusalKind::InvalidCfg,
+        &root.join("src/lib.rs").display().to_string(),
+        16,
+    );
+}
+
+#[test]
+fn ra_fragment_cfg_malformed_refuses() {
+    // A malformed cfg on a searched fragment item refuses with the
+    // predicate line instead of guessing a twin.
+    let root = stage_fixture("ra_frag_cfg_malformed");
+    let error = api::public_items(&root).unwrap_err();
+    assert_unsupported(
+        &error,
+        RefusalKind::InvalidCfg,
+        &root.join("src/frag.rs").display().to_string(),
+        9,
+    );
+}
+
+#[test]
+fn ra_fragment_cfg_siblings_resolve_active_lines() {
+    // cfg-exclusive duplicates in one fragment resolve to the active
+    // branch's line: plain items, impl methods and trait methods
+    // (fix round 2, Devin #3).
+    let root = stage_fixture("ra_frag_cfgsibs");
+    let items = api::public_items(&root).unwrap();
+    assert_eq!(
+        paths(&items),
+        vec![
+            "holder",
+            "holder::S",
+            "holder::S::same",
+            "holder::T",
+            "holder::T::tmethod",
+            "holder::twinf",
+        ],
+        "unexpected API: {items:?}"
+    );
+    for (path, kind, line) in [
+        ("holder::S::same", "method", 12),
+        ("holder::T::tmethod", "trait-method", 27),
+        ("holder::twinf", "fn", 20),
+    ] {
+        let item = items.iter().find(|item| item.path == path).unwrap();
+        assert_eq!(item.kind, kind, "{item:?}");
+        assert!(item.file.ends_with("frag.rs"), "{item:?}");
+        assert_eq!(item.line, line, "{item:?}");
+    }
 }
 
 #[test]

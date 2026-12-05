@@ -31,12 +31,13 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
+use ra_ap_cfg::CfgOptions;
 use syn::spanned::Spanned;
 use syn::visit::Visit;
 
 use crate::ra_cfg::{features_in_source, memory_cfg};
 use crate::ra_tree::{MemoryFile, STUB_CORE_DISPLAY, display_key, load_memory};
-use crate::{ArchError, read_source};
+use crate::{ArchError, read_source, unescape_raw};
 
 /// One staged excerpt side: the inventory plus the excerpt-oriented maps.
 #[derive(Debug, Default)]
@@ -46,6 +47,9 @@ pub struct ExcerptTree {
     pub homes: BTreeMap<PathBuf, Vec<Vec<String>>>,
     /// First listed file (sorted) at each module path.
     pub file_at: BTreeMap<Vec<String>, PathBuf>,
+    /// Configuration the excerpt resolved under: textual consumers
+    /// evaluate item `cfg` against exactly this.
+    pub cfg: CfgOptions,
 }
 
 /// Stage `files` (relative to `root`) as one excerpt crate named
@@ -105,6 +109,7 @@ pub fn stage_excerpt(
     let mut tree = ExcerptTree {
         homes: BTreeMap::new(),
         file_at: BTreeMap::new(),
+        cfg: inventory.cfg_options().clone(),
     };
     for file in &ordered {
         let key = display_key(file);
@@ -180,7 +185,7 @@ fn collect_decls(
         let syn::Item::Mod(decl) = item else {
             continue;
         };
-        let name = unescaped(&decl.ident.to_string());
+        let name = unescape_raw(&decl.ident.to_string()).to_owned();
         if let Some((_, content)) = &decl.content {
             stack.push(name);
             collect_decls(content, rel, lines, stack, texts, edges);
@@ -246,12 +251,6 @@ fn basename_hit(texts: &BTreeMap<PathBuf, String>, value: &str) -> Option<PathBu
         .keys()
         .find(|rel| rel.file_name() == Some(wanted))
         .cloned()
-}
-
-/// Strip the raw-identifier marker for filesystem lookup (`r#type`
-/// lives in `type.rs`); the display name keeps the marker.
-fn unescaped(name: &str) -> String {
-    name.strip_prefix("r#").unwrap_or(name).to_owned()
 }
 
 /// The direct `#[path = "..."]` string value, if exactly one
@@ -722,13 +721,6 @@ mod tests {
             resolve_decl_target(Path::new("parent.rs"), "plain", Some("missing.rs"), &set),
             None
         );
-    }
-
-    #[test]
-    fn unescaped_strips_raw_marker_only() {
-        assert_eq!(unescaped("r#type"), "type");
-        assert_eq!(unescaped("plain"), "plain");
-        assert_eq!(unescaped("r#"), "");
     }
 
     #[test]

@@ -252,6 +252,58 @@ fn vis_class(vis: &syn::Visibility) -> Vis {
     }
 }
 
+/// Canonical text with any leading visibility stripped: outer
+/// attributes are skipped, then one `pub` / `pub(...)` group is
+/// dropped. Every bare record derives from this one site (the
+/// per-kind arms only supply kind, name and span); malformed input
+/// strips nothing, so bare equals norm rather than inventing text.
+fn strip_vis(canon: &str) -> String {
+    stripped_vis(canon).unwrap_or_else(|| canon.to_owned())
+}
+
+fn stripped_vis(canon: &str) -> Option<String> {
+    let parts: Vec<&str> = canon.split('\x1f').collect();
+    let mut index = 0;
+    while parts.get(index).is_some_and(|part| part.starts_with("p:#"))
+        && parts.get(index + 1) == Some(&"g<[]")
+    {
+        index = skip_group(&parts, index + 1)?;
+    }
+    let attrs = &parts[..index];
+    if parts.get(index) == Some(&"i:pub") {
+        index += 1;
+        if parts.get(index).is_some_and(|part| part.starts_with("g<")) {
+            index = skip_group(&parts, index)?;
+        }
+    }
+    if index >= parts.len() {
+        // Nothing but visibility: malformed, keep it whole.
+        return None;
+    }
+    let mut kept = attrs.to_vec();
+    kept.extend_from_slice(&parts[index..]);
+    Some(kept.join("\x1f"))
+}
+
+/// Index just past the group opening at `open`, balanced over nested
+/// groups; `None` when the group never closes.
+fn skip_group(parts: &[&str], open: usize) -> Option<usize> {
+    let mut depth = 0;
+    let mut index = open;
+    while index < parts.len() {
+        if parts[index].starts_with("g<") {
+            depth += 1;
+        } else if parts[index] == "g>" {
+            depth -= 1;
+            if depth == 0 {
+                return Some(index + 1);
+            }
+        }
+        index += 1;
+    }
+    None
+}
+
 #[derive(Debug)]
 struct NormItem {
     kind: String,
@@ -391,6 +443,21 @@ impl Collector<'_> {
         });
     }
 
+    /// One visibility-carrying entry: the bare text always strips
+    /// through [`strip_vis`], so every per-kind arm shares the one
+    /// stripping decision.
+    fn push_stripped(
+        &mut self,
+        kind: &str,
+        name: String,
+        norm: String,
+        vis: &syn::Visibility,
+        line: usize,
+    ) {
+        let bare = strip_vis(&norm);
+        self.push(kind, name, norm, bare, vis_class(vis), line);
+    }
+
     fn verbatim_name(&mut self) -> String {
         let name = format!("verbatim#{}", self.verbatim);
         self.verbatim += 1;
@@ -403,6 +470,39 @@ impl Collector<'_> {
             line,
             kind,
         }
+    }
+
+    /// Whether `item` is compiled under this side's configuration.
+    /// Verbatim items carry no separable attributes and inherit
+    /// enclosing activity (their textual comparison is unchanged).
+    fn item_live(&self, item: &syn::Item) -> Result<bool, ArchError> {
+        let Some(attrs) = item_attrs(item) else {
+            return Ok(true);
+        };
+        crate::ra_cfg::cfg_live(attrs, item.span().start().line, &self.tree.cfg)
+            .map_err(|predicate| self.unsupported(crate::RefusalKind::InvalidCfg, predicate))
+    }
+
+    /// Whether an associated item is compiled. `block_line` is the
+    /// enclosing `impl` line, used only when no predicate line exists
+    /// (unreachable: refusal needs a malformed predicate).
+    fn assoc_live(&self, item: &syn::ImplItem, block_line: usize) -> Result<bool, ArchError> {
+        let Some(attrs) = assoc_attrs(item) else {
+            return Ok(true);
+        };
+        crate::ra_cfg::cfg_live(attrs, block_line, &self.tree.cfg)
+            .map_err(|predicate| self.unsupported(crate::RefusalKind::InvalidCfg, predicate))
+    }
+
+    /// Whether a foreign item is compiled. `block_line` is the
+    /// enclosing `extern` line, used only when no predicate line
+    /// exists (unreachable: refusal needs a malformed predicate).
+    fn foreign_live(&self, item: &syn::ForeignItem, block_line: usize) -> Result<bool, ArchError> {
+        let Some(attrs) = foreign_attrs(item) else {
+            return Ok(true);
+        };
+        crate::ra_cfg::cfg_live(attrs, block_line, &self.tree.cfg)
+            .map_err(|predicate| self.unsupported(crate::RefusalKind::InvalidCfg, predicate))
     }
 
     /// File inner attributes (`#![…]`) as one `inner` entry named for the
@@ -489,6 +589,12 @@ impl Collector<'_> {
 
     fn items(&mut self, items: &[syn::Item]) -> Result<(), ArchError> {
         for item in items {
+            // cfg-gated items are not compiled: only live items
+            // compare. A predicate that cannot be proved fails the
+            // whole comparison rather than inventing inventory.
+            if !self.item_live(item)? {
+                continue;
+            }
             match item {
                 syn::Item::Use(item_use) => {
                     // Allowlist: `AllowedDiff::UseLines`.
@@ -500,110 +606,83 @@ impl Collector<'_> {
                 }
                 syn::Item::Mod(item_mod) => self.mod_item(item_mod)?,
                 syn::Item::Fn(item_fn) => {
-                    let mut bare = item_fn.clone();
-                    bare.vis = syn::Visibility::Inherited;
-                    self.push(
+                    self.push_stripped(
                         "fn",
                         item_fn.sig.ident.to_string(),
                         canon_item(item_fn),
-                        canon_item(&bare),
-                        vis_class(&item_fn.vis),
+                        &item_fn.vis,
                         item_fn.span().start().line,
                     );
                 }
                 syn::Item::Struct(item) => {
-                    let mut bare = item.clone();
-                    bare.vis = syn::Visibility::Inherited;
-                    self.push(
+                    self.push_stripped(
                         "struct",
                         item.ident.to_string(),
                         canon_item(item),
-                        canon_item(&bare),
-                        vis_class(&item.vis),
+                        &item.vis,
                         item.span().start().line,
                     );
                 }
                 syn::Item::Enum(item) => {
-                    let mut bare = item.clone();
-                    bare.vis = syn::Visibility::Inherited;
-                    self.push(
+                    self.push_stripped(
                         "enum",
                         item.ident.to_string(),
                         canon_item(item),
-                        canon_item(&bare),
-                        vis_class(&item.vis),
+                        &item.vis,
                         item.span().start().line,
                     );
                 }
                 syn::Item::Union(item) => {
-                    let mut bare = item.clone();
-                    bare.vis = syn::Visibility::Inherited;
-                    self.push(
+                    self.push_stripped(
                         "union",
                         item.ident.to_string(),
                         canon_item(item),
-                        canon_item(&bare),
-                        vis_class(&item.vis),
+                        &item.vis,
                         item.span().start().line,
                     );
                 }
                 syn::Item::Const(item) => {
-                    let mut bare = item.clone();
-                    bare.vis = syn::Visibility::Inherited;
-                    self.push(
+                    self.push_stripped(
                         "const",
                         item.ident.to_string(),
                         canon_item(item),
-                        canon_item(&bare),
-                        vis_class(&item.vis),
+                        &item.vis,
                         item.span().start().line,
                     );
                 }
                 syn::Item::Static(item) => {
-                    let mut bare = item.clone();
-                    bare.vis = syn::Visibility::Inherited;
-                    self.push(
+                    self.push_stripped(
                         "static",
                         item.ident.to_string(),
                         canon_item(item),
-                        canon_item(&bare),
-                        vis_class(&item.vis),
+                        &item.vis,
                         item.span().start().line,
                     );
                 }
                 syn::Item::Type(item) => {
-                    let mut bare = item.clone();
-                    bare.vis = syn::Visibility::Inherited;
-                    self.push(
+                    self.push_stripped(
                         "type",
                         item.ident.to_string(),
                         canon_item(item),
-                        canon_item(&bare),
-                        vis_class(&item.vis),
+                        &item.vis,
                         item.span().start().line,
                     );
                 }
                 syn::Item::Trait(item) => {
-                    let mut bare = item.clone();
-                    bare.vis = syn::Visibility::Inherited;
-                    self.push(
+                    self.push_stripped(
                         "trait",
                         item.ident.to_string(),
                         canon_item(item),
-                        canon_item(&bare),
-                        vis_class(&item.vis),
+                        &item.vis,
                         item.span().start().line,
                     );
                 }
                 syn::Item::TraitAlias(item) => {
-                    let mut bare = item.clone();
-                    bare.vis = syn::Visibility::Inherited;
-                    self.push(
+                    self.push_stripped(
                         "trait-alias",
                         item.ident.to_string(),
                         canon_item(item),
-                        canon_item(&bare),
-                        vis_class(&item.vis),
+                        &item.vis,
                         item.span().start().line,
                     );
                 }
@@ -620,19 +699,16 @@ impl Collector<'_> {
                     self.push("macro", name, norm.clone(), norm, Vis::Private, line);
                 }
                 syn::Item::ExternCrate(item) => {
-                    let mut bare = item.clone();
-                    bare.vis = syn::Visibility::Inherited;
                     let name = item
                         .rename
                         .as_ref()
                         .map(|(_, renamed)| renamed.to_string())
                         .unwrap_or_else(|| item.ident.to_string());
-                    self.push(
+                    self.push_stripped(
                         "extern-crate",
                         name,
                         canon_item(item),
-                        canon_item(&bare),
-                        vis_class(&item.vis),
+                        &item.vis,
                         item.span().start().line,
                     );
                 }
@@ -681,35 +757,32 @@ impl Collector<'_> {
         }
         let owner = ty_simple_name(&item.self_ty);
         for associated in &item.items {
+            if !self.assoc_live(associated, item.span().start().line)? {
+                continue;
+            }
             match associated {
                 syn::ImplItem::Fn(method) => {
-                    let mut bare = method.clone();
-                    bare.vis = syn::Visibility::Inherited;
+                    let norm = canon_item(method);
                     let name = format!("{owner}::{}", method.sig.ident);
-                    let norm = format!("{header} {}", canon_item(method));
-                    let bare_text = format!("{header} {}", canon_item(&bare));
                     let line = method.span().start().line;
                     self.push(
                         "method",
                         name,
-                        norm,
-                        bare_text,
+                        format!("{header} {norm}"),
+                        format!("{header} {}", strip_vis(&norm)),
                         vis_class(&method.vis),
                         line,
                     );
                 }
                 syn::ImplItem::Const(associated) => {
-                    let mut bare = associated.clone();
-                    bare.vis = syn::Visibility::Inherited;
+                    let norm = canon_item(associated);
                     let name = format!("{owner}::{}", associated.ident);
-                    let norm = format!("{header} {}", canon_item(associated));
-                    let bare_text = format!("{header} {}", canon_item(&bare));
                     let line = associated.span().start().line;
                     self.push(
                         "assoc-const",
                         name,
-                        norm,
-                        bare_text,
+                        format!("{header} {norm}"),
+                        format!("{header} {}", strip_vis(&norm)),
                         vis_class(&associated.vis),
                         line,
                     );
@@ -759,6 +832,9 @@ impl Collector<'_> {
             return Ok(());
         }
         for foreign in &item.items {
+            if !self.foreign_live(foreign, item.span().start().line)? {
+                continue;
+            }
             self.foreign_item(&header, foreign)?;
         }
         Ok(())
@@ -767,46 +843,37 @@ impl Collector<'_> {
     fn foreign_item(&mut self, header: &str, item: &syn::ForeignItem) -> Result<(), ArchError> {
         match item {
             syn::ForeignItem::Fn(foreign) => {
-                let mut bare = foreign.clone();
-                bare.vis = syn::Visibility::Inherited;
-                let norm = format!("{header} {}", canon_item(foreign));
-                let bare_text = format!("{header} {}", canon_item(&bare));
+                let norm = canon_item(foreign);
                 let line = foreign.span().start().line;
                 self.push(
                     "extern-fn",
                     foreign.sig.ident.to_string(),
-                    norm,
-                    bare_text,
+                    format!("{header} {norm}"),
+                    format!("{header} {}", strip_vis(&norm)),
                     vis_class(&foreign.vis),
                     line,
                 );
             }
             syn::ForeignItem::Static(foreign) => {
-                let mut bare = foreign.clone();
-                bare.vis = syn::Visibility::Inherited;
-                let norm = format!("{header} {}", canon_item(foreign));
-                let bare_text = format!("{header} {}", canon_item(&bare));
+                let norm = canon_item(foreign);
                 let line = foreign.span().start().line;
                 self.push(
                     "extern-static",
                     foreign.ident.to_string(),
-                    norm,
-                    bare_text,
+                    format!("{header} {norm}"),
+                    format!("{header} {}", strip_vis(&norm)),
                     vis_class(&foreign.vis),
                     line,
                 );
             }
             syn::ForeignItem::Type(foreign) => {
-                let mut bare = foreign.clone();
-                bare.vis = syn::Visibility::Inherited;
-                let norm = format!("{header} {}", canon_item(foreign));
-                let bare_text = format!("{header} {}", canon_item(&bare));
+                let norm = canon_item(foreign);
                 let line = foreign.span().start().line;
                 self.push(
                     "extern-type",
                     foreign.ident.to_string(),
-                    norm,
-                    bare_text,
+                    format!("{header} {norm}"),
+                    format!("{header} {}", strip_vis(&norm)),
                     vis_class(&foreign.vis),
                     line,
                 );
@@ -856,6 +923,57 @@ fn is_pub_crate_use(item: &syn::ItemUse) -> bool {
                 && restricted.path.segments.len() == 1
                 && restricted.path.segments[0].ident == "crate"
     )
+}
+
+/// Outer attributes of an item for cfg gating, or `None` for
+/// verbatim items (opaque tokens inherit enclosing activity).
+fn item_attrs(item: &syn::Item) -> Option<&[syn::Attribute]> {
+    let attrs = match item {
+        syn::Item::Const(item) => &item.attrs,
+        syn::Item::Enum(item) => &item.attrs,
+        syn::Item::ExternCrate(item) => &item.attrs,
+        syn::Item::Fn(item) => &item.attrs,
+        syn::Item::ForeignMod(item) => &item.attrs,
+        syn::Item::Impl(item) => &item.attrs,
+        syn::Item::Macro(item) => &item.attrs,
+        syn::Item::Mod(item) => &item.attrs,
+        syn::Item::Static(item) => &item.attrs,
+        syn::Item::Struct(item) => &item.attrs,
+        syn::Item::Trait(item) => &item.attrs,
+        syn::Item::TraitAlias(item) => &item.attrs,
+        syn::Item::Type(item) => &item.attrs,
+        syn::Item::Union(item) => &item.attrs,
+        syn::Item::Use(item) => &item.attrs,
+        syn::Item::Verbatim(_) => return None,
+        _ => return None,
+    };
+    Some(attrs)
+}
+
+/// Outer attributes of an associated item, or `None` for verbatim
+/// entries (opaque tokens inherit enclosing activity).
+fn assoc_attrs(item: &syn::ImplItem) -> Option<&[syn::Attribute]> {
+    match item {
+        syn::ImplItem::Const(item) => Some(&item.attrs),
+        syn::ImplItem::Fn(item) => Some(&item.attrs),
+        syn::ImplItem::Type(item) => Some(&item.attrs),
+        syn::ImplItem::Macro(item) => Some(&item.attrs),
+        syn::ImplItem::Verbatim(_) => None,
+        _ => None,
+    }
+}
+
+/// Outer attributes of a foreign item, or `None` for verbatim
+/// entries (opaque tokens inherit enclosing activity).
+fn foreign_attrs(item: &syn::ForeignItem) -> Option<&[syn::Attribute]> {
+    match item {
+        syn::ForeignItem::Fn(item) => Some(&item.attrs),
+        syn::ForeignItem::Static(item) => Some(&item.attrs),
+        syn::ForeignItem::Type(item) => Some(&item.attrs),
+        syn::ForeignItem::Macro(item) => Some(&item.attrs),
+        syn::ForeignItem::Verbatim(_) => None,
+        _ => None,
+    }
 }
 
 fn path_text(path: &syn::Path) -> String {
@@ -1122,6 +1240,130 @@ mod tests {
         };
         collector.items(&items).unwrap();
         side
+    }
+
+    /// `strip_vis` agrees with the syn-level strip (clone, force
+    /// `Inherited`, canonicalize) on every visibility-carrying shape:
+    /// each `pub` form strips, private items pass through, and inner
+    /// `pub` tokens (fields) survive.
+    #[test]
+    fn strip_vis_matches_syn_strip_on_every_shape() {
+        fn syn_stripped(item: &syn::Item) -> String {
+            match item {
+                syn::Item::Fn(item) => {
+                    let mut bare = item.clone();
+                    bare.vis = syn::Visibility::Inherited;
+                    canon_item(&bare)
+                }
+                syn::Item::Struct(item) => {
+                    let mut bare = item.clone();
+                    bare.vis = syn::Visibility::Inherited;
+                    canon_item(&bare)
+                }
+                syn::Item::Enum(item) => {
+                    let mut bare = item.clone();
+                    bare.vis = syn::Visibility::Inherited;
+                    canon_item(&bare)
+                }
+                syn::Item::Union(item) => {
+                    let mut bare = item.clone();
+                    bare.vis = syn::Visibility::Inherited;
+                    canon_item(&bare)
+                }
+                syn::Item::Const(item) => {
+                    let mut bare = item.clone();
+                    bare.vis = syn::Visibility::Inherited;
+                    canon_item(&bare)
+                }
+                syn::Item::Static(item) => {
+                    let mut bare = item.clone();
+                    bare.vis = syn::Visibility::Inherited;
+                    canon_item(&bare)
+                }
+                syn::Item::Type(item) => {
+                    let mut bare = item.clone();
+                    bare.vis = syn::Visibility::Inherited;
+                    canon_item(&bare)
+                }
+                syn::Item::Trait(item) => {
+                    let mut bare = item.clone();
+                    bare.vis = syn::Visibility::Inherited;
+                    canon_item(&bare)
+                }
+                syn::Item::TraitAlias(item) => {
+                    let mut bare = item.clone();
+                    bare.vis = syn::Visibility::Inherited;
+                    canon_item(&bare)
+                }
+                syn::Item::ExternCrate(item) => {
+                    let mut bare = item.clone();
+                    bare.vis = syn::Visibility::Inherited;
+                    canon_item(&bare)
+                }
+                _ => panic!("unexpected shape in battery"),
+            }
+        }
+        let battery = [
+            "pub fn f() {}",
+            "fn f() {}",
+            "#[allow(dead_code)] pub(crate) fn f() {}",
+            "/// Doc.\npub(super) fn f() {}",
+            "pub struct S;",
+            "pub struct T { pub x: u8 }",
+            "struct U;",
+            "pub enum E { A }",
+            "pub union U { x: u32 }",
+            "pub const C: u32 = 1;",
+            "const D: u32 = 1;",
+            "pub static S: u32 = 1;",
+            "pub type T = u32;",
+            "#[allow(dead_code)] pub(in crate::m) type T = u32;",
+            "pub trait T {}",
+            "pub trait T2 = Clone;",
+            "pub extern crate foo;",
+            "extern crate bar;",
+        ];
+        for source in battery {
+            let item: syn::Item = syn::parse_str(source).unwrap();
+            let norm = canon_item(&item);
+            assert_eq!(
+                strip_vis(&norm),
+                syn_stripped(&item),
+                "mismatch for {source:?}"
+            );
+            if source.contains("pub ") || source.contains("pub(") {
+                assert_ne!(strip_vis(&norm), norm, "no strip for {source:?}");
+            } else {
+                assert_eq!(strip_vis(&norm), norm, "stripped private {source:?}");
+            }
+        }
+        // Associated and foreign items strip the same way (the header
+        // prefix is added by the caller, never stripped).
+        for source in ["pub fn m(&self) {}", "pub const C: u32 = 1;"] {
+            let item: syn::ImplItem = syn::parse_str(source).unwrap();
+            let norm = canon_item(&item);
+            let bare = strip_vis(&norm);
+            assert_ne!(bare, norm, "no strip for {source:?}");
+            assert!(!bare.starts_with("i:pub\x1f"), "vis left in {bare:?}");
+        }
+        for source in [
+            "pub fn f();",
+            "pub static S: u32;",
+            "pub type T;",
+            "fn g();",
+        ] {
+            let item: syn::ForeignItem = syn::parse_str(source).unwrap();
+            let norm = canon_item(&item);
+            let bare = strip_vis(&norm);
+            if source.starts_with("pub ") {
+                assert_ne!(bare, norm, "no strip for {source:?}");
+            } else {
+                assert_eq!(bare, norm, "stripped private {source:?}");
+            }
+        }
+        // Malformed input strips nothing instead of inventing text.
+        assert_eq!(strip_vis("i:pub"), "i:pub");
+        assert_eq!(strip_vis("p:#a\x1fg<["), "p:#a\x1fg<[");
     }
 
     /// The three `Verbatim` arms never arise from `parse_file`, so the

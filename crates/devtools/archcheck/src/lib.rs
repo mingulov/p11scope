@@ -25,6 +25,7 @@
 pub mod api;
 pub mod census;
 pub mod excerpt;
+pub mod expansion;
 pub mod layers;
 pub mod moves;
 pub mod ra_cfg;
@@ -33,6 +34,8 @@ pub mod sites;
 
 use std::fmt;
 use std::path::{Path, PathBuf};
+
+use syn::spanned::Spanned;
 
 /// Every failure of this crate. All variants carry the file or query that
 /// failed so a CI log names the site without a rerun.
@@ -99,6 +102,14 @@ pub enum RefusalKind {
     UnhandledImplItem,
     /// A `syn::ForeignItem` variant the move verifier does not model.
     UnhandledForeignItem,
+    /// A `cfg`/`cfg_attr` predicate whose activity cannot be proved
+    /// (malformed where rustc would error): listing or comparing it
+    /// would invent or hide inventory.
+    InvalidCfg,
+    /// Macro-generated import bindings that contradict each other on
+    /// visibility: no single visibility can be attributed, so the
+    /// name refuses instead of listing or hiding.
+    ContradictedImportVisibility,
     /// Test-oracle-only open kind: the old hand-written resolver kept
     /// under `tests/oracle/` refuses shapes the shipped code answers.
     /// Production code must use a named variant.
@@ -115,6 +126,10 @@ impl fmt::Display for RefusalKind {
             RefusalKind::UnhandledImplItem => write!(f, "syn::ImplItem (unhandled variant)"),
             RefusalKind::UnhandledForeignItem => {
                 write!(f, "syn::ForeignItem (unhandled variant)")
+            }
+            RefusalKind::InvalidCfg => write!(f, "unevaluable cfg predicate"),
+            RefusalKind::ContradictedImportVisibility => {
+                write!(f, "contradicted import visibility")
             }
             RefusalKind::Oracle(kind) => write!(f, "{kind}"),
         }
@@ -224,6 +239,11 @@ pub fn normalize_ws(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
+/// Strip the raw-identifier marker for resolver-name comparison.
+pub fn unescape_raw(name: &str) -> &str {
+    name.strip_prefix("r#").unwrap_or(name)
+}
+
 /// Canonical token sequence of `tokens`, for guard comparisons.
 ///
 /// Each token becomes one `\x1f`-separated part: idents by text, literals
@@ -331,6 +351,17 @@ pub fn clean_path(path: &Path) -> PathBuf {
     out
 }
 
+/// Line of the first `cfg`/`cfg_attr` attribute (a refused
+/// predicate), else `fallback`. The fallback is unreachable:
+/// refusal needs a malformed `cfg`/`cfg_attr`, which is always
+/// found.
+pub fn cfg_pred_line(attrs: &[syn::Attribute], fallback: usize) -> usize {
+    attrs
+        .iter()
+        .find(|attr| attr.path().is_ident("cfg") || attr.path().is_ident("cfg_attr"))
+        .map_or(fallback, |attr| attr.span().start().line)
+}
+
 /// Module path of `file` relative to `src_root`, using `::` separators.
 ///
 /// `engine.rs` becomes `engine`, `engine/tick.rs` becomes `engine::tick`,
@@ -363,6 +394,13 @@ mod display_tests {
     /// Display strings are pinned here, once: refusal decisions in
     /// the integration tests match the typed record, never these
     /// messages.
+    #[test]
+    fn unescape_raw_strips_marker_only() {
+        assert_eq!(unescape_raw("r#type"), "type");
+        assert_eq!(unescape_raw("plain"), "plain");
+        assert_eq!(unescape_raw("r#"), "");
+    }
+
     #[test]
     fn display_pins_each_variant() {
         let io = ArchError::Io {

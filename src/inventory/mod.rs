@@ -38344,14 +38344,22 @@ mod seal_readiness_tests {
                 );
                 assert!(take_sealed_for_test().is_empty());
                 let gaps = gaps_for_subject(&mut coordinator, "key operations unavailable");
-                let expected = if env!("P11SCOPE_JOURNAL_ENABLED") == "1" {
-                    format!(
-                        "{}; broad inventory continues with S1 mechanisms and API results",
-                        refusal.plain_reason()
-                    )
+                // A journal build names the instance cause; a journal-off
+                // build names its own build reason first (the hooks never
+                // load there, so the instance cause cannot be the reason).
+                let prepare = (crate::attach::journal::JournalSpec { key_sizes: false }).prepare();
+                let cause = if env!("P11SCOPE_JOURNAL_ENABLED") == "1" {
+                    assert!(prepare.is_ok(), "a journal build prepares");
+                    refusal.plain_reason()
                 } else {
-                    gaps[0].1.clone()
+                    let build = format!("{:#}", prepare.expect_err("a journal-off build refuses"));
+                    assert!(!build.is_empty());
+                    assert_ne!(build, refusal.plain_reason());
+                    build
                 };
+                let expected = format!(
+                    "{cause}; broad inventory continues with S1 mechanisms and API results"
+                );
                 assert_eq!(
                     gaps.iter().map(|gap| gap.1.clone()).collect::<Vec<_>>(),
                     vec![expected],

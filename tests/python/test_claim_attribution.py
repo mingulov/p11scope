@@ -242,10 +242,19 @@ class ClaimAttribution(unittest.TestCase):
             self.assertIn(anchor, units)
         table_units = {r["unit"] for r in load_table()["rows"]}
         self.assertEqual(set(units) - table_units, set(), msg="extractor/table drift")
+        # Probes edit the 0.7.2 section itself: an Unreleased section
+        # above it carries the same headings.
+        head, sep, sect72 = changelog.partition("## [0.7.2]")
+        self.assertEqual(sep, "## [0.7.2]")
+
+        def in72(old, new):
+            self.assertIn(old, sect72)
+            return head + sep + sect72.replace(old, new, 1)
+
         broken = [
             ("no-0.7.2-section", ("# empty\n", notes, kilimits)),
             ("no-whatsnew-marker", (changelog, notes.replace("What's new:", "News:"), kilimits)),
-            ("missing-fixed", (changelog.replace("### Fixed\n", "### Frobnicate\n", 1), notes, kilimits)),
+            ("missing-fixed", (in72("### Fixed\n", "### Frobnicate\n"), notes, kilimits)),
             ("no-ki", (changelog, notes, "# empty\n")),
             ("no-x1", (changelog, notes, kilimits.replace("(X-1)", "(X-9)"))),
         ]
@@ -254,10 +263,9 @@ class ClaimAttribution(unittest.TestCase):
                 _, errs = checker["extract_units_from_texts"](*texts)
                 self.assertNotEqual(errs, [], msg=name)
         with self.subTest("inserted-bullet"):
-            probe = changelog.replace(
+            probe = in72(
                 "### Known limitations",
                 "- Synthetic probe bullet.\n\n### Known limitations",
-                1,
             )
             punits, perrs = checker["extract_units_from_texts"](probe, notes, kilimits)
             self.assertEqual(perrs, [])

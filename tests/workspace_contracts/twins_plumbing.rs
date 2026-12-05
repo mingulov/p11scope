@@ -233,6 +233,25 @@ fn twin_norepo_panics() {
     let _ = check_size_tree(root);
 }
 
+#[test]
+#[should_panic(expected = "non-UTF8 exception file name")]
+fn twin_nonutf8_exception_name_panics() {
+    use std::os::unix::ffi::OsStrExt;
+    let tmp = fixture_root();
+    let root = tmp.path();
+    write_rust_lines(root, "src/a.rs", 10);
+    write_b0_toml(root, &[]);
+    std::fs::create_dir_all(root.join("architecture/size-exceptions.d")).expect("exceptions dir");
+    commit_base(root);
+    let bad = std::ffi::OsStr::from_bytes(b"b0-\xff.toml");
+    std::fs::write(
+        root.join("architecture/size-exceptions.d").join(bad),
+        "schema = \"p11scope-size-exception/2\"\n",
+    )
+    .expect("write bad name");
+    let _ = check_size_tree(root);
+}
+
 fn batch_fixture(shas: &[&str], bodies: &[&[u8]]) -> (Vec<(String, String)>, Vec<u8>) {
     let mut want = Vec::new();
     let mut raw = Vec::new();

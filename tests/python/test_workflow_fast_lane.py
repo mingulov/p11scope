@@ -1,0 +1,272 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+"""ci-speed approach B fast-lane pins: branch filters, schedules, full inputs, skip gates, summary.
+
+dev/v0.7.3 merge batches run lint, tests, contracts and privileged tests,
+and skip coverage, packaging, upgrade-cells, the BPF guest matrix and the
+shell self-tests of the scripts job. task/** pushes never start a full
+workflow (split-proof.yml covers them); test/** keeps the full tier. The
+skipped parts run on the daily schedule, on workflow_dispatch full=true
+and at checkpoints; the skip-summary job names each with its last green
+SHA. This suite pins every trigger, gate expression and the summary shape,
+so a dropped exclusion, gate or summary line fails here rather than
+silently restoring the flood or hiding a skip.
+"""
+import re
+import unittest
+from pathlib import Path
+
+import yaml
+
+ROOT = Path(__file__).resolve().parents[2]
+WORKFLOWS = ROOT / ".github/workflows"
+
+FULL_PUSH_BRANCHES = ["**", "!split/**", "!task/**"]
+SPLIT_PUSH_BRANCHES = ["split/**", "task/**"]
+
+# Run the gated job/step unless this is a dev/v0.7.3 fast-lane run (a push
+# or a default dispatch). Schedule, full=true, tags and other refs run.
+FAST_IF = ("github.ref != 'refs/heads/dev/v0.7.3' || (github.event_name != 'push' "
+           "&& (github.event_name != 'workflow_dispatch' || inputs.full == true))")
+COVERAGE_IF = "needs.dedupe.outputs.run == 'true' && (" + FAST_IF + ")"
+SUMMARY_IF = ("needs.dedupe.outputs.run == 'true' && github.ref == 'refs/heads/dev/v0.7.3' "
+              "&& (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' "
+              "&& inputs.full != true))")
+
+CRON_SHAPE = re.compile(r"^[0-9]+ [0-9]+ \* \* \*$")
+
+# (workflow file, job id) carrying exactly FAST_IF (coverage carries COVERAGE_IF).
+GATED_JOBS = (
+    ("ci.yml", "coverage-report"),
+    ("bpf-kernels.yml", "bpf-load-kernels"),
+    ("bpf-kernels.yml", "bpf-load-gate1-build"),
+    ("bpf-kernels.yml", "bpf-load-gate1-kernels"),
+    ("bpf-kernels.yml", "lib-cells-kernels"),
+    ("upgrade-cells.yml", "package-v072"),
+    ("upgrade-cells.yml", "upgrade-deb"),
+    ("upgrade-cells.yml", "upgrade-rpm"),
+    ("upgrade-cells.yml", "report-compat"),
+    ("upgrade-cells.yml", "usr-local-shadow-deb"),
+)
+
+# Jobs that must never carry the fast lane (sampled: the always-run check
+# jobs, the BPF host path, and every privileged-tests job).
+UNGATED_JOBS = (
+    ("ci.yml", "lint"),
+    ("ci.yml", "tests"),
+    ("ci.yml", "contracts"),
+    ("ci.yml", "bpf-noninterference"),
+    ("ci.yml", "audit"),
+    ("bpf-kernels.yml", "kvm-probe"),
+    ("bpf-kernels.yml", "bpf-load-build"),
+    ("bpf-kernels.yml", "bpf-load-host"),
+)
+
+
+def load(name):
+    return yaml.safe_load((WORKFLOWS / name).read_text(encoding="utf-8"))
+
+
+def inner(condition):
+    condition = condition.strip()
+    if condition.startswith("${{") and condition.endswith("}}"):
+        return condition[3:-2].strip()
+    return condition
+
+
+def check_branches(name, want):
+    """The push branch list is exactly want (order matters)."""
+    doc = load(name)
+    got = doc[True]["push"].get("branches")
+    if got != want:
+        return [f"{name} push branches are {got}, want {want}"]
+    return []
+
+
+def check_no_push(name):
+    doc = load(name)
+    if "push" in (doc.get(True) or {}):
+        return [f"{name} must have no push trigger"]
+    return []
+
+
+def check_schedule(name):
+    doc = load(name)
+    schedules = (doc.get(True) or {}).get("schedule") or []
+    crons = [entry.get("cron") for entry in schedules
+             if isinstance(entry, dict)]
+    if len(crons) != 1 or not CRON_SHAPE.match(crons[0] or ""):
+        return [f"{name} needs exactly one daily cron, got {crons}"]
+    return []
+
+
+def check_full_input(name, present):
+    doc = load(name)
+    inputs = (((doc.get(True) or {}).get("workflow_dispatch") or {})
+              .get("inputs") or {})
+    full = inputs.get("full")
+    if present:
+        if not isinstance(full, dict) or full.get("type") != "boolean" \
+                or full.get("default") is not False:
+            return [f"{name} needs a boolean full input defaulting to false"]
+        return []
+    if "full" in inputs:
+        return [f"{name} must not take a full input"]
+    return []
+
+
+def check_job_if(name, job, want):
+    """The job's if is exactly want (None means the key is absent)."""
+    doc = load(name)
+    got = doc["jobs"][job].get("if")
+    got = None if got is None else inner(str(got))
+    if got != want:
+        return [f"{name}:{job} if is {got!r}, want {want!r}"]
+    return []
+
+
+def check_job_spans_fast_if(name, job):
+    """FAST_IF appears nowhere in the job (no gate smuggled into steps)."""
+    doc = load(name)
+    if FAST_IF in str(doc["jobs"][job]):
+        return [f"{name}:{job} must not carry the fast lane"]
+    return []
+
+
+def check_concurrency(name, group, cancel):
+    doc = load(name)
+    concurrency = doc.get("concurrency") or {}
+    problems = []
+    if concurrency.get("group") != group:
+        problems.append(f"{name} concurrency group is "
+                        f"{concurrency.get('group')!r}, want {group!r}")
+    if concurrency.get("cancel-in-progress") is not cancel:
+        problems.append(f"{name} cancel-in-progress is "
+                        f"{concurrency.get('cancel-in-progress')!r}, want {cancel!r}")
+    return problems
+
+
+class FastLaneTests(unittest.TestCase):
+    def test_push_branches_exclude_split_and_task(self):
+        for name in ("ci.yml", "privileged-tests.yml", "bpf-kernels.yml",
+                     "upgrade-cells.yml"):
+            with self.subTest(workflow=name):
+                self.assertEqual(check_branches(name, FULL_PUSH_BRANCHES), [])
+
+    def test_branch_check_catches_a_dropped_exclusion(self):
+        self.assertEqual(check_branches("ci.yml", FULL_PUSH_BRANCHES), [])
+        dropped = [branch for branch in FULL_PUSH_BRANCHES
+                   if branch != "!task/**"]
+        self.assertIn("!task/**", str(check_branches("ci.yml", dropped)))
+
+    def test_split_proof_covers_split_and_task(self):
+        self.assertEqual(check_branches("split-proof.yml", SPLIT_PUSH_BRANCHES), [])
+
+    def test_package_preview_has_no_push_trigger(self):
+        self.assertEqual(check_no_push("package-preview.yml"), [])
+
+    def test_daily_schedules(self):
+        for name in ("ci.yml", "bpf-kernels.yml", "upgrade-cells.yml"):
+            with self.subTest(workflow=name):
+                self.assertEqual(check_schedule(name), [])
+
+    def test_full_inputs(self):
+        for name in ("ci.yml", "bpf-kernels.yml", "upgrade-cells.yml"):
+            with self.subTest(workflow=name):
+                self.assertEqual(check_full_input(name, True), [])
+        for name in ("privileged-tests.yml", "package-preview.yml",
+                     "split-proof.yml"):
+            with self.subTest(workflow=name):
+                self.assertEqual(check_full_input(name, False), [])
+
+    def test_gated_jobs_carry_the_fast_lane(self):
+        self.assertEqual(check_job_if("ci.yml", "coverage", COVERAGE_IF), [])
+        for name, job in GATED_JOBS:
+            with self.subTest(workflow=name, job=job):
+                self.assertEqual(check_job_if(name, job, FAST_IF), [])
+
+    def test_gate_check_catches_a_dropped_clause(self):
+        self.assertEqual(check_job_if("ci.yml", "coverage", COVERAGE_IF), [])
+        mutant = COVERAGE_IF.replace(" || inputs.full == true", "")
+        self.assertIn("inputs.full",
+                      str(check_job_if("ci.yml", "coverage", mutant)))
+
+    def test_ungated_jobs_stay_full(self):
+        # The scripts job itself always runs (only its shell self-test
+        # steps gate); its job-level if stays the plain dedupe gate.
+        self.assertEqual(
+            check_job_if("ci.yml", "scripts",
+                         "needs.dedupe.outputs.run == 'true'"), [])
+        for name, job in UNGATED_JOBS:
+            with self.subTest(workflow=name, job=job):
+                self.assertEqual(check_job_spans_fast_if(name, job), [])
+        privileged = load("privileged-tests.yml")["jobs"]
+        for job in privileged:
+            with self.subTest(job=job):
+                self.assertEqual(
+                    check_job_spans_fast_if("privileged-tests.yml", job), [])
+
+    def test_shell_self_test_steps_are_gated(self):
+        steps = load("ci.yml")["jobs"]["scripts"]["steps"]
+        gated = total = 0
+        for step in steps:
+            if not isinstance(step, dict) or not isinstance(step.get("run"), str):
+                continue
+            run = step["run"].strip()
+            if run.endswith("--self-test") and ".sh --self-test" in run:
+                total += 1
+                if step.get("if") is not None and inner(str(step["if"])) == FAST_IF:
+                    gated += 1
+            elif "--self-test" in run:
+                self.assertNotIn(
+                    FAST_IF, str(step.get("if") or ""),
+                    f"non-shell self-test must keep running: {run}")
+        self.assertGreater(total, 0, "no shell self-test steps found")
+        self.assertEqual(gated, total,
+                         f"only {gated}/{total} shell self-tests are gated")
+
+    def test_full_lanes_keep_running(self):
+        steps = load("ci.yml")["jobs"]["scripts"]["steps"]
+        full = [step for step in steps
+                if isinstance(step, dict)
+                and isinstance(step.get("run"), str)
+                and ("scripts/verify-inspect-doctor.sh\n" in step["run"] + "\n"
+                     or "verify-attach-e2e.sh --diagnose-skips" in step["run"]
+                     or step["run"].strip() == "python3 -I scripts/check-known-failing.py")]
+        self.assertEqual(len(full), 3, "full lanes changed shape")
+        for step in full:
+            self.assertNotIn(FAST_IF, str(step.get("if") or ""))
+
+    def test_skip_summary_job(self):
+        doc = load("ci.yml")
+        self.assertIn("skip-summary", doc["jobs"])
+        self.assertEqual(
+            check_job_if("ci.yml", "skip-summary", SUMMARY_IF), [])
+        job = doc["jobs"]["skip-summary"]
+        self.assertEqual(job.get("needs"), "dedupe")
+        self.assertEqual((job.get("permissions") or {}).get("actions"), "read")
+        body = str(job["steps"])
+        for marker in ("skipped parts (ci-speed B fast lane)",
+                       "coverage (ci.yml coverage)",
+                       "packaging (package-preview.yml)",
+                       "upgrade-cells (gates 5+6)",
+                       "bpf-kernels guest matrix",
+                       "shell self-tests (ci.yml scripts)",
+                       "last green", "none yet", "GITHUB_STEP_SUMMARY"):
+            self.assertIn(marker, body, f"summary lacks {marker!r}")
+
+    def test_concurrency_groups(self):
+        for name, group, cancel in (
+                ("ci.yml", "ci-${{ github.ref }}", False),
+                ("privileged-tests.yml", "privileged-tests-${{ github.ref }}", True),
+                ("bpf-kernels.yml", "bpf-kernels-${{ github.ref }}", True),
+                ("upgrade-cells.yml", "upgrade-cells-${{ github.ref }}", True),
+                ("package-preview.yml", "package-preview-${{ github.ref }}", True),
+                ("split-proof.yml", "split-proof-${{ github.ref }}", True)):
+            with self.subTest(workflow=name):
+                self.assertEqual(check_concurrency(name, group, cancel), [])
+
+
+if __name__ == "__main__":
+    unittest.main()

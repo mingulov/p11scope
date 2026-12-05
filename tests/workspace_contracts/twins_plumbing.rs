@@ -137,7 +137,8 @@ fn twin_triple_dup_single_violation() {
 }
 
 #[test]
-fn twin_base_new_row_at_1000_clean() {
+fn twin_base_new_row_at_1000_mismatch() {
+    // Even at the boundary: a row for a path absent at base mismatches.
     let tmp = base_fixture(
         |root| {
             write_b0_toml(root, &[]);
@@ -149,7 +150,17 @@ fn twin_base_new_row_at_1000_clean() {
             write_b0_toml(root, &[("src/a.rs", 1000)]);
         },
     );
-    assert_eq!(check_size_tree(tmp.path()), (1, Vec::new()));
+    assert_eq!(
+        check_size_tree(tmp.path()),
+        (
+            1,
+            vec![SizeViolation::BaseMismatch {
+                path: "src/a.rs".to_owned(),
+                max: 1000,
+                base: None,
+            }]
+        )
+    );
 }
 
 #[test]

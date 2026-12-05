@@ -155,14 +155,6 @@ enum SizeViolation {
     /// A file over 2,000 lines with no exception row and a missing or
     /// base-mismatched B0 row.
     HardCap { path: String, lines: usize },
-    /// A B0 row raised above the file's size at the base commit.
-    Raised {
-        path: String,
-        max: usize,
-        base: usize,
-    },
-    /// A B0 row for a path absent at the base commit, over the limit.
-    OverRecorded { path: String, max: usize },
     /// A tracked in-scope file that cannot be read.
     Unreadable { path: String },
     /// A file over its exception row's cap.
@@ -189,8 +181,6 @@ enum SizeViolation {
     BaseUnresolvable { base: String },
     /// An exception row for a path outside the scope roots.
     OutOfScopeRow { path: String },
-    /// A B0 row for a path absent from the base tree (typo or scope escape).
-    DanglingRow { path: String },
 }
 
 /// Frozen-list violations, in deterministic order.

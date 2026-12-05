@@ -6,6 +6,41 @@ All notable changes to p11scope are recorded here. Versions follow
 [Semantic Versioning](https://semver.org/). Report schema identifiers are
 versioned separately and are opaque, exact dispatch keys.
 
+## [Unreleased]
+
+### Fixed
+
+- `inventory --system --key-operations` without `--module` starts
+  per-key tracking on a busy machine. v0.7.2 waited until the
+  provider set looked the same for 8 scans, but it compared positions
+  in each scan's own list, and those shift whenever other libraries
+  are listed first, so the set never looked stable and tracking never
+  started in a short run. The check now compares each provider's file
+  and content digest and counts per provider: one provider that stayed
+  for 8 scans starts tracking while unrelated providers come and go,
+  and tracking covers only the providers that stayed, so a short-lived
+  provider copy deleted moments later no longer refuses the start.
+  While it waits, stderr shows `key tracking: waiting for stable scans
+  N/8 (providers changing: +A -D)`; a run where tracking never starts
+  ends with the reason and what to try.
+- The container image (`docker run --pid=host ...`) reads the host's
+  kernel build config through `/proc/1/root`, so key tracking starts
+  without `-v /boot:/boot:ro`. Before, it refused with a bare
+  `semantic_attachment_refused`.
+- A refused key-tracking start names its cause: the reason names the
+  exact site (for example
+  `instance_tracking_unavailable:kernel_config_unreadable` with the
+  next step), and stderr prints the refusal's own detail. A provider
+  file that changed before attach no longer carries the misleading
+  "cannot load or attach BPF programs at all" hint.
+
+### Known limitations
+
+- A provider first loaded after per-key tracking starts gets no
+  per-key rows in that run (the report names it under `key tracking
+  pending`); see [KI-48](docs/known-limitations.md#ki-48). Planned
+  fix: 0.7.4.
+
 ## [0.7.2] - 2026-12-05
 
 ### Added

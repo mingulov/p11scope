@@ -30,6 +30,26 @@ scoped Singles stays correct, finite and disclosed in `observation.attach` and
 `evidence.attach_backend`; it does not establish Multi performance coverage.
 Readiness bounds are disclosed harness parameters, never a cold-start SLA.
 
+## Known limitations in the next release (unreleased)
+
+These limits remain after the key-tracking fixes listed under
+Unreleased in the [changelog](../CHANGELOG.md).
+
+<a id="ki-48"></a>
+### KI-48: A provider first loaded after key tracking starts is not key-tracked
+
+`inventory --system --key-operations` without `--manifest` starts
+per-key tracking once a provider has stayed loaded for 8 scans, over
+the providers that stayed that long. A provider that a program loads
+later, or one that was loaded for fewer scans when tracking started,
+still shows its calls, mechanisms and API results, but no per-key rows
+in that run; the report names it under `key tracking pending`. Start
+p11scope after the program has loaded its provider, and keep it running
+for a little while, to get its per-key rows.
+
+Since: v0.7.1 behaves the same. Planned fix: 0.7.4 (providers join one
+by one as they appear).
+
 ## Known limitations in 0.7.2
 
 <!-- p11scope-known-issues-v1

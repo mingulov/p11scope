@@ -88,6 +88,34 @@ fn twin_base_new_row_over_limit() {
 }
 
 #[test]
+fn twin_base_new_row_mid_band() {
+    // No base entry, present file, 1,000 < row <= 2,000: the base delta
+    // itself must fail (OverRecorded), not just the hard-cap rule.
+    let tmp = base_fixture(
+        |root| {
+            write_b0_toml(root, &[]);
+            std::fs::create_dir_all(root.join("architecture/size-exceptions.d"))
+                .expect("exceptions dir");
+        },
+        |root| {
+            write_rust_lines(root, "src/mid.rs", 1500);
+            write_b0_toml(root, &[("src/mid.rs", 1500)]);
+        },
+    );
+    let root = tmp.path();
+    assert_eq!(
+        check_size_tree(root),
+        (
+            1,
+            vec![SizeViolation::OverRecorded {
+                path: "src/mid.rs".to_owned(),
+                max: 1500
+            }]
+        )
+    );
+}
+
+#[test]
 fn twin_base_new_row_committed() {
     let tmp = fixture_root();
     let root = tmp.path();

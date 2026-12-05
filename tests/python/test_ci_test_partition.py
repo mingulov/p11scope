@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
 # SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
-"""The coverage packer and its test-binary self-pin guard.
+"""The coverage packer, its self-pin guard, and the lib-shard count model.
 
 `scripts/ci-test-partition.py coverage-pack` archives a shard's
 profiles and instrumented executables. It used to refuse executables
@@ -11,6 +11,12 @@ small owned fixture, and the real coverage run shows the instrumented
 lib suite fully green. In its place the packer runs a guard on the
 actual risk: no test may pin `current_exe` or the test binary through
 a size-gated scanner entry instead of the small owned fixture.
+
+The lib-shard count model pins libtest's exact selection semantics:
+per shard, running == selected, passed + failed + ignored ==
+selected, and filtered_out == total - selected, with unselected
+ignored tests staying in filtered_out. The fixtures below are
+verbatim `rustc --test` outputs, not hand-written guesses.
 
 Run: python3 -I tests/python/test_ci_test_partition.py -v
 """
@@ -241,6 +247,86 @@ class SelfPinGuardTests(unittest.TestCase):
         scan = (ROOT / "src" / "discovery" / "scan.rs").read_text()
         self.assertIn("pub(crate) const IO_CEILING_REASON", scan)
         self.assertIn("pub(crate) const SCAN_DEADLINE_REASON", scan)
+
+
+class VerifySummaryOracleTests(unittest.TestCase):
+    """verify_summary against verbatim `rustc --test` outputs.
+
+    Oracle: four tests (runnable a1/a2, `#[ignore]` b1/b2) compiled
+    with the release toolchain's `rustc --test` and run with `--exact`
+    filters. The fixtures are its exact bytes (case A keeps the cargo
+    `Running` wrapper line the shard outputs carry; the direct-binary
+    runs B and C have none, which the verifier tolerates).
+    """
+
+    # `--exact a1 a2 b1`: the matched ignored test reports ignored
+    # without running; the unselected ignored b2 stays filtered out.
+    CASE_SELECTED_IGNORED = (
+        "     Running unittests src/lib.rs (target/debug/deps/oracle-1a2b3c4d5e6f7890)\n"
+        "\n"
+        "running 3 tests\n"
+        "test b1 ... ignored\n"
+        "test a1 ... ok\n"
+        "test a2 ... ok\n"
+        "\n"
+        "test result: ok. 2 passed; 0 failed; 1 ignored; 0 measured; "
+        "1 filtered out; finished in 0.00s\n"
+        "\n"
+    )
+    # `--exact a1`: everything unselected, ignored or not, is filtered.
+    CASE_UNSELECTED_IGNORED = (
+        "\n"
+        "running 1 test\n"
+        "test a1 ... ok\n"
+        "\n"
+        "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; "
+        "3 filtered out; finished in 0.00s\n"
+        "\n"
+    )
+    # `--exact a1 nosuch`: the unknown name matches nothing, so
+    # running (1) falls short of assigned (2); libtest still exits 0.
+    CASE_MISSING_TEST = (
+        "\n"
+        "running 1 test\n"
+        "test a1 ... ok\n"
+        "\n"
+        "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; "
+        "3 filtered out; finished in 0.00s\n"
+        "\n"
+    )
+
+    @classmethod
+    def setUpClass(cls):
+        cls.verify = staticmethod(PART["verify_summary"])
+        cls.chunks = staticmethod(PART["lib_pool_chunks"])
+
+    def test_selected_ignored_reports_ignored(self):
+        self.assertIsNone(self.verify(self.CASE_SELECTED_IGNORED, 3, 4))
+
+    def test_unselected_ignored_stays_filtered(self):
+        self.assertIsNone(self.verify(self.CASE_UNSELECTED_IGNORED, 1, 4))
+
+    def test_missing_test_refuses(self):
+        with self.assertRaises(PART["PartitionError"]) as raised:
+            self.verify(self.CASE_MISSING_TEST, 2, 4)
+        self.assertIn("ran 1 tests", str(raised.exception))
+        self.assertIn("assigned 2", str(raised.exception))
+
+    def test_short_filtered_refuses(self):
+        # The old model subtracted unselected ignored tests from the
+        # filtered expectation (3 - 2 = 1 here); the exact rule refuses
+        # that undercount.
+        short = self.CASE_UNSELECTED_IGNORED.replace(
+            "3 filtered out", "1 filtered out")
+        with self.assertRaises(PART["PartitionError"]) as raised:
+            self.verify(short, 1, 4)
+        self.assertIn("filtered out 1", str(raised.exception))
+        self.assertIn("expected 3", str(raised.exception))
+
+    def test_pool_chunks_carry_ignored_names(self):
+        listed = {("oracle", "src/lib.rs"): ["a1", "a2", "b1", "b2"]}
+        pool = [name for chunk in self.chunks(listed, 2) for _, name in chunk]
+        self.assertEqual(sorted(pool), ["a1", "a2", "b1", "b2"])
 
 
 if __name__ == "__main__":

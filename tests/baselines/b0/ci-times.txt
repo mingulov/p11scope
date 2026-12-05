@@ -1,0 +1,109 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+# B0 CI job times (dev/v0.7.3 @ ae32af4b1, all success; per-job started/completed UTC)
+
+## ci (run 47519385307)
+skipped	2026-12-05T12:23:22Z	2026-12-05T12:23:21Z	docker-delivery
+skipped	2026-12-05T12:23:22Z	2026-12-05T12:23:21Z	kubernetes-delivery
+skipped	2026-12-05T12:23:22Z	2026-12-05T12:23:21Z	package-delivery
+skipped	2026-12-05T12:23:22Z	2026-12-05T12:23:21Z	privileged-e2e
+skipped	2026-12-05T12:23:22Z	2026-12-05T12:23:21Z	release-preview
+skipped	2026-12-05T16:23:19Z	2026-12-05T16:23:19Z	quarantine
+success	2026-12-05T12:58:19Z	2026-12-05T12:58:22Z	dedupe
+success	2026-12-05T14:12:52Z	2026-12-05T14:17:36Z	audit
+success	2026-12-05T14:18:56Z	2026-12-05T14:24:32Z	contracts-1
+success	2026-12-05T14:18:56Z	2026-12-05T14:58:58Z	lint
+success	2026-12-05T14:19:01Z	2026-12-05T15:15:27Z	tests
+success	2026-12-05T14:41:27Z	2026-12-05T14:50:06Z	coverage (contracts:2/6)
+success	2026-12-05T14:43:40Z	2026-12-05T14:52:15Z	coverage (contracts:6/6)
+success	2026-12-05T14:44:27Z	2026-12-05T14:50:51Z	coverage (contracts:5/6)
+success	2026-12-05T14:50:03Z	2026-12-05T14:56:40Z	coverage (contracts:4/6)
+success	2026-12-05T14:50:16Z	2026-12-05T15:00:25Z	coverage (contracts:3/6)
+success	2026-12-05T14:51:33Z	2026-12-05T15:01:54Z	coverage (contracts:1/6)
+success	2026-12-05T14:52:50Z	2026-12-05T14:57:07Z	contracts-8
+success	2026-12-05T14:54:37Z	2026-12-05T15:01:51Z	contracts-4
+success	2026-12-05T14:55:33Z	2026-12-05T16:23:19Z	scripts
+success	2026-12-05T14:57:09Z	2026-12-05T15:48:33Z	coverage (rest)
+success	2026-12-05T15:01:53Z	2026-12-05T15:10:09Z	contracts-3
+success	2026-12-05T15:01:56Z	2026-12-05T15:06:38Z	contracts-2
+success	2026-12-05T15:05:39Z	2026-12-05T15:14:42Z	contracts-5
+success	2026-12-05T15:06:43Z	2026-12-05T15:10:40Z	contracts-7
+success	2026-12-05T15:14:44Z	2026-12-05T15:20:13Z	contracts-6
+success	2026-12-05T15:22:23Z	2026-12-05T15:35:00Z	bpf-noninterference
+success	2026-12-05T15:51:00Z	2026-12-05T15:53:52Z	coverage-report
+success	2026-12-05T16:23:21Z	2026-12-05T16:23:51Z	archive-log
+
+## privileged-tests (run 47519385250)
+skipped	2026-12-05T19:01:51Z	2026-12-05T13:13:34Z	pkcs11-check-full
+skipped	2026-12-05T19:01:51Z	2026-12-05T13:13:34Z	pkcs11-check-providers-full
+success	2026-12-05T13:08:56Z	2026-12-05T13:13:34Z	release-build
+success	2026-12-05T13:13:42Z	2026-12-05T13:32:03Z	privileged-build
+success	2026-12-05T13:15:17Z	2026-12-05T13:25:58Z	run-tree (v6.12.111)
+success	2026-12-05T13:22:28Z	2026-12-05T13:30:33Z	container-image
+success	2026-12-05T13:37:36Z	2026-12-05T13:38:12Z	run-tree-intermittent-bounds
+success	2026-12-05T13:37:42Z	2026-12-05T13:47:21Z	witness-cli (v6.18.58)
+success	2026-12-05T13:43:16Z	2026-12-05T13:53:51Z	witness-cli (host)
+success	2026-12-05T13:45:13Z	2026-12-05T13:57:05Z	privileged-build-journal
+success	2026-12-05T13:50:10Z	2026-12-05T13:59:29Z	witness-cli (v6.12.111)
+success	2026-12-05T13:52:07Z	2026-12-05T14:00:03Z	witness-cli (v6.6.157)
+success	2026-12-05T13:53:10Z	2026-12-05T14:04:11Z	run-tree (v7.3.1)
+success	2026-12-05T13:57:04Z	2026-12-05T14:06:55Z	witness-cli (v7.3.1)
+success	2026-12-05T14:03:25Z	2026-12-05T14:11:13Z	witness-cli (v7.4-rc3)
+success	2026-12-05T14:06:00Z	2026-12-05T14:14:51Z	run-tree (host)
+success	2026-12-05T14:11:53Z	2026-12-05T14:22:35Z	run-tree (v6.6.157)
+success	2026-12-05T14:13:07Z	2026-12-05T14:24:35Z	run-tree (v6.18.58)
+success	2026-12-05T14:34:35Z	2026-12-05T14:41:04Z	browser-cells
+success	2026-12-05T14:42:06Z	2026-12-05T14:48:39Z	root-integration
+success	2026-12-05T14:49:07Z	2026-12-05T14:52:38Z	system-scale
+success	2026-12-05T14:50:08Z	2026-12-05T14:52:07Z	legacy32-shape
+success	2026-12-05T14:50:15Z	2026-12-05T15:07:29Z	public-cli (v6.18.58)
+success	2026-12-05T14:50:33Z	2026-12-05T14:52:48Z	pkcs11-check-providers (nss-softokn, nss-softokn-discover, no)
+success	2026-12-05T14:50:53Z	2026-12-05T15:05:37Z	public-cli (v6.6.157)
+success	2026-12-05T14:51:51Z	2026-12-05T14:52:36Z	public-cli-ia32
+success	2026-12-05T14:55:08Z	2026-12-05T15:08:30Z	public-cli (host)
+success	2026-12-05T14:55:32Z	2026-12-05T15:12:43Z	public-cli (v7.4-rc3)
+success	2026-12-05T14:57:36Z	2026-12-05T15:15:50Z	public-cli (v6.12.111)
+success	2026-12-05T15:03:59Z	2026-12-05T15:06:41Z	pkcs11-check-providers (haskoki, haskoki-discover, yes)
+success	2026-12-05T15:04:47Z	2026-12-05T15:07:33Z	pkcs11-check-providers (kryoptic, kryoptic-multi-table, yes)
+success	2026-12-05T15:09:33Z	2026-12-05T15:24:54Z	public-cli (v7.3.1)
+success	2026-12-05T15:12:45Z	2026-12-05T15:13:42Z	privileged-overlay
+success	2026-12-05T15:13:39Z	2026-12-05T15:30:44Z	privileged-shard (2)
+success	2026-12-05T15:13:44Z	2026-12-05T15:14:49Z	privileged-btrfs
+success	2026-12-05T15:21:33Z	2026-12-05T15:28:27Z	privileged-shard (4)
+success	2026-12-05T15:22:07Z	2026-12-05T15:50:58Z	privileged-shard (0)
+success	2026-12-05T15:27:31Z	2026-12-05T15:38:24Z	privileged-shard (1)
+success	2026-12-05T15:28:11Z	2026-12-05T15:35:26Z	privileged-shard (6)
+success	2026-12-05T15:29:47Z	2026-12-05T15:51:21Z	privileged-shard (7)
+success	2026-12-05T15:29:53Z	2026-12-05T15:38:35Z	privileged-shard (3)
+success	2026-12-05T15:30:46Z	2026-12-05T15:34:39Z	privileged-second-flavor
+success	2026-12-05T15:31:39Z	2026-12-05T15:55:50Z	privileged-counter-flavor
+success	2026-12-05T18:16:12Z	2026-12-05T18:33:30Z	privileged-shard (5)
+success	2026-12-05T18:34:37Z	2026-12-05T18:34:54Z	privileged-summary
+success	2026-12-05T19:05:42Z	2026-12-05T19:06:36Z	pkcs11-check-smoke
+
+## bpf-kernels (run 47519385245)
+success	2026-12-05T13:10:21Z	2026-12-05T13:21:24Z	bpf-load-build
+success	2026-12-05T13:14:24Z	2026-12-05T13:19:45Z	bpf-load-gate1-build
+success	2026-12-05T13:21:57Z	2026-12-05T13:22:26Z	kvm-probe
+success	2026-12-05T14:50:00Z	2026-12-05T14:52:53Z	bpf-load-gate1-kernels (v6.18.58)
+success	2026-12-05T14:50:14Z	2026-12-05T14:52:48Z	bpf-load-gate1-kernels (v7.4-rc3)
+success	2026-12-05T14:52:54Z	2026-12-05T14:55:07Z	bpf-load-gate1-kernels (v7.3.1)
+success	2026-12-05T14:54:58Z	2026-12-05T14:57:34Z	bpf-load-gate1-kernels (v6.6.157)
+success	2026-12-05T15:09:50Z	2026-12-05T15:12:51Z	bpf-load-gate1-kernels (v6.12.111)
+success	2026-12-05T15:10:42Z	2026-12-05T15:11:41Z	lib-cells-kernels (v6.6.157)
+success	2026-12-05T15:11:42Z	2026-12-05T15:13:37Z	bpf-load-kernels (v6.18.58)
+success	2026-12-05T15:12:17Z	2026-12-05T15:13:36Z	bpf-load-kernels (v6.1.188, true)
+success	2026-12-05T15:14:51Z	2026-12-05T15:16:52Z	bpf-load-kernels (v5.15.221, true, denied)
+success	2026-12-05T15:15:39Z	2026-12-05T15:17:13Z	bpf-load-kernels (v6.6.157)
+success	2026-12-05T15:16:59Z	2026-12-05T15:19:25Z	bpf-load-kernels (v7.4-rc3)
+success	2026-12-05T15:20:14Z	2026-12-05T15:22:05Z	bpf-load-kernels (v7.3.1)
+success	2026-12-05T15:27:20Z	2026-12-05T15:28:03Z	bpf-load-host
+success	2026-12-05T15:27:43Z	2026-12-05T15:29:45Z	bpf-load-kernels (v6.12.111)
+success	2026-12-05T15:29:01Z	2026-12-05T15:29:51Z	lib-cells-kernels (v6.12.111)
+
+## upgrade-cells (run 47519385299)
+success	2026-12-05T12:53:18Z	2026-12-05T13:24:04Z	package-v072
+success	2026-12-05T14:49:57Z	2026-12-05T14:51:31Z	report-compat
+success	2026-12-05T14:50:16Z	2026-12-05T14:51:08Z	upgrade-rpm
+success	2026-12-05T14:52:40Z	2026-12-05T14:53:22Z	usr-local-shadow-deb
+success	2026-12-05T14:52:52Z	2026-12-05T14:53:39Z	upgrade-deb

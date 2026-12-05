@@ -637,6 +637,9 @@ pub(crate) struct InventoryCoordinator<Source: ProcessSource> {
     /// The scan seal's admission for its start mints (see
     /// `set_scan_mint_admission`); `None` mints every complete provider.
     scan_mint_admission: Option<BTreeSet<crate::discovery::identity::PinnedContentKey>>,
+    /// Admitted providers the last restricted start mint did not find
+    /// (the file changed between the settle peek and the mint).
+    scan_mint_missing: BTreeSet<crate::discovery::identity::PinnedContentKey>,
     /// Explicit count inputs enter the catalog's one plan before admission.
     count_manifests: Vec<PathBuf>,
     /// Whether `--key-operations` was requested for this run (text
@@ -2428,6 +2431,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             scan_mint_requested: false,
             scan_mint_sources: None,
             scan_mint_admission: None,
+            scan_mint_missing: BTreeSet::new(),
             count_manifests: Vec::new(),
             key_operations_requested: false,
             key_sizes_requested: false,
@@ -3573,13 +3577,49 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         let sources = self.scan_mint_sources.clone();
         match self.scan_mint_admission.clone() {
             Some(admitted) => {
-                self.semantic_inputs
-                    .prepare_scan_admitting(&mut self.engine, sources, &admitted)
+                let preparation = self.semantic_inputs.prepare_scan_admitting(
+                    &mut self.engine,
+                    sources,
+                    &admitted,
+                );
+                let minted: BTreeSet<_> = preparation
+                    .subset
+                    .as_ref()
+                    .map(|subset| {
+                        subset
+                            .required()
+                            .keys()
+                            .filter_map(|id| subset.pins().content_key(*id))
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                self.scan_mint_missing = admitted.difference(&minted).cloned().collect();
+                preparation
             }
             None => self
                 .semantic_inputs
                 .prepare_scan_start(&mut self.engine, sources),
         }
+    }
+
+    /// Stash scan-mint sources directly (test seam for the start mint).
+    #[cfg(test)]
+    pub(crate) fn set_scan_mint_sources_for_test(
+        &mut self,
+        sources: (
+            Vec<crate::discovery::identity::ReconciledModule>,
+            crate::discovery::identity::PinnedObjects,
+        ),
+    ) {
+        self.scan_mint_sources = Some(sources);
+    }
+
+    /// The scan-mint admission the next start mint reads (test seam).
+    #[cfg(test)]
+    pub(crate) fn scan_mint_admission_for_test(
+        &self,
+    ) -> Option<BTreeSet<crate::discovery::identity::PinnedContentKey>> {
+        self.scan_mint_admission.clone()
     }
 
     /// The unrestricted scan mint the scan seal's settle peeks at: every
@@ -3598,7 +3638,18 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         &mut self,
         admitted: Option<BTreeSet<crate::discovery::identity::PinnedContentKey>>,
     ) {
+        if admitted.is_some() {
+            self.scan_mint_missing.clear();
+        }
         self.scan_mint_admission = admitted;
+    }
+
+    /// Admitted providers the last restricted start mint did not find,
+    /// taken once: the seal names them instead of narrowing silently.
+    pub(crate) fn take_scan_mint_missing(
+        &mut self,
+    ) -> BTreeSet<crate::discovery::identity::PinnedContentKey> {
+        std::mem::take(&mut self.scan_mint_missing)
     }
 
     pub(crate) fn enable_diagnostics(&mut self, config: DiagnosticConfig) -> Result<(), InitError> {

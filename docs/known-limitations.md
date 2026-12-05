@@ -43,7 +43,11 @@ per-key tracking once a provider has stayed loaded for 8 scans, over
 the providers that stayed that long. A provider that a program loads
 later, or one that was loaded for fewer scans when tracking started,
 still shows its calls, mechanisms and API results, but no per-key rows
-in that run; the report names it under `key tracking pending`. Start
+in that run. The report names each such provider once under `key
+tracking pending`, also one that loads and unloads again before the run
+ends (scanned once per pass; past 256 names it gives a count). A
+provider whose file changes just before tracking starts is named there
+as "changed before per-key tracking started". Start
 p11scope after the program has loaded its provider, and keep it running
 for a little while, to get its per-key rows.
 

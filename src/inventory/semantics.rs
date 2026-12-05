@@ -4575,6 +4575,17 @@ impl AttestedSemanticLane {
         self.service_joint_with_acquisition(coordinator, mode, budget, acquisition)
     }
 
+    /// Whether this lane tracks keys: a linked journal producer
+    /// (substituted lanes read the test seam). False for the ordinary
+    /// lane a refused journal start falls back to.
+    pub(crate) fn key_tracking_linked(&self) -> bool {
+        #[cfg(test)]
+        if self.test_io.is_some() {
+            return self.test_joint_linked;
+        }
+        self.live_linked()
+    }
+
     /// Whether the live Session retains a linked journal producer (§6.06).
     fn live_linked(&self) -> bool {
         self.live

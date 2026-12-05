@@ -19,15 +19,15 @@ use p11scope_manifest::manifest::*;
 #[path = "semantics_tests/initial_coverage.rs"]
 mod initial_coverage;
 
-struct ProviderFixture {
+pub(crate) struct ProviderFixture {
     dir: tempfile::TempDir,
-    manifest: Manifest,
-    pins: PinnedObjects,
+    pub(crate) manifest: Manifest,
+    pub(crate) pins: PinnedObjects,
     offsets: [u64; 2],
 }
 
 impl ProviderFixture {
-    fn new() -> Self {
+    pub(crate) fn new() -> Self {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("provider.so");
         std::fs::copy("/bin/true", &path).unwrap();
@@ -951,7 +951,7 @@ fn native_semantic_scan_subset_refuses_exports_only_tables() {
 /// table, no linkage or live return, export witness agreeing, single load,
 /// finished scan. Tests clear the flag for refuse twins; exports always
 /// agree so unfinished-ness is the only refusal leg under test.
-fn sole_complete_source(fixture: &ProviderFixture) -> ReconciledModule {
+pub(crate) fn sole_complete_source(fixture: &ProviderFixture) -> ReconciledModule {
     let object = fixture.pins.pinned().next().unwrap().id;
     let key = fixture.pins.raw_keys_for(object)[0];
     let view =
@@ -1119,6 +1119,96 @@ fn native_semantic_scan_subset_admitting_pins_only_admitted_providers() {
     std::fs::remove_file(&churn.manifest.module_path).unwrap();
     assert_eq!(admitted.pins().check_unchanged(), Ok(true));
     assert_eq!(full.pins().check_unchanged(), Ok(false));
+}
+
+/// The coordinator's start mint follows the seal's admission: with the
+/// stayed provider's key it mints, plans and pins only that provider
+/// (never the whole scanned set, so deleting the churn copy leaves its
+/// pins unchanged); with the admission lifted it mints every complete
+/// provider but pins only planned ones (a stray scan pin outside every
+/// module is dropped), unlike the settle peek, which keeps every pin.
+#[test]
+fn coordinator_scan_start_mint_follows_the_seal_admission() {
+    use std::collections::BTreeSet;
+    let stayed = ProviderFixture::new();
+    let churn = ProviderFixture::new();
+    let stray = ProviderFixture::new();
+    let mut pins = stayed.pins.clone();
+    assert!(pins.absorb(churn.pins.clone()).is_empty());
+    assert!(pins.absorb(stray.pins.clone()).is_empty());
+    let module_for = |fixture: &ProviderFixture| {
+        let mut module = sole_complete_source(fixture);
+        let object = pins
+            .id_for_path(&fixture.manifest.module_path)
+            .expect("pinned in the union");
+        module.object = object;
+        module.entry_objects = vec![vec![object; module.scanned.tables[0].entries.len()]];
+        module
+    };
+    let modules = vec![module_for(&stayed), module_for(&churn)];
+    let (stayed_id, churn_id) = (modules[0].object, modules[1].object);
+    let stray_id = pins
+        .id_for_path(&stray.manifest.module_path)
+        .expect("the stray copy is pinned by the scan");
+    let stayed_key = pins.content_key(stayed_id).expect("a digest");
+    let mut coordinator = InventoryCoordinator::new(
+        Scope::Pid(std::process::id()),
+        HookRegistry::builtin(),
+        Vec::new(),
+        vec![],
+        OsProcessSource,
+        RegistryLimits::default_limits(),
+    )
+    .unwrap();
+    coordinator.set_scan_mint_sources_for_test((modules, pins));
+    let pinned =
+        |subset: &crate::discovery::engine::inventory_coordinator::semantics::AttestedSubset| {
+            subset
+                .pins()
+                .pinned()
+                .map(|summary| summary.id)
+                .collect::<BTreeSet<_>>()
+        };
+    let peek = coordinator
+        .peek_scan_semantic_subset()
+        .subset
+        .expect("the peek mints");
+    assert_eq!(
+        pinned(&peek),
+        BTreeSet::from([stayed_id, churn_id, stray_id])
+    );
+    coordinator.set_scan_mint_admission(Some(BTreeSet::from([stayed_key])));
+    let admitted = coordinator
+        .prepare_scan_semantic_subset()
+        .subset
+        .expect("the admitted provider mints");
+    assert_eq!(
+        admitted.required().keys().copied().collect::<Vec<_>>(),
+        vec![stayed_id],
+        "the start mints only the admitted provider"
+    );
+    assert_eq!(pinned(&admitted), BTreeSet::from([stayed_id]));
+    coordinator.set_scan_mint_admission(None);
+    let unrestricted = coordinator
+        .prepare_scan_semantic_subset()
+        .subset
+        .expect("every complete provider mints");
+    assert_eq!(
+        unrestricted
+            .required()
+            .keys()
+            .copied()
+            .collect::<BTreeSet<_>>(),
+        BTreeSet::from([stayed_id, churn_id])
+    );
+    assert_eq!(
+        pinned(&unrestricted),
+        BTreeSet::from([stayed_id, churn_id]),
+        "the unrestricted start drops the stray scan pin"
+    );
+    std::fs::remove_file(&churn.manifest.module_path).unwrap();
+    assert_eq!(admitted.pins().check_unchanged(), Ok(true));
+    assert_eq!(unrestricted.pins().check_unchanged(), Ok(false));
 }
 
 /// The unrestricted start mint (a floor-less seat: a failed peek or the

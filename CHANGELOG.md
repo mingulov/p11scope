@@ -20,7 +20,9 @@ versioned separately and are opaque, exact dispatch keys.
   for 8 scans starts tracking while unrelated providers come and go,
   and tracking covers only the providers that stayed, so a short-lived
   provider copy deleted moments later no longer refuses the start.
-  While it waits, stderr shows `key tracking: waiting for stable scans
+  (When no provider stays for 8 scans, tracking starts over every
+  provider after 40 scans; a copy deleted in that moment can still
+  refuse that attempt, and the next scan retries.) While it waits, stderr shows `key tracking: waiting for stable scans
   N/8 (providers changing: +A -D)`; a run where tracking never starts
   ends with the reason and what to try.
 - The container image (`docker run --pid=host ...`) reads the host's
@@ -31,15 +33,15 @@ versioned separately and are opaque, exact dispatch keys.
   exact site (for example
   `instance_tracking_unavailable:kernel_config_unreadable` with the
   next step), and stderr prints the refusal's own detail. A provider
-  file that changed before attach no longer carries the misleading
-  "cannot load or attach BPF programs at all" hint.
+  file that changed before or while attaching no longer carries the
+  misleading "cannot load or attach BPF programs at all" hint.
 
 ### Known limitations
 
 - A provider first loaded after per-key tracking starts gets no
   per-key rows in that run (the report names it under `key tracking
-  pending`); see [KI-48](docs/known-limitations.md#ki-48). Planned
-  fix: 0.7.4.
+  pending`, also when it unloads again before the run ends); see
+  [KI-48](docs/known-limitations.md#ki-48). Planned fix: 0.7.4.
 
 ## [0.7.2] - 2026-12-05
 

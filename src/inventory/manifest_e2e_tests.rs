@@ -4334,11 +4334,14 @@ fn key_ops_without_own_config_inner(
 /// it. Strict: the observer's waiting line must show provider changes
 /// (the churn reached the settle gate), the seat must come while churn
 /// still runs, the report must list churn copies, and the stable
-/// workload's key rows must populate. Prints KEYOPS_CHURN lines.
-/// Root BPF lane, serial, about two minutes. Churn copies stay on disk
-/// until the cell ends: deleting a pinned copy between the seal and the
-/// attach refuses the one-shot start (seen on fedora 2026-12-05), a
-/// separate limit that per-provider admission closes.
+/// workload's key rows must populate, and the churn copies that came and
+/// went after the seat must be named under `key tracking pending`.
+/// Prints KEYOPS_CHURN lines. Root BPF lane, serial, about two minutes.
+/// Each churn copy is deleted as soon as its loader dies, all through the
+/// settle, the seat and the attach: the start mint pins only the
+/// admitted (stayed) provider, so deleting an unadmitted copy between the
+/// seal and the attach never refuses the start. A start that pinned every
+/// scanned provider refuses here ("a pinned provider object changed").
 #[test]
 #[ignore = "privileged: --system key rows through unrelated provider churn without a manifest"]
 fn privileged_inventory_system_key_operations_seat_through_provider_churn() -> Result<()> {
@@ -4349,23 +4352,25 @@ fn privileged_inventory_system_key_operations_seat_through_provider_churn() -> R
     keep_workload_on_failure(workload, outcome, "KEYOPS_CHURN")
 }
 
-/// Short-lived provider loaders on fresh file copies until `stop`.
+/// Short-lived provider loaders on fresh file copies until `stop`; each
+/// copy is deleted as soon as its loader dies. Returns (spawned, deleted
+/// while churn ran).
 fn spawn_provider_churn(
     workload: &E2eWorkload,
     module: &str,
     stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
-) -> std::thread::JoinHandle<Result<u32>> {
+) -> std::thread::JoinHandle<Result<(u32, u32)>> {
     use std::sync::atomic::Ordering;
     let ledger = workload.ledger.clone();
     let conf = workload.conf.clone();
     let dir = workload.path("churn");
     let module = module.to_owned();
-    std::thread::spawn(move || -> Result<u32> {
+    std::thread::spawn(move || -> Result<(u32, u32)> {
         std::fs::create_dir_all(&dir)?;
         let mut alive: std::collections::VecDeque<(Child, Instant, PathBuf)> =
             std::collections::VecDeque::new();
-        let mut departed: Vec<PathBuf> = Vec::new();
         let mut spawned = 0_u32;
+        let mut deleted = 0_u32;
         let mut next = Instant::now();
         while !stop.load(Ordering::SeqCst) {
             if Instant::now() >= next {
@@ -4400,24 +4405,22 @@ fn spawn_provider_churn(
                 let (mut child, _, copy) = alive.pop_front().expect("front checked");
                 let _ = child.kill();
                 let _ = child.wait();
-                // The copy stays on disk: its loader departs, the file
-                // does not change. A deleted or replaced provider file
-                // during the start is a separate, disclosed limit (it
-                // refuses the one-shot start until per-provider
-                // admission lands).
-                departed.push(copy);
+                // Delete the unadmitted copy now, while the seal may be
+                // seating or attaching: only an admitted provider is
+                // pinned, so this must never refuse the start.
+                std::fs::remove_file(&copy)
+                    .with_context(|| format!("deleting churn copy {}", copy.display()))?;
+                deleted += 1;
             }
             std::thread::sleep(Duration::from_millis(50));
         }
         for (mut child, _, copy) in alive {
             let _ = child.kill();
             let _ = child.wait();
-            departed.push(copy);
+            std::fs::remove_file(&copy)
+                .with_context(|| format!("deleting churn copy {}", copy.display()))?;
         }
-        for copy in departed {
-            let _ = std::fs::remove_file(copy);
-        }
-        Ok(spawned)
+        Ok((spawned, deleted))
     })
 }
 
@@ -4521,6 +4524,11 @@ fn key_ops_through_churn_inner(
             "the churn never reached the settle gate (waiting lines {waiting}, provider changes \
              {changes}); the cell would not prove the per-provider seat"
         );
+        ensure!(
+            !text.contains("pinned provider object changed"),
+            "a deleted unadmitted churn copy refused the start: {}",
+            observer_evidence(&observer_out, &out, "seated")
+        );
         println!("{tag} seated through churn: waiting lines {waiting}, provider changes {changes}");
         let transcript = std::fs::read_to_string(&workload_out)?;
         mt_key_wait_matched(&event_log, &transcript, pid)?;
@@ -4530,11 +4538,16 @@ fn key_ops_through_churn_inner(
         mt_sign_ledger_signs(&transcript)
     })();
     stop.store(true, Ordering::SeqCst);
-    let spawned = churn
+    let (spawned, deleted) = churn
         .join()
         .map_err(|_| anyhow::anyhow!("churn thread panicked"))??;
     let ledger_signs = outcome?;
-    println!("{tag} churn loaders spawned={spawned}");
+    println!("{tag} churn loaders spawned={spawned} deleted_while_running={deleted}");
+    ensure!(
+        deleted >= 3,
+        "only {deleted} churn copies were deleted while churn ran; the cell would not prove \
+         that deleting an unadmitted provider leaves the start alone"
+    );
     target.ensure_alive("after LEDGER before the observer stopped")?;
     let stop_deadline = Instant::now() + Duration::from_secs(150);
     let status = loop {
@@ -4577,6 +4590,27 @@ fn key_ops_through_churn_inner(
         "the report lists {churn_modules} churn copies (spawned {spawned}); the churn did not \
          reach the observer"
     );
+    let pending = report
+        .get("gaps")
+        .and_then(serde_json::Value::as_array)
+        .context("gaps array")?
+        .iter()
+        .filter(|gap| {
+            gap.get("subject").and_then(serde_json::Value::as_str)
+                == Some(crate::inventory::SCAN_SEAL_PENDING_SUBJECT)
+                && gap
+                    .get("reason")
+                    .and_then(serde_json::Value::as_str)
+                    .is_some_and(|reason| reason.contains("/churn/churn-"))
+        })
+        .count();
+    ensure!(
+        pending >= 2,
+        "only {pending} churn copies are named under key tracking pending; copies that came \
+         and went after the seat must each be named: {}",
+        observer_evidence(&observer_out, &out, &format!("exited {status}"))
+    );
+    println!("{tag} pending churn copies named={pending}");
     let observations = report
         .get("object_observations")
         .context("object_observations")?;

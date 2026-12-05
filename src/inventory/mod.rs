@@ -3497,12 +3497,25 @@ pub(crate) struct ScanSealSettle {
     settling: Option<BTreeSet<ScanSealProvider>>,
     /// The display path of each provider in the last successful peek.
     paths: std::collections::BTreeMap<ScanSealProvider, String>,
-    /// The providers the last start decision admitted (`None` before a
-    /// start or when it admitted every provider).
+    /// The providers the last start decision admitted: the stayed set,
+    /// or for an unrestricted start the whole peeked set it minted over.
+    /// `None` before a start or after a failed peek (the minted set is
+    /// unknown, so nothing is named pending).
     admitted: Option<BTreeSet<ScanSealProvider>>,
-    /// Providers already disclosed as pending (each once per run).
+    /// Providers already disclosed as pending (each once per run),
+    /// at most [`SCAN_SEAL_PENDING_NAMED_MAX`].
     pending_noted: BTreeSet<ScanSealProvider>,
+    /// Pass sightings of unadmitted providers past the named cap: each
+    /// is counted, never named (bounded state under heavy churn).
+    pending_unnamed: u64,
+    /// The seated lane tracks keys (latched at the seat: a linked
+    /// journal producer). Pending disclosures apply only then.
+    key_tracking: bool,
 }
+
+/// Distinct pending providers named per run; later sightings are
+/// counted in one aggregate disclosure instead.
+pub(crate) const SCAN_SEAL_PENDING_NAMED_MAX: usize = 256;
 
 /// A provider's identity across scan mints (see [`stable_peek_identities`]).
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -3517,7 +3530,7 @@ pub(crate) enum ScanSealProvider {
 /// Which providers a start attempt mints over.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum ScanSealAdmission {
-    /// Every complete provider in the current scan (the floor, a
+    /// Every complete provider in the current scan (an empty floor, a
     /// horizon with no stayed provider, or a failed peek).
     All,
     /// Only these providers: they stayed the whole settle window.
@@ -3554,7 +3567,9 @@ impl ScanSealSettle {
             self.streaks.clear();
             self.same_runs = 0;
             self.settling = None;
-            return self.start(ScanSealAdmission::All);
+            let step = self.start(ScanSealAdmission::All);
+            self.admitted = None;
+            return step;
         };
         let (arrived, departed) = match &self.last {
             Some(last) => (set.difference(last).count(), last.difference(&set).count()),
@@ -3579,7 +3594,11 @@ impl ScanSealSettle {
             .filter(|(_, streak)| **streak >= SCAN_SEAL_STABLE_PEEKS)
             .map(|(id, _)| id.clone())
             .collect();
-        if !stayed.is_empty() {
+        if stayed.is_empty() {
+            // The opening provider left before a start: the next opening
+            // waits for its own younger providers.
+            self.settling = None;
+        } else {
             // The seal opens: whoever is present and younger now is
             // waited for; later arrivals are never added.
             let settling = self
@@ -3622,8 +3641,10 @@ impl ScanSealSettle {
     }
 
     fn start(&mut self, admission: ScanSealAdmission) -> SettleStep {
+        // An unrestricted start mints this pass's peeked set: later
+        // arrivals are as untracked as after a restricted start.
         self.admitted = match &admission {
-            ScanSealAdmission::All => None,
+            ScanSealAdmission::All => self.last.clone(),
             ScanSealAdmission::Stayed(stayed) => Some(stayed.clone()),
         };
         SettleStep::Start(admission)
@@ -3644,6 +3665,11 @@ impl ScanSealSettle {
         self.paths = paths.clone();
     }
 
+    /// Unadmitted-provider pass sightings past the named cap, taken once.
+    fn take_pending_unnamed(&mut self) -> u64 {
+        std::mem::take(&mut self.pending_unnamed)
+    }
+
     /// Providers in `present` that the last start did not admit and that
     /// were not disclosed yet, with their display paths (sorted, each
     /// once per run). Empty when the start admitted every provider.
@@ -3658,6 +3684,10 @@ impl ScanSealSettle {
             .collect();
         let mut paths = Vec::new();
         for id in fresh {
+            if self.pending_noted.len() >= SCAN_SEAL_PENDING_NAMED_MAX {
+                self.pending_unnamed = self.pending_unnamed.saturating_add(1);
+                continue;
+            }
             if let Some(path) = self.paths.get(&id) {
                 paths.push(path.clone());
             }
@@ -3696,6 +3726,24 @@ pub(crate) fn scan_seal_pending_reason(path: &str) -> String {
     )
 }
 
+/// The pending reason for an admitted provider whose file changed
+/// between the settle peek and the start mint.
+pub(crate) fn scan_seal_changed_before_start_reason(path: &str) -> String {
+    format!(
+        "{path}: changed before per-key tracking started (not tracked in this run); its calls, \
+         mechanisms and API results are still recorded"
+    )
+}
+
+/// The aggregate pending reason past the named cap.
+pub(crate) fn scan_seal_pending_unnamed_reason(sightings: u64) -> String {
+    format!(
+        "{sightings} further scan sightings of providers that arrived after the seal \
+         (only the first {SCAN_SEAL_PENDING_NAMED_MAX} are named); their calls, mechanisms \
+         and API results are still recorded"
+    )
+}
+
 /// The terminal reason when providers were minted but none stayed long
 /// enough. The presenter shows the first `;` segment, so the plain
 /// cause and the next step share it.
@@ -3710,9 +3758,14 @@ pub(crate) fn unseated_scan_seal_reason(passes: u64, longest: u32) -> String {
 
 /// The waiting operator line (stderr, one per held pass).
 fn scan_seal_waiting_line(progress: SettleProgress) -> String {
+    // A stayed provider keeps counting while a younger one settles;
+    // the line shows the window, never past it.
     format!(
         "p11scope: key tracking: waiting for stable scans {}/{} (providers changing: +{} -{})",
-        progress.longest, SCAN_SEAL_STABLE_PEEKS, progress.arrived, progress.departed
+        progress.longest.min(SCAN_SEAL_STABLE_PEEKS),
+        SCAN_SEAL_STABLE_PEEKS,
+        progress.arrived,
+        progress.departed
     )
 }
 
@@ -4774,6 +4827,13 @@ impl ClassicDriver<'_> {
     /// (zero native callers) would never set it and the seal
     /// would never be attempted (fedora diag1, 2026-11-05).
     fn attempt_deferred_scan_seal(&mut self, engine_scope: Scope) {
+        if self.semantic.is_some() {
+            // Seated: every later pass names the unadmitted providers it
+            // sees, so one that arrives and leaves between two terminal
+            // snapshots is still disclosed.
+            self.disclose_post_seat_scan_seal_pending();
+            return;
+        }
         if self.semantic.is_none() && self.scan_seal_pending {
             // Settle first: a pre-existing provider lets the first
             // mint succeed while the application's provider is still
@@ -4810,6 +4870,7 @@ impl ClassicDriver<'_> {
                 run_control.as_ref(),
             );
             self.coordinator.set_scan_mint_admission(None);
+            let missing = self.coordinator.take_scan_mint_missing();
             if let Some(lane) = started {
                 // A refused live start returns the fallback shell:
                 // drop it and keep the seal pending so the next
@@ -4819,10 +4880,12 @@ impl ClassicDriver<'_> {
                 // startup seats and clears the pending flag.
                 if !lane.startup_failed() {
                     let live = lane.is_live();
+                    self.scan_seal_settle.key_tracking = live && lane.key_tracking_linked();
                     self.semantic = Some(lane);
                     self.scan_seal_pending = false;
                     self.disclose_scan_seal_settle();
-                    if live {
+                    if self.scan_seal_pending_applies() {
+                        self.disclose_scan_seal_changed_before_start(&missing);
                         let present = self.scan_seal_settle.last.clone().unwrap_or_default();
                         self.disclose_scan_seal_pending(&present);
                     }
@@ -4878,21 +4941,67 @@ impl ClassicDriver<'_> {
         !pending.is_empty()
     }
 
-    /// Terminal pending disclosure: a seated, admission-restricted scan
-    /// seal names the providers present at the end that it never
-    /// admitted (they arrived after the seal). One unrestricted peek.
-    fn disclose_terminal_scan_seal_pending(&mut self) -> bool {
-        if self.semantic.is_none() || self.scan_seal_settle.admitted.is_none() {
+    /// Whether pending disclosures apply: an admission-restricted scan
+    /// seal seated a live lane that tracks keys. An ordinary fallback
+    /// lane (its journal start refused) tracks no key for any provider,
+    /// so "per-key tracking started without it" would be false there.
+    fn scan_seal_pending_applies(&self) -> bool {
+        self.semantic.is_some()
+            && self.scan_seal_settle.admitted.is_some()
+            && self.scan_seal_settle.key_tracking
+    }
+
+    /// Name each admitted provider the start mint did not find (its file
+    /// changed between the settle peek and the mint), so the start never
+    /// narrows silently. Each is marked noted, so a later sighting under
+    /// its old identity is not named twice.
+    fn disclose_scan_seal_changed_before_start(
+        &mut self,
+        missing: &BTreeSet<crate::discovery::identity::PinnedContentKey>,
+    ) {
+        for key in missing {
+            let id = ScanSealProvider::Content(key.clone());
+            let path = self
+                .scan_seal_settle
+                .paths
+                .get(&id)
+                .cloned()
+                .unwrap_or_default();
+            self.scan_seal_settle.pending_noted.insert(id);
+            self.coordinator.note_scope_gap(
+                SCAN_SEAL_PENDING_SUBJECT.into(),
+                scan_seal_changed_before_start_reason(&path),
+            );
+        }
+    }
+
+    /// One unrestricted peek after the seat: name each provider it sees
+    /// that the seat did not admit (once per run; past the named cap,
+    /// counted). True when anything staged.
+    fn disclose_post_seat_scan_seal_pending(&mut self) -> bool {
+        if !self.scan_seal_pending_applies() {
             return false;
         }
         let Some(paths) = scan_seal_peek_sets(self.coordinator) else {
             return false;
         };
         let present: BTreeSet<ScanSealProvider> = paths.keys().cloned().collect();
-        for (id, path) in paths {
-            self.scan_seal_settle.paths.entry(id).or_insert(path);
-        }
+        self.scan_seal_settle.note_paths(&paths);
         self.disclose_scan_seal_pending(&present)
+    }
+
+    /// Terminal pending disclosure: the last post-seat peek, then the
+    /// aggregate count of sightings past the named cap.
+    fn disclose_terminal_scan_seal_pending(&mut self) -> bool {
+        let named = self.disclose_post_seat_scan_seal_pending();
+        let unnamed = self.scan_seal_settle.take_pending_unnamed();
+        if unnamed > 0 {
+            self.coordinator.note_scope_gap(
+                SCAN_SEAL_PENDING_SUBJECT.into(),
+                scan_seal_pending_unnamed_reason(unnamed),
+            );
+        }
+        named || unnamed > 0
     }
 
     /// Terminal disclosure for a scan seal that never seated:
@@ -7910,7 +8019,7 @@ pub(crate) fn scan_seal_peek_identities(
 
 /// The content keys a start admission restricts the scan mint to
 /// (`None` = every complete provider).
-fn scan_seal_admitted_keys(
+pub(crate) fn scan_seal_admitted_keys(
     admission: &ScanSealAdmission,
 ) -> Option<BTreeSet<crate::discovery::identity::PinnedContentKey>> {
     match admission {
@@ -7922,10 +8031,15 @@ fn scan_seal_admitted_keys(
                     ScanSealProvider::Content(key) => {
                         keys.insert(key.clone());
                     }
-                    // Scripted twins keep their scripted (unrestricted)
-                    // mints: the restriction is pinned at the real mint.
+                    // Scripted twins map to a deterministic test key, so
+                    // the driver's handoff to the coordinator is observed.
                     #[cfg(test)]
-                    ScanSealProvider::Scripted(_) => return None,
+                    ScanSealProvider::Scripted(id) => {
+                        keys.insert(crate::discovery::identity::PinnedContentKey::for_test(
+                            u64::from(id.0),
+                            "scripted",
+                        ));
+                    }
                 }
             }
             Some(keys)
@@ -7955,6 +8069,11 @@ fn seal_prepare_subset(
     coordinator: &mut InventoryCoordinator<OsProcessSource>,
     scan_subset: bool,
 ) -> crate::discovery::engine::inventory_coordinator::semantics::SubsetPreparation {
+    #[cfg(test)]
+    if scan_subset {
+        seal_startup_test::run_mint_hook(coordinator);
+        seal_startup_test::record_prepare_admission(coordinator.scan_mint_admission_for_test());
+    }
     #[cfg(test)]
     if let Some(prepared) = seal_startup_test::take_prepared() {
         return prepared;
@@ -7990,6 +8109,7 @@ fn seal_start_live(
     }
     #[cfg(test)]
     if let Some(verdict) = seal_startup_test::take_start_verdict() {
+        seal_startup_test::record_start_pins(attach_subset.pins().clone());
         seal_startup_test::record_start(scope, journal.map(|spec| spec.key_sizes));
         seal_startup_test::record_start_journal(journal.map(|spec| spec.key_sizes));
         return verdict;
@@ -8059,6 +8179,48 @@ mod seal_startup_test {
         // a mint returns, so the post-mint checks are exercised.
         static PREPARE_HOOKS: std::cell::RefCell<VecDeque<StartupHook>> =
             const { std::cell::RefCell::new(VecDeque::new()) };
+    }
+    type AdmissionRecord =
+        Option<std::collections::BTreeSet<crate::discovery::identity::PinnedContentKey>>;
+    thread_local! {
+        static PREPARE_ADMISSIONS: std::cell::RefCell<Vec<AdmissionRecord>> =
+            const { std::cell::RefCell::new(Vec::new()) };
+    }
+    /// Record the coordinator's scan-mint admission each scan-subset
+    /// mint reads, in order: the driver's settle-to-mint handoff.
+    pub(super) fn record_prepare_admission(admission: AdmissionRecord) {
+        PREPARE_ADMISSIONS.with(|recorded| recorded.borrow_mut().push(admission));
+    }
+    type MintHook = Box<dyn FnOnce(&mut InventoryCoordinator<OsProcessSource>)>;
+    thread_local! {
+        static MINT_HOOKS: std::cell::RefCell<VecDeque<MintHook>> =
+            const { std::cell::RefCell::new(VecDeque::new()) };
+    }
+    /// Queue one stimulus for the next scan start mint: it runs on the
+    /// coordinator just before that mint reads its sources.
+    pub(super) fn queue_mint_hook(hook: MintHook) {
+        MINT_HOOKS.with(|queued| queued.borrow_mut().push_back(hook));
+    }
+    pub(super) fn run_mint_hook(coordinator: &mut InventoryCoordinator<OsProcessSource>) {
+        if let Some(hook) = MINT_HOOKS.with(|queued| queued.borrow_mut().pop_front()) {
+            hook(coordinator);
+        }
+    }
+    thread_local! {
+        static START_PINS: std::cell::RefCell<Vec<crate::discovery::identity::PinnedObjects>> =
+            const { std::cell::RefCell::new(Vec::new()) };
+    }
+    /// Record the pins of each scripted start's attach subset.
+    pub(super) fn record_start_pins(pins: crate::discovery::identity::PinnedObjects) {
+        START_PINS.with(|recorded| recorded.borrow_mut().push(pins));
+    }
+    /// Drain the recorded start pins, in order.
+    pub(super) fn take_start_pins() -> Vec<crate::discovery::identity::PinnedObjects> {
+        START_PINS.with(|recorded| recorded.take())
+    }
+    /// Drain the recorded scan-mint admissions, in order.
+    pub(super) fn take_prepare_admissions() -> Vec<AdmissionRecord> {
+        PREPARE_ADMISSIONS.with(|recorded| recorded.take())
     }
     pub(super) fn take_prepared() -> Option<Preparation> {
         let prepared = PREPARE.with(|queued| queued.borrow_mut().pop_front());
@@ -8135,6 +8297,9 @@ mod seal_startup_test {
                 START.with(|queued| queued.borrow_mut().clear());
                 STARTS.with(|recorded| recorded.borrow_mut().clear());
                 START_JOURNALS.with(|recorded| recorded.borrow_mut().clear());
+                PREPARE_ADMISSIONS.with(|recorded| recorded.borrow_mut().clear());
+                START_PINS.with(|recorded| recorded.borrow_mut().clear());
+                MINT_HOOKS.with(|queued| queued.borrow_mut().clear());
                 START_HOOKS.with(|queued| queued.borrow_mut().clear());
                 PREPARE_HOOKS.with(|queued| queued.borrow_mut().clear());
             }
@@ -35054,7 +35219,11 @@ mod seal_readiness_tests {
         seal_startup_test::with_peek(
             peeks,
             vec![some_preparation(), some_preparation()],
-            Some(Ok(joint_lane(WindDownIo::completing(), false))),
+            Some(Ok({
+                let mut lane = joint_lane(WindDownIo::completing(), false);
+                lane.set_test_joint_linked(true);
+                lane
+            })),
             || {
                 for n in 1..attempts {
                     driver.attempt_deferred_scan_seal(Scope::from(scope));
@@ -35088,6 +35257,421 @@ mod seal_readiness_tests {
                 super::scan_seal_pending_reason("/scripted/108.so")
             )],
             "the copy present at the seat is named pending, exactly once"
+        );
+    }
+
+    /// The settle-to-mint handoff and post-seat pending coverage: the
+    /// stayed provider seats through churn; both start mints read the
+    /// coordinator admission of exactly the stayed provider's key; a
+    /// provider that arrives after the seat and leaves before the end is
+    /// still named pending (once), and a provider seen at the seat is not
+    /// named twice.
+    #[test]
+    fn deferred_scan_seal_hands_admission_to_the_mint_and_names_late_providers() {
+        use super::promotion_driver_tests::{driver_with_display, headless_display};
+        use crate::discovery::identity::{PinnedContentKey, PinnedObjectId};
+        use std::collections::BTreeSet;
+        take_sealed_for_test();
+        let mut coordinator = coordinator();
+        let headless = headless_display();
+        let mut driver = driver_with_display(&mut coordinator, headless.display);
+        driver.scan_seal_pending = true;
+        let scope = InspectScope::Pid(std::process::id());
+        let mut peeks: Vec<_> = (0..=super::SCAN_SEAL_STABLE_PEEKS)
+            .map(|n| Some(BTreeSet::from([PinnedObjectId(0), PinnedObjectId(100 + n)])))
+            .collect();
+        let settle_attempts = peeks.len();
+        // After the seat: a late provider arrives, then leaves again;
+        // the terminal peek sees only the stayed provider.
+        peeks.push(Some(BTreeSet::from([
+            PinnedObjectId(0),
+            PinnedObjectId(200),
+        ])));
+        peeks.push(Some(BTreeSet::from([PinnedObjectId(0)])));
+        peeks.push(Some(BTreeSet::from([PinnedObjectId(0)])));
+        let mut lane = joint_lane(WindDownIo::completing(), false);
+        lane.set_test_joint_linked(true);
+        let admissions = seal_startup_test::with_peek(
+            peeks,
+            vec![some_preparation(), some_preparation()],
+            Some(Ok(lane)),
+            || {
+                for _ in 0..settle_attempts {
+                    driver.attempt_deferred_scan_seal(Scope::from(scope));
+                }
+                let admissions = seal_startup_test::take_prepare_admissions();
+                driver.attempt_deferred_scan_seal(Scope::from(scope));
+                driver.attempt_deferred_scan_seal(Scope::from(scope));
+                // Sightings past the named cap surface once, at the end.
+                driver.scan_seal_settle.pending_unnamed = 2;
+                assert!(driver.disclose_terminal_scan_seal_pending());
+                admissions
+            },
+        );
+        assert!(driver.semantic.is_some(), "the stayed provider seats");
+        let stayed = BTreeSet::from([PinnedContentKey::for_test(0, "scripted")]);
+        assert_eq!(
+            admissions,
+            vec![Some(stayed.clone()), Some(stayed)],
+            "both start mints read exactly the stayed provider's admission"
+        );
+        assert_eq!(
+            driver.coordinator.scan_mint_admission_for_test(),
+            None,
+            "the restriction lifts after the start"
+        );
+        let pending = gaps_for_subject(&mut *driver.coordinator, super::SCAN_SEAL_PENDING_SUBJECT);
+        assert_eq!(
+            pending,
+            vec![
+                (
+                    super::SCAN_SEAL_PENDING_SUBJECT.to_string(),
+                    super::scan_seal_pending_reason("/scripted/108.so")
+                ),
+                (
+                    super::SCAN_SEAL_PENDING_SUBJECT.to_string(),
+                    super::scan_seal_pending_reason("/scripted/200.so")
+                ),
+                (
+                    super::SCAN_SEAL_PENDING_SUBJECT.to_string(),
+                    super::scan_seal_pending_unnamed_reason(2)
+                ),
+            ],
+            "the seat-time copy and the post-seat visitor are each named once, then the count"
+        );
+    }
+
+    /// Real scan sources for the seal twins below: each fixture's module
+    /// over the union pins.
+    fn real_scan_modules(
+        fixtures: &[&crate::attach::inventory_semantics_tests::ProviderFixture],
+    ) -> (
+        Vec<crate::discovery::identity::ReconciledModule>,
+        crate::discovery::identity::PinnedObjects,
+    ) {
+        let mut pins = fixtures[0].pins.clone();
+        for fixture in &fixtures[1..] {
+            assert!(pins.absorb(fixture.pins.clone()).is_empty());
+        }
+        let modules = fixtures
+            .iter()
+            .map(|fixture| {
+                let mut module =
+                    crate::attach::inventory_semantics_tests::sole_complete_source(fixture);
+                let object = pins
+                    .id_for_path(&fixture.manifest.module_path)
+                    .expect("pinned in the union");
+                module.object = object;
+                module.entry_objects = vec![vec![object; module.scanned.tables[0].entries.len()]];
+                module
+            })
+            .collect();
+        (modules, pins)
+    }
+
+    /// The whole admission chain over real providers, no scripted peek or
+    /// mint: settle peeks read the coordinator's real scan mint
+    /// (production content keys), the driver hands the stayed provider's
+    /// key to both start mints and lifts it after, and the start's attach
+    /// subset pins only that provider, so deleting the unadmitted copy
+    /// that was in the scan at the start leaves the start's pins
+    /// unchanged (a whole-set start would see the deletion and refuse).
+    /// After the seat, a copy that comes and goes and one present only at
+    /// the end are each named pending, the latter by the real terminal
+    /// disclosures.
+    #[test]
+    fn deferred_scan_seal_real_mint_pins_only_the_stayed_provider() {
+        use super::promotion_driver_tests::{driver_with_display, headless_display};
+        use crate::attach::inventory_semantics_tests::ProviderFixture;
+        use std::collections::BTreeSet;
+        let stayed = ProviderFixture::new();
+        let early = ProviderFixture::new();
+        let late = ProviderFixture::new();
+        let visitor = ProviderFixture::new();
+        let last = ProviderFixture::new();
+        let (modules, pins) = real_scan_modules(&[&stayed, &early, &late, &visitor, &last]);
+        let only = |indices: &[usize]| {
+            (
+                indices
+                    .iter()
+                    .map(|&i| modules[i].clone())
+                    .collect::<Vec<_>>(),
+                pins.clone(),
+            )
+        };
+        let stayed_key = pins.content_key(modules[0].object).expect("a digest");
+        let path_of = |i: usize| {
+            pins.summary(modules[i].object)
+                .expect("pinned")
+                .path
+                .to_string()
+        };
+        take_sealed_for_test();
+        let mut coordinator = coordinator();
+        let headless = headless_display();
+        let mut driver = driver_with_display(&mut coordinator, headless.display);
+        driver.scan_seal_pending = true;
+        let scope = InspectScope::Pid(std::process::id());
+        let mut lane = joint_lane(WindDownIo::completing(), false);
+        lane.set_test_joint_linked(true);
+        let (admissions, start_pins) =
+            seal_startup_test::with_peek(Vec::new(), Vec::new(), Some(Ok(lane)), || {
+                for pass in 1..super::SCAN_SEAL_STABLE_PEEKS {
+                    driver
+                        .coordinator
+                        .set_scan_mint_sources_for_test(only(&[0]));
+                    driver.attempt_deferred_scan_seal(Scope::from(scope));
+                    assert!(driver.semantic.is_none(), "pass {pass} settles");
+                }
+                // The stayed provider reaches the window beside a younger
+                // copy: the seal waits for it.
+                driver
+                    .coordinator
+                    .set_scan_mint_sources_for_test(only(&[0, 1]));
+                driver.attempt_deferred_scan_seal(Scope::from(scope));
+                assert!(driver.semantic.is_none(), "the younger copy is waited for");
+                // It left; a later copy arrived and is in this pass's scan.
+                driver
+                    .coordinator
+                    .set_scan_mint_sources_for_test(only(&[0, 2]));
+                driver.attempt_deferred_scan_seal(Scope::from(scope));
+                assert!(driver.semantic.is_some(), "the stayed provider seats");
+                (
+                    seal_startup_test::take_prepare_admissions(),
+                    seal_startup_test::take_start_pins(),
+                )
+            });
+        let stayed_only = BTreeSet::from([stayed_key]);
+        assert_eq!(
+            admissions,
+            vec![Some(stayed_only.clone()), Some(stayed_only)],
+            "both real start mints read exactly the stayed provider's content key"
+        );
+        assert_eq!(
+            driver.coordinator.scan_mint_admission_for_test(),
+            None,
+            "the restriction lifts after the start"
+        );
+        let [start] = start_pins.as_slice() else {
+            panic!("one start: {}", start_pins.len());
+        };
+        assert_eq!(
+            start.pinned().map(|summary| summary.id).collect::<Vec<_>>(),
+            vec![modules[0].object],
+            "the start pins only the stayed provider"
+        );
+        std::fs::remove_file(&late.manifest.module_path).unwrap();
+        assert_eq!(
+            start.check_unchanged(),
+            Ok(true),
+            "deleting the unadmitted copy leaves the start's pins unchanged"
+        );
+        assert_eq!(
+            pins.check_unchanged(),
+            Ok(false),
+            "the whole scan set sees the deletion"
+        );
+        // After the seat: a copy comes and goes; one is there only at
+        // the end, named by the real terminal disclosures.
+        driver
+            .coordinator
+            .set_scan_mint_sources_for_test(only(&[0, 3]));
+        driver.attempt_deferred_scan_seal(Scope::from(scope));
+        driver
+            .coordinator
+            .set_scan_mint_sources_for_test(only(&[0]));
+        driver.attempt_deferred_scan_seal(Scope::from(scope));
+        driver
+            .coordinator
+            .set_scan_mint_sources_for_test(only(&[0, 4]));
+        driver.commit_scan_terminal_disclosures(false);
+        let mut pending =
+            gaps_for_subject(&mut *driver.coordinator, super::SCAN_SEAL_PENDING_SUBJECT);
+        pending.sort();
+        let mut want = [2, 3, 4]
+            .into_iter()
+            .map(|i| {
+                (
+                    super::SCAN_SEAL_PENDING_SUBJECT.to_string(),
+                    super::scan_seal_pending_reason(&path_of(i)),
+                )
+            })
+            .collect::<Vec<_>>();
+        want.sort();
+        assert_eq!(
+            pending, want,
+            "the copy at the seat, the post-seat visitor and the end-only copy, once each"
+        );
+    }
+
+    /// An admitted provider whose file changes between the settle peek
+    /// and the start mint is named at the seat ("changed before per-key
+    /// tracking started"), never narrowed out silently; the other
+    /// admitted provider seats.
+    #[test]
+    fn deferred_scan_seal_names_an_admitted_provider_changed_before_the_mint() {
+        use super::promotion_driver_tests::{driver_with_display, headless_display};
+        use crate::attach::inventory_semantics_tests::ProviderFixture;
+        let first = ProviderFixture::new();
+        let second = ProviderFixture::new();
+        let replaced = ProviderFixture::new();
+        let (modules, pins) = real_scan_modules(&[&first, &second, &replaced]);
+        let sources = |indices: &[usize]| {
+            (
+                indices
+                    .iter()
+                    .map(|&i| modules[i].clone())
+                    .collect::<Vec<_>>(),
+                pins.clone(),
+            )
+        };
+        let second_path = pins
+            .summary(modules[1].object)
+            .expect("pinned")
+            .path
+            .to_string();
+        take_sealed_for_test();
+        let mut coordinator = coordinator();
+        let headless = headless_display();
+        let mut driver = driver_with_display(&mut coordinator, headless.display);
+        driver.scan_seal_pending = true;
+        let scope = InspectScope::Pid(std::process::id());
+        let mut lane = joint_lane(WindDownIo::completing(), false);
+        lane.set_test_joint_linked(true);
+        let start_pins =
+            seal_startup_test::with_peek(Vec::new(), Vec::new(), Some(Ok(lane)), || {
+                // The second provider's file is replaced just before the
+                // start mint reads the scan.
+                let replaced_scan = sources(&[0, 2]);
+                seal_startup_test::queue_mint_hook(Box::new(move |coordinator| {
+                    coordinator.set_scan_mint_sources_for_test(replaced_scan);
+                }));
+                for _ in 0..super::SCAN_SEAL_STABLE_PEEKS {
+                    driver
+                        .coordinator
+                        .set_scan_mint_sources_for_test(sources(&[0, 1]));
+                    driver.attempt_deferred_scan_seal(Scope::from(scope));
+                }
+                seal_startup_test::take_start_pins()
+            });
+        assert!(
+            driver.semantic.is_some(),
+            "the unchanged admitted provider seats"
+        );
+        let [start] = start_pins.as_slice() else {
+            panic!("one start: {}", start_pins.len());
+        };
+        assert_eq!(
+            start.pinned().map(|summary| summary.id).collect::<Vec<_>>(),
+            vec![modules[0].object]
+        );
+        assert_eq!(
+            gaps_for_subject(&mut *driver.coordinator, super::SCAN_SEAL_PENDING_SUBJECT),
+            vec![(
+                super::SCAN_SEAL_PENDING_SUBJECT.to_string(),
+                super::scan_seal_changed_before_start_reason(&second_path)
+            )],
+            "the changed admitted provider is named at the seat, once"
+        );
+        // A later sighting under its old identity is not named again.
+        driver
+            .coordinator
+            .set_scan_mint_sources_for_test(sources(&[0, 1]));
+        driver.attempt_deferred_scan_seal(Scope::from(scope));
+        assert_eq!(
+            gaps_for_subject(&mut *driver.coordinator, super::SCAN_SEAL_PENDING_SUBJECT).len(),
+            1,
+            "nothing is named twice"
+        );
+    }
+
+    /// Twin: when only the ordinary lane seats (its journal start was
+    /// refused, so no key is tracked for any provider), no pending row
+    /// claims per-key tracking started, at the seat or after it.
+    #[test]
+    fn deferred_scan_seal_ordinary_lane_names_no_pending_provider() {
+        use super::promotion_driver_tests::{driver_with_display, headless_display};
+        use crate::discovery::identity::PinnedObjectId;
+        use std::collections::BTreeSet;
+        take_sealed_for_test();
+        let mut coordinator = coordinator();
+        let headless = headless_display();
+        let mut driver = driver_with_display(&mut coordinator, headless.display);
+        driver.scan_seal_pending = true;
+        let scope = InspectScope::Pid(std::process::id());
+        let mut peeks: Vec<_> = (0..=super::SCAN_SEAL_STABLE_PEEKS)
+            .map(|n| Some(BTreeSet::from([PinnedObjectId(0), PinnedObjectId(100 + n)])))
+            .collect();
+        peeks.push(Some(BTreeSet::from([
+            PinnedObjectId(0),
+            PinnedObjectId(200),
+        ])));
+        let attempts = peeks.len();
+        peeks.push(Some(BTreeSet::from([
+            PinnedObjectId(0),
+            PinnedObjectId(300),
+        ])));
+        let mut lane = joint_lane(WindDownIo::completing(), false);
+        lane.set_test_joint_linked(false);
+        seal_startup_test::with_peek(
+            peeks,
+            vec![some_preparation(), some_preparation()],
+            Some(Ok(lane)),
+            || {
+                for _ in 0..attempts {
+                    driver.attempt_deferred_scan_seal(Scope::from(scope));
+                }
+                assert!(!driver.disclose_terminal_scan_seal_pending());
+            },
+        );
+        assert!(driver.semantic.is_some(), "the ordinary lane seats");
+        assert!(!driver.scan_seal_settle.key_tracking, "no key is tracked");
+        assert!(
+            gaps_for_subject(&mut *driver.coordinator, super::SCAN_SEAL_PENDING_SUBJECT).is_empty(),
+            "no pending row claims per-key tracking started"
+        );
+    }
+
+    /// Pending state is bounded: past the named cap, sightings are
+    /// counted, never named, and the count is taken once.
+    #[test]
+    fn scan_seal_pending_names_are_capped_and_counted() {
+        use crate::discovery::identity::PinnedObjectId;
+        use std::collections::BTreeSet;
+        let mut settle = ScanSealSettle {
+            admitted: Some(BTreeSet::from([super::ScanSealProvider::Scripted(
+                PinnedObjectId(0),
+            )])),
+            ..ScanSealSettle::default()
+        };
+        let total = super::SCAN_SEAL_PENDING_NAMED_MAX as u32 + 3;
+        let present: BTreeSet<_> = (0..=total)
+            .map(|id| super::ScanSealProvider::Scripted(PinnedObjectId(id)))
+            .collect();
+        settle.note_paths(
+            &present
+                .iter()
+                .map(|id| (id.clone(), format!("{id:?}")))
+                .collect(),
+        );
+        let named = settle.take_pending(&present);
+        assert_eq!(named.len(), super::SCAN_SEAL_PENDING_NAMED_MAX);
+        assert_eq!(
+            settle.pending_noted.len(),
+            super::SCAN_SEAL_PENDING_NAMED_MAX
+        );
+        assert_eq!(settle.take_pending_unnamed(), 3);
+        assert_eq!(settle.take_pending_unnamed(), 0, "taken once");
+        assert!(settle.take_pending(&present).is_empty());
+        assert_eq!(
+            settle.take_pending_unnamed(),
+            3,
+            "a later pass counts its sightings"
+        );
+        assert_eq!(
+            super::scan_seal_pending_unnamed_reason(3),
+            "3 further scan sightings of providers that arrived after the seal (only the first \
+             256 are named); their calls, mechanisms and API results are still recorded"
         );
     }
 
@@ -35239,6 +35823,24 @@ mod seal_readiness_tests {
             empty.observe(set(&[])),
             SettleStep::Start(ScanSealAdmission::All)
         );
+        // An unrestricted start admitted the set it minted over (here
+        // none): a provider that arrives later is named pending too.
+        assert_eq!(empty.admitted, set(&[]));
+        empty.note_paths(
+            &[(4, "/p/four.so")]
+                .into_iter()
+                .map(|(id, path)| {
+                    (
+                        super::ScanSealProvider::Scripted(PinnedObjectId(id)),
+                        path.to_string(),
+                    )
+                })
+                .collect(),
+        );
+        assert_eq!(
+            empty.take_pending(&set(&[4]).expect("some")),
+            vec!["/p/four.so".to_string()]
+        );
 
         // The horizon with no stayed provider admits every provider.
         let mut horizon = ScanSealSettle::default();
@@ -35252,6 +35854,7 @@ mod seal_readiness_tests {
             horizon.observe(set(&[7])),
             SettleStep::Start(ScanSealAdmission::All)
         );
+        assert_eq!(horizon.admitted, set(&[7]), "the minted set is admitted");
 
         // A failed peek falls through and resets every run.
         let mut failed = ScanSealSettle::primed(BTreeSet::from([PinnedObjectId(0)]), 5);
@@ -35259,9 +35862,45 @@ mod seal_readiness_tests {
             failed.observe(None),
             SettleStep::Start(ScanSealAdmission::All)
         );
+        assert_eq!(
+            failed.admitted, None,
+            "after a failed peek the minted set is unknown: nothing is named pending"
+        );
+        failed.note_paths(
+            &[(5, "/p/five.so")]
+                .into_iter()
+                .map(|(id, path)| {
+                    (
+                        super::ScanSealProvider::Scripted(PinnedObjectId(id)),
+                        path.to_string(),
+                    )
+                })
+                .collect(),
+        );
+        assert!(failed.take_pending(&set(&[5]).expect("some")).is_empty());
         assert_eq!(failed.longest(), 0);
         assert_eq!(failed.observe(set(&[0])), wait(1, 0, 0));
         assert!(failed.peeked());
+
+        // A collapsed opening does not poison the next one: provider 0
+        // opens the seal beside younger 1, then both leave; provider 2
+        // later opens beside younger 3, which is waited for.
+        let mut reopen = ScanSealSettle::primed(
+            BTreeSet::from([PinnedObjectId(0)]),
+            super::SCAN_SEAL_STABLE_PEEKS - 1,
+        );
+        assert!(matches!(reopen.observe(set(&[0, 1])), SettleStep::Wait(_)));
+        assert!(reopen.settling.is_some(), "the first opening waits for 1");
+        assert!(matches!(reopen.observe(set(&[2])), SettleStep::Wait(_)));
+        assert_eq!(reopen.settling, None, "the collapsed opening is cleared");
+        for _ in 2..super::SCAN_SEAL_STABLE_PEEKS {
+            assert!(matches!(reopen.observe(set(&[2])), SettleStep::Wait(_)));
+        }
+        assert!(
+            matches!(reopen.observe(set(&[2, 3])), SettleStep::Wait(_)),
+            "the new opening waits for the younger provider 3"
+        );
+        assert_eq!(reopen.observe(set(&[2])), only(&[2]));
     }
 
     /// The live lu26 shape: the same three providers re-minted under
@@ -35308,6 +35947,16 @@ mod seal_readiness_tests {
                 departed: 1,
             }),
             "p11scope: key tracking: waiting for stable scans 3/8 (providers changing: +2 -1)"
+        );
+        // A stayed provider waiting for a younger one never reads past
+        // the window.
+        assert_eq!(
+            super::scan_seal_waiting_line(super::SettleProgress {
+                longest: 11,
+                arrived: 0,
+                departed: 0,
+            }),
+            "p11scope: key tracking: waiting for stable scans 8/8 (providers changing: +0 -0)"
         );
         assert_eq!(
             super::unseated_scan_seal_reason(16, 5),

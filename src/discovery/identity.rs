@@ -1122,6 +1122,21 @@ pub(crate) struct PinnedContentKey {
     sha256: String,
 }
 
+impl PinnedContentKey {
+    /// A test key with a synthetic pin (`ino`) and digest.
+    #[cfg(test)]
+    pub(crate) fn for_test(ino: u64, sha256: &str) -> Self {
+        Self {
+            pin: Pin {
+                ino,
+                size: 0,
+                ctime: (0, 0),
+            },
+            sha256: sha256.into(),
+        }
+    }
+}
+
 /// Capture-private ownership key for causal timing. Numeric pin/module IDs and
 /// path spellings are intentionally absent: this is the same complete opened
 /// identity used by ordinary pin reconciliation.

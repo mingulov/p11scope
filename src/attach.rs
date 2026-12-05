@@ -4646,7 +4646,7 @@ impl<S> FrozenObjectTable<S> {
 
 #[cfg(test)]
 #[path = "inventory/semantics_tests.rs"]
-mod inventory_semantics_tests;
+pub(crate) mod inventory_semantics_tests;
 
 /// Retains exact reattach facts for every requested slot that gained a
 /// link. Reattach overwrites: a replacement's new descriptor supersedes
@@ -7630,6 +7630,33 @@ impl std::fmt::Display for PinnedProviderChanged {
 
 impl std::error::Error for PinnedProviderChanged {}
 
+/// The same cause seen by the post-attach recheck: the provider changed
+/// while its probes were being attached. Typed like
+/// [`PinnedProviderChanged`] so it never gains the environment hint.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct PinnedProviderChangedWhileAttaching;
+
+impl std::fmt::Display for PinnedProviderChangedWhileAttaching {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(
+            "a pinned provider object changed while attaching; refusing to observe changed bytes",
+        )
+    }
+}
+
+impl std::error::Error for PinnedProviderChangedWhileAttaching {}
+
+/// Whether one error chain carries a typed changed-provider cause
+/// (before or while attaching).
+pub(crate) fn is_pinned_provider_changed(error: &anyhow::Error) -> bool {
+    error.chain().any(|cause| {
+        cause.downcast_ref::<PinnedProviderChanged>().is_some()
+            || cause
+                .downcast_ref::<PinnedProviderChangedWhileAttaching>()
+                .is_some()
+    })
+}
+
 /// A kernel/environment that cannot load or attach BPF programs at all
 /// fails somewhere in `start_inner` below (map creation, program load,
 /// or the mechanism registry step never reaches that far) — never at
@@ -7659,10 +7686,7 @@ p11scope bug on this kernel, not a privilege problem. Report it with the `p11sco
 fn unsupported_environment_context(error: anyhow::Error) -> anyhow::Error {
     // A changed provider file is its own named cause, never an
     // environment that cannot load BPF: no hint.
-    if error
-        .chain()
-        .any(|cause| cause.downcast_ref::<PinnedProviderChanged>().is_some())
-    {
+    if is_pinned_provider_changed(&error) {
         return error;
     }
     let budget_errno = error.chain().find_map(|cause| {
@@ -8419,9 +8443,7 @@ impl Session {
         session.stage_discovery(crate::discovery::engine::LIVE_DISCOVERY_DRAIN_QUANTUM, 0)?;
         // The error path drops `session`, which detaches every probe.
         if !objects.check_unchanged().map_err(anyhow::Error::msg)? {
-            bail!(
-                "a pinned provider object changed while attaching; refusing to observe changed bytes"
-            );
+            return Err(PinnedProviderChangedWhileAttaching.into());
         }
         #[cfg(test)]
         crate::first_use_probe::discovery_loss(
@@ -9960,9 +9982,7 @@ impl Session {
             .collect();
         let _ = self.attach_targets(&targets, objects, ended)?;
         if !objects.check_unchanged().map_err(anyhow::Error::msg)? {
-            bail!(
-                "a pinned provider object changed while attaching; refusing to observe changed bytes"
-            );
+            return Err(PinnedProviderChangedWhileAttaching.into());
         }
         Ok(())
     }
@@ -18280,6 +18300,81 @@ mod tests {
         );
         let other = unsupported_environment_context(anyhow::anyhow!("map create failed"));
         assert_eq!(format!("{other}"), UNSUPPORTED_ENV_HINT);
+        for (label, error) in [
+            (
+                "bare",
+                anyhow::Error::new(PinnedProviderChangedWhileAttaching),
+            ),
+            (
+                "wrapped",
+                anyhow::Error::new(PinnedProviderChangedWhileAttaching)
+                    .context("attaching the plan"),
+            ),
+        ] {
+            let error = unsupported_environment_context(error);
+            assert!(
+                error
+                    .downcast_ref::<PinnedProviderChangedWhileAttaching>()
+                    .is_some(),
+                "while-attaching {label}: the typed cause survives"
+            );
+            let rendered = format!("{error:#}");
+            assert!(
+                !rendered.contains(UNSUPPORTED_ENV_HINT),
+                "while-attaching {label}: {rendered}"
+            );
+        }
+        assert_eq!(
+            format!(
+                "{}",
+                unsupported_environment_context(anyhow::Error::new(
+                    PinnedProviderChangedWhileAttaching
+                ))
+            ),
+            "a pinned provider object changed while attaching; refusing to observe changed bytes"
+        );
+    }
+
+    /// Every changed-pin raise site on the session start path raises the
+    /// typed cause (two before, two while attaching), never an untyped
+    /// message: the attach-plan site returns through the environment
+    /// hint wrapper on the scan-seal and selected starts.
+    #[test]
+    fn changed_pin_raise_sites_are_typed() {
+        let source = include_str!("attach.rs");
+        let start = pin_body(source, "    fn start_on_backend(", "\n    }\n").unwrap();
+        let plan = pin_body(source, "    pub(crate) fn attach_plan(", "\n    }\n").unwrap();
+        for (label, body) in [("start_on_backend", start), ("attach_plan", plan)] {
+            assert_eq!(
+                body.matches("return Err(PinnedProviderChanged.into());")
+                    .count(),
+                1,
+                "{label}: the pre-attach check is typed"
+            );
+            assert_eq!(
+                body.matches("return Err(PinnedProviderChangedWhileAttaching.into());")
+                    .count(),
+                1,
+                "{label}: the post-attach check is typed"
+            );
+            assert_eq!(
+                body.matches("check_unchanged()").count(),
+                2,
+                "{label}: exactly the two checks above"
+            );
+            assert!(
+                !body.contains("provider object changed"),
+                "{label}: no untyped text"
+            );
+        }
+        assert!(
+            plan.find("PinnedProviderChanged.into()") < plan.find("attach_targets("),
+            "attach_plan checks before attaching"
+        );
+        assert!(
+            plan.find("attach_targets(") < plan.find("PinnedProviderChangedWhileAttaching"),
+            "attach_plan rechecks after attaching"
+        );
     }
 
     #[test]

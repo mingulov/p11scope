@@ -87,6 +87,7 @@
   "src/inventory/semantics/joint/machine.rs",
   "src/inventory/semantics/joint_cells.rs",
   "src/inventory/semantics/selected.rs",
+  "tests/baselines/b0/README.md",
   "tests/fixtures/browser/README.md",
   "tests/fixtures/cbom/README.md",
   "tests/fixtures/cgroup-trace/README.md",

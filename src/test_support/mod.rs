@@ -9,4 +9,8 @@
 
 #[cfg(test)]
 pub(crate) mod isolation;
+#[cfg(test)]
+pub(crate) mod split_sources;
+#[cfg(test)]
+mod split_sources_twin;
 pub mod typed_failure;

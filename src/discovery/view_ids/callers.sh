@@ -50,6 +50,20 @@ pairs=$(awk '
 /^item = "/ { item=$0; sub(/^item = "/, "", item); sub(/".*$/, "", item); print file "|" item }
 ' "$MIRRORS")
 
+# Fail closed when a mirror row yields no pair (bad spacing, quotes,
+# or key order): a silently skipped item would never be scanned, and
+# the regenerated list would share the blind spot with a green gate.
+expected_pairs=$(grep -c '^\[\[mirrors' "$MIRRORS" || true)
+actual_pairs=$(printf '%s\n' "$pairs" | awk -F'|' 'NF==2 {n++} END {print n+0}')
+if [[ "$expected_pairs" -le 0 ]]; then
+    echo "callers.sh: MIRRORS.toml has no [[mirrors]] rows" >&2
+    exit 1
+fi
+if [[ "$actual_pairs" != "$expected_pairs" ]]; then
+    echo "callers.sh: MIRRORS.toml has $expected_pairs rows but yielded $actual_pairs pairs" >&2
+    exit 1
+fi
+
 tag_declared_or_used() {
     # $1 = identifier, $2 = matched line text. Prints D when the line
     # declares the item (a `fn`/`enum`/`struct` keyword shape, or a
@@ -87,7 +101,10 @@ out=$(mktemp)
 trap 'rm -f "$out"' EXIT
 
 while IFS='|' read -r old_file item; do
-    [[ -n "$old_file" && -n "$item" ]] || continue
+    if [[ -z "$old_file" || -z "$item" ]]; then
+        echo "callers.sh: malformed pair '$old_file|$item' (item listed before its file?)" >&2
+        exit 1
+    fi
     name="${item##*::}"
     # Qualified uses, anywhere.
     emit_matches "$item" "U" -F -- "$item" -- "$PATTERNS" ":!$VIEW_IDS" >>"$out" || true

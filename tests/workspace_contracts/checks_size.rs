@@ -410,14 +410,24 @@ pub(super) fn check_size_tree(root: &Path) -> (usize, Vec<SizeViolation>) {
     let mut exceptions = BTreeMap::new();
     match std::fs::read_dir(&exceptions_dir) {
         Ok(entries) => {
-            let mut names: Vec<_> = entries.flatten().map(|entry| entry.file_name()).collect();
+            let mut names = Vec::new();
+            for entry in entries {
+                match entry {
+                    Ok(entry) => names.push(entry.file_name()),
+                    Err(_) => violations.push(SizeViolation::Unreadable {
+                        path: "architecture/size-exceptions.d".to_owned(),
+                    }),
+                }
+            }
             names.sort();
             for name in names {
-                let name = name.to_string_lossy().into_owned();
+                let Some(name) = name.to_str() else {
+                    panic!("non-UTF8 exception file name");
+                };
                 if !name.ends_with(".toml") {
                     continue;
                 }
-                read_exception_file(root, &name, &mut exceptions, &mut violations);
+                read_exception_file(root, name, &mut exceptions, &mut violations);
             }
         }
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {

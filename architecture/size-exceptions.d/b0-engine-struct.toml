@@ -3,9 +3,12 @@
 # One size-exception row (plan r1 section 3.2): the file is not
 # split to 1,000 lines in v0.7.3 for the reason below. Enforced by
 # size_ratchet_holds in tests/workspace_contracts.rs: the file must
-# exist and stay over 1,000 lines, or the row is stale and fails.
-schema = "p11scope-size-exception/1"
+# exist, stay over 1,000 lines and at or under max_lines, or the
+# row is stale/over-cap and fails. Files over 2,000 lines also
+# name their single item unless legacy-not-split.
+schema = "p11scope-size-exception/2"
 path = "src/discovery/engine.rs"
-lines = 49573
+max_lines = 49573
 reason = "engine.rs splits around it, but the 1,246-line struct Engine definition (855 lines of field docs) cannot move; the root stays over 1,000 until T13."
 planned_fix = "T13 groups the fields into component structs; then this row is deleted."
+single_item = "struct Engine"

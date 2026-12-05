@@ -446,7 +446,7 @@ fn twin_size_exception_missing_field() {
     write_file(
         root,
         "architecture/size-exceptions.d/b0-a.toml",
-        "schema = \"p11scope-size-exception/1\"\npath = \"src/a.rs\"\nlines = 1500\n",
+        "schema = \"p11scope-size-exception/2\"\npath = \"src/a.rs\"\nmax_lines = 10\n",
     );
     commit_base(root);
     assert_eq!(
@@ -462,7 +462,7 @@ fn twin_size_exception_missing_field() {
 }
 
 #[test]
-fn twin_size_exception_bad_lines() {
+fn twin_size_exception_bad_max() {
     let tmp = fixture_root();
     let root = tmp.path();
     write_rust_lines(root, "src/a.rs", 10);
@@ -470,7 +470,7 @@ fn twin_size_exception_bad_lines() {
     write_file(
         root,
         "architecture/size-exceptions.d/b0-a.toml",
-        "schema = \"p11scope-size-exception/1\"\npath = \"src/a.rs\"\nlines = \"many\"\nreason = \"twin\"\nplanned_fix = \"twin\"\n",
+        "schema = \"p11scope-size-exception/2\"\npath = \"src/a.rs\"\nmax_lines = \"many\"\nreason = \"twin\"\nplanned_fix = \"twin\"\n",
     );
     commit_base(root);
     assert_eq!(
@@ -479,7 +479,7 @@ fn twin_size_exception_bad_lines() {
             1,
             vec![SizeViolation::BadRowInt {
                 row: "src/a.rs".to_owned(),
-                field: "lines".to_owned()
+                field: "max_lines".to_owned()
             }]
         )
     );
@@ -542,7 +542,7 @@ fn twin_size_exception_unexpected_table() {
     write_file(
         root,
         "architecture/size-exceptions.d/b0-a.toml",
-        "schema = \"p11scope-size-exception/1\"\npath = \"src/a.rs\"\nlines = 1500\nreason = \"twin\"\nplanned_fix = \"twin\"\n\n[[extra]]\nx = 1\n",
+        "schema = \"p11scope-size-exception/2\"\npath = \"src/a.rs\"\nmax_lines = 1500\nreason = \"twin\"\nplanned_fix = \"twin\"\n\n[[extra]]\nx = 1\n",
     );
     commit_base(root);
     assert_eq!(
@@ -726,7 +726,7 @@ fn twin_size_exception_missing_path() {
     write_file(
         root,
         "architecture/size-exceptions.d/b0-a.toml",
-        "schema = \"p11scope-size-exception/1\"\nlines = 1500\nreason = \"twin\"\nplanned_fix = \"twin\"\n",
+        "schema = \"p11scope-size-exception/2\"\nmax_lines = 10\nreason = \"twin\"\nplanned_fix = \"twin\"\n",
     );
     commit_base(root);
     assert_eq!(
@@ -742,7 +742,7 @@ fn twin_size_exception_missing_path() {
 }
 
 #[test]
-fn twin_size_exception_missing_lines() {
+fn twin_size_exception_missing_max_lines() {
     let tmp = fixture_root();
     let root = tmp.path();
     write_rust_lines(root, "src/a.rs", 10);
@@ -750,7 +750,7 @@ fn twin_size_exception_missing_lines() {
     write_file(
         root,
         "architecture/size-exceptions.d/b0-a.toml",
-        "schema = \"p11scope-size-exception/1\"\npath = \"src/a.rs\"\nreason = \"twin\"\nplanned_fix = \"twin\"\n",
+        "schema = \"p11scope-size-exception/2\"\npath = \"src/a.rs\"\nreason = \"twin\"\nplanned_fix = \"twin\"\n",
     );
     commit_base(root);
     assert_eq!(
@@ -759,7 +759,7 @@ fn twin_size_exception_missing_lines() {
             1,
             vec![SizeViolation::RowMissingField {
                 row: "src/a.rs".to_owned(),
-                field: "lines".to_owned()
+                field: "max_lines".to_owned()
             }]
         )
     );
@@ -774,7 +774,7 @@ fn twin_size_exception_missing_planned_fix() {
     write_file(
         root,
         "architecture/size-exceptions.d/b0-a.toml",
-        "schema = \"p11scope-size-exception/1\"\npath = \"src/a.rs\"\nlines = 1500\nreason = \"twin\"\n",
+        "schema = \"p11scope-size-exception/2\"\npath = \"src/a.rs\"\nmax_lines = 10\nreason = \"twin\"\n",
     );
     commit_base(root);
     assert_eq!(

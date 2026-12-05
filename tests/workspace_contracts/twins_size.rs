@@ -66,7 +66,7 @@ fn twin_size_stale_exception() {
     let root = tmp.path();
     write_rust_lines(root, "src/a.rs", 500);
     write_b0_toml(root, &[]);
-    write_exception_row(root, "b0-a.toml", "src/a.rs", 1500);
+    write_exception_row(root, "b0-a.toml", "src/a.rs", 500);
     commit_base(root);
     assert_eq!(
         check_size_tree(root),
@@ -104,7 +104,7 @@ fn twin_size_exception_at_exactly_1000_is_stale() {
     let root = tmp.path();
     write_rust_lines(root, "src/a.rs", 1000);
     write_b0_toml(root, &[]);
-    write_exception_row(root, "b0-a.toml", "src/a.rs", 1500);
+    write_exception_row(root, "b0-a.toml", "src/a.rs", 1000);
     commit_base(root);
     assert_eq!(
         check_size_tree(root),
@@ -147,7 +147,7 @@ fn twin_size_multiple_violations_sorted() {
     write_rust_lines(root, "src/new.rs", 1001);
     write_rust_lines(root, "src/small.rs", 500);
     write_b0_toml(root, &[("src/grown.rs", 100)]);
-    write_exception_row(root, "b0-small.toml", "src/small.rs", 1500);
+    write_exception_row(root, "b0-small.toml", "src/small.rs", 500);
     commit_base(root);
     let (seen, violations) = check_size_tree(root);
     assert_eq!(seen, 3);

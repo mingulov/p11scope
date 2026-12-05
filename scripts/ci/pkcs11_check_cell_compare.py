@@ -14,9 +14,13 @@ Three legs run the same pkcs11-check selection against fresh SoftHSM tokens:
 - leg (c) oracle subset (teardown rv-trace calls ⊆ captured counts);
 - leg (b) default coverage vs the cell's floor (1.0 since the owner's
   2026-11-15 exact-accounting ruling: every oracle call observed), or a
-  named expected-failure when slot exhaustion blinds the default capture.
+  named expected-failure when slot exhaustion blinds the default capture;
+- leg (b) one-run counter equality: pkcs11-check's call_counters vs
+  p11scope's functions from the same run, per function and per
+  (function, rv), with entered-but-crashed calls reconciled as
+  in-flight (or the same named expected-failure when blind).
 
-It writes results.jsonl (four cells) and summary.txt, prints details, and
+It writes results.jsonl (five cells) and summary.txt, prints details, and
 exits 0 when every qualified row passes, 1 when a qualified check fails,
 2 on harness errors. PINs never appear in outputs.
 """
@@ -535,6 +539,187 @@ def terminal_verdict_check(observed, mode, leg):
         f"and {len(pairs)} skipped rows")
 
 
+def normalize_rv_key(key, where):
+    """CK_RV as an int from a decimal or 0x-prefixed JSON key.
+
+    pkcs11-check emits decimal strings ("0"); observed.json emits hex
+    ("0x0000000000000000"). Anything else raises a typed ValueError
+    (harness error), never coerces.
+    """
+    if not isinstance(key, str):
+        raise ValueError(f"{where} rv key is not a string: {key!r}")
+    lowered = key.lower()
+    if lowered.startswith("0x"):
+        digits = lowered[2:]
+        if not digits or any(
+                char not in "0123456789abcdef" for char in digits):
+            raise ValueError(f"{where} rv key is not hex: {key!r}")
+        return int(digits, 16)
+    if not key.isdigit():
+        raise ValueError(f"{where} rv key is not decimal: {key!r}")
+    return int(key, 10)
+
+
+def pkcs11_counter_maps(counters):
+    """({fn: calls}, {(fn, rv): count}, total) over modules and buckets.
+
+    Every module (including the "" unknown module) and every bucket
+    counts: per-function totals are whole-run entries. Bucket-level
+    "calls" is ignored (the producer owns that subtotal); by_rv may
+    be absent or null (an all-crashed function records no return).
+    Counts must already be exact nonnegative JSON integers; anything
+    else raises a typed ValueError (harness error), never coerces.
+    """
+    if not isinstance(counters, dict):
+        raise ValueError(f"call_counters is not an object: {counters!r}")
+    by_module = counters.get("by_module")
+    if not isinstance(by_module, dict):
+        raise ValueError("call_counters.by_module is not an object")
+    modules = by_module.get("by_module")
+    if not isinstance(modules, dict):
+        raise ValueError(
+            "call_counters.by_module.by_module is not an object")
+    per_fn = {}
+    per_rv = {}
+    for module, block in modules.items():
+        where = f"module {module!r}"
+        if not isinstance(block, dict):
+            raise ValueError(f"{where} block is not an object")
+        buckets = block.get("buckets")
+        if not isinstance(buckets, dict):
+            raise ValueError(f"{where} buckets is not an object")
+        for bucket, bucket_block in buckets.items():
+            bucket_where = f"{where} bucket {bucket!r}"
+            if not isinstance(bucket_block, dict):
+                raise ValueError(f"{bucket_where} is not an object")
+            by_fn = bucket_block.get("by_fn")
+            if not isinstance(by_fn, dict):
+                raise ValueError(f"{bucket_where} by_fn is not an object")
+            for fn, entry in by_fn.items():
+                entry_where = f"{bucket_where} function {fn!r}"
+                if not isinstance(entry, dict):
+                    raise ValueError(
+                        f"{entry_where} is not an object")
+                calls = require_exact_count(
+                    entry.get("calls"), f"{entry_where} calls")
+                per_fn[fn] = per_fn.get(fn, 0) + calls
+                by_rv = entry.get("by_rv", {})
+                if by_rv is None:
+                    by_rv = {}
+                if not isinstance(by_rv, dict):
+                    raise ValueError(
+                        f"{entry_where} by_rv is not an object")
+                for rv_key, record in by_rv.items():
+                    rv = normalize_rv_key(rv_key, entry_where)
+                    if not isinstance(record, dict):
+                        raise ValueError(
+                            f"{entry_where} by_rv[{rv_key!r}] "
+                            "is not an object")
+                    count = require_exact_count(
+                        record.get("count"),
+                        f"{entry_where} by_rv[{rv_key!r}].count")
+                    key = (fn, rv)
+                    per_rv[key] = per_rv.get(key, 0) + count
+    return per_fn, per_rv, sum(per_fn.values())
+
+
+def observed_counter_maps(observed):
+    """({fn: calls}, {fn: in_flight}, {(fn, rv): count}) from functions[].
+
+    A row attributes to every name in "names", exactly like
+    capture_counts/by_name. rv keys normalize to int (hex on the
+    wire). Every shape is validated: a missing or mistyped functions
+    array, row, names array, rv_counts object or count raises a typed
+    ValueError (harness error), never coerces and never attributes a
+    string name character by character.
+    """
+    functions = observed.get("functions")
+    if not isinstance(functions, list):
+        raise ValueError("observed functions is not an array")
+    calls_map = {}
+    flying = {}
+    per_rv = {}
+    for row in functions:
+        if not isinstance(row, dict):
+            raise ValueError(f"function row is not an object: {row!r}")
+        names = row.get("names")
+        if (not isinstance(names, list)
+                or any(not isinstance(name, str) for name in names)):
+            raise ValueError(
+                f"function row {names!r} names is not a string array")
+        calls = require_exact_count(
+            row.get("calls", 0), f"function row {names!r} calls")
+        in_flight = require_exact_count(
+            row.get("in_flight", 0), f"function row {names!r} in_flight")
+        rv_counts = row.get("rv_counts", {})
+        if rv_counts is None:
+            rv_counts = {}
+        if not isinstance(rv_counts, dict):
+            raise ValueError(
+                f"function row {names!r} rv_counts is not an object")
+        for name in names:
+            calls_map[name] = calls_map.get(name, 0) + calls
+            flying[name] = flying.get(name, 0) + in_flight
+            for rv_hex, count in rv_counts.items():
+                rv = normalize_rv_key(
+                    rv_hex, f"observed function {name!r}")
+                require_exact_count(
+                    count,
+                    f"function row {names!r} rv_counts[{rv_hex!r}]")
+                key = (name, rv)
+                per_rv[key] = per_rv.get(key, 0) + count
+    return calls_map, flying, per_rv
+
+
+def counter_equality_check(results_path, observed_path):
+    """(ok, detail): one-run per-function counter equality for a leg.
+
+    pkcs11-check's call_counters (results.json) against p11scope's
+    functions[] (observed.json) from the SAME run: per function,
+    pkcs11 calls == p11scope calls + in_flight (entered-but-crashed
+    calls reconcile as in-flight, as the 0.3.5rc1 run did); per
+    (function, rv), exact. Absent counters or a zero total fail as
+    vacuous; malformed counts raise ValueError (harness error).
+    """
+    results = load_json(results_path, "pkcs11-check results")
+    counters = results.get("call_counters")
+    if counters is None:
+        return False, f"no call_counters in {results_path} (vacuous)"
+    p_fn, p_rv, p_total = pkcs11_counter_maps(counters)
+    if p_total == 0:
+        return False, (
+            f"pkcs11-check counted 0 calls in {results_path} (vacuous)")
+    observed = load_json(observed_path, "observed profile")
+    by_name, flying, s_rv = observed_counter_maps(observed)
+    s_calls = sum(by_name.values())
+    s_flying = sum(flying.values())
+    fn_diffs = []
+    for fn in sorted(set(p_fn) | set(by_name) | set(flying)):
+        want = p_fn.get(fn, 0)
+        got_calls = by_name.get(fn, 0)
+        got_fly = flying.get(fn, 0)
+        if want != got_calls + got_fly:
+            fn_diffs.append((fn, want, got_calls, got_fly))
+    rv_diffs = []
+    for key in sorted(set(p_rv) | set(s_rv)):
+        want = p_rv.get(key, 0)
+        got = s_rv.get(key, 0)
+        if want != got:
+            rv_diffs.append((key, want, got))
+    ok = not fn_diffs and not rv_diffs
+    detail = (
+        f"pkcs11 {p_total} calls in {len(p_fn)} functions; "
+        f"p11scope {s_calls} calls + {s_flying} in-flight in "
+        f"{len(set(by_name) | set(flying))} functions; "
+        f"fn_diffs={len(fn_diffs)} rv_diffs={len(rv_diffs)}"
+    )
+    for fn, want, got_calls, got_fly in fn_diffs[:5]:
+        detail += f"; {fn}: pkcs11 {want} p11scope {got_calls}+{got_fly}"
+    for (fn, rv), want, got in rv_diffs[:5]:
+        detail += f"; {fn} rv={rv:#x}: pkcs11 {want} p11scope {got}"
+    return ok, detail
+
+
 def slot_exhaustion_evidence(observed):
     """True when the report names 512-slot refusal/retirement."""
     skipped = observed.get("modules_skipped", [])
@@ -675,9 +860,11 @@ def main(argv):
             coverage_ok = False
             coverage_expected = False
             coverage_detail = "oracle logged 0 calls (vacuous)"
+            blind_b = False
         else:
             exhausted = slot_exhaustion_evidence(observed_b)
             zero_probe = zero_probe_blindness(observed_b)
+            blind_b = recall_b < 0.05 and (exhausted or zero_probe)
             coverage_detail = (
                 f"default call_recall={recall_b:.4f} pair_recall={pair_b:.4f} "
                 f"oracle={total_b} calls ({traced_b} tests, {excluded_b} excluded) "
@@ -693,7 +880,7 @@ def main(argv):
                 if not verdict_b or args.mode in UNVERIFIED_MODES:
                     coverage_detail += (
                         f"; terminal: {verdict_detail_b}")
-            elif recall_b < 0.05 and (exhausted or zero_probe):
+            elif blind_b:
                 coverage_ok = False
                 coverage_expected = True
                 if exhausted:
@@ -718,6 +905,17 @@ def main(argv):
             f"{coverage_detail}"
         )
 
+        # Leg (b) one-run counter equality, with the same named
+        # blind arm as default-coverage (a blind default leg
+        # observes nothing, so its counters cannot match).
+        eq_ok, eq_detail = counter_equality_check(
+            args.results_b, args.observed_b)
+        eq_expected = not eq_ok and blind_b
+        print(
+            f"counter-equality: {'PASS' if eq_ok else 'EXPECTED-FAIL' if eq_expected else 'FAIL'} "
+            f"{eq_detail}"
+        )
+
         # Overhead (informational, never gated).
         overhead_b = args.wall_b - args.wall_a
         overhead_c = args.wall_c - args.wall_a
@@ -737,6 +935,10 @@ def main(argv):
              "pass": coverage_ok,
              "qualification": "expected-failure" if coverage_expected else "qualified",
              "detail": coverage_detail[:500]},
+            {"cell": "pkcs11-check-counter-equality",
+             "pass": eq_ok,
+             "qualification": "expected-failure" if eq_expected else "qualified",
+             "detail": eq_detail[:500]},
         ]
         Path(args.out_results).write_text(
             "\n".join(json.dumps(row) for row in rows) + "\n", encoding="utf-8"
@@ -747,6 +949,7 @@ def main(argv):
             f"observer-clean: {'PASS' if observer_ok else 'FAIL'}\n"
             f"manifest-exact: {'PASS' if manifest_ok else 'FAIL'}\n"
             f"default-coverage: {'PASS' if coverage_ok else 'EXPECTED-FAIL' if coverage_expected else 'FAIL'}\n"
+            f"counter-equality: {'PASS' if eq_ok else 'EXPECTED-FAIL' if eq_expected else 'FAIL'}\n"
             f"wall a/b/c={args.wall_a:.1f}/{args.wall_b:.1f}/{args.wall_c:.1f}s "
             f"overhead b-a={overhead_b:+.1f}s c-a={overhead_c:+.1f}s\n"
         )
@@ -756,6 +959,7 @@ def main(argv):
         qualified_fail = (
             not identical_ok or not observer_ok or not manifest_ok
             or (not coverage_ok and not coverage_expected)
+            or (not eq_ok and not eq_expected)
         )
         return 1 if qualified_fail else 0
     except SystemExit as error:

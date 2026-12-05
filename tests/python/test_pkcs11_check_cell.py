@@ -679,7 +679,25 @@ class BothDirectionsEndToEndTests(unittest.TestCase):
                    evidence_c=None, traced_calls=3):
         tmp = Path(tmp)
         write_results(tmp / "results-a.json", base_units())
-        write_results(tmp / "results-b.json", base_units())
+        # Leg-b counters mirror the leg-b rows (all-OK returns), so
+        # the counter-equality row passes on healthy fixtures and
+        # follows cross-side agreement on the intentionally skewed
+        # ones; tests that need exact counter fixtures overwrite
+        # results-b afterwards (CounterEqualityEndToEndTests).
+        mirror = {}
+        for row in functions_b:
+            calls = row["calls"]
+            if not _COMPARE.is_exact_count(calls):
+                # Intentionally malformed fixtures (the helper must
+                # refuse them): the mirrored counters are unread.
+                calls = 0
+            for name in row["names"]:
+                total = mirror.get(name, (0, {}))[0] + calls
+                mirror[name] = (total, {0: total})
+        write_counter_results(
+            tmp / "results-b.json", base_units(),
+            call_counters_doc(
+                {"/usr/lib64/pkcs11/libsofthsm2.so": {"test": mirror}}))
         write_results(tmp / "results-c.json", base_units())
         entries = [{"fn": "C_GetSlotList", "rv": 0}] * traced_calls
         for name in ("report-a.jsonl", "report-b.jsonl",

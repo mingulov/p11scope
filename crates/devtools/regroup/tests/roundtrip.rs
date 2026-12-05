@@ -112,6 +112,79 @@ fn round_trip() {
     trees_equal(&base, &reference);
 }
 
+#[test]
+fn inverse_broken_reference_rolls_back() {
+    // A reference whose struct shape breaks after the forward run:
+    // inverse errors past staged import writes, and the drop rolls
+    // the tree back byte for byte (child owner, so imports stage).
+    let engine = "//! SPDX-License-Identifier: GPL-3.0-or-later\n//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>\nmod trace;\npub struct Engine {\n    keep: u32,\n    ta: u32,\n    tb: u32,\n}\nimpl Engine {\n    fn empty() -> Self {\n        Self {\n            keep: 0,\n            ta: 1,\n            tb: 2,\n        }\n    }\n}\n";
+    let trace = "//! SPDX-License-Identifier: GPL-3.0-or-later\n//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>\npub fn helper() -> u32 {\n    7\n}\n";
+    let base = fixture_tree(
+        "roundtrip-brokenref-base",
+        &[
+            (
+                "spec.toml",
+                &spec_text("trace", "TraceState", "src/engine/trace.rs", &["ta", "tb"]),
+            ),
+            ("src/engine.rs", engine),
+            ("src/engine/trace.rs", trace),
+            ("src/user.rs", USER),
+        ],
+    );
+    let reference = test_root().join("roundtrip-brokenref-ref");
+    copy_tree(&base, &reference);
+    let (start, end, line, col) = locate(USER, "ta", 0);
+    let (start2, end2, line2, col2) = locate(USER, "tb", 0);
+    let call1 = format!(
+        "{}\n{}\n",
+        compiler_message(
+            Some("E0609"),
+            "error",
+            "no field `ta` on type `&Engine`",
+            vec![primary_span("src/user.rs", start, end, line, col)],
+        ),
+        compiler_message(
+            Some("E0609"),
+            "error",
+            "no field `tb` on type `&Engine`",
+            vec![primary_span("src/user.rs", start2, end2, line2, col2)],
+        ),
+    );
+    let cargo = fake_cargo("roundtrip-brokenref-base", &[call1, String::new()]);
+    let forward = p11scope_regroup::apply::apply(
+        &base.join("spec.toml"),
+        &base,
+        &[],
+        &one_config(),
+        &cargo,
+        false,
+        None,
+    )
+    .expect("apply runs");
+    assert!(
+        forward.ok,
+        "forward: {}",
+        serde_json::to_string_pretty(&forward.records).expect("json")
+    );
+    // Snapshot the applied tree, then break the reference shape
+    // (the struct file exists but holds no struct: the import writes
+    // stage before the reference shape load fails).
+    let snapshot = test_root().join("roundtrip-brokenref-snap");
+    copy_tree(&base, &snapshot);
+    std::fs::write(reference.join("src/engine.rs"), "").expect("break reference");
+    let backward = p11scope_regroup::apply::apply(
+        &base.join("spec.toml"),
+        &base,
+        &[],
+        &one_config(),
+        &[],
+        true,
+        Some(reference.as_path()),
+    );
+    assert!(backward.is_err(), "want a hard error, got ok");
+    trees_equal(&base, &snapshot);
+}
+
 const SCAT_ENGINE: &str = "//! SPDX-License-Identifier: GPL-3.0-or-later\n//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>\npub struct Engine {\n    keep: u32,\n    ta: u32,\n    keep2: u32,\n    // Detached note about tb.\n    tb: Vec<u32>,\n}\nimpl Engine {\n    fn empty() -> Self {\n        Self {\n            keep: 0,\n            ta: 1,\n            // Detached ctor note.\n            keep2: 2,\n            tb: vec![\n                3,\n            ],\n        }\n    }\n}\n";
 const SCAT_USER: &str = "//! SPDX-License-Identifier: GPL-3.0-or-later\n//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>\nuse crate::engine::Engine;\npub fn run(engine: &Engine) -> u32 {\n    engine\n        .ta + engine.tb.len() as u32\n}\n";
 

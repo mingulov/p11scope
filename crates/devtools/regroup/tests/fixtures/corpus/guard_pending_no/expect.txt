@@ -1,0 +1,1 @@
+deny insertion_without_regroup

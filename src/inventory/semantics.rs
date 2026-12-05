@@ -2960,7 +2960,16 @@ impl AttestedSemanticLane {
             return Err(SemanticRefusal::Unattested);
         }
         let (session, attached) = Session::start_attested(attach_subset, scope, backend, journal)
-            .map_err(|error| error.refusal())?;
+            .map_err(|error| {
+            let refusal = error.refusal();
+            // The typed refusal names the site; the operator also needs
+            // the stage's own cause (a factory or decode error carries
+            // detail the typed code cannot), once per refused start.
+            let _ = crate::sink::try_stderr_line(&crate::render::escape_controls(&format!(
+                "p11scope: key tracking start refused ({refusal}): {error}"
+            )));
+            refusal
+        })?;
         Self::from_live_owner(session, attached, convert_subset).map_err(|(_, reason)| reason)
     }
 

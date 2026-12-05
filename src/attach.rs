@@ -4206,20 +4206,24 @@ fn seal_attached_subset_from_programs(
 }
 
 /// The seal refusal a key-operations start reports. A refused instance
-/// tracking leaves no provider file watched, so the seal can only refuse
-/// with `ProviderInstanceUnproven`; that refusal then names the typed
-/// instance cause (an unreadable kernel config, an LTO kernel, a failed
-/// hook) instead, which is what the operator can act on. Every other
-/// refusal, and an unproven provider while tracking runs, passes through.
+/// tracking leaves no provider file watched, so the seal refuses with
+/// `ProviderInstanceUnproven(SealWatchedMissing)`; that refusal then names
+/// the typed instance cause (an unreadable kernel config, an LTO kernel, a
+/// failed hook) instead, which is what the operator can act on. Every
+/// other refusal (changed pins, a mismatched watched target, other
+/// sites), and a missing watch while tracking runs, passes through.
 fn seal_refusal_with_instance_cause(
     refusal: crate::inventory_semantics::SemanticRefusal,
     instance: Option<InstanceHooksCause>,
 ) -> crate::inventory_semantics::SemanticRefusal {
     use crate::inventory_semantics::SemanticRefusal;
     match (refusal, instance) {
-        (SemanticRefusal::ProviderInstanceUnproven(_), Some(cause)) => {
-            SemanticRefusal::InstanceTracking(cause)
-        }
+        (
+            SemanticRefusal::ProviderInstanceUnproven(
+                crate::inventory_semantics::UnprovenSite::SealWatchedMissing,
+            ),
+            Some(cause),
+        ) => SemanticRefusal::InstanceTracking(cause),
         (refusal, _) => refusal,
     }
 }
@@ -27764,13 +27768,15 @@ mod tests {
         );
     }
 
-    /// A refused instance tracking turns the seal's `ProviderInstanceUnproven`
-    /// into the typed instance cause; every other combination passes through
-    /// unchanged (exact equality over the whole table).
+    /// A refused instance tracking turns the seal's missing-watch
+    /// `ProviderInstanceUnproven` into the typed instance cause; every other
+    /// combination, other unproven sites included, passes through unchanged
+    /// (exact equality over the whole table).
     #[test]
     fn seal_refusal_names_the_instance_cause_only_for_unproven_providers() {
         use crate::attach::InstanceHooksCause as Cause;
-        use crate::inventory_semantics::{AttachmentSite, SemanticRefusal as R};
+        use crate::inventory_semantics::{AttachmentSite, SemanticRefusal as R, UnprovenSite};
+        let missing = R::ProviderInstanceUnproven(UnprovenSite::SealWatchedMissing);
         let causes = [
             Cause::DisabledByEnv,
             Cause::AggregateOnly,
@@ -27784,25 +27790,13 @@ mod tests {
         ];
         for cause in causes {
             assert_eq!(
-                super::seal_refusal_with_instance_cause(
-                    R::ProviderInstanceUnproven(
-                        crate::inventory_semantics::UnprovenSite::SealWatchedMissing
-                    ),
-                    Some(cause),
-                ),
+                super::seal_refusal_with_instance_cause(missing, Some(cause)),
                 R::InstanceTracking(cause),
             );
         }
         assert_eq!(
-            super::seal_refusal_with_instance_cause(
-                R::ProviderInstanceUnproven(
-                    crate::inventory_semantics::UnprovenSite::SealWatchedMissing
-                ),
-                None,
-            ),
-            R::ProviderInstanceUnproven(
-                crate::inventory_semantics::UnprovenSite::SealWatchedMissing
-            ),
+            super::seal_refusal_with_instance_cause(missing, None),
+            missing,
             "an unproven provider while tracking runs keeps its own refusal"
         );
         for other in [
@@ -27810,6 +27804,11 @@ mod tests {
             R::Descriptor,
             R::Attachment(AttachmentSite::SealSlot),
             R::Unavailable,
+            R::ProviderInstanceUnproven(UnprovenSite::SealPinsChanged),
+            R::ProviderInstanceUnproven(UnprovenSite::SealTargetMismatch),
+            R::ProviderInstanceUnproven(UnprovenSite::AdmissionValidation),
+            R::ProviderInstanceUnproven(UnprovenSite::AdmissionSubject),
+            R::ProviderInstanceUnproven(UnprovenSite::AdmissionNoModule),
         ] {
             for instance in [None, Some(Cause::KernelConfigUnreadable)] {
                 assert_eq!(

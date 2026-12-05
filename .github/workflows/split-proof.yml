@@ -121,6 +121,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
+      # Private TMPDIR on the runner disk: the gate script refuses to run
+      # without one (it never uses the small shared /tmp).
+      - run: mkdir -m 700 "$RUNNER_TEMP/private-tmp" && echo "TMPDIR=$RUNNER_TEMP/private-tmp" >>"$GITHUB_ENV"
       - run: rustup toolchain install "$(cat .release-rust-version)" --profile minimal --component rustfmt
       - run: sudo apt-get update && sudo apt-get install -y shellcheck
       - name: Lint the gate script

@@ -520,6 +520,71 @@ fn apply_stale_span_range_refuses() {
 }
 
 #[test]
+fn apply_span_opaque_refuses() {
+    // A span naming the field inside a string literal refuses: the
+    // compiler never emits spans at non-code, so this is a corrupt
+    // or adversarial diagnostic, never a site.
+    let user = "//! SPDX-License-Identifier: GPL-3.0-or-later\n//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>\nuse crate::engine::Engine;\npub fn run(engine: &Engine) -> u32 {\n    let _ = \"engine.ta\";\n    engine.ta\n}\n";
+    let tree = fixture_tree(
+        "apply-span-opaque",
+        &[
+            (
+                "spec.toml",
+                &spec_guard("src/engine/trace.rs", "src/user.rs", 5, "keep"),
+            ),
+            ("src/engine.rs", ENGINE_BASE),
+            ("src/engine/trace.rs", TRACE_BASE),
+            ("src/user.rs", user),
+        ],
+    );
+    let before = tree_bytes(&tree);
+    // Point at the `.ta` inside the string literal.
+    let (start, end, line, col) = locate(user, "\"engine.ta\"", 0);
+    let call1 = format!(
+        "{}\n",
+        compiler_message(
+            Some("E0609"),
+            "error",
+            "no field `ta` on type `&Engine`",
+            vec![primary_span(
+                "src/user.rs",
+                start + 8,
+                end - 1,
+                line,
+                col + 8
+            )],
+        )
+    );
+    let cargo = fake_cargo("apply-span-opaque", &[call1]);
+    let report = p11scope_regroup::apply::apply(
+        &tree.join("spec.toml"),
+        &tree,
+        &[],
+        &one_config(),
+        &cargo,
+        false,
+        None,
+    )
+    .expect("apply runs");
+    assert!(!report.ok, "want refusal");
+    assert!(
+        report
+            .records
+            .iter()
+            .any(|record| record.kind == "span_opaque"),
+        "{}",
+        serde_json::to_string_pretty(&report.records).expect("json")
+    );
+    for (rel, content) in &before {
+        assert_eq!(
+            &std::fs::read_to_string(tree.join(rel)).expect("read"),
+            content,
+            "{rel} restored"
+        );
+    }
+}
+
+#[test]
 fn apply_span_not_member_refuses() {
     // A span naming the field but not as a member access refuses.
     let user = "//! SPDX-License-Identifier: GPL-3.0-or-later\n//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>\nuse crate::engine::Engine;\npub fn run(engine: &Engine) -> u32 {\n    let tata = 1;\n    engine.ta + tata\n}\n";
@@ -1222,10 +1287,10 @@ fn apply_guard_eof_refuses() {
 }
 
 #[test]
-fn apply_guard_opaque_row_refuses_as_suspect() {
-    // An opaque line holding `.ta` refuses at the scan, before row
-    // usage is consulted; update_guards' opaque arm stays defense
-    // in depth behind that.
+fn apply_guard_comment_row_is_stale() {
+    // `.ta` on the row line lives only in a block comment: comments
+    // never name paths, so the row is stale and plan refuses before
+    // any edit.
     let opaque = "//! SPDX-License-Identifier: GPL-3.0-or-later\n//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>\nuse crate::engine::Engine;\npub fn probe(text: &str) -> bool {\n    /* engine.ta */ text.contains(\"x\")\n}\n";
     let tree = guard_tree("apply-guard-opaque", opaque, 5);
     let cargo = fake_cargo("apply-guard-opaque", &[String::new()]);
@@ -1244,16 +1309,17 @@ fn apply_guard_opaque_row_refuses_as_suspect() {
         report
             .records
             .iter()
-            .any(|record| record.kind == "guard_opaque_suspect"),
+            .any(|record| record.kind == "guard_row_stale"),
         "{}",
         serde_json::to_string_pretty(&report.records).expect("json")
     );
 }
 
 #[test]
-fn apply_guard_opaque_suspect_refuses() {
-    // Plan refuses the opaque suspect line before any edit; the tree
-    // is restored byte for byte.
+fn apply_guard_uncovered_through_comment() {
+    // The lexer sees the string past the trailing comment: an
+    // uncovered `.ta` refuses as uncovered (not suspect) before any
+    // edit; the tree is restored byte for byte.
     let user = GUARD_USER.replace(
         "text.contains(\"engine.ta\")",
         "text.contains(\"engine.ta\"); /* trailing note */",
@@ -1284,7 +1350,7 @@ fn apply_guard_opaque_suspect_refuses() {
         report
             .records
             .iter()
-            .any(|record| record.kind == "guard_opaque_suspect"),
+            .any(|record| record.kind == "guard_uncovered"),
         "{}",
         serde_json::to_string_pretty(&report.records).expect("json")
     );

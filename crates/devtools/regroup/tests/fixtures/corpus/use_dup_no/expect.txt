@@ -1,1 +1,1 @@
-deny use_duplicated
+deny chunk_use

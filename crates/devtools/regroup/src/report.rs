@@ -80,6 +80,21 @@ impl Record {
         }
     }
 
+    /// A record naming a whole file (no line/column).
+    pub fn file(
+        kind: &'static str,
+        file: &std::path::Path,
+        detail: impl Into<String>,
+    ) -> Self {
+        Self {
+            kind,
+            file: Some(file.display().to_string()),
+            line: None,
+            column: None,
+            detail: detail.into(),
+        }
+    }
+
     /// A record naming a site.
     pub fn site(
         kind: &'static str,

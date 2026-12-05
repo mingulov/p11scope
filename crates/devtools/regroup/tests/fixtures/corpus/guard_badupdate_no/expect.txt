@@ -1,1 +1,1 @@
-deny unexpected_diff
+deny opaque_line

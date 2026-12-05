@@ -1173,6 +1173,11 @@ mod tests {
         let error = rewrite_self_prefix("    self\n        .trace\n        .seeds;", "trace")
             .expect_err("must strand");
         assert_eq!(error.line, 1);
+        // Trailing-dot form: `.<comp>.` at end of line strands the
+        // same way when the rest continues below.
+        let error = rewrite_self_prefix("    self\n        .trace.\n        seeds;", "trace")
+            .expect_err("must strand");
+        assert_eq!(error.line, 1);
         // Whole-value split across lines: same refusal.
         let error =
             rewrite_self_prefix("    foo(self\n        .trace);", "trace").expect_err("must strand");

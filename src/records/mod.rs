@@ -792,7 +792,7 @@ mod tests {
     #[test]
     fn probe_patterns_refuses_shadow_ambiguity() {
         let dir = std::env::temp_dir().join(format!(
-            "records-probe-fixture-shadow-{}",
+            "records-probe-fixture-ambiguity-{}",
             std::process::id()
         ));
         let _ = std::fs::remove_dir_all(&dir);
@@ -1101,14 +1101,37 @@ mod tests {
     }
 
     /// A broken downstream pipe is a failure, never a success:
-    /// the probe exits 1 when stdout refuses its bytes.
+    /// the probe exits 1 when stdout refuses its bytes. Hermetic
+    /// (own git repo): the remote build tree is not a repo, so the
+    /// worktree root would refuse before printing anything.
     #[test]
     fn probe_broken_pipe_fails_loudly() {
         let root = env!("CARGO_MANIFEST_DIR");
+        let dir = std::env::temp_dir().join(format!(
+            "records-probe-fixture-epipe-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("repo dir");
+        let init = Command::new("git")
+            .arg("init")
+            .arg("-q")
+            .current_dir(&dir)
+            .output()
+            .expect("run git init");
+        assert!(init.status.success(), "git init failed");
+        std::fs::write(dir.join("one.rs"), "pub fn f() {}\n").expect("write");
+        let add = Command::new("git")
+            .arg("add")
+            .arg("-A")
+            .current_dir(&dir)
+            .output()
+            .expect("run git add");
+        assert!(add.status.success(), "git add failed");
         let script = format!(
             "import sys\nsys.path.insert(0, {proberoot:?})\nimport callers_probe\nclass Broken:\n def write(self, s):\n  raise BrokenPipeError()\n def flush(self):\n  raise BrokenPipeError()\nsys.stdout = Broken()\ncode = callers_probe.main(['--root', {root:?}, 'files'])\nsys.__stdout__.write(f'RC={{code}}\\n')\n",
             proberoot = format!("{root}/src/records"),
-            root = root,
+            root = dir.to_string_lossy(),
         );
         let output = Command::new("python3")
             .arg("-I")
@@ -1122,6 +1145,7 @@ mod tests {
             "broken pipe must exit 1, got {got:?}: {}",
             String::from_utf8_lossy(&output.stderr)
         );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// The real-tree twins: the `reason.code()`/`detail()` pair is

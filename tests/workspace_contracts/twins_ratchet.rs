@@ -25,10 +25,10 @@ fn twin_base_raised_row() {
         check_size_tree(root),
         (
             1,
-            vec![SizeViolation::Raised {
+            vec![SizeViolation::BaseMismatch {
                 path: "src/a.rs".to_owned(),
                 max: 200,
-                base: 100
+                base: Some(100)
             }]
         )
     );
@@ -52,10 +52,10 @@ fn twin_base_raised_committed() {
         check_size_tree(root),
         (
             1,
-            vec![SizeViolation::Raised {
+            vec![SizeViolation::BaseMismatch {
                 path: "src/a.rs".to_owned(),
                 max: 200,
-                base: 100
+                base: Some(100)
             }]
         )
     );
@@ -79,10 +79,17 @@ fn twin_base_new_row_over_limit() {
         check_size_tree(root),
         (
             1,
-            vec![SizeViolation::OverRecorded {
-                path: "src/big.rs".to_owned(),
-                max: 5000
-            }]
+            vec![
+                SizeViolation::BaseMismatch {
+                    path: "src/big.rs".to_owned(),
+                    max: 5000,
+                    base: None
+                },
+                SizeViolation::HardCap {
+                    path: "src/big.rs".to_owned(),
+                    lines: 5000
+                },
+            ]
         )
     );
 }
@@ -107,9 +114,10 @@ fn twin_base_new_row_mid_band() {
         check_size_tree(root),
         (
             1,
-            vec![SizeViolation::OverRecorded {
+            vec![SizeViolation::BaseMismatch {
                 path: "src/mid.rs".to_owned(),
-                max: 1500
+                max: 1500,
+                base: None
             }]
         )
     );
@@ -131,10 +139,17 @@ fn twin_base_new_row_committed() {
         check_size_tree(root),
         (
             1,
-            vec![SizeViolation::OverRecorded {
-                path: "src/big.rs".to_owned(),
-                max: 5000
-            }]
+            vec![
+                SizeViolation::BaseMismatch {
+                    path: "src/big.rs".to_owned(),
+                    max: 5000,
+                    base: None
+                },
+                SizeViolation::HardCap {
+                    path: "src/big.rs".to_owned(),
+                    lines: 5000
+                },
+            ]
         )
     );
 }
@@ -305,6 +320,14 @@ fn twin_no_skips_counted() {
                     lines: 5000
                 },
                 SizeViolation::Unlisted {
+                    path: "src/target/huge.rs".to_owned(),
+                    lines: 5000
+                },
+                SizeViolation::HardCap {
+                    path: "src/.hidden/huge.rs".to_owned(),
+                    lines: 5000
+                },
+                SizeViolation::HardCap {
                     path: "src/target/huge.rs".to_owned(),
                     lines: 5000
                 },
@@ -523,10 +546,10 @@ fn twin_dup_b0_rows() {
         (
             1,
             vec![
-                SizeViolation::Raised {
+                SizeViolation::BaseMismatch {
                     path: "src/a.rs".to_owned(),
                     max: 5000,
-                    base: 100
+                    base: Some(100)
                 },
                 SizeViolation::DuplicateRow {
                     table: "ratchet".to_owned(),
@@ -594,9 +617,10 @@ fn twin_untracked_present_row() {
             0,
             vec![
                 SizeViolation::EmptyScope,
-                SizeViolation::OverRecorded {
+                SizeViolation::BaseMismatch {
                     path: "src/new.rs".to_owned(),
-                    max: 5000
+                    max: 5000,
+                    base: None
                 },
             ]
         )
@@ -622,9 +646,10 @@ fn twin_staged_deleted_new_row() {
         (
             0,
             vec![
-                SizeViolation::OverRecorded {
+                SizeViolation::BaseMismatch {
                     path: "src/gone.rs".to_owned(),
-                    max: 5000
+                    max: 5000,
+                    base: None
                 },
                 SizeViolation::Unreadable {
                     path: "src/gone.rs".to_owned()
@@ -763,8 +788,10 @@ fn twin_b0_dangling_typo() {
         check_size_tree(root),
         (
             1,
-            vec![SizeViolation::DanglingRow {
-                path: "src/typo.rs".to_owned()
+            vec![SizeViolation::BaseMismatch {
+                path: "src/typo.rs".to_owned(),
+                max: 5000,
+                base: None
             }]
         )
     );
@@ -786,8 +813,10 @@ fn twin_b0_spike_row_dangles() {
         check_size_tree(root),
         (
             1,
-            vec![SizeViolation::DanglingRow {
-                path: "spike/x.rs".to_owned()
+            vec![SizeViolation::BaseMismatch {
+                path: "spike/x.rs".to_owned(),
+                max: 5000,
+                base: None
             }]
         )
     );

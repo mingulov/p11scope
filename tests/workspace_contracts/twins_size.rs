@@ -31,11 +31,18 @@ fn twin_size_grown_file() {
         check_size_tree(root),
         (
             1,
-            vec![SizeViolation::Grown {
-                path: "src/a.rs".to_owned(),
-                lines: 100,
-                max: 50
-            }]
+            vec![
+                SizeViolation::Grown {
+                    path: "src/a.rs".to_owned(),
+                    lines: 100,
+                    max: 50
+                },
+                SizeViolation::BaseMismatch {
+                    path: "src/a.rs".to_owned(),
+                    max: 50,
+                    base: Some(100)
+                },
+            ]
         )
     );
 }
@@ -165,6 +172,11 @@ fn twin_size_multiple_violations_sorted() {
             },
             SizeViolation::Stale {
                 path: "src/small.rs".to_owned()
+            },
+            SizeViolation::BaseMismatch {
+                path: "src/grown.rs".to_owned(),
+                max: 100,
+                base: Some(200)
             },
         ]
     );

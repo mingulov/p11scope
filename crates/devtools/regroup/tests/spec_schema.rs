@@ -49,6 +49,27 @@ fn good_spec_loads() {
 }
 
 #[test]
+fn ident_rules() {
+    // Struct, component and field names must be strict idents:
+    // insertion segments carry them into code, so delimiters or
+    // whitespace would corrupt rewrites and proofs.
+    for bad in [
+        GOOD_SPEC.replace("name = \"Engine\"", "name = \"Eng ine\""),
+        GOOD_SPEC.replace("constructor = \"empty\"", "constructor = \"emp-ty\""),
+        GOOD_SPEC.replace("field = \"trace\"", "field = \"tra.ce\""),
+        GOOD_SPEC.replace("struct_name = \"TraceState\"", "struct_name = \"Trace State\""),
+        GOOD_SPEC.replace("[\"ta\", \"tb\"]", "[\"ta\", \"t b\"]"),
+        GOOD_SPEC.replace("[\"ta\", \"tb\"]", "[\"ta\", \"t\\\"a\"]"),
+    ] {
+        let path = write_temp("bad-ident.toml", &bad);
+        assert!(
+            p11scope_regroup::spec::load(&path).is_err(),
+            "want schema refusal"
+        );
+    }
+}
+
+#[test]
 fn diag_path_rules() {
     let with = |line: &str| {
         GOOD_SPEC.replace(

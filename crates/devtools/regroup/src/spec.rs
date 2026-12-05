@@ -296,8 +296,20 @@ impl Spec {
         if self.target.name.is_empty() {
             return Err(fail("struct.name is empty".to_string()));
         }
+        if !is_ident(&self.target.name) {
+            return Err(fail(format!(
+                "struct.name `{}` is not an ident",
+                self.target.name
+            )));
+        }
         if self.target.constructor.is_empty() {
             return Err(fail("struct.constructor is empty".to_string()));
+        }
+        if !is_ident(&self.target.constructor) {
+            return Err(fail(format!(
+                "struct.constructor `{}` is not an ident",
+                self.target.constructor
+            )));
         }
         if let Some(path) = &self.target.diag_path {
             check_diag_path(path, &self.target.name)
@@ -315,6 +327,19 @@ impl Spec {
                     "component with empty field or struct_name".to_string(),
                 ));
             }
+            // Insertion segments (`.<field>.`) must hold no string or
+            // comment delimiters: the names are idents, full stop.
+            for (what, name) in [
+                ("field", comp.field.as_str()),
+                ("struct_name", comp.struct_name.as_str()),
+            ] {
+                if !is_ident(name) {
+                    return Err(fail(format!(
+                        "component `{}` has a non-ident {what} `{name}`",
+                        comp.field
+                    )));
+                }
+            }
             if comp.fields.is_empty() {
                 return Err(fail(format!("component `{}` has no fields", comp.field)));
             }
@@ -331,6 +356,12 @@ impl Spec {
                 if field.is_empty() {
                     return Err(fail(format!(
                         "component `{}` has an empty field",
+                        comp.field
+                    )));
+                }
+                if !is_ident(field) {
+                    return Err(fail(format!(
+                        "component `{}` moves non-ident `{field}`",
                         comp.field
                     )));
                 }

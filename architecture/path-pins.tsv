@@ -1,0 +1,63 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+# Path pins for split targets (v0.7.3 readers-r1): one row per consumer
+# and will-split target it mechanically depends on (lists it, selects
+# it, stages it, cites its lines, or pins sudo sites by file).
+# Columns: consumer, target, class (list|pin), handling, status
+# (open|done). Reads through the helper are tracked by
+# reader-swap-check.py instead; comments, messages, fixtures, test
+# data and static prose name targets without depending on them and
+# carry no rows. Collected with one grep over scripts/ and
+# tests/python/ at c5e7170b9 plus per-consumer review; 504 pairs
+# reviewed, 292 in T4's own tracking files, the rest classified.
+scripts/ci-test-partition.py	tests/manifest_pinning.rs	list	self-pin allowlist by (file, bare fn); bare names stable	done
+scripts/claim-attribution.json	src/discovery/identity.rs	list	symbol citations over historical diffs; splits do not rewrite history	done
+scripts/claim-attribution.json	src/discovery/member_stop.rs	list	symbol citations over historical diffs; splits do not rewrite history	done
+scripts/container-cells-oracle.py	src/discovery/caller_registry.rs	pin	shape-checked citations + prose; line drift is docs-only	done
+scripts/container-cells-oracle.py	src/discovery/engine.rs	pin	shape-checked citations + prose; line drift is docs-only	done
+scripts/container-cells-oracle.py	src/discovery/identity.rs	pin	shape-checked citations + prose; line drift is docs-only	done
+scripts/container-cells-oracle.py	src/discovery/inventory_coordinator.rs	pin	shape-checked citations + prose; line drift is docs-only	done
+scripts/container-cells-oracle.py	src/discovery/kernel_identity.rs	pin	shape-checked citations + prose; line drift is docs-only	done
+scripts/container-cells-oracle.py	src/discovery/scan.rs	pin	shape-checked citations + prose; line drift is docs-only	done
+scripts/container-cells-oracle.py	src/inspect_system.rs	pin	shape-checked citations + prose; line drift is docs-only	done
+scripts/owner-rule-ledger.json	src/cli.rs	list	regenerate + recurate after splits (manual; nothing gates it)	done
+scripts/owner-rule-ledger.json	src/inventory/capture.rs	list	regenerate + recurate after splits (manual; nothing gates it)	done
+scripts/owner-rule-ledger.json	src/inventory/cbom/input.rs	list	regenerate + recurate after splits (manual; nothing gates it)	done
+scripts/owner-rule-ledger.json	src/inventory/cbom/render.rs	list	regenerate + recurate after splits (manual; nothing gates it)	done
+scripts/owner-rule-ledger.json	src/inventory/dashboard.rs	list	regenerate + recurate after splits (manual; nothing gates it)	done
+scripts/owner-rule-ledger.json	src/inventory/diagnostics.rs	list	regenerate + recurate after splits (manual; nothing gates it)	done
+scripts/owner-rule-ledger.json	src/inventory/diagnostics_output.rs	list	regenerate + recurate after splits (manual; nothing gates it)	done
+scripts/owner-rule-ledger.json	src/inventory/diff/compare.rs	list	regenerate + recurate after splits (manual; nothing gates it)	done
+scripts/owner-rule-ledger.json	src/inventory/diff/input.rs	list	regenerate + recurate after splits (manual; nothing gates it)	done
+scripts/owner-rule-ledger.json	src/inventory/events.rs	list	regenerate + recurate after splits (manual; nothing gates it)	done
+scripts/owner-rule-ledger.json	src/inventory/mod.rs	list	regenerate + recurate after splits (manual; nothing gates it)	done
+scripts/owner-rule-ledger.json	src/inventory/present.rs	list	regenerate + recurate after splits (manual; nothing gates it)	done
+scripts/owner-rule-ledger.json	src/inventory/promotion/lifecycle.rs	list	regenerate + recurate after splits (manual; nothing gates it)	done
+scripts/owner-rule-ledger.json	src/inventory/promotion/state.rs	list	regenerate + recurate after splits (manual; nothing gates it)	done
+scripts/owner-rule-ledger.json	src/inventory/provider_info.rs	list	regenerate + recurate after splits (manual; nothing gates it)	done
+scripts/owner-rule-ledger.json	src/inventory/semantics.rs	list	regenerate + recurate after splits (manual; nothing gates it)	done
+scripts/owner-rule-ledger.json	src/inventory/semantics/joint/machine.rs	list	regenerate + recurate after splits (manual; nothing gates it)	done
+scripts/run-flake-quarantine.sh	tests/artifact_contracts.rs	list	artifact-to-file correspondence; paths persist	done
+scripts/run-privileged-lib-tests.sh	crates/discover/tests/cli.rs	list	cell selectors + XFAIL owners; test names stable (R18), curation manual	done
+scripts/run-privileged-lib-tests.sh	src/discovery/engine_tests.rs	list	cell selectors + XFAIL owners; test names stable (R18), curation manual	done
+scripts/run-privileged-lib-tests.sh	src/inventory/privileged_tests.rs	list	cell selectors + XFAIL owners; test names stable (R18), curation manual	done
+scripts/run-privileged-lib-tests.sh	tests/bpf_load_feasibility.rs	list	cell selectors + XFAIL owners; test names stable (R18), curation manual	done
+scripts/run-privileged-lib-tests.sh	tests/identity_iter_standalone.rs	list	cell selectors + XFAIL owners; test names stable (R18), curation manual	done
+scripts/run-privileged-lib-tests.sh	tests/inventory_identity.rs	list	cell selectors + XFAIL owners; test names stable (R18), curation manual	done
+scripts/run-privileged-lib-tests.sh	tests/object_producer_activation.rs	list	cell selectors + XFAIL owners; test names stable (R18), curation manual	done
+scripts/run-privileged-lib-tests.sh	tests/prearm_witness_cli.rs	list	cell selectors + XFAIL owners; test names stable (R18), curation manual	done
+scripts/run-privileged-lib-tests.sh	tests/run_tree.rs	list	cell selectors + XFAIL owners; test names stable (R18), curation manual	done
+scripts/run-python-suites.py	tests/artifact_contracts.rs	list	suite-to-target map; targets stable (R18)	done
+scripts/run-python-suites.py	tests/inventory_bpf_contracts.rs	list	suite-to-target map; targets stable (R18)	done
+scripts/run-python-suites.py	tests/receipt_build_subjects.rs	list	suite-to-target map; targets stable (R18)	done
+tests/python/test_fake_sudo.py	tests/artifact_contracts.rs	list	SUDO_SITES rows by file; extend to children if a pick moves sudo sites (suite fails loudly)	done
+tests/python/test_ignored_tests.py	crates/discover/tests/cli.rs	list	test-ID pins + owner curation; R18-stable, static-vs-static; registry via T11	done
+tests/python/test_ignored_tests.py	src/discovery/engine_tests.rs	list	test-ID pins + owner curation; R18-stable, static-vs-static; registry via T11	done
+tests/python/test_ignored_tests.py	src/inventory/privileged_tests.rs	list	test-ID pins + owner curation; R18-stable, static-vs-static; registry via T11	done
+tests/python/test_ignored_tests.py	tests/bpf_load_feasibility.rs	list	test-ID pins + owner curation; R18-stable, static-vs-static; registry via T11	done
+tests/python/test_ignored_tests.py	tests/identity_iter_standalone.rs	list	test-ID pins + owner curation; R18-stable, static-vs-static; registry via T11	done
+tests/python/test_ignored_tests.py	tests/inventory_identity.rs	list	test-ID pins + owner curation; R18-stable, static-vs-static; registry via T11	done
+tests/python/test_ignored_tests.py	tests/object_producer_activation.rs	list	test-ID pins + owner curation; R18-stable, static-vs-static; registry via T11	done
+tests/python/test_ignored_tests.py	tests/prearm_witness_cli.rs	list	test-ID pins + owner curation; R18-stable, static-vs-static; registry via T11	done
+tests/python/test_live_freeze_prepared_dependencies.py	src/discovery/engine.rs	list	staged copy list stages children too (split-proof)	done
+tests/python/test_live_freeze_prepared_dependencies.py	src/discovery/loader.rs	list	staged copy list stages children too (split-proof)	done

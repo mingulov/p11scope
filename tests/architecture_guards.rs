@@ -548,9 +548,15 @@ fn h8_guard_detects_planted_violations() {
         h8_violations(&[real_use]),
         vec!["src/wired.rs: production names split_sources at [1]".to_string()]
     );
+    // Built with concat! so this file's own text never contains a
+    // helper-call-shaped string for the swap checker to trip on.
     let helper_call = (
         "src/wired.rs".to_string(),
-        "fn production() {\n    let _ = split_sources::read(\"src/a.rs\");\n}\n".to_string(),
+        concat!(
+            "fn production() {\n    let _ = split_sources",
+            "::read(\"src/a.rs\");\n}\n"
+        )
+        .to_string(),
     );
     assert_eq!(
         h8_violations(&[helper_call]),

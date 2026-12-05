@@ -12,8 +12,9 @@ emits every site that names a mirrored old method (`MIRRORS.toml`) or one
 of the four moved fields, one `path:line:tag:item` row, sorted; `D` marks
 declarations, `U` marks uses. A row is a (line, item) site: the sort
 key covers the full row, so two different items on one line yield two
-rows. `src/discovery/view_ids/callers.tsv` (571 rows over 14 files at
-base) must equal that output byte for byte
+rows. `src/discovery/view_ids/callers.tsv` (571 rows over 14 files,
+base line numbers plus the lane's own harness) must equal that output
+byte for byte
 (`view_ids::tests::caller_inventory_is_exact`). Regenerate with
 `src/discovery/view_ids/callers.sh > src/discovery/view_ids/callers.tsv`
 and review the diff: a new caller joins the switch list, a lost one is a
@@ -58,10 +59,12 @@ switch lane still sees every site the regroup rewrites.
   the four fields is the struct declaration or the one constructor
   literal.
 - The ten `view_ids/differential.rs` rows are the lane's own live
-  differential harness calling the old methods and reading the old
-  fields. It is a test caller, switch-inert: the switch rewrites the
-  old sides it calls, and the harness follows through the same
-  differential comparison.
+  differential harness: four old-method calls, one doc mention, four
+  old-field reads and one old-field write. Only the calls and the doc
+  mention survive the switch unchanged; the five field rows break when
+  the fields move, so the harness is retired or re-pointed at the
+  switch — after which both sides would run the same allocator code
+  and the comparison ends with it.
 - Recall bias carried into the list on purpose: doc references such as
   `` [`Self::release_view_id`] `` and the plan-text guards at
   `engine_tests.rs:18130` and `:18134` count as uses. The switch

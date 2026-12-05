@@ -838,4 +838,35 @@ mod tests {
             "lane files without SPDX identity: {uncovered:?}"
         );
     }
+
+    /// The sort-key guard stays killing only while some line names two
+    /// different items: pin that precondition so a reflow that removes
+    /// every same-line pair fails loudly instead of silently disarming
+    /// the full-row uniqueness check.
+    #[test]
+    fn caller_inventory_pins_a_same_line_pair() {
+        use std::collections::{BTreeMap, BTreeSet};
+
+        let root = env!("CARGO_MANIFEST_DIR");
+        let text = std::fs::read_to_string(format!("{root}/src/discovery/view_ids/callers.tsv"))
+            .expect("read list");
+        let mut groups: BTreeMap<(String, String, String), BTreeSet<String>> = BTreeMap::new();
+        for line in text.lines() {
+            let mut cells = line.splitn(4, ':');
+            let (Some(path), Some(no), Some(tag), Some(item)) =
+                (cells.next(), cells.next(), cells.next(), cells.next())
+            else {
+                panic!("malformed inventory row: {line:?}");
+            };
+            groups
+                .entry((path.to_string(), no.to_string(), tag.to_string()))
+                .or_default()
+                .insert(item.to_string());
+        }
+        let pairs: Vec<_> = groups.iter().filter(|(_, items)| items.len() > 1).collect();
+        assert!(
+            !pairs.is_empty(),
+            "no line names two different items; the sort-key guard is disarmed"
+        );
+    }
 }

@@ -537,6 +537,27 @@ fn twin_exc_blank_reason() {
 }
 
 #[test]
+fn twin_hardcap_boundary_2000_unlisted_only() {
+    // Exactly 2,000 lines is not over the limit: unlisted, no hard cap.
+    let tmp = fixture_root();
+    let root = tmp.path();
+    write_rust_lines(root, "src/a.rs", 2000);
+    write_b0_toml(root, &[]);
+    std::fs::create_dir_all(root.join("architecture/size-exceptions.d")).expect("exceptions dir");
+    commit_base(root);
+    assert_eq!(
+        check_size_tree(root),
+        (
+            1,
+            vec![SizeViolation::Unlisted {
+                path: "src/a.rs".to_owned(),
+                lines: 2000
+            }]
+        )
+    );
+}
+
+#[test]
 fn twin_blank_single_item() {
     let tmp = fixture_root();
     let root = tmp.path();

@@ -105,6 +105,7 @@ edit_kinds! {
     RootLine0NotSpdx,
     RootLine1NotSpdx,
     DuplicateDecls,
+    DeclGainsPathAttr,
     // Forbidden edits: `verify_files` must report violations.
     ChangedBody,
     ChangedString,
@@ -243,6 +244,7 @@ fn edit_kind_name(kind: EditKind) -> &'static str {
         EditKind::RootLine0NotSpdx => "RootLine0NotSpdx",
         EditKind::RootLine1NotSpdx => "RootLine1NotSpdx",
         EditKind::DuplicateDecls => "DuplicateDecls",
+        EditKind::DeclGainsPathAttr => "DeclGainsPathAttr",
         EditKind::ChangedBody => "ChangedBody",
         EditKind::ChangedString => "ChangedString",
         EditKind::ChangedDoc => "ChangedDoc",
@@ -3362,13 +3364,15 @@ fn f() -> u32 {
             ("src/a.rs", "pub fn f() -> u32 {\n    1\n}\n"),
             ("src/b.rs", "pub fn other() -> u32 {\n    0\n}\n"),
         ],
+        // Head files list the cross-file twin first: pairing must still
+        // prefer the same-file twin, pinned by its site.
         head: &[
-            ("src/a.rs", "pub fn f() -> u32 {\n    2\n}\n"),
             ("src/b.rs", "pub fn other() -> u32 {\n    0\n}\n\npub fn f() -> u32 {\n    1\n}\n"),
+            ("src/a.rs", "pub fn f() -> u32 {\n    2\n}\n"),
         ],
         path_loaded: &[], expect: Expect::Violations(&[ViolationKind::Added, ViolationKind::ChangedTokens]),
         allowed: &[],
-        must_mention: Some("fn f"),
+        must_mention: Some("-> src/a.rs:1"),
     },
     Case {
         kind: EditKind::NewImplHeaderUnknown, name: "new-impl-header-not-in-base",
@@ -3819,6 +3823,42 @@ fn helper() -> u32 {
         must_mention: Some("SPDX"),
     },
     Case {
+        kind: EditKind::DeclGainsPathAttr, name: "decl-gains-path-attr-for-new-file",
+        base: &[("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+mod kid;
+
+fn helper() -> u32 {
+    1
+}
+
+pub fn top() -> u32 {
+    2
+}
+"#)],
+        head: &[
+            ("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+#[path = "parent/kid.rs"]
+mod kid;
+
+pub fn top() -> u32 {
+    2
+}
+"#),
+            ("src/parent/kid.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/parent.rs
+fn helper() -> u32 {
+    1
+}
+"#),
+        ],
+        path_loaded: &[], expect: Expect::Violations(&[ViolationKind::EnvelopeChanged, ViolationKind::Missing, ViolationKind::WrongDeclForm]),
+        allowed: &[AllowedKind::NewFileHeader],
+        must_mention: Some("mod kid;"),
+    },
+    Case {
         kind: EditKind::DuplicateDecls, name: "duplicate-declarations",
         base: &[("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
 // SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
@@ -3900,7 +3940,7 @@ fn kind_words<T: std::fmt::Debug>(kinds: &[T]) -> Vec<String> {
 fn corpus_covers_every_edit_kind() {
     // The macro keeps the enum and the list in lockstep; the length pin
     // documents the size and the per-kind loop below requires a case.
-    assert_eq!(ALL_KINDS.len(), 130, "update ALL_KINDS with the enum");
+    assert_eq!(ALL_KINDS.len(), 131, "update ALL_KINDS with the enum");
     let kinds: HashSet<EditKind> = ALL_KINDS.iter().copied().collect();
     assert_eq!(kinds.len(), ALL_KINDS.len(), "duplicate kind in ALL_KINDS");
     let names: HashSet<&str> = ALL_KINDS.iter().map(|kind| edit_kind_name(*kind)).collect();
@@ -4171,6 +4211,22 @@ fn abridge_truncates_long_comments() {
             "{name}: {report:?}"
         );
     }
+}
+
+#[test]
+fn moved_lists_cross_file_pairs() {
+    let moved = CASES
+        .iter()
+        .find(|case| case.kind == EditKind::MoveFn)
+        .expect("MoveFn case");
+    let report = verify_case(moved).unwrap();
+    assert!(report.move_only, "{report:?}");
+    assert_eq!(report.moved.len(), 1, "{report:?}");
+    let entry = &report.moved[0];
+    assert_eq!(entry.kind, "fn");
+    assert_eq!(entry.name, "helper");
+    assert_eq!(entry.from, "src/parent.rs");
+    assert_eq!(entry.to, "src/parent/child.rs");
 }
 
 #[test]

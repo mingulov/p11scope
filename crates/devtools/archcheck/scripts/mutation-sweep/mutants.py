@@ -725,7 +725,7 @@ MUTANTS = [
          replace="for tree in group.items.iter().take(1) {",
          note="each group branch resolves from the shared prefix"),
     dict(id="B40", file="src/api.rs", target="ra_cases",
-         selector="ra_glob_reexports_expand",
+         selector="ra_macro_generated_glob_visibility_exact",
          find="""        for (home, globs) in &collected {
             let mut pass = SidePass {
                 lister: self,

@@ -1061,8 +1061,12 @@ else:
         self.assertEqual(set(document["jobs"]), {"validate", "package", "attest", "install-test",
                                                 "container-image"})
         standard = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text())
+        # skip-summary is informational (best-effort lookup rows, always
+        # exits 0) and skips off the dev fast lane, so packaging acceptance
+        # must not require it the way it requires check gates.
         ordinary = set(standard["jobs"]) - {"contracts", "coverage", "privileged-e2e", "release-preview", "quarantine",
-                                             "package-delivery", "docker-delivery", "kubernetes-delivery"}
+                                             "package-delivery", "docker-delivery", "kubernetes-delivery",
+                                             "skip-summary"}
         ordinary.update(f"contracts-{index}" for index in standard["jobs"]["contracts"]["strategy"]["matrix"]["shard"])
         ordinary.update(f"coverage ({partition})" for partition in standard["jobs"]["coverage"]["strategy"]["matrix"]["partition"])
         self.assertEqual(ordinary, set(REQUIRED), "new CI gates must update the acceptance helper and its controls")

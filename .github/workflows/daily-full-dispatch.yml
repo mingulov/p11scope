@@ -37,5 +37,7 @@ jobs:
             exit 0
           fi
           for workflow in ci.yml bpf-kernels.yml upgrade-cells.yml; do
-            gh workflow run "$workflow" --ref "$ref" -F full=true
+            # -R selects the repository explicitly: this job never checks
+            # out a git clone that gh could resolve the repo from.
+            gh workflow run "$workflow" --ref "$ref" -F full=true -R "$GITHUB_REPOSITORY"
           done

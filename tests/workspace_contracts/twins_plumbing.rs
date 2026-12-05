@@ -324,3 +324,26 @@ fn twin_batch_wrong_type_panics() {
     let raw = b"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa tree 4\nabcd\n".to_vec();
     let _ = parse_batch_blobs(&want, &raw);
 }
+
+#[test]
+fn twin_exc_dangling_symlink_unreadable() {
+    // Listed by read_dir but gone when read: a dangling symlink is
+    // unreadable, never silently skipped.
+    let tmp = fixture_root();
+    let root = tmp.path();
+    write_rust_lines(root, "src/a.rs", 10);
+    write_b0_toml(root, &[]);
+    let dir = root.join("architecture/size-exceptions.d");
+    std::fs::create_dir_all(&dir).expect("exceptions dir");
+    commit_base(root);
+    std::os::unix::fs::symlink("no-such-target.toml", dir.join("b0-ghost.toml")).expect("symlink");
+    assert_eq!(
+        check_size_tree(root),
+        (
+            1,
+            vec![SizeViolation::Unreadable {
+                path: "architecture/size-exceptions.d/b0-ghost.toml".to_owned()
+            }]
+        )
+    );
+}

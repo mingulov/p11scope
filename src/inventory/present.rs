@@ -4163,6 +4163,19 @@ fn gap_plain_reason<'a>(subject: &str, reason: &'a str) -> &'a str {
         // short clause naming what is missing.
         return "call counts unavailable on this host (see 'p11scope doctor')";
     }
+    // A typed unproven site (`provider_instance_unproven:<site>`) keeps
+    // the bare code's plain words; JSON and verbose keep the site.
+    if reason
+        .strip_prefix("provider_instance_unproven:")
+        .is_some_and(|site| {
+            !site.is_empty()
+                && site
+                    .bytes()
+                    .all(|byte| byte.is_ascii_lowercase() || byte == b'_')
+        })
+    {
+        return "provider instance not proven";
+    }
     match reason {
         "joint_image_refused" => "process was not tracked from its first call",
         "joint_journal_unavailable" => "per-key tracking is off in this run",

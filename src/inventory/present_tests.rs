@@ -5231,6 +5231,41 @@ fn gap_plain_reason_keeps_unprefixed_marker_text_verbatim() {
     );
 }
 
+/// A typed unproven site keeps the bare code's concise plain words for
+/// every site; a malformed suffix passes through verbatim.
+#[test]
+fn gap_plain_reason_folds_every_unproven_site() {
+    use crate::inventory_semantics::{SemanticRefusal, UnprovenSite};
+    for site in [
+        UnprovenSite::SealPinsChanged,
+        UnprovenSite::SealWatchedMissing,
+        UnprovenSite::SealTargetMismatch,
+        UnprovenSite::AdmissionValidation,
+        UnprovenSite::AdmissionSubject,
+        UnprovenSite::AdmissionNoModule,
+    ] {
+        let reason = SemanticRefusal::ProviderInstanceUnproven(site).to_string();
+        assert_eq!(
+            gap_plain_reason("semantic admission refused", &reason),
+            "provider instance not proven",
+            "{reason}"
+        );
+    }
+    assert_eq!(
+        gap_plain_reason("semantic admission refused", "provider_instance_unproven"),
+        "provider instance not proven"
+    );
+    for verbatim in [
+        "provider_instance_unproven:",
+        "provider_instance_unproven: x y",
+    ] {
+        assert_eq!(
+            gap_plain_reason("semantic admission refused", verbatim),
+            verbatim
+        );
+    }
+}
+
 /// Twin of `gap_plain_reason_keeps_unprefixed_marker_text_verbatim` for
 /// the `map_files` fallback: marker text without the retained-root
 /// prefix stays verbatim, while a real annotated foreign reason names

@@ -117,9 +117,14 @@ self_test() {
     [ "$LATE_MODULE" = "/tmp/private/libsofthsm2.so" ] \
         || { echo "late module path drifted" >&2; exit 1; }
     # Capture flags this cell runs, against the product help text.
-    grep -q 'p11scope inventory --system .*\[--duration' src/cli.rs \
+    # The help text comes through the split-aware reader (stdin keeps the
+    # grep dialect byte-identical), so file splits cannot move it.
+    _cli_source() {
+        python3 -c 'import signal, sys; signal.signal(signal.SIGPIPE, signal.SIG_DFL); sys.path.insert(0, "scripts/lib"); import splitsources; sys.stdout.write(splitsources.read("src/cli.rs"))'
+    }
+    _cli_source | grep -q 'p11scope inventory --system .*\[--duration' \
         || { echo "inventory --system --duration left src/cli.rs" >&2; exit 1; }
-    grep -q '\[--identity-backend auto|userspace|kernel\]' src/cli.rs \
+    _cli_source | grep -q '\[--identity-backend auto|userspace|kernel\]' \
         || { echo "inventory --identity-backend left src/cli.rs" >&2; exit 1; }
     for bad in "" "--host" "--host bogus" "--host dev" \
                "--host dev --observer" "--host dev --observer /nonexistent" \

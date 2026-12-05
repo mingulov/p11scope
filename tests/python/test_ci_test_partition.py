@@ -227,7 +227,7 @@ class SelfPinGuardTests(unittest.TestCase):
         self.assertNotIn("MAX_COVERAGE_OBJECT_BYTES", PART)
         source = (ROOT / "scripts" / "ci-test-partition.py").read_text()
         self.assertNotIn("scanner limit", source)
-        manifest = (ROOT / "crates" / "manifest" / "src" / "identity.rs").read_text()
+        manifest = splitsources.read("crates/manifest/src/identity.rs")
         self.assertNotIn("MAX_OBJECT_BYTES", manifest)
         self.assertIn("no per-object size cap", manifest)
         self.assertIn("read_object_bytes_with(file, reader)?", manifest)

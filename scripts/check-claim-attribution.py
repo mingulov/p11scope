@@ -64,6 +64,8 @@ from pathlib import Path
 _PATH_SPEC = re.compile(r"^[\w./-]+\.(rs|md|json|py|sh|c|h|toml|yml|txt|sum):")
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "scripts" / "lib"))
+import splitsources
 DEFAULT_DATA = ROOT / "scripts" / "claim-attribution.json"
 DEFAULT_BASE = "v0.7.1"
 DEFAULT_TIP = "03d6ee3ca"
@@ -556,7 +558,7 @@ def main(argv):
     missing = sorted(set(units) - row_units)
     extra = sorted(row_units - set(units))
     try:
-        registry = (ROOT / "tests" / "artifact_contracts.rs").read_text(encoding="utf-8")
+        registry = splitsources.read("tests/artifact_contracts.rs")
     except OSError:
         registry = ""
     resolver = Resolver(base, tip)

@@ -39,6 +39,15 @@ SWAPPED_TARGETS = [
     "src/inventory/present.rs",
     "src/run.rs",
     "src/plan.rs",
+    "crates/discover/src/discover.rs",
+    "crates/manifest/src/identity.rs",
+    "src/cli.rs",
+    "src/discovery/caller_registry.rs",
+    "src/discovery/loader.rs",
+    "src/inventory/joint_stop_races_privileged_tests.rs",
+    "src/caps.rs",
+    "tests/artifact_contracts.rs",
+    "tests/prearm_witness_cli.rs",
 ]
 
 

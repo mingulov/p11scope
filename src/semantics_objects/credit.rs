@@ -111,7 +111,8 @@ mod tests {
     /// spends comes from the service budget its caller passed in.
     #[test]
     fn recovery_cursor_never_constructs_credit() {
-        let source = include_str!("recovery_cursor.rs");
+        let source =
+            crate::test_support::split_sources::read("src/semantics_objects/recovery_cursor.rs");
         let production = source
             .split("#[cfg(test)]\nmod tests")
             .next()

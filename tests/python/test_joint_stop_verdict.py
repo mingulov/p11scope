@@ -25,8 +25,10 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts/ci"))
+sys.path.insert(0, str(ROOT / "scripts" / "lib"))
 sys.path.insert(0, str(ROOT / "tests/python"))
 import joint_stop_verdict as jv  # noqa: E402
+import splitsources  # noqa: E402
 from joint_stop_logs import (  # noqa: E402
     CELL, FELL_BACK_RECEIPT, JOIN_QUANTA, MARKER, OK_SUMMARY, PREAMBLE,
     S1_RECEIPT, SHED_RECEIPT, STARVED_RECEIPT, UNATTRIBUTED_RECEIPT,
@@ -647,8 +649,7 @@ class JointStopVerdictTableTests(unittest.TestCase):
     def test_validator_mirrors_the_rust_record(self):
         # The record's producer is the Rust ledger; pin the literals the
         # validator relies on in its source, so a drift fails here.
-        rust = (ROOT / "src/inventory/joint_stop_races_privileged_tests.rs"
-                ).read_text(encoding="utf-8")
+        rust = splitsources.read("src/inventory/joint_stop_races_privileged_tests.rs")
         for literal in (
                 'const STOP_VERDICT_MARKER: &str = "%s";' % jv.MARKER,
                 'const STOP_VERDICT_SCHEMA: &str = "%s";' % jv.SCHEMA,

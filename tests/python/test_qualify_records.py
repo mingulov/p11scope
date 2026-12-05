@@ -1300,7 +1300,7 @@ class CoverageTests(unittest.TestCase):
         # qualifier-only kind is accepted. Removing coverage_superseded
         # from NOTE_KINDS (or adding a new Rust variant without updating
         # the qualifier) turns this red.
-        registry = (ROOT / "src" / "discovery" / "caller_registry.rs").read_text()
+        registry = splitsources.read("src/discovery/caller_registry.rs")
         body = re.search(r"pub\(crate\) fn label\(self\) -> &'static str \{(.*?)\n    \}", registry, re.S)
         self.assertIsNotNone(body, "NoteKind::label not found")
         labels = tuple(re.findall(r'Self::\w+ => "([^"]+)"', body.group(1)))

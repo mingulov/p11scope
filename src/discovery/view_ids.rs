@@ -776,4 +776,66 @@ mod tests {
             .expect("read list");
         assert_eq!(got, want, "caller list drifted; regenerate and review");
     }
+
+    /// Every lane file carries SPDX identity: an inline header, an exact
+    /// `REUSE.toml` path entry resolving to the project license, or a
+    /// `.license` sidecar with the SPDX lines. Commentless artifacts
+    /// (today: `callers.tsv`) cannot take a header, so the annotation
+    /// is their identity; a future uncovered file — or a new
+    /// subdirectory, which this shallow enumeration refuses to skip —
+    /// fails here instead of shipping anonymously.
+    #[test]
+    fn lane_files_carry_spdx_identity() {
+        fn has_spdx(prefix: &[u8]) -> bool {
+            let needle = b"SPDX-License-Identifier";
+            prefix.windows(needle.len()).any(|window| window == needle)
+        }
+
+        let root = env!("CARGO_MANIFEST_DIR");
+        let reuse = std::fs::read_to_string(format!("{root}/REUSE.toml")).expect("read REUSE.toml");
+        let mut files = vec![String::from("src/discovery/view_ids.rs")];
+        let mut dir: Vec<String> = std::fs::read_dir(format!("{root}/src/discovery/view_ids"))
+            .expect("read view_ids dir")
+            .map(|entry| {
+                let entry = entry.expect("dir entry");
+                assert!(
+                    entry.file_type().expect("file type").is_file(),
+                    "extend this test to cover {}",
+                    entry.path().display()
+                );
+                format!(
+                    "src/discovery/view_ids/{}",
+                    entry.file_name().into_string().expect("utf-8 name")
+                )
+            })
+            .collect();
+        dir.sort();
+        files.extend(dir);
+        let mut uncovered = Vec::new();
+        for file in &files {
+            let content = std::fs::read(format!("{root}/{file}")).expect("read lane file");
+            if has_spdx(&content[..content.len().min(500)]) {
+                continue;
+            }
+            let quoted = format!("\"{file}\"");
+            if let Some(at) = reuse.find(quoted.as_str()) {
+                let window = &reuse[at..(at + 800).min(reuse.len())];
+                let block_end = window.find("[[annotations]]").unwrap_or(window.len());
+                assert!(
+                    window[..block_end].contains("SPDX-License-Identifier = \"GPL-3.0-or-later\""),
+                    "{file} is REUSE-annotated but not GPL-3.0-or-later"
+                );
+                continue;
+            }
+            let sidecar = std::fs::read(format!("{root}/{file}.license")).unwrap_or_default();
+            if has_spdx(&sidecar[..sidecar.len().min(500)]) {
+                continue;
+            }
+            uncovered.push(file.clone());
+        }
+        assert!(
+            uncovered.is_empty(),
+            "lane files without SPDX identity: {uncovered:?}"
+        );
+    }
 }

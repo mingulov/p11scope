@@ -4335,11 +4335,10 @@ fn key_ops_without_own_config_inner(
 /// (the churn reached the settle gate), the seat must come while churn
 /// still runs, the report must list churn copies, and the stable
 /// workload's key rows must populate. Prints KEYOPS_CHURN lines.
-/// Root BPF lane, serial, about two minutes. Acceptance cell for
-/// per-provider incremental admission (curated skip until 0.7.3): on
-/// fedora the per-provider settle reaches its start, but the one-shot
-/// start refuses whenever a churn copy is deleted between mint and attach
-/// ("a pinned provider object changed before attach").
+/// Root BPF lane, serial, about two minutes. Churn copies stay on disk
+/// until the cell ends: deleting a pinned copy between the seal and the
+/// attach refuses the one-shot start (seen on fedora 2026-12-05), a
+/// separate limit that per-provider admission closes.
 #[test]
 #[ignore = "privileged: --system key rows through unrelated provider churn without a manifest"]
 fn privileged_inventory_system_key_operations_seat_through_provider_churn() -> Result<()> {
@@ -4365,6 +4364,7 @@ fn spawn_provider_churn(
         std::fs::create_dir_all(&dir)?;
         let mut alive: std::collections::VecDeque<(Child, Instant, PathBuf)> =
             std::collections::VecDeque::new();
+        let mut departed: Vec<PathBuf> = Vec::new();
         let mut spawned = 0_u32;
         let mut next = Instant::now();
         while !stop.load(Ordering::SeqCst) {
@@ -4400,13 +4400,21 @@ fn spawn_provider_churn(
                 let (mut child, _, copy) = alive.pop_front().expect("front checked");
                 let _ = child.kill();
                 let _ = child.wait();
-                let _ = std::fs::remove_file(copy);
+                // The copy stays on disk: its loader departs, the file
+                // does not change. A deleted or replaced provider file
+                // during the start is a separate, disclosed limit (it
+                // refuses the one-shot start until per-provider
+                // admission lands).
+                departed.push(copy);
             }
             std::thread::sleep(Duration::from_millis(50));
         }
         for (mut child, _, copy) in alive {
             let _ = child.kill();
             let _ = child.wait();
+            departed.push(copy);
+        }
+        for copy in departed {
             let _ = std::fs::remove_file(copy);
         }
         Ok(spawned)

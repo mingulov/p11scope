@@ -1392,7 +1392,11 @@ class PrivilegedTestsWorkflowTests(unittest.TestCase):
         self.assertIn("journal exact-list mismatch", self.yml)
         campaign = json.loads(CAMPAIGN.read_text(encoding="utf-8"))
         second = campaign["second_flavor"]
-        self.assertEqual(len(second["cells"]), 11)
+        self.assertEqual(len(second["cells"]), 13)
+        for cell in (
+                "inventory::manifest_e2e_tests::privileged_inventory_pid_key_operations_attach_after_start_without_own_kernel_config",
+                "inventory::manifest_e2e_tests::privileged_inventory_system_key_operations_seat_through_provider_churn"):
+            self.assertIn(cell, second["cells"])
         self.assertIn("inventory::manifest_e2e_tests::privileged_inventory_pid_key_operations_mt_sign_rows_exact",
                       second["cells"])
         self.assertIn("attach::tests::sealed_session_drain_linkage_is_behavioral", second["cells"])

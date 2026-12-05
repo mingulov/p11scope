@@ -30,7 +30,7 @@ import json
 import sys
 from pathlib import Path
 
-PINNED_VERSION = "0.3.1"
+PINNED_VERSION = "0.3.2"
 # Suffix of the known oracle-side misattribution node (docs/notes/phase4-oracle.md):
 # test_v32_interface_negotiated carries test_v30's trace. Matched by suffix so
 # venv and source-checkout prefixes both work.
@@ -682,6 +682,8 @@ def counter_equality_check(results_path, observed_path):
     vacuous; malformed counts raise ValueError (harness error).
     """
     results = load_json(results_path, "pkcs11-check results")
+    if not isinstance(results, dict):
+        raise ValueError(f"{results_path} results is not an object")
     counters = results.get("call_counters")
     if counters is None:
         return False, f"no call_counters in {results_path} (vacuous)"
@@ -690,6 +692,8 @@ def counter_equality_check(results_path, observed_path):
         return False, (
             f"pkcs11-check counted 0 calls in {results_path} (vacuous)")
     observed = load_json(observed_path, "observed profile")
+    if not isinstance(observed, dict):
+        raise ValueError(f"{observed_path} observed is not an object")
     by_name, flying, s_rv = observed_counter_maps(observed)
     s_calls = sum(by_name.values())
     s_flying = sum(flying.values())

@@ -62,7 +62,7 @@ def make_unit(target, status="passed", returncode=0, passed=6, skipped=0):
 
 
 def results_doc(units):
-    return {"provenance": {"framework": {"version": "0.3.1"}},
+    return {"provenance": {"framework": {"version": "0.3.2"}},
             "summary": dict(SUMMARY), "units": units}
 
 
@@ -1158,6 +1158,25 @@ class CounterEqualityTests(unittest.TestCase):
                 with tempfile.TemporaryDirectory() as tmp:
                     with self.assertRaises(ValueError):
                         self.check(tmp, counters, rows)
+
+    def test_non_object_documents_raise_typed(self):
+        counters = call_counters_doc(
+            {self.MOD: {"test": {"C_A": (3, {0: 3})}}})
+        rows = [function_row(["C_A"], 3, {self.RV0: 3})]
+        with tempfile.TemporaryDirectory() as tmp:
+            results = Path(tmp) / "results.json"
+            observed = Path(tmp) / "observed.json"
+            write_counter_results(results, base_units(), counters)
+            write_observed(observed, rows, {})
+            observed.write_text("[]", encoding="utf-8")
+            with self.assertRaises(ValueError):
+                _COMPARE.counter_equality_check(
+                    str(results), str(observed))
+            write_observed(observed, rows, {})
+            results.write_text("[]", encoding="utf-8")
+            with self.assertRaises(ValueError):
+                _COMPARE.counter_equality_check(
+                    str(results), str(observed))
 
     def test_unilateral_functions_fail_on_every_arm(self):
         # A function seen on one side only is a diff whichever map

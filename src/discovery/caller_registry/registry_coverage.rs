@@ -1,0 +1,544 @@
+//! SPDX-License-Identifier: GPL-3.0-or-later
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/discovery/caller_registry.rs
+
+use super::*;
+
+impl CallerRegistry {
+    pub(super) fn coverage_edge(
+        &mut self,
+        caller: CallerId,
+        module: &ModuleKey,
+    ) -> Option<&mut EdgeRecord> {
+        let id = self.modules_by_key.get(module).copied();
+        if let Some(id) = id
+            && self.edges.contains_key(&(caller, id))
+        {
+            return self.edges.get_mut(&(caller, id));
+        }
+        self.push_coverage_gap(
+            caller,
+            module,
+            id,
+            COVERAGE_WITHOUT_MAPPING,
+            "usage coverage never invents mappings; the note was dropped".into(),
+        );
+        None
+    }
+
+    /// One coverage-note gap, recorded once per (caller, module, subject)
+    /// so a producer repeating a bad note every pass cannot flood the gap
+    /// retention bound.
+    pub(super) fn push_coverage_gap(
+        &mut self,
+        caller: CallerId,
+        key: &ModuleKey,
+        module: Option<ModuleId>,
+        subject: &'static str,
+        reason: String,
+    ) {
+        let memo = (caller, key.clone(), subject);
+        if self.coverage_gap_memo.contains(&memo) {
+            return;
+        }
+        if self.coverage_gap_memo.len() < self.limits.max_gaps {
+            self.coverage_gap_memo.insert(memo);
+        }
+        self.push_gap(RegistryGap {
+            caller: Some(caller),
+            module,
+            pid: None,
+            subject: subject.into(),
+            reason: with_key(reason, module, key),
+            budget: None,
+            units: None,
+        });
+    }
+
+    pub(super) fn apply_coverage(
+        &mut self,
+        caller: CallerId,
+        module: &ModuleKey,
+        note: CoverageNote,
+    ) {
+        let retired = self.retired.contains(caller);
+        let admitted = self
+            .modules_by_key
+            .get(module)
+            .and_then(|id| self.modules.get(id))
+            .is_some_and(|record| record.admission == AdmissionState::Admitted);
+        let module_id = self.modules_by_key.get(module).copied();
+        let regression = self.last_health_regression_ns;
+        let ended = self.watches_ended_ns.is_some();
+        let counted_loss = self.counted_loss;
+        let counted_clean_exit = self.counted_clean_exit;
+        let positive = matches!(
+            note,
+            CoverageNote::Counted { .. } | CoverageNote::Watched { .. }
+        );
+        if positive && !admitted && module_id.is_some() {
+            // Counting and watching both mean "instrumented": a module
+            // whose admission is not admitted has neither, so the note is
+            // a producer error and its zero stays unknown.
+            if self.coverage_edge(caller, module).is_some() {
+                self.push_coverage_gap(
+                    caller,
+                    module,
+                    module_id,
+                    COVERAGE_UNADMITTED,
+                    "a coverage note named a module whose admission is not admitted; its usage stays unknown"
+                        .into(),
+                );
+            }
+            return;
+        }
+        let Some(edge) = self.coverage_edge(caller, module) else {
+            return;
+        };
+        let coverage = &mut edge.coverage;
+        match note {
+            CoverageNote::Counted { .. } | CoverageNote::Watched { .. } if retired => {
+                // The caller retired before this note: it covers nothing
+                // that is still observable. An edge with no coverage at
+                // all says so; existing coverage stays as it was.
+                if coverage.counted_since_ns.is_none() && coverage.watch == Watch::Unset {
+                    coverage.watch = Watch::Unknown(UnknownReason::RetiredBeforeCoverage);
+                }
+            }
+            CoverageNote::Counted { since_ns } => {
+                // Positive history: the first counting start stands.
+                coverage.counted_since_ns = Some(
+                    coverage
+                        .counted_since_ns
+                        .map_or(since_ns, |was| was.min(since_ns)),
+                );
+                if counted_loss {
+                    if !coverage.lossy {
+                        coverage.clean_exit = counted_clean_exit;
+                    }
+                    coverage.lossy = true;
+                }
+            }
+            CoverageNote::Watched { since_ns } => {
+                if ended
+                    || coverage.use_before_admission
+                    || matches!(coverage.watch, Watch::Watching { .. })
+                {
+                    // An ongoing watch keeps its earliest start; a frozen
+                    // one is a fact; after the end nothing starts.
+                } else {
+                    // A new interval (also after a demotion: the demoted
+                    // interval stays demoted) never starts before the
+                    // last regression's detecting read.
+                    let since_ns = regression.map_or(since_ns, |at| since_ns.max(at));
+                    coverage.watch = Watch::Watching {
+                        since_ns,
+                        until_ns: None,
+                    };
+                    coverage.demoted = false;
+                }
+            }
+            CoverageNote::Unknown(reason) => {
+                let frozen = matches!(
+                    coverage.watch,
+                    Watch::Watching {
+                        until_ns: Some(_),
+                        ..
+                    }
+                );
+                if !coverage.demoted && !frozen {
+                    coverage.watch = Watch::Unknown(reason);
+                }
+            }
+        }
+    }
+
+    /// I2: a retained module's admission follows later verdicts, rising
+    /// only (`unresolved` < `refused` < `admitted`). A rise replaces the
+    /// verdict, charges the endpoint census, keeps the change in
+    /// `admission_history`, and records a gap; the same state refreshes
+    /// the class, endpoint count, and reasons (the attach set's latest
+    /// disclosure); a lower state never demotes it, so records never
+    /// flap and an instrumented module never reads refused.
+    pub(super) fn follow_admission(
+        &mut self,
+        id: ModuleId,
+        caller: CallerId,
+        pid: u32,
+        info: &ModuleInfo,
+        at_ns: u64,
+    ) {
+        const fn rank(state: AdmissionState) -> u8 {
+            match state {
+                AdmissionState::Unresolved => 0,
+                AdmissionState::Refused => 1,
+                AdmissionState::Admitted => 2,
+            }
+        }
+        let record = self.modules.get_mut(&id).expect("indexed module");
+        let from = record.admission;
+        if rank(info.admission) < rank(from) {
+            // Never demoted, but never silent: the ignored verdict is
+            // disclosed in the reasons (deduplicated, bounded).
+            let detail = if info.admission_reasons.is_empty() {
+                String::new()
+            } else {
+                format!(" ({})", info.admission_reasons.join("; "))
+            };
+            let note = format!(
+                "a later verdict read {}{detail} and was not applied: the {} verdict stands",
+                info.admission.label(),
+                from.label(),
+            );
+            if record.admission_reasons.len() < MAX_ADMISSION_REASONS
+                && !record.admission_reasons.contains(&note)
+            {
+                record.admission_reasons.push(note);
+            }
+            return;
+        }
+        let cost = |state: AdmissionState, endpoints: Option<usize>| match state {
+            AdmissionState::Admitted => endpoints.unwrap_or(0),
+            AdmissionState::Refused | AdmissionState::Unresolved => 0,
+        };
+        let old_cost = cost(from, record.admission_endpoints);
+        let new_cost = cost(info.admission, info.admission_endpoints);
+        record.admission = info.admission;
+        record.admission_class = info.admission_class.clone();
+        record.admission_endpoints = info.admission_endpoints;
+        record.admission_reasons = info.admission_reasons.clone();
+        // The record is retained already: the census follows the verdict
+        // and never refuses it (the attach set is the authority).
+        self.endpoints_total = self
+            .endpoints_total
+            .saturating_sub(old_cost)
+            .saturating_add(new_cost);
+        if info.admission == from {
+            return;
+        }
+        record.admission_history.push(AdmissionChange {
+            from,
+            to: info.admission,
+            at_ns,
+        });
+        let reasons = if info.admission_reasons.is_empty() {
+            String::new()
+        } else {
+            format!(" ({})", info.admission_reasons.join("; "))
+        };
+        let reason = format!(
+            "{}: admission changed from {} to {}{reasons}",
+            info.path,
+            from.label(),
+            info.admission.label(),
+        );
+        self.push_gap(RegistryGap {
+            caller: Some(caller),
+            module: Some(id),
+            pid: Some(pid),
+            subject: "module admission changed".into(),
+            reason,
+            budget: None,
+            units: None,
+        });
+    }
+
+    pub(super) fn apply_entries(
+        &mut self,
+        caller: CallerId,
+        module: &ModuleKey,
+        delta: u64,
+        at_ns: u64,
+    ) -> EntryOutcome {
+        if self.retired.contains(caller) {
+            return EntryOutcome::FrozenRetired;
+        }
+        let Some(id) = self.modules_by_key.get(module).copied() else {
+            self.push_gap(RegistryGap {
+                caller: Some(caller),
+                module: None,
+                pid: None,
+                subject: "entry without mapping evidence".into(),
+                reason: "observed entries never invent mappings; the batch was dropped".into(),
+                budget: None,
+                units: None,
+            });
+            return EntryOutcome::UnknownEdge;
+        };
+        let counted_loss = self.counted_loss;
+        let counted_clean_exit = self.counted_clean_exit;
+        let Some(edge) = self.edges.get_mut(&(caller, id)) else {
+            self.push_gap(RegistryGap {
+                caller: Some(caller),
+                module: Some(id),
+                pid: None,
+                subject: "entry without mapping evidence".into(),
+                reason: "observed entries never invent mappings; the batch was dropped".into(),
+                budget: None,
+                units: None,
+            });
+            return EntryOutcome::UnknownEdge;
+        };
+        if counted_loss {
+            if !edge.coverage.lossy {
+                edge.coverage.clean_exit = counted_clean_exit;
+            }
+            edge.coverage.lossy = true;
+        }
+        let (count, overflowed) = edge.entry_count.overflowing_add(delta);
+        if count > edge.entry_count {
+            edge.entry_rose_since_previous_pass = true;
+        }
+        if count == MAX_EDGE_ENTRY_COUNT || overflowed {
+            edge.entry_count = MAX_EDGE_ENTRY_COUNT;
+            edge.entry_saturated = true;
+        } else {
+            edge.entry_count = count;
+        }
+        if edge.entry_first_seen_ns.is_none() {
+            edge.entry_first_seen_ns = Some(at_ns);
+        }
+        // Recency survives saturation: the count stops, last-seen does not.
+        edge.entry_last_seen_ns = Some(at_ns);
+        EntryOutcome::Recorded
+    }
+
+    /// Feed one semantic call to its edge's reducer. Retired callers
+    /// are frozen (the call is dropped, like late entries); calls
+    /// without mapping evidence never invent edges (a named gap);
+    /// first observation materializes the edge's state within the
+    /// `max_semantic_states` budget (past it: a refusal gap plus the
+    /// loss counter, never an eviction of retained state).
+    pub(super) fn apply_semantic(
+        &mut self,
+        caller: CallerId,
+        module: &ModuleKey,
+        call: &SemanticCall,
+    ) {
+        if self.retired.contains(caller) {
+            return;
+        }
+        let Some(id) = self.modules_by_key.get(module).copied() else {
+            self.push_gap(RegistryGap {
+                caller: Some(caller),
+                module: None,
+                pid: None,
+                subject: "semantic call without mapping evidence".into(),
+                reason: "observed calls never invent mappings; the call was dropped".into(),
+                budget: None,
+                units: None,
+            });
+            return;
+        };
+        if !self.edges.contains_key(&(caller, id)) {
+            self.push_gap(RegistryGap {
+                caller: Some(caller),
+                module: Some(id),
+                pid: None,
+                subject: "semantic call without mapping evidence".into(),
+                reason: "observed calls never invent mappings; the call was dropped".into(),
+                budget: None,
+                units: None,
+            });
+            return;
+        }
+        let needs_materialize = self
+            .edges
+            .get(&(caller, id))
+            .is_some_and(|edge| edge.semantics.is_none());
+        if needs_materialize {
+            if self.semantic_occupied + self.instance_semantic_occupied()
+                >= self.limits.max_semantic_states
+            {
+                self.semantic_refused = self.semantic_refused.saturating_add(1);
+                let refusal = BudgetRefusal {
+                    resource: "semantic_state",
+                    limit: self.limits.max_semantic_states,
+                    requested: self.semantic_occupied + self.instance_semantic_occupied() + 1,
+                };
+                self.push_gap(RegistryGap {
+                    caller: Some(caller),
+                    module: Some(id),
+                    pid: None,
+                    subject: "semantic state capacity exhausted".into(),
+                    reason: format!(
+                        "the registry retains at most {} semantic states (requested state {}); the call was dropped",
+                        refusal.limit, refusal.requested,
+                    ),
+                    budget: Some(refusal),
+                    units: None,
+                });
+                return;
+            }
+            let reducer = match EdgeSemantics::with_resources(&self.semantic_resources) {
+                Ok(reducer) => reducer,
+                Err(refusal) => {
+                    self.refuse_semantic_resource(caller, id, refusal);
+                    return;
+                }
+            };
+            self.edges
+                .get_mut(&(caller, id))
+                .expect("edge resolved above")
+                .semantics = Some(reducer);
+            self.semantic_occupied = self.semantic_occupied.saturating_add(1);
+        }
+        let edge = self
+            .edges
+            .get_mut(&(caller, id))
+            .expect("edge resolved above");
+        // Same-file double-load (F7b): the call happened, but no one
+        // instance can own it — it establishes no claim.
+        let unattributed;
+        let call = if edge.double_loaded {
+            unattributed = SemanticCall {
+                attributable: false,
+                ..call.clone()
+            };
+            &unattributed
+        } else {
+            call
+        };
+        let refused = edge
+            .semantics
+            .as_mut()
+            .expect("semantic state materialized above")
+            .observe_with_resources(call);
+        match refused {
+            Ok(refused) => self.semantic_refused = self.semantic_refused.saturating_add(refused),
+            Err(refusal) => self.refuse_semantic_resource(caller, id, refusal),
+        }
+    }
+
+    pub(super) fn refuse_semantic_resource(
+        &mut self,
+        caller: CallerId,
+        module: ModuleId,
+        refusal: crate::semantics_edge::resources::SemanticResourceRefusal,
+    ) {
+        self.semantic_refused = self.semantic_refused.saturating_add(1);
+        self.push_gap(RegistryGap {
+            caller: Some(caller),
+            module: Some(module),
+            pid: None,
+            subject: "semantic resource capacity exhausted".into(),
+            reason: "semantic_resource_capacity".into(),
+            budget: Some(BudgetRefusal {
+                resource: "semantic_resource",
+                limit: refusal.limit_bytes,
+                requested: refusal.requested_bytes,
+            }),
+            units: None,
+        });
+    }
+
+    pub(super) fn apply_retire(
+        &mut self,
+        caller: CallerId,
+        reason: String,
+        at_ns: u64,
+        shared: Option<&mut crate::semantics_objects::journal::StagingLedger>,
+    ) {
+        let _ = at_ns;
+        self.retired.insert(caller);
+        self.invalidate_physical_instances(caller, None, true, shared);
+        let mut modules = BTreeSet::new();
+        for edge in self
+            .edges
+            .range_mut((caller, ModuleId(0))..=(caller, ModuleId(u32::MAX)))
+            .map(|(_, edge)| edge)
+            .filter(|edge| matches!(edge.mapping, MappingState::Mapped | MappingState::Uncertain))
+        {
+            edge.mapping = MappingState::Ended;
+            edge.mapping_reason = Some(reason.clone());
+            // A retired edge keeps its claims (retained evidence) but
+            // its live operations end unknown (C2) — retirement proves
+            // an end, never a completion.
+            if let Some(state) = edge.semantics.as_mut() {
+                state.invalidate();
+            }
+            modules.insert(edge.module);
+        }
+        for module in modules {
+            self.recompute_module(module);
+        }
+    }
+
+    /// Module mapping currency from its edges: mapped while any edge
+    /// maps it, unloaded once a complete rescan proved it gone (sticky
+    /// until a mapping returns), unknown when no live mapping evidence
+    /// remains — never a confident label on missing evidence.
+    pub(super) fn recompute_module(&mut self, module: ModuleId) {
+        let (any_mapped, any_uncertain) = self
+            .edges
+            .values()
+            .filter(|edge| edge.module == module)
+            .fold((false, false), |(mapped, uncertain), edge| {
+                (
+                    mapped || edge.mapping == MappingState::Mapped,
+                    uncertain || edge.mapping == MappingState::Uncertain,
+                )
+            });
+        let Some(record) = self.modules.get_mut(&module) else {
+            return;
+        };
+        record.lifecycle = if any_mapped {
+            ModuleLifecycle::Mapped
+        } else if record.unloaded_observed && !any_uncertain {
+            ModuleLifecycle::Unloaded
+        } else {
+            ModuleLifecycle::Unknown
+        };
+    }
+
+    pub(super) fn apply_absent(
+        &mut self,
+        caller: CallerId,
+        module: ModuleId,
+        complete_scan: bool,
+        at_ns: u64,
+        shared: Option<&mut crate::semantics_objects::journal::StagingLedger>,
+    ) {
+        let _ = at_ns;
+        {
+            let Some(edge) = self.edges.get_mut(&(caller, module)) else {
+                return;
+            };
+            if edge.mapping != MappingState::Mapped && edge.mapping != MappingState::Uncertain {
+                return;
+            }
+            if !complete_scan {
+                edge.mapping = MappingState::Uncertain;
+                edge.mapping_reason = Some(
+                    "the module was absent from an incomplete scan; the mapping is neither confirmed nor refuted"
+                        .into(),
+                );
+            } else {
+                if edge.mapping == MappingState::Mapped {
+                    edge.mapping_interruptions = edge.mapping_interruptions.saturating_add(1);
+                }
+                edge.mapping = MappingState::Ended;
+                edge.mapping_reason =
+                    Some("the module was absent from a complete rescan of the live caller".into());
+            }
+            // Absence ends "right now": ended or uncertain, the live
+            // operations lose their proven edge and end unknown (C2).
+            if let Some(state) = edge.semantics.as_mut() {
+                state.invalidate();
+            }
+        }
+        self.invalidate_physical_instances(caller, Some(module), complete_scan, shared);
+        // The module unloaded only when no edge still maps it or could:
+        // mapped and uncertain edges both block the verdict (an
+        // incomplete scan just marked this edge uncertain, so it
+        // always blocks here).
+        let still_possible = self.edges.values().any(|edge| {
+            edge.module == module
+                && matches!(edge.mapping, MappingState::Mapped | MappingState::Uncertain)
+        });
+        if !still_possible && let Some(record) = self.modules.get_mut(&module) {
+            record.unloaded_observed = true;
+        }
+        self.recompute_module(module);
+    }
+}

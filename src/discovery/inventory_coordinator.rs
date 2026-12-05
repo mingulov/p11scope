@@ -634,6 +634,9 @@ pub(crate) struct InventoryCoordinator<Source: ProcessSource> {
         Vec<crate::discovery::identity::ReconciledModule>,
         crate::discovery::identity::PinnedObjects,
     )>,
+    /// The scan seal's admission for its start mints (see
+    /// `set_scan_mint_admission`); `None` mints every complete provider.
+    scan_mint_admission: Option<BTreeSet<crate::discovery::identity::PinnedContentKey>>,
     /// Explicit count inputs enter the catalog's one plan before admission.
     count_manifests: Vec<PathBuf>,
     /// Whether `--key-operations` was requested for this run (text
@@ -2424,6 +2427,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             semantic_inputs: semantics::SemanticInputs::new(Vec::new()),
             scan_mint_requested: false,
             scan_mint_sources: None,
+            scan_mint_admission: None,
             count_manifests: Vec::new(),
             key_operations_requested: false,
             key_sizes_requested: false,
@@ -3567,7 +3571,32 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         // start retries on a later pass whose absorb refills the
         // stash with fresher tables anyway.
         let sources = self.scan_mint_sources.clone();
+        match self.scan_mint_admission.clone() {
+            Some(admitted) => {
+                self.semantic_inputs
+                    .prepare_scan_admitting(&mut self.engine, sources, &admitted)
+            }
+            None => self.semantic_inputs.prepare_scan(&mut self.engine, sources),
+        }
+    }
+
+    /// The unrestricted scan mint the scan seal's settle peeks at: every
+    /// complete provider in the current scan, whatever the admission.
+    pub(crate) fn peek_scan_semantic_subset(&mut self) -> semantics::SubsetPreparation {
+        let sources = self.scan_mint_sources.clone();
         self.semantic_inputs.prepare_scan(&mut self.engine, sources)
+    }
+
+    /// Restrict the following scan mints to `admitted` providers (pin
+    /// plus whole-file digest), or lift the restriction with `None`.
+    /// The scan seal sets it before each start attempt from its settle
+    /// decision, so the start, its sizes-off retry and its fallback
+    /// shell all mint over the same providers.
+    pub(crate) fn set_scan_mint_admission(
+        &mut self,
+        admitted: Option<BTreeSet<crate::discovery::identity::PinnedContentKey>>,
+    ) {
+        self.scan_mint_admission = admitted;
     }
 
     pub(crate) fn enable_diagnostics(&mut self, config: DiagnosticConfig) -> Result<(), InitError> {

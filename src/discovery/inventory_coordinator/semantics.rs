@@ -79,6 +79,30 @@ impl AttestedSubset {
         &self.required
     }
 
+    /// Drop every pin the subset's plan and required providers do not
+    /// use. The admitted scan mint carries only its admitted providers'
+    /// objects, so a provider it did not admit (a short-lived copy that
+    /// is deleted moments later) can never fail the start's
+    /// pinned-object check.
+    fn retain_plan_pins(&mut self) {
+        let keep: BTreeSet<PinnedObjectId> = self
+            .plan
+            .slots
+            .iter()
+            .map(|slot| slot.object)
+            .chain(self.required.keys().copied())
+            .collect();
+        let unused: Vec<PinnedObjectId> = self
+            .pins
+            .pinned()
+            .map(|summary| summary.id)
+            .filter(|id| !keep.contains(id))
+            .collect();
+        for id in unused {
+            self.pins.remove_unowned_object(id);
+        }
+    }
+
     /// Two mints must retain the same authorized closure and original opened
     /// files. Equal paths, object IDs or digests cannot replace that custody.
     pub(crate) fn same_retained_envelope(&self, other: &Self) -> bool {
@@ -303,6 +327,41 @@ impl SemanticInputs {
             None,
             true,
         )
+    }
+
+    /// The no-manifest scan mint restricted to `admitted` providers
+    /// (pin plus whole-file digest), owner 2026-12-05 interim before
+    /// per-provider admission: the providers that stayed through the
+    /// scan seal's settle window. Claims and completeness are judged
+    /// over the full current scan set exactly as in [`Self::prepare_scan`]
+    /// (the restriction partitions the full closure, never re-plans
+    /// it); the subset then keeps only its own providers' pins, so a
+    /// provider outside the admission is neither planned nor pinned.
+    /// An empty intersection mints nothing (a quiet retry).
+    pub(crate) fn prepare_scan_admitting(
+        &mut self,
+        engine: &mut Engine,
+        scan_sources: Option<(Vec<ReconciledModule>, PinnedObjects)>,
+        admitted: &BTreeSet<crate::discovery::identity::PinnedContentKey>,
+    ) -> SubsetPreparation {
+        let retained = self.retained_or_load(engine);
+        let accepted = accept_retained_inputs(engine, retained, true, scan_sources);
+        let only: BTreeSet<PinnedObjectId> = accepted
+            .accepted
+            .iter()
+            .copied()
+            .filter(|object| {
+                accepted
+                    .pins
+                    .content_key(*object)
+                    .is_some_and(|key| admitted.contains(&key))
+            })
+            .collect();
+        let mut preparation = build_subset_from_accepted(engine, accepted, Some(&only), true);
+        if let Some(subset) = preparation.subset.as_mut() {
+            subset.retain_plan_pins();
+        }
+        preparation
     }
 
     /// The memoized retained inputs, loaded once from the operator

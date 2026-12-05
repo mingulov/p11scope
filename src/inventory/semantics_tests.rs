@@ -1042,6 +1042,135 @@ fn native_semantic_scan_subset_sole_complete_mints_via_real_seam() {
     );
 }
 
+/// Controller ruling 2026-12-05 (bounded interim): the scan mint
+/// admitting one provider plans and pins only that provider. The other
+/// complete provider in the same scan (a short-lived copy) is neither
+/// required nor pinned, so deleting its file cannot fail the start's
+/// pinned-object check. Twins: the unrestricted mint takes both and its
+/// pins see the deletion; an admission matching nothing mints nothing.
+#[test]
+fn native_semantic_scan_subset_admitting_pins_only_admitted_providers() {
+    use crate::discovery::engine::inventory_coordinator::semantics::SemanticInputs;
+    use std::collections::BTreeSet;
+    let stayed = ProviderFixture::new();
+    let churn = ProviderFixture::new();
+    let mut pins = stayed.pins.clone();
+    assert!(pins.absorb(churn.pins.clone()).is_empty());
+    let module_for = |fixture: &ProviderFixture| {
+        let mut module = sole_complete_source(fixture);
+        let object = pins
+            .id_for_path(&fixture.manifest.module_path)
+            .expect("pinned in the union");
+        module.object = object;
+        module.entry_objects = vec![vec![object; module.scanned.tables[0].entries.len()]];
+        module
+    };
+    let modules = vec![module_for(&stayed), module_for(&churn)];
+    let (stayed_id, churn_id) = (modules[0].object, modules[1].object);
+    assert_ne!(stayed_id, churn_id);
+    let stayed_key = pins.content_key(stayed_id).expect("a digest");
+    assert_ne!(Some(stayed_key.clone()), pins.content_key(churn_id));
+    let mut engine = engine_for_test(Vec::new(), Vec::new(), pins.clone());
+    let full = SemanticInputs::new(Vec::new())
+        .prepare_scan(&mut engine, Some((modules.clone(), pins.clone())))
+        .subset
+        .expect("both providers mint unrestricted");
+    assert_eq!(
+        full.required().keys().copied().collect::<BTreeSet<_>>(),
+        BTreeSet::from([stayed_id, churn_id])
+    );
+    let admitted = SemanticInputs::new(Vec::new())
+        .prepare_scan_admitting(
+            &mut engine,
+            Some((modules.clone(), pins.clone())),
+            &BTreeSet::from([stayed_key]),
+        )
+        .subset
+        .expect("the admitted provider mints");
+    assert_eq!(
+        admitted.required().keys().copied().collect::<Vec<_>>(),
+        vec![stayed_id]
+    );
+    assert_eq!(
+        admitted
+            .pins()
+            .pinned()
+            .map(|summary| summary.id)
+            .collect::<Vec<_>>(),
+        vec![stayed_id],
+        "the copy is never pinned"
+    );
+    assert!(
+        admitted
+            .plan()
+            .slots
+            .iter()
+            .all(|slot| slot.object == stayed_id),
+        "the copy is never planned"
+    );
+    let nothing = SemanticInputs::new(Vec::new()).prepare_scan_admitting(
+        &mut engine,
+        Some((modules, pins.clone())),
+        &BTreeSet::new(),
+    );
+    assert!(nothing.subset.is_none(), "an empty admission mints nothing");
+    // The copy goes away: the admitted subset never notices; the
+    // unrestricted one would refuse the start.
+    std::fs::remove_file(&churn.manifest.module_path).unwrap();
+    assert_eq!(admitted.pins().check_unchanged(), Ok(true));
+    assert_eq!(full.pins().check_unchanged(), Ok(false));
+}
+
+/// The production settle identity across two real mints whose pin
+/// stores number the same two providers differently (absorbed in
+/// opposite orders, the live lu26 shifting-id shape): the mint-local ids
+/// differ, the peek identities are equal, and each carries its path.
+#[test]
+fn scan_seal_peek_identities_are_stable_across_reordered_mints() {
+    use crate::discovery::engine::inventory_coordinator::semantics::SemanticInputs;
+    use std::collections::BTreeSet;
+    let first = ProviderFixture::new();
+    let second = ProviderFixture::new();
+    let mint = |order: [&ProviderFixture; 2]| {
+        let mut pins = order[0].pins.clone();
+        assert!(pins.absorb(order[1].pins.clone()).is_empty());
+        let modules: Vec<_> = order
+            .iter()
+            .map(|fixture| {
+                let mut module = sole_complete_source(fixture);
+                let object = pins
+                    .id_for_path(&fixture.manifest.module_path)
+                    .expect("pinned in the union");
+                module.object = object;
+                module.entry_objects = vec![vec![object; module.scanned.tables[0].entries.len()]];
+                module
+            })
+            .collect();
+        let ids: Vec<PinnedObjectId> = modules.iter().map(|module| module.object).collect();
+        let mut engine = engine_for_test(Vec::new(), Vec::new(), pins.clone());
+        let subset = SemanticInputs::new(Vec::new())
+            .prepare_scan(&mut engine, Some((modules, pins)))
+            .subset
+            .expect("both providers mint");
+        (ids, crate::inventory::scan_seal_peek_identities(&subset))
+    };
+    let (ids_a, peek_a) = mint([&first, &second]);
+    let (ids_b, peek_b) = mint([&second, &first]);
+    assert_ne!(
+        ids_a[0], ids_b[1],
+        "the mints number the first provider differently"
+    );
+    assert_eq!(peek_a.len(), 2);
+    assert_eq!(peek_a, peek_b, "one provider set across reordered mints");
+    assert_eq!(
+        peek_a.values().cloned().collect::<BTreeSet<_>>(),
+        BTreeSet::from([
+            first.manifest.module_path.clone(),
+            second.manifest.module_path.clone()
+        ])
+    );
+}
+
 /// Blocking twin: the same single table from an unfinished scan refuses
 /// through the real mint.
 #[test]

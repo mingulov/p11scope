@@ -3458,16 +3458,25 @@ pub(crate) const SCAN_SEAL_STABLE_PEEKS: u32 = 8;
 pub(crate) const SCAN_SEAL_MAX_SETTLE_PASSES: u32 = 40;
 
 /// Deferred scan seal settle, per provider (owner 2026-12-05): the seal
-/// seats once ANY complete provider has stayed in the scan mint for
-/// `SCAN_SEAL_STABLE_PEEKS` consecutive peeks, over the whole current
-/// mint (so an application provider that arrived during the wait, the
-/// DEMO-4 shape, is still included). Unrelated providers that come and
-/// go on a busy host (short-lived tools, test fixtures) never reset a
-/// provider that stayed: before this rule every arrival or departure
-/// anywhere restarted one whole-set run, so a desktop with steady churn
-/// never seated within a 3-minute run. The whole-set run is kept as a
-/// floor (an unchanged set, even an empty one, still seats exactly as
-/// before), and the bounded horizon still seats a set that never holds.
+/// opens once ANY complete provider has stayed in the scan mint for
+/// `SCAN_SEAL_STABLE_PEEKS` consecutive peeks. Unrelated providers that
+/// come and go on a busy host (short-lived tools, test fixtures) never
+/// reset a provider that stayed: before this rule every arrival or
+/// departure anywhere restarted one whole-set run, so a desktop with
+/// steady churn never seated within a 3-minute run.
+///
+/// Admission (controller ruling 2026-12-05, the interim before
+/// per-provider admission): the start mints over ONLY the providers
+/// that stayed the whole window. Providers already present but younger
+/// when the seal opened (the DEMO-4 shape: the application's provider
+/// arrived during the wait) are waited for until they stay the window
+/// too or leave; providers that arrive after the seal opened are not
+/// admitted and are disclosed as pending. A short-lived copy is
+/// therefore never pinned, so its deletion cannot fail the start. The
+/// whole-set run stays as a floor (an unchanged set, even an empty one,
+/// seats exactly as before), and the bounded horizon still seats a set
+/// that never holds (over the stayed providers, or every provider when
+/// none stayed).
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub(crate) struct ScanSealSettle {
     /// Consecutive peeks each provider of the last peek has been present.
@@ -3482,6 +3491,17 @@ pub(crate) struct ScanSealSettle {
     /// The set changed at least once (the settle gap names the wait only
     /// when it did).
     changed: bool,
+    /// Providers present but not yet stayed when the seal opened (the
+    /// first peek where a provider stayed): waited for until each stays
+    /// the window or leaves. `None` until the seal opens.
+    settling: Option<BTreeSet<ScanSealProvider>>,
+    /// The display path of each provider in the last successful peek.
+    paths: std::collections::BTreeMap<ScanSealProvider, String>,
+    /// The providers the last start decision admitted (`None` before a
+    /// start or when it admitted every provider).
+    admitted: Option<BTreeSet<ScanSealProvider>>,
+    /// Providers already disclosed as pending (each once per run).
+    pending_noted: BTreeSet<ScanSealProvider>,
 }
 
 /// A provider's identity across scan mints (see [`stable_peek_identities`]).
@@ -3494,13 +3514,24 @@ pub(crate) enum ScanSealProvider {
     Scripted(crate::discovery::identity::PinnedObjectId),
 }
 
+/// Which providers a start attempt mints over.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum ScanSealAdmission {
+    /// Every complete provider in the current scan (the floor, a
+    /// horizon with no stayed provider, or a failed peek).
+    All,
+    /// Only these providers: they stayed the whole settle window.
+    Stayed(BTreeSet<ScanSealProvider>),
+}
+
 /// One settle decision.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum SettleStep {
-    /// Attempt the start now: a provider stayed, the whole set held,
-    /// the horizon passed, or the peek failed (the start then discloses
-    /// its own refusal).
-    Start,
+    /// Attempt the start now over the admitted providers: providers
+    /// stayed (and none present at the opening is still settling), the
+    /// whole set held, the horizon passed, or the peek failed (the start
+    /// then discloses its own refusal).
+    Start(ScanSealAdmission),
     /// Hold the start back this pass.
     Wait(SettleProgress),
 }
@@ -3522,7 +3553,8 @@ impl ScanSealSettle {
         let Some(set) = peek else {
             self.streaks.clear();
             self.same_runs = 0;
-            return SettleStep::Start;
+            self.settling = None;
+            return self.start(ScanSealAdmission::All);
         };
         let (arrived, departed) = match &self.last {
             Some(last) => (set.difference(last).count(), last.difference(&set).count()),
@@ -3540,14 +3572,37 @@ impl ScanSealSettle {
         for id in &set {
             *self.streaks.entry(id.clone()).or_insert(0) += 1;
         }
-        self.last = Some(set);
+        self.last = Some(set.clone());
+        let stayed: BTreeSet<ScanSealProvider> = self
+            .streaks
+            .iter()
+            .filter(|(_, streak)| **streak >= SCAN_SEAL_STABLE_PEEKS)
+            .map(|(id, _)| id.clone())
+            .collect();
+        if !stayed.is_empty() {
+            // The seal opens: whoever is present and younger now is
+            // waited for; later arrivals are never added.
+            let settling = self
+                .settling
+                .get_or_insert_with(|| set.difference(&stayed).cloned().collect());
+            settling.retain(|id| set.contains(id) && !stayed.contains(id));
+        }
         let longest = self.longest();
+        if self.same_runs >= SCAN_SEAL_STABLE_PEEKS {
+            // The floor: an unchanged set, every member stayed.
+            return self.start(ScanSealAdmission::All);
+        }
+        if !stayed.is_empty() && self.settling.as_ref().is_some_and(BTreeSet::is_empty) {
+            return self.start(ScanSealAdmission::Stayed(stayed));
+        }
         // The horizon counts this pass: seat instead of waiting past it.
-        if longest >= SCAN_SEAL_STABLE_PEEKS
-            || self.same_runs >= SCAN_SEAL_STABLE_PEEKS
-            || self.waited + 1 >= SCAN_SEAL_MAX_SETTLE_PASSES
-        {
-            return SettleStep::Start;
+        if self.waited + 1 >= SCAN_SEAL_MAX_SETTLE_PASSES {
+            let admission = if stayed.is_empty() {
+                ScanSealAdmission::All
+            } else {
+                ScanSealAdmission::Stayed(stayed)
+            };
+            return self.start(admission);
         }
         self.waited += 1;
         SettleStep::Wait(SettleProgress {
@@ -3555,6 +3610,14 @@ impl ScanSealSettle {
             arrived,
             departed,
         })
+    }
+
+    fn start(&mut self, admission: ScanSealAdmission) -> SettleStep {
+        self.admitted = match &admission {
+            ScanSealAdmission::All => None,
+            ScanSealAdmission::Stayed(stayed) => Some(stayed.clone()),
+        };
+        SettleStep::Start(admission)
     }
 
     /// The longest consecutive presence of any provider still minted.
@@ -3565,6 +3628,35 @@ impl ScanSealSettle {
     /// A peek has succeeded at least once.
     pub(crate) fn peeked(&self) -> bool {
         self.last.is_some()
+    }
+
+    /// Remember the display paths of the latest successful peek.
+    fn note_paths(&mut self, paths: &std::collections::BTreeMap<ScanSealProvider, String>) {
+        self.paths = paths.clone();
+    }
+
+    /// Providers in `present` that the last start did not admit and that
+    /// were not disclosed yet, with their display paths (sorted, each
+    /// once per run). Empty when the start admitted every provider.
+    fn take_pending(&mut self, present: &BTreeSet<ScanSealProvider>) -> Vec<String> {
+        let Some(admitted) = &self.admitted else {
+            return Vec::new();
+        };
+        let fresh: Vec<ScanSealProvider> = present
+            .iter()
+            .filter(|id| !admitted.contains(*id) && !self.pending_noted.contains(*id))
+            .cloned()
+            .collect();
+        let mut paths = Vec::new();
+        for id in fresh {
+            if let Some(path) = self.paths.get(&id) {
+                paths.push(path.clone());
+            }
+            self.pending_noted.insert(id);
+        }
+        paths.sort();
+        paths.dedup();
+        paths
     }
 
     /// Test priming: `runs` identical peeks of `set` already observed.
@@ -3580,6 +3672,19 @@ impl ScanSealSettle {
         }
         settle
     }
+}
+
+/// The pending disclosure's subject: a provider the scan seal did not
+/// admit (it arrived after the seal opened, or was still too young).
+pub(crate) const SCAN_SEAL_PENDING_SUBJECT: &str = "key tracking pending";
+
+/// The pending disclosure's reason for one provider path. The presenter
+/// shows the first `;` segment.
+pub(crate) fn scan_seal_pending_reason(path: &str) -> String {
+    format!(
+        "{path}: arrived after the seal (per-key tracking started without it); its calls, \
+         mechanisms and API results are still recorded"
+    )
 }
 
 /// The terminal reason when providers were minted but none stayed long
@@ -4555,6 +4660,7 @@ impl ClassicDriver<'_> {
         // "needs --manifest": disclose the terminal state, published
         // with the same commit as the newcomers.
         let unseated_seal = self.disclose_unseated_scan_seal();
+        let pending = self.disclose_terminal_scan_seal_pending();
         if self.coordinator.has_prearm() {
             let stop = self.prearm_probe_stop.unwrap_or(false)
                 || capture_failed
@@ -4566,7 +4672,7 @@ impl ClassicDriver<'_> {
             };
             self.coordinator.finish_prearm_watches(cause, None);
             self.commit_tail_disclosure("scan terminal prearm commit failed");
-        } else if terminal_newcomers || unseated_seal {
+        } else if terminal_newcomers || unseated_seal || pending {
             self.commit_tail_disclosure("scan terminal disclosure commit failed");
         }
     }
@@ -4663,9 +4769,9 @@ impl ClassicDriver<'_> {
             // Settle first: a pre-existing provider lets the first
             // mint succeed while the application's provider is still
             // arriving, and seating at once would exclude it forever.
-            if !self.settle_scan_seal() {
+            let Some(admission) = self.settle_scan_seal() else {
                 return;
-            }
+            };
             // Late-stop recheck (F1): the settle peek outlives the
             // hook-entry sample, so a stop latching during settle
             // must still forbid the start below. The cgroup run
@@ -4681,14 +4787,21 @@ impl ClassicDriver<'_> {
                 return;
             }
             let run_control = self.cgroup.as_ref().map(|cgroup| cgroup.control.clone());
-            if let Some(lane) = start_semantic_lane(
+            // The start mints (and its retries) cover only the admitted
+            // providers; the restriction lifts again below so nothing
+            // else ever mints under it.
+            self.coordinator
+                .set_scan_mint_admission(scan_seal_admitted_keys(&admission));
+            let started = start_semantic_lane(
                 self.coordinator,
                 &engine_scope,
                 self.attach_backend,
                 true,
                 true,
                 run_control.as_ref(),
-            ) {
+            );
+            self.coordinator.set_scan_mint_admission(None);
+            if let Some(lane) = started {
                 // A refused live start returns the fallback shell:
                 // drop it and keep the seal pending so the next
                 // pass retries (a transient multi-provider moment
@@ -4700,6 +4813,10 @@ impl ClassicDriver<'_> {
                     self.semantic = Some(lane);
                     self.scan_seal_pending = false;
                     self.disclose_scan_seal_settle();
+                    if live {
+                        let present = self.scan_seal_settle.last.clone().unwrap_or_default();
+                        self.disclose_scan_seal_pending(&present);
+                    }
                     if live {
                         self.coordinator.note_scope_gap(
                             "semantic subset scan-derived".into(),
@@ -4721,17 +4838,52 @@ impl ClassicDriver<'_> {
     /// ordinary start below, which discloses its refusals exactly as
     /// before; it keeps the last set, so a change across the failure
     /// still discloses the settle the seal outlasted.
-    fn settle_scan_seal(&mut self) -> bool {
+    fn settle_scan_seal(&mut self) -> Option<ScanSealAdmission> {
+        let peek = scan_seal_peek_sets(self.coordinator);
+        if let Some(paths) = &peek {
+            self.scan_seal_settle.note_paths(paths);
+        }
         match self
             .scan_seal_settle
-            .observe(scan_seal_peek_sets(self.coordinator))
+            .observe(peek.map(|paths| paths.into_keys().collect()))
         {
-            SettleStep::Start => true,
+            SettleStep::Start(admission) => Some(admission),
             SettleStep::Wait(progress) => {
                 inventory_diagnostic(&scan_seal_waiting_line(progress));
-                false
+                None
             }
         }
+    }
+
+    /// Name each provider in `present` the seated scan seal did not
+    /// admit (once per run): its calls, mechanisms and API results are
+    /// recorded, its per-key rows are not. True when anything staged.
+    fn disclose_scan_seal_pending(&mut self, present: &BTreeSet<ScanSealProvider>) -> bool {
+        let pending = self.scan_seal_settle.take_pending(present);
+        for path in &pending {
+            self.coordinator.note_scope_gap(
+                SCAN_SEAL_PENDING_SUBJECT.into(),
+                scan_seal_pending_reason(path),
+            );
+        }
+        !pending.is_empty()
+    }
+
+    /// Terminal pending disclosure: a seated, admission-restricted scan
+    /// seal names the providers present at the end that it never
+    /// admitted (they arrived after the seal). One unrestricted peek.
+    fn disclose_terminal_scan_seal_pending(&mut self) -> bool {
+        if self.semantic.is_none() || self.scan_seal_settle.admitted.is_none() {
+            return false;
+        }
+        let Some(paths) = scan_seal_peek_sets(self.coordinator) else {
+            return false;
+        };
+        let present: BTreeSet<ScanSealProvider> = paths.keys().cloned().collect();
+        for (id, path) in paths {
+            self.scan_seal_settle.paths.entry(id).or_insert(path);
+        }
+        self.disclose_scan_seal_pending(&present)
     }
 
     /// Terminal disclosure for a scan seal that never seated:
@@ -7712,19 +7864,64 @@ fn fallback_shell(
 /// production mint, so twins that never peek behave exactly as before.
 fn scan_seal_peek_sets(
     coordinator: &mut InventoryCoordinator<OsProcessSource>,
-) -> Option<BTreeSet<ScanSealProvider>> {
+) -> Option<std::collections::BTreeMap<ScanSealProvider, String>> {
     #[cfg(test)]
     if let Some(scripted) = seal_startup_test::take_peek() {
-        return scripted.map(|ids| ids.into_iter().map(ScanSealProvider::Scripted).collect());
+        return scripted.map(|ids| {
+            ids.into_iter()
+                .map(|id| {
+                    (
+                        ScanSealProvider::Scripted(id),
+                        format!("/scripted/{}.so", id.0),
+                    )
+                })
+                .collect()
+        });
     }
     coordinator
-        .prepare_scan_semantic_subset()
+        .peek_scan_semantic_subset()
         .subset
-        .map(|subset| {
-            stable_peek_identities(subset.required().keys().copied(), |id| {
-                subset.pins().content_key(id).map(ScanSealProvider::Content)
-            })
-        })
+        .map(|subset| scan_seal_peek_identities(&subset))
+}
+
+/// One mint's providers under their stable identities, with display
+/// paths: the production identity the settle compares across mints.
+pub(crate) fn scan_seal_peek_identities(
+    subset: &crate::discovery::engine::inventory_coordinator::semantics::AttestedSubset,
+) -> std::collections::BTreeMap<ScanSealProvider, String> {
+    stable_peek_identities(subset.required().keys().copied(), |id| {
+        let key = subset.pins().content_key(id)?;
+        let path = subset
+            .pins()
+            .summary(id)
+            .map_or_else(String::new, |summary| summary.path.to_string());
+        Some((ScanSealProvider::Content(key), path))
+    })
+}
+
+/// The content keys a start admission restricts the scan mint to
+/// (`None` = every complete provider).
+fn scan_seal_admitted_keys(
+    admission: &ScanSealAdmission,
+) -> Option<BTreeSet<crate::discovery::identity::PinnedContentKey>> {
+    match admission {
+        ScanSealAdmission::All => None,
+        ScanSealAdmission::Stayed(stayed) => {
+            let mut keys = BTreeSet::new();
+            for provider in stayed {
+                match provider {
+                    ScanSealProvider::Content(key) => {
+                        keys.insert(key.clone());
+                    }
+                    // Scripted twins keep their scripted (unrestricted)
+                    // mints: the restriction is pinned at the real mint.
+                    #[cfg(test)]
+                    ScanSealProvider::Scripted(_) => return None,
+                }
+            }
+            Some(keys)
+        }
+    }
 }
 
 /// The settle's provider identities for one mint: each required object's
@@ -7735,10 +7932,10 @@ fn scan_seal_peek_sets(
 /// comparing them made an unchanged provider set look different on every
 /// scan. An object without a digest has no stable identity and is left
 /// out (the custody seal refuses such an object anyway).
-fn stable_peek_identities<K: Ord>(
+fn stable_peek_identities<K: Ord, V>(
     ids: impl Iterator<Item = crate::discovery::identity::PinnedObjectId>,
-    key_of: impl Fn(crate::discovery::identity::PinnedObjectId) -> Option<K>,
-) -> BTreeSet<K> {
+    key_of: impl Fn(crate::discovery::identity::PinnedObjectId) -> Option<(K, V)>,
+) -> std::collections::BTreeMap<K, V> {
     ids.filter_map(key_of).collect()
 }
 
@@ -34705,12 +34902,13 @@ mod seal_readiness_tests {
         let one: BTreeSet<PinnedObjectId> = BTreeSet::from([PinnedObjectId(0)]);
         let two: BTreeSet<PinnedObjectId> = BTreeSet::from([PinnedObjectId(0), PinnedObjectId(1)]);
         // Per provider (owner 2026-12-05): provider 0 stays for the 8
-        // peeks, and the seat takes the whole current mint, newcomer
-        // included (the start mints after the settle).
+        // peeks while the newcomer, present when the seal opens, is
+        // waited for one more peek; then the whole set has held for 8
+        // and the seat takes both (the floor admits every provider).
         let mut peeks = vec![Some(one)];
         peeks.extend(std::iter::repeat_n(
             Some(two),
-            super::SCAN_SEAL_STABLE_PEEKS as usize - 1,
+            super::SCAN_SEAL_STABLE_PEEKS as usize,
         ));
         let attempts = peeks.len();
         seal_startup_test::with_peek(
@@ -34748,15 +34946,24 @@ mod seal_readiness_tests {
             "the grown set discloses its settle: {settled:?}"
         );
         assert_eq!(
-            settled[0].1, "the scan seal waited 7 passes for the provider set to settle",
+            settled[0].1, "the scan seal waited 8 passes for the provider set to settle",
             "the settle names its wait"
+        );
+        assert_eq!(
+            driver.scan_seal_settle.admitted, None,
+            "the floor admits every provider, the newcomer included"
+        );
+        assert!(
+            gaps_for_subject(&mut *driver.coordinator, super::SCAN_SEAL_PENDING_SUBJECT).is_empty(),
+            "nothing is pending"
         );
     }
 
     /// Per provider (owner 2026-12-05): a newcomer does not restart the
     /// run of a provider that stayed. Seven peeks of provider 0, then a
-    /// newcomer beside it: provider 0 has stayed eight peeks, so the
-    /// eighth attempt seats (over the grown mint). Before, any newcomer
+    /// short-lived newcomer beside it: the seal opens on the eighth peek
+    /// and waits for the newcomer, which leaves on the ninth, so the
+    /// ninth attempt seats over provider 0 alone. Before, any newcomer
     /// restarted one whole-set run and a churning desktop never seated.
     #[test]
     fn deferred_scan_seal_newcomer_does_not_restart_a_stayed_provider() {
@@ -34771,8 +34978,9 @@ mod seal_readiness_tests {
         let scope = InspectScope::Pid(std::process::id());
         let one: BTreeSet<PinnedObjectId> = BTreeSet::from([PinnedObjectId(0)]);
         let two: BTreeSet<PinnedObjectId> = BTreeSet::from([PinnedObjectId(0), PinnedObjectId(1)]);
-        let mut peeks = vec![Some(one); super::SCAN_SEAL_STABLE_PEEKS as usize - 1];
+        let mut peeks = vec![Some(one.clone()); super::SCAN_SEAL_STABLE_PEEKS as usize - 1];
         peeks.push(Some(two));
+        peeks.push(Some(one));
         let attempts = peeks.len();
         seal_startup_test::with_peek(
             peeks,
@@ -34789,21 +34997,30 @@ mod seal_readiness_tests {
         );
         assert!(
             driver.semantic.as_ref().is_some_and(|lane| lane.is_live()),
-            "the stayed provider seats on the eighth peek"
+            "the stayed provider seats once the newcomer left"
         );
         assert!(!driver.scan_seal_pending, "a seated lane clears the flag");
         let settled = gaps_for_subject(&mut *driver.coordinator, "scan seal settled");
         assert_eq!(
             settled.len(),
             1,
-            "the grown set discloses its settle: {settled:?}"
+            "the changed set discloses its settle: {settled:?}"
+        );
+        assert_eq!(
+            driver.scan_seal_settle.admitted,
+            Some(BTreeSet::from([super::ScanSealProvider::Scripted(
+                PinnedObjectId(0)
+            )])),
+            "only the stayed provider is admitted"
         );
     }
 
     /// The owner's busy desktop (2026-12-05): Firefox's provider stays
     /// while unrelated providers (test fixtures, short tools) arrive and
-    /// leave on every scan. The stayed provider seats on the eighth peek
-    /// although the whole set never held still once.
+    /// leave on every scan. The seal opens on the eighth peek, waits one
+    /// peek for the copy present then, and seats on the ninth over the
+    /// stayed provider ALONE: no churn copy is admitted (so none is
+    /// pinned), and the copy present at the seat is named pending.
     #[test]
     fn deferred_scan_seal_stayed_provider_seats_through_unrelated_churn() {
         use super::promotion_driver_tests::{driver_with_display, headless_display};
@@ -34815,7 +35032,7 @@ mod seal_readiness_tests {
         let mut driver = driver_with_display(&mut coordinator, headless.display);
         driver.scan_seal_pending = true;
         let scope = InspectScope::Pid(std::process::id());
-        let peeks: Vec<_> = (0..super::SCAN_SEAL_STABLE_PEEKS)
+        let peeks: Vec<_> = (0..=super::SCAN_SEAL_STABLE_PEEKS)
             .map(|n| Some(BTreeSet::from([PinnedObjectId(0), PinnedObjectId(100 + n)])))
             .collect();
         let attempts = peeks.len();
@@ -34841,6 +35058,22 @@ mod seal_readiness_tests {
             vec![SEAL_LINE_KEY_OPERATIONS.to_string()],
             "the seating notes the seal line once"
         );
+        assert_eq!(
+            driver.scan_seal_settle.admitted,
+            Some(BTreeSet::from([super::ScanSealProvider::Scripted(
+                PinnedObjectId(0)
+            )])),
+            "no churn copy is admitted"
+        );
+        let pending = gaps_for_subject(&mut *driver.coordinator, super::SCAN_SEAL_PENDING_SUBJECT);
+        assert_eq!(
+            pending,
+            vec![(
+                super::SCAN_SEAL_PENDING_SUBJECT.to_string(),
+                super::scan_seal_pending_reason("/scripted/108.so")
+            )],
+            "the copy present at the seat is named pending, exactly once"
+        );
     }
 
     /// Twin: churn alone (no provider stays for eight peeks) keeps the
@@ -34861,7 +35094,7 @@ mod seal_readiness_tests {
             .map(|n| {
                 Some(BTreeSet::from([
                     PinnedObjectId(n / 2),
-                    PinnedObjectId(1000 + (n + 1) / 2),
+                    PinnedObjectId(1000 + n.div_ceil(2)),
                 ]))
             })
             .collect();
@@ -34888,7 +35121,7 @@ mod seal_readiness_tests {
     /// a stayed provider; a departure of the stayed provider does.
     #[test]
     fn scan_seal_settle_steps_are_exact_per_provider() {
-        use super::{ScanSealSettle, SettleProgress, SettleStep};
+        use super::{ScanSealAdmission, ScanSealSettle, SettleProgress, SettleStep};
         use crate::discovery::identity::PinnedObjectId;
         use std::collections::BTreeSet;
         let set = |ids: &[u32]| {
@@ -34918,19 +35151,85 @@ mod seal_readiness_tests {
                 wait(longest, 1, departed)
             });
         }
-        assert_eq!(settle.observe(set(&[9])), SettleStep::Start);
+        let only =
+            |ids: &[u32]| SettleStep::Start(ScanSealAdmission::Stayed(set(ids).expect("some")));
+        assert_eq!(settle.observe(set(&[9])), only(&[9]));
         assert_eq!(settle.longest(), super::SCAN_SEAL_STABLE_PEEKS);
+
+        // Admission: a provider present but younger when the seal opens
+        // is waited for; one that arrives later is never admitted, and
+        // the start admits only the stayed provider once the settling
+        // one left.
+        let mut opening = ScanSealSettle::primed(
+            BTreeSet::from([PinnedObjectId(0)]),
+            super::SCAN_SEAL_STABLE_PEEKS - 1,
+        );
+        assert_eq!(opening.observe(set(&[0, 1])), wait(8, 1, 0));
+        assert_eq!(opening.observe(set(&[0, 1, 2])), wait(9, 1, 0));
+        assert_eq!(opening.observe(set(&[0, 2])), only(&[0]));
+        opening.note_paths(
+            &[(0, "/p/zero.so"), (2, "/p/two.so")]
+                .into_iter()
+                .map(|(id, path)| {
+                    (
+                        super::ScanSealProvider::Scripted(PinnedObjectId(id)),
+                        path.to_string(),
+                    )
+                })
+                .collect(),
+        );
+        let present = set(&[0, 2]).expect("some");
+        assert_eq!(
+            opening.take_pending(&present),
+            vec!["/p/two.so".to_string()]
+        );
+        assert!(opening.take_pending(&present).is_empty(), "named once");
+
+        // The DEMO-4 shape: the newcomer present at the opening stays,
+        // the whole set holds for eight, and the floor admits both.
+        let mut demo = ScanSealSettle::default();
+        assert_eq!(demo.observe(set(&[0])), wait(1, 0, 0));
+        for runs in 1..super::SCAN_SEAL_STABLE_PEEKS {
+            assert_eq!(
+                demo.observe(set(&[0, 1])),
+                wait(runs + 1, usize::from(runs == 1), 0)
+            );
+        }
+        assert_eq!(
+            demo.observe(set(&[0, 1])),
+            SettleStep::Start(ScanSealAdmission::All)
+        );
+        assert!(demo.take_pending(&set(&[0, 1]).expect("some")).is_empty());
 
         // Floor: an unchanged empty set still seats exactly as before.
         let mut empty = ScanSealSettle::default();
         for _ in 1..super::SCAN_SEAL_STABLE_PEEKS {
             assert_eq!(empty.observe(set(&[])), wait(0, 0, 0));
         }
-        assert_eq!(empty.observe(set(&[])), SettleStep::Start);
+        assert_eq!(
+            empty.observe(set(&[])),
+            SettleStep::Start(ScanSealAdmission::All)
+        );
+
+        // The horizon with no stayed provider admits every provider.
+        let mut horizon = ScanSealSettle::default();
+        for n in 1..super::SCAN_SEAL_MAX_SETTLE_PASSES {
+            assert!(matches!(
+                horizon.observe(set(&[n % 2])),
+                SettleStep::Wait(_)
+            ));
+        }
+        assert_eq!(
+            horizon.observe(set(&[7])),
+            SettleStep::Start(ScanSealAdmission::All)
+        );
 
         // A failed peek falls through and resets every run.
         let mut failed = ScanSealSettle::primed(BTreeSet::from([PinnedObjectId(0)]), 5);
-        assert_eq!(failed.observe(None), SettleStep::Start);
+        assert_eq!(
+            failed.observe(None),
+            SettleStep::Start(ScanSealAdmission::All)
+        );
         assert_eq!(failed.longest(), 0);
         assert_eq!(failed.observe(set(&[0])), wait(1, 0, 0));
         assert!(failed.peeked());
@@ -34955,9 +35254,13 @@ mod seal_readiness_tests {
                     |id| {
                         scan.iter()
                             .find(|(at, _)| PinnedObjectId(*at) == id)
-                            .and_then(|(_, name)| (!name.is_empty()).then(|| (*name).to_string()))
+                            .and_then(|(_, name)| {
+                                (!name.is_empty()).then(|| ((*name).to_string(), id))
+                            })
                     },
                 )
+                .into_keys()
+                .collect::<std::collections::BTreeSet<_>>()
             })
             .collect();
         let want: std::collections::BTreeSet<String> = ["opensc", "softhsm", "softokn"]

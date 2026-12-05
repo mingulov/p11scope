@@ -1735,6 +1735,42 @@ fn check_chunk(
         );
         return Ok(());
     };
+    // Relative paths in the head chunk rebind on the move (Self:
+    // another type; self::/super::: another module): refuse, fresh
+    // or replayed. Doc-string mentions never flag (only real paths).
+    let same_file = comp.owner_file == spec.target.file;
+    for item in &head_file.items {
+        if let syn::Item::Struct(chunk) = item
+            && chunk.ident == comp.struct_name.as_str()
+        {
+            for field in chunk.fields.iter() {
+                let (names_self_ty, names_relative_mod) =
+                    crate::shape::relative_path_flags(&field.ty, &field.attrs);
+                let field_line = node_lines(field).0.min(node_lines(field).1);
+                if names_self_ty {
+                    deny(
+                        report,
+                        "relative_type",
+                        field_line,
+                        format!(
+                            "component `{}`: chunk names `Self`, which rebinds on move",
+                            comp.field
+                        ),
+                    );
+                } else if names_relative_mod && !same_file {
+                    deny(
+                        report,
+                        "relative_type",
+                        field_line,
+                        format!(
+                            "component `{}`: chunk names a `self::`/`super::` root, which rebinds outside this file",
+                            comp.field
+                        ),
+                    );
+                }
+            }
+        }
+    }
     match base_chunk {
         Ok(Some((base_top, base_end))) => {
             // Replay: byte-equal chunks (terminators included).
@@ -1863,7 +1899,6 @@ fn check_chunk(
         );
         return Ok(());
     };
-    let same_file = comp.owner_file == spec.target.file;
     let expected_uses = match expected_chunk_uses(
         &base_struct_text,
         head_file,
@@ -2581,4 +2616,35 @@ fn derive_lifts(
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn span_of(text: &str) -> Result<Option<(usize, usize)>, String> {
+        let lex = crate::lex::lex(text);
+        let file: syn::File = syn::parse_str(text).expect("parses");
+        chunk_span(text, &lex, &file, "TraceState", &|line_no| {
+            lex.line_opens_use(text, line_no)
+        })
+    }
+
+    #[test]
+    fn chunk_span_shapes() {
+        // Struct on line 1: no room above is a clean refusal, never
+        // an index panic (usize underflow in the old arithmetic).
+        let text = "pub(super) struct TraceState {\n    pub(super) ta: u32,\n}\n";
+        assert!(span_of(text).is_err());
+        // Missing separating blank refuses cleanly.
+        let text = "use a::B;\npub(super) struct TraceState {\n    pub(super) ta: u32,\n}\n";
+        assert!(span_of(text).is_err());
+        // Canonical fresh chunk locates (top, end).
+        let text = "pub fn helper() -> u32 {\n    7\n}\n\nuse a::B;\n\npub(super) struct TraceState {\n    pub(super) ta: u32,\n}\n";
+        assert_eq!(span_of(text).expect("locates"), Some((4, 9)));
+        // A foreign use above the leading blank refuses distinctly.
+        let text = "pub fn helper() -> u32 {\n    7\n}\n\nuse x::Foreign;\n\nuse a::B;\n\npub(super) struct TraceState {\n    pub(super) ta: u32,\n}\n";
+        let error = span_of(text).expect_err("foreign use");
+        assert!(error.starts_with("foreign use"), "{error}");
+    }
 }

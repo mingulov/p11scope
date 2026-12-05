@@ -270,6 +270,7 @@ RUN = [
     ("test_vng_wrapper_exits.py", []),
     ("test_wide_curation_message.py", []),
     ("test_witness_cli_vng.py", []),
+    ("test_last_green.py", []),
     ("test_workflow_fast_lane.py", []),
     ("test_workflow_fetch_shapes.py", []),
     ("test_workflow_shell_contract.py", []),

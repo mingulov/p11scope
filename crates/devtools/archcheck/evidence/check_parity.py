@@ -25,7 +25,8 @@ under the author's checkout prefix verify on a fresh host.
 
 With `--expected DIR`, the fresh pair is additionally compared
 against the committed `DIR/{old,new}-{api,layers}.json` (exact
-normalized match): class parity plus replay determinism.
+content match modulo each side's own checkout prefix): class
+parity plus replay determinism.
 
 Usage:
     check_parity.py --realtree DIR --old-api OLD --new-api NEW \
@@ -319,15 +320,37 @@ def check_layers(old: dict, new: dict, prefix: str) -> list[str]:
     return []
 
 
-def check_expected(fresh: dict[str, str], expected_dir: str, prefix: str) -> list[str]:
-    """Exact normalized match of fresh outputs vs committed expectations."""
+def own_prefix(doc: dict) -> str:
+    """The checkout prefix one output document embeds: the api
+    `crate` root or the layers `src` directory (empty when the
+    document names neither)."""
+    for key in ("crate", "src"):
+        value = doc.get(key)
+        if isinstance(value, str) and value:
+            return value
+    return ""
+
+
+def canon_self(doc: dict) -> str:
+    """Canonical form normalized against the document's own prefix,
+    so outputs recorded under different checkouts compare by
+    content instead of by checkout path."""
+    prefix = own_prefix(doc)
+    if not prefix:
+        return json.dumps(doc, sort_keys=True, indent=2)
+    return canon(doc, prefix)
+
+
+def check_expected(fresh: dict[str, str], expected_dir: str) -> list[str]:
+    """Exact content match of fresh outputs vs committed
+    expectations, modulo each side's own checkout prefix."""
     problems = []
     for name, fresh_path in sorted(fresh.items()):
         committed = os.path.join(expected_dir, name)
         if not os.path.exists(committed):
             problems.append(f"expected: missing committed {name}")
             continue
-        if canon(load(fresh_path), prefix) != canon(load(committed), prefix):
+        if canon_self(load(fresh_path)) != canon_self(load(committed)):
             problems.append(f"expected: fresh {name} differs from committed")
     if not problems:
         print(f"expected: fresh outputs match {expected_dir}")
@@ -356,7 +379,6 @@ def main(argv: list[str]) -> int:
                 "new-layers.json": args.new_layers,
             },
             args.expected,
-            realtree,
         )
     if problems:
         print("PARITY FAIL:")

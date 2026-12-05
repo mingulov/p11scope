@@ -3,9 +3,10 @@
 """Mechanical extraction of the owned-handoff vocabulary from run.rs.
 
 Finds every `const HANDOFF_<NAME>: &str = "<text>";` in file order
-and prints `NAME<TAB>TEXT` rows. The records test compares these
-against the live ported consts for exact equality (order included:
-a permutation fails). Anything off-grammar refuses with a typed
+(`&'static str` spells the same type and matches too) and prints
+`NAME<TAB>TEXT` rows. The records test compares these against the
+live ported consts for exact equality (order included: a
+permutation fails). Anything off-grammar refuses with a typed
 reason instead of guessing.
 """
 
@@ -15,7 +16,7 @@ import sys
 
 HANDOFF_RE = re.compile(
     r"(?:pub(?:\s*\([^)]*\))?\s+)?const\s+"
-    r"(HANDOFF_[A-Z0-9_]+)\s*:\s*&str\s*=\s*"
+    r"(HANDOFF_[A-Z0-9_]+)\s*:\s*&\s*(?:'static\s+)?str\b\s*=\s*"
     r'"((?:[^"\\\n]|\\.)*)"\s*;',
     re.DOTALL,
 )
@@ -31,7 +32,15 @@ class Refusal(Exception):
 def rust_unescape(raw):
     """Unescape a Rust string body (no raw strings)."""
     out, i = [], 0
-    simple = {"n": "\n", "r": "\r", "t": "\t", "\\": "\\", '"': '"', "0": "\0"}
+    simple = {
+        "n": "\n",
+        "r": "\r",
+        "t": "\t",
+        "\\": "\\",
+        '"': '"',
+        "'": "'",
+        "0": "\0",
+    }
     while i < len(raw):
         char = raw[i]
         if char != "\\":
@@ -76,14 +85,23 @@ def extract(text):
         if name in seen:
             raise Refusal("handoff-duplicate", name)
         seen.add(name)
-        rows.append((name, rust_unescape(raw)))
+        value = rust_unescape(raw)
+        # The NAME<TAB>TEXT framing cannot carry line breaks:
+        # refuse loudly instead of emitting unparseable rows.
+        if "\n" in value or "\r" in value:
+            raise Refusal("handoff-control-char", name)
+        rows.append((name, value))
     # Off-grammar HANDOFF consts must not pass silently: any
     # `const HANDOFF_` the grammar missed is a refusal.
     for match in re.finditer(r"const\s+(HANDOFF_[A-Z0-9_]+)\b", text):
         if match.group(1) not in seen:
-            # Non-&str consts (u64 flags) are out of scope by type.
+            # Non-reference consts (u64 flags) are out of scope by
+            # type; every `&`-typed const the grammar missed is a
+            # refusal (`&String`, `concat!` values, odd spacing...).
+            # `&'static str` spells the same type and matches the
+            # grammar above, so it never reaches this check.
             after = text[match.end() : match.end() + 40]
-            if re.match(r"\s*:\s*&str\b", after):
+            if re.match(r"\s*:\s*&", after):
                 raise Refusal("handoff-off-grammar", match.group(1))
     if not rows:
         raise Refusal("handoff-empty", "no HANDOFF &str consts")

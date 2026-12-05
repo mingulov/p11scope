@@ -2375,9 +2375,11 @@ mod tests {
         );
     }
 
-    /// The handoff extractor's grammar traps: escapes unescape,
-    /// non-`&str` consts are out of scope, duplicates and
-    /// off-grammar values refuse with typed reasons.
+    /// The handoff extractor's grammar traps: escapes unescape
+    /// (including `\'`), `&'static str` extracts, non-reference
+    /// consts are out of scope, and duplicates, off-grammar
+    /// values and framing-breaking control chars refuse with
+    /// typed reasons.
     #[test]
     fn handoff_extractor_pins_grammar_traps() {
         use std::process::Command;
@@ -2435,6 +2437,38 @@ mod tests {
             String::from_utf8_lossy(&output.stderr).contains("handoff-off-grammar"),
             "missing off-grammar refusal"
         );
+        // `&'static str` spells the same type and extracts; `\'`
+        // unescapes like any other simple escape.
+        std::fs::write(
+            dir.join("static.rs"),
+            "const HANDOFF_S_T: &'static str = \"it\\'s\";\n",
+        )
+        .expect("write trap");
+        let output = run("static.rs");
+        assert!(
+            output.status.success(),
+            "static failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(
+            String::from_utf8(output.stdout).expect("UTF-8"),
+            "HANDOFF_S_T\tit's\n"
+        );
+        // Line breaks cannot cross the NAME<TAB>TEXT framing:
+        // both spellings refuse with a typed reason.
+        for (name, spelling) in [("nl.rs", "\\n"), ("cr.rs", "\\r")] {
+            std::fs::write(
+                dir.join(name),
+                format!("const HANDOFF_A_B: &str = \"a{spelling}b\";\n"),
+            )
+            .expect("write trap");
+            let output = run(name);
+            assert_eq!(output.status.code(), Some(2));
+            assert!(
+                String::from_utf8_lossy(&output.stderr).contains("handoff-control-char"),
+                "missing control-char refusal for {name}"
+            );
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 

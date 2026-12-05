@@ -1,24 +1,23 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
-"""Compiler-driven caller inventory for the `records` beside module.
+"""Compiler-driven caller inventory for the records lane.
 
-Method: rename every mirrored old item to a unique probe name, rewrite
-all imports that resolve to it (so broken imports cannot suppress
-use-site errors), keep same-file impl headers resolving, then ask
-rustc. Every error at a line mentioning a mirrored bare ident names a
-caller (rustc resolved it there); method calls are attributed through
-rustc's own E0599 (type, method) pair. Mentions in code rustc never
-checks (platform-off cfg regions, doctests and doc comments, uninvoked
-macro bodies, files unreachable from any compiled target) become typed
-`R` refusal rows. Anything else refuses with a typed reason instead of
-guessing.
+Renames every mirrored item to a probe name, lets rustc report the
+breakage, and attributes each error to its caller. Rust source
+structure (declarations, impls, uses, modules, patterns, cfg
+regions, macro spans) comes from real `syn` parses
+(`src/records/parse_facts.rs`, consumed as JSON facts); the probe
+never scans Rust syntax as text. Anything the parser cannot
+classify is a typed refusal, never a silent drop.
 
-Row format: `path:line:tag:item[:extra]`. `U` marks proven uses,
-`R` marks refused sites with `reason=...` extra.
+Row format (one per line, byte-exact against `callers.tsv`):
+`path:line:U:item` for compiler-resolved callers,
+`path:line:R:item:reason` for typed refusals.
 """
 
 import argparse
 import bisect
+import hashlib
 import json
 import os
 import re
@@ -27,16 +26,17 @@ import subprocess
 import sys
 import tempfile
 
-IDENT = r"[A-Za-z_][A-Za-z0-9_]*"
-
 
 class Refusal(Exception):
-    """Typed refusal: the probe cannot proceed soundly."""
+    """Typed refusal: reason + detail, exit code 2."""
 
     def __init__(self, reason, detail=""):
-        super().__init__(f"REFUSAL {reason} {detail}".rstrip())
+        super().__init__(f"{reason}: {detail}" if detail else reason)
         self.reason = reason
         self.detail = detail
+
+
+IDENT = r"[A-Za-z_][A-Za-z0-9_]*"
 
 
 def probe_name(ident, index):
@@ -47,287 +47,13 @@ def probe_name(ident, index):
 # Use-statement parsing (verbatim from the retired resolver).
 # ---------------------------------------------------------------------------
 
-USE_RE = re.compile(r"(?:pub\b(?:\s*\([^)]*\))?\s*)?(?<!#)\buse\s+([^;]+);")
 
-
-def split_top_commas(text):
-    """Split on commas outside (), [], {} and <>."""
-    parts, current, stack = [], [], []
-    pairs = {")": "(", "]": "[", "}": "{", ">": "<"}
-    for char in text:
-        if char in "(<[{":
-            stack.append(char)
-            current.append(char)
-        elif char in ")>]}":
-            if stack and stack[-1] == pairs[char]:
-                stack.pop()
-            current.append(char)
-        elif char == "," and not stack:
-            parts.append("".join(current))
-            current = []
-        else:
-            current.append(char)
-    parts.append("".join(current))
-    return parts
-
-
-def split_use_group(text):
-    """Parse `a::{b, c as d, e::{f}}` into (prefix_segments, entries)."""
-    text = text.strip()
-    if "{" not in text:
-        segments = [seg.strip() for seg in text.split("::")]
-        if segments and segments[-1] == "*":
-            return segments[:-1], [(segments, None)]
-        if " as " in segments[-1]:
-            name, alias = (part.strip() for part in segments[-1].split(" as "))
-            return [], [(segments[:-1] + [name], alias)]
-        return [], [(segments, None)]
-    head, rest = text.split("{", 1)
-    prefix = [seg.strip() for seg in head.split("::") if seg.strip()]
-    depth, end = 1, None
-    for index, char in enumerate(rest):
-        if char == "{":
-            depth += 1
-        elif char == "}":
-            depth -= 1
-            if depth == 0:
-                end = index
-                break
-    inner = rest[:end] if end is not None else rest
-    entries = []
-    for part in split_top_commas(inner):
-        part = part.strip()
-        if not part:
-            continue
-        if "{" in part:
-            _, nested = split_use_group(part)
-            for segments, alias in nested:
-                entries.append((prefix + segments, alias))
-        elif part == "*":
-            entries.append((prefix + ["*"], None))
-        elif " as " in part:
-            name, alias = (piece.strip() for piece in part.split(" as "))
-            entries.append((prefix + [name], alias))
-        else:
-            entries.append((prefix + part.split("::"), None))
-    return [], entries
-
-
-def parse_use_entries(text):
-    """[(name, segments)] for every `use` item in the text."""
-    entries = []
-    for match in USE_RE.finditer(text):
-        _, items = split_use_group(match.group(1))
-        for segments, alias in items:
-            if segments and segments[-1] == "*":
-                entries.append(("*", segments))
-                continue
-            name = alias or (segments[-1] if segments else "")
-            if name:
-                entries.append((name, segments))
-    return entries
-def match_char_literal(text, i):
-    r"""End offset (exclusive) of a char/byte-char literal at i, or None.
-
-    Shapes: `'c'`, `'\e'` (single-char escape), `'\xNN'`,
-    `'\u{H...}'`. Lifetimes (`'a`, `'static`) never match.
-    """
-    n = len(text)
-    if i >= n or text[i] != "'":
-        return None
-    if i + 1 < n and text[i + 1] not in ("\\", "\n", "'"):
-        if i + 2 < n and text[i + 2] == "'":
-            return i + 3
-        return None
-    if i + 1 < n and text[i + 1] == "\\":
-        if i + 2 >= n:
-            return None
-        esc = text[i + 2]
-        if esc in "nrt\\0'\"":
-            if i + 3 < n and text[i + 3] == "'":
-                return i + 4
-            return None
-        if esc == "x":
-            if (
-                i + 5 < n
-                and all(c in "0123456789abcdefABCDEF" for c in text[i + 3 : i + 5])
-                and text[i + 5] == "'"
-            ):
-                return i + 6
-            return None
-        if esc == "u":
-            if i + 3 >= n or text[i + 3] != "{":
-                return None
-            j = i + 4
-            while j < n and text[j] != "}":
-                if text[j] not in "0123456789abcdefABCDEF_":
-                    return None
-                j += 1
-            if j + 1 < n and text[j] == "}" and text[j + 1] == "'":
-                return j + 2
-            return None
-    return None
-
-
-def blank_noncode(text):
-    """Return (blanked, is_code) where is_code[i] tells whether offset i
-    is real code (not a string, char literal, comment or attribute).
-    From the retired resolver with two fixes: the `b'..'` entry
-    consumes the opening quote, and char recognition covers
-    `\\xNN`/`\\u{...}` escapes (else braces leak into code spans)."""
-    normal, line_comment, block_comment = 0, 1, 2
-    string, byte_string, raw_string = 3, 4, 5
-    char_lit, byte_char = 6, 7
-    state = normal
-    depth = 0
-    hashes = 0
-    out = []
-    code = []
-    i, n = 0, len(text)
-
-    def push(char, is_code):
-        out.append(char if char == "\n" or is_code else " ")
-        code.append(is_code)
-
-    while i < n:
-        char = text[i]
-        nxt = text[i + 1] if i + 1 < n else ""
-        if state == normal:
-            if char == "/" and nxt == "/":
-                push(char, False)
-                push(nxt, False)
-                i += 2
-                state = line_comment
-                continue
-            if char == "/" and nxt == "*":
-                push(char, False)
-                push(nxt, False)
-                i += 2
-                state = block_comment
-                depth = 1
-                continue
-            if char == "b" and nxt == '"':
-                push(char, False)
-                push(nxt, False)
-                i += 2
-                state = byte_string
-                continue
-            if (
-                char == "b"
-                and nxt == "'"
-                and match_char_literal(text, i + 1) is not None
-            ):
-                push(char, False)
-                push(nxt, False)
-                i += 2
-                state = byte_char
-                continue
-            if char == "r" and (nxt == '"' or nxt == "#"):
-                j = i + 1
-                hashes = 0
-                while j < n and text[j] == "#":
-                    hashes += 1
-                    j += 1
-                if j < n and text[j] == '"':
-                    for k in range(i, j + 1):
-                        push(text[k], False)
-                    i = j + 1
-                    state = raw_string
-                    continue
-                push(char, True)
-                i += 1
-                continue
-            if char == '"':
-                push(char, False)
-                i += 1
-                state = string
-                continue
-            if char == "'":
-                # Char literal vs lifetime `'a`: match the full
-                # literal shape `'c'`, `'\e'`, `'\xNN'`, `'\u{...}'`.
-                if match_char_literal(text, i) is not None:
-                    state = char_lit
-                    push(char, False)
-                    i += 1
-                    continue
-                push(char, True)
-                i += 1
-                continue
-            push(char, True)
-            i += 1
-            continue
-        if state == line_comment:
-            if char == "\n":
-                push(char, False)
-                state = normal
-            else:
-                push(char, False)
-            i += 1
-            continue
-        if state == block_comment:
-            if char == "/" and nxt == "*":
-                push(char, False)
-                push(nxt, False)
-                i += 2
-                depth += 1
-                continue
-            if char == "*" and nxt == "/":
-                push(char, False)
-                push(nxt, False)
-                i += 2
-                depth -= 1
-                if depth == 0:
-                    state = normal
-                continue
-            push(char, False)
-            i += 1
-            continue
-        if state in (string, byte_string):
-            if char == "\\" and i + 1 < n:
-                push(char, False)
-                push(text[i + 1], False)
-                i += 2
-                continue
-            push(char, False)
-            i += 1
-            if char == '"':
-                state = normal
-            continue
-        if state == raw_string:
-            if char == '"':
-                j = i + 1
-                count = 0
-                while j < n and text[j] == "#":
-                    count += 1
-                    j += 1
-                if count == hashes:
-                    push(char, False)
-                    for k in range(i + 1, j):
-                        push(text[k], False)
-                    i = j
-                    state = normal
-                    continue
-            push(char, False)
-            i += 1
-            continue
-        if state in (char_lit, byte_char):
-            if char == "\\" and i + 1 < n:
-                push(char, False)
-                push(text[i + 1], False)
-                i += 2
-                continue
-            push(char, False)
-            i += 1
-            if char == "'":
-                state = normal
-            continue
-    return "".join(out), code
-
-
-def line_starts(text):
+def line_starts(data):
+    """Byte offsets where each line starts (bytes or str)."""
+    newline = b"\n" if isinstance(data, bytes) else "\n"
     starts, i = [0], 0
     while True:
-        i = text.find("\n", i)
+        i = data.find(newline, i)
         if i < 0:
             return starts
         starts.append(i + 1)
@@ -338,23 +64,6 @@ def line_of(offsets, pos):
     """1-based line number for offset pos given line-start offsets."""
     return bisect.bisect_right(offsets, pos)
 
-
-def find_matching_brace(text, open_pos):
-    depth, i = 0, open_pos
-    while i < len(text):
-        if text[i] == "{":
-            depth += 1
-        elif text[i] == "}":
-            depth -= 1
-            if depth == 0:
-                return i + 1
-        i += 1
-    return len(text)
-
-
-# ---------------------------------------------------------------------------
-# MIRRORS + markers
-# ---------------------------------------------------------------------------
 
 def parse_mirrors(path):
     """[(old_file, item)] for `live = true` rows, in file order."""
@@ -408,106 +117,38 @@ def parse_markers(path):
     return markers
 
 
-# ---------------------------------------------------------------------------
-# Declaration location (structural; verified, never guessed)
-# ---------------------------------------------------------------------------
+def splice_span(lines, starts, offset, old, new, where):
+    """Splice [offset, offset+len(old)) after verifying it reads old.
 
-def locate_bare_declaration(lines, ident):
-    """(line_number, kind) of the unique declaration of a bare item."""
-    hits = []
-    pattern = re.compile(
-        r"^\s*(?:pub(?:\s*\([^)]*\))?\s+)?(fn|enum|struct|const|static|type|trait)\s+"
-        + re.escape(ident)
-        + r"\b"
+    Byte lines with byte offsets (syn offsets are bytes; `str`
+    indexing would corrupt multibyte files).
+    """
+    old_bytes = old.encode("utf-8") if isinstance(old, str) else old
+    new_bytes = new.encode("utf-8") if isinstance(new, str) else new
+    number = line_of(starts, offset)
+    line_off = starts[number - 1]
+    column = offset - line_off
+    line_text = lines[number - 1]
+    if line_text[column : column + len(old_bytes)] != old_bytes:
+        raise Refusal("probe-splice-mismatch", f"{where}:{number} want {old!r}")
+    lines[number - 1] = (
+        line_text[:column] + new_bytes + line_text[column + len(old_bytes) :]
     )
-    for number, line in enumerate(lines, 1):
-        match = pattern.match(line)
-        if match:
-            hits.append((number, match.group(1)))
-    if len(hits) != 1:
-        raise Refusal(
-            "declaration-ambiguous" if hits else "declaration-missing",
-            f"{ident} has {len(hits)} declaration lines",
-        )
-    return hits[0]
+    return number
 
-
-def impl_blocks_of(text, target):
-    """[(open_brace, close)] of `impl ... Target ...` blocks."""
-    spans = []
-    for match in re.finditer(r"(?:unsafe\s+)?impl\b", text):
-        pos = match.end()
-        depth_angle, head_end = 0, None
-        index = pos
-        while index < len(text) and text[index] != "{":
-            if text[index] == "<":
-                depth_angle += 1
-            elif text[index] == ">":
-                depth_angle -= 1
-            index += 1
-        if index >= len(text):
-            continue
-        head = text[pos:index]
-        head = re.split(r"\bwhere\b", head, maxsplit=1)[0]
-        if re.search(r"\b" + re.escape(target) + r"\b", head):
-            if " for " in f" {head} ":
-                after = head.rsplit(" for ", 1)[-1]
-                if not re.search(r"\b" + re.escape(target) + r"\b", after):
-                    continue
-            spans.append((index, find_matching_brace(text, index)))
-    return spans
-
-
-def locate_method_declaration(text, scope, name):
-    """Line number of `fn name` directly inside `impl Scope`."""
-    hits = []
-    for open_brace, close in impl_blocks_of(text, scope):
-        body = text[open_brace:close]
-        for match in re.finditer(r"\bfn\s+(" + re.escape(name) + r")\b", body):
-            prefix = body[: match.start()]
-            if prefix.count("{") - prefix.count("}") != 1:
-                continue
-            hits.append(text.count("\n", 0, open_brace + match.start()) + 1)
-    if len(hits) != 1:
-        raise Refusal(
-            "declaration-ambiguous" if hits else "declaration-missing",
-            f"{scope}::{name} has {len(hits)} method declarations",
-        )
-    return hits[0]
-
-
-def declaration_visibility(line):
-    """`pub`, `pub(...)`, or `private` from a declaration line."""
-    stripped = line.strip()
-    if stripped.startswith("pub("):
-        return re.match(r"pub\(([^)]*)\)", stripped).group(0)
-    if stripped.startswith("pub "):
-        return "pub"
-    return "private"
-
-
-def replace_first_word(line, old, new):
-    """Replace the first whole-word occurrence; assert one exists."""
-    updated, count = re.subn(r"\b" + re.escape(old) + r"\b", new, line, count=1)
-    if count != 1:
-        raise Refusal("rename-apply-failed", f"{old!r} not on line: {line.strip()[:80]}")
-    return updated
-
-
-# ---------------------------------------------------------------------------
-# Probe tree + impl machinery
-# ---------------------------------------------------------------------------
 
 def atomic_write_lines(path, lines):
-    """Write lines via temp + rename (breaks hardlinks safely).
+    """Write byte lines via temp + rename (breaks hardlinks safely).
 
     Probe trees hardlink the pristine tree for speed; an in-place
     write would corrupt the shared inode (the real worktree).
+    Bytes throughout: text mode would translate newlines and
+    corrupt non-ASCII offsets on multibyte files.
     """
     directory = os.path.dirname(path)
     fd, tmp = tempfile.mkstemp(dir=directory, prefix=".probe-write-")
     try:
-        with os.fdopen(fd, "w") as handle:
+        with os.fdopen(fd, "wb") as handle:
             handle.writelines(lines)
         os.replace(tmp, path)
     except BaseException:
@@ -516,6 +157,14 @@ def atomic_write_lines(path, lines):
         except OSError:
             pass
         raise
+
+
+def link_or_copy(source, target):
+    """Hardlink when possible, copying across devices."""
+    try:
+        os.link(source, target)
+    except OSError:
+        shutil.copy2(source, target)
 
 
 def make_probe_tree(root, work, tag):
@@ -529,12 +178,9 @@ def make_probe_tree(root, work, tag):
         source = os.path.join(root, entry)
         target = os.path.join(probe, entry)
         if os.path.isdir(source) and not os.path.islink(source):
-            shutil.copytree(source, target, copy_function=os.link)
+            shutil.copytree(source, target, copy_function=link_or_copy)
         else:
-            try:
-                os.link(source, target)
-            except OSError:
-                shutil.copy2(source, target)
+            link_or_copy(source, target)
     return probe
 
 
@@ -566,353 +212,6 @@ def walk_rs_files(root):
                 )
     return sorted(files)
 
-
-def split_impl_target(header):
-    """Split an impl header into (trait_part_or_None, target)."""
-    clipped = re.split(r"\bwhere\b", header, maxsplit=1)[0]
-    depth, pos, cut = 0, 0, None
-    while pos < len(clipped):
-        char = clipped[pos]
-        if char == "<":
-            depth += 1
-        elif char == ">":
-            depth -= 1
-        elif depth == 0 and re.match(r"\bfor\b", clipped[pos:]):
-            after = clipped[pos + 3 :]
-            if not after.startswith("<"):
-                cut = pos
-        pos += 1
-    if cut is None:
-        return None, clipped.strip()
-    return clipped[:cut].strip(), clipped[cut + 3 :].strip()
-
-
-def depth_zero_occurrences(text, ident):
-    """Offsets of whole-word `ident` at angle-depth 0."""
-    hits = []
-    depth, pos = 0, 0
-    while pos < len(text):
-        char = text[pos]
-        if char == "<":
-            depth += 1
-        elif char == ">":
-            depth -= 1
-        match = re.match(r"\b" + re.escape(ident) + r"\b", text[pos:])
-        if match and depth == 0:
-            hits.append(pos)
-            pos += len(ident)
-            continue
-        pos += 1
-    return hits
-
-
-def rewrite_target_ident(target, old, new):
-    """Rewrite the Self constructor in an impl target, or None."""
-    hits = depth_zero_occurrences(target, old)
-    if not hits:
-        return None
-    if len(hits) != 1:
-        raise Refusal(
-            "probe-exotic-impl-target", f"target {target[:80]!r} names {old} twice"
-        )
-    at = hits[0]
-    return target[:at] + new + target[at + len(old) :]
-
-
-def iter_impls(text):
-    """(start, close, header, target, header_off) for line-anchored `impl`."""
-    spans = []
-    for match in re.finditer(r"(?:unsafe\s+)?(?:default\s+)?impl\b", text):
-        line_start = text.rfind("\n", 0, match.start()) + 1
-        if text[line_start : match.start()].strip():
-            continue
-        pos = match.end()
-        index = pos
-        while index < len(text) and text[index] != "{":
-            index += 1
-        if index >= len(text):
-            continue
-        header = text[pos:index]
-        _, target = split_impl_target(header)
-        spans.append(
-            (match.start(), find_matching_brace(text, index), header, target, pos)
-        )
-    return spans
-
-
-def rewrite_impl_header_at(lines, text, start, header_off, header, old, new):
-    """Splice the target-constructor rename into a single-line header."""
-    _, target = split_impl_target(header)
-    hits = depth_zero_occurrences(target, old)
-    if len(hits) != 1:
-        raise Refusal(
-            "probe-exotic-impl-target", f"target {target[:80]!r} vs {old}"
-        )
-    header_end = text.index("{", start)
-    if text[start:header_end].count("\n"):
-        raise Refusal(
-            "probe-header-multiline", f"impl {old} header spans lines"
-        )
-    at = header.rfind(target)
-    if at < 0:
-        raise Refusal("probe-header-splice", f"target not in header: {old}")
-    absolute = header_off + at + hits[0]
-    header_line = text.count("\n", 0, start) + 1
-    line_off = sum(len(line) for line in lines[: header_line - 1])
-    column = absolute - line_off
-    line_text = lines[header_line - 1]
-    if line_text[column : column + len(old)] != old:
-        raise Refusal("probe-header-splice", f"splice missed {old}")
-    lines[header_line - 1] = (
-        line_text[:column] + new + line_text[column + len(old) :]
-    )
-    return header_line
-
-
-def inline_mod_spans(text):
-    """[(name, open, close)] for every inline `mod name {`."""
-    spans = []
-    for match in re.finditer(r"\bmod\s+(" + IDENT + r")\s*\{", text):
-        open_brace = match.end() - 1
-        close = find_matching_brace(text, open_brace)
-        spans.append((match.group(1), open_brace, close))
-    spans.sort(key=lambda entry: entry[1])
-    return spans
-
-
-def module_path_at(text, pos, spans=None):
-    """Tuple of enclosing `mod name` spans for offset pos."""
-    if spans is None:
-        spans = inline_mod_spans(text)
-    path = [entry for entry in spans if entry[1] < pos < entry[2]]
-    path.sort(key=lambda entry: entry[1])
-    return tuple(path)
-
-
-def find_local_type_decls(blanked_lines, ident):
-    """[line] of top-shape `enum|struct|union Ident` declarations."""
-    pattern = re.compile(
-        r"^\s*(?:pub(?:\s*\([^)]*\))?\s+)?(enum|struct|union)\s+"
-        + re.escape(ident)
-        + r"\b"
-    )
-    return [
-        number
-        for number, line in enumerate(blanked_lines, 1)
-        if pattern.match(line)
-    ]
-
-
-def macro_def_spans(text):
-    """(name, start_line, end_line) for `macro_rules!` definitions."""
-    spans = []
-    for match in re.finditer(r"macro_rules!\s*(" + IDENT + r")\s*\{", text):
-        open_brace = match.end() - 1
-        close = find_matching_brace(text, open_brace)
-        spans.append(
-            (
-                match.group(1),
-                text.count("\n", 0, match.start()) + 1,
-                text.count("\n", 0, close) + 1,
-            )
-        )
-    return spans
-
-
-def macro_invoked(probe, files, name):
-    """True when `name!` appears in code anywhere in the tree."""
-    pattern = re.compile(r"\b" + re.escape(name) + r"\s*!")
-    for path in files:
-        full = os.path.join(probe, path)
-        try:
-            with open(full) as handle:
-                text = handle.read()
-        except OSError:
-            continue
-        blanked, _ = blank_noncode(text)
-        if pattern.search(blanked):
-            return True
-    return False
-
-
-def apply_item_renames(probe, mirrors, markers, methods_only=False):
-    """Rename mirrored declarations (+ same-file impl headers).
-
-    Returns (applied, kinds): applied is [(old_file, line, item,
-    probe, kind)], kinds maps bare items to declaration kinds.
-    With methods_only, bare items are skipped (run B).
-    """
-    applied = []
-    kinds = {}
-    renamed = {}
-    for index, (old_file, item) in enumerate(mirrors):
-        path = os.path.join(probe, old_file)
-        try:
-            with open(path) as handle:
-                lines = handle.read().splitlines(keepends=True)
-        except OSError:
-            raise Refusal("rename-file-missing", old_file)
-        text = "".join(lines)
-        blanked, _ = blank_noncode(text)
-        blanked_lines = blanked.splitlines(keepends=True)
-        if "::" in item:
-            scope, name = item.rsplit("::", 1)
-            scope_now = renamed.get((old_file, scope), scope)
-            line = locate_method_declaration(blanked, scope_now, name)
-            new = probe_name(name, index)
-            lines[line - 1] = replace_first_word(lines[line - 1], name, new)
-            found = [(line, "method")]
-        else:
-            if methods_only:
-                continue
-            line, kind = locate_bare_declaration(blanked_lines, item)
-            new = probe_name(item, index)
-            lines[line - 1] = replace_first_word(lines[line - 1], item, new)
-            found = [(line, kind)]
-            kinds[item] = kind
-            renamed[(old_file, item)] = new
-            # Refresh: the longer probe name shifted later offsets.
-            text = "".join(lines)
-            blanked, _ = blank_noncode(text)
-            if kind in ("enum", "struct", "union"):
-                while True:
-                    progressed = False
-                    for start, close, header, target, header_off in iter_impls(
-                        blanked
-                    ):
-                        _ = close
-                        if rewrite_target_ident(target, item, new) is None:
-                            continue
-                        # Skip headers already carrying the probe name.
-                        header_line = text.count("\n", 0, start) + 1
-                        if new in lines[header_line - 1]:
-                            continue
-                        rewrite_impl_header_at(
-                            lines, text, start, header_off, header, item, new
-                        )
-                        found.append((header_line, "impl-header"))
-                        progressed = True
-                        break
-                    if not progressed:
-                        break
-                    text = "".join(lines)
-                    blanked, _ = blank_noncode(text)
-        key = (old_file, item)
-        if key not in markers:
-            raise Refusal("marker-missing", f"{old_file} {item}")
-        if markers[key] != found[0][0]:
-            raise Refusal(
-                "marker-drift",
-                f"{item}: marker {old_file}:{markers[key]} vs "
-                f"located {old_file}:{found[0][0]}",
-            )
-        atomic_write_lines(path, lines)
-        applied.append((old_file, found[0][0], item, new, found[0][1]))
-    return applied, kinds
-
-
-def classify_impl_candidates(probe, files, mirrors, kinds, applied):
-    """Verify or rewrite every impl header naming a renamed type.
-
-    Returns [(file, line, item, verdict)] with verdict in
-    {same-file, twin, true-impl}.
-    """
-    probe_of = {
-        item: new for _, _, item, new, _ in applied if "::" not in item
-    }
-    decl_file = {item: file for file, item in mirrors if "::" not in item}
-    verdicts = []
-    for path in files:
-        full = os.path.join(probe, path)
-        try:
-            with open(full) as handle:
-                lines = handle.read().splitlines(keepends=True)
-        except OSError:
-            continue
-        text = "".join(lines)
-        blanked, _ = blank_noncode(text)
-        blanked_lines = blanked.splitlines(keepends=True)
-        macro_spans = macro_def_spans(blanked)
-        starts = line_starts(blanked)
-        decl_cache = {}
-        dirty = False
-        for start, close, header, target, header_off in iter_impls(blanked):
-            _ = (close, header_off)
-            for item, new in probe_of.items():
-                if kinds.get(item) not in ("enum", "struct", "union"):
-                    continue
-                if item not in header:
-                    continue
-                old_hit = rewrite_target_ident(target, item, item) is not None
-                new_hit = depth_zero_occurrences(target, new)
-                if not old_hit and not new_hit:
-                    continue
-                header_line = line_of(starts, start)
-                if path == decl_file[item]:
-                    if not new_hit or old_hit:
-                        raise Refusal(
-                            "probe-header-unrewritten",
-                            f"{path}:{header_line} impl {item}",
-                        )
-                    verdicts.append((path, header_line, item, "same-file"))
-                    continue
-                if new_hit:
-                    raise Refusal(
-                        "probe-name-leak",
-                        f"{path}:{header_line} impl {item}",
-                    )
-                in_macro = None
-                for macro_name, first, last in macro_spans:
-                    if first <= header_line <= last:
-                        in_macro = macro_name
-                        break
-                if in_macro is not None:
-                    if macro_invoked(probe, files, in_macro):
-                        raise Refusal(
-                            "probe-macro-impl-candidate",
-                            f"{path}:{header_line} impl {item}",
-                        )
-                    continue
-                if item not in decl_cache:
-                    decl_cache[item] = find_local_type_decls(
-                        blanked_lines, item
-                    )
-                scope = module_path_at(blanked, start)
-                same_scope = [
-                    number
-                    for number in decl_cache[item]
-                    if module_path_at(
-                        blanked,
-                        sum(len(line) for line in blanked_lines[: number - 1]),
-                    )
-                    == scope
-                ]
-                if len(same_scope) == 1:
-                    verdicts.append((path, header_line, item, "twin"))
-                elif same_scope:
-                    raise Refusal(
-                        "probe-ambiguous-local-decl",
-                        f"{path}:{header_line} impl {item}",
-                    )
-                elif decl_cache[item]:
-                    raise Refusal(
-                        "probe-shadowed-impl-candidate",
-                        f"{path}:{header_line} impl {item}",
-                    )
-                else:
-                    rewrite_impl_header_at(
-                        lines, text, start, header_off, header, item, new
-                    )
-                    dirty = True
-                    verdicts.append((path, header_line, item, "true-impl"))
-        if dirty:
-            atomic_write_lines(full, lines)
-    return verdicts
-
-
-# ---------------------------------------------------------------------------
-# Cargo metadata: roots, features, dep edges
-# ---------------------------------------------------------------------------
 
 def cargo_prefix(p11_lock):
     """Command prefix: p11-lock wrapped when present, else direct."""
@@ -1112,17 +411,363 @@ def rustflags_cfgs(env=None):
     return found
 
 
+def package_prefixes(metadata, root):
+    """[(package, rel_dir)] for host-workspace packages."""
+    prefixes = []
+    for package in metadata.get("packages", []):
+        manifest = package.get("manifest_path", "")
+        try:
+            rel = os.path.relpath(os.path.dirname(manifest), root)
+        except ValueError:
+            continue
+        prefixes.append((package["name"], "" if rel == "." else rel))
+    prefixes.sort(key=lambda entry: -len(entry[1]))
+    return prefixes
+
+
+def package_of(path, prefixes):
+    """Package owning a repo-relative path (longest prefix wins)."""
+    for package, prefix in prefixes:
+        if not prefix or path == prefix or path.startswith(prefix + os.sep):
+            return package
+    return None
+
+
+# ---------------------------------------------------------------------------
+# Parse facts (syn JSON from records::parse_facts)
+# ---------------------------------------------------------------------------
+
+FACTS_SCHEMA = "p11scope-parse-facts/1"
+
+DUMP_TEST = "records::parse_facts::dump_tree_facts"
+
+
+def dump_facts(root, files, mirrors, cargo, work):
+    """Facts JSON for a tree via the dump test (framed stdout).
+
+    The dump often runs on a build host whose files stay remote,
+    so the bytes travel back through the pipe, never the
+    filesystem. Refuses loudly when the frame is missing.
+    """
+    bare = sorted(item for _, item in mirrors if "::" not in item)
+    methods = sorted(
+        f"{item.rsplit('::', 1)[-1]}={item}"
+        for _, item in mirrors
+        if "::" in item
+    )
+    list_path = os.path.join(work, "facts-files.nul")
+    with open(list_path, "wb") as handle:
+        for path in files:
+            handle.write(path.encode("utf-8") + b"\0")
+    env = dict(os.environ)
+    env["P11_FACTS_ROOT"] = root
+    env["P11_FACTS_FILES"] = list_path
+    env["P11_FACTS_BARE"] = ",".join(bare)
+    env["P11_FACTS_METHODS"] = ",".join(methods)
+    out = subprocess.run(
+        cargo
+        + [
+            "test", "--locked", "-p", "p11scope", "--lib",
+            "-q", DUMP_TEST, "--", "--exact", "--nocapture",
+        ],
+        cwd=root,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        check=False,
+        text=True,
+        env=env,
+    )
+    if out.returncode != 0:
+        raise Refusal("probe-facts-dump-failed", out.stderr.strip()[-400:])
+    frames = []
+    inside = None
+    for line in out.stdout.splitlines():
+        if line == "P11_FACTS_BEGIN":
+            inside = []
+        elif line == "P11_FACTS_END":
+            if inside is None:
+                raise Refusal("probe-facts-dump-failed", "stray frame end")
+            frames.append("\n".join(inside))
+            inside = None
+        elif inside is not None:
+            inside.append(line)
+    if len(frames) != 1:
+        raise Refusal(
+            "probe-facts-dump-failed", f"want 1 frame, got {len(frames)}"
+        )
+    try:
+        return json.loads(frames[0])
+    except json.JSONDecodeError as error:
+        raise Refusal("probe-facts-parse", str(error))
+
+
+def load_facts(payload, files, mirrors):
+    """Validated {path: facts}; refuses schema/input drift."""
+    if not isinstance(payload, dict) or payload.get("schema") != FACTS_SCHEMA:
+        raise Refusal("probe-facts-schema", str(payload.get("schema"))[:60])
+    want_bare = sorted(item for _, item in mirrors if "::" not in item)
+    want_methods = sorted(
+        [
+            {"ident": item.rsplit("::", 1)[-1], "item": item}
+            for _, item in mirrors
+            if "::" in item
+        ],
+        key=lambda row: row["ident"],
+    )
+    if payload.get("mirrored_bare") != want_bare:
+        raise Refusal("probe-facts-mirrors", "bare set drifted")
+    got_methods = sorted(
+        payload.get("mirrored_methods", []), key=lambda row: row["ident"]
+    )
+    if got_methods != want_methods:
+        raise Refusal("probe-facts-mirrors", "method set drifted")
+    got = payload.get("files", {})
+    missing = [path for path in files if path not in got]
+    if missing:
+        raise Refusal("probe-facts-incomplete", missing[0][:100])
+    extra = [path for path in got if path not in set(files)]
+    if extra:
+        raise Refusal("probe-facts-unexpected", extra[0][:100])
+    for path in files:
+        entry = got[path]
+        if entry.get("read_error"):
+            raise Refusal(
+                "probe-facts-read-error",
+                f"{path}: {entry.get('parse_error', '')[:100]}",
+            )
+    return got
+
+
+# Reasons that always refuse (meaningful shapes, never silent).
+UNCLASSIFIED_REFUSALS = {
+    "concat-idents-call": "probe-concat-idents",
+    "doc-include-unresolved": "probe-doc-include",
+    "raw-attr-name": "probe-raw-attr",
+    "attr-payload-unreadable": "probe-attr-payload-unreadable",
+    "region-unverifiable": "probe-region-unverifiable",
+    "verbatim-item": "probe-verbatim-item",
+    "attr-unprocessed": "probe-attr-unprocessed",
+    "attr-double-processed": "probe-attr-double-processed",
+    "matches-attr-present": "probe-matches-attr",
+}
+
+
+def check_unclassified(facts, strict=True):
+    """Refuse on unclassifiable sites (audit reasons stay data)."""
+    for path in sorted(facts):
+        for row in facts[path].get("unclassified", []):
+            reason = row.get("reason", "")
+            code = UNCLASSIFIED_REFUSALS.get(reason)
+            if code is None:
+                continue
+            if reason == "concat-idents-call" and not strict:
+                continue
+            raise Refusal(
+                code, f"{path}:{row.get('line')}: {row.get('detail', '')[:100]}"
+            )
+
+
+def check_cfg_audits(facts):
+    """Every cfg/path attr seen must attach (or refuse loudly)."""
+    for path in sorted(facts):
+        entry = facts[path]
+        regions = entry.get("cfg_regions", [])
+        seen = entry.get("cfg_seen", [])
+        for row in seen:
+            if row.get("form") != "cfg":
+                continue
+            if not any(
+                region.get("predicate") == row.get("predicate")
+                and region.get("start_line") == row.get("line")
+                for region in regions
+            ):
+                raise Refusal(
+                    "probe-cfg-unattached",
+                    f"{path}:{row.get('line')}: {row.get('predicate', '')[:60]}",
+                )
+        attrs = entry.get("cfg_attrs", [])
+        for row in seen:
+            if row.get("form") != "cfg_attr":
+                continue
+            if not any(
+                attr.get("predicate") == row.get("predicate")
+                and attr.get("line") == row.get("line")
+                for attr in attrs
+            ):
+                raise Refusal(
+                    "probe-cfg-attr-unattached", f"{path}:{row.get('line')}"
+                )
+        for row in attrs:
+            inner = (row.get("inner") or "").strip()
+            head = re.split(r"\s*\(", inner, maxsplit=1)[0]
+            if head in ("path", "cfg"):
+                raise Refusal(
+                    "probe-cfg-attr-path",
+                    f"{path}:{row.get('line')}: {inner[:60]}",
+                )
+            if not inner:
+                raise Refusal(
+                    "probe-cfg-attr-unreadable", f"{path}:{row.get('line')}"
+                )
+        mods = sorted(mod.get("line", 0) for mod in entry.get("mods", []))
+        for row in entry.get("path_attrs", []):
+            below = [line for line in mods if line > row.get("line", 0)]
+            if not below:
+                raise Refusal(
+                    "probe-path-orphan",
+                    f"{path}:{row.get('line')}: {row.get('value', '')[:60]}",
+                )
+
+
+def text_sha(data):
+    """First 16 hex chars of a source sha256 (matches the dump)."""
+    if isinstance(data, str):
+        data = data.encode("utf-8")
+    return hashlib.sha256(data).hexdigest()[:16]
+
+
+def read_root_text(root, facts, path):
+    """Root file bytes, verified against the facts skew guard."""
+    full = os.path.join(root, path)
+    with open(full, "rb") as handle:
+        data = handle.read()
+    if text_sha(data) != facts[path].get("text_sha"):
+        raise Refusal("probe-facts-skew", f"{path} changed mid-run")
+    return data
+
+
+# ---------------------------------------------------------------------------
+# cfg predicates: real grammar, dual test polarity
+# ---------------------------------------------------------------------------
+
+
+def tokenize_cfg(text):
+    """[(kind, value)] for a cfg predicate (strict, loud)."""
+    tokens = []
+    pos = 0
+    while pos < len(text):
+        char = text[pos]
+        if char.isspace():
+            pos += 1
+        elif char in "(),=":
+            tokens.append((char, char))
+            pos += 1
+        elif char == '"':
+            out = ["\""]
+            pos += 1
+            while pos < len(text):
+                if text[pos] == "\\" and pos + 1 < len(text):
+                    out.append(text[pos : pos + 2])
+                    pos += 2
+                elif text[pos] == '"':
+                    out.append('"')
+                    pos += 1
+                    break
+                else:
+                    out.append(text[pos])
+                    pos += 1
+            else:
+                raise Refusal("probe-bad-cfg", text[:80])
+            tokens.append(("str", "".join(out)))
+        elif char.isalpha() or char == "_":
+            end = pos + 1
+            while end < len(text) and (
+                text[end].isalnum() or text[end] == "_"
+            ):
+                end += 1
+            tokens.append(("ident", text[pos:end]))
+            pos = end
+        else:
+            raise Refusal("probe-bad-cfg", text[:80])
+    return tokens
+
+
+def unescape_cfg_str(quoted):
+    """Value of a "..." cfg literal (standard escapes)."""
+    body = quoted[1:-1]
+    out = []
+    pos = 0
+    while pos < len(body):
+        if body[pos] != "\\":
+            out.append(body[pos])
+            pos += 1
+            continue
+        nxt = body[pos + 1 : pos + 2]
+        simple = {"n": "\n", "r": "\r", "t": "\t", "\\": "\\", '"': '"', "0": "\0", "'": "'"}
+        if nxt in simple:
+            out.append(simple[nxt])
+            pos += 2
+        elif nxt == "x" and re.match(r"[0-9a-fA-F]{2}", body[pos + 2 : pos + 4]):
+            out.append(chr(int(body[pos + 2 : pos + 4], 16)))
+            pos += 4
+        elif nxt == "u" and body[pos + 2 : pos + 3] == "{":
+            end = body.find("}", pos + 3)
+            digits = body[pos + 3 : end] if end >= 0 else ""
+            if not digits or not re.match(r"[0-9a-fA-F]{1,6}$", digits):
+                raise Refusal("probe-bad-cfg", quoted[:80])
+            out.append(chr(int(digits, 16)))
+            pos = end + 1
+        else:
+            raise Refusal("probe-bad-cfg", quoted[:80])
+    return "".join(out)
+
+
+def parse_cfg_predicate(text):
+    """Nested (combinator, [parts]) / (atom, key, value) form."""
+    tokens = tokenize_cfg(text)
+    node, pos = _parse_cfg_predicate(tokens, 0, text)
+    if pos != len(tokens):
+        raise Refusal("probe-bad-cfg", text[:80])
+    return node
+
+
+def _parse_cfg_predicate(tokens, pos, text):
+    if pos >= len(tokens) or tokens[pos][0] != "ident":
+        raise Refusal("probe-bad-cfg", text[:80])
+    name = tokens[pos][1]
+    pos += 1
+    if name in ("all", "any", "not"):
+        if pos >= len(tokens) or tokens[pos][0] != "(":
+            raise Refusal("probe-bad-cfg", text[:80])
+        pos += 1
+        parts = []
+        if pos < len(tokens) and tokens[pos][0] == ")":
+            pos += 1
+        else:
+            while True:
+                part, pos = _parse_cfg_predicate(tokens, pos, text)
+                parts.append(part)
+                if pos < len(tokens) and tokens[pos][0] == ",":
+                    pos += 1
+                    continue
+                if pos < len(tokens) and tokens[pos][0] == ")":
+                    pos += 1
+                    break
+                raise Refusal("probe-bad-cfg", text[:80])
+        if name == "not" and len(parts) != 1:
+            raise Refusal("probe-bad-cfg", text[:80])
+        return (name, parts), pos
+    if pos < len(tokens) and tokens[pos][0] == "=":
+        if pos + 1 >= len(tokens) or tokens[pos + 1][0] != "str":
+            raise Refusal("probe-bad-cfg", text[:80])
+        value = unescape_cfg_str(tokens[pos + 1][1])
+        return ("atom", name, value), pos + 2
+    return ("atom", name, None), pos
+
+
 class CfgAtoms:
     """Evaluates cfg predicates per checked config and package.
 
     configs is [{package: {features}}], one entry per checked
-    cargo config. A predicate is off only when false under EVERY
-    config (evaluated concretely per config, so `not(feature)`
-    works); on when true under ANY; otherwise unknown (refuses
-    when a mirrored ident is mentioned). Target atoms follow the
-    check host, custom atoms follow the build-script outputs +
-    RUSTFLAGS. Features are per-package: a feature name set only
-    exists where its package defines it.
+    cargo config. `test` is tri-state per target: every predicate
+    is evaluated under both test=True (test targets) and
+    test=False (the lib target), since `--all-targets` builds
+    both. A predicate is off only when false under EVERY
+    (config, test) pair; on when true under ANY; otherwise
+    unknown (refuses when a mirrored ident is mentioned). Target
+    atoms follow the check host, custom atoms follow the
+    build-script outputs + RUSTFLAGS. Features are per-package: a
+    feature name set only exists where its package defines it.
     """
 
     def __init__(self, arch, os_name, env, configs, customs):
@@ -1136,10 +781,11 @@ class CfgAtoms:
             raise Refusal("probe-no-configs", "empty config list")
         self.configs = configs
         self.customs = set(customs)
+        self.parsed = {}
 
-    def atom_in(self, key, value, features):
+    def atom_in(self, key, value, features, test):
         if key == "test":
-            return True
+            return test
         if key == "debug_assertions":
             return True
         if key == "unix":
@@ -1180,44 +826,37 @@ class CfgAtoms:
             return True
         return None
 
-    def evaluate_in(self, predicate, features):
-        """True/False/None under one config's feature set."""
-        predicate = predicate.strip()
-        for combinator in ("all", "any", "not"):
-            prefix = combinator + "("
-            if predicate.startswith(prefix) and predicate.endswith(")"):
-                inner = predicate[len(prefix) : -1]
-                parts = split_top_commas(inner)
-                values = [self.evaluate_in(part, features) for part in parts]
-                if combinator == "all":
-                    if False in values:
-                        return False
-                    if None in values:
-                        return None
-                    return True
-                if combinator == "any":
-                    if True in values:
-                        return True
-                    if None in values:
-                        return None
-                    return False
-                if len(values) != 1:
-                    raise Refusal("probe-bad-cfg", predicate[:80])
-                if values[0] is None:
-                    return None
-                return not values[0]
-        match = re.match(
-            r"([A-Za-z_][A-Za-z0-9_]*)\s*(?:=\s*\"([^\"]*)\")?$", predicate
-        )
-        if not match:
-            raise Refusal("probe-bad-cfg", predicate[:80])
-        return self.atom_in(match.group(1), match.group(2), features)
+    def evaluate_in(self, node, features, test):
+        """True/False/None for a parsed node under one polarity."""
+        if node[0] == "atom":
+            return self.atom_in(node[1], node[2], features, test)
+        combinator, parts = node
+        values = [self.evaluate_in(part, features, test) for part in parts]
+        if combinator == "all":
+            if False in values:
+                return False
+            if None in values:
+                return None
+            return True
+        if combinator == "any":
+            if True in values:
+                return True
+            if None in values:
+                return None
+            return False
+        if values[0] is None:
+            return None
+        return not values[0]
 
     def evaluate(self, predicate, package):
-        """True/False/None across all checked configs."""
+        """True/False/None across configs and test polarities."""
+        if predicate not in self.parsed:
+            self.parsed[predicate] = parse_cfg_predicate(predicate)
+        node = self.parsed[predicate]
         values = [
-            self.evaluate_in(predicate, config.get(package, set()))
+            self.evaluate_in(node, config.get(package, set()), test)
             for config in self.configs
+            for test in (True, False)
         ]
         if all(value is False for value in values):
             return False
@@ -1226,371 +865,51 @@ class CfgAtoms:
         return None
 
 
-def package_prefixes(metadata, root):
-    """[(package, rel_dir)] for host-workspace packages."""
-    prefixes = []
-    for package in metadata.get("packages", []):
-        manifest = package.get("manifest_path", "")
-        try:
-            rel = os.path.relpath(os.path.dirname(manifest), root)
-        except ValueError:
-            continue
-        prefixes.append((package["name"], "" if rel == "." else rel))
-    prefixes.sort(key=lambda entry: -len(entry[1]))
-    return prefixes
-
-
-def package_of(path, prefixes):
-    """Package owning a repo-relative path (longest prefix wins)."""
-    for package, prefix in prefixes:
-        if not prefix or path == prefix or path.startswith(prefix + os.sep):
-            return package
-    return None
-
-
-def cfg_attr_spans(blanked):
-    """[(predicate, attr_start, attr_end)] for `#[cfg(...)]` attrs.
-
-    Balanced matching over blanked text (multi-line safe). Reads
-    predicates from the blanked text: string contents are spaces
-    there, so callers must re-read values from the original.
-    """
-    spans = []
-    for match in re.finditer(r"#\[\s*cfg\s*\(", blanked):
-        depth, pos = 1, match.end()
-        while pos < len(blanked) and depth:
-            if blanked[pos] == "(":
-                depth += 1
-            elif blanked[pos] == ")":
-                depth -= 1
-            pos += 1
-        if depth:
-            continue
-        close = blanked.find("]", pos)
-        if close < 0:
-            continue
-        spans.append((match.end(), pos - 1, close + 1))
-    return spans
-
-
-def cfg_predicate_text(text, start, end):
-    """The predicate source between the parens (original text)."""
-    return text[start:end]
-
-
-def attach_item_span(blanked, starts, attr_end):
-    """(start_line, end_line) of the item following an attribute.
-
-    Skips sibling attributes, doc comments and visibility, then
-    brace-matches block items or takes the single following line.
-    """
-    pos = attr_end
-    while True:
-        while pos < len(blanked) and blanked[pos] in " \t\n\r":
-            pos += 1
-        if blanked.startswith("#[", pos):
-            depth, pos = 0, pos + 1
-            while pos < len(blanked):
-                if blanked[pos] == "[":
-                    depth += 1
-                elif blanked[pos] == "]":
-                    depth -= 1
-                    if depth == 0:
-                        pos += 1
-                        break
-                pos += 1
-            continue
-        if blanked.startswith("//", pos):
-            end = blanked.find("\n", pos)
-            pos = len(blanked) if end < 0 else end + 1
-            continue
-        break
-    item = re.match(
-        r"(?:pub(?:\s*\([^)]*\))?\s+)?(?:unsafe\s+)?(?:async\s+)?"
-        r"(fn|struct|enum|union|trait|impl|mod|const|static|type|use|extern)\b",
-        blanked[pos:],
-    )
-    start_line = line_of(starts, pos)
-    if not item:
-        return start_line, start_line
-    rest = blanked[pos:]
-    brace = rest.find("{", item.end())
-    semi = rest.find(";", item.end())
-    if brace >= 0 and (semi < 0 or brace < semi):
-        close = find_matching_brace(blanked, pos + brace)
-        return start_line, line_of(starts, close - 1)
-    if semi >= 0:
-        return start_line, line_of(starts, pos + semi)
-    return start_line, start_line
-
-
-def iter_cfg_regions(text, atoms, package, idents):
-    """[(predicate, start, end)] for off cfg regions.
-
-    Refuses unknown predicates that mention a mirrored ident.
-    """
-    blanked, _ = blank_noncode(text)
-    lines = text.splitlines()
-    starts = line_starts(blanked)
-    regions = []
-    for pred_start, pred_end, attr_end in cfg_attr_spans(blanked):
-        predicate = cfg_predicate_text(text, pred_start, pred_end)
-        value = atoms.evaluate(predicate, package)
-        start, end = attach_item_span(blanked, starts, attr_end)
-        if value is False:
-            regions.append((predicate.strip(), start, end))
-        elif value is None:
-            for number in range(start, end + 1):
-                if number - 1 >= len(lines):
-                    continue
-                for ident in idents:
-                    if re.search(r"\b" + re.escape(ident) + r"\b", lines[number - 1]):
-                        raise Refusal(
-                            "probe-unknown-cfg",
-                            f"{predicate.strip()[:60]} mentions {ident}",
-                        )
-    return regions
-
-
-def doctest_spans(text):
-    """Line ranges inside fenced doctest blocks (incl. `/// ```)."""
-    spans, fence_start = [], None
-    for number, line in enumerate(text.splitlines(), 1):
-        stripped = line.strip()
-        for prefix in ("///", "//!", "*"):
-            if stripped.startswith(prefix):
-                stripped = stripped[len(prefix):].strip()
-                break
-        if stripped.startswith("```"):
-            if fence_start is None:
-                fence_start = number + 1
-            else:
-                spans.append((fence_start, number - 1))
-                fence_start = None
-    return spans
-
-
-def doc_mention_lines(text, idents):
-    """{line: [ident]} for intra-doc LINK mentions (`[Item]`).
-
-    Plain prose words are not links: they neither compile nor
-    break at the switch, so only bracketed links are listed.
-    """
-    mentions = {}
-    in_block = False
-    for number, line in enumerate(text.splitlines(), 1):
-        stripped = line.strip()
-        if stripped.startswith("/**"):
-            in_block = True
-        doc = in_block or stripped.startswith("///") or stripped.startswith("//!")
-        if stripped.startswith("/*!"):
-            doc = True
-            in_block = True
-        if "*/" in stripped:
-            in_block = False
-        if not doc:
-            continue
-        links = " ".join(re.findall(r"\[[^\]]*\]", line))
-        if not links:
-            continue
-        for ident in idents:
-            if re.search(r"\b" + re.escape(ident) + r"\b", links):
-                mentions.setdefault(number, []).append(ident)
-    return mentions
-
-
-def scan_refusals(root, files, idents, atoms, prefixes):
-    """Typed refusal rows for mentions in code rustc never checks."""
-    rows = []
-    invocations = {}
-    bodies = {}
-    for path in files:
-        try:
-            with open(os.path.join(root, path)) as handle:
-                text = handle.read()
-        except OSError:
-            continue
-        bodies[path] = text
-        blanked, _ = blank_noncode(text)
-        for match in re.finditer(r"\b(" + IDENT + r")!", blanked):
-            invocations.setdefault(match.group(1), []).append(
-                (path, match.start())
-            )
-    for path, text in bodies.items():
-        lines = text.splitlines()
-        blanked, _ = blank_noncode(text)
-        blanked_lines = blanked.splitlines()
-        doctests = doctest_spans(text)
-        package = package_of(path, prefixes)
-        regions = [
-            (start, end, f"cfg-off:{cfg}")
-            for cfg, start, end in iter_cfg_regions(text, atoms, package, idents)
-        ]
-        regions += [(start, end, "doctest") for start, end in doctests]
-        for name, start, end in macro_def_spans(blanked):
-            base = sum(len(line) + 1 for line in lines[: start - 1])
-            close = sum(len(line) + 1 for line in lines[:end])
-            if not any(
-                caller != path or not (base <= pos < close)
-                for caller, pos in invocations.get(name, [])
-            ):
-                regions.append((start, end, f"macro-unexpanded:{name}"))
-        if regions:
-            doctest_lines = {
-                number
-                for start, end in doctests
-                for number in range(start, end + 1)
-            }
-            for start, end, reason in regions:
-                for number in range(start, end + 1):
-                    if number - 1 >= len(lines):
-                        continue
-                    # Doctest fences hold real code (comment text
-                    # included: fences live inside comments);
-                    # elsewhere only code words count.
-                    if number in doctest_lines:
-                        haystack = lines[number - 1]
-                    else:
-                        haystack = blanked_lines[number - 1]
-                    for ident in sorted(
-                        {
-                            found
-                            for found in idents
-                            if re.search(
-                                r"\b" + re.escape(found) + r"\b", haystack
-                            )
-                        }
-                    ):
-                        rows.append((path, number, "R", ident, reason))
-        for number, found in doc_mention_lines(text, idents).items():
-            if any(start <= number <= end for start, end in doctests):
-                continue
-            for ident in sorted(set(found)):
-                rows.append((path, number, "R", ident, "doc-mention"))
-    return rows
+ARCH_WIDTH = {
+    "x86_64": "64",
+    "aarch64": "64",
+    "x86": "32",
+    "arm": "32",
+    "aarch32": "32",
+    "riscv64": "64",
+    "riscv32": "32",
+    "powerpc64": "64",
+    "s390x": "64",
+    "mips64": "64",
+    "sparc64": "64",
+}
 
 
 # ---------------------------------------------------------------------------
-# Module graph: reachability + import resolution inputs
+# Module graph on facts: reachability + resolution inputs
 # ---------------------------------------------------------------------------
-
-MOD_DECL_RE = re.compile(r"mod\s+(" + IDENT + r")\s*(;|\{)")
-INCLUDE_RE = re.compile(r"include!\s*\(\s*\"([^\"]+)\"\s*\)")
-
-
-def preceding_attrs(blanked, pos):
-    """[(start, end)] of sibling attributes above pos (nearest last)."""
-    attrs = []
-    cursor = pos
-    while True:
-        while cursor > 0 and blanked[cursor - 1] in " \t\n\r":
-            cursor -= 1
-        match = re.search(
-            r"(pub\s*\([^)]*\)|pub|unsafe|async)\s*$", blanked[:cursor]
-        )
-        if match:
-            cursor -= len(match.group(0))
-            while cursor > 0 and blanked[cursor - 1] in " \t\n\r":
-                cursor -= 1
-        if cursor == 0 or blanked[cursor - 1] != "]":
-            return attrs
-        depth, end = 0, cursor
-        cursor -= 1
-        while cursor >= 0:
-            if blanked[cursor] == "]":
-                depth += 1
-            elif blanked[cursor] == "[":
-                depth -= 1
-                if depth == 0 and blanked[cursor - 1] == "#":
-                    break
-            cursor -= 1
-        if cursor < 1:
-            return attrs
-        attrs.append((cursor - 1, end))
-        cursor -= 1
-
-
-def preceding_cfgs(blanked, original, pos):
-    """[predicate] attached to the item at pos (conjunction).
-
-    Reads offsets from the blanked text, values from the original
-    (blanking erases string contents).
-    """
-    predicates = []
-    for start, end in preceding_attrs(blanked, pos):
-        attr = blanked[start:end]
-        cfg = re.match(r"#\[\s*cfg\s*\((.*)\)\s*\]$", attr, re.DOTALL)
-        if cfg:
-            inner_start = start + cfg.start(1)
-            inner_end = start + cfg.end(1)
-            predicates.append(original[inner_start:inner_end])
-    return predicates
-
-
-def preceding_path_attr(text, blanked, pos):
-    """The #[path] value attached to the item at pos, or None.
-
-    Verbatim from the retired resolver: navigates on the blanked
-    text but reads the value from the original, since blanking
-    erases string contents.
-    """
-    cursor = pos
-    while True:
-        while cursor > 0 and blanked[cursor - 1] in " \t\n\r":
-            cursor -= 1
-        vis = re.search(r"(pub\s*\([^)]*\)|pub)\s*$", blanked[:cursor])
-        if vis:
-            cursor -= len(vis.group(0))
-            while cursor > 0 and blanked[cursor - 1] in " \t\n\r":
-                cursor -= 1
-        if cursor == 0 or blanked[cursor - 1] != "]":
-            return None
-        depth, end = 0, cursor
-        cursor -= 1
-        while cursor >= 0:
-            if blanked[cursor] == "]":
-                depth += 1
-            elif blanked[cursor] == "[":
-                depth -= 1
-                if depth == 0 and blanked[cursor - 1] == "#":
-                    break
-            cursor -= 1
-        if cursor < 1:
-            return None
-        attr = text[cursor - 1 : end]
-        match = re.match(r'#\[\s*path\s*=\s*"([^"]+)"\s*\]', attr)
-        if match:
-            return match.group(1)
-        cursor -= 1
 
 
 class ModuleGraph:
     """File -> [(crate, module path)] for reachable files.
 
     Roots come from cargo metadata (every compiled target). Edges
-    follow `mod foo;` (sibling files or `#[path]`), and
-    `include!("lit")` (tracked files only); inline `mod foo {}`
-    scopes resolve per position. Edges behind all-configs-off cfgs
-    are pruned. Files map to several (crate, path) pairs when
+    follow `mod` facts (sibling files or `#[path]`) and literal
+    `include!` facts (tracked files only); inline scopes resolve
+    per position from scope facts. Edges behind all-configs-off
+    cfgs are pruned. Files map to several (crate, path) pairs when
     shared (notably tests/support/).
     """
 
-    def __init__(self, root, files, roots, atoms, prefixes=()):
+    def __init__(self, root, files, facts, roots, atoms, prefixes=()):
         self.root = root
         self.present = set(files)
+        self.facts = facts
         self.atoms = atoms
         self.prefixes = list(prefixes)
         self.modmap = {}
         self.includes = {}
-        texts = {}
+        self.texts = {}
+        self.starts = {}
         for path in files:
-            try:
-                with open(os.path.join(root, path)) as handle:
-                    texts[path] = handle.read()
-            except OSError:
-                continue
-        self.texts = texts
-        self.blank_cache = {}
+            text = read_root_text(root, facts, path)
+            self.texts[path] = text
+            self.starts[path] = line_starts(text)
         self.root_files = {rel for _, _, rel in roots}
         for crate, _kind, rel in roots:
             if rel in self.present:
@@ -1599,11 +918,7 @@ class ModuleGraph:
         for path, entries in self.modmap.items():
             for crate, prefix in entries:
                 self.index.setdefault((crate, tuple(prefix)), path)
-
-    def blanked(self, path):
-        if path not in self.blank_cache:
-            self.blank_cache[path] = blank_noncode(self.texts[path])[0]
-        return self.blank_cache[path]
+        self._resolve_cache = {}
 
     def sibling(self, mod_file, scope, name):
         directory = os.path.dirname(mod_file)
@@ -1652,71 +967,56 @@ class ModuleGraph:
         # re-walks them (shared files, e.g. tests/support/).
         if not self.add_mapping(mod_file, crate, prefix):
             return
-        if mod_file not in self.texts:
+        if mod_file not in self.facts:
             return
-        blanked = self.blanked(mod_file)
-        original = self.texts[mod_file]
-        spans = inline_mod_spans(blanked)
-        for match in MOD_DECL_RE.finditer(blanked):
-            child, kind = match.groups()
-            if kind != ";":
+        entry = self.facts[mod_file]
+        if not entry.get("parsed"):
+            return
+        for mod in entry.get("mods", []):
+            if mod.get("inline"):
                 continue
-            predicates = preceding_cfgs(blanked, original, match.start())
             if not self.edge_on(
-                predicates, package_of(mod_file, self.prefixes)
+                mod.get("direct_cfgs", []), package_of(mod_file, self.prefixes)
             ):
                 continue
-            scope = [
-                name
-                for name, _, _ in module_path_at(blanked, match.start(), spans)
-            ]
-            path_attr = preceding_path_attr(original, blanked, match.start())
+            scope = self.inline_scope_at(mod_file, mod.get("line", 0))
+            path_attr = mod.get("path_attr")
             if path_attr:
                 target = os.path.normpath(
                     os.path.join(os.path.dirname(mod_file), path_attr)
                 )
-                if target in self.present:
-                    self.walk(crate, target, prefix + scope + [child])
+                if target not in self.present:
+                    raise Refusal(
+                        "probe-path-missing",
+                        f"{mod_file}:{mod.get('line')}: {path_attr[:60]}",
+                    )
+                self.walk(crate, target, prefix + scope + [mod["name"]])
                 continue
-            target = self.sibling(mod_file, scope, child)
+            target = self.sibling(mod_file, scope, mod["name"])
             if target:
-                self.walk(crate, target, prefix + scope + [child])
-        for match in re.finditer(r"include!\s*\(", blanked):
-            depth, pos = 1, match.end()
-            while pos < len(blanked) and depth:
-                if blanked[pos] == "(":
-                    depth += 1
-                elif blanked[pos] == ")":
-                    depth -= 1
-                pos += 1
-            if depth:
-                continue
-            arg = original[match.end() : pos - 1].strip()
-            literal = re.match(r'"([^"]+)"$', arg)
-            if literal is None:
-                # Generated (concat!/env!) or dynamic: not a
-                # tracked file edge. Errors there refuse loudly.
-                continue
+                self.walk(crate, target, prefix + scope + [mod["name"]])
+        for include in entry.get("includes", []):
             target = os.path.normpath(
-                os.path.join(os.path.dirname(mod_file), literal.group(1))
+                os.path.join(os.path.dirname(mod_file), include["target"])
             )
             if target not in self.present:
                 continue
-            scope = [
-                name
-                for name, _, _ in module_path_at(blanked, match.start(), spans)
-            ]
+            scope = self.inline_scope_at(mod_file, include.get("line", 0))
             self.includes.setdefault(target, []).append(
                 (mod_file, prefix + scope)
             )
             self.walk(crate, target, prefix + scope)
 
-    def inline_spans(self, path):
-        if not hasattr(self, "_spans_cache"):
-            self._spans_cache = {}
-        if path not in self._spans_cache:
-            self._spans_cache[path] = inline_mod_spans(self.blanked(path))
-        return self._spans_cache[path]
+    def inline_scope_at(self, path, line):
+        """[names] of enclosing inline mods at a line (outer first)."""
+        scopes = [
+            scope
+            for scope in self.facts[path].get("scopes", [])
+            if scope.get("kind") == "mod"
+            and scope.get("start_line", 0) <= line <= scope.get("end_line", 0)
+        ]
+        scopes.sort(key=lambda scope: scope.get("id", 0))
+        return [scope["name"] for scope in scopes]
 
     def modules_of(self, path, pos=None):
         """[(crate, segments)] for a file, extending into inline mods."""
@@ -1724,30 +1024,74 @@ class ModuleGraph:
             return []
         if pos is None:
             return [(crate, list(prefix)) for crate, prefix in self.modmap[path]]
-        blanked = self.blanked(path)
-        scope = [
-            name
-            for name, _, _ in module_path_at(
-                blanked, pos, self.inline_spans(path)
-            )
-        ]
+        line = line_of(self.starts[path], pos)
+        scope = self.inline_scope_at(path, line)
         return [
             (crate, list(prefix) + scope)
             for crate, prefix in self.modmap[path]
         ]
 
-    def import_bindings(self, path):
-        """{name: [segments]} bound by the file's uses (cached)."""
-        if not hasattr(self, "_bindings_cache"):
-            self._bindings_cache = {}
-        if path not in self._bindings_cache:
-            bindings = {}
-            for name, segments in parse_use_entries(self.blanked(path)):
-                if not segments or segments[-1] == "*":
+    def uses_of(self, path):
+        """Use facts for a file (empty when unparsed)."""
+        return self.facts[path].get("uses", [])
+
+    def bindings_of(self, path):
+        """{bound: [entries]} for a file's uses (globs aside)."""
+        bindings = {}
+        for use in self.uses_of(path):
+            for entry in use.get("entries", []):
+                bound = entry.get("bound", "")
+                if not bound or entry.get("glob"):
                     continue
-                bindings.setdefault(name, []).append(segments)
-            self._bindings_cache[path] = bindings
-        return self._bindings_cache[path]
+                bindings.setdefault(bound, []).append(entry)
+        return bindings
+
+    def decl_candidates(self, path, name, crate, scope, kinds=None):
+        """Module-level decls named `name` in exactly (crate, scope)."""
+        out = []
+        for decl in self.facts[path].get("decls", []):
+            if decl.get("name") != name:
+                continue
+            if kinds is not None and decl.get("kind") not in kinds:
+                continue
+            if decl.get("anon") is not None:
+                continue
+            for mapped_crate, prefix in self.modules_of(path):
+                if mapped_crate != crate:
+                    continue
+                if list(prefix) + list(decl.get("modules", [])) == list(scope):
+                    out.append(decl)
+                    break
+        return out
+
+    def shadow_candidates(self, path, pos, name, crate, scope):
+        """Decls shadowing `name` at pos (lexical: module + blocks)."""
+        if pos is None:
+            chain = set()
+        else:
+            line = line_of(self.starts[path], pos)
+            chain = {
+                scope_row["id"]
+                for scope_row in self.facts[path].get("scopes", [])
+                if scope_row.get("kind") == "block"
+                and scope_row.get("start_line", 0)
+                <= line
+                <= scope_row.get("end_line", 0)
+            }
+        out = []
+        for decl in self.facts[path].get("decls", []):
+            if decl.get("name") != name:
+                continue
+            anon = decl.get("anon")
+            if anon is not None and anon not in chain:
+                continue
+            for mapped_crate, prefix in self.modules_of(path):
+                if mapped_crate != crate:
+                    continue
+                if list(prefix) + list(decl.get("modules", [])) == list(scope):
+                    out.append(decl)
+                    break
+        return out
 
     def resolve_module(self, crate, segments):
         """File holding a module path, or None (first mapping wins)."""
@@ -1755,42 +1099,24 @@ class ModuleGraph:
 
 
 # ---------------------------------------------------------------------------
-# Use-path resolution + import rewriting
+# Use-path resolution on facts (algorithms kept, inputs exact)
 # ---------------------------------------------------------------------------
-
-DECL_KEYWORDS = ("fn", "enum", "struct", "const", "static", "type", "trait")
-
-
-def find_item_decl(blanked_lines, ident):
-    """Line of the unique `keyword ident` declaration, or None."""
-    pattern = re.compile(
-        r"^\s*(?:pub(?:\s*\([^)]*\))?\s+)?("
-        + "|".join(DECL_KEYWORDS)
-        + r")\s+"
-        + re.escape(ident)
-        + r"\b"
-    )
-    hits = [
-        number
-        for number, line in enumerate(blanked_lines, 1)
-        if pattern.match(line)
-    ]
-    if len(hits) != 1:
-        return None
-    return hits[0]
 
 
 def find_module_imports(graph, module_file, ident):
     """[(segments, is_pub, pos)] binding `ident` in a module file."""
-    blanked = graph.blanked(module_file)
+    starts = graph.starts[module_file]
     found = []
-    for match in USE_RE.finditer(blanked):
-        is_pub = match.group(0).lstrip().startswith("pub")
-        _, items = split_use_group(match.group(1))
-        for segments, alias in items:
-            name = alias or (segments[-1] if segments else "")
-            if name == ident and segments and segments[-1] != "*":
-                found.append((segments, is_pub, match.start()))
+    for use in graph.uses_of(module_file):
+        for entry in use.get("entries", []):
+            if entry.get("glob") or entry.get("leading_colon"):
+                continue
+            if entry.get("bound") != ident:
+                continue
+            pos = starts[use["line"] - 1]
+            found.append(
+                (entry["segments"], use.get("is_pub", False), pos)
+            )
     return found
 
 
@@ -1817,8 +1143,6 @@ def resolve_use_path(graph, lib_crate, dep_edges, path, pos, segments, markers, 
     mappings = graph.modules_of(path, pos)
     if not mappings:
         return None
-    if not hasattr(graph, "_resolve_cache"):
-        graph._resolve_cache = {}
     results = set()
     for crate, scope in mappings:
         cache_key = (path, crate, tuple(scope), tuple(segments), frozenset(seen))
@@ -1875,7 +1199,7 @@ def resolve_under(graph, lib_crate, dep_edges, path, pos, crate, scope, segments
         return None
     return resolve_in_module(
         graph, lib_crate, dep_edges, module_file, rest[-1], markers, seen,
-        crate, scope,
+        crate, scope, crate_root, rest[:-1],
     )
 
 
@@ -1883,17 +1207,17 @@ def resolve_bare_name(graph, lib_crate, dep_edges, path, pos, crate, scope, name
     """Marker key for single-segment `use Name`, or None."""
     module_file = graph.resolve_module(crate, scope)
     if module_file is not None:
-        decl_line = find_item_decl(
-            graph.blanked(module_file).splitlines(), name
-        )
-        if decl_line is not None:
+        decls = graph.decl_candidates(module_file, name, crate, scope)
+        if len(decls) == 1:
             key = (module_file, name)
-            if key in markers and markers[key] == decl_line:
+            if key in markers and markers[key] == decls[0]["line"]:
                 return key
             return None
-    for bound in graph.import_bindings(path).get(name, []):
+    for entry in graph.bindings_of(path).get(name, []):
+        if entry.get("leading_colon"):
+            continue
         hit = resolve_use_path(
-            graph, lib_crate, dep_edges, path, pos, bound, markers, seen
+            graph, lib_crate, dep_edges, path, pos, entry["segments"], markers, seen
         )
         if hit is not None:
             return hit
@@ -1962,28 +1286,29 @@ def resolve_bare_first(graph, lib_crate, dep_edges, path, pos, crate, scope, seg
     if target is not None:
         hit = resolve_in_module(
             graph, lib_crate, dep_edges, target, rest[-1], markers, seen,
-            crate, scope,
+            crate, scope, crate, scope + [first] + rest[:-1],
         )
         if hit is not None:
             return hit
     # (ii) Same-module declared item (variants through enums).
     scope_file = graph.resolve_module(crate, scope)
     if scope_file is not None:
-        decl_line = find_item_decl(
-            graph.blanked(scope_file).splitlines(), first
-        )
-        if decl_line is not None:
+        decls = graph.decl_candidates(scope_file, first, crate, scope)
+        if len(decls) == 1:
             key = (scope_file, first)
-            if key in markers and markers[key] == decl_line and rest:
+            if key in markers and markers[key] == decls[0]["line"] and rest:
                 return key
             return None
     # (iii) The file's own imports: resolve the bound path first.
     # A bound module continues with `rest`; a bound item names
     # itself (`Name::rest` can only be enum::variant then, which
     # the clean-tree precheck guarantees).
-    bindings = graph.import_bindings(path).get(first, [])
+    bindings = graph.bindings_of(path).get(first, [])
     results = set()
-    for bound in bindings:
+    for entry in bindings:
+        if entry.get("leading_colon"):
+            continue
+        bound = entry["segments"]
         located = resolve_module_file(
             graph, lib_crate, dep_edges, crate, scope, list(bound)
         )
@@ -1994,6 +1319,7 @@ def resolve_bare_first(graph, lib_crate, dep_edges, path, pos, crate, scope, seg
                 hit = resolve_in_module(
                     graph, lib_crate, dep_edges, deeper, rest[-1],
                     markers, seen, crate, scope,
+                    mod_crate, mod_segs + rest[:-1],
                 )
                 if hit is not None:
                     results.add(hit)
@@ -2020,11 +1346,10 @@ def descend_inline(graph, crate, prefix, segments):
         return None
     if not segments:
         return module_file
-    blanked = graph.blanked(module_file)
     inline = {
-        match.group(1)
-        for match in MOD_DECL_RE.finditer(blanked)
-        if match.group(2) == "{"
+        mod["name"]
+        for mod in graph.facts[module_file].get("mods", [])
+        if mod.get("inline")
     }
     for segment in segments:
         if segment not in inline:
@@ -2032,591 +1357,8 @@ def descend_inline(graph, crate, prefix, segments):
     return module_file
 
 
-# ---------------------------------------------------------------------------
-# Pattern-position const uses (binding fallback is silent to renames)
-# ---------------------------------------------------------------------------
-
-def _in_macro_lines(number, macro_spans):
-    return any(first <= number <= last for _, first, last in macro_spans)
-
-
-def macro_call_spans(blanked):
-    """[(start_off, end_off)] for `name!(...)`/`[...]`/`{...}` calls."""
-    spans = []
-    pairs = {"(": ")", "[": "]", "{": "}"}
-    for match in re.finditer(r"\b([A-Za-z_][A-Za-z0-9_]*)!\s*([(\[{])", blanked):
-        opener = match.group(2)
-        closer = pairs[opener]
-        depth, i = 1, match.end()
-        while i < len(blanked) and depth:
-            if blanked[i] == opener:
-                depth += 1
-            elif blanked[i] == closer:
-                depth -= 1
-            i += 1
-        if not depth:
-            spans.append((match.start(), i))
-    return spans
-
-
-def _in_spans(pos, spans):
-    return any(start < pos < end for start, end in spans)
-
-
-def match_arm_lhs_spans(blanked, starts, macro_spans, call_spans):
-    """[(start_off, end_off)] of match-arm left-hand sides.
-
-    `=>` outside macro definitions and macro calls is a match arm
-    and nothing else (closures use `->`). The LHS runs back to
-    the nearest arm separator at depth zero. Template and
-    macro-opaque code is skipped (R-rowed, never U).
-    """
-    spans = []
-    for match in re.finditer(r"=>", blanked):
-        pos = match.start()
-        line = line_of(starts, pos)
-        if _in_macro_lines(line, macro_spans):
-            continue
-        if _in_spans(pos, call_spans):
-            continue
-        depth, i = 0, pos - 1
-        while i >= 0:
-            char = blanked[i]
-            if char in ")]}":
-                depth += 1
-            elif char in "([{":
-                if depth == 0:
-                    break
-                depth -= 1
-            elif depth == 0 and char in ",;":
-                break
-            i -= 1
-        spans.append((i + 1, pos))
-    return spans
-
-
-def let_pattern_spans(blanked, starts, macro_spans, call_spans):
-    """[(start_off, end_off)] of if/while-let refutable patterns.
-
-    Bare `if let X` is always a binding, but nested positions
-    (`if let Some(C)`) can name consts, including let-chains
-    (`if a && let Some(C) = b`). Plain `let`/`for`/params are
-    irrefutable (bindings only) and skipped.
-    """
-    spans = []
-    for keyword in ("if", "while"):
-        for match in re.finditer(r"\b" + keyword + r"\b", blanked):
-            # Condition runs to the body `{` at depth zero.
-            depth, i = 0, match.end()
-            cond_end = None
-            while i < len(blanked):
-                char = blanked[i]
-                if char in "([":
-                    depth += 1
-                elif char in ")]":
-                    depth -= 1
-                elif depth == 0 and char == "{":
-                    cond_end = i
-                    break
-                elif depth == 0 and char == ";":
-                    break
-                i += 1
-            if cond_end is None:
-                continue
-            condition = blanked[match.end() : cond_end]
-            for let in re.finditer(r"\blet\b", condition):
-                pos = match.end() + let.end()
-                if _in_spans(pos, call_spans):
-                    continue
-                # Pattern runs to the top-level `=` (not `==`, `=>`).
-                depth, i = 0, pos
-                while i < len(blanked):
-                    char = blanked[i]
-                    if char in "([":
-                        depth += 1
-                    elif char in ")]":
-                        depth -= 1
-                    elif depth == 0 and char == "=":
-                        nxt = blanked[i + 1] if i + 1 < len(blanked) else ""
-                        prv = blanked[i - 1] if i > 0 else ""
-                        if nxt not in ("=", ">") and prv not in (
-                            "=", "!", "<", ">",
-                        ):
-                            break
-                    elif depth == 0 and (char == "{" or char == "&"):
-                        break
-                    i += 1
-                line = line_of(starts, pos)
-                if _in_macro_lines(line, macro_spans):
-                    continue
-                spans.append((pos, i))
-    return spans
-
-
-def matches_macro_spans(blanked, starts, macro_spans):
-    """[(start_off, end_off)] of `matches!`/`assert_matches!` patterns."""
-    spans = []
-    for match in re.finditer(
-        r"\b(?:matches|assert_matches|debug_assert_matches)!\s*\(", blanked
-    ):
-        depth, pos, first_comma = 1, match.end(), None
-        i = match.end()
-        while i < len(blanked) and depth:
-            char = blanked[i]
-            if char == "(":
-                depth += 1
-            elif char == ")":
-                depth -= 1
-                if depth == 0:
-                    break
-            elif char == "," and depth == 1 and first_comma is None:
-                first_comma = i
-            i += 1
-        if depth or first_comma is None:
-            continue
-        line = line_of(starts, first_comma)
-        if _in_macro_lines(line, macro_spans):
-            continue
-        spans.append((first_comma + 1, i))
-    return spans
-
-
-def _has_top_or(fragment):
-    """True when `|` appears at paren/bracket depth zero."""
-    depths = _fragment_depths(fragment)
-    for match in re.finditer(r"\|", fragment):
-        if depths[match.start()] == 0:
-            # Exclude `||` (closures/or-expressions, not patterns).
-            after = fragment[match.end() : match.end() + 1]
-            before = fragment[max(0, match.start() - 1) : match.start()]
-            if after != "|" and before != "|":
-                return True
-    return False
-
-
-def _fragment_depths(fragment):
-    """Paren/bracket depth at each offset.
-
-    Braces stay out of the depth: struct patterns keep their
-    fields at depth zero so `{ field: CONST }` still resolves,
-    while `{ x }` shorthand is excluded by its own rule.
-    """
-    depths, depth = [0] * (len(fragment) + 1), 0
-    for i, char in enumerate(fragment):
-        if char in "([":
-            depth += 1
-        elif char in ")]":
-            depth = max(0, depth - 1)
-        depths[i + 1] = depth
-    return depths
-
-
-def lhs_bare_idents(fragment, top_or=False):
-    """Bare ident offsets in a pattern fragment, minus binding forms.
-
-    Skips `_`, `x @ ...`, `ref`/`mut` bindings, struct-shorthand
-    fields (`{ x }`), and qualified/called/braced paths. In
-    if/while-let spans without a top-level `|` (top_or False), a
-    top-level bare ident always binds and is skipped; or-branches
-    and nested positions can name consts.
-    """
-    depths = _fragment_depths(fragment)
-    hits = []
-    for match in re.finditer(r"\b([A-Za-z_][A-Za-z0-9_]*)\b", fragment):
-        word = match.group(1)
-        if word == "_":
-            continue
-        if depths[match.start()] == 0 and not top_or:
-            # Bare top-level without alternatives binds. (Match
-            # arms and matches! always pass top_or=True: bare
-            # idents there resolve const-first.)
-            continue
-        after = fragment[match.end() : match.end() + 3].lstrip()
-        if after.startswith("::") or after.startswith("(") or after.startswith("{"):
-            continue
-        if after.startswith(":"):
-            # Struct-pattern field name (`S { field: ... }`).
-            continue
-        before = fragment[max(0, match.start() - 12) : match.start()]
-        if re.search(r"\b(ref|mut)\s+$", before):
-            continue
-        if re.search(r"@\s*$", before):
-            continue
-        # `{ x }` shorthand binds; `{ x: ... }` does not.
-        open_brace = fragment.rfind("{", 0, match.start())
-        if open_brace >= 0:
-            between = fragment[open_brace + 1 : match.start()]
-            if re.match(r"\s*$", between):
-                rest = fragment[match.end() :]
-                if not rest.lstrip().startswith(":"):
-                    continue
-        hits.append((match.start(), word))
-    return hits
-
-
-def const_visible_at(graph, lib_crate, dep_edges, path, pos, ident, markers):
-    """'marker', 'twin', or None for a const ident at a position.
-
-    Precedence follows the language: same-module declarations
-    shadow everything; explicit imports shadow globs (each
-    resolved exactly); globs resolve through their target
-    module's declarations. File-level over-approximation across
-    cfg-alternatives (any-marker wins): sound for recall, with
-    each row reviewed for precision. Shared-file disagreement
-    refuses.
-    """
-    mappings = graph.modules_of(path, pos)
-    verdicts = set()
-    for crate, scope in mappings:
-        module_file = graph.resolve_module(crate, scope)
-        if module_file is None:
-            continue
-        decl_line = find_item_decl(
-            graph.blanked(module_file).splitlines(), ident
-        )
-        if decl_line is None:
-            continue
-        key = (module_file, ident)
-        if key in markers and markers[key] == decl_line:
-            verdicts.add("marker")
-        else:
-            verdicts.add("twin")
-    if len(verdicts) > 1:
-        raise Refusal(
-            "probe-shared-file-ambiguity", f"{path} decl {ident}"
-        )
-    if verdicts:
-        return verdicts.pop()
-    entries = parse_use_entries(graph.blanked(path))
-    explicit_twin = False
-    for name, segments in entries:
-        if not segments or segments[-1] == "*":
-            continue
-        if name != ident:
-            continue
-        hit = resolve_use_path(
-            graph, lib_crate, dep_edges, path, pos, segments, markers,
-        )
-        if hit is not None and hit[1] == ident:
-            return "marker"
-        explicit_twin = True
-    for _name, segments in entries:
-        if not segments or segments[-1] != "*":
-            continue
-        base = segments[:-1]
-        for crate, scope in mappings:
-            located = resolve_module_file(
-                graph, lib_crate, dep_edges, crate, scope, base
-            )
-            if located is None:
-                continue
-            target, _, _ = located
-            decl_line = find_item_decl(
-                graph.blanked(target).splitlines(), ident
-            )
-            if decl_line is None:
-                continue
-            if (target, ident) in markers and markers[(target, ident)] == decl_line:
-                return "marker"
-            explicit_twin = True
-    if explicit_twin:
-        return "twin"
-    return None
-
-
-def mirrored_const_idents(mirrors, markers, root):
-    """{ident} for mirrored items declared as `const`."""
-    consts = set()
-    cache = {}
-    for old_file, item in mirrors:
-        if "::" in item or not item[:1].isupper():
-            continue
-        line = markers.get((old_file, item))
-        if line is None:
-            continue
-        if old_file not in cache:
-            with open(os.path.join(root, old_file)) as handle:
-                cache[old_file] = handle.read().splitlines()
-        decl = cache[old_file][line - 1]
-        if re.match(
-            r"^\s*(?:pub(?:\s*\([^)]*\))?\s+)?const\s+"
-            + re.escape(item)
-            + r"\b",
-            decl,
-        ):
-            consts.add(item)
-    return consts
-
-
-def scan_pattern_consts(root, files, graph, lib_crate, dep_edges, mirrors, markers,
-                        consts, skip_lines=()):
-    """U rows for visible mirrored consts in pattern positions.
-
-    Renaming a const turns its pattern uses into bindings silently
-    (no error), so these are found structurally: bare const idents
-    inside match-arm, if/while-let, and matches!-pattern spans,
-    with marker visibility at that point. Lines in skip_lines
-    (already R-rowed) are left alone.
-    """
-    skip = set(skip_lines)
-    rows = []
-    for path in files:
-        if not graph.modules_of(path):
-            continue
-        full = os.path.join(root, path)
-        with open(full) as handle:
-            text = handle.read()
-        blanked = graph.blanked(path)
-        starts = line_starts(blanked)
-        macro_spans = macro_def_spans(blanked)
-        call_spans = macro_call_spans(blanked)
-        spans = [
-            (start, end, True)
-            for start, end in match_arm_lhs_spans(
-                blanked, starts, macro_spans, call_spans
-            )
-        ]
-        for start, end in let_pattern_spans(
-            blanked, starts, macro_spans, call_spans
-        ):
-            fragment = blanked[start:end]
-            top_or = _has_top_or(fragment)
-            spans.append((start, end, top_or))
-        spans += [
-            (start, end, True)
-            for start, end in matches_macro_spans(blanked, starts, macro_spans)
-        ]
-        if not spans:
-            continue
-        for start, end, top_or in spans:
-            fragment = blanked[start:end]
-            for rel, word in lhs_bare_idents(fragment, top_or):
-                if word not in consts:
-                    continue
-                pos = start + rel
-                number = line_of(starts, pos)
-                if (path, number) in skip:
-                    continue
-                verdict = const_visible_at(
-                    graph, lib_crate, dep_edges, path, pos, word, markers
-                )
-                if verdict == "marker":
-                    item = next(
-                        item for _, item in mirrors if item == word
-                    )
-                    rows.append((path, number, "U", item))
-    return rows
-
-
-# ---------------------------------------------------------------------------
-# Separate crates (cargo never compiles dependents of the broken lib)
-# ---------------------------------------------------------------------------
-
-PATH_RE = re.compile(
-    r"\b([A-Za-z_][A-Za-z0-9_]*(?:::[A-Za-z_][A-Za-z0-9_]*)+)\b"
-)
-
-
-def scope_returners(root, files, scopes):
-    """{fn_name} for lib fns returning a method-scope type.
-
-    Signatures scanned textually (return position mention of the
-    scope or one of its type aliases). Over-approximate on purpose:
-    a missed returner could hide a cross-crate method call.
-    """
-    texts = {}
-    for path in files:
-        if not path.startswith("src/"):
-            continue
-        try:
-            with open(os.path.join(root, path)) as handle:
-                texts[path] = blank_noncode(handle.read())[0]
-        except OSError:
-            continue
-    aliases = {}
-    for blanked in texts.values():
-        for match in re.finditer(
-            r"\btype\s+([A-Za-z_][A-Za-z0-9_]*)\s*(?:<[^;{}]*>)?\s*=\s*([^;]+);",
-            blanked,
-        ):
-            name, target = match.group(1), match.group(2)
-            for scope in scopes:
-                if re.search(r"\b" + re.escape(scope) + r"\b", target):
-                    aliases[name] = scope
-    names = set()
-    changed = True
-    while changed:
-        changed = False
-        for blanked in texts.values():
-            for match in re.finditer(
-                r"\bfn\s+([A-Za-z_][A-Za-z0-9_]*)\s*(?:<[^;{}]*>)?\s*"
-                r"\([^;{}]*\)\s*(?:->\s*([^{\n;]+))?",
-                blanked,
-            ):
-                ret = match.group(2) or ""
-                if any(
-                    re.search(r"\b" + re.escape(s) + r"\b", ret)
-                    for s in list(scopes) + list(aliases) + list(names)
-                ):
-                    if match.group(1) not in names:
-                        names.add(match.group(1))
-                        changed = True
-    return names
-
-
-def attribute_separate_crates(root, files, graph, lib_crate, dep_edges, mirrors,
-                              markers, prefixes, skip_lines=()):
-    """(U rows, R rows) for the lib's own separate-crate targets.
-
-    Cargo skips dependents of the failed lib, so bins, tests,
-    examples and benches never error in probe runs. Their callers
-    resolve exactly instead: imports and `::` paths through the
-    module graph (U), visible consts in macro args (U), method
-    calls naming the scope or a scope-returner (R, reviewed),
-    macro-opaque and otherwise unresolvable bare mentions (R).
-    Member crates compiled independently need nothing (a mention
-    without an error there is foreign). Returns (u_rows, r_rows).
-    """
-    lib_package = package_of("src/lib.rs", prefixes)
-    bare_of = {item: item for _, item in mirrors if "::" not in item}
-    method_of = {}
-    scope_of = {}
-    for _, item in mirrors:
-        if "::" in item:
-            scope, name = item.rsplit("::", 1)
-            method_of[name] = item
-            scope_of[name] = scope
-    scopes = set(scope_of.values())
-    returners = scope_returners(root, files, scopes)
-    targets = []
-    for path in files:
-        mappings = graph.modules_of(path)
-        if not mappings:
-            continue
-        if any(crate == lib_crate for crate, _ in mappings):
-            continue
-        if package_of(path, prefixes) != lib_package:
-            continue
-        targets.append(path)
-    skip = set(skip_lines)
-    u_rows, r_rows = [], []
-    for path in targets:
-        full = os.path.join(root, path)
-        with open(full) as handle:
-            text = handle.read()
-        blanked = graph.blanked(path)
-        starts = line_starts(blanked)
-        call_spans = macro_call_spans(blanked)
-        # Imports resolving to markers.
-        for match in USE_RE.finditer(blanked):
-            _, items = split_use_group(match.group(1))
-            for segments, _alias in items:
-                if not segments or segments[-1] == "*":
-                    continue
-                key = resolve_use_path(
-                    graph, lib_crate, dep_edges, path, match.start(),
-                    segments, markers,
-                )
-                if key is None:
-                    continue
-                _, item = key
-                if "::" in item:
-                    raise Refusal("probe-method-import", f"{path} {item}")
-                number = line_of(starts, match.start())
-                if (path, number) not in skip:
-                    u_rows.append((path, number, "U", item))
-        use_spans = [
-            (umatch.start(), umatch.end())
-            for umatch in USE_RE.finditer(blanked)
-        ]
-        # `::` paths: longest module prefix, then head-marker rule
-        # (enum::variant names the enum; Scope::method names both).
-        # Paths inside use statements belong to their import rows.
-        for match in PATH_RE.finditer(blanked):
-            if _in_spans(match.start(), use_spans):
-                continue
-            segments = match.group(1).split("::")
-            number = line_of(starts, match.start())
-            if (path, number) in skip:
-                continue
-            key = resolve_use_path(
-                graph, lib_crate, dep_edges, path, match.start(),
-                segments, markers,
-            )
-            if key is not None:
-                u_rows.append((path, number, "U", key[1]))
-                continue
-            head, rest = segments[0], segments[1:]
-            if len(segments) < 2 or not rest:
-                continue
-            head_hit = resolve_use_path(
-                graph, lib_crate, dep_edges, path, match.start(),
-                [head], markers,
-            )
-            if head_hit is None:
-                continue
-            u_rows.append((path, number, "U", head_hit[1]))
-            if len(rest) == 1 and rest[0] in method_of:
-                if head_hit[1] == scope_of[rest[0]]:
-                    u_rows.append((path, number, "U", method_of[rest[0]]))
-        # Bare mentions of bare items (single alternation pass).
-        mention_re = re.compile(
-            r"\b(" + "|".join(sorted(bare_of, key=len, reverse=True)) + r")\b"
-        )
-        for match in mention_re.finditer(blanked):
-            ident = match.group(1)
-            pos = match.start()
-            number = line_of(starts, pos)
-            if (path, number) in skip:
-                continue
-            before = blanked[max(0, pos - 2) : pos]
-            after = blanked[pos + len(ident) : pos + len(ident) + 2]
-            if before.endswith("::") or after.startswith("::"):
-                continue
-            if _in_spans(pos, use_spans):
-                continue
-            if _in_spans(pos, call_spans):
-                verdict = const_visible_at(
-                    graph, lib_crate, dep_edges, path, pos, ident, markers
-                )
-                if verdict == "marker":
-                    u_rows.append((path, number, "U", ident))
-                else:
-                    r_rows.append(
-                        (path, number, "R", ident, "macro-arg-mention")
-                    )
-                continue
-            verdict = const_visible_at(
-                graph, lib_crate, dep_edges, path, pos, ident, markers
-            )
-            if verdict == "marker":
-                u_rows.append((path, number, "U", ident))
-            elif verdict is None:
-                r_rows.append(
-                    (path, number, "R", ident, "cross-crate-bare-unresolved")
-                )
-        # Method calls: R only with scope or returner evidence.
-        for name, item in method_of.items():
-            scope = scope_of[name]
-            scope_named = re.search(r"\b" + re.escape(scope) + r"\b", blanked)
-            returner_called = any(
-                re.search(r"\b" + re.escape(ret) + r"\s*(::|\()", blanked)
-                for ret in returners
-            )
-            if not scope_named and not returner_called:
-                continue
-            for match in re.finditer(r"\." + re.escape(name) + r"\b", blanked):
-                number = line_of(starts, match.start())
-                if (path, number) in skip:
-                    continue
-                r_rows.append(
-                    (path, number, "R", item, "cross-crate-method-unproven")
-                )
-    return u_rows, r_rows
-
-
 def resolve_in_module(graph, lib_crate, dep_edges, module_file, ident, markers, seen,
-                      use_crate, use_scope):
+                      use_crate, use_scope, target_crate, target_segments):
     """Marker key for `ident` in a module file, following imports.
 
     `pub use` hops always; private-import hops only when the
@@ -2629,10 +1371,12 @@ def resolve_in_module(graph, lib_crate, dep_edges, module_file, ident, markers, 
     if (module_file, ident) in seen:
         return None
     seen.add((module_file, ident))
-    decl_line = find_item_decl(graph.blanked(module_file).splitlines(), ident)
-    if decl_line is not None:
+    decls = graph.decl_candidates(
+        module_file, ident, target_crate, target_segments
+    )
+    if len(decls) == 1:
         key = (module_file, ident)
-        if key in markers and markers[key] == decl_line:
+        if key in markers and markers[key] == decls[0]["line"]:
             return key
         return None
     bindings = find_module_imports(graph, module_file, ident)
@@ -2641,18 +1385,16 @@ def resolve_in_module(graph, lib_crate, dep_edges, module_file, ident, markers, 
     mappings = graph.modules_of(module_file)
     if not mappings:
         return None
-    blanked = graph.blanked(module_file)
-    spans = graph.inline_spans(module_file)
+    starts = graph.starts[module_file]
     results = set()
     for target, is_pub, use_pos in bindings:
         for mod_crate, mod_scope in mappings:
             # The import's defining scope (file mapping extended
             # with its inline scope) governs both visibility and
             # the followed path's relative segments.
-            defining = list(mod_scope) + [
-                name
-                for name, _, _ in module_path_at(blanked, use_pos, spans)
-            ]
+            defining = list(mod_scope) + graph.inline_scope_at(
+                module_file, line_of(starts, use_pos)
+            )
             if not is_pub and not (
                 mod_crate == use_crate
                 and use_scope[: len(defining)] == defining
@@ -2672,41 +1414,827 @@ def resolve_in_module(graph, lib_crate, dep_edges, module_file, ident, markers, 
     return results.pop() if results else None
 
 
-def rewrite_resolving_imports(probe, files, graph, lib_crate, dep_edges, markers, probe_of,
-                              skip_lines=()):
-    """Rewrite imports resolving to mirrored items to probe names.
+# ---------------------------------------------------------------------------
+# Visibility + const/model inputs on facts
+# ---------------------------------------------------------------------------
 
-    Returns [(file, line, item)] recorded for U rows. Only exact
-    marker matches are rewritten; globs, foreign paths and twins
-    are left untouched. Lines in skip_lines (R-flagged regions)
-    keep their text. Splices run back to front so offsets stay
-    valid without rescanning.
+
+def resolve_bare_at(graph, lib_crate, dep_edges, path, pos, ident, markers):
+    """'marker', 'twin', or None for a bare ident at a position.
+
+    General lexical name resolution (patterns, bare mentions,
+    opaque macro idents): same-module declarations shadow
+    everything (lexical: blocks nest, siblings do not); explicit
+    imports shadow globs (each resolved exactly); globs resolve
+    through their target module's declarations. File-level
+    over-approximation across cfg-alternatives (any-marker
+    wins): sound for recall, with each row reviewed for
+    precision. Shared-file disagreement refuses.
+    """
+    mappings = graph.modules_of(path, pos)
+    verdicts = set()
+    for crate, scope in mappings:
+        module_file = module_file_for(graph, crate, scope)
+        if module_file is None:
+            continue
+        decls = graph.shadow_candidates(
+            module_file, pos if module_file == path else None,
+            ident, crate, scope,
+        )
+        if len(decls) > 1:
+            raise Refusal("probe-shadow-ambiguous", f"{path} decl {ident}")
+        if not decls:
+            continue
+        key = (module_file, ident)
+        if key in markers and markers[key] == decls[0]["line"]:
+            verdicts.add("marker")
+        else:
+            verdicts.add("twin")
+    if len(verdicts) > 1:
+        raise Refusal(
+            "probe-shared-file-ambiguity", f"{path} decl {ident}"
+        )
+    if verdicts:
+        return verdicts.pop()
+    explicit_twin = False
+    for entry in graph.bindings_of(path).get(ident, []):
+        if entry.get("leading_colon"):
+            continue
+        hit = resolve_use_path(
+            graph, lib_crate, dep_edges, path, pos, entry["segments"], markers,
+        )
+        if hit is not None and hit[1] == ident:
+            return "marker"
+        explicit_twin = True
+    for use in graph.uses_of(path):
+        for entry in use.get("entries", []):
+            if not entry.get("glob") or entry.get("leading_colon"):
+                continue
+            base = entry["segments"]
+            for crate, scope in mappings:
+                located = resolve_module_file(
+                    graph, lib_crate, dep_edges, crate, scope, list(base)
+                )
+                if located is None:
+                    continue
+                target, target_crate, target_segs = located
+                decls = graph.decl_candidates(
+                    target, ident, target_crate, target_segs
+                )
+                if len(decls) != 1:
+                    continue
+                if (target, ident) in markers and markers[(target, ident)] == decls[0]["line"]:
+                    return "marker"
+                explicit_twin = True
+    if explicit_twin:
+        return "twin"
+    return None
+
+
+def mirrored_const_idents(graph, mirrors, markers):
+    """{ident} for mirrored items declared as `const`."""
+    consts = set()
+    for old_file, item in mirrors:
+        if "::" in item or not item[:1].isupper():
+            continue
+        line = markers.get((old_file, item))
+        if line is None:
+            continue
+        decls = [
+            decl
+            for decl in graph.facts[old_file].get("decls", [])
+            if decl.get("name") == item and decl.get("line") == line
+        ]
+        if len(decls) == 1 and decls[0].get("kind") == "const":
+            consts.add(item)
+    return consts
+
+
+def fn_returners(graph, files, scopes):
+    """{scope: {fn_name}} for lib fns mentioning a scope in sigs.
+
+    Direct signature mentions only (parameters, returns,
+    bounds): the textual alias-chase never fired, and exact
+    mentions cover the real cross-crate shape.
+    """
+    found = {scope: set() for scope in scopes}
+    for path in files:
+        if not path.startswith("src/"):
+            continue
+        for sig in graph.facts[path].get("sig_mentions", []):
+            name = sig.get("name", "")
+            if not name:
+                continue
+            for mention in sig.get("mentions", []):
+                if mention in found:
+                    found[mention].add(name)
+    return found
+
+
+def off_and_unknown(graph, atoms, prefixes, path):
+    """({line: reason}, [(start, end, predicate)]) for cfg regions."""
+    entry = graph.facts[path]
+    package = package_of(path, prefixes)
+    off = {}
+    unknown = []
+    for region in entry.get("cfg_regions", []):
+        predicate = region.get("predicate", "")
+        value = atoms.evaluate(predicate, package)
+        if value is False:
+            reason = f"cfg-off:{predicate.strip()}"
+            for number in range(region["start_line"], region["end_line"] + 1):
+                off.setdefault(number, reason)
+        elif value is None:
+            unknown.append(
+                (region["start_line"], region["end_line"], predicate.strip())
+            )
+    return off, unknown
+
+
+def scan_refusals(files, graph, atoms, prefixes, item_of):
+    """Typed refusal rows for mentions in code rustc never checks."""
+    rows = []
+    for path in files:
+        entry = graph.facts[path]
+        if not entry.get("parsed"):
+            rows.extend(parse_failed_rows(graph, path, item_of))
+            continue
+        off, unknown = off_and_unknown(graph, atoms, prefixes, path)
+        doctests = [
+            (row["start_line"], row["end_line"])
+            for row in entry.get("doctests", [])
+        ]
+        doctest_lines = {
+            number
+            for start, end in doctests
+            for number in range(start, end + 1)
+        }
+        mentions = [
+            (hit["ident"], hit["line"])
+            for hit in entry.get("occurrences", [])
+        ] + [
+            (hit["ident"], hit["line"])
+            for hit in entry.get("macro_idents", [])
+        ] + [
+            (seg["ident"], seg["line"])
+            for token_path in entry.get("macro_paths", [])
+            for seg in token_path.get("segments", [])
+            if seg["ident"] in item_of
+        ]
+        for ident, number in mentions:
+            if ident not in item_of:
+                raise Refusal("probe-facts-mirrors", f"{path}:{number} {ident}")
+            item = item_of[ident]
+            if number in off:
+                rows.append((path, number, "R", item, off[number]))
+                continue
+            for start, end, predicate in unknown:
+                if start <= number <= end:
+                    raise Refusal(
+                        "probe-unknown-cfg",
+                        f"{path}:{number} {predicate[:60]} mentions {ident}",
+                    )
+        if doctest_lines:
+            lines = graph.texts[path].splitlines()
+            for number in sorted(doctest_lines):
+                if number - 1 >= len(lines):
+                    continue
+                for ident in sorted(
+                    word_matches(item_of, lines[number - 1])
+                ):
+                    rows.append((path, number, "R", item_of[ident], "doctest"))
+        for link in entry.get("doc_links", []):
+            if link["line"] in doctest_lines:
+                continue
+            for ident in sorted(set(link["idents"])):
+                if ident not in item_of:
+                    raise Refusal("probe-facts-mirrors", f"{path} doc {ident}")
+                rows.append(
+                    (path, link["line"], "R", item_of[ident], "doc-mention")
+                )
+    return rows
+
+
+def word_matches(idents, line):
+    """{ident} with a word-boundary match on a byte line.
+
+    Mirrored idents are ASCII, so byte regexes match exactly what
+    the decoded text would (and never trip on multibyte spans).
+    """
+    if isinstance(line, str):
+        line = line.encode("utf-8")
+    return {
+        found
+        for found in idents
+        if re.search(
+            rb"\b" + re.escape(found.encode("utf-8")) + rb"\b", line
+        )
+    }
+
+
+def parse_failed_rows(graph, path, item_of):
+    """Conservative word-match R rows for an unparsed file."""
+    rows = []
+    for number, line in enumerate(graph.texts[path].splitlines(), 1):
+        for ident in sorted(word_matches(item_of, line)):
+            rows.append((path, number, "R", item_of[ident], "parse-failed"))
+    return rows
+
+
+def scan_uncompiled(files, graph, item_of, skip_lines=()):
+    """R rows for mirrored mentions in unreachable files.
+
+    `why` distinguishes files outside every target root
+    (separate workspace, spike/, strays) from cfg-pruned ones.
+    Lines already R-flagged keep their rows (no duplicates).
+    """
+    skip = set(skip_lines)
+    rows = []
+    for path in files:
+        if graph.modules_of(path):
+            continue
+        entry = graph.facts[path]
+        if not entry.get("parsed"):
+            continue
+        if path.startswith("crates/ebpf/"):
+            why = "not-compiled:separate-workspace"
+        elif path.startswith("spike/"):
+            why = "not-compiled:spike"
+        else:
+            why = "not-compiled:unreachable"
+        mentions = [
+            (hit["ident"], hit["line"])
+            for hit in entry.get("occurrences", [])
+        ] + [
+            (hit["ident"], hit["line"])
+            for hit in entry.get("macro_idents", [])
+        ] + [
+            (seg["ident"], seg["line"])
+            for token_path in entry.get("macro_paths", [])
+            for seg in token_path.get("segments", [])
+            if seg["ident"] in item_of
+        ]
+        for ident, number in sorted(set(mentions)):
+            if (path, number) in skip:
+                continue
+            if ident not in item_of:
+                raise Refusal("probe-facts-mirrors", f"{path}:{number} {ident}")
+            rows.append((path, number, "R", item_of[ident], why))
+    return rows
+
+
+def scan_pattern_consts(files, graph, lib_crate, dep_edges, markers,
+                        consts, item_of, skip_lines=()):
+    """U rows for visible mirrored consts in pattern positions.
+
+    Renaming a const turns its pattern uses into bindings silently
+    (no error), so these are found structurally: syn-classified
+    const candidates in every refutable pattern (match arms,
+    `let ... else`, if/while-let, `matches!`), with marker
+    visibility at that point. Lines in skip_lines (already
+    R-rowed) are left alone.
+    """
+    skip = set(skip_lines)
+    rows = []
+    for path in files:
+        if not graph.modules_of(path):
+            continue
+        entry = graph.facts[path]
+        if not entry.get("parsed"):
+            continue
+        starts = graph.starts[path]
+        for pattern in entry.get("patterns", []):
+            for const in pattern.get("consts", []):
+                word, number = const["ident"], const["line"]
+                if word not in consts:
+                    continue
+                if (path, number) in skip:
+                    continue
+                pos = starts[number - 1]
+                verdict = resolve_bare_at(
+                    graph, lib_crate, dep_edges, path, pos, word, markers
+                )
+                if verdict == "marker":
+                    rows.append((path, number, "U", item_of[word]))
+    return rows
+
+
+def attribute_separate_crates(files, graph, lib_crate, dep_edges, mirrors,
+                              markers, prefixes, item_of, skip_lines=()):
+    """(U rows, R rows) for the lib's own separate-crate targets.
+
+    Cargo skips dependents of the failed lib, so bins, tests,
+    examples and benches never error in probe runs. Their callers
+    resolve exactly instead: imports and qualified paths through
+    the module graph (U), method calls with scope or signature
+    evidence (R, reviewed), otherwise unresolvable bare mentions
+    (R). Member crates compiled independently need nothing (a
+    mention without an error there is foreign). Returns
+    (u_rows, r_rows).
+    """
+    lib_package = package_of("src/lib.rs", prefixes)
+    bare_of = {item: item for _, item in mirrors if "::" not in item}
+    method_of = {}
+    scope_of = {}
+    for _, item in mirrors:
+        if "::" in item:
+            scope, name = item.rsplit("::", 1)
+            method_of[name] = item
+            scope_of[name] = scope
+    scopes = set(scope_of.values())
+    returners = fn_returners(graph, files, scopes)
+    targets = []
+    for path in files:
+        mappings = graph.modules_of(path)
+        if not mappings:
+            continue
+        if any(crate == lib_crate for crate, _ in mappings):
+            continue
+        if package_of(path, prefixes) != lib_package:
+            continue
+        targets.append(path)
+    skip = set(skip_lines)
+    u_rows, r_rows = [], []
+    for path in targets:
+        entry = graph.facts[path]
+        if not entry.get("parsed"):
+            continue
+        starts = graph.starts[path]
+        # Imports resolving to markers.
+        for use in graph.uses_of(path):
+            for um_entry in use.get("entries", []):
+                segments = um_entry.get("segments", [])
+                if not segments or um_entry.get("glob") or um_entry.get("leading_colon"):
+                    continue
+                key = resolve_use_path(
+                    graph, lib_crate, dep_edges, path, starts[use["line"] - 1],
+                    segments, markers,
+                )
+                if key is None:
+                    continue
+                _, item = key
+                if "::" in item:
+                    raise Refusal("probe-method-import", f"{path} {item}")
+                number = use["line"]
+                if (path, number) not in skip:
+                    u_rows.append((path, number, "U", item))
+        # Qualified paths: longest module prefix, then head-marker
+        # rule (enum::variant names the enum; Scope::method names
+        # both). Use statements hold their own import rows.
+        for qualified in entry.get("qualified_paths", []):
+            segments = qualified.get("segments", [])
+            number = qualified.get("line", 0)
+            if (path, number) in skip:
+                continue
+            pos = starts[number - 1]
+            key = resolve_use_path(
+                graph, lib_crate, dep_edges, path, pos,
+                segments, markers,
+            )
+            if key is not None:
+                u_rows.append((path, number, "U", key[1]))
+                continue
+            head, rest = segments[0], segments[1:]
+            head_hit = resolve_use_path(
+                graph, lib_crate, dep_edges, path, pos,
+                [head], markers,
+            )
+            if head_hit is None:
+                continue
+            u_rows.append((path, number, "U", head_hit[1]))
+            if len(rest) == 1 and rest[0] in method_of:
+                if head_hit[1] == scope_of[rest[0]]:
+                    u_rows.append((path, number, "U", method_of[rest[0]]))
+        # Bare mentions of bare items (unqualified path positions).
+        for hit in entry.get("occurrences", []):
+            if hit.get("class") != "path" or hit.get("qualified"):
+                continue
+            ident, number = hit["ident"], hit["line"]
+            if ident not in bare_of:
+                continue
+            if (path, number) in skip:
+                continue
+            verdict = resolve_bare_at(
+                graph, lib_crate, dep_edges, path, starts[number - 1],
+                ident, markers,
+            )
+            if verdict == "marker":
+                u_rows.append((path, number, "U", ident))
+            elif verdict is None:
+                r_rows.append(
+                    (path, number, "R", ident, "cross-crate-bare-unresolved")
+                )
+        # Method calls: R only with scope or returner evidence.
+        for name, item in method_of.items():
+            scope = scope_of[name]
+            scope_named = any(
+                hit["ident"] == scope for hit in entry.get("occurrences", [])
+            )
+            returner_called = any(
+                hit["ident"] in returners.get(scope, set())
+                and hit.get("class") in ("path", "call")
+                for hit in entry.get("occurrences", [])
+            )
+            if not scope_named and not returner_called:
+                continue
+            for hit in entry.get("occurrences", []):
+                if hit.get("class") != "call" or hit["ident"] != name:
+                    continue
+                number = hit["line"]
+                if (path, number) in skip:
+                    continue
+                r_rows.append(
+                    (path, number, "R", item, "cross-crate-method-unproven")
+                )
+    return u_rows, r_rows
+
+
+def macro_invoked_names(graph, files, skip):
+    """Macro names called from compiled lines (skip-aware)."""
+    names = set()
+    for path in files:
+        if not graph.modules_of(path):
+            continue
+        entry = graph.facts[path]
+        if not entry.get("parsed"):
+            continue
+        for mac in entry.get("macros", []):
+            if mac.get("kind") != "call":
+                continue
+            if (path, mac.get("line", 0)) in skip:
+                continue
+            if mac.get("name"):
+                names.add(mac["name"])
+    return names
+
+
+def audit_macro_impls(graph, files, bare_idents, skip):
+    """Refuse compiled `impl`-holding macros naming bare mirrors.
+
+    An expansion defining `impl Mirror` breaks silently when the
+    declaration is renamed (the original-name error spans the
+    mention-less call site), so any live occurrence stops loudly.
+    """
+    invoked = macro_invoked_names(graph, files, skip)
+    for path in files:
+        entry = graph.facts[path]
+        if not entry.get("parsed"):
+            continue
+        reachable = bool(graph.modules_of(path))
+        idents = entry.get("macro_idents", [])
+        token_hits = [
+            (hit.get("macro"), hit.get("context"), hit.get("ident"))
+            for hit in idents
+        ]
+        for token_path in entry.get("macro_paths", []):
+            for seg in token_path.get("segments", []):
+                token_hits.append(
+                    (
+                        token_path.get("macro"),
+                        token_path.get("context"),
+                        seg["ident"],
+                    )
+                )
+        for mac in entry.get("macros", []):
+            if "impl" not in mac.get("item_keywords", []):
+                continue
+            if mac.get("has_cfg_tokens"):
+                continue
+            name, line = mac.get("name", ""), mac.get("line", 0)
+            if mac.get("kind") == "def":
+                if name not in invoked:
+                    continue
+                if not any(
+                    macro == name
+                    and context == "def-body"
+                    and ident in bare_idents
+                    for macro, context, ident in token_hits
+                ):
+                    continue
+                raise Refusal(
+                    "probe-macro-impl-candidate", f"{path}:{line} {name}"
+                )
+            else:
+                if not reachable or (path, line) in skip:
+                    continue
+                if not any(
+                    macro == name
+                    and context == "arg"
+                    and ident in bare_idents
+                    for macro, context, ident in token_hits
+                ):
+                    continue
+                raise Refusal("probe-macro-arg-impl", f"{path}:{line} {name}")
+
+
+def macro_opaque_rows(graph, files, item_of, consts, lib_crate, dep_edges, markers,
+                      skip, u_shadow):
+    """R rows for mirrored idents in compiled macro tokens.
+
+    Only const idents row: every other class either errors
+    through the compiler (shadowed below) or cannot be ours
+    there (locals, fields, stringified DSL words). `stringify!`
+    is the exception (it consumes its idents silently), unless
+    a local macro shadows the builtin. Argument idents resolving
+    to a twin (not the marker) never row: the opaque mention
+    names something else. Definition bodies keep theirs (they
+    resolve at unknown expansion sites). Unchecked regions keep
+    all idents (nothing compiles there to verify them).
+    Compiler-verified positions (a U row for the same
+    path+line+item) need no review hint and are dropped.
+    """
+    invoked = macro_invoked_names(graph, files, skip)
+    opaque = set()
+    stringify_shadowed = False
+    for path in files:
+        for row in graph.facts[path].get("unclassified", []):
+            if row.get("reason") == "matches-pattern-opaque":
+                opaque.add((path, row.get("detail", "")))
+        for mac in graph.facts[path].get("macros", []):
+            if mac.get("kind") == "def" and mac.get("name") == "stringify":
+                stringify_shadowed = True
+    rows = []
+    for path in files:
+        if not graph.modules_of(path):
+            continue
+        entry = graph.facts[path]
+        if not entry.get("parsed"):
+            continue
+        token_hits = list(entry.get("macro_idents", []))
+        for token_path in entry.get("macro_paths", []):
+            for seg in token_path.get("segments", []):
+                token_hits.append(
+                    {
+                        "ident": seg["ident"],
+                        "line": seg["line"],
+                        "macro": token_path.get("macro", ""),
+                        "context": token_path.get("context", ""),
+                        "path": True,
+                    }
+                )
+        for hit in token_hits:
+            ident, number = hit["ident"], hit["line"]
+            if (path, number) in skip:
+                continue
+            if ident not in item_of:
+                # Paths carry foreign heads (`d::LIMIT`); lone
+                # idents never do, so those still refuse.
+                if hit.get("path"):
+                    continue
+                raise Refusal("probe-facts-mirrors", f"{path}:{number} {ident}")
+            if ident not in consts and not (
+                hit.get("macro") == "stringify" and not stringify_shadowed
+            ):
+                continue
+            # Definition bodies resolve at their (unknown)
+            # expansion sites, never at the def; only argument
+            # idents resolve lexically and can twin-drop.
+            if hit.get("context") != "def-body" and (
+                resolve_bare_at(
+                    graph, lib_crate, dep_edges, path,
+                    graph.starts[path][number - 1], ident, markers,
+                )
+                == "twin"
+            ):
+                continue
+            item = item_of[ident]
+            if (path, number, item) in u_shadow:
+                continue
+            if hit.get("context") == "def-body":
+                if hit.get("macro") in invoked:
+                    reason = f"macro-def-opaque:{hit["macro"]}"
+                else:
+                    reason = f"macro-unexpanded:{hit["macro"]}"
+            else:
+                reason = f"macro-arg-opaque:{hit["macro"]}"
+                if (path, hit.get("macro", "")) in opaque:
+                    reason = f"macro-pattern-opaque:{hit["macro"]}"
+            rows.append((path, number, "R", item, reason))
+    return rows
+
+
+# ---------------------------------------------------------------------------
+# Declaration renames + import rewriting on facts
+# ---------------------------------------------------------------------------
+
+
+def apply_item_renames(graph, mirrors, markers, methods_only=False):
+    """Locate mirrored declarations (+ same-file impl headers).
+
+    Returns (applied, kinds, splices): applied is [(old_file,
+    line, item, probe, kind)], kinds maps bare items to
+    declaration kinds, splices maps files to [(offset, old,
+    new)]. Nothing is written here; `apply_splices` writes once
+    per file (back to front) so pristine offsets stay valid.
+    With methods_only, bare items are skipped (run B).
+    """
+    applied = []
+    kinds = {}
+    splices = {}
+    for index, (old_file, item) in enumerate(mirrors):
+        key = (old_file, item)
+        if key not in markers:
+            raise Refusal("marker-missing", f"{old_file} {item}")
+        entry = graph.facts[old_file]
+        if "::" in item:
+            scope, name = item.rsplit("::", 1)
+            hits = [
+                (method["line"], method["name_off"])
+                for block in entry.get("impls", [])
+                if block.get("self_base") == scope
+                for method in block.get("methods", [])
+                if method.get("name") == name
+            ]
+            if len(hits) != 1:
+                raise Refusal(
+                    "declaration-ambiguous" if hits else "declaration-missing",
+                    f"{scope}::{name} has {len(hits)} method declarations",
+                )
+            line, name_off = hits[0]
+            if any(
+                block.get("self_base") == scope
+                and block.get("trait_text") is not None
+                and any(
+                    method.get("name") == name
+                    and method.get("line") == line
+                    for method in block.get("methods", [])
+                )
+                for block in entry.get("impls", [])
+            ):
+                raise Refusal(
+                    "probe-trait-method-mirror", f"{old_file}:{line} {item}"
+                )
+            if name_off is None:
+                raise Refusal("probe-splice-unverifiable", f"{old_file} {item}")
+            new = probe_name(name, index)
+            splices.setdefault(old_file, []).append((name_off, name, new))
+            found = [(line, "method")]
+        else:
+            if methods_only:
+                continue
+            at_marker = [
+                decl
+                for decl in entry.get("decls", [])
+                if decl.get("name") == item
+                and decl.get("anon") is None
+                and decl.get("line") == markers[key]
+            ]
+            if len(at_marker) != 1:
+                raise Refusal(
+                    "declaration-ambiguous" if at_marker else "declaration-missing",
+                    f"{item} has {len(at_marker)} marker declarations",
+                )
+            decl = at_marker[0]
+            line = decl["line"]
+            if decl.get("name_off") is None:
+                raise Refusal("probe-splice-unverifiable", f"{old_file} {item}")
+            new = probe_name(item, index)
+            splices.setdefault(old_file, []).append((decl["name_off"], item, new))
+            found = [(line, decl["kind"])]
+            kinds[item] = decl["kind"]
+            if decl["kind"] in ("enum", "struct", "union"):
+                for block in entry.get("impls", []):
+                    if block.get("self_base") != item:
+                        continue
+                    if block.get("base_off") is None:
+                        raise Refusal(
+                            "probe-splice-unverifiable",
+                            f"{old_file}:{block.get('line')} impl {item}",
+                        )
+                    splices[old_file].append((block["base_off"], item, new))
+                    found.append((block.get("line", line), "impl-header"))
+        if markers[key] != found[0][0]:
+            raise Refusal(
+                "marker-drift",
+                f"{item}: marker {old_file}:{markers[key]} vs "
+                f"located {old_file}:{found[0][0]}",
+            )
+        applied.append((old_file, found[0][0], item, new, found[0][1]))
+    return applied, kinds, splices
+
+
+def apply_splices(probe, splices):
+    """Write collected splices, back to front per file.
+
+    Every splice verifies its expected text at write time
+    (`probe-splice-mismatch`); files are read fresh, so callers
+    collect the whole plan before anything is written.
+    """
+    for path in sorted(splices):
+        full = os.path.join(probe, path)
+        try:
+            with open(full, "rb") as handle:
+                lines = handle.read().splitlines(keepends=True)
+        except OSError:
+            raise Refusal("rename-file-missing", full)
+        starts = line_starts(b"".join(lines))
+        for offset, old, new in sorted(splices[path], reverse=True):
+            splice_span(lines, starts, offset, old, new, path)
+        atomic_write_lines(full, lines)
+
+
+def classify_impl_candidates(files, graph, mirrors, kinds, applied, splices):
+    """Verify or plan every impl header naming a renamed type.
+
+    Returns [(file, line, item, verdict)] with verdict in
+    {same-file, twin, true-impl}; true-impl headers join the
+    splice plan. Same-file headers must already be planned (the
+    rename step plans them); a missing plan refuses instead of a
+    post-write text check. Probe-name leaks are subsumed by
+    splice verification (every splice checks its expected text).
+    """
+    probe_of = {
+        item: new for _, _, item, new, _ in applied if "::" not in item
+    }
+    decl_file = {item: file for file, item in mirrors if "::" not in item}
+    planned = {
+        (path, offset)
+        for path, rows in splices.items()
+        for offset, _, _ in rows
+    }
+    verdicts = []
+    for path in files:
+        entry = graph.facts[path]
+        if not entry.get("parsed") or not entry.get("impls"):
+            continue
+        for block in entry.get("impls", []):
+            base = block.get("self_base")
+            if base not in probe_of:
+                continue
+            item, new = base, probe_of[base]
+            if kinds.get(item) not in ("enum", "struct", "union"):
+                continue
+            if block.get("base_off") is None:
+                raise Refusal(
+                    "probe-splice-unverifiable",
+                    f"{path}:{block.get('line')} impl {item}",
+                )
+            offset = block["base_off"]
+            header_line = block.get("line", 0)
+            if path == decl_file[item]:
+                if (path, offset) not in planned:
+                    raise Refusal(
+                        "probe-header-unrewritten",
+                        f"{path}:{header_line} impl {item}",
+                    )
+                verdicts.append((path, header_line, item, "same-file"))
+                continue
+            scope = graph.inline_scope_at(path, header_line)
+            same_scope = [
+                decl
+                for decl in entry.get("decls", [])
+                if decl.get("name") == item
+                and decl.get("kind") in ("enum", "struct", "union")
+                and decl.get("anon") is None
+                and list(decl.get("modules", [])) == scope
+            ]
+            if len(same_scope) == 1:
+                verdicts.append((path, header_line, item, "twin"))
+            elif same_scope:
+                raise Refusal(
+                    "probe-ambiguous-local-decl",
+                    f"{path}:{header_line} impl {item}",
+                )
+            elif any(
+                decl.get("name") == item
+                and decl.get("kind") in ("enum", "struct", "union")
+                and decl.get("anon") is None
+                for decl in entry.get("decls", [])
+            ):
+                raise Refusal(
+                    "probe-shadowed-impl-candidate",
+                    f"{path}:{header_line} impl {item}",
+                )
+            else:
+                splices.setdefault(path, []).append((offset, item, new))
+                verdicts.append((path, header_line, item, "true-impl"))
+    return verdicts
+
+
+def rewrite_resolving_imports(files, graph, lib_crate, dep_edges, markers, probe_of,
+                              splices, skip_lines=()):
+    """Plan import rewrites resolving to mirrored items.
+
+    Returns [(file, line, item)] recorded for U rows and extends
+    the splice plan. Only exact marker matches are rewritten;
+    globs, foreign paths and twins are left untouched. Lines in
+    skip_lines (R-flagged regions) keep their text.
     """
     skip = set(skip_lines)
     recorded = []
     for path in files:
         if not graph.modules_of(path):
             continue
-        full = os.path.join(probe, path)
-        with open(full) as handle:
-            lines = handle.read().splitlines(keepends=True)
-        text = "".join(lines)
-        blanked = blank_noncode(text)[0]
-        starts = line_starts(blanked)
-        splices = []
-        for match in USE_RE.finditer(blanked):
-            end = match.end()
-            statement = match.group(0)
-            # Prefilter: resolution only for statements mentioning
-            # a mirrored ident (substring; word-match implies it).
-            if not any(ident in statement for ident in probe_of):
-                continue
-            _, items = split_use_group(match.group(1))
-            for segments, _alias in items:
-                if not segments or segments[-1] == "*":
+        starts = graph.starts[path]
+        for use in graph.uses_of(path):
+            for um_entry in use.get("entries", []):
+                segments = um_entry.get("segments", [])
+                if not segments or um_entry.get("glob") or um_entry.get("leading_colon"):
+                    continue
+                if not any(ident in segments for ident in probe_of):
                     continue
                 key = resolve_use_path(
-                    graph, lib_crate, dep_edges, path, match.start(),
+                    graph, lib_crate, dep_edges, path, starts[use["line"] - 1],
                     segments, markers,
                 )
                 if key is None:
@@ -2715,45 +2243,24 @@ def rewrite_resolving_imports(probe, files, graph, lib_crate, dep_edges, markers
                 if "::" in item:
                     raise Refusal("probe-method-import", f"{path} {item}")
                 target = segments[-1]
-                stmt_text = text[match.start():end]
-                occurrences = [
-                    m.start()
-                    for m in re.finditer(
-                        r"\b" + re.escape(target) + r"\b", stmt_text
-                    )
-                ]
-                if len(occurrences) != 1:
+                offset = um_entry.get("seg_off")
+                if offset is None:
                     raise Refusal(
-                        "probe-import-rewrite-ambiguous",
+                        "probe-splice-unverifiable",
                         f"{path} {'::'.join(segments)}",
                     )
-                splices.append(
-                    (match.start() + occurrences[0], target, probe_of[item], item)
-                )
-        splices = [
-            splice
-            for splice in splices
-            if (path, line_of(starts, splice[0])) not in skip
-        ]
-        for absolute, target, new, item in sorted(splices, reverse=True):
-            line_no = line_of(starts, absolute)
-            line_off = sum(len(line) for line in lines[: line_no - 1])
-            column = absolute - line_off
-            line_text = lines[line_no - 1]
-            if line_text[column : column + len(target)] != target:
-                raise Refusal("probe-import-splice", f"{path}:{line_no}")
-            lines[line_no - 1] = (
-                line_text[:column] + new + line_text[column + len(target) :]
-            )
-            recorded.append((path, line_no, item))
-        if splices:
-            atomic_write_lines(full, lines)
+                number = line_of(starts, offset)
+                if (path, number) in skip:
+                    continue
+                splices.setdefault(path, []).append((offset, target, probe_of[item]))
+                recorded.append((path, number, item))
     return recorded
 
 
 # ---------------------------------------------------------------------------
-# Check runner
+# Check runner (unchanged: rustc stays the resolution oracle)
 # ---------------------------------------------------------------------------
+
 
 def check_configs():
     """[(name, cargo_flags, {package: features})] for valid configs.
@@ -2934,12 +2441,20 @@ def span_text_lines(probe, file_name, start, end):
     return lines[start - 1 : end]
 
 
+# ---------------------------------------------------------------------------
+# Error attribution (unchanged) + row validation
+# ---------------------------------------------------------------------------
+
+
 def attribute_errors(probe, errors, mirrors, markers, methods_only, tracked):
     """Partition errors into U rows, R rows, and ignored cascades.
 
     Returns (u_rows, r_rows). Refuses on rewritten-import
     breakage, probe-name leaks, unrewritten imports, E0599 shape
-    drift, scope mismatch, and foreign/generated spans.
+    drift, genuinely-foreign scope mismatches, and
+    foreign/generated spans. E0599 receivers that are exactly a
+    renamed scope's probe name (aliased or glob imports keep
+    resolving it) attribute to that scope.
     """
     bare_of = {}
     for _old_file, item in mirrors:
@@ -2955,6 +2470,14 @@ def attribute_errors(probe, errors, mirrors, markers, methods_only, tracked):
         if "::" in item:
             scope, name = item.rsplit("::", 1)
             scope_of[name] = scope
+    # Probe names of bare items (same enumerate order as the
+    # renames): aliased or glob imports keep resolving the renamed
+    # type, so run-A E0599s may show probe receivers; stripping
+    # them attributes the real call sites instead of refusing.
+    probe_scopes = {}
+    for index, (_old_file, item) in enumerate(mirrors):
+        if "::" not in item:
+            probe_scopes[probe_name(item, index)] = item
     u_rows, r_rows = [], []
     for _config, code, message, rendered, spans in errors:
         # Suggestions ("did you mean `Old__probe..`?") on legit
@@ -2973,6 +2496,7 @@ def attribute_errors(probe, errors, mirrors, markers, methods_only, tracked):
             method, receiver = pair
             if method not in method_of:
                 continue
+            receiver = probe_scopes.get(receiver, receiver)
             if receiver != scope_of[method]:
                 raise Refusal(
                     "probe-e0599-scope-mismatch",
@@ -3085,44 +2609,6 @@ def normalize_span(probe, file_name, tracked):
     return rel
 
 
-# ---------------------------------------------------------------------------
-# Uncompiled files + invariants + inventory driver
-# ---------------------------------------------------------------------------
-
-def scan_uncompiled(root, files, graph, idents):
-    """R rows for mirrored mentions in unreachable files.
-
-    `why` distinguishes files outside every target root
-    (separate workspace, spike/, strays) from cfg-pruned ones.
-    """
-    rows = []
-    for path in files:
-        if graph.modules_of(path):
-            continue
-        try:
-            with open(os.path.join(root, path)) as handle:
-                text = handle.read()
-        except OSError:
-            continue
-        blanked_lines = blank_noncode(text)[0].splitlines()
-        if path.startswith("crates/ebpf/"):
-            why = "not-compiled:separate-workspace"
-        elif path.startswith("spike/"):
-            why = "not-compiled:spike"
-        else:
-            why = "not-compiled:unreachable"
-        for number, line in enumerate(blanked_lines, 1):
-            for ident in sorted(
-                {
-                    found
-                    for found in idents
-                    if re.search(r"\b" + re.escape(found) + r"\b", line)
-                }
-            ):
-                rows.append((path, number, "R", ident, why))
-    return rows
-
-
 def check_invariants(mirrors, markers):
     """Refuse duplicate idents and marker-less mirrors."""
     seen = {}
@@ -3145,12 +2631,35 @@ def rooted(root, path):
     return path if os.path.isabs(path) else os.path.join(root, path)
 
 
+def validate_row_items(rows, items):
+    """Every row's item is exactly a mirrored item (never bare)."""
+    for row in rows:
+        if row[3] not in items:
+            raise Refusal("probe-row-item-invalid", f"{row[0]}:{row[1]} {row[3]}")
+
+
+def assert_no_u_r_collisions(rows):
+    """U and R rows never share a (path, line, item) key."""
+    u_keys = set()
+    r_keys = set()
+    for row in rows:
+        key = (row[0], row[1], row[3])
+        if row[2] == "U":
+            u_keys.add(key)
+        else:
+            r_keys.add(key)
+    both = sorted(u_keys & r_keys)
+    if both:
+        raise Refusal("probe-u-r-collision", f"{both[:3]}")
+
+
 def cmd_inventory(args):
     root = os.path.realpath(args.root)
     mirrors = parse_mirrors(rooted(root, args.mirrors))
     markers = parse_markers(rooted(root, args.callers))
     bare, methods = check_invariants(mirrors, markers)
-    idents = [item.rsplit("::", 1)[-1] for _, item in mirrors]
+    items = {item for _, item in mirrors}
+    item_of = {item.rsplit("::", 1)[-1]: item for _, item in mirrors}
     cargo = cargo_prefix(args.p11_lock)
     metadata = cargo_metadata(root, cargo)
     roots = workspace_roots(metadata, root)
@@ -3178,32 +2687,43 @@ def cmd_inventory(args):
     work = args.work or tempfile.mkdtemp(prefix="records-probe-")
     os.makedirs(work, exist_ok=True)
     print(f"probe: workdir {work}", file=sys.stderr)
+    dry_run = getattr(args, "dry_run", False)
+    exclusions_out = getattr(args, "exclusions_out", None)
     try:
-        # --- Precheck: the pristine tree must be error-free, so every
-        # probe error below is rename-caused (never pre-existing).
-        probe_pre = make_probe_tree(root, work, "pre")
-        pre_errors = collect_run(probe_pre, cargo, configs)
-        if pre_errors:
-            for config, code, message, _rendered, spans in pre_errors[:10]:
-                where = (
-                    f"{spans[0][0]}:{spans[0][1]}" if spans else "no-span"
+        if not dry_run:
+            # --- Precheck: the pristine tree must be error-free, so every
+            # probe error below is rename-caused (never pre-existing).
+            probe_pre = make_probe_tree(root, work, "pre")
+            pre_errors = collect_run(probe_pre, cargo, configs)
+            if pre_errors:
+                for config, code, message, _rendered, spans in pre_errors[:10]:
+                    where = (
+                        f"{spans[0][0]}:{spans[0][1]}" if spans else "no-span"
+                    )
+                    print(
+                        f"probe: pre-error [{config}] {code} {where} "
+                        f"{message[:160]}",
+                        file=sys.stderr,
+                    )
+                raise Refusal(
+                    "probe-tree-not-clean",
+                    f"{len(pre_errors)} pre-errors (see log)",
                 )
-                print(
-                    f"probe: pre-error [{config}] {code} {where} "
-                    f"{message[:160]}",
-                    file=sys.stderr,
-                )
-            raise Refusal(
-                "probe-tree-not-clean",
-                f"{len(pre_errors)} pre-errors (see log)",
-            )
-        print("probe: precheck clean", file=sys.stderr)
-        customs |= build_script_cfgs(work, "p11scope")
+            print("probe: precheck clean", file=sys.stderr)
+            customs |= build_script_cfgs(work, "p11scope")
+        else:
+            print("probe: dry run (no cargo checks)", file=sys.stderr)
         atoms = CfgAtoms(
             arch, os_name, env,
             [features for _name, _flags, features in configs], customs,
         )
-        graph = ModuleGraph(root, files, roots, atoms, prefixes)
+        payload = dump_facts(root, files, mirrors, cargo, work)
+        with open(os.path.join(work, "facts.json"), "w") as handle:
+            json.dump(payload, handle, sort_keys=True)
+        facts = load_facts(payload, files, mirrors)
+        check_unclassified(facts, strict=False)
+        check_cfg_audits(facts)
+        graph = ModuleGraph(root, files, facts, roots, atoms, prefixes)
         reachable = sum(1 for path in files if graph.modules_of(path))
         print(
             f"probe: {reachable}/{len(files)} files reachable",
@@ -3211,9 +2731,22 @@ def cmd_inventory(args):
         )
         # Refusal scans first: import rewriting skips R-flagged
         # lines (off/doctest/macro), keeping U and R disjoint.
-        r_scan = scan_refusals(root, files, idents, atoms, prefixes)
-        r_scan.extend(scan_uncompiled(root, files, graph, idents))
+        r_scan = scan_refusals(files, graph, atoms, prefixes, item_of)
         skip_lines = {(path, number) for path, number, _, _, _ in r_scan}
+        r_scan.extend(scan_uncompiled(files, graph, item_of, skip_lines))
+        skip_lines = {(path, number) for path, number, _, _, _ in r_scan}
+        for path in files:
+            for row in facts[path].get("unclassified", []):
+                if row.get("reason") != "concat-idents-call":
+                    continue
+                if (path, row.get("line")) in skip_lines:
+                    continue
+                if not graph.modules_of(path):
+                    continue
+                raise Refusal(
+                    "probe-concat-idents",
+                    f"{path}:{row.get('line')}: {row.get('detail', '')[:100]}",
+                )
         print(
             f"probe: {len(r_scan)} refusal rows, "
             f"{len(skip_lines)} skipped lines",
@@ -3222,35 +2755,60 @@ def cmd_inventory(args):
         # Pattern consts (silent binding fallback) and separate
         # crates (cargo skips dependents of the broken lib) resolve
         # exactly instead of through the compiler.
-        consts = mirrored_const_idents(mirrors, markers, root)
+        consts = mirrored_const_idents(graph, mirrors, markers)
         pattern_rows = scan_pattern_consts(
-            root, files, graph, lib_crate, dep_edges, mirrors, markers,
-            consts, skip_lines,
+            files, graph, lib_crate, dep_edges, markers,
+            consts, item_of, skip_lines,
         )
         sep_u, sep_r = attribute_separate_crates(
-            root, files, graph, lib_crate, dep_edges, mirrors, markers,
-            prefixes, skip_lines,
+            files, graph, lib_crate, dep_edges, mirrors, markers,
+            prefixes, item_of, skip_lines,
         )
         print(
             f"probe: {len(pattern_rows)} pattern rows, "
             f"{len(sep_u)} separate-U, {len(sep_r)} separate-R",
             file=sys.stderr,
         )
+        audit_macro_impls(graph, files, set(bare), skip_lines)
         probe_of = {
             item: probe_name(item.rsplit("::", 1)[-1], index)
             for index, (_old_file, item) in enumerate(mirrors)
         }
+        if dry_run:
+            probe_dry = make_probe_tree(root, work, "dry")
+            applied, kinds, splices = apply_item_renames(
+                graph, mirrors, markers
+            )
+            verdicts = classify_impl_candidates(
+                files, graph, mirrors, kinds, applied, splices
+            )
+            imports = rewrite_resolving_imports(
+                files, graph, lib_crate, dep_edges, markers,
+                probe_of, splices, skip_lines=skip_lines,
+            )
+            apply_splices(probe_dry, splices)
+            print(
+                f"probe: dry {len(applied)} renames, "
+                f"{len(verdicts)} impls, {len(imports)} imports",
+                file=sys.stderr,
+            )
+            validate_row_items(r_scan + pattern_rows + sep_u + sep_r, items)
+            print("probe: dry run clean", file=sys.stderr)
+            return 0
         rows = []
         # --- Run A: rename everything, rewrite imports, attribute.
         probe_a = make_probe_tree(root, work, "a")
-        applied_a, kinds_a = apply_item_renames(probe_a, mirrors, markers)
+        applied_a, kinds_a, splices_a = apply_item_renames(
+            graph, mirrors, markers
+        )
         verdicts_a = classify_impl_candidates(
-            probe_a, files, mirrors, kinds_a, applied_a
+            files, graph, mirrors, kinds_a, applied_a, splices_a
         )
         imports_a = rewrite_resolving_imports(
-            probe_a, files, graph, lib_crate, dep_edges, markers, probe_of,
-            skip_lines=skip_lines,
+            files, graph, lib_crate, dep_edges, markers, probe_of,
+            splices_a, skip_lines=skip_lines,
         )
+        apply_splices(probe_a, splices_a)
         print(
             f"probe: run A {len(applied_a)} renames, "
             f"{len(verdicts_a)} impls, {len(imports_a)} imports",
@@ -3267,12 +2825,13 @@ def cmd_inventory(args):
         methods_a = {row for row in u_a if row[2] == "U" and "::" in row[3]}
         # --- Run B: methods only; completes + cross-checks methods.
         probe_b = make_probe_tree(root, work, "b")
-        applied_b, kinds_b = apply_item_renames(
-            probe_b, mirrors, markers, methods_only=True
+        applied_b, kinds_b, splices_b = apply_item_renames(
+            graph, mirrors, markers, methods_only=True
         )
         verdicts_b = classify_impl_candidates(
-            probe_b, files, mirrors, kinds_b, applied_b
+            files, graph, mirrors, kinds_b, applied_b, splices_b
         )
+        apply_splices(probe_b, splices_b)
         print(
             f"probe: run B {len(applied_b)} renames, "
             f"{len(verdicts_b)} impls",
@@ -3283,22 +2842,78 @@ def cmd_inventory(args):
         u_b, r_b = attribute_errors(
             probe_b, errors_b, mirrors, markers, True, tracked
         )
-        # Cross-check: run A methods (intact-type receivers only;
-        # renamed-type receivers suppress) equal run B methods on
-        # unmirrored scopes.
+        # Cross-checks. Direct run-A methods (intact-type
+        # receivers; renamed-type receivers suppress) equal run-B
+        # methods on unmirrored scopes. Alias/glob-mediated run-A
+        # methods show stripped probe receivers on mirrored scopes
+        # and must each reappear in run B (same site, independent
+        # resolution path); the rest of run B on mirrored scopes
+        # is genuinely suppressed and ships excluded instead.
         bare_names = {item for item in bare}
         expect_b = {
             row
             for row in u_b
             if row[2] == "U" and row[3].rsplit("::", 1)[0] not in bare_names
         }
-        if methods_a != expect_b:
-            only_a = sorted(methods_a - expect_b)[:5]
-            only_b = sorted(expect_b - methods_a)[:5]
+        direct_a = {
+            row
+            for row in methods_a
+            if row[3].rsplit("::", 1)[0] not in bare_names
+        }
+        if direct_a != expect_b:
+            only_a = sorted(direct_a - expect_b)[:5]
+            only_b = sorted(expect_b - direct_a)[:5]
             raise Refusal(
                 "probe-inconsistent",
                 f"A-only {only_a} B-only {only_b}",
             )
+        mediated_a = {
+            row
+            for row in methods_a
+            if row[3].rsplit("::", 1)[0] in bare_names
+        }
+        methods_b = {row for row in u_b if row[2] == "U"}
+        missing = sorted(mediated_a - methods_b)[:5]
+        if missing:
+            raise Refusal("probe-suppression-violated", f"{missing}")
+        print(
+            f"probe: {len(mediated_a)} alias-mediated run-A methods "
+            "reverified in run B",
+            file=sys.stderr,
+        )
+        excluded = sorted(
+            {
+                row
+                for row in u_b
+                if row[2] == "U"
+                and row[3].rsplit("::", 1)[0] in bare_names
+                and row not in mediated_a
+            }
+        )
+        if exclusions_out:
+            with open(exclusions_out, "w") as handle:
+                for path, number, _tag, item in excluded:
+                    handle.write(
+                        f"{path}:{number}:{item}:suppressed-in-run-a\n"
+                    )
+        print(
+            f"probe: {len(excluded)} method rows excluded from A/B "
+            "(suppressed-in-run-a)",
+            file=sys.stderr,
+        )
+        u_shadow = {
+            (path, number, item)
+            for path, number, tag, item in u_a + u_b
+            if tag == "U"
+        }
+        u_shadow |= {
+            (path, number, item) for path, number, _tag, item in pattern_rows
+        }
+        u_shadow |= {(path, number, item) for path, number, _tag, item in sep_u}
+        macro_rows = macro_opaque_rows(
+            graph, files, item_of, consts, lib_crate, dep_edges,
+            markers, skip_lines, u_shadow,
+        )
         rows.extend(u_a)
         rows.extend(row for row in u_b if row[2] == "U")
         rows.extend(r_a)
@@ -3307,6 +2922,9 @@ def cmd_inventory(args):
         rows.extend(pattern_rows)
         rows.extend(sep_u)
         rows.extend(sep_r)
+        rows.extend(macro_rows)
+        validate_row_items(rows, items)
+        assert_no_u_r_collisions(rows)
         for row in sorted(set(rows)):
             if len(row) == 4:
                 print(f"{row[0]}:{row[1]}:{row[2]}:{row[3]}")
@@ -3314,7 +2932,8 @@ def cmd_inventory(args):
                 print(f"{row[0]}:{row[1]}:{row[2]}:{row[3]}:{row[4]}")
         print(
             f"probe: emitted {len(set(rows))} rows "
-            f"({sum(1 for r in rows if r[2] == 'R')} refusals)",
+            f"({sum(1 for r in rows if r[2] == 'R')} refusals, "
+            f"{len(macro_rows)} macro-opaque)",
             file=sys.stderr,
         )
     finally:
@@ -3323,9 +2942,29 @@ def cmd_inventory(args):
     return 0
 
 
+def cmd_facts(args):
+    """Dump facts JSON for a tree to stdout (dev/audit tool)."""
+    root = os.path.realpath(args.root)
+    mirrors = parse_mirrors(rooted(root, args.mirrors))
+    markers = parse_markers(rooted(root, args.callers))
+    check_invariants(mirrors, markers)
+    cargo = cargo_prefix(args.p11_lock)
+    files = tracked_rs_files(root)
+    work = args.work or tempfile.mkdtemp(prefix="records-facts-")
+    os.makedirs(work, exist_ok=True)
+    try:
+        payload = dump_facts(root, files, mirrors, cargo, work)
+    finally:
+        if not args.keep_work:
+            shutil.rmtree(work, ignore_errors=True)
+    print(json.dumps(payload, sort_keys=True))
+    return 0
+
+
 # ---------------------------------------------------------------------------
 # Fixture subcommands (fast, no cargo): machinery unit tests
 # ---------------------------------------------------------------------------
+
 
 def fixture_roots(files, lib_crate):
     """[(crate, kind, rel)] by path convention (fixtures only)."""
@@ -3360,6 +2999,31 @@ def fixture_prefixes(lib_crate="p11scope"):
     return [(lib_crate, "")]
 
 
+def load_fixture_facts(args, files, mirrors):
+    """Validated facts from the --facts JSON document."""
+    if not args.facts:
+        raise Refusal("probe-no-facts", "fixture subcommands need --facts")
+    with open(args.facts) as handle:
+        payload = json.load(handle)
+    return load_facts(payload, files, mirrors)
+
+
+def _fixture_graph(args):
+    files = walk_rs_files(args.root)
+    mirrors = parse_mirrors(rooted(args.root, args.mirrors))
+    markers = parse_markers(rooted(args.root, args.callers))
+    check_invariants(mirrors, markers)
+    atoms = fixture_atoms(args.lib_crate)
+    prefixes = fixture_prefixes(args.lib_crate)
+    roots = fixture_roots(files, args.lib_crate)
+    facts = load_fixture_facts(args, files, mirrors)
+    check_unclassified(facts)
+    check_cfg_audits(facts)
+    graph = ModuleGraph(args.root, files, facts, roots, atoms, prefixes)
+    dep_edges = {crate: {args.lib_crate} for crate, _, _ in roots}
+    return files, mirrors, markers, graph, dep_edges, prefixes
+
+
 def cmd_apply(args):
     """Renames + impl verdicts + import records on a fixture copy."""
     import shutil as _shutil
@@ -3372,38 +3036,50 @@ def cmd_apply(args):
         markers = parse_markers(rooted(args.root, args.callers))
         check_invariants(mirrors, markers)
         files = walk_rs_files(probe)
+        facts = load_fixture_facts(args, walk_rs_files(args.root), mirrors)
+        check_unclassified(facts)
+        check_cfg_audits(facts)
         atoms = fixture_atoms(args.lib_crate)
         probe_of = {
             item: probe_name(item.rsplit("::", 1)[-1], index)
             for index, (_old_file, item) in enumerate(mirrors)
         }
+        # Facts are root-relative; the copy shares names.
+        graph = ModuleGraph(
+            probe, files, facts, fixture_roots(files, args.lib_crate),
+            atoms, fixture_prefixes(args.lib_crate),
+        )
         if args.methods_only:
-            applied, kinds = apply_item_renames(
-                probe, mirrors, markers, methods_only=True
+            applied, kinds, splices = apply_item_renames(
+                graph, mirrors, markers, methods_only=True
             )
         else:
-            applied, kinds = apply_item_renames(probe, mirrors, markers)
+            applied, kinds, splices = apply_item_renames(
+                graph, mirrors, markers
+            )
         for old_file, line, item, new, _ in applied:
             print(f"renamed {old_file}:{line} {item} -> {new}")
         verdicts = classify_impl_candidates(
-            probe, files, mirrors, kinds, applied
+            files, graph, mirrors, kinds, applied, splices
         )
         for path, line, item, verdict in sorted(verdicts):
             print(f"impl {path}:{line} {item} {verdict}")
         if not args.methods_only:
             roots = fixture_roots(walk_rs_files(args.root), args.lib_crate)
             graph = ModuleGraph(
-                args.root, walk_rs_files(args.root), roots, atoms,
+                args.root, walk_rs_files(args.root), facts, roots, atoms,
                 fixture_prefixes(args.lib_crate),
             )
             dep_edges = {
                 crate: {args.lib_crate} for crate, _, _ in roots
             }
             records = rewrite_resolving_imports(
-                probe, files, graph, args.lib_crate, dep_edges, markers, probe_of
+                files, graph, args.lib_crate, dep_edges, markers, probe_of,
+                splices,
             )
             for path, line, item in sorted(records):
                 print(f"import {path}:{line} {item}")
+        apply_splices(probe, splices)
     finally:
         if not args.keep_work:
             shutil.rmtree(work, ignore_errors=True)
@@ -3432,41 +3108,51 @@ def cmd_parse(args):
 
 
 def cmd_scan(args):
-    """R scans over a fixture tree; print R rows."""
-    files = walk_rs_files(args.root)
-    mirrors = parse_mirrors(rooted(args.root, args.mirrors))
-    idents = [item.rsplit("::", 1)[-1] for _, item in mirrors]
+    """R scans over a fixture tree; print R rows.
+
+    Runs the complete refusal pipeline (scans, macro audit,
+    macro-opaque rows) so fixtures pin every R reason. --shadow
+    takes comma-separated path:line:item keys whose macro-opaque
+    rows are dropped, pinning the U-shadow rule.
+    """
+    files, mirrors, markers, graph, dep_edges, prefixes = _fixture_graph(args)
+    item_of = {item.rsplit("::", 1)[-1]: item for _, item in mirrors}
+    bare = {item for _, item in mirrors if "::" not in item}
     atoms = fixture_atoms(args.lib_crate)
-    prefixes = fixture_prefixes(args.lib_crate)
-    rows = scan_refusals(args.root, files, idents, atoms, prefixes)
-    roots = fixture_roots(files, args.lib_crate)
-    graph = ModuleGraph(args.root, files, roots, atoms, prefixes)
-    rows.extend(scan_uncompiled(args.root, files, graph, idents))
+    rows = scan_refusals(files, graph, atoms, prefixes, item_of)
+    skip = {(path, number) for path, number, _, _, _ in rows}
+    rows.extend(scan_uncompiled(files, graph, item_of, skip))
+    skip = {(path, number) for path, number, _, _, _ in rows}
+    audit_macro_impls(graph, files, bare, skip)
+    shadow = set()
+    if args.shadow:
+        for key in args.shadow.split(","):
+            path, _, rest = key.partition(":")
+            number, _, item = rest.partition(":")
+            shadow.add((path, int(number), item))
+    consts = mirrored_const_idents(graph, mirrors, markers)
+    rows.extend(
+        macro_opaque_rows(
+            graph, files, item_of, consts, args.lib_crate, dep_edges,
+            markers, skip, shadow,
+        )
+    )
+    validate_row_items(rows, {item for _, item in mirrors})
     for row in sorted(set(rows)):
         print(f"{row[0]}:{row[1]}:{row[2]}:{row[3]}:{row[4]}")
     return 0
 
 
-def _fixture_graph(args):
-    files = walk_rs_files(args.root)
-    mirrors = parse_mirrors(rooted(args.root, args.mirrors))
-    markers = parse_markers(rooted(args.root, args.callers))
-    atoms = fixture_atoms(args.lib_crate)
-    prefixes = fixture_prefixes(args.lib_crate)
-    roots = fixture_roots(files, args.lib_crate)
-    graph = ModuleGraph(args.root, files, roots, atoms, prefixes)
-    dep_edges = {crate: {args.lib_crate} for crate, _, _ in roots}
-    return files, mirrors, markers, graph, dep_edges, prefixes
-
-
 def cmd_patterns(args):
     """Pattern-const U rows over a fixture tree."""
     files, mirrors, markers, graph, dep_edges, _ = _fixture_graph(args)
-    consts = mirrored_const_idents(mirrors, markers, args.root)
+    item_of = {item.rsplit("::", 1)[-1]: item for _, item in mirrors}
+    consts = mirrored_const_idents(graph, mirrors, markers)
     rows = scan_pattern_consts(
-        args.root, files, graph, args.lib_crate, dep_edges, mirrors,
-        markers, consts,
+        files, graph, args.lib_crate, dep_edges,
+        markers, consts, item_of,
     )
+    validate_row_items(rows, {item for _, item in mirrors})
     for row in sorted(set(rows)):
         print(f"{row[0]}:{row[1]}:{row[2]}:{row[3]}")
     return 0
@@ -3475,10 +3161,12 @@ def cmd_patterns(args):
 def cmd_separate(args):
     """Separate-crate rows over a fixture tree."""
     files, mirrors, markers, graph, dep_edges, prefixes = _fixture_graph(args)
+    item_of = {item.rsplit("::", 1)[-1]: item for _, item in mirrors}
     u_rows, r_rows = attribute_separate_crates(
-        args.root, files, graph, args.lib_crate, dep_edges, mirrors,
-        markers, prefixes,
+        files, graph, args.lib_crate, dep_edges, mirrors,
+        markers, prefixes, item_of,
     )
+    validate_row_items(u_rows + r_rows, {item for _, item in mirrors})
     for row in sorted(set(u_rows)):
         print(f"{row[0]}:{row[1]}:{row[2]}:{row[3]}")
     for row in sorted(set(r_rows)):
@@ -3490,24 +3178,13 @@ def cmd_resolve(args):
     """Resolve use-path queries against a fixture tree."""
     with open(args.queries) as handle:
         queries = json.load(handle)
-    files = walk_rs_files(args.root)
-    mirrors = parse_mirrors(rooted(args.root, args.mirrors))
-    markers = parse_markers(rooted(args.root, args.callers))
-    atoms = fixture_atoms(args.lib_crate)
-    roots = fixture_roots(files, args.lib_crate)
-    graph = ModuleGraph(
-        args.root, files, roots, atoms, fixture_prefixes(args.lib_crate)
-    )
-    dep_edges = {crate: {args.lib_crate} for crate, _, _ in roots}
+    files, _mirrors, markers, graph, dep_edges, _ = _fixture_graph(args)
     for entry in queries:
         path = entry["file"]
         if "pos" in entry:
             pos = entry["pos"]
         else:
-            with open(os.path.join(args.root, path)) as handle:
-                text = handle.read()
-            starts = line_starts(text)
-            pos = starts[entry["line"] - 1]
+            pos = graph.starts[path][entry["line"] - 1]
         hit = resolve_use_path(
             graph, args.lib_crate, dep_edges, path, pos,
             entry["segments"], markers,
@@ -3544,13 +3221,18 @@ def main(argv):
     parser.add_argument("--keep-work", action="store_true")
     parser.add_argument("--p11-lock", default=None)
     parser.add_argument("--lib-crate", default="p11scope")
+    parser.add_argument("--facts", default=None)
     sub = parser.add_subparsers(dest="command")
-    sub.add_parser("inventory", help="full probe inventory to stdout")
+    inventory_p = sub.add_parser("inventory", help="full probe inventory to stdout")
+    inventory_p.add_argument("--dry-run", action="store_true")
+    inventory_p.add_argument("--exclusions-out", default=None)
+    sub.add_parser("facts", help="dump parse facts JSON to stdout")
     apply_p = sub.add_parser("apply", help="renames + verdicts + imports")
     apply_p.add_argument("--methods-only", action="store_true")
     parse_p = sub.add_parser("parse", help="attribute canned rustc JSON errors")
     parse_p.add_argument("--errors", required=True)
-    sub.add_parser("scan", help="refusal scans on a fixture tree")
+    scan_p = sub.add_parser("scan", help="refusal scans on a fixture tree")
+    scan_p.add_argument("--shadow", default=None)
     sub.add_parser("patterns", help="pattern-const rows on a fixture tree")
     sub.add_parser("separate", help="separate-crate rows on a fixture tree")
     resolve_p = sub.add_parser("resolve", help="resolve use-path queries")
@@ -3587,12 +3269,16 @@ def main(argv):
             return cmd_files(args)
         if args.command == "roots":
             return cmd_roots(args)
+        if args.command == "facts":
+            return cmd_facts(args)
         return cmd_inventory(args)
     except Refusal as refusal:
         print(str(refusal), file=sys.stderr)
         return 2
     except BrokenPipeError:
-        return 0
+        # A broken downstream pipe truncates the inventory: that is
+        # a failure, never a success.
+        return 1
 
 
 if __name__ == "__main__":

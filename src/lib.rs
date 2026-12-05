@@ -116,6 +116,8 @@ pub mod plan;
 pub(crate) mod prearm_module;
 pub mod process;
 pub(crate) mod process_access;
+#[cfg(test)]
+mod records;
 pub mod render;
 pub(crate) mod ring_accounting;
 pub(crate) mod run;

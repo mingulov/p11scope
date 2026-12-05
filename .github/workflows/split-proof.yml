@@ -1,0 +1,320 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+name: split-proof
+# The split-lane light gate (plan r1 section 5.1, hosted row): the config
+# matrix, movecheck, the test ledger, the dep-info source-set check, the
+# source guards and the Python suite registration check. Direct pushes to
+# split/** run ONLY this workflow: ci.yml, privileged-tests.yml,
+# bpf-kernels.yml and upgrade-cells.yml exclude split/** from their push
+# branches. Pull requests still run the full matrix via pull_request.
+# Each compiling job repeats ci.yml's pinned setup (toolchains, apt C
+# toolchain, dependency reconstruction, explicit network fetch, target
+# cache); the gate steps then call scripts/ci/split-proof.sh or a short
+# inline block. Six jobs per lane tip (plan r1 9.2). The script's local
+# test hooks (SPLIT_EXTRA_FILES, SPLIT_LEDGER_TOOL, SPLIT_MOVECHECK_TOOL)
+# are refused inside the script when GITHUB_ACTIONS=true, so no step sets
+# them. Timeouts are generous because a branch's first run starts cold.
+on:
+  push:
+    branches:
+      - 'split/**'
+    tags-ignore:
+      - '**'
+permissions:
+  contents: read
+concurrency:
+  group: split-proof-${{ github.ref }}
+  cancel-in-progress: true
+env:
+  CI_TOOL_BPF_LINKER: 0.10.4
+jobs:
+  # Every row of architecture/check-configs.toml (13 rows: the seven
+  # ci.yml lint commands plus one cargo check per Cargo feature). Static
+  # until v073-regtools lands the toml; then this step becomes
+  # `scripts/ci/split-proof.sh configs`, which reads the toml when present.
+  configs:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 360
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - run: mkdir -m 700 "$RUNNER_TEMP/private-tmp" && echo "TMPDIR=$RUNNER_TEMP/private-tmp" >>"$GITHUB_ENV"
+      - run: rustup toolchain install "$(cat .release-rust-version)" --profile minimal --component rustfmt,clippy
+      - run: rustup toolchain install nightly-2026-05-20 --profile minimal --component rust-src
+      - run: rustup target add --toolchain "$(cat .release-rust-version)" x86_64-unknown-linux-musl
+      - run: sudo apt-get update && sudo apt-get install -y clang-18 gcc gcc-multilib jq libseccomp-dev llvm musl-tools python3 shellcheck softhsm2
+      - name: Cache keys
+        id: keys
+        shell: bash
+        run: |
+          test -n "${ImageOS:-}"
+          test -n "${ImageVersion:-}"
+          echo "image=$ImageOS-$ImageVersion" >>"$GITHUB_OUTPUT"
+          cc=$(dpkg-query -W -f='${Package}=${Version}\n' clang-18 gcc gcc-multilib libseccomp-dev llvm | sha256sum | cut -c1-16)
+          echo "cc=$cc" >>"$GITHUB_OUTPUT"
+      - id: bpf-linker
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cargo/bin/bpf-linker
+          key: bpf-linker-${{ env.CI_TOOL_BPF_LINKER }}-${{ steps.keys.outputs.image }}-rust-${{ hashFiles('.release-rust-version') }}
+      - if: steps.bpf-linker.outputs.cache-hit != 'true'
+        run: cargo +"$(cat .release-rust-version)" install bpf-linker --version "$CI_TOOL_BPF_LINKER" --locked
+      - name: Reconstruct pinned dependency sources
+        run: python3 -I scripts/prepare-dependencies.py
+      - run: cargo +"$(cat .release-rust-version)" fetch --locked --manifest-path Cargo.toml
+      - run: cargo +nightly-2026-05-20 fetch --locked --manifest-path crates/ebpf/Cargo.toml
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            target/debug/.fingerprint
+            target/debug/build
+            target/debug/deps
+            target/debug/incremental
+          key: target-split-configs-${{ steps.keys.outputs.image }}-cc-${{ steps.keys.outputs.cc }}-${{ hashFiles('.release-rust-version', 'crates/ebpf/rust-toolchain.toml', 'Cargo.lock', 'crates/ebpf/Cargo.lock') }}
+      - name: Run the check matrix
+        shell: bash
+        run: |
+          set -euo pipefail
+          rows=0
+          failed=0
+          while IFS= read -r cmd; do
+            [ -n "$cmd" ] || continue
+            rows=$((rows + 1))
+            # Word-split is intended: each row is a cargo command line.
+            # stdin is nulled so no row can consume the remaining heredoc.
+            # shellcheck disable=SC2086
+            if cargo +"$(cat .release-rust-version)" $cmd </dev/null; then
+              echo "split-proof configs: row $rows ok: $cmd"
+            else
+              echo "split-proof configs: row $rows FAIL: $cmd" >&2
+              failed=$((failed + 1))
+            fi
+          done <<'EOF'
+          check --locked --offline --workspace --all-targets
+          clippy --locked --offline --workspace --all-targets -- -D warnings
+          clippy --locked --offline -p p11scope --all-targets --features wide-detailed-2112 -- -D warnings
+          check --locked --offline --workspace --all-targets --target x86_64-unknown-linux-musl
+          clippy --locked --offline --workspace --all-targets --target x86_64-unknown-linux-musl -- -D warnings
+          check --locked --offline --workspace --all-targets --no-default-features --features stub-object-attributes
+          check --locked --offline --workspace --all-targets --no-default-features --features stub-object-attributes --target x86_64-unknown-linux-musl
+          check --locked --offline --workspace --all-targets
+          check --locked --offline --workspace --all-targets --features unsafe-unvalidated-metadata
+          check --locked --offline --workspace --all-targets --features wide-detailed-2112
+          check --locked --offline --workspace --all-targets --no-default-features --features stub-object-attributes
+          check --locked --offline --workspace --all-targets --features skip-attribution
+          check --locked --offline --workspace --all-targets --features h6-reexec-diagnostic
+          EOF
+          echo "split-proof configs: $((rows - failed))/$rows ok"
+          [ "$rows" -eq 13 ] || { echo "split-proof configs: expected 13 rows, got $rows" >&2; exit 1; }
+          [ "$failed" -eq 0 ]
+  # Per-commit proofs: the gate script's own lint, rustfmt, the frozen-paths
+  # stub and the movecheck stub. No compilation here, so no apt C toolchain,
+  # no bpf-linker and no target cache.
+  movecheck:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - run: rustup toolchain install "$(cat .release-rust-version)" --profile minimal --component rustfmt
+      - run: sudo apt-get update && sudo apt-get install -y shellcheck
+      - name: Lint the gate script
+        shell: bash
+        run: shellcheck -S error -s sh scripts/ci/split-proof.sh
+      - name: rustfmt check
+        shell: bash
+        run: |
+          set -o pipefail
+          cargo +"$(cat .release-rust-version)" fmt --all -- --check 2>&1 | tee "$RUNNER_TEMP/fmt-check.log"
+          fmt_rc=${PIPESTATUS[0]}
+          if [ "$fmt_rc" -ne 0 ]; then exit "$fmt_rc"; fi
+          if grep -q '^Diff in ' "$RUNNER_TEMP/fmt-check.log"; then exit 1; fi
+          if grep -q '^memory allocation of .* bytes failed$' "$RUNNER_TEMP/fmt-check.log"; then exit 1; fi
+      - name: Frozen paths (stub until B1)
+        shell: bash
+        run: |
+          # STUB: enforces once v073-guardrails lands
+          # architecture/frozen-paths.txt (one path per line, '#' comments)
+          # and v073-b0 tags v0.7.3-b0; until then a notice.
+          if [ -f architecture/frozen-paths.txt ] && git rev-parse --verify --quiet v0.7.3-b0 >/dev/null; then
+            paths=$(grep -v -E '^\s*(#|$)' architecture/frozen-paths.txt)
+            [ -n "$paths" ] || { echo "frozen-paths.txt is empty" >&2; exit 1; }
+            # Word-split is intended: one path per line, no spaces in tree paths.
+            # shellcheck disable=SC2086
+            if [ -n "$(git diff --name-only v0.7.3-b0..HEAD -- $paths)" ]; then
+              echo "frozen paths changed since v0.7.3-b0:" >&2
+              git diff --name-only v0.7.3-b0..HEAD -- $paths >&2
+              exit 1
+            fi
+            echo "frozen paths unchanged since v0.7.3-b0"
+          else
+            echo "split-proof frozen: STUB (no architecture/frozen-paths.txt or v0.7.3-b0 yet)"
+          fi
+      - name: movecheck (stub until movecheck lands)
+        shell: bash
+        run: scripts/ci/split-proof.sh movecheck
+  # Strict lib-test ledger for default and P0. List-only until
+  # v073-regtools lands scripts/dev/test-ledger.py; then this step is
+  # rewired to compare against the B1 ledger through the rename map.
+  ledger:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - run: mkdir -m 700 "$RUNNER_TEMP/private-tmp" && echo "TMPDIR=$RUNNER_TEMP/private-tmp" >>"$GITHUB_ENV"
+      - run: rustup toolchain install "$(cat .release-rust-version)" --profile minimal --component rustfmt,clippy
+      - run: rustup toolchain install nightly-2026-05-20 --profile minimal --component rust-src
+      - run: sudo apt-get update && sudo apt-get install -y clang-18 gcc gcc-multilib jq libseccomp-dev llvm python3 shellcheck softhsm2
+      - name: Cache keys
+        id: keys
+        shell: bash
+        run: |
+          test -n "${ImageOS:-}"
+          test -n "${ImageVersion:-}"
+          echo "image=$ImageOS-$ImageVersion" >>"$GITHUB_OUTPUT"
+          cc=$(dpkg-query -W -f='${Package}=${Version}\n' clang-18 gcc gcc-multilib libseccomp-dev llvm | sha256sum | cut -c1-16)
+          echo "cc=$cc" >>"$GITHUB_OUTPUT"
+      - id: bpf-linker
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cargo/bin/bpf-linker
+          key: bpf-linker-${{ env.CI_TOOL_BPF_LINKER }}-${{ steps.keys.outputs.image }}-rust-${{ hashFiles('.release-rust-version') }}
+      - if: steps.bpf-linker.outputs.cache-hit != 'true'
+        run: cargo +"$(cat .release-rust-version)" install bpf-linker --version "$CI_TOOL_BPF_LINKER" --locked
+      - name: Reconstruct pinned dependency sources
+        run: python3 -I scripts/prepare-dependencies.py
+      - run: cargo +"$(cat .release-rust-version)" fetch --locked --manifest-path Cargo.toml
+      - run: cargo +nightly-2026-05-20 fetch --locked --manifest-path crates/ebpf/Cargo.toml
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            target/debug/.fingerprint
+            target/debug/build
+            target/debug/deps
+            target/debug/incremental
+          key: target-split-ledger-${{ steps.keys.outputs.image }}-cc-${{ steps.keys.outputs.cc }}-${{ hashFiles('.release-rust-version', 'crates/ebpf/rust-toolchain.toml', 'Cargo.lock', 'crates/ebpf/Cargo.lock') }}
+      - name: List the lib tests
+        shell: bash
+        run: scripts/ci/split-proof.sh ledger
+  # Dep-info source-set check: every tracked in-scope .rs file is compiled
+  # by some target, and the non-test library build holds exactly the
+  # non-test files. This is the orphan gate (a stricter cargo-modules
+  # orphans report stays optional; plan r1 T5).
+  source-set:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - run: mkdir -m 700 "$RUNNER_TEMP/private-tmp" && echo "TMPDIR=$RUNNER_TEMP/private-tmp" >>"$GITHUB_ENV"
+      - run: rustup toolchain install "$(cat .release-rust-version)" --profile minimal --component rustfmt,clippy
+      - run: rustup toolchain install nightly-2026-05-20 --profile minimal --component rust-src
+      - run: sudo apt-get update && sudo apt-get install -y clang-18 gcc gcc-multilib jq libseccomp-dev llvm python3 shellcheck softhsm2
+      - name: Cache keys
+        id: keys
+        shell: bash
+        run: |
+          test -n "${ImageOS:-}"
+          test -n "${ImageVersion:-}"
+          echo "image=$ImageOS-$ImageVersion" >>"$GITHUB_OUTPUT"
+          cc=$(dpkg-query -W -f='${Package}=${Version}\n' clang-18 gcc gcc-multilib libseccomp-dev llvm | sha256sum | cut -c1-16)
+          echo "cc=$cc" >>"$GITHUB_OUTPUT"
+      - id: bpf-linker
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cargo/bin/bpf-linker
+          key: bpf-linker-${{ env.CI_TOOL_BPF_LINKER }}-${{ steps.keys.outputs.image }}-rust-${{ hashFiles('.release-rust-version') }}
+      - if: steps.bpf-linker.outputs.cache-hit != 'true'
+        run: cargo +"$(cat .release-rust-version)" install bpf-linker --version "$CI_TOOL_BPF_LINKER" --locked
+      - name: Reconstruct pinned dependency sources
+        run: python3 -I scripts/prepare-dependencies.py
+      - run: cargo +"$(cat .release-rust-version)" fetch --locked --manifest-path Cargo.toml
+      - run: cargo +nightly-2026-05-20 fetch --locked --manifest-path crates/ebpf/Cargo.toml
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            target/debug/.fingerprint
+            target/debug/build
+            target/debug/deps
+            target/debug/incremental
+          key: target-split-source-set-${{ steps.keys.outputs.image }}-cc-${{ steps.keys.outputs.cc }}-${{ hashFiles('.release-rust-version', 'crates/ebpf/rust-toolchain.toml', 'Cargo.lock', 'crates/ebpf/Cargo.lock') }}
+      - name: Check the compiled source set
+        shell: bash
+        run: scripts/ci/split-proof.sh source-set
+  # Source guards. tests/workspace_contracts.rs joins when v073-guardrails
+  # lands it; once architecture/ exists the file is required, so a later
+  # deletion cannot silently drop the gate.
+  guards:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - run: mkdir -m 700 "$RUNNER_TEMP/private-tmp" && echo "TMPDIR=$RUNNER_TEMP/private-tmp" >>"$GITHUB_ENV"
+      - run: rustup toolchain install "$(cat .release-rust-version)" --profile minimal --component rustfmt,clippy
+      - run: rustup toolchain install nightly-2026-05-20 --profile minimal --component rust-src
+      - run: sudo apt-get update && sudo apt-get install -y clang-18 gcc gcc-multilib jq libseccomp-dev llvm python3 shellcheck softhsm2
+      - name: Cache keys
+        id: keys
+        shell: bash
+        run: |
+          test -n "${ImageOS:-}"
+          test -n "${ImageVersion:-}"
+          echo "image=$ImageOS-$ImageVersion" >>"$GITHUB_OUTPUT"
+          cc=$(dpkg-query -W -f='${Package}=${Version}\n' clang-18 gcc gcc-multilib libseccomp-dev llvm | sha256sum | cut -c1-16)
+          echo "cc=$cc" >>"$GITHUB_OUTPUT"
+      - id: bpf-linker
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cargo/bin/bpf-linker
+          key: bpf-linker-${{ env.CI_TOOL_BPF_LINKER }}-${{ steps.keys.outputs.image }}-rust-${{ hashFiles('.release-rust-version') }}
+      - if: steps.bpf-linker.outputs.cache-hit != 'true'
+        run: cargo +"$(cat .release-rust-version)" install bpf-linker --version "$CI_TOOL_BPF_LINKER" --locked
+      - name: Reconstruct pinned dependency sources
+        run: python3 -I scripts/prepare-dependencies.py
+      - run: cargo +"$(cat .release-rust-version)" fetch --locked --manifest-path Cargo.toml
+      - run: cargo +nightly-2026-05-20 fetch --locked --manifest-path crates/ebpf/Cargo.toml
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            target/debug/.fingerprint
+            target/debug/build
+            target/debug/deps
+            target/debug/incremental
+          key: target-split-guards-${{ steps.keys.outputs.image }}-cc-${{ steps.keys.outputs.cc }}-${{ hashFiles('.release-rust-version', 'crates/ebpf/rust-toolchain.toml', 'Cargo.lock', 'crates/ebpf/Cargo.lock') }}
+      - name: Run the source guards
+        shell: bash
+        run: |
+          set -euo pipefail
+          run_guard() {
+            local target=$1
+            local log="$RUNNER_TEMP/guard-$target.log"
+            cargo +"$(cat .release-rust-version)" test --locked --offline --test "$target" 2>&1 | tee "$log"
+            grep -q '^test result: ok\. .* passed' "$log" || { echo "guard $target: no passing summary" >&2; exit 1; }
+            if grep -q '^test result: ok\. 0 passed' "$log"; then echo "guard $target: zero tests passed" >&2; exit 1; fi
+          }
+          run_guard architecture_guards
+          run_guard identity_guards
+          if [ -f tests/workspace_contracts.rs ]; then
+            run_guard workspace_contracts
+          elif [ -d architecture ]; then
+            echo "guardrails era (architecture/ exists) but tests/workspace_contracts.rs is missing" >&2
+            exit 1
+          else
+            echo "split-proof guards: STUB (tests/workspace_contracts.rs lands with v073-guardrails)"
+          fi
+  # Python suite registration check only; the suites themselves run in ci.yml.
+  suites:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - run: python3 -I scripts/run-python-suites.py --check

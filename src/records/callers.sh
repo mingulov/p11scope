@@ -4,30 +4,37 @@
 # Caller inventory for the beside-built `records` module.
 #
 # Emits every site that names a mirrored old item (MIRRORS.toml), one
-# `path:line:tag:item` row, sorted. `D` marks declarations, `U` marks
-# proven uses, `M` marks method calls whose receiver type is genuinely
-# ambiguous (reviewed conservatively at the switch). The checked-in
-# `callers.tsv` must equal this output byte for byte
-# (`records::tests::caller_inventory_is_exact`). Regenerate with
+# `path:line:tag:item` row, sorted. `U` marks proven uses, `R` marks
+# sites the probe refuses with a typed reason (`reason=...`). The
+# checked-in `callers.tsv` must equal this output byte for byte
+# (`records::tests::caller_inventory_is_exact`, ignored in the
+# default suite). Regenerate with
 # `src/records/callers.sh > src/records/callers.tsv` and review the
-# diff. The list is the wave 4B switch list.
+# diff: a new caller joins the switch list, a lost one is a bug.
+# The list is the wave 4B switch list.
 #
-# Method: `callers_resolve.py` resolves names by meaning, not by
-# spelling. Bare items go through import-aware attribution (renamed
-# imports, local-definition shadowing, re-exports, qualified paths);
-# `Scope::name` methods go through receiver-type resolution
-# (bindings, patterns, constructors, fields, method chains, common
-# adapters). A site is dropped only when resolution proves it names a
-# different item or sits outside code; doc comments, strings and
-# same-named foreign items are excluded. `src/records/` is excluded:
-# the new module is the replacement, not a switch caller.
+# Method: `callers_probe.py` renames every mirrored item to a unique
+# probe name, rewrites resolving imports, and asks rustc. Bare uses
+# error where rustc resolved them; method calls attribute through
+# rustc's own E0599 (type, method) pair, so foreign same-named
+# methods never match. Mentions in code rustc never checks
+# (platform-off cfg, doctests, uninvoked macros, uncompiled files)
+# refuse with typed reasons instead of guessing.
+#
+# Cargo runs through the build-queue lock when $P11_LOCK names it
+# (local lanes); without it the probe shells out directly (CI).
 set -euo pipefail
 export LC_ALL=C
 
 ROOT=$(git rev-parse --show-toplevel)
 cd "$ROOT"
 
-# NOTE: the uniqueness key runs from field 3 to end of line. Method
-# items contain `::`, so `-k4,4` would compare only the scope and
-# silently drop same-line rows for different methods of one type.
-python3 -I src/records/callers_resolve.py --root "$ROOT" | sort -u -t: -k1,1 -k2,2n -k3
+LOCK_ARGS=()
+if [ -n "${P11_LOCK:-}" ]; then
+    LOCK_ARGS=(--p11-lock "$P11_LOCK")
+fi
+
+# NOTE: the uniqueness key runs from field 3 to end of line. Rows
+# carry an optional fifth field (`reason=...`), so `-k4,4` would
+# silently drop same-line rows that differ only by reason.
+python3 -I src/records/callers_probe.py "${LOCK_ARGS[@]}" inventory | sort -u -t: -k1,1 -k2,2n -k3

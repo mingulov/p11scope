@@ -3054,3 +3054,52 @@ fn push_other(
         )),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn scratch(name: &str) -> PathBuf {
+        let root = std::env::temp_dir().join(format!("p11-regroup-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("src")).expect("mkdir");
+        std::fs::write(root.join("src/a.rs"), "before\n").expect("write");
+        root
+    }
+
+    #[test]
+    fn session_drop_rolls_back() {
+        // A session dropped without commit (the `?` early-returns
+        // after staging) restores every touched file.
+        let tree = scratch("drop-rollback");
+        {
+            let mut session = Session::new(&tree, Vec::new());
+            session.write(&PathBuf::from("src/a.rs"), "after\n").expect("write");
+            assert_eq!(
+                std::fs::read_to_string(tree.join("src/a.rs")).expect("read"),
+                "after\n"
+            );
+        }
+        assert_eq!(
+            std::fs::read_to_string(tree.join("src/a.rs")).expect("read"),
+            "before\n"
+        );
+        let _ = std::fs::remove_dir_all(&tree);
+    }
+
+    #[test]
+    fn session_commit_survives_drop() {
+        // A committed session keeps its writes past the drop.
+        let tree = scratch("drop-commit");
+        {
+            let mut session = Session::new(&tree, Vec::new());
+            session.write(&PathBuf::from("src/a.rs"), "after\n").expect("write");
+            session.commit();
+        }
+        assert_eq!(
+            std::fs::read_to_string(tree.join("src/a.rs")).expect("read"),
+            "after\n"
+        );
+        let _ = std::fs::remove_dir_all(&tree);
+    }
+}

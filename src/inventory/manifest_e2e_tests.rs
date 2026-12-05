@@ -245,6 +245,23 @@ impl E2eWorkload {
         })
     }
 
+    /// Spawn the man1 headline workload with its pinned paced shape
+    /// (`MAN1_LEDGER_*`, held after work): the only spawn path the
+    /// man1 cell uses, so the pacing pin test below exercises exactly
+    /// what the cell runs.
+    fn spawn_man1(&self, out: &Path, module: &str, gate: &Path) -> Result<E2eProcess> {
+        self.spawn(
+            out,
+            module,
+            gate,
+            MAN1_LEDGER_ITERS,
+            MAN1_LEDGER_DELAY_MS,
+            MAN1_LEDGER_SLEEP_US,
+            E2eLifetime::HoldAfterWork,
+            false,
+        )
+    }
+
     /// Spawn the `mt_sign` fixture (8 threads x 50 signs by
     /// default): `mt_sign MODULE THREADS SIGNS GATE PIN LABEL`. The
     /// fixture prints TARGET/READY, waits on the gate file, then
@@ -756,6 +773,42 @@ fn live_manifest(
     Ok(manifest_path)
 }
 
+/// Man1 ledger workload: paced calls spanning the capture. The
+/// 100k-iteration full-speed burst (~40k calls/s) flooded the ring on
+/// every run and left the debug joint-finish settle no margin under
+/// the 13 s backstop (2/20 trips on the fedora host class; the v0.7.2
+/// scale cells document the same burst flooding the ring with 350k+
+/// lost). Paced work (~2k calls/s) stays drain-sustainable while
+/// keeping the cell's coverage (S1 edges over a live workload); the
+/// settle bound, the observer duration and every other timeout stay
+/// exactly as they were. The const guards below pin the shape.
+const MAN1_LEDGER_ITERS: u32 = 40_000;
+const MAN1_LEDGER_SLEEP_US: u64 = 5_000;
+const MAN1_LEDGER_DELAY_MS: u64 = 2_000;
+/// Minimum paced window: the 25 s capture plus gate/attach skew with
+/// margin. The workload is killed at observer stop, so a longer
+/// window only means calls stay in flight whenever the binding forms.
+const MAN1_MIN_SPAN_SECS: u64 = 60;
+
+// The paced shape is load-bearing (the unpaced burst is the man1
+// settle-bound flake), so it is pinned at compile time: paced (never
+// a full-speed burst), spanning the capture window, and
+// drain-sustainable (10 calls per iteration at >=2ms pacing stays at
+// or below 5k calls/s, far under the ~40k/s burst that flooded the
+// ring). An unpaced burst fails these guards.
+const _: () = assert!(
+    MAN1_LEDGER_SLEEP_US > 0,
+    "the man1 ledger is paced, never a full-speed burst"
+);
+const _: () = assert!(
+    MAN1_LEDGER_ITERS as u64 * MAN1_LEDGER_SLEEP_US >= MAN1_MIN_SPAN_SECS * 1_000_000,
+    "paced work spans the capture window"
+);
+const _: () = assert!(
+    MAN1_LEDGER_SLEEP_US >= 2_000,
+    "paced rate stays drain-sustainable"
+);
+
 /// The v0.5.0 headline command end to end: `inventory --system
 /// --manifest` over a live SoftHSM2 ledger workload exits 0 with
 /// populated S1 edges (mechanisms and API results) or named
@@ -776,22 +829,65 @@ fn privileged_inventory_system_manifest_e2e_softhsm_edges_lp64() -> Result<()> {
     keep_workload_on_failure(workload, outcome, "MAN1_E2E")
 }
 
+#[test]
+fn man1_spawner_cmdline_carries_the_configured_pacing() -> Result<()> {
+    // Killing test for the paced shape: the spawner once took
+    // `sleep_us` but never passed it on (cf. the scale NB2 twin), so
+    // the ledger ran unpaced while the constant guards above still
+    // passed. This pins what the man1 path actually spawns: the live
+    // child's /proc cmdline must carry `--iters <MAN1_LEDGER_ITERS>`
+    // and `--sleep-us <MAN1_LEDGER_SLEEP_US>` exactly once each. It
+    // spawns through the same `spawn_man1` helper the cell uses, so a
+    // pacing mutant in the cell's spawn path fails here.
+    let module = softhsm_path()?;
+    let workload = E2eWorkload::build(&module)?;
+    let out = workload.path("man1-pace-pin.out");
+    let gate = workload.path("man1-pace-pin.gate");
+    let mut target = workload.spawn_man1(&out, &module, &gate)?;
+    target.wait_for("READY ", Duration::from_secs(30))?;
+    target.ensure_alive("while its cmdline is read")?;
+    let cmdline = std::fs::read(format!("/proc/{}/cmdline", target.child.id()))?;
+    let args: Vec<String> = cmdline
+        .split(|byte| *byte == 0)
+        .filter(|arg| !arg.is_empty())
+        .map(|arg| String::from_utf8_lossy(arg).into_owned())
+        .collect();
+    for (flag, want) in [
+        ("--iters", MAN1_LEDGER_ITERS.to_string()),
+        ("--sleep-us", MAN1_LEDGER_SLEEP_US.to_string()),
+    ] {
+        let position = args
+            .iter()
+            .position(|arg| arg == flag)
+            .with_context(|| format!("the spawned man1 ledger carries {flag}"))?;
+        ensure!(
+            args.get(position + 1).is_some_and(|value| *value == want),
+            "the spawned {flag} is {want}, got {:?}",
+            args.get(position + 1)
+        );
+        ensure!(
+            args.iter().filter(|arg| *arg == flag).count() == 1,
+            "the spawned ledger carries {flag} exactly once: {args:?}"
+        );
+    }
+    ensure!(
+        MAN1_LEDGER_SLEEP_US > 0,
+        "the pinned man1 pacing is never a full-speed burst"
+    );
+    Ok(())
+}
+
 fn man1_e2e_inner(workload: &E2eWorkload, module: &str, observer: &Path) -> Result<()> {
     let manifest = mech_manifest(workload, module)?;
     let out = workload.path("inv.json");
     let gate = workload.path("gate");
     let ledger_out = workload.path("ledger.out");
     let observer_out = workload.path("observer.out");
-    let mut target = workload.spawn(
-        &ledger_out,
-        module,
-        &gate,
-        100_000,
-        2_000,
-        0,
-        E2eLifetime::HoldAfterWork,
-        false,
-    )?;
+    // Paced, window-spanning ledger work (see MAN1_LEDGER_*): calls
+    // stay in flight across the capture at a drain-sustainable rate
+    // instead of the unpaced burst that flooded the ring and tripped
+    // the settle backstop.
+    let mut target = workload.spawn_man1(&ledger_out, module, &gate)?;
     // READY prints before the gate wait: the workload is up and its
     // dlopen is held until the cell opens the gate post-attach.
     target.wait_for("READY ", Duration::from_secs(30))?;

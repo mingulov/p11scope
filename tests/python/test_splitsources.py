@@ -150,6 +150,9 @@ class SplitsourcesTests(unittest.TestCase):
         (root / "src/foo.rs").write_text("fn prod() {}\n", encoding="utf-8")
         self.assertEqual(splitsources.production("src/foo.rs"), "fn prod() {}\n")
 
+    # Pre-split only: compares helper reads against raw reads, which
+    # diverge at the first split of any target. The integrator deletes
+    # this with the twin before the first tests-out commit.
     def test_read_matches_a_direct_read_for_every_swapped_target(self):
         for target in SWAPPED_TARGETS:
             with self.subTest(target=target):
@@ -279,6 +282,9 @@ class SplitsourcesTests(unittest.TestCase):
         )
         self.assertIsNone(splitsources.parse_split_parent("src/foo/a.rs", "fn a() {}\n"))
 
+    # Pre-split only: compares helper reads against raw reads, which
+    # diverge at the first split of any target. The integrator deletes
+    # this with the twin before the first tests-out commit.
     def test_read_matches_direct_for_rust_twin_targets(self):
         # Byte-equality parity with the Rust twin read tests on real files.
         targets = [
@@ -301,6 +307,9 @@ class SplitsourcesTests(unittest.TestCase):
                 expected = (ROOT / target).read_text(encoding="utf-8")
                 self.assertEqual(splitsources.read(target), expected)
 
+    # Pre-split only: the legacy cut is root-only while production()
+    # joins children. The integrator deletes this with the twin before
+    # the first tests-out commit.
     def test_production_matches_legacy_cut_on_real_engine(self):
         source = (ROOT / "src/discovery/engine.rs").read_text(encoding="utf-8")
         old = source.split("pub(crate) mod tests", 1)[0]

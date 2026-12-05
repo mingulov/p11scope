@@ -482,7 +482,7 @@ def common(receipt, cell):
             "provider physical identity or hash changed")
 
 
-def trace_judge(report_text, expected):
+def trace_judge(report_text, expected, *, cell=None):
     try:
         parsed = TRACE["parse_trace_stream"](report_text.splitlines(keepends=True))
     except ValueError as error:
@@ -508,13 +508,48 @@ def trace_judge(report_text, expected):
     require(type(retired) is int and retired == 0,
             "trace counting coverage retired mid-capture: coverage_retired_slots=%r" % (retired,))
     observation = evidence.get("gap_classes", {}).get("observation", {})
-    require(observation.get("status") == "exact" and observation.get("causes") == [],
+    ok_exact = observation.get("status") == "exact" and observation.get("causes") == []
+    # Smoke ambient arm (v0.7.3): mt-system-trace only. System scope
+    # sees ambient short-lived exits as pid_descendant_gaps plus the
+    # named discovery deferral; the COUNT twins disclose those via
+    # ambient/relaxed arms, but smoke had no arm, so every ambient
+    # burst failed a cell that can never pass anyway. Admit the
+    # ambient cause family here; the caller still raises
+    # Nonqualifying, so smoke never passes. Other smoke cells keep
+    # the exact gate (pid/cgroup scope: ambient is out of scope),
+    # and qualifying cells are untouched below. Not admitted: any
+    # other cause, a non-named skip, an admitted gap, a
+    # cause/count mismatch, or any loss, count, retire or drain
+    # failure (all checked unchanged).
+    causes = observation.get("causes")
+    skip_entries = evidence.get("skipped")
+    gaps = evidence.get("pid_descendant_gaps", 0)
+    admitted = evidence.get("pid_descendant_gaps_admitted")
+    ok_ambient = (
+        cell == "mt-system-trace"
+        and observation.get("status") == "lossy"
+        and isinstance(causes, list)
+        and len(causes) > 0
+        and all(type(cause) is str for cause in causes)
+        and len(set(causes)) == len(causes)
+        and set(causes) <= {"skipped", "pid_descendant_gaps"}
+        and isinstance(skip_entries, list)
+        and all(skip == DISCLOSABLE_DISCOVERY_SKIP for skip in skip_entries)
+        and ("skipped" in causes) == (len(skip_entries) > 0)
+        and ("pid_descendant_gaps" in causes) == (type(gaps) is int and gaps > 0)
+        and evidence.get("modules_skipped") == []
+        and type(admitted) is int and admitted == 0)
+    require(ok_exact or ok_ambient,
             "trace lossy or unknown observation gap class")
     require(evidence.get("drain_proven") is True, "trace drain unproven")
     require(evidence.get("final_drain") is True, "trace final drain unproven")
     terminal = (evidence.get("completeness"), evidence.get("verdict_detail"))
-    require(terminal in {("COMPLETE", "clean_proven"), ("PARTIAL", "attribution_only")},
-            "trace terminal is not exact (COMPLETE/clean or PARTIAL/attribution-only): %r" % (terminal,))
+    if ok_ambient and not ok_exact:
+        require(terminal == ("PARTIAL", "concrete_gap"),
+                "trace ambient terminal is not PARTIAL/concrete_gap: %r" % (terminal,))
+    else:
+        require(terminal in {("COMPLETE", "clean_proven"), ("PARTIAL", "attribution_only")},
+                "trace terminal is not exact (COMPLETE/clean or PARTIAL/attribution-only): %r" % (terminal,))
     require(evidence.get("trace_truncated") is False, "trace truncated flag set")
     semantic_failures = evidence.get("semantic_capture_failures", 0)
     require(type(semantic_failures) is int, "trace semantic failures unknown")
@@ -1125,7 +1160,7 @@ def judge(report_text, ledger_text, receipt, cell, *, allow_pid_descendant_gaps=
     common(receipt, cell)
     expected, physical, errinfo, workload_children = fixture(ledger_text, receipt, cell)
     if cell in SMOKE_CELLS:
-        trace_judge(report_text, expected)
+        trace_judge(report_text, expected, cell=cell)
         raise Nonqualifying("trace delivery/count checked with loss identity; text lacks attributable physical targets")
     report = parse(report_text)
     schema = "p11scope/observed-profile/v3-metrics" if cell in METRICS_CELLS else "p11scope/observed-profile/v3"

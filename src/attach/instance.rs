@@ -624,7 +624,10 @@ pub(super) const LTO_UNVERIFIABLE_PREFIX: &str =
     "instance continuity hooks refused: LTO status unverifiable";
 
 /// The config roots production consults, in order: this process's own
-/// root, then the init task's root when it is a different directory. In a
+/// root, then always the init task's root. Equal root directories do not
+/// prove equal views: a private mount namespace shares the root inode yet
+/// can mount over `/boot` and `/lib/modules`, so the init root is never
+/// skipped (re-reading one small file on a plain host is the only cost). In a
 /// container that shares the host pid namespace (`docker run --pid=host`,
 /// a hostPID pod) the init task is the host's, so its `/boot` is the
 /// host's distro config for the running release even though the image
@@ -632,18 +635,10 @@ pub(super) const LTO_UNVERIFIABLE_PREFIX: &str =
 /// search access the observer already holds; when that access is missing
 /// the reads fail and are named like any other source.
 fn lto_config_roots(release: &str, own_root: &Path, init_root: &Path) -> Vec<LtoConfigRoot> {
-    let mut roots = vec![LtoConfigRoot::under(own_root, release)];
-    let same_directory = match (std::fs::metadata(own_root), std::fs::metadata(init_root)) {
-        (Ok(own), Ok(init)) => {
-            use std::os::unix::fs::MetadataExt as _;
-            own.dev() == init.dev() && own.ino() == init.ino()
-        }
-        _ => false,
-    };
-    if !same_directory {
-        roots.push(LtoConfigRoot::under(init_root, release));
-    }
-    roots
+    vec![
+        LtoConfigRoot::under(own_root, release),
+        LtoConfigRoot::under(init_root, release),
+    ]
 }
 
 /// Kernel LTO preflight (B2): refuses the hooks on LTO kernels, and on
@@ -4967,18 +4962,27 @@ mod tests {
     }
 
     #[test]
-    fn lto_config_roots_skip_an_init_root_equal_to_the_own_root() {
+    fn lto_config_roots_never_skip_the_init_root() {
+        // A private mount namespace shares the root inode with the init
+        // task yet can hide `/boot` (the attach-after-start privileged cell
+        // masks exactly that), so an equal root directory is still consulted.
         let directory = tempfile::tempdir().unwrap();
         let own = directory.path().to_path_buf();
         assert_eq!(
             super::lto_config_roots("9.9.9-test", &own, &own),
-            vec![super::LtoConfigRoot::under(&own, "9.9.9-test")],
+            vec![
+                super::LtoConfigRoot::under(&own, "9.9.9-test"),
+                super::LtoConfigRoot::under(&own, "9.9.9-test"),
+            ],
         );
         // An unreadable init root is still attempted (and named on failure).
         let missing = directory.path().join("missing");
         assert_eq!(
-            super::lto_config_roots("9.9.9-test", &own, &missing).len(),
-            2
+            super::lto_config_roots("9.9.9-test", &own, &missing),
+            vec![
+                super::LtoConfigRoot::under(&own, "9.9.9-test"),
+                super::LtoConfigRoot::under(&missing, "9.9.9-test"),
+            ],
         );
     }
 

@@ -1292,8 +1292,9 @@ gated mt-system system "$MTF" profile --system --module "$MODULE" --duration 25 
 # The same multi-process workload in metrics mode: its forked children
 # exit mid-capture, so a proof-backed zero-mapper retire must stay exact
 # there too (retire-window lane, audits F1/G1). The trace twin
-# (mt-system-trace) is subset-only: its strict trace judge has no
-# runner-noise arm for the hosted runner's ambient descendant exits.
+# (mt-system-trace) is subset-only: its smoke judge admits the
+# ambient descendant-exit shapes but still reports Nonqualifying, so
+# smoke never passes (v0.7.3 smoke ambient arm).
 gated mt-system-metrics system "$MTF" profile --mode metrics --system --module "$MODULE" --duration 25 -o "$OUT/mt-system-metrics.json"
 # Metrics short-lived scope (v0.7.2 disclosure): private provider mapped
 # only by short-lived gated runs, without and with --prearm-module.

@@ -10,6 +10,8 @@ use std::path::PathBuf;
 
 #[path = "../src/test_support/split_sources.rs"]
 mod split_sources;
+#[path = "../src/test_support/test_paths.rs"]
+mod test_paths;
 
 /// Pinned sha256 of `docs/privacy/allowlist-v1.md` (Global Constraints).
 const ALLOWLIST_V1_SHA256: &str =
@@ -444,34 +446,122 @@ fn production_head(text: &str) -> &str {
     &text[..end]
 }
 
-/// Rule H8: production code never names the test-only split-source reader.
-/// Test-only files (paths with `tests` or `test_support`) may name it;
-/// every other file under `src/` must not name it in production text.
-#[test]
-fn production_code_never_names_split_sources() {
-    let mut violations = Vec::new();
-    for (path, text) in rust_sources("src") {
-        if path.contains("tests") || path.contains("test_support") {
-            continue;
-        }
-        let head = production_head(&text);
-        if head.contains("split_sources") {
-            let mut lines = Vec::new();
-            for (index, line) in head.lines().enumerate() {
-                if line.contains("split_sources") {
-                    lines.push(index + 1);
+/// Lines of `text` covered by `#[cfg(test)]`-gated file-backed module
+/// declarations (wiring only, never logic): the attribute lines plus
+/// the `mod` line. Everything else that names the helper is real use.
+fn gated_mod_lines(text: &str) -> std::collections::BTreeSet<usize> {
+    use syn::spanned::Spanned as _;
+    let mut lines = std::collections::BTreeSet::new();
+    let Ok(ast) = syn::parse_file(text) else {
+        return lines;
+    };
+    struct Find<'a> {
+        lines: &'a mut std::collections::BTreeSet<usize>,
+    }
+    impl<'ast> syn::visit::Visit<'ast> for Find<'_> {
+        fn visit_item_mod(&mut self, node: &'ast syn::ItemMod) {
+            if node.content.is_none()
+                && node.attrs.iter().any(|attr| {
+                    attr.path().is_ident("cfg")
+                        && matches!(&attr.meta, syn::Meta::List(list) if list.tokens.to_string().trim() == "test")
+                })
+            {
+                // The item span starts at its attributes; the module
+                // name's own span is the `mod` line.
+                self.lines.insert(node.ident.span().start().line);
+                for attr in &node.attrs {
+                    self.lines.insert(attr.span().start().line);
                 }
             }
+            syn::visit::visit_item_mod(self, node);
+        }
+    }
+    let mut find = Find { lines: &mut lines };
+    syn::visit::visit_file(&mut find, &ast);
+    lines
+}
+
+/// Offending production lines of one file for rule H8: lines that name
+/// the helper outside gated module declarations.
+fn h8_file_lines(text: &str) -> Vec<usize> {
+    let head = production_head(text);
+    if !head.contains("split_sources") {
+        return Vec::new();
+    }
+    let gated = gated_mod_lines(text);
+    head.lines()
+        .enumerate()
+        .filter(|(index, line)| line.contains("split_sources") && !gated.contains(&(index + 1)))
+        .map(|(index, _)| index + 1)
+        .collect()
+}
+
+fn h8_violations(sources: &[(String, String)]) -> Vec<String> {
+    let mut violations = Vec::new();
+    for (path, text) in sources {
+        if test_paths::is_test_path(path) {
+            continue;
+        }
+        let lines = h8_file_lines(text);
+        if !lines.is_empty() {
             violations.push(format!(
                 "{path}: production names split_sources at {lines:?}"
             ));
         }
     }
+    violations
+}
+
+/// Rule H8: production code never names the test-only split-source reader.
+/// Test-only files per `architecture/test-paths.txt` may name it;
+/// every other file under `src/` must not name it in production text.
+#[test]
+fn production_code_never_names_split_sources() {
+    let violations = h8_violations(&rust_sources("src"));
     assert!(
         violations.is_empty(),
         "production code must never name split_sources (rule H8):\n{}",
         violations.join("\n")
     );
+}
+
+#[test]
+fn h8_guard_detects_planted_violations() {
+    let gated_wiring = (
+        "src/wired.rs".to_string(),
+        "#[cfg(test)]\npub(crate) mod split_sources;\nfn production() {}\n".to_string(),
+    );
+    assert!(h8_violations(&[gated_wiring]).is_empty());
+    let ungated_wiring = (
+        "src/wired.rs".to_string(),
+        "pub(crate) mod split_sources;\nfn production() {}\n".to_string(),
+    );
+    assert_eq!(
+        h8_violations(&[ungated_wiring]),
+        vec!["src/wired.rs: production names split_sources at [1]".to_string()]
+    );
+    let real_use = (
+        "src/wired.rs".to_string(),
+        "use crate::test_support::split_sources;\nfn production() {}\n".to_string(),
+    );
+    assert_eq!(
+        h8_violations(&[real_use]),
+        vec!["src/wired.rs: production names split_sources at [1]".to_string()]
+    );
+    let helper_call = (
+        "src/wired.rs".to_string(),
+        "fn production() {\n    let _ = split_sources::read(\"src/a.rs\");\n}\n".to_string(),
+    );
+    assert_eq!(
+        h8_violations(&[helper_call]),
+        vec!["src/wired.rs: production names split_sources at [2]".to_string()]
+    );
+    let inline_mod = (
+        "src/wired.rs".to_string(),
+        "fn production() {}\n#[cfg(test)]\nmod tests {\n    use super::split_sources;\n}\n"
+            .to_string(),
+    );
+    assert!(h8_violations(&[inline_mod]).is_empty());
 }
 
 /// Every `include_str!` of a `.rs` file under `src/` resolves its target

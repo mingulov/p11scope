@@ -10,16 +10,28 @@ on:
     # branches: is required: with tags-ignore alone GitHub runs nothing
     # on branch pushes (an undefined ref type never runs). Direct pushes to
     # split/** run only split-proof.yml (plan r1 T5), the light split gate.
+    # task/** pushes start nothing here (ci-speed approach B): split-proof.yml
+    # covers them. test/** keeps the full tier as explicit CI requests.
     branches:
       - '**'
       - '!split/**'
+      - '!task/**'
     tags-ignore:
       - '**'
   pull_request:
+  # Daily full tier (ci-speed approach B). Schedules run only on the
+  # default branch, so until these files merge there this fires post-merge;
+  # during the split the daily full runs via workflow_dispatch full=true.
+  schedule:
+    - cron: '23 4 * * *'
   # Checks remain the default. Delivery routes call the maintained workflows
   # at this commit without repeating the ordinary check matrix.
   workflow_dispatch:
     inputs:
+      full:
+        description: Run the full tier even on dev/v0.7.3 (daily/checkpoint)
+        type: boolean
+        default: false
       delivery_task:
         description: Run ordinary checks or one independent delivery task
         type: choice
@@ -1046,61 +1058,118 @@ jobs:
       # runner is one); qualify-inventory-native.sh compiles the ledgered
       # inventory workload and runs every mode against the softhsm2 package
       # installed above. The two container-less live lanes follow the block.
+      # ci-speed B: every shell --self-test step below carries the fast-lane if:
+      # dev/v0.7.3 pushes and default dispatches skip them; schedule, full=true
+      # and other refs run them. Python self-tests and full lanes below keep running.
       - run: scripts/verify-inspect-doctor.sh --self-test
+        if: ${{ github.ref != 'refs/heads/dev/v0.7.3' || (github.event_name != 'push' && (github.event_name != 'workflow_dispatch' || inputs.full == true)) }}
       - run: scripts/verify-attach-e2e.sh --self-test
+        if: ${{ github.ref != 'refs/heads/dev/v0.7.3' || (github.event_name != 'push' && (github.event_name != 'workflow_dispatch' || inputs.full == true)) }}
       - run: scripts/verify-induced-gaps.sh --self-test
+        if: ${{ github.ref != 'refs/heads/dev/v0.7.3' || (github.event_name != 'push' && (github.event_name != 'workflow_dispatch' || inputs.full == true)) }}
       - run: scripts/verify-discover-containers.sh --self-test
+        if: ${{ github.ref != 'refs/heads/dev/v0.7.3' || (github.event_name != 'push' && (github.event_name != 'workflow_dispatch' || inputs.full == true)) }}
       - run: scripts/verify-capability-tier.sh --self-test
+        if: ${{ github.ref != 'refs/heads/dev/v0.7.3' || (github.event_name != 'push' && (github.event_name != 'workflow_dispatch' || inputs.full == true)) }}
       - run: scripts/verify-live-discovery-preflight.sh --self-test
+        if: ${{ github.ref != 'refs/heads/dev/v0.7.3' || (github.event_name != 'push' && (github.event_name != 'workflow_dispatch' || inputs.full == true)) }}
       - run: scripts/verify-p11kit-pid-startup.sh --self-test
+        if: ${{ github.ref != 'refs/heads/dev/v0.7.3' || (github.event_name != 'push' && (github.event_name != 'workflow_dispatch' || inputs.full == true)) }}
       - run: scripts/verify-p11kit-remote.sh --self-test
+        if: ${{ github.ref != 'refs/heads/dev/v0.7.3' || (github.event_name != 'push' && (github.event_name != 'workflow_dispatch' || inputs.full == true)) }}
       - run: scripts/verify-canaries.sh --self-test
+        if: ${{ github.ref != 'refs/heads/dev/v0.7.3' || (github.event_name != 'push' && (github.event_name != 'workflow_dispatch' || inputs.full == true)) }}
       - run: scripts/verify-provider-matrix.sh --self-test
+        if: ${{ github.ref != 'refs/heads/dev/v0.7.3' || (github.event_name != 'push' && (github.event_name != 'workflow_dispatch' || inputs.full == true)) }}
       - run: scripts/release-gate.sh --self-test
+        if: ${{ github.ref != 'refs/heads/dev/v0.7.3' || (github.event_name != 'push' && (github.event_name != 'workflow_dispatch' || inputs.full == true)) }}
       - run: scripts/verify-receipt-lane02.sh --self-test
+        if: ${{ github.ref != 'refs/heads/dev/v0.7.3' || (github.event_name != 'push' && (github.event_name != 'workflow_dispatch' || inputs.full == true)) }}
       - run: scripts/verify-receipt-lane16.sh --self-test
+        if: ${{ github.ref != 'refs/heads/dev/v0.7.3' || (github.event_name != 'push' && (github.event_name != 'workflow_dispatch' || inputs.full == true)) }}
       - run: scripts/verify-spy-forwarding.sh --self-test
+        if: ${{ github.ref != 'refs/heads/dev/v0.7.3' || (github.event_name != 'push' && (github.event_name != 'workflow_dispatch' || inputs.full == true)) }}
       - run: scripts/verify-unidentified-exe-name.sh --self-test
+        if: ${{ github.ref != 'refs/heads/dev/v0.7.3' || (github.event_name != 'push' && (github.event_name != 'workflow_dispatch' || inputs.full == true)) }}
       - run: scripts/attach-pod.sh --self-test
+        if: ${{ github.ref != 'refs/heads/dev/v0.7.3' || (github.event_name != 'push' && (github.event_name != 'workflow_dispatch' || inputs.full == true)) }}
       - run: scripts/build-release.sh --self-test
+        if: ${{ github.ref != 'refs/heads/dev/v0.7.3' || (github.event_name != 'push' && (github.event_name != 'workflow_dispatch' || inputs.full == true)) }}
       - run: scripts/bench-overhead.sh --self-test
+        if: ${{ github.ref != 'refs/heads/dev/v0.7.3' || (github.event_name != 'push' && (github.event_name != 'workflow_dispatch' || inputs.full == true)) }}
       - run: scripts/bench-stagea-overhead.sh --self-test
+        if: ${{ github.ref != 'refs/heads/dev/v0.7.3' || (github.event_name != 'push' && (github.event_name != 'workflow_dispatch' || inputs.full == true)) }}
       - run: scripts/bench-marker-cost.sh --self-test
+        if: ${{ github.ref != 'refs/heads/dev/v0.7.3' || (github.event_name != 'push' && (github.event_name != 'workflow_dispatch' || inputs.full == true)) }}
       - run: scripts/bench-v070-overhead.sh --self-test
+        if: ${{ github.ref != 'refs/heads/dev/v0.7.3' || (github.event_name != 'push' && (github.event_name != 'workflow_dispatch' || inputs.full == true)) }}
       - run: scripts/bench-count-overhead.sh --self-test
+        if: ${{ github.ref != 'refs/heads/dev/v0.7.3' || (github.event_name != 'push' && (github.event_name != 'workflow_dispatch' || inputs.full == true)) }}
       - run: scripts/bench-profile-overhead.sh --self-test
+        if: ${{ github.ref != 'refs/heads/dev/v0.7.3' || (github.event_name != 'push' && (github.event_name != 'workflow_dispatch' || inputs.full == true)) }}
       - run: scripts/bench-discovery.sh --self-test
+        if: ${{ github.ref != 'refs/heads/dev/v0.7.3' || (github.event_name != 'push' && (github.event_name != 'workflow_dispatch' || inputs.full == true)) }}
       - run: scripts/bench-profile-overhead.sh --self-test
+        if: ${{ github.ref != 'refs/heads/dev/v0.7.3' || (github.event_name != 'push' && (github.event_name != 'workflow_dispatch' || inputs.full == true)) }}
       - run: scripts/k8s-profile-entry.sh --self-test
+        if: ${{ github.ref != 'refs/heads/dev/v0.7.3' || (github.event_name != 'push' && (github.event_name != 'workflow_dispatch' || inputs.full == true)) }}
       - run: scripts/kind-e2e.sh --self-test
+        if: ${{ github.ref != 'refs/heads/dev/v0.7.3' || (github.event_name != 'push' && (github.event_name != 'workflow_dispatch' || inputs.full == true)) }}
       - run: scripts/kind-attach-pod-e2e.sh --self-test
+        if: ${{ github.ref != 'refs/heads/dev/v0.7.3' || (github.event_name != 'push' && (github.event_name != 'workflow_dispatch' || inputs.full == true)) }}
       - run: scripts/cold-pod-e2e.sh --self-test
+        if: ${{ github.ref != 'refs/heads/dev/v0.7.3' || (github.event_name != 'push' && (github.event_name != 'workflow_dispatch' || inputs.full == true)) }}
       - run: scripts/knative-e2e.sh --self-test
+        if: ${{ github.ref != 'refs/heads/dev/v0.7.3' || (github.event_name != 'push' && (github.event_name != 'workflow_dispatch' || inputs.full == true)) }}
       - run: scripts/docker-copyup-changed-e2e.sh --self-test
+        if: ${{ github.ref != 'refs/heads/dev/v0.7.3' || (github.event_name != 'push' && (github.event_name != 'workflow_dispatch' || inputs.full == true)) }}
       - run: scripts/docker-shared-layer-e2e.sh --self-test
+        if: ${{ github.ref != 'refs/heads/dev/v0.7.3' || (github.event_name != 'push' && (github.event_name != 'workflow_dispatch' || inputs.full == true)) }}
       - run: scripts/demo.sh --self-test
+        if: ${{ github.ref != 'refs/heads/dev/v0.7.3' || (github.event_name != 'push' && (github.event_name != 'workflow_dispatch' || inputs.full == true)) }}
       - run: scripts/late-provider-negative.sh --self-test
+        if: ${{ github.ref != 'refs/heads/dev/v0.7.3' || (github.event_name != 'push' && (github.event_name != 'workflow_dispatch' || inputs.full == true)) }}
       - run: scripts/tsprobe.sh --self-test
+        if: ${{ github.ref != 'refs/heads/dev/v0.7.3' || (github.event_name != 'push' && (github.event_name != 'workflow_dispatch' || inputs.full == true)) }}
       - run: scripts/qualify-inventory-native.sh --self-test
+        if: ${{ github.ref != 'refs/heads/dev/v0.7.3' || (github.event_name != 'push' && (github.event_name != 'workflow_dispatch' || inputs.full == true)) }}
         timeout-minutes: 10
       - run: scripts/bench-inventory-native.sh --self-test
+        if: ${{ github.ref != 'refs/heads/dev/v0.7.3' || (github.event_name != 'push' && (github.event_name != 'workflow_dispatch' || inputs.full == true)) }}
       - run: scripts/measure-c5-campaign.sh --self-test
+        if: ${{ github.ref != 'refs/heads/dev/v0.7.3' || (github.event_name != 'push' && (github.event_name != 'workflow_dispatch' || inputs.full == true)) }}
       - run: scripts/qualify-release-matrix.sh --self-test
+        if: ${{ github.ref != 'refs/heads/dev/v0.7.3' || (github.event_name != 'push' && (github.event_name != 'workflow_dispatch' || inputs.full == true)) }}
       - run: scripts/qualify-stop-races.sh --self-test
+        if: ${{ github.ref != 'refs/heads/dev/v0.7.3' || (github.event_name != 'push' && (github.event_name != 'workflow_dispatch' || inputs.full == true)) }}
       - run: scripts/upgrade-gate5.sh --self-test
+        if: ${{ github.ref != 'refs/heads/dev/v0.7.3' || (github.event_name != 'push' && (github.event_name != 'workflow_dispatch' || inputs.full == true)) }}
       - run: scripts/matrix/verify-fork-scope.sh --self-test
+        if: ${{ github.ref != 'refs/heads/dev/v0.7.3' || (github.event_name != 'push' && (github.event_name != 'workflow_dispatch' || inputs.full == true)) }}
       - run: scripts/matrix/verify-ia32-compat.sh --self-test
+        if: ${{ github.ref != 'refs/heads/dev/v0.7.3' || (github.event_name != 'push' && (github.event_name != 'workflow_dispatch' || inputs.full == true)) }}
       - run: scripts/matrix/verify-oracle.sh --self-test
+        if: ${{ github.ref != 'refs/heads/dev/v0.7.3' || (github.event_name != 'push' && (github.event_name != 'workflow_dispatch' || inputs.full == true)) }}
       - run: scripts/matrix/verify-shared-layer.sh --self-test
+        if: ${{ github.ref != 'refs/heads/dev/v0.7.3' || (github.event_name != 'push' && (github.event_name != 'workflow_dispatch' || inputs.full == true)) }}
       - run: scripts/matrix/verify-uretprobe-seccomp.sh --self-test
+        if: ${{ github.ref != 'refs/heads/dev/v0.7.3' || (github.event_name != 'push' && (github.event_name != 'workflow_dispatch' || inputs.full == true)) }}
       - run: scripts/ci/build-counter-fixtures.sh --self-test
+        if: ${{ github.ref != 'refs/heads/dev/v0.7.3' || (github.event_name != 'push' && (github.event_name != 'workflow_dispatch' || inputs.full == true)) }}
       - run: scripts/ci/build-wrap-fixtures.sh --self-test
+        if: ${{ github.ref != 'refs/heads/dev/v0.7.3' || (github.event_name != 'push' && (github.event_name != 'workflow_dispatch' || inputs.full == true)) }}
       - run: scripts/ci/joint-stall-live.sh --self-test
+        if: ${{ github.ref != 'refs/heads/dev/v0.7.3' || (github.event_name != 'push' && (github.event_name != 'workflow_dispatch' || inputs.full == true)) }}
       - run: scripts/ci/key-operations-shortlived.sh --self-test
+        if: ${{ github.ref != 'refs/heads/dev/v0.7.3' || (github.event_name != 'push' && (github.event_name != 'workflow_dispatch' || inputs.full == true)) }}
       - run: scripts/ci/key-operations-system.sh --self-test
+        if: ${{ github.ref != 'refs/heads/dev/v0.7.3' || (github.event_name != 'push' && (github.event_name != 'workflow_dispatch' || inputs.full == true)) }}
       - run: scripts/ci/run-root-integration.sh --self-test
+        if: ${{ github.ref != 'refs/heads/dev/v0.7.3' || (github.event_name != 'push' && (github.event_name != 'workflow_dispatch' || inputs.full == true)) }}
       - run: scripts/ci/run-witness-cli.sh --self-test
+        if: ${{ github.ref != 'refs/heads/dev/v0.7.3' || (github.event_name != 'push' && (github.event_name != 'workflow_dispatch' || inputs.full == true)) }}
       - run: scripts/ci/run-run-tree.sh --self-test
+        if: ${{ github.ref != 'refs/heads/dev/v0.7.3' || (github.event_name != 'push' && (github.event_name != 'workflow_dispatch' || inputs.full == true)) }}
       - run: python3 -I scripts/check-bpf-map-defs.py --self-test
       - run: python3 -I scripts/check-canary-evidence.py --self-test
       - run: python3 -I scripts/check-capture-evidence.py --self-test
@@ -1514,7 +1583,9 @@ jobs:
   # release-preview on dispatch) stays within it.
   coverage:
     needs: dedupe
-    if: needs.dedupe.outputs.run == 'true'
+    if: ${{ needs.dedupe.outputs.run == 'true' && (github.ref != 'refs/heads/dev/v0.7.3' || (github.event_name != 'push' && (github.event_name != 'workflow_dispatch' || inputs.full == true))) }}
+    # ci-speed B: dev/v0.7.3 fast-lane runs (pushes and default dispatches)
+    # skip coverage; schedule, full=true and other refs run it.
     runs-on: ubuntu-26.04
     env:
       # Full DWARF plus coverage makes the self-inspecting test executable
@@ -1588,6 +1659,8 @@ jobs:
           retention-days: 1
   coverage-report:
     needs: coverage
+    # ci-speed B: skipped with the coverage shards on fast-lane runs.
+    if: ${{ github.ref != 'refs/heads/dev/v0.7.3' || (github.event_name != 'push' && (github.event_name != 'workflow_dispatch' || inputs.full == true)) }}
     runs-on: ubuntu-26.04
     env:
       CARGO_PROFILE_TEST_DEBUG: line-tables-only
@@ -1661,3 +1734,83 @@ jobs:
       - run: scripts/run-flake-quarantine.sh
         env:
           TMPDIR: ${{ runner.temp }}
+  # ci-speed B: names the parts this fast-lane run skipped, each with its
+  # last green SHA on dev/v0.7.3. Runs only on fast-lane runs (dev pushes
+  # and default dispatches); best-effort queries, always exits 0. A part
+  # that never ran green on dev/v0.7.3 reports "none yet".
+  skip-summary:
+    needs: dedupe
+    if: ${{ needs.dedupe.outputs.run == 'true' && github.ref == 'refs/heads/dev/v0.7.3' && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.full != true)) }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    permissions:
+      actions: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: List skipped parts with last green SHAs
+        shell: bash
+        run: |
+          set -euo pipefail
+          repo="$GITHUB_REPOSITORY"
+          branch=dev/v0.7.3
+          summary="$RUNNER_TEMP/skip-summary.md"
+          {
+            echo "## skipped parts (ci-speed B fast lane)"
+            echo ""
+            echo "Run $GITHUB_SHA on $GITHUB_REF ($GITHUB_EVENT_NAME) skipped the parts below."
+            echo "Last green SHA per part on $branch."
+            echo ""
+          } >"$summary"
+          runs_for() {
+            gh api "repos/$repo/actions/workflows/$1/runs?branch=$branch&status=completed&per_page=10" --jq '.workflow_runs[] | "\(.id) \(.head_sha) \(.conclusion)"' || true
+          }
+          jobs_for() {
+            gh api "repos/$repo/actions/runs/$1/jobs?per_page=100" --jq '.jobs[] | "\(.name) \(.conclusion)"' || true
+          }
+          green_in() {
+            local wf=$1
+            shift
+            local id sha rest jobs ok pat p got
+            while read -r id sha rest; do
+              [ -n "$id" ] || continue
+              jobs=$(jobs_for "$id")
+              ok=1
+              for pat in "$@"; do
+                case "$pat" in
+                  STRICT:*)
+                    p=${pat#STRICT:}
+                    got=$(printf '%s\n' "$jobs" | grep "^$p" || true)
+                    if [ -z "$got" ] || printf '%s\n' "$got" | grep -v " success$" | grep -q .; then ok=0; fi
+                    ;;
+                  *)
+                    printf '%s\n' "$jobs" | grep -q -F -x "$pat" || ok=0
+                    ;;
+                esac
+              done
+              if [ "$ok" = 1 ]; then printf '%s\n' "$sha"; return 0; fi
+            done <<EOF
+          $(runs_for "$wf")
+          EOF
+            return 1
+          }
+          report() {
+            local label=$1 wf=$2
+            shift 2
+            local sha
+            if sha=$(green_in "$wf" "$@"); then
+              printf -- '- %s: last green %s\n' "$label" "$sha" | tee -a "$summary"
+            else
+              printf -- '- %s: none yet on %s\n' "$label" "$branch" | tee -a "$summary"
+            fi
+          }
+          report "coverage (ci.yml coverage)" ci.yml "coverage success"
+          if sha=$(runs_for package-preview.yml | grep ' success$' | head -n 1 | cut -d' ' -f2) && [ -n "$sha" ]; then
+            printf -- '- %s: last green %s\n' "packaging (package-preview.yml)" "$sha" | tee -a "$summary"
+          else
+            printf -- '- %s: none yet on %s\n' "packaging (package-preview.yml)" "$branch" | tee -a "$summary"
+          fi
+          report "upgrade-cells (gates 5+6)" upgrade-cells.yml "upgrade-deb success" "upgrade-rpm success" "report-compat success" "usr-local-shadow-deb success"
+          report "bpf-kernels guest matrix" bpf-kernels.yml "STRICT:bpf-load-kernels" "STRICT:bpf-load-gate1-kernels" "STRICT:lib-cells-kernels"
+          report "shell self-tests (ci.yml scripts)" ci.yml "coverage success" "scripts success"
+          cat "$summary" >>"$GITHUB_STEP_SUMMARY"

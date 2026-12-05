@@ -44,6 +44,10 @@ on:
 permissions:
   contents: read
   actions: read
+# Per ref, so a re-dispatch supersedes its own earlier run on one branch.
+concurrency:
+  group: package-preview-${{ github.ref }}
+  cancel-in-progress: true
 env:
   CI_TOOL_BPF_LINKER: 0.10.4
   UBUNTU_APT_SNAPSHOT: 20260810T000000Z

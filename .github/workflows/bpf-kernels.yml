@@ -37,12 +37,26 @@ on:
     # branches: is required: with tags-ignore alone GitHub runs nothing
     # on branch pushes (an undefined ref type never runs). Direct pushes to
     # split/** run only split-proof.yml (plan r1 T5), the light split gate.
+    # task/** pushes start nothing here (ci-speed approach B): split-proof.yml
+    # covers them. test/** keeps the full tier as explicit CI requests.
     branches:
       - '**'
       - '!split/**'
+      - '!task/**'
     tags-ignore:
       - '**'
   pull_request:
+  # Daily full tier (ci-speed approach B). Schedules run only on the
+  # default branch, so until these files merge there this fires post-merge;
+  # during the split the daily full runs via workflow_dispatch full=true.
+  schedule:
+    - cron: '41 4 * * *'
+  workflow_dispatch:
+    inputs:
+      full:
+        description: Run the full tier even on dev/v0.7.3 (daily/checkpoint)
+        type: boolean
+        default: false
 permissions:
   contents: read
 concurrency:
@@ -328,6 +342,9 @@ jobs:
   # guard that could swallow it.
   bpf-load-kernels:
     needs: bpf-load-build
+    # ci-speed B: dev/v0.7.3 fast-lane runs (pushes and default dispatches)
+    # skip the guest matrix; schedule, full=true and other refs run it.
+    if: ${{ github.ref != 'refs/heads/dev/v0.7.3' || (github.event_name != 'push' && (github.event_name != 'workflow_dispatch' || inputs.full == true)) }}
     runs-on: ubuntu-26.04
     timeout-minutes: 30
     strategy:
@@ -475,6 +492,8 @@ jobs:
   # different runners, and the key must never serve a gate-0 target
   # tree (or vice versa) as a warm cache.
   bpf-load-gate1-build:
+    # ci-speed B: feeds only the gate1 guest matrix, skipped with it.
+    if: ${{ github.ref != 'refs/heads/dev/v0.7.3' || (github.event_name != 'push' && (github.event_name != 'workflow_dispatch' || inputs.full == true)) }}
     runs-on: ubuntu-26.04
     timeout-minutes: 60
     env:
@@ -647,6 +666,8 @@ jobs:
   # doctor exit is a FAIL, never a skip.
   bpf-load-gate1-kernels:
     needs: bpf-load-gate1-build
+    # ci-speed B: dev/v0.7.3 fast-lane runs skip the guest matrix.
+    if: ${{ github.ref != 'refs/heads/dev/v0.7.3' || (github.event_name != 'push' && (github.event_name != 'workflow_dispatch' || inputs.full == true)) }}
     runs-on: ubuntu-26.04
     timeout-minutes: 30
     strategy:
@@ -799,6 +820,8 @@ jobs:
   # script judges every cell and exits nonzero on any failure.
   lib-cells-kernels:
     needs: bpf-load-build
+    # ci-speed B: dev/v0.7.3 fast-lane runs skip the guest matrix.
+    if: ${{ github.ref != 'refs/heads/dev/v0.7.3' || (github.event_name != 'push' && (github.event_name != 'workflow_dispatch' || inputs.full == true)) }}
     runs-on: ubuntu-26.04
     timeout-minutes: 45
     strategy:

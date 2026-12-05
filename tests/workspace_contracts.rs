@@ -33,6 +33,8 @@ use std::path::Path;
 mod checks_size;
 #[path = "workspace_contracts/checks_tables.rs"]
 mod checks_tables;
+#[path = "workspace_contracts/twins_scope.rs"]
+mod twins_scope;
 #[path = "workspace_contracts/twins_size.rs"]
 mod twins_size;
 #[path = "workspace_contracts/twins_tables.rs"]

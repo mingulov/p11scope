@@ -10,8 +10,7 @@ no Rust parsing). `production` and `item_body` answer from the
 existing Rust `syn` implementation by shelling out to the
 `split_sources_tool` test target: one parser authority, exact spans
 including visibility and attributes. This module performs no Rust
-parsing of its own. `is_child` reports whether a file carries a
-parent header.
+parsing of its own.
 
 Item paths: `"Name"` (free item), `"kind Name"` (`fn struct enum mod
 const static type trait union`), `"impl Type"` (impl blocks),
@@ -208,11 +207,6 @@ def read(path: str) -> str:
     joined = _join_texts(texts)
     _CACHE[key] = joined
     return joined
-
-
-def is_child(path: str) -> bool:
-    """True when `path` is a split child: its header names a parent."""
-    return header_parent_at(source_root(), path) is not None
 
 
 def _run_rust_tool(op: str, path: str, item: str | None) -> str:

@@ -343,7 +343,6 @@ class SplitsourcesTests(unittest.TestCase):
             splitsources.read("src/foo.rs"), "mod part;\nfn kept() {}\n"
         )
         self.assertIsNone(splitsources.header_parent_at(root, "src/foo/part.rs"))
-        self.assertFalse(splitsources.is_child("src/foo/part.rs"))
 
     def test_sibling_root_children_are_excluded(self):
         root = self._make_root()

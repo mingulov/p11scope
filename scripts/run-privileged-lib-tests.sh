@@ -717,6 +717,12 @@ inventory::manifest_e2e_tests::privileged_inventory_pid_key_operations_mt_sign_r
 # sizes. Prints KEYSIZE / KEYSIZE_OFF lines (about a minute each).
 inventory::manifest_e2e_tests::privileged_inventory_pid_key_sizes_live_sign_reports_size
 inventory::manifest_e2e_tests::privileged_inventory_pid_key_sizes_off_live_sign_reports_no_size
+# Attach-after-start key rows without a manifest from a mount namespace
+# with no kernel config of its own (the release-image layout): the host
+# config is read through the init task's root. A SoftHSM mt_sign
+# workload starts first; RSA-2048 sign rows must populate. Prints
+# KEYOPS_NOCONFIG lines (about a minute).
+inventory::manifest_e2e_tests::privileged_inventory_pid_key_operations_attach_after_start_without_own_kernel_config
 # Key-sizes Task 4 privacy canary: the same live shape over a
 # sentinel-guarded sign+verify workload (64-byte K3YS1Z3CANARY! guards
 # beside the S length cell and the V buffers). The marker must appear

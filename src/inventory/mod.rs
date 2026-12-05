@@ -7572,7 +7572,7 @@ fn key_operations_refusal_reason_from(
 ) -> String {
     match preflight {
         crate::attach::JournalPairPreflight::Available
-        | crate::attach::JournalPairPreflight::UnavailableInBuild => refusal.to_string(),
+        | crate::attach::JournalPairPreflight::UnavailableInBuild => refusal.plain_reason(),
         crate::attach::JournalPairPreflight::PairMissing(missing) => {
             format!("journal-pair-missing: {missing}")
         }
@@ -37730,6 +37730,168 @@ mod seal_readiness_tests {
                 expected,
             );
         }
+    }
+
+    /// The attach-after-start Firefox class at the lane decision seam (no
+    /// BPF): every scope shape the owner ran (`--system`, `--pid`, each on
+    /// the scan path without a manifest and on the manifest path) gets the
+    /// typed instance-tracking refusal, and the recorded gap names the
+    /// plain cause and the next step exactly. The healthy twin (a seated
+    /// start) records no key-operations gap.
+    #[test]
+    fn key_operations_instance_tracking_refusal_names_cause_per_scope() {
+        use crate::attach::InstanceHooksCause;
+        let refusal = SemanticRefusal::InstanceTracking(InstanceHooksCause::KernelConfigUnreadable);
+        for scope in [Scope::System, Scope::Pid(std::process::id())] {
+            for scan_subset in [true, false] {
+                take_sealed_for_test();
+                let mut coordinator = coordinator();
+                let lane = seal_startup_test::with_start_queue(
+                    vec![
+                        some_preparation(),
+                        some_preparation(),
+                        some_preparation(),
+                        some_preparation(),
+                        some_preparation(),
+                    ],
+                    vec![Err(refusal), Err(refusal)],
+                    || {
+                        start_semantic_lane(
+                            &mut coordinator,
+                            &scope,
+                            crate::attach::BackendSelection::Auto,
+                            true,
+                            scan_subset,
+                            None,
+                        )
+                    },
+                );
+                assert!(
+                    lane.is_none_or(|lane| !lane.is_live()),
+                    "{scope:?}/{scan_subset}: a refused start never seats a live lane"
+                );
+                assert!(take_sealed_for_test().is_empty());
+                let gaps = gaps_for_subject(&mut coordinator, "key operations unavailable");
+                let expected = if env!("P11SCOPE_JOURNAL_ENABLED") == "1" {
+                    format!(
+                        "{}; broad inventory continues with S1 mechanisms and API results",
+                        refusal.plain_reason()
+                    )
+                } else {
+                    gaps[0].1.clone()
+                };
+                assert_eq!(
+                    gaps.iter().map(|gap| gap.1.clone()).collect::<Vec<_>>(),
+                    vec![expected],
+                    "{scope:?}/{scan_subset}: one exact typed reason"
+                );
+            }
+        }
+        // Healthy twin: the observer-first shape seats on the first start
+        // and records no key-operations gap.
+        for scope in [Scope::System, Scope::Pid(std::process::id())] {
+            take_sealed_for_test();
+            let mut coordinator = coordinator();
+            let lane = seal_startup_test::with_start_queue(
+                vec![some_preparation(), some_preparation()],
+                vec![Ok(joint_lane(WindDownIo::completing(), false))],
+                || {
+                    start_semantic_lane(
+                        &mut coordinator,
+                        &scope,
+                        crate::attach::BackendSelection::Auto,
+                        true,
+                        true,
+                        None,
+                    )
+                },
+            );
+            assert!(lane.expect("seats").is_live(), "{scope:?}");
+            assert!(
+                gaps_for_subject(&mut coordinator, "key operations unavailable").is_empty(),
+                "{scope:?}: a seated start records no key-operations gap"
+            );
+        }
+    }
+
+    /// The typed instance cause's operator text, exactly, per cause: the
+    /// two actionable causes name their next step; the rest name the
+    /// typed code. No `;` (the key-operations line shows one segment).
+    #[test]
+    fn instance_tracking_plain_reason_is_exact_per_cause() {
+        use crate::attach::InstanceHooksCause as Cause;
+        let table = [
+            (
+                Cause::KernelConfigUnreadable,
+                "no readable kernel build config proves the kernel was built without LTO, \
+                 so provider instances cannot be tracked \
+                 (instance_tracking_unavailable:kernel_config_unreadable), next: make \
+                 /boot/config-$(uname -r) readable to p11scope (in a container add \
+                 -v /boot:/boot:ro)",
+            ),
+            (
+                Cause::LtoKernel,
+                "this kernel is built with LTO, so provider instances cannot be tracked \
+                 (instance_tracking_unavailable:lto_kernel), next: use a kernel built \
+                 without LTO for per-key rows",
+            ),
+            (
+                Cause::DisabledByEnv,
+                "provider instance tracking is unavailable \
+                 (instance_tracking_unavailable:disabled_by_env)",
+            ),
+            (
+                Cause::AggregateOnly,
+                "provider instance tracking is unavailable \
+                 (instance_tracking_unavailable:aggregate_only)",
+            ),
+            (
+                Cause::ImageQueryUnavailable,
+                "provider instance tracking is unavailable \
+                 (instance_tracking_unavailable:image_query_unavailable)",
+            ),
+            (
+                Cause::ReleaseUnreadable,
+                "provider instance tracking is unavailable \
+                 (instance_tracking_unavailable:kernel_release_unreadable)",
+            ),
+            (
+                Cause::HookLoad,
+                "provider instance tracking is unavailable \
+                 (instance_tracking_unavailable:hook_load_failed)",
+            ),
+            (
+                Cause::HookActivation,
+                "provider instance tracking is unavailable \
+                 (instance_tracking_unavailable:hook_activation_failed)",
+            ),
+            (
+                Cause::SlotPublication,
+                "provider instance tracking is unavailable \
+                 (instance_tracking_unavailable:slot_publication_failed)",
+            ),
+        ];
+        for (cause, expected) in table {
+            let refusal = SemanticRefusal::InstanceTracking(cause);
+            assert_eq!(refusal.plain_reason(), expected, "{cause:?}");
+            assert!(!expected.contains(';'), "{cause:?}");
+            assert_eq!(
+                super::key_operations_refusal_reason_from(
+                    crate::attach::JournalPairPreflight::Available,
+                    &refusal
+                ),
+                expected,
+                "the available pair names the plain typed reason"
+            );
+        }
+        // Every other refusal keeps its finite code unchanged.
+        let site =
+            SemanticRefusal::Attachment(crate::inventory_semantics::AttachmentSite::SessionFactory);
+        assert_eq!(site.plain_reason(), site.to_string());
+        assert_eq!(
+            SemanticRefusal::ProviderInstanceUnproven.plain_reason(),
+            "provider_instance_unproven"
+        );
     }
 
     #[test]

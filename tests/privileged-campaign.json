@@ -216,6 +216,7 @@
     "inventory::manifest_e2e_tests::privileged_inventory_pid_key_operations_mt_sign_rows_exact",
     "inventory::manifest_e2e_tests::privileged_inventory_pid_key_sizes_live_sign_reports_size",
     "inventory::manifest_e2e_tests::privileged_inventory_pid_key_sizes_off_live_sign_reports_no_size",
+    "inventory::manifest_e2e_tests::privileged_inventory_pid_key_operations_attach_after_start_without_own_kernel_config",
     "inventory::manifest_e2e_tests::privileged_inventory_pid_key_sizes_canary_no_payload_leak",
     "regress071_privileged_tests::privileged_profile_system_bigchild_kills_exact_lp64",
     "regress071_privileged_tests::privileged_profile_system_newcomer_flood_exact_lp64",
@@ -347,6 +348,7 @@
       "inventory::manifest_e2e_tests::privileged_inventory_pid_key_operations_mt_sign_rows_exact",
       "inventory::manifest_e2e_tests::privileged_inventory_pid_key_sizes_live_sign_reports_size",
       "inventory::manifest_e2e_tests::privileged_inventory_pid_key_sizes_off_live_sign_reports_no_size",
+      "inventory::manifest_e2e_tests::privileged_inventory_pid_key_operations_attach_after_start_without_own_kernel_config",
       "inventory::manifest_e2e_tests::privileged_inventory_pid_key_sizes_canary_no_payload_leak"
     ]
   },

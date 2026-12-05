@@ -108,6 +108,7 @@ pub(crate) mod host_btf;
 pub(crate) mod image_query;
 #[allow(dead_code)]
 mod instance;
+pub(crate) use instance::InstanceHooksCause;
 pub(crate) mod member_stop;
 pub(crate) mod prearm_witness;
 #[cfg(test)]
@@ -4204,6 +4205,25 @@ fn seal_attached_subset_from_programs(
     Ok(attached)
 }
 
+/// The seal refusal a key-operations start reports. A refused instance
+/// tracking leaves no provider file watched, so the seal can only refuse
+/// with `ProviderInstanceUnproven`; that refusal then names the typed
+/// instance cause (an unreadable kernel config, an LTO kernel, a failed
+/// hook) instead, which is what the operator can act on. Every other
+/// refusal, and an unproven provider while tracking runs, passes through.
+fn seal_refusal_with_instance_cause(
+    refusal: crate::inventory_semantics::SemanticRefusal,
+    instance: Option<InstanceHooksCause>,
+) -> crate::inventory_semantics::SemanticRefusal {
+    use crate::inventory_semantics::SemanticRefusal;
+    match (refusal, instance) {
+        (SemanticRefusal::ProviderInstanceUnproven, Some(cause)) => {
+            SemanticRefusal::InstanceTracking(cause)
+        }
+        (refusal, _) => refusal,
+    }
+}
+
 /// Retain a successful seal's derived linkage in the Session's sealed cell:
 /// only a successful attested seal retains; a refused seal keeps no linkage.
 /// `Session::start_attested` retains through this; host twins retain the same
@@ -8167,7 +8187,12 @@ impl Session {
                     .map(|watched| watched.retained_target())
             },
         )
-        .map_err(StartAttestedError::Seal)?;
+        .map_err(|refusal| {
+            StartAttestedError::Seal(seal_refusal_with_instance_cause(
+                refusal,
+                session.instance.refused_cause(),
+            ))
+        })?;
         // Only a successful seal retains: the producers drain derives its
         // linkage from this sealed fact. A refused seal keeps no linkage.
         retain_sealed_linkage(&mut session.sealed_journal_linked, &attached);
@@ -27675,6 +27700,69 @@ mod tests {
         assert!(
             !start.contains("Self::start("),
             "start_attested no longer drops its journal request: {start}"
+        );
+    }
+
+    /// A refused instance tracking turns the seal's `ProviderInstanceUnproven`
+    /// into the typed instance cause; every other combination passes through
+    /// unchanged (exact equality over the whole table).
+    #[test]
+    fn seal_refusal_names_the_instance_cause_only_for_unproven_providers() {
+        use crate::attach::InstanceHooksCause as Cause;
+        use crate::inventory_semantics::{AttachmentSite, SemanticRefusal as R};
+        let causes = [
+            Cause::DisabledByEnv,
+            Cause::AggregateOnly,
+            Cause::ImageQueryUnavailable,
+            Cause::ReleaseUnreadable,
+            Cause::LtoKernel,
+            Cause::KernelConfigUnreadable,
+            Cause::HookLoad,
+            Cause::HookActivation,
+            Cause::SlotPublication,
+        ];
+        for cause in causes {
+            assert_eq!(
+                super::seal_refusal_with_instance_cause(R::ProviderInstanceUnproven, Some(cause)),
+                R::InstanceTracking(cause),
+            );
+        }
+        assert_eq!(
+            super::seal_refusal_with_instance_cause(R::ProviderInstanceUnproven, None),
+            R::ProviderInstanceUnproven,
+            "an unproven provider while tracking runs keeps its own refusal"
+        );
+        for other in [
+            R::IncompleteProvider,
+            R::Descriptor,
+            R::Attachment(AttachmentSite::SealSlot),
+            R::Unavailable,
+        ] {
+            for instance in [None, Some(Cause::KernelConfigUnreadable)] {
+                assert_eq!(
+                    super::seal_refusal_with_instance_cause(other, instance),
+                    other,
+                    "{other:?}/{instance:?} passes through"
+                );
+            }
+        }
+    }
+
+    /// Wiring pin for the mapping above: the attested start routes its seal
+    /// refusal through `seal_refusal_with_instance_cause` with the session's
+    /// own typed instance cause (the behavior is pinned by the table test;
+    /// a live session needs BPF).
+    #[test]
+    fn start_attested_maps_seal_refusals_through_the_instance_cause() {
+        let production = include_str!("attach.rs")
+            .split_once("#[cfg(test)]\nmod tests")
+            .unwrap()
+            .0;
+        let start = pin_body(production, "pub(crate) fn start_attested(", "\n    }\n").unwrap();
+        assert!(
+            start.contains("seal_refusal_with_instance_cause(")
+                && start.contains("session.instance.refused_cause()"),
+            "the attested start names the instance cause on a refused seal: {start}"
         );
     }
 

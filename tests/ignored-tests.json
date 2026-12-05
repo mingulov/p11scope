@@ -1459,6 +1459,12 @@
     },
     {
       "file": "src/inventory/manifest_e2e_tests.rs",
+      "path": "inventory::manifest_e2e_tests::privileged_inventory_pid_key_operations_attach_after_start_without_own_kernel_config",
+      "reason": "privileged: attach-after-start key rows without a manifest and without an own kernel config",
+      "cell": "privileged"
+    },
+    {
+      "file": "src/inventory/manifest_e2e_tests.rs",
       "path": "inventory::manifest_e2e_tests::privileged_inventory_pid_key_sizes_canary_no_payload_leak",
       "reason": "privileged: live key-sizes canary proves no sentinel payload byte reaches output, maps or logs",
       "cell": "privileged"

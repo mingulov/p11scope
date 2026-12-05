@@ -1009,6 +1009,40 @@ fn key_ops_line_requested_but_refused_names_request_not_tracking_off() {
 }
 
 #[test]
+fn key_ops_line_names_unreadable_kernel_config_with_next_step() {
+    // The 0.7.2 container case: the typed refusal's operator text is the
+    // gap's first segment, so the header carries the plain cause and the
+    // next step on one line.
+    let refusal = crate::inventory_semantics::SemanticRefusal::InstanceTracking(
+        crate::attach::InstanceHooksCause::KernelConfigUnreadable,
+    );
+    let mut presentation =
+        key_ops_presentation(ObjectObservations::unavailable(7, "journal_unavailable"));
+    presentation.gaps.push(GapView {
+        caller: None,
+        module: None,
+        pid: None,
+        subject: "key operations unavailable".into(),
+        reason: format!(
+            "{}; broad inventory continues with S1 mechanisms and API results",
+            refusal.plain_reason()
+        ),
+        budget: None,
+        repeats: 1,
+    });
+    let snapshot = render_snapshot(&presentation);
+    assert_eq!(
+        key_ops_line(&snapshot),
+        "key operations: requested, but per-key tracking did not start (no readable kernel \
+         build config proves the kernel was built without LTO, so provider instances cannot \
+         be tracked (instance_tracking_unavailable:kernel_config_unreadable), next: make \
+         /boot/config-$(uname -r) readable to p11scope (in a container add -v \
+         /boot:/boot:ro))",
+        "{snapshot}"
+    );
+}
+
+#[test]
 fn key_ops_line_populated_counts_primary_once() {
     let mut observations = populated(3);
     observations.sessions.push(SessionRow {

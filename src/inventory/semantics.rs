@@ -65,6 +65,9 @@ pub(crate) enum SemanticRefusal {
     Attachment(AttachmentSite),
     Descriptor,
     ProviderInstanceUnproven,
+    /// Instance continuity tracking was refused for the session, so no
+    /// provider load instance can be proven (the typed cause names why).
+    InstanceTracking(crate::attach::InstanceHooksCause),
     ProviderStorage,
     /// The lane cannot serve this operation yet: Task 5 owns Session
     /// startup and H0 driving; the Task 3 shell refuses honestly.
@@ -167,7 +170,36 @@ impl std::fmt::Display for SemanticRefusal {
             Self::Attachment(site) => {
                 write!(f, "{}:{}", self.code(), site.label())
             }
+            Self::InstanceTracking(cause) => {
+                write!(f, "{}:{}", self.code(), cause.label())
+            }
             _ => f.write_str(self.code()),
+        }
+    }
+}
+
+impl SemanticRefusal {
+    /// The operator-facing reason: the finite code (with its site), led by
+    /// one plain sentence and the next step where the refusal has one. A
+    /// single segment (no `;`), since the key-operations line shows the
+    /// reason's first segment.
+    pub(crate) fn plain_reason(self) -> String {
+        use crate::attach::InstanceHooksCause as Cause;
+        match self {
+            Self::InstanceTracking(Cause::KernelConfigUnreadable) => format!(
+                "no readable kernel build config proves the kernel was built without LTO, \
+                 so provider instances cannot be tracked ({self}), next: make \
+                 /boot/config-$(uname -r) readable to p11scope (in a container add \
+                 -v /boot:/boot:ro)"
+            ),
+            Self::InstanceTracking(Cause::LtoKernel) => format!(
+                "this kernel is built with LTO, so provider instances cannot be tracked \
+                 ({self}), next: use a kernel built without LTO for per-key rows"
+            ),
+            Self::InstanceTracking(_) => {
+                format!("provider instance tracking is unavailable ({self})")
+            }
+            _ => self.to_string(),
         }
     }
 }
@@ -181,6 +213,7 @@ impl SemanticRefusal {
             Self::Attachment(_) => "semantic_attachment_refused",
             Self::Descriptor => "semantic_descriptor_refused",
             Self::ProviderInstanceUnproven => "provider_instance_unproven",
+            Self::InstanceTracking(_) => "instance_tracking_unavailable",
             Self::ProviderStorage => "provider_storage_refused",
             Self::Unavailable => "semantic_unavailable",
         }

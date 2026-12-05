@@ -257,6 +257,45 @@ struct InstanceRefusal {
     reason: String,
 }
 
+/// The ordered preparation gates before any hook load, each with its own
+/// typed cause: the measurement toggle, the aggregate-only policy, the image
+/// continuity query, then the LTO preflight (evaluated only when every
+/// earlier gate passed). `None` lets the hooks load.
+fn preparation_refusal(
+    disabled_by_env: bool,
+    wants_instance_hooks: bool,
+    image_query_refusal: Option<String>,
+    lto: impl FnOnce() -> Option<LtoRefusal>,
+) -> Option<HookPreparationRefusal> {
+    if disabled_by_env {
+        return Some(HookPreparationRefusal {
+            cause: InstanceHooksCause::DisabledByEnv,
+            reason: format!(
+                "instance continuity hooks refused: disabled by {DISABLE_HOOKS_ENV}=1 (Stage A overhead measurement)"
+            ),
+        });
+    }
+    if !wants_instance_hooks {
+        return Some(HookPreparationRefusal {
+            cause: InstanceHooksCause::AggregateOnly,
+            reason: "instance continuity hooks refused: aggregate-only (metrics) sessions never join per-call records to load instances (Task 1d overhead gate)"
+                .to_string(),
+        });
+    }
+    if let Some(reason) = image_query_refusal {
+        return Some(HookPreparationRefusal {
+            cause: InstanceHooksCause::ImageQueryUnavailable,
+            reason: format!(
+                "instance continuity hooks unavailable: image continuity query unavailable: {reason}"
+            ),
+        });
+    }
+    lto().map(|refusal| HookPreparationRefusal {
+        cause: refusal.cause,
+        reason: format!("instance continuity hooks unavailable: {}", refusal.reason),
+    })
+}
+
 /// Records a prepare refusal. Coverage is intentionally untouched: the
 /// hooks never started, so continuity is never-active (disabled), not
 /// failed. Only a mid-run failure (audit, BPF image fault) or teardown
@@ -700,38 +739,15 @@ impl InstanceTracking {
         policy: super::CapturePolicy,
         image_query_refusal: Option<String>,
     ) -> PreparedInstanceTracking {
-        let refused = |cause, reason| PreparedInstanceTracking {
-            programs: Err(HookPreparationRefusal { cause, reason }),
-        };
-        if hooks_disabled_by_env() {
-            return refused(
-                InstanceHooksCause::DisabledByEnv,
-                format!(
-                    "instance continuity hooks refused: disabled by {DISABLE_HOOKS_ENV}=1 (Stage A overhead measurement)"
-                ),
-            );
-        }
-        if !policy.wants_instance_hooks() {
-            return refused(
-                InstanceHooksCause::AggregateOnly,
-                "instance continuity hooks refused: aggregate-only (metrics) sessions never join per-call records to load instances (Task 1d overhead gate)"
-                    .to_string(),
-            );
-        }
-        let unavailable = |cause, detail: String| PreparedInstanceTracking {
-            programs: Err(HookPreparationRefusal {
-                cause,
-                reason: format!("instance continuity hooks unavailable: {detail}"),
-            }),
-        };
-        if let Some(reason) = image_query_refusal {
-            return unavailable(
-                InstanceHooksCause::ImageQueryUnavailable,
-                format!("image continuity query unavailable: {reason}"),
-            );
-        }
-        if let Some(refusal) = lto_verdict() {
-            return unavailable(refusal.cause, refusal.reason);
+        if let Some(refusal) = preparation_refusal(
+            hooks_disabled_by_env(),
+            policy.wants_instance_hooks(),
+            image_query_refusal,
+            lto_verdict,
+        ) {
+            return PreparedInstanceTracking {
+                programs: Err(refusal),
+            };
         }
         PreparedInstanceTracking {
             programs: Self::load_hooks(ebpf, btf).map_err(|error| HookPreparationRefusal {
@@ -4885,6 +4901,69 @@ mod tests {
                 "the text verdict is the typed verdict's detail"
             );
         }
+    }
+
+    /// One killing case per preparation gate: each gate refuses with its
+    /// own typed cause, earlier gates win, and the LTO preflight runs only
+    /// when every earlier gate passed.
+    #[test]
+    fn preparation_refusal_names_each_gate_cause() {
+        use super::InstanceHooksCause as Cause;
+        let lto = |cause| {
+            move || {
+                Some(super::LtoRefusal {
+                    cause,
+                    reason: "lto detail".to_string(),
+                })
+            }
+        };
+        let cause_of =
+            |refusal: Option<super::HookPreparationRefusal>| refusal.map(|refusal| refusal.cause);
+        let never = || -> Option<super::LtoRefusal> { panic!("LTO must not run past a refusal") };
+        assert_eq!(
+            cause_of(super::preparation_refusal(
+                true,
+                true,
+                Some("q".into()),
+                never
+            )),
+            Some(Cause::DisabledByEnv)
+        );
+        assert_eq!(
+            cause_of(super::preparation_refusal(
+                false,
+                false,
+                Some("q".into()),
+                never
+            )),
+            Some(Cause::AggregateOnly)
+        );
+        assert_eq!(
+            cause_of(super::preparation_refusal(
+                false,
+                true,
+                Some("q".into()),
+                never
+            )),
+            Some(Cause::ImageQueryUnavailable)
+        );
+        for cause in [
+            Cause::KernelConfigUnreadable,
+            Cause::LtoKernel,
+            Cause::ReleaseUnreadable,
+        ] {
+            let refusal = super::preparation_refusal(false, true, None, lto(cause))
+                .expect("an LTO refusal refuses");
+            assert_eq!(refusal.cause, cause);
+            assert_eq!(
+                refusal.reason,
+                "instance continuity hooks unavailable: lto detail"
+            );
+        }
+        assert!(
+            super::preparation_refusal(false, true, None, || None).is_none(),
+            "every gate passing lets the hooks load"
+        );
     }
 
     #[test]

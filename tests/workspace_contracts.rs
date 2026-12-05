@@ -33,6 +33,8 @@ use std::path::Path;
 mod checks_size;
 #[path = "workspace_contracts/checks_tables.rs"]
 mod checks_tables;
+#[path = "workspace_contracts/twins_ratchet.rs"]
+mod twins_ratchet;
 #[path = "workspace_contracts/twins_scope.rs"]
 mod twins_scope;
 #[path = "workspace_contracts/twins_size.rs"]
@@ -113,10 +115,11 @@ fn check_schema(blocks: &[TomlBlock], path: &str, want: &str) {
     assert_eq!(schema, want, "{path}: wrong schema");
 }
 
-/// Size-policy violations, in deterministic order.
+/// Size-policy violations, in deterministic order. Variants are appended,
+/// never reordered, so existing exact-vector expectations stay stable.
 #[derive(Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum SizeViolation {
-    /// No in-scope file was walked: the gate would pass vacuously.
+    /// No in-scope file is tracked: the gate would pass vacuously.
     EmptyScope,
     /// `architecture/size-ratchet.toml` is missing.
     MissingTable,
@@ -138,14 +141,42 @@ enum SizeViolation {
     },
     /// An exception row whose file is missing or at most 1,000 lines.
     Stale { path: String },
-    /// A B0 row raised above the committed value.
+    /// A B0 row raised above the file's size at the base commit.
     Raised {
         path: String,
         max: usize,
-        committed: usize,
+        base: usize,
     },
-    /// A B0 row that is new against HEAD and over the limit.
+    /// A B0 row for a path absent at the base commit, over the limit.
     OverRecorded { path: String, max: usize },
+    /// A tracked in-scope file that cannot be read.
+    Unreadable { path: String },
+    /// A file over its exception row's cap.
+    OverCap {
+        path: String,
+        lines: usize,
+        max: usize,
+    },
+    /// An exception row cap raised above the file's size at base.
+    RaisedMax {
+        path: String,
+        max: usize,
+        base: usize,
+    },
+    /// Two rows for one path (`table`: "ratchet" or "exception").
+    DuplicateRow { table: String, path: String },
+    /// A row field present but empty.
+    RowEmptyField { row: String, field: String },
+    /// `architecture/size-base.txt` is missing.
+    MissingBase,
+    /// `architecture/size-base.txt` is empty, blank, or multi-line.
+    BadBase,
+    /// The base commit cannot be resolved; base rules skipped loudly.
+    BaseUnresolvable { base: String },
+    /// An exception row for a path outside the scope roots.
+    OutOfScopeRow { path: String },
+    /// A B0 row for a path absent from the base tree (typo or scope escape).
+    DanglingRow { path: String },
 }
 
 /// Frozen-list violations, in deterministic order.
@@ -298,34 +329,70 @@ fn write_exception_row(root: &Path, name: &str, path: &str, lines: usize) {
 
 /// A hermetic single commit of the fixture tree (fixture-local identity,
 /// no system config, no signing).
+/// Hermetic git invocation in a fixture (local identity, no system
+/// config, no signing, no pager).
+fn git(root: &Path, args: &[&str]) {
+    let output = std::process::Command::new("git")
+        .args([
+            "-c",
+            "init.defaultBranch=main",
+            "-c",
+            "user.name=twin",
+            "-c",
+            "user.email=twin@example.invalid",
+            "-c",
+            "commit.gpgsign=false",
+        ])
+        .args(args)
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_PAGER", "cat")
+        .env("HOME", root)
+        .current_dir(root)
+        .output()
+        .expect("run git");
+    assert!(
+        output.status.success(),
+        "git {args:?} failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
 fn git_commit_all(dir: &Path) {
-    let run = |args: &[&str]| {
-        let output = std::process::Command::new("git")
-            .args([
-                "-c",
-                "init.defaultBranch=main",
-                "-c",
-                "user.name=twin",
-                "-c",
-                "user.email=twin@example.invalid",
-                "-c",
-                "commit.gpgsign=false",
-            ])
-            .args(args)
-            .env("GIT_CONFIG_NOSYSTEM", "1")
-            .env("HOME", dir)
-            .current_dir(dir)
-            .output()
-            .expect("run git");
-        assert!(
-            output.status.success(),
-            "git {args:?} failed: {}",
-            String::from_utf8_lossy(&output.stderr)
-        );
-    };
-    run(&["init"]);
-    run(&["add", "-A"]);
-    run(&["commit", "-m", "twin"]);
+    git(dir, &["init"]);
+    git(dir, &["add", "-A"]);
+    git(dir, &["commit", "-m", "twin"]);
+}
+
+/// Stage the working tree (idempotent): makes working files visible to
+/// `git ls-files`, which drives the size walk.
+fn stage_all(root: &Path) {
+    git(root, &["init"]);
+    git(root, &["add", "-A"]);
+}
+
+/// Tag the base commit that `size-base.txt` names in base twins.
+fn git_tag(root: &Path, name: &str) {
+    git(root, &["tag", name]);
+}
+
+/// Commit the working tree as the base state: writes
+/// `size-base.txt` naming tag `base`, commits, tags.
+fn commit_base(root: &Path) {
+    write_file(root, "architecture/size-base.txt", "base\n");
+    git_commit_all(root);
+    git_tag(root, "base");
+}
+
+/// A base fixture: build base files, point `size-base.txt` at tag
+/// `base`, commit and tag, run working-tree mutations, stage all.
+fn base_fixture(build: impl FnOnce(&Path), mutate: impl FnOnce(&Path)) -> tempfile::TempDir {
+    let tmp = fixture_root();
+    let root = tmp.path();
+    build(root);
+    commit_base(root);
+    mutate(root);
+    stage_all(root);
+    tmp
 }
 
 const TWIN_MANIFEST: &str =

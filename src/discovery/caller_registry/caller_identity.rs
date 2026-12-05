@@ -1,0 +1,156 @@
+//! SPDX-License-Identifier: GPL-3.0-or-later
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/discovery/caller_registry.rs
+
+use super::*;
+
+/// Stable capture-local caller ID. Minted monotonically per incarnation,
+/// never reused — not after exit, exec, or PID reuse.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub(crate) struct CallerId(pub u32);
+
+impl CallerId {
+    /// Public label: `c0`, `c1`, … — stable for the capture.
+    pub(crate) fn label(self) -> String {
+        format!("c{}", self.0)
+    }
+}
+
+/// Stable capture-local module ID. Minted monotonically per distinct
+/// physical module instance, never reused.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub(crate) struct ModuleId(pub u32);
+
+impl ModuleId {
+    /// Public label: `m0`, `m1`, … — stable for the capture.
+    pub(crate) fn label(self) -> String {
+        format!("m{}", self.0)
+    }
+}
+
+/// Executable image identity for exec detection within one pinned
+/// generation: the device, inode, and mtime of `/proc/<pid>/exe`. This is
+/// a change detector only — generation identity is the pin plus
+/// start-time. A mismatch retires the incarnation (a conservative split),
+/// never merges two images.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ExeIdentity {
+    pub dev: u64,
+    pub ino: u64,
+    pub mtime_secs: i64,
+    pub mtime_nanos: i64,
+    pub path: Option<String>,
+}
+
+/// One launcher-chain ancestor: one (pid, start-time) generation and its
+/// executable basename. Chains run nearest first. The `label` hook stays
+/// `None` in this lane; the app-identity lane fills interpreter labels
+/// without touching capture. `exe_gap` carries the named reason when the
+/// exe link could not be pinned to the statted generation (`None` exactly
+/// when `exe` is `Some`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct LauncherAncestor {
+    pub pid: u32,
+    pub start_time: Option<u64>,
+    pub exe: Option<String>,
+    pub label: Option<String>,
+    pub exe_gap: Option<&'static str>,
+}
+
+/// Why a launcher chain stops before a root: a named gap, never a guess.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct LauncherGap {
+    pub subject: &'static str,
+    pub reason: String,
+}
+
+/// Where a launcher chain came from: a real ancestor chain, an
+/// init-type immediate parent (init, user manager, container init —
+/// neither "launched by a service manager" nor "reparented" is claimed),
+/// or a read gap.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum LauncherOrigin {
+    Chain,
+    InitParent,
+    Gap,
+}
+
+impl LauncherOrigin {
+    pub(crate) const fn label(self) -> &'static str {
+        match self {
+            Self::Chain => "chain",
+            Self::InitParent => "init_parent",
+            Self::Gap => "gap",
+        }
+    }
+}
+
+/// One captured launcher chain: the raw ancestors (never init, the user
+/// manager, a container init or a proven-reused generation), the stop
+/// gap, and the origin/unit pair.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct CapturedLauncherChain {
+    pub ancestors: Vec<LauncherAncestor>,
+    pub gap: Option<LauncherGap>,
+    pub origin: LauncherOrigin,
+    pub unit: Option<String>,
+}
+
+/// How many ancestors the walk keeps (nearest first).
+pub(crate) const LAUNCHER_CHAIN_DEPTH: usize = 4;
+/// Gap subject for every launcher-chain stop.
+pub(crate) const LAUNCHER_GAP_SUBJECT: &str = "caller parent chain";
+/// The parent exited before the ancestor read, or the live generation is
+/// provably not the original parent (it started after its child).
+pub(crate) const LAUNCHER_GAP_EXITED: &str = "launcher exited before read";
+/// A stat-readable ancestor's exe link could not be read (no ptrace read
+/// access, or the generation turned over under the read).
+pub(crate) const LAUNCHER_GAP_EXE_UNREADABLE: &str = "launcher exe unreadable";
+/// The parent's `/proc` entry was unreadable though it looks alive.
+pub(crate) const LAUNCHER_GAP_HIDEPID: &str = "launcher hidden by /proc hidepid";
+/// The walk kept [`LAUNCHER_CHAIN_DEPTH`] ancestors with more above.
+pub(crate) const LAUNCHER_GAP_TRUNCATED: &str = "parent chain truncated after 4 ancestors";
+/// Cgroup-transaction commits sample no parentage (zero post-sample reads).
+pub(crate) const LAUNCHER_GAP_CGROUP_DEFERRED: &str =
+    "parent chain not sampled in cgroup transaction";
+
+/// Which authority backs a caller incarnation's image reference.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ImageAuthority {
+    /// Opaque expected native image (the native lifecycle adapter),
+    /// installed only after a successful guarded owner opening.
+    NativeExact { image: BoundImage },
+    /// pidfd/start-time pin with exe-identity exec detection. Exact for
+    /// lifetime (reuse-proof); exec detection is a best-effort change
+    /// detector, and any uncertainty retires rather than merges.
+    ScanPinned,
+}
+
+impl ImageAuthority {
+    pub(crate) const fn label(self) -> &'static str {
+        match self {
+            Self::NativeExact { .. } => "native_exact",
+            Self::ScanPinned => "scan_pinned",
+        }
+    }
+}
+
+/// Lifecycle of one caller incarnation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum CallerLifecycle {
+    Mapped,
+    Exited,
+    ExecRetired,
+    Unknown,
+}
+
+impl CallerLifecycle {
+    pub(crate) const fn label(self) -> &'static str {
+        match self {
+            Self::Mapped => "mapped",
+            Self::Exited => "exited",
+            Self::ExecRetired => "exec_retired",
+            Self::Unknown => "unknown",
+        }
+    }
+}

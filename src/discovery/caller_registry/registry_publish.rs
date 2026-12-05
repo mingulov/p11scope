@@ -1,0 +1,368 @@
+//! SPDX-License-Identifier: GPL-3.0-or-later
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/discovery/caller_registry.rs
+
+use super::*;
+
+impl CallerRegistry {
+    /// Apply every staged mutation in order and publish the snapshot.
+    /// Returns the number of applied mutations. Ledger-less: Joint
+    /// feeds reduce S1Only-direct and key-use opens charge the
+    /// fallback; tests use this for the no-ledger twin. Production
+    /// commits borrow the capture owner's ledger instead.
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub(crate) fn publish(&mut self) -> usize {
+        self.publish_inner(None, None)
+    }
+
+    /// Publish with the shared H8 staging ledger (guarded H9 path):
+    /// Joint feeds stage against it; `None` (plain [`publish`]) keeps
+    /// every feed S1Only-direct. Production commits borrow the
+    /// capture owner's ledger here.
+    pub(crate) fn publish_with_ledger(
+        &mut self,
+        ledger: &mut crate::semantics_objects::journal::StagingLedger,
+    ) -> usize {
+        self.publish_inner(None, Some(ledger))
+    }
+
+    /// Publish with a count observer plus the capture owner's ledger:
+    /// the diagnostics commit path. Joint feeds stage against the
+    /// owner's ledger exactly like [`publish_with_ledger`].
+    pub(crate) fn publish_with_count_observer(
+        &mut self,
+        observer: Option<&mut dyn FnMut(CountPublication)>,
+        ledger: &mut crate::semantics_objects::journal::StagingLedger,
+    ) -> usize {
+        self.publish_inner(observer, Some(ledger))
+    }
+
+    pub(crate) fn publication_pending(&self) -> bool {
+        self.joint_publication.is_some()
+    }
+
+    /// Check the actual original before any preparation/apply. The stamp only
+    /// protects phase custody; H3/H9 still validate the original frame itself.
+    pub(crate) fn validate_joint_publication(
+        &self,
+        frame: &IngestedJointQuantum,
+        owner: &JointCaptureOwner,
+        producers: &crate::attach::SessionDrainProducers,
+    ) -> Result<()> {
+        frame
+            .validate_owner(owner, producers)
+            .map_err(|reason| anyhow!("Joint publication original refused: {reason:?}"))?;
+        if let Some(phase) = &self.joint_publication
+            && (phase.identity != frame.identity()
+                || phase
+                    .frontier
+                    .is_some_and(|frontier| frontier != frame.frontier())
+                || phase.base_revision != self.facts_revision)
+        {
+            bail!("Joint publication must resume its exact original frame and revision");
+        }
+        Ok(())
+    }
+
+    pub(crate) fn begin_joint_publication(
+        &mut self,
+        raw: &RawJointQuantum,
+        owner: &JointCaptureOwner,
+        producers: &crate::attach::SessionDrainProducers,
+    ) -> Result<()> {
+        raw.validate_preparation(owner.adapter(), producers)
+            .map_err(|reason| anyhow!("Joint preparation original refused: {reason:?}"))?;
+        if self.joint_publication.is_some() {
+            bail!("Joint publication is already retained");
+        }
+        let storage = self
+            .semantic_resources
+            .reserve(std::mem::size_of::<AppliedJointPublication>())
+            .map_err(|reason| anyhow!("Joint publication storage refused: {reason:?}"))?;
+        self.joint_publication = Some(AppliedJointPublication {
+            identity: raw.h0_identity(),
+            frontier: None,
+            base_revision: self.facts_revision,
+            physical_prefix_end: None,
+            applied: None,
+            targets_bound: false,
+            _storage: storage,
+        });
+        Ok(())
+    }
+
+    pub(crate) fn validate_joint_preparation(&self, raw: &RawJointQuantum) -> Result<()> {
+        let phase = self
+            .joint_publication
+            .as_ref()
+            .ok_or_else(|| anyhow!("no original Joint preparation"))?;
+        if phase.identity != raw.h0_identity()
+            || phase.frontier.is_some()
+            || phase.applied.is_some()
+            || phase.base_revision != self.facts_revision
+        {
+            bail!("Joint preparation must retain its original raw allocation and base revision");
+        }
+        Ok(())
+    }
+
+    /// Freeze only the actual successful physical preparation. Retrying the
+    /// same original may validate this boundary, but never extends it.
+    pub(crate) fn freeze_joint_physical_prefix(&mut self, raw: &RawJointQuantum) -> Result<()> {
+        self.validate_joint_preparation(raw)?;
+        let phase = self
+            .joint_publication
+            .as_mut()
+            .ok_or_else(|| anyhow!("no original Joint preparation"))?;
+        if phase.targets_bound
+            || phase
+                .physical_prefix_end
+                .is_some_and(|end| end > self.staged.len())
+        {
+            bail!("Joint physical inputs no longer retain their original prefix");
+        }
+        phase.physical_prefix_end.get_or_insert(self.staged.len());
+        Ok(())
+    }
+
+    pub(crate) fn bind_joint_publication_frame(
+        &mut self,
+        frame: &IngestedJointQuantum,
+        owner: &JointCaptureOwner,
+        producers: &crate::attach::SessionDrainProducers,
+    ) -> Result<()> {
+        self.validate_joint_publication(frame, owner, producers)?;
+        let phase = self
+            .joint_publication
+            .as_mut()
+            .ok_or_else(|| anyhow!("Joint physical preparation has not run"))?;
+        if phase.frontier.is_none() {
+            phase.frontier = Some(frame.frontier());
+        }
+        Ok(())
+    }
+
+    /// Only an engine-tail failure before preparation/application can unwind
+    /// this new phase. An applied phase always retains its original frame.
+    pub(crate) fn cancel_unapplied_joint_publication(&mut self) {
+        assert!(
+            self.joint_publication
+                .as_ref()
+                .is_some_and(|phase| phase.applied.is_none())
+        );
+        self.joint_publication = None;
+    }
+
+    pub(crate) fn apply_joint_publication(
+        &mut self,
+        owner: &mut JointCaptureOwner,
+        frame: &IngestedJointQuantum,
+        producers: &crate::attach::SessionDrainProducers,
+        observer: Option<&mut dyn FnMut(CountPublication)>,
+    ) -> Result<usize> {
+        self.validate_joint_publication(frame, owner, producers)?;
+        if !self
+            .joint_publication
+            .as_ref()
+            .is_some_and(|phase| phase.frontier == Some(frame.frontier()))
+        {
+            bail!("Joint inputs require their original bound frame before apply");
+        }
+        assert!(
+            self.joint_publication
+                .as_ref()
+                .is_some_and(|phase| phase.applied.is_none())
+        );
+        let applied = self.apply_staged(observer, Some(owner.ledger_mut()));
+        self.joint_publication
+            .as_mut()
+            .expect("retained original phase")
+            .applied = Some(applied);
+        Ok(applied)
+    }
+
+    pub(crate) fn joint_publication_applied(&self) -> bool {
+        self.joint_publication
+            .as_ref()
+            .is_some_and(|phase| phase.applied.is_some())
+    }
+
+    pub(crate) fn joint_publication_targets_bound(&self) -> bool {
+        self.joint_publication
+            .as_ref()
+            .expect("retained phase")
+            .targets_bound
+    }
+
+    pub(crate) fn mark_joint_publication_targets_bound(&mut self) {
+        self.joint_publication
+            .as_mut()
+            .expect("retained phase")
+            .targets_bound = true;
+    }
+
+    /// Completion is supplied only by the actual frame finish, never callback
+    /// words, a progress enum, a cut scalar or a second H3 take.
+    pub(crate) fn finish_joint_publication(
+        &mut self,
+        owner: &mut JointCaptureOwner,
+        disposed: &DisposedJointQuantum,
+    ) -> Result<usize> {
+        let phase = self
+            .joint_publication
+            .as_ref()
+            .ok_or_else(|| anyhow!("no retained Joint publication"))?;
+        if phase.identity != disposed.identity()
+            || phase.frontier != Some(disposed.frontier())
+            || phase.base_revision != self.facts_revision
+            || !phase.targets_bound
+        {
+            bail!("Joint completion does not name the retained original publication");
+        }
+        let applied = phase
+            .applied
+            .ok_or_else(|| anyhow!("Joint inputs have not applied"))?;
+        self.complete_publication(Some(owner.ledger_mut()));
+        self.joint_publication = None;
+        Ok(applied)
+    }
+
+    pub(super) fn publish_inner(
+        &mut self,
+        observer: Option<&mut dyn FnMut(CountPublication)>,
+        mut ledger: Option<&mut crate::semantics_objects::journal::StagingLedger>,
+    ) -> usize {
+        assert!(
+            !self.publication_pending(),
+            "an unfinished Joint publication retains its original frame"
+        );
+        let applied = self.apply_staged(observer, ledger.as_deref_mut());
+        self.complete_publication(ledger);
+        applied
+    }
+
+    pub(super) fn apply_staged(
+        &mut self,
+        mut observer: Option<&mut dyn FnMut(CountPublication)>,
+        mut ledger: Option<&mut crate::semantics_objects::journal::StagingLedger>,
+    ) -> usize {
+        // Return eligible shared charges before staging new calls:
+        // an association ended without its ledger must not cause a
+        // false capacity refusal at the next ledger contact.
+        if let Some(ledger) = ledger.as_deref_mut() {
+            self.flush_joint_releases(ledger);
+        }
+        self.validate_joint_grants_staged();
+        let staged = std::mem::take(&mut self.staged);
+        let applied = staged.len();
+        // Per-pass activity starts quiet: advances below set it.
+        for edge in self.edges.values_mut() {
+            edge.entry_rose_since_previous_pass = false;
+        }
+        self.demoted_place_growth.clear();
+        for (position, mutation) in staged.into_iter().enumerate() {
+            let count = if observer.is_some() {
+                match &mutation {
+                    Mutation::NoteCountedUse {
+                        caller,
+                        module,
+                        count,
+                        base,
+                        ..
+                    } => Some(CountPublication {
+                        caller: *caller,
+                        module: self.module_id_for(module),
+                        staged: *count,
+                        base: *base,
+                        edge_total: None,
+                    }),
+                    _ => None,
+                }
+            } else {
+                None
+            };
+            match mutation {
+                Mutation::NoteInstance(input) => {
+                    self.apply_instance(input, Some(position), ledger.as_deref_mut())
+                }
+                other => self.apply(other, ledger.as_deref_mut()),
+            }
+            if let Some(mut count) = count {
+                count.edge_total = count
+                    .module
+                    .and_then(|module| self.edge(count.caller, module))
+                    .map(|edge| edge.entry_count);
+                observer.as_mut().expect("enabled count observer")(count);
+            }
+        }
+        // Retention follows every apply, on the plain and joint paths
+        // alike: staged rows just landed in the live maps, so fold the
+        // run-wide images past the bound before any reader runs.
+        self.fold_unbound_retention();
+        applied
+    }
+
+    pub(super) fn complete_publication(
+        &mut self,
+        ledger: Option<&mut crate::semantics_objects::journal::StagingLedger>,
+    ) {
+        // Settle original payload/association releases only after all frame
+        // consumers finish, even when this publication had no new effects.
+        if let Some(ledger) = ledger {
+            self.flush_joint_releases(ledger);
+        }
+        self.reconcile_initial_semantic_coverage();
+        self.facts_revision = self.facts_revision.saturating_add(1);
+        self.published_revision = self.facts_revision;
+    }
+
+    /// Disclose the initial observation interval after physical and semantic
+    /// mutations join this publication, including a later physical reveal.
+    /// Instance batch stamps are non-authority metadata: use before a stamp
+    /// proves neither missing calls nor the actual start of semantic proof.
+    /// Current receipts, reducers and physical counters remain untouched.
+    pub(super) fn reconcile_initial_semantic_coverage(&mut self) {
+        let mut first_observed = BTreeMap::<(CallerId, ModuleId), u64>::new();
+        for instance in self.instances() {
+            first_observed
+                .entry((instance.caller, instance.module))
+                .and_modify(|first| *first = (*first).min(instance.first_seen_ns))
+                .or_insert(instance.first_seen_ns);
+        }
+        // Retained instances bound this transient index; direct edge lookups
+        // avoid scanning every edge for each registration or replacement.
+        for ((caller, module), first_observed_ns) in first_observed {
+            let Some(edge) = self.edge(caller, module) else {
+                continue;
+            };
+            // Counted presentation can hide an earlier retained witness;
+            // either positive history can precede this registration stamp.
+            let physical_first_ns = edge
+                .entry_first_seen_ns
+                .filter(|_| edge.entry_count > 0)
+                .into_iter()
+                .chain(edge.coverage.witnessed_first_ns)
+                .min();
+            if !physical_first_ns.is_some_and(|first| first < first_observed_ns) {
+                continue;
+            }
+            let gap = RegistryGap {
+                caller: Some(caller),
+                module: Some(module),
+                pid: None,
+                subject: "physical provider use preceded first observed semantic registration"
+                    .into(),
+                reason: instance_input::InstanceReason::BeforeSemanticBoundary
+                    .label()
+                    .into(),
+                budget: None,
+                units: None,
+            };
+            // Reconciliation is not a new occurrence each pass. Suppressed
+            // identities retain the existing bounded fingerprint policy.
+            if !self.gap_index.contains_key(&gap) {
+                self.push_gap(gap);
+            }
+        }
+    }
+}

@@ -8,14 +8,14 @@ changes). Tool: `clippy 0.1.99` (rustc 1.99.1).
 Method: `cargo clippy --locked --workspace --all-targets
 --message-format=json` with the 28 curated lints (split-first spec
 section 7: Laravel's 12, modularization 4, size/complexity 4,
-outdated-usage 8) passed as command-line `-W` flags exactly as
-`clippy-count-ratchet.py flags` prints them. Counts are deduplicated
-per (lint, crate) by `clippy-count-ratchet.py check --json`: 10,182
+outdated-usage 8) passed as command-line `-W` flags, one per
+curated lint. Counts are deduplicated per (lint, crate) — the same
+lint, crate, file, line, column and message text counts once: 10,182
 raw coded diagnostics collapse to 6,411 unique hits (the lib normal
 and test compiles repeat sites). Hits come only from the 5 workspace
-members; no dependency and no non-curated lint appears. These counts
-are recorded verbatim in `architecture/clippy-counts.toml` (140
-rows); the 8 lints at zero are denied there.
+members; no dependency and no non-curated lint appears. Lint counts
+stay a report in v0.7.3; the later mechanism is `#[expect]`
+(plan r1 T18), not a ratchet file.
 
 Every zero-hit lint was verified to fire on a probe snippet, so the
 zeros are genuine: `too_many_arguments` (301 in-code allows; sampled

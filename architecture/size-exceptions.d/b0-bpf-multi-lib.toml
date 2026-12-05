@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+# One size-exception row (plan r1 section 3.2): the file is not
+# split to 1,000 lines in v0.7.3 for the reason below. Enforced by
+# size_ratchet_holds in tests/workspace_contracts.rs: the file must
+# exist and stay over 1,000 lines, or the row is stale and fails.
+schema = "p11scope-size-exception/1"
+path = "crates/bpf-multi/src/lib.rs"
+lines = 1198
+reason = "Replaced by scopekit-uprobe-multi at its switch; the old copy is deleted, not split."
+planned_fix = "Delete at its crate switch (T15)."

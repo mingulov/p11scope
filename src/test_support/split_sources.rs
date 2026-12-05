@@ -1489,9 +1489,8 @@ mod tests {
         let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
         for (file, parent) in scan_dir_at(&root, "") {
             let text = read_file_at(&root, &parent);
-            let ast = syn::parse_file(&text).unwrap_or_else(|error| {
-                panic!("split_sources: cannot parse {parent}: {error}")
-            });
+            let ast = syn::parse_file(&text)
+                .unwrap_or_else(|error| panic!("split_sources: cannot parse {parent}: {error}"));
             let declared = child_map_from_ast(&parent, &ast);
             assert!(
                 declared.contains_key(&file),

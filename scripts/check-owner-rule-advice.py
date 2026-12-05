@@ -7,8 +7,10 @@ Refuses, with file:line, any normalized sentence matching the
 forbidden owner-rule steering shapes: host/machine routing
 (another/different/other/quieter/quiet/larger/isolated host or
 machine), capture-on-a-host-without routing, scope-alternative
-routing (or --cgroup / or --pid / or run / or under run), and
-Fix:/Workaround: instructions that name a scope flag or a host.
+routing (or --cgroup / or --pid / or run / or under run),
+standalone under-run advice (a steering verb or a benefit clause
+with under `run`), and Fix:/Workaround: instructions that name a
+scope flag or a host.
 
 Surface: docs/**/*.md except docs/notes/** and docs/superpowers/**
 (internal notes), README* outside generated/research trees,
@@ -40,6 +42,20 @@ OR_CGROUP = re.compile(r"\bor\s+`?--cgroup\b", re.I)
 OR_PID = re.compile(r"\bor\s+`?--pid\b", re.I)
 OR_RUN = re.compile(r"\bor\s+`?run\b", re.I)
 OR_UNDER_RUN = re.compile(r"\bor\s+under\s+`?run\b", re.I)
+# Standalone under-run advice: bare `under `run`` alone is a fact in
+# KI headings and scope descriptions, so the shape fires only with a
+# steering verb or a benefit clause in the same sentence. Base verb
+# forms only: inflections ("captures", "scoped") read as facts.
+# Residual gap: bare run-led advice without a benefit clause ("Run
+# the leaf command under `run`.") is indistinguishable from noun
+# adjuncts ("run captures ... under `run`") without parsing.
+UNDER_RUN = re.compile(r"\bunder\s+`?run\b", re.I)
+UNDER_RUN_STEERING_VERB = re.compile(
+    r"\b(capture|narrow|prefer|choose|rerun|re-run|repeat|retry|"
+    r"switch|restrict|limit|confine)\b", re.I)
+UNDER_RUN_BENEFIT = re.compile(
+    r"\bfor\s+(exact|complete|full|better|short-lived)\b"
+    r"|\bto\s+(get|obtain|observe|capture|ensure|see)\b", re.I)
 FIX_MARK = re.compile(r"(?:Fix|Workaround):")
 SCOPE_OR_HOST = re.compile(
     r"--pid\b|--cgroup\b|--module\b|\brun\b|\bhost\b|\bmachine\b", re.I
@@ -162,6 +178,10 @@ def violations_in_sentence(sentence):
         hits.append("or-run")
     if OR_UNDER_RUN.search(sentence):
         hits.append("or-under-run")
+    if UNDER_RUN.search(sentence) and (
+            UNDER_RUN_STEERING_VERB.search(sentence)
+            or UNDER_RUN_BENEFIT.search(sentence)):
+        hits.append("under-run")
     if FIX_MARK.search(sentence) and SCOPE_OR_HOST.search(sentence):
         hits.append("fix-workaround-scope")
     return hits

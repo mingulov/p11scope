@@ -4053,7 +4053,7 @@ a silent drop.
 - Kernels/conditions: multi-node, CRI-O, cgroupfs-driver, paranoid ≤2
   clusters.
 - Disclosure: `deploy/k8s/README.md` limits; `--command doctor` self-check.
-- Workaround: invoke `--command doctor` on the target node.
+- Capability: `--command doctor` reports the target-node state before capture.
 - Planned: v0.3.0 (C3 container cells; vng guest cell for paranoid ≤2).
 
 ## Counting semantics

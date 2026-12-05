@@ -8512,7 +8512,19 @@
   },
   {
    "file": "docs/testing/known-failing.md",
-   "line": 113,
+   "line": 20,
+   "triggers": [
+    "run"
+   ],
+   "sentence": "The static check proves a typed stream exists for the runner and host; at judgment each job judges exactly the cells its own selection names, so a row whose cell the stream never selects is out of scope for that judgment, while a selected cell with no terminal result still fails the run.",
+   "sha256": "24bce48c2695296c57cc4d49f0549234d4bbea8a26d152c7f2a618767014e7c7",
+   "category": "not-advice",
+   "reason": "judgment scoping rule, not routing advice",
+   "count": 1
+  },
+  {
+   "file": "docs/testing/known-failing.md",
+   "line": 114,
    "triggers": [
     "run"
    ],
@@ -8524,7 +8536,7 @@
   },
   {
    "file": "docs/testing/known-failing.md",
-   "line": 199,
+   "line": 200,
    "triggers": [
     "run"
    ],
@@ -8536,7 +8548,31 @@
   },
   {
    "file": "docs/testing/known-failing.md",
-   "line": 244,
+   "line": 245,
+   "triggers": [
+    "run"
+   ],
+   "sentence": "The checker accepts the sidecar only when its cell and run id equal the row's; any other record (a stale file from a reused output directory, a foreign cell, an unbound legacy shape) fails the gate instead of authenticating the row.",
+   "sha256": "14cdf9fb5994ef1e267103faa280f80f66408edb0de28cc421e2ca2a70a7f0bb",
+   "category": "not-advice",
+   "reason": "sidecar acceptance rule, not routing advice",
+   "count": 1
+  },
+  {
+   "file": "docs/testing/known-failing.md",
+   "line": 245,
+   "triggers": [
+    "run"
+   ],
+   "sentence": "The sidecar is a run-bound envelope with exactly `cell`/`run_id`/`signature`: `cell` names the row's cell, `run_id` is the run id the row carries, and `signature` is the typed failure signature the ledger row pins.",
+   "sha256": "4867a3f76c64f6786931c64ace749928460d3db1c870e65faafa9c9f5cd5c9a0",
+   "category": "not-advice",
+   "reason": "sidecar envelope contract, not routing advice",
+   "count": 1
+  },
+  {
+   "file": "docs/testing/known-failing.md",
+   "line": 258,
    "triggers": [
     "run"
    ],

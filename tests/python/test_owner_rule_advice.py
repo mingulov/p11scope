@@ -4,9 +4,10 @@
 
 Clean-tree positive plus one killing test per forbidden shape:
 host/machine adjectives, capture-without, or-cgroup, or-pid,
-or-run, or-under-run, Fix and Workaround scope routing. Planted
-sentences are refused through the checker's own matcher and, for
-file:line plus multi-line normalization, through a temp tree.
+or-run, or-under-run, standalone under-run advice, Fix and
+Workaround scope routing. Planted sentences are refused through the
+checker's own matcher and, for file:line plus multi-line
+normalization, through a temp tree.
 """
 import importlib.util
 import subprocess
@@ -89,6 +90,16 @@ class OwnerRuleAdvice(unittest.TestCase):
             "processes.",
             "or-under-run")
 
+    def test_standalone_under_run_advice_refused(self):
+        self._refuses(
+            "Capture the leaf command under `run` for exact results.",
+            "under-run")
+
+    def test_run_led_under_run_benefit_refused(self):
+        self._refuses(
+            "Run the leaf command under `run` for exact results.",
+            "under-run")
+
     def test_fix_scope_refused(self):
         self._refuses(
             "Fix: capture as root on the host and re-check with "
@@ -115,6 +126,30 @@ class OwnerRuleAdvice(unittest.TestCase):
             self.assertNotEqual(proc.returncode, 0, msg=proc.stdout)
             self.assertIn("docs/probe.md:3", proc.stdout)
             self.assertIn("[or-run]", proc.stdout)
+
+    def test_under_run_advice_refused_with_file_line(self):
+        with tempfile.TemporaryDirectory(
+                prefix="owner-advice-under-") as tmp:
+            root = Path(tmp)
+            (root / "docs").mkdir()
+            (root / "docs" / "probe.md").write_text(
+                "# Probe\n\nCapture the leaf command under `run`\n"
+                "for exact results.\n",
+                encoding="utf-8")
+            (root / "README.md").write_text("# R\n", encoding="utf-8")
+            (root / "CHANGELOG.md").write_text("# C\n", encoding="utf-8")
+            proc = run_checker("--root", str(root), cwd=ROOT)
+            self.assertNotEqual(proc.returncode, 0, msg=proc.stdout)
+            self.assertIn("docs/probe.md:3", proc.stdout)
+            self.assertIn("[under-run]", proc.stdout)
+
+    def test_under_run_facts_pass(self):
+        self._accepts(
+            "Firefox client-certificate calls can be missing or "
+            "incomplete under `run`.")
+        self._accepts(
+            "Under `run`, an exhausted budget hands a live child back "
+            "running and exits 0.")
 
     def test_fenced_code_block_not_flagged(self):
         checker = load_checker()

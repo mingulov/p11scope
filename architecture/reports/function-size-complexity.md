@@ -6,7 +6,7 @@ Base: v0.7.2 tag `01aff5baf` plus this lane's guardrails (no product
 changes). Tool: `rust-code-analysis-cli 0.0.25` (user-local
 `cargo install --locked`, this lane).
 
-Method: `rust-code-analysis-cli -p <446 in-scope files> -m -O json
+Method: `rust-code-analysis-cli -p <446 files: 442 in-scope .rs plus 4 out-of-scope build_support/scripts> -m -O json
 -j 2`, one JSON object per file. Length is the function span in
 lines (`end_line - start_line + 1`); rca's `sloc` equals the span on
 every row below, so it is not repeated. Complexity is rca's

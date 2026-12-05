@@ -35,6 +35,8 @@ use std::path::Path;
 mod checks_size;
 #[path = "workspace_contracts/checks_tables.rs"]
 mod checks_tables;
+#[path = "workspace_contracts/twins_plumbing.rs"]
+mod twins_plumbing;
 #[path = "workspace_contracts/twins_ratchet.rs"]
 mod twins_ratchet;
 #[path = "workspace_contracts/twins_scope.rs"]
@@ -315,6 +317,10 @@ fn write_b0_toml(root: &Path, rows: &[(&str, usize)]) {
         ));
     }
     write_file(root, "architecture/size-ratchet.toml", &text);
+}
+
+fn write_capped_exception(root: &Path, name: &str, body: &str) {
+    write_file(root, &format!("architecture/size-exceptions.d/{name}"), body);
 }
 
 fn write_exception_row(root: &Path, name: &str, path: &str, max_lines: usize) {

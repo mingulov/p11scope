@@ -30035,7 +30035,10 @@ fn hosted_pipeline_names_every_unrun_privileged_lane() {
                 "needs.contracts.result == 'failure' || needs.scripts.result == 'failure' || ",
                 "needs.bpf-noninterference.result == 'failure') }}",
             ),
-            &["scripts/run-flake-quarantine.sh"],
+            &[
+                "scripts/run-flake-quarantine.sh",
+                "scripts/ci-cache-keys.py",
+            ],
         ),
     ];
     fn manual_job_reference_admitted(

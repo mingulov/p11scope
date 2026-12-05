@@ -7,13 +7,17 @@ Every verdict gate (the per-run `check-cell-results.py` and the
 cross-run `check-intermittent-bounds.py`) judges rows through this
 module, so the row contract can never diverge between gates again.
 A row is exactly the keys `cell/pass/qualification/detail` plus an
-optional `proof` object; `cell` is a nonempty string, `pass` a
-boolean, `qualification` a closed verdict, `detail` a string.
-`proof` is present if and only if the qualification is one of the
-two exact-proof verdicts, and its shape is validated strictly
-(exact keys, exact types, positive counts): verdicts decide over
-these typed proof records with exact equality, never over the
-human `detail` prose.
+optional `proof` object and an optional `run_id`; `cell` is a
+nonempty string, `pass` a boolean, `qualification` a closed
+verdict, `detail` a string, `run_id` a nonempty string naming the
+run that produced the row. `proof` is present if and only if the
+qualification is one of the two exact-proof verdicts, and its
+shape is validated strictly (exact keys, exact types, positive
+counts): verdicts decide over these typed proof records with exact
+equality, never over the human `detail` prose. A typed failure
+sidecar is accepted only when its bound cell and run id equal the
+row's, so a stale sidecar from a reused output directory can never
+lend its signature to another run's row.
 """
 
 import json
@@ -139,16 +143,19 @@ def validate_row(row):
     """Problems with one results row (empty when schema-valid).
 
     The row contract: exactly cell/pass/qualification/detail plus
-    the optional proof object; nonempty string cell; boolean pass;
-    closed qualification; string detail; proof exactly where the
+    the optional proof object and the optional run id; nonempty
+    string cell; boolean pass; closed qualification; string detail;
+    nonempty string run id when present; proof exactly where the
     qualification requires it, with its strict shape. Callers add
     their own location (line number, run/kernel) to each problem.
     """
     if not isinstance(row, dict):
         return ["row is not an object"]
-    if set(row) != {"cell", "pass", "qualification", "detail"} and set(
-        row
-    ) != {"cell", "pass", "qualification", "detail", "proof"}:
+    keys = set(row)
+    if keys not in ({"cell", "pass", "qualification", "detail"},
+                    {"cell", "pass", "qualification", "detail", "proof"},
+                    {"cell", "pass", "qualification", "detail", "run_id"},
+                    {"cell", "pass", "qualification", "detail", "proof", "run_id"}):
         return ["row must have exactly cell/pass/qualification/detail"]
     if not isinstance(row["cell"], str) or not row["cell"]:
         return ["cell must be a nonempty string"]
@@ -161,6 +168,8 @@ def validate_row(row):
         return ["unknown qualification %r for %s" % (qualification, row["cell"])]
     if not isinstance(row["detail"], str):
         return ["detail must be a string for %s" % row["cell"]]
+    if "run_id" in row and (not isinstance(row["run_id"], str) or not row["run_id"]):
+        return ["run_id must be a nonempty string for %s" % row["cell"]]
     proof = row["proof"] if "proof" in row else _MISSING
     return [
         "%s for %s" % (problem, row["cell"])

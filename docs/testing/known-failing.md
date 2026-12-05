@@ -80,9 +80,10 @@ rows (never both, never neither). Optional fields: `hosts`, `since`,
   fixture sha256) in `driver`. The static check refuses cells,
   drivers and digests outside the pinned list (copied from the gate
   1+2 rehearsal report and fixture). The static check proves
-  a typed stream exists for the runner and host; cell selection itself
-  is enforced at judgment, where a row whose cell the stream never
-  selects fails as a listed row with no terminal result.
+  a typed stream exists for the runner and host; at judgment each job
+  judges exactly the cells its own selection names, so a row whose
+  cell the stream never selects is out of scope for that judgment,
+  while a selected cell with no terminal result still fails the run.
 
 `privileged-lib` rows are refused until the privileged summary counts
 `XFAIL` rows: a typed row prints `XFAIL`, which `Prove full coverage`
@@ -239,6 +240,19 @@ integrity rows before the checker judges the document. The merged
 `process_exit` equals the outer-observed returncode, so a teardown
 crash after the fragment write cannot pass as green.
 
+## Cell sidecar producer notes
+
+A `cell:` runner proves a typed failure branch with a per-cell sidecar,
+`<cell>.typed-failure.json` beside `results.jsonl`. The sidecar is a
+run-bound envelope with exactly `cell`/`run_id`/`signature`: `cell`
+names the row's cell, `run_id` is the run id the row carries, and
+`signature` is the typed failure signature the ledger row pins. The
+checker accepts the sidecar only when its cell and run id equal the
+row's; any other record (a stale file from a reused output directory,
+a foreign cell, an unbound legacy shape) fails the gate instead of
+authenticating the row. Each runner deletes the cell's sidecar at the
+start of every cell, including paths that never invoke the producer.
+
 ## Follow-ups
 
 - Stream identity: implemented. The strict browser-cells CI job merges
@@ -246,7 +260,9 @@ crash after the fragment write cannot pass as green.
   `P11SCOPE_KNOWN_FAILING_RUNNER`), and rows naming that runner are
   judged only in that stream — never in the plain `python-suite`
   scripts stream, where their live cells skip. A row still applies to
-  every result stream with the same runner and host.
+  every result stream with the same runner and host that selects its
+  cell; a stream that never selects the cell leaves the row out of
+  scope instead of failing for it.
 - FF-NOMOD row: done. The browser job runs the suite under
   `typed-python-suite.py` via `scripts/run-python-suites.py
   test_browser_cells.py` with the strict-browser runner identity, and

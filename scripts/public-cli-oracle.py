@@ -1694,8 +1694,14 @@ def main(argv=None):
     parser.add_argument("--known-failing-sidecar", default=None,
                         help="KI-47: write the typed known-failing signature here when "
                              "the exact ambient-burst shape holds; no file otherwise")
+    parser.add_argument("--run-id", default=None,
+                        help="run binding: stamp the result row with this run id and "
+                             "bind the known-failing sidecar to it, so a stale "
+                             "sidecar from a reused output directory is refused")
     args = parser.parse_args(argv)
     result = {"cell": args.cell, "pass": False, "detail": "", "qualification": "failed"}
+    if args.run_id is not None:
+        result["run_id"] = args.run_id
     try:
         census_text = read(Path(args.census)) if args.census is not None else None
         qualification, detail = judge(read(Path(args.report)), read(Path(args.ledger)),
@@ -1707,9 +1713,16 @@ def main(argv=None):
         code = 0
     except KnownFailing as error:
         if args.known_failing_sidecar is not None:
+            if args.run_id is None:
+                result["detail"] = ("KNOWN-FAILING sidecar needs --run-id: "
+                                    "an unbound typed record is never written")
+                print(json.dumps(result, sort_keys=True))
+                return 1
             try:
                 Path(args.known_failing_sidecar).write_text(
-                    json.dumps(error.signature, sort_keys=True) + "\n", encoding="utf-8")
+                    json.dumps({"cell": args.cell, "run_id": args.run_id,
+                                "signature": error.signature}, sort_keys=True) + "\n",
+                    encoding="utf-8")
             except OSError as write_error:
                 result["detail"] = "KNOWN-FAILING sidecar unwritable: " + str(write_error)
                 print(json.dumps(result, sort_keys=True))

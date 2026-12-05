@@ -4,10 +4,13 @@
 """Validate a cell-script results.jsonl file.
 
 Each line must be one JSON object with exactly the keys cell, pass,
-qualification and detail, plus an optional proof object (see
-result_row.py, the one shared row validator: the verdict gates
-decide over these typed records with exact equality, never over
-the human detail prose). Qualification is a closed set: qualified,
+qualification and detail, plus an optional proof object and an
+optional run id (see result_row.py, the one shared row validator:
+the verdict gates decide over these typed records with exact
+equality, never over the human detail prose). A typed failure
+sidecar is accepted only when its bound cell and run id equal the
+row's; a stale or foreign record fails the gate instead of
+authenticating the row. Qualification is a closed set: qualified,
 command-contract, owned-provider-counts,
 owned-provider-counts-with-runner-noise,
 owned-provider-counts-with-66-discovery-gap,
@@ -310,7 +313,7 @@ def known_failing_checker_module():
     return module
 
 
-def cell_sidecar_signature(result_dir, cell):
+def cell_sidecar_signature(result_dir, cell, run_id=None):
     if result_dir is None:
         return None, None
     path = result_dir / f"{cell}.typed-failure.json"
@@ -324,12 +327,22 @@ def cell_sidecar_signature(result_dir, cell):
     value, _load_problems = checker.strict_json(text, str(path))
     if value is checker.PARSE_FAILED:
         return None, f"typed failure record for {cell} is missing or invalid JSON"
-    problems = checker.signature_problems(value)
-    if isinstance(value, dict) and "branch" not in value:
+    if not isinstance(value, dict) or set(value) != {"cell", "run_id", "signature"}:
+        return None, (f"typed failure record for {cell} is not a run-bound record: "
+                      "want exactly cell/run_id/signature")
+    if value["cell"] != cell or not isinstance(value["run_id"], str) or not value["run_id"]:
+        return None, (f"typed failure record for {cell} is not a run-bound record: "
+                      "cell must name this cell and run id must be nonempty")
+    if value["run_id"] != run_id:
+        return None, (f"typed failure record for {cell} is not bound to this run: "
+                      "a stale record from a reused output directory never authenticates a row")
+    signature = value["signature"]
+    problems = checker.signature_problems(signature)
+    if isinstance(signature, dict) and "branch" not in signature:
         problems.append("signature lacks a typed branch")
     if problems:
         return None, f"typed failure record for {cell} is not a typed signature: " + "; ".join(problems)
-    return value, None
+    return signature, None
 
 
 def emit_known_failing_results(rows, output, runner, host, selected_cells, result_dir=None):
@@ -373,7 +386,7 @@ def emit_known_failing_results(rows, output, runner, host, selected_cells, resul
             return f"cannot type the source path for cell {cell}: not in ignored-tests and runner file is absent"
         covered.add(cell)
         qualification = row["qualification"]
-        sidecar, sidecar_error = cell_sidecar_signature(result_dir, cell)
+        sidecar, sidecar_error = cell_sidecar_signature(result_dir, cell, row.get("run_id"))
         if sidecar_error is not None:
             return sidecar_error
         if qualification == "nonqualifying":

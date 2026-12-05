@@ -225,6 +225,16 @@ finish_quiet() {
   wait "$pid"; LAST_EXIT=$?; unset 'CHILDREN[$pid]'; return 0
 }
 touch_quiet() { : >> "$1"; }
+# clear_typed_sidecar CELL: delete the cell's typed-failure sidecar and
+# prove it absent, so a reused output directory can never lend a previous
+# run's typed record to this run's row. Every cell path that can emit a
+# row for a sidecar-carrying cell calls this first (gated, judge before
+# the oracle, counter_refused which never runs the oracle). Fails closed
+# when removal fails.
+clear_typed_sidecar() {
+  rm -f -- "$1.typed-failure.json" || return 1
+  [ ! -e "$1.typed-failure.json" ] && [ ! -L "$1.typed-failure.json" ] || return 1
+}
 result() {
   python3 -I - "$1" "$2" "$3" "${4:-command-contract}" <<'PY' | tee -a results.jsonl
 import json,sys
@@ -360,7 +370,8 @@ judge() {
     inventory-provider-info-pid)
       out=$(python3 -I "$HERE/inventory-provider-info-oracle.py" --report "$1" --ledger "$2" --receipt "$3" --cell "$4" --event-log "$4.eventlog.jsonl" "${extra[@]}"); rc=$? ;;
     *)
-      out=$(python3 -I "$ORACLE" --report "$1" --ledger "$2" --receipt "$3" --cell "$4" "${extra[@]}" --known-failing-sidecar "$4.typed-failure.json"); rc=$? ;;
+      clear_typed_sidecar "${4:-}" || { result "${4:-}" 0 'typed sidecar cleanup failed' failed; return 1; }
+      out=$(python3 -I "$ORACLE" --report "$1" --ledger "$2" --receipt "$3" --cell "$4" "${extra[@]}" --known-failing-sidecar "$4.typed-failure.json" --run-id "$RUN_ID"); rc=$? ;;
   esac
   emit_judged "$4" "$rc" "$out"
 }
@@ -372,7 +383,8 @@ gated() {
   case "$cell" in trace-*|mt-trace|mt-system-trace) ext=txt;; esac
   rm -f -- "$gate" "$gate2" "$cell.$ext" "$cell.wl" "$cell.stderr" "$cell.stdout" "$cell.receipt.json" "$cell.eventlog.jsonl" \
     "$cell.census.jsonl" "$cell.census.stop" "$cell.census.capturing" "$cell.census.settled" "$cell.census.ready" "$cell.census.stderr" \
-    "$cell.barrier" "$cell.typed-failure.json"
+    "$cell.barrier"
+  clear_typed_sidecar "$cell" || { result "$cell" 0 'typed sidecar cleanup failed' failed; return 1; }
   local output; output=$(product_output "$cell.$ext")
   rm -f -- "$output"
   local before after gen='' readygen='' wl pp='' ready=0 capturing=0 released=0 observer_rc=125 workload_rc=125
@@ -653,6 +665,7 @@ counter_refused() {
     case $arg in @PID@) args+=("$COUNTER_BOGUS_PID");; *) args+=("$arg");; esac
   done
   [ -n "$out" ] || { result "$cell" 0 "refusal control without -o target" failed; return 1; }
+  clear_typed_sidecar "$cell" || { result "$cell" 0 'typed sidecar cleanup failed' failed; return 1; }
   rm -f -- "$out" "$cell.stderr" "$cell.stdout"
   local rc=0
   "$P" "${args[@]}" >"$cell.stdout" 2>"$cell.stderr" || rc=$?

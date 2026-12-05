@@ -1135,8 +1135,13 @@ class RunnerNoiseTests(unittest.TestCase):
         oracle["trace_judge"](stream, {"C_Digest": 2}, cell="mt-system-trace")
 
     def test_trace_judge_mt_system_trace_admits_ambient_skip_plus_gaps(self):
-        # Diagnosis iter 8: 70 never-seen exits beside the one named
-        # discovery deferral.
+        # Ambient skip-plus-gaps shape: 70 never-seen exits beside the
+        # one NAMED discovery deferral (the previous lane's skip row).
+        # This is NOT this diagnosis's iter 8: that run carried the
+        # {discovery subject, process exited mid-flight} row, which
+        # the arm refuses (see the midflight twin below and open
+        # residual R1 in the fix1 report) — the 70-gap count is
+        # shared, the row is not.
         oracle = runpy.run_path(str(ORACLE))
         named = oracle["DISCLOSABLE_DISCOVERY_SKIP"]
         stream = self.trace_ambient_stream(causes=["skipped", "pid_descendant_gaps"],
@@ -1224,6 +1229,101 @@ class RunnerNoiseTests(unittest.TestCase):
                                             "trace lossy or unknown observation gap class"):
                     oracle["trace_judge"](self.trace_ambient_stream(**shape),
                                           {"C_Digest": 2}, cell="mt-system-trace")
+
+    def test_trace_judge_mt_system_trace_refuses_a_nonempty_modules_skipped(self):
+        # A skipped module beside ambient gaps is possible real loss,
+        # never ambient noise. Kills the modules_skipped guard mutant.
+        oracle = runpy.run_path(str(ORACLE))
+        stream = self.trace_ambient_stream(
+            causes=["pid_descendant_gaps"], gaps=36,
+            modules_skipped=[{"name": "/lib/libx.so", "reason": "skipped"}])
+        with self.assertRaisesRegex(oracle["EvidenceError"],
+                                    "trace lossy or unknown observation gap class"):
+            oracle["trace_judge"](stream, {"C_Digest": 2}, cell="mt-system-trace")
+
+    def test_trace_judge_mt_system_trace_refuses_duplicate_causes(self):
+        # A duplicated cause is a malformed observation, never an
+        # ambient shape. Kills the dedup guard mutant.
+        oracle = runpy.run_path(str(ORACLE))
+        named = oracle["DISCLOSABLE_DISCOVERY_SKIP"]
+        shapes = [
+            {"causes": ["pid_descendant_gaps", "pid_descendant_gaps"], "gaps": 36},
+            {"causes": ["skipped", "skipped"], "gaps": 0, "skipped": [named]},
+        ]
+        for shape in shapes:
+            with self.subTest(shape=shape):
+                with self.assertRaisesRegex(oracle["EvidenceError"],
+                                            "trace lossy or unknown observation gap class"):
+                    oracle["trace_judge"](self.trace_ambient_stream(**shape),
+                                          {"C_Digest": 2}, cell="mt-system-trace")
+
+    def test_trace_judge_mt_system_trace_refuses_exact_status_with_ambient_causes(self):
+        # An "exact" status beside ambient causes is contradictory:
+        # neither the exact arm (empty causes) nor the ambient arm
+        # (lossy status) admits it. Kills the status guard mutant.
+        oracle = runpy.run_path(str(ORACLE))
+        stream = self.trace_ambient_stream(
+            causes=["pid_descendant_gaps"], gaps=36,
+            extra={"gap_classes": {"observation": {"status": "exact",
+                                                  "causes": ["pid_descendant_gaps"]}}})
+        with self.assertRaisesRegex(oracle["EvidenceError"],
+                                    "trace lossy or unknown observation gap class"):
+            oracle["trace_judge"](stream, {"C_Digest": 2}, cell="mt-system-trace")
+
+    def test_trace_judge_mt_system_trace_refuses_empty_causes_with_lossy_status(self):
+        # A lossy observation with no cause names nothing: unknown,
+        # never ambient. Kills the nonempty-causes guard mutant.
+        oracle = runpy.run_path(str(ORACLE))
+        stream = self.trace_ambient_stream(causes=[], gaps=0)
+        with self.assertRaisesRegex(oracle["EvidenceError"],
+                                    "trace lossy or unknown observation gap class"):
+            oracle["trace_judge"](stream, {"C_Digest": 2}, cell="mt-system-trace")
+
+    def test_trace_judge_mt_system_trace_refuses_non_list_causes(self):
+        # The producer emits a JSON array; a JSON object in the same
+        # position behaves identically downstream (key membership,
+        # key set), so only the type guard refuses it. Kills the
+        # causes-type guard mutant. (`extra` bypasses the helper's
+        # list coercion; a tuple would not survive the JSON
+        # round-trip, so the twin uses an object.)
+        oracle = runpy.run_path(str(ORACLE))
+        stream = self.trace_ambient_stream(
+            causes=["pid_descendant_gaps"], gaps=36,
+            extra={"gap_classes": {"observation": {"status": "lossy",
+                                                  "causes": {"pid_descendant_gaps": 1}}}})
+        with self.assertRaisesRegex(oracle["EvidenceError"],
+                                    "trace lossy or unknown observation gap class"):
+            oracle["trace_judge"](stream, {"C_Digest": 2}, cell="mt-system-trace")
+
+    def test_trace_judge_mt_system_trace_refuses_non_list_skipped(self):
+        # An empty string iterates zero rows, so `all(...)` passes
+        # vacuously downstream; only the type guard refuses it.
+        # Kills the skipped-type guard mutant.
+        oracle = runpy.run_path(str(ORACLE))
+        stream = self.trace_ambient_stream(
+            causes=["pid_descendant_gaps"], gaps=36, extra={"skipped": ""})
+        with self.assertRaisesRegex(oracle["EvidenceError"],
+                                    "trace lossy or unknown observation gap class"):
+            oracle["trace_judge"](stream, {"C_Digest": 2}, cell="mt-system-trace")
+
+    def test_trace_judge_mt_system_trace_refuses_a_bool_gap_count(self):
+        # `True` compares greater than 0 but is not a gap count.
+        # Kills the gaps-type inner guard mutant.
+        oracle = runpy.run_path(str(ORACLE))
+        stream = self.trace_ambient_stream(causes=["pid_descendant_gaps"], gaps=True)
+        with self.assertRaisesRegex(oracle["EvidenceError"],
+                                    "trace lossy or unknown observation gap class"):
+            oracle["trace_judge"](stream, {"C_Digest": 2}, cell="mt-system-trace")
+
+    def test_trace_judge_mt_system_trace_refuses_a_float_admitted_count(self):
+        # `0.0` equals 0 but is not an admitted count. Kills the
+        # admitted-type inner guard mutant.
+        oracle = runpy.run_path(str(ORACLE))
+        stream = self.trace_ambient_stream(
+            causes=["pid_descendant_gaps"], gaps=36, admitted=0.0)
+        with self.assertRaisesRegex(oracle["EvidenceError"],
+                                    "trace lossy or unknown observation gap class"):
+            oracle["trace_judge"](stream, {"C_Digest": 2}, cell="mt-system-trace")
 
     def test_trace_judge_mt_system_trace_refuses_a_non_ambient_terminal(self):
         oracle = runpy.run_path(str(ORACLE))

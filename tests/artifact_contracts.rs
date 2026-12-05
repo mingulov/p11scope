@@ -30968,10 +30968,23 @@ fn hosted_pipeline_runs_one_full_matrix_per_commit() {
         "a branch that moves must sequence its runs instead of cancelling them"
     );
     let gate = "    needs: dedupe\n    if: needs.dedupe.outputs.run == 'true'\n";
+    // ci-speed approach B (controller note 2): coverage additionally skips
+    // dev/v0.7.3 fast-lane runs. The dedupe gate below stays first and
+    // verbatim; only the exact fast-lane extension is new.
+    let coverage_fast_lane = " && (github.ref != 'refs/heads/dev/v0.7.3' || (github.event_name != 'push' && (github.event_name != 'workflow_dispatch' || inputs.full == true))) }}\n";
     for job in CARGO_JOBS {
         let block = job_block(&ci, job);
         if job == "coverage-report" {
             assert!(block.starts_with("    needs: coverage\n"));
+        } else if job == "coverage" {
+            assert!(
+                block.starts_with("    needs: dedupe\n    if: ${{ needs.dedupe.outputs.run == 'true'"),
+                "coverage must run only when dedupe says so"
+            );
+            assert!(
+                block.contains(coverage_fast_lane),
+                "coverage must skip dev/v0.7.3 fast-lane runs"
+            );
         } else if job == "contracts" {
             assert!(block.starts_with(&format!(
                 "    name: contracts-${{{{ matrix.shard }}}}\n{gate}"

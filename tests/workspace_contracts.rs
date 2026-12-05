@@ -320,7 +320,11 @@ fn write_b0_toml(root: &Path, rows: &[(&str, usize)]) {
 }
 
 fn write_capped_exception(root: &Path, name: &str, body: &str) {
-    write_file(root, &format!("architecture/size-exceptions.d/{name}"), body);
+    write_file(
+        root,
+        &format!("architecture/size-exceptions.d/{name}"),
+        body,
+    );
 }
 
 fn write_exception_row(root: &Path, name: &str, path: &str, max_lines: usize) {

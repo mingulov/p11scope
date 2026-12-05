@@ -8,6 +8,9 @@
 use sha2::{Digest as _, Sha256};
 use std::path::PathBuf;
 
+#[path = "../src/test_support/split_sources.rs"]
+mod split_sources;
+
 /// Pinned sha256 of `docs/privacy/allowlist-v1.md` (Global Constraints).
 const ALLOWLIST_V1_SHA256: &str =
     "26940546a4962008778650f66550d93e62f6228decc166fe8fba845a70b0df6e";
@@ -283,7 +286,14 @@ const CENSUS_COLLECTORS: &[(&str, &str)] = &[
 /// One owner for the census cap rule: `census_over_cap` is defined once,
 /// counts user processes through `user_process_pids`, and every collector
 /// calls it instead of comparing a raw pid count with its cap.
-fn census_cap_violations(sources: &[(String, String)]) -> Vec<String> {
+/// `production_overrides` substitutes helper-read production text per
+/// collector (the real test reads through the helper so splits stay
+/// covered); collectors without an override are cut at their inline
+/// test marker (the planted test passes synthetic sources).
+fn census_cap_violations(
+    sources: &[(String, String)],
+    production_overrides: &[(&str, &str)],
+) -> Vec<String> {
     let mut violations = Vec::new();
     let owners: Vec<&(String, String)> = sources
         .iter()
@@ -305,11 +315,19 @@ fn census_cap_violations(sources: &[(String, String)]) -> Vec<String> {
         }
     }
     for (collector, test_marker) in CENSUS_COLLECTORS {
-        let Some((_, text)) = sources.iter().find(|(path, _)| path == collector) else {
-            violations.push(format!("{collector}: missing"));
-            continue;
+        let production;
+        if let Some((_, supplied)) = production_overrides
+            .iter()
+            .find(|(path, _)| path == collector)
+        {
+            production = supplied.to_string();
+        } else {
+            let Some((_, text)) = sources.iter().find(|(path, _)| path == collector) else {
+                violations.push(format!("{collector}: missing"));
+                continue;
+            };
+            production = text.split(test_marker).next().unwrap_or(text).to_string();
         };
-        let production = text.split(test_marker).next().unwrap_or(text);
         // The owner's own body is the rule itself, not a bypass of it.
         let production = match production.find("fn census_over_cap(") {
             Some(start) => {
@@ -318,7 +336,7 @@ fn census_cap_violations(sources: &[(String, String)]) -> Vec<String> {
                     .map_or(production.len(), |end| start + end);
                 format!("{}{}", &production[..start], &production[end..])
             }
-            None => production.to_string(),
+            None => production,
         };
         let compact: String = production
             .lines()
@@ -342,8 +360,24 @@ fn census_cap_violations(sources: &[(String, String)]) -> Vec<String> {
 #[test]
 fn census_cap_rule_has_one_owner() {
     let sources = rust_sources("src");
+    let overrides = [
+        (
+            "src/inspect_system.rs",
+            split_sources::production("src/inspect_system.rs"),
+        ),
+        (
+            "src/inspect_system/inventory_cgroup.rs",
+            split_sources::production("src/inspect_system/inventory_cgroup.rs"),
+        ),
+    ];
+    for (collector, _) in CENSUS_COLLECTORS {
+        assert!(
+            overrides.iter().any(|(path, _)| path == collector),
+            "census test must read every collector through the helper: {collector} unlisted"
+        );
+    }
     assert_eq!(
-        census_cap_violations(&sources),
+        census_cap_violations(&sources, &overrides),
         Vec::<String>::new(),
         "every collector's deep-scan cap must go through census_over_cap"
     );
@@ -363,14 +397,14 @@ fn census_cap_guard_detects_planted_violations() {
         "src/inspect_system/inventory_cgroup.rs".to_string(),
         "fn collect() { let cap_hit = census_over_cap(&pids, root, cap); }\n".to_string(),
     );
-    assert!(census_cap_violations(&[owner.clone(), cgroup.clone()]).is_empty());
+    assert!(census_cap_violations(&[owner.clone(), cgroup.clone()], &[]).is_empty());
     // A collector comparing its raw pid count with the cap.
     let raw = (
         "src/inspect_system/inventory_cgroup.rs".to_string(),
         "fn collect() {\n    let cap_hit = pids.len()\n        > cap;\n}\n".to_string(),
     );
     assert_eq!(
-        census_cap_violations(&[owner.clone(), raw]),
+        census_cap_violations(&[owner.clone(), raw], &[]),
         vec![
             "src/inspect_system/inventory_cgroup.rs: cap decision bypasses census_over_cap"
                 .to_string(),
@@ -385,7 +419,7 @@ fn census_cap_guard_detects_planted_violations() {
             .to_string(),
     );
     assert_eq!(
-        census_cap_violations(&[owner, cgroup, second]),
+        census_cap_violations(&[owner, cgroup, second], &[]),
         vec![
             "census_over_cap defined 2 times (want exactly once)".to_string(),
             "src/discovery/census.rs: census_over_cap does not count user processes".to_string(),
@@ -394,8 +428,9 @@ fn census_cap_guard_detects_planted_violations() {
 }
 
 /// Production head of `text`: before the first test-module marker, or the
-/// whole text when no marker is present. Mirrors the test-only reader's
-/// per-file cut without depending on it.
+/// whole text when no marker is present. The walk finds split children
+/// as files, so each file is read raw; test-only files are skipped by
+/// path, never read.
 fn production_head(text: &str) -> &str {
     const MOD: &str = "#[cfg(test)]\nmod tests";
     const PUB: &str = "pub(crate) mod tests";

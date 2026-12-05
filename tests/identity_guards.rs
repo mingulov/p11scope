@@ -548,46 +548,36 @@ fn production_hits(needle: &str) -> Vec<Hit> {
     hits
 }
 
-/// Every `fn name` definition of `name` in scanned production code.
-fn fn_definitions(name: &str) -> Vec<(String, usize, String)> {
-    let root = repo_root();
+/// Every `fn name` definition of `name` in one scanned file's
+/// production code: `(line, stripped body)` pairs in line order.
+fn fn_definitions_in_file(file: &ScanFile, name: &str) -> Vec<(usize, String)> {
+    let ranges = test_ranges(file);
     let mut out = Vec::new();
-    for path in scanned_rust_files() {
-        let file = scan_path(&root, &path);
-        let ranges = test_ranges(&file);
-        for (idx, stripped) in file.stripped_lines.iter().enumerate() {
-            if fn_defined_on(stripped).as_deref() != Some(name) {
-                continue;
-            }
-            let offset = file.line_starts[idx];
-            if ranges.iter().any(|(s, e)| *s <= offset && offset < *e) {
-                continue;
-            }
-            let base = file.line_starts[idx];
-            let Some((_, end)) = brace_range_from(&file, idx) else {
-                continue;
-            };
-            out.push((
-                file.rel.clone(),
-                idx + 1,
-                file.stripped[base..end].to_string(),
-            ));
+    for (idx, stripped) in file.stripped_lines.iter().enumerate() {
+        if fn_defined_on(stripped).as_deref() != Some(name) {
+            continue;
         }
+        let offset = file.line_starts[idx];
+        if ranges.iter().any(|(s, e)| *s <= offset && offset < *e) {
+            continue;
+        }
+        let base = file.line_starts[idx];
+        let Some((_, end)) = brace_range_from(&file, idx) else {
+            continue;
+        };
+        out.push((idx + 1, file.stripped[base..end].to_string()));
     }
-    out.sort();
     out
 }
 
 /// The single production definition body of `fn name` in one file; fails
-/// otherwise. Same-named methods on other types (e.g. the membership
-/// check also called `key_is_identity`) live in other files and never
-/// collide here.
+/// otherwise. The file is read through the split-sources helper, so the
+/// definition is found wherever a split moved it. Same-named methods on
+/// other types (e.g. the membership check also called `key_is_identity`)
+/// live in other files and never collide here.
 fn single_fn_body_in_file(rel: &str, name: &str) -> (usize, String) {
-    let defs: Vec<(usize, String)> = fn_definitions(name)
-        .into_iter()
-        .filter(|(def_rel, _, _)| def_rel == rel)
-        .map(|(_, line, body)| (line, body))
-        .collect();
+    let file = scan_text(rel, split_sources::read(rel));
+    let defs = fn_definitions_in_file(&file, name);
     assert_eq!(
         defs.len(),
         1,

@@ -30184,7 +30184,11 @@ fn hosted_pipeline_names_every_unrun_privileged_lane() {
     // scope: claims keep their exact meaning. A new script in any of these
     // jobs fails here until this table is taught about it first. The required
     // unprivileged comparison job is admitted separately below.
-    let manual_jobs: [(&str, &str, &[&str]); 3] = [
+    // ci-speed B adds a fourth entry: skip-summary runs on dev fast-lane
+    // pushes, but its only named lane is the unprivileged last-green.py
+    // helper (read-only gh queries; never in the UNRUN set), and its gate
+    // keeps it off every other ref, so the UNRUN claim still holds.
+    let manual_jobs: [(&str, &str, &[&str]); 4] = [
         (
             "privileged-e2e",
             "github.event_name == 'workflow_dispatch'",
@@ -30212,6 +30216,11 @@ fn hosted_pipeline_names_every_unrun_privileged_lane() {
                 "needs.bpf-noninterference.result == 'failure') }}",
             ),
             &["scripts/run-flake-quarantine.sh"],
+        ),
+        (
+            "skip-summary",
+            "github.ref == 'refs/heads/dev/v0.7.3'",
+            &["scripts/ci/last-green.py"],
         ),
     ];
     fn manual_job_reference_admitted(
@@ -31260,23 +31269,18 @@ fn hosted_pipeline_runs_one_full_matrix_per_commit() {
     );
     let gate = "    needs: dedupe\n    if: needs.dedupe.outputs.run == 'true'\n";
     // ci-speed approach B (controller note 2): coverage additionally skips
-    // dev/v0.7.3 fast-lane runs. The dedupe gate below stays first and
-    // verbatim; only the exact fast-lane extension is new.
-    let coverage_fast_lane = " && (github.ref != 'refs/heads/dev/v0.7.3' || (github.event_name != 'push' && (github.event_name != 'workflow_dispatch' || inputs.full == true))) }}\n";
+    // dev/v0.7.3 fast-lane runs. One exact header pin (needs line plus the
+    // complete if line verbatim): any inserted, dropped or reordered clause
+    // breaks the prefix (the `|| false` insertion is a sweep mutant).
+    let coverage_gate = "    needs: dedupe\n    if: ${{ needs.dedupe.outputs.run == 'true' && (github.ref != 'refs/heads/dev/v0.7.3' || (github.event_name != 'push' && (github.event_name != 'workflow_dispatch' || inputs.full == true))) }}\n";
     for job in CARGO_JOBS {
         let block = job_block(&ci, job);
         if job == "coverage-report" {
             assert!(block.starts_with("    needs: coverage\n"));
         } else if job == "coverage" {
             assert!(
-                block.starts_with(
-                    "    needs: dedupe\n    if: ${{ needs.dedupe.outputs.run == 'true'"
-                ),
-                "coverage must run only when dedupe says so"
-            );
-            assert!(
-                block.contains(coverage_fast_lane),
-                "coverage must skip dev/v0.7.3 fast-lane runs"
+                block.starts_with(coverage_gate),
+                "coverage must run only when dedupe says so and never on fast-lane runs"
             );
         } else if job == "contracts" {
             assert!(block.starts_with(&format!(

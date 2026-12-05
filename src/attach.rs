@@ -7603,6 +7603,23 @@ fn publish_and_freeze_tail_calls(ebpf: &mut Ebpf, enabled: bool) -> Result<()> {
     )
 }
 
+/// A pinned provider object changed (its bytes, or the file was replaced
+/// or deleted) between the pin and the attach. Typed so the
+/// unsupported-environment hint below never dresses it up as a missing
+/// privilege: the environment is fine, the provider file moved.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct PinnedProviderChanged;
+
+impl std::fmt::Display for PinnedProviderChanged {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(
+            "a pinned provider object changed before attach; refusing to observe changed bytes",
+        )
+    }
+}
+
+impl std::error::Error for PinnedProviderChanged {}
+
 /// A kernel/environment that cannot load or attach BPF programs at all
 /// fails somewhere in `start_inner` below (map creation, program load,
 /// or the mechanism registry step never reaches that far) — never at
@@ -7630,6 +7647,14 @@ so the load was refused (ENOSPC) - usually the complexity limit; this is a \
 p11scope bug on this kernel, not a privilege problem. Report it with the `p11scope doctor` output.";
 
 fn unsupported_environment_context(error: anyhow::Error) -> anyhow::Error {
+    // A changed provider file is its own named cause, never an
+    // environment that cannot load BPF: no hint.
+    if error
+        .chain()
+        .any(|cause| cause.downcast_ref::<PinnedProviderChanged>().is_some())
+    {
+        return error;
+    }
     let budget_errno = error.chain().find_map(|cause| {
         cause
             .downcast_ref::<aya::programs::ProgramError>()
@@ -8319,9 +8344,7 @@ impl Session {
         admission: &crate::uretprobe_hazard::ReturnProbeAdmission,
     ) -> Result<Self> {
         if !objects.check_unchanged().map_err(anyhow::Error::msg)? {
-            bail!(
-                "a pinned provider object changed before attach; refusing to observe changed bytes"
-            );
+            return Err(PinnedProviderChanged.into());
         }
         // The loaded STATS map follows the plan's sized Detailed ceiling,
         // so admission and the kernel table cannot disagree.
@@ -9917,9 +9940,7 @@ impl Session {
         ended: &BTreeSet<crate::plan::AttachKey>,
     ) -> Result<()> {
         if !objects.check_unchanged().map_err(anyhow::Error::msg)? {
-            bail!(
-                "a pinned provider object changed before attach; refusing to observe changed bytes"
-            );
+            return Err(PinnedProviderChanged.into());
         }
         let targets: Vec<_> = plan
             .slots
@@ -18215,6 +18236,40 @@ mod tests {
         assert!(rendered.contains("loading required typed task_newtask"));
         assert!(rendered.contains("injected loader failure"));
         assert!(rendered.contains(UNSUPPORTED_ENV_HINT));
+    }
+
+    /// A changed-pin refusal keeps its own typed cause and exact text
+    /// and never gains the privilege hint, wrapped or bare; any other
+    /// start failure still does (the twin).
+    #[test]
+    fn changed_pin_refusal_never_gets_the_unsupported_environment_hint() {
+        for (label, error) in [
+            ("bare", anyhow::Error::new(PinnedProviderChanged)),
+            (
+                "wrapped",
+                anyhow::Error::new(PinnedProviderChanged).context("attaching the plan"),
+            ),
+        ] {
+            let error = unsupported_environment_context(error);
+            assert!(
+                error.downcast_ref::<PinnedProviderChanged>().is_some(),
+                "{label}: the typed cause survives"
+            );
+            let rendered = format!("{error:#}");
+            assert!(
+                !rendered.contains(UNSUPPORTED_ENV_HINT),
+                "{label}: {rendered}"
+            );
+        }
+        assert_eq!(
+            format!(
+                "{}",
+                unsupported_environment_context(anyhow::Error::new(PinnedProviderChanged))
+            ),
+            "a pinned provider object changed before attach; refusing to observe changed bytes"
+        );
+        let other = unsupported_environment_context(anyhow::anyhow!("map create failed"));
+        assert_eq!(format!("{other}"), UNSUPPORTED_ENV_HINT);
     }
 
     #[test]

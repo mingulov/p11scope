@@ -5992,7 +5992,7 @@
   },
   {
    "file": "docs/privacy/allowlist-v3.md",
-   "line": 5,
+   "line": 7,
    "triggers": [
     "--pid",
     "run"
@@ -6005,7 +6005,7 @@
   },
   {
    "file": "docs/privacy/allowlist-v3.md",
-   "line": 199,
+   "line": 201,
    "triggers": [
     "run"
    ],
@@ -6017,7 +6017,7 @@
   },
   {
    "file": "docs/privacy/allowlist-v3.md",
-   "line": 218,
+   "line": 220,
    "triggers": [
     "narrow"
    ],
@@ -6029,7 +6029,7 @@
   },
   {
    "file": "docs/privacy/allowlist-v3.md",
-   "line": 337,
+   "line": 339,
    "triggers": [
     "narrow"
    ],
@@ -6041,7 +6041,7 @@
   },
   {
    "file": "docs/privacy/allowlist-v3.md",
-   "line": 342,
+   "line": 344,
    "triggers": [
     "overlap"
    ],
@@ -6053,7 +6053,7 @@
   },
   {
    "file": "docs/privacy/allowlist-v3.md",
-   "line": 342,
+   "line": 344,
    "triggers": [
     "overlap"
    ],
@@ -6065,7 +6065,7 @@
   },
   {
    "file": "docs/privacy/allowlist-v3.md",
-   "line": 342,
+   "line": 344,
    "triggers": [
     "overlap"
    ],
@@ -6077,7 +6077,7 @@
   },
   {
    "file": "docs/privacy/allowlist-v3.md",
-   "line": 342,
+   "line": 344,
    "triggers": [
     "overlap"
    ],
@@ -6089,7 +6089,7 @@
   },
   {
    "file": "docs/privacy/allowlist-v3.md",
-   "line": 342,
+   "line": 344,
    "triggers": [
     "overlap"
    ],
@@ -6101,7 +6101,7 @@
   },
   {
    "file": "docs/privacy/allowlist-v3.md",
-   "line": 342,
+   "line": 344,
    "triggers": [
     "overlap"
    ],
@@ -6113,7 +6113,7 @@
   },
   {
    "file": "docs/privacy/allowlist-v3.md",
-   "line": 461,
+   "line": 463,
    "triggers": [
     "overlap"
    ],
@@ -6125,7 +6125,7 @@
   },
   {
    "file": "docs/privacy/allowlist-v3.md",
-   "line": 551,
+   "line": 553,
    "triggers": [
     "overlap",
     "concurrency"
@@ -6138,7 +6138,7 @@
   },
   {
    "file": "docs/privacy/allowlist-v3.md",
-   "line": 584,
+   "line": 586,
    "triggers": [
     "narrow"
    ],
@@ -6150,7 +6150,7 @@
   },
   {
    "file": "docs/privacy/allowlist-v3.md",
-   "line": 726,
+   "line": 728,
    "triggers": [
     "--pid"
    ],
@@ -6162,7 +6162,7 @@
   },
   {
    "file": "docs/privacy/allowlist-v3.md",
-   "line": 740,
+   "line": 742,
    "triggers": [
     "--pid"
    ],
@@ -6174,7 +6174,7 @@
   },
   {
    "file": "docs/privacy/allowlist-v3.md",
-   "line": 740,
+   "line": 742,
    "triggers": [
     "--cgroup"
    ],
@@ -6186,7 +6186,7 @@
   },
   {
    "file": "docs/privacy/allowlist-v3.md",
-   "line": 740,
+   "line": 742,
    "triggers": [
     "--pid"
    ],
@@ -6198,7 +6198,7 @@
   },
   {
    "file": "docs/privacy/allowlist-v3.md",
-   "line": 821,
+   "line": 823,
    "triggers": [
     "run"
    ],
@@ -6210,7 +6210,7 @@
   },
   {
    "file": "docs/privacy/allowlist-v3.md",
-   "line": 870,
+   "line": 872,
    "triggers": [
     "narrow"
    ],
@@ -6222,7 +6222,7 @@
   },
   {
    "file": "docs/privacy/allowlist-v3.md",
-   "line": 1120,
+   "line": 1122,
    "triggers": [
     "overlap"
    ],
@@ -6234,7 +6234,7 @@
   },
   {
    "file": "docs/privacy/allowlist-v3.md",
-   "line": 1120,
+   "line": 1122,
    "triggers": [
     "narrow"
    ],
@@ -6246,7 +6246,7 @@
   },
   {
    "file": "docs/privacy/allowlist-v3.md",
-   "line": 1120,
+   "line": 1122,
    "triggers": [
     "concurrency"
    ],
@@ -6258,7 +6258,7 @@
   },
   {
    "file": "docs/privacy/allowlist-v3.md",
-   "line": 1120,
+   "line": 1122,
    "triggers": [
     "overlap"
    ],
@@ -6270,7 +6270,7 @@
   },
   {
    "file": "docs/privacy/allowlist-v3.md",
-   "line": 1131,
+   "line": 1133,
    "triggers": [
     "narrow"
    ],
@@ -6282,7 +6282,7 @@
   },
   {
    "file": "docs/privacy/allowlist-v3.md",
-   "line": 1284,
+   "line": 1286,
    "triggers": [
     "narrow"
    ],
@@ -6294,7 +6294,7 @@
   },
   {
    "file": "docs/privacy/allowlist-v3.md",
-   "line": 1306,
+   "line": 1308,
    "triggers": [
     "narrow"
    ],
@@ -6306,7 +6306,7 @@
   },
   {
    "file": "docs/privacy/allowlist-v3.md",
-   "line": 1508,
+   "line": 1510,
    "triggers": [
     "overlap"
    ],
@@ -6318,7 +6318,7 @@
   },
   {
    "file": "docs/privacy/allowlist-v3.md",
-   "line": 1515,
+   "line": 1517,
    "triggers": [
     "overlap"
    ],
@@ -6330,7 +6330,7 @@
   },
   {
    "file": "docs/privacy/allowlist-v3.md",
-   "line": 1529,
+   "line": 1531,
    "triggers": [
     "--cgroup"
    ],
@@ -6342,7 +6342,7 @@
   },
   {
    "file": "docs/privacy/allowlist-v3.md",
-   "line": 1575,
+   "line": 1577,
    "triggers": [
     "overlap"
    ],
@@ -6354,7 +6354,7 @@
   },
   {
    "file": "docs/privacy/allowlist-v3.md",
-   "line": 1589,
+   "line": 1591,
    "triggers": [
     "quiet"
    ],
@@ -6366,7 +6366,7 @@
   },
   {
    "file": "docs/privacy/allowlist-v3.md",
-   "line": 1641,
+   "line": 1643,
    "triggers": [
     "narrow"
    ],
@@ -6378,7 +6378,7 @@
   },
   {
    "file": "docs/privacy/allowlist-v3.md",
-   "line": 1731,
+   "line": 1733,
    "triggers": [
     "--pid",
     "run",
@@ -6392,7 +6392,7 @@
   },
   {
    "file": "docs/privacy/allowlist-v3.md",
-   "line": 1731,
+   "line": 1733,
    "triggers": [
     "run"
    ],
@@ -6404,7 +6404,7 @@
   },
   {
    "file": "docs/privacy/allowlist-v3.md",
-   "line": 1731,
+   "line": 1733,
    "triggers": [
     "narrow"
    ],
@@ -6416,7 +6416,7 @@
   },
   {
    "file": "docs/privacy/allowlist-v3.md",
-   "line": 1731,
+   "line": 1733,
    "triggers": [
     "narrow"
    ],
@@ -6428,7 +6428,7 @@
   },
   {
    "file": "docs/privacy/allowlist-v3.md",
-   "line": 1772,
+   "line": 1774,
    "triggers": [
     "run"
    ],
@@ -6440,7 +6440,7 @@
   },
   {
    "file": "docs/privacy/allowlist-v3.md",
-   "line": 1772,
+   "line": 1774,
    "triggers": [
     "run"
    ],
@@ -6452,7 +6452,7 @@
   },
   {
    "file": "docs/privacy/allowlist-v3.md",
-   "line": 1786,
+   "line": 1788,
    "triggers": [
     "--cgroup"
    ],
@@ -6464,7 +6464,7 @@
   },
   {
    "file": "docs/privacy/allowlist-v3.md",
-   "line": 1793,
+   "line": 1795,
    "triggers": [
     "run"
    ],
@@ -6476,7 +6476,7 @@
   },
   {
    "file": "docs/privacy/allowlist-v3.md",
-   "line": 1868,
+   "line": 1870,
    "triggers": [
     "--pid",
     "--cgroup"
@@ -6489,7 +6489,7 @@
   },
   {
    "file": "docs/privacy/allowlist-v3.md",
-   "line": 1868,
+   "line": 1870,
    "triggers": [
     "run"
    ],
@@ -6501,7 +6501,7 @@
   },
   {
    "file": "docs/privacy/allowlist-v3.md",
-   "line": 1879,
+   "line": 1881,
    "triggers": [
     "--pid"
    ],
@@ -6513,7 +6513,7 @@
   },
   {
    "file": "docs/privacy/allowlist-v3.md",
-   "line": 1879,
+   "line": 1881,
    "triggers": [
     "--pid",
     "--cgroup"
@@ -6526,7 +6526,7 @@
   },
   {
    "file": "docs/privacy/allowlist-v3.md",
-   "line": 1879,
+   "line": 1881,
    "triggers": [
     "--pid",
     "--cgroup"
@@ -6539,7 +6539,7 @@
   },
   {
    "file": "docs/privacy/allowlist-v3.md",
-   "line": 1879,
+   "line": 1881,
    "triggers": [
     "--cgroup"
    ],
@@ -6551,7 +6551,7 @@
   },
   {
    "file": "docs/privacy/allowlist-v3.md",
-   "line": 1970,
+   "line": 1972,
    "triggers": [
     "run"
    ],
@@ -6563,7 +6563,7 @@
   },
   {
    "file": "docs/privacy/allowlist-v3.md",
-   "line": 2033,
+   "line": 2035,
    "triggers": [
     "--pid",
     "run"
@@ -6576,7 +6576,7 @@
   },
   {
    "file": "docs/privacy/allowlist-v3.md",
-   "line": 2035,
+   "line": 2037,
    "triggers": [
     "narrow"
    ],
@@ -6588,7 +6588,7 @@
   },
   {
    "file": "docs/privacy/allowlist-v3.md",
-   "line": 2053,
+   "line": 2055,
    "triggers": [
     "--pid",
     "--cgroup",
@@ -6602,7 +6602,7 @@
   },
   {
    "file": "docs/privacy/allowlist-v3.md",
-   "line": 2060,
+   "line": 2062,
    "triggers": [
     "--pid",
     "run"
@@ -6615,7 +6615,7 @@
   },
   {
    "file": "docs/privacy/allowlist-v3.md",
-   "line": 2060,
+   "line": 2062,
    "triggers": [
     "--cgroup"
    ],
@@ -6627,7 +6627,7 @@
   },
   {
    "file": "docs/privacy/allowlist-v3.md",
-   "line": 2060,
+   "line": 2062,
    "triggers": [
     "--pid",
     "run"
@@ -6640,7 +6640,7 @@
   },
   {
    "file": "docs/privacy/allowlist-v3.md",
-   "line": 2079,
+   "line": 2081,
    "triggers": [
     "--cgroup"
    ],
@@ -6652,7 +6652,7 @@
   },
   {
    "file": "docs/privacy/allowlist-v3.md",
-   "line": 2079,
+   "line": 2081,
    "triggers": [
     "run"
    ],
@@ -6664,7 +6664,7 @@
   },
   {
    "file": "docs/privacy/allowlist-v3.md",
-   "line": 2100,
+   "line": 2102,
    "triggers": [
     "--pid",
     "--cgroup",
@@ -6678,7 +6678,7 @@
   },
   {
    "file": "docs/privacy/allowlist-v3.md",
-   "line": 2100,
+   "line": 2102,
    "triggers": [
     "--pid"
    ],
@@ -6690,7 +6690,7 @@
   },
   {
    "file": "docs/privacy/allowlist-v3.md",
-   "line": 2111,
+   "line": 2113,
    "triggers": [
     "--pid",
     "run"
@@ -6703,7 +6703,7 @@
   },
   {
    "file": "docs/privacy/allowlist-v3.md",
-   "line": 2166,
+   "line": 2168,
    "triggers": [
     "narrow"
    ],
@@ -6715,7 +6715,7 @@
   },
   {
    "file": "docs/privacy/allowlist-v3.md",
-   "line": 2177,
+   "line": 2179,
    "triggers": [
     "--module"
    ],
@@ -6727,7 +6727,7 @@
   },
   {
    "file": "docs/privacy/allowlist-v3.md",
-   "line": 2177,
+   "line": 2179,
    "triggers": [
     "--module"
    ],
@@ -6739,7 +6739,7 @@
   },
   {
    "file": "docs/privacy/allowlist-v3.md",
-   "line": 2205,
+   "line": 2207,
    "triggers": [
     "--pid"
    ],
@@ -6751,7 +6751,7 @@
   },
   {
    "file": "docs/privacy/allowlist-v3.md",
-   "line": 2222,
+   "line": 2224,
    "triggers": [
     "fewer"
    ],
@@ -6763,7 +6763,7 @@
   },
   {
    "file": "docs/privacy/allowlist-v3.md",
-   "line": 2222,
+   "line": 2224,
    "triggers": [
     "--pid"
    ],
@@ -6775,7 +6775,7 @@
   },
   {
    "file": "docs/privacy/allowlist-v3.md",
-   "line": 2255,
+   "line": 2257,
    "triggers": [
     "run"
    ],
@@ -6787,7 +6787,7 @@
   },
   {
    "file": "docs/privacy/allowlist-v3.md",
-   "line": 2293,
+   "line": 2295,
    "triggers": [
     "run"
    ],
@@ -6799,7 +6799,7 @@
   },
   {
    "file": "docs/privacy/allowlist-v3.md",
-   "line": 2293,
+   "line": 2295,
    "triggers": [
     "run"
    ],
@@ -6811,7 +6811,7 @@
   },
   {
    "file": "docs/privacy/allowlist-v3.md",
-   "line": 2293,
+   "line": 2295,
    "triggers": [
     "run"
    ],
@@ -6823,7 +6823,7 @@
   },
   {
    "file": "docs/privacy/allowlist-v3.md",
-   "line": 2293,
+   "line": 2295,
    "triggers": [
     "run"
    ],
@@ -6835,7 +6835,7 @@
   },
   {
    "file": "docs/privacy/allowlist-v3.md",
-   "line": 2293,
+   "line": 2295,
    "triggers": [
     "run"
    ],

@@ -12599,7 +12599,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         shape_is_table: false,
         index: 46,
         parts: &[
-            "- [KI-47](docs/known-limitations.md#ki-47): a burst of short-lived processes on a busy host reads PARTIAL with exact counts.",
+            "- [KI-47](docs/known-limitations.md#ki-47): a burst of short-lived processes on a busy host reads PARTIAL with exact counts for observed processes.",
         ],
         evidence: "0.7.2 KI index",
     },
@@ -13908,7 +13908,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         shape_is_table: false,
         index: 45,
         parts: &[
-            "- [KI-47](../known-limitations.md#ki-47): a burst of short-lived processes on a busy host reads PARTIAL with exact counts.",
+            "- [KI-47](../known-limitations.md#ki-47): a burst of short-lived processes on a busy host reads PARTIAL with exact counts for observed processes.",
         ],
         evidence: "release-notes KI index",
     },
@@ -15188,7 +15188,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         shape_is_table: false,
         index: 1,
         parts: &[
-            "### KI-47: A burst of short-lived processes on a busy host reads PARTIAL with exact counts",
+            "### KI-47: A burst of short-lived processes on a busy host reads PARTIAL with exact counts for observed processes",
         ],
         evidence: "KI-47 ambient burst PARTIAL",
     },

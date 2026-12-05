@@ -2,6 +2,8 @@
 <!-- SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com> -->
 # Privacy allowlist v3 — PROPOSED object and attribute extension
 
+§ references in this document point to an internal design note that is not shipped.
+
 **Status: PROPOSED; pending independent privacy and implementation review,
 except [Inventory caller identity](#inventory-caller-identity-owner-ruling-fb-priv),
 which is IMPLEMENTED in v0.2.0 by owner ruling FB-PRIV (2026-10-03), and
@@ -1494,7 +1496,7 @@ counting in the fixed unknown summaries and never row.
 
 **Status: IMPLEMENTED in v0.7.0 by owner decision 2026-11-06 evening
 (release lane F16), overriding the v0.7.0 "no new captured field"
-non-goal for this one field only; privacy review
+non-goal for this one field only; owner privacy review
 follows. The approving capture contract is the owner-approved
 v0.7.0 PQC capture contract.** This section scopes
 section version 5 of
@@ -2306,8 +2308,6 @@ the retained-mark coverage check turns into the unavailable gap instead
 of silence, whatever traffic already-marked filesystems produce.
 
 ## New-site key metadata (2026-11-13)
-
-§ references point to an internal design note that is not shipped.
 
 **Status: APPROVED and IMPLEMENTED in v0.7.2
 (2026-11-14, re-proposed with the per-field `source` refinement,

@@ -488,7 +488,7 @@ Under heavy host load, rarely (about 1-3 runs in 100 in our loaded tests; v0.7.1
 Since: v0.7.1 behaves the same. Planned fix: 0.7.3 (the report will name why the proof was withheld).
 
 <a id="ki-47"></a>
-### KI-47: A burst of short-lived processes on a busy host reads PARTIAL with exact counts
+### KI-47: A burst of short-lived processes on a busy host reads PARTIAL with exact counts for observed processes
 
 On a busy machine, a burst of short-lived processes started by other programs during a `--system` capture is reported as gaps for those processes; calls those processes made before p11scope saw them may be missing; the report names them as gaps and marks the capture PARTIAL; counts for observed processes are exact.
 

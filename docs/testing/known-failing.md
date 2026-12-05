@@ -250,8 +250,8 @@ names the row's cell, `run_id` is the run id the row carries, and
 checker accepts the sidecar only when its cell and run id equal the
 row's; any other record (a stale file from a reused output directory,
 a foreign cell, an unbound legacy shape) fails the gate instead of
-authenticating the row. Each runner deletes the cell's sidecar at the
-start of every cell, including paths that never invoke the producer.
+authenticating the row. Every path that can emit a row for a
+sidecar-carrying cell deletes the cell's sidecar first.
 
 ## Follow-ups
 

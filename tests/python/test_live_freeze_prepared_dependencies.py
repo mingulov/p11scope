@@ -41,6 +41,13 @@ class LiveFreezePreparedTests(unittest.TestCase):
             target = self.root / relative
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(ROOT / relative, target)
+        # Split children ride along when they exist, so staged helper
+        # reads keep working after the targets above split. No children
+        # exist yet; the loop below is a no-op until the first split.
+        for stem in ("src/discovery/engine", "src/discovery/loader"):
+            children = ROOT / stem
+            if children.is_dir():
+                shutil.copytree(children, self.root / stem)
         shutil.copy2(FIXTURES / "object-inventory.py",
                      self.root / "scripts/check-live-discovery-object.py")
         shutil.copy2(ROOT / ".release-rust-version", self.root / ".release-rust-version")

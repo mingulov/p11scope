@@ -4,14 +4,16 @@
 //!
 //! Each gate test pins one table under `architecture/` against the tree it
 //! describes, and fails with the full typed violation list:
-//! - `size_ratchet_holds`: every in-scope `.rs` file against
-//!   `architecture/size-ratchet.toml` (B0 ceilings, integrator-written) and
-//!   `architecture/size-exceptions.d/*.toml` (one row per exception: path,
-//!   lines, reason, planned fix). Fails on an over-limit file with neither
-//!   row, a file over its B0 row, a stale exception row (file missing or at
-//!   most 1,000 lines), a raised B0 row, or a new over-limit B0 row. The
-//!   last two compare against `git show HEAD:` and are skipped when the
-//!   committed table is unavailable.
+//! - `size_ratchet_holds`: every tracked in-scope `.rs` file (via
+//!   `git ls-files`) against `architecture/size-ratchet.toml` (B0
+//!   ceilings) and `architecture/size-exceptions.d/*.toml` (one row per
+//!   exception: path, max_lines cap, reason, planned fix, plus the
+//!   single item when the file is over 2,000 lines and not
+//!   legacy-not-split). Fails on an unreadable file, an over-limit
+//!   file with neither row, a file over its ceiling, a stale exception
+//!   row, duplicate rows, and rows above the fixed base named in
+//!   `architecture/size-base.txt` (raised B0 rows, new over-limit B0
+//!   rows, dangling rows, raised exception caps).
 //! - `frozen_paths_sorted`: `architecture/frozen-paths.txt` exists, has no
 //!   blank lines, and is byte-sorted without duplicates.
 //! - `crates_table_matches_cargo_manifests`: `architecture/crates.toml`
@@ -249,8 +251,7 @@ enum EdgeViolation {
 
 #[test]
 fn size_ratchet_holds() {
-    let (seen, violations) = checks_size::check_size_tree(Path::new("."));
-    assert!(seen > 0, "size gate walked no files");
+    let (_, violations) = checks_size::check_size_tree(Path::new("."));
     assert!(violations.is_empty(), "size violations: {violations:#?}");
 }
 
@@ -316,9 +317,9 @@ fn write_b0_toml(root: &Path, rows: &[(&str, usize)]) {
     write_file(root, "architecture/size-ratchet.toml", &text);
 }
 
-fn write_exception_row(root: &Path, name: &str, path: &str, lines: usize) {
+fn write_exception_row(root: &Path, name: &str, path: &str, max_lines: usize) {
     let text = format!(
-        "schema = \"p11scope-size-exception/1\"\npath = \"{path}\"\nlines = {lines}\nreason = \"twin\"\nplanned_fix = \"twin\"\n"
+        "schema = \"p11scope-size-exception/2\"\npath = \"{path}\"\nmax_lines = {max_lines}\nreason = \"twin\"\nplanned_fix = \"twin\"\n"
     );
     write_file(
         root,

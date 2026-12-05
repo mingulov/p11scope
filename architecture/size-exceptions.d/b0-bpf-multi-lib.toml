@@ -3,9 +3,11 @@
 # One size-exception row (plan r1 section 3.2): the file is not
 # split to 1,000 lines in v0.7.3 for the reason below. Enforced by
 # size_ratchet_holds in tests/workspace_contracts.rs: the file must
-# exist and stay over 1,000 lines, or the row is stale and fails.
-schema = "p11scope-size-exception/1"
+# exist, stay over 1,000 lines and at or under max_lines, or the
+# row is stale/over-cap and fails. Files over 2,000 lines also
+# name their single item unless legacy-not-split.
+schema = "p11scope-size-exception/2"
 path = "crates/bpf-multi/src/lib.rs"
-lines = 1198
+max_lines = 1198
 reason = "Replaced by scopekit-uprobe-multi at its switch; the old copy is deleted, not split."
 planned_fix = "Delete at its crate switch (T15)."

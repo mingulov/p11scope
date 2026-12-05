@@ -357,10 +357,13 @@ pub fn collect_comments(text: &str) -> Vec<Comment> {
             index = end;
         } else if rest.starts_with(b"\"") {
             index = scan_string(bytes, index);
-        } else if rest.starts_with(b"b\"") || rest.starts_with(b"b'") {
-            index = scan_prefixed_char_or_string(bytes, index);
         } else if is_raw_string_start(rest) {
+            let from = index;
             index = scan_raw_string(bytes, index);
+            line += bytes[from..index]
+                .iter()
+                .filter(|byte| **byte == b'\n')
+                .count();
         } else if rest[0] == b'\'' {
             index = scan_lifetime_or_char(bytes, index);
         } else {
@@ -403,11 +406,12 @@ fn scan_block(text: &str, start: usize) -> (usize, &str) {
     let bytes = text.as_bytes();
     let mut depth = 0;
     let mut index = start;
-    while index + 1 < bytes.len() {
-        if bytes[index] == b'/' && bytes[index + 1] == b'*' {
+    while index < bytes.len() {
+        let pair = bytes.get(index + 1).copied();
+        if bytes[index] == b'/' && pair == Some(b'*') {
             depth += 1;
             index += 2;
-        } else if bytes[index] == b'*' && bytes[index + 1] == b'/' {
+        } else if bytes[index] == b'*' && pair == Some(b'/') {
             depth -= 1;
             index += 2;
             if depth == 0 {
@@ -438,26 +442,19 @@ fn strip_leading_ws(line: &str) -> &str {
 }
 
 /// Scan a `"` string starting at `start`, honouring backslash escapes.
+/// A newline ends the scan at itself (only invalid input reaches it), so
+/// the caller still counts the line.
 fn scan_string(bytes: &[u8], start: usize) -> usize {
     let mut index = start + 1;
     while index < bytes.len() {
         match bytes[index] {
             b'\\' => index += 2,
             b'"' => return index + 1,
-            b'\n' => return index + 1,
+            b'\n' => return index,
             _ => index += 1,
         }
     }
     index
-}
-
-/// Scan `b"…"` / `b'…'` starting at `start`.
-fn scan_prefixed_char_or_string(bytes: &[u8], start: usize) -> usize {
-    if bytes[start + 1] == b'"' {
-        scan_string(bytes, start + 1)
-    } else {
-        scan_char(bytes, start + 1)
-    }
 }
 
 /// True when `rest` may open a raw string (`r"`, `br"`, `r#`, `br#`).
@@ -1369,7 +1366,7 @@ fn mod_envelope_canon(envelope: &syn::ItemMod) -> String {
 }
 
 /// Drop one trailing `;` token from `stream`, if present.
-fn strip_trailing_semi(stream: &mut proc_macro2::TokenStream) -> bool {
+fn strip_trailing_semi(stream: &mut proc_macro2::TokenStream) {
     let mut trees: Vec<proc_macro2::TokenTree> = stream.clone().into_iter().collect();
     let trailing_semi =
         matches!(trees.last(), Some(proc_macro2::TokenTree::Punct(semi)) if semi.as_char() == ';');
@@ -1377,7 +1374,6 @@ fn strip_trailing_semi(stream: &mut proc_macro2::TokenStream) -> bool {
         trees.pop();
         *stream = trees.into_iter().collect();
     }
-    trailing_semi
 }
 
 /// Every `#[path]` value of a declaration in order, or the reason it
@@ -1415,12 +1411,10 @@ fn cfg_attr_texts(attrs: &[syn::Attribute]) -> Vec<String> {
         .collect()
 }
 
-/// Raw visibility text as written (empty when private).
+/// Raw visibility text as written (empty when private: an inherited
+/// visibility renders no tokens).
 fn vis_text(vis: &syn::Visibility) -> String {
-    match vis {
-        syn::Visibility::Inherited => String::new(),
-        _ => vis.to_token_stream().to_string(),
-    }
+    vis.to_token_stream().to_string()
 }
 
 /// The pin reason for canonical tokens, if the item must not change files:
@@ -1558,54 +1552,126 @@ fn scan_lifetime_or_char(bytes: &[u8], start: usize) -> usize {
 mod tests {
     use super::*;
 
-    fn texts(comments: &[Comment]) -> Vec<&str> {
-        comments
-            .iter()
-            .map(|comment| comment.text.as_str())
-            .collect()
-    }
-
+    /// The comment lexer over tricky inputs: escapes, raw strings with
+    /// interior quotes, lifetimes against characters, byte forms, nesting,
+    /// doc boundaries, unterminated input and exact line numbers. Rows
+    /// marked INVALID are not valid Rust (the parser rejects the file
+    /// first); the lexer must still terminate deterministically there.
     #[test]
-    fn comments_skip_strings_chars_and_lifetimes() {
-        let text = "fn f<'a>(x: &'a str) -> &'static str {\n    let s = \"// not /* a\";\n    let c = '/';\n    let b = b'\"';\n    \"// comment\"\n}\n// real\n";
-        let comments = collect_comments(text);
-        assert_eq!(texts(&comments), ["// real"]);
-        assert_eq!(comments[0].line, 7);
-    }
-
-    #[test]
-    fn comments_skip_raw_strings() {
-        let text = "fn f() -> &'static str {\n    r#\"// x\"#\n}\n/* real */\n";
-        let comments = collect_comments(text);
-        assert_eq!(texts(&comments), ["/* real */"]);
-        let text = "fn f() -> &'static str {\n    br##\"a\"#b\"##\n}\n";
-        assert!(collect_comments(text).is_empty());
-    }
-
-    #[test]
-    fn comments_nest_blocks_and_skip_doc() {
-        let text = "/// doc\n//! inner\n/** doc */\n/*! doc */\n/* a /* b */ c */\n//// plain\n/*** plain */\n";
-        let comments = collect_comments(text);
-        assert_eq!(
-            texts(&comments),
-            ["/* a /* b */ c */", "//// plain", "/*** plain */"]
-        );
-    }
-
-    #[test]
-    fn block_continuation_lines_dedent() {
-        let comments = collect_comments("/* multi\n       line\n\t tab */\n");
-        assert_eq!(texts(&comments), ["/* multi\nline\ntab */"]);
-        assert_eq!(comments[0].line, 1);
-    }
-
-    #[test]
-    fn line_numbers_track_blocks_and_strings() {
-        let text = "/* a\nb */\nfn f() {\n    let s = \"x\";\n}\n// here\n";
-        let comments = collect_comments(text);
-        assert_eq!(texts(&comments), ["/* a\nb */", "// here"]);
-        assert_eq!(comments[0].line, 1);
-        assert_eq!(comments[1].line, 6);
+    fn lexer_table() {
+        let rows: &[(&str, &[(&str, usize)])] = &[
+            (
+                "fn f<'a>(x: &'a str) -> &'static str {\n    let s = \"// not /* a\";\n    let c = '/';\n    let b = b'\"';\n    \"// comment\"\n}\n// real\n",
+                &[("// real", 7)],
+            ),
+            (
+                "fn f() -> &'static str {\n    r#\"// x\"#\n}\n/* real */\n",
+                &[("/* real */", 4)],
+            ),
+            ("fn f() -> &'static str {\n    br##\"a\"#b\"##\n}\n", &[]),
+            (
+                "/// doc\n//! inner\n/** doc */\n/*! doc */\n/* a /* b */ c */\n//// plain\n/*** plain */\n",
+                &[
+                    ("/* a /* b */ c */", 5),
+                    ("//// plain", 6),
+                    ("/*** plain */", 7),
+                ],
+            ),
+            (
+                "/* multi\n       line\n\t tab */\n",
+                &[("/* multi\nline\ntab */", 1)],
+            ),
+            (
+                "/* a\nb */\nfn f() {\n    let s = \"x\";\n}\n// here\n",
+                &[("/* a\nb */", 1), ("// here", 6)],
+            ),
+            // Strings: escapes, adjacency, newline (INVALID), EOF.
+            ("let s = \"a\\\"b\"; // c\n", &[("// c", 1)]),
+            ("let s = \"a\\\\b\"; // c\n", &[("// c", 1)]),
+            ("\"abc\n// c\ndef\"\n", &[("// c", 2)]),
+            ("\"abc", &[]),
+            ("\"\"; // c\n", &[("// c", 1)]),
+            ("\"a\" \"b\"; // c\n", &[("// c", 1)]),
+            ("\"/*\"; // c\n", &[("// c", 1)]),
+            // Characters and lifetimes.
+            ("let c = '\\''; // c2\n", &[("// c2", 1)]),
+            ("let c = '\\x41'; // c\n", &[("// c", 1)]),
+            ("let c = '\"'; // c\n", &[("// c", 1)]),
+            ("fn f<'_>(x: &'_ u8) // c\n", &[("// c", 1)]),
+            ("let x = ''; // c\n", &[("// c", 1)]),
+            ("'", &[]),
+            ("'a", &[]),
+            ("let x = 'ab'; // c\n", &[("// c", 1)]),
+            ("'static // c\n", &[("// c", 1)]),
+            ("'_ // c\n", &[("// c", 1)]),
+            ("'a1_b2 // c\n", &[("// c", 1)]),
+            ("'rr\"a\\\"b\" // c\n", &[("// c", 1)]),
+            ("'a'; // c\n", &[("// c", 1)]),
+            ("\"'a'\"; // c\n", &[("// c", 1)]),
+            // Byte forms (lexed through re-dispatch, without a prefix arm).
+            ("let b = b'x'; // c\n", &[("// c", 1)]),
+            ("let b = b'\\n'; // c\n", &[("// c", 1)]),
+            ("let b = b\"a//b\"; // c\n", &[("// c", 1)]),
+            ("let b = br\"a//b\"; // c\n", &[("// c", 1)]),
+            ("b'a // c\n", &[("// c", 1)]),
+            ("xb'a' // c\n", &[("// c", 1)]),
+            // Raw strings: hashes, interior quotes, near-miss closers.
+            ("let s = r\"\"; // c\n", &[("// c", 1)]),
+            ("let s = r\"a//b\"; // c\n", &[("// c", 1)]),
+            ("let s = r#\"a//b\"#; // c\n", &[("// c", 1)]),
+            ("let s = r#\"a\"b\"#; // c\n", &[("// c", 1)]),
+            ("let s = r##\"a\"#b\"##; // c\n", &[("// c", 1)]),
+            ("let s = r#\"a\"##b\"#; // c\n", &[("// c", 1)]),
+            ("foo!(r\"a\"#); // c\n", &[("// c", 1)]),
+            ("r#; // c\n", &[("// c", 1)]),
+            ("r; // c\n", &[("// c", 1)]),
+            ("br; // c\n", &[("// c", 1)]),
+            ("let s = r\"abc", &[]),
+            ("let s = br##\"a", &[]),
+            ("return x; // c\n", &[("// c", 1)]),
+            ("1#\"a\" // c\n", &[("// c", 1)]),
+            ("let s = r\"a\nb\";\n// c\n", &[("// c", 3)]),
+            ("'\n'; // c\n", &[("// c", 2)]),
+            // Blocks: nesting, termination, doc boundaries.
+            (
+                "/* a /* b */ c */ // d\n",
+                &[("/* a /* b */ c */", 1), ("// d", 1)],
+            ),
+            ("/* unterminated", &[("/* unterminated", 1)]),
+            ("/*/", &[("/*/", 1)]),
+            ("/**/ // c\n", &[("/**/", 1), ("// c", 1)]),
+            ("/***a*/ // c\n", &[("/***a*/", 1), ("// c", 1)]),
+            ("/***/ // c\n", &[("/***/", 1), ("// c", 1)]),
+            ("/*!*/ // c\n", &[("/*!*/", 1), ("// c", 1)]),
+            ("/** doc */ // c\n", &[("// c", 1)]),
+            ("/*! doc */ // c\n", &[("// c", 1)]),
+            (
+                "/* \"a\" 'b' */ // c\n",
+                &[("/* \"a\" 'b' */", 1), ("// c", 1)],
+            ),
+            // Line comments: doc boundaries, EOF, CR.
+            ("//// x // c\n", &[("//// x // c", 1)]),
+            ("/// doc // c\n", &[]),
+            ("//! doc // c\n", &[]),
+            ("//!! x\n", &[("//!! x", 1)]),
+            ("//!/ x\n", &[("//!/ x", 1)]),
+            ("//!x // c\n", &[]),
+            ("///x // c\n", &[]),
+            ("// c", &[("// c", 1)]),
+            ("// c\r\n// d\n", &[("// c", 1), ("// d", 2)]),
+            ("", &[]),
+            ("fn f() {}\n", &[]),
+            // INVALID: comment-like text inside a char escape span.
+            ("let x = '\\u{ // x }'; // real\n", &[("// real", 1)]),
+        ];
+        for (index, (text, expected)) in rows.iter().enumerate() {
+            let comments = collect_comments(text);
+            let actual: Vec<(&str, usize)> = comments
+                .iter()
+                .map(|comment| (comment.text.as_str(), comment.line))
+                .collect();
+            assert_eq!(actual, *expected, "row {index}: {text:?}");
+        }
     }
 
     #[test]
@@ -1671,6 +1737,21 @@ mod tests {
             collected.items[0].field_vis,
             vec![VisDetail::Super, VisDetail::Private]
         );
+        let collected = collect_file("a.rs", "pub union U {\n    a: u32,\n}\n").unwrap();
+        assert_eq!(collected.items[0].field_vis, vec![VisDetail::Private]);
+    }
+
+    #[test]
+    fn self_type_names_prefer_plain_segments() {
+        let ty: syn::Type = syn::parse_str("&S").unwrap();
+        assert_eq!(ty_simple_name(&ty), "S");
+        let ty: syn::Type = syn::parse_str("<S as T>::Out").unwrap();
+        let name = ty_simple_name(&ty);
+        assert!(
+            name.contains('S'),
+            "qualified names keep the prefix: {name}"
+        );
+        assert_ne!(name, "Out");
     }
 
     #[test]

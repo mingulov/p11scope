@@ -896,7 +896,7 @@ jobs:
           TREE=$(git rev-parse 'HEAD^{tree}')
           cat >"$RUNNER_TEMP/lanes.txt" <<EOF
           commit $GITHUB_SHA tree $TREE
-          scope: printed before any step runs, so it is scope, never a result — each step's own status is the evidence. The hosted check jobs lint, audit, tests, contracts and scripts attempt the cargo fmt/check/test/clippy gates (the workspace test gate split between the tests job and the contracts shards), the diagnostic-object inventory test and the advisory/licence gates; this job attempts every --self-test and these lanes in full: scripts/verify-inspect-doctor.sh, scripts/verify-attach-e2e.sh, scripts/run-python-suites.py, scripts/check-known-failing.py
+          scope: printed before any step runs, so it is scope, never a result — each step's own status is the evidence. The hosted check jobs lint, audit, tests, contracts and scripts attempt the cargo fmt/check/test/clippy gates (the workspace test gate split between the tests job and the contracts shards), the diagnostic-object inventory test and the advisory/licence gates; this job attempts every --self-test (on full runs; fast-lane dev runs skip the shell ones) and these lanes in full: scripts/verify-inspect-doctor.sh, scripts/verify-attach-e2e.sh, scripts/run-python-suites.py, scripts/check-known-failing.py
           UNRUN: scripts/attach-pod.sh (privileged/container lane body UNRUN hosted; only its unprivileged self-test runs in this job; local run needs owner approval)
           UNRUN: scripts/bench-overhead.sh (privileged/container lane body UNRUN hosted; only its unprivileged self-test runs in this job; local run needs owner approval)
           UNRUN: scripts/bench-count-overhead.sh (privileged/container lane body UNRUN hosted; only its unprivileged self-test runs in this job; local run needs owner approval)
@@ -1418,7 +1418,9 @@ jobs:
   # suffice (passwordless sudo covers the receipt steps); no special labels
   # needed.
   release-preview:
-    if: ${{ github.event_name == 'workflow_dispatch' && inputs.delivery_task == 'checks' && inputs.release_preview }}
+    # ci-speed B: a default dev dispatch is a fast-lane run and skips
+    # packaging; full=true (or any other ref) still builds it.
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.delivery_task == 'checks' && inputs.release_preview && (github.ref != 'refs/heads/dev/v0.7.3' || inputs.full == true) }}
     runs-on: ubuntu-26.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -1751,66 +1753,12 @@ jobs:
       - name: List skipped parts with last green SHAs
         shell: bash
         run: |
-          set -euo pipefail
-          repo="$GITHUB_REPOSITORY"
-          branch=dev/v0.7.3
-          summary="$RUNNER_TEMP/skip-summary.md"
-          {
-            echo "## skipped parts (ci-speed B fast lane)"
-            echo ""
-            echo "Run $GITHUB_SHA on $GITHUB_REF ($GITHUB_EVENT_NAME) skipped the parts below."
-            echo "Last green SHA per part on $branch."
-            echo ""
-          } >"$summary"
-          runs_for() {
-            gh api "repos/$repo/actions/workflows/$1/runs?branch=$branch&status=completed&per_page=10" --jq '.workflow_runs[] | "\(.id) \(.head_sha) \(.conclusion)"' || true
-          }
-          jobs_for() {
-            gh api "repos/$repo/actions/runs/$1/jobs?per_page=100" --jq '.jobs[] | "\(.name) \(.conclusion)"' || true
-          }
-          green_in() {
-            local wf=$1
-            shift
-            local id sha rest jobs ok pat p got
-            while read -r id sha rest; do
-              [ -n "$id" ] || continue
-              jobs=$(jobs_for "$id")
-              ok=1
-              for pat in "$@"; do
-                case "$pat" in
-                  STRICT:*)
-                    p=${pat#STRICT:}
-                    got=$(printf '%s\n' "$jobs" | grep "^$p" || true)
-                    if [ -z "$got" ] || printf '%s\n' "$got" | grep -v " success$" | grep -q .; then ok=0; fi
-                    ;;
-                  *)
-                    printf '%s\n' "$jobs" | grep -q -F -x "$pat" || ok=0
-                    ;;
-                esac
-              done
-              if [ "$ok" = 1 ]; then printf '%s\n' "$sha"; return 0; fi
-            done <<EOF
-          $(runs_for "$wf")
-          EOF
-            return 1
-          }
-          report() {
-            local label=$1 wf=$2
-            shift 2
-            local sha
-            if sha=$(green_in "$wf" "$@"); then
-              printf -- '- %s: last green %s\n' "$label" "$sha" | tee -a "$summary"
-            else
-              printf -- '- %s: none yet on %s\n' "$label" "$branch" | tee -a "$summary"
-            fi
-          }
-          report "coverage (ci.yml coverage)" ci.yml "coverage success"
-          if sha=$(runs_for package-preview.yml | grep ' success$' | head -n 1 | cut -d' ' -f2) && [ -n "$sha" ]; then
-            printf -- '- %s: last green %s\n' "packaging (package-preview.yml)" "$sha" | tee -a "$summary"
-          else
-            printf -- '- %s: none yet on %s\n' "packaging (package-preview.yml)" "$branch" | tee -a "$summary"
-          fi
-          report "upgrade-cells (gates 5+6)" upgrade-cells.yml "upgrade-deb success" "upgrade-rpm success" "report-compat success" "usr-local-shadow-deb success"
-          report "bpf-kernels guest matrix" bpf-kernels.yml "STRICT:bpf-load-kernels" "STRICT:bpf-load-gate1-kernels" "STRICT:lib-cells-kernels"
-          report "shell self-tests (ci.yml scripts)" ci.yml "coverage success" "scripts success"
-          cat "$summary" >>"$GITHUB_STEP_SUMMARY"
+          # Typed lookup with fake-API tests (tests/python/test_last_green.py).
+          python3 -I scripts/ci/last-green.py \
+            --branch dev/v0.7.3 \
+            --exclude-run "$GITHUB_RUN_ID" \
+            --repo "$GITHUB_REPOSITORY" \
+            --run-sha "$GITHUB_SHA" \
+            --run-ref "$GITHUB_REF" \
+            --run-event "$GITHUB_EVENT_NAME" \
+            --summary-file "$GITHUB_STEP_SUMMARY"

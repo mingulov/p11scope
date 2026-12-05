@@ -511,7 +511,7 @@ fn twin_dup_exception_rows() {
             write_capped_exception(
                 root,
                 "b0-a2.toml",
-                "schema = \"p11scope-size-exception/2\"\npath = \"src/a.rs\"\nmax_lines = 1500\nreason = \"twin\"\nplanned_fix = \"twin\"\n",
+                "schema = \"p11scope-size-exception/2\"\npath = \"src/a.rs\"\nmax_lines = 1600\nreason = \"twin\"\nplanned_fix = \"twin\"\n",
             );
         },
         |_| {},
@@ -521,10 +521,75 @@ fn twin_dup_exception_rows() {
         check_size_tree(root),
         (
             1,
-            vec![SizeViolation::DuplicateRow {
-                table: "exception".to_owned(),
-                path: "src/a.rs".to_owned()
-            }]
+            vec![
+                SizeViolation::RaisedMax {
+                    path: "src/a.rs".to_owned(),
+                    max: 1600,
+                    base: 1500
+                },
+                SizeViolation::DuplicateRow {
+                    table: "exception".to_owned(),
+                    path: "src/a.rs".to_owned()
+                },
+            ]
+        )
+    );
+}
+
+#[test]
+fn twin_untracked_present_row() {
+    // Present on disk but never staged: still a new row over the limit.
+    // Custom flow: only the TOML is staged, never the source file.
+    let tmp = fixture_root();
+    let root = tmp.path();
+    write_b0_toml(root, &[]);
+    std::fs::create_dir_all(root.join("architecture/size-exceptions.d")).expect("exceptions dir");
+    commit_base(root);
+    write_rust_lines(root, "src/new.rs", 5000);
+    write_b0_toml(root, &[("src/new.rs", 5000)]);
+    git(root, &["add", "architecture/size-ratchet.toml"]);
+    assert_eq!(
+        check_size_tree(root),
+        (
+            0,
+            vec![
+                SizeViolation::EmptyScope,
+                SizeViolation::OverRecorded {
+                    path: "src/new.rs".to_owned(),
+                    max: 5000
+                },
+            ]
+        )
+    );
+}
+
+#[test]
+fn twin_staged_deleted_new_row() {
+    // Staged (listed) but deleted from disk, never at base: present via
+    // the index, unreadable via the disk. Custom flow: no trailing stage
+    // after the deletion.
+    let tmp = fixture_root();
+    let root = tmp.path();
+    write_b0_toml(root, &[]);
+    std::fs::create_dir_all(root.join("architecture/size-exceptions.d")).expect("exceptions dir");
+    commit_base(root);
+    write_rust_lines(root, "src/gone.rs", 5000);
+    write_b0_toml(root, &[("src/gone.rs", 5000)]);
+    stage_all(root);
+    std::fs::remove_file(root.join("src/gone.rs")).expect("remove file");
+    assert_eq!(
+        check_size_tree(root),
+        (
+            0,
+            vec![
+                SizeViolation::OverRecorded {
+                    path: "src/gone.rs".to_owned(),
+                    max: 5000
+                },
+                SizeViolation::Unreadable {
+                    path: "src/gone.rs".to_owned()
+                },
+            ]
         )
     );
 }

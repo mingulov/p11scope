@@ -493,9 +493,10 @@ fn lift_guard_replay_ok() {
 }
 
 #[test]
-fn lift_guard_opaque_suspect_refuses() {
-    // An opaque line holding `.sum` refuses like an uncovered guard,
-    // and the moves roll back byte for byte.
+fn lift_guard_uncovered_through_comment() {
+    // The lexer sees the string past the trailing comment: an
+    // uncovered `.sum` refuses as uncovered (not suspect), and the
+    // moves roll back byte for byte.
     let user = GUARD_USER_L1.replace(
         "text.contains(\"engine.sum\")",
         "text.contains(\"engine.sum\"); /* note */",
@@ -535,7 +536,7 @@ fn lift_guard_opaque_suspect_refuses() {
         report
             .records
             .iter()
-            .any(|record| record.kind == "guard_opaque_suspect"),
+            .any(|record| record.kind == "guard_uncovered"),
         "{}",
         serde_json::to_string_pretty(&report.records).expect("json")
     );
@@ -548,12 +549,13 @@ fn lift_guard_opaque_suspect_refuses() {
 
 #[test]
 fn lift_guard_opaque_clean_ok() {
-    // An opaque line naming no lifted method stays clean. (A code
-    // site on an opaque line would refuse: the raw check cannot
-    // tell code from string there.)
+    // Comments never name lifted methods: even `.sum` inside a block
+    // comment needs no row and stays clean. (The canned diagnostic
+    // names the second `sum`, the real call site; a span into the
+    // comment itself refuses, see span_opaque.)
     let user = USER_L1.replace(
         "    engine.sum()\n",
-        "    let _ = check(\"x\"); /* trailing note */\n    engine.sum()\n",
+        "    let _ = check(\"x\"); /* leading .sum note */\n    engine.sum()\n",
     );
     let tree = fixture_tree(
         "lift-guard-opaque-clean",
@@ -565,7 +567,7 @@ fn lift_guard_opaque_clean_ok() {
     );
     let call1 = format!(
         "{}\n",
-        e0599("sum", "engine::Engine", "src/user.rs", &user, 0)
+        e0599("sum", "engine::Engine", "src/user.rs", &user, 1)
     );
     let cargo = fake_cargo("lift-guard-opaque-clean", &[call1, String::new()]);
     let report = p11scope_regroup::lift::lift(
@@ -632,16 +634,16 @@ fn lift_guard_keep_untouched_ok() {
 }
 
 #[test]
-fn lift_method_opaque_refuses() {
-    // `self.trace` on an opaque line (block comment): the shorten
-    // cannot see the code, so the method is refused and the moves
-    // roll back byte for byte.
+fn lift_method_stranded_refuses() {
+    // `self` at end of line with `.<comp>` stranded on the next
+    // (rest past its line): shortening is unrepresentable, so the
+    // method is refused and the moves roll back byte for byte.
     let engine = ENGINE_L1.replace(
         "self.trace.ta + self.trace.tb",
-        "self.trace.ta + self.trace.tb /* note */",
+        "self\n            .trace\n            .ta + self.trace.tb",
     );
     let tree = fixture_tree(
-        "lift-opaque-self",
+        "lift-stranded-self",
         &[
             ("spec.toml", &spec_same()),
             ("src/engine.rs", &engine),
@@ -649,7 +651,7 @@ fn lift_method_opaque_refuses() {
         ],
     );
     let before = std::fs::read_to_string(tree.join("src/engine.rs")).expect("read");
-    let cargo = fake_cargo("lift-opaque-self", &[String::new()]);
+    let cargo = fake_cargo("lift-stranded-self", &[String::new()]);
     let report = p11scope_regroup::lift::lift(
         &tree.join("spec.toml"),
         &tree,
@@ -665,7 +667,7 @@ fn lift_method_opaque_refuses() {
         report
             .records
             .iter()
-            .any(|record| record.kind == "method_opaque"),
+            .any(|record| record.kind == "method_stranded"),
         "{}",
         serde_json::to_string_pretty(&report.records).expect("json")
     );

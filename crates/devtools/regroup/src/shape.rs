@@ -11,7 +11,7 @@ use quote::ToTokens as _;
 use syn::spanned::Spanned as _;
 
 use crate::RegroupError;
-use crate::files::{extend_up_over_attrs, node_lines};
+use crate::files::{item_first_line, node_lines};
 
 /// One struct field, located.
 #[derive(Debug, Clone)]
@@ -28,7 +28,7 @@ pub struct FieldShape {
     pub first_line: usize,
     /// Last line of the declaration.
     pub last_line: usize,
-    /// The declaration lines, exactly as written.
+    /// The declaration lines, exactly as written (terminators included).
     pub text: Vec<String>,
 }
 
@@ -71,7 +71,7 @@ pub struct EntryShape {
     pub first_line: usize,
     /// Last line of the entry.
     pub last_line: usize,
-    /// The entry lines, exactly as written.
+    /// The entry lines, exactly as written (terminators included).
     pub text: Vec<String>,
 }
 
@@ -84,6 +84,8 @@ pub struct StructShape {
     pub entries: Vec<EntryShape>,
     /// 1-based line span of the whole struct item (without leading attrs).
     pub struct_lines: (usize, usize),
+    /// First line of the struct item including attached attrs/docs.
+    pub struct_first_line: usize,
     /// 1-based line span of the constructor function.
     pub ctor_lines: (usize, usize),
     /// 1-based line span of the constructor's struct literal.
@@ -115,7 +117,11 @@ pub enum ShapeRefusal {
         /// Field name.
         String,
     ),
-    /// A struct field is not a constructor entry, or vice versa.
+    /// The constructor literal is not a flat named-entry literal
+    /// (today: tuple-struct entries). Field/entry SET matching is
+    /// owned by `plan` (`field_missing`/`ctor_entry_missing`), not by
+    /// this loader, which must also read nested (regrouped) and
+    /// inverse shapes leniently.
     CtorMismatch(
         /// Detail.
         String,
@@ -152,7 +158,9 @@ pub fn load_shape_text(
         file: display.to_string(),
         message: error.to_string(),
     })?;
-    let lines: Vec<&str> = text.lines().collect();
+    // Terminator-inclusive lines: shapes carry exact bytes for
+    // byte-exact recompute (indices match `lines()` numbering).
+    let lines: Vec<&str> = text.split_inclusive('\n').collect();
     let tuple_key = struct_name.to_string();
 
     let mut structs = Vec::new();
@@ -181,7 +189,7 @@ pub fn load_shape_text(
             continue;
         };
         let (_, last) = node_lines(field);
-        let first = extend_up_over_attrs(&lines, node_lines(field).0.min(last));
+        let first = item_first_line(&lines, &field.attrs, node_lines(field).0.min(last));
         let ty = field.ty.to_token_stream().to_string();
         let ident_start = ident.span().start();
         let vis = match &field.vis {
@@ -253,7 +261,7 @@ pub fn load_shape_text(
             )));
         };
         let span_lines = node_lines(member);
-        let first = extend_up_over_attrs(&lines, span_lines.0.min(span_lines.1));
+        let first = item_first_line(&lines, &member.attrs, span_lines.0.min(span_lines.1));
         let nested = match &member.expr {
             syn::Expr::Struct(inner) => {
                 Some(inner.path.to_token_stream().to_string().replace(' ', ""))
@@ -283,10 +291,12 @@ pub fn load_shape_text(
         .map(|entry| indent_of(entry.text.last().map_or("", String::as_str)))
         .unwrap_or_default();
 
+    let struct_span = node_lines(strukt);
     let shape = StructShape {
         fields,
         entries,
-        struct_lines: node_lines(strukt),
+        struct_lines: struct_span,
+        struct_first_line: item_first_line(&lines, &strukt.attrs, struct_span.0.min(struct_span.1)),
         ctor_lines,
         literal_lines,
         entry_indent,

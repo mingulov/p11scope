@@ -17,7 +17,7 @@ use std::path::{Path, PathBuf};
 use crate::apply::{PassMode, Session};
 use crate::configs::Configs;
 use crate::edits::rewrite_self_prefix;
-use crate::files::{extend_up_over_attrs, node_lines, parse_rs, rust_files};
+use crate::files::{item_first_line, node_lines, parse_rs, rust_files};
 use crate::plan::{ComponentState, replay_state};
 use crate::report::{Record, Report};
 use crate::shape::load_shape;
@@ -398,7 +398,7 @@ pub(crate) fn collect_engine_methods(
                     continue;
                 };
                 let (start, end) = node_lines(method);
-                let first = extend_up_over_attrs(&lines, start.min(end));
+                let first = item_first_line(&lines, &method.attrs, start.min(end));
                 let probe = SelfProbe::probe(method);
                 out.push(EngineMethod {
                     file: rel.clone(),
@@ -954,7 +954,8 @@ fn move_kept(session: &mut Session, spec: &Spec, kept: &[&Candidate]) -> Result<
         let file = parse_rs(&session.tree.join(&rel))
             .map_err(|error| Record::plain("parse_refusal", format!("file unparsable: {error}")))?;
         // Locate each method's current lines by name within impl Engine.
-        let lines: Vec<&str> = text.lines().collect();
+        // Terminator-inclusive lines: carried bytes stay exact.
+        let lines: Vec<&str> = text.split_inclusive('\n').collect();
         let mut moves: Vec<(usize, usize, Vec<String>, &Candidate)> = Vec::new();
         for candidate in &candidates {
             let found = find_engine_method(&file, &lines, &spec.target.name, &candidate.name)
@@ -972,20 +973,20 @@ fn move_kept(session: &mut Session, spec: &Spec, kept: &[&Candidate]) -> Result<
         // Rewrite bodies.
         let mut rewritten: Vec<(usize, usize, Vec<String>, &Candidate)> = Vec::new();
         for (first, last, method_lines, candidate) in moves {
-            let joined = method_lines.join("\n");
-            let (shortened, count, multi) = rewrite_self_prefix(&joined, &candidate.comp);
-            if multi {
-                return Err(Record::site(
-                    "method_opaque",
-                    &rel,
-                    first,
-                    1,
-                    format!(
-                        "`{}` names the component inside a multi-line string",
-                        candidate.name
-                    ),
-                ));
-            }
+            let joined = method_lines.concat();
+            let (shortened, count) =
+                rewrite_self_prefix(&joined, &candidate.comp).map_err(|stranded| {
+                    Record::site(
+                        "method_stranded",
+                        &rel,
+                        first + stranded.line - 1,
+                        1,
+                        format!(
+                            "`{}`: `self.{}` split across lines cannot shorten here",
+                            candidate.name, candidate.comp
+                        ),
+                    )
+                })?;
             if count == 0 {
                 return Err(Record::site(
                     "lift_without_self_sites",
@@ -1001,12 +1002,12 @@ fn move_kept(session: &mut Session, spec: &Spec, kept: &[&Candidate]) -> Result<
             rewritten.push((
                 first,
                 last,
-                shortened.lines().map(str::to_string).collect(),
+                shortened.split_inclusive('\n').map(str::to_string).collect(),
                 candidate,
             ));
         }
         // Remove from impl Engine (descending) with the shared rule.
-        let mut owned: Vec<String> = text.lines().map(str::to_string).collect();
+        let mut owned: Vec<String> = lines.iter().map(ToString::to_string).collect();
         let mut ordered = rewritten.clone();
         ordered.sort_by_key(|(first, _, _, _)| std::cmp::Reverse(*first));
         for (first, last, _, _) in &ordered {
@@ -1022,7 +1023,7 @@ fn move_kept(session: &mut Session, spec: &Spec, kept: &[&Candidate]) -> Result<
         }
         for (struct_name, group) in &by_struct {
             // Find or create the impl block in the CURRENT text.
-            let current = owned.join("\n");
+            let current = owned.concat();
             let parsed: syn::File = syn::parse_str(&current).map_err(|error| {
                 Record::plain(
                     "parse_refusal",
@@ -1077,14 +1078,22 @@ fn move_kept(session: &mut Session, spec: &Spec, kept: &[&Candidate]) -> Result<
                             format!("struct `{struct_name}` not found in its file"),
                         ));
                     };
+                    if end == owned.len() && !current.ends_with('\n') {
+                        // Creating after an unterminated last line
+                        // would silently terminate it: refuse instead.
+                        return Err(Record::site(
+                            "lift_anchor",
+                            &rel,
+                            end,
+                            1,
+                            format!("struct `{struct_name}` is last without a newline; format it first"),
+                        ));
+                    }
                     lift_create_impl(&mut owned, end, struct_name, &groups);
                 }
             }
         }
-        let mut new_text = owned.join("\n");
-        if text.ends_with('\n') {
-            new_text.push('\n');
-        }
+        let new_text = owned.concat();
         session
             .write(&rel, &new_text)
             .map_err(|error| Record::plain("io_error", format!("cannot write file: {error}")))?;
@@ -1102,7 +1111,7 @@ fn lift_guards(
     report: &mut Report,
 ) -> Result<(), Record> {
     use crate::edits::{
-        InsertTable, guard_candidates, guard_suspect, rewrite_guards_in_strings,
+        GuardSegment, InsertTable, apply_guard_segments, guard_row_expectations, string_hits,
     };
     use crate::spec::GuardAction;
     if methods.is_empty() {
@@ -1136,52 +1145,36 @@ fn lift_guards(
         let text = session
             .text(&rel)
             .map_err(|error| Record::plain("io_error", format!("cannot reread file: {error}")))?;
-        let mut lines: Vec<String> = text.lines().map(str::to_string).collect();
-        let mut dirty = false;
-        for (number, line) in text.lines().enumerate() {
-            let line_no = number + 1;
-            let Some(hits) = guard_candidates(line, &names) else {
-                // Opaque line: refuse on a raw `.method` hit, as in
-                // plan (a lifted path may hide where the scan cannot
-                // see); skip only when no hit is possible.
-                if guard_suspect(line, &names) {
-                    return Err(Record::site(
-                        "guard_opaque_suspect",
-                        &rel,
-                        line_no,
-                        1,
-                        "opaque line may name a lifted method; cannot verify guards".to_string(),
-                    ));
-                }
-                continue;
-            };
-            if hits.is_empty() {
-                continue;
-            }
-            // Only literals naming a lifted method count (guard_candidates
+        // Lexer-grounded scan: every string token is visible,
+        // including multi-line literals; comments never hit.
+        let lexed = crate::lex::lex(&text);
+        let mut segments: Vec<GuardSegment> = Vec::new();
+        let mut updated_rows: BTreeSet<usize> = BTreeSet::new();
+        for hit in string_hits(&text, &lexed, &names) {
+            // Only literals naming a lifted method count (string_hits
             // already filtered by name set).
-            match rows.get(&(rel.clone(), line_no)) {
+            match rows.get(&(rel.clone(), hit.start_line)) {
                 Some(GuardAction::Update) => {
-                    let Some((rewritten, count)) = rewrite_guards_in_strings(line, &table) else {
+                    if !updated_rows.insert(hit.start_line) {
+                        continue;
+                    }
+                    let Some(expected) =
+                        guard_row_expectations(&text, &lexed, hit.start_line, &table)
+                    else {
                         return Err(Record::site(
-                            "guard_opaque",
+                            "guard_row_stale",
                             &rel,
-                            line_no,
+                            hit.start_line,
                             1,
-                            "guard line holds a block comment or unterminated string".to_string(),
+                            "guard row names no string literal here".to_string(),
                         ));
                     };
-                    if count == 0 {
-                        let done = table.map.iter().any(|(comp, names)| {
-                            names
-                                .iter()
-                                .any(|name| line.contains(&format!(".{comp}.{name}")))
-                        });
-                        if done {
+                    if expected.count == 0 {
+                        if expected.replayed {
                             report.push(Record::site(
                                 "guard_replay_skipped",
                                 &rel,
-                                line_no,
+                                hit.start_line,
                                 1,
                                 "guard line already updated".to_string(),
                             ));
@@ -1190,31 +1183,44 @@ fn lift_guards(
                         return Err(Record::site(
                             "guard_row_stale",
                             &rel,
-                            line_no,
+                            hit.start_line,
                             1,
                             "guard line names no lifted method to update".to_string(),
                         ));
                     }
-                    lines[line_no - 1] = rewritten;
-                    dirty = true;
+                    segments.extend(expected.segments);
                 }
                 Some(GuardAction::Keep) => {}
                 None => {
                     return Err(Record::site(
                         "guard_uncovered",
                         &rel,
-                        line_no,
+                        hit.start_line,
                         1,
                         "string literal names a lifted method with no [[guard]] row".to_string(),
                     ));
                 }
             }
         }
-        if dirty {
-            let mut new_text = lines.join("\n");
-            if text.ends_with('\n') {
-                new_text.push('\n');
-            }
+        if !segments.is_empty() {
+            let Some(new_bytes) = apply_guard_segments(text.as_bytes(), &segments) else {
+                return Err(Record::site(
+                    "guard_row_stale",
+                    &rel,
+                    1,
+                    1,
+                    "guard rewrite misaligned; refusing".to_string(),
+                ));
+            };
+            let new_text = String::from_utf8(new_bytes).map_err(|_| {
+                Record::site(
+                    "guard_row_stale",
+                    &rel,
+                    1,
+                    1,
+                    "guard rewrite broke UTF-8".to_string(),
+                )
+            })?;
             session.write(&rel, &new_text).map_err(|error| {
                 Record::plain("io_error", format!("cannot write file: {error}"))
             })?;
@@ -1244,7 +1250,7 @@ fn find_engine_method(
                     && method.sig.ident == name
                 {
                     let (start, end) = node_lines(method);
-                    let first = extend_up_over_attrs(lines, start.min(end));
+                    let first = item_first_line(lines, &method.attrs, start.min(end));
                     found = Some((
                         first,
                         end,
@@ -1295,7 +1301,7 @@ fn lifted_ranges(
                             && method.sig.ident == candidate.name
                         {
                             let (start, end) = node_lines(method);
-                            let first = extend_up_over_attrs(&lines, start.min(end));
+                            let first = item_first_line(&lines, &method.attrs, start.min(end));
                             out.insert(
                                 (candidate.file.clone(), candidate.name.clone()),
                                 (first, end),
@@ -1323,8 +1329,10 @@ fn merge_round(report: &mut Report, round: Report) {
 /// blank: the preceding blank, unless the method is first in its block
 /// (the line above the blank opens the block) or no blank precedes, in
 /// which case the following blank. When the block would empty to a bare
-/// opener, the preceding blank goes instead. Shared with `verify`,
-/// which simulates removals with this exact function.
+/// opener, the preceding blank goes instead. Blankness and the opener
+/// / closer shapes come from the lexer (an empty line inside a
+/// multi-line string is not a separator). Shared with `verify`, which
+/// simulates removals with this exact function.
 pub(crate) fn lift_remove_method(lines: &mut Vec<String>, first: usize, last: usize) {
     let mut ids: Vec<usize> = (1..=lines.len()).collect();
     lift_remove_method_tracked(lines, &mut ids, first, last);
@@ -1339,17 +1347,43 @@ pub(crate) fn lift_remove_method_tracked(
     first: usize,
     last: usize,
 ) -> Vec<usize> {
-    let above_blank = first > 1
-        && lines
-            .get(first - 2)
-            .is_some_and(|line| line.trim().is_empty());
-    let opener_above = above_blank
-        && first > 2
-        && lines
-            .get(first - 3)
-            .is_some_and(|line| line.trim().ends_with('{'));
-    let below_blank = lines.get(last).is_some_and(|line| line.trim().is_empty());
-    let below_close = lines.get(last).is_some_and(|line| line.trim() == "}");
+    // Lexed in place (whole-file lines: classes are exact, never
+    // reconstituted from fragments). Lines are terminator-inclusive.
+    let text = lines.concat();
+    let lex = crate::lex::lex(&text);
+    let classes = lex.classes();
+    let blank = |line_no: usize| lex.line_is_blank(line_no);
+    // Trailing code byte of a line (whitespace and opaque bytes
+    // skipped): the opener/closer tests below.
+    let trailing_code = |line_no: usize| -> Option<u8> {
+        let (start, end) = lex.line_range(line_no)?;
+        let bytes = text.as_bytes();
+        (start..end).rev().find_map(|at| {
+            (classes[at] == crate::lex::Class::Code
+                && !bytes[at].is_ascii_whitespace())
+            .then(|| bytes[at])
+        })
+    };
+    // Trimmed content of a line, for the closer shape.
+    let trimmed_is = |line_no: usize, want: &str| {
+        lines
+            .get(line_no.wrapping_sub(1))
+            .is_some_and(|line| line.trim() == want)
+    };
+    // ... and the closer line must be all code (an opaque-interior
+    // `}` is not a block close).
+    let all_code = |line_no: usize| {
+        lex.line_range(line_no).is_some_and(|(start, end)| {
+            classes[start..end]
+                .iter()
+                .all(|class| *class != crate::lex::Class::Opaque)
+        })
+    };
+    let above_blank = first > 1 && blank(first - 1);
+    let opener_above =
+        above_blank && first > 2 && trailing_code(first - 2) == Some(b'{');
+    let below_blank = blank(last + 1);
+    let below_close = trimmed_is(last + 1, "}") && all_code(last + 1);
     let (mut drain_start, mut drain_end) = (first, last);
     if above_blank && (!opener_above || below_close) {
         drain_start -= 1;
@@ -1362,21 +1396,29 @@ pub(crate) fn lift_remove_method_tracked(
 
 /// Insert method groups before an impl block's closing brace (1-based
 /// `close_line`), with exactly one blank above the first group and
-/// between groups. Shared with `verify`.
+/// between groups. Blankness comes from the lexer. Shared with
+/// `verify`.
 pub(crate) fn lift_insert_before_close(
     lines: &mut Vec<String>,
     close_line: usize,
     groups: &[Vec<String>],
 ) {
+    let blank_before = |lines: &[String], at: usize| {
+        if at == 0 {
+            return true;
+        }
+        let lex = crate::lex::lex(&lines.concat());
+        lex.line_is_blank(at)
+    };
     let mut at = close_line - 1;
-    if at > 0 && !lines[at - 1].trim().is_empty() {
-        lines.insert(at, String::new());
+    if !blank_before(lines, at) {
+        lines.insert(at, "\n".to_string());
         at += 1;
     }
     let mut first = true;
     for group in groups {
         if !first {
-            lines.insert(at, String::new());
+            lines.insert(at, "\n".to_string());
             at += 1;
         }
         first = false;
@@ -1508,7 +1550,7 @@ fn impl_methods(text: &str, struct_name: &str) -> Result<Vec<BlockMethod>, Strin
                     let (start, end) = node_lines(method);
                     out.push(BlockMethod {
                         name: method.sig.ident.to_string(),
-                        first: extend_up_over_attrs(&lines, start.min(end)),
+                        first: item_first_line(&lines, &method.attrs, start.min(end)),
                         last: end,
                     });
                 }
@@ -1528,7 +1570,8 @@ fn engine_blocks(text: &str, struct_name: &str) -> Result<EngineBlocks, String> 
         let start = error.span().start();
         format!("{} at {}:{}", error, start.line, start.column)
     })?;
-    let lines: Vec<&str> = text.lines().collect();
+    let lines: Vec<&str> = text.split_inclusive('\n').collect();
+    let lex = crate::lex::lex(text);
     let mut out = Vec::new();
     for item in &file.items {
         if let syn::Item::Impl(block) = item
@@ -1542,12 +1585,9 @@ fn engine_blocks(text: &str, struct_name: &str) -> Result<EngineBlocks, String> 
             for inner in &block.items {
                 if let syn::ImplItem::Fn(method) = inner {
                     let (start, end) = node_lines(method);
-                    let first = extend_up_over_attrs(&lines, start.min(end));
-                    let above_blank = first > 1
-                        && lines
-                            .get(first - 2)
-                            .is_some_and(|line| line.trim().is_empty());
-                    let below_blank = lines.get(end).is_some_and(|line| line.trim().is_empty());
+                    let first = item_first_line(&lines, &method.attrs, start.min(end));
+                    let above_blank = first > 1 && lex.line_is_blank(first - 1);
+                    let below_blank = lex.line_is_blank(end + 1);
                     methods.push((method.sig.ident.to_string(), above_blank, below_blank));
                 }
             }
@@ -1568,18 +1608,19 @@ fn inverse_file(
 ) -> Result<(), Record> {
     let err = |what: String| Record::site("inverse_shape", rel, 1, 1, what);
     // Remove from impl Struct (descending by line), capturing bodies.
+    // Terminator-inclusive lines: carried bytes stay exact.
     let text = session
         .text(rel)
         .map_err(|error| err(format!("cannot reread file: {error}")))?;
     let mut bodies: BTreeMap<String, Vec<String>> = BTreeMap::new();
-    let mut owned: Vec<String> = text.lines().map(str::to_string).collect();
+    let mut owned: Vec<String> = text.split_inclusive('\n').map(str::to_string).collect();
     // Method names to keep during un-shortening: every method of each
     // touched impl Struct block (moved-back plus pre-existing).
     let mut keep_names: BTreeMap<&str, BTreeSet<String>> = BTreeMap::new();
     // Locate each method in its current impl Struct.
     let mut removals: Vec<(usize, usize, &ComponentSpec, String)> = Vec::new();
     for (comp, name) in methods {
-        let all = impl_methods(&owned.join("\n"), &comp.struct_name)
+        let all = impl_methods(&owned.concat(), &comp.struct_name)
             .map_err(|message| err(format!("file unparsable: {message}")))?;
         keep_names
             .entry(comp.field.as_str())
@@ -1598,13 +1639,10 @@ fn inverse_file(
         let keep = &keep_names[comp.field.as_str()];
         bodies.insert(
             name.clone(),
-            unshorten(comp, keep, &body.join("\n"), rel, name)?,
+            unshorten(comp, keep, &body.concat(), rel, name)?,
         );
     }
-    let mut new_text = owned.join("\n");
-    if text.ends_with('\n') {
-        new_text.push('\n');
-    }
+    let new_text = owned.concat();
     session
         .write(rel, &new_text)
         .map_err(|error| err(format!("cannot write file: {error}")))?;
@@ -1671,7 +1709,8 @@ fn inverse_file(
                     break;
                 }
             }
-            let mut owned: Vec<String> = current.lines().map(str::to_string).collect();
+            let mut owned: Vec<String> =
+                current.split_inclusive('\n').map(str::to_string).collect();
             // Insertion index (0-based): after the predecessor's last
             // line, or after the block opener.
             let mut at = match predecessor {
@@ -1691,7 +1730,7 @@ fn inverse_file(
             // reinserts). `at` is 1-based last line; the next 0-based
             // index is `at`.
             if *ref_above {
-                owned.insert(at, String::new());
+                owned.insert(at, "\n".to_string());
                 at += 1;
             }
             for line in body {
@@ -1710,16 +1749,19 @@ fn inverse_file(
                         .is_some_and(|at| *at == block_index)
                         && bodies.contains_key(candidate)
                 });
-            if *ref_below
-                && !next_returns
-                && owned.get(at).is_none_or(|line| !line.trim().is_empty())
-            {
-                owned.insert(at, String::new());
+            // Blankness from the lexer over the current lines.
+            let below_serves = (|| {
+                if at >= owned.len() {
+                    // Nothing below: the file ending serves.
+                    return true;
+                }
+                let lex = crate::lex::lex(&owned.concat());
+                lex.line_is_blank(at + 1)
+            })();
+            if *ref_below && !next_returns && !below_serves {
+                owned.insert(at, "\n".to_string());
             }
-            let mut rebuilt = owned.join("\n");
-            if current.ends_with('\n') {
-                rebuilt.push('\n');
-            }
+            let rebuilt = owned.concat();
             session
                 .write(rel, &rebuilt)
                 .map_err(|error| err(format!("cannot write file: {error}")))?;
@@ -1736,35 +1778,21 @@ fn inverse_file(
 /// the brace itself is the first code `{` on that line. Also returns
 /// the 1-based brace line for error offsets.
 fn split_sig_body(text: &str) -> Result<(String, String, usize), String> {
-    use crate::edits::{classify_line, string_spans};
     use syn::spanned::Spanned as _;
     let method: syn::ItemFn =
         syn::parse_str(text).map_err(|error| format!("method unparsable: {error}"))?;
     let brace_line = method.block.span().start().line;
-    let lines: Vec<&str> = text.split('\n').collect();
-    let Some(line) = lines.get(brace_line - 1) else {
-        return Err("brace line out of range".to_string());
-    };
-    let (mask, block) = classify_line(line);
-    if block || string_spans(line).is_none() {
-        return Err("signature opaque: not modelled".to_string());
-    }
-    let at = line
-        .bytes()
-        .enumerate()
-        .find(|(index, byte)| *byte == b'{' && mask[*index])
-        .map(|(index, _)| index);
-    let Some(at) = at else {
-        return Err("body brace not found".to_string());
-    };
-    let mut prefix_len = 0;
-    for one in lines.iter().take(brace_line - 1) {
-        prefix_len += one.len() + 1;
-    }
-    prefix_len += at;
+    let lexed = crate::lex::lex(text);
+    let (start, end) = lexed
+        .line_range(brace_line)
+        .ok_or_else(|| "brace line out of range".to_string())?;
+    let bytes = text.as_bytes();
+    let at = (start..end)
+        .find(|at| bytes[*at] == b'{' && lexed.class_at(*at) == crate::lex::Class::Code)
+        .ok_or_else(|| "body brace not found".to_string())?;
     Ok((
-        text[..prefix_len].to_string(),
-        text[prefix_len..].to_string(),
+        text[..at].to_string(),
+        text[at..].to_string(),
         brace_line,
     ))
 }
@@ -1786,7 +1814,10 @@ fn unshorten(
     let fields: BTreeSet<&str> = comp.fields.iter().map(String::as_str).collect();
     let methods: BTreeSet<&str> = keep.iter().map(String::as_str).collect();
     match crate::edits::unrewrite_self_prefix(&suffix, &comp.field, &fields, &methods) {
-        Ok(text) => Ok((prefix + &text).lines().map(str::to_string).collect()),
+        Ok(text) => Ok((prefix + &text)
+            .split_inclusive('\n')
+            .map(str::to_string)
+            .collect()),
         Err(line) => Err(Record::site(
             "inverse_ambiguous_self",
             rel,
@@ -1856,21 +1887,24 @@ fn inverse_impl_cleanup(
     if close != open + 1 {
         return Err(err("emptied impl block is not a bare pair".to_string()));
     }
-    let mut owned: Vec<String> = text.lines().map(str::to_string).collect();
-    if owned
-        .get(open - 2)
-        .is_none_or(|line| !line.trim().is_empty())
-    {
+    let mut owned: Vec<String> = text.split_inclusive('\n').map(str::to_string).collect();
+    let lex = crate::lex::lex(&text);
+    if open < 2 || !lex.line_is_blank(open - 1) {
         return Err(err("no creation blank above the impl block".to_string()));
     }
-    if owned.get(close).is_some_and(|line| !line.trim().is_empty()) {
+    // Below: EOF, a blank line, or anything else refuses (the created
+    // block was trailing or blank-separated).
+    let below_ok = close + 1 > owned.len() || lex.line_is_blank(close + 1);
+    if !below_ok {
         return Err(err(
             "impl block is not trailing or blank-separated".to_string()
         ));
     }
     owned.drain(open - 2..close);
-    let mut new_text = owned.join("\n");
-    new_text.push('\n');
+    let mut new_text = owned.concat();
+    if !new_text.ends_with('\n') {
+        new_text.push('\n');
+    }
     session
         .write(&comp.owner_file, &new_text)
         .map_err(|error| err(format!("cannot write file: {error}")))?;
@@ -1887,14 +1921,14 @@ pub(crate) fn lift_create_impl(
     groups: &[Vec<String>],
 ) {
     let mut at = struct_end;
-    lines.insert(at, String::new());
+    lines.insert(at, "\n".to_string());
     at += 1;
-    lines.insert(at, format!("impl {struct_name} {{"));
+    lines.insert(at, format!("impl {struct_name} {{\n"));
     at += 1;
     let mut first = true;
     for group in groups {
         if !first {
-            lines.insert(at, String::new());
+            lines.insert(at, "\n".to_string());
             at += 1;
         }
         first = false;
@@ -1903,10 +1937,16 @@ pub(crate) fn lift_create_impl(
             at += 1;
         }
     }
-    lines.insert(at, "}".to_string());
+    lines.insert(at, "}\n".to_string());
     at += 1;
-    if lines.get(at).is_some_and(|line| !line.trim().is_empty()) {
-        lines.insert(at, String::new());
+    // A blank below the closer only when a non-blank line follows
+    // (nothing at EOF: the file ending owns the terminator).
+    if at < lines.len() {
+        let lex = crate::lex::lex(&lines.concat());
+        // `at` is 0-based here: the line below is 1-based `at + 1`.
+        if !lex.line_is_blank(at + 1) {
+            lines.insert(at, "\n".to_string());
+        }
     }
 }
 

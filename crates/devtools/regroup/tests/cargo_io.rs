@@ -436,14 +436,16 @@ fn resolve_span_paths() {
 
 #[test]
 fn wrapper_twins() {
-    // Every unwrap arm plus nesting, accepted and rejected.
+    // References and `Box` peel (lifetimes and nesting included);
+    // raw pointers are not references and fail closed.
     let proof = proof("cargo-io-garbage-proof");
     for yes in [
-        "*const Engine",
-        "*mut Engine",
         "Box<Box<Engine>>",
         "Box<&mut Engine>",
         "&&Engine",
+        "&'a Engine",
+        "&'a mut Engine",
+        "&Engine ",
     ] {
         assert!(
             p11scope_regroup::cargo::is_struct_type(yes, &proof),
@@ -451,9 +453,15 @@ fn wrapper_twins() {
         );
     }
     for no in [
+        "*const Engine",
+        "*mut Engine",
         "*const other::Engine",
         "Box<Option<Engine>>",
+        "Box<Engine, Global>",
+        "Engine<'static>",
         "&&other::Engine",
+        "&mut engine::Engine",
+        "Vec<Engine>",
     ] {
         assert!(
             !p11scope_regroup::cargo::is_struct_type(no, &proof),

@@ -267,19 +267,40 @@ pub fn node_lines<T: quote::ToTokens>(node: &T) -> (usize, usize) {
     (start.min(end), end)
 }
 
-/// Extend `line` upward over consecutive attribute and doc-comment lines
-/// (`#[...]`, `///`): the full item extent for moves. Stops at blank lines
-/// and other code, including plain `//` comments, which are region
-/// dividers and stay where they are.
-pub fn extend_up_over_attrs(lines: &[&str], line: usize) -> usize {
-    let mut first = line;
-    while first > 1 {
-        let above = lines[first - 2].trim_start();
-        if above.starts_with("#[") || above.starts_with("///") {
-            first -= 1;
-        } else {
-            break;
+/// First line of an item including its attached attributes and docs:
+/// the minimum of the item start and its attribute spans, straight
+/// from `syn` (doc comments are attributes; plain `//` comments are
+/// region dividers and stay behind). A first line holding code before
+/// the attribute keeps the item start: extending would steal that
+/// code. Blank-separated attributes belong to the item here (leaving
+/// them behind would detach them); callers slice whole lines from
+/// the result.
+pub fn item_first_line(
+    lines: &[&str],
+    attrs: &[syn::Attribute],
+    item_start: usize,
+) -> usize {
+    use syn::spanned::Spanned as _;
+    let mut first = (item_start, usize::MAX);
+    for attr in attrs {
+        let start = attr.span().start();
+        if (start.line, start.column) < first {
+            first = (start.line, start.column);
         }
     }
-    first
+    if first.0 >= item_start {
+        return item_start;
+    }
+    // Leading whitespace only before the attribute on its line.
+    let Some(line) = lines.get(first.0 - 1) else {
+        return item_start;
+    };
+    let Some(prefix) = line.get(..first.1.min(line.len())) else {
+        return item_start;
+    };
+    if prefix.bytes().all(|byte| byte == b' ' || byte == b'\t') {
+        first.0
+    } else {
+        item_start
+    }
 }

@@ -10,6 +10,10 @@ explained class grounded in the realtree sources:
 * api, old-only items: each must sit under `#[cfg(test)]` (own
   attribute or enclosing scope, read from the source file).
   New-only items fail.
+
+Source grounding is hermetic: embedded file paths are resolved
+against `--realtree` by suffix, so committed expectations recorded
+under the author's checkout prefix verify on a fresh host.
 * api, same-item duplicate rows: the old side may list one row per
   `#[cfg]` branch where the named item has two or more
   `#[cfg]`-branched definitions; the new side lists the compiled
@@ -65,6 +69,27 @@ def canon(doc: dict, prefix: str) -> str:
 def source_lines(path: str) -> list[str]:
     with open(path, encoding="utf-8") as handle:
         return handle.read().splitlines()
+
+
+def ground_path(embedded: str, realtree: str) -> str:
+    """Resolve an output-embedded file path against `--realtree`.
+
+    Committed expectations embed the author's checkout prefix, which
+    does not exist on a fresh host. The realtree checkout holds the
+    same tree, so an embedded path that is missing verbatim is
+    re-anchored by suffix: the longest trailing component run that
+    exists under the realtree wins. A path that exists verbatim is
+    kept (full-replay mode), and an unresolvable one is returned
+    unchanged so grounding fails loudly downstream.
+    """
+    if os.path.isfile(embedded):
+        return embedded
+    parts = embedded.replace("\\", "/").split("/")
+    for skip in range(len(parts)):
+        candidate = os.path.join(realtree, *parts[skip:])
+        if os.path.isfile(candidate):
+            return candidate
+    return embedded
 
 
 def has_cfg_test_above(path: str, line: int) -> bool:
@@ -268,7 +293,7 @@ def check_api(old: dict, new: dict, realtree: str) -> list[str]:
             problems.append(
                 f"new-only item: {key} at {item['file']}:{item['line']}")
         for item in leftover_old:
-            src, line = item["file"], item["line"]
+            src, line = ground_path(item["file"], realtree), item["line"]
             if is_cfg_test_gated(src, line):
                 continue
             name = key[0].split("::")[-1]

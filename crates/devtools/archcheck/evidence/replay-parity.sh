@@ -26,6 +26,10 @@ set -euo pipefail
 
 OLD_SHA="a5ba8015a"
 TREE_SHA="810cadbdb"
+# The expectations under expected/ were recorded for this HEAD by a
+# full replay. Update it (to the replayed HEAD) whenever expected/ is
+# regenerated; check mode refuses anything else unless
+# PARITY_IGNORE_HEAD=1.
 EXPECTED_HEAD="32d06dfef12555ecd4f5c774ddc2c24350695e09"
 
 ROOT="$(cd "$(dirname "$0")/../../../.." && pwd)"

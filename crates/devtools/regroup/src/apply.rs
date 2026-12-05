@@ -185,7 +185,9 @@ fn apply_forward(
 fn check_rel(rel: &Path) -> Result<(), RegroupError> {
     use std::path::Component;
     let clean = !rel.as_os_str().is_empty()
-        && rel.components().all(|part| matches!(part, Component::Normal(_)));
+        && rel
+            .components()
+            .all(|part| matches!(part, Component::Normal(_)));
     if clean {
         return Ok(());
     }
@@ -629,10 +631,7 @@ impl<'a> Session<'a> {
                 format!("component `{}`: literal span out of range", comp.field),
             ));
         }
-        owned.splice(
-            literal_first - 1..literal_last.min(owned.len()),
-            expected,
-        );
+        owned.splice(literal_first - 1..literal_last.min(owned.len()), expected);
         self.write(&spec.target.file, &owned.concat())
             .map_err(|error| {
                 Record::plain("io_error", format!("cannot write struct file: {error}"))
@@ -909,9 +908,7 @@ pub(crate) fn rebuild_ctor_region(
             for line in &shape.entries[*position].text {
                 nested.push(emit_line(&format!("    {line}")));
             }
-            for line in
-                shape.entries[*position].first_line..=shape.entries[*position].last_line
-            {
+            for line in shape.entries[*position].first_line..=shape.entries[*position].last_line {
                 if owner.insert(line, comp.field.as_str()).is_some() {
                     return None;
                 }
@@ -1313,10 +1310,7 @@ impl<'a> Session<'a> {
                         &rel,
                         line,
                         col,
-                        format!(
-                            "config `{}`: `{name}` span is not code here",
-                            config.name
-                        ),
+                        format!("config `{}`: `{name}` span is not code here", config.name),
                     ));
                 }
                 // Skip `.comp.name` (already rewritten): replay-safe.
@@ -1523,7 +1517,10 @@ impl<'a> Session<'a> {
         if start < 2 {
             return Err(Record::plain(
                 "use_anchor",
-                format!("component `{}`: struct on line 1 has no room above", comp.field),
+                format!(
+                    "component `{}`: struct on line 1 has no room above",
+                    comp.field
+                ),
             ));
         }
         let below = start - 1;
@@ -1987,11 +1984,10 @@ impl<'a> Session<'a> {
             if current_at[0] < 1 || current_at[0] > owned.len() {
                 return Err(err(format!("stem `{stem}`: import line out of range")));
             }
-            let mut at = current_at[0] - 1;
+            let at = current_at[0] - 1;
             owned.remove(at);
-            for line in &ref_lines {
-                owned.insert(at, line.clone());
-                at += 1;
+            for (offset, line) in ref_lines.iter().enumerate() {
+                owned.insert(at + offset, line.clone());
             }
         }
         self.write(&spec.target.file, &owned.concat())
@@ -2064,11 +2060,8 @@ impl<'a> Session<'a> {
                     struct_uses.insert(code_str.trim().to_string());
                 }
                 for number in top..top + run {
-                    let code = lex
-                        .code_bytes_on_line(&text, number)
-                        .unwrap_or_default();
-                    let trimmed =
-                        std::str::from_utf8(&code).unwrap_or("").trim().to_string();
+                    let code = lex.code_bytes_on_line(&text, number).unwrap_or_default();
+                    let trimmed = std::str::from_utf8(&code).unwrap_or("").trim().to_string();
                     let adapted_back = unadapt_use_for_child(&trimmed);
                     if !struct_uses.contains(&trimmed)
                         && adapted_back.is_none_or(|back| !struct_uses.contains(&back))
@@ -2156,8 +2149,7 @@ impl<'a> Session<'a> {
                 return Err(inverse_err(format!("`{name}` is not a reference field")));
             };
             let (first, last) = node_lines(field);
-            let first =
-                crate::files::item_first_line(&block_lines, &field.attrs, first.min(last));
+            let first = crate::files::item_first_line(&block_lines, &field.attrs, first.min(last));
             let decl: Vec<String> = block_lines[first - 1..last.min(block_lines.len())]
                 .iter()
                 .map(ToString::to_string)
@@ -2602,7 +2594,8 @@ fn strip_segments_text(
         let significant: Vec<usize> = on_line
             .into_iter()
             .filter(|at| {
-                !matches!(tokens[*at].kind, TokenKind::Whitespace) && tokens[*at].start < content_end
+                !matches!(tokens[*at].kind, TokenKind::Whitespace)
+                    && tokens[*at].start < content_end
             })
             .collect();
         if significant.len() < 3 {
@@ -2632,14 +2625,11 @@ fn strip_segments_text(
         let Some((next_start, next_end)) = lexed.line_range(line_no + 1) else {
             continue;
         };
-        let mut next_sig = lexed
-            .tokens_on_line(line_no + 1)
-            .into_iter()
-            .filter(|at| {
-                !matches!(tokens[*at].kind, TokenKind::Whitespace)
-                    && tokens[*at].start >= next_start
-                    && tokens[*at].start < next_end
-            });
+        let mut next_sig = lexed.tokens_on_line(line_no + 1).into_iter().filter(|at| {
+            !matches!(tokens[*at].kind, TokenKind::Whitespace)
+                && tokens[*at].start >= next_start
+                && tokens[*at].start < next_end
+        });
         let (Some(first), Some(second)) = (next_sig.next(), next_sig.next()) else {
             continue;
         };
@@ -2794,9 +2784,10 @@ fn mask_vis(decl: &[String], name: &str) -> Option<Vec<String>> {
         }
         // Next code token past whitespace must be the name.
         let mut probe = index + 4;
-        while tokens.get(probe).is_some_and(|token| {
-            matches!(token.kind, TokenKind::Whitespace)
-        }) {
+        while tokens
+            .get(probe)
+            .is_some_and(|token| matches!(token.kind, TokenKind::Whitespace))
+        {
             probe += 1;
         }
         if let Some(next) = tokens.get(probe)
@@ -3074,7 +3065,9 @@ mod tests {
         let tree = scratch("drop-rollback");
         {
             let mut session = Session::new(&tree, Vec::new());
-            session.write(&PathBuf::from("src/a.rs"), "after\n").expect("write");
+            session
+                .write(&PathBuf::from("src/a.rs"), "after\n")
+                .expect("write");
             assert_eq!(
                 std::fs::read_to_string(tree.join("src/a.rs")).expect("read"),
                 "after\n"
@@ -3093,7 +3086,9 @@ mod tests {
         let tree = scratch("drop-commit");
         {
             let mut session = Session::new(&tree, Vec::new());
-            session.write(&PathBuf::from("src/a.rs"), "after\n").expect("write");
+            session
+                .write(&PathBuf::from("src/a.rs"), "after\n")
+                .expect("write");
             session.commit();
         }
         assert_eq!(

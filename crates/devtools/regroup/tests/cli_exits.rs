@@ -45,8 +45,7 @@ fn cli_plan_ok_exits_zero() {
         .output()
         .expect("run");
     assert_eq!(out.status.code(), Some(0));
-    let report: serde_json::Value =
-        serde_json::from_slice(&out.stdout).expect("stdout is JSON");
+    let report: serde_json::Value = serde_json::from_slice(&out.stdout).expect("stdout is JSON");
     assert_eq!(report["ok"], true);
 }
 
@@ -61,8 +60,7 @@ fn cli_plan_refusal_exits_one() {
         .output()
         .expect("run");
     assert_eq!(out.status.code(), Some(1));
-    let report: serde_json::Value =
-        serde_json::from_slice(&out.stdout).expect("stdout is JSON");
+    let report: serde_json::Value = serde_json::from_slice(&out.stdout).expect("stdout is JSON");
     assert_eq!(report["ok"], false);
 }
 
@@ -80,7 +78,11 @@ fn assert_hard_error(out: &std::process::Output, kind: &str) {
 
 #[test]
 fn cli_missing_args_exits_two() {
-    let out = regroup().args(["plan", "--spec"]).arg("x").output().expect("run");
+    let out = regroup()
+        .args(["plan", "--spec"])
+        .arg("x")
+        .output()
+        .expect("run");
     assert_hard_error(&out, "usage_error");
     let out = regroup().output().expect("run");
     assert_hard_error(&out, "usage_error");
@@ -165,7 +167,6 @@ fn cli_verify_not_only_exits_one() {
         .output()
         .expect("run");
     assert_eq!(out.status.code(), Some(1));
-    let report: serde_json::Value =
-        serde_json::from_slice(&out.stdout).expect("stdout is JSON");
+    let report: serde_json::Value = serde_json::from_slice(&out.stdout).expect("stdout is JSON");
     assert_eq!(report["ok"], false);
 }

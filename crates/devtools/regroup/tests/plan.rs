@@ -483,7 +483,12 @@ fn plan_field_missing_refuses() {
         &[
             (
                 "spec.toml",
-                &spec_text("trace", "TraceState", "src/engine/trace.rs", &["ta", "ghost"]),
+                &spec_text(
+                    "trace",
+                    "TraceState",
+                    "src/engine/trace.rs",
+                    &["ta", "ghost"],
+                ),
             ),
             ("src/engine.rs", ENGINE),
             ("src/engine/trace.rs", TRACE),
@@ -713,7 +718,11 @@ fn plan_partial_state_refuses() {
 
 #[test]
 fn plan_struct_packed_refuses() {
-    let engine = ENGINE.replacen("    keep: u32,\n    ta: u32,\n", "    keep: u32, ta: u32,\n", 1);
+    let engine = ENGINE.replacen(
+        "    keep: u32,\n    ta: u32,\n",
+        "    keep: u32, ta: u32,\n",
+        1,
+    );
     let tree = fixture_tree(
         "plan-struct-packed",
         &[

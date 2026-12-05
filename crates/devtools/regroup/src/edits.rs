@@ -153,6 +153,7 @@ fn zip_insertions(
 /// corresponding position, all code, with word boundaries. At most
 /// one insertion per dot (`skipped_dots`): end-anchoring re-enters
 /// the same dot on doubled segments, and `apply` never emits those.
+#[allow(clippy::too_many_arguments)]
 fn try_skip_insertion(
     base: &[u8],
     base_classes: &[Class],
@@ -249,10 +250,7 @@ fn try_skip_insertion(
         {
             continue;
         }
-        if head
-            .get(head_end)
-            .is_some_and(|byte| is_ident_char(*byte))
-        {
+        if head.get(head_end).is_some_and(|byte| is_ident_char(*byte)) {
             continue;
         }
         // Resume pairing inside the shared name, at base's offset.
@@ -299,7 +297,10 @@ pub(crate) fn token_interior(token: &str) -> Option<(usize, usize)> {
     let raw = bytes[..quote].contains(&b'r');
     let start = quote + 1;
     let end = if raw {
-        token.len().checked_sub(1 + hashes).filter(|end| *end >= start)?
+        token
+            .len()
+            .checked_sub(1 + hashes)
+            .filter(|end| *end >= start)?
     } else if token.len() > start && bytes[token.len() - 1] == b'"' {
         token.len() - 1
     } else {
@@ -673,9 +674,9 @@ pub fn rewrite_self_prefix(text: &str, comp: &str) -> Result<(String, usize), St
                 probe += 1;
             }
             let stranded = cross_line
-                && tokens.get(probe).is_none_or(|next| {
-                    lex.line_of(next.start) != lex.line_of(dot2.start)
-                });
+                && tokens
+                    .get(probe)
+                    .is_none_or(|next| lex.line_of(next.start) != lex.line_of(dot2.start));
             if stranded {
                 return Err(StrandedDot {
                     line: lex.line_of(token.start),
@@ -752,10 +753,12 @@ pub fn unrewrite_self_prefix(
         }) {
             at += 1;
         }
-        let continuation = tokens.get(at).is_some_and(|next| next.kind == TokenKind::Dot)
-            && tokens.get(at + 1).is_some_and(|next| {
-                next.kind == TokenKind::Ident && next.start == tokens[at].end
-            });
+        let continuation = tokens
+            .get(at)
+            .is_some_and(|next| next.kind == TokenKind::Dot)
+            && tokens
+                .get(at + 1)
+                .is_some_and(|next| next.kind == TokenKind::Ident && next.start == tokens[at].end);
         if !continuation {
             inserts.push((token.end, format!(".{comp}")));
             index += 1;
@@ -814,10 +817,8 @@ mod tests {
     fn pair(base: &str, head: &str, table: &InsertTable) -> LineCheck {
         let base_lex = crate::lex::lex(base);
         let head_lex = crate::lex::lex(head);
-        let base_classes: Vec<Class> =
-            (0..base.len()).map(|at| base_lex.class_at(at)).collect();
-        let head_classes: Vec<Class> =
-            (0..head.len()).map(|at| head_lex.class_at(at)).collect();
+        let base_classes: Vec<Class> = (0..base.len()).map(|at| base_lex.class_at(at)).collect();
+        let head_classes: Vec<Class> = (0..head.len()).map(|at| head_lex.class_at(at)).collect();
         check_line_pair(
             base.as_bytes(),
             &base_classes,
@@ -892,7 +893,11 @@ mod tests {
         );
         // A terminator change is a mismatch, never equal.
         assert_eq!(
-            pair("    self.trace_seeds;\n", "    self.trace_seeds;\r\n", &table),
+            pair(
+                "    self.trace_seeds;\n",
+                "    self.trace_seeds;\r\n",
+                &table
+            ),
             LineCheck::Mismatch
         );
         assert_eq!(
@@ -908,11 +913,7 @@ mod tests {
         for (base, head, count) in [
             ("    engine.ta\n", "    engine.trace.ta\n", 1),
             ("    x.ta\n", "    x.trace.ta\n", 1),
-            (
-                "    a.ta + b.tb\n",
-                "    a.trace.ta + b.trace.tb\n",
-                2,
-            ),
+            ("    a.ta + b.tb\n", "    a.trace.ta + b.trace.tb\n", 2),
             (
                 "    a.trace.ta + b.tb\n",
                 "    a.trace.ta + b.trace.tb\n",
@@ -924,11 +925,7 @@ mod tests {
                 "    engine.prearm_watch.prearm;\n",
                 1,
             ),
-            (
-                "    engine.prearm\n",
-                "    engine.prearm_watch.prearm\n",
-                1,
-            ),
+            ("    engine.prearm\n", "    engine.prearm_watch.prearm\n", 1),
         ] {
             let table = if count == 1 && base.contains("prearm") {
                 InsertTable::new(&[("prearm_watch", &["prearm"])])
@@ -1044,10 +1041,8 @@ mod tests {
     #[test]
     fn guard_token_rewrite() {
         let table = InsertTable::new(&[("expected_exit", &["expected_target_exit"])]);
-        let (token, count) = rewrite_guard_token(
-            "\"    if x && engine.expected_target_exit() {\"",
-            &table,
-        );
+        let (token, count) =
+            rewrite_guard_token("\"    if x && engine.expected_target_exit() {\"", &table);
         assert_eq!(count, 1);
         assert!(
             token.contains("engine.expected_exit.expected_target_exit()"),
@@ -1179,8 +1174,8 @@ mod tests {
             .expect_err("must strand");
         assert_eq!(error.line, 1);
         // Whole-value split across lines: same refusal.
-        let error =
-            rewrite_self_prefix("    foo(self\n        .trace);", "trace").expect_err("must strand");
+        let error = rewrite_self_prefix("    foo(self\n        .trace);", "trace")
+            .expect_err("must strand");
         assert_eq!(error.line, 1);
     }
 

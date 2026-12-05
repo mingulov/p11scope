@@ -65,7 +65,7 @@ pub fn lex(text: &str) -> Lexed {
     let mut offset = 0usize;
     let mut covered = true;
     for token in rustc_lexer::tokenize(text) {
-        let len = token.len as usize;
+        let len = token.len;
         let end = offset + len;
         if end > bytes.len() {
             covered = false;
@@ -90,9 +90,7 @@ pub fn lex(text: &str) -> Lexed {
     }
     // A leading shebang (`#!...`, not an inner attribute) is opaque:
     // it can name paths that look like member accesses.
-    if covered
-        && let Some(shebang) = rustc_lexer::strip_shebang(text)
-    {
+    if covered && let Some(shebang) = rustc_lexer::strip_shebang(text) {
         // Through the end of line 1 (terminator included).
         let end = bytes
             .iter()
@@ -119,7 +117,7 @@ pub fn lex(text: &str) -> Lexed {
 fn classify(kind: TokenKind) -> Class {
     match kind {
         TokenKind::Whitespace => Class::Space,
-        TokenKind::LineComment { .. } | TokenKind::BlockComment { .. } => Class::Opaque,
+        TokenKind::LineComment | TokenKind::BlockComment { .. } => Class::Opaque,
         TokenKind::Literal { kind, .. } => {
             use rustc_lexer::LiteralKind;
             match kind {
@@ -157,9 +155,7 @@ impl Lexed {
         }
         let end = end.min(self.classes.len());
         let start = start.min(end);
-        self.classes[start..end]
-            .iter()
-            .any(|class| *class == Class::Opaque)
+        self.classes[start..end].contains(&Class::Opaque)
     }
 
     /// All tokens in order.
@@ -198,7 +194,7 @@ impl Lexed {
         let start = self.line_start(line)?;
         let end = self
             .line_start(line + 1)
-            .unwrap_or_else(|| self.classes.len());
+            .unwrap_or(self.classes.len());
         Some((start, end))
     }
 
@@ -241,9 +237,7 @@ impl Lexed {
     /// covering `offset`, if any.
     pub fn ident_at(&self, offset: usize) -> Option<&LexToken> {
         self.tokens.iter().find(|token| {
-            matches!(token.kind, TokenKind::Ident)
-                && token.start <= offset
-                && offset < token.end
+            matches!(token.kind, TokenKind::Ident) && token.start <= offset && offset < token.end
         })
     }
 
@@ -288,9 +282,7 @@ impl Lexed {
         let mut significant = self.tokens_on_line(line).into_iter().filter_map(|at| {
             let token = &self.tokens[at];
             match token.kind {
-                TokenKind::Whitespace
-                | TokenKind::LineComment { .. }
-                | TokenKind::BlockComment { .. } => None,
+                TokenKind::Whitespace | TokenKind::LineComment | TokenKind::BlockComment { .. } => None,
                 _ => Some(token),
             }
         });
@@ -356,7 +348,11 @@ mod tests {
             "c\"cstr\" b\"bytes\" br\"raw\" 1.5 0xff 'a' &'a str",
         ] {
             let lexed = lex(text);
-            let covered: usize = lexed.tokens.iter().map(|token| token.end - token.start).sum();
+            let covered: usize = lexed
+                .tokens
+                .iter()
+                .map(|token| token.end - token.start)
+                .sum();
             assert_eq!(covered, text.len(), "{text:?}");
             assert_eq!(lexed.classes.len(), text.len(), "{text:?}");
         }
@@ -387,7 +383,9 @@ mod tests {
         for line in [2, 5] {
             let (start, end) = lexed.line_range(line).expect("range");
             assert!(
-                lexed.classes[start..end].iter().all(|c| *c == Class::Opaque),
+                lexed.classes[start..end]
+                    .iter()
+                    .all(|c| *c == Class::Opaque),
                 "line {line} must be fully opaque"
             );
         }
@@ -412,7 +410,9 @@ mod tests {
         let lexed = lex(text);
         let (start, end) = lexed.line_range(1).expect("range");
         assert!(
-            lexed.classes[start..end].iter().all(|c| *c == Class::Opaque),
+            lexed.classes[start..end]
+                .iter()
+                .all(|c| *c == Class::Opaque),
             "shebang line must be opaque"
         );
         assert_eq!(lexed.class_at(text.find("fn").expect("fn")), Class::Code);
@@ -452,7 +452,7 @@ mod tests {
         let ranges = lexed.string_ranges();
         assert_eq!(ranges.len(), 3);
         for (start, end) in &ranges {
-            assert!(lexed.is_code_range(*start, *start + 1) == false);
+            assert!(!lexed.is_code_range(*start, *start + 1));
             assert_eq!(lexed.class_at(*start), Class::Opaque);
             let _ = end;
         }

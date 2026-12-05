@@ -105,10 +105,8 @@ pub fn verify(
     }
 
     // Rust files: added, deleted, or classified.
-    let mut base_rs: BTreeSet<PathBuf> =
-        base_all.into_iter().filter(|rel| is_rs(rel)).collect();
-    let head_rs: BTreeSet<PathBuf> =
-        head_all.into_iter().filter(|rel| is_rs(rel)).collect();
+    let mut base_rs: BTreeSet<PathBuf> = base_all.into_iter().filter(|rel| is_rs(rel)).collect();
+    let head_rs: BTreeSet<PathBuf> = head_all.into_iter().filter(|rel| is_rs(rel)).collect();
     for rel in base_rs.symmetric_difference(&head_rs) {
         report.refuse();
         any_changed = true;
@@ -253,7 +251,15 @@ pub fn verify(
     // shapes; this ties them together: a component chunk without the
     // struct/constructor move (or vice versa) is not a regroup, even
     // when every region pairs.
-    check_coherence(&mut report, &spec, &selected, &transitions, base, head, any_changed)?;
+    check_coherence(
+        &mut report,
+        &spec,
+        &selected,
+        &transitions,
+        base,
+        head,
+        any_changed,
+    )?;
     Ok(report)
 }
 
@@ -436,26 +442,26 @@ fn check_non_rust(
     head_all: &BTreeSet<PathBuf>,
 ) -> Result<Vec<Record>, RegroupError> {
     let mut records = Vec::new();
-    let union: BTreeSet<PathBuf> = base_all.union(&head_all).cloned().collect();
-    for rel in union {
-        if is_rs(&rel) {
+    let union: BTreeSet<PathBuf> = base_all.union(head_all).cloned().collect();
+    for rel in &union {
+        if is_rs(rel) {
             continue;
         }
-        let in_base = base_all.contains(&rel);
-        let in_head = head_all.contains(&rel);
+        let in_base = base_all.contains(rel);
+        let in_head = head_all.contains(rel);
         if in_base && in_head {
-            let a = std::fs::read(base.join(&rel)).map_err(|error| RegroupError::Io {
+            let a = std::fs::read(base.join(rel)).map_err(|error| RegroupError::Io {
                 file: rel.display().to_string(),
                 error,
             })?;
-            let b = std::fs::read(head.join(&rel)).map_err(|error| RegroupError::Io {
+            let b = std::fs::read(head.join(rel)).map_err(|error| RegroupError::Io {
                 file: rel.display().to_string(),
                 error,
             })?;
             if a != b {
                 records.push(Record::file(
                     "non_rust_change",
-                    &rel,
+                    rel,
                     format!(
                         "{} differs (regroup touches no non-Rust files)",
                         rel.display()
@@ -465,13 +471,13 @@ fn check_non_rust(
         } else if in_base {
             records.push(Record::file(
                 "file_deleted",
-                &rel,
+                rel,
                 format!("{} is gone in head", rel.display()),
             ));
         } else {
             records.push(Record::file(
                 "file_added",
-                &rel,
+                rel,
                 format!("{} is new in head", rel.display()),
             ));
         }
@@ -520,10 +526,7 @@ fn verify_files(root: &Path) -> Result<(BTreeSet<PathBuf>, Vec<Record>), Regroup
                 records.push(Record::file(
                     "non_regular_file",
                     &rel,
-                    format!(
-                        "{} is a symlink (contents unprovable)",
-                        rel.display()
-                    ),
+                    format!("{} is a symlink (contents unprovable)", rel.display()),
                 ));
             } else {
                 records.push(Record::file(
@@ -654,7 +657,7 @@ fn classify_file(
             &head_lines,
             file,
             head_file,
-            &base_shape,
+            base_shape,
             &mut base_mask,
             &mut head_mask,
         )?;
@@ -666,7 +669,7 @@ fn classify_file(
             &base_lines,
             &head_lines,
             head_text,
-            &base_shape,
+            base_shape,
             &mut base_mask,
             &mut head_mask,
         )?;
@@ -704,7 +707,7 @@ fn classify_file(
                 &head_lex,
                 file,
                 head_file,
-                &base_shape,
+                base_shape,
                 &mut base_mask,
                 &mut head_mask,
             )?;
@@ -765,8 +768,7 @@ fn classify_file(
     // Guard update segments for this file: the gated table proves
     // paired lines (insertions only for regrouped components); the
     // full table (what `apply` would write) attributes the rest.
-    let all_fields: BTreeSet<&str> =
-        selected.iter().map(|comp| comp.field.as_str()).collect();
+    let all_fields: BTreeSet<&str> = selected.iter().map(|comp| comp.field.as_str()).collect();
     let full_table = union_table(selected, global, &all_fields);
     let mut guard_segments: Vec<GuardSegment> = Vec::new();
     // Rows with pending full-table rewrites but no gated rewrite:
@@ -828,21 +830,20 @@ fn classify_file(
             ));
         }
     }
-    let guard_lines: BTreeSet<usize> =
-        guard_segments.iter().map(|segment| segment.line).collect();
+    let guard_lines: BTreeSet<usize> = guard_segments.iter().map(|segment| segment.line).collect();
     // Pending rows decide here: head carrying the full rewrite on
     // every spanned line is an insertion without a regroup (named
     // precisely); anything else leaves the row unfulfilled. Both
     // refuse.
     for (row_line, full) in &pending_rows {
-        let spanned: BTreeSet<usize> =
-            full.segments.iter().map(|segment| segment.line).collect();
+        let spanned: BTreeSet<usize> = full.segments.iter().map(|segment| segment.line).collect();
         let mut applied = true;
         let mut head_line = *row_line;
         for base_no in &spanned {
-            let (Some(head_no), Some((bs, be))) =
-                (rest_map.get(base_no).copied(), base_lex.line_range(*base_no))
-            else {
+            let (Some(head_no), Some((bs, be))) = (
+                rest_map.get(base_no).copied(),
+                base_lex.line_range(*base_no),
+            ) else {
                 continue;
             };
             head_line = head_no;
@@ -892,10 +893,9 @@ fn classify_file(
     let head_classes = head_lex.classes();
     let mut insertions = 0u64;
     for (base_no, head_no) in base_numbers.iter().zip(head_numbers.iter()) {
-        let (Some((bs, be)), Some((hs, he))) = (
-            base_lex.line_range(*base_no),
-            head_lex.line_range(*head_no),
-        ) else {
+        let (Some((bs, be)), Some((hs, he))) =
+            (base_lex.line_range(*base_no), head_lex.line_range(*head_no))
+        else {
             report.refuse();
             report.push(Record::site(
                 "line_count",
@@ -963,9 +963,7 @@ fn classify_file(
                         rel,
                         *head_no,
                         1,
-                        format!(
-                            "`.{comp}` inserted, but component `{comp}` did not regroup here"
-                        ),
+                        format!("`.{comp}` inserted, but component `{comp}` did not regroup here"),
                     ));
                 } else {
                     report.refuse();
@@ -974,10 +972,7 @@ fn classify_file(
                         rel,
                         *head_no,
                         1,
-                        format!(
-                            "line differs: {:?}",
-                            String::from_utf8_lossy(head_line)
-                        ),
+                        format!("line differs: {:?}", String::from_utf8_lossy(head_line)),
                     ));
                 }
             }
@@ -1053,11 +1048,7 @@ fn check_struct_region(
         .map(ToString::to_string)
         .collect();
     let Some(expected) = crate::apply::rebuild_struct_region(
-        base_lines,
-        base_first,
-        base_last,
-        base_shape,
-        selected,
+        base_lines, base_first, base_last, base_shape, selected,
     ) else {
         report.refuse();
         report.push(Record::site(
@@ -1133,13 +1124,9 @@ fn check_ctor_region(
         .iter()
         .map(ToString::to_string)
         .collect();
-    let Some(expected) = crate::apply::rebuild_ctor_region(
-        base_lines,
-        base_first,
-        base_last,
-        base_shape,
-        selected,
-    ) else {
+    let Some(expected) =
+        crate::apply::rebuild_ctor_region(base_lines, base_first, base_last, base_shape, selected)
+    else {
         report.refuse();
         report.push(Record::site(
             "ctor_region",
@@ -1668,13 +1655,9 @@ fn check_chunk(
     };
     // Chunk spans, located structurally (any real `use` opener
     // belongs to the run; exact bytes decide below).
-    let base_chunk = chunk_span(
-        base_text,
-        base_lex,
-        file,
-        &comp.struct_name,
-        &|line_no| base_lex.line_opens_use(base_text, line_no),
-    );
+    let base_chunk = chunk_span(base_text, base_lex, file, &comp.struct_name, &|line_no| {
+        base_lex.line_opens_use(base_text, line_no)
+    });
     let head_chunk = chunk_span(
         head_text,
         head_lex,
@@ -1814,8 +1797,7 @@ fn check_chunk(
     for number in head_top..=head_end {
         head_mask.insert(number);
     }
-    let expected_block = match crate::apply::emit_chunk_block(base_shape, comp, &spec.target.file)
-    {
+    let expected_block = match crate::apply::emit_chunk_block(base_shape, comp, &spec.target.file) {
         Ok(block) => block,
         Err(record) => {
             let detail = if record.kind == "field_missing" {
@@ -2322,10 +2304,7 @@ fn derive_lifts(
             .get(head_found.first - 1..head_found.last.min(head_lines.len()))
             .unwrap_or_default()
             .to_vec();
-        let expected = match crate::edits::rewrite_self_prefix(
-            &base_body.concat(),
-            &comp.field,
-        ) {
+        let expected = match crate::edits::rewrite_self_prefix(&base_body.concat(), &comp.field) {
             Ok((text, _)) => text,
             Err(_) => {
                 deny(
@@ -2433,10 +2412,7 @@ fn derive_lifts(
                         report,
                         "method_body",
                         head_no,
-                        format!(
-                            "`{}` differs in a string or comment here",
-                            head_found.name
-                        ),
+                        format!("`{}` differs in a string or comment here", head_found.name),
                     );
                     break;
                 }
@@ -2537,10 +2513,7 @@ fn derive_lifts(
                             report,
                             "comp_impl_added",
                             *open,
-                            format!(
-                                "impl {} lacks its created leading blank",
-                                comp.struct_name
-                            ),
+                            format!("impl {} lacks its created leading blank", comp.struct_name),
                         );
                     }
                 }
@@ -2550,9 +2523,7 @@ fn derive_lifts(
                 if head_mask.contains(&number) {
                     continue;
                 }
-                let (Some((hs, he)), mut paired) =
-                    (head_lex.line_range(number), false)
-                else {
+                let (Some((hs, he)), mut paired) = (head_lex.line_range(number), false) else {
                     deny(
                         report,
                         "comp_impl_added",

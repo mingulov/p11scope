@@ -240,20 +240,12 @@ fn assert_second_kind_refuses(name: &str, item: &str, label: &str) {
 
 #[test]
 fn second_engine_enum_refuses() {
-    assert_second_kind_refuses(
-        "cargo-io-enum",
-        "pub enum Engine { A, B }",
-        "enum",
-    );
+    assert_second_kind_refuses("cargo-io-enum", "pub enum Engine { A, B }", "enum");
 }
 
 #[test]
 fn second_engine_union_refuses() {
-    assert_second_kind_refuses(
-        "cargo-io-union",
-        "pub union Engine { pub x: u32 }",
-        "union",
-    );
+    assert_second_kind_refuses("cargo-io-union", "pub union Engine { pub x: u32 }", "union");
 }
 
 #[test]
@@ -263,11 +255,7 @@ fn second_engine_trait_refuses() {
 
 #[test]
 fn second_engine_type_alias_refuses() {
-    assert_second_kind_refuses(
-        "cargo-io-alias2",
-        "pub type Engine = u32;",
-        "type alias",
-    );
+    assert_second_kind_refuses("cargo-io-alias2", "pub type Engine = u32;", "type alias");
 }
 
 fn nested_tree(name: &str, engine_src: &str, other_src: Option<&str>) -> std::path::PathBuf {
@@ -276,10 +264,7 @@ fn nested_tree(name: &str, engine_src: &str, other_src: Option<&str>) -> std::pa
     let owned: Vec<(String, String)> = {
         let mut owned = vec![
             ("spec.toml".to_string(), spec),
-            (
-                "src/engine.rs".to_string(),
-                format!("{hdr}{engine_src}"),
-            ),
+            ("src/engine.rs".to_string(), format!("{hdr}{engine_src}")),
         ];
         if let Some(other) = other_src {
             owned.push(("src/other.rs".to_string(), format!("{hdr}{other}")));
@@ -403,10 +388,7 @@ fn resolve_span_paths() {
     let r = p11scope_regroup::cargo::resolve_span_file;
     // Positives: relative, dot-normalized, absolute in-tree, and a
     // tree root that itself contains `..` (canonicalized ground).
-    assert_eq!(
-        r(&tree, "src/user.rs"),
-        Some(PathBuf::from("src/user.rs"))
-    );
+    assert_eq!(r(&tree, "src/user.rs"), Some(PathBuf::from("src/user.rs")));
     assert_eq!(
         r(&tree, "src/./user.rs"),
         Some(PathBuf::from("src/user.rs"))

@@ -618,7 +618,7 @@ mod tests {
         }
         // `Self` anywhere flags self_ty.
         for ty in ["Self", "Option<Self>", "Box<Self>", "Self::Assoc"] {
-            assert_eq!(flags(ty).0, true, "{ty}");
+            assert!(flags(ty).0, "{ty}");
         }
         // `self::`/`super::` roots flag relative_mod.
         for ty in ["super::SeedId", "self::keys::SeedId", "Vec<super::X>"] {
@@ -637,10 +637,7 @@ mod tests {
         let item: syn::ItemStruct =
             syn::parse_str("struct S { #[derive(super::MyDerive)]\nta: u32 }").unwrap();
         let field = item.fields.iter().next().unwrap();
-        assert_eq!(
-            relative_path_flags(&field.ty, &field.attrs),
-            (false, true)
-        );
+        assert_eq!(relative_path_flags(&field.ty, &field.attrs), (false, true));
     }
 
     #[test]

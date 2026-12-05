@@ -337,14 +337,16 @@ impl<'ast> syn::visit::Visit<'ast> for EngineDefCollector<'ast> {
 
     fn visit_impl_item_type(&mut self, node: &'ast syn::ImplItemType) {
         if node.ident == self.name {
-            self.defs.push((node.ident.span().start().line, "assoc type"));
+            self.defs
+                .push((node.ident.span().start().line, "assoc type"));
         }
         syn::visit::visit_impl_item_type(self, node);
     }
 
     fn visit_trait_item_type(&mut self, node: &'ast syn::TraitItemType) {
         if node.ident == self.name {
-            self.defs.push((node.ident.span().start().line, "assoc type"));
+            self.defs
+                .push((node.ident.span().start().line, "assoc type"));
         }
         syn::visit::visit_trait_item_type(self, node);
     }
@@ -353,7 +355,8 @@ impl<'ast> syn::visit::Visit<'ast> for EngineDefCollector<'ast> {
         if let syn::ForeignItem::Type(item) = node
             && item.ident == self.name
         {
-            self.defs.push((item.ident.span().start().line, "extern type"));
+            self.defs
+                .push((item.ident.span().start().line, "extern type"));
         }
         syn::visit::visit_foreign_item(self, node);
     }

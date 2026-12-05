@@ -275,11 +275,7 @@ pub fn node_lines<T: quote::ToTokens>(node: &T) -> (usize, usize) {
 /// code. Blank-separated attributes belong to the item here (leaving
 /// them behind would detach them); callers slice whole lines from
 /// the result.
-pub fn item_first_line(
-    lines: &[&str],
-    attrs: &[syn::Attribute],
-    item_start: usize,
-) -> usize {
+pub fn item_first_line(lines: &[&str], attrs: &[syn::Attribute], item_start: usize) -> usize {
     use syn::spanned::Spanned as _;
     let mut first = (item_start, usize::MAX);
     for attr in attrs {

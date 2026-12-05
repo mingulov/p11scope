@@ -819,6 +819,20 @@ fn contracts_shard_count(ci: &str) -> Result<usize, String> {
     Ok(shards.len())
 }
 
+/// N for the Python suite shards, proved complete the same way: the matrix
+/// names exactly the shards 1..=N, so no share of the RUN registry can
+/// silently go unrun.
+fn scripts_suites_shard_count(ci: &str) -> Result<usize, String> {
+    let shards = matrix_axis(job_block(ci, "scripts-suites"), "shard")?;
+    let expected: Vec<String> = (1..=shards.len()).map(|shard| shard.to_string()).collect();
+    if shards.is_empty() || shards != expected {
+        return Err(format!(
+            "the scripts-suites matrix must name every shard 1..=N exactly once, got {shards:?}"
+        ));
+    }
+    Ok(shards.len())
+}
+
 fn assert_hosted_offline_gates(ci: &str) -> Result<(), String> {
     let lint = job_block(ci, "lint");
     // The shipped configurations compile on push, not only on a manual
@@ -28847,24 +28861,27 @@ fn block_under<'a>(source: &'a str, header: &str) -> &'a str {
 /// job. They run on every push and pull request; the BPF comparison follows
 /// tests. Every one gates the run: `archive-log` keeps each one's log and `quarantine`
 /// fires when any one fails.
-const CHECK_JOBS: [&str; 6] = [
+const CHECK_JOBS: [&str; 8] = [
     "lint",
     "audit",
     "tests",
     "bpf-noninterference",
     "contracts",
     "scripts",
+    "scripts-suites",
+    "scripts-merge",
 ];
 
 /// Every job that runs project Cargo after reconstructing the pinned
 /// dependency sources: the check jobs plus the coverage shards and report.
-const CARGO_JOBS: [&str; 8] = [
+const CARGO_JOBS: [&str; 9] = [
     "lint",
     "audit",
     "tests",
     "bpf-noninterference",
     "contracts",
     "scripts",
+    "scripts-suites",
     "coverage",
     "coverage-report",
 ];
@@ -29898,6 +29915,30 @@ fn hosted_pipeline_names_every_unrun_privileged_lane() {
     assert!(!is_exact_setup_helper_call(
         "run: python3 -I scripts/ci-cache-keys.py --bogus"
     ));
+    // The suite-shard calls are reviewed exact invocations, admitted outside
+    // the checks job like the setup helpers: sharding moves the suite lane
+    // out of the checks job, and these lines are the only way the new jobs
+    // name it. The shard total N is the matrix's own N in every line.
+    let suite_shards = scripts_suites_shard_count(&ci).unwrap();
+    let shard_inputs = (1..=suite_shards)
+        .map(|shard| format!("\"$RUNNER_TEMP/shards/shard-{shard}.json\""))
+        .collect::<Vec<_>>()
+        .join(" ");
+    let shard_calls = [
+        format!(
+            "run: python3 -I scripts/run-python-suites.py --shard ${{{{ matrix.shard }}}}/{suite_shards}"
+        ),
+        format!(
+            "python3 -I scripts/run-python-suites.py --list --shard \"$shard/{suite_shards}\""
+        ),
+        "python3 -I scripts/run-python-suites.py --list | grep '^RUN ' | sort > \"$RUNNER_TEMP/run-list.txt\""
+            .to_string(),
+        format!(
+            "run: python3 -I scripts/run-python-suites.py --merge-shards known-failing-results/python.json {shard_inputs}"
+        ),
+        "run: python3 -I scripts/check-known-failing.py --results known-failing-results/python.json"
+            .to_string(),
+    ];
     let mut hosted_full: BTreeSet<&str> = BTreeSet::new();
     // Scoped to the checks job: the label says "runs in this job", so a step that
     // exists only in another job must not satisfy it. The full-run sweep below
@@ -30084,7 +30125,10 @@ fn hosted_pipeline_names_every_unrun_privileged_lane() {
                 .iter()
                 .all(|script| setup_helpers.contains(&script.as_str()))
             && is_exact_setup_helper_call(line);
-        line.starts_with('#') || !names_lane(line) || dependency_only || setup_only
+        let shard_only = shard_calls
+            .iter()
+            .any(|call| call == line.strip_prefix("- ").unwrap_or(line));
+        line.starts_with('#') || !names_lane(line) || dependency_only || setup_only || shard_only
     };
     for rejected in [
         "python3 -I scripts/check-bpf-noninterference.py \\",
@@ -30624,11 +30668,19 @@ fn hosted_pipeline_retains_the_job_log() {
         "archive-log must hold exactly one permission, actions: read"
     );
     // The archive covers every check job, as the Actions API names them: the
-    // job id, except that each contracts shard is its own job, named by the
-    // shard. A shard added to the matrix without a log, or a check job added
-    // without one, fails here.
+    // job id, except that each contracts shard and each scripts-suites shard
+    // is its own job, named by the shard. A shard added to a matrix without
+    // a log, or a check job added without one, fails here.
     let shards = contracts_shard_count(&ci).unwrap();
-    for job in ["lint", "audit", "tests", "bpf-noninterference", "scripts"] {
+    let suite_shards = scripts_suites_shard_count(&ci).unwrap();
+    for job in [
+        "lint",
+        "audit",
+        "tests",
+        "bpf-noninterference",
+        "scripts",
+        "scripts-merge",
+    ] {
         assert!(
             !job_block(&ci, job).contains("\n    name:"),
             "{job} must keep its job id as its name: archive-log finds its log by that name"
@@ -30638,10 +30690,17 @@ fn hosted_pipeline_retains_the_job_log() {
         job_block(&ci, "contracts").starts_with("    name: contracts-${{ matrix.shard }}\n"),
         "each contracts shard must be named contracts-<shard>: archive-log finds its log by that name"
     );
+    assert!(
+        job_block(&ci, "scripts-suites")
+            .starts_with("    name: scripts-suites-${{ matrix.shard }}\n"),
+        "each scripts-suites shard must be named scripts-suites-<shard>: archive-log finds its log by that name"
+    );
     let mut names = Vec::new();
     for job in CHECK_JOBS {
         if job == "contracts" {
             names.extend((1..=shards).map(|shard| format!("contracts-{shard}")));
+        } else if job == "scripts-suites" {
+            names.extend((1..=suite_shards).map(|shard| format!("scripts-suites-{shard}")));
         } else {
             names.push(job.to_string());
         }
@@ -30697,6 +30756,7 @@ fn hosted_pipeline_retains_the_job_log() {
     let quarantine_gate = concat!(
         "    if: ${{ failure() && (needs.tests.result == 'failure' || ",
         "needs.contracts.result == 'failure' || needs.scripts.result == 'failure' || ",
+        "needs.scripts-suites.result == 'failure' || needs.scripts-merge.result == 'failure' || ",
         "needs.bpf-noninterference.result == 'failure') }}\n",
     );
     assert!(
@@ -30813,6 +30873,76 @@ fn hosted_pipeline_partitions_the_workspace_test_gate() {
     // The helper partitions the target the gate is split on.
     let helper = read("scripts/ci-test-partition.py");
     assert!(helper.contains("\nSHARDED_TARGET = \"artifact_contracts\"\n"));
+}
+
+/// The Python suites run sharded: the scripts-suites matrix names every
+/// shard 1..=N, each leg runs its shard with its own typed document and
+/// uploads it, and scripts-merge proves the shard lists cover the RUN
+/// registry, merges exactly those N documents and judges once. The shard
+/// total N appears in four places (matrix axis, shard step, merge
+/// list-check loop and merge inputs); they must agree, so a narrowed shard
+/// set cannot pass.
+#[test]
+fn hosted_suite_shards_cover_the_registry() {
+    let ci = read(".github/workflows/ci.yml");
+    let suites = job_block(&ci, "scripts-suites");
+    let merge = job_block(&ci, "scripts-merge");
+    let shards = scripts_suites_shard_count(&ci).unwrap();
+    assert!(shards >= 2, "a one-shard suite split is not a split");
+    assert!(
+        suites.contains("    strategy:\n      fail-fast: false\n      matrix:\n"),
+        "scripts-suites must run every shard to completion (fail-fast: false)"
+    );
+    let step =
+        format!("python3 -I scripts/run-python-suites.py --shard ${{{{ matrix.shard }}}}/{shards}");
+    assert!(
+        step_calls(suites).any(|call| call == step),
+        "scripts-suites lacks its shard step {step:?}"
+    );
+    for marker in [
+        "P11SCOPE_KNOWN_FAILING_RESULTS: ${{ github.workspace }}/known-failing-results/shard-${{ matrix.shard }}.json\n",
+        "P11SCOPE_KNOWN_FAILING_HOST: github\n",
+        "name: python-suites-shard-${{ matrix.shard }}\n",
+        "path: known-failing-results/shard-${{ matrix.shard }}.json\n",
+        "if-no-files-found: error\n",
+    ] {
+        assert!(suites.contains(marker), "scripts-suites lacks {marker:?}");
+    }
+    assert!(
+        merge.starts_with("    needs: [dedupe, scripts-suites]\n"),
+        "scripts-merge must wait for every suite shard"
+    );
+    for marker in [
+        "pattern: python-suites-shard-*\n",
+        "merge-multiple: true\n",
+        "python3 -I scripts/check-known-failing.py --results known-failing-results/python.json",
+    ] {
+        assert!(merge.contains(marker), "scripts-merge lacks {marker:?}");
+    }
+    let range = (1..=shards)
+        .map(|shard| shard.to_string())
+        .collect::<Vec<_>>()
+        .join(" ");
+    assert!(
+        merge.contains(&format!("for shard in {range}; do\n")),
+        "the merge list-check must enumerate every shard 1..={shards}"
+    );
+    assert!(
+        merge.contains(&format!(
+            "python3 -I scripts/run-python-suites.py --list --shard \"$shard/{shards}\"\n"
+        )),
+        "the merge list-check must list every shard of {shards}"
+    );
+    let inputs = (1..=shards)
+        .map(|shard| format!("\"$RUNNER_TEMP/shards/shard-{shard}.json\""))
+        .collect::<Vec<_>>()
+        .join(" ");
+    assert!(
+        merge.contains(&format!(
+            "run: python3 -I scripts/run-python-suites.py --merge-shards known-failing-results/python.json {inputs}\n"
+        )),
+        "the merge must join exactly the {shards} shard documents"
+    );
 }
 
 /// Every `actions/cache` step (including its `restore`/`save` halves) of a
@@ -31017,6 +31147,10 @@ fn hosted_pipeline_runs_one_full_matrix_per_commit() {
         } else if job == "contracts" {
             assert!(block.starts_with(&format!(
                 "    name: contracts-${{{{ matrix.shard }}}}\n{gate}"
+            )));
+        } else if job == "scripts-suites" {
+            assert!(block.starts_with(&format!(
+                "    name: scripts-suites-${{{{ matrix.shard }}}}\n{gate}"
             )));
         } else if job == "bpf-noninterference" {
             assert_hosted_bpf_noninterference(&ci).unwrap();

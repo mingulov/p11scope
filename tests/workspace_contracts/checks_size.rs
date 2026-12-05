@@ -21,8 +21,12 @@ const SCOPE_DIRS: [&str; 6] = [
 const SCOPE_FILES: [&str; 1] = ["build.rs"];
 /// The size target: files up to this many lines need no row.
 const SIZE_TARGET: usize = 1000;
-/// The hard limit: files over this need an exception row that names the
-/// single item over, unless the path is legacy-not-split.
+/// The hard limit. B0 rows are the approved temporary caps for files
+/// that exist at the base commit and are being split: a B0 row is valid
+/// only when its count matches the base count exactly. A file over this
+/// limit with no exception row and a missing or mismatched B0 row fails;
+/// every other over-limit file needs an exception row naming the single
+/// item over, unless the path is legacy-not-split.
 const SIZE_LIMIT: usize = 2000;
 /// Over-2000 files that are not single items and are not split in v0.7.3
 /// (plan r1 section 3.2, named exceptions). Their exception rows need no
@@ -100,7 +104,7 @@ fn b0_rows(blocks: &[TomlBlock]) -> (BTreeMap<String, usize>, Vec<SizeViolation>
             });
             continue;
         };
-        if path.is_empty() {
+        if path.trim().is_empty() {
             violations.push(SizeViolation::RowEmptyField {
                 row: format!("<row {index}>"),
                 field: "path".to_owned(),
@@ -150,7 +154,10 @@ fn read_exception_file(
     let rel = format!("architecture/size-exceptions.d/{name}");
     let text = match std::fs::read_to_string(root.join(&rel)) {
         Ok(text) => text,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            violations.push(SizeViolation::Unreadable { path: rel.clone() });
+            return;
+        }
         Err(error) => panic!("read {rel}: {error}"),
     };
     let blocks = parse_toml_doc(&text, &rel);
@@ -175,7 +182,7 @@ fn read_exception_file(
             return;
         }
     }
-    if fields["path"].is_empty() {
+    if fields["path"].trim().is_empty() {
         violations.push(SizeViolation::RowEmptyField {
             row: name.to_owned(),
             field: "path".to_owned(),
@@ -183,7 +190,7 @@ fn read_exception_file(
         return;
     }
     for field in ["reason", "planned_fix"] {
-        if fields[field].is_empty() {
+        if fields[field].trim().is_empty() {
             violations.push(SizeViolation::RowEmptyField {
                 row: fields["path"].clone(),
                 field: field.to_owned(),
@@ -191,7 +198,7 @@ fn read_exception_file(
         }
     }
     if let Some(item) = fields.get("single_item")
-        && item.is_empty()
+        && item.trim().is_empty()
     {
         violations.push(SizeViolation::RowEmptyField {
             row: fields["path"].clone(),
@@ -374,9 +381,7 @@ pub(super) fn check_size_tree(root: &Path) -> (usize, Vec<SizeViolation>) {
     }
     let mut measured = BTreeMap::new();
     let mut unreadable = BTreeSet::new();
-    let mut listed_set = BTreeSet::new();
     for rel in &listed {
-        listed_set.insert(rel.clone());
         match std::fs::read(root.join(rel)) {
             Ok(bytes) => {
                 measured.insert(rel.clone(), count_lines(&bytes));
@@ -518,31 +523,17 @@ pub(super) fn check_size_tree(root: &Path) -> (usize, Vec<SizeViolation>) {
             return (measured.len(), violations);
         }
     };
+    let mut b0_valid = BTreeSet::new();
     for (path, max) in &b0_rows_map {
-        match base_sizes.get(path) {
-            Some(base_lines) => {
-                if max > base_lines {
-                    violations.push(SizeViolation::Raised {
-                        path: path.clone(),
-                        max: *max,
-                        base: *base_lines,
-                    });
-                }
-            }
-            None => {
-                let present =
-                    listed_set.contains(path) || root.join(path).symlink_metadata().is_ok();
-                if present {
-                    if *max > SIZE_TARGET {
-                        violations.push(SizeViolation::OverRecorded {
-                            path: path.clone(),
-                            max: *max,
-                        });
-                    }
-                } else {
-                    violations.push(SizeViolation::DanglingRow { path: path.clone() });
-                }
-            }
+        let base = base_sizes.get(path).copied();
+        if base == Some(*max) {
+            b0_valid.insert(path.clone());
+        } else {
+            violations.push(SizeViolation::BaseMismatch {
+                path: path.clone(),
+                max: *max,
+                base,
+            });
         }
     }
     for (path, row) in &exceptions {
@@ -553,6 +544,14 @@ pub(super) fn check_size_tree(root: &Path) -> (usize, Vec<SizeViolation>) {
                 path: path.clone(),
                 max: row.max,
                 base: *base_lines,
+            });
+        }
+    }
+    for (rel, lines) in &measured {
+        if *lines > SIZE_LIMIT && exceptions.get(rel).is_none() && !b0_valid.contains(rel) {
+            violations.push(SizeViolation::HardCap {
+                path: rel.clone(),
+                lines: *lines,
             });
         }
     }

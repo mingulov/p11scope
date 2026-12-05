@@ -370,7 +370,13 @@ pub(super) fn run_cargo_metadata(root: &Path) -> String {
 /// Same, with an explicit cargo binary (lets twins observe argv).
 pub(super) fn run_cargo_metadata_with(root: &Path, cargo: &Path) -> String {
     let output = std::process::Command::new(cargo)
-        .args(["metadata", "--format-version=1", "--no-deps", "--offline", "--locked"])
+        .args([
+            "metadata",
+            "--format-version=1",
+            "--no-deps",
+            "--offline",
+            "--locked",
+        ])
         .arg("--manifest-path")
         .arg(root.join("Cargo.toml"))
         .output()

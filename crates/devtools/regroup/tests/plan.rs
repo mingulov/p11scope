@@ -53,6 +53,76 @@ fn plan_clean() {
 }
 
 #[test]
+fn plan_relative_type_refuses() {
+    // `Self` in a moved field's type rebinds on the move: never movable.
+    let engine = ENGINE.replace("    ta: u32,", "    ta: Option<Self>,");
+    let tree = fixture_tree(
+        "plan-relative-self",
+        &[
+            (
+                "spec.toml",
+                &spec_text("trace", "TraceState", "src/engine/trace.rs", &["ta", "tb"]),
+            ),
+            ("src/engine.rs", &engine),
+            ("src/engine/trace.rs", TRACE),
+        ],
+    );
+    let report =
+        p11scope_regroup::plan::plan(&tree.join("spec.toml"), &tree, &[]).expect("plan runs");
+    assert!(!report.ok, "want refusal");
+    assert!(
+        report
+            .records
+            .iter()
+            .any(|record| record.kind == "relative_type"),
+        "{}",
+        serde_json::to_string_pretty(&report.records).expect("json")
+    );
+    // `super::` roots rebind outside the file: refused for child
+    // owners, allowed when the chunk stays in the same file.
+    let engine = ENGINE.replace("    ta: u32,", "    ta: super::SeedId,");
+    let tree = fixture_tree(
+        "plan-relative-super",
+        &[
+            (
+                "spec.toml",
+                &spec_text("trace", "TraceState", "src/engine/trace.rs", &["ta", "tb"]),
+            ),
+            ("src/engine.rs", &engine),
+            ("src/engine/trace.rs", TRACE),
+        ],
+    );
+    let report =
+        p11scope_regroup::plan::plan(&tree.join("spec.toml"), &tree, &[]).expect("plan runs");
+    assert!(!report.ok, "want refusal");
+    assert!(
+        report
+            .records
+            .iter()
+            .any(|record| record.kind == "relative_type"),
+        "{}",
+        serde_json::to_string_pretty(&report.records).expect("json")
+    );
+    let tree = fixture_tree(
+        "plan-relative-super-same",
+        &[
+            (
+                "spec.toml",
+                &spec_text("trace", "TraceState", "src/engine.rs", &["ta", "tb"]),
+            ),
+            ("src/engine.rs", &engine),
+        ],
+    );
+    let report =
+        p11scope_regroup::plan::plan(&tree.join("spec.toml"), &tree, &[]).expect("plan runs");
+    assert!(
+        report.ok,
+        "want ok: {}",
+        serde_json::to_string_pretty(&report.records).expect("json")
+    );
+}
+
+#[test]
 fn plan_replay() {
     // The regrouped tree plans already-applied, not missing.
     let case = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/corpus/insert_ok");

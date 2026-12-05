@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+schema_version = 1
+
+[struct]
+name = "Engine"
+file = "src/engine.rs"
+constructor = "empty"
+
+[[component]]
+field = "prearm_watch"
+struct_name = "PrearmWatchState"
+owner_file = "src/engine/prearm_watch.rs"
+fields = ["prearm"]

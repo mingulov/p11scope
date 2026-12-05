@@ -300,4 +300,100 @@ fn cli_rejects_unknown_flags() {
     let repo = split_repo("flags");
     let out = repo.run(&["--base", "HEAD~1", "--head", "HEAD", "--frobnicate"]);
     assert_eq!(out.code, 2, "{}", out.stdout);
+    assert!(
+        out.stderr.contains("unknown flag --frobnicate"),
+        "{}",
+        out.stderr
+    );
+}
+
+#[test]
+fn cli_version_reports() {
+    let repo = split_repo("version");
+    let out = repo.run(&["--version"]);
+    assert_eq!(out.code, 0, "{}", out.stderr);
+    assert!(out.stdout.starts_with("movecheck "), "{}", out.stdout);
+}
+
+#[test]
+fn cli_help_prints() {
+    let repo = split_repo("help");
+    let out = repo.run(&["--help"]);
+    assert_eq!(out.code, 0, "{}", out.stderr);
+    assert!(out.stdout.contains("usage:"), "{}", out.stdout);
+}
+
+#[test]
+fn cli_bare_is_usage_error() {
+    let repo = split_repo("bare");
+    let out = repo.run(&[]);
+    assert_eq!(out.code, 2, "{}", out.stdout);
+    assert!(out.stderr.contains("usage:"), "{}", out.stderr);
+}
+
+#[test]
+fn cli_unknown_subcommand_names_it() {
+    let repo = split_repo("subcommand");
+    let out = repo.run(&["frobnicate"]);
+    assert_eq!(out.code, 2, "{}", out.stdout);
+    assert!(
+        out.stderr.contains("unknown subcommand frobnicate"),
+        "{}",
+        out.stderr
+    );
+}
+
+#[test]
+fn cli_items_rejects_bad_args() {
+    let repo = split_repo("items-args");
+    let out = repo.run(&["items"]);
+    assert_eq!(out.code, 2, "{}", out.stdout);
+    assert!(out.stderr.contains("usage:"), "{}", out.stderr);
+    let out = repo.run(&["items", "--base", "HEAD", "src/parent.rs"]);
+    assert_eq!(out.code, 2, "{}", out.stdout);
+    assert!(out.stderr.contains("usage:"), "{}", out.stderr);
+    let out = repo.run(&["items", "--head", "HEAD", "src/parent.rs"]);
+    assert_eq!(out.code, 2, "{}", out.stdout);
+    assert!(out.stderr.contains("usage:"), "{}", out.stderr);
+}
+
+#[test]
+fn cli_kind_rejects_bad_args() {
+    let repo = split_repo("kind-args");
+    let out = repo.run(&["kind"]);
+    assert_eq!(out.code, 2, "{}", out.stdout);
+    assert!(out.stderr.contains("usage:"), "{}", out.stderr);
+    let out = repo.run(&["kind", "--base", "HEAD", "src/parent.rs"]);
+    assert_eq!(out.code, 2, "{}", out.stdout);
+    assert!(out.stderr.contains("usage:"), "{}", out.stderr);
+}
+
+#[test]
+fn cli_kind_accepts_explicit_rev() {
+    let repo = split_repo("kind-rev");
+    let out = repo.run(&["kind", "--rev", "HEAD", "src/parent.rs"]);
+    assert_eq!(
+        out.code, 0,
+        "stdout:\n{}\nstderr:\n{}",
+        out.stdout, out.stderr
+    );
+    assert!(out.stdout.contains("row: module-file"), "{}", out.stdout);
+}
+
+#[test]
+fn cli_refuses_colon_filenames() {
+    let repo = Scratch::new("kind-colon");
+    repo.write(
+        "src/ok.rs",
+        &format!("{SPDX}pub fn f() -> u32 {{\n    1\n}}\n"),
+    );
+    repo.write("a:b.rs", "#[path = \"x.rs\"]\nmod x;\n");
+    repo.commit("base");
+    let out = repo.run(&["kind", "src/ok.rs"]);
+    assert_eq!(
+        out.code, 2,
+        "stdout:\n{}\nstderr:\n{}",
+        out.stdout, out.stderr
+    );
+    assert!(out.stderr.contains("unparseable"), "{}", out.stderr);
 }

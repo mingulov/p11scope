@@ -169,6 +169,18 @@ fn twin_base_empty_txt() {
 }
 
 #[test]
+fn twin_base_blank_txt() {
+    let tmp = fixture_root();
+    let root = tmp.path();
+    write_rust_lines(root, "src/a.rs", 10);
+    write_b0_toml(root, &[]);
+    std::fs::create_dir_all(root.join("architecture/size-exceptions.d")).expect("exceptions dir");
+    write_file(root, "architecture/size-base.txt", "   \n");
+    stage_all(root);
+    assert_eq!(check_size_tree(root), (1, vec![SizeViolation::BadBase]));
+}
+
+#[test]
 fn twin_base_multi_txt() {
     let tmp = fixture_root();
     let root = tmp.path();

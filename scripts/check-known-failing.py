@@ -1256,6 +1256,8 @@ def validate_result_document(path):
             if key in selection:
                 problems.append(f"{label}: duplicate selected test {raw['test']}")
             selection[key] = raw
+        if key is None:
+            problems.append(f"{label}: selection entry has no typed identity")
 
     results = {}
     for index, raw in enumerate(raw_results, 1):
@@ -1286,6 +1288,8 @@ def validate_result_document(path):
             if key in results:
                 problems.append(f"{label}: duplicate result for {raw['test']}")
             results[key] = raw
+        if key is None:
+            problems.append(f"{label}: result entry has no typed identity")
 
     missing_results = sorted(set(selection) - set(results))
     missing_selection = sorted(set(results) - set(selection))
@@ -1345,7 +1349,15 @@ def evaluate_results(rows, document):
     problems = []
     runner = document["runner"]
     host = document["host"]
-    applicable = [row for row in rows if row["runner"] == runner and host_applies(row, host)]
+    selected_keys = set(document["selection_typed"])
+    # A job judges exactly the cells it selects: the document's own
+    # selection (derived from that job's cell list) scopes the
+    # judgment, so a listed row whose cell the job never selects is
+    # out of scope here instead of a failure. A selected cell with
+    # no terminal result still fails at document validation.
+    applicable = [row for row in rows
+                  if row["runner"] == runner and host_applies(row, host)
+                  and row_key(row) in selected_keys]
     results_by_key = document["results_typed"]
     listed_keys = {row_key(row) for row in applicable}
     expected_failures = 0

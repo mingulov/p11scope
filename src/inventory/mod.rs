@@ -2494,10 +2494,7 @@ fn run_with_terminal_budget(
         semantic,
         seal_scope: engine_scope.clone(),
         scan_seal_pending: manifests.is_empty() && key_operations && native_available,
-        scan_seal_last_sets: None,
-        scan_seal_stable_runs: 0,
-        scan_seal_waited: 0,
-        scan_seal_changed: false,
+        scan_seal_settle: ScanSealSettle::default(),
         semantic_staged: false,
         seated_summary: None,
         second_signal: Some(request.second_signal),
@@ -3460,6 +3457,151 @@ pub(crate) const SCAN_SEAL_STABLE_PEEKS: u32 = 8;
 /// set degrades to seating anyway instead of never seating.
 pub(crate) const SCAN_SEAL_MAX_SETTLE_PASSES: u32 = 40;
 
+/// Deferred scan seal settle, per provider (owner 2026-12-05): the seal
+/// seats once ANY complete provider has stayed in the scan mint for
+/// `SCAN_SEAL_STABLE_PEEKS` consecutive peeks, over the whole current
+/// mint (so an application provider that arrived during the wait, the
+/// DEMO-4 shape, is still included). Unrelated providers that come and
+/// go on a busy host (short-lived tools, test fixtures) never reset a
+/// provider that stayed: before this rule every arrival or departure
+/// anywhere restarted one whole-set run, so a desktop with steady churn
+/// never seated within a 3-minute run. The whole-set run is kept as a
+/// floor (an unchanged set, even an empty one, still seats exactly as
+/// before), and the bounded horizon still seats a set that never holds.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub(crate) struct ScanSealSettle {
+    /// Consecutive peeks each provider of the last peek has been present.
+    streaks: std::collections::BTreeMap<ScanSealProvider, u32>,
+    /// The last peeked set (`None` until the first successful peek); a
+    /// failed peek keeps it, so a change across the failure still counts.
+    last: Option<BTreeSet<ScanSealProvider>>,
+    /// Consecutive identical peeks of the whole set (the floor rule).
+    same_runs: u32,
+    /// Passes the gate held the start back.
+    waited: u32,
+    /// The set changed at least once (the settle gap names the wait only
+    /// when it did).
+    changed: bool,
+}
+
+/// A provider's identity across scan mints (see [`stable_peek_identities`]).
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum ScanSealProvider {
+    /// The provider's pin and whole-file digest.
+    Content(crate::discovery::identity::PinnedContentKey),
+    /// A scripted stand-in for the seal twins.
+    #[cfg(test)]
+    Scripted(crate::discovery::identity::PinnedObjectId),
+}
+
+/// One settle decision.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SettleStep {
+    /// Attempt the start now: a provider stayed, the whole set held,
+    /// the horizon passed, or the peek failed (the start then discloses
+    /// its own refusal).
+    Start,
+    /// Hold the start back this pass.
+    Wait(SettleProgress),
+}
+
+/// What the waiting operator line reports.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct SettleProgress {
+    /// The longest consecutive presence of any provider, in peeks.
+    pub(crate) longest: u32,
+    /// Providers that arrived since the previous peek.
+    pub(crate) arrived: usize,
+    /// Providers that left since the previous peek.
+    pub(crate) departed: usize,
+}
+
+impl ScanSealSettle {
+    /// Feed one peek (`None` = the mint failed) and decide.
+    pub(crate) fn observe(&mut self, peek: Option<BTreeSet<ScanSealProvider>>) -> SettleStep {
+        let Some(set) = peek else {
+            self.streaks.clear();
+            self.same_runs = 0;
+            return SettleStep::Start;
+        };
+        let (arrived, departed) = match &self.last {
+            Some(last) => (set.difference(last).count(), last.difference(&set).count()),
+            None => (0, 0),
+        };
+        if self.last.is_some() && arrived + departed > 0 {
+            self.changed = true;
+        }
+        if self.last.as_ref() == Some(&set) {
+            self.same_runs += 1;
+        } else {
+            self.same_runs = 1;
+        }
+        self.streaks.retain(|id, _| set.contains(id));
+        for id in &set {
+            *self.streaks.entry(id.clone()).or_insert(0) += 1;
+        }
+        self.last = Some(set);
+        let longest = self.longest();
+        // The horizon counts this pass: seat instead of waiting past it.
+        if longest >= SCAN_SEAL_STABLE_PEEKS
+            || self.same_runs >= SCAN_SEAL_STABLE_PEEKS
+            || self.waited + 1 >= SCAN_SEAL_MAX_SETTLE_PASSES
+        {
+            return SettleStep::Start;
+        }
+        self.waited += 1;
+        SettleStep::Wait(SettleProgress {
+            longest,
+            arrived,
+            departed,
+        })
+    }
+
+    /// The longest consecutive presence of any provider still minted.
+    pub(crate) fn longest(&self) -> u32 {
+        self.streaks.values().copied().max().unwrap_or(0)
+    }
+
+    /// A peek has succeeded at least once.
+    pub(crate) fn peeked(&self) -> bool {
+        self.last.is_some()
+    }
+
+    /// Test priming: `runs` identical peeks of `set` already observed.
+    #[cfg(test)]
+    pub(crate) fn primed(
+        set: BTreeSet<crate::discovery::identity::PinnedObjectId>,
+        runs: u32,
+    ) -> Self {
+        let set: BTreeSet<_> = set.into_iter().map(ScanSealProvider::Scripted).collect();
+        let mut settle = Self::default();
+        for _ in 0..runs {
+            let _ = settle.observe(Some(set.clone()));
+        }
+        settle
+    }
+}
+
+/// The terminal reason when providers were minted but none stayed long
+/// enough. The presenter shows the first `;` segment, so the plain
+/// cause and the next step share it.
+pub(crate) fn unseated_scan_seal_reason(passes: u64, longest: u32) -> String {
+    format!(
+        "no provider stayed loaded for {SCAN_SEAL_STABLE_PEEKS} consecutive scans \
+         ({passes} scans ran, longest {longest}), next: rerun with a longer --duration or \
+         pass --manifest <manifest.json> for per-key rows; broad inventory continues with \
+         S1 mechanisms and API results"
+    )
+}
+
+/// The waiting operator line (stderr, one per held pass).
+fn scan_seal_waiting_line(progress: SettleProgress) -> String {
+    format!(
+        "p11scope: key tracking: waiting for stable scans {}/{} (providers changing: +{} -{})",
+        progress.longest, SCAN_SEAL_STABLE_PEEKS, progress.arrived, progress.departed
+    )
+}
+
 struct ClassicDriver<'a> {
     coordinator: &'a mut InventoryCoordinator<OsProcessSource>,
     inventory_scope: Option<InventoryScope>,
@@ -3493,14 +3635,8 @@ struct ClassicDriver<'a> {
     /// a scan-derived subset mints (then this clears). Never set
     /// when a manifest was given.
     scan_seal_pending: bool,
-    /// Deferred scan seal settle: the last peeked complete-provider
-    /// set (`None` until the first successful peek), its consecutive
-    /// run, the waiting passes so far, and whether the set ever
-    /// changed (the settle gap names the wait only when it did).
-    scan_seal_last_sets: Option<BTreeSet<crate::discovery::identity::PinnedObjectId>>,
-    scan_seal_stable_runs: u32,
-    scan_seal_waited: u32,
-    scan_seal_changed: bool,
+    /// Deferred scan seal settle, per provider (see [`ScanSealSettle`]).
+    scan_seal_settle: ScanSealSettle,
     /// A lane batch is already staged ahead of the next commit: at most
     /// one ordinary collection quantum is owned at a time, so later
     /// ticks in the same pass stay quiet instead of backpressuring.
@@ -3648,10 +3784,7 @@ pub(crate) fn classic_semantic_ticks_for_test(
         display: None,
         semantic: Some(lane),
         scan_seal_pending: false,
-        scan_seal_last_sets: None,
-        scan_seal_stable_runs: 0,
-        scan_seal_waited: 0,
-        scan_seal_changed: false,
+        scan_seal_settle: ScanSealSettle::default(),
         semantic_staged: false,
         seated_summary: None,
         second_signal: None,
@@ -3724,10 +3857,7 @@ pub(crate) fn classic_semantic_pass_for_test(
         display: None,
         semantic: Some(lane),
         scan_seal_pending: false,
-        scan_seal_last_sets: None,
-        scan_seal_stable_runs: 0,
-        scan_seal_waited: 0,
-        scan_seal_changed: false,
+        scan_seal_settle: ScanSealSettle::default(),
         semantic_staged: false,
         seated_summary: None,
         second_signal: None,
@@ -3913,10 +4043,7 @@ pub(crate) fn classic_semantic_stop_for_test(
         display: None,
         semantic: Some(lane),
         scan_seal_pending: false,
-        scan_seal_last_sets: None,
-        scan_seal_stable_runs: 0,
-        scan_seal_waited: 0,
-        scan_seal_changed: false,
+        scan_seal_settle: ScanSealSettle::default(),
         semantic_staged: false,
         seated_summary: None,
         second_signal: None,
@@ -4015,10 +4142,7 @@ pub(crate) fn classic_promotion_full_loop_for_test(
         display: Some(display),
         semantic: None,
         scan_seal_pending: false,
-        scan_seal_last_sets: None,
-        scan_seal_stable_runs: 0,
-        scan_seal_waited: 0,
-        scan_seal_changed: false,
+        scan_seal_settle: ScanSealSettle::default(),
         semantic_staged: false,
         seated_summary: None,
         second_signal: None,
@@ -4591,37 +4715,23 @@ impl ClassicDriver<'_> {
         }
     }
 
-    /// Settle gate: peek the current scan mint and seat only once the
-    /// complete-provider set holds still (`SCAN_SEAL_STABLE_PEEKS`
-    /// consecutive identical peeks) or the bounded horizon passes
-    /// (`SCAN_SEAL_MAX_SETTLE_PASSES` waiting passes). A failed peek
-    /// resets the run and falls through to the ordinary start below,
-    /// which discloses its refusals exactly as before; it keeps the
-    /// last set, so a change across the failure still discloses the
-    /// settle the seal outlasted.
+    /// Settle gate: peek the current scan mint and seat once a provider
+    /// stayed (see [`ScanSealSettle`]); while held, print the waiting
+    /// line. A failed peek resets the runs and falls through to the
+    /// ordinary start below, which discloses its refusals exactly as
+    /// before; it keeps the last set, so a change across the failure
+    /// still discloses the settle the seal outlasted.
     fn settle_scan_seal(&mut self) -> bool {
-        let Some(sets) = scan_seal_peek_sets(self.coordinator) else {
-            self.scan_seal_stable_runs = 0;
-            return true;
-        };
-        if self.scan_seal_last_sets.as_ref() == Some(&sets) {
-            self.scan_seal_stable_runs += 1;
-        } else {
-            if self.scan_seal_last_sets.is_some() {
-                self.scan_seal_changed = true;
-            }
-            self.scan_seal_last_sets = Some(sets);
-            self.scan_seal_stable_runs = 1;
-        }
-        // The cap counts this pass: seat instead of waiting past the
-        // horizon. The waited count below names deferrals only.
-        if self.scan_seal_stable_runs >= SCAN_SEAL_STABLE_PEEKS
-            || self.scan_seal_waited + 1 >= SCAN_SEAL_MAX_SETTLE_PASSES
+        match self
+            .scan_seal_settle
+            .observe(scan_seal_peek_sets(self.coordinator))
         {
-            return true;
+            SettleStep::Start => true,
+            SettleStep::Wait(progress) => {
+                inventory_diagnostic(&scan_seal_waiting_line(progress));
+                false
+            }
         }
-        self.scan_seal_waited += 1;
-        false
     }
 
     /// Terminal disclosure for a scan seal that never seated:
@@ -4651,23 +4761,15 @@ impl ClassicDriver<'_> {
         // whole run (too few passes, or a set that never held still).
         // Every scope attempts the seal now, so `--cgroup` reads this
         // arm (or the empty-discovery one) like the rest.
-        let reason = if self.scan_seal_last_sets.is_some() {
-            format!(
-                "the scan seal never seated: {} passes ran, {} stable passes over one provider \
-                 set needed; rerun with a longer --duration, a narrower scope (--pid or \
-                 --module), or --manifest <manifest.json> for per-key rows; broad inventory \
-                 continues with S1 mechanisms and API results",
-                passes, SCAN_SEAL_STABLE_PEEKS
-            )
+        let reason = if self.scan_seal_settle.peeked() {
+            unseated_scan_seal_reason(passes, self.scan_seal_settle.longest())
         // No peek ever succeeded: every mint was silent, so no table
         // was discovered to seat (or no pass ran at all).
         } else {
             format!(
-                "the scan seal never seated: no provider table discovered within {} passes; \
-                 rerun with a longer --duration, a narrower scope (--pid or --module), or \
-                 --manifest <manifest.json> for per-key rows; broad inventory continues \
-                 with S1 mechanisms and API results",
-                passes
+                "no provider table was discovered in {passes} scans, next: rerun with a \
+                 longer --duration or pass --manifest <manifest.json> for per-key rows; \
+                 broad inventory continues with S1 mechanisms and API results"
             )
         };
         self.coordinator
@@ -4682,14 +4784,14 @@ impl ClassicDriver<'_> {
     /// Name a settle that outlasted a set change: confirming an
     /// unchanged set is not news.
     fn disclose_scan_seal_settle(&mut self) {
-        if !self.scan_seal_changed {
+        if !self.scan_seal_settle.changed {
             return;
         }
         self.coordinator.note_scope_gap(
             "scan seal settled".into(),
             format!(
                 "the scan seal waited {} passes for the provider set to settle",
-                self.scan_seal_waited
+                self.scan_seal_settle.waited
             ),
         );
     }
@@ -7610,15 +7712,34 @@ fn fallback_shell(
 /// production mint, so twins that never peek behave exactly as before.
 fn scan_seal_peek_sets(
     coordinator: &mut InventoryCoordinator<OsProcessSource>,
-) -> Option<BTreeSet<crate::discovery::identity::PinnedObjectId>> {
+) -> Option<BTreeSet<ScanSealProvider>> {
     #[cfg(test)]
     if let Some(scripted) = seal_startup_test::take_peek() {
-        return scripted;
+        return scripted.map(|ids| ids.into_iter().map(ScanSealProvider::Scripted).collect());
     }
     coordinator
         .prepare_scan_semantic_subset()
         .subset
-        .map(|subset| subset.required().keys().copied().collect())
+        .map(|subset| {
+            stable_peek_identities(subset.required().keys().copied(), |id| {
+                subset.pins().content_key(id).map(ScanSealProvider::Content)
+            })
+        })
+}
+
+/// The settle's provider identities for one mint: each required object's
+/// pin and whole-file digest. A mint's `PinnedObjectId`s are positions in
+/// that mint's own pin store, so they shift between mints whenever any
+/// other object is pinned first (live on lu26, 2026-12-05: three unchanged
+/// providers peeked as [2,4,5], [0,5,6], [2,7,8], ... on successive scans);
+/// comparing them made an unchanged provider set look different on every
+/// scan. An object without a digest has no stable identity and is left
+/// out (the custody seal refuses such an object anyway).
+fn stable_peek_identities<K: Ord>(
+    ids: impl Iterator<Item = crate::discovery::identity::PinnedObjectId>,
+    key_of: impl Fn(crate::discovery::identity::PinnedObjectId) -> Option<K>,
+) -> BTreeSet<K> {
+    ids.filter_map(key_of).collect()
 }
 
 /// The subset-mint boundary of the lane startup: the coordinator's
@@ -10709,10 +10830,7 @@ fn run_dashboard(
         semantic,
         seal_scope: engine_scope,
         scan_seal_pending: false,
-        scan_seal_last_sets: None,
-        scan_seal_stable_runs: 0,
-        scan_seal_waited: 0,
-        scan_seal_changed: false,
+        scan_seal_settle: ScanSealSettle::default(),
         semantic_staged: false,
         seated_summary: None,
         second_signal: Some(second_signal),
@@ -20004,10 +20122,7 @@ mod tests {
                 display: None,
                 semantic: Some(scene.lane),
                 scan_seal_pending: false,
-                scan_seal_last_sets: None,
-                scan_seal_stable_runs: 0,
-                scan_seal_waited: 0,
-                scan_seal_changed: false,
+                scan_seal_settle: ScanSealSettle::default(),
                 semantic_staged: false,
                 seated_summary: None,
                 second_signal: None,
@@ -20107,10 +20222,7 @@ mod tests {
                 display: None,
                 semantic: Some(scene.lane),
                 scan_seal_pending: false,
-                scan_seal_last_sets: None,
-                scan_seal_stable_runs: 0,
-                scan_seal_waited: 0,
-                scan_seal_changed: false,
+                scan_seal_settle: ScanSealSettle::default(),
                 semantic_staged: false,
                 seated_summary: None,
                 second_signal: None,
@@ -20188,10 +20300,7 @@ mod tests {
                 display: None,
                 semantic: Some(scene.lane),
                 scan_seal_pending: false,
-                scan_seal_last_sets: None,
-                scan_seal_stable_runs: 0,
-                scan_seal_waited: 0,
-                scan_seal_changed: false,
+                scan_seal_settle: ScanSealSettle::default(),
                 semantic_staged: false,
                 seated_summary: None,
                 second_signal: None,
@@ -20324,10 +20433,7 @@ mod tests {
                 display: None,
                 semantic: Some(scene.lane),
                 scan_seal_pending: false,
-                scan_seal_last_sets: None,
-                scan_seal_stable_runs: 0,
-                scan_seal_waited: 0,
-                scan_seal_changed: false,
+                scan_seal_settle: ScanSealSettle::default(),
                 semantic_staged: false,
                 seated_summary: None,
                 second_signal: None,
@@ -20457,10 +20563,7 @@ mod tests {
                 display: None,
                 semantic: Some(scene.lane),
                 scan_seal_pending: false,
-                scan_seal_last_sets: None,
-                scan_seal_stable_runs: 0,
-                scan_seal_waited: 0,
-                scan_seal_changed: false,
+                scan_seal_settle: ScanSealSettle::default(),
                 semantic_staged: false,
                 seated_summary: None,
                 second_signal: None,
@@ -20622,10 +20725,7 @@ mod tests {
                 display: None,
                 semantic: Some(scene.lane),
                 scan_seal_pending: false,
-                scan_seal_last_sets: None,
-                scan_seal_stable_runs: 0,
-                scan_seal_waited: 0,
-                scan_seal_changed: false,
+                scan_seal_settle: ScanSealSettle::default(),
                 semantic_staged: true,
                 seated_summary: None,
                 second_signal: None,
@@ -20722,10 +20822,7 @@ mod tests {
                 display: None,
                 semantic: Some(scene.lane),
                 scan_seal_pending: false,
-                scan_seal_last_sets: None,
-                scan_seal_stable_runs: 0,
-                scan_seal_waited: 0,
-                scan_seal_changed: false,
+                scan_seal_settle: ScanSealSettle::default(),
                 semantic_staged: false,
                 seated_summary: None,
                 second_signal: None,
@@ -27278,10 +27375,7 @@ mod promotion_driver_tests {
             display: Some(display),
             semantic: None,
             scan_seal_pending: false,
-            scan_seal_last_sets: None,
-            scan_seal_stable_runs: 0,
-            scan_seal_waited: 0,
-            scan_seal_changed: false,
+            scan_seal_settle: ScanSealSettle::default(),
             semantic_staged: false,
             seated_summary: None,
             second_signal: None,
@@ -34456,10 +34550,7 @@ mod promotion_driver_tests {
             display: None,
             semantic: None,
             scan_seal_pending: false,
-            scan_seal_last_sets: None,
-            scan_seal_stable_runs: 0,
-            scan_seal_waited: 0,
-            scan_seal_changed: false,
+            scan_seal_settle: ScanSealSettle::default(),
             semantic_staged: false,
             seated_summary: None,
             second_signal: None,
@@ -34613,10 +34704,13 @@ mod seal_readiness_tests {
         let scope = InspectScope::Pid(std::process::id());
         let one: BTreeSet<PinnedObjectId> = BTreeSet::from([PinnedObjectId(0)]);
         let two: BTreeSet<PinnedObjectId> = BTreeSet::from([PinnedObjectId(0), PinnedObjectId(1)]);
+        // Per provider (owner 2026-12-05): provider 0 stays for the 8
+        // peeks, and the seat takes the whole current mint, newcomer
+        // included (the start mints after the settle).
         let mut peeks = vec![Some(one)];
         peeks.extend(std::iter::repeat_n(
             Some(two),
-            super::SCAN_SEAL_STABLE_PEEKS as usize,
+            super::SCAN_SEAL_STABLE_PEEKS as usize - 1,
         ));
         let attempts = peeks.len();
         seal_startup_test::with_peek(
@@ -34634,7 +34728,7 @@ mod seal_readiness_tests {
         );
         assert!(
             driver.semantic.as_ref().is_some_and(|lane| lane.is_live()),
-            "the stable grown set seats"
+            "the stayed provider seats over the grown set"
         );
         assert!(!driver.scan_seal_pending, "a seated lane clears the flag");
         assert_eq!(
@@ -34653,17 +34747,19 @@ mod seal_readiness_tests {
             1,
             "the grown set discloses its settle: {settled:?}"
         );
-        assert!(
-            settled[0].1.contains("waited 8 passes"),
-            "the settle names its wait: {:?}",
-            settled[0].1
+        assert_eq!(
+            settled[0].1, "the scan seal waited 7 passes for the provider set to settle",
+            "the settle names its wait"
         );
     }
 
-    /// A set change restarts the stability run: seven identical peeks
-    /// then a newcomer must not seat on the eighth attempt.
+    /// Per provider (owner 2026-12-05): a newcomer does not restart the
+    /// run of a provider that stayed. Seven peeks of provider 0, then a
+    /// newcomer beside it: provider 0 has stayed eight peeks, so the
+    /// eighth attempt seats (over the grown mint). Before, any newcomer
+    /// restarted one whole-set run and a churning desktop never seated.
     #[test]
-    fn deferred_scan_seal_newcomer_restarts_stability_run() {
+    fn deferred_scan_seal_newcomer_does_not_restart_a_stayed_provider() {
         use super::promotion_driver_tests::{driver_with_display, headless_display};
         use crate::discovery::identity::PinnedObjectId;
         use std::collections::BTreeSet;
@@ -34676,10 +34772,7 @@ mod seal_readiness_tests {
         let one: BTreeSet<PinnedObjectId> = BTreeSet::from([PinnedObjectId(0)]);
         let two: BTreeSet<PinnedObjectId> = BTreeSet::from([PinnedObjectId(0), PinnedObjectId(1)]);
         let mut peeks = vec![Some(one); super::SCAN_SEAL_STABLE_PEEKS as usize - 1];
-        peeks.extend(std::iter::repeat_n(
-            Some(two),
-            super::SCAN_SEAL_STABLE_PEEKS as usize,
-        ));
+        peeks.push(Some(two));
         let attempts = peeks.len();
         seal_startup_test::with_peek(
             peeks,
@@ -34696,14 +34789,199 @@ mod seal_readiness_tests {
         );
         assert!(
             driver.semantic.as_ref().is_some_and(|lane| lane.is_live()),
-            "the re-stabilized set seats"
+            "the stayed provider seats on the eighth peek"
         );
         assert!(!driver.scan_seal_pending, "a seated lane clears the flag");
         let settled = gaps_for_subject(&mut *driver.coordinator, "scan seal settled");
         assert_eq!(
             settled.len(),
             1,
-            "the re-stabilized set discloses its settle: {settled:?}"
+            "the grown set discloses its settle: {settled:?}"
+        );
+    }
+
+    /// The owner's busy desktop (2026-12-05): Firefox's provider stays
+    /// while unrelated providers (test fixtures, short tools) arrive and
+    /// leave on every scan. The stayed provider seats on the eighth peek
+    /// although the whole set never held still once.
+    #[test]
+    fn deferred_scan_seal_stayed_provider_seats_through_unrelated_churn() {
+        use super::promotion_driver_tests::{driver_with_display, headless_display};
+        use crate::discovery::identity::PinnedObjectId;
+        use std::collections::BTreeSet;
+        take_sealed_for_test();
+        let mut coordinator = coordinator();
+        let headless = headless_display();
+        let mut driver = driver_with_display(&mut coordinator, headless.display);
+        driver.scan_seal_pending = true;
+        let scope = InspectScope::Pid(std::process::id());
+        let peeks: Vec<_> = (0..super::SCAN_SEAL_STABLE_PEEKS)
+            .map(|n| Some(BTreeSet::from([PinnedObjectId(0), PinnedObjectId(100 + n)])))
+            .collect();
+        let attempts = peeks.len();
+        seal_startup_test::with_peek(
+            peeks,
+            vec![some_preparation(), some_preparation()],
+            Some(Ok(joint_lane(WindDownIo::completing(), false))),
+            || {
+                for n in 1..attempts {
+                    driver.attempt_deferred_scan_seal(Scope::from(scope));
+                    assert!(driver.semantic.is_none(), "attempt {n} still settles");
+                }
+                driver.attempt_deferred_scan_seal(Scope::from(scope));
+            },
+        );
+        assert!(
+            driver.semantic.as_ref().is_some_and(|lane| lane.is_live()),
+            "the stayed provider seats through unrelated churn"
+        );
+        assert!(!driver.scan_seal_pending, "a seated lane clears the flag");
+        assert_eq!(
+            take_sealed_for_test(),
+            vec![SEAL_LINE_KEY_OPERATIONS.to_string()],
+            "the seating notes the seal line once"
+        );
+    }
+
+    /// Twin: churn alone (no provider stays for eight peeks) keeps the
+    /// seal held, and the terminal reason names the longest stay.
+    #[test]
+    fn deferred_scan_seal_churn_without_a_stayed_provider_holds() {
+        use super::promotion_driver_tests::{driver_with_display, headless_display};
+        use crate::discovery::identity::PinnedObjectId;
+        use std::collections::BTreeSet;
+        take_sealed_for_test();
+        let mut coordinator = coordinator();
+        let headless = headless_display();
+        let mut driver = driver_with_display(&mut coordinator, headless.display);
+        driver.scan_seal_pending = true;
+        let scope = InspectScope::Pid(std::process::id());
+        // Each provider stays two peeks, then leaves.
+        let peeks: Vec<_> = (0..super::SCAN_SEAL_STABLE_PEEKS * 2)
+            .map(|n| {
+                Some(BTreeSet::from([
+                    PinnedObjectId(n / 2),
+                    PinnedObjectId(1000 + (n + 1) / 2),
+                ]))
+            })
+            .collect();
+        let attempts = peeks.len();
+        seal_startup_test::with_peek(peeks, Vec::new(), None, || {
+            for _ in 0..attempts {
+                driver.attempt_deferred_scan_seal(Scope::from(scope));
+            }
+        });
+        assert!(
+            driver.semantic.is_none(),
+            "no provider stayed, nothing seats"
+        );
+        assert!(driver.scan_seal_pending, "the seal stays pending");
+        let passes = driver.coordinator.passes();
+        assert!(driver.disclose_unseated_scan_seal());
+        let gaps = gaps_for_subject(&mut *driver.coordinator, "key operations unavailable");
+        assert_eq!(gaps.len(), 1, "exactly one terminal gap: {gaps:?}");
+        assert_eq!(gaps[0].1, super::unseated_scan_seal_reason(passes, 2));
+    }
+
+    /// The pure per-provider settle, step by step, with exact typed
+    /// progress: arrivals and departures of other providers never reset
+    /// a stayed provider; a departure of the stayed provider does.
+    #[test]
+    fn scan_seal_settle_steps_are_exact_per_provider() {
+        use super::{ScanSealSettle, SettleProgress, SettleStep};
+        use crate::discovery::identity::PinnedObjectId;
+        use std::collections::BTreeSet;
+        let set = |ids: &[u32]| {
+            Some(
+                ids.iter()
+                    .map(|id| super::ScanSealProvider::Scripted(PinnedObjectId(*id)))
+                    .collect::<BTreeSet<_>>(),
+            )
+        };
+        let wait = |longest, arrived, departed| {
+            SettleStep::Wait(SettleProgress {
+                longest,
+                arrived,
+                departed,
+            })
+        };
+        let mut settle = ScanSealSettle::default();
+        assert_eq!(settle.observe(set(&[0])), wait(1, 0, 0));
+        assert_eq!(settle.observe(set(&[0, 7])), wait(2, 1, 0));
+        assert_eq!(settle.observe(set(&[0, 8])), wait(3, 1, 1));
+        assert_eq!(settle.observe(set(&[0])), wait(4, 0, 1));
+        // The stayed provider leaves: the run restarts from the newcomer.
+        assert_eq!(settle.observe(set(&[9])), wait(1, 1, 1));
+        for longest in 2..super::SCAN_SEAL_STABLE_PEEKS {
+            assert_eq!(settle.observe(set(&[9, 100 + longest])), {
+                let departed = usize::from(longest > 2);
+                wait(longest, 1, departed)
+            });
+        }
+        assert_eq!(settle.observe(set(&[9])), SettleStep::Start);
+        assert_eq!(settle.longest(), super::SCAN_SEAL_STABLE_PEEKS);
+
+        // Floor: an unchanged empty set still seats exactly as before.
+        let mut empty = ScanSealSettle::default();
+        for _ in 1..super::SCAN_SEAL_STABLE_PEEKS {
+            assert_eq!(empty.observe(set(&[])), wait(0, 0, 0));
+        }
+        assert_eq!(empty.observe(set(&[])), SettleStep::Start);
+
+        // A failed peek falls through and resets every run.
+        let mut failed = ScanSealSettle::primed(BTreeSet::from([PinnedObjectId(0)]), 5);
+        assert_eq!(failed.observe(None), SettleStep::Start);
+        assert_eq!(failed.longest(), 0);
+        assert_eq!(failed.observe(set(&[0])), wait(1, 0, 0));
+        assert!(failed.peeked());
+    }
+
+    /// The live lu26 shape: the same three providers re-minted under
+    /// shifting mint-local ids must read as one unchanged set; an id
+    /// without a stable identity is left out.
+    #[test]
+    fn stable_peek_identities_ignore_shifting_mint_ids() {
+        use crate::discovery::identity::PinnedObjectId;
+        let scans: [&[(u32, &str)]; 3] = [
+            &[(2, "softokn"), (4, "opensc"), (5, "softhsm")],
+            &[(0, "softokn"), (5, "opensc"), (6, "softhsm")],
+            &[(2, "softokn"), (7, "opensc"), (8, "softhsm"), (9, "")],
+        ];
+        let peeks: Vec<_> = scans
+            .iter()
+            .map(|scan| {
+                super::stable_peek_identities(
+                    scan.iter().map(|(id, _)| PinnedObjectId(*id)),
+                    |id| {
+                        scan.iter()
+                            .find(|(at, _)| PinnedObjectId(*at) == id)
+                            .and_then(|(_, name)| (!name.is_empty()).then(|| (*name).to_string()))
+                    },
+                )
+            })
+            .collect();
+        let want: std::collections::BTreeSet<String> = ["opensc", "softhsm", "softokn"]
+            .into_iter()
+            .map(String::from)
+            .collect();
+        assert!(peeks.iter().all(|peek| *peek == want), "{peeks:?}");
+    }
+
+    #[test]
+    fn scan_seal_waiting_and_unseated_texts_are_exact() {
+        assert_eq!(
+            super::scan_seal_waiting_line(super::SettleProgress {
+                longest: 3,
+                arrived: 2,
+                departed: 1,
+            }),
+            "p11scope: key tracking: waiting for stable scans 3/8 (providers changing: +2 -1)"
+        );
+        assert_eq!(
+            super::unseated_scan_seal_reason(16, 5),
+            "no provider stayed loaded for 8 consecutive scans (16 scans ran, longest 5), next: \
+             rerun with a longer --duration or pass --manifest <manifest.json> for per-key \
+             rows; broad inventory continues with S1 mechanisms and API results"
         );
     }
 
@@ -34927,6 +35205,7 @@ mod seal_readiness_tests {
         });
         assert!(driver.semantic.is_none(), "short of stable, nothing seats");
         assert!(driver.scan_seal_pending, "the seal stays pending");
+        let passes = driver.coordinator.passes();
         assert!(
             driver.disclose_unseated_scan_seal(),
             "the terminal run discloses the unseated seal"
@@ -34937,14 +35216,10 @@ mod seal_readiness_tests {
         );
         let gaps = gaps_for_subject(&mut *driver.coordinator, "key operations unavailable");
         assert_eq!(gaps.len(), 1, "exactly one terminal gap: {gaps:?}");
-        assert!(
-            gaps[0].1.contains("never seated")
-                && gaps[0].1.contains(&format!(
-                    "{} stable passes over one provider set",
-                    super::SCAN_SEAL_STABLE_PEEKS
-                )),
-            "the gap names the settle the run missed: {:?}",
-            gaps[0].1
+        assert_eq!(
+            gaps[0].1,
+            super::unseated_scan_seal_reason(passes, super::SCAN_SEAL_STABLE_PEEKS - 1),
+            "the gap names the longest stay the run reached"
         );
     }
 
@@ -35653,22 +35928,16 @@ mod seal_readiness_tests {
         let mut driver = driver_with_display(&mut coordinator, headless.display);
         driver.scan_seal_pending = true;
         driver.scope = InventoryRunScope::Cgroup;
-        driver.scan_seal_last_sets = Some(BTreeSet::from([PinnedObjectId(0)]));
+        driver.scan_seal_settle =
+            super::ScanSealSettle::primed(BTreeSet::from([PinnedObjectId(0)]), 1);
+        let passes = driver.coordinator.passes();
         assert!(
             driver.disclose_unseated_scan_seal(),
             "the terminal run discloses the unseated seal"
         );
         let gaps = gaps_for_subject(&mut *driver.coordinator, "key operations unavailable");
         assert_eq!(gaps.len(), 1, "exactly one terminal gap: {gaps:?}");
-        assert!(
-            gaps[0].1.contains("never seated")
-                && gaps[0].1.contains(&format!(
-                    "{} stable passes over one provider set",
-                    super::SCAN_SEAL_STABLE_PEEKS
-                )),
-            "the gap names the settle the run missed: {:?}",
-            gaps[0].1
-        );
+        assert_eq!(gaps[0].1, super::unseated_scan_seal_reason(passes, 1));
     }
 
     /// A seated lane discloses nothing: the seal seated, so no terminal

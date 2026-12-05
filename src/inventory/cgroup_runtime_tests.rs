@@ -53,10 +53,7 @@ impl<'a> ObservedDriver<'a> {
                 display: None,
                 semantic: None,
                 scan_seal_pending: false,
-                scan_seal_last_sets: None,
-                scan_seal_stable_runs: 0,
-                scan_seal_waited: 0,
-                scan_seal_changed: false,
+                scan_seal_settle: super::ScanSealSettle::default(),
                 semantic_staged: false,
                 seated_summary: None,
                 second_signal: None,
@@ -900,8 +897,8 @@ fn cgroup_runtime_operator_stop_drain_attempts_no_new_seal() {
     // start itself must never run past the stop.
     driver.inner.scan_seal_pending = true;
     let one: BTreeSet<PinnedObjectId> = BTreeSet::from([PinnedObjectId(0)]);
-    driver.inner.scan_seal_last_sets = Some(one.clone());
-    driver.inner.scan_seal_stable_runs = super::SCAN_SEAL_STABLE_PEEKS - 1;
+    driver.inner.scan_seal_settle =
+        super::ScanSealSettle::primed(one.clone(), super::SCAN_SEAL_STABLE_PEEKS - 1);
     let worker_source = Arc::clone(&source);
     driver.wrapper = Some(Box::new(move |job| {
         Box::new(move || {

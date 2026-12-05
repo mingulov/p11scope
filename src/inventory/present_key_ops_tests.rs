@@ -1043,6 +1043,31 @@ fn key_ops_line_names_unreadable_kernel_config_with_next_step() {
 }
 
 #[test]
+fn key_ops_line_names_a_seal_that_no_provider_stayed_for() {
+    // The owner's busy desktop: the header names the plain cause and the
+    // next step, and no longer suggests narrowing to --pid or --module.
+    let mut presentation =
+        key_ops_presentation(ObjectObservations::unavailable(7, "journal_unavailable"));
+    presentation.gaps.push(GapView {
+        caller: None,
+        module: None,
+        pid: None,
+        subject: "key operations unavailable".into(),
+        reason: crate::inventory::unseated_scan_seal_reason(16, 5),
+        budget: None,
+        repeats: 1,
+    });
+    let snapshot = render_snapshot(&presentation);
+    assert_eq!(
+        key_ops_line(&snapshot),
+        "key operations: requested, but per-key tracking did not start (no provider stayed \
+         loaded for 8 consecutive scans (16 scans ran, longest 5), next: rerun with a longer \
+         --duration or pass --manifest <manifest.json> for per-key rows)",
+        "{snapshot}"
+    );
+}
+
+#[test]
 fn key_ops_line_populated_counts_primary_once() {
     let mut observations = populated(3);
     observations.sessions.push(SessionRow {

@@ -2151,7 +2151,9 @@ fn object_producer_freeze_rejects_foreign_domain_provider_and_abi() {
     );
     assert!(matches!(
         result,
-        Err(SemanticRefusal::ProviderInstanceUnproven)
+        Err(SemanticRefusal::ProviderInstanceUnproven(
+            UnprovenSite::SealWatchedMissing
+        ))
     ));
     let sealed = seal_fixture(&fixture);
     let mut retained = sealed.retained.clone();
@@ -10809,24 +10811,30 @@ fn unavailable_admission_errors_carry_finite_site_labels() {
             "only a missing receipt defers; {expected} stays a refusal"
         );
     }
-    // Other refusals pass through bare, with no site attached.
-    for refusal in [
-        SemanticRefusal::ProviderInstanceUnproven,
-        SemanticRefusal::ProviderStorage,
+    // The remaining bare refusal passes through with no site attached.
+    let refusal = SemanticRefusal::ProviderStorage;
+    let error = AdmissionPreparationError::refused(refusal);
+    assert_eq!(error.to_string(), refusal.code());
+    assert_eq!(error.refusal(), refusal);
+    assert_eq!(error.site(), None);
+    assert!(!error.is_deferral(), "a bare refusal never defers");
+    // Wrapped sited refusals keep their sites through the wrapper.
+    for (sited, expected) in [
+        (
+            SemanticRefusal::Attachment(AttachmentSite::SealSlot),
+            "semantic_attachment_refused:seal_slot",
+        ),
+        (
+            SemanticRefusal::ProviderInstanceUnproven(UnprovenSite::SealWatchedMissing),
+            "provider_instance_unproven:seal_watched_missing",
+        ),
     ] {
-        let error = AdmissionPreparationError::refused(refusal);
-        assert_eq!(error.to_string(), refusal.code());
-        assert_eq!(error.refusal(), refusal);
+        let error = AdmissionPreparationError::refused(sited);
+        assert_eq!(error.to_string(), expected);
+        assert_eq!(error.refusal(), sited);
         assert_eq!(error.site(), None);
         assert!(!error.is_deferral(), "a bare refusal never defers");
     }
-    // A wrapped attachment refusal keeps its site through the wrapper.
-    let sited = SemanticRefusal::Attachment(AttachmentSite::SealSlot);
-    let error = AdmissionPreparationError::refused(sited);
-    assert_eq!(error.to_string(), "semantic_attachment_refused:seal_slot");
-    assert_eq!(error.refusal(), sited);
-    assert_eq!(error.site(), None);
-    assert!(!error.is_deferral(), "a bare refusal never defers");
     // A bare Unavailable (no site) is not a deferral either.
     assert!(!AdmissionPreparationError::refused(SemanticRefusal::Unavailable).is_deferral());
 }
@@ -11063,6 +11071,7 @@ fn stop_merge_carries_take_refresh_shed() {
 // reasons and verbose text. One killing test per site below.
 
 use crate::inventory_semantics::AttachmentSite;
+use crate::inventory_semantics::UnprovenSite;
 
 /// The full site vocabulary renders exactly, and the base code is unchanged.
 #[test]
@@ -11594,5 +11603,174 @@ fn attachment_site_session_gated_checks_pin_their_sites() {
     assert!(
         retaining.contains("AttachmentSite::SelectedRetaining"),
         "the retaining failure names its site: {retaining}"
+    );
+}
+
+// ==== Typed instance-proof sites (v074) ====
+// Every `SemanticRefusal::ProviderInstanceUnproven` producer names its exact
+// site, rendered as `provider_instance_unproven:<site>`. One killing test
+// per site below.
+
+/// The full unproven vocabulary renders exactly, base code unchanged.
+#[test]
+fn unproven_site_labels_are_finite_and_stable() {
+    use crate::inventory_semantics::UnprovenSite::*;
+    let table = [
+        (SealPinsChanged, "seal_pins_changed"),
+        (SealWatchedMissing, "seal_watched_missing"),
+        (SealTargetMismatch, "seal_target_mismatch"),
+        (AdmissionValidation, "admission_validation"),
+        (AdmissionSubject, "admission_subject"),
+        (AdmissionNoModule, "admission_no_module"),
+    ];
+    assert_eq!(table.len(), 6, "the vocabulary holds still");
+    for (site, label) in table {
+        assert_eq!(site.label(), label);
+        assert_eq!(
+            SemanticRefusal::ProviderInstanceUnproven(site).to_string(),
+            format!("provider_instance_unproven:{label}"),
+            "the gap reason carries the site"
+        );
+        assert_eq!(
+            SemanticRefusal::ProviderInstanceUnproven(site).code(),
+            "provider_instance_unproven",
+            "the base code is unchanged"
+        );
+    }
+}
+
+/// Stale subset pins refuse the seal at their site.
+#[test]
+fn unproven_site_seal_pins_changed_names_the_site() {
+    let fixture = ProviderFixture::new();
+    let subset = fixture.subset();
+    let (retained, sides) = fixture.inputs(&subset);
+    let domain = crate::attach::capture::NativeDomainId::mint();
+    // Non-vacuity: the same subset seals with fresh pins.
+    let sealed = seal_attached_subset_with(
+        fixture.subset(),
+        domain,
+        CapturePolicy::Allowlisted,
+        Ok(crate::kinds::DESCRIPTORS.to_vec()),
+        &retained,
+        &sides,
+        |id| fixture.watched(id),
+    );
+    assert!(sealed.is_ok(), "the twin seals: {sealed:?}");
+    // A real on-disk change after pinning: the gate re-judges current
+    // pins on every call, so only changed bytes (never a latch) refuse.
+    {
+        use std::io::Write as _;
+        let mut file = std::fs::OpenOptions::new()
+            .append(true)
+            .open(&fixture.manifest.module_path)
+            .unwrap();
+        file.write_all(b"x").unwrap();
+        file.sync_all().unwrap();
+    }
+    let refused = seal_attached_subset_with(
+        subset,
+        domain,
+        CapturePolicy::Allowlisted,
+        Ok(crate::kinds::DESCRIPTORS.to_vec()),
+        &retained,
+        &sides,
+        |id| fixture.watched(id),
+    );
+    assert!(
+        matches!(
+            refused,
+            Err(SemanticRefusal::ProviderInstanceUnproven(
+                UnprovenSite::SealPinsChanged
+            ))
+        ),
+        "stale subset pins name their site: {refused:?}"
+    );
+}
+
+/// A required object without a watched file refuses at its site.
+#[test]
+fn unproven_site_seal_watched_missing_names_the_site() {
+    let fixture = ProviderFixture::new();
+    let sealed = seal_fixture(&fixture);
+    assert_eq!(
+        sealed.receipt.validate_with(
+            sealed.domain,
+            CapturePolicy::Allowlisted,
+            Ok(crate::kinds::DESCRIPTORS.to_vec()),
+            &sealed.retained,
+            &sealed.sides,
+            |_| None,
+            &BTreeSet::new(),
+        ),
+        Err(SemanticRefusal::ProviderInstanceUnproven(
+            UnprovenSite::SealWatchedMissing
+        )),
+        "a missing watched file names its site"
+    );
+}
+
+/// A watched target from another file refuses at its site.
+#[test]
+fn unproven_site_seal_target_mismatch_names_the_site() {
+    let fixture = ProviderFixture::new();
+    let sealed = seal_fixture(&fixture);
+    // A second fixture pins a different file (different pin); its
+    // watched target cannot prove this subset's provider.
+    let other = ProviderFixture::new();
+    let other_object = other.pins.pinned().next().unwrap().id;
+    assert_eq!(
+        sealed.receipt.validate_with(
+            sealed.domain,
+            CapturePolicy::Allowlisted,
+            Ok(crate::kinds::DESCRIPTORS.to_vec()),
+            &sealed.retained,
+            &sealed.sides,
+            |_| other.watched(other_object),
+            &BTreeSet::new(),
+        ),
+        Err(SemanticRefusal::ProviderInstanceUnproven(
+            UnprovenSite::SealTargetMismatch
+        )),
+        "a foreign watched target names its site"
+    );
+}
+
+/// The admission-path unproven checks pin their sites in their bodies.
+#[test]
+fn unproven_site_admission_checks_pin_their_sites() {
+    let semantics = include_str!("semantics.rs");
+    let admission = semantics
+        .split_once("fn prepare_refreshed_caller_admission(")
+        .unwrap()
+        .1
+        .split_once("fn current_provider_subject")
+        .unwrap()
+        .0;
+    assert!(
+        admission.contains("UnprovenSite::AdmissionValidation"),
+        "the admission validation names its site"
+    );
+    let subject = semantics
+        .split_once("fn current_provider_subject")
+        .unwrap()
+        .1
+        .split_once("fn validate_current_provider_subject")
+        .unwrap()
+        .0;
+    assert!(
+        subject.contains("UnprovenSite::AdmissionSubject"),
+        "the admission subject checks name their site"
+    );
+    let provider = semantics
+        .split_once("fn validate_current_for_provider")
+        .unwrap()
+        .1
+        .split_once("fn deliver_admission_receipt")
+        .unwrap()
+        .0;
+    assert!(
+        provider.contains("UnprovenSite::AdmissionNoModule"),
+        "the missing-module leg names its site"
     );
 }

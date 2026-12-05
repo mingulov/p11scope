@@ -698,7 +698,9 @@ fn prepared_wrong_physical_provider_preserves_a() {
     assert_eq!(
         fixture.admit_as(1, 0),
         Err(SemanticBindingRefusal::OwnerRefused(
-            SemanticRefusal::ProviderInstanceUnproven
+            SemanticRefusal::ProviderInstanceUnproven(
+                crate::inventory_semantics::UnprovenSite::AdmissionSubject
+            )
         )),
         "equal digest cannot authorize the other physical provider"
     );

@@ -38469,8 +38469,11 @@ mod seal_readiness_tests {
             SemanticRefusal::Attachment(crate::inventory_semantics::AttachmentSite::SessionFactory);
         assert_eq!(site.plain_reason(), site.to_string());
         assert_eq!(
-            SemanticRefusal::ProviderInstanceUnproven.plain_reason(),
-            "provider_instance_unproven"
+            SemanticRefusal::ProviderInstanceUnproven(
+                crate::inventory_semantics::UnprovenSite::SealPinsChanged
+            )
+            .plain_reason(),
+            "provider_instance_unproven:seal_pins_changed"
         );
     }
 

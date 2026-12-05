@@ -64,7 +64,7 @@ pub(crate) enum SemanticRefusal {
     IncompleteProvider,
     Attachment(AttachmentSite),
     Descriptor,
-    ProviderInstanceUnproven,
+    ProviderInstanceUnproven(UnprovenSite),
     /// Instance continuity tracking was refused for the session, so no
     /// provider load instance can be proven (the typed cause names why).
     InstanceTracking(crate::attach::InstanceHooksCause),
@@ -164,10 +164,46 @@ impl AttachmentSite {
     }
 }
 
+/// Which instance proof refused with
+/// [`SemanticRefusal::ProviderInstanceUnproven`]. Finite vocabulary,
+/// rendered as `provider_instance_unproven:<label>`, mirroring
+/// [`AttachmentSite`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum UnprovenSite {
+    /// The seal found stale subset pins.
+    SealPinsChanged,
+    /// The seal found no watched file for a required object.
+    SealWatchedMissing,
+    /// The seal's watched target mismatched the subset pins.
+    SealTargetMismatch,
+    /// A provider-subject admission failed its validation.
+    AdmissionValidation,
+    /// A provider-subject admission failed its subject checks.
+    AdmissionSubject,
+    /// A provider-subject admission had no provider module.
+    AdmissionNoModule,
+}
+
+impl UnprovenSite {
+    pub(crate) const fn label(self) -> &'static str {
+        match self {
+            Self::SealPinsChanged => "seal_pins_changed",
+            Self::SealWatchedMissing => "seal_watched_missing",
+            Self::SealTargetMismatch => "seal_target_mismatch",
+            Self::AdmissionValidation => "admission_validation",
+            Self::AdmissionSubject => "admission_subject",
+            Self::AdmissionNoModule => "admission_no_module",
+        }
+    }
+}
+
 impl std::fmt::Display for SemanticRefusal {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Attachment(site) => {
+                write!(f, "{}:{}", self.code(), site.label())
+            }
+            Self::ProviderInstanceUnproven(site) => {
                 write!(f, "{}:{}", self.code(), site.label())
             }
             Self::InstanceTracking(cause) => {
@@ -212,7 +248,7 @@ impl SemanticRefusal {
             Self::IncompleteProvider => "incomplete_provider",
             Self::Attachment(_) => "semantic_attachment_refused",
             Self::Descriptor => "semantic_descriptor_refused",
-            Self::ProviderInstanceUnproven => "provider_instance_unproven",
+            Self::ProviderInstanceUnproven(_) => "provider_instance_unproven",
             Self::InstanceTracking(_) => "instance_tracking_unavailable",
             Self::ProviderStorage => "provider_storage_refused",
             Self::Unavailable => "semantic_unavailable",
@@ -4985,7 +5021,9 @@ impl AttestedSemanticLane {
             let subject = self.current_provider_subject(&receipt, &effective, slot, module)?;
             let (_, provider) = self
                 .validate_current_provider_subject(&receipt, Ok(subject), &mut validation, reserve)
-                .map_err(|_| SemanticRefusal::ProviderInstanceUnproven)?;
+                .map_err(|_| {
+                    SemanticRefusal::ProviderInstanceUnproven(UnprovenSite::AdmissionValidation)
+                })?;
             provider
         })();
         // Validation may consume invalidations even on refusal. Keep them
@@ -5039,7 +5077,9 @@ impl AttestedSemanticLane {
                     && actual.file_offset == endpoint.offset
             })
         {
-            return Err(SemanticRefusal::ProviderInstanceUnproven);
+            return Err(SemanticRefusal::ProviderInstanceUnproven(
+                UnprovenSite::AdmissionSubject,
+            ));
         }
         Ok(CurrentProviderSubject { receipt, module })
     }
@@ -5098,7 +5138,9 @@ impl AttestedSemanticLane {
                 receipt.attachment_slot(),
                 module,
             ),
-            None => Err(SemanticRefusal::ProviderInstanceUnproven),
+            None => Err(SemanticRefusal::ProviderInstanceUnproven(
+                UnprovenSite::AdmissionNoModule,
+            )),
         };
         self.validate_current_provider_subject(receipt, subject, report, reserve)
     }

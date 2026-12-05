@@ -4217,7 +4217,7 @@ fn seal_refusal_with_instance_cause(
 ) -> crate::inventory_semantics::SemanticRefusal {
     use crate::inventory_semantics::SemanticRefusal;
     match (refusal, instance) {
-        (SemanticRefusal::ProviderInstanceUnproven, Some(cause)) => {
+        (SemanticRefusal::ProviderInstanceUnproven(_), Some(cause)) => {
             SemanticRefusal::InstanceTracking(cause)
         }
         (refusal, _) => refusal,
@@ -4448,6 +4448,7 @@ impl AttachedSemanticSet {
         // empty set (no downgrade could have committed before the seal).
         use crate::inventory_semantics::AttachmentSite as Site;
         use crate::inventory_semantics::SemanticRefusal;
+        use crate::inventory_semantics::UnprovenSite;
         if domain != self.domain || policy != CapturePolicy::Allowlisted {
             return Err(SemanticRefusal::Attachment(Site::SealDomainPolicy));
         }
@@ -4460,7 +4461,9 @@ impl AttachedSemanticSet {
             return Err(SemanticRefusal::IncompleteProvider);
         }
         if pins.check_unchanged() != Ok(true) {
-            return Err(SemanticRefusal::ProviderInstanceUnproven);
+            return Err(SemanticRefusal::ProviderInstanceUnproven(
+                UnprovenSite::SealPinsChanged,
+            ));
         }
         let mut checked = BTreeSet::new();
         for (provider, required) in self.subset.required() {
@@ -4516,13 +4519,16 @@ impl AttachedSemanticSet {
                 }
                 // One watched dependency image cannot establish the provider's
                 // load instance. Equal digests/local IDs never replace held custody.
-                let target =
-                    watched(slot.object).ok_or(SemanticRefusal::ProviderInstanceUnproven)?;
+                let target = watched(slot.object).ok_or(
+                    SemanticRefusal::ProviderInstanceUnproven(UnprovenSite::SealWatchedMissing),
+                )?;
                 if slot.object != *provider
                     || !target.same_object_as(pins, *provider)
                     || target.check_unchanged() != Ok(true)
                 {
-                    return Err(SemanticRefusal::ProviderInstanceUnproven);
+                    return Err(SemanticRefusal::ProviderInstanceUnproven(
+                        UnprovenSite::SealTargetMismatch,
+                    ));
                 }
                 checked.insert(*index);
             }
@@ -27778,13 +27784,25 @@ mod tests {
         ];
         for cause in causes {
             assert_eq!(
-                super::seal_refusal_with_instance_cause(R::ProviderInstanceUnproven, Some(cause)),
+                super::seal_refusal_with_instance_cause(
+                    R::ProviderInstanceUnproven(
+                        crate::inventory_semantics::UnprovenSite::SealWatchedMissing
+                    ),
+                    Some(cause),
+                ),
                 R::InstanceTracking(cause),
             );
         }
         assert_eq!(
-            super::seal_refusal_with_instance_cause(R::ProviderInstanceUnproven, None),
-            R::ProviderInstanceUnproven,
+            super::seal_refusal_with_instance_cause(
+                R::ProviderInstanceUnproven(
+                    crate::inventory_semantics::UnprovenSite::SealWatchedMissing
+                ),
+                None,
+            ),
+            R::ProviderInstanceUnproven(
+                crate::inventory_semantics::UnprovenSite::SealWatchedMissing
+            ),
             "an unproven provider while tracking runs keeps its own refusal"
         );
         for other in [

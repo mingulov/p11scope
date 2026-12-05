@@ -134,6 +134,110 @@ def check_job_spans_fast_if(name, job):
     return []
 
 
+RUNTIME_FILES = ("ci.yml", "privileged-tests.yml", "bpf-kernels.yml",
+                 "upgrade-cells.yml", "package-preview.yml", "split-proof.yml",
+                 "daily-full-dispatch.yml")
+
+SCRIPT_REF = re.compile(
+    r"(?:^|[\s;&|(`$\"'=])((?:\./|\$GITHUB_WORKSPACE/)?scripts/"
+    r"[A-Za-z0-9_./-]+\.(?:sh|py))(?![A-Za-z0-9_])")
+GH_CALL = re.compile(r"(?:^|[\s;&|(`$\"'=])gh\s+(\S+)")
+GH_API_ABSOLUTE = re.compile(r"gh\s+api\b[^|;]*repos/")
+GH_API_VAR_URL = re.compile(r"gh\s+api\b[^|;]*?\$(\{?)([A-Za-z_][A-Za-z0-9_]*)\}?")
+SHELL_ASSIGN = re.compile(r"^\s*([A-Za-z_][A-Za-z0-9_]*)=[\"']?(repos/\S*)")
+GH_MUTATING = re.compile(
+    r"gh\s+workflow\s+run\b"
+    r"|gh\s+api\b.*(?:-X\s+(?:POST|PUT|PATCH|DELETE)"
+    r"|[\s\"']--method[\s=]+(?:POST|PUT|PATCH|DELETE))")
+
+
+def check_job_script_checkout(name):
+    """Every job that runs a repo-local script (or local action) checks
+    out first. Every GitHub job starts in a fresh workspace; the workflow
+    YAML being loaded does not populate it."""
+    doc = load(name)
+    problems = []
+    for job, spec in (doc.get("jobs") or {}).items():
+        if not isinstance(spec, dict):
+            continue
+        seen_checkout = False
+        for step in spec.get("steps") or []:
+            if not isinstance(step, dict):
+                continue
+            uses = str(step.get("uses") or "")
+            if uses.startswith("actions/checkout@"):
+                seen_checkout = True
+                continue
+            if uses.startswith("./") and not seen_checkout:
+                problems.append(f"{name}:{job} uses local {uses} with no "
+                                "checkout step before it")
+            run = step.get("run")
+            if not isinstance(run, str):
+                continue
+            for line in run.splitlines():
+                stripped = line.strip()
+                if not stripped or stripped.startswith("#"):
+                    continue
+                for match in SCRIPT_REF.finditer(line):
+                    if not seen_checkout:
+                        problems.append(
+                            f"{name}:{job} runs {match.group(1)} with no "
+                            "checkout step before it")
+    return problems
+
+
+def check_gh_context(name):
+    """gh calls in checkout-less jobs resolve the repo explicitly, and
+    mutating gh calls always authenticate. `gh api` against an absolute
+    repos/ path carries the repo in the URL; every other gh call in a job
+    without a checkout needs -R/--repo on the call or GH_REPO in env.
+    Reads on public repos work without a token (upgrade-cells relies on
+    that); mutating calls (`gh workflow run`, non-GET `gh api`) need
+    GH_TOKEN in job or workflow env."""
+    doc = load(name)
+    workflow_env = doc.get("env") or {}
+    problems = []
+    for job, spec in (doc.get("jobs") or {}).items():
+        if not isinstance(spec, dict):
+            continue
+        steps = spec.get("steps") or []
+        checkout = any(isinstance(step, dict)
+                       and str(step.get("uses") or "").startswith("actions/checkout@")
+                       for step in steps)
+        env = dict(workflow_env)
+        env.update(spec.get("env") or {})
+        bodies = [str(step.get("run")) for step in steps
+                  if isinstance(step, dict) and isinstance(step.get("run"), str)]
+        repos_vars = set()
+        for body in bodies:
+            for line in body.splitlines():
+                assigned = SHELL_ASSIGN.match(line)
+                if assigned:
+                    repos_vars.add(assigned.group(1))
+        for body in bodies:
+            for line in body.splitlines():
+                stripped = line.strip()
+                if not stripped or stripped.startswith("#"):
+                    continue
+                for match in GH_CALL.finditer(line):
+                    subcommand = match.group(1)
+                    if not checkout and "GH_REPO" not in env:
+                        absolute = GH_API_ABSOLUTE.search(line) is not None
+                        if not absolute and subcommand == "api":
+                            var = GH_API_VAR_URL.search(line)
+                            absolute = var is not None and var.group(2) in repos_vars
+                        if not absolute and "-R" not in line and "--repo" not in line:
+                            problems.append(
+                                f"{name}:{job} gh call needs -R/--repo "
+                                f"without a checkout: {stripped[:80]}")
+                    mutating = bool(GH_MUTATING.search(line))
+                    if mutating and "GH_TOKEN" not in env:
+                        problems.append(
+                            f"{name}:{job} mutating gh call needs GH_TOKEN: "
+                            f"{stripped[:80]}")
+    return problems
+
+
 def check_concurrency(name, group, cancel):
     doc = load(name)
     concurrency = doc.get("concurrency") or {}
@@ -248,7 +352,8 @@ class FastLaneTests(unittest.TestCase):
             check_job_if("ci.yml", "skip-summary", SUMMARY_IF), [])
         job = doc["jobs"]["skip-summary"]
         self.assertEqual(job.get("needs"), "dedupe")
-        self.assertEqual((job.get("permissions") or {}).get("actions"), "read")
+        self.assertEqual(job.get("permissions"),
+                         {"actions": "read", "contents": "read"})
         body = str(job["steps"])
         for marker in ("python3 -I scripts/ci/last-green.py",
                        "--branch dev/v0.7.3",
@@ -286,6 +391,33 @@ class FastLaneTests(unittest.TestCase):
                        "git/ref/heads/$ref",
                        "retire this file"):
             self.assertIn(marker, body, f"dispatcher lacks {marker!r}")
+
+    def test_every_script_job_checks_out_first(self):
+        for name in RUNTIME_FILES:
+            with self.subTest(workflow=name):
+                self.assertEqual(check_job_script_checkout(name), [])
+
+    def test_every_gh_call_has_repo_and_token_context(self):
+        for name in RUNTIME_FILES:
+            with self.subTest(workflow=name):
+                self.assertEqual(check_gh_context(name), [])
+
+    def test_skip_summary_checkout_is_sparse_for_the_helper(self):
+        steps = load("ci.yml")["jobs"]["skip-summary"]["steps"]
+        checkouts = [step for step in steps
+                     if isinstance(step, dict)
+                     and str(step.get("uses") or "").startswith("actions/checkout@")]
+        self.assertEqual(len(checkouts), 1)
+        with_block = checkouts[0].get("with") or {}
+        self.assertEqual(with_block.get("sparse-checkout"),
+                         "scripts/ci/last-green.py")
+        self.assertEqual(with_block.get("sparse-checkout-cone-mode"), False)
+
+    def test_dispatcher_selects_repo_explicitly(self):
+        steps = load("daily-full-dispatch.yml")["jobs"]["dispatch"]["steps"]
+        body = str([step.get("run") for step in steps
+                    if isinstance(step, dict)])
+        self.assertIn('-R "$GITHUB_REPOSITORY"', body)
 
     def test_concurrency_groups(self):
         for name, group, cancel in (

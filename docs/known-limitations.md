@@ -1180,9 +1180,13 @@ planned for 0.9.
 ### System key operations without a manifest show no per-key rows
 
 A short `inventory --system --key-operations` capture without
-`--manifest` can end before the scan seal seats (8 stable passes
-over one provider set) and shows no per-key rows, with a `key
-operations unavailable` gap naming the seal state.
+`--manifest` can end before the scan seal seats and shows no per-key
+rows, with a `key operations unavailable` gap naming the seal state.
+Since 0.7.3 the seal seats once some provider has stayed loaded for 8
+consecutive scans, and key tracking starts over only the providers
+that stayed (other providers coming and going no longer restart the
+wait); before 0.7.3 the whole provider set had to stay unchanged for
+8 scans.
 Longer captures seal and show per-key rows with no flag since
 v0.7.0, and `--cgroup` captures attempt the seal since v0.7.0
 (previously it never ran there). Broad inventory continues with

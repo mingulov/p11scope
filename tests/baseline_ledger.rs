@@ -1,6 +1,6 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
-//! Baseline ledger checks (v0.7.3 M0.1, fix4).
+//! Baseline ledger checks (v0.7.3 M0.1, fix5).
 //!
 //! `tests/baselines/` holds exactly one record set: a test-name ledger plus
 //! golden, BPF-object and privacy-allowlist hashes, each file named by the
@@ -13,17 +13,20 @@
 //! - ELF header identity: full ident plus type, machine, version, entry
 //!   and flags. Program headers must be absent (relocatable input);
 //!   section-table geometry is layout (sections pin by name instead).
-//! - ELF section headers via a fail-closed field registry: all ten
+//! - ELF section records via a fail-closed field registry: all ten
 //!   ELF64 fields classified per section (exhaustive destructuring
 //!   plus a per-field liveness test, so read-but-unhashed fields are
 //!   a compile error or a red test). Hashed: name, type, flags,
 //!   address, align, entry size, linked section name, and the
 //!   relocation target name (`sh_info` resolved) or raw info;
 //!   normalized with reason: strtab/file offsets (layout) and sizes
-//!   of path-sized excluded sections. Kept sections add (kind,
-//!   bytes); `.debug*`/`.symtab`/`.strtab` pin headers only;
-//!   `.BTF`/`.BTF.ext` route to dedicated comparisons; `.license`
-//!   compares as an explicit present/absent+bytes record.
+//!   of path-sized excluded sections. Records serialize sorted by
+//!   section name (file order is layout); duplicate names fail
+//!   closed. Kept sections add (kind, bytes);
+//!   `.debug*`/`.symtab`/`.strtab` pin headers only;
+//!   `.BTF`/`.BTF.ext` route to dedicated comparisons; `license`
+//!   sections (plus legacy `.license`) compare as an explicit
+//!   present/absent+bytes record.
 //! - Relocation entries for every `SHT_REL` section: sorted (offset,
 //!   raw type, symtab-resolved target) with section symbols rendered
 //!   as their section; only relocs onto dropped debug/symbol sections
@@ -50,8 +53,12 @@
 //! path (proven: one function's optimization choice differs across
 //! checkouts while same-tree rebuilds are byte-identical). Its rows pin
 //! its complete inputs instead (sources, config, toolchains); its bytes
-//! are still parsed for structural validation. A build determinism fix
-//! would restore byte pinning; escalated.
+//! are still parsed for structural validation. The toolchain row reads
+//! the build-time receipt embedded from `OUT_DIR` (resolved path,
+//! realpath, content digest, complete version output per tool) — never
+//! the test runtime `PATH`, which measures the wrong tools when the
+//! build ran remotely. A build determinism fix would restore byte
+//! pinning; escalated.
 //!
 //! Record mode: with `P11SCOPE_RECORD_BPF_BASELINE=tests/baselines/<...>.sha256`
 //! set, the BPF test writes fresh hashes instead of asserting. Anything
@@ -311,6 +318,14 @@ fn section_excluded(name: &str) -> bool {
         || name == ".strtab"
 }
 
+/// License-section names compared through the explicit `LICENSE:`
+/// record instead of generic section bytes. Real objects use
+/// `license` (eight of ten; two carry none); `.license` is accepted
+/// the same way so a dot-prefixed license routes identically.
+fn is_license_section(name: &str) -> bool {
+    name == "license" || name == ".license"
+}
+
 /// Redact v0 crate-hash substrings (`Cs<11>_`) from a Rust symbol name.
 /// Proven complete on all 106 mangled names in the 10 objects (zero
 /// legacy symbols observed); real identifiers compare exactly, so a
@@ -432,7 +447,11 @@ struct ShdrFields {
     entsize: u64,
 }
 
-fn section_shdr(object_name: &str, bytes: &[u8], index: usize) -> ShdrFields {
+/// Validated section-table geometry: (table offset, entry stride,
+/// section count), with extended numbering resolved. Shared by the
+/// header reader and the order-permutation control so both derive
+/// offsets from one validated source.
+fn section_table_geometry(object_name: &str, bytes: &[u8]) -> (usize, usize, usize) {
     let shoff = usize::try_from(u64le(object_name, bytes, 40))
         .unwrap_or_else(|_| panic!("{object_name}: section table past address space"));
     let entsize = u16le(object_name, bytes, 58) as usize;
@@ -448,6 +467,11 @@ fn section_shdr(object_name: &str, bytes: &[u8], index: usize) -> ShdrFields {
         shnum = usize::try_from(u64le(object_name, bytes, shoff + 32))
             .unwrap_or_else(|_| panic!("{object_name}: section count past address space"));
     }
+    (shoff, entsize, shnum)
+}
+
+fn section_shdr(object_name: &str, bytes: &[u8], index: usize) -> ShdrFields {
+    let (shoff, entsize, shnum) = section_table_geometry(object_name, bytes);
     assert!(
         index < shnum,
         "{object_name}: section {index} past count {shnum}"
@@ -1029,59 +1053,82 @@ fn canonical_elf(object_name: &str, bytes: &[u8]) -> Vec<u8> {
             format!("{:?}", symbol.flags()),
         ));
     }
+    let mut section_records: Vec<(String, Vec<u8>)> = Vec::new();
     for section in file.sections() {
         let name = section.name().expect("section name");
         let index = section.index().0;
         let fields = section_shdr(object_name, bytes, index);
         let (header, rel_target) = canonical_shdr(object_name, name, &fields, &section_names);
-        out.extend_from_slice(&header);
-        if name == ".license" {
-            continue;
-        }
-        if fields.sh_type == object::elf::SHT_REL {
-            let target = rel_target.as_ref().expect("reloc target resolved");
-            if !reloc_entries_compared(target) {
-                continue;
+        let mut record = header;
+        if !is_license_section(name) {
+            if fields.sh_type == object::elf::SHT_REL {
+                let target = rel_target.as_ref().expect("reloc target resolved");
+                if reloc_entries_compared(target) {
+                    let data = section.data().unwrap_or_else(|error| {
+                        panic!("{object_name}: cannot read {name}: {error}")
+                    });
+                    record.extend_from_slice(&canonical_reloc_entries(
+                        object_name,
+                        name,
+                        data,
+                        &symbol_targets,
+                    ));
+                }
+            } else if fields.sh_type == object::elf::SHT_RELA {
+                panic!("{object_name}: {name} uses RELA relocations (extend handler)");
+            } else if !section_excluded(name) {
+                let data = section.data().unwrap_or_else(|error| {
+                    panic!("{object_name}: cannot read section {name}: {error}")
+                });
+                record.extend_from_slice(b"SECBYTES:");
+                record.extend_from_slice(name.as_bytes());
+                record.push(0);
+                record.extend_from_slice(format!("{:?}", section.kind()).as_bytes());
+                record.push(0);
+                record.extend_from_slice(&(data.len() as u64).to_le_bytes());
+                record.extend_from_slice(data);
             }
+        }
+        section_records.push((name.to_owned(), record));
+    }
+    // Declared canonical order: records sort by section name, because
+    // file order is layout. Duplicate names would make the keyed
+    // record ambiguous, so they fail closed instead of concatenating
+    // twice under one key.
+    section_records.sort_by(|a, b| a.0.cmp(&b.0));
+    for pair in section_records.windows(2) {
+        assert_ne!(
+            pair[0].0, pair[1].0,
+            "{object_name}: duplicate section name {:?}",
+            pair[1].0
+        );
+    }
+    for (_, record) in &section_records {
+        out.extend_from_slice(record);
+    }
+    out.extend_from_slice(b"LICENSE:");
+    let mut licenses: Vec<(&str, &[u8])> = Vec::new();
+    for section in file.sections() {
+        let name = section.name().expect("section name");
+        if is_license_section(name) {
             let data = section
                 .data()
                 .unwrap_or_else(|error| panic!("{object_name}: cannot read {name}: {error}"));
-            out.extend_from_slice(&canonical_reloc_entries(
-                object_name,
-                name,
-                data,
-                &symbol_targets,
-            ));
-            continue;
+            licenses.push((name, data));
         }
-        if fields.sh_type == object::elf::SHT_RELA {
-            panic!("{object_name}: {name} uses RELA relocations (extend handler)");
-        }
-        if section_excluded(name) {
-            continue;
-        }
-        let data = section
-            .data()
-            .unwrap_or_else(|error| panic!("{object_name}: cannot read section {name}: {error}"));
-        out.extend_from_slice(b"SECBYTES:");
-        out.extend_from_slice(name.as_bytes());
-        out.push(0);
-        out.extend_from_slice(format!("{:?}", section.kind()).as_bytes());
-        out.push(0);
-        out.extend_from_slice(&(data.len() as u64).to_le_bytes());
-        out.extend_from_slice(data);
     }
-    out.extend_from_slice(b"LICENSE:");
-    match section_file_range(object_name, &file, ".license") {
-        Some((off, size)) => {
-            let data = bytes
-                .get(off..off + size)
-                .unwrap_or_else(|| panic!("{object_name}: .license past end"));
-            out.push(1);
+    licenses.sort();
+    if licenses.is_empty() {
+        out.push(0);
+    } else {
+        out.push(1);
+        out.extend_from_slice(&(licenses.len() as u64).to_le_bytes());
+        for (name, data) in &licenses {
+            out.extend_from_slice(name.as_bytes());
+            out.push(0);
             out.extend_from_slice(&(data.len() as u64).to_le_bytes());
             out.extend_from_slice(data);
         }
-        None => out.push(0),
     }
     symbols.sort();
     for (name, address, size, kind, scope, weak, section, flags) in &symbols {
@@ -1829,100 +1876,78 @@ fn journal_input_rows() -> Vec<(String, String)> {
             "journal-inputs/config".to_owned(),
         ),
         (
-            toolchain_row(&clang_identity(None), &bpf_linker_identity(None)),
+            {
+                let (clang, linker) = parse_toolchain_manifest(JOURNAL_TOOLCHAIN_MANIFEST);
+                toolchain_row(&clang, &linker)
+            },
             "journal-inputs/toolchains".to_owned(),
         ),
     ]
 }
 
-/// Resolve `name` on a search path: the explicit override (tests
-/// pass a shim dir) or the process PATH (production resolves exactly
-/// like the builder). Returns the winning executable path.
-fn resolve_on_path(name: &str, path_var: Option<&std::ffi::OsStr>) -> Option<PathBuf> {
-    let path = match path_var {
-        Some(explicit) => explicit.to_owned(),
-        None => std::env::var_os("PATH").unwrap_or_else(|| panic!("no PATH for {name}")),
-    };
-    for dir in std::env::split_paths(&path) {
-        let candidate = dir.join(name);
-        if candidate.is_file() {
-            return Some(candidate);
-        }
-    }
-    None
+/// Journal toolchain receipt, captured by build.rs in the build
+/// environment and embedded here. Never re-resolved from the test
+/// runtime: the prescribed route builds remotely and runs locally,
+/// so a runtime `PATH` lookup measures the wrong tools.
+static JOURNAL_TOOLCHAIN_MANIFEST: &str =
+    include_str!(concat!(env!("OUT_DIR"), "/journal-toolchain.json"));
+
+/// One captured toolchain executable: resolved path, realpath,
+/// content digest and complete `--version` output.
+#[derive(serde::Deserialize, Debug)]
+#[serde(deny_unknown_fields)]
+struct ManifestTool {
+    path: String,
+    realpath: String,
+    sha256: String,
+    version: String,
 }
 
-/// Full first line of `<exe> --version` (non-empty, success
-/// asserted). No version-component parsing: the complete text is the
-/// identity, so any patch/build/format drift changes the row.
-fn executable_version(exe: &Path) -> String {
-    let output = std::process::Command::new(exe)
-        .arg("--version")
-        .output()
-        .unwrap_or_else(|error| panic!("cannot run {}: {error}", exe.display()));
-    assert!(
-        output.status.success(),
-        "{} --version failed (required for the journal pin)",
-        exe.display()
+/// Parsed toolchain receipt. `built: false` (journal object not
+/// built in this configuration) fails closed: the baseline requires
+/// a journal-enabled build, same precondition the empty embedded
+/// object already enforced, now explicit and typed.
+#[derive(serde::Deserialize, Debug)]
+#[serde(deny_unknown_fields)]
+struct ToolchainManifest {
+    schema: String,
+    built: bool,
+    #[serde(default)]
+    clang: Option<ManifestTool>,
+    #[serde(default)]
+    linker: Option<ManifestTool>,
+}
+
+fn parse_toolchain_manifest(text: &str) -> (ManifestTool, ManifestTool) {
+    let manifest: ToolchainManifest = serde_json::from_str(text)
+        .unwrap_or_else(|error| panic!("journal toolchain manifest unparseable: {error}"));
+    assert_eq!(
+        manifest.schema, "p11scope-journal-toolchain/1",
+        "journal toolchain manifest schema drift"
     );
-    let version = String::from_utf8_lossy(&output.stdout)
-        .lines()
-        .next()
-        .unwrap_or("")
-        .trim()
-        .to_owned();
     assert!(
-        !version.is_empty(),
-        "{} --version printed no version",
-        exe.display()
+        manifest.built,
+        "journal object was not built in this configuration (baseline requires a journal-enabled build)"
     );
-    version
-}
-
-/// Selected-tool identity as (resolved path, full version text): a
-/// lossy projection (major.minor once hid clang patch drift in this
-/// exact row) is replaced by the complete bytes, derived from
-/// explicit inputs so shim tests stay deterministic and race-free.
-fn clang_identity(path_var: Option<&std::ffi::OsStr>) -> (String, String) {
-    let exe = resolve_on_path("clang-18", path_var)
-        .unwrap_or_else(|| panic!("clang-18 not found on the search path"));
-    let version = executable_version(&exe);
-    (exe.display().to_string(), version)
-}
-
-fn bpf_linker_identity(path_var: Option<&std::ffi::OsStr>) -> (String, String) {
-    let mut candidates = Vec::new();
-    if let Some(hit) = resolve_on_path("bpf-linker", path_var) {
-        candidates.push(hit);
+    let clang = manifest.clang.expect("built manifest lacks clang identity");
+    let linker = manifest
+        .linker
+        .expect("built manifest lacks linker identity");
+    for (label, tool) in [("clang", &clang), ("linker", &linker)] {
+        assert!(
+            !tool.path.is_empty() && !tool.realpath.is_empty() && !tool.version.is_empty(),
+            "journal toolchain manifest holds an empty {label} field"
+        );
+        assert!(
+            tool.sha256.len() == 64
+                && tool
+                    .sha256
+                    .bytes()
+                    .all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase()),
+            "journal toolchain manifest holds a bad {label} digest"
+        );
     }
-    if let Some(home) = std::env::var_os("CARGO_HOME")
-        .map(PathBuf::from)
-        .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".cargo")))
-    {
-        candidates.push(home.join("bin/bpf-linker"));
-    }
-    for candidate in &candidates {
-        if candidate.is_file()
-            && let Ok(output) = std::process::Command::new(candidate)
-                .arg("--version")
-                .output()
-            && output.status.success()
-        {
-            let version = String::from_utf8_lossy(&output.stdout)
-                .lines()
-                .next()
-                .unwrap_or("")
-                .trim()
-                .to_owned();
-            assert!(
-                !version.is_empty(),
-                "{} --version printed no version",
-                candidate.display()
-            );
-            return (candidate.display().to_string(), version);
-        }
-    }
-    panic!("bpf-linker not found on PATH or in cargo bin/ (required)");
+    (clang, linker)
 }
 
 /// Write an executable `--version` shim reporting one line.
@@ -1938,85 +1963,124 @@ fn write_version_shim(dir: &Path, name: &str, version_line: &str) {
     }
 }
 
-/// The review's exact scenario: the same `clang-18` name reporting
-/// 18.1.8 vs 18.1.9 (both reduced to `18.1` before) must change the
-/// toolchain row. Control: the same shim twice hashes identically.
+/// Synthetic receipt with overridable clang fields (linker fixed).
+fn synthetic_manifest(clang_version: &str, clang_path: &str, clang_sha: &str) -> String {
+    format!(
+        "{{\"schema\":\"p11scope-journal-toolchain/1\",\"built\":true,\
+         \"clang\":{{\"path\":\"{clang_path}\",\"realpath\":\"{clang_path}\",\
+         \"sha256\":\"{clang_sha}\",\"version\":\"{clang_version}\"}},\
+         \"linker\":{{\"path\":\"/bin/bpf-linker\",\"realpath\":\"/bin/bpf-linker\",\
+         \"sha256\":\"{}\",\"version\":\"bpf-linker 1.0.0\"}}}}",
+        "b".repeat(64),
+    )
+}
+
+/// Embedded-identity sensitivity: version text (multiline full
+/// output, including the 18.1.8-vs-18.1.9 patch case), resolved
+/// path and content digest each change the row; identical
+/// receipts hash identically (control).
 #[test]
-fn toolchain_clang_patch_reds() {
-    let scratch = tempfile::tempdir().expect("shim dir");
-    let first = scratch.path().join("first");
-    let second = scratch.path().join("second");
-    std::fs::create_dir(&first).expect("mkdir");
-    std::fs::create_dir(&second).expect("mkdir");
-    write_version_shim(&first, "clang-18", "Ubuntu clang version 18.1.8");
-    write_version_shim(&second, "clang-18", "Ubuntu clang version 18.1.9");
-    write_version_shim(&first, "bpf-linker", "bpf-linker 1.0.0");
-    write_version_shim(&second, "bpf-linker", "bpf-linker 1.0.0");
-    let linker = bpf_linker_identity(Some(first.as_os_str()));
-    let control = toolchain_row(&clang_identity(Some(first.as_os_str())), &linker);
+fn toolchain_embedded_identity_reds() {
+    let base_version = "Ubuntu clang version 18.1.8\\nTarget: x86_64\\n";
+    let base = synthetic_manifest(base_version, "/usr/bin/clang-18", &"a".repeat(64));
+    let (clang, linker) = parse_toolchain_manifest(&base);
+    let control = toolchain_row(&clang, &linker);
     assert_eq!(
         control,
-        toolchain_row(&clang_identity(Some(first.as_os_str())), &linker),
-        "same shim must hash identically"
+        toolchain_row(
+            &parse_toolchain_manifest(&base).0,
+            &parse_toolchain_manifest(&base).1
+        ),
+        "same receipt must hash identically"
     );
-    // Precise kill: same path, 18.1.8 vs 18.1.9 text only.
-    let unpatched = ("p".to_owned(), "Ubuntu clang version 18.1.8".to_owned());
-    let patched = ("p".to_owned(), "Ubuntu clang version 18.1.9".to_owned());
+    let patched = synthetic_manifest(
+        "Ubuntu clang version 18.1.9\\nTarget: x86_64\\n",
+        "/usr/bin/clang-18",
+        &"a".repeat(64),
+    );
+    let (clang_patched, _) = parse_toolchain_manifest(&patched);
     assert_ne!(
-        toolchain_row(&unpatched, &linker),
-        toolchain_row(&patched, &linker),
+        control,
+        toolchain_row(&clang_patched, &linker),
         "clang patch drift invisible"
     );
-    // End to end: the two shims hash differently.
-    let other_dir = toolchain_row(&clang_identity(Some(second.as_os_str())), &linker);
+    let moved = synthetic_manifest(base_version, "/opt/clang-18", &"a".repeat(64));
+    let (clang_moved, _) = parse_toolchain_manifest(&moved);
     assert_ne!(
-        other_dir, control,
-        "clang-18.1.9 shim row equals 18.1.8 row"
+        control,
+        toolchain_row(&clang_moved, &linker),
+        "clang path change invisible"
+    );
+    let rebuilt = synthetic_manifest(base_version, "/usr/bin/clang-18", &"c".repeat(64));
+    let (clang_rebuilt, _) = parse_toolchain_manifest(&rebuilt);
+    assert_ne!(
+        control,
+        toolchain_row(&clang_rebuilt, &linker),
+        "clang content drift invisible"
     );
 }
 
-/// Same version text from two different executable paths must change
-/// the row (the builder's selected executable is an input).
 #[test]
-fn toolchain_path_reds() {
+#[should_panic(expected = "schema drift")]
+fn toolchain_manifest_rejects_unknown_schema() {
+    parse_toolchain_manifest("{\"schema\":\"p11scope-journal-toolchain/9\",\"built\":false}");
+}
+
+#[test]
+#[should_panic(expected = "was not built")]
+fn toolchain_unbuilt_manifest_refuses() {
+    parse_toolchain_manifest("{\"schema\":\"p11scope-journal-toolchain/1\",\"built\":false}");
+}
+
+/// Runtime-`PATH` independence: radical shims shadowing `PATH` must
+/// not move the row, because it reads embedded build provenance.
+/// (Under the old runtime lookup these versions red the row, so this
+/// subprocess run discriminates the fix.)
+#[test]
+fn toolchain_ignores_runtime_path() {
     let scratch = tempfile::tempdir().expect("shim dir");
-    let first = scratch.path().join("first");
-    let second = scratch.path().join("second");
-    std::fs::create_dir(&first).expect("mkdir");
-    std::fs::create_dir(&second).expect("mkdir");
-    write_version_shim(&first, "clang-18", "Ubuntu clang version 18.1.8");
-    write_version_shim(&second, "clang-18", "Ubuntu clang version 18.1.8");
-    write_version_shim(&first, "bpf-linker", "bpf-linker 1.0.0");
-    write_version_shim(&second, "bpf-linker", "bpf-linker 1.0.0");
-    let linker = bpf_linker_identity(Some(first.as_os_str()));
-    let here = toolchain_row(&clang_identity(Some(first.as_os_str())), &linker);
-    let there = toolchain_row(&clang_identity(Some(second.as_os_str())), &linker);
-    assert_ne!(here, there, "clang path change invisible");
-    let clang = clang_identity(Some(first.as_os_str()));
-    let linker_here = toolchain_row(&clang, &bpf_linker_identity(Some(first.as_os_str())));
-    let linker_there = toolchain_row(&clang, &bpf_linker_identity(Some(second.as_os_str())));
-    assert_ne!(linker_here, linker_there, "linker path change invisible");
-    let other_text = ("p".to_owned(), "bpf-linker 1.0.1".to_owned());
-    assert_ne!(
-        toolchain_row(&clang, &other_text),
-        toolchain_row(&clang, &("p".to_owned(), "bpf-linker 1.0.0".to_owned())),
-        "linker version drift invisible"
+    write_version_shim(scratch.path(), "clang-18", "clang version 99.99-shim");
+    write_version_shim(scratch.path(), "bpf-linker", "bpf-linker 9.9.9-shim");
+    let exe = std::env::current_exe().expect("current test binary");
+    let mut paths = vec![scratch.path().to_path_buf()];
+    paths.extend(std::env::split_paths(
+        &std::env::var_os("PATH").unwrap_or_default(),
+    ));
+    let path = std::env::join_paths(paths).expect("join PATH");
+    let output = std::process::Command::new(&exe)
+        .args(["--exact", "bpf_objects_match_baseline"])
+        .current_dir(env!("CARGO_MANIFEST_DIR"))
+        .env("PATH", path)
+        .output()
+        .expect("run baseline under shimmed PATH");
+    assert!(
+        output.status.success(),
+        "baseline red under shimmed PATH (row measures runtime): {}",
+        String::from_utf8_lossy(&output.stderr)
+            .chars()
+            .take(400)
+            .collect::<String>()
     );
 }
 
-/// Pure toolchain-row hash over explicit identities (production feeds
-/// the live ones; tests feed shims). Row-level reds prove the pin.
-fn toolchain_row(clang: &(String, String), linker: &(String, String)) -> String {
+/// Pure toolchain-row hash over embedded build-time identities.
+/// Production feeds the build receipt; tests feed synthetic ones.
+/// Row-level reds prove the pin.
+fn toolchain_row(clang: &ManifestTool, linker: &ManifestTool) -> String {
     use sha2::Digest as _;
     let mut toolchains = sha2::Sha256::new();
-    toolchains.update(b"clang-18:path:");
-    toolchains.update(clang.0.as_bytes());
-    toolchains.update(b"clang-18:version:");
-    toolchains.update(clang.1.as_bytes());
-    toolchains.update(b"bpf-linker:path:");
-    toolchains.update(linker.0.as_bytes());
-    toolchains.update(b"bpf-linker:version:");
-    toolchains.update(linker.1.as_bytes());
+    toolchains.update(b"schema:p11scope-journal-toolchain/1");
+    for (label, tool) in [("clang-18", clang), ("bpf-linker", linker)] {
+        toolchains.update(label.as_bytes());
+        toolchains.update(b":path:");
+        toolchains.update(tool.path.as_bytes());
+        toolchains.update(b":realpath:");
+        toolchains.update(tool.realpath.as_bytes());
+        toolchains.update(b":sha256:");
+        toolchains.update(tool.sha256.as_bytes());
+        toolchains.update(b":version:");
+        toolchains.update(tool.version.as_bytes());
+    }
     sha256_hex(&toolchains.finalize())
 }
 
@@ -2219,6 +2283,113 @@ fn file_offset_of(exe_bytes: &[u8], blob: &[u8]) -> usize {
         }
     }
     found.expect("embedded object not found in the test binary")
+}
+
+/// Swap two section-header entries and remap every index reference
+/// (relocation `sh_info`/`sh_link`, symbol `st_shndx`), yielding a
+/// semantically identical object with different header order. Only
+/// exact index hits remap; special `st_shndx` values, zero links and
+/// unrelated indices pass through untouched.
+fn permute_section_headers(object_name: &str, blob: &[u8], a: usize, b: usize) -> Vec<u8> {
+    assert_ne!(a, b, "permutation needs two sections");
+    let (shoff, entsize, shnum) = section_table_geometry(object_name, blob);
+    assert_eq!(
+        entsize, 64,
+        "{object_name}: extended shdr entries (extend helper)"
+    );
+    assert!(a < shnum && b < shnum, "{object_name}: swap past sections");
+    let mut out = blob.to_vec();
+    let swap = |index: usize| {
+        if index == a {
+            b
+        } else if index == b {
+            a
+        } else {
+            index
+        }
+    };
+    let a_at = shoff + a * 64;
+    let b_at = shoff + b * 64;
+    let a_bytes = out[a_at..a_at + 64].to_vec();
+    let b_bytes = out[b_at..b_at + 64].to_vec();
+    out[a_at..a_at + 64].copy_from_slice(&b_bytes);
+    out[b_at..b_at + 64].copy_from_slice(&a_bytes);
+    for index in 0..shnum {
+        let at = shoff + index * 64;
+        if u32le(object_name, &out, at + 4) == object::elf::SHT_REL {
+            let info = u32le(object_name, &out, at + 44);
+            let link = u32le(object_name, &out, at + 40);
+            out[at + 44..at + 48].copy_from_slice(&(swap(info as usize) as u32).to_le_bytes());
+            if link != 0 {
+                out[at + 40..at + 44].copy_from_slice(&(swap(link as usize) as u32).to_le_bytes());
+            }
+        }
+    }
+    let file = object::File::parse(&out[..]).expect("parse permuted object");
+    let symtab = file
+        .sections()
+        .find(|section| section.name().is_ok_and(|name| name == ".symtab"))
+        .expect("permuted symtab");
+    let (sym_off, sym_size) = symtab.file_range().expect("symtab range");
+    let sym_off = sym_off as usize;
+    assert_eq!(sym_size % 24, 0, "{object_name}: odd symtab size");
+    for n in 0..sym_size / 24 {
+        let at = sym_off + n as usize * 24 + 6;
+        let shndx = u16::from_le_bytes(out[at..at + 2].try_into().expect("st_shndx"));
+        if shndx as usize == a || shndx as usize == b {
+            let new = swap(shndx as usize) as u16;
+            out[at..at + 2].copy_from_slice(&new.to_le_bytes());
+        }
+    }
+    out
+}
+
+/// Section-order permutation stays green: swapping two section
+/// headers with fully remapped references is layout-only, so both
+/// the envelope and the full hash must be unchanged (while the raw
+/// bytes differ, proving the control is non-vacuous). The permuted
+/// object must still parse and feed bpftool, like the review's
+/// mutant; the semantic mutants stay red alongside.
+#[test]
+fn section_order_permutation_stays_green() {
+    let objects = baseline_bpf_objects();
+    let &(name, bytes) = objects
+        .iter()
+        .find(|(candidate, _)| *candidate == "p11scope-ebpf")
+        .expect("p11scope-ebpf embedded");
+    let file = object::File::parse(bytes).expect("parse embedded object");
+    let index_of = |want: &str| {
+        file.sections()
+            .find(|section| {
+                section
+                    .name()
+                    .is_ok_and(|section_name| section_name == want)
+            })
+            .unwrap_or_else(|| panic!("{name}: no {want} section"))
+            .index()
+            .0
+    };
+    let permuted = permute_section_headers(name, bytes, index_of(".text"), index_of("uprobe"));
+    assert_ne!(permuted, bytes.to_vec(), "permutation is vacuous");
+    let parsed = object::File::parse(&permuted[..]).expect("permuted object parses");
+    assert!(
+        parsed.sections().count() > 0,
+        "permuted object holds sections"
+    );
+    let bpftool = locate_bpftool();
+    let scratch = tempfile::tempdir().expect("permutation scratch dir");
+    let types = bpftool_raw_types(&bpftool, name, &permuted, scratch.path());
+    assert!(!types.is_empty(), "bpftool reads permuted object");
+    assert_eq!(
+        canonical_elf(name, bytes),
+        canonical_elf(name, &permuted),
+        "permutation changed the envelope"
+    );
+    assert_eq!(
+        canonical_object_hash(&bpftool, name, bytes, scratch.path()),
+        canonical_object_hash(&bpftool, name, &permuted, scratch.path()),
+        "permutation changed the hash"
+    );
 }
 
 /// One embedded-object mutation: (description, blob-relative byte
@@ -2483,10 +2654,17 @@ fn bpf_mutations(object_name: &str, blob: &[u8]) -> Vec<(String, Vec<(usize, u8)
         "btf-ext-core-spec",
         strings_start + spec_off,
     );
+    // License bytes through the explicit record (real `license`
+    // section name; the legacy `.license` spelling routes the same
+    // way but appears on no current object).
+    if let Some((off, size)) = range_of("license") {
+        assert!(size > 0, "{object_name}: empty license section");
+        push_flip(&mut mutations, "license-byte", off as usize);
+    }
     assert_eq!(
         mutations.len(),
-        23,
-        "{object_name}: {} mutation sites (need exactly 23)",
+        24,
+        "{object_name}: {} mutation sites (need exactly 24)",
         mutations.len()
     );
     mutations

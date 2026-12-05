@@ -290,6 +290,11 @@ fn main() {
         "cargo:rustc-env=P11SCOPE_JOURNAL_OUTPUTS={}",
         if production_journal { "journal-v1" } else { "" }
     );
+    // Journal toolchain receipt (baseline input inventory): captured here,
+    // in the environment that runs the BPF build — never re-resolved at
+    // test time, where the prescribed route builds remotely and runs
+    // locally. Additive only: one OUT_DIR file plus watches.
+    write_journal_toolchain_manifest(production_journal);
     println!("cargo:rerun-if-changed=crates/ebpf/src");
     println!("cargo:rerun-if-changed=crates/ebpf/native/image_identity.c");
     println!("cargo:rerun-if-changed=crates/ebpf/native/image_identity.h");
@@ -1298,6 +1303,139 @@ fn sha256_file_hex(path: &std::path::Path) -> String {
         .iter()
         .map(|byte| format!("{byte:02x}"))
         .collect()
+}
+
+/// Minimal JSON string escaper for the toolchain receipt (the build
+/// script has no serde). Escapes `"`, `\` and all C0/DEL controls;
+/// everything else passes through as UTF-8. The test parses the
+/// receipt with serde_json, so malformed emission fails loudly there.
+fn json_escape(value: &str) -> String {
+    let mut out = String::with_capacity(value.len() + 2);
+    out.push('"');
+    for ch in value.chars() {
+        match ch {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if (c as u32) < 0x20 || (c as u32) == 0x7f => {
+                out.push_str(&format!("\\u{:04x}", c as u32));
+            }
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    out
+}
+
+/// One captured toolchain executable: resolved path, realpath,
+/// content digest and complete `--version` output.
+struct CapturedTool {
+    path: String,
+    realpath: String,
+    sha256: String,
+    version: String,
+}
+
+/// Capture `name` exactly as the builder resolves it: first `X_OK`
+/// hit on the build `PATH` (executable-aware, like `execvp`), run
+/// for its complete version output, hashed for its content digest.
+/// `cwd` must match the spawning working directory (relative `PATH`
+/// entries depend on it). Fails closed on missing/unrunnable tools
+/// and non-UTF-8 version output.
+fn capture_build_tool(name: &str, path_env: &OsStr, cwd: &std::path::Path) -> CapturedTool {
+    let resolved = clang_resolve::resolve_executable_in(name, path_env, cwd)
+        .unwrap_or_else(|| panic!("an executable {name} on PATH (journal toolchain receipt)"));
+    let output = Command::new(&resolved)
+        .arg("--version")
+        .output()
+        .unwrap_or_else(|error| panic!("running {} --version: {error}", resolved.display()));
+    assert!(
+        output.status.success(),
+        "{} --version failed (journal toolchain receipt)",
+        resolved.display()
+    );
+    let version = String::from_utf8(output.stdout)
+        .unwrap_or_else(|_| panic!("{} --version output is not UTF-8", resolved.display()));
+    let realpath = resolved.canonicalize().unwrap_or_else(|_| resolved.clone());
+    let sha256 = sha256_file_hex(&resolved);
+    CapturedTool {
+        path: lossy(resolved.as_os_str()),
+        realpath: lossy(realpath.as_os_str()),
+        sha256,
+        version,
+    }
+}
+
+/// Journal toolchain receipt for the baseline input inventory
+/// (`$OUT_DIR/journal-toolchain.json`, typed, checksummed). Records
+/// the compilers that actually build the journal object: native
+/// `clang-18` (resolved against the native-compile cwd, like its
+/// spawn) and `bpf-linker` (resolved against the package root, like
+/// the nested rustc spawn — verified: no `PATH`/cwd mutation in the
+/// spawn chain). Watches mirror the identity build: resolved
+/// binaries, candidate files and `PATH` directories re-run the build
+/// on any resolution-affecting change. When the journal object is
+/// not built, records `built: false` without touching tools, so
+/// non-journal builds gain no new requirements.
+fn write_journal_toolchain_manifest(production_journal: bool) {
+    // Preflight harnesses (tests/native_journal_link.rs) run build.rs
+    // with stub tools and pin exact OUT_DIR contents: no real tools
+    // exist to capture and no receipt may be written. The tripwire var
+    // is set only there, so its presence skips capture entirely.
+    if env::var_os("P11_JOURNAL_TEST_TRACE").is_some() {
+        return;
+    }
+    let out_dir = PathBuf::from(env::var_os("OUT_DIR").expect("OUT_DIR not set"));
+    let manifest = out_dir.join("journal-toolchain.json");
+    if !production_journal {
+        std::fs::write(
+            &manifest,
+            "{\"schema\":\"p11scope-journal-toolchain/1\",\"built\":false}\n",
+        )
+        .expect("writing journal toolchain manifest");
+        return;
+    }
+    let path_env = env::var_os("PATH").unwrap_or_default();
+    let build_cwd = env::current_dir().expect("build cwd");
+    let clang = capture_build_tool("clang-18", &path_env, &out_dir);
+    let linker = capture_build_tool("bpf-linker", &path_env, &build_cwd);
+    println!("cargo:rerun-if-changed={}", clang.path);
+    println!("cargo:rerun-if-changed={}", linker.path);
+    for dir in clang_resolve::path_dirs_in(&path_env, &out_dir)
+        .into_iter()
+        .chain(clang_resolve::path_dirs_in(&path_env, &build_cwd))
+    {
+        if dir.is_dir() {
+            println!("cargo:rerun-if-changed={}", dir.display());
+        }
+    }
+    for candidate in clang_resolve::candidate_files_in("clang-18", &path_env, &out_dir)
+        .into_iter()
+        .chain(clang_resolve::candidate_files_in(
+            "bpf-linker",
+            &path_env,
+            &build_cwd,
+        ))
+    {
+        println!("cargo:rerun-if-changed={}", candidate.display());
+    }
+    let tool_json = |tool: &CapturedTool| {
+        format!(
+            "{{\"path\":{},\"realpath\":{},\"sha256\":{},\"version\":{}}}",
+            json_escape(&tool.path),
+            json_escape(&tool.realpath),
+            json_escape(&tool.sha256),
+            json_escape(&tool.version),
+        )
+    };
+    let doc = format!(
+        "{{\"schema\":\"p11scope-journal-toolchain/1\",\"built\":true,\"clang\":{},\"linker\":{}}}\n",
+        tool_json(&clang),
+        tool_json(&linker),
+    );
+    std::fs::write(&manifest, doc).expect("writing journal toolchain manifest");
 }
 
 /// Stage 3 Wave D identity object (D2a): `crates/ebpf/native/vma_identity.c`

@@ -315,16 +315,26 @@ def privileged_runner_mirror(temp, runner_source, omit=(), ledger_rows=None, ext
         target = stage_mirror_bytes(root, row["path"])
         if os.access(ROOT / row["path"], os.X_OK):
             target.chmod(0o755)
-        # Cell runners name their driver script separately from the
-        # row path, and the ledger judgment requires that script in
-        # the checkout: stage exactly what the staged list names.
+    # The ledger judgment also validates each cell row's runner script
+    # against the checkout, so the mirror stages those too (a runner
+    # naming no clean relative path stages nothing and the checker
+    # refuses it, like a missing script).
+    for row in listed.get("rows", []):
+        if ledger_row_kind(row) == "external":
+            continue
         runner = row.get("runner", "")
-        if runner.startswith("cell:"):
-            cell_script = runner[len("cell:"):]
-            if cell_script not in omit:
-                target = stage_mirror_bytes(root, cell_script)
-                if os.access(ROOT / cell_script, os.X_OK):
-                    target.chmod(0o755)
+        if not runner.startswith("cell:"):
+            continue
+        runner_script = runner[len("cell:"):]
+        parts = runner_script.split("/")
+        if (not runner_script or runner_script.startswith("/")
+                or any(part in ("", ".", "..") for part in parts)):
+            continue
+        if runner_script in omit or (root / runner_script).exists():
+            continue
+        target = stage_mirror_bytes(root, runner_script)
+        if os.access(ROOT / runner_script, os.X_OK):
+            target.chmod(0o755)
     # The row suites' import fixtures: discovery imports each suite to
     # list it, so the mirror stages the closure the probes read.
     for fixture in sorted((ROOT / "tests/fixtures/browser").glob("*.py")):
@@ -750,10 +760,13 @@ def run_real_cell_invocation(invocation, matrix, temp, host, conditional_nonqual
             # mandatory there); synthesize rows under the same name.
             value = value.partition("=")[0]
         if name in ("--require", "--expected-failure", "--intermittent-failure", "--allow-nonqualifying"):
-            if value not in selected:
-                selected.append(value)
+            # Intermittent declarations name the owning lane (CELL=LANE);
+            # the synthetic row carries the bare cell, like the real gate.
+            cell = value.partition("=")[0] if name == "--intermittent-failure" else value
+            if cell not in selected:
+                selected.append(cell)
             if name != "--require":
-                declarations[value] = name
+                declarations[cell] = name
         elif name == "--require-file":
             for cell in dynamic_cells:
                 if cell not in selected:
@@ -1680,8 +1693,7 @@ write_dynamic_selection
             invocations,
             ['            scripts/ci/witness-cli-vng.sh "$WITNESS_TESTBIN" "$out" "${{ matrix.kernel }}"'])
         self.assertIn("scripts/ci/check-cell-results.py", job)
-        for cell in ("privileged_profile_pid_prearm_clean_exact_counts",
-                     "privileged_profile_cgroup_prearm_clean_exact_counts",
+        for cell in ("privileged_profile_cgroup_prearm_clean_exact_counts",
                      "privileged_profile_system_prearm_clean_exact_counts",
                      "privileged_profile_metrics_system_prearm_clean_exact_counts",
                      "privileged_profile_pid_prearm_twin_exact_window",
@@ -1691,6 +1703,12 @@ write_dynamic_selection
                      "privileged_profile_system_learned_provider_private_mount_is_learned_and_counted"):
             with self.subTest(cell=cell):
                 self.assertIn(f"--require {cell}", job)
+        # KI-46: the pid prearm cell is intermittent, never required.
+        self.assertIn("--intermittent-failure "
+                      "privileged_profile_pid_prearm_clean_exact_counts=task/v072-c16",
+                      job)
+        self.assertNotIn("--require privileged_profile_pid_prearm_clean_exact_counts",
+                         job)
         self.assertNotIn("--expected-failure", job)
         self.assertNotIn("--allow-nonqualifying", job)
         self.assertIn("witness-cli-${{ matrix.kernel }}", job)
@@ -2833,23 +2851,30 @@ class PrivilegedLibTypedRunnerBoundaryTests(unittest.TestCase):
         # window: with no rows, no registry AND no final v0.7.2 document,
         # the empty list is valid. Staging the release document closes
         # the window (see the missing-registry-with-empty-ledger twin).
-        # The staged tree must predate every ledger-coupled declaration:
-        # workflow intermittent cells name rows, so the declaring
-        # workflow is omitted with the rows; ignored-tests entries
-        # naming rows are filtered the same way (the converter still
-        # needs a readable registry).
-        selector = "attach::identity_iter::tests::anchor_maps_validate_real_handles"
-        ignored = json.loads((ROOT / "tests/ignored-tests.json").read_text(encoding="utf-8"))
+        # An empty ledger pairs with declaration-free workflows and no
+        # known-failing ignored cells: the real checkout's intermittent
+        # declarations and ignored known-failing cells name rows this
+        # fixture deliberately omits, so the mirror stages consistent
+        # copies derived from the real files.
+        workflow = (ROOT / ".github/workflows/privileged-tests.yml").read_text(
+            encoding="utf-8")
+        stripped = "".join(line for line in workflow.splitlines(keepends=True)
+                           if "--intermittent-failure" not in line)
+        ignored = json.loads((ROOT / "tests/ignored-tests.json").read_text(
+            encoding="utf-8"))
         ignored["sites"] = [site for site in ignored["sites"]
                             if site.get("cell") != "known-failing"]
+        selector = "attach::identity_iter::tests::anchor_maps_validate_real_handles"
         with tempfile.TemporaryDirectory() as temporary:
             outcome = run_privileged_runner_with_fake_binary(
                 Path(temporary), self.source, selector, "pass",
-                omit=("docs/known-limitations.md", "docs/releases/v0.7.2.md",
-                      ".github/workflows/privileged-tests.yml"),
-                extra_files={"tests/ignored-tests.json":
-                             (json.dumps(ignored, indent=2) + "\n").encode("utf-8")},
-                ledger_rows=[])
+                omit=("docs/known-limitations.md", "docs/releases/v0.7.2.md"),
+                ledger_rows=[],
+                extra_files={
+                    ".github/workflows/privileged-tests.yml": stripped.encode(),
+                    "tests/ignored-tests.json":
+                        (json.dumps(ignored, indent=2) + "\n").encode(),
+                })
             self.assertEqual(outcome["run"].returncode, 0,
                              outcome["run"].stdout + outcome["run"].stderr)
             self.assertIn("pre-registry empty-list window", outcome["run"].stdout)

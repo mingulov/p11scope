@@ -1348,7 +1348,7 @@ class ResultDocumentTests(unittest.TestCase):
                 self.assertIn("path must be a clean repository-relative POSIX path", result.stderr)
                 self.assertNotIn("Traceback", result.stderr)
 
-    def test_row_whose_cell_the_stream_never_selects_stays_red(self):
+    def test_row_whose_cell_the_stream_never_selects_is_out_of_scope(self):
         f = fixture(self)
         f.registry()
         f.shell_cell()
@@ -1359,8 +1359,23 @@ class ResultDocumentTests(unittest.TestCase):
                            "state": "passed", "signature": None}],
                          runner="cell:scripts/ci/cells.sh")
         result = f.run_checker("--results", str(f.results_file(doc)))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("0 applicable rows", result.stdout)
+
+    def test_selected_cell_without_a_terminal_result_still_fails(self):
+        f = fixture(self)
+        f.registry()
+        f.shell_cell()
+        f.rows([row(path="scripts/ci/cells.sh", test="mt-exact", cell="mt-exact",
+                    runner="cell:scripts/ci/cells.sh",
+                    signature={"cell": "mt-exact", "branch": "B"})])
+        doc = result_doc([], runner="cell:scripts/ci/cells.sh",
+                         selection=[{"path": "scripts/ci/cells.sh",
+                                     "test": "mt-exact", "invocation": []}])
+        result = f.run_checker("--results", str(f.results_file(doc)))
         self.assertNotEqual(result.returncode, 0)
-        self.assertIn("listed row has no selected terminal result: mt-exact", result.stderr)
+        self.assertIn("selected tests without terminal results: mt-exact",
+                      result.stderr)
 
     def test_results_mode_skips_executable_discovery(self):
         f = fixture(self)
@@ -4564,9 +4579,9 @@ class ProducerMutationSweepTests(unittest.TestCase):
                 script = temp / "scripts/ci/check-cell-results.py"
                 script.write_text(source, encoding="utf-8")
                 rows_path = temp / "results.jsonl"
-                rows_path.write_text(json.dumps({"cell": "a", "pass": False, "detail": "d", "qualification": "qualified"}) + "\n", encoding="utf-8")
+                rows_path.write_text(json.dumps({"cell": "a", "pass": False, "detail": "d", "qualification": "qualified", "run_id": "run-1"}) + "\n", encoding="utf-8")
                 signature = {"cell": "a", "branch": "sign_not_attributed"}
-                (temp / "a.typed-failure.json").write_text(json.dumps(signature) + "\n", encoding="utf-8")
+                (temp / "a.typed-failure.json").write_text(json.dumps({"cell": "a", "run_id": "run-1", "signature": signature}) + "\n", encoding="utf-8")
                 output = temp / "typed.json"
                 subprocess.run([sys.executable, "-I", str(script), str(rows_path), "--require", "a",
                                 "--known-failing-results", str(output), "--known-failing-runner",
@@ -4600,7 +4615,7 @@ class ProducerMutationSweepTests(unittest.TestCase):
         self.record(results, "cell-row-dup-keys", outcomes["original"], outcomes["mutant"])
 
         # Cell sidecars are admitted strictly: contradictory duplicate
-        # branches must fail instead of collapsing to one.
+        # envelope keys must fail instead of collapsing to one.
         cell_mutant = self.mutate_source(ROOT / "scripts/ci/check-cell-results.py",
                                          "value, _load_problems = checker.strict_json(text, str(path))",
                                          "value = json.loads(text)")
@@ -4616,9 +4631,10 @@ class ProducerMutationSweepTests(unittest.TestCase):
                 script.write_text(source, encoding="utf-8")
                 rows_path = temp / "results.jsonl"
                 rows_path.write_text(json.dumps({"cell": "a", "pass": False, "detail": "d",
-                                                 "qualification": "qualified"}) + "\n", encoding="utf-8")
+                                                 "qualification": "qualified", "run_id": "run-1"}) + "\n", encoding="utf-8")
                 (temp / "a.typed-failure.json").write_text(
-                    '{"cell":"a","branch":"x","branch":"y"}\n', encoding="utf-8")
+                    '{"cell":"a","run_id":"run-1","signature":{"cell":"a","branch":"x"},'
+                    '"signature":{"cell":"a","branch":"y"}}\n', encoding="utf-8")
                 output = temp / "typed.json"
                 run = subprocess.run([sys.executable, "-I", str(script), str(rows_path), "--require", "a",
                                       "--known-failing-results", str(output),
@@ -6464,7 +6480,9 @@ LEDGER_READER_FILES = {
                                        "ck-downstream-path-readers",
                                        "ck-key-algebra"),
     "scripts/run-privileged-lib-tests.sh": ("run-privileged",),
+    "tests/prearm_witness_cli.rs": ("witness-predicate-row",),
     "tests/python/test_browser_cells.py": ("browser-signature",),
+    "tests/python/test_cell_results.py": ("cell-witness-row",),
     "tests/python/test_known_failing.py": ("kf-result-identity", "kf-hygiene",
                                            "kf-live-driver-assertions",
                                            "kf-live-browser-row"),
@@ -6699,6 +6717,20 @@ ROW_IDENTITY_SITES = (
                "row fails the assertion",
      "mutants": (), "mirror_mutants": (),
      "tests": ("ProductionBrowserLedgerTests.test_matching_browser_failure_is_covered",)},
+    {"id": "cell-witness-row", "file": "tests/python/test_cell_results.py",
+     "symbol": "WitnessKnownFailingTests.ki46_signature", "kind": "assertion",
+     "guard": 'if record["test"] == cls.WITNESS_CELL:',
+     "reason": "pins the witness end-to-end tests to the committed KI-46 row "
+               "signature; a re-identified row fails the lookup",
+     "mutants": (), "mirror_mutants": (),
+     "tests": ("WitnessKnownFailingTests.test_exact_shape_is_known_failing",)},
+    {"id": "witness-predicate-row", "file": "tests/prearm_witness_cli.rs",
+     "symbol": "committed_ki46_signature", "kind": "assertion",
+     "guard": '.expect("KI-46 row")',
+     "reason": "pins the predicate unit test to the committed KI-46 row "
+               "signature; a re-identified row fails the lookup",
+     "mutants": (), "mirror_mutants": (),
+     "tests": ("ki46_exact_shape_reports_the_committed_signature",)},
     {"id": "run-privileged", "file": "scripts/run-privileged-lib-tests.sh",
      "symbol": "typed judgment invocation", "kind": "delegation",
      "guard": 'python3 -I "$REPO_ROOT/scripts/check-known-failing.py" --results',
@@ -6818,6 +6850,10 @@ class RowIdentityConsumerClosureTests(unittest.TestCase):
             encoding="utf-8")
         browser_text = (ROOT / "tests/python/test_browser_cells.py").read_text(
             encoding="utf-8")
+        cell_text = (ROOT / "tests/python/test_cell_results.py").read_text(
+            encoding="utf-8")
+        witness_text = (ROOT / "tests/prearm_witness_cli.rs").read_text(
+            encoding="utf-8")
         for site in ROW_IDENTITY_SITES:
             for dotted in site["tests"]:
                 with self.subTest(f"{site['id']}:{dotted}"):
@@ -6831,6 +6867,12 @@ class RowIdentityConsumerClosureTests(unittest.TestCase):
                                       f"missing killing test {dotted}")
                     elif site["file"] == "tests/python/test_browser_cells.py":
                         self.assertIn(f"def {method}(", browser_text,
+                                      f"missing killing test {dotted}")
+                    elif site["file"] == "tests/python/test_cell_results.py":
+                        self.assertIn(f"def {method}(", cell_text,
+                                      f"missing killing test {dotted}")
+                    elif site["file"] == "tests/prearm_witness_cli.rs":
+                        self.assertIn(f"fn {method or cls}(", witness_text,
                                       f"missing killing test {dotted}")
                     elif site["file"] in ("scripts/ci/check-cell-results.py",
                                           "scripts/check-known-failing.py",

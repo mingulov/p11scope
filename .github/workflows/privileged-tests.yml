@@ -82,9 +82,12 @@ on:
     # branches: is required: with tags-ignore alone GitHub runs nothing
     # on branch pushes (an undefined ref type never runs). Direct pushes to
     # split/** run only split-proof.yml (plan r1 T5), the light split gate.
+    # task/** pushes start nothing here (ci-speed approach B): split-proof.yml
+    # covers them. test/** keeps the full tier as explicit CI requests.
     branches:
       - '**'
       - '!split/**'
+      - '!task/**'
     tags-ignore:
       - '**'
   pull_request:

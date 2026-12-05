@@ -41,7 +41,7 @@ use std::collections::BTreeMap;
 use std::fs::File;
 use std::mem::size_of_val;
 use std::os::fd::{AsFd as _, AsRawFd as _, BorrowedFd};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// The native hook programs and their kernel attach targets. `copy_vma`'s
 /// first argument is a pointer-to-pointer, which no kernel admits as fentry
@@ -203,6 +203,57 @@ pub(super) struct PreparedInstanceTracking {
     programs: std::result::Result<LoadedInstancePrograms, HookPreparationRefusal>,
 }
 struct HookPreparationRefusal {
+    cause: InstanceHooksCause,
+    reason: String,
+}
+
+/// Why instance continuity tracking is unavailable for a session: one
+/// finite cause per refusing site, carried beside its detail so a consumer
+/// (the attested key-operations start) decides from the cause, never from
+/// the detail text.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum InstanceHooksCause {
+    /// `P11SCOPE_DISABLE_INSTANCE_HOOKS=1` (overhead measurement).
+    DisabledByEnv,
+    /// Aggregate-only (metrics) sessions never load the hooks.
+    AggregateOnly,
+    /// The image continuity query is unavailable.
+    ImageQueryUnavailable,
+    /// The running kernel release could not be read.
+    ReleaseUnreadable,
+    /// The running kernel's config enables LTO.
+    LtoKernel,
+    /// No readable kernel config proves the running kernel's LTO status.
+    KernelConfigUnreadable,
+    /// The hook programs failed to load.
+    HookLoad,
+    /// The loaded hooks failed to attach or validate.
+    HookActivation,
+    /// Publishing a slot's watched file failed.
+    SlotPublication,
+}
+
+impl InstanceHooksCause {
+    pub(crate) const fn label(self) -> &'static str {
+        match self {
+            Self::DisabledByEnv => "disabled_by_env",
+            Self::AggregateOnly => "aggregate_only",
+            Self::ImageQueryUnavailable => "image_query_unavailable",
+            Self::ReleaseUnreadable => "kernel_release_unreadable",
+            Self::LtoKernel => "lto_kernel",
+            Self::KernelConfigUnreadable => "kernel_config_unreadable",
+            Self::HookLoad => "hook_load_failed",
+            Self::HookActivation => "hook_activation_failed",
+            Self::SlotPublication => "slot_publication_failed",
+        }
+    }
+}
+
+/// A refused instance tracking: the finite cause and its detail, set
+/// together so neither exists without the other.
+#[derive(Debug, Clone)]
+struct InstanceRefusal {
+    cause: InstanceHooksCause,
     reason: String,
 }
 
@@ -215,9 +266,10 @@ struct HookPreparationRefusal {
 fn apply_prepare_refusal(
     _coverage: &super::image_query::CoverageControl,
     tracking: &mut InstanceTracking,
+    cause: InstanceHooksCause,
     reason: String,
 ) {
-    tracking.refused = Some(reason);
+    tracking.refused = Some(InstanceRefusal { cause, reason });
 }
 
 /// One watched provider file.
@@ -293,7 +345,7 @@ pub(crate) struct HookStats {
 #[derive(Debug, Default)]
 pub(crate) struct InstanceTracking {
     /// `None` while active; the refusal reason otherwise.
-    refused: Option<String>,
+    refused: Option<InstanceRefusal>,
     /// The resolved hook targets; `None` until hooks attach.
     active_targets: Option<HookTargets>,
     links: Vec<(&'static str, HookLink)>,
@@ -400,6 +452,32 @@ fn modules_build_matches_release(
     false
 }
 
+/// The four config paths one filesystem root offers for a release: the
+/// distro `/boot/config-{release}` file and the modules build tree's
+/// `.config` with its two release stamps.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct LtoConfigRoot {
+    pub(super) boot: PathBuf,
+    pub(super) modules_config: PathBuf,
+    pub(super) kernel_release: PathBuf,
+    pub(super) utsrelease: PathBuf,
+}
+
+impl LtoConfigRoot {
+    /// The paths for `release` under `root` (`/` on the host; the init
+    /// task's root `/proc/1/root` reaches the host's `/boot` from a
+    /// container that shares the host pid namespace).
+    pub(super) fn under(root: &Path, release: &str) -> Self {
+        let modules_base = root.join(format!("lib/modules/{release}/build"));
+        Self {
+            boot: root.join(format!("boot/config-{release}")),
+            modules_config: modules_base.join(".config"),
+            kernel_release: modules_base.join("include/config/kernel.release"),
+            utsrelease: modules_base.join("include/generated/utsrelease.h"),
+        }
+    }
+}
+
 /// Ordered LTO verdict for one release over explicit paths (the test seam;
 /// production passes the RUNNING release's real paths). First verifiable
 /// source in order decides: the running kernel's own `/proc/config.gz`,
@@ -414,59 +492,119 @@ fn lto_refusal_for_release(
     kernel_release_path: &Path,
     utsrelease_path: &Path,
 ) -> Option<String> {
+    lto_refusal_for_roots(
+        release,
+        proc_gz_path,
+        &[LtoConfigRoot {
+            boot: boot_path.to_path_buf(),
+            modules_config: modules_config_path.to_path_buf(),
+            kernel_release: kernel_release_path.to_path_buf(),
+            utsrelease: utsrelease_path.to_path_buf(),
+        }],
+    )
+}
+
+/// The LTO verdict over the running kernel's own `/proc/config.gz`, then
+/// each root's sources in order (`/boot` file, then the release-proven
+/// modules `.config`). The first verifiable source decides; nothing
+/// verifiable refuses with every attempt named. LTO-off is never assumed.
+fn lto_refusal_for_roots(
+    release: &str,
+    proc_gz_path: &Path,
+    roots: &[LtoConfigRoot],
+) -> Option<String> {
+    lto_verdict_for_roots(release, proc_gz_path, roots).map(|refusal| refusal.reason)
+}
+
+/// A refused LTO preflight: the finite cause and the named detail.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct LtoRefusal {
+    pub(super) cause: InstanceHooksCause,
+    pub(super) reason: String,
+}
+
+/// [`lto_refusal_for_roots`] with its typed cause: an LTO-enabling config
+/// is [`InstanceHooksCause::LtoKernel`], no verifiable source is
+/// [`InstanceHooksCause::KernelConfigUnreadable`].
+fn lto_verdict_for_roots(
+    release: &str,
+    proc_gz_path: &Path,
+    roots: &[LtoConfigRoot],
+) -> Option<LtoRefusal> {
+    let lto_on = |path: &Path| LtoRefusal {
+        cause: InstanceHooksCause::LtoKernel,
+        reason: format!(
+            "instance continuity hooks refused: LTO kernel ({} enables CONFIG_LTO_*; inlined hook-target copies escape fentry)",
+            path.display()
+        ),
+    };
     let mut failures = Vec::new();
     match std::fs::read(proc_gz_path) {
         Ok(bytes) => match decode_proc_config_gz(&bytes) {
             Ok(config) => {
-                if lto_enabled_in_config(&config) {
-                    return Some(format!(
-                        "instance continuity hooks refused: LTO kernel ({} enables CONFIG_LTO_*; inlined hook-target copies escape fentry)",
-                        proc_gz_path.display()
-                    ));
-                }
-                return None;
+                return lto_enabled_in_config(&config).then(|| lto_on(proc_gz_path));
             }
             Err(error) => failures.push(format!("{}: {error}", proc_gz_path.display())),
         },
         Err(error) => failures.push(format!("{}: {error}", proc_gz_path.display())),
     }
-    match std::fs::read_to_string(boot_path) {
-        Ok(config) => {
-            if lto_enabled_in_config(&config) {
-                return Some(format!(
-                    "instance continuity hooks refused: LTO kernel ({} enables CONFIG_LTO_*; inlined hook-target copies escape fentry)",
-                    boot_path.display()
-                ));
-            }
-            return None;
-        }
-        Err(error) => failures.push(format!("{}: {error}", boot_path.display())),
-    }
-    if !modules_build_matches_release(release, kernel_release_path, utsrelease_path) {
-        failures.push(format!(
-            "{}: build does not provably match running release {release}",
-            modules_config_path.display()
-        ));
-    } else {
-        match std::fs::read_to_string(modules_config_path) {
+    for root in roots {
+        match std::fs::read_to_string(&root.boot) {
             Ok(config) => {
-                if lto_enabled_in_config(&config) {
-                    return Some(format!(
-                        "instance continuity hooks refused: LTO kernel ({} enables CONFIG_LTO_*; inlined hook-target copies escape fentry)",
-                        modules_config_path.display()
-                    ));
-                }
-                return None;
+                return lto_enabled_in_config(&config).then(|| lto_on(&root.boot));
+            }
+            Err(error) => failures.push(format!("{}: {error}", root.boot.display())),
+        }
+        if !modules_build_matches_release(release, &root.kernel_release, &root.utsrelease) {
+            failures.push(format!(
+                "{}: build does not provably match running release {release}",
+                root.modules_config.display()
+            ));
+            continue;
+        }
+        match std::fs::read_to_string(&root.modules_config) {
+            Ok(config) => {
+                return lto_enabled_in_config(&config).then(|| lto_on(&root.modules_config));
             }
             Err(error) => {
-                failures.push(format!("{}: {error}", modules_config_path.display()));
+                failures.push(format!("{}: {error}", root.modules_config.display()));
             }
         }
     }
-    Some(format!(
-        "instance continuity hooks refused: LTO status unverifiable (no verifiable kernel config for release {release}: {})",
-        failures.join("; ")
-    ))
+    Some(LtoRefusal {
+        cause: InstanceHooksCause::KernelConfigUnreadable,
+        reason: format!(
+            "{LTO_UNVERIFIABLE_PREFIX} (no verifiable kernel config for release {release}: {})",
+            failures.join("; ")
+        ),
+    })
+}
+
+/// The refusal prefix of an unverifiable LTO status (one producer).
+pub(super) const LTO_UNVERIFIABLE_PREFIX: &str =
+    "instance continuity hooks refused: LTO status unverifiable";
+
+/// The config roots production consults, in order: this process's own
+/// root, then the init task's root when it is a different directory. In a
+/// container that shares the host pid namespace (`docker run --pid=host`,
+/// a hostPID pod) the init task is the host's, so its `/boot` is the
+/// host's distro config for the running release even though the image
+/// carries no `/boot`. Reading it needs only the ptrace-read and
+/// search access the observer already holds; when that access is missing
+/// the reads fail and are named like any other source.
+fn lto_config_roots(release: &str, own_root: &Path, init_root: &Path) -> Vec<LtoConfigRoot> {
+    let mut roots = vec![LtoConfigRoot::under(own_root, release)];
+    let same_directory = match (std::fs::metadata(own_root), std::fs::metadata(init_root)) {
+        (Ok(own), Ok(init)) => {
+            use std::os::unix::fs::MetadataExt as _;
+            own.dev() == init.dev() && own.ino() == init.ino()
+        }
+        _ => false,
+    };
+    if !same_directory {
+        roots.push(LtoConfigRoot::under(init_root, release));
+    }
+    roots
 }
 
 /// Kernel LTO preflight (B2): refuses the hooks on LTO kernels, and on
@@ -476,34 +614,36 @@ fn lto_refusal_for_release(
 /// gzip via flate2's pure-Rust backend), then the distro
 /// `/boot/config-{release}` (absent on Arch/NixOS), then
 /// `/lib/modules/{release}/build/.config` only when the build tree
-/// provably names the running release. Nothing verifiable refuses;
-/// LTO-off is never assumed. A kallsyms ThinLTO
+/// provably names the running release; the last two first under this
+/// process's root, then under the init task's root (the host's, from a
+/// container sharing the host pid namespace; see [`lto_config_roots`]).
+/// Nothing verifiable refuses; LTO-off is never assumed. A kallsyms ThinLTO
 /// (`.llvm.`) signal is deliberately unused: presence implies LTO but
 /// absence does not imply non-LTO (full LTO, restricted kallsyms), so it
 /// is unsound in the allow direction. Stage 5 per-cell preflight
 /// re-verifies LTO status on every matrix cell (DR-T3A-2); relaxing the
 /// unverifiable arm needs an owner decision.
 pub(super) fn lto_refusal() -> Option<String> {
+    lto_verdict().map(|refusal| refusal.reason)
+}
+
+/// [`lto_refusal`] with its typed cause (the instance-hook preparation
+/// records the cause; the startup witness keeps the text).
+pub(super) fn lto_verdict() -> Option<LtoRefusal> {
     let release = std::fs::read_to_string("/proc/sys/kernel/osrelease")
         .map(|release| release.trim().to_owned())
         .unwrap_or_default();
     if release.is_empty() {
-        return Some(
-            "instance continuity hooks refused: cannot read the running kernel release".to_string(),
-        );
+        return Some(LtoRefusal {
+            cause: InstanceHooksCause::ReleaseUnreadable,
+            reason: "instance continuity hooks refused: cannot read the running kernel release"
+                .to_string(),
+        });
     }
-    let boot = format!("/boot/config-{release}");
-    let modules_base = format!("/lib/modules/{release}/build");
-    let modules_config = format!("{modules_base}/.config");
-    let kernel_release = format!("{modules_base}/include/config/kernel.release");
-    let utsrelease = format!("{modules_base}/include/generated/utsrelease.h");
-    lto_refusal_for_release(
+    lto_verdict_for_roots(
         &release,
-        Path::new(&boot),
         Path::new("/proc/config.gz"),
-        Path::new(&modules_config),
-        Path::new(&kernel_release),
-        Path::new(&utsrelease),
+        &lto_config_roots(&release, Path::new("/"), Path::new("/proc/1/root")),
     )
 }
 
@@ -560,31 +700,42 @@ impl InstanceTracking {
         policy: super::CapturePolicy,
         image_query_refusal: Option<String>,
     ) -> PreparedInstanceTracking {
-        let refused = |reason| PreparedInstanceTracking {
-            programs: Err(HookPreparationRefusal { reason }),
+        let refused = |cause, reason| PreparedInstanceTracking {
+            programs: Err(HookPreparationRefusal { cause, reason }),
         };
         if hooks_disabled_by_env() {
-            return refused(format!(
-                "instance continuity hooks refused: disabled by {DISABLE_HOOKS_ENV}=1 (Stage A overhead measurement)"
-            ));
+            return refused(
+                InstanceHooksCause::DisabledByEnv,
+                format!(
+                    "instance continuity hooks refused: disabled by {DISABLE_HOOKS_ENV}=1 (Stage A overhead measurement)"
+                ),
+            );
         }
         if !policy.wants_instance_hooks() {
             return refused(
+                InstanceHooksCause::AggregateOnly,
                 "instance continuity hooks refused: aggregate-only (metrics) sessions never join per-call records to load instances (Task 1d overhead gate)"
                     .to_string(),
             );
         }
-        let preparation = (|| {
-            if let Some(reason) = image_query_refusal {
-                bail!("image continuity query unavailable: {reason}");
-            }
-            if let Some(reason) = lto_refusal() {
-                bail!("{reason}");
-            }
-            Self::load_hooks(ebpf, btf)
-        })();
+        let unavailable = |cause, detail: String| PreparedInstanceTracking {
+            programs: Err(HookPreparationRefusal {
+                cause,
+                reason: format!("instance continuity hooks unavailable: {detail}"),
+            }),
+        };
+        if let Some(reason) = image_query_refusal {
+            return unavailable(
+                InstanceHooksCause::ImageQueryUnavailable,
+                format!("image continuity query unavailable: {reason}"),
+            );
+        }
+        if let Some(refusal) = lto_verdict() {
+            return unavailable(refusal.cause, refusal.reason);
+        }
         PreparedInstanceTracking {
-            programs: preparation.map_err(|error| HookPreparationRefusal {
+            programs: Self::load_hooks(ebpf, btf).map_err(|error| HookPreparationRefusal {
+                cause: InstanceHooksCause::HookLoad,
                 reason: format!("instance continuity hooks unavailable: {error:#}"),
             }),
         }
@@ -620,7 +771,7 @@ impl InstanceTracking {
         let loaded = match prepared.programs {
             Ok(loaded) => loaded,
             Err(refusal) => {
-                apply_prepare_refusal(coverage, &mut tracking, refusal.reason);
+                apply_prepare_refusal(coverage, &mut tracking, refusal.cause, refusal.reason);
                 return tracking;
             }
         };
@@ -639,7 +790,10 @@ impl InstanceTracking {
         }
         if let Err(error) = activation {
             coverage.fail();
-            tracking.refused = Some(format!("instance continuity hooks unavailable: {error:#}"));
+            tracking.refused = Some(InstanceRefusal {
+                cause: InstanceHooksCause::HookActivation,
+                reason: format!("instance continuity hooks unavailable: {error:#}"),
+            });
             if retain_failed_hooks {
                 return tracking;
             }
@@ -815,7 +969,12 @@ impl InstanceTracking {
 
     /// The refusal reason, when instance routing is unavailable.
     pub(crate) fn refused(&self) -> Option<&str> {
-        self.refused.as_deref()
+        self.refused.as_ref().map(|refused| refused.reason.as_str())
+    }
+
+    /// The finite cause of a refused instance tracking, when refused.
+    pub(crate) fn refused_cause(&self) -> Option<InstanceHooksCause> {
+        self.refused.as_ref().map(|refused| refused.cause)
     }
 
     pub(crate) fn watched(&self, object: PinnedObjectId) -> Option<&WatchedFile> {
@@ -845,7 +1004,10 @@ impl InstanceTracking {
         if let Err(error) = self.publish_targets(ebpf, targets, objects) {
             // A SLOT_FILE write failure could leave a stale slot mapping:
             // refuse routing for the whole capture rather than guess.
-            self.refused = Some(format!("instance slot publication failed: {error:#}"));
+            self.refused = Some(InstanceRefusal {
+                cause: InstanceHooksCause::SlotPublication,
+                reason: format!("instance slot publication failed: {error:#}"),
+            });
         }
     }
 
@@ -3556,11 +3718,16 @@ mod tests {
         super::apply_prepare_refusal(
             &coverage,
             &mut tracking,
+            super::InstanceHooksCause::KernelConfigUnreadable,
             "instance continuity hooks refused: test refusal".to_string(),
         );
         assert_eq!(
             tracking.refused(),
             Some("instance continuity hooks refused: test refusal")
+        );
+        assert_eq!(
+            tracking.refused_cause(),
+            Some(super::InstanceHooksCause::KernelConfigUnreadable)
         );
         assert!(
             coverage.enable().is_ok(),
@@ -4569,6 +4736,171 @@ mod tests {
                 "corrupt gz ({name}) must surface the modules LTO verdict: {refusal}"
             );
         }
+    }
+
+    /// The container layout behind the 0.7.2 Firefox refusal: the image
+    /// carries no `/boot`, `/proc/config.gz` is absent (Ubuntu), and the
+    /// host's distro config is reachable only through the init task's root.
+    fn container_layout(
+        host_boot: Option<&str>,
+    ) -> (
+        tempfile::TempDir,
+        std::path::PathBuf,
+        std::path::PathBuf,
+        std::path::PathBuf,
+    ) {
+        let directory = tempfile::tempdir().unwrap();
+        let own = directory.path().join("own");
+        let init = directory.path().join("init");
+        std::fs::create_dir_all(&own).unwrap();
+        std::fs::create_dir_all(init.join("boot")).unwrap();
+        if let Some(config) = host_boot {
+            std::fs::write(init.join("boot/config-9.9.9-test"), config).unwrap();
+        }
+        let gz = directory.path().join("config.gz");
+        (directory, own, init, gz)
+    }
+
+    #[test]
+    fn lto_container_reads_host_boot_through_init_root() {
+        let (_directory, own, init, gz) = container_layout(Some("CONFIG_LTO_NONE=y\n"));
+        let roots = super::lto_config_roots("9.9.9-test", &own, &init);
+        assert_eq!(
+            roots,
+            vec![
+                super::LtoConfigRoot::under(&own, "9.9.9-test"),
+                super::LtoConfigRoot::under(&init, "9.9.9-test"),
+            ],
+            "a distinct init root must be consulted after the own root",
+        );
+        assert_eq!(
+            super::lto_refusal_for_roots("9.9.9-test", &gz, &roots),
+            None,
+            "the host's LTO-off /boot config through the init root must allow the hooks",
+        );
+    }
+
+    #[test]
+    fn lto_container_host_lto_config_refuses_through_init_root() {
+        let (_directory, own, init, gz) = container_layout(Some("CONFIG_LTO_CLANG_THIN=y\n"));
+        let roots = super::lto_config_roots("9.9.9-test", &own, &init);
+        let refusal = super::lto_refusal_for_roots("9.9.9-test", &gz, &roots)
+            .expect("an LTO host config must refuse");
+        assert_eq!(
+            refusal,
+            format!(
+                "instance continuity hooks refused: LTO kernel ({} enables CONFIG_LTO_*; inlined hook-target copies escape fentry)",
+                init.join("boot/config-9.9.9-test").display()
+            ),
+        );
+    }
+
+    #[test]
+    fn lto_container_without_any_config_stays_unverifiable() {
+        let (_directory, own, init, gz) = container_layout(None);
+        let roots = super::lto_config_roots("9.9.9-test", &own, &init);
+        let refusal = super::lto_refusal_for_roots("9.9.9-test", &gz, &roots)
+            .expect("no readable config anywhere must refuse, never assume LTO-off");
+        assert!(
+            refusal.starts_with(super::LTO_UNVERIFIABLE_PREFIX),
+            "{refusal}"
+        );
+        for path in [
+            own.join("boot/config-9.9.9-test"),
+            init.join("boot/config-9.9.9-test"),
+        ] {
+            assert!(
+                refusal.contains(path.display().to_string().as_str()),
+                "every attempted root must be named: {refusal}"
+            );
+        }
+    }
+
+    #[test]
+    fn lto_own_root_decides_before_init_root() {
+        let (_directory, own, init, gz) = container_layout(Some("CONFIG_LTO_CLANG_FULL=y\n"));
+        std::fs::create_dir_all(own.join("boot")).unwrap();
+        std::fs::write(own.join("boot/config-9.9.9-test"), "CONFIG_LTO_NONE=y\n").unwrap();
+        let roots = super::lto_config_roots("9.9.9-test", &own, &init);
+        assert_eq!(
+            super::lto_refusal_for_roots("9.9.9-test", &gz, &roots),
+            None
+        );
+        // The kernel's own gz still decides before any root.
+        std::fs::write(&gz, gzip_bytes("CONFIG_LTO_CLANG_THIN=y\n")).unwrap();
+        let refusal = super::lto_refusal_for_roots("9.9.9-test", &gz, &roots)
+            .expect("the running kernel's own gz decides first");
+        assert!(
+            refusal.contains(gz.display().to_string().as_str()),
+            "{refusal}"
+        );
+    }
+
+    #[test]
+    fn lto_init_root_modules_config_needs_release_proof() {
+        let (_directory, own, init, gz) = container_layout(None);
+        let build = init.join("lib/modules/9.9.9-test/build");
+        std::fs::create_dir_all(build.join("include/config")).unwrap();
+        std::fs::write(build.join(".config"), "CONFIG_LTO_NONE=y\n").unwrap();
+        let roots = super::lto_config_roots("9.9.9-test", &own, &init);
+        let refusal = super::lto_refusal_for_roots("9.9.9-test", &gz, &roots)
+            .expect("an unproven build tree must not decide");
+        assert!(
+            refusal.starts_with(super::LTO_UNVERIFIABLE_PREFIX),
+            "{refusal}"
+        );
+        std::fs::write(build.join("include/config/kernel.release"), "9.9.9-test\n").unwrap();
+        assert_eq!(
+            super::lto_refusal_for_roots("9.9.9-test", &gz, &roots),
+            None
+        );
+    }
+
+    /// The typed cause the attested key-operations start decides from:
+    /// exact equality on the typed verdict for each container layout.
+    #[test]
+    fn lto_verdict_causes_are_typed_per_layout() {
+        for (host_boot, expected) in [
+            (Some("CONFIG_LTO_NONE=y\n"), None),
+            (
+                Some("CONFIG_LTO_CLANG_THIN=y\n"),
+                Some(super::InstanceHooksCause::LtoKernel),
+            ),
+            (
+                None,
+                Some(super::InstanceHooksCause::KernelConfigUnreadable),
+            ),
+        ] {
+            let (_directory, own, init, gz) = container_layout(host_boot);
+            let roots = super::lto_config_roots("9.9.9-test", &own, &init);
+            let verdict = super::lto_verdict_for_roots("9.9.9-test", &gz, &roots);
+            assert_eq!(
+                verdict.as_ref().map(|refusal| refusal.cause),
+                expected,
+                "{host_boot:?}"
+            );
+            assert_eq!(
+                verdict.map(|refusal| refusal.reason),
+                super::lto_refusal_for_roots("9.9.9-test", &gz, &roots),
+                "the text verdict is the typed verdict's detail"
+            );
+        }
+    }
+
+    #[test]
+    fn lto_config_roots_skip_an_init_root_equal_to_the_own_root() {
+        let directory = tempfile::tempdir().unwrap();
+        let own = directory.path().to_path_buf();
+        assert_eq!(
+            super::lto_config_roots("9.9.9-test", &own, &own),
+            vec![super::LtoConfigRoot::under(&own, "9.9.9-test")],
+        );
+        // An unreadable init root is still attempted (and named on failure).
+        let missing = directory.path().join("missing");
+        assert_eq!(
+            super::lto_config_roots("9.9.9-test", &own, &missing).len(),
+            2
+        );
     }
 
     #[test]

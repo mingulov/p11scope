@@ -686,7 +686,9 @@ fn twin_crates_row_missing_license() {
                 row: "twin-a".to_owned(),
                 field: "license".to_owned()
             },
-            CrateViolation::MemberMissing { member: "crates/a".to_owned() },
+            CrateViolation::MemberMissing {
+                member: "crates/a".to_owned()
+            },
         ]
     );
 }
@@ -708,7 +710,9 @@ fn twin_crates_row_missing_publish() {
                 row: "twin-a".to_owned(),
                 field: "publish".to_owned()
             },
-            CrateViolation::MemberMissing { member: "crates/a".to_owned() },
+            CrateViolation::MemberMissing {
+                member: "crates/a".to_owned()
+            },
         ]
     );
 }
@@ -829,5 +833,113 @@ fn twin_edge_row_missing_to() {
                 kind: "normal".to_owned()
             },
         ]
+    );
+}
+
+// ---------- fourth-round twins: walk scope and history leniency ----------
+
+#[test]
+fn twin_size_ignores_non_rust_files() {
+    let tmp = fixture_root();
+    let root = tmp.path();
+    write_rust_lines(root, "src/ok.rs", 10);
+    write_file(root, "src/big.txt", &"x\n".repeat(5000));
+    write_b0_toml(root, &[]);
+    std::fs::create_dir_all(root.join("architecture/size-exceptions.d")).expect("exceptions dir");
+    assert_eq!(check_size_tree(root), (1, Vec::new()));
+}
+
+#[test]
+fn twin_size_committed_garbage_skips_history() {
+    let tmp = fixture_root();
+    let root = tmp.path();
+    write_rust_lines(root, "src/a.rs", 100);
+    std::fs::create_dir_all(root.join("architecture")).expect("architecture dir");
+    std::fs::write(
+        root.join("architecture/size-ratchet.toml"),
+        [0xffu8, 0xfeu8],
+    )
+    .expect("raw fixture write");
+    std::fs::create_dir_all(root.join("architecture/size-exceptions.d")).expect("exceptions dir");
+    git_commit_all(root);
+    write_b0_toml(root, &[("src/a.rs", 200)]);
+    assert_eq!(check_size_tree(root), (1, Vec::new()));
+}
+
+#[test]
+fn twin_size_committed_unparsable_skips_history() {
+    let tmp = fixture_root();
+    let root = tmp.path();
+    write_rust_lines(root, "src/a.rs", 100);
+    write_file(root, "architecture/size-ratchet.toml", "[[[\n");
+    std::fs::create_dir_all(root.join("architecture/size-exceptions.d")).expect("exceptions dir");
+    git_commit_all(root);
+    write_b0_toml(root, &[("src/a.rs", 200)]);
+    assert_eq!(check_size_tree(root), (1, Vec::new()));
+}
+
+#[test]
+fn twin_size_committed_wrong_schema_skips_history() {
+    let tmp = fixture_root();
+    let root = tmp.path();
+    write_rust_lines(root, "src/a.rs", 100);
+    write_file(
+        root,
+        "architecture/size-ratchet.toml",
+        "schema = \"nope\"\n",
+    );
+    std::fs::create_dir_all(root.join("architecture/size-exceptions.d")).expect("exceptions dir");
+    git_commit_all(root);
+    write_b0_toml(root, &[("src/a.rs", 200)]);
+    assert_eq!(check_size_tree(root), (1, Vec::new()));
+}
+
+#[test]
+fn twin_size_committed_other_table_ignored() {
+    let tmp = fixture_root();
+    let root = tmp.path();
+    write_rust_lines(root, "src/a.rs", 5000);
+    write_file(
+        root,
+        "architecture/size-ratchet.toml",
+        "schema = \"p11scope-size-ratchet/1\"\n\n[[other]]\npath = \"src/a.rs\"\nmax_lines = 1\n",
+    );
+    std::fs::create_dir_all(root.join("architecture/size-exceptions.d")).expect("exceptions dir");
+    git_commit_all(root);
+    write_b0_toml(root, &[("src/a.rs", 5000)]);
+    assert_eq!(
+        check_size_tree(root),
+        (
+            1,
+            vec![SizeViolation::OverRecorded {
+                path: "src/a.rs".to_owned(),
+                max: 5000
+            }]
+        )
+    );
+}
+
+#[test]
+fn twin_size_committed_bad_max_skips_row() {
+    let tmp = fixture_root();
+    let root = tmp.path();
+    write_rust_lines(root, "src/a.rs", 5000);
+    write_file(
+        root,
+        "architecture/size-ratchet.toml",
+        "schema = \"p11scope-size-ratchet/1\"\n\n[[file]]\npath = \"src/a.rs\"\nmax_lines = \"many\"\n",
+    );
+    std::fs::create_dir_all(root.join("architecture/size-exceptions.d")).expect("exceptions dir");
+    git_commit_all(root);
+    write_b0_toml(root, &[("src/a.rs", 5000)]);
+    assert_eq!(
+        check_size_tree(root),
+        (
+            1,
+            vec![SizeViolation::OverRecorded {
+                path: "src/a.rs".to_owned(),
+                max: 5000
+            }]
+        )
     );
 }

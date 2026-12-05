@@ -4245,6 +4245,15 @@ fn report_counts_items_per_side() {
     let report = verify_case(out).unwrap();
     assert_eq!(report.items_base, 5, "{report:?}");
     assert_eq!(report.items_head, 5, "{report:?}");
+    // An orphan child contributes a consumed header but no declaration:
+    // only the header is dropped from the head count.
+    let orphan = CASES
+        .iter()
+        .find(|case| case.kind == EditKind::OrphanChild)
+        .expect("OrphanChild case");
+    let report = verify_case(orphan).unwrap();
+    assert_eq!(report.items_base, 2, "{report:?}");
+    assert_eq!(report.items_head, 2, "{report:?}");
 }
 
 #[test]

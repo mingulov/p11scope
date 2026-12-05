@@ -702,7 +702,10 @@ fn assert_hosted_bpf_external_lane_calls(ci: &str) -> Result<(), String> {
             .any(|token| {
                 token.contains("scripts/") && (token.ends_with(".sh") || token.ends_with(".py"))
             });
-        if names_script && line != r#"python3 -I scripts/check-bpf-noninterference.py \"# {
+        if names_script
+            && line != r#"python3 -I scripts/check-bpf-noninterference.py \"#
+            && line != r#"run: python3 -I scripts/ci-cache-keys.py >>"$GITHUB_OUTPUT""#
+        {
             return Err(format!(
                 "unreviewed comparison-job lane invocation: {line:?}"
             ));
@@ -29874,6 +29877,27 @@ fn hosted_pipeline_names_every_unrun_privileged_lane() {
             .iter()
             .any(|script| !dependency_helpers.contains(&script.as_str()))
     );
+    // Setup helpers are not lanes: they print cache keys for the calling step
+    // and run in every job that restores a cache, inside and outside the
+    // checks job. Only their exact reviewed invocations are admitted; any
+    // other script outside the checks job still fails below until this list
+    // is taught about it first.
+    let setup_helpers = ["scripts/ci-cache-keys.py"];
+    let is_exact_setup_helper_call = |line: &str| {
+        let line = line.strip_prefix("- ").unwrap_or(line);
+        matches!(
+            line,
+            "run: python3 -I scripts/ci-cache-keys.py >>\"$GITHUB_OUTPUT\""
+                | "run: python3 -I scripts/ci-cache-keys.py --cc >>\"$GITHUB_OUTPUT\""
+        )
+    };
+    let named_keys = "run: python3 -I scripts/ci-cache-keys.py --cc >>\"$GITHUB_OUTPUT\"";
+    let unnamed_keys = format!("- {named_keys}");
+    assert!(is_exact_setup_helper_call(named_keys));
+    assert!(is_exact_setup_helper_call(&unnamed_keys));
+    assert!(!is_exact_setup_helper_call(
+        "run: python3 -I scripts/ci-cache-keys.py --bogus"
+    ));
     let mut hosted_full: BTreeSet<&str> = BTreeSet::new();
     // Scoped to the checks job: the label says "runs in this job", so a step that
     // exists only in another job must not satisfy it. The full-run sweep below
@@ -29901,6 +29925,7 @@ fn hosted_pipeline_names_every_unrun_privileged_lane() {
                 "scripts/ci/run-private.sh",
                 "scripts/ci/system-scope-cells-step.sh",
                 "scripts/ci/validate-system-records-step.sh",
+                "scripts/ci-cache-keys.py",
             ],
         ),
         (
@@ -29911,6 +29936,7 @@ fn hosted_pipeline_names_every_unrun_privileged_lane() {
                 "scripts/ci/run-private.sh",
                 "scripts/ci/assemble-release-step.sh",
                 "scripts/ci/release-receipt-summary-step.sh",
+                "scripts/ci-cache-keys.py",
             ],
         ),
         (
@@ -30053,7 +30079,12 @@ fn hosted_pipeline_names_every_unrun_privileged_lane() {
             && scripts.iter().all(|script| {
                 dependency_helpers.contains(&script.as_str()) || script == partition_helper
             });
-        line.starts_with('#') || !names_lane(line) || dependency_only
+        let setup_only = !scripts.is_empty()
+            && scripts
+                .iter()
+                .all(|script| setup_helpers.contains(&script.as_str()))
+            && is_exact_setup_helper_call(line);
+        line.starts_with('#') || !names_lane(line) || dependency_only || setup_only
     };
     for rejected in [
         "python3 -I scripts/check-bpf-noninterference.py \\",
@@ -30096,6 +30127,17 @@ fn hosted_pipeline_names_every_unrun_privileged_lane() {
             assert!(
                 is_exact_dependency_helper_call(line),
                 "unreadable dependency preparation invocation {line:?}"
+            );
+            continue;
+        }
+        if !scripts.is_empty()
+            && scripts
+                .iter()
+                .all(|script| setup_helpers.contains(&script.as_str()))
+        {
+            assert!(
+                is_exact_setup_helper_call(line),
+                "unreadable setup helper invocation {line:?}"
             );
             continue;
         }

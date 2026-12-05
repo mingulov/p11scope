@@ -825,27 +825,23 @@ impl<'o> State<'o> {
         }
     }
 
-    /// Pick the first corresponding candidate, preferring same-file pairs.
-    /// Only same positions qualify when `same_only`, only moves otherwise.
+    /// Pick the first corresponding candidate. Only same positions
+    /// qualify when `same_only`, only moves otherwise. No same-file
+    /// preference is needed: same positions are same-file by definition,
+    /// and moves never are.
     fn pick_candidate(
         &self,
         candidates: &[usize],
         head_item: &NormItem,
         same_only: bool,
     ) -> Option<usize> {
-        let accept = |base_index: usize| {
-            let base_item = &self.base_items[base_index];
-            !self.base_matched[base_index]
+        candidates.iter().position(|base_index| {
+            let base_item = &self.base_items[*base_index];
+            !self.base_matched[*base_index]
                 && self.corresponds(base_item, head_item).is_some_and(|kind| {
                     self.may_match(base_item, kind) && (kind == MatchKind::Same) == same_only
                 })
-        };
-        candidates
-            .iter()
-            .position(|base_index| {
-                self.base_items[*base_index].file == head_item.file && accept(*base_index)
-            })
-            .or_else(|| candidates.iter().position(|base_index| accept(*base_index)))
+        })
     }
 
     fn record_match(&mut self, base_index: usize, head_index: usize, kind: MatchKind) {

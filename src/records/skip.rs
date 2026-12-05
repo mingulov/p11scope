@@ -2257,6 +2257,187 @@ mod tests {
         );
     }
 
+    /// The handoff port equals `run.rs` mechanically: the extractor
+    /// reads every `const HANDOFF_*: &str` from `run.rs` in file
+    /// order, and this test compares names, texts and order against
+    /// the live ported consts. A permuted or mistyped port fails.
+    #[test]
+    fn handoff_port_matches_run_rs_mechanically() {
+        use std::process::Command;
+        let root = env!("CARGO_MANIFEST_DIR");
+        let output = Command::new("python3")
+            .arg("-I")
+            .arg(format!("{root}/src/records/handoff_extract.py"))
+            .arg("--root")
+            .arg(root)
+            .output()
+            .expect("run handoff extractor");
+        assert!(
+            output.status.success(),
+            "extractor failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let text = String::from_utf8(output.stdout).expect("extractor output is UTF-8");
+        let rows: Vec<(&str, &str)> = text
+            .lines()
+            .map(|line| line.split_once('\t').expect("NAME TAB TEXT"))
+            .collect();
+        assert_eq!(rows.len(), 21, "expected 21 handoff consts");
+        // Every extracted name maps to its live ported const; the
+        // texts must match byte for byte.
+        fn live(name: &str) -> &'static str {
+            match name {
+                "HANDOFF_STEP_PAUSE_ARM" => HANDOFF_STEP_PAUSE_ARM,
+                "HANDOFF_STEP_EXEC" => HANDOFF_STEP_EXEC,
+                "HANDOFF_STEP_POST_RELEASE" => HANDOFF_STEP_POST_RELEASE,
+                "HANDOFF_REASON_STEP_PROFILE" => HANDOFF_REASON_STEP_PROFILE,
+                "HANDOFF_REASON_STEP_TRACE" => HANDOFF_REASON_STEP_TRACE,
+                "HANDOFF_REASON_IDENTITY" => HANDOFF_REASON_IDENTITY,
+                "HANDOFF_REASON_TAIL_RETIRE" => HANDOFF_REASON_TAIL_RETIRE,
+                "HANDOFF_REASON_TAIL_CANCELLED" => HANDOFF_REASON_TAIL_CANCELLED,
+                "HANDOFF_REASON_TAIL_DEADLINE" => HANDOFF_REASON_TAIL_DEADLINE,
+                "HANDOFF_REASON_TAIL_DRAIN" => HANDOFF_REASON_TAIL_DRAIN,
+                "HANDOFF_REASON_EVENTS_DRAIN" => HANDOFF_REASON_EVENTS_DRAIN,
+                "HANDOFF_REASON_EVENTS_OPEN" => HANDOFF_REASON_EVENTS_OPEN,
+                "HANDOFF_REASON_COUNTER" => HANDOFF_REASON_COUNTER,
+                "HANDOFF_REASON_RING_LOSS" => HANDOFF_REASON_RING_LOSS,
+                "HANDOFF_REASON_KERNEL" => HANDOFF_REASON_KERNEL,
+                "HANDOFF_GAP_PROVIDER_IDENTITY" => HANDOFF_GAP_PROVIDER_IDENTITY,
+                "HANDOFF_GAP_ORIGINAL_ROOT_TAIL" => HANDOFF_GAP_ORIGINAL_ROOT_TAIL,
+                "HANDOFF_GAP_EVENTS_DRAIN" => HANDOFF_GAP_EVENTS_DRAIN,
+                "HANDOFF_GAP_COUNTER_COLLECTION" => HANDOFF_GAP_COUNTER_COLLECTION,
+                "HANDOFF_GAP_RING_LOSS" => HANDOFF_GAP_RING_LOSS,
+                "HANDOFF_GAP_KERNEL_EVIDENCE" => HANDOFF_GAP_KERNEL_EVIDENCE,
+                other => panic!("unknown handoff const {other:?}"),
+            }
+        }
+        for (name, value) in &rows {
+            assert_eq!(live(name), *value, "text drift for {name}");
+        }
+        // Order: the port sequences follow run.rs file order, so a
+        // permutation on either side fails.
+        fn kind_name(kind: HandoffKind) -> &'static str {
+            match kind {
+                HandoffKind::StepProfile => "HANDOFF_REASON_STEP_PROFILE",
+                HandoffKind::StepTrace => "HANDOFF_REASON_STEP_TRACE",
+                HandoffKind::Identity => "HANDOFF_REASON_IDENTITY",
+                HandoffKind::TailRetire => "HANDOFF_REASON_TAIL_RETIRE",
+                HandoffKind::TailCancelled => "HANDOFF_REASON_TAIL_CANCELLED",
+                HandoffKind::TailDeadline => "HANDOFF_REASON_TAIL_DEADLINE",
+                HandoffKind::TailDrain => "HANDOFF_REASON_TAIL_DRAIN",
+                HandoffKind::EventsDrain => "HANDOFF_REASON_EVENTS_DRAIN",
+                HandoffKind::EventsOpen => "HANDOFF_REASON_EVENTS_OPEN",
+                HandoffKind::Counter => "HANDOFF_REASON_COUNTER",
+                HandoffKind::RingLoss => "HANDOFF_REASON_RING_LOSS",
+                HandoffKind::Kernel => "HANDOFF_REASON_KERNEL",
+            }
+        }
+        fn step_name(step: HandoffStep) -> &'static str {
+            match step {
+                HandoffStep::PauseArm => "HANDOFF_STEP_PAUSE_ARM",
+                HandoffStep::Exec => "HANDOFF_STEP_EXEC",
+                HandoffStep::PostRelease => "HANDOFF_STEP_POST_RELEASE",
+            }
+        }
+        let mut steps = Vec::new();
+        let mut reasons = Vec::new();
+        let mut gaps = Vec::new();
+        for (name, _) in &rows {
+            if let Some(rest) = name.strip_prefix("HANDOFF_STEP_") {
+                steps.push(*name);
+                assert!(
+                    ["PAUSE_ARM", "EXEC", "POST_RELEASE"].contains(&rest),
+                    "{name}"
+                );
+            } else if name.strip_prefix("HANDOFF_REASON_").is_some() {
+                reasons.push(*name);
+            } else if name.strip_prefix("HANDOFF_GAP_").is_some() {
+                gaps.push(*name);
+            } else {
+                panic!("unexpected handoff family {name:?}");
+            }
+        }
+        let want_steps: Vec<&str> = HandoffStep::all().iter().map(|s| step_name(*s)).collect();
+        assert_eq!(steps, want_steps, "step order drifted");
+        let want_reasons: Vec<&str> = HandoffKind::all().iter().map(|k| kind_name(*k)).collect();
+        assert_eq!(reasons, want_reasons, "reason order drifted");
+        assert_eq!(
+            gaps,
+            [
+                "HANDOFF_GAP_PROVIDER_IDENTITY",
+                "HANDOFF_GAP_ORIGINAL_ROOT_TAIL",
+                "HANDOFF_GAP_EVENTS_DRAIN",
+                "HANDOFF_GAP_COUNTER_COLLECTION",
+                "HANDOFF_GAP_RING_LOSS",
+                "HANDOFF_GAP_KERNEL_EVIDENCE",
+            ],
+            "gap order drifted"
+        );
+    }
+
+    /// The handoff extractor's grammar traps: escapes unescape,
+    /// non-`&str` consts are out of scope, duplicates and
+    /// off-grammar values refuse with typed reasons.
+    #[test]
+    fn handoff_extractor_pins_grammar_traps() {
+        use std::process::Command;
+        let root = env!("CARGO_MANIFEST_DIR");
+        let dir = std::env::temp_dir().join(format!("records-handoff-trap-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("trap dir");
+        let run = |name: &str| {
+            Command::new("python3")
+                .arg("-I")
+                .arg(format!("{root}/src/records/handoff_extract.py"))
+                .arg("--root")
+                .arg(&dir)
+                .arg("--run")
+                .arg(name)
+                .output()
+                .expect("run extractor")
+        };
+        std::fs::write(
+            dir.join("esc.rs"),
+            "const HANDOFF_A_B: &str = \"tab\\there \\\"q\\\" slash\\\\ end\\u{41}\\x42\";\n\
+             const HANDOFF_U64X: u64 = 3;\n",
+        )
+        .expect("write trap");
+        let output = run("esc.rs");
+        assert!(
+            output.status.success(),
+            "esc failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(
+            String::from_utf8(output.stdout).expect("UTF-8"),
+            "HANDOFF_A_B\ttab\there \"q\" slash\\ endAB\n"
+        );
+        std::fs::write(
+            dir.join("dup.rs"),
+            "const HANDOFF_A_B: &str = \"one\";\nconst HANDOFF_A_B: &str = \"two\";\n",
+        )
+        .expect("write trap");
+        let output = run("dup.rs");
+        assert_eq!(output.status.code(), Some(2));
+        assert!(
+            String::from_utf8_lossy(&output.stderr).contains("handoff-duplicate"),
+            "missing duplicate refusal"
+        );
+        std::fs::write(
+            dir.join("bad.rs"),
+            "const HANDOFF_A_B: &str = \"ok\";\n\
+             const HANDOFF_B_C: &str = concat!(\"a\", \"b\");\n",
+        )
+        .expect("write trap");
+        let output = run("bad.rs");
+        assert_eq!(output.status.code(), Some(2));
+        assert!(
+            String::from_utf8_lossy(&output.stderr).contains("handoff-off-grammar"),
+            "missing off-grammar refusal"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// Every projected reason is a schema skip reason (the golden
     /// vocabulary): producer, machine schema and release checker agree.
     #[test]

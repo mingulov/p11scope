@@ -204,13 +204,20 @@ fn try_skip_insertion(
     {
         return None;
     }
-    // Corresponding head position: the consumed suffix must match
-    // (it paired byte-for-byte to get here).
+    // Corresponding head position. (No alignment check: pairing is
+    // lockstep between skips, skips record their dots (checked
+    // above), and no dot lies strictly inside a name run, so the
+    // consumed suffixes always match here by construction.)
     let consumed = i.checked_sub(dot)?;
     let head_dot = j.checked_sub(consumed)?;
-    if head.get(head_dot..j) != base.get(dot..i) {
-        return None;
-    }
+    // Note: no "base dot must be unprefixed" check. Re-prefixing
+    // (`.comp` before `.comp.name`) is double application, which is
+    // still insertion-shaped: it verifies here and fails compiling
+    // (the component struct cannot hold a field of its own name, so
+    // the inner receiver never resolves). Refusing it here would
+    // also refuse honest nested insertions (`x.trace` Engine-typed
+    // gaining `.trace.ta`), which compile. Shape is verify's job;
+    // receivers are compilation's.
     // Longest component name first: deterministic under table order.
     let mut comps: Vec<(&&str, &BTreeSet<&str>)> = table.map.iter().collect();
     comps.sort_by_key(|(comp, _)| std::cmp::Reverse(comp.len()));

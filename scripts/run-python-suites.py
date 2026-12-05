@@ -147,6 +147,7 @@ RUN = [
     ("test_capture_surface_source.py", []),
     ("test_ci_cache_keys.py", []),
     ("test_ci_dependency_selection.py", []),
+    ("test_ci_nextest_partition.py", []),
     ("test_ci_privacy_boundary.py", []),
     ("test_ci_stop_races.py", []),
     ("test_ci_test_partition.py", []),

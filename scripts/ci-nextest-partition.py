@@ -1,0 +1,578 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+"""Build-once, sharded nextest runs for the rest partition (v0.7.3 CI speed).
+
+The hosted `tests` gate runs `rest` (everything except artifact_contracts)
+through cargo-nextest: the build job compiles once, archives
+(`nextest archive`), and proves the archive holds exactly the rest
+selection; the run jobs execute slices of that archive
+(`nextest run --partition slice:K/N`) and prove each executed exactly its
+listed slice. The ci profile in .config/nextest.toml keeps the gate as
+strict as the `cargo test --no-fail-fast` gate it replaces (no retries,
+no fail-fast, the same parallelism).
+
+Proving no narrowing (every layer fails closed):
+- `ledger`: the archive's `nextest list` (full set with ignored flags)
+  must equal the libtest `--list` / `--list --ignored` selection for the
+  exact rest_selection() of ci-test-partition.py, as (binary ID, test,
+  ignored) rows, and no artifact_contracts binary may be present.
+- `union`: the N `nextest list --partition slice:K/N` outputs must union
+  to the full list, each row exactly once.
+- `run`: the run's `--message-format libtest-json` executed set must equal
+  its `list --partition` set, with no failed or refused outcomes; the
+  process exit status gates too (nextest exits nonzero on failure).
+
+Usage:
+  python3 -I scripts/ci-nextest-partition.py archive --archive FILE
+  python3 -I scripts/ci-nextest-partition.py ledger --archive FILE --shards N
+  python3 -I scripts/ci-nextest-partition.py run --archive FILE --partition K/N --events FILE
+"""
+
+import importlib.util
+import json
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+PROFILE = "ci"
+EXCLUDE_FILTERSET = "not binary(=artifact_contracts)"
+# nextest list --message-format json documents these suite states; anything
+# else is refused, never silently accepted.
+LISTED_STATES = {"listed"}
+# (type, event) pairs the run verifier accepts from --message-format
+# libtest-json. Anything else (a timeout, an unknown event) fails the shard
+# loudly: the test did not pass and must never read as green.
+LIBTEST_SUITE_EVENTS = {"started", "ok", "failed"}
+LIBTEST_TEST_EVENTS = {"started", "ok", "failed", "ignored"}
+
+
+class NextestPartitionError(Exception):
+    pass
+
+
+def partition_module():
+    """The libtest partitioner, reused for the rest definition it owns.
+
+    The rest selection (targets, metadata walk, header grammars) stays
+    single-sourced there: this script narrows nothing itself, it only
+    compares nextest's view of rest against libtest's.
+    """
+    spec = importlib.util.spec_from_file_location(
+        "ci_test_partition",
+        ROOT / "scripts" / "ci-test-partition.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def release_toolchain():
+    """The release compiler all hosted Cargo runs use."""
+    try:
+        return (ROOT / ".release-rust-version").read_text(encoding="utf-8").strip()
+    except (OSError, UnicodeDecodeError) as exc:
+        raise NextestPartitionError(f"cannot read .release-rust-version: {exc}") from exc
+
+
+def run_capture(command, cwd=ROOT):
+    """Run, echo the command, and return (status, combined output).
+
+    Combined stdout+stderr, like the partitioner's rest capture: cargo
+    prints Running headers to stderr and list lines to stdout, so only
+    the merged stream correlates them.
+    """
+    print("+ " + " ".join(command), flush=True)
+    try:
+        completed = subprocess.run(
+            command, cwd=cwd, stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace",
+        )
+    except OSError as exc:
+        raise NextestPartitionError(f"cannot run {' '.join(command)}: {exc}") from exc
+    sys.stdout.write(completed.stdout)
+    sys.stdout.flush()
+    return completed.returncode, completed.stdout
+
+
+def json_capture(command, cwd=ROOT):
+    """Run, echo the command, and return (status, stdout bytes as text).
+
+    Stdout only: nextest prints its JSON document to stdout and human
+    progress to stderr (which stays on the console), so merging would
+    corrupt the document.
+    """
+    print("+ " + " ".join(command), flush=True)
+    try:
+        completed = subprocess.run(
+            command, cwd=cwd, stdout=subprocess.PIPE,
+            stderr=None, text=True, encoding="utf-8", errors="replace",
+        )
+    except OSError as exc:
+        raise NextestPartitionError(f"cannot run {' '.join(command)}: {exc}") from exc
+    return completed.returncode, completed.stdout
+
+
+def parse_partition(spec):
+    """`K/N` -> (K, N); anything else, or K out of range, refuses."""
+    match = re.fullmatch(r"([1-9][0-9]*)/([1-9][0-9]*)", spec)
+    if not match:
+        raise NextestPartitionError(f"bad partition {spec!r}: want K/N with 1 <= K <= N")
+    index, total = int(match[1]), int(match[2])
+    if index > total:
+        raise NextestPartitionError(f"bad partition {spec!r}: shard {index} > {total}")
+    return index, total
+
+
+def expected_binary_id(package, kind, target):
+    """nextest's stable binary-ID algorithm (nextest-metadata RustBinaryId).
+
+    lib/proc-macro kinds collapse to the package name; integration tests
+    are package::target; every other kind is package::kind/target.
+    """
+    if kind in ("lib", "proc-macro"):
+        return package
+    if kind == "test":
+        return f"{package}::{target}"
+    return f"{package}::{kind}/{target}"
+
+
+def rest_binary_index(metadata):
+    """{(stem, src): (package, kind, target)} for every rest binary.
+
+    The same walk as rest_expected_targets (via rest_shard_items): lib,
+    bin and test targets only when their `test` flag is set, examples and
+    benches always, artifact_contracts never.
+    """
+    part = partition_module()
+    members = set(metadata["workspace_members"])
+    index = {}
+    for package in metadata["packages"]:
+        if package["id"] not in members:
+            continue
+        root = str(Path(package["manifest_path"]).parent) + "/"
+        for target in package["targets"]:
+            kind = tuple(target["kind"])
+            if kind == ("test",) and target["name"] == part.SHARDED_TARGET:
+                continue
+            if kind in (("lib",), ("bin",), ("test",)) \
+                    and not target.get("test", True):
+                continue
+            if kind not in (("lib",), ("bin",), ("example",), ("bench",), ("test",)):
+                continue
+            src = target["src_path"].removeprefix(root)
+            index[(target["name"].replace("-", "_"), src)] = (
+                package["name"], kind[0], target["name"])
+    return index
+
+
+def parse_libtest_lists(output, index):
+    """{(binary ID, test): ignored?} from `cargo test -- --list` output.
+
+    Cargo prints one Running section per binary (the partitioner's own
+    header grammar delimits them); every section body must be terse list
+    lines and nothing else. `index` maps each section to its target; a
+    section for an unknown binary, or cargo chatter inside a section,
+    refuses instead of being skipped.
+    """
+    part = partition_module()
+    sections = []  # [(stem, src, [lines])]
+    for line in output.splitlines():
+        modern = part.RUNNING_HEADER.match(line)
+        if modern is not None:
+            _kind, src, binary = modern.groups()
+            sections.append((part.rest_binary_stem(binary), src, []))
+            continue
+        srcheader = part.RUNNING_SRC_HEADER.match(line)
+        if srcheader is not None:
+            src, binary = srcheader.groups()
+            sections.append((part.rest_binary_stem(binary), src, []))
+            continue
+        bare = part.BARE_RUNNING_HEADER.match(line)
+        if bare is not None:
+            sections.append((part.rest_binary_stem(bare.group(1)), None, []))
+            continue
+        if part.DOCTEST_HEADER.match(line) or part.UNKNOWN_HEADER.match(line):
+            raise NextestPartitionError(f"unexpected list header: {line.strip()}")
+        if sections:
+            sections[-1][2].append(line)
+    if not sections:
+        raise NextestPartitionError("no test binaries listed")
+    rows = {}
+    for stem, src, lines in sections:
+        key = (stem, src)
+        if key not in index:
+            raise NextestPartitionError(f"listed an unexpected binary: {stem} ({src})")
+        package, kind, target = index[key]
+        binary_id = expected_binary_id(package, kind, target)
+        names = []
+        for line in lines:
+            if not line.strip():
+                continue
+            if line.endswith(": test"):
+                names.append(line[: -len(": test")])
+            else:
+                raise NextestPartitionError(
+                    f"unexpected --list line for {binary_id}: {line!r}")
+        if len(set(names)) != len(names):
+            raise NextestPartitionError(f"{binary_id} listed a test twice")
+        for name in names:
+            if (binary_id, name) in rows:
+                raise NextestPartitionError(f"{binary_id} {name} listed twice")
+            rows[(binary_id, name)] = False
+    return rows
+
+
+def parse_nextest_list(text, label):
+    """{(binary ID, test): ignored?} from `nextest list -T json`.
+
+    Strict TestListSummary shape (kebab-case): every suite must be listed
+    (a skipped suite hides tests), every testcase must match the (absent)
+    filter, and every kind must be a plain test. Benches, doctests and
+    filter mismatches refuse: they would run differently across runners.
+    """
+    try:
+        document = json.loads(text)
+    except json.JSONDecodeError as exc:
+        raise NextestPartitionError(f"{label}: malformed nextest list JSON: {exc}") from exc
+    if not isinstance(document, dict):
+        raise NextestPartitionError(f"{label}: nextest list is not an object")
+    suites = document.get("rust-suites")
+    if not isinstance(suites, dict):
+        raise NextestPartitionError(f"{label}: nextest list has no rust-suites map")
+    rows = {}
+    for binary_id, suite in suites.items():
+        if not isinstance(suite, dict):
+            raise NextestPartitionError(f"{label}: suite {binary_id} is malformed")
+        if suite.get("status") not in LISTED_STATES:
+            raise NextestPartitionError(
+                f"{label}: suite {binary_id} is not listed: {suite.get('status')!r}")
+        kind = suite.get("kind")
+        if kind not in ("lib", "test", "bin", "example"):
+            raise NextestPartitionError(
+                f"{label}: suite {binary_id} has an unrunnable kind: {kind!r}")
+        testcases = suite.get("testcases")
+        if not isinstance(testcases, dict):
+            raise NextestPartitionError(f"{label}: suite {binary_id} has no testcases map")
+        for name, case in testcases.items():
+            if not isinstance(case, dict):
+                raise NextestPartitionError(f"{label}: {binary_id} {name} is malformed")
+            if case.get("filter-match") != "Matches":
+                raise NextestPartitionError(
+                    f"{label}: {binary_id} {name} does not match the filter")
+            if case.get("kind") != "test":
+                raise NextestPartitionError(
+                    f"{label}: {binary_id} {name} is not a plain test: {case.get('kind')!r}")
+            if not isinstance(case.get("ignored"), bool):
+                raise NextestPartitionError(f"{label}: {binary_id} {name} has no ignored flag")
+            if (binary_id, name) in rows:
+                raise NextestPartitionError(f"{label}: {binary_id} {name} listed twice")
+            rows[(binary_id, name)] = case["ignored"]
+    count = document.get("test-count")
+    if count != len(rows):
+        raise NextestPartitionError(
+            f"{label}: test-count {count} does not match {len(rows)} parsed rows")
+    return rows
+
+
+def parse_libtest_json_events(text):
+    """({name: [sorted terminal outcomes]}, problems) from run events.
+
+    libtest-json names tests without their binary, and names repeat
+    across binaries, so the verifier compares per-name MULTISETS: the
+    multiset of executed names must equal the multiset of listed names,
+    and every outcome must be terminal-ok (or ignored-as-listed). A
+    failure in any binary fails the shard however names collide; deep
+    triage reads the uploaded events file.
+    """
+    outcomes = {}
+    problems = []
+    for lineno, line in enumerate(text.splitlines(), 1):
+        stripped = line.strip()
+        if not stripped:
+            continue
+        try:
+            event = json.loads(stripped)
+        except json.JSONDecodeError:
+            problems.append(f"line {lineno}: not JSON")
+            continue
+        if not isinstance(event, dict) or event.get("type") not in ("suite", "test"):
+            problems.append(f"line {lineno}: not a libtest event")
+            continue
+        state = event.get("event")
+        if event["type"] == "suite":
+            if state not in LIBTEST_SUITE_EVENTS:
+                problems.append(f"line {lineno}: unknown suite event {state!r}")
+            continue
+        if state not in LIBTEST_TEST_EVENTS:
+            problems.append(f"line {lineno}: unknown test event {state!r}")
+            continue
+        name = event.get("name")
+        if not isinstance(name, str) or not name:
+            problems.append(f"line {lineno}: test event without a name")
+            continue
+        if state == "started":
+            continue
+        outcomes.setdefault(name, []).append(state)
+    for name in outcomes:
+        outcomes[name].sort()
+    return outcomes, problems
+
+
+def ledger_rows_from_libtest(toolchain):
+    """{(binary ID, test): ignored?} from the rest selection, via libtest.
+
+    Two listings: `--list` (every test) and `--list --ignored` (ignored
+    only); their difference is the runnable set. The selection is the
+    partitioner's own rest_selection(), so the gate definition stays
+    single-sourced. Any nonzero list status fails the ledger.
+    """
+    part = partition_module()
+    cargo = ["cargo", f"+{toolchain}"]
+    base = cargo + ["test", "--locked", "--offline", "--workspace"]
+    metadata = part.cargo_metadata(base + ["--all-targets"])
+    index = rest_binary_index(metadata)
+    selection = part.rest_selection(metadata)
+    rows = None
+    ignored = None
+    for extra, label in (([], "all"), (["--ignored"], "ignored-only")):
+        status, output = run_capture(
+            base + selection + ["--", "--list", *extra, "--format", "terse"])
+        if status != 0:
+            raise NextestPartitionError(f"libtest --list {label} failed with status {status}")
+        parsed = parse_libtest_lists(output, index)
+        if extra:
+            ignored = set(parsed)
+        else:
+            rows = parsed
+    for key in ignored:
+        if key not in rows:
+            raise NextestPartitionError(f"ignored-only lists {key} missing from the full list")
+        rows[key] = True
+    return rows
+
+
+def ledger_rows_from_nextest(archive):
+    """{(binary ID, test): ignored?} from the archive's nextest list."""
+    status, output = json_capture([
+        "cargo", f"+{release_toolchain()}", "nextest", "list",
+        "--archive-file", archive, "--run-ignored", "all",
+        "-P", PROFILE, "-T", "json",
+    ])
+    if status != 0:
+        raise NextestPartitionError(f"nextest list failed with status {status}")
+    return parse_nextest_list(output, f"nextest list {archive}")
+
+
+def run_archive(archive):
+    """Build the workspace and archive the rest binaries (all but artifact_contracts)."""
+    toolchain = release_toolchain()
+    status, _output = run_capture([
+        "cargo", f"+{toolchain}", "nextest", "archive",
+        "--locked", "--offline", "--workspace", "--all-targets",
+        "-E", EXCLUDE_FILTERSET, "-P", PROFILE,
+        "--archive-file", archive,
+    ])
+    if status != 0:
+        raise NextestPartitionError(f"nextest archive failed with status {status}")
+    print(f"ci-nextest-partition: archived rest to {archive}", flush=True)
+    return 0
+
+
+def compare_ledger(libtest, nextest):
+    """Every difference between the two rest views, as messages."""
+    problems = []
+    only_libtest = sorted(set(libtest) - set(nextest))
+    only_nextest = sorted(set(nextest) - set(libtest))
+    for binary_id, name in only_libtest[:10]:
+        problems.append(f"libtest-only row: {binary_id} {name}")
+    if len(only_libtest) > 10:
+        problems.append(f"... and {len(only_libtest) - 10} more libtest-only rows")
+    for binary_id, name in only_nextest[:10]:
+        problems.append(f"nextest-only row: {binary_id} {name}")
+    if len(only_nextest) > 10:
+        problems.append(f"... and {len(only_nextest) - 10} more nextest-only rows")
+    for key in sorted(set(libtest) & set(nextest)):
+        if libtest[key] != nextest[key]:
+            problems.append(
+                f"ignored flag differs for {key[0]} {key[1]}: "
+                f"libtest {libtest[key]}, nextest {nextest[key]}")
+            if len(problems) > 20:
+                problems.append("...")
+                break
+    for binary_id, _name in sorted(set(nextest)):
+        if "artifact_contracts" in binary_id:
+            problems.append(f"archive holds the sharded target: {binary_id}")
+            break
+    return problems
+
+
+def run_ledger(archive, shards):
+    """The archive holds exactly the rest selection, and slices union to it."""
+    toolchain = release_toolchain()
+    libtest = ledger_rows_from_libtest(toolchain)
+    nextest = ledger_rows_from_nextest(archive)
+    problems = compare_ledger(libtest, nextest)
+    if problems:
+        for problem in problems:
+            print(f"ci-nextest-partition: ledger: {problem}", file=sys.stderr)
+        raise NextestPartitionError(
+            f"the archive does not hold exactly the rest selection "
+            f"({len(libtest)} libtest rows, {len(nextest)} nextest rows)")
+    print(f"ci-nextest-partition: ledger: {len(nextest)} rows match on both sides, "
+          f"{sum(nextest.values())} ignored", flush=True)
+    full = set(nextest)
+    seen = {}
+    for shard in range(1, shards + 1):
+        status, output = json_capture([
+            "cargo", f"+{toolchain}", "nextest", "list",
+            "--archive-file", archive, "--run-ignored", "all",
+            "--partition", f"slice:{shard}/{shards}",
+            "-P", PROFILE, "-T", "json",
+        ])
+        if status != 0:
+            raise NextestPartitionError(f"nextest list slice:{shard}/{shards} failed")
+        rows = parse_nextest_list(output, f"slice:{shard}/{shards}")
+        for key in rows:
+            if key in seen:
+                raise NextestPartitionError(f"{key} is in two slices")
+            seen[key] = shard
+    if set(seen) != full:
+        missing = sorted(full - set(seen))[:5]
+        raise NextestPartitionError(f"slices miss {len(full - set(seen))} rows, e.g. {missing}")
+    print(f"ci-nextest-partition: union: {shards} slices cover all {len(full)} rows", flush=True)
+    return 0
+
+
+def verify_run(partition_rows, outcomes, event_problems):
+    """Every way the executed set differs from the listed slice, as messages.
+
+    Per-name multisets (libtest-json carries no binary): the executed
+    runnable multiset must equal the listed runnable multiset, ignored
+    events may only name listed-ignored tests, and every other outcome
+    must be ok. Robust to whether skipped tests surface as ignored
+    events or not at all.
+    """
+    problems = [f"events file: {problem}" for problem in event_problems]
+    runnable, ignored_names = {}, {}
+    for _binary_id, name in partition_rows:
+        bucket = ignored_names if partition_rows[(_binary_id, name)] else runnable
+        bucket[name] = bucket.get(name, 0) + 1
+    ran, ignored_events = {}, {}
+    for name, states in outcomes.items():
+        for state in states:
+            if state == "ignored":
+                ignored_events[name] = ignored_events.get(name, 0) + 1
+            else:
+                ran[name] = ran.get(name, 0) + 1
+    if ran != runnable:
+        missing = sorted(set(runnable) - set(ran))[:5]
+        extra = sorted(set(ran) - set(runnable))[:5]
+        if missing:
+            problems.append(f"listed runnable but never executed: {missing}")
+        if extra:
+            problems.append(f"executed but never listed runnable: {extra}")
+        for name in sorted(set(runnable) & set(ran)):
+            if ran[name] != runnable[name]:
+                problems.append(
+                    f"{name}: listed runnable {runnable[name]} time(s), "
+                    f"executed {ran[name]}")
+                break
+    for name, count in sorted(ignored_events.items()):
+        if ignored_names.get(name, 0) < count:
+            problems.append(
+                f"{name}: {count} ignored event(s) but listed ignored "
+                f"{ignored_names.get(name, 0)} time(s)")
+    for name, states in sorted(outcomes.items()):
+        bad = sorted(set(states) - {"ok", "ignored"})
+        if bad:
+            problems.append(f"{name}: terminal outcomes {bad}")
+    return problems
+
+
+def run_shard(archive, spec, events_path):
+    """Run slice K/N from the archive and prove it executed its listed set."""
+    index, total = parse_partition(spec)
+    toolchain = release_toolchain()
+    status, listed_output = json_capture([
+        "cargo", f"+{toolchain}", "nextest", "list",
+        "--archive-file", archive, "--run-ignored", "all",
+        "--partition", f"slice:{index}/{total}",
+        "-P", PROFILE, "-T", "json",
+    ])
+    if status != 0:
+        raise NextestPartitionError(f"nextest list slice:{spec} failed with status {status}")
+    partition_rows = parse_nextest_list(listed_output, f"slice:{spec}")
+    if not partition_rows:
+        raise NextestPartitionError(f"slice:{spec} lists no tests")
+    runnable = sum(1 for ignored in partition_rows.values() if not ignored)
+    print(f"ci-nextest-partition: slice:{spec}: {len(partition_rows)} tests "
+          f"({runnable} runnable)", flush=True)
+    run_command = [
+        "cargo", f"+{toolchain}", "nextest", "run",
+        "--archive-file", archive, "--partition", f"slice:{index}/{total}",
+        "-P", PROFILE, "--run-ignored", "default", "--no-fail-fast",
+        "--message-format", "libtest-json",
+    ]
+    print("+ " + " ".join(run_command), flush=True)
+    try:
+        with open(events_path, "w", encoding="utf-8") as sink:
+            completed = subprocess.run(
+                run_command, cwd=ROOT, stdout=sink,
+                stderr=None, text=True,
+                encoding="utf-8", errors="replace",
+            )
+    except OSError as exc:
+        raise NextestPartitionError(f"cannot run nextest: {exc}") from exc
+    run_status = completed.returncode
+    try:
+        events = Path(events_path).read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as exc:
+        raise NextestPartitionError(f"cannot read {events_path}: {exc}") from exc
+    outcomes, event_problems = parse_libtest_json_events(events)
+    problems = verify_run(partition_rows, outcomes, event_problems)
+    if run_status != 0:
+        problems.append(f"nextest run exited {run_status}")
+    for problem in problems:
+        print(f"ci-nextest-partition: slice:{spec}: {problem}", file=sys.stderr)
+    if problems:
+        raise NextestPartitionError(f"slice:{spec} failed ({len(problems)} problems)")
+    print(f"ci-nextest-partition: slice:{spec}: all {runnable} runnable tests passed",
+          flush=True)
+    return 0
+
+
+def main(argv):
+    if not argv:
+        print(__doc__, file=sys.stderr)
+        return 2
+    command, rest = argv[0], argv[1:]
+    options = {}
+    while len(rest) >= 2 and rest[0] in ("--archive", "--shards", "--partition", "--events"):
+        if rest[0] in options:
+            print(__doc__, file=sys.stderr)
+            return 2
+        options[rest[0]] = rest[1]
+        rest = rest[2:]
+    if rest:
+        print(__doc__, file=sys.stderr)
+        return 2
+    try:
+        if command == "archive" and set(options) == {"--archive"}:
+            return run_archive(options["--archive"])
+        if command == "ledger" and set(options) == {"--archive", "--shards"}:
+            shards = int(options["--shards"])
+            if shards < 1:
+                raise NextestPartitionError("need at least one shard")
+            return run_ledger(options["--archive"], shards)
+        if command == "run" and set(options) == {"--archive", "--partition", "--events"}:
+            return run_shard(options["--archive"], options["--partition"], options["--events"])
+    except (NextestPartitionError, ValueError) as error:
+        print(f"ci-nextest-partition: {error}", file=sys.stderr)
+        return 1
+    print(__doc__, file=sys.stderr)
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

@@ -18,6 +18,13 @@ SAME command; the script narrows `--all-targets` to one partition:
   cargo output that every binary cargo ran printed a libtest summary
   with total > 0 (the one testless bin is pinned, not proved) and that
   every selected target ran a section (a silently skipped target fails).
+- `rest:K/N`: shard K of N of `rest`. The integration test targets split
+  by greedy longest-first over the checked-in weights
+  (scripts/ci-rest-weights.json, keyed by target name; an unweighted
+  target gets the default weight, so a new target is never left out);
+  the lib/bin/example/bench targets ride as one pseudo-item at the
+  default weight. Each shard proves its own subset the way `rest` does,
+  so the N shards together prove the whole `rest` selection.
 - `contracts:K/N`: shard K of N of `artifact_contracts`. The test list comes
   from the compiled binary (`-- --list --format terse`), the shards from a
   greedy longest-first assignment over the checked-in weights
@@ -51,9 +58,9 @@ Usage:
   python3 -I scripts/ci-test-partition.py plan --shards N (--list-file FILE | -- CARGO_COMMAND...)
   python3 -I scripts/ci-test-partition.py weights LIBTEST_JSON... > scripts/ci-test-weights.json
   python3 -I scripts/ci-test-partition.py coverage-pack --partition PART --target-dir DIR --output DIR
-  python3 -I scripts/ci-test-partition.py coverage-unpack --contracts-shards N --target-dir DIR INPUT_DIR
+  python3 -I scripts/ci-test-partition.py coverage-unpack --contracts-shards N [--rest-shards R] --target-dir DIR INPUT_DIR
 
-PART is `rest` or `contracts:K/N` (1 <= K <= N).
+PART is `rest`, `rest:K/N` or `contracts:K/N` (1 <= K <= N).
 `weights` reads `cargo test ... -- -Z unstable-options --format json
 --report-time` output (RUSTC_BOOTSTRAP=1 lets a stable-built test binary
 accept it).
@@ -71,7 +78,12 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 WEIGHTS = ROOT / "scripts" / "ci-test-weights.json"
+REST_WEIGHTS = ROOT / "scripts" / "ci-rest-weights.json"
 SHARDED_TARGET = "artifact_contracts"
+# The lib/bin/example/bench targets travel as one rest-shard item: they are
+# selected by flags that name no single target (`--lib` is workspace-wide),
+# and together they run in seconds.
+REST_GROUPED_TARGETS = ("--lib", "--bins", "--examples", "--benches")
 SUBCOMMANDS = ("test", "llvm-cov")
 # Selectors the partition owns. A command that already narrows the selection
 # would be narrowed twice, and the union would no longer be the gate.
@@ -108,21 +120,26 @@ class PartitionError(Exception):
 
 
 def parse_partition(spec):
-    """`rest` -> ("rest", None, None); `contracts:K/N` -> ("contracts", K, N)."""
+    """`rest` -> ("rest", None, None); `rest:K/N` / `contracts:K/N` -> (kind, K, N)."""
     if spec == "rest":
         return ("rest", None, None)
-    match = re.fullmatch(r"contracts:([1-9][0-9]*)/([1-9][0-9]*)", spec)
-    if not match:
-        raise PartitionError(f"bad partition {spec!r}: want rest or contracts:K/N")
-    shard, shards = int(match[1]), int(match[2])
-    if shard > shards:
-        raise PartitionError(f"bad partition {spec!r}: shard {shard} > {shards}")
-    return ("contracts", shard, shards)
+    for kind in ("rest", "contracts"):
+        match = re.fullmatch(rf"{kind}:([1-9][0-9]*)/([1-9][0-9]*)", spec)
+        if match:
+            shard, shards = int(match[1]), int(match[2])
+            if shard > shards:
+                raise PartitionError(f"bad partition {spec!r}: shard {shard} > {shards}")
+            return (kind, shard, shards)
+    raise PartitionError(f"bad partition {spec!r}: want rest, rest:K/N or contracts:K/N")
 
 
 def slug(spec):
     kind, shard, shards = parse_partition(spec)
-    return "rest" if kind == "rest" else f"contracts-{shard}-of-{shards}"
+    if kind == "contracts":
+        return f"contracts-{shard}-of-{shards}"
+    if shard is None:
+        return "rest"
+    return f"rest-{shard}-of-{shards}"
 
 
 def check_command(command):
@@ -206,6 +223,20 @@ def load_weights(path=WEIGHTS):
     return default, seconds
 
 
+def load_rest_weights(path=REST_WEIGHTS):
+    data = json.loads(Path(path).read_text(encoding="utf-8"))
+    if data.get("target") != "rest":
+        raise PartitionError(f"{path}: weights are not for rest")
+    default = data.get("default_seconds")
+    seconds = data.get("seconds")
+    if not isinstance(default, (int, float)) or default <= 0 or not isinstance(seconds, dict):
+        raise PartitionError(f"{path}: malformed weights")
+    for name, value in seconds.items():
+        if not isinstance(value, (int, float)) or value <= 0:
+            raise PartitionError(f"{path}: bad weight for {name}")
+    return default, seconds
+
+
 def plan(names, shards, weights):
     """Greedy longest-first: deterministic for a given set of names."""
     if shards < 1:
@@ -255,21 +286,19 @@ def rest_binary_stem(path):
     return re.sub(r"-[0-9a-f]{16}$", "", path.rsplit("/", 1)[-1])
 
 
-def rest_expected_targets(metadata):
-    """(binary stem, package-relative source) cargo must run for rest.
+def rest_shard_items(metadata):
+    """Shardable rest units: [(weight key, cargo selection, expected subset)].
 
-    Lib, bin and integration-test targets run only when their `test` flag
-    is set; rest selects tests by name but only names `test = true`
-    targets, so a `test = false` test is never selected and never runs.
-    Examples and benches run under `--examples`/`--benches` even with
-    `test = false` (observed on cargo 1.99.1: every workspace example
-    carries the default `test = false` and ran a section in the real
-    rest output; benches on a scratch project), so they are always
-    expected. The sharded `artifact_contracts` target runs in the
+    The lib/bin/example/bench targets travel as one pseudo-item (weight key
+    "", selected by REST_GROUPED_TARGETS); every other integration test
+    target is its own item (weight key and `--test` name). Expected subsets
+    are (binary stem, package-relative source) pairs, package-aware so two
+    packages may own same-named targets. `artifact_contracts` runs in the
     contracts partitions, never here.
     """
     members = set(metadata["workspace_members"])
-    expected = set()
+    grouped = set()
+    per_test = {}
     for package in metadata["packages"]:
         if package["id"] not in members:
             continue
@@ -285,8 +314,61 @@ def rest_expected_targets(metadata):
                 continue
             src = target["src_path"]
             src = src.removeprefix(root)
-            expected.add((target["name"].replace("-", "_"), src))
+            stem = target["name"].replace("-", "_")
+            if kind == ("test",):
+                per_test.setdefault(target["name"], set()).add((stem, src))
+            else:
+                grouped.add((stem, src))
+    items = [("", list(REST_GROUPED_TARGETS), grouped)]
+    for name in sorted(per_test):
+        items.append((name, ["--test", name], per_test[name]))
+    return items
+
+
+def rest_expected_targets(metadata):
+    """(binary stem, package-relative source) cargo must run for rest.
+
+    Lib, bin and integration-test targets run only when their `test` flag
+    is set; rest selects tests by name but only names `test = true`
+    targets, so a `test = false` test is never selected and never runs.
+    Examples and benches run under `--examples`/`--benches` even with
+    `test = false` (observed on cargo 1.99.1: every workspace example
+    carries the default `test = false` and ran a section in the real
+    rest output; benches on a scratch project), so they are always
+    expected. The sharded `artifact_contracts` target runs in the
+    contracts partitions, never here.
+    """
+    expected = set()
+    for _key, _selection, subset in rest_shard_items(metadata):
+        expected |= subset
     return expected
+
+
+def rest_plan(items, shards, weights):
+    """Greedy longest-first assignment of rest items to shards.
+
+    Deterministic for given metadata: items sort by (-weight, key) and
+    each joins the least-loaded shard (lowest index on ties). The N
+    shards partition the items: every item in exactly one shard. A shard
+    that would run nothing is an error, never a silent green.
+    """
+    if shards < 1:
+        raise PartitionError("need at least one shard")
+    default, seconds = weights
+    order = sorted(items, key=lambda item: (-seconds.get(item[0], default), item[0]))
+    loads = [0.0] * shards
+    assigned = [[] for _ in range(shards)]
+    for item in order:
+        target = min(range(shards), key=lambda index: (loads[index], index))
+        assigned[target].append(item)
+        loads[target] += seconds.get(item[0], default)
+    for index, owned in enumerate(assigned):
+        if not owned:
+            raise PartitionError(f"rest shard {index + 1}/{shards} would run no targets")
+    every = [item for owned in assigned for item in owned]
+    if sorted(every) != sorted(items):
+        raise PartitionError("internal: the rest plan is not a partition of the targets")
+    return assigned, loads
 
 
 def verify_rest_output(output, expected=None):
@@ -400,19 +482,41 @@ def list_tests(command, env, runner):
 
 
 def run_partition(spec, command, runner=run_capture, metadata=cargo_metadata,
-                  weights=None):
+                  weights=None, rest_weights=None):
     check_command(command)
     kind, shard, shards = parse_partition(spec)
     env = coverage_env(command, spec)
     if kind == "rest":
         meta = metadata(command)
+        if shard is None:
+            status, output = runner(
+                narrowed(command, rest_selection(meta)), env,
+                capture_stderr=True,
+            )
+            if status != 0:
+                return status  # cargo or a test already failed the partition
+            verify_rest_output(output, rest_expected_targets(meta))
+            return status
+        items = rest_shard_items(meta)
+        assigned, loads = rest_plan(items, shards, rest_weights or load_rest_weights())
+        mine = assigned[shard - 1]
+        selection = [flag for _key, flags, _subset in mine for flag in flags]
+        expected = set()
+        for _key, _flags, subset in mine:
+            expected |= subset
+        print(
+            f"ci-test-partition: {spec}: {len(expected)} of "
+            f"{len(rest_expected_targets(meta))} rest targets, "
+            f"estimated {loads[shard - 1]:.0f}s",
+            flush=True,
+        )
         status, output = runner(
-            narrowed(command, rest_selection(meta)), env,
+            narrowed(command, selection), env,
             capture_stderr=True,
         )
         if status != 0:
-            return status  # cargo or a test already failed the partition
-        verify_rest_output(output, rest_expected_targets(meta))
+            return status  # cargo or a test already failed the shard
+        verify_rest_output(output, expected)
         return status
     names = list_tests(command, env, runner)
     assigned, loads = plan(names, shards, weights or load_weights())
@@ -889,7 +993,7 @@ def coverage_pack(spec, target_dir, output_dir):
     return archive
 
 
-def coverage_unpack(contracts_shards, target_dir, input_dir):
+def coverage_unpack(contracts_shards, target_dir, input_dir, rest_shards=1):
     """Every partition's archive, exactly once, into one report tree.
 
     Profiles land in the target dir (cargo-llvm-cov merges `*.profraw` there);
@@ -897,8 +1001,12 @@ def coverage_unpack(contracts_shards, target_dir, input_dir):
     report's recursive object walk reads, so no partition's objects overwrite
     another's.
     """
+    if rest_shards < 1:
+        raise PartitionError("need at least one rest shard")
     target_dir, input_dir = Path(target_dir), Path(input_dir)
-    expected = ["rest"] + [f"contracts:{k}/{contracts_shards}" for k in range(1, contracts_shards + 1)]
+    rest = ["rest"] if rest_shards == 1 \
+        else [f"rest:{k}/{rest_shards}" for k in range(1, rest_shards + 1)]
+    expected = rest + [f"contracts:{k}/{contracts_shards}" for k in range(1, contracts_shards + 1)]
     archives = sorted(input_dir.rglob("coverage-*.tar"))
     by_name = {}
     for archive in archives:
@@ -1339,9 +1447,87 @@ def self_test():
     assert healthy.commands and healthy.commands[0][2] is True, \
         "rest must capture stderr so Running headers delimit binaries"
 
+    # rest:K/N shards the rest targets: the grouped lib/bin/example/bench
+    # pseudo-item plus one item per integration test target, greedy by
+    # weight. Every shard proves its own subset; a bad spec, an empty
+    # shard or a missing target fails naming it.
+    assert parse_partition("rest") == ("rest", None, None)
+    assert parse_partition("rest:2/4") == ("rest", 2, 4)
+    assert parse_partition("contracts:3/8") == ("contracts", 3, 8)
+    assert slug("rest") == "rest"
+    assert slug("rest:2/4") == "rest-2-of-4"
+    assert slug("contracts:3/8") == "contracts-3-of-8"
+    for bad in ("rest:0/2", "rest:3/2", "rest:1/0", "rest:x", "contracts:0/1",
+                "contracts:2/1", "bogus", "rest:1/2/3"):
+        _expect_error(parse_partition, bad)
+    items = rest_shard_items(_fake_metadata())
+    assert [key for key, _flags, _subset in items] == ["", "alpha", "beta", "zeta"]
+    union = set()
+    for _key, _flags, subset in items:
+        union |= subset
+    assert union == rest_expected_targets(_fake_metadata())
+    rest_table = (0.5, {"zeta": 30.0, "alpha": 20.0})
+    assigned, loads = rest_plan(items, 2, rest_table)
+    assert [key for owned in assigned for key, _f, _s in owned] == ["zeta", "alpha", "", "beta"]
+    assert loads == [30.0, 21.0]
+    again, _ = rest_plan(list(reversed(items)), 2, rest_table)
+    assert [[key for key, _f, _s in owned] for owned in again] == \
+        [[key for key, _f, _s in owned] for owned in assigned]
+    _expect_error(rest_plan, items, 5, rest_table)
+    _expect_error(rest_plan, items, 0, rest_table)
+    one = _FakeRest([
+        ("zeta-1a2b3c4d5e6f7894", "tests/zeta.rs", (2, 0, 0, 0)),
+    ])
+    assert run_partition("rest:1/2", gate, runner=one,
+                         metadata=lambda c: _fake_metadata(),
+                         rest_weights=rest_table) == 0
+    assert one.commands[0][0] == narrowed(gate, ["--test", "zeta"])
+    assert one.commands[0][2] is True
+    two = _FakeRest([
+        ("p11scope-1a2b3c4d5e6f7890", "src/lib.rs", (10, 0, 0, 0)),
+        ("p11scope-1a2b3c4d5e6f7891", "src/main.rs", (0, 0, 0, 0)),
+        ("example-1a2b3c4d5e6f7892", "examples/example.rs", (1, 0, 0, 0)),
+        ("alpha-1a2b3c4d5e6f7893", "tests/alpha.rs", (3, 0, 0, 0)),
+        ("beta-1a2b3c4d5e6f7895", "tests/beta.rs", (3, 0, 0, 0)),
+    ])
+    assert run_partition("rest:2/2", gate, runner=two,
+                         metadata=lambda c: _fake_metadata(),
+                         rest_weights=rest_table) == 0
+    assert two.commands[0][0] == narrowed(
+        gate, ["--test", "alpha", "--lib", "--bins", "--examples", "--benches",
+               "--test", "beta"])
+    short = _FakeRest([
+        ("p11scope-1a2b3c4d5e6f7890", "src/lib.rs", (10, 0, 0, 0)),
+        ("p11scope-1a2b3c4d5e6f7891", "src/main.rs", (0, 0, 0, 0)),
+        ("example-1a2b3c4d5e6f7892", "examples/example.rs", (1, 0, 0, 0)),
+        ("alpha-1a2b3c4d5e6f7893", "tests/alpha.rs", (3, 0, 0, 0)),
+    ])
+    try:
+        run_partition("rest:2/2", gate, runner=short,
+                      metadata=lambda c: _fake_metadata(), rest_weights=rest_table)
+    except PartitionError as error:
+        assert "tests/beta.rs" in str(error), error
+    else:
+        raise AssertionError("a rest shard missing its target went unnoticed")
+    seen_cov = []
+
+    def rest_cov_ok(command, env, capture_stderr=False):
+        seen_cov.append((command, env, capture_stderr))
+        _, output = _FakeRest([
+            ("zeta-1a2b3c4d5e6f7894", "tests/zeta.rs", (2, 0, 0, 0)),
+        ])(command, env)
+        return 0, output
+
+    assert run_partition("rest:1/2", cov, runner=rest_cov_ok,
+                         metadata=lambda c: _fake_metadata(),
+                         rest_weights=rest_table) == 0
+    assert seen_cov[0][1]["LLVM_PROFILE_FILE_NAME"] == "p11scope-rest-1-of-2-%p-%m.profraw"
+
     # The checked-in table loads and is a real table.
     default, seconds = load_weights()
     assert default > 0 and len(seconds) >= 5, "scripts/ci-test-weights.json looks empty"
+    rest_default, rest_seconds = load_rest_weights()
+    assert rest_default > 0 and len(rest_seconds) >= 5, "scripts/ci-rest-weights.json looks empty"
 
     # weights: libtest JSON -> table.
     with tempfile.TemporaryDirectory() as temporary:
@@ -1468,6 +1654,28 @@ def self_test():
         (artifacts / "rest" / "coverage-rest.tar").unlink()
         _expect_error(coverage_unpack, 2, base / "again", artifacts)  # a missing shard
 
+    # coverage-unpack with sharded rest: rest:1/2, rest:2/2 plus one
+    # contracts shard unpack exactly once; a bare rest archive no longer
+    # satisfies it.
+    with tempfile.TemporaryDirectory() as temporary:
+        base = Path(temporary)
+        artifacts = base / "artifacts"
+        for spec in ("rest:1/2", "rest:2/2", "contracts:1/1"):
+            tree = base / slug(spec) / "llvm-cov-target"
+            (tree / "debug" / "deps").mkdir(parents=True)
+            (tree / f"p11scope-{slug(spec)}-1-abc.profraw").write_bytes(b"raw")
+            exe = tree / "debug" / "deps" / f"bin-{slug(spec)}"
+            exe.write_bytes(b"\x7fELF")
+            exe.chmod(0o755)
+            coverage_pack(spec, tree, artifacts / slug(spec))
+        merged = base / "merged" / "llvm-cov-target"
+        assert coverage_unpack(1, merged, artifacts, 2) == 3
+        assert sorted(p.name for p in merged.glob("*.profraw")) == sorted(
+            f"p11scope-{s}-1-abc.profraw" for s in ("rest-1-of-2", "rest-2-of-2", "contracts-1-of-1"))
+        _expect_error(coverage_unpack, 1, base / "again", artifacts)  # wants bare rest
+        _expect_error(coverage_unpack, 1, base / "third", artifacts, 3)  # wrong rest count
+        _expect_error(coverage_unpack, 1, merged, artifacts, 0)  # no rest shards
+
     print("ci-test-partition: self-test ok")
 
 
@@ -1487,7 +1695,7 @@ def main(argv):
     while rest:
         word = rest.pop(0)
         if word in ("--partition", "--shards", "--list-file", "--target-dir", "--output",
-                    "--contracts-shards"):
+                    "--contracts-shards", "--rest-shards"):
             if not rest:
                 raise PartitionError(f"{word} needs a value")
             options[word] = rest.pop(0)
@@ -1512,9 +1720,11 @@ def main(argv):
             and not positional and not cargo:
         coverage_pack(options["--partition"], options["--target-dir"], options["--output"])
         return 0
-    if command == "coverage-unpack" and set(options) == {"--contracts-shards", "--target-dir"} \
+    if command == "coverage-unpack" and set(options) <= {"--contracts-shards", "--target-dir", "--rest-shards"} \
+            and {"--contracts-shards", "--target-dir"} <= set(options) \
             and len(positional) == 1 and not cargo:
-        coverage_unpack(int(options["--contracts-shards"]), options["--target-dir"], positional[0])
+        coverage_unpack(int(options["--contracts-shards"]), options["--target-dir"], positional[0],
+                        int(options.get("--rest-shards", "1")))
         return 0
     print(__doc__, file=sys.stderr)
     return 2

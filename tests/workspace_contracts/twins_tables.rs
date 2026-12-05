@@ -602,6 +602,23 @@ fn twin_frozen_crlf_mixed_dup() {
 }
 
 #[test]
+fn twin_frozen_lone_cr_dup() {
+    let tmp = fixture_root();
+    let root = tmp.path();
+    write_file(
+        root,
+        "architecture/frozen-paths.txt",
+        "build.rs\r\nbuild.rs\r",
+    );
+    assert_eq!(
+        check_frozen(root),
+        vec![FrozenViolation::Duplicate {
+            path: "build.rs".to_owned()
+        }]
+    );
+}
+
+#[test]
 fn twin_edge_ghost_package_skipped() {
     let tmp = fixture_root();
     let root = tmp.path();

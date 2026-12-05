@@ -4320,6 +4320,257 @@ fn key_ops_without_own_config_inner(
     Ok(())
 }
 
+/// The owner's busy desktop (2026-12-05): `inventory --system
+/// --key-operations` without `--module` or a manifest must start per-key
+/// tracking while unrelated providers come and go. A stable mt_sign
+/// workload starts FIRST; a churn thread keeps short-lived processes
+/// loading fresh copies of the provider (new inodes, never signing,
+/// killed after about three seconds, two or three alive at a time). Before
+/// the per-provider settle, every arrival or departure restarted one
+/// whole-set run and the seal never seated; now the stayed provider seats
+/// it. Strict: the observer's waiting line must show provider changes
+/// (the churn reached the settle gate), the seat must come while churn
+/// still runs, the report must list churn copies, and the stable
+/// workload's key rows must populate. Prints KEYOPS_CHURN lines.
+/// Root BPF lane, serial, about two minutes.
+#[test]
+#[ignore = "privileged: --system key rows through unrelated provider churn without a manifest"]
+fn privileged_inventory_system_key_operations_seat_through_provider_churn() -> Result<()> {
+    let module = softhsm_path()?;
+    let observer = observer_binary()?;
+    let workload = E2eWorkload::build_with(&module, &mt_sign_source(), "mt_sign", "keyops-churn")?;
+    let outcome = key_ops_through_churn_inner(&workload, &module, &observer);
+    keep_workload_on_failure(workload, outcome, "KEYOPS_CHURN")
+}
+
+/// Short-lived provider loaders on fresh file copies until `stop`.
+fn spawn_provider_churn(
+    workload: &E2eWorkload,
+    module: &str,
+    stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
+) -> std::thread::JoinHandle<Result<u32>> {
+    use std::sync::atomic::Ordering;
+    let ledger = workload.ledger.clone();
+    let conf = workload.conf.clone();
+    let dir = workload.path("churn");
+    let module = module.to_owned();
+    std::thread::spawn(move || -> Result<u32> {
+        std::fs::create_dir_all(&dir)?;
+        let mut alive: std::collections::VecDeque<(Child, Instant, PathBuf)> =
+            std::collections::VecDeque::new();
+        let mut spawned = 0_u32;
+        let mut next = Instant::now();
+        while !stop.load(Ordering::SeqCst) {
+            if Instant::now() >= next {
+                // A fresh copy per loader: a new inode, so a new provider.
+                let copy = dir.join(format!("churn-{spawned}.so"));
+                std::fs::copy(&module, &copy)?;
+                let gate = dir.join(format!("gate-{spawned}"));
+                let child = Command::new(&ledger)
+                    .args([
+                        copy.to_str().context("churn copy path")?,
+                        "1",
+                        "1",
+                        gate.to_str().context("churn gate path")?,
+                        "1234",
+                        "mt-churn-key",
+                    ])
+                    .env("SOFTHSM2_CONF", &conf)
+                    .stdin(Stdio::null())
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null())
+                    .die_with_parent()
+                    .spawn()
+                    .context("spawning a churn loader")?;
+                alive.push_back((child, Instant::now(), copy));
+                spawned += 1;
+                next = Instant::now() + Duration::from_millis(1200);
+            }
+            while alive
+                .front()
+                .is_some_and(|(_, born, _)| born.elapsed() >= Duration::from_secs(3))
+            {
+                let (mut child, _, copy) = alive.pop_front().expect("front checked");
+                let _ = child.kill();
+                let _ = child.wait();
+                let _ = std::fs::remove_file(copy);
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        for (mut child, _, copy) in alive {
+            let _ = child.kill();
+            let _ = child.wait();
+            let _ = std::fs::remove_file(copy);
+        }
+        Ok(spawned)
+    })
+}
+
+/// The waiting lines' provider changes (`+arrived -departed`), summed.
+fn churn_waiting_changes(observer_text: &str) -> (usize, usize) {
+    let prefix = "p11scope: key tracking: waiting for stable scans ";
+    let mut lines = 0;
+    let mut changes = 0;
+    for line in observer_text.lines() {
+        let Some(rest) = line.strip_prefix(prefix) else {
+            continue;
+        };
+        lines += 1;
+        let counts = rest
+            .split_once("(providers changing: ")
+            .and_then(|(_, tail)| tail.strip_suffix(')'))
+            .unwrap_or_default();
+        for part in counts.split_whitespace() {
+            changes += part
+                .trim_start_matches(['+', '-'])
+                .parse::<usize>()
+                .unwrap_or(0);
+        }
+    }
+    (lines, changes)
+}
+
+fn key_ops_through_churn_inner(
+    workload: &E2eWorkload,
+    module: &str,
+    observer: &Path,
+) -> Result<()> {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let tag = "KEYOPS_CHURN";
+    let out = workload.path("inv.json");
+    let event_log = workload.path("events.jsonl");
+    let gate = workload.path("gate");
+    let workload_out = workload.path("mt_sign.out");
+    let observer_out = workload.path("observer.out");
+    let mut target = workload.spawn_mt_sign(&workload_out, module, &gate, 1, 3)?;
+    target.wait_for("READY ", Duration::from_secs(30))?;
+    let pid = target.child.id();
+    println!("{tag} workload spawned pid={pid}");
+    let stop = std::sync::Arc::new(AtomicBool::new(false));
+    let churn = spawn_provider_churn(workload, module, std::sync::Arc::clone(&stop));
+    let observer_log = std::fs::File::create(&observer_out)?;
+    let mut child = Command::new(observer)
+        .args([
+            "inventory",
+            "--system",
+            "--key-operations",
+            "--key-sizes",
+            "--event-log",
+            event_log.to_str().context("event log path")?,
+            "--duration",
+            "90",
+            "--json",
+            "-o",
+            out.to_str().context("out path")?,
+        ])
+        .stdin(Stdio::null())
+        .stdout(observer_log.try_clone()?)
+        .stderr(observer_log)
+        .die_with_parent()
+        .spawn()
+        .context("spawning the observer")?;
+    println!("{tag} observer spawned pid={}", child.id());
+    let outcome = (|| -> Result<u64> {
+        let seat_deadline = Instant::now() + Duration::from_secs(80);
+        loop {
+            let text = std::fs::read_to_string(&observer_out).unwrap_or_default();
+            if text.lines().any(|line| {
+                line == "p11scope: semantic lane ready; mechanisms and API results are recorded \
+                         from now on (key operations: recorded)"
+            }) {
+                break;
+            }
+            if let Some(status) = child.try_wait()? {
+                anyhow::bail!(
+                    "the observer exited before key tracking started: {}",
+                    observer_evidence(&observer_out, &out, &format!("exited {status}"))
+                );
+            }
+            target.ensure_alive("before key tracking started")?;
+            ensure!(
+                !churn.is_finished(),
+                "the churn generator stopped early: {:?}",
+                stop.load(Ordering::SeqCst)
+            );
+            ensure!(
+                Instant::now() < seat_deadline,
+                "key tracking never started through provider churn: {}",
+                observer_evidence(&observer_out, &out, "still running")
+            );
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        let text = std::fs::read_to_string(&observer_out).unwrap_or_default();
+        let (waiting, changes) = churn_waiting_changes(&text);
+        ensure!(
+            waiting > 0 && changes > 0,
+            "the churn never reached the settle gate (waiting lines {waiting}, provider changes \
+             {changes}); the cell would not prove the per-provider seat"
+        );
+        println!("{tag} seated through churn: waiting lines {waiting}, provider changes {changes}");
+        let transcript = std::fs::read_to_string(&workload_out)?;
+        mt_key_wait_matched(&event_log, &transcript, pid)?;
+        std::fs::write(&gate, b"open\n")?;
+        target.wait_for("LEDGER ", Duration::from_secs(120))?;
+        let transcript = std::fs::read_to_string(&workload_out)?;
+        mt_sign_ledger_signs(&transcript)
+    })();
+    stop.store(true, Ordering::SeqCst);
+    let spawned = churn
+        .join()
+        .map_err(|_| anyhow::anyhow!("churn thread panicked"))??;
+    let ledger_signs = outcome?;
+    println!("{tag} churn loaders spawned={spawned}");
+    target.ensure_alive("after LEDGER before the observer stopped")?;
+    let stop_deadline = Instant::now() + Duration::from_secs(150);
+    let status = loop {
+        if let Some(status) = child.try_wait()? {
+            break status;
+        }
+        ensure!(
+            Instant::now() < stop_deadline,
+            "the observer did not stop: {}",
+            observer_evidence(&observer_out, &out, "still running")
+        );
+        std::thread::sleep(Duration::from_millis(100));
+    };
+    ensure!(
+        status.success(),
+        "the observer exited with {status}: {}",
+        observer_evidence(&observer_out, &out, &format!("exited {status}"))
+    );
+    let report: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&out)?).context("observer report json")?;
+    let churn_modules = report
+        .get("modules")
+        .and_then(serde_json::Value::as_array)
+        .context("modules")?
+        .iter()
+        .filter(|module| {
+            module
+                .get("paths")
+                .and_then(serde_json::Value::as_array)
+                .is_some_and(|paths| {
+                    paths.iter().any(|path| {
+                        path.as_str()
+                            .is_some_and(|path| path.contains("/churn/churn-"))
+                    })
+                })
+        })
+        .count();
+    ensure!(
+        churn_modules >= 3,
+        "the report lists {churn_modules} churn copies (spawned {spawned}); the churn did not \
+         reach the observer"
+    );
+    let observations = report
+        .get("object_observations")
+        .context("object_observations")?;
+    let verdict = judge_key_sizes_observations(observations, ledger_signs)
+        .with_context(|| observer_evidence(&observer_out, &out, &format!("exited {status}")))?;
+    println!("{tag} {verdict} ledger={ledger_signs} churn_modules={churn_modules}");
+    Ok(())
+}
+
 // ---------------------------------------------------------------------------
 // Key-sizes Task 4 privacy canary: sentinel payload guards beside the live
 // C_Sign length cell (S-protocol) and the live C_Verify buffers

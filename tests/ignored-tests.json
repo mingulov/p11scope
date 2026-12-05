@@ -1465,6 +1465,12 @@
     },
     {
       "file": "src/inventory/manifest_e2e_tests.rs",
+      "path": "inventory::manifest_e2e_tests::privileged_inventory_system_key_operations_seat_through_provider_churn",
+      "reason": "privileged: --system key rows through unrelated provider churn without a manifest",
+      "cell": "privileged"
+    },
+    {
+      "file": "src/inventory/manifest_e2e_tests.rs",
       "path": "inventory::manifest_e2e_tests::privileged_inventory_pid_key_sizes_canary_no_payload_leak",
       "reason": "privileged: live key-sizes canary proves no sentinel payload byte reaches output, maps or logs",
       "cell": "privileged"

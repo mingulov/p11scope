@@ -723,6 +723,11 @@ inventory::manifest_e2e_tests::privileged_inventory_pid_key_sizes_off_live_sign_
 # workload starts first; RSA-2048 sign rows must populate. Prints
 # KEYOPS_NOCONFIG lines (about a minute).
 inventory::manifest_e2e_tests::privileged_inventory_pid_key_operations_attach_after_start_without_own_kernel_config
+# Owner's busy desktop: --system key operations without a manifest while
+# short-lived loaders keep fresh provider copies arriving and leaving; the
+# stayed provider must seat the seal and the stable workload's rows must
+# populate. Prints KEYOPS_CHURN lines (about two minutes).
+inventory::manifest_e2e_tests::privileged_inventory_system_key_operations_seat_through_provider_churn
 # Key-sizes Task 4 privacy canary: the same live shape over a
 # sentinel-guarded sign+verify workload (64-byte K3YS1Z3CANARY! guards
 # beside the S length cell and the V buffers). The marker must appear

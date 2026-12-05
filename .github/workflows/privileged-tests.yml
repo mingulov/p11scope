@@ -80,9 +80,11 @@ on:
   # release never reruns this matrix on an identical SHA.
   push:
     # branches: is required: with tags-ignore alone GitHub runs nothing
-    # on branch pushes (an undefined ref type never runs).
+    # on branch pushes (an undefined ref type never runs). Direct pushes to
+    # split/** run only split-proof.yml (plan r1 T5), the light split gate.
     branches:
       - '**'
+      - '!split/**'
     tags-ignore:
       - '**'
   pull_request:

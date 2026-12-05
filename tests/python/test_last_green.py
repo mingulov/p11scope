@@ -196,6 +196,33 @@ class LastGreenTests(unittest.TestCase):
                           "runs/81/jobs": three})
         self.assertEqual(row.outcome, "none")
 
+    def test_upgrade_each_gate_load_bearing(self):
+        gates = ("upgrade-deb", "upgrade-rpm", "report-compat",
+                 "usr-local-shadow-deb")
+        for index, missing in enumerate(gates):
+            with self.subTest(gate=missing):
+                only = jobs(*[(gate, "success" if gate != missing else "skipped")
+                               for gate in gates])
+                row = row_for(3, {"upgrade-cells.yml/runs":
+                                  runs((str(300 + index), "cd" * 20, "success")),
+                                  f"runs/{300 + index}/jobs": only})
+                self.assertEqual(row.outcome, "none")
+
+    def test_bpf_each_prefix_load_bearing(self):
+        legs = {"bpf-load-kernels": ["bpf-load-kernels (v6.6.157)",
+                                    "bpf-load-kernels (v6.12.111)"],
+                "bpf-load-gate1-kernels": ["bpf-load-gate1-kernels (v6.6.157)"],
+                "lib-cells-kernels": ["lib-cells-kernels (v6.6.157)",
+                                      "lib-cells-kernels (v6.12.111)"]}
+        for index, weak in enumerate(legs):
+            with self.subTest(prefix=weak):
+                table = [(leg, "failure" if leg in legs[weak] else "success")
+                         for prefix in legs.values() for leg in prefix]
+                row = row_for(4, {"bpf-kernels.yml/runs":
+                                  runs((str(310 + index), "ef" * 20, "success")),
+                                  f"runs/{310 + index}/jobs": jobs(*table)})
+                self.assertEqual(row.outcome, "none")
+
     def test_api_error_is_lookup_failed_not_none_yet(self):
         error = last_green.ApiError("gh api exit 22: Not Found")
         mapping = {"ci.yml/runs": error,

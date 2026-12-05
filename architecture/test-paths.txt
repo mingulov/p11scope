@@ -1,0 +1,41 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+# Test-only paths for source guards (v0.7.3 readers-r1).
+#
+# Lines with a `*` are glob patterns (`*` within a segment, `**`
+# across segments including zero, matched against repo-relative
+# paths); other lines are exact test-only files that match no
+# pattern, enumerated at c5e7170b9 with
+# `scripts/dev/enumerate-test-paths.py --base <sha>` (module
+# declarations: test targets and their modules, `#[cfg(test)]` and
+# `#[cfg(all(test, ...))]` trees). Blank lines and `#` comments are
+# skipped. Consumers: the `walk_rust` guard scan, the H8 production
+# scan and the split-proof source-set check.
+#
+# NOTE (deviation from plan r1 T4 change 8): the plan's
+# `src/test_support/**` pattern is not used: mod.rs and
+# typed_failure.rs ship in the library, so only the cfg-gated
+# children enumerate. A whole-directory pattern would also hide
+# production code added to mod.rs from the guards.
+#
+# Split rule: a chain that splits a listed file adds the file's test
+# children here through the integrator (lanes never edit this file),
+# or names every new test child so it matches a pattern.
+**/tests.rs
+**/tests/**
+**/*_tests.rs
+**/*_tests/**
+**/*_cells.rs
+**/*_cells/**
+src/attach/image_bank_proof.rs
+src/attach/native_retirement_fixture.rs
+src/caller_metadata/runtime/job_test_support.rs
+src/discovery/test_subject.rs
+src/first_use_probe.rs
+src/first_use_probe/native.rs
+src/fixture_guard.rs
+src/run/root_fence_runtime.rs
+src/test_alloc.rs
+src/test_support/isolation.rs
+src/test_support/split_sources.rs
+src/test_support/split_sources_twin.rs

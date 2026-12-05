@@ -87,7 +87,7 @@ fn tail_call_continuations_are_never_selected_for_direct_attach() {
 
 #[test]
 fn tail_call_continuations_are_looked_up_only_for_tail_call_publication() {
-    let source = include_str!("../attach.rs");
+    let source = crate::test_support::split_sources::read("src/attach.rs");
     let publication = source
         .split_once("fn publish_and_freeze_tail_calls(")
         .unwrap()

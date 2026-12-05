@@ -785,7 +785,7 @@ fn counter_growth_without_fresh_tail_stages_nothing() {
 /// pins the wiring itself: removing the restore call fails this test.
 #[test]
 fn counter_start_wiring_readmits_the_retained_plan_after_the_retain_loop() {
-    let source = include_str!("engine.rs");
+    let source = crate::test_support::split_sources::read("src/discovery/engine.rs");
     let route = source
         .split_once("    fn start_session_with(")
         .expect("start_session_with exists")
@@ -918,7 +918,7 @@ fn counter_retain_restore_demotes_semantic_slots_before_policy_flip() {
 /// runtime-covered restore site.
 #[test]
 fn counter_readmission_sites_share_the_demote_helper() {
-    let source = include_str!("engine.rs");
+    let source = crate::test_support::split_sources::read("src/discovery/engine.rs");
     let start_route = source
         .split_once("    fn start_session_with(")
         .expect("start_session_with exists")
@@ -949,7 +949,7 @@ fn counter_readmission_sites_share_the_demote_helper() {
 /// completion. The counter start-path twins above keep their behavior.
 #[test]
 fn counter_staging_stays_in_start_past_the_ready_split() {
-    let source = include_str!("engine.rs");
+    let source = crate::test_support::split_sources::read("src/discovery/engine.rs");
     let start = source
         .split_once("    fn start_session_with(")
         .expect("start_session_with exists")

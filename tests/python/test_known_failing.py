@@ -16,6 +16,8 @@ from unittest import mock
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "scripts" / "lib"))
+import splitsources
 CHECKER = ROOT / "scripts/check-known-failing.py"
 RESULT_ROW = ROOT / "scripts/ci/result_row.py"
 SHA = "a" * 40
@@ -6884,8 +6886,7 @@ class RowIdentityConsumerClosureTests(unittest.TestCase):
             encoding="utf-8")
         cell_text = (ROOT / "tests/python/test_cell_results.py").read_text(
             encoding="utf-8")
-        witness_text = (ROOT / "tests/prearm_witness_cli.rs").read_text(
-            encoding="utf-8")
+        witness_text = splitsources.read("tests/prearm_witness_cli.rs")
         for site in ROW_IDENTITY_SITES:
             for dotted in site["tests"]:
                 with self.subTest(f"{site['id']}:{dotted}"):

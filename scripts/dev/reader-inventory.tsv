@@ -6,12 +6,12 @@ crates/discover/src/discover.rs	3223	mod_tests_cut		stay	src/crate cut; owned by
 crates/manifest/src/identity.rs	891	include_str_rs	identity.rs	pending	pending: swap before crates/manifest/src/identity.rs splits
 crates/manifest/src/identity.rs	892	item_cut	fn inspect_file_with_reader_exporting(	stay	cut over helper-read text; stays (split-transparent or fails loud)
 scripts/check-bpf-noninterference.py	893	rs_literal	build_support/semantic_rustc.rs	stay	target build_support/semantic_rustc.rs not under src/ or not split
-scripts/check-capture-evidence.py	2310	rs_literal	crates/discover/src/discover.rs	pending	pending: swap before crates/discover/src/discover.rs splits
-scripts/check-claim-attribution.py	427	rs_literal	tests/artifact_contracts.rs	pending	pending: swap before tests/artifact_contracts.rs splits
+scripts/check-capture-evidence.py	2310	rs_literal	crates/discover/src/discover.rs	swap	swapped to the helper in the reader rework
+scripts/check-claim-attribution.py	427	rs_literal	tests/artifact_contracts.rs	swap	swapped to the helper in the reader rework
 scripts/check-ignored-tests.py	297	rs_literal	src/lib.rs	stay	target src/lib.rs is not split in v0.7.3
 scripts/check-ignored-tests.py	297	rs_literal	src/main.rs	stay	target src/main.rs is not split in v0.7.3
 scripts/check-live-discovery-evidence.py	333	rs_literal	crates/ebpf-common/src/lib.rs	stay	target crates/ebpf-common/src/lib.rs not under src/ or not split
-scripts/check-live-discovery-evidence.py	334	rs_literal	src/discovery/loader.rs	pending	pending: swap before src/discovery/loader.rs splits
+scripts/check-live-discovery-evidence.py	334	rs_literal	src/discovery/loader.rs	swap	swapped to the helper in the reader rework
 scripts/check-live-discovery-evidence.py	335	rs_literal	crates/ebpf/src/main.rs	stay	target crates/ebpf/src/main.rs not under src/ or not split
 scripts/check-live-discovery-evidence.py	336	rs_literal	src/discovery/engine.rs	swap	target src/discovery/engine.rs moved; swapped to helper read
 scripts/check-live-discovery-evidence.py	773	rs_literal	crates/ebpf/src/main.rs	stay	target crates/ebpf/src/main.rs not under src/ or not split
@@ -29,8 +29,8 @@ scripts/ci-test-partition.py	1385	rs_literal	src/v.rs	stay	target src/v.rs not f
 scripts/ci-test-partition.py	1392	rs_literal	src/c.rs	stay	target src/c.rs not found at base (review: fixture or dead reader)
 scripts/ci-test-partition.py	1398	rs_literal	src/s.rs	stay	target src/s.rs not found at base (review: fixture or dead reader)
 scripts/ci-test-partition.py	1406	rs_literal	src/b.rs	stay	target src/b.rs not found at base (review: fixture or dead reader)
-scripts/late-provider-negative.sh	120	rs_literal	src/cli.rs	pending	pending: swap before src/cli.rs splits
-scripts/late-provider-negative.sh	122	rs_literal	src/cli.rs	pending	pending: swap before src/cli.rs splits
+scripts/late-provider-negative.sh	120	rs_literal	src/cli.rs	swap	swapped to the helper in the reader rework
+scripts/late-provider-negative.sh	122	rs_literal	src/cli.rs	swap	swapped to the helper in the reader rework
 scripts/run-flake-quarantine.sh	38	rs_literal	src/lib.rs	stay	target src/lib.rs is not split in v0.7.3
 scripts/run-flake-quarantine.sh	39	rs_literal	tests/artifact_contracts.rs	stay	artifact-to-file correspondence for build records, not a content read
 scripts/run-privileged-lib-tests.sh	1339	rs_literal	tests/prearm_witness_cli.rs	stay	privileged cell selector, not a source read
@@ -113,7 +113,7 @@ src/attach.rs	28042	include_str_rs	attach.rs	pending	pending: swap before src/at
 src/attach.rs	28043	mod_tests_cut		stay	src/crate cut; owned by later lanes or stays
 src/attach.rs	28045	item_cut	pub(crate) fn reseal_test_attachment(	stay	cut over helper-read text; stays (split-transparent or fails loud)
 src/attach/async_value_flags_tests.rs	365	include_str_rs	../../crates/ebpf/src/main.rs	stay	target crates/ebpf/src/main.rs is frozen and never splits
-src/attach/continuation_guard_tests.rs	90	include_str_rs	../attach.rs	pending	pending: swap before src/attach.rs splits
+src/attach/continuation_guard_tests.rs	90	include_str_rs	../attach.rs	swap	swapped to the helper in the reader rework
 src/attach/continuation_guard_tests.rs	92	item_cut	fn publish_and_freeze_tail_calls(	stay	cut over helper-read text; stays (split-transparent or fails loud)
 src/attach/counter_banks.rs	8284	include_str_rs	../attach.rs	pending	pending: swap before src/attach.rs splits
 src/attach/host_btf.rs	401	include_str_rs	host_btf.rs	stay	target src/attach/host_btf.rs is not split in v0.7.3
@@ -194,13 +194,13 @@ src/attach/prearm_witness.rs	4255	item_cut	pub(crate) fn start(	stay	cut over he
 src/discovery/caller_registry.rs	13161	include_str_rs	caller_registry.rs	pending	pending: swap before src/discovery/caller_registry.rs splits
 src/discovery/caller_registry/instance_input.rs	7252	include_str_rs	instance_input.rs	pending	pending: swap before src/discovery/caller_registry/instance_input.rs splits
 src/discovery/caller_registry/instance_input.rs	7253	item_cut	fn joint_observations(	stay	cut over helper-read text; stays (split-transparent or fails loud)
-src/discovery/engine_counter_tests.rs	788	include_str_rs	engine.rs	pending	pending: swap before src/discovery/engine.rs splits
+src/discovery/engine_counter_tests.rs	788	include_str_rs	engine.rs	swap	swapped to the helper in the reader rework
 src/discovery/engine_counter_tests.rs	790	item_cut	    fn start_session_with(	stay	cut over helper-read text; stays (split-transparent or fails loud)
-src/discovery/engine_counter_tests.rs	921	include_str_rs	engine.rs	pending	pending: swap before src/discovery/engine.rs splits
+src/discovery/engine_counter_tests.rs	921	include_str_rs	engine.rs	swap	swapped to the helper in the reader rework
 src/discovery/engine_counter_tests.rs	923	item_cut	    fn start_session_with(	stay	cut over helper-read text; stays (split-transparent or fails loud)
 src/discovery/engine_counter_tests.rs	934	item_cut	    fn restore_counters_policy_after_retain(	stay	cut over helper-read text; stays (split-transparent or fails loud)
 src/discovery/engine_counter_tests.rs	937	item_cut	    fn counter_preflight_cpus(	stay	cut over helper-read text; stays (split-transparent or fails loud)
-src/discovery/engine_counter_tests.rs	952	include_str_rs	engine.rs	pending	pending: swap before src/discovery/engine.rs splits
+src/discovery/engine_counter_tests.rs	952	include_str_rs	engine.rs	swap	swapped to the helper in the reader rework
 src/discovery/engine_counter_tests.rs	954	item_cut	    fn start_session_with(	stay	cut over helper-read text; stays (split-transparent or fails loud)
 src/discovery/engine_counter_tests.rs	957	item_cut	fn complete_initial_arming(	stay	cut over helper-read text; stays (split-transparent or fails loud)
 src/discovery/engine_counter_tests.rs	961	item_cut	fn complete_initial_arming(	stay	cut over helper-read text; stays (split-transparent or fails loud)
@@ -356,8 +356,8 @@ src/inventory/present_key_ops_tests.rs	3334	rs_literal	build.rs	stay	target buil
 src/inventory/semantics.rs	7106	include_str_rs	semantics.rs	pending	pending: swap before src/inventory/semantics.rs splits
 src/inventory/semantics.rs	7107	item_cut	mod joint_terminal_tests	stay	cut over helper-read text; stays (split-transparent or fails loud)
 src/inventory/semantics.rs	7111	item_cut	fn service_linked_live_discovery(	stay	cut over helper-read text; stays (split-transparent or fails loud)
-src/inventory/semantics/joint_cells.rs	252	include_str_rs	../../semantic_capture/tests/custody_chain_tests/joint_cells_machine.rs	pending	pending: swap before src/semantic_capture/tests/custody_chain_tests/joint_cells_machine.rs splits
-src/inventory/semantics/joint_cells.rs	253	include_str_rs	../../attach/joint_cells_native_tests.rs	pending	pending: swap before src/attach/joint_cells_native_tests.rs splits
+src/inventory/semantics/joint_cells.rs	252	include_str_rs	../../semantic_capture/tests/custody_chain_tests/joint_cells_machine.rs	swap	swapped to the helper in the reader rework
+src/inventory/semantics/joint_cells.rs	253	include_str_rs	../../attach/joint_cells_native_tests.rs	swap	swapped to the helper in the reader rework
 src/inventory/semantics/joint_cells.rs	254	include_str_rs	../joint_cells_tests.rs	stay	target src/inventory/joint_cells_tests.rs is a named never-split exception
 src/keymeta.rs	2246	include_str_rs	mechanism_names.rs	stay	target src/mechanism_names.rs is not split in v0.7.3
 src/metrics.rs	1070	include_str_rs	metrics.rs	pending	pending: swap before src/metrics.rs splits
@@ -643,7 +643,7 @@ src/semantic_capture/tests.rs	6762	include_str_rs	../semantic_capture.rs	pending
 src/semantic_capture/tests.rs	6764	item_cut	pub(crate) fn acquire_absence_birth(	stay	cut over helper-read text; stays (split-transparent or fails loud)
 src/semantic_capture/tests.rs	6767	item_cut	fn absence_acquire_gate(	stay	cut over helper-read text; stays (split-transparent or fails loud)
 src/semantic_capture/tests.rs	6819	include_str_rs	../semantic_capture.rs	pending	pending: swap before src/semantic_capture.rs splits
-src/semantics_objects/credit.rs	114	include_str_rs	recovery_cursor.rs	pending	pending: swap before src/semantics_objects/recovery_cursor.rs splits
+src/semantics_objects/credit.rs	114	include_str_rs	recovery_cursor.rs	swap	swapped to the helper in the reader rework
 src/semantics_objects/credit.rs	116	mod_tests_cut		stay	src/crate cut; owned by later lanes or stays
 src/semantics_objects/journal.rs	25591	rs_literal	src/semantics_objects/journal.rs	pending	pending: swap before src/semantics_objects/journal.rs splits
 src/semantics_objects/journal/reservations.rs	3418	include_str_rs	reservations.rs	pending	pending: swap before src/semantics_objects/journal/reservations.rs splits
@@ -877,12 +877,12 @@ tests/pause.rs	306	item_cut	fn 	stay	function-name extraction (not a span); oper
 tests/python/test_add_copyright_headers.py	167	rs_literal	a.rs	stay	test data/fixture, not a source read
 tests/python/test_bpf_load_report.py	817	rs_literal	src/attach.rs	swap	target src/attach.rs moved; swapped to helper read
 tests/python/test_canary_process_custody.py	954	rs_literal	src/attach/member_stop/watchdog.rs	stay	target src/attach/member_stop/watchdog.rs is not split in v0.7.3
-tests/python/test_ci_test_partition.py	228	rs_literal	crates/manifest/src/identity.rs	pending	pending: swap before crates/manifest/src/identity.rs splits
+tests/python/test_ci_test_partition.py	228	rs_literal	crates/manifest/src/identity.rs	swap	swapped to the helper in the reader rework
 tests/python/test_ci_test_partition.py	233	rs_literal	src/discovery/identity.rs	swap	target src/discovery/identity.rs moved; swapped to helper read
 tests/python/test_ci_test_partition.py	241	rs_literal	src/discovery/scan.rs	swap	target src/discovery/scan.rs moved; swapped to helper read
 tests/python/test_container_publish.py	178	rs_literal	src/lib.rs	stay	target src/lib.rs is not split in v0.7.3
 tests/python/test_export_source.py	1217	rs_literal	third-party/offline/vendor/shared-0.1.0/src.rs	stay	test data/fixture, not a source read
-tests/python/test_help_usage_drift.py	28	rs_literal	src/cli.rs	pending	pending: swap before src/cli.rs splits
+tests/python/test_help_usage_drift.py	28	rs_literal	src/cli.rs	swap	swapped to the helper in the reader rework
 tests/python/test_help_usage_drift.py	70	mod_tests_cut		stay	plain mod-tests cut (no cfg, 13-char cfg difference); stays with reads, chain C10 updates
 tests/python/test_ignored_tests.py	761	rs_literal	src/discovery/inventory_coordinator.rs	swap	target src/discovery/inventory_coordinator.rs moved; swapped to helper read
 tests/python/test_ignored_tests.py	2033	rs_literal	src/inspect_system.rs	swap	target src/inspect_system.rs moved; swapped to helper read
@@ -891,13 +891,13 @@ tests/python/test_ignored_tests.py	2801	rs_literal	*.rs	stay	test data/fixture, 
 tests/python/test_ignored_tests.py	3209	rs_literal	macros.rs	stay	test data/fixture, not a source read
 tests/python/test_ignored_tests.py	3217	rs_literal	macros.rs	stay	test data/fixture, not a source read
 tests/python/test_image_identity_core.py	110	rs_literal	build.rs	stay	target build.rs not under src/ or not split
-tests/python/test_joint_stop_verdict.py	650	rs_literal	src/inventory/joint_stop_races_privileged_tests.rs	pending	pending: swap before src/inventory/joint_stop_races_privileged_tests.rs splits
+tests/python/test_joint_stop_verdict.py	650	rs_literal	src/inventory/joint_stop_races_privileged_tests.rs	swap	swapped to the helper in the reader rework
 tests/python/test_journal_load_verdict.py	413	rs_literal	src/attach/multi_host.rs	stay	target src/attach/multi_host.rs is not split in v0.7.3
 tests/python/test_journal_load_verdict.py	451	rs_literal	src/userns.rs	stay	target src/userns.rs is not split in v0.7.3
 tests/python/test_journal_load_verdict.py	453	rs_literal	src/main.rs	stay	target src/main.rs is not split in v0.7.3
-tests/python/test_journal_load_verdict.py	456	rs_literal	src/caps.rs	pending	pending: swap before src/caps.rs splits
+tests/python/test_journal_load_verdict.py	456	rs_literal	src/caps.rs	swap	swapped to the helper in the reader rework
 tests/python/test_known_failing.py	1006	rs_literal	tests/run_tree.rs	stay	fixture write to a scratch root, not a source read
-tests/python/test_known_failing.py	6855	rs_literal	tests/prearm_witness_cli.rs	pending	pending: swap before tests/prearm_witness_cli.rs splits
+tests/python/test_known_failing.py	6855	rs_literal	tests/prearm_witness_cli.rs	swap	swapped to the helper in the reader rework
 tests/python/test_live_freeze_prepared_dependencies.py	161	rs_literal	src/discovery/loader.rs	stay	mutation-path fixture, not a content read
 tests/python/test_offline_dependencies.py	337	rs_literal	src.rs	stay	target src.rs not under src/ or not split
 tests/python/test_offline_dependencies.py	924	rs_literal	lib/rustlib/src/rust/library/core/src/lib.rs	stay	target lib/rustlib/src/rust/library/core/src/lib.rs not under src/ or not split
@@ -916,7 +916,7 @@ tests/python/test_public_cli_oracle.py	297	rs_literal	src/discovery/engine.rs	sw
 tests/python/test_public_cli_qualifier.py	1384	rs_literal	src/attach/counter_banks.rs	swap	target src/attach/counter_banks.rs moved; swapped to helper read
 tests/python/test_python_suite_registry.py	138	rs_literal	tests/x.rs	stay	target tests/x.rs not under src/ or not split
 tests/python/test_qualify_records.py	1275	rs_literal	src/inventory/present.rs	swap	target src/inventory/present.rs moved; swapped to helper read
-tests/python/test_qualify_records.py	1301	rs_literal	src/discovery/caller_registry.rs	pending	pending: swap before src/discovery/caller_registry.rs splits
+tests/python/test_qualify_records.py	1301	rs_literal	src/discovery/caller_registry.rs	swap	swapped to the helper in the reader rework
 tests/python/test_residual_gates.py	1047	rs_literal	other-package.rs	stay	target other-package.rs not under src/ or not split
 tests/python/test_root_affiliation.py	148	rs_literal	crates/ebpf/src/main.rs	stay	target crates/ebpf/src/main.rs not under src/ or not split
 tests/python/test_schema_json.py	1654	rs_literal	src/render.rs	swap	target src/render.rs moved; swapped to helper read

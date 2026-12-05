@@ -1064,7 +1064,7 @@ impl<'a> Session<'a> {
                         None => others.push(Record::plain(
                             "foreign_span",
                             format!(
-                                "config `{}`: span outside the tree: {}",
+                                "config `{}`: span path refused (outside the tree, non-canonical, or unreadable): {}",
                                 config.name, span.file
                             ),
                         )),
@@ -1091,7 +1091,7 @@ impl<'a> Session<'a> {
                                     ));
                                 }
                                 None => format!(
-                                    "config `{}`: `{name}` in a literal or pattern outside the tree",
+                                    "config `{}`: `{name}` in a literal or pattern (span path refused)",
                                     config.name
                                 ),
                             },
@@ -1135,7 +1135,7 @@ impl<'a> Session<'a> {
                                 }
                                 None => format!(
                                     "config `{}`: `{name}` on unmodelled type `{observed}` \
-                                     ({code}) outside the tree; want one of: {}",
+                                     ({code}, span path refused); want one of: {}",
                                     config.name,
                                     proof.wanted(),
                                 ),

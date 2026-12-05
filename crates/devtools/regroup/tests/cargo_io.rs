@@ -419,13 +419,14 @@ fn resolve_span_paths() {
     // Negatives: any `..` anywhere refuses (even `src/../user.rs`,
     // which names an existing in-tree file: conservative by design),
     // as do absolute outside paths, non-normalized absolute escapes,
-    // and empties.
+    // missing files, and empties.
     let outside_abs = outside.join("outside.rs");
     let outside_abs = outside_abs.to_str().expect("utf8");
     for bad in [
         "../outside.rs",
         "src/../../outside.rs",
         "src/../user.rs",
+        "src/missing.rs",
         "",
         outside_abs,
         &format!("{}/../outside.rs", tree.display()),

@@ -30,6 +30,13 @@ pub struct FieldShape {
     pub last_line: usize,
     /// The declaration lines, exactly as written (terminators included).
     pub text: Vec<String>,
+    /// The type or attributes name `Self`: moving the declaration to
+    /// another type rebinds it. Never movable, in any owner file.
+    pub names_self_ty: bool,
+    /// The type or attributes name a `self::`/`super::` root: moving
+    /// the declaration to another module rebinds it. Movable only
+    /// within the same file.
+    pub names_relative_mod: bool,
 }
 
 /// Where a field's visibility sits (1-based lines, 0-based byte columns).
@@ -208,6 +215,7 @@ pub fn load_shape_text(
                 }
             }
         };
+        let (names_self_ty, names_relative_mod) = relative_path_flags(&field.ty, &field.attrs);
         fields.push(FieldShape {
             name: ident.to_string(),
             plain_type: is_plain_type(&field.ty, declared),
@@ -219,6 +227,8 @@ pub fn load_shape_text(
                 .iter()
                 .map(ToString::to_string)
                 .collect(),
+            names_self_ty,
+            names_relative_mod,
         });
     }
 
@@ -425,6 +435,42 @@ fn is_plain_path(path: &syn::TypePath, declared: &BTreeSet<&str>) -> bool {
     })
 }
 
+/// Relative-path flags for a field declaration: `(names_self_ty,
+/// names_relative_mod)`. `Self` (anywhere in the type or attribute
+/// tokens) rebinds on a move to another type; `self`/`super`
+/// rebind on a move to another module. Only ident tokens flag, so
+/// doc text and string contents (literals, even behind `concat!` or
+/// `include!`) never do; macro expansions resolve at their
+/// definition site, so only the idents the tokens name can rebind.
+pub(crate) fn relative_path_flags(ty: &syn::Type, attrs: &[syn::Attribute]) -> (bool, bool) {
+    use quote::ToTokens as _;
+    fn sweep(tokens: proc_macro2::TokenStream, hits: &mut (bool, bool)) {
+        for token in tokens {
+            match token {
+                proc_macro2::TokenTree::Ident(ident) => {
+                    let name = ident.to_string();
+                    if name == "Self" {
+                        hits.0 = true;
+                    } else if name == "self" || name == "super" {
+                        hits.1 = true;
+                    }
+                }
+                proc_macro2::TokenTree::Group(group) => sweep(group.stream(), hits),
+                _ => {}
+            }
+        }
+    }
+    let mut hits = (false, false);
+    sweep(ty.to_token_stream(), &mut hits);
+    for attr in attrs {
+        if attr.path().is_ident("doc") {
+            continue;
+        }
+        sweep(attr.to_token_stream(), &mut hits);
+    }
+    hits
+}
+
 /// True for a constant or a constructor call (plan section 1.7): literals,
 /// paths, calls and method calls of plain parts, unary/binary operators
 /// of plain parts, references to plain parts, and plain tuples, arrays
@@ -551,6 +597,50 @@ mod tests {
             let parsed: syn::Type = syn::parse_str(ty).unwrap();
             assert!(!is_plain_type(&parsed, &declared), "{ty}");
         }
+    }
+
+    #[test]
+    fn relative_paths() {
+        let flags = |ty: &str| {
+            let parsed: syn::Type = syn::parse_str(ty).unwrap();
+            relative_path_flags(&parsed, &[])
+        };
+        // Absolute paths and plain names never flag.
+        for ty in [
+            "u32",
+            "BTreeMap<SeedId, u32>",
+            "Option<Box<Engine>>",
+            "crate::keys::SeedId",
+            "std::collections::BTreeMap<K, V>",
+            "&'a str",
+        ] {
+            assert_eq!(flags(ty), (false, false), "{ty}");
+        }
+        // `Self` anywhere flags self_ty.
+        for ty in ["Self", "Option<Self>", "Box<Self>", "Self::Assoc"] {
+            assert_eq!(flags(ty).0, true, "{ty}");
+        }
+        // `self::`/`super::` roots flag relative_mod.
+        for ty in ["super::SeedId", "self::keys::SeedId", "Vec<super::X>"] {
+            assert_eq!(flags(ty), (false, true), "{ty}");
+        }
+        // Macros sweep their call tokens (the expansion resolves
+        // at the definition site): clean calls pass, `Self` flags.
+        assert_eq!(flags("foo!()"), (false, false));
+        assert_eq!(flags("foo!(Self)"), (true, false));
+        // Doc-string mentions never flag: only real paths do.
+        let item: syn::ItemStruct =
+            syn::parse_str("struct S { /// the [`Self::X`] owner\nta: u32 }").unwrap();
+        let field = item.fields.iter().next().unwrap();
+        assert_eq!(relative_path_flags(&field.ty, &field.attrs), (false, false));
+        // Real attribute paths do flag.
+        let item: syn::ItemStruct =
+            syn::parse_str("struct S { #[derive(super::MyDerive)]\nta: u32 }").unwrap();
+        let field = item.fields.iter().next().unwrap();
+        assert_eq!(
+            relative_path_flags(&field.ty, &field.attrs),
+            (false, true)
+        );
     }
 
     #[test]

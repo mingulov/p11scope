@@ -6,7 +6,7 @@
 //!
 //! Verdict records (`ok: false` when any is present): `field_missing`,
 //! `name_clash`, `drop_flip_uncovered`, `init_flip`, `guard_uncovered`,
-//! `guard_row_stale`, `ctor_entry_missing`,
+//! `guard_row_stale`, `ctor_entry_missing`, `relative_type`,
 //! `ctor_shape`, `struct_shape`, `partial_state`, `owner_missing`,
 //! `parse_refusal`.
 
@@ -423,6 +423,39 @@ fn check_fields(
                             },
                         ),
                     ));
+                    // Relative paths rebind on a cross-type or
+                    // cross-module move: never movable (Self) or only
+                    // within the same file (self::/super::).
+                    if found.names_self_ty {
+                        report.refuse();
+                        report.push(Record::site(
+                            "relative_type",
+                            struct_file,
+                            found.first_line,
+                            1,
+                            format!(
+                                "component `{}`: `{field}` names `Self`, which rebinds on move",
+                                comp.field
+                            ),
+                        ));
+                    } else if found.names_relative_mod
+                        && !matches!(
+                            comp.owner_kind(struct_file),
+                            crate::spec::OwnerKind::SameFile
+                        )
+                    {
+                        report.refuse();
+                        report.push(Record::site(
+                            "relative_type",
+                            struct_file,
+                            found.first_line,
+                            1,
+                            format!(
+                                "component `{}`: `{field}` names a `self::`/`super::` root, which rebinds outside this file",
+                                comp.field
+                            ),
+                        ));
+                    }
                 }
                 None => {
                     report.refuse();

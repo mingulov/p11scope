@@ -1,0 +1,3248 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! Fixture corpus: one case per allowed difference, per violation kind,
+//! and per review case of the movecheck contract.
+//!
+//! Each case stages a base and head file set from string literals (never
+//! `.rs` files, so the crate's own fixtures cannot be mistaken for
+//! sources) and pins the exact verdict: move-only with the exact allowed
+//! multiset, the exact violation multiset, or the exact refusal.
+//! [`ALL_KINDS`] enumerates every [`EditKind`]; `corpus_covers_every_edit_kind`
+//! pins that the corpus covers each one, so a new variant without a case
+//! fails the suite.
+
+use std::collections::HashSet;
+
+use p11scope_movecheck::moves::{self, AllowedKind, FileContent, VerifyOptions, ViolationKind};
+
+/// The edit-kind table: the single source of truth. Adding a kind means
+/// adding one row here; the enum and [`ALL_KINDS`] update atomically, the
+/// hand-written [`edit_kind_name`] match below fails to compile until its
+/// arm is added, and `corpus_covers_every_edit_kind` fails until a case
+/// covers it.
+macro_rules! edit_kinds {
+    ($( $variant:ident ),* $(,)?) => {
+        #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+        enum EditKind {
+            $( $variant ),*
+        }
+
+        /// Every [`EditKind`] variant, generated with the enum.
+        const ALL_KINDS: &[EditKind] = &[ $( EditKind::$variant ),* ];
+    };
+}
+
+edit_kinds! {
+    // Allowed edits: `verify_files` must report move-only.
+    MoveFn,
+    MoveMethod,
+    MoveStructFieldVis,
+    VisItemToSuper,
+    VisSuperToPubIn,
+    FacadeRootPub,
+    HelperSuperImport,
+    HelperNamedImport,
+    TestsOut,
+    TestsOutPathForm,
+    RecipePathForm,
+    TestsRootPathForm,
+    ModRsChild,
+    Whitespace,
+    CommentKept,
+    DedentBlockComment,
+    DocLiteralKept,
+    EmptyImplMoved,
+    NewImplHeader,
+    MacroCallMoved,
+    GenericsKept,
+    NestedInlineMove,
+    TwoImplsSameMethod,
+    TraitVsInherent,
+    AssocConstType,
+    NegLiteral,
+    RawString,
+    R16IncludeMoves,
+    UseInTestsOut,
+    ExternBlockMove,
+    TraitMembersMove,
+    StaticConstTypeMove,
+    CfgAttrKept,
+    IncludedIdentMoves,
+    PinnedStays,
+    CommentInStringKept,
+    RootUseStays,
+    MacroDefTestsOut,
+    PinnedTestsOut,
+    MiscKindsMove,
+    MacroBodyPunct,
+    // Forbidden edits: `verify_files` must report violations.
+    ChangedBody,
+    ChangedString,
+    ChangedDoc,
+    ChangedWhere,
+    ChangedGenerics,
+    ChangedImplAttr,
+    ChangedMethodBody,
+    ShrSpaced,
+    ItemDropped,
+    ItemDuplicated,
+    AddedUse,
+    RemovedUse,
+    EditedUse,
+    PubUseElsewhere,
+    NonFacadeChildUse,
+    ChildUseWithAttr,
+    EnvelopeSameFile,
+    EnvelopeOtherFile,
+    ModAttrChanged,
+    CfgAddedToModLine,
+    LoneModDecl,
+    DeclNamesExisting,
+    DeclGainsPub,
+    OrphanChild,
+    RecipeDeclWithAttr,
+    RecipeDeclPub,
+    MacroMoved,
+    MacroDefEdited,
+    PinnedModulePath,
+    PinnedInclude,
+    PinnedIncludeStr,
+    PinnedDoctest,
+    VisToPub,
+    VisToPubCrate,
+    VisToPubInPath,
+    VisChangedSameFile,
+    VisTwoPubInPaths,
+    VisFieldToPub,
+    HeaderMissing,
+    HeaderWrongRoot,
+    HeaderSpdxMismatch,
+    HeaderExtraInner,
+    HeaderMisplaced,
+    WrongFormPlainInPath,
+    WrongFormPathInPlain,
+    WrongFormPlainInTests,
+    WrongFormStem,
+    CommentDroppedSafety,
+    CommentBlockEdited,
+    CommentGained,
+    EmptyImplDropped,
+    TraitBoundChanged,
+    ExternAbiChanged,
+    // Refused constructs and errors.
+    RefusalInlineInnerAttr,
+    RefusalMalformedPath,
+    RefusalEmptyPath,
+    RefusalDupPath,
+    ErrorParse,
+    ErrorEmpty,
+}
+
+/// Display name per kind. Deliberately exhaustive with no wildcard: adding
+/// an [`EditKind`] row breaks compilation here until the arm is added.
+fn edit_kind_name(kind: EditKind) -> &'static str {
+    match kind {
+        EditKind::MoveFn => "MoveFn",
+        EditKind::MoveMethod => "MoveMethod",
+        EditKind::MoveStructFieldVis => "MoveStructFieldVis",
+        EditKind::VisItemToSuper => "VisItemToSuper",
+        EditKind::VisSuperToPubIn => "VisSuperToPubIn",
+        EditKind::FacadeRootPub => "FacadeRootPub",
+        EditKind::HelperSuperImport => "HelperSuperImport",
+        EditKind::HelperNamedImport => "HelperNamedImport",
+        EditKind::TestsOut => "TestsOut",
+        EditKind::TestsOutPathForm => "TestsOutPathForm",
+        EditKind::RecipePathForm => "RecipePathForm",
+        EditKind::TestsRootPathForm => "TestsRootPathForm",
+        EditKind::ModRsChild => "ModRsChild",
+        EditKind::Whitespace => "Whitespace",
+        EditKind::CommentKept => "CommentKept",
+        EditKind::DedentBlockComment => "DedentBlockComment",
+        EditKind::DocLiteralKept => "DocLiteralKept",
+        EditKind::EmptyImplMoved => "EmptyImplMoved",
+        EditKind::NewImplHeader => "NewImplHeader",
+        EditKind::MacroCallMoved => "MacroCallMoved",
+        EditKind::GenericsKept => "GenericsKept",
+        EditKind::NestedInlineMove => "NestedInlineMove",
+        EditKind::TwoImplsSameMethod => "TwoImplsSameMethod",
+        EditKind::TraitVsInherent => "TraitVsInherent",
+        EditKind::AssocConstType => "AssocConstType",
+        EditKind::NegLiteral => "NegLiteral",
+        EditKind::RawString => "RawString",
+        EditKind::R16IncludeMoves => "R16IncludeMoves",
+        EditKind::UseInTestsOut => "UseInTestsOut",
+        EditKind::ExternBlockMove => "ExternBlockMove",
+        EditKind::TraitMembersMove => "TraitMembersMove",
+        EditKind::StaticConstTypeMove => "StaticConstTypeMove",
+        EditKind::CfgAttrKept => "CfgAttrKept",
+        EditKind::IncludedIdentMoves => "IncludedIdentMoves",
+        EditKind::PinnedStays => "PinnedStays",
+        EditKind::CommentInStringKept => "CommentInStringKept",
+        EditKind::RootUseStays => "RootUseStays",
+        EditKind::MacroDefTestsOut => "MacroDefTestsOut",
+        EditKind::PinnedTestsOut => "PinnedTestsOut",
+        EditKind::MiscKindsMove => "MiscKindsMove",
+        EditKind::MacroBodyPunct => "MacroBodyPunct",
+        EditKind::ChangedBody => "ChangedBody",
+        EditKind::ChangedString => "ChangedString",
+        EditKind::ChangedDoc => "ChangedDoc",
+        EditKind::ChangedWhere => "ChangedWhere",
+        EditKind::ChangedGenerics => "ChangedGenerics",
+        EditKind::ChangedImplAttr => "ChangedImplAttr",
+        EditKind::ChangedMethodBody => "ChangedMethodBody",
+        EditKind::ShrSpaced => "ShrSpaced",
+        EditKind::ItemDropped => "ItemDropped",
+        EditKind::ItemDuplicated => "ItemDuplicated",
+        EditKind::AddedUse => "AddedUse",
+        EditKind::RemovedUse => "RemovedUse",
+        EditKind::EditedUse => "EditedUse",
+        EditKind::PubUseElsewhere => "PubUseElsewhere",
+        EditKind::NonFacadeChildUse => "NonFacadeChildUse",
+        EditKind::ChildUseWithAttr => "ChildUseWithAttr",
+        EditKind::EnvelopeSameFile => "EnvelopeSameFile",
+        EditKind::EnvelopeOtherFile => "EnvelopeOtherFile",
+        EditKind::ModAttrChanged => "ModAttrChanged",
+        EditKind::CfgAddedToModLine => "CfgAddedToModLine",
+        EditKind::LoneModDecl => "LoneModDecl",
+        EditKind::DeclNamesExisting => "DeclNamesExisting",
+        EditKind::DeclGainsPub => "DeclGainsPub",
+        EditKind::OrphanChild => "OrphanChild",
+        EditKind::RecipeDeclWithAttr => "RecipeDeclWithAttr",
+        EditKind::RecipeDeclPub => "RecipeDeclPub",
+        EditKind::MacroMoved => "MacroMoved",
+        EditKind::MacroDefEdited => "MacroDefEdited",
+        EditKind::PinnedModulePath => "PinnedModulePath",
+        EditKind::PinnedInclude => "PinnedInclude",
+        EditKind::PinnedIncludeStr => "PinnedIncludeStr",
+        EditKind::PinnedDoctest => "PinnedDoctest",
+        EditKind::VisToPub => "VisToPub",
+        EditKind::VisToPubCrate => "VisToPubCrate",
+        EditKind::VisToPubInPath => "VisToPubInPath",
+        EditKind::VisChangedSameFile => "VisChangedSameFile",
+        EditKind::VisTwoPubInPaths => "VisTwoPubInPaths",
+        EditKind::VisFieldToPub => "VisFieldToPub",
+        EditKind::HeaderMissing => "HeaderMissing",
+        EditKind::HeaderWrongRoot => "HeaderWrongRoot",
+        EditKind::HeaderSpdxMismatch => "HeaderSpdxMismatch",
+        EditKind::HeaderExtraInner => "HeaderExtraInner",
+        EditKind::HeaderMisplaced => "HeaderMisplaced",
+        EditKind::WrongFormPlainInPath => "WrongFormPlainInPath",
+        EditKind::WrongFormPathInPlain => "WrongFormPathInPlain",
+        EditKind::WrongFormPlainInTests => "WrongFormPlainInTests",
+        EditKind::WrongFormStem => "WrongFormStem",
+        EditKind::CommentDroppedSafety => "CommentDroppedSafety",
+        EditKind::CommentBlockEdited => "CommentBlockEdited",
+        EditKind::CommentGained => "CommentGained",
+        EditKind::EmptyImplDropped => "EmptyImplDropped",
+        EditKind::TraitBoundChanged => "TraitBoundChanged",
+        EditKind::ExternAbiChanged => "ExternAbiChanged",
+        EditKind::RefusalInlineInnerAttr => "RefusalInlineInnerAttr",
+        EditKind::RefusalMalformedPath => "RefusalMalformedPath",
+        EditKind::RefusalEmptyPath => "RefusalEmptyPath",
+        EditKind::RefusalDupPath => "RefusalDupPath",
+        EditKind::ErrorParse => "ErrorParse",
+        EditKind::ErrorEmpty => "ErrorEmpty",
+    }
+}
+
+/// The expected verdict of a case.
+enum Expect {
+    /// Move-only with no violations.
+    MoveOnly,
+    /// Exactly these violation kinds (as a multiset).
+    Violations(&'static [ViolationKind]),
+    /// A refusal whose display mentions the needle.
+    Refusal(&'static str),
+    /// A parse or usage error whose display mentions the needle.
+    Error(&'static str),
+}
+
+struct Case {
+    kind: EditKind,
+    name: &'static str,
+    base: &'static [(&'static str, &'static str)],
+    head: &'static [(&'static str, &'static str)],
+    path_loaded: &'static [&'static str],
+    expect: Expect,
+    /// Exactly these allowed kinds (as a multiset).
+    allowed: &'static [AllowedKind],
+    /// Substring that must appear in the joined violations for forbidden edits.
+    must_mention: Option<&'static str>,
+}
+
+#[rustfmt::skip]
+const CASES: &[Case] = &[
+    Case {
+        kind: EditKind::MoveFn, name: "move-fn-to-child",
+        base: &[("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+fn helper() -> u32 {
+    1
+}
+
+pub fn top() -> u32 {
+    2
+}
+"#)],
+        head: &[
+            ("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+mod child;
+
+pub(crate) use self::child::*;
+
+pub fn top() -> u32 {
+    2
+}
+"#),
+            ("src/parent/child.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/parent.rs
+use super::*;
+
+fn helper() -> u32 {
+    1
+}
+"#),
+        ],
+        path_loaded: &[], expect: Expect::MoveOnly,
+        allowed: &[AllowedKind::RecipeModule, AllowedKind::NewFileHeader, AllowedKind::Facade, AllowedKind::Facade],
+        must_mention: None,
+    },
+    Case {
+        kind: EditKind::MoveMethod, name: "move-method-to-child",
+        base: &[("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+pub struct Engine {
+    pub tick: u64,
+}
+
+impl Engine {
+    pub fn new() -> Engine {
+        Engine { tick: 0 }
+    }
+
+    fn rest(&self) -> u64 {
+        self.tick
+    }
+}
+"#)],
+        head: &[
+            ("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+mod child;
+
+use self::child::*;
+
+pub struct Engine {
+    pub tick: u64,
+}
+
+impl Engine {
+    pub fn new() -> Engine {
+        Engine { tick: 0 }
+    }
+}
+"#),
+            ("src/parent/child.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/parent.rs
+use super::*;
+
+impl Engine {
+    fn rest(&self) -> u64 {
+        self.tick
+    }
+}
+"#),
+        ],
+        path_loaded: &[], expect: Expect::MoveOnly,
+        allowed: &[AllowedKind::RecipeModule, AllowedKind::NewFileHeader, AllowedKind::Facade, AllowedKind::Facade],
+        must_mention: None,
+    },
+    Case {
+        kind: EditKind::MoveStructFieldVis, name: "struct-field-private-to-pub-super",
+        base: &[("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+pub struct Point {
+    x: u32,
+    pub y: u32,
+}
+
+pub fn top() -> u32 {
+    2
+}
+"#)],
+        head: &[
+            ("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+mod child;
+
+pub use self::child::*;
+
+pub fn top() -> u32 {
+    2
+}
+"#),
+            ("src/parent/child.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/parent.rs
+use super::*;
+
+pub struct Point {
+    pub(super) x: u32,
+    pub y: u32,
+}
+"#),
+        ],
+        path_loaded: &[], expect: Expect::MoveOnly,
+        allowed: &[AllowedKind::RecipeModule, AllowedKind::NewFileHeader, AllowedKind::Facade, AllowedKind::Facade, AllowedKind::Visibility],
+        must_mention: None,
+    },
+    Case {
+        kind: EditKind::VisItemToSuper, name: "vis-private-to-pub-super",
+        base: &[("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+fn secret() -> u32 {
+    7
+}
+
+pub fn top() -> u32 {
+    2
+}
+"#)],
+        head: &[
+            ("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+mod child;
+
+pub fn top() -> u32 {
+    2
+}
+"#),
+            ("src/parent/child.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/parent.rs
+pub(super) fn secret() -> u32 {
+    7
+}
+"#),
+        ],
+        path_loaded: &[], expect: Expect::MoveOnly,
+        allowed: &[AllowedKind::RecipeModule, AllowedKind::NewFileHeader, AllowedKind::Visibility],
+        must_mention: None,
+    },
+    Case {
+        kind: EditKind::VisSuperToPubIn, name: "vis-pub-super-to-pub-in",
+        base: &[("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+pub(super) fn secret() -> u32 {
+    7
+}
+
+pub fn top() -> u32 {
+    2
+}
+"#)],
+        head: &[
+            ("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+mod child;
+
+pub fn top() -> u32 {
+    2
+}
+"#),
+            ("src/parent/child.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/parent.rs
+pub(in crate::engine) fn secret() -> u32 {
+    7
+}
+"#),
+        ],
+        path_loaded: &[], expect: Expect::MoveOnly,
+        allowed: &[AllowedKind::RecipeModule, AllowedKind::NewFileHeader, AllowedKind::Visibility],
+        must_mention: None,
+    },
+    Case {
+        kind: EditKind::FacadeRootPub, name: "pub-use-of-child-item",
+        base: &[("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+fn helper() -> u32 {
+    1
+}
+
+pub fn top() -> u32 {
+    2
+}
+"#)],
+        head: &[
+            ("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+mod child;
+
+pub use self::child::*;
+
+pub fn top() -> u32 {
+    2
+}
+"#),
+            ("src/parent/child.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/parent.rs
+use super::*;
+
+fn helper() -> u32 {
+    1
+}
+"#),
+        ],
+        path_loaded: &[], expect: Expect::MoveOnly,
+        allowed: &[AllowedKind::RecipeModule, AllowedKind::NewFileHeader, AllowedKind::Facade, AllowedKind::Facade],
+        must_mention: None,
+    },
+    Case {
+        kind: EditKind::HelperSuperImport, name: "root-helper-use-super",
+        base: &[("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+fn helper() -> u32 {
+    super::top()
+}
+
+pub fn top() -> u32 {
+    2
+}
+"#)],
+        head: &[
+            ("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+mod child;
+
+use super::{top};
+
+pub fn top() -> u32 {
+    2
+}
+"#),
+            ("src/parent/child.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/parent.rs
+use super::*;
+
+fn helper() -> u32 {
+    super::top()
+}
+"#),
+        ],
+        path_loaded: &[], expect: Expect::MoveOnly,
+        allowed: &[AllowedKind::RecipeModule, AllowedKind::NewFileHeader, AllowedKind::Facade, AllowedKind::RootHelperImport],
+        must_mention: None,
+    },
+    Case {
+        kind: EditKind::HelperNamedImport, name: "root-helper-use-child-name",
+        base: &[("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+fn helper() -> u32 {
+    1
+}
+
+pub fn top() -> u32 {
+    helper()
+}
+"#)],
+        head: &[
+            ("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+mod child;
+
+use self::child::helper;
+
+pub fn top() -> u32 {
+    helper()
+}
+"#),
+            ("src/parent/child.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/parent.rs
+use super::*;
+
+fn helper() -> u32 {
+    1
+}
+"#),
+        ],
+        path_loaded: &[], expect: Expect::MoveOnly,
+        allowed: &[AllowedKind::RecipeModule, AllowedKind::NewFileHeader, AllowedKind::Facade, AllowedKind::RootHelperImport],
+        must_mention: None,
+    },
+    Case {
+        kind: EditKind::TestsOut, name: "tests-out-extraction",
+        base: &[("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+pub struct Widget {
+    pub hits: u64,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn counts_hits() {
+        let widget = Widget { hits: 1 };
+        assert_eq!(widget.hits, 1);
+    }
+
+    #[test]
+    #[ignore = "needs hardware"]
+    fn slow_path() {
+        assert!(true);
+    }
+}
+"#)],
+        head: &[
+            ("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+pub struct Widget {
+    pub hits: u64,
+}
+
+#[cfg(test)]
+mod tests;
+"#),
+            ("src/parent/tests.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/parent.rs
+use super::*;
+
+#[test]
+fn counts_hits() {
+    let widget = Widget { hits: 1 };
+    assert_eq!(widget.hits, 1);
+}
+
+#[test]
+#[ignore = "needs hardware"]
+fn slow_path() {
+    assert!(true);
+}
+"#),
+        ],
+        path_loaded: &[], expect: Expect::MoveOnly,
+        allowed: &[AllowedKind::TestsOut, AllowedKind::NewFileHeader],
+        must_mention: None,
+    },
+    Case {
+        kind: EditKind::TestsOutPathForm, name: "tests-out-in-path-loaded-root",
+        base: &[("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+pub fn top() -> u32 {
+    2
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn counts() {
+        assert!(true);
+    }
+}
+"#)],
+        head: &[
+            ("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+pub fn top() -> u32 {
+    2
+}
+
+#[cfg(test)]
+#[path = "parent/tests.rs"]
+mod tests;
+"#),
+            ("src/parent/tests.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/parent.rs
+#[test]
+fn counts() {
+    assert!(true);
+}
+"#),
+        ],
+        path_loaded: &["src/parent.rs"], expect: Expect::MoveOnly,
+        allowed: &[AllowedKind::TestsOut, AllowedKind::NewFileHeader],
+        must_mention: None,
+    },
+    Case {
+        kind: EditKind::RecipePathForm, name: "recipe-split-in-path-loaded-root",
+        base: &[("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+fn helper() -> u32 {
+    1
+}
+
+pub fn top() -> u32 {
+    2
+}
+"#)],
+        head: &[
+            ("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+#[path = "parent/child.rs"]
+mod child;
+
+pub use self::child::*;
+
+pub fn top() -> u32 {
+    2
+}
+"#),
+            ("src/parent/child.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/parent.rs
+use super::*;
+
+fn helper() -> u32 {
+    1
+}
+"#),
+        ],
+        path_loaded: &["src/parent.rs"], expect: Expect::MoveOnly,
+        allowed: &[AllowedKind::RecipeModule, AllowedKind::NewFileHeader, AllowedKind::Facade, AllowedKind::Facade],
+        must_mention: None,
+    },
+    Case {
+        kind: EditKind::TestsRootPathForm, name: "split-of-tests-crate-root",
+        base: &[("tests/foo.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+#[test]
+fn works() {
+    assert!(true);
+}
+
+#[test]
+fn stays() {
+    assert!(true);
+}
+"#)],
+        head: &[
+            ("tests/foo.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+#[path = "foo/child.rs"]
+mod child;
+
+#[test]
+fn stays() {
+    assert!(true);
+}
+"#),
+            ("tests/foo/child.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: tests/foo.rs
+#[test]
+fn works() {
+    assert!(true);
+}
+"#),
+        ],
+        path_loaded: &[], expect: Expect::MoveOnly,
+        allowed: &[AllowedKind::RecipeModule, AllowedKind::NewFileHeader],
+        must_mention: None,
+    },
+    Case {
+        kind: EditKind::ModRsChild, name: "child-of-mod-rs",
+        base: &[("src/a/mod.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+fn helper() -> u32 {
+    1
+}
+
+pub fn top() -> u32 {
+    2
+}
+"#)],
+        head: &[
+            ("src/a/mod.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+mod child;
+
+pub fn top() -> u32 {
+    2
+}
+"#),
+            ("src/a/child.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/a/mod.rs
+fn helper() -> u32 {
+    1
+}
+"#),
+        ],
+        path_loaded: &[], expect: Expect::MoveOnly,
+        allowed: &[AllowedKind::RecipeModule, AllowedKind::NewFileHeader],
+        must_mention: None,
+    },
+    Case {
+        kind: EditKind::Whitespace, name: "whitespace-only",
+        base: &[("src/parent.rs", "pub fn f() -> u32 {\n    40 + 2\n}\n")],
+        head: &[("src/parent.rs", "pub fn f()->u32{40+2}")],
+        path_loaded: &[], expect: Expect::MoveOnly,
+        allowed: &[],
+        must_mention: None,
+    },
+    Case {
+        kind: EditKind::CommentKept, name: "comments-move-with-items",
+        base: &[("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+// The helper.
+/* block note */
+fn helper() -> u32 {
+    1 // trailing
+}
+
+pub fn top() -> u32 {
+    2
+}
+"#)],
+        head: &[
+            ("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+mod child;
+
+pub fn top() -> u32 {
+    2
+}
+"#),
+            ("src/parent/child.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/parent.rs
+// The helper.
+/* block note */
+fn helper() -> u32 {
+    1 // trailing
+}
+"#),
+        ],
+        path_loaded: &[], expect: Expect::MoveOnly,
+        allowed: &[AllowedKind::RecipeModule, AllowedKind::NewFileHeader],
+        must_mention: None,
+    },
+    Case {
+        kind: EditKind::DedentBlockComment, name: "dedented-block-comment",
+        base: &[("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+pub fn top() -> u32 {
+    2
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn t() {
+        /* multi
+           line */
+        assert!(true);
+    }
+}
+"#)],
+        head: &[
+            ("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+pub fn top() -> u32 {
+    2
+}
+
+#[cfg(test)]
+mod tests;
+"#),
+            ("src/parent/tests.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/parent.rs
+#[test]
+fn t() {
+    /* multi
+    line */
+    assert!(true);
+}
+"#),
+        ],
+        path_loaded: &[], expect: Expect::MoveOnly,
+        allowed: &[AllowedKind::TestsOut, AllowedKind::NewFileHeader],
+        must_mention: None,
+    },
+    Case {
+        kind: EditKind::DocLiteralKept, name: "doc-comment-kept",
+        base: &[("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+/// The  cache.
+pub struct Widget {
+    pub hits: u64,
+}
+
+pub fn top() -> u32 {
+    2
+}
+"#)],
+        head: &[
+            ("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+mod child;
+
+pub fn top() -> u32 {
+    2
+}
+"#),
+            ("src/parent/child.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/parent.rs
+/// The  cache.
+pub struct Widget {
+    pub hits: u64,
+}
+"#),
+        ],
+        path_loaded: &[], expect: Expect::MoveOnly,
+        allowed: &[AllowedKind::RecipeModule, AllowedKind::NewFileHeader],
+        must_mention: None,
+    },
+    Case {
+        kind: EditKind::EmptyImplMoved, name: "empty-impl-moves",
+        base: &[("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+pub struct S;
+
+pub trait Marker {}
+
+impl Marker for S {}
+
+pub fn top() -> u32 {
+    2
+}
+"#)],
+        head: &[
+            ("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+mod child;
+
+pub struct S;
+
+pub trait Marker {}
+
+pub fn top() -> u32 {
+    2
+}
+"#),
+            ("src/parent/child.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/parent.rs
+impl Marker for S {}
+"#),
+        ],
+        path_loaded: &[], expect: Expect::MoveOnly,
+        allowed: &[AllowedKind::RecipeModule, AllowedKind::NewFileHeader],
+        must_mention: None,
+    },
+    Case {
+        kind: EditKind::NewImplHeader, name: "new-impl-header-equal-to-base",
+        base: &[("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+pub struct S;
+
+impl S {
+    pub fn a(&self) -> u32 {
+        1
+    }
+}
+"#)],
+        head: &[
+            ("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+mod child;
+
+pub struct S;
+
+impl S {
+    pub fn a(&self) -> u32 {
+        1
+    }
+}
+"#),
+            ("src/parent/child.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/parent.rs
+impl S {}
+"#),
+        ],
+        path_loaded: &[], expect: Expect::MoveOnly,
+        allowed: &[AllowedKind::RecipeModule, AllowedKind::NewFileHeader, AllowedKind::NewImplHeader],
+        must_mention: None,
+    },
+    Case {
+        kind: EditKind::GenericsKept, name: "generics-and-where-kept",
+        base: &[("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+pub struct Store<T>(pub T);
+
+impl<T> Store<T> where T: Clone {
+    pub fn get(&self) -> T {
+        self.0.clone()
+    }
+}
+
+pub fn top() -> u32 {
+    2
+}
+"#)],
+        head: &[
+            ("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+mod child;
+
+pub struct Store<T>(pub T);
+
+pub fn top() -> u32 {
+    2
+}
+"#),
+            ("src/parent/child.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/parent.rs
+impl<T> Store<T> where T: Clone {
+    pub fn get(&self) -> T {
+        self.0.clone()
+    }
+}
+"#),
+        ],
+        path_loaded: &[], expect: Expect::MoveOnly,
+        allowed: &[AllowedKind::RecipeModule, AllowedKind::NewFileHeader],
+        must_mention: None,
+    },
+    Case {
+        kind: EditKind::NestedInlineMove, name: "nested-inline-module-moves-whole",
+        base: &[("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+pub mod outer {
+    pub fn f() -> u32 {
+        1
+    }
+}
+
+pub fn top() -> u32 {
+    2
+}
+"#)],
+        head: &[
+            ("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+mod child;
+
+pub fn top() -> u32 {
+    2
+}
+"#),
+            ("src/parent/child.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/parent.rs
+pub mod outer {
+    pub fn f() -> u32 {
+        1
+    }
+}
+"#),
+        ],
+        path_loaded: &[], expect: Expect::MoveOnly,
+        allowed: &[AllowedKind::RecipeModule, AllowedKind::NewFileHeader],
+        must_mention: None,
+    },
+    Case {
+        kind: EditKind::TwoImplsSameMethod, name: "same-method-two-impls",
+        base: &[("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+pub struct A;
+
+pub struct B;
+
+impl A {
+    pub fn f(&self) -> u32 {
+        1
+    }
+}
+
+impl B {
+    pub fn f(&self) -> u32 {
+        2
+    }
+}
+"#)],
+        head: &[
+            ("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+mod child;
+
+pub struct A;
+
+pub struct B;
+
+impl A {
+    pub fn f(&self) -> u32 {
+        1
+    }
+}
+"#),
+            ("src/parent/child.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/parent.rs
+impl B {
+    pub fn f(&self) -> u32 {
+        2
+    }
+}
+"#),
+        ],
+        path_loaded: &[], expect: Expect::MoveOnly,
+        allowed: &[AllowedKind::RecipeModule, AllowedKind::NewFileHeader],
+        must_mention: None,
+    },
+    Case {
+        kind: EditKind::TraitVsInherent, name: "trait-against-inherent",
+        base: &[("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+pub struct S;
+
+pub trait T {
+    fn f(&self);
+}
+
+impl S {
+    pub fn f(&self) -> u32 {
+        1
+    }
+}
+"#)],
+        head: &[
+            ("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+mod child;
+
+pub struct S;
+
+pub trait T {
+    fn f(&self);
+}
+"#),
+            ("src/parent/child.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/parent.rs
+impl S {
+    pub fn f(&self) -> u32 {
+        1
+    }
+}
+"#),
+        ],
+        path_loaded: &[], expect: Expect::MoveOnly,
+        allowed: &[AllowedKind::RecipeModule, AllowedKind::NewFileHeader],
+        must_mention: None,
+    },
+    Case {
+        kind: EditKind::AssocConstType, name: "assoc-const-and-type-move",
+        base: &[("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+pub struct S;
+
+impl S {
+    pub const C: u32 = 1;
+    pub type O = u32;
+}
+
+pub fn top() -> u32 {
+    2
+}
+"#)],
+        head: &[
+            ("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+mod child;
+
+pub struct S;
+
+pub fn top() -> u32 {
+    2
+}
+"#),
+            ("src/parent/child.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/parent.rs
+impl S {
+    pub const C: u32 = 1;
+    pub type O = u32;
+}
+"#),
+        ],
+        path_loaded: &[], expect: Expect::MoveOnly,
+        allowed: &[AllowedKind::RecipeModule, AllowedKind::NewFileHeader],
+        must_mention: None,
+    },
+    Case {
+        kind: EditKind::NegLiteral, name: "negative-literal-kept",
+        base: &[("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+fn f() -> i32 {
+    -42
+}
+
+pub fn top() -> u32 {
+    2
+}
+"#)],
+        head: &[
+            ("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+mod child;
+
+pub fn top() -> u32 {
+    2
+}
+"#),
+            ("src/parent/child.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/parent.rs
+fn f() -> i32 {
+    -42
+}
+"#),
+        ],
+        path_loaded: &[], expect: Expect::MoveOnly,
+        allowed: &[AllowedKind::RecipeModule, AllowedKind::NewFileHeader],
+        must_mention: None,
+    },
+    Case {
+        kind: EditKind::RawString, name: "raw-string-kept",
+        base: &[("src/parent.rs", r##"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+fn f() -> &'static str {
+    r#"a // b /* c */"#
+}
+
+pub fn top() -> u32 {
+    2
+}
+"##)],
+        head: &[
+            ("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+mod child;
+
+pub fn top() -> u32 {
+    2
+}
+"#),
+            ("src/parent/child.rs", r##"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/parent.rs
+fn f() -> &'static str {
+    r#"a // b /* c */"#
+}
+"##),
+        ],
+        path_loaded: &[], expect: Expect::MoveOnly,
+        allowed: &[AllowedKind::RecipeModule, AllowedKind::NewFileHeader],
+        must_mention: None,
+    },
+    Case {
+        kind: EditKind::R16IncludeMoves, name: "root-relative-include-moves",
+        base: &[("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+fn data() -> &'static str {
+    include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/data/x.txt"))
+}
+
+pub fn top() -> u32 {
+    2
+}
+"#)],
+        head: &[
+            ("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+mod child;
+
+pub fn top() -> u32 {
+    2
+}
+"#),
+            ("src/parent/child.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/parent.rs
+fn data() -> &'static str {
+    include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/data/x.txt"))
+}
+"#),
+        ],
+        path_loaded: &[], expect: Expect::MoveOnly,
+        allowed: &[AllowedKind::RecipeModule, AllowedKind::NewFileHeader],
+        must_mention: None,
+    },
+    Case {
+        kind: EditKind::UseInTestsOut, name: "use-moves-with-tests-out",
+        base: &[("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+pub fn top() -> u32 {
+    2
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn counts() {
+        assert!(true);
+    }
+}
+"#)],
+        head: &[
+            ("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+pub fn top() -> u32 {
+    2
+}
+
+#[cfg(test)]
+mod tests;
+"#),
+            ("src/parent/tests.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/parent.rs
+use super::*;
+
+#[test]
+fn counts() {
+    assert!(true);
+}
+"#),
+        ],
+        path_loaded: &[], expect: Expect::MoveOnly,
+        allowed: &[AllowedKind::TestsOut, AllowedKind::NewFileHeader],
+        must_mention: None,
+    },
+    Case {
+        kind: EditKind::ExternBlockMove, name: "extern-members-move",
+        base: &[("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+unsafe extern "C" {
+    fn foreign(input: u32) -> u32;
+}
+
+pub fn top() -> u32 {
+    2
+}
+"#)],
+        head: &[
+            ("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+mod child;
+
+pub fn top() -> u32 {
+    2
+}
+"#),
+            ("src/parent/child.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/parent.rs
+unsafe extern "C" {
+    fn foreign(input: u32) -> u32;
+}
+"#),
+        ],
+        path_loaded: &[], expect: Expect::MoveOnly,
+        allowed: &[AllowedKind::RecipeModule, AllowedKind::NewFileHeader],
+        must_mention: None,
+    },
+    Case {
+        kind: EditKind::TraitMembersMove, name: "trait-members-move",
+        base: &[("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+pub trait T {
+    fn f(&self);
+    const C: u32;
+    type O;
+}
+
+pub fn top() -> u32 {
+    2
+}
+"#)],
+        head: &[
+            ("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+mod child;
+
+pub fn top() -> u32 {
+    2
+}
+"#),
+            ("src/parent/child.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/parent.rs
+pub trait T {
+    fn f(&self);
+    const C: u32;
+    type O;
+}
+"#),
+        ],
+        path_loaded: &[], expect: Expect::MoveOnly,
+        allowed: &[AllowedKind::RecipeModule, AllowedKind::NewFileHeader],
+        must_mention: None,
+    },
+    Case {
+        kind: EditKind::StaticConstTypeMove, name: "const-static-type-union-enum-move",
+        base: &[("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+pub const C: u32 = 1;
+
+pub static S: u32 = 2;
+
+pub type A = u32;
+
+pub union U {
+    pub x: u32,
+}
+
+pub enum E {
+    V,
+}
+
+pub fn top() -> u32 {
+    2
+}
+"#)],
+        head: &[
+            ("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+mod child;
+
+pub fn top() -> u32 {
+    2
+}
+"#),
+            ("src/parent/child.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/parent.rs
+pub const C: u32 = 1;
+
+pub static S: u32 = 2;
+
+pub type A = u32;
+
+pub union U {
+    pub x: u32,
+}
+
+pub enum E {
+    V,
+}
+"#),
+        ],
+        path_loaded: &[], expect: Expect::MoveOnly,
+        allowed: &[AllowedKind::RecipeModule, AllowedKind::NewFileHeader],
+        must_mention: None,
+    },
+    Case {
+        kind: EditKind::CfgAttrKept, name: "cfg-item-moves",
+        base: &[("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+#[cfg(feature = "x")]
+pub fn gated() -> u32 {
+    1
+}
+
+pub fn top() -> u32 {
+    2
+}
+"#)],
+        head: &[
+            ("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+mod child;
+
+pub fn top() -> u32 {
+    2
+}
+"#),
+            ("src/parent/child.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/parent.rs
+#[cfg(feature = "x")]
+pub fn gated() -> u32 {
+    1
+}
+"#),
+        ],
+        path_loaded: &[], expect: Expect::MoveOnly,
+        allowed: &[AllowedKind::RecipeModule, AllowedKind::NewFileHeader],
+        must_mention: None,
+    },
+    Case {
+        kind: EditKind::IncludedIdentMoves, name: "include-named-ident-moves",
+        base: &[("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+fn included_items() -> u32 {
+    3
+}
+
+pub fn top() -> u32 {
+    2
+}
+"#)],
+        head: &[
+            ("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+mod child;
+
+pub fn top() -> u32 {
+    2
+}
+"#),
+            ("src/parent/child.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/parent.rs
+fn included_items() -> u32 {
+    3
+}
+"#),
+        ],
+        path_loaded: &[], expect: Expect::MoveOnly,
+        allowed: &[AllowedKind::RecipeModule, AllowedKind::NewFileHeader],
+        must_mention: None,
+    },
+    Case {
+        kind: EditKind::PinnedStays, name: "pinned-items-stay",
+        base: &[("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+fn who() -> &'static str {
+    module_path!()
+}
+
+fn helper() -> u32 {
+    1
+}
+"#)],
+        head: &[
+            ("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+mod child;
+
+fn who() -> &'static str {
+    module_path!()
+}
+"#),
+            ("src/parent/child.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/parent.rs
+fn helper() -> u32 {
+    1
+}
+"#),
+        ],
+        path_loaded: &[], expect: Expect::MoveOnly,
+        allowed: &[AllowedKind::RecipeModule, AllowedKind::NewFileHeader],
+        must_mention: None,
+    },
+    Case {
+        kind: EditKind::CommentInStringKept, name: "comment-markers-in-string",
+        base: &[("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+fn f() -> &'static str {
+    "// not a comment /* nor this */"
+}
+
+pub fn top() -> u32 {
+    2
+}
+"#)],
+        head: &[
+            ("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+mod child;
+
+pub fn top() -> u32 {
+    2
+}
+"#),
+            ("src/parent/child.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/parent.rs
+fn f() -> &'static str {
+    "// not a comment /* nor this */"
+}
+"#),
+        ],
+        path_loaded: &[], expect: Expect::MoveOnly,
+        allowed: &[AllowedKind::RecipeModule, AllowedKind::NewFileHeader],
+        must_mention: None,
+    },
+    Case {
+        kind: EditKind::MacroCallMoved, name: "macro-call-moves",
+        base: &[("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+my_macro!(a, b);
+
+pub fn top() -> u32 {
+    2
+}
+"#)],
+        head: &[
+            ("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+mod child;
+
+pub fn top() -> u32 {
+    2
+}
+"#),
+            ("src/parent/child.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/parent.rs
+my_macro!(a, b);
+"#),
+        ],
+        path_loaded: &[], expect: Expect::MoveOnly,
+        allowed: &[AllowedKind::RecipeModule, AllowedKind::NewFileHeader],
+        must_mention: None,
+    },
+    Case {
+        kind: EditKind::ChangedBody, name: "changed-body",
+        base: &[("src/parent.rs", "pub fn compute() -> u32 {\n    40 + 2\n}\n")],
+        head: &[("src/parent.rs", "pub fn compute() -> u32 {\n    40 + 3\n}\n")],
+        path_loaded: &[], expect: Expect::Violations(&[ViolationKind::ChangedTokens]),
+        allowed: &[],
+        must_mention: Some("compute"),
+    },
+    Case {
+        kind: EditKind::ChangedString, name: "string-literal-body-edit",
+        base: &[("src/parent.rs", "fn message() -> &'static str {\n    \"a  b\"\n}\n")],
+        head: &[("src/parent.rs", "fn message() -> &'static str {\n    \"a b\"\n}\n")],
+        path_loaded: &[], expect: Expect::Violations(&[ViolationKind::ChangedTokens]),
+        allowed: &[],
+        must_mention: Some("message"),
+    },
+    Case {
+        kind: EditKind::ChangedDoc, name: "doc-literal-edit",
+        base: &[("src/parent.rs", "/// The  cache.\npub struct Widget;\n")],
+        head: &[("src/parent.rs", "/// The cache.\npub struct Widget;\n")],
+        path_loaded: &[], expect: Expect::Violations(&[ViolationKind::ChangedTokens]),
+        allowed: &[],
+        must_mention: Some("Widget"),
+    },
+    Case {
+        kind: EditKind::ChangedWhere, name: "impl-where-clause-dropped",
+        base: &[("src/parent.rs", "pub struct Store<T>(pub T);\n\nimpl<T> Store<T> where T: Clone {\n    pub fn get(&self) -> T {\n        self.0.clone()\n    }\n}\n")],
+        head: &[("src/parent.rs", "pub struct Store<T>(pub T);\n\nimpl<T> Store<T> {\n    pub fn get(&self) -> T {\n        self.0.clone()\n    }\n}\n")],
+        path_loaded: &[], expect: Expect::Violations(&[ViolationKind::EnvelopeChanged]),
+        allowed: &[],
+        must_mention: Some("Store::get"),
+    },
+    Case {
+        kind: EditKind::ChangedGenerics, name: "impl-generics-changed",
+        base: &[("src/parent.rs", "pub struct S;\n\nimpl S {\n    pub fn f(&self) {}\n}\n")],
+        head: &[("src/parent.rs", "pub struct S;\n\nimpl<T> S {\n    pub fn f(&self) {}\n}\n")],
+        path_loaded: &[], expect: Expect::Violations(&[ViolationKind::EnvelopeChanged]),
+        allowed: &[],
+        must_mention: Some("S::f"),
+    },
+    Case {
+        kind: EditKind::ChangedImplAttr, name: "impl-attribute-changed",
+        base: &[("src/parent.rs", "pub struct S;\n\n#[cfg(feature = \"x\")]\nimpl S {\n    pub fn f(&self) {}\n}\n")],
+        head: &[("src/parent.rs", "pub struct S;\n\n#[cfg(feature = \"y\")]\nimpl S {\n    pub fn f(&self) {}\n}\n")],
+        path_loaded: &[], expect: Expect::Violations(&[ViolationKind::EnvelopeChanged]),
+        allowed: &[],
+        must_mention: Some("S::f"),
+    },
+    Case {
+        kind: EditKind::ChangedMethodBody, name: "method-body-changed",
+        base: &[("src/parent.rs", "pub struct S;\n\nimpl S {\n    pub fn m(&self) -> u32 {\n        1\n    }\n}\n")],
+        head: &[("src/parent.rs", "pub struct S;\n\nimpl S {\n    pub fn m(&self) -> u32 {\n        2\n    }\n}\n")],
+        path_loaded: &[], expect: Expect::Violations(&[ViolationKind::ChangedTokens]),
+        allowed: &[],
+        must_mention: Some("S::m"),
+    },
+    Case {
+        kind: EditKind::ShrSpaced, name: "shr-against-spaced",
+        base: &[("src/parent.rs", "pub fn f() -> Vec<Vec<u8>> {\n    Vec::new()\n}\n")],
+        head: &[("src/parent.rs", "pub fn f() -> Vec<Vec<u8> > {\n    Vec::new()\n}\n")],
+        // Both parse to the same generics; only opaque token streams keep
+        // joint/alone spacing (see MacroBodyPunct below).
+        path_loaded: &[], expect: Expect::MoveOnly,
+        allowed: &[],
+        must_mention: None,
+    },
+    Case {
+        kind: EditKind::MacroBodyPunct, name: "macro-body-joint-spacing",
+        base: &[("src/parent.rs", "my_macro!(a::b);\n")],
+        head: &[("src/parent.rs", "my_macro!(a: :b);\n")],
+        path_loaded: &[], expect: Expect::Violations(&[ViolationKind::ChangedTokens]),
+        allowed: &[],
+        must_mention: Some("my_macro"),
+    },
+    Case {
+        kind: EditKind::ItemDropped, name: "item-dropped",
+        base: &[("src/parent.rs", "pub fn kept() -> u32 {\n    1\n}\n\npub fn dropped() -> u32 {\n    2\n}\n")],
+        head: &[("src/parent.rs", "pub fn kept() -> u32 {\n    1\n}\n")],
+        path_loaded: &[], expect: Expect::Violations(&[ViolationKind::Missing]),
+        allowed: &[],
+        must_mention: Some("dropped"),
+    },
+    Case {
+        kind: EditKind::ItemDuplicated, name: "item-duplicated",
+        base: &[("src/parent.rs", "pub fn once() -> u32 {\n    1\n}\n")],
+        head: &[("src/parent.rs", "pub fn once() -> u32 {\n    1\n}\n\npub fn once() -> u32 {\n    1\n}\n")],
+        path_loaded: &[], expect: Expect::Violations(&[ViolationKind::Added]),
+        allowed: &[],
+        must_mention: Some("once"),
+    },
+    Case {
+        kind: EditKind::AddedUse, name: "added-arbitrary-use",
+        base: &[("src/parent.rs", "pub fn f() -> u32 {\n    1\n}\n")],
+        head: &[("src/parent.rs", "use std::collections::HashMap;\n\npub fn f() -> u32 {\n    1\n}\n")],
+        path_loaded: &[], expect: Expect::Violations(&[ViolationKind::UseChanged]),
+        allowed: &[],
+        must_mention: Some("HashMap"),
+    },
+    Case {
+        kind: EditKind::RemovedUse, name: "removed-use",
+        base: &[("src/parent.rs", "use std::collections::HashMap;\n\npub fn f() -> u32 {\n    1\n}\n")],
+        head: &[("src/parent.rs", "pub fn f() -> u32 {\n    1\n}\n")],
+        path_loaded: &[], expect: Expect::Violations(&[ViolationKind::UseChanged]),
+        allowed: &[],
+        must_mention: Some("HashMap"),
+    },
+    Case {
+        kind: EditKind::EditedUse, name: "edited-use",
+        base: &[("src/parent.rs", "use a::B;\n\npub fn f() -> u32 {\n    1\n}\n")],
+        head: &[("src/parent.rs", "use a::C;\n\npub fn f() -> u32 {\n    1\n}\n")],
+        path_loaded: &[], expect: Expect::Violations(&[ViolationKind::UseChanged, ViolationKind::UseChanged]),
+        allowed: &[],
+        must_mention: Some("a ::"),
+    },
+    Case {
+        kind: EditKind::PubUseElsewhere, name: "pub-use-of-foreign-item",
+        base: &[("src/parent.rs", "pub fn c() -> u32 {\n    1\n}\n")],
+        head: &[("src/parent.rs", "pub use elsewhere::Thing;\n\npub fn c() -> u32 {\n    1\n}\n")],
+        path_loaded: &[], expect: Expect::Violations(&[ViolationKind::UseChanged]),
+        allowed: &[],
+        must_mention: Some("elsewhere"),
+    },
+    Case {
+        kind: EditKind::NonFacadeChildUse, name: "non-facade-use-in-child",
+        base: &[("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+fn helper() -> u32 {
+    1
+}
+
+pub fn top() -> u32 {
+    2
+}
+"#)],
+        head: &[
+            ("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+mod child;
+
+pub fn top() -> u32 {
+    2
+}
+"#),
+            ("src/parent/child.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/parent.rs
+use std::fmt;
+
+fn helper() -> u32 {
+    1
+}
+"#),
+        ],
+        path_loaded: &[], expect: Expect::Violations(&[ViolationKind::UseChanged]),
+        allowed: &[AllowedKind::RecipeModule, AllowedKind::NewFileHeader],
+        must_mention: Some("fmt"),
+    },
+    Case {
+        kind: EditKind::ChildUseWithAttr, name: "attributed-facade-in-child",
+        base: &[("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+fn helper() -> u32 {
+    1
+}
+
+pub fn top() -> u32 {
+    2
+}
+"#)],
+        head: &[
+            ("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+mod child;
+
+pub fn top() -> u32 {
+    2
+}
+"#),
+            ("src/parent/child.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/parent.rs
+#[allow(dead_code)]
+use super::*;
+
+fn helper() -> u32 {
+    1
+}
+"#),
+        ],
+        path_loaded: &[], expect: Expect::Violations(&[ViolationKind::UseChanged]),
+        allowed: &[AllowedKind::RecipeModule, AllowedKind::NewFileHeader],
+        must_mention: Some("attributed"),
+    },
+    Case {
+        kind: EditKind::EnvelopeSameFile, name: "item-moves-between-inline-modules",
+        base: &[("src/parent.rs", "mod one {\n    pub fn f() -> u32 {\n        1\n    }\n}\n\nmod two {}\n")],
+        head: &[("src/parent.rs", "mod one {}\n\nmod two {\n    pub fn f() -> u32 {\n        1\n    }\n}\n")],
+        path_loaded: &[], expect: Expect::Violations(&[ViolationKind::EnvelopeChanged]),
+        allowed: &[],
+        must_mention: Some("fn f"),
+    },
+    Case {
+        kind: EditKind::EnvelopeOtherFile, name: "item-moves-between-roots",
+        base: &[
+            ("src/a.rs", "pub fn f() -> u32 {\n    1\n}\n\npub fn keep() -> u32 {\n    0\n}\n"),
+            ("src/b.rs", "pub fn other() -> u32 {\n    3\n}\n"),
+        ],
+        head: &[
+            ("src/a.rs", "pub fn keep() -> u32 {\n    0\n}\n"),
+            ("src/b.rs", "pub fn other() -> u32 {\n    3\n}\n\npub fn f() -> u32 {\n    1\n}\n"),
+        ],
+        path_loaded: &[], expect: Expect::Violations(&[ViolationKind::EnvelopeChanged]),
+        allowed: &[],
+        must_mention: Some("fn f"),
+    },
+    Case {
+        kind: EditKind::ModAttrChanged, name: "inline-mod-attribute-changed",
+        base: &[("src/parent.rs", "#[cfg(test)]\nmod tests {\n    #[test]\n    fn counts() {\n        assert!(true);\n    }\n}\n")],
+        head: &[("src/parent.rs", "#[cfg(not(test))]\nmod tests {\n    #[test]\n    fn counts() {\n        assert!(true);\n    }\n}\n")],
+        path_loaded: &[], expect: Expect::Violations(&[ViolationKind::ModChanged, ViolationKind::EnvelopeChanged]),
+        allowed: &[],
+        must_mention: Some("tests"),
+    },
+    Case {
+        kind: EditKind::CfgAddedToModLine, name: "cfg-added-to-mod-line",
+        base: &[("src/parent.rs", "mod sub;\n\npub fn f() -> u32 {\n    1\n}\n")],
+        head: &[("src/parent.rs", "#[cfg(test)]\nmod sub;\n\npub fn f() -> u32 {\n    1\n}\n")],
+        path_loaded: &[], expect: Expect::Violations(&[ViolationKind::ModChanged]),
+        allowed: &[],
+        must_mention: Some("sub"),
+    },
+    Case {
+        kind: EditKind::LoneModDecl, name: "lone-mod-decl",
+        base: &[("src/parent.rs", "pub fn f() -> u32 {\n    1\n}\n")],
+        head: &[("src/parent.rs", "mod child;\n\npub fn f() -> u32 {\n    1\n}\n")],
+        path_loaded: &[], expect: Expect::Violations(&[ViolationKind::ModChanged]),
+        allowed: &[],
+        must_mention: Some("child"),
+    },
+    Case {
+        kind: EditKind::DeclNamesExisting, name: "decl-names-existing-file",
+        base: &[
+            ("src/a.rs", "pub fn a() -> u32 {\n    1\n}\n"),
+            ("src/b.rs", "pub fn b() -> u32 {\n    2\n}\n"),
+        ],
+        head: &[
+            ("src/a.rs", "#[path = \"b.rs\"]\nmod b;\n\npub fn a() -> u32 {\n    1\n}\n"),
+            ("src/b.rs", "pub fn b() -> u32 {\n    2\n}\n"),
+        ],
+        path_loaded: &[], expect: Expect::Violations(&[ViolationKind::ModChanged]),
+        allowed: &[],
+        must_mention: Some("mod b"),
+    },
+    Case {
+        kind: EditKind::DeclGainsPub, name: "decl-gains-pub",
+        base: &[("src/parent.rs", "mod sub;\n\npub fn f() -> u32 {\n    1\n}\n")],
+        head: &[("src/parent.rs", "pub mod sub;\n\npub fn f() -> u32 {\n    1\n}\n")],
+        path_loaded: &[], expect: Expect::Violations(&[ViolationKind::ModChanged]),
+        allowed: &[],
+        must_mention: Some("sub"),
+    },
+    Case {
+        kind: EditKind::OrphanChild, name: "child-not-declared",
+        base: &[("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+fn helper() -> u32 {
+    1
+}
+
+pub fn top() -> u32 {
+    2
+}
+"#)],
+        head: &[
+            ("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+pub fn top() -> u32 {
+    2
+}
+"#),
+            ("src/parent/child.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/parent.rs
+fn helper() -> u32 {
+    1
+}
+"#),
+        ],
+        path_loaded: &[], expect: Expect::Violations(&[ViolationKind::EnvelopeChanged, ViolationKind::ModChanged]),
+        allowed: &[AllowedKind::NewFileHeader],
+        must_mention: Some("not declared"),
+    },
+    Case {
+        kind: EditKind::RecipeDeclWithAttr, name: "recipe-decl-with-cfg",
+        base: &[("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+fn helper() -> u32 {
+    1
+}
+
+pub fn top() -> u32 {
+    2
+}
+"#)],
+        head: &[
+            ("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+#[cfg(test)]
+mod child;
+
+pub fn top() -> u32 {
+    2
+}
+"#),
+            ("src/parent/child.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/parent.rs
+fn helper() -> u32 {
+    1
+}
+"#),
+        ],
+        path_loaded: &[], expect: Expect::Violations(&[ViolationKind::EnvelopeChanged, ViolationKind::ModChanged]),
+        allowed: &[AllowedKind::NewFileHeader],
+        must_mention: Some("attribute other than"),
+    },
+    Case {
+        kind: EditKind::RecipeDeclPub, name: "recipe-decl-pub",
+        base: &[("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+fn helper() -> u32 {
+    1
+}
+
+pub fn top() -> u32 {
+    2
+}
+"#)],
+        head: &[
+            ("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+pub mod child;
+
+pub fn top() -> u32 {
+    2
+}
+"#),
+            ("src/parent/child.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/parent.rs
+fn helper() -> u32 {
+    1
+}
+"#),
+        ],
+        path_loaded: &[], expect: Expect::Violations(&[ViolationKind::EnvelopeChanged, ViolationKind::ModChanged]),
+        allowed: &[AllowedKind::NewFileHeader],
+        must_mention: Some("not private"),
+    },
+    Case {
+        kind: EditKind::MacroMoved, name: "macro-definition-moved",
+        base: &[("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+macro_rules! foo {
+    () => {
+        1
+    };
+}
+
+pub fn top() -> u32 {
+    2
+}
+"#)],
+        head: &[
+            ("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+mod child;
+
+pub fn top() -> u32 {
+    2
+}
+"#),
+            ("src/parent/child.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/parent.rs
+macro_rules! foo {
+    () => {
+        1
+    };
+}
+"#),
+        ],
+        path_loaded: &[], expect: Expect::Violations(&[ViolationKind::MacroMoved]),
+        allowed: &[AllowedKind::RecipeModule, AllowedKind::NewFileHeader],
+        must_mention: Some("foo"),
+    },
+    Case {
+        kind: EditKind::MacroDefEdited, name: "macro-definition-edited",
+        base: &[("src/parent.rs", "macro_rules! foo {\n    () => {\n        1\n    };\n}\n")],
+        head: &[("src/parent.rs", "macro_rules! foo {\n    () => {\n        2\n    };\n}\n")],
+        path_loaded: &[], expect: Expect::Violations(&[ViolationKind::ChangedTokens]),
+        allowed: &[],
+        must_mention: Some("foo"),
+    },
+    Case {
+        kind: EditKind::PinnedModulePath, name: "module-path-item-moved",
+        base: &[("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+fn who() -> &'static str {
+    module_path!()
+}
+
+pub fn top() -> u32 {
+    2
+}
+"#)],
+        head: &[
+            ("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+mod child;
+
+pub fn top() -> u32 {
+    2
+}
+"#),
+            ("src/parent/child.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/parent.rs
+fn who() -> &'static str {
+    module_path!()
+}
+"#),
+        ],
+        path_loaded: &[], expect: Expect::Violations(&[ViolationKind::PinnedMoved]),
+        allowed: &[AllowedKind::RecipeModule, AllowedKind::NewFileHeader],
+        must_mention: Some("module_path"),
+    },
+    Case {
+        kind: EditKind::PinnedInclude, name: "include-item-moved",
+        base: &[("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+fn frag() {
+    include!("frag.rs");
+}
+
+pub fn top() -> u32 {
+    2
+}
+"#)],
+        head: &[
+            ("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+mod child;
+
+pub fn top() -> u32 {
+    2
+}
+"#),
+            ("src/parent/child.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/parent.rs
+fn frag() {
+    include!("frag.rs");
+}
+"#),
+        ],
+        path_loaded: &[], expect: Expect::Violations(&[ViolationKind::PinnedMoved]),
+        allowed: &[AllowedKind::RecipeModule, AllowedKind::NewFileHeader],
+        must_mention: Some("include"),
+    },
+    Case {
+        kind: EditKind::PinnedIncludeStr, name: "relative-include-str-moved",
+        base: &[("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+fn data() -> &'static str {
+    include_str!("../data/x.txt")
+}
+
+pub fn top() -> u32 {
+    2
+}
+"#)],
+        head: &[
+            ("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+mod child;
+
+pub fn top() -> u32 {
+    2
+}
+"#),
+            ("src/parent/child.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/parent.rs
+fn data() -> &'static str {
+    include_str!("../data/x.txt")
+}
+"#),
+        ],
+        path_loaded: &[], expect: Expect::Violations(&[ViolationKind::PinnedMoved]),
+        allowed: &[AllowedKind::RecipeModule, AllowedKind::NewFileHeader],
+        must_mention: Some("include"),
+    },
+    Case {
+        kind: EditKind::PinnedDoctest, name: "doctest-item-moved",
+        base: &[("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+/// Adds one.
+///
+/// ```
+/// let x = f(1);
+/// ```
+pub fn f(x: u32) -> u32 {
+    x + 1
+}
+
+pub fn top() -> u32 {
+    2
+}
+"#)],
+        head: &[
+            ("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+mod child;
+
+pub fn top() -> u32 {
+    2
+}
+"#),
+            ("src/parent/child.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/parent.rs
+/// Adds one.
+///
+/// ```
+/// let x = f(1);
+/// ```
+pub fn f(x: u32) -> u32 {
+    x + 1
+}
+"#),
+        ],
+        path_loaded: &[], expect: Expect::Violations(&[ViolationKind::PinnedMoved]),
+        allowed: &[AllowedKind::RecipeModule, AllowedKind::NewFileHeader],
+        must_mention: Some("doctest"),
+    },
+    Case {
+        kind: EditKind::VisToPub, name: "vis-private-to-pub",
+        base: &[("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+fn secret() -> u32 {
+    7
+}
+
+pub fn top() -> u32 {
+    2
+}
+"#)],
+        head: &[
+            ("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+mod child;
+
+pub fn top() -> u32 {
+    2
+}
+"#),
+            ("src/parent/child.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/parent.rs
+pub fn secret() -> u32 {
+    7
+}
+"#),
+        ],
+        path_loaded: &[], expect: Expect::Violations(&[ViolationKind::VisibilityWidened]),
+        allowed: &[AllowedKind::RecipeModule, AllowedKind::NewFileHeader],
+        must_mention: Some("secret"),
+    },
+    Case {
+        kind: EditKind::VisToPubCrate, name: "vis-private-to-pub-crate",
+        base: &[("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+fn secret() -> u32 {
+    7
+}
+
+pub fn top() -> u32 {
+    2
+}
+"#)],
+        head: &[
+            ("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+mod child;
+
+pub fn top() -> u32 {
+    2
+}
+"#),
+            ("src/parent/child.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/parent.rs
+pub(crate) fn secret() -> u32 {
+    7
+}
+"#),
+        ],
+        path_loaded: &[], expect: Expect::Violations(&[ViolationKind::VisibilityWidened]),
+        allowed: &[AllowedKind::RecipeModule, AllowedKind::NewFileHeader],
+        must_mention: Some("secret"),
+    },
+    Case {
+        kind: EditKind::VisToPubInPath, name: "vis-private-to-pub-in",
+        base: &[("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+fn secret() -> u32 {
+    7
+}
+
+pub fn top() -> u32 {
+    2
+}
+"#)],
+        head: &[
+            ("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+mod child;
+
+pub fn top() -> u32 {
+    2
+}
+"#),
+            ("src/parent/child.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/parent.rs
+pub(in crate::engine) fn secret() -> u32 {
+    7
+}
+"#),
+        ],
+        path_loaded: &[], expect: Expect::Violations(&[ViolationKind::VisibilityWidened]),
+        allowed: &[AllowedKind::RecipeModule, AllowedKind::NewFileHeader],
+        must_mention: Some("secret"),
+    },
+    Case {
+        kind: EditKind::VisChangedSameFile, name: "vis-changed-unmoved",
+        base: &[("src/parent.rs", "fn f() -> u32 {\n    1\n}\n")],
+        head: &[("src/parent.rs", "pub fn f() -> u32 {\n    1\n}\n")],
+        path_loaded: &[], expect: Expect::Violations(&[ViolationKind::VisibilityWidened]),
+        allowed: &[],
+        must_mention: Some("fn f"),
+    },
+    Case {
+        kind: EditKind::VisTwoPubInPaths, name: "two-pub-in-paths",
+        base: &[("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+pub(super) fn one() -> u32 {
+    1
+}
+
+pub(super) fn two() -> u32 {
+    2
+}
+
+pub fn top() -> u32 {
+    3
+}
+"#)],
+        head: &[
+            ("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+mod child;
+
+pub fn top() -> u32 {
+    3
+}
+"#),
+            ("src/parent/child.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/parent.rs
+pub(in crate::one) fn one() -> u32 {
+    1
+}
+
+pub(in crate::two) fn two() -> u32 {
+    2
+}
+"#),
+        ],
+        path_loaded: &[], expect: Expect::Violations(&[ViolationKind::VisibilityWidened]),
+        allowed: &[AllowedKind::RecipeModule, AllowedKind::NewFileHeader, AllowedKind::Visibility, AllowedKind::Visibility],
+        must_mention: Some("two pub(in"),
+    },
+    Case {
+        kind: EditKind::VisFieldToPub, name: "vis-field-to-pub",
+        base: &[("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+pub struct Point {
+    x: u32,
+}
+
+pub fn top() -> u32 {
+    2
+}
+"#)],
+        head: &[
+            ("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+mod child;
+
+pub fn top() -> u32 {
+    2
+}
+"#),
+            ("src/parent/child.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/parent.rs
+pub struct Point {
+    pub x: u32,
+}
+"#),
+        ],
+        path_loaded: &[], expect: Expect::Violations(&[ViolationKind::VisibilityWidened]),
+        allowed: &[AllowedKind::RecipeModule, AllowedKind::NewFileHeader],
+        must_mention: Some("Point"),
+    },
+    Case {
+        kind: EditKind::HeaderMissing, name: "new-file-without-header",
+        base: &[("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+fn helper() -> u32 {
+    1
+}
+
+pub fn top() -> u32 {
+    2
+}
+"#)],
+        head: &[
+            ("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+mod child;
+
+pub fn top() -> u32 {
+    2
+}
+"#),
+            ("src/parent/child.rs", "fn helper() -> u32 {\n    1\n}\n"),
+        ],
+        path_loaded: &[], expect: Expect::Violations(&[ViolationKind::EnvelopeChanged, ViolationKind::HeaderInvalid, ViolationKind::ModChanged]),
+        allowed: &[],
+        must_mention: Some("split-from"),
+    },
+    Case {
+        kind: EditKind::HeaderWrongRoot, name: "split-from-names-wrong-root",
+        base: &[("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+fn helper() -> u32 {
+    1
+}
+
+pub fn top() -> u32 {
+    2
+}
+"#)],
+        head: &[
+            ("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+mod child;
+
+pub fn top() -> u32 {
+    2
+}
+"#),
+            ("src/parent/child.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/other.rs
+fn helper() -> u32 {
+    1
+}
+"#),
+        ],
+        path_loaded: &[], expect: Expect::Violations(&[ViolationKind::EnvelopeChanged, ViolationKind::HeaderInvalid, ViolationKind::ModChanged]),
+        allowed: &[],
+        must_mention: Some("src/other.rs"),
+    },
+    Case {
+        kind: EditKind::HeaderSpdxMismatch, name: "spdx-differs-from-root",
+        base: &[("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+fn helper() -> u32 {
+    1
+}
+
+pub fn top() -> u32 {
+    2
+}
+"#)],
+        head: &[
+            ("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+mod child;
+
+pub fn top() -> u32 {
+    2
+}
+"#),
+            ("src/parent/child.rs", r#"// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: 2026 Someone Else <else@example.com>
+//! split-from: src/parent.rs
+fn helper() -> u32 {
+    1
+}
+"#),
+        ],
+        path_loaded: &[], expect: Expect::Violations(&[ViolationKind::HeaderInvalid]),
+        allowed: &[AllowedKind::RecipeModule],
+        must_mention: Some("SPDX"),
+    },
+    Case {
+        kind: EditKind::HeaderExtraInner, name: "extra-inner-attribute",
+        base: &[("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+fn helper() -> u32 {
+    1
+}
+
+pub fn top() -> u32 {
+    2
+}
+"#)],
+        head: &[
+            ("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+mod child;
+
+pub fn top() -> u32 {
+    2
+}
+"#),
+            ("src/parent/child.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/parent.rs
+//! Extra module docs.
+fn helper() -> u32 {
+    1
+}
+"#),
+        ],
+        path_loaded: &[], expect: Expect::Violations(&[ViolationKind::HeaderInvalid]),
+        allowed: &[AllowedKind::RecipeModule],
+        must_mention: Some("inner attributes"),
+    },
+    Case {
+        kind: EditKind::HeaderMisplaced, name: "child-outside-root-directory",
+        base: &[("tests/foo.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+#[test]
+fn works() {
+    assert!(true);
+}
+
+#[test]
+fn stays() {
+    assert!(true);
+}
+"#)],
+        head: &[
+            ("tests/foo.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+#[path = "bar.rs"]
+mod bar;
+
+#[test]
+fn stays() {
+    assert!(true);
+}
+"#),
+            ("tests/bar.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: tests/foo.rs
+#[test]
+fn works() {
+    assert!(true);
+}
+"#),
+        ],
+        path_loaded: &[], expect: Expect::Violations(&[ViolationKind::HeaderInvalid]),
+        allowed: &[AllowedKind::RecipeModule],
+        must_mention: Some("outside"),
+    },
+    Case {
+        kind: EditKind::WrongFormPlainInPath, name: "plain-decl-in-path-loaded-root",
+        base: &[("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+fn helper() -> u32 {
+    1
+}
+
+pub fn top() -> u32 {
+    2
+}
+"#)],
+        head: &[
+            ("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+mod child;
+
+pub fn top() -> u32 {
+    2
+}
+"#),
+            ("src/parent/child.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/parent.rs
+fn helper() -> u32 {
+    1
+}
+"#),
+        ],
+        path_loaded: &["src/parent.rs"], expect: Expect::Violations(&[ViolationKind::EnvelopeChanged, ViolationKind::WrongDeclForm, ViolationKind::ModChanged]),
+        allowed: &[AllowedKind::NewFileHeader],
+        must_mention: Some("resolves to"),
+    },
+    Case {
+        kind: EditKind::WrongFormPathInPlain, name: "path-decl-in-ordinary-root",
+        base: &[("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+fn helper() -> u32 {
+    1
+}
+
+pub fn top() -> u32 {
+    2
+}
+"#)],
+        head: &[
+            ("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+#[path = "parent/child.rs"]
+mod child;
+
+pub fn top() -> u32 {
+    2
+}
+"#),
+            ("src/parent/child.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/parent.rs
+fn helper() -> u32 {
+    1
+}
+"#),
+        ],
+        path_loaded: &[], expect: Expect::Violations(&[ViolationKind::EnvelopeChanged, ViolationKind::WrongDeclForm]),
+        allowed: &[AllowedKind::NewFileHeader],
+        must_mention: Some("mod child;"),
+    },
+    Case {
+        kind: EditKind::WrongFormPlainInTests, name: "plain-decl-in-tests-root",
+        base: &[("tests/foo.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+#[test]
+fn works() {
+    assert!(true);
+}
+
+#[test]
+fn stays() {
+    assert!(true);
+}
+"#)],
+        head: &[
+            ("tests/foo.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+mod child;
+
+#[test]
+fn stays() {
+    assert!(true);
+}
+"#),
+            ("tests/foo/child.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: tests/foo.rs
+#[test]
+fn works() {
+    assert!(true);
+}
+"#),
+        ],
+        path_loaded: &[], expect: Expect::Violations(&[ViolationKind::EnvelopeChanged, ViolationKind::WrongDeclForm]),
+        allowed: &[AllowedKind::NewFileHeader],
+        must_mention: Some("#[path"),
+    },
+    Case {
+        kind: EditKind::WrongFormStem, name: "decl-name-differs-from-stem",
+        base: &[("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+fn helper() -> u32 {
+    1
+}
+
+pub fn top() -> u32 {
+    2
+}
+"#)],
+        head: &[
+            ("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+#[path = "parent/child.rs"]
+mod kid;
+
+pub fn top() -> u32 {
+    2
+}
+"#),
+            ("src/parent/child.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/parent.rs
+fn helper() -> u32 {
+    1
+}
+"#),
+        ],
+        path_loaded: &["src/parent.rs"], expect: Expect::Violations(&[ViolationKind::EnvelopeChanged, ViolationKind::WrongDeclForm]),
+        allowed: &[AllowedKind::NewFileHeader],
+        must_mention: Some("mod kid;"),
+    },
+    Case {
+        kind: EditKind::CommentDroppedSafety, name: "dropped-safety-comment",
+        base: &[("src/parent.rs", "pub fn f() -> u32 {\n    // SAFETY: the answer is stable.\n    1\n}\n")],
+        head: &[("src/parent.rs", "pub fn f() -> u32 {\n    1\n}\n")],
+        path_loaded: &[], expect: Expect::Violations(&[ViolationKind::CommentLost]),
+        allowed: &[],
+        must_mention: Some("SAFETY"),
+    },
+    Case {
+        kind: EditKind::CommentBlockEdited, name: "edited-block-comment",
+        base: &[("src/parent.rs", "/* multi\n   line */\npub fn f() -> u32 {\n    1\n}\n")],
+        head: &[("src/parent.rs", "/* multi\n   LINE */\npub fn f() -> u32 {\n    1\n}\n")],
+        path_loaded: &[], expect: Expect::Violations(&[ViolationKind::CommentLost, ViolationKind::CommentLost]),
+        allowed: &[],
+        must_mention: Some("LINE"),
+    },
+    Case {
+        kind: EditKind::CommentGained, name: "added-comment",
+        base: &[("src/parent.rs", "pub fn f() -> u32 {\n    1\n}\n")],
+        head: &[("src/parent.rs", "// A new note.\npub fn f() -> u32 {\n    1\n}\n")],
+        path_loaded: &[], expect: Expect::Violations(&[ViolationKind::CommentLost]),
+        allowed: &[],
+        must_mention: Some("gained"),
+    },
+    Case {
+        kind: EditKind::EmptyImplDropped, name: "empty-impl-dropped",
+        base: &[("src/parent.rs", "pub struct S;\n\npub trait Marker {}\n\nimpl Marker for S {}\n")],
+        head: &[("src/parent.rs", "pub struct S;\n\npub trait Marker {}\n")],
+        path_loaded: &[], expect: Expect::Violations(&[ViolationKind::Missing]),
+        allowed: &[],
+        must_mention: Some("Marker"),
+    },
+    Case {
+        kind: EditKind::TraitBoundChanged, name: "trait-bound-changed",
+        base: &[("src/parent.rs", "pub trait T: Clone {\n    fn f(&self);\n}\n")],
+        head: &[("src/parent.rs", "pub trait T {\n    fn f(&self);\n}\n")],
+        path_loaded: &[], expect: Expect::Violations(&[ViolationKind::EnvelopeChanged]),
+        allowed: &[],
+        must_mention: Some("T::f"),
+    },
+    Case {
+        kind: EditKind::ExternAbiChanged, name: "extern-abi-changed",
+        base: &[("src/parent.rs", "unsafe extern \"C\" {\n    fn foreign(input: u32) -> u32;\n}\n")],
+        head: &[("src/parent.rs", "unsafe extern \"system\" {\n    fn foreign(input: u32) -> u32;\n}\n")],
+        path_loaded: &[], expect: Expect::Violations(&[ViolationKind::EnvelopeChanged]),
+        allowed: &[],
+        must_mention: Some("foreign"),
+    },
+    Case {
+        kind: EditKind::RefusalInlineInnerAttr, name: "inline-mod-inner-attrs-refused",
+        base: &[("src/parent.rs", "mod m {\n    #![doc = \"inner\"]\n\n    pub fn f() -> u32 {\n        1\n    }\n}\n")],
+        head: &[("src/parent.rs", "mod m {\n    #![doc = \"inner\"]\n\n    pub fn f() -> u32 {\n        1\n    }\n}\n")],
+        path_loaded: &[], expect: Expect::Refusal("inline module inner attributes"),
+        allowed: &[],
+        must_mention: None,
+    },
+    Case {
+        kind: EditKind::RefusalMalformedPath, name: "non-string-path-refused",
+        base: &[("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+pub fn top() -> u32 {
+    2
+}
+"#)],
+        head: &[
+            ("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+#[path = 42]
+mod child;
+
+pub fn top() -> u32 {
+    2
+}
+"#),
+            ("src/parent/child.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/parent.rs
+"#),
+        ],
+        path_loaded: &[], expect: Expect::Refusal("malformed #[path]"),
+        allowed: &[],
+        must_mention: None,
+    },
+    Case {
+        kind: EditKind::RefusalEmptyPath, name: "empty-path-refused",
+        base: &[("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+pub fn top() -> u32 {
+    2
+}
+"#)],
+        head: &[
+            ("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+#[path = ""]
+mod child;
+
+pub fn top() -> u32 {
+    2
+}
+"#),
+            ("src/parent/child.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/parent.rs
+"#),
+        ],
+        path_loaded: &[], expect: Expect::Refusal("malformed #[path]"),
+        allowed: &[],
+        must_mention: None,
+    },
+    Case {
+        kind: EditKind::RefusalDupPath, name: "duplicated-path-refused",
+        base: &[("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+pub fn top() -> u32 {
+    2
+}
+"#)],
+        head: &[
+            ("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+#[path = "parent/child.rs"]
+#[path = "parent/child.rs"]
+mod child;
+
+pub fn top() -> u32 {
+    2
+}
+"#),
+            ("src/parent/child.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/parent.rs
+"#),
+        ],
+        path_loaded: &[], expect: Expect::Refusal("duplicated #[path]"),
+        allowed: &[],
+        must_mention: None,
+    },
+    Case {
+        kind: EditKind::ErrorParse, name: "parse-error",
+        base: &[("src/parent.rs", "pub fn f() -> u32 {\n    1\n}\n")],
+        head: &[("src/parent.rs", "pub fn f() -> u32 {\n    1\n")],
+        path_loaded: &[], expect: Expect::Error("parse error"),
+        allowed: &[],
+        must_mention: None,
+    },
+    Case {
+        kind: EditKind::ErrorEmpty, name: "empty-file-sets",
+        base: &[],
+        head: &[],
+        path_loaded: &[], expect: Expect::Error("no .rs files"),
+        allowed: &[],
+        must_mention: None,
+    },
+    Case {
+        kind: EditKind::RootUseStays, name: "root-use-stays-child-gains-facade",
+        base: &[("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+use super::*;
+
+fn helper() -> u32 {
+    1
+}
+
+pub fn top() -> u32 {
+    2
+}
+"#)],
+        head: &[
+            ("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+mod child;
+
+use super::*;
+
+pub fn top() -> u32 {
+    2
+}
+"#),
+            ("src/parent/child.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/parent.rs
+use super::*;
+
+fn helper() -> u32 {
+    1
+}
+"#),
+        ],
+        path_loaded: &[], expect: Expect::MoveOnly,
+        allowed: &[AllowedKind::RecipeModule, AllowedKind::NewFileHeader, AllowedKind::Facade],
+        must_mention: None,
+    },
+    Case {
+        kind: EditKind::MacroDefTestsOut, name: "macro-def-moves-with-whole-module",
+        base: &[("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+pub fn top() -> u32 {
+    2
+}
+
+#[cfg(test)]
+mod tests {
+    macro_rules! check {
+        () => {
+            assert!(true);
+        };
+    }
+
+    #[test]
+    fn counts() {
+        check!();
+    }
+}
+"#)],
+        head: &[
+            ("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+pub fn top() -> u32 {
+    2
+}
+
+#[cfg(test)]
+mod tests;
+"#),
+            ("src/parent/tests.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/parent.rs
+macro_rules! check {
+    () => {
+        assert!(true);
+    };
+}
+
+#[test]
+fn counts() {
+    check!();
+}
+"#),
+        ],
+        path_loaded: &[], expect: Expect::MoveOnly,
+        allowed: &[AllowedKind::TestsOut, AllowedKind::NewFileHeader],
+        must_mention: None,
+    },
+    Case {
+        kind: EditKind::PinnedTestsOut, name: "pinned-item-in-tests-out",
+        base: &[("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+pub fn top() -> u32 {
+    2
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn who() {
+        let _ = module_path!();
+    }
+}
+"#)],
+        head: &[
+            ("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+pub fn top() -> u32 {
+    2
+}
+
+#[cfg(test)]
+mod tests;
+"#),
+            ("src/parent/tests.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/parent.rs
+#[test]
+fn who() {
+    let _ = module_path!();
+}
+"#),
+        ],
+        path_loaded: &[], expect: Expect::Violations(&[ViolationKind::PinnedMoved]),
+        allowed: &[AllowedKind::TestsOut, AllowedKind::NewFileHeader],
+        must_mention: Some("module_path"),
+    },
+    Case {
+        kind: EditKind::MiscKindsMove, name: "extern-crate-and-trait-alias-move",
+        base: &[("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+extern crate foo;
+
+pub trait Alias = Clone;
+
+pub fn top() -> u32 {
+    2
+}
+"#)],
+        head: &[
+            ("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+mod child;
+
+pub fn top() -> u32 {
+    2
+}
+"#),
+            ("src/parent/child.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/parent.rs
+extern crate foo;
+
+pub trait Alias = Clone;
+"#),
+        ],
+        path_loaded: &[], expect: Expect::MoveOnly,
+        allowed: &[AllowedKind::RecipeModule, AllowedKind::NewFileHeader],
+        must_mention: None,
+    },
+];
+
+fn case_inputs(case: &Case) -> (Vec<FileContent>, Vec<FileContent>, VerifyOptions) {
+    let base: Vec<FileContent> = case
+        .base
+        .iter()
+        .map(|(rel, text)| FileContent {
+            rel: (*rel).to_owned(),
+            text: (*text).to_owned(),
+        })
+        .collect();
+    let head: Vec<FileContent> = case
+        .head
+        .iter()
+        .map(|(rel, text)| FileContent {
+            rel: (*rel).to_owned(),
+            text: (*text).to_owned(),
+        })
+        .collect();
+    let opts = VerifyOptions {
+        base_rev: "base".to_owned(),
+        head_rev: "head".to_owned(),
+        path_loaded: case
+            .path_loaded
+            .iter()
+            .map(|path| (*path).to_owned())
+            .collect(),
+    };
+    (base, head, opts)
+}
+
+fn verify_case(case: &Case) -> Result<moves::MoveReport, String> {
+    let (base, head, opts) = case_inputs(case);
+    moves::verify_files(&base, &head, &opts).map_err(|error| error.to_string())
+}
+
+/// Multiset of debug words, sorted, for exact-kind assertions.
+fn kind_words<T: std::fmt::Debug>(kinds: &[T]) -> Vec<String> {
+    let mut words: Vec<String> = kinds.iter().map(|kind| format!("{kind:?}")).collect();
+    words.sort();
+    words
+}
+
+#[test]
+fn corpus_covers_every_edit_kind() {
+    // The macro keeps the enum and the list in lockstep; the length pin
+    // documents the size and the per-kind loop below requires a case.
+    assert_eq!(ALL_KINDS.len(), 100, "update ALL_KINDS with the enum");
+    let kinds: HashSet<EditKind> = ALL_KINDS.iter().copied().collect();
+    assert_eq!(kinds.len(), ALL_KINDS.len(), "duplicate kind in ALL_KINDS");
+    let names: HashSet<&str> = ALL_KINDS.iter().map(|kind| edit_kind_name(*kind)).collect();
+    assert_eq!(names.len(), ALL_KINDS.len(), "duplicate kind name");
+    let covered: HashSet<EditKind> = CASES.iter().map(|case| case.kind).collect();
+    for kind in ALL_KINDS {
+        assert!(
+            covered.contains(kind),
+            "edit kind {} has no corpus case",
+            edit_kind_name(*kind)
+        );
+    }
+}
+
+#[test]
+fn corpus_verdicts_match() {
+    for case in CASES {
+        match &case.expect {
+            Expect::Refusal(needle) | Expect::Error(needle) => match verify_case(case) {
+                Err(error) => assert!(
+                    error.contains(needle),
+                    "case {} ({}): error never mentions {needle:?}: {error}",
+                    case.name,
+                    edit_kind_name(case.kind)
+                ),
+                Ok(report) => panic!(
+                    "case {} ({}): expected an error, got verdict: {report:?}",
+                    case.name,
+                    edit_kind_name(case.kind)
+                ),
+            },
+            Expect::MoveOnly => {
+                let report = verify_case(case).unwrap_or_else(|error| {
+                    panic!(
+                        "case {} ({}): unexpected error: {error}",
+                        case.name,
+                        edit_kind_name(case.kind)
+                    )
+                });
+                assert!(
+                    report.move_only,
+                    "case {} ({}): expected move-only, got: {report:?}",
+                    case.name,
+                    edit_kind_name(case.kind)
+                );
+                assert!(
+                    report.violations.is_empty(),
+                    "case {}: move-only with violations: {report:?}",
+                    case.name
+                );
+                assert_allowed(case, &report);
+            }
+            Expect::Violations(kinds) => {
+                let report = verify_case(case).unwrap_or_else(|error| {
+                    panic!(
+                        "case {} ({}): unexpected error: {error}",
+                        case.name,
+                        edit_kind_name(case.kind)
+                    )
+                });
+                assert!(
+                    !report.move_only,
+                    "case {} ({}): expected violations, got move-only: {report:?}",
+                    case.name,
+                    edit_kind_name(case.kind)
+                );
+                let actual: Vec<ViolationKind> =
+                    report.violations.iter().map(|entry| entry.kind).collect();
+                assert_eq!(
+                    kind_words(&actual),
+                    kind_words(kinds),
+                    "case {} ({}): violation multiset differs: {report:?}",
+                    case.name,
+                    edit_kind_name(case.kind)
+                );
+                assert_allowed(case, &report);
+                if let Some(needle) = case.must_mention {
+                    let joined = format!("{:?}", report.violations);
+                    assert!(
+                        joined.contains(needle),
+                        "case {}: violations never mention {needle:?}: {report:?}",
+                        case.name
+                    );
+                }
+            }
+        }
+    }
+}
+
+fn assert_allowed(case: &Case, report: &moves::MoveReport) {
+    let actual: Vec<AllowedKind> = report.allowed.iter().map(|entry| entry.kind).collect();
+    assert_eq!(
+        kind_words(&actual),
+        kind_words(case.allowed),
+        "case {} ({}): allowed multiset differs: {report:?}",
+        case.name,
+        edit_kind_name(case.kind)
+    );
+}
+
+fn split_fixture() -> (Vec<FileContent>, Vec<FileContent>) {
+    let base = vec![FileContent {
+        rel: "tests/foo.rs".to_owned(),
+        text: "// SPDX-License-Identifier: GPL-3.0-or-later\n// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>\n#[test]\nfn works() {\n    assert!(true);\n}\n"
+            .to_owned(),
+    }];
+    let head = vec![
+        FileContent {
+            rel: "tests/foo.rs".to_owned(),
+            text: "// SPDX-License-Identifier: GPL-3.0-or-later\n// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>\n#[path = \"foo/child.rs\"]\nmod child;\n"
+                .to_owned(),
+        },
+        FileContent {
+            rel: "tests/foo/child.rs".to_owned(),
+            text: "// SPDX-License-Identifier: GPL-3.0-or-later\n// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>\n//! split-from: tests/foo.rs\n#[test]\nfn works() {\n    assert!(true);\n}\n"
+                .to_owned(),
+        },
+    ];
+    (base, head)
+}
+
+#[test]
+fn renamed_tests_report_topic_moves() {
+    let (base, head) = split_fixture();
+    let opts = VerifyOptions {
+        base_rev: "base".to_owned(),
+        head_rev: "head".to_owned(),
+        path_loaded: HashSet::new(),
+    };
+    let report = moves::verify_files(&base, &head, &opts).unwrap();
+    assert!(report.move_only, "{report:?}");
+    assert_eq!(report.renamed_tests.len(), 1, "{report:?}");
+    let renamed = &report.renamed_tests[0];
+    assert_eq!(renamed.file, "tests/foo/child.rs", "{report:?}");
+    assert_eq!(renamed.added_segment, "child", "{report:?}");
+    assert_eq!(renamed.name, "works", "{report:?}");
+}
+
+#[test]
+fn tests_out_moves_are_not_renames() {
+    let case = CASES
+        .iter()
+        .find(|case| case.kind == EditKind::TestsOut)
+        .expect("TestsOut case");
+    let report = verify_case(case).unwrap();
+    assert!(report.move_only, "{report:?}");
+    assert!(report.renamed_tests.is_empty(), "{report:?}");
+}
+
+#[test]
+fn pub_in_paths_print_the_single_path() {
+    let case = CASES
+        .iter()
+        .find(|case| case.kind == EditKind::VisSuperToPubIn)
+        .expect("VisSuperToPubIn case");
+    let report = verify_case(case).unwrap();
+    assert!(report.move_only, "{report:?}");
+    assert_eq!(
+        report.pub_in_paths.get("src/parent.rs").map(String::as_str),
+        Some("crate :: engine"),
+        "{report:?}"
+    );
+}
+
+#[test]
+fn report_carries_its_schema() {
+    let (base, head) = split_fixture();
+    let opts = VerifyOptions {
+        base_rev: "base".to_owned(),
+        head_rev: "head".to_owned(),
+        path_loaded: HashSet::new(),
+    };
+    let report = moves::verify_files(&base, &head, &opts).unwrap();
+    assert_eq!(report.schema, moves::SCHEMA);
+    let json = serde_json::to_value(&report).unwrap();
+    assert_eq!(json["schema"], moves::SCHEMA);
+    assert_eq!(json["move_only"], true);
+}
+
+#[test]
+fn verdict_ignores_file_order() {
+    // The staying twin must win over a moved one no matter which head
+    // file is listed first.
+    let case = CASES
+        .iter()
+        .find(|case| case.kind == EditKind::RootUseStays)
+        .expect("RootUseStays case");
+    for swapped in [false, true] {
+        let (base, mut head, opts) = case_inputs(case);
+        if swapped {
+            head.reverse();
+        }
+        let report = moves::verify_files(&base, &head, &opts).unwrap();
+        assert!(report.move_only, "swapped={swapped}: {report:?}");
+        assert_eq!(report.allowed.len(), 3, "swapped={swapped}: {report:?}");
+    }
+}
+
+#[test]
+fn where_moved_maps_base_items_to_head_files() {
+    let (base, head) = split_fixture();
+    let opts = VerifyOptions {
+        base_rev: "base".to_owned(),
+        head_rev: "head".to_owned(),
+        path_loaded: HashSet::new(),
+    };
+    let rows = moves::where_moved("tests/foo.rs", &base, &head, &opts).unwrap();
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    assert_eq!(rows[0].kind, "fn");
+    assert_eq!(rows[0].name, "works");
+    assert_eq!(rows[0].head.as_deref(), Some("tests/foo/child.rs"));
+    assert_eq!(rows[0].head_line, Some(4));
+}
+
+#[test]
+fn items_inventory_lists_spans_cfgs_and_vis() {
+    use std::fmt::Write as _;
+    let mut path = std::env::temp_dir();
+    path.push(format!("movecheck-items-{}.rs", std::process::id()));
+    let text = "pub struct Widget {\n    pub hits: u64,\n}\n\n#[cfg(test)]\nmod tests {\n    #[test]\n    fn counts() {\n        assert!(true);\n    }\n}\n";
+    std::fs::write(&path, text).unwrap();
+    let rows = p11scope_movecheck::items::inventory(&path).unwrap();
+    std::fs::remove_file(&path).unwrap();
+    let mut summary = String::new();
+    for row in &rows {
+        let _ = writeln!(
+            summary,
+            "{} {} {}-{} cfg=[{}] vis=[{}] {}",
+            row.kind, row.name, row.start, row.end, row.cfg, row.vis, row.envelope
+        );
+    }
+    assert!(summary.contains("struct Widget 1-3"), "{summary}");
+    assert!(summary.contains("mod tests 5-11"), "{summary}");
+    assert!(summary.contains("fn counts 7-10"), "{summary}");
+    assert!(summary.contains("cfg=[# [cfg (test)]]"), "{summary}");
+    assert!(!summary.contains("impl"), "{summary}");
+    let counts = rows.iter().find(|row| row.name == "counts").unwrap();
+    assert_eq!(counts.lines, 4);
+    assert_eq!(counts.envelope, "mod tests");
+}

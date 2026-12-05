@@ -1,0 +1,303 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! CLI end-to-end tests over scratch git repositories: the file set from
+//! `git diff --name-status`, contents from revisions, `kind`'s reverse
+//! lookup, and exit codes.
+
+use std::path::PathBuf;
+use std::process::Command;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+static COUNTER: AtomicU64 = AtomicU64::new(0);
+
+/// A scratch git repository under the process temp directory.
+struct Scratch {
+    dir: PathBuf,
+}
+
+impl Scratch {
+    fn new(name: &str) -> Scratch {
+        let id = COUNTER.fetch_add(1, Ordering::SeqCst);
+        let dir =
+            std::env::temp_dir().join(format!("movecheck-{}-{}-{}", name, std::process::id(), id));
+        std::fs::create_dir_all(&dir).unwrap();
+        git(&dir, &["init", "-q", "-b", "main", "."]);
+        git(&dir, &["config", "user.name", "movecheck-test"]);
+        git(&dir, &["config", "user.email", "movecheck@example.com"]);
+        git(&dir, &["config", "commit.gpgsign", "false"]);
+        Scratch { dir }
+    }
+
+    fn write(&self, rel: &str, text: &str) {
+        let path = self.dir.join(rel);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, text).unwrap();
+    }
+
+    fn commit(&self, message: &str) {
+        git(&self.dir, &["add", "-A"]);
+        git(&self.dir, &["commit", "-qm", message]);
+    }
+
+    /// Run the movecheck binary in this repository.
+    fn run(&self, args: &[&str]) -> Output {
+        let bin = env!("CARGO_BIN_EXE_movecheck");
+        let output = Command::new(bin)
+            .args(args)
+            .current_dir(&self.dir)
+            .output()
+            .unwrap();
+        Output {
+            code: output.status.code().unwrap_or(-1),
+            stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
+            stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
+        }
+    }
+}
+
+struct Output {
+    code: i32,
+    stdout: String,
+    stderr: String,
+}
+
+fn git(dir: &std::path::Path, args: &[&str]) {
+    let status = Command::new("git")
+        .args(args)
+        .current_dir(dir)
+        .status()
+        .unwrap();
+    assert!(status.success(), "git {args:?} failed in {}", dir.display());
+}
+
+const SPDX: &str = "// SPDX-License-Identifier: GPL-3.0-or-later\n// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>\n";
+
+/// Commit a recipe split: base with two functions, head with one moved to
+/// a child. Returns the scratch repo at the split commit.
+fn split_repo(name: &str) -> Scratch {
+    let repo = Scratch::new(name);
+    repo.write(
+        "src/parent.rs",
+        &format!("{SPDX}fn helper() -> u32 {{\n    1\n}}\n\npub fn top() -> u32 {{\n    2\n}}\n"),
+    );
+    repo.commit("base");
+    repo.write(
+        "src/parent.rs",
+        &format!(
+            "{SPDX}mod child;\n\npub use self::child::*;\n\npub fn top() -> u32 {{\n    2\n}}\n"
+        ),
+    );
+    repo.write(
+        "src/parent/child.rs",
+        &format!("{SPDX}//! split-from: src/parent.rs\nuse super::*;\n\nfn helper() -> u32 {{\n    1\n}}\n"),
+    );
+    repo.commit("split");
+    repo
+}
+
+#[test]
+fn cli_verify_move_only_exits_zero() {
+    let repo = split_repo("verify-ok");
+    let out = repo.run(&["--base", "HEAD~1", "--head", "HEAD"]);
+    assert_eq!(
+        out.code, 0,
+        "stdout:\n{}\nstderr:\n{}",
+        out.stdout, out.stderr
+    );
+    assert!(out.stdout.contains("verdict: MOVE-ONLY"), "{}", out.stdout);
+    assert!(out.stdout.contains("moved: 1"), "{}", out.stdout);
+}
+
+#[test]
+fn cli_verify_violation_reports_json() {
+    let repo = split_repo("verify-json");
+    repo.write(
+        "src/parent/child.rs",
+        &format!("{SPDX}//! split-from: src/parent.rs\nuse super::*;\n\nfn helper() -> u32 {{\n    2\n}}\n"),
+    );
+    repo.commit("edit");
+    let out = repo.run(&["--base", "HEAD~1", "--head", "HEAD", "--json"]);
+    assert_eq!(
+        out.code, 1,
+        "stdout:\n{}\nstderr:\n{}",
+        out.stdout, out.stderr
+    );
+    let json: serde_json::Value = serde_json::from_str(&out.stdout).unwrap();
+    assert_eq!(json["schema"], "p11scope-movecheck/1");
+    assert_eq!(json["move_only"], false);
+    assert_eq!(json["violations"][0]["kind"], "ChangedTokens");
+    assert_eq!(json["files"].as_array().unwrap().len(), 1);
+}
+
+#[test]
+fn cli_verify_empty_diff_is_usage_error() {
+    let repo = split_repo("verify-empty");
+    let out = repo.run(&["--base", "HEAD", "--head", "HEAD"]);
+    assert_eq!(
+        out.code, 2,
+        "stdout:\n{}\nstderr:\n{}",
+        out.stdout, out.stderr
+    );
+    assert!(out.stderr.contains("no .rs files"), "{}", out.stderr);
+}
+
+#[test]
+fn cli_verify_non_rs_diff_is_usage_error() {
+    let repo = split_repo("verify-nonrs");
+    repo.write("notes.txt", "just words\n");
+    repo.commit("notes");
+    let out = repo.run(&["--base", "HEAD~1", "--head", "HEAD"]);
+    assert_eq!(
+        out.code, 2,
+        "stdout:\n{}\nstderr:\n{}",
+        out.stdout, out.stderr
+    );
+    assert!(out.stderr.contains("no .rs files"), "{}", out.stderr);
+}
+
+#[test]
+fn cli_verify_unknown_revision_is_git_error() {
+    let repo = split_repo("verify-badrev");
+    let out = repo.run(&["--base", "no-such-rev", "--head", "HEAD"]);
+    assert_eq!(
+        out.code, 2,
+        "stdout:\n{}\nstderr:\n{}",
+        out.stdout, out.stderr
+    );
+    assert!(out.stderr.contains("git diff"), "{}", out.stderr);
+}
+
+#[test]
+fn cli_items_lists_inventory() {
+    let repo = split_repo("items");
+    let out = repo.run(&["items", "src/parent.rs"]);
+    assert_eq!(
+        out.code, 0,
+        "stdout:\n{}\nstderr:\n{}",
+        out.stdout, out.stderr
+    );
+    assert!(
+        out.stdout
+            .starts_with("kind\tname\tstart\tend\tlines\tcfg\tvis\tenvelope\n"),
+        "{}",
+        out.stdout
+    );
+    assert!(out.stdout.contains("fn\ttop\t"), "{}", out.stdout);
+    assert!(out.stdout.contains("mod\tchild\t"), "{}", out.stdout);
+}
+
+#[test]
+fn cli_kind_prints_plain_row() {
+    let repo = split_repo("kind-plain");
+    let out = repo.run(&["kind", "src/parent.rs"]);
+    assert_eq!(
+        out.code, 0,
+        "stdout:\n{}\nstderr:\n{}",
+        out.stdout, out.stderr
+    );
+    assert!(out.stdout.contains("row: module-file"), "{}", out.stdout);
+    assert!(out.stdout.contains("path-loaded: no"), "{}", out.stdout);
+    assert!(out.stdout.contains("decl: mod <child>;"), "{}", out.stdout);
+    assert!(
+        out.stdout.contains("child-dir: src/parent/"),
+        "{}",
+        out.stdout
+    );
+}
+
+#[test]
+fn cli_kind_detects_path_loaded_roots() {
+    let repo = Scratch::new("kind-path");
+    repo.write(
+        "src/lib.rs",
+        &format!("{SPDX}#[path = \"mapped.rs\"]\npub mod mapped;\n"),
+    );
+    repo.write(
+        "src/mapped.rs",
+        &format!("{SPDX}pub fn f() -> u32 {{\n    1\n}}\n"),
+    );
+    repo.commit("base");
+    let out = repo.run(&["kind", "src/mapped.rs"]);
+    assert_eq!(
+        out.code, 0,
+        "stdout:\n{}\nstderr:\n{}",
+        out.stdout, out.stderr
+    );
+    assert!(out.stdout.contains("path-loaded: yes"), "{}", out.stdout);
+    assert!(
+        out.stdout
+            .contains("decl: #[path = \"mapped/<child>.rs\"] mod <child>;"),
+        "{}",
+        out.stdout
+    );
+    let out = repo.run(&["kind", "src/lib.rs"]);
+    assert_eq!(out.code, 0, "{}", out.stderr);
+    assert!(out.stdout.contains("path-loaded: no"), "{}", out.stdout);
+}
+
+#[test]
+fn cli_kind_prints_test_root_row() {
+    let repo = Scratch::new("kind-tests");
+    repo.write(
+        "tests/foo.rs",
+        &format!("{SPDX}#[test]\nfn works() {{\n    assert!(true);\n}}\n"),
+    );
+    repo.commit("base");
+    let out = repo.run(&["kind", "tests/foo.rs"]);
+    assert_eq!(
+        out.code, 0,
+        "stdout:\n{}\nstderr:\n{}",
+        out.stdout, out.stderr
+    );
+    assert!(out.stdout.contains("row: test-root"), "{}", out.stdout);
+    assert!(
+        out.stdout
+            .contains("decl: #[path = \"foo/<child>.rs\"] mod <child>;"),
+        "{}",
+        out.stdout
+    );
+}
+
+#[test]
+fn cli_kind_missing_file_is_usage_error() {
+    let repo = split_repo("kind-missing");
+    let out = repo.run(&["kind", "src/nope.rs"]);
+    assert_eq!(out.code, 2, "{}", out.stdout);
+    assert!(out.stderr.contains("does not exist"), "{}", out.stderr);
+}
+
+#[test]
+fn cli_where_maps_items_to_files() {
+    let repo = split_repo("where");
+    let out = repo.run(&[
+        "where",
+        "--base",
+        "HEAD~1",
+        "--head",
+        "HEAD",
+        "src/parent.rs",
+    ]);
+    assert_eq!(
+        out.code, 0,
+        "stdout:\n{}\nstderr:\n{}",
+        out.stdout, out.stderr
+    );
+    assert!(
+        out.stdout
+            .contains("fn helper [(root)] -> src/parent/child.rs:"),
+        "{}",
+        out.stdout
+    );
+    assert!(
+        out.stdout.contains("fn top [(root)] -> src/parent.rs:"),
+        "{}",
+        out.stdout
+    );
+}
+
+#[test]
+fn cli_rejects_unknown_flags() {
+    let repo = split_repo("flags");
+    let out = repo.run(&["--base", "HEAD~1", "--head", "HEAD", "--frobnicate"]);
+    assert_eq!(out.code, 2, "{}", out.stdout);
+}

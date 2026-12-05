@@ -11,6 +11,14 @@ use super::*;
 /// this is never a self-skip.
 #[test]
 fn exe_identity_denied_for_pid_1_as_a_nonroot_observer() {
+    // Pinned value (F4): this item moved files in C1 (inline module to
+    // tests.rs) with its module path byte-identical, so `module_path!`
+    // is unchanged; the assert fails loudly on any future move that
+    // would change it. Proven by the ledger row for this test.
+    assert_eq!(
+        module_path!(),
+        "p11scope::discovery::caller_registry::tests"
+    );
     // libtest names omit the crate prefix that `module_path!` carries.
     let module = module_path!()
         .split_once("::")

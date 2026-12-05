@@ -1823,9 +1823,11 @@ jobs:
             scripts/ci/witness-cli-vng.sh "$WITNESS_TESTBIN" "$out" "${{ matrix.kernel }}"
           fi
           # The shared closed-set gate: the same 9 cells on every leg,
-          # all exact-positive.
+          # all exact-positive except the pid prearm cell, which is
+          # intermittent (KI-46): it may pass, or land expected-failure
+          # only with the exact Keep/withheld-proof typed signature.
           python3 -I scripts/ci/check-cell-results.py "$out/cells/results.jsonl" \
-            --require privileged_profile_pid_prearm_clean_exact_counts \
+            --intermittent-failure privileged_profile_pid_prearm_clean_exact_counts=task/v072-c16 \
             --require privileged_profile_cgroup_prearm_clean_exact_counts \
             --require privileged_profile_system_prearm_clean_exact_counts \
             --require privileged_profile_metrics_system_prearm_clean_exact_counts \

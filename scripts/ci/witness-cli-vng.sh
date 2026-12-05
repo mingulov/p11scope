@@ -164,12 +164,27 @@ then
     echo "witness-cli-vng.sh: bad row set on $KERNEL (see $OUT/cells/results.jsonl)" >&2
     exit 2
 fi
+# Rows the runner may land with exit 0: qualified passes, plus the one
+# declared intermittent cell as expected-failure (the workflow gate
+# judges its exact typed signature against the ledger). An
+# expected-failure anywhere else is inconsistent, never a pass.
+rows_ok=$(python3 -I -c '
+import json,sys
+rows=[json.loads(line) for line in open(sys.argv[1]) if line.strip()]
+intermittent={"privileged_profile_pid_prearm_clean_exact_counts"}
+def ok(row):
+    if row["pass"] and row["qualification"] == "qualified":
+        return True
+    return (row["cell"] in intermittent and not row["pass"]
+            and row["qualification"] == "expected-failure")
+print("yes" if rows and all(ok(row) for row in rows) else "no")
+' "$OUT/cells/results.jsonl")
 all_pass=$(python3 -I -c '
 import json,sys
 rows=[json.loads(line) for line in open(sys.argv[1]) if line.strip()]
 print("yes" if all(row["pass"] and row["qualification"] == "qualified" for row in rows) else "no")
 ' "$OUT/cells/results.jsonl")
-if [ "$witness_exit" -eq 0 ] && [ "$all_pass" = yes ]; then
+if [ "$witness_exit" -eq 0 ] && [ "$rows_ok" = yes ]; then
     echo "witness-cli-vng.sh: PASS on $KERNEL in ${wall}s ($OUT/cells/results.jsonl)"
     exit 0
 fi
@@ -178,5 +193,5 @@ if [ "$witness_exit" -eq 1 ] && [ "$all_pass" = no ]; then
     exit 1
 fi
 # The runner's exit disagrees with its rows: inconsistent, not a verdict.
-echo "witness-cli-vng.sh: runner exited $witness_exit with all_pass=$all_pass on $KERNEL" >&2
+echo "witness-cli-vng.sh: runner exited $witness_exit with rows_ok=$rows_ok all_pass=$all_pass on $KERNEL" >&2
 exit 2

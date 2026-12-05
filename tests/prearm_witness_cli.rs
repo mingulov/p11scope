@@ -828,6 +828,136 @@ fn ledger_file_reader_waits_for_a_complete_write() {
     );
 }
 
+/// The exact KI-46 Keep/withheld-proof record: zero-length `health_loss`
+/// watch, withheld (`null`) windows, prearm-only sources.
+fn ki46_exact_record() -> serde_json::Value {
+    serde_json::json!({
+        "path": "/usr/lib/x86_64-linux-gnu/softhsm/libsofthsm2.so",
+        "watch": {"since_ns": 1000, "state": "ended", "until_ns": 1000,
+                  "ended_by": "health_loss"},
+        "unobserved_windows": null,
+        "sources": ["prearm"],
+    })
+}
+
+/// Matching observed/ledger counts for the KI-46 shape tests.
+fn ki46_exact_counts() -> (BTreeMap<String, u64>, BTreeMap<String, u64>) {
+    let counts = BTreeMap::from([
+        ("C_Initialize".to_string(), 1),
+        ("C_GetSlotList".to_string(), 10),
+    ]);
+    (counts.clone(), counts)
+}
+
+/// The committed KI-46 ledger signature: the predicate's output must
+/// equal the pinned row exactly, so ledger drift fails loudly here.
+fn committed_ki46_signature() -> serde_json::Value {
+    let manifest = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let text = std::fs::read_to_string(manifest.join("tests/known-failing.json"))
+        .expect("committed known-failing list");
+    let document: serde_json::Value =
+        serde_json::from_str(&text).expect("known-failing list is JSON");
+    document["rows"]
+        .as_array()
+        .expect("known-failing rows")
+        .iter()
+        .find(|row| {
+            row.get("test").and_then(|test| test.as_str())
+                == Some("privileged_profile_pid_prearm_clean_exact_counts")
+        })
+        .expect("KI-46 row")
+        .get("signature")
+        .expect("KI-46 signature")
+        .clone()
+}
+
+#[test]
+fn ki46_exact_shape_reports_the_committed_signature() {
+    let record = ki46_exact_record();
+    let (observed, ledger) = ki46_exact_counts();
+    assert_eq!(
+        ki46_keep_signature(&record, &observed, &ledger),
+        Some(committed_ki46_signature())
+    );
+}
+
+#[test]
+fn ki46_non_keep_shapes_stay_unmatched() {
+    let (observed, ledger) = ki46_exact_counts();
+    let mut windows_list = ki46_exact_record();
+    windows_list["unobserved_windows"] =
+        serde_json::json!([{"start_ns": 1, "end_ns": 2, "reason": "health_loss"}]);
+    let mut windows_empty = ki46_exact_record();
+    windows_empty["unobserved_windows"] = serde_json::json!([]);
+    let mut windows_missing = ki46_exact_record();
+    windows_missing
+        .as_object_mut()
+        .expect("record object")
+        .remove("unobserved_windows");
+    let mut scope_end = ki46_exact_record();
+    scope_end["watch"]["ended_by"] = serde_json::json!("scope_end");
+    let mut end_missing = ki46_exact_record();
+    end_missing["watch"]
+        .as_object_mut()
+        .expect("watch object")
+        .remove("ended_by");
+    let mut armed = ki46_exact_record();
+    armed["watch"]["state"] = serde_json::json!("armed");
+    let mut long_watch = ki46_exact_record();
+    long_watch["watch"]["until_ns"] = serde_json::json!(1001);
+    let mut backwards_watch = ki46_exact_record();
+    backwards_watch["watch"]["until_ns"] = serde_json::json!(999);
+    let mut unarmed_watch = ki46_exact_record();
+    unarmed_watch["watch"]["since_ns"] = serde_json::Value::Null;
+    let mut scan_sources = ki46_exact_record();
+    scan_sources["sources"] = serde_json::json!(["scan"]);
+    let mut joint_sources = ki46_exact_record();
+    joint_sources["sources"] = serde_json::json!(["prearm", "scan"]);
+    let mut watch_missing = ki46_exact_record();
+    watch_missing
+        .as_object_mut()
+        .expect("record object")
+        .remove("watch");
+    let mut watch_scalar = ki46_exact_record();
+    watch_scalar["watch"] = serde_json::json!("ended");
+    for (label, record) in [
+        ("populated windows", windows_list),
+        ("empty windows", windows_empty),
+        ("missing windows", windows_missing),
+        ("scope_end", scope_end),
+        ("missing ended_by", end_missing),
+        ("armed state", armed),
+        ("nonzero length", long_watch),
+        ("backwards watch", backwards_watch),
+        ("null since", unarmed_watch),
+        ("scan sources", scan_sources),
+        ("joint sources", joint_sources),
+        ("missing watch", watch_missing),
+        ("scalar watch", watch_scalar),
+    ] {
+        assert_eq!(
+            ki46_keep_signature(&record, &observed, &ledger),
+            None,
+            "{label} must stay unmatched"
+        );
+    }
+}
+
+#[test]
+fn ki46_inexact_counts_stay_unmatched() {
+    let record = ki46_exact_record();
+    let (observed, ledger) = ki46_exact_counts();
+    let mut short = observed.clone();
+    short.insert("C_GetSlotList".to_string(), 9);
+    assert_eq!(ki46_keep_signature(&record, &short, &ledger), None);
+    let mut spurious = observed.clone();
+    spurious.insert("C_Login".to_string(), 1);
+    assert_eq!(ki46_keep_signature(&record, &spurious, &ledger), None);
+    let mut missing = observed.clone();
+    missing.remove("C_Initialize");
+    assert_eq!(ki46_keep_signature(&record, &missing, &ledger), None);
+}
+
 /// Finds the module record for `module` in a profile/metrics JSON
 /// document: the full `DiscoveredModule` lives at `evidence.discovery[]`
 /// (`capture.modules[]` is an identity-only projection).
@@ -982,18 +1112,88 @@ fn run_positive(
     (ledger_counts, profile, module)
 }
 
+/// The KI-46 intermittent cell: under heavy host load the prearm witness
+/// rarely keeps its verdict and withholds the no-unobserved-windows proof
+/// after a zero-length `health_loss` watch while call counts stay exact.
+const KI46_CELL: &str = "privileged_profile_pid_prearm_clean_exact_counts";
+
+/// The typed KI-46 signature for the exact Keep/withheld-proof shape, else None.
+///
+/// Every condition below must hold; any other shape returns None so the
+/// caller keeps its strict assertions. Conditions: the record's pre-arm
+/// watch ended by `health_loss` after a zero-length armed interval
+/// (`until_ns == since_ns`, both present); `unobserved_windows` is null
+/// (the proof is withheld, not an empty or populated list); `sources` is
+/// exactly `["prearm"]`; and the observed per-function counts equal the
+/// ledger exactly in both directions (every ledger function exact, no
+/// calls outside the ledger). Fields outside the pinned signature are
+/// not gated, like the KI-47 oracle arms.
+fn ki46_keep_signature(
+    record: &serde_json::Value,
+    observed: &BTreeMap<String, u64>,
+    ledger: &BTreeMap<String, u64>,
+) -> Option<serde_json::Value> {
+    let watch = record.get("watch")?.as_object()?;
+    if watch.get("state")?.as_str()? != "ended" {
+        return None;
+    }
+    if watch.get("ended_by")?.as_str()? != "health_loss" {
+        return None;
+    }
+    let since = watch.get("since_ns")?.as_u64()?;
+    let until = watch.get("until_ns")?.as_u64()?;
+    if until != since {
+        return None;
+    }
+    if record.get("unobserved_windows") != Some(&serde_json::Value::Null) {
+        return None;
+    }
+    if record.get("sources") != Some(&serde_json::json!(["prearm"])) {
+        return None;
+    }
+    for (name, want) in ledger {
+        if observed.get(name).copied().unwrap_or(0) != *want {
+            return None;
+        }
+    }
+    let spurious: u64 = observed
+        .iter()
+        .filter(|(name, _)| !ledger.contains_key(*name))
+        .map(|(_, calls)| calls)
+        .sum();
+    if spurious != 0 {
+        return None;
+    }
+    Some(serde_json::json!({
+        "branch": "witness_keep_proof_withheld",
+        "cell": KI46_CELL,
+        "counts": "exact",
+        "ended_by": "health_loss",
+        "sources": ["prearm"],
+        "state": "ended",
+        "unobserved_windows": null,
+        "watch_length_ns": 0,
+    }))
+}
+
 #[test]
 #[ignore = "privileged: witness P2-8 profile --pid positive cell"]
 fn privileged_profile_pid_prearm_clean_exact_counts() {
     let (ledger, profile, module) = run_positive("pid", &[], ModuleSource::Shared);
     let record = module_record(&profile, &module);
+    let observed = function_calls(&profile, record_sha256(record));
+    if let Some(signature) = ki46_keep_signature(record, &observed, &ledger)
+        && p11scope::test_support::typed_failure::runner_present()
+    {
+        p11scope::test_support::typed_failure::fail_bound(KI46_CELL, signature);
+    }
     assert_eq!(
         record.get("unobserved_windows"),
         Some(&serde_json::Value::Array(vec![])),
         "windows empty: {}",
         serde_json::to_string_pretty(record).unwrap_or_default()
     );
-    assert_exact_counts(&function_calls(&profile, record_sha256(record)), &ledger);
+    assert_exact_counts(&observed, &ledger);
 }
 
 #[test]

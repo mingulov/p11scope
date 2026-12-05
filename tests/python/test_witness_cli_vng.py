@@ -75,6 +75,14 @@ if [ "$mode" != "no-results" ]; then
             && [ "$i" = 3 ]; then
             pass=false; qual=failed; detail="rc=101 42ms: FAILED"
         fi
+        if [ "$mode" = "one-intermittent" ] && [ "$i" = 0 ]; then
+            pass=false; qual=expected-failure
+            detail="typed witness_keep_proof_withheld (rc=101 42ms)"
+        fi
+        if [ "$mode" = "intermittent-elsewhere" ] && [ "$i" = 3 ]; then
+            pass=false; qual=expected-failure
+            detail="typed witness_keep_proof_withheld (rc=101 42ms)"
+        fi
         printf '{"cell": "%s", "pass": %s, "detail": "%s", "qualification": "%s"}\n' \
             "$cell" "$pass" "$detail" "$qual" >> "$out/cells/results.jsonl"
         i=$((i + 1))
@@ -226,6 +234,19 @@ class WitnessCliScriptTests(unittest.TestCase):
         failed = [row for row in rows if not row["pass"]]
         self.assertEqual([row["cell"] for row in failed], [EXPECTED_CELLS[3]])
         self.assertEqual(failed[0]["qualification"], "failed")
+
+    def test_intermittent_cell_expected_failure_passes(self):
+        result, out = self.run_script("v6.6.157", mode="one-intermittent")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        rows = [json.loads(line) for line in
+                (out / "cells/results.jsonl").read_text().splitlines()]
+        landed = [row for row in rows if not row["pass"]]
+        self.assertEqual([row["cell"] for row in landed], [EXPECTED_CELLS[0]])
+        self.assertEqual(landed[0]["qualification"], "expected-failure")
+
+    def test_expected_failure_off_the_intermittent_cell_is_a_harness_error(self):
+        result, _ = self.run_script("v6.6.157", mode="intermittent-elsewhere")
+        self.assertEqual(result.returncode, 2, result.stderr)
 
     def test_truncated_rows_are_a_harness_error(self):
         result, _ = self.run_script("v6.6.157", mode="truncated")

@@ -65,9 +65,11 @@ env:
   CI_TOOL_LLVM_COV: 0.9.1
   CI_TOOL_AUDIT: 0.22.2
   CI_TOOL_DENY: 0.20.2
-# The hosted checks run as parallel jobs on one commit: lint, audit, tests,
-# the contracts shards and scripts (the former single checks-and-e2e job), plus the
-# coverage shards and their merged report. Each job repeats the same pinned
+  CI_TOOL_NEXTEST: 0.9.152
+# The hosted checks run as parallel jobs on one commit: the lint legs, audit,
+# tests, the contracts shards, scripts, the scripts-suites shards and
+# scripts-merge (the former single checks-and-e2e job), plus the coverage
+# shards and their merged report. Each job repeats the same pinned
 # setup: toolchains, apt packages, dependency reconstruction and the explicit
 # network fetch run fresh every time. Two things are cached, both keyed by the
 # runner image (ImageOS-ImageVersion), so an image update starts them cold:
@@ -87,13 +89,17 @@ env:
 # the coverage build: cargo llvm-cov cleans every workspace member before each
 # run, so its cache could only hold dependencies, and stale instrumented
 # executables or profiles must never reach the merged report.
-# The workspace test gate is ONE command, partitioned by
-# scripts/ci-test-partition.py: the tests job runs every target except
-# artifact_contracts, and the contracts shards split that target so every
+# The workspace test gate is ONE command, partitioned two ways. The tests
+# job builds once and archives every target except artifact_contracts
+# (scripts/ci-nextest-partition.py proves the archive holds exactly that
+# selection), and the tests-run shards execute slices of the archive, each
+# proving it ran exactly its listed slice; the contracts shards split the
+# artifact_contracts target via scripts/ci-test-partition.py so every
 # listed test runs in exactly one shard (each shard proves its count from
-# libtest's own summary). Coverage runs the same partition under
-# cargo llvm-cov --no-report and merges every shard's profiles and executables
-# in coverage-report, which applies the .coverage-floor gate.
+# libtest's own summary). Coverage runs the same gate under
+# cargo llvm-cov --no-report, rest sharded by target and contracts by test,
+# and merges every shard's profiles and executables in coverage-report,
+# which applies the .coverage-floor gate.
 jobs:
   # One full check matrix per commit. A push run whose exact commit already
   # passed the full matrix in an earlier push or dispatch run of this workflow
@@ -103,7 +109,8 @@ jobs:
   # commit without a result: the matrix then runs here. Pull requests (which
   # test a merge commit) and default manual checks always run it; selected
   # delivery tasks opt out before the API query. Any API error runs checks.
-  # A covering run must itself have run lint,
+  # A covering run must itself have run scripts (the lint legs share no one
+  # name, so the whole scripts job is the checks-phase sentinel),
   # coverage-report and bpf-noninterference successfully.
   dedupe:
     runs-on: ubuntu-26.04
@@ -153,7 +160,7 @@ jobs:
                 active="$active $id"
               elif [ "$conclusion" = success ]; then
                 ran=$(gh api "$api/runs/$id/jobs?per_page=100" \
-                  --jq '[.jobs[] | select((.name == "lint" or .name == "coverage-report" or .name == "bpf-noninterference") and .conclusion == "success")] | unique_by(.name) | length') \
+                  --jq '[.jobs[] | select((.name == "scripts" or .name == "coverage-report" or .name == "bpf-noninterference") and .conclusion == "success")] | unique_by(.name) | length') \
                   || ran=0
                 if [ "$ran" = 3 ]; then
                   decide false "commit $GITHUB_SHA already passed the full check matrix in $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$id; this run skips it"
@@ -203,10 +210,19 @@ jobs:
   # Static gates: formatting, compilation (gnu plus the shipped musl and
   # P0 configurations), both clippy profiles, the diagnostic-object
   # inventory test, feature host-admission regressions and script lints.
+  # One matrix leg per gate configuration (v0.7.3 CI speed): every leg runs
+  # the same setup, then only its own gate steps (each gate step below
+  # carries its own matrix selector). The gate commands are inline and
+  # byte-identical to the serial job, so the exact-step pins hold.
   lint:
+    name: lint-${{ matrix.config }}
     needs: dedupe
     if: needs.dedupe.outputs.run == 'true'
     runs-on: ubuntu-26.04
+    strategy:
+      fail-fast: false
+      matrix:
+        config: [fmt, check, clippy, clippy-wide, check-musl, clippy-musl, check-p0, check-p0-musl, pins, regressions, shell]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -222,13 +238,7 @@ jobs:
       # that build scripts invoke.
       - name: Cache keys
         id: keys
-        shell: bash
-        run: |
-          test -n "${ImageOS:-}"
-          test -n "${ImageVersion:-}"
-          echo "image=$ImageOS-$ImageVersion" >>"$GITHUB_OUTPUT"
-          cc=$(dpkg-query -W -f='${Package}=${Version}\n' clang-18 gcc gcc-multilib libseccomp-dev llvm | sha256sum | cut -c1-16)
-          echo "cc=$cc" >>"$GITHUB_OUTPUT"
+        run: python3 -I scripts/ci-cache-keys.py --cc >>"$GITHUB_OUTPUT"
       # bpf-linker (default feature rust-llvm-22) proxies to the LLVM bundled with the
       # toolchain that runs it (nightly); clang-18 compiles native CO-RE bitcode.
       - id: bpf-linker
@@ -281,19 +291,27 @@ jobs:
           if [ "$fmt_rc" -ne 0 ]; then exit "$fmt_rc"; fi
           if grep -q '^Diff in ' "$RUNNER_TEMP/fmt-check.log"; then exit 1; fi
           if grep -q '^memory allocation of .* bytes failed$' "$RUNNER_TEMP/fmt-check.log"; then exit 1; fi
+        if: matrix.config == 'fmt'
       - run: cargo +"$(cat .release-rust-version)" check --locked --offline --workspace --all-targets
+        if: matrix.config == 'check'
       - run: cargo +"$(cat .release-rust-version)" clippy --locked --offline --workspace --all-targets -- -D warnings
+        if: matrix.config == 'clippy'
       # The wide Detailed profile changes the embedded BPF object and the slot
       # bound; lint it so a default-only change cannot break the other profile.
       - run: cargo +"$(cat .release-rust-version)" clippy --locked --offline -p p11scope --all-targets --features wide-detailed-2112 -- -D warnings
+        if: matrix.config == 'clippy-wide'
       # Every shipped configuration compiles on push: the static musl
       # observer plus the P0 feature set on both libcs. A musl-only break (a
       # libc wrapper with no musl binding) once landed and was found only by
       # a manual build.
       - run: cargo +"$(cat .release-rust-version)" check --locked --offline --workspace --all-targets --target x86_64-unknown-linux-musl
+        if: matrix.config == 'check-musl'
       - run: cargo +"$(cat .release-rust-version)" clippy --locked --offline --workspace --all-targets --target x86_64-unknown-linux-musl -- -D warnings
+        if: matrix.config == 'clippy-musl'
       - run: cargo +"$(cat .release-rust-version)" check --locked --offline --workspace --all-targets --no-default-features --features stub-object-attributes
+        if: matrix.config == 'check-p0'
       - run: cargo +"$(cat .release-rust-version)" check --locked --offline --workspace --all-targets --no-default-features --features stub-object-attributes --target x86_64-unknown-linux-musl
+        if: matrix.config == 'check-p0-musl'
       # libtest exits 0 when a filter matches nothing, so this step proves a test
       # actually ran rather than trusting the source to keep naming one. A rename,
       # an #[ignore], a #[cfg] that excludes it, or a deleted #[test] all empty the
@@ -303,6 +321,7 @@ jobs:
           set -o pipefail
           cargo +"$(cat .release-rust-version)" test --locked --offline --features unsafe-unvalidated-metadata --test artifact_contracts -- --exact --nocapture frozen_policy_inventory_matches_embedded_object | tee "$RUNNER_TEMP/diagnostic-inventory.log"
           grep -q "^test result: ok. 1 passed" "$RUNNER_TEMP/diagnostic-inventory.log"
+        if: matrix.config == 'pins'
       # Run the EXEC-ticket pin on the P0 feature set so the stamp boundary
       # stays pinned in CI on a build with counter objects (the wide-default
       # leg stays red until wide-counters restores them). Same proven-pass
@@ -312,6 +331,7 @@ jobs:
           set -o pipefail
           cargo +"$(cat .release-rust-version)" test --locked --offline -p p11scope --no-default-features --features stub-object-attributes --test exec_task_continuity -- --exact --nocapture exec_ticket_absent_from_counter_flavors | tee "$RUNNER_TEMP/exec-ticket-p0.log"
           grep -q "^test result: ok. 1 passed" "$RUNNER_TEMP/exec-ticket-p0.log"
+        if: matrix.config == 'pins'
       # Run the P0 shape pins on the P0 feature set so the info-pair
       # omission (exact 12-program list, absent INFO maps) stays
       # pinned in CI, not just compiled. Same proven-pass grep as
@@ -321,6 +341,7 @@ jobs:
           set -o pipefail
           cargo +"$(cat .release-rust-version)" test --locked --offline -p p11scope --lib --no-default-features --features stub-object-attributes -- --exact --nocapture attach::object_stop::tests::capture_objects_programs_are_scanned attach::inventory::callers::tests::caller_preparation_initializes_and_freezes_native_maps_before_loading_any_program attach::inventory::tests::inventory_full_program_shape_carries_the_info_pair attach::inventory::tests::inventory_full_map_manifest_carries_the_info_ring_and_stash | tee "$RUNNER_TEMP/p0-shape.log"
           grep -q "^test result: ok. 4 passed" "$RUNNER_TEMP/p0-shape.log"
+        if: matrix.config == 'pins'
       - name: Run feature host-admission regressions
         shell: bash
         run: |
@@ -370,7 +391,9 @@ jobs:
             fi
           done
           exit "$feature_regression_status"
+        if: matrix.config == 'regressions'
       - run: pipx install ruff==0.16.8
+        if: matrix.config == 'shell'
       # SYSPLAN residual gates. None names a lane body: the lint step
       # addresses directories through a shell variable, never a scripts/
       # path (the pipeline derivation test forbids lane paths here).
@@ -380,7 +403,9 @@ jobs:
           for dir in scripts scripts/matrix; do
             shellcheck -S error "$dir"/*.sh
           done
+        if: matrix.config == 'shell'
       - run: ruff check scripts/ tests/python/
+        if: matrix.config == 'shell'
   # Advisory and licence gates. Their own job because building the two pinned
   # tools takes about five minutes when their cache is cold; nothing here
   # compiles the project, so the job skips bpf-linker and the apt packages but
@@ -403,11 +428,7 @@ jobs:
       # Cache keys (see the header): the runner image.
       - name: Cache keys
         id: keys
-        shell: bash
-        run: |
-          test -n "${ImageOS:-}"
-          test -n "${ImageVersion:-}"
-          echo "image=$ImageOS-$ImageVersion" >>"$GITHUB_OUTPUT"
+        run: python3 -I scripts/ci-cache-keys.py >>"$GITHUB_OUTPUT"
       - id: cargo-audit
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -429,6 +450,9 @@ jobs:
       - run: cargo +"$(cat .release-rust-version)" deny --locked --manifest-path crates/ebpf/Cargo.toml --config deny-ebpf.toml check
   # The workspace test gate minus artifact_contracts (the contracts shards
   # run that target), plus the standalone vendored-dependency unit tests.
+  # Build-once (v0.7.3 CI speed): this job compiles, archives the rest
+  # binaries and proves the archive holds exactly the rest selection; the
+  # tests-run shards execute slices of that archive.
   tests:
     needs: dedupe
     if: needs.dedupe.outputs.run == 'true'
@@ -448,13 +472,7 @@ jobs:
       # that build scripts invoke.
       - name: Cache keys
         id: keys
-        shell: bash
-        run: |
-          test -n "${ImageOS:-}"
-          test -n "${ImageVersion:-}"
-          echo "image=$ImageOS-$ImageVersion" >>"$GITHUB_OUTPUT"
-          cc=$(dpkg-query -W -f='${Package}=${Version}\n' clang-18 gcc gcc-multilib libseccomp-dev llvm | sha256sum | cut -c1-16)
-          echo "cc=$cc" >>"$GITHUB_OUTPUT"
+        run: python3 -I scripts/ci-cache-keys.py --cc >>"$GITHUB_OUTPUT"
       # bpf-linker (default feature rust-llvm-22) proxies to the LLVM bundled with the
       # toolchain that runs it (nightly); clang-18 compiles native CO-RE bitcode.
       - id: bpf-linker
@@ -464,6 +482,13 @@ jobs:
           key: bpf-linker-${{ env.CI_TOOL_BPF_LINKER }}-${{ steps.keys.outputs.image }}-rust-${{ hashFiles('.release-rust-version') }}
       - if: steps.bpf-linker.outputs.cache-hit != 'true'
         run: cargo +"$(cat .release-rust-version)" install bpf-linker --version "$CI_TOOL_BPF_LINKER" --locked
+      - id: cargo-nextest
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cargo/bin/cargo-nextest
+          key: cargo-nextest-${{ env.CI_TOOL_NEXTEST }}-${{ steps.keys.outputs.image }}-rust-${{ hashFiles('.release-rust-version') }}
+      - if: steps.cargo-nextest.outputs.cache-hit != 'true'
+        run: cargo +"$(cat .release-rust-version)" install cargo-nextest --version "$CI_TOOL_NEXTEST" --locked
       - name: Reconstruct pinned dependency sources
         run: python3 -I scripts/prepare-dependencies.py
       # Network acquisition is explicit and precedes every offline validation.
@@ -495,10 +520,12 @@ jobs:
           cargo +"$(cat .release-rust-version)" fetch --config 'patch.crates-io.aya-obj.path="third-party/src/aya-obj-0.3.0-p2"' --manifest-path third-party/src/aya-0.14.0-p2/Cargo.toml
           cp -p "$RUNNER_TEMP/aya-0.14.0-p2.Cargo.lock" third-party/src/aya-0.14.0-p2/Cargo.lock
       - run: cargo +"$(cat .release-rust-version)" fetch --locked --manifest-path third-party/src/aya-obj-0.3.0-p2/Cargo.toml
-      # The workspace gate, every target but artifact_contracts: the script
-      # rewrites --all-targets into --lib --bins --examples --benches plus one
-      # --test per integration target from cargo metadata.
-      - run: python3 -I scripts/ci-test-partition.py run --partition rest -- cargo +"$(cat .release-rust-version)" test --locked --offline --workspace --all-targets --no-fail-fast
+      # The workspace gate, every target but artifact_contracts: archive the
+      # rest binaries once, then prove the archive holds exactly the rest
+      # selection (ledger vs libtest) and that the run slices union to it.
+      # The tests-run shards execute slices of this archive.
+      - run: python3 -I scripts/ci-nextest-partition.py archive --archive "$RUNNER_TEMP/rest.tar.zst"
+      - run: python3 -I scripts/ci-nextest-partition.py ledger --archive "$RUNNER_TEMP/rest.tar.zst" --shards 4
       - name: Aya dependency unit tests
         env:
           CARGO_PROFILE_TEST_OVERFLOW_CHECKS: "true"
@@ -509,6 +536,61 @@ jobs:
       - run: cargo +"$(cat .release-rust-version)" test --locked --offline --manifest-path third-party/src/aya-obj-0.3.0-p2/Cargo.toml --target-dir target/aya-obj-tests --lib
       - name: Prove the prepared dependency trees are unchanged
         run: python3 -I scripts/prepare-dependencies.py --check
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: rest-tests-archive
+          path: ${{ runner.temp }}/rest.tar.zst
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+  # One slice of the rest archive per runner (v0.7.3 CI speed): each shard
+  # lists its slice, runs it, and proves it executed exactly the listed
+  # set with no failures. Nothing compiles here, so there is no target
+  # cache and no dependency fetch; the toolchain and apt set stay for the
+  # cargo dispatch and runtime parity with the build job.
+  tests-run:
+    name: tests-run-${{ matrix.shard }}
+    needs: [dedupe, tests]
+    if: needs.dedupe.outputs.run == 'true'
+    runs-on: ubuntu-26.04
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # Offline/source custody tests require a self-contained commit graph.
+          fetch-depth: 0
+      # Private TMPDIR on the runner disk: /tmp is a small tmpfs and the test
+      # trees exceed its quota (EDQUOT); later steps inherit this via the env.
+      - run: mkdir -m 700 "$RUNNER_TEMP/private-tmp" && echo "TMPDIR=$RUNNER_TEMP/private-tmp" >>"$GITHUB_ENV"
+      - run: rustup toolchain install "$(cat .release-rust-version)" --profile minimal
+      - run: sudo apt-get update && sudo apt-get install -y clang-18 gcc gcc-multilib jq libseccomp-dev llvm python3 shellcheck softhsm2
+      # Cache keys (see the header): the runner image, and the apt C toolchain
+      # that build scripts invoke.
+      - name: Cache keys
+        id: keys
+        run: python3 -I scripts/ci-cache-keys.py --cc >>"$GITHUB_OUTPUT"
+      - id: cargo-nextest
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cargo/bin/cargo-nextest
+          key: cargo-nextest-${{ env.CI_TOOL_NEXTEST }}-${{ steps.keys.outputs.image }}-rust-${{ hashFiles('.release-rust-version') }}
+      - if: steps.cargo-nextest.outputs.cache-hit != 'true'
+        run: cargo +"$(cat .release-rust-version)" install cargo-nextest --version "$CI_TOOL_NEXTEST" --locked
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: rest-tests-archive
+          path: ${{ runner.temp }}/archive
+      - run: python3 -I scripts/ci-nextest-partition.py run --archive "$RUNNER_TEMP/archive/rest.tar.zst" --partition ${{ matrix.shard }}/4 --events "$RUNNER_TEMP/nextest-events.jsonl"
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        if: failure()
+        with:
+          name: nextest-events-${{ matrix.shard }}
+          path: ${{ runner.temp }}/nextest-events.jsonl
+          if-no-files-found: error
+          retention-days: 7
   # Reuse the tests runner slot. Failure of tests still permits this independent
   # diagnostic, while cancellation and a deduplicated run suppress it.
   bpf-noninterference:
@@ -524,7 +606,18 @@ jobs:
       - run: rustup toolchain install "$(cat .release-rust-version)" --profile minimal
       - run: rustup toolchain install nightly-2026-05-20 --profile minimal --component rust-src
       - run: sudo apt-get update && sudo apt-get install -y clang-18 gcc libseccomp-dev llvm python3
-      - run: cargo +"$(cat .release-rust-version)" install bpf-linker --version "$CI_TOOL_BPF_LINKER" --locked
+      # Cache keys (see the header): the runner image (this job's apt set
+      # lacks gcc-multilib, so there is no cc component here).
+      - name: Cache keys
+        id: keys
+        run: python3 -I scripts/ci-cache-keys.py >>"$GITHUB_OUTPUT"
+      - id: bpf-linker
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cargo/bin/bpf-linker
+          key: bpf-linker-${{ env.CI_TOOL_BPF_LINKER }}-${{ steps.keys.outputs.image }}-rust-${{ hashFiles('.release-rust-version') }}
+      - if: steps.bpf-linker.outputs.cache-hit != 'true'
+        run: cargo +"$(cat .release-rust-version)" install bpf-linker --version "$CI_TOOL_BPF_LINKER" --locked
       # Ubuntu 26 packages bpftool separately; older images use a versioned
       # linux-tools executable. Select the package-owned binary, not the
       # common wrapper that dispatches by the runner's Azure kernel name.
@@ -823,13 +916,7 @@ jobs:
       # that build scripts invoke.
       - name: Cache keys
         id: keys
-        shell: bash
-        run: |
-          test -n "${ImageOS:-}"
-          test -n "${ImageVersion:-}"
-          echo "image=$ImageOS-$ImageVersion" >>"$GITHUB_OUTPUT"
-          cc=$(dpkg-query -W -f='${Package}=${Version}\n' clang-18 gcc gcc-multilib libseccomp-dev llvm | sha256sum | cut -c1-16)
-          echo "cc=$cc" >>"$GITHUB_OUTPUT"
+        run: python3 -I scripts/ci-cache-keys.py --cc >>"$GITHUB_OUTPUT"
       # bpf-linker (default feature rust-llvm-22) proxies to the LLVM bundled with the
       # toolchain that runs it (nightly); clang-18 compiles native CO-RE bitcode.
       - id: bpf-linker
@@ -882,7 +969,7 @@ jobs:
           TREE=$(git rev-parse 'HEAD^{tree}')
           cat >"$RUNNER_TEMP/lanes.txt" <<EOF
           commit $GITHUB_SHA tree $TREE
-          scope: printed before any step runs, so it is scope, never a result — each step's own status is the evidence. The hosted check jobs lint, audit, tests, contracts and scripts attempt the cargo fmt/check/test/clippy gates (the workspace test gate split between the tests job and the contracts shards), the diagnostic-object inventory test and the advisory/licence gates; this job attempts every --self-test and these lanes in full: scripts/verify-inspect-doctor.sh, scripts/verify-attach-e2e.sh, scripts/run-python-suites.py, scripts/check-known-failing.py
+          scope: printed before any step runs, so it is scope, never a result — each step's own status is the evidence. The hosted check jobs lint, audit, tests, tests-run, contracts, scripts, scripts-suites and scripts-merge attempt the cargo fmt/check/test/clippy gates (the workspace test gate split between the tests build, the tests-run shards and the contracts shards), the diagnostic-object inventory test and the advisory/licence gates; the Python suites run sharded in scripts-suites and merge in scripts-merge; this job attempts every --self-test and these lanes in full: scripts/verify-inspect-doctor.sh, scripts/verify-attach-e2e.sh, scripts/check-known-failing.py
           UNRUN: scripts/attach-pod.sh (privileged/container lane body UNRUN hosted; only its unprivileged self-test runs in this job; local run needs owner approval)
           UNRUN: scripts/bench-overhead.sh (privileged/container lane body UNRUN hosted; only its unprivileged self-test runs in this job; local run needs owner approval)
           UNRUN: scripts/bench-count-overhead.sh (privileged/container lane body UNRUN hosted; only its unprivileged self-test runs in this job; local run needs owner approval)
@@ -986,13 +1073,7 @@ jobs:
       # that build scripts invoke.
       - name: Cache keys
         id: keys
-        shell: bash
-        run: |
-          test -n "${ImageOS:-}"
-          test -n "${ImageVersion:-}"
-          echo "image=$ImageOS-$ImageVersion" >>"$GITHUB_OUTPUT"
-          cc=$(dpkg-query -W -f='${Package}=${Version}\n' clang-18 gcc gcc-multilib libseccomp-dev llvm | sha256sum | cut -c1-16)
-          echo "cc=$cc" >>"$GITHUB_OUTPUT"
+        run: python3 -I scripts/ci-cache-keys.py --cc >>"$GITHUB_OUTPUT"
       # bpf-linker (default feature rust-llvm-22) proxies to the LLVM bundled with the
       # toolchain that runs it (nightly); clang-18 compiles native CO-RE bitcode.
       - id: bpf-linker
@@ -1131,19 +1212,123 @@ jobs:
       - run: scripts/verify-inspect-doctor.sh
       - run: scripts/ci/run-private.sh $RUNNER_TEMP/attach-full.summary -- scripts/verify-attach-e2e.sh --diagnose-skips
       # Static known-failing ledger check, with executable discovery: the
-      # typed --results judgment below trusts this step, so it runs first.
+      # scripts-merge judgment re-validates the list itself, but this step
+      # stays the discover-executables variant and the early signal.
       - run: python3 -I scripts/check-known-failing.py
-      # Every tests/python suite (F-62): the runner checks that each file is
-      # registered exactly once (run here, driven by a named cargo test or
-      # self-test, or excluded with a reason), fails on any unregistered or
-      # vanished suite, and runs the standalone ones, including help-drift
-      # (test_help_usage_drift.py), schema, release-notice, packaging and
-      # residual-gate suites. `--list` prints the registry.
-      - name: tests/python suites (help-drift, schema, residual gates, every standalone suite)
-        run: python3 -I scripts/run-python-suites.py
+  # Every tests/python suite (F-62), sharded across parallel runners: each
+  # shard runs its share of the RUN registry (greedy longest-first over
+  # scripts/python-suite-weights.json, so the ~59 min serial lane becomes
+  # ~10 min per shard) with its own typed-results document, judged per
+  # shard and scoped to its selection, and uploads it for scripts-merge.
+  # The runner checks that each file is registered exactly once (run here,
+  # driven by a named cargo test or self-test, or excluded with a reason)
+  # and fails on any unregistered or vanished suite before running.
+  scripts-suites:
+    name: scripts-suites-${{ matrix.shard }}
+    needs: dedupe
+    if: needs.dedupe.outputs.run == 'true'
+    runs-on: ubuntu-26.04
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4, 5, 6]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # Offline/source custody tests require a self-contained commit graph.
+          fetch-depth: 0
+      # Private TMPDIR on the runner disk: /tmp is a small tmpfs and the test
+      # trees exceed its quota (EDQUOT); later steps inherit this via the env.
+      - run: mkdir -m 700 "$RUNNER_TEMP/private-tmp" && echo "TMPDIR=$RUNNER_TEMP/private-tmp" >>"$GITHUB_ENV"
+      - run: rustup toolchain install "$(cat .release-rust-version)" --profile minimal --component rustfmt,clippy
+      - run: rustup toolchain install nightly-2026-05-20 --profile minimal --component rust-src
+      - run: sudo apt-get update && sudo apt-get install -y clang-18 gcc gcc-multilib jq libseccomp-dev llvm python3 python3-yaml rpm shellcheck softhsm2
+      # Cache keys (see the header): the runner image, and the apt C toolchain
+      # that build scripts invoke.
+      - name: Cache keys
+        id: keys
+        run: python3 -I scripts/ci-cache-keys.py --cc >>"$GITHUB_OUTPUT"
+      - id: bpf-linker
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cargo/bin/bpf-linker
+          key: bpf-linker-${{ env.CI_TOOL_BPF_LINKER }}-${{ steps.keys.outputs.image }}-rust-${{ hashFiles('.release-rust-version') }}
+      - if: steps.bpf-linker.outputs.cache-hit != 'true'
+        run: cargo +"$(cat .release-rust-version)" install bpf-linker --version "$CI_TOOL_BPF_LINKER" --locked
+      # Ubuntu 26 packages bpftool separately; older images use a versioned
+      # linux-tools executable. Select the package-owned binary, not the
+      # common wrapper that dispatches by the runner's Azure kernel name.
+      # The gate-0 identity twins shell to bpftool for their raw BTF dumps.
+      - name: Install packaged bpftool
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get install -y linux-tools-generic
+          if bpftool_files=$(dpkg-query -L bpftool 2>/dev/null); then
+            bpftool_source=$(printf '%s\n' "$bpftool_files" | grep -Ex '/usr/(sbin|bin)/bpftool')
+          else
+            status=$?
+            [[ "$status" -eq 1 ]]
+            tools_package=$(dpkg-query -W -f='${Depends}' linux-tools-generic)
+            [[ "$tools_package" =~ ^linux-tools-[0-9]+\.[0-9]+\.[0-9]+-[0-9]+-generic$ ]]
+            bpftool_source="/usr/lib/linux-tools/${tools_package#linux-tools-}/bpftool"
+            bpftool_files=$(dpkg-query -L "$tools_package")
+            grep -Fxq -- "$bpftool_source" <<< "$bpftool_files"
+          fi
+          test -f "$bpftool_source"
+          test -x "$bpftool_source"
+          sudo install -m 0755 "$bpftool_source" /usr/local/bin/bpftool
+          bpftool version
+          sudo bpftool version
+      - name: Reconstruct pinned dependency sources
+        run: python3 -I scripts/prepare-dependencies.py
+      # Network acquisition is explicit and precedes every offline validation.
+      - run: cargo +"$(cat .release-rust-version)" fetch --locked --manifest-path Cargo.toml
+      - run: cargo +nightly-2026-05-20 fetch --locked --manifest-path crates/ebpf/Cargo.toml
+      # Warmup build: suites that probe test executables (the known-failing
+      # checker, the ignored-tests probe) compile them on demand, and a
+      # cold per-shard build exceeds their fail-fast timeouts. This builds
+      # the workspace once, so every probe below is incremental.
+      - run: cargo +"$(cat .release-rust-version)" test --locked --offline --workspace --all-targets --no-run
+      # The shard's suites, including help-drift (test_help_usage_drift.py),
+      # schema, release-notice, packaging and residual-gate suites.
+      - name: tests/python shard ${{ matrix.shard }}/6
+        run: python3 -I scripts/run-python-suites.py --shard ${{ matrix.shard }}/6
         env:
-          P11SCOPE_KNOWN_FAILING_RESULTS: ${{ github.workspace }}/known-failing-results/python.json
+          P11SCOPE_KNOWN_FAILING_RESULTS: ${{ github.workspace }}/known-failing-results/shard-${{ matrix.shard }}.json
           P11SCOPE_KNOWN_FAILING_HOST: github
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: python-suites-shard-${{ matrix.shard }}
+          path: known-failing-results/shard-${{ matrix.shard }}.json
+          if-no-files-found: error
+          retention-days: 1
+  # Proves the suite shards covered the RUN registry (the concatenated
+  # shard lists must equal it), merges their typed documents and judges the
+  # merged document once: the same verdict the unsharded run judges. No
+  # toolchain: listing, merging and judging are pure Python.
+  scripts-merge:
+    needs: [dedupe, scripts-suites]
+    if: needs.dedupe.outputs.run == 'true'
+    runs-on: ubuntu-26.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          pattern: python-suites-shard-*
+          path: ${{ runner.temp }}/shards
+          merge-multiple: true
+      - name: Prove the shards cover the registry
+        shell: bash
+        run: |
+          set -euo pipefail
+          for shard in 1 2 3 4 5 6; do
+            python3 -I scripts/run-python-suites.py --list --shard "$shard/6"
+          done | sort > "$RUNNER_TEMP/shard-union.txt"
+          python3 -I scripts/run-python-suites.py --list | grep '^RUN ' | sort > "$RUNNER_TEMP/run-list.txt"
+          diff "$RUNNER_TEMP/shard-union.txt" "$RUNNER_TEMP/run-list.txt"
+      - run: python3 -I scripts/run-python-suites.py --merge-shards known-failing-results/python.json "$RUNNER_TEMP/shards/shard-1.json" "$RUNNER_TEMP/shards/shard-2.json" "$RUNNER_TEMP/shards/shard-3.json" "$RUNNER_TEMP/shards/shard-4.json" "$RUNNER_TEMP/shards/shard-5.json" "$RUNNER_TEMP/shards/shard-6.json"
+      - run: python3 -I scripts/check-known-failing.py --results known-failing-results/python.json
   # A step cannot read its own job's log, so a second job fetches each finished
   # check job's log through the Actions API and keeps them as one run artifact
   # (90 days requested; repo and org settings can cap that). CHECK_JOBS names
@@ -1151,7 +1336,7 @@ jobs:
   # token gets actions: read and nothing else; upload-artifact uses the runtime
   # token, not GITHUB_TOKEN. It neither restores nor saves a cache.
   archive-log:
-    needs: [lint, audit, tests, bpf-noninterference, contracts, scripts]
+    needs: [lint, audit, tests, bpf-noninterference, contracts, scripts, scripts-suites, scripts-merge, tests-run]
     # Not always(): a cancelled run's log is truncated by definition, and
     # publishing it produces an artifact that looks like evidence of a
     # completed job and is not. Failures still archive. A run the dedupe job
@@ -1162,7 +1347,7 @@ jobs:
       actions: read
     env:
       GH_TOKEN: ${{ github.token }}
-      CHECK_JOBS: lint audit tests bpf-noninterference contracts-1 contracts-2 contracts-3 contracts-4 contracts-5 contracts-6 contracts-7 contracts-8 scripts
+      CHECK_JOBS: lint-fmt lint-check lint-clippy lint-clippy-wide lint-check-musl lint-clippy-musl lint-check-p0 lint-check-p0-musl lint-pins lint-regressions lint-shell audit tests bpf-noninterference contracts-1 contracts-2 contracts-3 contracts-4 contracts-5 contracts-6 contracts-7 contracts-8 scripts scripts-suites-1 scripts-suites-2 scripts-suites-3 scripts-suites-4 scripts-suites-5 scripts-suites-6 scripts-merge tests-run-1 tests-run-2 tests-run-3 tests-run-4
     steps:
       - run: |
           mkdir "$RUNNER_TEMP/checks-logs"
@@ -1264,7 +1449,17 @@ jobs:
           echo "CARGO_BUILD_JOBS=2" >>"$GITHUB_ENV"
       - run: rustup toolchain install "$(cat .release-rust-version)" --profile minimal --component rustfmt,clippy
       - run: rustup toolchain install nightly-2026-05-20 --profile minimal --component rust-src
-      - run: cargo +"$(cat .release-rust-version)" install bpf-linker --version "$CI_TOOL_BPF_LINKER" --locked
+      # Cache keys (see the header): the runner image.
+      - name: Cache keys
+        id: keys
+        run: python3 -I scripts/ci-cache-keys.py >>"$GITHUB_OUTPUT"
+      - id: bpf-linker
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cargo/bin/bpf-linker
+          key: bpf-linker-${{ env.CI_TOOL_BPF_LINKER }}-${{ steps.keys.outputs.image }}-rust-${{ hashFiles('.release-rust-version') }}
+      - if: steps.bpf-linker.outputs.cache-hit != 'true'
+        run: cargo +"$(cat .release-rust-version)" install bpf-linker --version "$CI_TOOL_BPF_LINKER" --locked
       - run: sudo -n apt-get update && sudo -n apt-get install -y clang-18 gcc gcc-multilib jq libseccomp-dev llvm procps python3 softhsm2 util-linux
       - name: Check hosted capture prerequisites
         shell: bash
@@ -1356,7 +1551,17 @@ jobs:
       - run: rustup toolchain install "$(cat .release-rust-version)" --profile minimal --component rustfmt,clippy
       - run: rustup toolchain install nightly-2026-05-20 --profile minimal --component rust-src
       - run: rustup target add --toolchain "$(cat .release-rust-version)" x86_64-unknown-linux-musl
-      - run: cargo +"$(cat .release-rust-version)" install bpf-linker --version "$CI_TOOL_BPF_LINKER" --locked
+      # Cache keys (see the header): the runner image.
+      - name: Cache keys
+        id: keys
+        run: python3 -I scripts/ci-cache-keys.py >>"$GITHUB_OUTPUT"
+      - id: bpf-linker
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cargo/bin/bpf-linker
+          key: bpf-linker-${{ env.CI_TOOL_BPF_LINKER }}-${{ steps.keys.outputs.image }}-rust-${{ hashFiles('.release-rust-version') }}
+      - if: steps.bpf-linker.outputs.cache-hit != 'true'
+        run: cargo +"$(cat .release-rust-version)" install bpf-linker --version "$CI_TOOL_BPF_LINKER" --locked
       - run: sudo apt-get update && sudo apt-get install -y clang-18 gcc gcc-multilib jq libseccomp-dev llvm musl-tools python3 python3-yaml rpm softhsm2
       # Ubuntu 26 packages bpftool separately; older images use a versioned
       # linux-tools executable. Select the package-owned binary, not the
@@ -1524,7 +1729,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        partition: [rest, "contracts:1/6", "contracts:2/6", "contracts:3/6", "contracts:4/6", "contracts:5/6", "contracts:6/6"]
+        partition: ["rest:1/4", "rest:2/4", "rest:3/4", "rest:4/4", "contracts:1/6", "contracts:2/6", "contracts:3/6", "contracts:4/6", "contracts:5/6", "contracts:6/6"]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -1538,11 +1743,7 @@ jobs:
       # Cache keys (see the header): the runner image.
       - name: Cache keys
         id: keys
-        shell: bash
-        run: |
-          test -n "${ImageOS:-}"
-          test -n "${ImageVersion:-}"
-          echo "image=$ImageOS-$ImageVersion" >>"$GITHUB_OUTPUT"
+        run: python3 -I scripts/ci-cache-keys.py >>"$GITHUB_OUTPUT"
       - id: bpf-linker
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -1600,11 +1801,7 @@ jobs:
       # Cache keys (see the header): the runner image.
       - name: Cache keys
         id: keys
-        shell: bash
-        run: |
-          test -n "${ImageOS:-}"
-          test -n "${ImageVersion:-}"
-          echo "image=$ImageOS-$ImageVersion" >>"$GITHUB_OUTPUT"
+        run: python3 -I scripts/ci-cache-keys.py >>"$GITHUB_OUTPUT"
       - id: cargo-llvm-cov
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -1620,7 +1817,7 @@ jobs:
           pattern: coverage-shard-*
           path: ${{ runner.temp }}/coverage
       # Fails unless every partition's archive is present exactly once.
-      - run: python3 -I scripts/ci-test-partition.py coverage-unpack --contracts-shards 6 --target-dir target/llvm-cov-target "$RUNNER_TEMP/coverage"
+      - run: python3 -I scripts/ci-test-partition.py coverage-unpack --contracts-shards 6 --rest-shards 4 --target-dir target/llvm-cov-target "$RUNNER_TEMP/coverage"
       # --workspace, as in the single-run gate this replaces: without it the
       # merged report measures the root package alone and drops every other
       # workspace member from the line count.
@@ -1629,8 +1826,8 @@ jobs:
   # ledgered flake re-runs exactly once, serially, in isolation. Lint/audit
   # alone stay red without these repros; quarantine never greens the workflow.
   quarantine:
-    needs: [lint, audit, tests, bpf-noninterference, contracts, scripts]
-    if: ${{ failure() && (needs.tests.result == 'failure' || needs.contracts.result == 'failure' || needs.scripts.result == 'failure' || needs.bpf-noninterference.result == 'failure') }}
+    needs: [lint, audit, tests, bpf-noninterference, contracts, scripts, scripts-suites, scripts-merge, tests-run]
+    if: ${{ failure() && (needs.tests.result == 'failure' || needs.contracts.result == 'failure' || needs.scripts.result == 'failure' || needs.scripts-suites.result == 'failure' || needs.scripts-merge.result == 'failure' || needs.tests-run.result == 'failure' || needs.bpf-noninterference.result == 'failure') }}
     runs-on: ubuntu-26.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -1639,12 +1836,7 @@ jobs:
       - run: sudo apt-get update && sudo apt-get install -y clang-18 gcc gcc-multilib jq libseccomp-dev llvm python3 softhsm2
       - name: Cache keys
         id: keys
-        shell: bash
-        run: |
-          set -euo pipefail
-          test -n "${ImageOS:-}"
-          test -n "${ImageVersion:-}"
-          echo "image=$ImageOS-$ImageVersion" >>"$GITHUB_OUTPUT"
+        run: python3 -I scripts/ci-cache-keys.py >>"$GITHUB_OUTPUT"
       - id: bpf-linker
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:

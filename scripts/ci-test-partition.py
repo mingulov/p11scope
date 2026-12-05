@@ -22,9 +22,14 @@ SAME command; the script narrows `--all-targets` to one partition:
   by greedy longest-first over the checked-in weights
   (scripts/ci-rest-weights.json, keyed by target name; an unweighted
   target gets the default weight, so a new target is never left out);
-  the lib/bin/example/bench targets ride as one pseudo-item at the
-  default weight. Each shard proves its own subset the way `rest` does,
-  so the N shards together prove the whole `rest` selection.
+  the bin/example/bench targets ride as one pseudo-item at the default
+  weight. Lib unit tests (one lib holds fourteen thousand) pool across
+  all libs and deal round-robin over sorted (binary, name) pairs, so no
+  shard inherits a whole huge lib; each shard runs its chunk one lib at
+  a time (`-p` plus `--exact`, since names repeat across libs) and
+  proves each with libtest's own counts. Each shard proves its own
+  subset the way `rest` does, so the N shards together prove the whole
+  `rest` selection.
 - `contracts:K/N`: shard K of N of `artifact_contracts`. The test list comes
   from the compiled binary (`-- --list --format terse`), the shards from a
   greedy longest-first assignment over the checked-in weights
@@ -80,10 +85,11 @@ ROOT = Path(__file__).resolve().parents[1]
 WEIGHTS = ROOT / "scripts" / "ci-test-weights.json"
 REST_WEIGHTS = ROOT / "scripts" / "ci-rest-weights.json"
 SHARDED_TARGET = "artifact_contracts"
-# The lib/bin/example/bench targets travel as one rest-shard item: they are
-# selected by flags that name no single target (`--lib` is workspace-wide),
-# and together they run in seconds.
-REST_GROUPED_TARGETS = ("--lib", "--bins", "--examples", "--benches")
+# The bin/example/bench targets travel as one rest-shard item: they are
+# selected by flags that name no single target, and together they run in
+# seconds. Libs shard by test name instead (see list_lib_tests): one lib
+# alone holds fourteen thousand tests.
+REST_GROUPED_TARGETS = ("--bins", "--examples", "--benches")
 SUBCOMMANDS = ("test", "llvm-cov")
 # Selectors the partition owns. A command that already narrows the selection
 # would be narrowed twice, and the union would no longer be the gate.
@@ -289,12 +295,13 @@ def rest_binary_stem(path):
 def rest_shard_items(metadata):
     """Shardable rest units: [(weight key, cargo selection, expected subset)].
 
-    The lib/bin/example/bench targets travel as one pseudo-item (weight key
+    The bin/example/bench targets travel as one pseudo-item (weight key
     "", selected by REST_GROUPED_TARGETS); every other integration test
-    target is its own item (weight key and `--test` name). Expected subsets
-    are (binary stem, package-relative source) pairs, package-aware so two
-    packages may own same-named targets. `artifact_contracts` runs in the
-    contracts partitions, never here.
+    target is its own item (weight key and `--test` name). Libs are not
+    items: their tests pool by name at run time (see list_lib_tests).
+    Expected subsets are (binary stem, package-relative source) pairs,
+    package-aware so two packages may own same-named targets.
+    `artifact_contracts` runs in the contracts partitions, never here.
     """
     members = set(metadata["workspace_members"])
     grouped = set()
@@ -310,7 +317,7 @@ def rest_shard_items(metadata):
             if kind in (("lib",), ("bin",), ("test",)) \
                     and not target.get("test", True):
                 continue
-            if kind not in (("lib",), ("bin",), ("example",), ("bench",), ("test",)):
+            if kind not in (("bin",), ("example",), ("bench",), ("test",)):
                 continue
             src = target["src_path"]
             src = src.removeprefix(root)
@@ -341,6 +348,7 @@ def rest_expected_targets(metadata):
     expected = set()
     for _key, _selection, subset in rest_shard_items(metadata):
         expected |= subset
+    expected |= set(rest_lib_targets(metadata))
     return expected
 
 
@@ -369,6 +377,116 @@ def rest_plan(items, shards, weights):
     if sorted(every) != sorted(items):
         raise PartitionError("internal: the rest plan is not a partition of the targets")
     return assigned, loads
+
+
+def rest_lib_targets(metadata):
+    """{(stem, src): (package, target)} for poolable lib targets.
+
+    Only kind-lib targets with their `test` flag set pool: proc-macro
+    and test=false libs run nowhere in rest today, so the pool must not
+    adopt them either.
+    """
+    members = set(metadata["workspace_members"])
+    libs = {}
+    for package in metadata["packages"]:
+        if package["id"] not in members:
+            continue
+        root = str(Path(package["manifest_path"]).parent) + "/"
+        for target in package["targets"]:
+            if tuple(target["kind"]) != ("lib",) or not target.get("test", True):
+                continue
+            src = target["src_path"].removeprefix(root)
+            libs[(target["name"].replace("-", "_"), src)] = (package["name"], target["name"])
+    return libs
+
+
+def list_lib_tests(command, env, runner, metadata):
+    """{(stem, src): [test, ...]} for every poolable lib, from `--list`.
+
+    A listed section that is not a poolable lib refuses, except
+    proc-macro and test=false libs, which rest never ran and which print
+    a note instead of joining the pool. A poolable lib with no section
+    refuses naming it: every shard computes the same pool from the same
+    list, so the N lib chunks together run every lib test exactly once.
+    """
+    status, output = runner(
+        narrowed(command, ["--lib"]) + ["--", "--list", "--format", "terse"], env)
+    if status != 0:
+        raise PartitionError(f"listing lib tests failed with status {status}")
+    poolable = rest_lib_targets(metadata)
+    members = set(metadata["workspace_members"])
+    skipped = {}
+    for package in metadata["packages"]:
+        if package["id"] not in members:
+            continue
+        root = str(Path(package["manifest_path"]).parent) + "/"
+        for target in package["targets"]:
+            kind = tuple(target["kind"])
+            if kind == ("proc-macro",) or (kind == ("lib",) and not target.get("test", True)):
+                src = target["src_path"].removeprefix(root)
+                skipped[(target["name"].replace("-", "_"), src)] = target["name"]
+    listed = {}
+    sections = []
+    for line in output.splitlines():
+        modern = RUNNING_HEADER.match(line)
+        if modern is not None:
+            _kind, src, binary = modern.groups()
+            sections.append((rest_binary_stem(binary), src, []))
+            continue
+        srcheader = RUNNING_SRC_HEADER.match(line)
+        if srcheader is not None:
+            src, binary = srcheader.groups()
+            sections.append((rest_binary_stem(binary), src, []))
+            continue
+        bare = BARE_RUNNING_HEADER.match(line)
+        if bare is not None:
+            sections.append((rest_binary_stem(bare.group(1)), None, []))
+            continue
+        if DOCTEST_HEADER.match(line) or UNKNOWN_HEADER.match(line):
+            raise PartitionError(f"unexpected lib list header: {line.strip()}")
+        if sections:
+            sections[-1][2].append(line)
+    for stem, src, lines in sections:
+        key = (stem, src)
+        if key in skipped:
+            print(f"ci-test-partition: lib {skipped[key]} runs nowhere in rest; "
+                  "not pooled", flush=True)
+            continue
+        if key not in poolable:
+            raise PartitionError(f"listed an unexpected lib binary: {stem} ({src})")
+        names = []
+        for line in lines:
+            if not line.strip():
+                continue
+            if line.endswith(": test"):
+                names.append(line[: -len(": test")])
+            else:
+                raise PartitionError(f"unexpected lib --list line: {line!r}")
+        if len(set(names)) != len(names):
+            raise PartitionError(f"lib {key[0]} listed a test twice")
+        if key in listed:
+            raise PartitionError(f"lib {key[0]} listed twice")
+        listed[key] = names
+    missing = sorted(set(poolable) - set(listed))
+    if missing:
+        raise PartitionError(
+            "lib tests never listed a section for: "
+            + ", ".join(f"{stem} ({src})" for stem, src in missing))
+    return listed
+
+
+def lib_pool_chunks(listed, shards):
+    """Round-robin of sorted ((stem, src), test) pairs into N chunks.
+
+    Deterministic for a given listing; the N chunks partition the pool.
+    """
+    if shards < 1:
+        raise PartitionError("need at least one shard")
+    pool = sorted((key, name) for key, names in listed.items() for name in names)
+    chunks = [[] for _ in range(shards)]
+    for index, pair in enumerate(pool):
+        chunks[index % shards].append(pair)
+    return chunks
 
 
 def verify_rest_output(output, expected=None):
@@ -517,6 +635,33 @@ def run_partition(spec, command, runner=run_capture, metadata=cargo_metadata,
         if status != 0:
             return status  # cargo or a test already failed the shard
         verify_rest_output(output, expected)
+        listed = list_lib_tests(command, env, runner, meta)
+        pool = sum(len(names) for names in listed.values())
+        if pool == 0:
+            print(f"ci-test-partition: {spec}: no lib tests pooled", flush=True)
+            return status
+        chunk = lib_pool_chunks(listed, shards)[shard - 1]
+        if not chunk:
+            print(f"ci-test-partition: {spec}: lib chunk is empty", flush=True)
+            return status
+        by_lib = {}
+        for key, name in chunk:
+            by_lib.setdefault(key, []).append(name)
+        packages = rest_lib_targets(meta)
+        print(f"ci-test-partition: {spec}: {len(chunk)} of {pool} lib tests "
+              f"in {len(by_lib)} libs", flush=True)
+        # One --exact run per lib: test names repeat across libs, so a
+        # single --lib run would execute unassigned same-named tests.
+        for key in sorted(by_lib):
+            package, _target = packages[key]
+            names = sorted(by_lib[key])
+            status, output = runner(
+                narrowed(command, ["-p", package, "--lib"]) + ["--", "--exact", *names],
+                env,
+            )
+            if status != 0:
+                return status  # cargo or a test already failed the shard
+            verify_summary(output, len(names), len(listed[key]))
         return status
     names = list_tests(command, env, runner)
     assigned, loads = plan(names, shards, weights or load_weights())
@@ -1168,6 +1313,48 @@ class _FakeRest:
         return self.status, "\n".join(lines) + "\n"
 
 
+class _FakeRestShard:
+    """Routes target runs, lib lists and lib --exact runs to canned outputs."""
+
+    HASH = "1a2b3c4d5e6f7890"
+
+    def __init__(self, target_sections, lib_listed, lib_packages, drop_lib=None):
+        self.target = _FakeRest(target_sections)
+        self.lib_listed = lib_listed
+        self.lib_packages = lib_packages
+        self.drop_lib = drop_lib
+        self.commands = []
+
+    def __call__(self, command, env, capture_stderr=False):
+        self.commands.append((command, env, capture_stderr))
+        if "--list" in command:
+            lines = []
+            for (stem, src), names in sorted(self.lib_listed.items()):
+                lines.append(f"     Running unittests {src} (target/debug/deps/{stem}-{self.HASH})")
+                lines.append("")
+                lines += [f"{name}: test" for name in names]
+            return 0, "\n".join(lines) + "\n"
+        if "--exact" in command:
+            package = command[command.index("-p") + 1]
+            key = next(key for key in self.lib_listed if self.lib_packages[key] == package)
+            listed = self.lib_listed[key]
+            names = [name for name in command[command.index("--exact") + 1:]
+                     if name in listed and name != self.drop_lib]
+            noun = "test" if len(names) == 1 else "tests"
+            lines = [
+                f"     Running unittests {key[1]} (target/debug/deps/{key[0]}-{self.HASH})",
+                "",
+                f"running {len(names)} {noun}",
+            ]
+            lines += [f"test {name} ... ok" for name in names]
+            lines.append(
+                f"test result: ok. {len(names)} passed; 0 failed; 0 ignored; 0 measured; "
+                f"{len(listed) - len(names)} filtered out; finished in 0.01s"
+            )
+            return 0, "\n".join(lines) + "\n"
+        return self.target(command, env)
+
+
 def self_test():
     gate = ["cargo", "+1.0.0", "test", "--locked", "--offline", "--workspace", "--all-targets"]
     cov = ["cargo", "+1.0.0", "llvm-cov", "--locked", "--offline", "--workspace", "--all-targets", "--no-report"]
@@ -1447,10 +1634,11 @@ def self_test():
     assert healthy.commands and healthy.commands[0][2] is True, \
         "rest must capture stderr so Running headers delimit binaries"
 
-    # rest:K/N shards the rest targets: the grouped lib/bin/example/bench
+    # rest:K/N shards the rest targets: the grouped bin/example/bench
     # pseudo-item plus one item per integration test target, greedy by
-    # weight. Every shard proves its own subset; a bad spec, an empty
-    # shard or a missing target fails naming it.
+    # weight, while lib tests pool by name and deal round-robin. Every
+    # shard proves its own subset; a bad spec, an empty shard or a missing
+    # target fails naming it.
     assert parse_partition("rest") == ("rest", None, None)
     assert parse_partition("rest:2/4") == ("rest", 2, 4)
     assert parse_partition("contracts:3/8") == ("contracts", 3, 8)
@@ -1465,7 +1653,10 @@ def self_test():
     union = set()
     for _key, _flags, subset in items:
         union |= subset
-    assert union == rest_expected_targets(_fake_metadata())
+    assert union | set(rest_lib_targets(_fake_metadata())) == \
+        rest_expected_targets(_fake_metadata())
+    assert rest_lib_targets(_fake_metadata()) == {
+        ("p11scope", "src/lib.rs"): ("p11scope", "p11scope")}
     rest_table = (0.5, {"zeta": 30.0, "alpha": 20.0})
     assigned, loads = rest_plan(items, 2, rest_table)
     assert [key for owned in assigned for key, _f, _s in owned] == ["zeta", "alpha", "", "beta"]
@@ -1475,33 +1666,48 @@ def self_test():
         [[key for key, _f, _s in owned] for owned in assigned]
     _expect_error(rest_plan, items, 5, rest_table)
     _expect_error(rest_plan, items, 0, rest_table)
-    one = _FakeRest([
-        ("zeta-1a2b3c4d5e6f7894", "tests/zeta.rs", (2, 0, 0, 0)),
-    ])
+    lib_listed = {("p11scope", "src/lib.rs"): ["l::one", "l::two", "l::three"]}
+    lib_packages = {("p11scope", "src/lib.rs"): "p11scope"}
+    chunks = lib_pool_chunks(lib_listed, 2)
+    key = ("p11scope", "src/lib.rs")
+    assert chunks == [
+        [(key, "l::one"), (key, "l::two")],
+        [(key, "l::three")],
+    ]
+    one = _FakeRestShard(
+        [("zeta-1a2b3c4d5e6f7894", "tests/zeta.rs", (2, 0, 0, 0))],
+        lib_listed, lib_packages)
     assert run_partition("rest:1/2", gate, runner=one,
                          metadata=lambda c: _fake_metadata(),
                          rest_weights=rest_table) == 0
     assert one.commands[0][0] == narrowed(gate, ["--test", "zeta"])
     assert one.commands[0][2] is True
-    two = _FakeRest([
-        ("p11scope-1a2b3c4d5e6f7890", "src/lib.rs", (10, 0, 0, 0)),
-        ("p11scope-1a2b3c4d5e6f7891", "src/main.rs", (0, 0, 0, 0)),
-        ("example-1a2b3c4d5e6f7892", "examples/example.rs", (1, 0, 0, 0)),
-        ("alpha-1a2b3c4d5e6f7893", "tests/alpha.rs", (3, 0, 0, 0)),
-        ("beta-1a2b3c4d5e6f7895", "tests/beta.rs", (3, 0, 0, 0)),
-    ])
+    assert one.commands[1][0] == narrowed(gate, ["--lib"]) + ["--", "--list", "--format", "terse"]
+    assert one.commands[2][0] == narrowed(gate, ["-p", "p11scope", "--lib"]) + \
+        ["--", "--exact", "l::one", "l::two"]
+    two = _FakeRestShard(
+        [
+            ("p11scope-1a2b3c4d5e6f7891", "src/main.rs", (0, 0, 0, 0)),
+            ("example-1a2b3c4d5e6f7892", "examples/example.rs", (1, 0, 0, 0)),
+            ("alpha-1a2b3c4d5e6f7893", "tests/alpha.rs", (3, 0, 0, 0)),
+            ("beta-1a2b3c4d5e6f7895", "tests/beta.rs", (3, 0, 0, 0)),
+        ],
+        lib_listed, lib_packages)
     assert run_partition("rest:2/2", gate, runner=two,
                          metadata=lambda c: _fake_metadata(),
                          rest_weights=rest_table) == 0
     assert two.commands[0][0] == narrowed(
-        gate, ["--test", "alpha", "--lib", "--bins", "--examples", "--benches",
+        gate, ["--test", "alpha", "--bins", "--examples", "--benches",
                "--test", "beta"])
-    short = _FakeRest([
-        ("p11scope-1a2b3c4d5e6f7890", "src/lib.rs", (10, 0, 0, 0)),
-        ("p11scope-1a2b3c4d5e6f7891", "src/main.rs", (0, 0, 0, 0)),
-        ("example-1a2b3c4d5e6f7892", "examples/example.rs", (1, 0, 0, 0)),
-        ("alpha-1a2b3c4d5e6f7893", "tests/alpha.rs", (3, 0, 0, 0)),
-    ])
+    assert two.commands[2][0] == narrowed(gate, ["-p", "p11scope", "--lib"]) + \
+        ["--", "--exact", "l::three"]
+    short = _FakeRestShard(
+        [
+            ("p11scope-1a2b3c4d5e6f7891", "src/main.rs", (0, 0, 0, 0)),
+            ("example-1a2b3c4d5e6f7892", "examples/example.rs", (1, 0, 0, 0)),
+            ("alpha-1a2b3c4d5e6f7893", "tests/alpha.rs", (3, 0, 0, 0)),
+        ],
+        lib_listed, lib_packages)
     try:
         run_partition("rest:2/2", gate, runner=short,
                       metadata=lambda c: _fake_metadata(), rest_weights=rest_table)
@@ -1509,19 +1715,24 @@ def self_test():
         assert "tests/beta.rs" in str(error), error
     else:
         raise AssertionError("a rest shard missing its target went unnoticed")
-    seen_cov = []
-
-    def rest_cov_ok(command, env, capture_stderr=False):
-        seen_cov.append((command, env, capture_stderr))
-        _, output = _FakeRest([
-            ("zeta-1a2b3c4d5e6f7894", "tests/zeta.rs", (2, 0, 0, 0)),
-        ])(command, env)
-        return 0, output
-
-    assert run_partition("rest:1/2", cov, runner=rest_cov_ok,
+    dropped = _FakeRestShard(
+        [("zeta-1a2b3c4d5e6f7894", "tests/zeta.rs", (2, 0, 0, 0))],
+        lib_listed, lib_packages, drop_lib="l::two")
+    try:
+        run_partition("rest:1/2", gate, runner=dropped,
+                      metadata=lambda c: _fake_metadata(), rest_weights=rest_table)
+    except PartitionError as error:
+        assert "l::two" in str(error) or "1 tests" in str(error), error
+    else:
+        raise AssertionError("a rest shard missing its lib test went unnoticed")
+    seen_cov = _FakeRestShard(
+        [("zeta-1a2b3c4d5e6f7894", "tests/zeta.rs", (2, 0, 0, 0))],
+        lib_listed, lib_packages)
+    assert run_partition("rest:1/2", cov, runner=seen_cov,
                          metadata=lambda c: _fake_metadata(),
                          rest_weights=rest_table) == 0
-    assert seen_cov[0][1]["LLVM_PROFILE_FILE_NAME"] == "p11scope-rest-1-of-2-%p-%m.profraw"
+    assert seen_cov.commands[0][1]["LLVM_PROFILE_FILE_NAME"] == \
+        "p11scope-rest-1-of-2-%p-%m.profraw"
 
     # The checked-in table loads and is a real table.
     default, seconds = load_weights()

@@ -145,6 +145,16 @@ enum SizeViolation {
     },
     /// An exception row whose file is missing or at most 1,000 lines.
     Stale { path: String },
+    /// A B0 row whose path is absent at the base commit or whose count
+    /// differs from the base count (`base` is `None` when absent).
+    BaseMismatch {
+        path: String,
+        max: usize,
+        base: Option<usize>,
+    },
+    /// A file over 2,000 lines with no exception row and a missing or
+    /// base-mismatched B0 row.
+    HardCap { path: String, lines: usize },
     /// A B0 row raised above the file's size at the base commit.
     Raised {
         path: String,

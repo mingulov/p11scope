@@ -334,3 +334,216 @@ fn twin_size_row_missing_path() {
         )
     );
 }
+
+// ---------- hard-cap twins: B0 rows are base-anchored transition caps ----------
+
+#[test]
+fn twin_hardcap_devin_fixture() {
+    // Devin's fixture shape: a 2,001-line file with a B0 row added
+    // after base, no exception row. The row is not base-anchored, so
+    // both the row violation and the hard cap fire.
+    let tmp = base_fixture(
+        |root| {
+            write_b0_toml(root, &[]);
+            std::fs::create_dir_all(root.join("architecture/size-exceptions.d"))
+                .expect("exceptions dir");
+        },
+        |root| {
+            write_rust_lines(root, "src/lib.rs", 2001);
+            write_b0_toml(root, &[("src/lib.rs", 2001)]);
+        },
+    );
+    let root = tmp.path();
+    assert_eq!(
+        check_size_tree(root),
+        (
+            1,
+            vec![
+                SizeViolation::BaseMismatch {
+                    path: "src/lib.rs".to_owned(),
+                    max: 2001,
+                    base: None,
+                },
+                SizeViolation::HardCap {
+                    path: "src/lib.rs".to_owned(),
+                    lines: 2001,
+                },
+            ]
+        )
+    );
+}
+
+#[test]
+fn twin_hardcap_differs_at_base() {
+    // Same shape, but the path exists at base with a different count:
+    // the row still mismatches and the hard cap still fires.
+    let tmp = base_fixture(
+        |root| {
+            write_rust_lines(root, "src/lib.rs", 100);
+            write_b0_toml(root, &[]);
+            std::fs::create_dir_all(root.join("architecture/size-exceptions.d"))
+                .expect("exceptions dir");
+        },
+        |root| {
+            write_rust_lines(root, "src/lib.rs", 2001);
+            write_b0_toml(root, &[("src/lib.rs", 2001)]);
+        },
+    );
+    let root = tmp.path();
+    assert_eq!(
+        check_size_tree(root),
+        (
+            1,
+            vec![
+                SizeViolation::BaseMismatch {
+                    path: "src/lib.rs".to_owned(),
+                    max: 2001,
+                    base: Some(100),
+                },
+                SizeViolation::HardCap {
+                    path: "src/lib.rs".to_owned(),
+                    lines: 2001,
+                },
+            ]
+        )
+    );
+}
+
+#[test]
+fn twin_base_lowered_row_mismatch() {
+    // Equality runs both ways: a row below the base count mismatches.
+    let tmp = base_fixture(
+        |root| {
+            write_rust_lines(root, "src/a.rs", 100);
+            write_b0_toml(root, &[]);
+            std::fs::create_dir_all(root.join("architecture/size-exceptions.d"))
+                .expect("exceptions dir");
+        },
+        |root| {
+            write_rust_lines(root, "src/a.rs", 50);
+            write_b0_toml(root, &[("src/a.rs", 50)]);
+        },
+    );
+    let root = tmp.path();
+    assert_eq!(
+        check_size_tree(root),
+        (
+            1,
+            vec![SizeViolation::BaseMismatch {
+                path: "src/a.rs".to_owned(),
+                max: 50,
+                base: Some(100),
+            }]
+        )
+    );
+}
+
+#[test]
+fn twin_b0_valid_row_covers_over2000_clean() {
+    // The transition pin: a base-matching B0 row covers even a file
+    // over 2,000 lines without an exception row.
+    let tmp = base_fixture(
+        |root| {
+            write_rust_lines(root, "src/big.rs", 2500);
+            write_b0_toml(root, &[("src/big.rs", 2500)]);
+            std::fs::create_dir_all(root.join("architecture/size-exceptions.d"))
+                .expect("exceptions dir");
+        },
+        |_| {},
+    );
+    assert_eq!(check_size_tree(tmp.path()), (1, Vec::new()));
+}
+
+// ---------- blank-field twins: whitespace-only text fails like empty ----------
+
+#[test]
+fn twin_b0_blank_path() {
+    let tmp = fixture_root();
+    let root = tmp.path();
+    write_rust_lines(root, "src/a.rs", 10);
+    write_b0_toml(root, &[("   ", 10)]);
+    std::fs::create_dir_all(root.join("architecture/size-exceptions.d")).expect("exceptions dir");
+    commit_base(root);
+    assert_eq!(
+        check_size_tree(root),
+        (
+            1,
+            vec![SizeViolation::RowEmptyField {
+                row: "<row 1>".to_owned(),
+                field: "path".to_owned(),
+            }]
+        )
+    );
+}
+
+#[test]
+fn twin_exc_blank_path() {
+    let tmp = fixture_root();
+    let root = tmp.path();
+    write_rust_lines(root, "src/a.rs", 10);
+    write_b0_toml(root, &[]);
+    write_capped_exception(
+        root,
+        "b0-blank.toml",
+        "schema = \"p11scope-size-exception/2\"\npath = \"   \"\nmax_lines = 1500\nreason = \"twin\"\nplanned_fix = \"twin\"\n",
+    );
+    commit_base(root);
+    assert_eq!(
+        check_size_tree(root),
+        (
+            1,
+            vec![SizeViolation::RowEmptyField {
+                row: "b0-blank.toml".to_owned(),
+                field: "path".to_owned(),
+            }]
+        )
+    );
+}
+
+#[test]
+fn twin_exc_blank_reason() {
+    let tmp = fixture_root();
+    let root = tmp.path();
+    write_rust_lines(root, "src/a.rs", 1500);
+    write_b0_toml(root, &[]);
+    write_capped_exception(
+        root,
+        "b0-a.toml",
+        "schema = \"p11scope-size-exception/2\"\npath = \"src/a.rs\"\nmax_lines = 1500\nreason = \"   \"\nplanned_fix = \"twin\"\n",
+    );
+    commit_base(root);
+    assert_eq!(
+        check_size_tree(root),
+        (
+            1,
+            vec![SizeViolation::RowEmptyField {
+                row: "src/a.rs".to_owned(),
+                field: "reason".to_owned(),
+            }]
+        )
+    );
+}
+
+#[test]
+fn twin_blank_single_item() {
+    let tmp = fixture_root();
+    let root = tmp.path();
+    write_rust_lines(root, "src/a.rs", 1500);
+    write_b0_toml(root, &[]);
+    write_capped_exception(
+        root,
+        "b0-a.toml",
+        "schema = \"p11scope-size-exception/2\"\npath = \"src/a.rs\"\nmax_lines = 1500\nreason = \"twin\"\nplanned_fix = \"twin\"\nsingle_item = \"   \"\n",
+    );
+    commit_base(root);
+    assert_eq!(
+        check_size_tree(root),
+        (
+            1,
+            vec![SizeViolation::RowEmptyField {
+                row: "src/a.rs".to_owned(),
+                field: "single_item".to_owned(),
+            }]
+        )
+    );
+}

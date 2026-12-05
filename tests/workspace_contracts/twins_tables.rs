@@ -5,6 +5,7 @@
 use super::checks_size::check_size_tree;
 use super::checks_tables::{
     check_crate_edges, check_crate_identities, check_frozen, find_cargo_on_path, run_cargo_metadata,
+    run_cargo_metadata_with,
 };
 use super::*;
 use std::path::Path;
@@ -851,4 +852,30 @@ fn twin_size_ignores_non_rust_files() {
     std::fs::create_dir_all(root.join("architecture/size-exceptions.d")).expect("exceptions dir");
     commit_base(root);
     assert_eq!(check_size_tree(root), (1, Vec::new()));
+}
+
+#[test]
+fn twin_metadata_passes_locked() {
+    // A shim cargo observes argv: metadata runs read-only with --locked.
+    let tmp = fixture_root();
+    let root = tmp.path();
+    std::fs::create_dir_all(root.join("bin")).expect("bin dir");
+    write_file(
+        root,
+        "bin/cargo",
+        "#!/bin/sh\necho \"$@\" > \"$(dirname \"$0\")/captured\"\necho '{}'\n",
+    );
+    let shim = root.join("bin/cargo");
+    std::fs::set_permissions(
+        &shim,
+        <std::fs::Permissions as std::os::unix::fs::PermissionsExt>::from_mode(0o755),
+    )
+    .expect("chmod shim");
+    let out = run_cargo_metadata_with(root, &shim);
+    assert_eq!(out, "{}\n");
+    let captured = std::fs::read_to_string(root.join("bin/captured")).expect("captured argv");
+    assert!(
+        captured.split_whitespace().any(|arg| arg == "--locked"),
+        "argv lacks --locked: {captured}"
+    );
 }

@@ -151,3 +151,18 @@ fn canon_stream(tokens: &proc_macro2::TokenStream, out: &mut Vec<String>) {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn error_source_names_io_only() {
+        let io = MoveError::Io {
+            file: "f".to_owned(),
+            error: std::io::Error::new(std::io::ErrorKind::NotFound, "gone"),
+        };
+        assert!(std::error::Error::source(&io).is_some());
+        assert!(std::error::Error::source(&MoveError::Usage("u".to_owned())).is_none());
+    }
+}

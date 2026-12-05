@@ -38,6 +38,8 @@ import re
 import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(ROOT, "scripts", "lib"))
+import splitsources
 LEDGER = os.path.join(ROOT, "scripts", "owner-rule-ledger.json")
 SCHEMA = "p11scope/owner-rule-ledger/v2"
 
@@ -289,13 +291,23 @@ def occurrences(path, text):
             yield (seg_line, trigs, sent, digest)
 
 
+def read_surface_file(path):
+    # src/cli.rs is a fixed singleton: read it through the helper so
+    # file splits cannot move its sentences. Every other surface file
+    # is discovery output (walked, read whole per file), which stays
+    # correct as new files appear.
+    if path == "src/cli.rs":
+        return splitsources.read("src/cli.rs")
+    with open(path, encoding="utf-8") as fh:
+        return fh.read()
+
+
 def scan_surface():
     os.chdir(ROOT)
     files = surface_files()
     occs = []
     for path in files:
-        with open(path, encoding="utf-8") as fh:
-            text = fh.read()
+        text = read_surface_file(path)
         for ln, trigs, sent, digest in occurrences(path, text):
             occs.append({"file": path, "line": ln, "triggers": trigs,
                          "sentence": sent, "sha256": digest})

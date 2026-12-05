@@ -259,6 +259,15 @@ fn is_ident_byte(byte: u8) -> bool {
     byte.is_ascii_alphanumeric() || byte == b'_'
 }
 
+/// Truncate text to `limit` bytes, backing off to a character boundary.
+fn truncate_text(text: &str, limit: usize) -> String {
+    let mut end = limit.min(text.len());
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    text[..end].to_owned()
+}
+
 /// Run a git command, returning stdout or a typed error.
 fn run_git(args: &[&str]) -> Result<String, MoveError> {
     let output = Command::new("git")
@@ -269,10 +278,8 @@ fn run_git(args: &[&str]) -> Result<String, MoveError> {
             message: error.to_string(),
         })?;
     if !output.status.success() {
-        let mut stderr = String::from_utf8_lossy(&output.stderr).into_owned();
-        if stderr.len() > 500 {
-            stderr.truncate(500);
-        }
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        let stderr = truncate_text(&stderr, 500);
         return Err(MoveError::Git {
             command: args.join(" "),
             message: format!("exit {}: {}", output.status, stderr.trim()),
@@ -302,4 +309,55 @@ pub fn exists_at(rev: &str, path: &str) -> Result<bool, MoveError> {
             message: error.to_string(),
         })?;
     Ok(output.status.success())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn path_values_scan_key_forms() {
+        let rows: &[(&str, &[&str])] = &[
+            ("#[path = \"a.rs\"]", &["a.rs"]),
+            ("#[path=\"a.rs\"]", &["a.rs"]),
+            ("#[path  =  \"a.rs\"  ]", &["a.rs"]),
+            ("#[path = \"a b.rs\"]", &["a b.rs"]),
+            ("#[path = 42]", &[]),
+            ("#[path = 'a']", &[]),
+            ("apath = \"x\"", &[]),
+            ("pathx = \"y\"", &[]),
+            ("path = \"v\"", &["v"]),
+            ("ab-path=\"\"", &[""]),
+            ("abcd = \"v\"", &[]),
+            ("#[path = \"a\\\"b\"]", &["a\"b"]),
+            ("#[path = \"a\\", &["a\\"]),
+            ("#[path = \"abc", &["abc"]),
+            ("#[path = \"a\"] #[path = \"b\"]", &["a", "b"]),
+            ("#[cfg_attr(unix, path = \"u.rs\")]", &["u.rs"]),
+            ("path", &[]),
+            ("#[path = \"\"]", &[""]),
+            ("#[Path = \"a\"]", &[]),
+            ("#[paths = \"a\"]", &[]),
+            ("path\t=\t\"v\"", &["v"]),
+            ("ab path   ", &[]),
+            ("path =   ", &[]),
+        ];
+        for (index, (text, expected)) in rows.iter().enumerate() {
+            assert_eq!(
+                path_values_in_line(text),
+                *expected,
+                "row {index}: {text:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn truncate_text_respects_length_and_boundaries() {
+        assert_eq!(truncate_text("", 500), "");
+        assert_eq!(truncate_text("abc", 500), "abc");
+        assert_eq!(truncate_text(&"x".repeat(500), 500), "x".repeat(500));
+        assert_eq!(truncate_text(&"x".repeat(501), 500), "x".repeat(500));
+        let wide = format!("{}éy", "x".repeat(499));
+        assert_eq!(truncate_text(&wide, 500), "x".repeat(499));
+    }
 }

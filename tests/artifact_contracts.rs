@@ -819,6 +819,23 @@ fn contracts_shard_count(ci: &str) -> Result<usize, String> {
     Ok(shards.len())
 }
 
+/// The lint matrix configurations, in axis order: every value must select at
+/// least one gate step, so no leg runs setup-only and passes vacuously.
+fn lint_configs(ci: &str) -> Result<Vec<String>, String> {
+    let configs = matrix_axis(job_block(ci, "lint"), "config")?;
+    if configs.len() < 2 || configs.iter().any(|config| config.is_empty()) || {
+        let mut sorted = configs.clone();
+        sorted.sort();
+        sorted.dedup();
+        sorted.len() != configs.len()
+    } {
+        return Err(format!(
+            "the lint matrix must name at least two distinct configs, got {configs:?}"
+        ));
+    }
+    Ok(configs)
+}
+
 /// N for the Python suite shards, proved complete the same way: the matrix
 /// names exactly the shards 1..=N, so no share of the RUN registry can
 /// silently go unrun.
@@ -30673,8 +30690,8 @@ fn hosted_pipeline_retains_the_job_log() {
     // a log, or a check job added without one, fails here.
     let shards = contracts_shard_count(&ci).unwrap();
     let suite_shards = scripts_suites_shard_count(&ci).unwrap();
+    let configs = lint_configs(&ci).unwrap();
     for job in [
-        "lint",
         "audit",
         "tests",
         "bpf-noninterference",
@@ -30686,6 +30703,10 @@ fn hosted_pipeline_retains_the_job_log() {
             "{job} must keep its job id as its name: archive-log finds its log by that name"
         );
     }
+    assert!(
+        job_block(&ci, "lint").starts_with("    name: lint-${{ matrix.config }}\n"),
+        "each lint leg must be named lint-<config>: archive-log finds its log by that name"
+    );
     assert!(
         job_block(&ci, "contracts").starts_with("    name: contracts-${{ matrix.shard }}\n"),
         "each contracts shard must be named contracts-<shard>: archive-log finds its log by that name"
@@ -30701,6 +30722,8 @@ fn hosted_pipeline_retains_the_job_log() {
             names.extend((1..=shards).map(|shard| format!("contracts-{shard}")));
         } else if job == "scripts-suites" {
             names.extend((1..=suite_shards).map(|shard| format!("scripts-suites-{shard}")));
+        } else if job == "lint" {
+            names.extend(configs.iter().map(|config| format!("lint-{config}")));
         } else {
             names.push(job.to_string());
         }
@@ -30945,6 +30968,119 @@ fn hosted_suite_shards_cover_the_registry() {
     );
 }
 
+/// The lint matrix runs one leg per gate configuration: every axis value
+/// must select at least one gate step (no setup-only leg passes vacuously),
+/// no selector may name a value outside the axis (no orphaned step), and
+/// every gate step must keep its exact command glued to its selector (no
+/// transcription narrowing the pushed gate).
+#[test]
+fn hosted_lint_legs_cover_every_config() {
+    let ci = read(".github/workflows/ci.yml");
+    let lint = job_block(&ci, "lint");
+    let configs = lint_configs(&ci).unwrap();
+    assert!(
+        lint.contains("    strategy:\n      fail-fast: false\n      matrix:\n"),
+        "lint must run every leg to completion (fail-fast: false)"
+    );
+    let mut selected = Vec::new();
+    for line in lint.lines().map(str::trim) {
+        if line.starts_with('#') {
+            continue;
+        }
+        if let Some(config) = line
+            .strip_prefix("if: matrix.config == '")
+            .and_then(|rest| rest.strip_suffix('\''))
+        {
+            selected.push(config.to_string());
+        }
+    }
+    for config in &configs {
+        assert!(
+            selected.contains(config),
+            "lint config {config} selects no gate step: its leg would pass vacuously"
+        );
+    }
+    for config in &selected {
+        assert!(
+            configs.contains(config),
+            "lint selects {config}, outside the matrix axis"
+        );
+    }
+    let cargo = "cargo +\"$(cat .release-rust-version)\"";
+    for (gate, config) in [
+        (
+            "check --locked --offline --workspace --all-targets",
+            "check",
+        ),
+        (
+            "clippy --locked --offline --workspace --all-targets -- -D warnings",
+            "clippy",
+        ),
+        (
+            "clippy --locked --offline -p p11scope --all-targets --features wide-detailed-2112 -- -D warnings",
+            "clippy-wide",
+        ),
+        (
+            "check --locked --offline --workspace --all-targets --target x86_64-unknown-linux-musl",
+            "check-musl",
+        ),
+        (
+            "clippy --locked --offline --workspace --all-targets --target x86_64-unknown-linux-musl -- -D warnings",
+            "clippy-musl",
+        ),
+        (
+            "check --locked --offline --workspace --all-targets --no-default-features --features stub-object-attributes",
+            "check-p0",
+        ),
+        (
+            "check --locked --offline --workspace --all-targets --no-default-features --features stub-object-attributes --target x86_64-unknown-linux-musl",
+            "check-p0-musl",
+        ),
+        ("pipx install ruff==0.16.8", "shell"),
+        ("ruff check scripts/ tests/python/", "shell"),
+    ] {
+        // pipx and ruff run without the cargo prefix.
+        let command = if gate.starts_with("pipx") || gate.starts_with("ruff") {
+            gate.to_string()
+        } else {
+            format!("{cargo} {gate}")
+        };
+        let pair = format!("      - run: {command}\n        if: matrix.config == '{config}'\n");
+        assert!(
+            lint.contains(&pair),
+            "lint leg {config} lacks its exact {gate} step"
+        );
+    }
+    // Block steps select after their last line; the pair keeps the exact
+    // command glued to its selector.
+    for (last, config) in [
+        (
+            r#"if grep -q '^memory allocation of .* bytes failed$' "$RUNNER_TEMP/fmt-check.log"; then exit 1; fi"#,
+            "fmt",
+        ),
+        (
+            r#"grep -q "^test result: ok. 1 passed" "$RUNNER_TEMP/diagnostic-inventory.log""#,
+            "pins",
+        ),
+        (
+            r#"grep -q "^test result: ok. 1 passed" "$RUNNER_TEMP/exec-ticket-p0.log""#,
+            "pins",
+        ),
+        (
+            r#"grep -q "^test result: ok. 4 passed" "$RUNNER_TEMP/p0-shape.log""#,
+            "pins",
+        ),
+        (r#"exit "$feature_regression_status""#, "regressions"),
+        ("done", "shell"),
+    ] {
+        let pair = format!("          {last}\n        if: matrix.config == '{config}'\n");
+        assert!(
+            lint.contains(&pair),
+            "lint leg {config} lacks its exact step ending in {last:?}"
+        );
+    }
+}
+
 /// Every `actions/cache` step (including its `restore`/`save` halves) of a
 /// block, as (step id or "", paths, key, whether it has restore-keys).
 fn cache_steps(block: &str) -> Vec<(String, Vec<String>, String, bool)> {
@@ -31152,6 +31288,8 @@ fn hosted_pipeline_runs_one_full_matrix_per_commit() {
             assert!(block.starts_with(&format!(
                 "    name: scripts-suites-${{{{ matrix.shard }}}}\n{gate}"
             )));
+        } else if job == "lint" {
+            assert!(block.starts_with(&format!("    name: lint-${{{{ matrix.config }}}}\n{gate}")));
         } else if job == "bpf-noninterference" {
             assert_hosted_bpf_noninterference(&ci).unwrap();
         } else {
@@ -31177,8 +31315,9 @@ fn hosted_pipeline_runs_one_full_matrix_per_commit() {
         // Only earlier push or dispatch runs of this workflow on this commit.
         "/runs?head_sha=$GITHUB_SHA&per_page=100",
         "select(.id < $GITHUB_RUN_ID and (.event == \\\"push\\\" or .event == \\\"workflow_dispatch\\\"))",
-        // A covering run ran the matrix itself.
-        "select((.name == \"lint\" or .name == \"coverage-report\" or .name == \"bpf-noninterference\") and .conclusion == \"success\")",
+        // A covering run ran the matrix itself. The lint legs share no one
+        // name, so the whole scripts job is the checks-phase sentinel.
+        "select((.name == \"scripts\" or .name == \"coverage-report\" or .name == \"bpf-noninterference\") and .conclusion == \"success\")",
         "unique_by(.name) | length",
         "if [ \"$ran\" = 3 ]; then",
         // An unfinished earlier run is waited for, never trusted.

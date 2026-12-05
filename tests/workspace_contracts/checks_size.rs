@@ -252,14 +252,14 @@ pub(super) fn check_size_tree(root: &Path) -> (usize, Vec<SizeViolation>) {
                 lines: *lines,
             });
         }
-        if let Some(max) = b0 {
-            if lines > max {
-                violations.push(SizeViolation::Grown {
-                    path: rel.clone(),
-                    lines: *lines,
-                    max: *max,
-                });
-            }
+        if let Some(max) = b0
+            && lines > max
+        {
+            violations.push(SizeViolation::Grown {
+                path: rel.clone(),
+                lines: *lines,
+                max: *max,
+            });
         }
     }
     for path in &exceptions {
@@ -272,42 +272,40 @@ pub(super) fn check_size_tree(root: &Path) -> (usize, Vec<SizeViolation>) {
             violations.push(SizeViolation::Stale { path: path.clone() });
         }
     }
-    if let Some(committed_text) = committed_text(root, "architecture/size-ratchet.toml") {
-        if let Ok(committed_doc) = committed_text.parse::<toml::Table>() {
-            let mut committed = BTreeMap::new();
-            if committed_doc.get("schema").and_then(|value| value.as_str())
-                == Some("p11scope-size-ratchet/1")
-            {
-                for block in parse_toml_doc(&committed_text, "HEAD:architecture/size-ratchet.toml")
-                {
-                    if block.table != "file" {
-                        continue;
-                    }
-                    if let (Some(path), Some(max_text)) =
-                        (block.fields.get("path"), block.fields.get("max_lines"))
-                    {
-                        if let Ok(max) = max_text.parse::<usize>() {
-                            committed.insert(path.clone(), max);
-                        }
-                    }
+    if let Some(committed_text) = committed_text(root, "architecture/size-ratchet.toml")
+        && let Ok(committed_doc) = committed_text.parse::<toml::Table>()
+    {
+        let mut committed = BTreeMap::new();
+        if committed_doc.get("schema").and_then(|value| value.as_str())
+            == Some("p11scope-size-ratchet/1")
+        {
+            for block in parse_toml_doc(&committed_text, "HEAD:architecture/size-ratchet.toml") {
+                if block.table != "file" {
+                    continue;
                 }
-                for (path, max) in &b0_rows_map {
-                    match committed.get(path) {
-                        Some(committed_max) if max > committed_max => {
-                            violations.push(SizeViolation::Raised {
-                                path: path.clone(),
-                                max: *max,
-                                committed: *committed_max,
-                            });
-                        }
-                        None if *max > SIZE_TARGET => {
-                            violations.push(SizeViolation::OverRecorded {
-                                path: path.clone(),
-                                max: *max,
-                            });
-                        }
-                        _ => {}
+                if let (Some(path), Some(max_text)) =
+                    (block.fields.get("path"), block.fields.get("max_lines"))
+                    && let Ok(max) = max_text.parse::<usize>()
+                {
+                    committed.insert(path.clone(), max);
+                }
+            }
+            for (path, max) in &b0_rows_map {
+                match committed.get(path) {
+                    Some(committed_max) if max > committed_max => {
+                        violations.push(SizeViolation::Raised {
+                            path: path.clone(),
+                            max: *max,
+                            committed: *committed_max,
+                        });
                     }
+                    None if *max > SIZE_TARGET => {
+                        violations.push(SizeViolation::OverRecorded {
+                            path: path.clone(),
+                            max: *max,
+                        });
+                    }
+                    _ => {}
                 }
             }
         }

@@ -278,7 +278,8 @@
       "reason": "on a busy host a burst of short-lived processes during a --system capture reads PARTIAL with exact counts (pre-existing: v0.7.1 behaves the same)",
       "last_green_sha": "b563d4eb3460fe60f7f71773b7c49db558eb51cb",
       "hosts": [
-        "github"
+        "github",
+        "vng"
       ],
       "since": "v0.7.1",
       "evidence": "spark-v072-ci-red-latency.report.md"
@@ -301,7 +302,8 @@
       "reason": "on a busy host a burst of short-lived processes during a --system capture reads PARTIAL with exact counts (pre-existing: v0.7.1 behaves the same)",
       "last_green_sha": "b563d4eb3460fe60f7f71773b7c49db558eb51cb",
       "hosts": [
-        "github"
+        "github",
+        "vng"
       ],
       "since": "v0.7.1",
       "evidence": "spark-v072-ci-red-latency.report.md"
@@ -324,7 +326,8 @@
       "reason": "on a busy host a burst of short-lived processes during a --system capture reads PARTIAL with exact counts (pre-existing: v0.7.1 behaves the same)",
       "last_green_sha": "58d94601d08ecff8f8b1031fcc609a539e2e98b6",
       "hosts": [
-        "github"
+        "github",
+        "vng"
       ],
       "since": "v0.7.1",
       "evidence": "spark-v072-ci-red-latency.report.md"
@@ -347,7 +350,8 @@
       "reason": "on a busy host a burst of short-lived processes during a --system capture reads PARTIAL with exact counts (pre-existing: v0.7.1 behaves the same)",
       "last_green_sha": "b563d4eb3460fe60f7f71773b7c49db558eb51cb",
       "hosts": [
-        "github"
+        "github",
+        "vng"
       ],
       "since": "v0.7.1",
       "evidence": "spark-v072-ci-red-latency.report.md"

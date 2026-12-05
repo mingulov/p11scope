@@ -46,8 +46,7 @@ fn twin_read_run() {
 
 #[test]
 fn twin_read_semantic_capture() {
-    let old =
-        std::fs::read_to_string("src/semantic_capture.rs").expect("read semantic_capture.rs");
+    let old = std::fs::read_to_string("src/semantic_capture.rs").expect("read semantic_capture.rs");
     let new = split_sources::read("src/semantic_capture.rs");
     assert_eq!(new, old);
 }
@@ -77,8 +76,7 @@ fn twin_read_coordinator_semantics() {
 
 #[test]
 fn twin_read_pause() {
-    let old =
-        std::fs::read_to_string("src/discovery/pause.rs").expect("read pause.rs");
+    let old = std::fs::read_to_string("src/discovery/pause.rs").expect("read pause.rs");
     let new = split_sources::read("src/discovery/pause.rs");
     assert_eq!(new, old);
 }
@@ -106,16 +104,14 @@ fn twin_read_output() {
 
 #[test]
 fn twin_read_journal() {
-    let old =
-        std::fs::read_to_string("src/semantics_objects/journal.rs").expect("read journal.rs");
+    let old = std::fs::read_to_string("src/semantics_objects/journal.rs").expect("read journal.rs");
     let new = split_sources::read("src/semantics_objects/journal.rs");
     assert_eq!(new, old);
 }
 
 #[test]
 fn twin_production_engine() {
-    let source =
-        std::fs::read_to_string("src/discovery/engine.rs").expect("read engine.rs");
+    let source = std::fs::read_to_string("src/discovery/engine.rs").expect("read engine.rs");
     let old = source
         .split_once("pub(crate) mod tests")
         .expect("engine.rs must have a test module")

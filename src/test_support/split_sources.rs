@@ -1,13 +1,16 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
-//! Test-only split-aware source reader (v0.7.3 wave 1, step 1.1a, fix 1).
+//! Test-only split-aware source reader (v0.7.3 readers-r1).
 //!
-//! `read` concatenates a file with its split children from
-//! `architecture/split-index.tsv`. `production` does the same but excludes
-//! tests-out children (determined structurally from the root's `#[cfg(test)]`
-//! module declarations via `syn`, never by filename) and strips test-module
+//! Children are derived from the files, never from an index: every split
+//! child carries a header line naming its parent root, and `read` returns
+//! a file plus every file whose header chain leads to it, in path order.
+//! `production` does the same but excludes tests-out children (determined
+//! structurally from each direct parent's `#[cfg(test)]` module
+//! declarations via `syn`, never by filename) and strips test-module
 //! heads per file. `item_body` locates one item by path with `syn` and
 //! returns exactly its source span (attributes through closing delimiter).
+//! `is_child` reports whether a file carries a parent header.
 //!
 //! Item paths: `"Name"` (free item of any supported kind), `"kind Name"`
 //! with `kind` in `fn struct enum mod const static type trait union`,
@@ -20,16 +23,26 @@
 //!
 //! The source root is `P11SCOPE_SOURCE_ROOT` when set, else
 //! `env!("CARGO_MANIFEST_DIR")`. A missing file panics with its path; an
-//! unparseable file, malformed index line, ambiguous `cfg` on a module,
-//! indexed child with no root declaration, or unavailable span locations
-//! all panic naming the file. No new main dependencies; `syn` and
-//! `proc-macro2/span-locations` are dev-dependencies (test-only code).
+//! unparseable file, conflicting or empty parent headers, ambiguous `cfg`
+//! on a module, a claimed child with no declaration in its direct
+//! parent, or unavailable span locations all panic naming the file. No
+//! new main dependencies; `syn` and `proc-macro2/span-locations` are
+//! dev-dependencies (test-only code).
 //!
-//! Integration tests include this file via `#[path]` and use a subset of
-//! its functions; unused ones must not warn.
+//! Header scans read a 4 KiB prefix of each `.rs` file under the root's
+//! directory (recursive, symlink-safe: symlinks are never followed).
+//! Documentation in `.rs` files must never contain a literal parent
+//! header line, or the documented file would claim a parent; spell the
+//! form without the doc-marker prefix when describing it. Header validity
+//! (form, existing parent, declaration) is enforced by movecheck at split
+//! time; the twins below catch any drift on the covered targets.
+//!
+//! Library unit tests use this module through `test_support` (gated by
+//! `#[cfg(test)]`); integration tests include this file via `#[path]` and
+//! use a subset of its functions; unused ones must not warn.
 #![allow(dead_code)]
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::{Mutex, OnceLock};
 use syn::spanned::Spanned as _;
@@ -46,7 +59,7 @@ const PUB_MOD_TESTS_MARKER: &str = "pub(crate) mod tests";
 /// other's entries.
 struct Cache {
     files: HashMap<(String, String), &'static str>,
-    indexes: HashMap<String, HashMap<String, Vec<String>>>,
+    scans: HashMap<(String, String), Vec<(String, String)>>,
     reads: HashMap<(String, String), &'static str>,
     prods: HashMap<(String, String), &'static str>,
 }
@@ -56,7 +69,7 @@ fn cache() -> &'static Mutex<Cache> {
     CACHE.get_or_init(|| {
         Mutex::new(Cache {
             files: HashMap::new(),
-            indexes: HashMap::new(),
+            scans: HashMap::new(),
             reads: HashMap::new(),
             prods: HashMap::new(),
         })
@@ -75,56 +88,172 @@ fn root_key() -> String {
     source_root().to_string_lossy().into_owned()
 }
 
-/// Parse `architecture/split-index.tsv` for the current root: one
-/// `source<TAB>child` pair per line. A malformed non-empty non-comment
-/// line panics (fail closed) instead of silently dropping a child.
-fn split_index() -> HashMap<String, Vec<String>> {
+/// The parent a file header claims: the value of the first doc line
+/// that names a parent, among the first ten lines. A second line naming
+/// a different parent, or an empty parent, panics (fail closed) instead
+/// of silently attaching the file to the wrong root.
+fn parse_split_parent(rel: &str, head: &str) -> Option<String> {
+    let mut found = None;
+    for line in head.lines().take(10) {
+        let trimmed = line.trim();
+        let Some(rest) = trimmed.strip_prefix("//!") else {
+            continue;
+        };
+        let Some(parent) = rest.trim().strip_prefix("split-from:") else {
+            continue;
+        };
+        let parent = parent.trim().to_string();
+        if parent.is_empty() {
+            panic!("split_sources: {rel}: empty split-from parent");
+        }
+        match &found {
+            None => found = Some(parent),
+            Some(previous) if *previous == parent => {}
+            Some(previous) => panic!(
+                "split_sources: {rel}: conflicting split-from parents {previous:?} and {parent:?}"
+            ),
+        }
+    }
+    found
+}
+
+/// The parent claimed by one file's header, if any. Reads only a 4 KiB
+/// prefix (headers live at the top); a partial trailing line cut by the
+/// cap is dropped so it can never parse half a parent.
+fn header_parent_at(root: &std::path::Path, rel: &str) -> Option<String> {
+    use std::io::Read as _;
+    const CAP: usize = 4096;
+    let file = std::fs::File::open(root.join(rel))
+        .unwrap_or_else(|error| panic!("split_sources: cannot open {rel}: {error}"));
+    let mut head = Vec::new();
+    file.take(CAP as u64)
+        .read_to_end(&mut head)
+        .unwrap_or_else(|error| panic!("split_sources: cannot read {rel}: {error}"));
+    let mut text = String::from_utf8_lossy(&head).into_owned();
+    if head.len() == CAP && !text.ends_with('\n') {
+        match text.rfind('\n') {
+            Some(pos) => text.truncate(pos + 1),
+            None => text.clear(),
+        }
+    }
+    parse_split_parent(rel, &text)
+}
+
+/// Every `(file, parent)` pair claimed under `dir` (recursive, sorted
+/// for stable output). Only regular `.rs` files are inspected;
+/// symlinked directories are never descended into, so a link cycle
+/// cannot hang the scan, and `target/` and `.git/` are skipped (build
+/// output and version control never hold split sources). A missing
+/// directory scans empty (the later file read fails naming the path);
+/// an existing but unreadable directory panics instead of silently
+/// dropping children.
+fn scan_dir_at(root: &std::path::Path, dir: &str) -> Vec<(String, String)> {
+    let mut out = Vec::new();
+    let mut stack = vec![dir.to_string()];
+    while let Some(current) = stack.pop() {
+        let full = root.join(&current);
+        let entries = match std::fs::read_dir(&full) {
+            Ok(entries) => entries,
+            Err(error) => {
+                if full.exists() {
+                    panic!("split_sources: cannot scan {current}: {error}");
+                }
+                continue;
+            }
+        };
+        let mut entries: Vec<_> = entries
+            .map(|entry| entry.expect("split_sources: scan entry"))
+            .collect();
+        entries.sort_by(|a, b| a.file_name().cmp(&b.file_name()));
+        for entry in entries {
+            let kind = entry.file_type().expect("split_sources: scan file type");
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if kind.is_dir() && (name == "target" || name == ".git") {
+                continue;
+            }
+            let rel = if current.is_empty() {
+                name
+            } else {
+                format!("{current}/{name}")
+            };
+            if kind.is_dir() {
+                stack.push(rel);
+            } else if kind.is_file() && rel.ends_with(".rs") {
+                if let Some(parent) = header_parent_at(root, &rel) {
+                    out.push((rel, parent));
+                }
+            }
+        }
+    }
+    out.sort();
+    out
+}
+
+/// Cached scan of one directory for the current root.
+fn scan_cached(dir: &str) -> Vec<(String, String)> {
     let root = root_key();
     {
         let cached = cache().lock().expect("split_sources cache lock");
-        if let Some(index) = cached.indexes.get(&root) {
-            return index.clone();
+        if let Some(pairs) = cached.scans.get(&(root.clone(), dir.to_string())) {
+            return pairs.clone();
         }
     }
-    let path = source_root().join("architecture/split-index.tsv");
-    let Ok(text) = std::fs::read_to_string(&path) else {
-        let map = HashMap::new();
-        cache()
-            .lock()
-            .expect("split_sources cache lock")
-            .indexes
-            .insert(root, map.clone());
-        return map;
-    };
-    let map = parse_index_text(&text);
+    let pairs = scan_dir_at(&source_root(), dir);
     cache()
         .lock()
         .expect("split_sources cache lock")
-        .indexes
-        .insert(root, map.clone());
+        .scans
+        .insert((root, dir.to_string()), pairs.clone());
+    pairs
+}
+
+/// The directory whose headers decide the children of `path`.
+fn scan_dir_of(path: &str) -> &str {
+    match path.rfind('/') {
+        Some(at) => &path[..at],
+        None => "",
+    }
+}
+
+/// Parent to sorted children from scan pairs.
+fn children_map(pairs: &[(String, String)]) -> HashMap<String, Vec<String>> {
+    let mut map: HashMap<String, Vec<String>> = HashMap::new();
+    for (file, parent) in pairs {
+        map.entry(parent.clone()).or_default().push(file.clone());
+    }
+    for children in map.values_mut() {
+        children.sort();
+    }
     map
 }
 
-/// Parse split-index TSV text (pure core shared by cached and test paths).
-/// Malformed non-empty non-comment lines panic with line numbers.
-fn parse_index_text(text: &str) -> HashMap<String, Vec<String>> {
-    let mut map: HashMap<String, Vec<String>> = HashMap::new();
-    for (number, line) in text.lines().enumerate() {
-        let trimmed = line.trim();
-        if trimmed.is_empty() || trimmed.starts_with('#') {
-            continue;
+/// The files of `path`: `path` itself plus every file whose header chain
+/// leads to it, path first and the rest in path order. Returns the file
+/// list with each descendant's direct parent. Cycle-safe: every file is
+/// visited once, so a header cycle terminates (and then fails the
+/// declaration check of whoever reads through it).
+fn descendants_of(
+    path: &str,
+    pairs: &[(String, String)],
+) -> (Vec<String>, HashMap<String, String>) {
+    let map = children_map(pairs);
+    let mut parent_of = HashMap::new();
+    let mut seen = HashSet::from([path.to_string()]);
+    let mut stack = vec![path.to_string()];
+    while let Some(current) = stack.pop() {
+        if let Some(children) = map.get(&current) {
+            for child in children {
+                if seen.insert(child.clone()) {
+                    parent_of.insert(child.clone(), current.clone());
+                    stack.push(child.clone());
+                }
+            }
         }
-        let Some((source, child)) = trimmed.split_once('\t') else {
-            panic!(
-                "split_sources: malformed architecture/split-index.tsv line {}: {trimmed:?}",
-                number + 1
-            );
-        };
-        map.entry(source.to_string())
-            .or_default()
-            .push(child.to_string());
     }
-    map
+    let mut files: Vec<String> = parent_of.keys().cloned().collect();
+    files.sort();
+    files.insert(0, path.to_string());
+    (files, parent_of)
 }
 
 /// Read one file (no children), cached per root. Panics with its path.
@@ -148,15 +277,51 @@ fn file_text(rel: &str) -> &'static str {
     leaked
 }
 
-/// Run `f` on the parsed AST of one file, parsed fresh per call.
-/// (`syn::File` is not `Sync`, so ASTs are deliberately not cached in the
-/// process-wide lock; file bytes and final spans are.) An unparseable file
-/// panics naming the file and the `syn` error.
-fn with_ast<T>(rel: &str, f: impl FnOnce(&syn::File) -> T) -> T {
-    let text = file_text(rel);
+/// Matches of `parsed` in one file's text: `(line, from, upto)` per
+/// hit. The AST is parsed fresh per call (`syn::File` is not `Sync`, so
+/// ASTs are deliberately never cached; file bytes are). An unparseable
+/// file panics naming the file and the `syn` error.
+fn item_matches_in(rel: &str, text: &str, parsed: &ItemPath) -> Vec<(usize, usize, usize)> {
     let ast = syn::parse_file(text)
         .unwrap_or_else(|error| panic!("split_sources: cannot parse {rel}: {error}"));
-    f(&ast)
+    let starts = line_starts(text);
+    matches_in_file(rel, &ast, text, &starts, parsed)
+}
+
+/// The single match of `parsed` across explicitly loaded files: each
+/// `(file, text)` pair contributes its hits, and the winner's file and
+/// byte range are returned. Zero or several matches panic naming path,
+/// item and match locations. Shared by the cached `item_body` and the
+/// explicit-root test core.
+fn one_item_span(
+    files: &[(&str, &str)],
+    path: &str,
+    item: &str,
+    parsed: &ItemPath,
+) -> (String, usize, usize) {
+    let mut hits: Vec<(String, usize, usize, usize)> = Vec::new();
+    for (file, text) in files {
+        for (line, from, upto) in item_matches_in(file, text, parsed) {
+            hits.push(((*file).to_string(), line, from, upto));
+        }
+    }
+    if hits.len() != 1 {
+        let locations: Vec<String> = hits
+            .iter()
+            .map(|(file, line, _, _)| format!("{file}:{line}"))
+            .collect();
+        panic!(
+            "split_sources: item_body({path:?}, {item:?}) matched {} times ({}), want exactly once",
+            hits.len(),
+            if locations.is_empty() {
+                "none".to_string()
+            } else {
+                locations.join(", ")
+            }
+        );
+    }
+    let (file, _, from, upto) = hits.into_iter().next().expect("checked above");
+    (file, from, upto)
 }
 
 /// Byte offsets at which each line starts (line 1 starts at 0).
@@ -417,40 +582,25 @@ fn matches_in_file(
 }
 
 /// Locate one item by path and return exactly its source span (attributes
-/// through closing delimiter). Searches the root plus all direct split
-/// children. Zero or several matches panic naming path, item and match
-/// locations. Uses, `extern crate`, macro definitions, trait declarations
-/// and associated consts/types never match (fail closed as zero).
+/// through closing delimiter). Searches the root plus every file whose
+/// header chain leads to it. Zero or several matches panic naming path,
+/// item and match locations. Uses, `extern crate`, macro definitions,
+/// trait declarations and associated consts/types never match (fail
+/// closed as zero).
 pub(crate) fn item_body(path: &str, item: &str) -> &'static str {
     let parsed = parse_item_path(item);
-    let mut hits: Vec<(String, usize, usize, usize)> = Vec::new();
-    for file in files_for(path) {
-        let text = file_text(&file);
-        let starts = line_starts(text);
-        let found = with_ast(&file, |ast| {
-            matches_in_file(&file, ast, text, &starts, &parsed)
-        });
-        for (line, from, upto) in found {
-            hits.push((file.clone(), line, from, upto));
-        }
-    }
-    if hits.len() != 1 {
-        let locations: Vec<String> = hits
-            .iter()
-            .map(|(file, line, _, _)| format!("{file}:{line}"))
-            .collect();
-        panic!(
-            "split_sources: item_body({path:?}, {item:?}) matched {} times ({}), want exactly once",
-            hits.len(),
-            if locations.is_empty() {
-                "none".to_string()
-            } else {
-                locations.join(", ")
-            }
-        );
-    }
-    let (file, _, from, upto) = &hits[0];
-    &file_text(file)[*from..*upto]
+    let files = files_for(path);
+    let loaded: Vec<(&str, &str)> = files
+        .iter()
+        .map(|file| (file.as_str(), file_text(file)))
+        .collect();
+    let (file, from, upto) = one_item_span(&loaded, path, item, &parsed);
+    &file_text(&file)[from..upto]
+}
+
+/// True when `path` is a split child: its header names a parent.
+pub(crate) fn is_child(path: &str) -> bool {
+    header_parent_at(&source_root(), path).is_some()
 }
 
 /// Join `dir` and a relative `rel` path, normalizing `.` and `..`.
@@ -551,7 +701,10 @@ fn mod_is_test(root: &str, name: &str, attrs: &[syn::Attribute]) -> bool {
 /// is a test child: resolved path -> is_test. Inline modules are not
 /// children. Conflicting declarations of one path panic.
 fn child_mod_map(root: &str) -> HashMap<String, bool> {
-    with_ast(root, |ast| child_map_from_ast(root, ast))
+    let text = file_text(root);
+    let ast = syn::parse_file(text)
+        .unwrap_or_else(|error| panic!("split_sources: cannot parse {root}: {error}"));
+    child_map_from_ast(root, &ast)
 }
 
 /// Pure core of `child_mod_map`: classify declarations in a given AST.
@@ -593,11 +746,7 @@ fn child_map_from_ast(root: &str, ast: &syn::File) -> HashMap<String, bool> {
 }
 
 fn files_for(path: &str) -> Vec<String> {
-    let mut files = vec![path.to_string()];
-    if let Some(children) = split_index().get(path) {
-        files.extend(children.iter().cloned());
-    }
-    files
+    descendants_of(path, &scan_cached(scan_dir_of(path))).0
 }
 
 fn join_texts(texts: &[String]) -> String {
@@ -743,11 +892,12 @@ pub(crate) fn read(path: &str) -> &'static str {
 
 /// Read `path` plus its production children, without test modules.
 ///
-/// Tests-out children (resolved structurally from the root's `#[cfg(test)]`
-/// module declarations) are excluded entirely; every other indexed child
-/// must be declared as a production module or the call panics. Each kept
-/// file contributes its head before the test-module marker with
-/// file-backed test declarations stripped.
+/// A descendant is excluded when any link of its header chain is declared
+/// `#[cfg(test)]` by its direct parent (resolved structurally via `syn`,
+/// never by filename); every other claimed child must be declared as a
+/// production module or the call panics. Each kept file contributes its
+/// head before the test-module marker with file-backed test declarations
+/// stripped.
 pub(crate) fn production(path: &str) -> &'static str {
     let root = root_key();
     let key = (root, path.to_string());
@@ -757,18 +907,33 @@ pub(crate) fn production(path: &str) -> &'static str {
             return text;
         }
     }
-    let children = split_index().get(path).cloned().unwrap_or_default();
+    let (files, parent_of) = descendants_of(path, &scan_cached(scan_dir_of(path)));
+    let mut modmaps: HashMap<String, HashMap<String, bool>> = HashMap::new();
     let mut texts = vec![production_of_one(path, file_text(path))];
-    if !children.is_empty() {
-        let declared = child_mod_map(path);
-        for file in children {
-            match declared.get(&file) {
-                Some(true) => {}
-                Some(false) => texts.push(production_of_one(&file, file_text(&file))),
+    for file in files.iter().skip(1) {
+        let mut excluded = false;
+        let mut cursor = file.as_str();
+        while cursor != path {
+            let parent = parent_of
+                .get(cursor)
+                .expect("split_sources: broken split-from chain");
+            let declared = modmaps
+                .entry(parent.clone())
+                .or_insert_with(|| child_mod_map(parent));
+            match declared.get(cursor) {
+                Some(true) => {
+                    excluded = true;
+                    break;
+                }
+                Some(false) => {}
                 None => panic!(
-                    "split_sources: {path}: indexed child {file} has no module declaration in the root"
+                    "split_sources: {path}: header child {cursor} has no module declaration in {parent}"
                 ),
             }
+            cursor = parent;
+        }
+        if !excluded {
+            texts.push(production_of_one(file, file_text(file)));
         }
     }
     let joined = join_texts(&texts);
@@ -788,57 +953,52 @@ mod tests {
     /// Test-only explicit-root mirrors of the public helpers. They take
     /// the source root as a parameter and keep no global state, so
     /// fake-root tests never touch `P11SCOPE_SOURCE_ROOT` and run fully
-    /// parallel-safe. They share all pure cores (`matches_in_file`,
-    /// `child_map_from_ast`, `parse_index_text`, `production_of_one`)
-    /// with the cached public wrappers.
+    /// parallel-safe. They share all pure cores (`descendants_of`,
+    /// `scan_dir_at`, `one_item_span`, `child_map_from_ast`,
+    /// `production_of_one`) with the cached public wrappers.
     fn read_file_at(root: &std::path::Path, rel: &str) -> String {
         std::fs::read_to_string(root.join(rel))
             .unwrap_or_else(|error| panic!("split_sources: missing file {rel}: {error}"))
     }
 
-    fn index_at(root: &std::path::Path) -> HashMap<String, Vec<String>> {
-        match std::fs::read_to_string(root.join("architecture/split-index.tsv")) {
-            Ok(text) => parse_index_text(&text),
-            Err(_) => HashMap::new(),
-        }
-    }
-
-    fn parse_at(root: &std::path::Path, rel: &str) -> (String, syn::File) {
-        let text = read_file_at(root, rel);
-        let ast = syn::parse_file(&text)
-            .unwrap_or_else(|error| panic!("split_sources: cannot parse {rel}: {error}"));
-        (text, ast)
-    }
-
     fn read_at(root: &std::path::Path, path: &str) -> String {
-        let mut files = vec![path.to_string()];
-        if let Some(children) = index_at(root).get(path) {
-            files.extend(children.iter().cloned());
-        }
+        let (files, _) = descendants_of(path, &scan_dir_at(root, scan_dir_of(path)));
         let texts: Vec<String> = files.iter().map(|file| read_file_at(root, file)).collect();
         join_texts(&texts)
     }
 
     fn production_at(root: &std::path::Path, path: &str) -> String {
-        let (root_text, root_ast) = parse_at(root, path);
-        let _ = root_text;
-        let declared = child_map_from_ast(path, &root_ast);
-        let mut files = vec![path.to_string()];
-        if let Some(children) = index_at(root).get(path) {
-            files.extend(children.iter().cloned());
-        }
-        let mut texts = Vec::new();
-        for file in files {
-            if file == path {
-                texts.push(production_of_one(&file, &read_file_at(root, &file)));
-                continue;
+        let (files, parent_of) = descendants_of(path, &scan_dir_at(root, scan_dir_of(path)));
+        let mut modmaps: HashMap<String, HashMap<String, bool>> = HashMap::new();
+        let mut texts = vec![production_of_one(path, &read_file_at(root, path))];
+        for file in files.iter().skip(1) {
+            let mut excluded = false;
+            let mut cursor = file.as_str();
+            while cursor != path {
+                let parent = parent_of
+                    .get(cursor)
+                    .expect("split_sources: broken split-from chain");
+                let declared = modmaps.entry(parent.clone()).or_insert_with(|| {
+                    let text = read_file_at(root, parent);
+                    let ast = syn::parse_file(&text).unwrap_or_else(|error| {
+                        panic!("split_sources: cannot parse {parent}: {error}")
+                    });
+                    child_map_from_ast(parent, &ast)
+                });
+                match declared.get(cursor) {
+                    Some(true) => {
+                        excluded = true;
+                        break;
+                    }
+                    Some(false) => {}
+                    None => panic!(
+                        "split_sources: {path}: header child {cursor} has no module declaration in {parent}"
+                    ),
+                }
+                cursor = parent;
             }
-            match declared.get(&file) {
-                Some(true) => {}
-                Some(false) => texts.push(production_of_one(&file, &read_file_at(root, &file))),
-                None => panic!(
-                    "split_sources: {path}: indexed child {file} has no module declaration in the root"
-                ),
+            if !excluded {
+                texts.push(production_of_one(file, &read_file_at(root, file)));
             }
         }
         join_texts(&texts)
@@ -846,37 +1006,22 @@ mod tests {
 
     fn item_body_at(root: &std::path::Path, path: &str, item: &str) -> String {
         let parsed = parse_item_path(item);
-        let mut files = vec![path.to_string()];
-        if let Some(children) = index_at(root).get(path) {
-            files.extend(children.iter().cloned());
-        }
-        let mut hits: Vec<(String, usize, usize, usize)> = Vec::new();
-        let mut bodies: HashMap<String, String> = HashMap::new();
-        for file in &files {
-            let (text, ast) = parse_at(root, file);
-            let starts = line_starts(&text);
-            for (line, from, upto) in matches_in_file(file, &ast, &text, &starts, &parsed) {
-                hits.push((file.clone(), line, from, upto));
-            }
-            bodies.insert(file.clone(), text);
-        }
-        if hits.len() != 1 {
-            let locations: Vec<String> = hits
-                .iter()
-                .map(|(file, line, _, _)| format!("{file}:{line}"))
-                .collect();
-            panic!(
-                "split_sources: item_body({path:?}, {item:?}) matched {} times ({}), want exactly once",
-                hits.len(),
-                if locations.is_empty() {
-                    "none".to_string()
-                } else {
-                    locations.join(", ")
-                }
-            );
-        }
-        let (file, _, from, upto) = &hits[0];
-        bodies[file][*from..*upto].to_string()
+        let (files, _) = descendants_of(path, &scan_dir_at(root, scan_dir_of(path)));
+        let loaded: Vec<(String, String)> = files
+            .iter()
+            .map(|file| (file.clone(), read_file_at(root, file)))
+            .collect();
+        let borrowed: Vec<(&str, &str)> = loaded
+            .iter()
+            .map(|pair| (pair.0.as_str(), pair.1.as_str()))
+            .collect();
+        let (file, from, upto) = one_item_span(&borrowed, path, item, &parsed);
+        loaded
+            .iter()
+            .find(|pair| pair.0 == file)
+            .expect("winner loaded")
+            .1[from..upto]
+            .to_string()
     }
 
     fn write(dir: &tempfile::TempDir, rel: &str, text: &str) {
@@ -885,6 +1030,13 @@ mod tests {
             std::fs::create_dir_all(parent).expect("fake dirs");
         }
         std::fs::write(&path, text).expect("fake file");
+    }
+
+    /// A split child fixture: realistic three-line header naming `parent`.
+    fn child(parent: &str, body: &str) -> String {
+        format!(
+            "//! SPDX-License-Identifier: GPL-3.0-or-later\n//! SPDX-FileCopyrightText: test\n//! split-from: {parent}\n{body}"
+        )
     }
 
     #[test]
@@ -1027,12 +1179,10 @@ mod tests {
         write(
             &dir,
             "src/foo/part.rs",
-            "struct Foo;\n\nimpl Foo {\n    fn moved_target(&self) -> u8 {\n        7\n    }\n}\n",
-        );
-        write(
-            &dir,
-            "architecture/split-index.tsv",
-            "src/foo.rs\tsrc/foo/part.rs\n",
+            &child(
+                "src/foo.rs",
+                "struct Foo;\n\nimpl Foo {\n    fn moved_target(&self) -> u8 {\n        7\n    }\n}\n",
+            ),
         );
         let span = item_body_at(dir.path(), "src/foo.rs", "Foo::moved_target");
         assert_eq!(span, "fn moved_target(&self) -> u8 {\n        7\n    }");
@@ -1051,13 +1201,8 @@ mod tests {
     fn item_body_several_matches_panics() {
         let dir = tempfile::tempdir().expect("fake root");
         write(&dir, "src/foo.rs", "mod a;\nmod b;\n");
-        write(&dir, "src/foo/a.rs", "fn dup() {}\n");
-        write(&dir, "src/foo/b.rs", "fn dup() {}\n");
-        write(
-            &dir,
-            "architecture/split-index.tsv",
-            "src/foo.rs\tsrc/foo/a.rs\nsrc/foo.rs\tsrc/foo/b.rs\n",
-        );
+        write(&dir, "src/foo/a.rs", &child("src/foo.rs", "fn dup() {}\n"));
+        write(&dir, "src/foo/b.rs", &child("src/foo.rs", "fn dup() {}\n"));
         let _ = item_body_at(dir.path(), "src/foo.rs", "dup");
     }
 
@@ -1072,17 +1217,15 @@ mod tests {
         write(
             &dir,
             "src/foo/production_part.rs",
-            "fn production_two() {}\n",
+            &child("src/foo.rs", "fn production_two() {}\n"),
         );
         write(
             &dir,
             "src/foo/tests.rs",
-            "use super::*;\n\n#[test]\nfn test_only() {}\n",
-        );
-        write(
-            &dir,
-            "architecture/split-index.tsv",
-            "src/foo.rs\tsrc/foo/production_part.rs\nsrc/foo.rs\tsrc/foo/tests.rs\n",
+            &child(
+                "src/foo.rs",
+                "use super::*;\n\n#[test]\nfn test_only() {}\n",
+            ),
         );
         let prod = production_at(dir.path(), "src/foo.rs");
         assert!(prod.contains("fn production_one() {}"), "{prod:?}");
@@ -1098,11 +1241,10 @@ mod tests {
     fn production_undeclared_child_panics() {
         let dir = tempfile::tempdir().expect("fake root");
         write(&dir, "src/foo.rs", "fn production_one() {}\n");
-        write(&dir, "src/foo/orphan.rs", "fn orphan() {}\n");
         write(
             &dir,
-            "architecture/split-index.tsv",
-            "src/foo.rs\tsrc/foo/orphan.rs\n",
+            "src/foo/orphan.rs",
+            &child("src/foo.rs", "fn orphan() {}\n"),
         );
         let _ = production_at(dir.path(), "src/foo.rs");
     }
@@ -1116,22 +1258,39 @@ mod tests {
             "src/foo.rs",
             "#[cfg(all(test, feature = \"x\"))]\n#[path = \"foo/maybe.rs\"]\nmod maybe;\n",
         );
-        write(&dir, "src/foo/maybe.rs", "fn maybe() {}\n");
         write(
             &dir,
-            "architecture/split-index.tsv",
-            "src/foo.rs\tsrc/foo/maybe.rs\n",
+            "src/foo/maybe.rs",
+            &child("src/foo.rs", "fn maybe() {}\n"),
         );
         let _ = production_at(dir.path(), "src/foo.rs");
     }
 
     #[test]
-    #[should_panic(expected = "malformed architecture/split-index.tsv")]
-    fn malformed_index_line_panics() {
-        let dir = tempfile::tempdir().expect("fake root");
-        write(&dir, "src/foo.rs", "fn production_one() {}\n");
-        write(&dir, "architecture/split-index.tsv", "no-tab-here\n");
-        let _ = read_at(dir.path(), "src/foo.rs");
+    #[should_panic(expected = "conflicting split-from parents")]
+    fn conflicting_split_parents_panic() {
+        parse_split_parent(
+            "src/foo/a.rs",
+            "//! split-from: src/foo.rs\n//! split-from: src/other.rs\n",
+        );
+    }
+
+    #[test]
+    #[should_panic(expected = "empty split-from parent")]
+    fn empty_split_parent_panics() {
+        parse_split_parent("src/foo/a.rs", "//! split-from:   \n");
+    }
+
+    #[test]
+    fn parent_header_ignores_other_doc_lines() {
+        assert_eq!(
+            parse_split_parent(
+                "src/foo/a.rs",
+                "//! SPDX-License-Identifier: GPL-3.0-or-later\n// split-from: src/nope.rs\nfn a() {}\n",
+            ),
+            None,
+        );
+        assert_eq!(parse_split_parent("src/foo/a.rs", "fn a() {}\n"), None,);
     }
 
     #[test]
@@ -1147,17 +1306,15 @@ mod tests {
         write(
             &dir,
             "src/foo/production_part.rs",
-            "fn production_two() {}\n",
+            &child("src/foo.rs", "fn production_two() {}\n"),
         );
         write(
             &dir,
             "src/foo/tests.rs",
-            "use super::*;\n\n#[test]\nfn test_only() {}\n",
-        );
-        write(
-            &dir,
-            "architecture/split-index.tsv",
-            "src/foo.rs\tsrc/foo/production_part.rs\nsrc/foo.rs\tsrc/foo/tests.rs\n",
+            &child(
+                "src/foo.rs",
+                "use super::*;\n\n#[test]\nfn test_only() {}\n",
+            ),
         );
         let prod = production_at(dir.path(), "src/foo.rs");
         assert!(prod.contains("fn production_one() {}"), "{prod:?}");
@@ -1165,6 +1322,195 @@ mod tests {
         assert!(!prod.contains("test_only"), "{prod:?}");
         assert!(!prod.contains("use super::*;"), "{prod:?}");
         assert!(!prod.contains("mod tests;"), "{prod:?}");
+    }
+
+    #[test]
+    fn header_chain_two_levels_reads_in_path_order() {
+        let dir = tempfile::tempdir().expect("fake root");
+        write(&dir, "src/foo.rs", "mod b_child;\nmod a_child;\n");
+        write(
+            &dir,
+            "src/foo/b_child.rs",
+            &child("src/foo.rs", "mod grand;\n"),
+        );
+        write(
+            &dir,
+            "src/foo/a_child.rs",
+            &child("src/foo.rs", "fn a() {}\n"),
+        );
+        write(
+            &dir,
+            "src/foo/b_child/grand.rs",
+            &child("src/foo/b_child.rs", "fn g() {}\n"),
+        );
+        let (files, _) = descendants_of(
+            "src/foo.rs",
+            &scan_dir_at(dir.path(), scan_dir_of("src/foo.rs")),
+        );
+        assert_eq!(
+            files,
+            vec![
+                "src/foo.rs".to_string(),
+                "src/foo/a_child.rs".to_string(),
+                "src/foo/b_child.rs".to_string(),
+                "src/foo/b_child/grand.rs".to_string(),
+            ]
+        );
+        let full = read_at(dir.path(), "src/foo.rs");
+        assert!(full.contains("fn a() {}"), "{full:?}");
+        assert!(full.contains("fn g() {}"), "{full:?}");
+    }
+
+    #[test]
+    fn file_without_header_is_not_a_child() {
+        let dir = tempfile::tempdir().expect("fake root");
+        write(&dir, "src/foo.rs", "mod part;\nfn kept() {}\n");
+        write(&dir, "src/foo/part.rs", "fn stray() {}\n");
+        assert_eq!(
+            read_at(dir.path(), "src/foo.rs"),
+            "mod part;\nfn kept() {}\n"
+        );
+        assert_eq!(header_parent_at(dir.path(), "src/foo/part.rs"), None);
+    }
+
+    #[test]
+    fn sibling_root_children_are_excluded() {
+        let dir = tempfile::tempdir().expect("fake root");
+        write(&dir, "src/foo.rs", "fn foo() {}\n");
+        write(&dir, "src/bar.rs", "mod part;\n");
+        write(
+            &dir,
+            "src/bar/part.rs",
+            &child("src/bar.rs", "fn bar_part() {}\n"),
+        );
+        let full = read_at(dir.path(), "src/foo.rs");
+        assert!(!full.contains("bar_part"), "{full:?}");
+        assert!(
+            read_at(dir.path(), "src/bar.rs").contains("bar_part"),
+            "{full:?}"
+        );
+    }
+
+    #[test]
+    fn header_cycle_terminates() {
+        let dir = tempfile::tempdir().expect("fake root");
+        write(&dir, "src/foo.rs", "fn root() {}\n");
+        write(&dir, "src/foo/a.rs", &child("src/foo/b.rs", "fn a() {}\n"));
+        write(&dir, "src/foo/b.rs", &child("src/foo/a.rs", "fn b() {}\n"));
+        let (files, _) = descendants_of(
+            "src/foo/a.rs",
+            &scan_dir_at(dir.path(), scan_dir_of("src/foo/a.rs")),
+        );
+        assert_eq!(
+            files,
+            vec!["src/foo/a.rs".to_string(), "src/foo/b.rs".to_string()]
+        );
+    }
+
+    #[test]
+    fn production_excludes_deep_test_grandchild() {
+        let dir = tempfile::tempdir().expect("fake root");
+        write(&dir, "src/foo.rs", "mod part;\n");
+        write(
+            &dir,
+            "src/foo/part.rs",
+            &child(
+                "src/foo.rs",
+                "fn part() {}\n\n#[cfg(test)]\nmod part_tests;\n",
+            ),
+        );
+        write(
+            &dir,
+            "src/foo/part/part_tests.rs",
+            &child("src/foo/part.rs", "#[test]\nfn deep_test() {}\n"),
+        );
+        let prod = production_at(dir.path(), "src/foo.rs");
+        assert!(prod.contains("fn part() {}"), "{prod:?}");
+        assert!(!prod.contains("deep_test"), "{prod:?}");
+        assert!(
+            read_at(dir.path(), "src/foo.rs").contains("deep_test"),
+            "{prod:?}"
+        );
+    }
+
+    #[test]
+    fn scan_ignores_symlinked_trees() {
+        let dir = tempfile::tempdir().expect("fake root");
+        write(&dir, "src/foo.rs", "fn foo() {}\n");
+        write(
+            &dir,
+            "src/real/part.rs",
+            &child("src/foo.rs", "fn part() {}\n"),
+        );
+        std::os::unix::fs::symlink(dir.path().join("src/real"), dir.path().join("src/linked"))
+            .expect("symlink");
+        let pairs = scan_dir_at(dir.path(), "src");
+        assert_eq!(
+            pairs,
+            vec![("src/real/part.rs".to_string(), "src/foo.rs".to_string())]
+        );
+    }
+
+    #[test]
+    fn unreadable_scan_dir_panics() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let dir = tempfile::tempdir().expect("fake root");
+        write(&dir, "src/foo.rs", "fn foo() {}\n");
+        let blocked = dir.path().join("src/blocked");
+        std::fs::create_dir(&blocked).expect("blocked dir");
+        std::fs::set_permissions(&blocked, std::fs::Permissions::from_mode(0o000)).expect("chmod");
+        if std::fs::read_dir(&blocked).is_ok() {
+            return;
+        }
+        let result = std::panic::catch_unwind(|| scan_dir_at(dir.path(), "src"));
+        std::fs::set_permissions(&blocked, std::fs::Permissions::from_mode(0o700))
+            .expect("chmod back");
+        let error = result.expect_err("unreadable dir must panic");
+        let message = error
+            .downcast_ref::<String>()
+            .cloned()
+            .or_else(|| {
+                error
+                    .downcast_ref::<&str>()
+                    .map(|message| (*message).to_string())
+            })
+            .unwrap_or_default();
+        assert!(
+            message.contains("cannot scan"),
+            "unexpected panic: {message:?}"
+        );
+    }
+
+    #[test]
+    fn real_tree_headers_are_declared() {
+        // Every parent header in the real tree names an existing file
+        // that its parent declares (vacuous before the first split;
+        // guards every split after it).
+        let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+        for (file, parent) in scan_dir_at(&root, "") {
+            let text = read_file_at(&root, &parent);
+            let ast = syn::parse_file(&text).unwrap_or_else(|error| {
+                panic!("split_sources: cannot parse {parent}: {error}")
+            });
+            let declared = child_map_from_ast(&parent, &ast);
+            assert!(
+                declared.contains_key(&file),
+                "split_sources: {file} claims {parent}, which does not declare it"
+            );
+        }
+    }
+
+    #[test]
+    fn scan_skips_build_and_vcs_dirs() {
+        let dir = tempfile::tempdir().expect("fake root");
+        write(&dir, "src/foo.rs", "fn foo() {}\n");
+        write(
+            &dir,
+            "target/debug/part.rs",
+            &child("src/foo.rs", "fn part() {}\n"),
+        );
+        write(&dir, ".git/part.rs", &child("src/foo.rs", "fn part() {}\n"));
+        assert!(scan_dir_at(dir.path(), "").is_empty());
     }
 
     #[test]

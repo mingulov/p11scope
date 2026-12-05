@@ -469,6 +469,10 @@ jobs:
       # Network acquisition is explicit and precedes every offline validation.
       - run: cargo +"$(cat .release-rust-version)" fetch --locked --manifest-path Cargo.toml
       - run: cargo +nightly-2026-05-20 fetch --locked --manifest-path crates/ebpf/Cargo.toml
+      - run: cargo +"$(cat .release-rust-version)" fetch --locked --manifest-path crates/devtools/movecheck/Cargo.toml
+      # The detached verifier is not a workspace member, so the
+      # workspace gate below never selects its tests: run them here.
+      - run: cargo +"$(cat .release-rust-version)" test --locked --offline --manifest-path crates/devtools/movecheck/Cargo.toml
       # Build products only (see the header), restored after the sources are
       # reconstructed and fetched and saved only when this job succeeds.
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -1032,6 +1036,7 @@ jobs:
       # Network acquisition is explicit and precedes every offline validation.
       - run: cargo +"$(cat .release-rust-version)" fetch --locked --manifest-path Cargo.toml
       - run: cargo +nightly-2026-05-20 fetch --locked --manifest-path crates/ebpf/Cargo.toml
+      - run: cargo +"$(cat .release-rust-version)" fetch --locked --manifest-path crates/devtools/movecheck/Cargo.toml
       - run: uname -r; cat /proc/sys/kernel/perf_event_paranoid; cat /proc/sys/kernel/yama/ptrace_scope
       # Unprivileged validator self-tests: every gate oracle, plus the frozen
       # evidence/object/receipt validators and the matrix oracles: every
@@ -1561,6 +1566,7 @@ jobs:
         run: python3 -I scripts/prepare-dependencies.py
       - run: cargo +"$(cat .release-rust-version)" fetch --locked --manifest-path Cargo.toml
       - run: cargo +nightly-2026-05-20 fetch --locked --manifest-path crates/ebpf/Cargo.toml
+      - run: cargo +"$(cat .release-rust-version)" fetch --locked --manifest-path crates/devtools/movecheck/Cargo.toml
       - name: Prepare host coverage linker
         shell: bash
         run: |

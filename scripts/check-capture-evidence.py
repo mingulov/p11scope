@@ -13,8 +13,10 @@ from collections import Counter
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path.insert(0, str(Path(__file__).resolve().parent / "lib"))
 sys.dont_write_bytecode = True
 from _canary_emit import guarded_main
+import splitsources
 
 
 COUNTERS = (
@@ -2307,7 +2309,7 @@ def helper_selection_call_count():
     the ten-call promise used to be a self-test against a literal, wired
     to no artifact — now the matrix bounds are read from the artifact and
     the count must still be exactly ten)."""
-    text = Path("crates/discover/src/discover.rs").read_text(encoding="utf-8")
+    text = splitsources.read("crates/discover/src/discover.rs")
     selectors = re.search(r"for selector in 0\.\.(\d+)u8", text)
     flags = re.search(r"for flag in \[0u8, 1\]", text)
     require(selectors is not None, "helper selector loop is not the fixed 0..N matrix")

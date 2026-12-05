@@ -21,11 +21,13 @@ Run: python3 -I tests/python/test_help_usage_drift.py -v
 """
 
 import re
+import sys
 import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-CLI_RS = ROOT / "src" / "cli.rs"
+sys.path.insert(0, str(ROOT / "scripts" / "lib"))
+import splitsources
 USAGE_MD = ROOT / "docs" / "usage.md"
 
 FLAG = re.compile(r"--[a-z][a-z0-9-]*")
@@ -39,7 +41,7 @@ def usage_text():
     assembled helps (`trace_help()`, `inventory_diff_help()`) only add
     numeric bound lines, so the const bodies carry every flag.
     """
-    text = CLI_RS.read_text(encoding="utf-8")
+    text = splitsources.read("src/cli.rs")
     bodies = [
         match.group(1)
         for match in re.finditer(
@@ -61,7 +63,7 @@ def parser_flags():
     hints live there and are refused with a named error, never accepted
     (pinned by `removed_flags_get_a_named_hint`).
     """
-    text = CLI_RS.read_text(encoding="utf-8")
+    text = splitsources.read("src/cli.rs")
     start = text.index("fn unknown_arg(")
     end = text.index("fn run_unknown_arg(")
     text = text[:start] + text[end:]

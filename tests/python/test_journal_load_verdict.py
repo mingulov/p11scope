@@ -26,6 +26,8 @@ from pathlib import Path
 
 sys.dont_write_bytecode = True
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "scripts" / "lib"))
+import splitsources
 HELPER = ROOT / "scripts/journal-load-verdict.py"
 _SPEC = importlib.util.spec_from_file_location("journal_load_verdict", HELPER)
 verdict = importlib.util.module_from_spec(_SPEC)
@@ -453,7 +455,7 @@ class RefusalFormTests(unittest.TestCase):
         main = (ROOT / "src/main.rs").read_text()
         self.assertIn('cli::ScopeArg::System => "inventory --system".to_string(),', main)
         self.assertIn('try_stderr_line(&format!("p11scope: {e:#}"))', main)
-        caps = (ROOT / "src/caps.rs").read_text()
+        caps = splitsources.read("src/caps.rs")
         self.assertIn('enables: "load BPF programs and attach probes"', caps)
         self.assertIn('enables: "load BPF programs alongside CAP_BPF"', caps)
         self.assertIn("cap_bpf,cap_checkpoint_restore,cap_dac_read_search,"

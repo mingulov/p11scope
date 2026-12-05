@@ -34,6 +34,8 @@ use std::process::Command;
 
 #[path = "../src/test_support/split_sources.rs"]
 mod split_sources;
+#[path = "../src/test_support/test_paths.rs"]
+mod test_paths;
 
 /// Package root under test, independent of the runner's working directory.
 fn repo_root() -> PathBuf {
@@ -473,33 +475,33 @@ fn enclosing_fn(file: &ScanFile, line_no: usize) -> Option<String> {
     None
 }
 
-/// Every `.rs` file under `src/` and `crates/`, minus test-only files:
-/// anything under a `tests/` directory, `tests.rs` file-modules, and
-/// `*_tests.rs` files (all `#[cfg(test)]`-wired). Sorted for stable output.
+/// Every `.rs` file under `src/` and `crates/`, minus the test-only
+/// files of `architecture/test-paths.txt`. Sorted for stable output.
 fn scanned_rust_files() -> Vec<PathBuf> {
     let root = repo_root();
     let mut out = Vec::new();
     for top in ["src", "crates"] {
-        walk_rust(&root.join(top), &mut out);
+        walk_rust(&root, &root.join(top), &mut out);
     }
     out.sort();
     out
 }
 
-fn walk_rust(dir: &Path, out: &mut Vec<PathBuf>) {
+fn walk_rust(root: &Path, dir: &Path, out: &mut Vec<PathBuf>) {
     let entries =
         std::fs::read_dir(dir).unwrap_or_else(|e| panic!("guard scans {}: {e}", dir.display()));
     for entry in entries {
         let entry = entry.expect("guard reads every directory entry");
         let path = entry.path();
         if path.is_dir() {
-            if path.file_name().and_then(|n| n.to_str()) == Some("tests") {
-                continue;
-            }
-            walk_rust(&path, out);
+            walk_rust(root, &path, out);
         } else if path.extension().and_then(|e| e.to_str()) == Some("rs") {
-            let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
-            if name == "tests.rs" || name.ends_with("_tests.rs") {
+            let rel = path
+                .strip_prefix(root)
+                .unwrap_or(&path)
+                .to_string_lossy()
+                .replace('\\', "/");
+            if test_paths::is_test_path(&rel) {
                 continue;
             }
             out.push(path);

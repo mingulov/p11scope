@@ -30978,7 +30978,9 @@ fn hosted_pipeline_runs_one_full_matrix_per_commit() {
             assert!(block.starts_with("    needs: coverage\n"));
         } else if job == "coverage" {
             assert!(
-                block.starts_with("    needs: dedupe\n    if: ${{ needs.dedupe.outputs.run == 'true'"),
+                block.starts_with(
+                    "    needs: dedupe\n    if: ${{ needs.dedupe.outputs.run == 'true'"
+                ),
                 "coverage must run only when dedupe says so"
             );
             assert!(

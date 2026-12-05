@@ -86,53 +86,322 @@ mod tests {
         );
     }
 
-    /// The resolver's attribution rules, pinned on a fixture tree:
-    /// match/if-let/for bindings, aliased and re-exported imports,
-    /// super-relative and qualified paths, constructors, fields,
-    /// method chains, adapters, Self receivers, foreign-method drops
-    /// and comment/string traps. The expected rows are exact.
-    #[test]
-    fn resolver_fixture_pins_attribution_rules() {
-        let dir =
-            std::env::temp_dir().join(format!("records-resolver-fixture-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(dir.join("src")).expect("fixture dir");
+    /// Writes the probe fixture tree (v4 layout) into `dir`.
+    fn write_probe_fixture(dir: &std::path::Path) {
         for (name, content) in [
-            ("src/lib.rs", FIXTURE_LIB_RS),
-            ("src/owner.rs", FIXTURE_OWNER_RS),
-            ("src/mid.rs", FIXTURE_MID_RS),
-            ("src/user.rs", FIXTURE_USER_RS),
-            ("MIRRORS.toml", FIXTURE_MIRRORS_TOML),
+            ("src/lib.rs", PROBE_LIB_RS),
+            ("src/owner.rs", PROBE_OWNER_RS),
+            ("src/user.rs", PROBE_USER_RS),
+            ("src/user2.rs", PROBE_USER2_RS),
+            ("src/mid.rs", PROBE_MID_RS),
+            ("src/off.rs", PROBE_OFF_RS),
+            ("src/inner.rs", PROBE_INNER_RS),
+            ("src/inner/deep.rs", PROBE_DEEP_RS),
+            ("tests/t1.rs", PROBE_T1_RS),
+            ("tests/t2.rs", PROBE_T2_RS),
+            ("tests/support/helper.rs", PROBE_HELPER_RS),
+            ("stray.rs", PROBE_STRAY_RS),
+            ("MIRRORS.toml", PROBE_MIRRORS_TOML),
+            ("CALLERS.md", PROBE_CALLERS_MD),
         ] {
-            std::fs::write(dir.join(name), content).expect("write fixture");
+            let path = dir.join(name);
+            std::fs::create_dir_all(path.parent().unwrap()).expect("fixture dir");
+            std::fs::write(&path, content).expect("write fixture");
         }
+    }
+
+    /// Runs a probe fixture subcommand against `dir`.
+    fn probe_output(dir: &std::path::Path, args: &[&str]) -> std::process::Output {
         let root = env!("CARGO_MANIFEST_DIR");
-        let output = Command::new("python3")
+        let mut command = Command::new("python3");
+        command
             .arg("-I")
-            .arg(format!("{root}/src/records/callers_resolve.py"))
+            .arg(format!("{root}/src/records/callers_probe.py"))
             .arg("--root")
-            .arg(&dir)
+            .arg(dir)
             .arg("--mirrors")
             .arg(dir.join("MIRRORS.toml"))
-            .arg("--files")
-            .args(["src/lib.rs", "src/owner.rs", "src/mid.rs", "src/user.rs"])
-            .output()
-            .expect("run resolver");
+            .arg("--callers")
+            .arg(dir.join("CALLERS.md"));
+        for arg in args {
+            command.arg(arg);
+        }
+        command.output().expect("run probe")
+    }
+
+    /// Probe apply: declaration renames at marker lines, same-file
+    /// impl headers, twin-impl verdicts, and import rewrites through
+    /// braces, aliases, re-exports, bare-enum-first paths, `super`
+    /// paths, `#[path]` modules and cross-crate roots.
+    #[test]
+    fn probe_apply_pins_renames_verdicts_and_imports() {
+        let dir = std::env::temp_dir().join(format!(
+            "records-probe-fixture-apply-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        write_probe_fixture(&dir);
+        let output = probe_output(&dir, &["apply"]);
         assert!(
             output.status.success(),
-            "resolver failed: {}",
+            "probe apply failed: {}",
             String::from_utf8_lossy(&output.stderr)
         );
-        let got = String::from_utf8(output.stdout).expect("resolver output is UTF-8");
-        assert_eq!(got, FIXTURE_EXPECTED, "fixture dir: {}", dir.display());
+        let got = String::from_utf8(output.stdout).expect("probe output is UTF-8");
+        assert_eq!(got, PROBE_APPLY_EXPECTED, "fixture dir: {}", dir.display());
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// The real-tree twins: the match-bound `reason.code()`/`detail()`
-    /// pair is listed with resolved receivers, and the foreign
-    /// `ours.state()` calls are not listed at all.
+    /// Probe parse: canned compiler errors attribute exactly --
+    /// resolution failures to bare idents, E0599 pairs (dot and
+    /// UFCS) to methods, unknown shapes to typed R rows.
     #[test]
-    fn resolver_real_tree_twins() {
+    fn probe_parse_pins_error_attribution() {
+        let dir = std::env::temp_dir().join(format!(
+            "records-probe-fixture-parse-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        write_probe_fixture(&dir);
+        let errors = dir.join("errors.json");
+        std::fs::write(&errors, PROBE_ERRORS_JSON).expect("write errors");
+        let output = probe_output(&dir, &["parse", "--errors", errors.to_str().unwrap()]);
+        assert!(
+            output.status.success(),
+            "probe parse failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let got = String::from_utf8(output.stdout).expect("probe output is UTF-8");
+        assert_eq!(got, PROBE_PARSE_EXPECTED, "fixture dir: {}", dir.display());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Probe parse refuses loudly: unrewritten imports (suppressed
+    /// use sites), botched rewrites (probe name in a failed
+    /// import), and E0599 scope drift.
+    #[test]
+    fn probe_parse_refuses_loudly() {
+        let dir = std::env::temp_dir().join(format!(
+            "records-probe-fixture-refuses-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        write_probe_fixture(&dir);
+        for (name, payload, reason) in [
+            (
+                "unrewritten",
+                PROBE_BAD_UNREWRITTEN_JSON,
+                "probe-unrewritten-import",
+            ),
+            ("scope", PROBE_BAD_SCOPE_JSON, "probe-e0599-scope-mismatch"),
+            ("leak", PROBE_BAD_LEAK_JSON, "probe-rewrite-broke-import"),
+        ] {
+            let errors = dir.join(format!("{name}.json"));
+            std::fs::write(&errors, payload).expect("write errors");
+            let output = probe_output(&dir, &["parse", "--errors", errors.to_str().unwrap()]);
+            assert_eq!(
+                output.status.code(),
+                Some(2),
+                "{name}: expected refusal, got {}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+            assert!(
+                String::from_utf8_lossy(&output.stderr).contains(reason),
+                "{name}: missing {reason}"
+            );
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Probe scan: refusal rows on the fixture -- platform-off
+    /// cfg, intra-doc links, doctests, uninvoked macros, and files
+    /// unreachable from any target root.
+    #[test]
+    fn probe_scan_pins_refusal_rows() {
+        let dir =
+            std::env::temp_dir().join(format!("records-probe-fixture-scan-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        write_probe_fixture(&dir);
+        let output = probe_output(&dir, &["scan"]);
+        assert!(
+            output.status.success(),
+            "probe scan failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let got = String::from_utf8(output.stdout).expect("probe output is UTF-8");
+        assert_eq!(got, PROBE_SCAN_EXPECTED, "fixture dir: {}", dir.display());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Probe patterns: const uses in pattern positions (match
+    /// arms, `matches!`, if-let nesting) that renaming silences
+    /// into bindings. Twin-shadowed arms stay absent.
+    #[test]
+    fn probe_patterns_pin_silent_const_uses() {
+        let dir = std::env::temp_dir().join(format!(
+            "records-probe-fixture-patterns-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        write_probe_fixture(&dir);
+        let output = probe_output(&dir, &["patterns"]);
+        assert!(
+            output.status.success(),
+            "probe patterns failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let got = String::from_utf8(output.stdout).expect("probe output is UTF-8");
+        assert_eq!(
+            got,
+            PROBE_PATTERNS_EXPECTED,
+            "fixture dir: {}",
+            dir.display()
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Probe separate: bins/tests/examples never error in probe
+    /// runs (cargo skips dependents of the broken lib), so their
+    /// imports and paths resolve exactly (U) while unprovable
+    /// method calls and bare mentions refuse with typed reasons.
+    #[test]
+    fn probe_separate_pins_cross_crate_rows() {
+        let dir = std::env::temp_dir().join(format!(
+            "records-probe-fixture-separate-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        write_probe_fixture(&dir);
+        let output = probe_output(&dir, &["separate"]);
+        assert!(
+            output.status.success(),
+            "probe separate failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let got = String::from_utf8(output.stdout).expect("probe output is UTF-8");
+        assert_eq!(
+            got,
+            PROBE_SEPARATE_EXPECTED,
+            "fixture dir: {}",
+            dir.display()
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Probe resolve: use-path queries pin every resolution avenue
+    /// (crate/self/super/lib-crate/bare-first, re-export hops,
+    /// `#[path]` modules, twin shadowing) and every miss.
+    #[test]
+    fn probe_resolve_pins_use_paths() {
+        let dir = std::env::temp_dir().join(format!(
+            "records-probe-fixture-resolve-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        write_probe_fixture(&dir);
+        let queries = dir.join("queries.json");
+        std::fs::write(&queries, PROBE_QUERIES_JSON).expect("write queries");
+        let output = probe_output(&dir, &["resolve", "--queries", queries.to_str().unwrap()]);
+        assert!(
+            output.status.success(),
+            "probe resolve failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let got = String::from_utf8(output.stdout).expect("probe output is UTF-8");
+        assert_eq!(
+            got,
+            PROBE_RESOLVE_EXPECTED,
+            "fixture dir: {}",
+            dir.display()
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The metadata roots the inventory compiles: adding or removing
+    /// a target changes coverage, so the golden pins the set.
+    /// Regenerate with the probe `roots` subcommand and review.
+    #[test]
+    fn probe_roots_match_golden() {
+        let root = env!("CARGO_MANIFEST_DIR");
+        let output = Command::new("python3")
+            .arg("-I")
+            .arg(format!("{root}/src/records/callers_probe.py"))
+            .arg("--root")
+            .arg(root)
+            .arg("roots")
+            .output()
+            .expect("run probe roots");
+        assert!(
+            output.status.success(),
+            "probe roots failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let got = String::from_utf8(output.stdout).expect("probe output is UTF-8");
+        let want = std::fs::read_to_string(format!("{root}/src/records/target_roots.tsv"))
+            .expect("read roots golden");
+        assert_eq!(got, want, "target set drifted; regenerate and review");
+    }
+
+    /// File enumeration is NUL-separated (`git ls-files -z`):
+    /// the spaced-path fixture survives intact and the count
+    /// matches git's own listing (no whitespace splitting).
+    /// Skipped with a warning outside a git checkout (the
+    /// queue-remote builder syncs sources without `.git`); it
+    /// always runs on git-capable CI.
+    #[test]
+    fn probe_files_pin_nul_separated_listing() {
+        use std::process::Stdio;
+        let root = env!("CARGO_MANIFEST_DIR");
+        let repo = Command::new("git")
+            .arg("rev-parse")
+            .arg("--show-toplevel")
+            .current_dir(root)
+            .output()
+            .expect("run git rev-parse");
+        if !repo.status.success() {
+            eprintln!("probe_files: not a git checkout; skipping");
+            return;
+        }
+        let output = Command::new("python3")
+            .arg("-I")
+            .arg(format!("{root}/src/records/callers_probe.py"))
+            .arg("--root")
+            .arg(root)
+            .arg("files")
+            .output()
+            .expect("run probe files");
+        assert!(
+            output.status.success(),
+            "probe files failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let got = String::from_utf8(output.stdout).expect("probe output is UTF-8");
+        assert!(
+            got.contains("tests/fixtures/prepared-abi-driver/consumed source with spaces.rs\n"),
+            "spaced path mangled"
+        );
+        let git = Command::new("git")
+            .arg("ls-files")
+            .arg("-z")
+            .arg("*.rs")
+            .current_dir(root)
+            .stdout(Stdio::piped())
+            .output()
+            .expect("run git ls-files");
+        let want = git
+            .stdout
+            .split(|b| *b == 0)
+            .filter(|chunk| chunk.ends_with(b".rs"))
+            .count();
+        assert_eq!(got.lines().count(), want, "file count drifted");
+    }
+
+    /// The real-tree twins: the `reason.code()`/`detail()` pair is
+    /// listed with compiler-resolved receivers, the foreign
+    /// `ours.state()` calls are not listed at all, and no `M` tag
+    /// survives (unresolvable sites refuse with typed reasons).
+    #[test]
+    fn probe_real_tree_twins() {
         let root = env!("CARGO_MANIFEST_DIR");
         let list = std::fs::read_to_string(format!("{root}/src/records/callers.tsv"))
             .expect("read caller list");
@@ -152,16 +421,27 @@ mod tests {
             }
         }
         assert!(
-            list.contains(":M:"),
-            "the conservative M tag went extinct; check the resolver"
+            !list.contains(":M:"),
+            "the M tag is extinct; unresolvable sites must refuse"
+        );
+        assert!(
+            list.contains(":R:"),
+            "expected typed refusals (cfg-off, doctest, uncompiled)"
         );
     }
 
-    /// The caller inventory is exact: the committed grep script's output
-    /// equals the checked-in list byte for byte. Regenerate with
-    /// `src/records/callers.sh > src/records/callers.tsv` and review the
-    /// diff: a new caller joins the switch list, a lost one is a bug.
+    /// The caller inventory is exact: the committed probe script's
+    /// output equals the checked-in list byte for byte. Regenerate
+    /// with `src/records/callers.sh > src/records/callers.tsv` and
+    /// review the diff: a new caller joins the switch list, a lost
+    /// one is a bug.
+    ///
+    /// Ignored in the default suite (a full probe takes tens of
+    /// minutes through the shared build queue); run explicitly:
+    /// `cargo test --locked -p p11scope --lib records::tests::
+    /// caller_inventory_is_exact -- --ignored --exact`.
     #[test]
+    #[ignore]
     fn caller_inventory_is_exact() {
         let root = env!("CARGO_MANIFEST_DIR");
         let script = format!("{root}/src/records/callers.sh");
@@ -181,263 +461,325 @@ mod tests {
         assert_eq!(got, want, "caller list drifted; regenerate and review");
     }
 
-    const FIXTURE_LIB_RS: &str = r##"pub mod owner;
+    const PROBE_LIB_RS: &str = r##"pub mod owner;
 pub mod user;
+pub mod user2;
 pub mod mid;
+pub mod off;
+pub mod inner;
 "##;
 
-    const FIXTURE_OWNER_RS: &str = r##"pub(crate) enum UnknownReason {
-    ScanOnly,
-    CapacityLimited(&'static str),
+    const PROBE_OWNER_RS: &str = r##"pub enum Reason {
+    Timeout(u64),
+    Plain,
 }
-
-impl UnknownReason {
-    pub(crate) const fn code(&self) -> &'static str {
-        match self {
-            Self::ScanOnly => "scan_only",
-            Self::CapacityLimited(_) => "capacity_limited",
-        }
-    }
-    pub(crate) fn text(&self) -> String {
-        "x".to_string()
+pub struct Handle(u32);
+impl Handle {
+    pub fn state(&self) -> u32 {
+        self.0
     }
 }
+pub fn helper(x: u32) -> u32 {
+    x + 1
+}
+pub const LIMIT: u32 = 7;
+"##;
 
-pub(crate) enum UseCoverage {
-    Counted { since_ns: u64 },
-    Unknown(UnknownReason),
+    const PROBE_USER_RS: &str = r##"use crate::owner::{Handle, Reason, helper, LIMIT};
+use crate::owner::Reason as R2;
+use Reason::Timeout;
+pub use crate::owner::helper as reh;
+
+pub fn calls() -> u32 {
+    let h = Handle(3);
+    let a = h.state();
+    let b = helper(1);
+    let r = Reason::Timeout(9);
+    let t = Timeout(4);
+    let c = R2::Plain;
+    let arr = [0u32; LIMIT as usize];
+    let d = Handle::state(&h);
+    let _ = (c, t);
+    a + b + arr[0] + d
 }
 
-impl UseCoverage {
-    pub(crate) const fn state(&self) -> &'static str {
-        "unknown"
+pub fn patterns(x: u32, o: Option<u32>) -> u32 {
+    let m = match x {
+        LIMIT => 1,
+        _ => 0,
+    };
+    let _ = matches!(o, Some(LIMIT));
+    if let Some(LIMIT) = o {
+        m + 2
+    } else {
+        m + 3
     }
-    pub(crate) fn reason_cloned(&self) -> Option<UnknownReason> {
-        None
-    }
-}
-
-pub(crate) struct Holder {
-    pub reason: UnknownReason,
-}
-
-pub(crate) fn make_reason() -> UnknownReason {
-    UnknownReason::ScanOnly
 }
 "##;
 
-    const FIXTURE_MID_RS: &str = r##"pub use crate::owner::UseCoverage;
-"##;
+    const PROBE_USER2_RS: &str = r##"use crate::mid::Reason;
 
-    const FIXTURE_USER_RS: &str = r##"use crate::mid::UseCoverage;
-use crate::owner::{Holder, UnknownReason as Mine, make_reason};
-
-pub struct Promoter;
-
-impl Promoter {
-    pub(crate) fn new() -> Self {
-        Self
-    }
-    pub(crate) fn state(&self) -> u8 {
-        0
-    }
+pub fn second() -> u32 {
+    let r = Reason::Plain;
+    let _ = r;
+    1
 }
 
-pub struct Status {
-    pub code: u8,
-}
-
-impl Status {
-    pub(crate) fn code(&self) -> u8 {
-        self.code
-    }
-}
-
-// 1: match-bound through an imported type.
-fn via_match(coverage: &UseCoverage) -> &'static str {
-    match coverage {
-        UseCoverage::Counted { .. } => "counted",
-        UseCoverage::Unknown(reason) => reason.code(),
-    }
-}
-
-// 2: foreign constructor.
-fn foreign_new() -> u8 {
-    let mut ours = Promoter::new();
-    ours.state()
-}
-
-// 3: aliased import.
-fn aliased(reason: &Mine) -> &'static str {
-    reason.code()
-}
-
-// 4: free function + unwrap adapter + field.
-fn composed() -> &'static str {
-    let holder = Holder { reason: make_reason() };
-    let again = Some(holder.reason).unwrap();
-    again.code()
-}
-
-// 5: for-iter over a vec.
-fn iterated(reasons: Vec<Mine>) -> &'static str {
-    let mut out = "";
-    for reason in reasons {
-        out = reason.code();
-    }
-    out
-}
-
-// 6: if-let and while-let.
-fn conditional(opt: Option<UseCoverage>) -> &'static str {
-    if let Some(coverage) = opt {
-        if let UseCoverage::Unknown(reason) = coverage {
-            return reason.code();
-        }
-    }
-    "none"
-}
-
-// 7: method chain with known returns.
-fn chained(coverage: &UseCoverage) -> &'static str {
-    coverage.reason_cloned().unwrap().code()
-}
-
-// 8: guard + ref binding + or-pattern.
-fn guarded(coverage: &UseCoverage, flag: bool) -> &'static str {
-    match coverage {
-        UseCoverage::Unknown(ref reason) if flag => reason.code(),
-        UseCoverage::Counted { .. } | UseCoverage::Unknown(_) => "other",
-    }
-}
-
-// 9: Self receiver inside the mirrored impl (in owner.rs instead).
-// 10: unresolved and foreign receivers stay conservative or drop.
-fn conservative(mystery: mystery::Unknown, status: Status) -> u8 {
-    let unknown = mystery.code();
-    let _ = unknown;
-    status.code()
-}
-
-// 11: non-code traps must not match.
-// reason.code() in a comment must not match.
-/* reason.code() in a block comment must not match.
-   reason.code() still comment. */
-/// reason.code() in a doc comment must not match.
-fn traps() {
-    let _ = "reason.code()";
-    let _ = r#"reason.code()"#;
-    let _ = 'a';
-    let url = "http://example.com/x";
-    let _ = url;
-}
-
-// 12: super-relative import inside an inline module.
 mod inner {
-    use super::Holder;
+    use super::Reason;
 
-    pub fn via_super(holder: &Holder) -> &'static str {
-        holder.reason.code()
-    }
-}
-
-// 13: fully qualified pattern.
-fn qualified(coverage: &crate::owner::UseCoverage) -> &'static str {
-    match coverage {
-        crate::owner::UseCoverage::Unknown(reason) => reason.code(),
-        _ => "other",
-    }
-}
-
-// 14: re-export use.
-fn reexported(coverage: &UseCoverage) -> &'static str {
-    coverage.state()
-}
-
-// 15: lifetime-carrying reference.
-fn lifetimed(reason: &'static Mine) -> &'static str {
-    reason.code()
-}
-
-// 16: Box constructor.
-fn boxed(reason: Mine) -> &'static str {
-    let held = Box::new(reason);
-    held.code()
-}
-
-// 17: Self receiver.
-impl Holder {
-    fn self_code(&self) -> &'static str {
-        self.reason.code()
+    pub fn third() -> u32 {
+        let r = Reason::Plain;
+        let _ = r;
+        2
     }
 }
 "##;
 
-    const FIXTURE_MIRRORS_TOML: &str = r##"schema = 1
-crate = "fixture"
-[[mirrors]]
-old_file = "src/owner.rs"
-item = "UnknownReason"
-live = true
-state = "mirrored"
-[[mirrors]]
-old_file = "src/owner.rs"
-item = "UnknownReason::code"
-live = true
-state = "mirrored"
-[[mirrors]]
-old_file = "src/owner.rs"
-item = "UseCoverage"
-live = true
-state = "mirrored"
-[[mirrors]]
-old_file = "src/owner.rs"
-item = "UseCoverage::state"
-live = true
-state = "mirrored"
+    const PROBE_MID_RS: &str = r##"pub use crate::owner::Reason;
 "##;
 
-    const FIXTURE_EXPECTED: &str = "src/mid.rs:1:U:UseCoverage\n\
-         src/owner.rs:1:D:UnknownReason\n\
-         src/owner.rs:6:U:UnknownReason\n\
-         src/owner.rs:7:D:UnknownReason::code\n\
-         src/owner.rs:18:D:UseCoverage\n\
-         src/owner.rs:20:U:UnknownReason\n\
-         src/owner.rs:23:U:UseCoverage\n\
-         src/owner.rs:24:D:UseCoverage::state\n\
-         src/owner.rs:27:U:UnknownReason\n\
-         src/owner.rs:33:U:UnknownReason\n\
-         src/owner.rs:36:U:UnknownReason\n\
-         src/owner.rs:37:U:UnknownReason\n\
-         src/user.rs:1:U:UseCoverage\n\
-         src/user.rs:2:U:UnknownReason\n\
-         src/user.rs:26:U:UseCoverage\n\
-         src/user.rs:28:U:UseCoverage\n\
-         src/user.rs:29:U:UnknownReason::code\n\
-         src/user.rs:29:U:UseCoverage\n\
-         src/user.rs:40:U:UnknownReason\n\
-         src/user.rs:41:U:UnknownReason::code\n\
-         src/user.rs:48:U:UnknownReason::code\n\
-         src/user.rs:52:U:UnknownReason\n\
-         src/user.rs:55:U:UnknownReason::code\n\
-         src/user.rs:61:U:UseCoverage\n\
-         src/user.rs:63:U:UseCoverage\n\
-         src/user.rs:64:U:UnknownReason::code\n\
-         src/user.rs:71:U:UseCoverage\n\
-         src/user.rs:72:U:UnknownReason::code\n\
-         src/user.rs:76:U:UseCoverage\n\
-         src/user.rs:78:U:UnknownReason::code\n\
-         src/user.rs:78:U:UseCoverage\n\
-         src/user.rs:79:U:UseCoverage\n\
-         src/user.rs:86:M:UnknownReason::code\n\
-         src/user.rs:109:U:UnknownReason::code\n\
-         src/user.rs:114:U:UseCoverage\n\
-         src/user.rs:116:U:UnknownReason::code\n\
-         src/user.rs:116:U:UseCoverage\n\
-         src/user.rs:122:U:UseCoverage\n\
-         src/user.rs:123:U:UseCoverage::state\n\
-         src/user.rs:128:U:UnknownReason::code\n\
-         src/user.rs:132:U:UnknownReason\n\
-         src/user.rs:134:U:UnknownReason::code\n\
-         src/user.rs:140:U:UnknownReason::code\n";
+    const PROBE_INNER_RS: &str = r##"pub mod deep;
+"##;
+
+    const PROBE_DEEP_RS: &str = r##"use crate::owner::helper;
+
+pub fn deep_call() -> u32 {
+    helper(6)
+}
+"##;
+
+    const PROBE_OFF_RS: &str = r##"#[cfg(target_os = "none")]
+fn dead() {
+    let _ = helper(2);
+}
+/// [`helper`] sees this doc link.
+fn docced() {}
+/// ```
+/// let _ = helper(3);
+/// ```
+fn _doc() {}
+macro_rules! unused {
+    () => {
+        helper(4)
+    };
+}
+macro_rules! used {
+    () => {
+        helper(7)
+    };
+}
+fn trap() {
+    let _ = b'{';
+    let _ = '\x1b';
+}
+use crate::owner::LIMIT;
+fn plain() {
+    let _ = helper(5);
+    let _ = used!();
+}
+
+pub const LIMIT: u32 = 2;
+
+pub fn shadowed(x: u32) -> u32 {
+    match x {
+        LIMIT => 1,
+        _ => 0,
+    }
+}
+"##;
+
+    const PROBE_T1_RS: &str = r##"use p11scope::owner::{Handle, helper};
+#[path = "support/helper.rs"]
+mod support;
+pub struct Handle(u32);
+impl Handle {
+    pub fn state(&self) -> u32 {
+        self.0 + 100
+    }
+}
+fn foreign() -> u32 {
+    let h = Handle(1);
+    h.state() + helper(2) + support::lim()
+}
+use p11scope::owner::LIMIT;
+
+fn more() -> u32 {
+    let q = p11scope::owner::helper(9);
+    let b = LIMIT + 1;
+    let v = format!("{}", LIMIT);
+    let _ = (q, b, v);
+    0
+}
+"##;
+
+    const PROBE_T2_RS: &str = r##"fn unresolved() -> u32 {
+    let x = LIMIT;
+    let _ = format!("{}", helper);
+    x
+}
+
+fn cause_word(x: u32) -> u32 {
+    let cause = match x {
+        LIMIT => 1,
+        _ => 0,
+    };
+    cause + helper(1)
+}
+"##;
+
+    const PROBE_HELPER_RS: &str = r##"use p11scope::owner::LIMIT;
+
+pub fn lim() -> u32 {
+    LIMIT
+}
+"##;
+
+    const PROBE_STRAY_RS: &str = r##"fn stray() {
+    let _ = helper(9);
+}
+"##;
+
+    const PROBE_MIRRORS_TOML: &str = r##"[[mirrors]]
+old_file = "src/owner.rs"
+item = "Reason"
+live = true
+[[mirrors]]
+old_file = "src/owner.rs"
+item = "Handle"
+live = true
+[[mirrors]]
+old_file = "src/owner.rs"
+item = "Handle::state"
+live = true
+[[mirrors]]
+old_file = "src/owner.rs"
+item = "helper"
+live = true
+[[mirrors]]
+old_file = "src/owner.rs"
+item = "LIMIT"
+live = true
+"##;
+
+    const PROBE_CALLERS_MD: &str = r##"| site | notes | disposition |
+|---|---|---|
+| `src/owner.rs:1` `Reason` | reason | PORTED (`records::x::Reason`) |
+| `src/owner.rs:5` `Handle` | handle | PORTED (`records::x::Handle`) |
+| `src/owner.rs:7` `Handle::state` | state | PORTED (`records::x::Handle::state`) |
+| `src/owner.rs:11` `helper` | helper | PORTED (`records::x::helper`) |
+| `src/owner.rs:14` `LIMIT` | limit | PORTED (`records::x::LIMIT`) |
+"##;
+
+    const PROBE_ERRORS_JSON: &str = r##"{"methods_only": false, "errors": [
+  ["E0433", "failed to resolve: use of undeclared type `Handle`", "", [["src/user.rs", 7, 7]]],
+  ["E0599", "no method named `state` found for struct `Handle` in the current scope", "", [["src/user.rs", 8, 8]]],
+  ["E0599", "no method named `state` found for mutable reference `&mut Handle` in the current scope", "", [["src/user.rs", 8, 8]]],
+  ["E0425", "cannot find function `helper` in this scope", "", [["src/user.rs", 9, 9]]],
+  ["E0433", "failed to resolve: use of undeclared type `Reason`", "", [["src/user.rs", 10, 10]]],
+  ["E0425", "cannot find value `LIMIT` in this scope", "", [["src/user.rs", 13, 13]]],
+  ["E0599", "no function or associated item named `state` found for struct `Handle` in the current scope", "", [["src/user.rs", 14, 14]]],
+  ["E0308", "mismatched types", "", [["src/user.rs", 13, 13]]],
+  ["E0433", "failed to resolve: use of undeclared type `Reason`", "", [["src/user2.rs", 4, 4]]],
+  ["E0425", "cannot find function `helper` in this scope", "", [["src/inner/deep.rs", 4, 4]]],
+  ["E0422", "cannot find struct `Handle` in this scope", "", [["src/user.rs", 7, 7]]],
+  ["E0408", "variable `Reason` is not bound in all patterns", "", [["src/user.rs", 10, 10]]]
+]}"##;
+
+    const PROBE_QUERIES_JSON: &str = r##"[
+  {"file": "src/user2.rs", "line": 12, "segments": ["super", "Reason"]},
+  {"file": "src/user.rs", "line": 7, "segments": ["crate", "owner", "Handle"]},
+  {"file": "src/user.rs", "line": 7, "segments": ["Reason", "Timeout"]},
+  {"file": "src/user.rs", "line": 7, "segments": ["crate", "owner", "Nope"]},
+  {"file": "src/user2.rs", "line": 3, "segments": ["crate", "mid", "Reason"]},
+  {"file": "src/inner/deep.rs", "line": 3, "segments": ["crate", "owner", "helper"]},
+  {"file": "src/off.rs", "line": 26, "segments": ["super", "owner", "LIMIT"]},
+  {"file": "tests/t1.rs", "line": 12, "segments": ["p11scope", "owner", "helper"]},
+  {"file": "tests/t1.rs", "line": 12, "segments": ["crate", "support", "lim"]},
+  {"file": "tests/t1.rs", "line": 12, "segments": ["crate", "Handle"]},
+  {"file": "tests/support/helper.rs", "line": 3, "segments": ["p11scope", "owner", "LIMIT"]}
+]"##;
+
+    const PROBE_BAD_UNREWRITTEN_JSON: &str = r##"{"errors": [
+  ["E0432", "unresolved import `crate::owner::helper`", "", [["src/user.rs", 1, 1]]]
+]}"##;
+
+    const PROBE_BAD_SCOPE_JSON: &str = r##"{"errors": [
+  ["E0599", "no method named `state` found for struct `Other` in the current scope", "", [["src/user.rs", 8, 8]]]
+]}"##;
+
+    const PROBE_BAD_LEAK_JSON: &str = r##"{"errors": [
+  ["E0432", "unresolved import `crate::owner::Handle__probe1XQ`", "", [["src/user.rs", 1, 1]]]
+]}"##;
+
+    const PROBE_APPLY_EXPECTED: &str = "renamed src/owner.rs:1 Reason -> Reason__probe0XQ\n\
+        renamed src/owner.rs:5 Handle -> Handle__probe1XQ\n\
+        renamed src/owner.rs:7 Handle::state -> state__probe2XQ\n\
+        renamed src/owner.rs:11 helper -> helper__probe3XQ\n\
+        renamed src/owner.rs:14 LIMIT -> LIMIT__probe4XQ\n\
+        impl src/owner.rs:6 Handle same-file\n\
+        impl tests/t1.rs:5 Handle twin\n\
+        import src/inner/deep.rs:1 helper\n\
+        import src/mid.rs:1 Reason\n\
+        import src/off.rs:25 LIMIT\n\
+        import src/user.rs:1 Handle\n\
+        import src/user.rs:1 LIMIT\n\
+        import src/user.rs:1 Reason\n\
+        import src/user.rs:1 helper\n\
+        import src/user.rs:2 Reason\n\
+        import src/user.rs:3 Reason\n\
+        import src/user.rs:4 helper\n\
+        import src/user2.rs:1 Reason\n\
+        import src/user2.rs:10 Reason\n\
+        import tests/support/helper.rs:1 LIMIT\n\
+        import tests/t1.rs:1 Handle\n\
+        import tests/t1.rs:1 helper\n\
+        import tests/t1.rs:14 LIMIT\n";
+
+    const PROBE_PARSE_EXPECTED: &str = "src/inner/deep.rs:4:U:helper\n\
+        src/user.rs:7:U:Handle\n\
+        src/user.rs:8:U:Handle::state\n\
+        src/user.rs:9:U:helper\n\
+        src/user.rs:10:U:Reason\n\
+        src/user.rs:13:U:LIMIT\n\
+        src/user.rs:14:U:Handle::state\n\
+        src/user2.rs:4:U:Reason\n\
+        src/user.rs:13:R:LIMIT:ambiguous-error:E0308\n";
+
+    const PROBE_SCAN_EXPECTED: &str = "src/off.rs:3:R:helper:cfg-off:target_os = \"none\"\n\
+        src/off.rs:5:R:helper:doc-mention\n\
+        src/off.rs:8:R:helper:doctest\n\
+        src/off.rs:13:R:helper:macro-unexpanded:unused\n\
+        stray.rs:2:R:helper:not-compiled:unreachable\n";
+
+    const PROBE_PATTERNS_EXPECTED: &str = "src/user.rs:21:U:LIMIT\n\
+        src/user.rs:24:U:LIMIT\n\
+        src/user.rs:25:U:LIMIT\n";
+
+    const PROBE_SEPARATE_EXPECTED: &str = "tests/support/helper.rs:1:U:LIMIT\n\
+        tests/support/helper.rs:4:U:LIMIT\n\
+        tests/t1.rs:1:U:Handle\n\
+        tests/t1.rs:1:U:helper\n\
+        tests/t1.rs:12:U:helper\n\
+        tests/t1.rs:14:U:LIMIT\n\
+        tests/t1.rs:17:U:helper\n\
+        tests/t1.rs:18:U:LIMIT\n\
+        tests/t1.rs:19:U:LIMIT\n\
+        tests/t1.rs:12:R:Handle::state:cross-crate-method-unproven\n\
+        tests/t2.rs:2:R:LIMIT:cross-crate-bare-unresolved\n\
+        tests/t2.rs:3:R:helper:macro-arg-mention\n\
+        tests/t2.rs:9:R:LIMIT:cross-crate-bare-unresolved\n\
+        tests/t2.rs:12:R:helper:cross-crate-bare-unresolved\n";
+
+    const PROBE_RESOLVE_EXPECTED: &str = "src/user2.rs super::Reason -> src/owner.rs Reason\n\
+        src/user.rs crate::owner::Handle -> src/owner.rs Handle\n\
+        src/user.rs Reason::Timeout -> src/owner.rs Reason\n\
+        src/user.rs crate::owner::Nope -> None\n\
+        src/user2.rs crate::mid::Reason -> src/owner.rs Reason\n\
+        src/inner/deep.rs crate::owner::helper -> src/owner.rs helper\n\
+        src/off.rs super::owner::LIMIT -> src/owner.rs LIMIT\n\
+        tests/t1.rs p11scope::owner::helper -> src/owner.rs helper\n\
+        tests/t1.rs crate::support::lim -> None\n\
+        tests/t1.rs crate::Handle -> None\n\
+        tests/support/helper.rs p11scope::owner::LIMIT -> src/owner.rs LIMIT\n";
 }

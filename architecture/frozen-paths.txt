@@ -1,0 +1,13 @@
+.release-rust-version
+build.rs
+build_support
+crates/ebpf
+crates/ebpf-common
+docs/privacy
+mise.toml
+tests/fixtures/key-operations/object-observations-v5.json
+tests/fixtures/key-operations/object-observations-v6.json
+tests/fixtures/key-operations/object-observations.json
+tests/fixtures/key-operations/provider-observations-v8.json
+tests/fixtures/receipt/input-ledger-golden.tsv
+third-party

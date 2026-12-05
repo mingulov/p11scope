@@ -247,8 +247,9 @@ impl E2eWorkload {
 
     /// Spawn the man1 headline workload with its pinned paced shape
     /// (`MAN1_LEDGER_*`, held after work): the only spawn path the
-    /// man1 cell uses, so the pacing pin test below exercises exactly
-    /// what the cell runs.
+    /// man1 cell uses. The cell asserts the live cmdline through the
+    /// shared checker right after READY, so a bypassing call-site
+    /// mutant fails in-cell; the pin test below covers the helper.
     fn spawn_man1(&self, out: &Path, module: &str, gate: &Path) -> Result<E2eProcess> {
         self.spawn(
             out,
@@ -829,22 +830,13 @@ fn privileged_inventory_system_manifest_e2e_softhsm_edges_lp64() -> Result<()> {
     keep_workload_on_failure(workload, outcome, "MAN1_E2E")
 }
 
-#[test]
-fn man1_spawner_cmdline_carries_the_configured_pacing() -> Result<()> {
-    // Killing test for the paced shape: the spawner once took
-    // `sleep_us` but never passed it on (cf. the scale NB2 twin), so
-    // the ledger ran unpaced while the constant guards above still
-    // passed. This pins what the man1 path actually spawns: the live
-    // child's /proc cmdline must carry `--iters <MAN1_LEDGER_ITERS>`
-    // and `--sleep-us <MAN1_LEDGER_SLEEP_US>` exactly once each. It
-    // spawns through the same `spawn_man1` helper the cell uses, so a
-    // pacing mutant in the cell's spawn path fails here.
-    let module = softhsm_path()?;
-    let workload = E2eWorkload::build(&module)?;
-    let out = workload.path("man1-pace-pin.out");
-    let gate = workload.path("man1-pace-pin.gate");
-    let mut target = workload.spawn_man1(&out, &module, &gate)?;
-    target.wait_for("READY ", Duration::from_secs(30))?;
+/// Assert the live man1 workload child was spawned paced: its
+/// /proc cmdline must carry `--iters <MAN1_LEDGER_ITERS>` and
+/// `--sleep-us <MAN1_LEDGER_SLEEP_US>` exactly once each. Shared by
+/// the cheap pin test and the privileged cell itself, so a call-site
+/// mutant that bypasses `spawn_man1` fails the cell at runtime, not
+/// just the pin.
+fn assert_man1_pacing_cmdline(target: &mut E2eProcess) -> Result<()> {
     target.ensure_alive("while its cmdline is read")?;
     let cmdline = std::fs::read(format!("/proc/{}/cmdline", target.child.id()))?;
     let args: Vec<String> = cmdline
@@ -877,6 +869,54 @@ fn man1_spawner_cmdline_carries_the_configured_pacing() -> Result<()> {
     Ok(())
 }
 
+#[test]
+fn man1_spawner_cmdline_carries_the_configured_pacing() -> Result<()> {
+    // Killing test for the paced shape: the spawner once took
+    // `sleep_us` but never passed it on (cf. the scale NB2 twin), so
+    // the ledger ran unpaced while the constant guards above still
+    // passed. It spawns through the same `spawn_man1` helper the cell
+    // uses and runs the same shared checker the cell runs, so a
+    // pacing mutant in the helper fails here.
+    let module = softhsm_path()?;
+    let workload = E2eWorkload::build(&module)?;
+    let out = workload.path("man1-pace-pin.out");
+    let gate = workload.path("man1-pace-pin.gate");
+    let mut target = workload.spawn_man1(&out, &module, &gate)?;
+    target.wait_for("READY ", Duration::from_secs(30))?;
+    assert_man1_pacing_cmdline(&mut target)
+}
+
+#[test]
+fn man1_pacing_checker_refuses_an_unpaced_child() -> Result<()> {
+    // Negative control for the shared checker: an unpaced child
+    // (the configured iters but `sleep_us 0`, the shape a call-site
+    // mutant would produce) must fail the exact check the cell runs.
+    // The gate never opens, so the child waits and its cmdline stays
+    // put; the iters match so the refusal names `--sleep-us`.
+    let module = softhsm_path()?;
+    let workload = E2eWorkload::build(&module)?;
+    let out = workload.path("man1-pace-neg.out");
+    let gate = workload.path("man1-pace-neg.gate");
+    let mut target = workload.spawn(
+        &out,
+        &module,
+        &gate,
+        MAN1_LEDGER_ITERS,
+        MAN1_LEDGER_DELAY_MS,
+        0,
+        E2eLifetime::HoldAfterWork,
+        false,
+    )?;
+    target.wait_for("READY ", Duration::from_secs(30))?;
+    let error = assert_man1_pacing_cmdline(&mut target)
+        .expect_err("an unpaced child must fail the pacing check");
+    assert!(
+        format!("{error:#}").contains("--sleep-us"),
+        "the refusal names the unpaced flag: {error:#}"
+    );
+    Ok(())
+}
+
 fn man1_e2e_inner(workload: &E2eWorkload, module: &str, observer: &Path) -> Result<()> {
     let manifest = mech_manifest(workload, module)?;
     let out = workload.path("inv.json");
@@ -891,6 +931,10 @@ fn man1_e2e_inner(workload: &E2eWorkload, module: &str, observer: &Path) -> Resu
     // READY prints before the gate wait: the workload is up and its
     // dlopen is held until the cell opens the gate post-attach.
     target.wait_for("READY ", Duration::from_secs(30))?;
+    // Pacing proof at the real call site (not only in the cheap pin):
+    // a mutant that bypasses `spawn_man1` with an unpaced spawn fails
+    // the cell here, before any observer work starts.
+    assert_man1_pacing_cmdline(&mut target)?;
     println!(
         "MAN1_E2E workload spawned pid={} gate={}",
         target.child.id(),

@@ -749,6 +749,112 @@ fn twin_bare_final_line() {
 }
 
 #[test]
+fn twin_giant_with_item_clean() {
+    let tmp = base_fixture(
+        |root| {
+            write_rust_lines(root, "src/a.rs", 2500);
+            write_b0_toml(root, &[]);
+            write_capped_exception(
+                root,
+                "b0-a.toml",
+                "schema = \"p11scope-size-exception/2\"\npath = \"src/a.rs\"\nmax_lines = 2500\nreason = \"twin\"\nplanned_fix = \"twin\"\nsingle_item = \"big_fn\"\n",
+            );
+        },
+        |_| {},
+    );
+    assert_eq!(check_size_tree(tmp.path()), (1, Vec::new()));
+}
+
+#[test]
+fn twin_limit_boundary_clean() {
+    let tmp = base_fixture(
+        |root| {
+            write_rust_lines(root, "src/a.rs", 2000);
+            write_b0_toml(root, &[]);
+            write_capped_exception(
+                root,
+                "b0-a.toml",
+                "schema = \"p11scope-size-exception/2\"\npath = \"src/a.rs\"\nmax_lines = 2000\nreason = \"twin\"\nplanned_fix = \"twin\"\n",
+            );
+        },
+        |_| {},
+    );
+    assert_eq!(check_size_tree(tmp.path()), (1, Vec::new()));
+}
+
+#[test]
+fn twin_limit_plus_one_needs_item() {
+    let tmp = base_fixture(
+        |root| {
+            write_rust_lines(root, "src/a.rs", 2001);
+            write_b0_toml(root, &[]);
+            write_capped_exception(
+                root,
+                "b0-a.toml",
+                "schema = \"p11scope-size-exception/2\"\npath = \"src/a.rs\"\nmax_lines = 2001\nreason = \"twin\"\nplanned_fix = \"twin\"\n",
+            );
+        },
+        |_| {},
+    );
+    let root = tmp.path();
+    assert_eq!(
+        check_size_tree(root),
+        (
+            1,
+            vec![SizeViolation::RowMissingField {
+                row: "src/a.rs".to_owned(),
+                field: "single_item".to_owned()
+            }]
+        )
+    );
+}
+
+#[test]
+fn twin_exc_build_rs_scope() {
+    let tmp = base_fixture(
+        |root| {
+            write_rust_lines(root, "build.rs", 1500);
+            write_b0_toml(root, &[]);
+            write_capped_exception(
+                root,
+                "b0-build.toml",
+                "schema = \"p11scope-size-exception/2\"\npath = \"build.rs\"\nmax_lines = 1500\nreason = \"twin\"\nplanned_fix = \"twin\"\n",
+            );
+        },
+        |_| {},
+    );
+    assert_eq!(check_size_tree(tmp.path()), (1, Vec::new()));
+}
+
+#[test]
+fn twin_triple_dup_single_violation() {
+    let tmp = base_fixture(
+        |root| {
+            write_rust_lines(root, "src/a.rs", 100);
+            write_file(
+                root,
+                "architecture/size-ratchet.toml",
+                "schema = \"p11scope-size-ratchet/1\"\n\n[[file]]\npath = \"src/a.rs\"\nmax_lines = 100\n\n[[file]]\npath = \"src/a.rs\"\nmax_lines = 100\n\n[[file]]\npath = \"src/a.rs\"\nmax_lines = 100\n",
+            );
+            std::fs::create_dir_all(root.join("architecture/size-exceptions.d"))
+                .expect("exceptions dir");
+        },
+        |_| {},
+    );
+    let root = tmp.path();
+    assert_eq!(
+        check_size_tree(root),
+        (
+            1,
+            vec![SizeViolation::DuplicateRow {
+                table: "ratchet".to_owned(),
+                path: "src/a.rs".to_owned()
+            }]
+        )
+    );
+}
+
+#[test]
 #[should_panic(expected = "git ls-files failed")]
 fn twin_norepo_panics() {
     let tmp = fixture_root();

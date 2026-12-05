@@ -108,6 +108,10 @@ class BinaryIdTests(unittest.TestCase):
             with self.subTest(args=args):
                 self.assertEqual(NEXT["expected_binary_id"](*args), want)
 
+    def test_binary_map_uses_verbatim_target_names(self):
+        binaries = NEXT["rest_binary_map"](FAKE_RUN_METADATA)
+        self.assertEqual(binaries, {("p11scope", "p11scope"): [("p11scope", "lib")]})
+
     def test_partition_specs(self):
         self.assertEqual(NEXT["parse_partition"]("2/4"), (2, 4))
         for bad in ("0/2", "3/2", "1/0", "a/b", "1", "", "1/2/3"):
@@ -257,62 +261,106 @@ class LedgerTests(unittest.TestCase):
                         problems)
 
 
+BINARIES = {
+    ("p11scope", "p11scope"): [("p11scope", "lib")],
+    ("p11scope", "alpha"): [("p11scope::alpha", "test")],
+}
+
+
 class RunEventTests(unittest.TestCase):
     def test_terminal_outcomes_collect_per_name(self):
-        outcomes, problems = NEXT["parse_libtest_json_events"](
+        outcomes, failed, problems = NEXT["parse_libtest_json_events"](
             libtest_events(("a::one", "ok"), ("a::two", "failed")))
         self.assertEqual(problems, [])
+        self.assertFalse(failed)
         self.assertEqual(outcomes, {"a::one": ["ok"], "a::two": ["failed"]})
 
     def test_unknown_events_are_problems(self):
-        outcomes, problems = NEXT["parse_libtest_json_events"](
+        outcomes, failed, problems = NEXT["parse_libtest_json_events"](
             '{"type": "test", "event": "timeout", "name": "a::one"}\n'
             'not json\n'
             '{"type": "suite", "event": "exploded"}\n')
         self.assertEqual(len(problems), 3, problems)
+        self.assertFalse(failed)
         self.assertEqual(outcomes, {})
+
+    def test_a_failed_suite_is_reported(self):
+        _outcomes, failed, problems = NEXT["parse_libtest_json_events"](
+            '{"type": "suite", "event": "started"}\n'
+            '{"type": "suite", "event": "failed"}\n')
+        self.assertEqual(problems, [])
+        self.assertTrue(failed)
+
+    def test_event_names_split_package_target_and_path(self):
+        self.assertEqual(
+            NEXT["split_event_name"]("p11scope::alpha$b::one"),
+            ("p11scope", "alpha", "b::one"))
+        self.assertEqual(
+            NEXT["split_event_name"]("p11scope::p11scope$a::one"),
+            ("p11scope", "p11scope", "a::one"))
+        for bad in ("a::one", "p11scope::alpha", "p11scope::alpha$",
+                    "p11scope$alpha$b", "pkg::a::b$c"):
+            with self.subTest(bad=bad):
+                self.assertIsNone(NEXT["split_event_name"](bad))
 
     def test_an_exact_run_verifies(self):
         rows = {("p11scope", "a::one"): False, ("p11scope::alpha", "b::one"): True}
-        outcomes = {"a::one": ["ok"], "b::one": ["ignored"]}
-        self.assertEqual(NEXT["verify_run"](rows, outcomes, []), [])
+        outcomes = {"p11scope::p11scope$a::one": ["ok"],
+                    "p11scope::alpha$b::one": ["ignored"]}
+        self.assertEqual(NEXT["verify_run"](rows, outcomes, False, [], BINARIES), [])
 
     def test_ignored_events_may_be_absent(self):
         rows = {("p11scope", "a::one"): False, ("p11scope::alpha", "b::one"): True}
-        outcomes = {"a::one": ["ok"]}
-        self.assertEqual(NEXT["verify_run"](rows, outcomes, []), [])
+        outcomes = {"p11scope::p11scope$a::one": ["ok"]}
+        self.assertEqual(NEXT["verify_run"](rows, outcomes, False, [], BINARIES), [])
 
     def test_a_missing_execution_is_named(self):
         rows = {("p11scope", "a::one"): False, ("p11scope", "a::two"): False}
-        outcomes = {"a::one": ["ok"]}
-        problems = NEXT["verify_run"](rows, outcomes, [])
+        outcomes = {"p11scope::p11scope$a::one": ["ok"]}
+        problems = NEXT["verify_run"](rows, outcomes, False, [], BINARIES)
         self.assertEqual(len(problems), 1, problems)
         self.assertIn("a::two", problems[0])
 
     def test_an_unlisted_execution_is_named(self):
         rows = {("p11scope", "a::one"): False}
-        outcomes = {"a::one": ["ok"], "zzz": ["ok"]}
-        problems = NEXT["verify_run"](rows, outcomes, [])
+        outcomes = {"p11scope::p11scope$a::one": ["ok"],
+                    "p11scope::alpha$zzz": ["ok"]}
+        problems = NEXT["verify_run"](rows, outcomes, False, [], BINARIES)
         self.assertEqual(len(problems), 1, problems)
         self.assertIn("zzz", problems[0])
 
+    def test_an_unknown_binary_is_named(self):
+        rows = {("p11scope", "a::one"): False}
+        outcomes = {"p11scope::p11scope$a::one": ["ok"],
+                    "other::beta$q": ["ok"]}
+        problems = NEXT["verify_run"](rows, outcomes, False, [], BINARIES)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("outside the rest selection", problems[0])
+
     def test_a_failed_outcome_is_named(self):
         rows = {("p11scope", "a::one"): False}
-        outcomes = {"a::one": ["failed"]}
-        problems = NEXT["verify_run"](rows, outcomes, [])
+        outcomes = {"p11scope::p11scope$a::one": ["failed"]}
+        problems = NEXT["verify_run"](rows, outcomes, False, [], BINARIES)
         self.assertEqual(len(problems), 1, problems)
         self.assertIn("a::one", problems[0])
 
+    def test_a_failed_suite_is_named(self):
+        rows = {("p11scope", "a::one"): False}
+        outcomes = {"p11scope::p11scope$a::one": ["ok"]}
+        problems = NEXT["verify_run"](rows, outcomes, True, [], BINARIES)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("suite failure", problems[0])
+
     def test_an_unexpected_ignored_event_is_named(self):
         rows = {("p11scope", "a::one"): False}
-        outcomes = {"a::one": ["ignored"]}
-        problems = NEXT["verify_run"](rows, outcomes, [])
+        outcomes = {"p11scope::p11scope$a::one": ["ignored"]}
+        problems = NEXT["verify_run"](rows, outcomes, False, [], BINARIES)
         self.assertTrue(problems, "a runnable test reported ignored must fail")
 
     def test_event_problems_fail_the_run(self):
         rows = {("p11scope", "a::one"): False}
-        outcomes = {"a::one": ["ok"]}
-        problems = NEXT["verify_run"](rows, outcomes, ["line 9: not JSON"])
+        outcomes = {"p11scope::p11scope$a::one": ["ok"]}
+        problems = NEXT["verify_run"](rows, outcomes, False, ["line 9: not JSON"], BINARIES)
         self.assertEqual(len(problems), 1, problems)
         self.assertIn("line 9", problems[0])
 
@@ -336,32 +384,51 @@ class ConfigTests(unittest.TestCase):
             self.assertNotIn(banned, text)
 
 
+FAKE_RUN_METADATA = {
+    "workspace_members": ["p11scope 0.0.0 (path+file:///fake)"],
+    "packages": [
+        {"id": "p11scope 0.0.0 (path+file:///fake)", "name": "p11scope",
+         "targets": [
+             {"name": "p11scope", "kind": ["lib"], "test": True,
+              "src_path": "/fake/src/lib.rs"},
+         ],
+         "manifest_path": "/fake/Cargo.toml"},
+    ],
+}
+
+
 class RunShardEnvTests(unittest.TestCase):
     def test_run_enables_libtest_json(self):
         listed = nextest_list_suites({
             "p11scope": nextest_suite("p11scope", "lib", [("a::one", False)]),
         })
-        events_text = libtest_events(("a::one", "ok"))
+        events_text = libtest_events(("p11scope::p11scope$a::one", "ok"))
         seen = {}
-        real_subprocess = NEXT["subprocess"]
+        real_subprocess = NEXT["run_shard"].__globals__["subprocess"]
 
         def fake_run(command, **kwargs):
             if "list" in command:
                 return mock.Mock(returncode=0, stdout=listed)
             seen["env"] = kwargs.get("env")
+            self.assertIn("--extract-to", command)
             kwargs["stdout"].write(events_text)
             return mock.Mock(returncode=0)
 
         glb = NEXT["run_shard"].__globals__
         fake_module = mock.Mock()
         fake_module.run = fake_run
+        fake_part = mock.Mock()
+        fake_part.cargo_metadata = lambda command: FAKE_RUN_METADATA
+        real_partition_module = glb["partition_module"]
         glb["subprocess"] = fake_module
+        glb["partition_module"] = lambda: fake_part
         try:
             with tempfile.TemporaryDirectory() as temporary:
                 events = str(Path(temporary) / "events.jsonl")
                 status = NEXT["run_shard"]("archive.tar.zst", "1/1", events)
         finally:
             glb["subprocess"] = real_subprocess
+            glb["partition_module"] = real_partition_module
         self.assertEqual(status, 0)
         self.assertEqual(seen["env"].get(NEXT["LIBTEST_JSON_ENV"]), "1")
 

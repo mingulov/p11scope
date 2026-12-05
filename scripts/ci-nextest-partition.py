@@ -294,17 +294,16 @@ def parse_nextest_list(text, label, partition=False):
 
 
 def parse_libtest_json_events(text):
-    """({name: [sorted terminal outcomes]}, problems) from run events.
+    """({raw name: [terminal outcomes]}, suite failed?, problems) from run events.
 
-    libtest-json names tests without their binary, and names repeat
-    across binaries, so the verifier compares per-name MULTISETS: the
-    multiset of executed names must equal the multiset of listed names,
-    and every outcome must be terminal-ok (or ignored-as-listed). A
-    failure in any binary fails the shard however names collide; deep
-    triage reads the uploaded events file.
+    nextest qualifies every event name as `{package}::{target}${test}`,
+    so attribution (which binary ran what) is exact; the verifier below
+    resolves each event against the listed rows. A failed suite event
+    fails the shard even when every test passed: the binary itself broke.
     """
     outcomes = {}
     problems = []
+    suite_failed = False
     for lineno, line in enumerate(text.splitlines(), 1):
         stripped = line.strip()
         if not stripped:
@@ -321,6 +320,8 @@ def parse_libtest_json_events(text):
         if event["type"] == "suite":
             if state not in LIBTEST_SUITE_EVENTS:
                 problems.append(f"line {lineno}: unknown suite event {state!r}")
+            elif state == "failed":
+                suite_failed = True
             continue
         if state not in LIBTEST_TEST_EVENTS:
             problems.append(f"line {lineno}: unknown test event {state!r}")
@@ -334,7 +335,18 @@ def parse_libtest_json_events(text):
         outcomes.setdefault(name, []).append(state)
     for name in outcomes:
         outcomes[name].sort()
-    return outcomes, problems
+    return outcomes, suite_failed, problems
+
+
+def split_event_name(raw):
+    """(package, target, test) from a `{package}::{target}${test}` event name."""
+    head, dollar, path = raw.partition("$")
+    if not dollar or not path or "::" not in head:
+        return None
+    package, _, target = head.partition("::")
+    if not package or not target or "::" in target:
+        return None
+    return package, target, path
 
 
 def ledger_rows_from_libtest(toolchain):
@@ -462,49 +474,84 @@ def run_ledger(archive, shards):
     return 0
 
 
-def verify_run(partition_rows, outcomes, event_problems):
+def rest_binary_map(metadata):
+    """{(package, target): [(binary ID, kind)]} for every rest binary.
+
+    From cargo metadata (verbatim target names), so event attribution
+    never guesses dash/underscore spellings or renamed lib targets.
+    """
+    part = partition_module()
+    members = set(metadata["workspace_members"])
+    binaries = {}
+    for package in metadata["packages"]:
+        if package["id"] not in members:
+            continue
+        for target in package["targets"]:
+            kind = tuple(target["kind"])
+            if kind == ("test",) and target["name"] == part.SHARDED_TARGET:
+                continue
+            if kind not in (("lib",), ("bin",), ("example",), ("bench",), ("test",)):
+                continue
+            binary_id = expected_binary_id(package["name"], kind[0], target["name"])
+            binaries.setdefault((package["name"], target["name"]), []).append(
+                (binary_id, kind[0]))
+    return binaries
+
+
+def verify_run(partition_rows, outcomes, suite_failed, event_problems, binaries):
     """Every way the executed set differs from the listed slice, as messages.
 
-    Per-name multisets (libtest-json carries no binary): the executed
-    runnable multiset must equal the listed runnable multiset, ignored
-    events may only name listed-ignored tests, and every other outcome
-    must be ok. Robust to whether skipped tests surface as ignored
-    events or not at all.
+    Exact attribution: each event resolves through its embedded
+    (package, target) to one listed binary (a same-named lib and test
+    target disambiguate by path membership), and each listed runnable
+    row must show exactly one ok event. Ignored rows may show ignored
+    events or nothing at all, never an execution; anything else (an
+    unlisted row, a missing execution, a failed suite) fails naming it.
     """
     problems = [f"events file: {problem}" for problem in event_problems]
-    runnable, ignored_names = {}, {}
-    for _binary_id, name in partition_rows:
-        bucket = ignored_names if partition_rows[(_binary_id, name)] else runnable
-        bucket[name] = bucket.get(name, 0) + 1
-    ran, ignored_events = {}, {}
-    for name, states in outcomes.items():
-        for state in states:
-            if state == "ignored":
-                ignored_events[name] = ignored_events.get(name, 0) + 1
-            else:
-                ran[name] = ran.get(name, 0) + 1
-    if ran != runnable:
-        missing = sorted(set(runnable) - set(ran))[:5]
-        extra = sorted(set(ran) - set(runnable))[:5]
-        if missing:
-            problems.append(f"listed runnable but never executed: {missing}")
-        if extra:
-            problems.append(f"executed but never listed runnable: {extra}")
-        for name in sorted(set(runnable) & set(ran)):
-            if ran[name] != runnable[name]:
-                problems.append(
-                    f"{name}: listed runnable {runnable[name]} time(s), "
-                    f"executed {ran[name]}")
-                break
-    for name, count in sorted(ignored_events.items()):
-        if ignored_names.get(name, 0) < count:
-            problems.append(
-                f"{name}: {count} ignored event(s) but listed ignored "
-                f"{ignored_names.get(name, 0)} time(s)")
-    for name, states in sorted(outcomes.items()):
-        bad = sorted(set(states) - {"ok", "ignored"})
-        if bad:
-            problems.append(f"{name}: terminal outcomes {bad}")
+    if suite_failed:
+        problems.append("a test binary reported suite failure")
+    by_binary = {}
+    for binary_id, name in partition_rows:
+        by_binary.setdefault(binary_id, {})[name] = partition_rows[(binary_id, name)]
+    seen = {}
+    for raw, states in sorted(outcomes.items()):
+        split = split_event_name(raw)
+        if split is None:
+            problems.append(f"event name does not qualify its binary: {raw[:100]}")
+            continue
+        package, target, path = split
+        candidates = binaries.get((package, target), [])
+        if not candidates:
+            problems.append(f"event for a test outside the rest selection: {raw[:100]}")
+            continue
+        if len(candidates) == 1:
+            binary_id = candidates[0][0]
+        else:
+            owners = [binary_id for binary_id, _kind in candidates
+                      if path in by_binary.get(binary_id, {})]
+            if len(owners) != 1:
+                problems.append(f"event attributes ambiguously: {raw[:100]}")
+                continue
+            binary_id = owners[0]
+        if path not in by_binary.get(binary_id, {}):
+            if all(state == "ignored" for state in states):
+                continue
+            problems.append(f"executed but never listed: {binary_id} {path}")
+            continue
+        if (binary_id, path) in seen:
+            problems.append(f"executed twice: {binary_id} {path}")
+            continue
+        seen[(binary_id, path)] = states
+    for key in sorted(set(partition_rows) - set(seen)):
+        if not partition_rows[key]:
+            problems.append(f"listed runnable but never executed: {key[0]} {key[1]}")
+    for (binary_id, path), states in sorted(seen.items()):
+        if partition_rows[(binary_id, path)]:
+            if any(state != "ignored" for state in states):
+                problems.append(f"listed ignored but executed: {binary_id} {path}")
+        elif states != ["ok"]:
+            problems.append(f"{binary_id} {path}: terminal outcomes {sorted(set(states))}")
     return problems
 
 
@@ -526,9 +573,15 @@ def run_shard(archive, spec, events_path):
     runnable = sum(1 for ignored in partition_rows.values() if not ignored)
     print(f"ci-nextest-partition: slice:{spec}: {len(partition_rows)} tests "
           f"({runnable} runnable)", flush=True)
+    # Extract into the workspace target dir (whose layout the archive
+    # preserves): integration tests spawn binaries and dlopen fixtures
+    # through build-time absolute paths (env!("CARGO_BIN_EXE_*")), which
+    # only resolve when the binaries sit where the build put them. A
+    # default temp-dir extraction breaks every such test with NotFound.
     run_command = [
         "cargo", f"+{toolchain}", "nextest", "run",
-        "--archive-file", archive, "--partition", f"slice:{index}/{total}",
+        "--archive-file", archive, "--extract-to", str(ROOT / "target"),
+        "--partition", f"slice:{index}/{total}",
         "-P", PROFILE, "--run-ignored", "default", "--no-fail-fast",
         "--message-format", "libtest-json",
     ]
@@ -548,8 +601,11 @@ def run_shard(archive, spec, events_path):
         events = Path(events_path).read_text(encoding="utf-8")
     except (OSError, UnicodeDecodeError) as exc:
         raise NextestPartitionError(f"cannot read {events_path}: {exc}") from exc
-    outcomes, event_problems = parse_libtest_json_events(events)
-    problems = verify_run(partition_rows, outcomes, event_problems)
+    outcomes, suite_failed, event_problems = parse_libtest_json_events(events)
+    metadata = partition_module().cargo_metadata(
+        ["cargo", f"+{toolchain}", "--locked", "--offline"])
+    binaries = rest_binary_map(metadata)
+    problems = verify_run(partition_rows, outcomes, suite_failed, event_problems, binaries)
     if run_status != 0:
         problems.append(f"nextest run exited {run_status}")
     for problem in problems:

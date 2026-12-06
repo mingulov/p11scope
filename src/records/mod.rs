@@ -2006,11 +2006,12 @@ mod tests {
 
     /// The caller inventory is exact: the committed probe script's
     /// output equals the checked-in list byte for byte, and the
-    /// method-exclusion list matches too. Regenerate with
-    /// `src/records/callers.sh --exclusions-out
-    /// src/records/method_exclusions.tsv > src/records/callers.tsv`
-    /// and review both diffs: a new caller joins the switch list,
-    /// a lost one is a bug.
+    /// method-exclusion list matches too. Regenerate on this host
+    /// with `muse/bin/p11-lock bash src/records/callers.sh
+    /// --exclusions-out src/records/method_exclusions.tsv >
+    /// src/records/callers.tsv` (CI runs it unwrapped), and review
+    /// both diffs: a new caller joins the switch list, a lost one
+    /// is a bug.
     #[test]
     fn caller_inventory_is_exact() {
         let root = env!("CARGO_MANIFEST_DIR");

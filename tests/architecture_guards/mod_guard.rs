@@ -73,12 +73,15 @@ fn plain_mods_in(text: &str) -> Vec<(usize, String)> {
     find.out
 }
 
-/// The R4 trap: in a non-`mod.rs` file loaded through `#[path]`, a
-/// plain `mod x;` loads beside the file, silently ignoring a
-/// `<stem>/x.rs` child of the same name. Every such declaration
-/// fails; split children of these files use the `#[path]` form.
-/// `mod.rs` files are exempt (their plain mods resolve beside them
-/// by definition), as are files outside `sources`.
+/// The module trap: in a non-`mod.rs` file loaded through `#[path]`,
+/// a plain `mod x;` loads beside the file instead of from the
+/// `<stem>/x.rs` child a reader expects. The plan requires the full
+/// shape closed: "a `mod` line without `#[path]` inside a
+/// `#[path]`-loaded file fails". Every such declaration fails
+/// whether or not a stem child exists today; split children of these
+/// files use the `#[path]` form. `mod.rs` files are exempt (their
+/// plain mods resolve beside them by definition, so the trap cannot
+/// arise), as are files outside `sources`.
 fn mod_trap_violations(sources: &[(String, String)]) -> Vec<String> {
     let by_path: std::collections::HashMap<&str, &str> = sources
         .iter()
@@ -93,14 +96,10 @@ fn mod_trap_violations(sources: &[(String, String)]) -> Vec<String> {
         if path.ends_with("/mod.rs") {
             continue;
         }
-        let stem = path.strip_suffix(".rs").unwrap_or(path.as_str());
         for (line, name) in plain_mods_in(text) {
-            let child = format!("{stem}/{name}.rs");
-            if by_path.contains_key(child.as_str()) {
-                violations.push(format!(
-                    "{path}:{line}: plain `mod {name};` shadows {child} (use #[path])"
-                ));
-            }
+            violations.push(format!(
+                "{path}:{line}: plain `mod {name};` in #[path]-loaded file (use #[path])"
+            ));
         }
     }
     violations.sort();
@@ -108,14 +107,14 @@ fn mod_trap_violations(sources: &[(String, String)]) -> Vec<String> {
 }
 
 #[test]
-fn no_plain_mod_shadows_a_stem_child_in_path_loaded_files() {
+fn no_plain_mod_in_path_loaded_files() {
     let mut sources = rust_sources("src");
     sources.extend(rust_sources("tests"));
     sources.extend(rust_sources("crates"));
     assert_eq!(
         mod_trap_violations(&sources),
         Vec::<String>::new(),
-        "plain `mod` in a #[path]-loaded file shadows a stem child (R4)"
+        "plain `mod` line without #[path] inside a #[path]-loaded file"
     );
 }
 

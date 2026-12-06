@@ -1966,7 +1966,6 @@ fn is_coverable_item(item: &NormItem) -> bool {
 /// no coverage.
 fn coverage_entries(head_items: &[NormItem], child: &str) -> Vec<CoverEntry> {
     let mut entries = Vec::new();
-    let mut traits: Vec<(String, String, VisDetail, usize)> = Vec::new();
     for item in head_items.iter().filter(|item| item.file == child) {
         if is_coverable_item(item) {
             entries.push(CoverEntry {
@@ -1977,20 +1976,15 @@ fn coverage_entries(head_items: &[NormItem], child: &str) -> Vec<CoverEntry> {
         } else if let Some(frame) = item.chain.last()
             && frame.container == Container::Trait
             && item.chain.len() == 1
-            && !traits
-                .iter()
-                .any(|held| held.0 == frame.name && held.1 == frame.canon)
         {
-            traits.push((
-                frame.name.clone(),
-                frame.canon.clone(),
-                frame.vis.clone(),
-                item.line,
-            ));
+            // One entry per member: duplicates are harmless because the
+            // widest computation is max-based, so no dedupe is kept.
+            entries.push(CoverEntry {
+                name: frame.name.clone(),
+                vis: frame.vis.clone(),
+                line: item.line,
+            });
         }
-    }
-    for (name, _, vis, line) in traits {
-        entries.push(CoverEntry { name, vis, line });
     }
     entries
 }
@@ -2639,6 +2633,92 @@ mod tests {
         let base = vis_item("src/a.rs", VisDetail::Private, vec![]);
         let head = vis_item("src/a/child.rs", VisDetail::Super, vec![VisDetail::Private]);
         assert_eq!(vis_transition(&base, &head, &empty), VisVerdict::No);
+    }
+
+    use crate::collect::EnvelopeFrame;
+
+    /// A minimal item with a fabricated chain for coverage tests.
+    fn chained_item(kind: ItemKind, chain: Vec<Container>) -> NormItem {
+        let mut item = vis_item("c.rs", VisDetail::Private, Vec::new());
+        item.kind = kind;
+        item.chain = chain
+            .into_iter()
+            .map(|container| EnvelopeFrame {
+                container,
+                name: "o".to_owned(),
+                canon: String::new(),
+                vis: VisDetail::Private,
+            })
+            .collect();
+        item
+    }
+
+    #[test]
+    fn coverable_item_table() {
+        use Container::*;
+        let rows: &[(ItemKind, Vec<Container>, bool)] = &[
+            (ItemKind::Fn, vec![], true),
+            (ItemKind::Mod, vec![], true),
+            (ItemKind::Use, vec![], false),
+            (ItemKind::Macro, vec![], false),
+            (ItemKind::Method, vec![Impl], false),
+            (ItemKind::Fn, vec![Mod], false),
+            (ItemKind::Mod, vec![Mod], false),
+            (ItemKind::ExternFn, vec![Extern], true),
+            (ItemKind::ExternStatic, vec![Extern], true),
+            (ItemKind::ExternType, vec![Extern], true),
+            (ItemKind::ExternFn, vec![Mod, Extern], false),
+            (ItemKind::ExternMacro, vec![Extern], false),
+            (ItemKind::TraitFn, vec![Trait], false),
+        ];
+        for (index, (kind, chain, expected)) in rows.iter().enumerate() {
+            assert_eq!(
+                is_coverable_item(&chained_item(kind.clone(), chain.clone())),
+                *expected,
+                "row {index}: {kind:?} {chain:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn facade_direction_table() {
+        use VisDetail::*;
+        let rows: &[(&VisDetail, &RequiredVis, &str)] = &[
+            (&Private, &RequiredVis::Pub, " (narrows moved items)"),
+            (&Private, &RequiredVis::Crate, " (narrows moved items)"),
+            (&Crate, &RequiredVis::Pub, " (narrows moved items)"),
+            (&Pub, &RequiredVis::Private, " (over-wide for moved items)"),
+            (&Pub, &RequiredVis::Crate, " (over-wide for moved items)"),
+            (
+                &Crate,
+                &RequiredVis::Private,
+                " (over-wide for moved items)",
+            ),
+            (&Private, &RequiredVis::Private, ""),
+            (&Crate, &RequiredVis::Crate, ""),
+            (&Pub, &RequiredVis::Pub, ""),
+            (&Super, &RequiredVis::Pub, ""),
+            (&InPath("crate :: a".to_owned()), &RequiredVis::Pub, ""),
+            (&Pub, &RequiredVis::InPath("crate::a".to_owned()), ""),
+        ];
+        for (index, (actual, required, expected)) in rows.iter().enumerate() {
+            assert_eq!(facade_direction(actual, required), *expected, "row {index}");
+        }
+    }
+
+    #[test]
+    fn vis_equal_normalizes_in_paths() {
+        use VisDetail::*;
+        assert!(vis_equal_normalized(
+            &InPath("crate :: engine".to_owned()),
+            &InPath("crate::engine".to_owned()),
+        ));
+        assert!(!vis_equal_normalized(
+            &InPath("crate :: a".to_owned()),
+            &InPath("crate::b".to_owned()),
+        ));
+        assert!(vis_equal_normalized(&Crate, &Crate));
+        assert!(!vis_equal_normalized(&Crate, &Pub));
     }
 
     #[test]

@@ -93,6 +93,23 @@ mod depcheck_twin_tests {
         assert!(count > 0, "non-vacuous file set");
     }
 
+    /// Non-circular census twin (round 10 B1 item 5): every
+    /// include-family invocation in each walked real-tree file's
+    /// independently lexed tokens is a recorded site. Catches the
+    /// scanner missing a position (nested, attribute, body) that the
+    /// allowlist would otherwise silently never see.
+    #[test]
+    fn real_tree_scanner_census_complete() {
+        let manifest = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+        let active = |flag: &str| {
+            flag == "test"
+                || flag == "p11scope_journal_roots" && journal_roots_active()
+                || flag == "p11scope_image_bank_proof" && image_bank_proof_active()
+        };
+        super::split_sources::check_scanner_census(&manifest, "src/lib.rs", &active)
+            .expect("real-tree census complete");
+    }
+
     /// Shape gate (round 7, allowlisted in round 8): every
     /// include-adjacent invocation in the walked real-tree closure
     /// is a modeled form or an explicitly rowed R1/R2/R3 site. New

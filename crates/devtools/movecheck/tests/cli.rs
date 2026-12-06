@@ -381,7 +381,107 @@ fn cli_kind_accepts_explicit_rev() {
 }
 
 #[test]
-fn cli_refuses_colon_filenames() {
+fn cli_kind_detects_multiline_path_loader() {
+    let repo = Scratch::new("kind-multiline");
+    repo.write(
+        "src/lib.rs",
+        &format!("{SPDX}#[path =\n    \"mapped.rs\"]\npub mod mapped;\n"),
+    );
+    repo.write(
+        "src/mapped.rs",
+        &format!("{SPDX}pub fn f() -> u32 {{\n    1\n}}\n"),
+    );
+    repo.commit("base");
+    let out = repo.run(&["kind", "src/mapped.rs"]);
+    assert_eq!(
+        out.code, 0,
+        "stdout:\n{}\nstderr:\n{}",
+        out.stdout, out.stderr
+    );
+    assert!(out.stdout.contains("path-loaded: yes"), "{}", out.stdout);
+}
+
+#[test]
+fn cli_kind_detects_multiline_cfg_attr_loader() {
+    let repo = Scratch::new("kind-cfgattr");
+    repo.write(
+        "src/lib.rs",
+        &format!("{SPDX}#[cfg_attr(\n    unix,\n    path = \"mapped.rs\"\n)]\npub mod mapped;\n"),
+    );
+    repo.write(
+        "src/mapped.rs",
+        &format!("{SPDX}pub fn f() -> u32 {{\n    1\n}}\n"),
+    );
+    repo.commit("base");
+    let out = repo.run(&["kind", "src/mapped.rs"]);
+    assert_eq!(
+        out.code, 0,
+        "stdout:\n{}\nstderr:\n{}",
+        out.stdout, out.stderr
+    );
+    assert!(out.stdout.contains("path-loaded: yes"), "{}", out.stdout);
+}
+
+#[test]
+fn cli_verify_multiline_loader_rejects_plain_decl() {
+    // A genuinely path-loaded root (multiline loader) with a plain
+    // `mod child;` is the R4 trap: the declaration resolves beside the
+    // root instead of under its stem directory.
+    let repo = Scratch::new("verify-multiline");
+    repo.write(
+        "src/lib.rs",
+        &format!("{SPDX}#[path =\n    \"engine/parent.rs\"]\nmod parent;\n"),
+    );
+    repo.write(
+        "src/engine/parent.rs",
+        &format!("{SPDX}fn helper() -> u32 {{\n    1\n}}\n\npub fn top() -> u32 {{\n    2\n}}\n"),
+    );
+    repo.commit("base");
+    repo.write(
+        "src/engine/parent.rs",
+        &format!("{SPDX}mod child;\n\npub fn top() -> u32 {{\n    2\n}}\n"),
+    );
+    repo.write(
+        "src/engine/parent/child.rs",
+        &format!("{SPDX}//! split-from: src/engine/parent.rs\nfn helper() -> u32 {{\n    1\n}}\n"),
+    );
+    repo.commit("split");
+    let out = repo.run(&["--base", "HEAD~1", "--head", "HEAD"]);
+    assert_eq!(
+        out.code, 1,
+        "stdout:\n{}\nstderr:\n{}",
+        out.stdout, out.stderr
+    );
+    assert!(out.stdout.contains("WrongDeclForm"), "{}", out.stdout);
+    assert!(out.stdout.contains("resolves to"), "{}", out.stdout);
+}
+
+#[test]
+fn cli_kind_sees_loader_shape_in_macro_tokens() {
+    // A macro expanding to a loader is opaque; the attribute shape in its
+    // tokens still marks the target as loaded.
+    let repo = Scratch::new("kind-macro");
+    repo.write(
+        "src/lib.rs",
+        &format!("{SPDX}macro_rules! loader {{\n    () => {{ #[path = \"mapped.rs\"] pub mod mapped; }};\n}}\nloader!();\n"),
+    );
+    repo.write(
+        "src/mapped.rs",
+        &format!("{SPDX}pub fn f() -> u32 {{\n    1\n}}\n"),
+    );
+    repo.commit("base");
+    let out = repo.run(&["kind", "src/mapped.rs"]);
+    assert_eq!(
+        out.code, 0,
+        "stdout:\n{}\nstderr:\n{}",
+        out.stdout, out.stderr
+    );
+    assert!(out.stdout.contains("path-loaded: yes"), "{}", out.stdout);
+}
+
+#[test]
+fn cli_handles_colon_filenames() {
+    // NUL-separated listing keeps colon names unambiguous.
     let repo = Scratch::new("kind-colon");
     repo.write(
         "src/ok.rs",
@@ -391,9 +491,28 @@ fn cli_refuses_colon_filenames() {
     repo.commit("base");
     let out = repo.run(&["kind", "src/ok.rs"]);
     assert_eq!(
+        out.code, 0,
+        "stdout:\n{}\nstderr:\n{}",
+        out.stdout, out.stderr
+    );
+    assert!(out.stdout.contains("path-loaded: no"), "{}", out.stdout);
+}
+
+#[test]
+fn cli_refuses_unparseable_repo_file() {
+    let repo = Scratch::new("kind-broken");
+    repo.write(
+        "src/ok.rs",
+        &format!("{SPDX}pub fn f() -> u32 {{\n    1\n}}\n"),
+    );
+    repo.write("src/broken.rs", "fn {\n");
+    repo.commit("base");
+    let out = repo.run(&["kind", "src/ok.rs"]);
+    assert_eq!(
         out.code, 2,
         "stdout:\n{}\nstderr:\n{}",
         out.stdout, out.stderr
     );
-    assert!(out.stderr.contains("unparseable"), "{}", out.stderr);
+    assert!(out.stderr.contains("parse error"), "{}", out.stderr);
+    assert!(out.stderr.contains("broken.rs"), "{}", out.stderr);
 }

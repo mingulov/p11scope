@@ -19,9 +19,11 @@ parsing of its own.
 Item paths: `"Name"` (free item), `"kind Name"` (`fn struct enum mod
 const static type trait union`), `"impl Type"` (impl blocks),
 `"Type::method"` (methods in top-level `impl` blocks). Zero or several
-matches raise `AssertionError` naming path, item and locations. Uses,
-`extern crate`, macro definitions, trait declarations, associated
-consts/types, foreign and raw-ident items never match (fail closed).
+matches raise a typed `ItemLookupError` naming path, item and
+locations. Uses, `extern crate`, macro definitions, trait
+declarations, associated consts/types, foreign and raw-ident items
+never match (fail closed). `items` and `production_items` enumerate
+every matchable item in declaration order with its inner body.
 
 The source root is `P11SCOPE_SOURCE_ROOT` when set, else the repository
 root derived from this file's location (`scripts/lib/` -> root). A
@@ -68,6 +70,21 @@ _CHILD_GRAPH_KINDS = frozenset(
     {"missing_child", "undeclared_child", "unresolvable_path", "missing_file"}
 )
 _CHILD_GRAPH_RE = re.compile(r"child graph invalid: (\w+): (.*)")
+
+
+class ItemLookupError(AssertionError):
+    """Typed item-lookup failure: `kind` is `not_found` (the item is
+    absent) or `ambiguous` (several items match). `detail` names the
+    path, item and match locations; tests decide on `kind`."""
+
+    def __init__(self, kind: str, detail: str = "") -> None:
+        super().__init__(f"splitsources: item lookup invalid: {kind}: {detail}")
+        self.kind = kind
+        self.detail = detail
+
+
+_ITEM_LOOKUP_KINDS = frozenset({"not_found", "ambiguous"})
+_ITEM_LOOKUP_RE = re.compile(r"item lookup invalid: (\w+): (.*)")
 
 
 def source_root() -> Path:
@@ -233,6 +250,15 @@ def _raise_for_child_graph(tail: str) -> None:
         raise ChildGraphError(kind, detail)
 
 
+def _raise_for_item_lookup(tail: str) -> None:
+    """Raise a typed `ItemLookupError` for a tool-reported lookup
+    failure, if `tail` carries the typed marker from the Rust side.
+    Unknown markers fall through to the caller's generic failure."""
+    match = _ITEM_LOOKUP_RE.search(tail)
+    if match is not None and match.group(1) in _ITEM_LOOKUP_KINDS:
+        raise ItemLookupError(match.group(1), match.group(2).strip())
+
+
 def validate_child_graph(path: str) -> list:
     """The validated files of `path` (root first, path order).
 
@@ -348,6 +374,7 @@ def _run_rust_tool(op: str, path: str, item: str | None) -> str:
         detail = proc.stderr.decode("utf-8", errors="replace").strip()
         tail = detail[-1500:] if len(detail) > 1500 else detail
         _raise_for_child_graph(tail)
+        _raise_for_item_lookup(tail)
         if "missing file" in tail:
             raise FileNotFoundError(f"splitsources: Rust split tool: {tail}")
         raise AssertionError(f"splitsources: Rust split tool failed: {tail}")
@@ -406,8 +433,8 @@ def item_body(path: str, item: str) -> str:
 
     Answered by the Rust `syn` tool (see `_run_rust_tool`). Searches
     the root plus every file whose header chain leads to it. Zero or
-    several matches raise `AssertionError` naming path, item and
-    locations. Never returns an empty string for a missing item.
+    several matches raise a typed `ItemLookupError` naming path, item
+    and locations. Never returns an empty string for a missing item.
     """
     key = _key("item", path, item)
     if key in _CACHE:
@@ -415,6 +442,64 @@ def item_body(path: str, item: str) -> str:
     result = _run_rust_tool("item_body", path, item)
     _CACHE[key] = result
     return result
+
+
+def _decode_items(payload: str, op: str) -> list:
+    """Decode an `items`/`production_items` tool payload: a JSON array
+    of `{"name","kind","ty","file","line","body"}` dicts. Anything
+    else raises `AssertionError` (fail closed, never partial items)."""
+    try:
+        decoded = json.loads(payload)
+    except ValueError as error:
+        raise AssertionError(
+            f"splitsources: Rust split tool {op} response is not JSON: {error}"
+        )
+    if not isinstance(decoded, list) or not all(
+        isinstance(entry, dict)
+        and isinstance(entry.get("name"), str)
+        and isinstance(entry.get("kind"), str)
+        and (entry.get("ty") is None or isinstance(entry.get("ty"), str))
+        and isinstance(entry.get("file"), str)
+        and isinstance(entry.get("line"), int)
+        and isinstance(entry.get("body"), str)
+        for entry in decoded
+    ):
+        raise AssertionError(
+            f"splitsources: Rust split tool {op} response is malformed"
+        )
+    return decoded
+
+
+def items(path: str) -> list:
+    """Every matchable item of `path` in declaration order.
+
+    Answered by the Rust `syn` tool (`items` op, JSON payload): the
+    single authority for item spans. Each entry carries its bare
+    `name`, `kind` token, optional `ty` (impl blocks and methods),
+    `file`, physical `line`, and inner `body` (block statements,
+    fields, members, or initializer). File-backed `mod x;`
+    declarations never enumerate (no matchable content).
+    """
+    key = _key("items", path)
+    if key not in _CACHE:
+        _CACHE[key] = _decode_items(_run_rust_tool("items", path, None), "items")
+    return [dict(entry) for entry in _CACHE[key]]
+
+
+def production_items(path: str) -> list:
+    """Every matchable item of the production view of `path`.
+
+    Answered by the Rust `syn` tool (`production_items` op): like
+    `items`, but test-gated children and all their descendants
+    contribute nothing, and each kept file contributes the items of
+    its production-stripped text (lines are chunk-relative there).
+    """
+    key = _key("production_items", path)
+    if key not in _CACHE:
+        _CACHE[key] = _decode_items(
+            _run_rust_tool("production_items", path, None), "production_items"
+        )
+    return [dict(entry) for entry in _CACHE[key]]
 
 
 def _reset_for_tests() -> None:

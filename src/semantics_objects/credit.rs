@@ -110,9 +110,19 @@ mod tests {
     /// Per-item absence of credit construction: no production item
     /// may mint credit. The error names the offending item.
     fn check_no_credit_construction(
-        _items: &[crate::test_support::split_sources::Item],
+        items: &[crate::test_support::split_sources::Item],
     ) -> Result<(), String> {
-        unimplemented!("check_no_credit_construction is not implemented yet")
+        for forbidden in ["Credit::slice", "Credit {", "usize::MAX"] {
+            for item in items {
+                if item.body.contains(forbidden) {
+                    return Err(format!(
+                        "the recovery cursor must not contain `{forbidden}` ({} at {}:{})",
+                        item.name, item.file, item.line
+                    ));
+                }
+            }
+        }
+        Ok(())
     }
 
     fn write_fixture_file(dir: &tempfile::TempDir, rel: &str, text: &str) {
@@ -131,10 +141,8 @@ mod tests {
             "src/fx.rs",
             "fn clean() {}\n\nfn violator() {\n    let _ = Credit::slice;\n}\n",
         );
-        let items = crate::test_support::split_sources::production_items_in_at(
-            dir.path(),
-            "src/fx.rs",
-        );
+        let items =
+            crate::test_support::split_sources::production_items_in_at(dir.path(), "src/fx.rs");
         let error = check_no_credit_construction(&items).expect_err("violator must fail");
         assert!(error.contains("violator"), "{error:?}");
     }
@@ -143,15 +151,10 @@ mod tests {
     /// spends comes from the service budget its caller passed in.
     #[test]
     fn recovery_cursor_never_constructs_credit() {
-        let production = crate::test_support::split_sources::production_ordered(
+        let items = crate::test_support::split_sources::production_items_in(
             "src/semantics_objects/recovery_cursor.rs",
         );
-        for forbidden in ["Credit::slice", "Credit {", "usize::MAX"] {
-            assert!(
-                !production.contains(forbidden),
-                "the recovery cursor must not contain `{forbidden}`"
-            );
-        }
+        check_no_credit_construction(&items).unwrap();
     }
 
     /// Killing test: production text hidden in a split child must
@@ -173,13 +176,11 @@ mod tests {
         .expect("child writes");
         std::fs::write(dir.path().join("src/fx/tests.rs"), "#[test]\nfn t() {}\n")
             .expect("tests child writes");
-        let chunks =
-            crate::test_support::split_sources::production_chunks_at(dir.path(), "src/fx.rs")
-                .expect("fixture validates");
-        let ordered = crate::test_support::split_sources::join_chunk_texts(&chunks);
+        let items =
+            crate::test_support::split_sources::production_items_in_at(dir.path(), "src/fx.rs");
         assert!(
-            ordered.contains("Credit::slice"),
-            "ordered production text exposes the child violation"
+            items.iter().any(|item| item.body.contains("Credit::slice")),
+            "production items expose the child violation"
         );
         let legacy_prefix = crate::test_support::split_sources::join_chunk_texts(
             &crate::test_support::split_sources::read_chunks_at(dir.path(), "src/fx.rs")

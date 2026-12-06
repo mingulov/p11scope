@@ -41,17 +41,18 @@ def usage_text():
     Lane B shortened the global USAGE into per-command topics: a flag
     named by any scoped `*_HELP` const is advertised, not silent. The
     assembled helps (`trace_help()`, `inventory_diff_help()`) only add
-    numeric bound lines, so the const bodies carry every flag.
+    numeric bound lines, so the const bodies carry every flag. Help
+    consts are located per item (never regexed out of concatenated
+    text): each const initializer is one double-quoted string.
     """
-    text = splitsources.read("src/cli.rs")
-    bodies = [
-        match.group(1)
-        for match in re.finditer(
-            r'(?:pub )?const (?:USAGE|[A-Z0-9_]*HELP[A-Z0-9_]*)[^=]*= "(.*?)";',
-            text,
-            re.DOTALL,
-        )
-    ]
+    names = re.compile(r"(?:USAGE|[A-Z0-9_]*HELP[A-Z0-9_]*)")
+    bodies = []
+    for item in splitsources.items("src/cli.rs"):
+        if item["kind"] != "const" or not names.fullmatch(item["name"]):
+            continue
+        body = item["body"].strip()
+        if len(body) >= 2 and body.startswith('"') and body.endswith('"'):
+            bodies.append(body[1:-1])
     assert bodies, "no help consts found in src/cli.rs"
     return "\n".join(bodies)
 
@@ -60,18 +61,17 @@ def parser_flags():
     """`--flag` literals the parser accepts.
 
     String literals in match arms and `require_value` sites. The
-    `unknown_arg` refusal table is cut out first: removed flags
+    `unknown_arg` refusal table is skipped per item: removed flags
     (`--provenance-module`, `--trusted-workload`) and misplaced-option
-    hints live there and are refused with a named error, never accepted
-    (pinned by `removed_flags_get_a_named_hint`).
+    hints live in that one function body and are refused with a named
+    error, never accepted (pinned by `removed_flags_get_a_named_hint`).
     """
-    text = splitsources.production_ordered("src/cli.rs")
-    start = text.index("fn unknown_arg(")
-    end = text.index("fn run_unknown_arg(")
-    text = text[:start] + text[end:]
     flags = set()
-    for match in re.finditer(r'"(--[a-z][a-z0-9-]*)"', text):
-        flags.add(match.group(1))
+    for item in splitsources.production_items("src/cli.rs"):
+        if item["name"] == "unknown_arg":
+            continue
+        for match in re.finditer(r'"(--[a-z][a-z0-9-]*)"', item["body"]):
+            flags.add(match.group(1))
     return flags
 
 
@@ -90,10 +90,10 @@ class HelpUsageDrift(unittest.TestCase):
         for flag in sorted(set(FLAG.findall(usage_text()))):
             self.assertIn(flag, doc, f"USAGE advertises {flag}, docs/usage.md never documents it")
 
-    def test_parser_cutout_survives_adversarial_split(self):
+    def test_parser_skips_unknown_arg_across_split(self):
         # b_part (unknown_arg) is declared before a_part
-        # (run_unknown_arg) while sorting after it: the cutout only
-        # works in declaration order.
+        # (run_unknown_arg) while sorting after it: per-item
+        # iteration skips unknown_arg wherever the split moved it.
         old_root = os.environ.get("P11SCOPE_SOURCE_ROOT")
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)

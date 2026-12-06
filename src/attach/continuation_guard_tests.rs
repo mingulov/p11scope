@@ -88,8 +88,15 @@ fn tail_call_continuations_are_never_selected_for_direct_attach() {
 /// The publication half of the continuation lookup guard over one
 /// parser-located body: the by-name lookup must sit inside tail-call
 /// publication, not merely somewhere in the file.
-fn check_publication_lookup(_publication: &str, _continuation: &str) -> Result<(), String> {
-    unimplemented!("check_publication_lookup is not implemented yet")
+fn check_publication_lookup(publication: &str, continuation: &str) -> Result<(), String> {
+    let lookup = format!(".program(\"{continuation}\")");
+    if publication.contains(&lookup) {
+        Ok(())
+    } else {
+        Err(format!(
+            "{lookup} is not looked up for tail-call publication"
+        ))
+    }
 }
 
 fn write_fixture_file(dir: &tempfile::TempDir, rel: &str, text: &str) {
@@ -119,17 +126,14 @@ fn publication_check_rejects_lookup_outside_publication() {
 #[test]
 fn tail_call_continuations_are_looked_up_only_for_tail_call_publication() {
     let source = crate::test_support::split_sources::read("src/attach.rs");
-    let publication = source
-        .split_once("fn publish_and_freeze_tail_calls(")
-        .unwrap()
-        .1
-        .split_once("\n}\n")
-        .unwrap()
-        .0;
+    let publication = crate::test_support::split_sources::item_inner(
+        "src/attach.rs",
+        "fn publish_and_freeze_tail_calls",
+    );
     for continuation in CONTINUATIONS {
         let lookup = format!(".program(\"{continuation}\")");
         assert_eq!(source.matches(&lookup).count(), 1, "{lookup}");
-        assert!(publication.contains(&lookup), "{lookup}");
+        check_publication_lookup(publication, continuation).unwrap();
         for direct in [
             format!(".program_mut(\"{continuation}\")"),
             format!("attach(\"{continuation}\""),

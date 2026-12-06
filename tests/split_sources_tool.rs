@@ -8,17 +8,19 @@
 //! parser authority; exact spans including visibility and attributes).
 //!
 //! Request via environment: `P11SCOPE_SPLIT_TOOL_OP` is `read`,
-//! `read_ordered`, `production`, `production_ordered`, `item_body`
-//! or `validate`, `P11SCOPE_SPLIT_TOOL_PATH` is the
-//! repo-relative file, `P11SCOPE_SPLIT_TOOL_ITEM` is the item path
-//! (item_body only). `P11SCOPE_SOURCE_ROOT` selects a fake root,
-//! exactly like the library. Response on stdout is
-//! `SPLIT-TOOL <bytes>\n<payload>` (length-delimited, so payloads
-//! need no escaping). The `validate` payload is JSON:
-//! `{"ok":true,"files":[...]}` or
-//! `{"ok":false,"error":{"kind":...,"detail":...}}`. Any other
-//! failure panics, so the exit status is nonzero with the reason on
-//! stderr.
+//! `read_ordered`, `production`, `production_ordered`, `item_body`,
+//! `items`, `production_items` or `validate`,
+//! `P11SCOPE_SPLIT_TOOL_PATH` is the repo-relative file,
+//! `P11SCOPE_SPLIT_TOOL_ITEM` is the item path (item_body only).
+//! `P11SCOPE_SOURCE_ROOT` selects a fake root, exactly like the
+//! library. Response on stdout is `SPLIT-TOOL <bytes>\n<payload>`
+//! (length-delimited, so payloads need no escaping). The `validate`
+//! payload is JSON: `{"ok":true,"files":[...]}` or
+//! `{"ok":false,"error":{"kind":...,"detail":...}}`. The `items` and
+//! `production_items` payloads are JSON arrays of
+//! `{"name","kind","ty","file","line","body"}` (bodies are inner
+//! item text). Any other failure panics, so the exit status is
+//! nonzero with the reason on stderr.
 //!
 //! Run one query (the `--exact` keeps the helper unit tests below
 //! from also running):
@@ -32,7 +34,9 @@ mod split_sources;
 #[ignore]
 fn print_split_tool() {
     let op = std::env::var("P11SCOPE_SPLIT_TOOL_OP").unwrap_or_else(|_| {
-        panic!("set P11SCOPE_SPLIT_TOOL_OP=read|production|item_body|validate")
+        panic!(
+            "set P11SCOPE_SPLIT_TOOL_OP=read|read_ordered|production|production_ordered|item_body|items|production_items|validate"
+        )
     });
     let path = std::env::var("P11SCOPE_SPLIT_TOOL_PATH")
         .unwrap_or_else(|_| panic!("set P11SCOPE_SPLIT_TOOL_PATH=<rel-path>"));
@@ -57,6 +61,29 @@ fn print_split_tool() {
         print!("SPLIT-TOOL {}\n{}", text.len(), text);
         return;
     }
+    if op == "items" || op == "production_items" {
+        let found = if op == "items" {
+            split_sources::items_in(&path)
+        } else {
+            split_sources::production_items_in(&path)
+        };
+        let payload = serde_json::json!(
+            found
+                .iter()
+                .map(|item| serde_json::json!({
+                    "name": item.name,
+                    "kind": item.kind,
+                    "ty": item.ty,
+                    "file": item.file,
+                    "line": item.line,
+                    "body": item.body,
+                }))
+                .collect::<Vec<_>>()
+        )
+        .to_string();
+        print!("SPLIT-TOOL {}\n{}", payload.len(), payload);
+        return;
+    }
     let payload: &str = match op.as_str() {
         "read" => split_sources::read(&path),
         "production" => split_sources::production(&path),
@@ -67,7 +94,7 @@ fn print_split_tool() {
         }
         other => {
             panic!(
-                "P11SCOPE_SPLIT_TOOL_OP: want read|read_ordered|production|production_ordered|item_body|validate, got {other:?}"
+                "P11SCOPE_SPLIT_TOOL_OP: want read|read_ordered|production|production_ordered|item_body|items|production_items|validate, got {other:?}"
             )
         }
     };

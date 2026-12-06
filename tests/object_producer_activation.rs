@@ -1500,8 +1500,29 @@ fn object_producer_tail_has_no_raw_debug_or_serialize() {
 
 /// The admission-result check over parser-located bodies: the struct
 /// carries the private tail and no impl block projects it publicly.
-fn check_admission_result(_struct_body: &str, _impl_bodies: &[&str]) -> Result<(), String> {
-    unimplemented!("check_admission_result is not implemented yet")
+fn check_admission_result(struct_body: &str, impl_bodies: &[&str]) -> Result<(), String> {
+    if !struct_body.contains("Option<ValidatedObjectCall>") {
+        return Err("the admission result must carry the private tail".into());
+    }
+    for marker in [
+        "pub fn objects",
+        "pub fn object_ids",
+        "pub fn birth",
+        "pub fn destruction",
+        "pub fn key_use",
+        "object_ids",
+        "key_use_labels",
+    ] {
+        if struct_body.contains(marker) {
+            return Err(format!("the admission result must not project {marker}"));
+        }
+        for impl_body in impl_bodies {
+            if impl_body.contains(marker) {
+                return Err(format!("the admission result must not project {marker}"));
+            }
+        }
+    }
+    Ok(())
 }
 
 fn write_fixture_file(dir: &tempfile::TempDir, rel: &str, text: &str) {
@@ -1549,32 +1570,22 @@ fn admission_check_rejects_tail_outside_struct() {
 /// public object projection.
 #[test]
 fn object_producer_public_surface_has_no_object_labels() {
-    let input = split_sources::read_ordered("src/discovery/caller_registry/instance_input.rs");
     // Existence: the admission result carries the tail.
-    let admitted = source_between(
-        &input,
-        "pub(crate) struct AdmittedInstanceCall {",
-        "enum InstanceScope {",
+    let struct_body = split_sources::item_inner(
+        "src/discovery/caller_registry/instance_input.rs",
+        "struct AdmittedInstanceCall",
     );
-    assert!(
-        admitted.contains("Option<ValidatedObjectCall>"),
-        "the admission result must carry the private tail"
-    );
-    // Absence: no public object projection on the result.
-    for marker in [
-        "pub fn objects",
-        "pub fn object_ids",
-        "pub fn birth",
-        "pub fn destruction",
-        "pub fn key_use",
-        "object_ids",
-        "key_use_labels",
-    ] {
-        assert!(
-            !admitted.contains(marker),
-            "the admission result must not project {marker}"
-        );
-    }
+    // Absence: no public object projection on the result, in any impl
+    // block of the type.
+    let impls: Vec<String> =
+        split_sources::items_in("src/discovery/caller_registry/instance_input.rs")
+            .into_iter()
+            .filter(|item| item.kind == "impl" && item.name == "AdmittedInstanceCall")
+            .map(|item| item.body)
+            .collect();
+    assert!(!impls.is_empty(), "the admission result has impl blocks");
+    let impl_refs: Vec<&str> = impls.iter().map(String::as_str).collect();
+    check_admission_result(struct_body, &impl_refs).unwrap();
 }
 
 /// The outlined emission helpers survive in the embedded object next to

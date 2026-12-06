@@ -336,6 +336,21 @@ pub(crate) fn item_inner(path: &str, item: &str) -> &'static str {
     &file_text(&file)[from..upto]
 }
 
+/// Declaration text of one item: from its first token (attributes
+/// excluded) to its inner text. Function signatures live here;
+/// positional guards match them only through this span, never through
+/// concatenated sections. Unique-or-typed-error like `item_inner`.
+pub(crate) fn item_sig(path: &str, item: &str) -> &'static str {
+    let parsed = spans::parse_item_path(item);
+    let files = files_for(path);
+    let loaded: Vec<(&str, &str)> = files
+        .iter()
+        .map(|file| (file.as_str(), file_text(file)))
+        .collect();
+    let (file, from, upto) = spans::one_item_sig_span(&loaded, path, item, &parsed);
+    &file_text(&file)[from..upto]
+}
+
 /// Declaration-order index of one item among `items_in(path)`.
 /// Unique-or-typed-error like `item_inner`.
 pub(crate) fn item_index(path: &str, item: &str) -> usize {
@@ -389,7 +404,7 @@ pub(crate) fn items_in(path: &str) -> Vec<Item> {
 pub(crate) fn production_items_in(path: &str) -> Vec<Item> {
     let mut out = Vec::new();
     for chunk in production_chunks(path) {
-        for raw in spans::items_in_file(&chunk.file, &chunk.text) {
+        for raw in spans::production_items_in_text(&chunk.file, &chunk.text) {
             out.push(Item {
                 name: raw.name,
                 kind: raw.kind.to_string(),
@@ -801,6 +816,28 @@ pub(crate) fn item_inner_at(root: &std::path::Path, path: &str, item: &str) -> S
 }
 
 #[cfg(test)]
+pub(crate) fn item_sig_at(root: &std::path::Path, path: &str, item: &str) -> String {
+    let parsed = spans::parse_item_path(item);
+    let files = validate_child_graph_at(root, path)
+        .unwrap_or_else(|error| panic!("split_sources: child graph invalid: {error}"));
+    let loaded: Vec<(String, String)> = files
+        .iter()
+        .map(|file| (file.clone(), read_explicit_file(root, file)))
+        .collect();
+    let borrowed: Vec<(&str, &str)> = loaded
+        .iter()
+        .map(|pair| (pair.0.as_str(), pair.1.as_str()))
+        .collect();
+    let (file, from, upto) = spans::one_item_sig_span(&borrowed, path, item, &parsed);
+    loaded
+        .iter()
+        .find(|pair| pair.0 == file)
+        .expect("winner loaded")
+        .1[from..upto]
+        .to_string()
+}
+
+#[cfg(test)]
 pub(crate) fn item_index_at(root: &std::path::Path, path: &str, item: &str) -> usize {
     let parsed = spans::parse_item_path(item);
     let files = validate_child_graph_at(root, path)
@@ -854,7 +891,7 @@ pub(crate) fn production_items_in_at(root: &std::path::Path, path: &str) -> Vec<
         .unwrap_or_else(|error| panic!("split_sources: child graph invalid: {error}"));
     let mut out = Vec::new();
     for chunk in &chunks {
-        for raw in spans::items_in_file(&chunk.file, &chunk.text) {
+        for raw in spans::production_items_in_text(&chunk.file, &chunk.text) {
             out.push(Item {
                 name: raw.name,
                 kind: raw.kind.to_string(),
@@ -947,7 +984,7 @@ mod testkit {
     }
 
     pub(super) use super::{
-        item_index_at, item_inner_at, items_in_at, production_items_in_at,
+        item_index_at, item_inner_at, item_sig_at, items_in_at, production_items_in_at,
         production_ordered_at,
     };
 

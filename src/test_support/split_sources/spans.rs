@@ -6,15 +6,16 @@
 use syn::spanned::Spanned as _;
 
 /// Matches of `parsed` in one file's text: `(line, from, upto,
-/// inner_from, inner_upto)` per hit. The AST is parsed fresh per call
-/// (`syn::File` is not `Sync`, so ASTs are deliberately never cached;
-/// file bytes are). An unparseable file panics naming the file and the
-/// `syn` error.
+/// inner_from, inner_upto, item_from)` per hit (`item_from` is the
+/// item's first token; attributes excluded). The AST is parsed fresh
+/// per call (`syn::File` is not `Sync`, so ASTs are deliberately never
+/// cached; file bytes are). An unparseable file panics naming the file
+/// and the `syn` error.
 fn item_matches_in(
     rel: &str,
     text: &str,
     parsed: &ItemPath,
-) -> Vec<(usize, usize, usize, usize, usize)> {
+) -> Vec<(usize, usize, usize, usize, usize, usize)> {
     let ast = syn::parse_file(text)
         .unwrap_or_else(|error| panic!("split_sources: cannot parse {rel}: {error}"));
     let starts = line_starts(text);
@@ -32,7 +33,7 @@ pub(super) fn one_item_span(
     item: &str,
     parsed: &ItemPath,
 ) -> (String, usize, usize, usize) {
-    let (file, line, from, upto, _, _) = one_item_match(files, path, item, parsed);
+    let (file, line, from, upto, _, _, _) = one_item_match(files, path, item, parsed);
     (file, line, from, upto)
 }
 
@@ -45,8 +46,60 @@ pub(super) fn one_item_inner_span(
     item: &str,
     parsed: &ItemPath,
 ) -> (String, usize, usize) {
-    let (file, _, _, _, inner_from, inner_upto) = one_item_match(files, path, item, parsed);
+    let (file, _, _, _, inner_from, inner_upto, _) = one_item_match(files, path, item, parsed);
     (file, inner_from, inner_upto)
+}
+
+/// The single match's signature byte range: from the item's first
+/// token (attributes excluded) to its inner text. Same
+/// unique-or-typed-error rule as `one_item_span`.
+pub(super) fn one_item_sig_span(
+    files: &[(&str, &str)],
+    path: &str,
+    item: &str,
+    parsed: &ItemPath,
+) -> (String, usize, usize) {
+    let (file, _, _, _, inner_from, _, item_from) = one_item_match(files, path, item, parsed);
+    let text = files
+        .iter()
+        .find(|(name, _)| *name == file)
+        .expect("winner loaded")
+        .1;
+    // Brace/paren shapes abut their inner text at the delimiter;
+    // expression shapes (const/static/type) and empty shapes already
+    // end the signature at the inner start.
+    let upto = match text.as_bytes().get(inner_from.wrapping_sub(1)) {
+        Some(b'{') | Some(b'(') => inner_from - 1,
+        _ => inner_from,
+    };
+    (file, item_from, upto)
+}
+
+/// First token of an item: past attributes and layout whitespace,
+/// never past the inner start. Item spans include outer attributes,
+/// which are declaration metadata, not signature text.
+fn item_content_start(
+    rel: &str,
+    text: &str,
+    starts: &[usize],
+    attrs: &[proc_macro2::Span],
+    span: proc_macro2::Span,
+    inner_from: usize,
+) -> usize {
+    let (span_from, _) = span_bytes(rel, text, starts, span);
+    let mut from = span_from;
+    for attr_span in attrs {
+        let (_, attr_upto) = span_bytes(rel, text, starts, *attr_span);
+        from = from.max(attr_upto);
+    }
+    let bytes = text.as_bytes();
+    while from < inner_from
+        && from < bytes.len()
+        && bytes[from].is_ascii_whitespace()
+    {
+        from += 1;
+    }
+    from.min(inner_from)
 }
 
 /// One matched item across explicitly loaded files: `(file, line,
@@ -57,10 +110,12 @@ fn one_item_match(
     path: &str,
     item: &str,
     parsed: &ItemPath,
-) -> (String, usize, usize, usize, usize, usize) {
-    let mut hits: Vec<(String, usize, usize, usize, usize, usize)> = Vec::new();
+) -> (String, usize, usize, usize, usize, usize, usize) {
+    let mut hits: Vec<(String, usize, usize, usize, usize, usize, usize)> = Vec::new();
     for (file, text) in files {
-        for (line, from, upto, inner_from, inner_upto) in item_matches_in(file, text, parsed) {
+        for (line, from, upto, inner_from, inner_upto, item_from) in
+            item_matches_in(file, text, parsed)
+        {
             hits.push((
                 (*file).to_string(),
                 line,
@@ -68,13 +123,14 @@ fn one_item_match(
                 upto,
                 inner_from,
                 inner_upto,
+                item_from,
             ));
         }
     }
     if hits.len() != 1 {
         let locations: Vec<String> = hits
             .iter()
-            .map(|(file, line, _, _, _, _)| format!("{file}:{line}"))
+            .map(|(file, line, _, _, _, _, _)| format!("{file}:{line}"))
             .collect();
         let error = if hits.is_empty() {
             ItemLookupError::NotFound {
@@ -402,7 +458,7 @@ fn method_inner_range(
 }
 
 /// Collect `(start_line, from_byte, upto_byte, inner_from,
-/// inner_upto)` for every match of `path` in `rel`'s AST.
+/// inner_upto, item_from)` for every match of `path` in `rel`'s AST.
 /// `text`/`starts` must belong to the same file.
 fn matches_in_file(
     rel: &str,
@@ -410,21 +466,23 @@ fn matches_in_file(
     text: &str,
     starts: &[usize],
     path: &ItemPath,
-) -> Vec<(usize, usize, usize, usize, usize)> {
+) -> Vec<(usize, usize, usize, usize, usize, usize)> {
     let mut out = Vec::new();
     match path {
         ItemPath::Free { kind, name } => {
             for item in &ast.items {
                 if let Some((attr_spans, span)) = free_item_spans(item, kind.as_deref(), name) {
                     let (mut from, mut upto) = span_bytes(rel, text, starts, span);
-                    for attr_span in attr_spans {
-                        let (attr_from, attr_upto) = span_bytes(rel, text, starts, attr_span);
+                    for attr_span in &attr_spans {
+                        let (attr_from, attr_upto) = span_bytes(rel, text, starts, *attr_span);
                         from = from.min(attr_from);
                         upto = upto.max(attr_upto);
                     }
                     let line = span.start().line;
                     let (inner_from, inner_upto) = free_inner_range(rel, text, starts, item);
-                    out.push((line, from, upto, inner_from, inner_upto));
+                    let item_from =
+                        item_content_start(rel, text, starts, &attr_spans, span, inner_from);
+                    out.push((line, from, upto, inner_from, inner_upto, item_from));
                 }
             }
         }
@@ -439,12 +497,17 @@ fn matches_in_file(
                 let (from, upto) = joined_range(rel, text, starts, &block.attrs, block.span());
                 let (inner_from, inner_upto) =
                     brace_inner(rel, text, starts, block.brace_token.span.join());
+                let attr_spans: Vec<proc_macro2::Span> =
+                    block.attrs.iter().map(|attr| attr.span()).collect();
+                let item_from =
+                    item_content_start(rel, text, starts, &attr_spans, block.span(), inner_from);
                 out.push((
                     block.span().start().line,
                     from,
                     upto,
                     inner_from,
                     inner_upto,
+                    item_from,
                 ));
             }
         }
@@ -465,7 +528,18 @@ fn matches_in_file(
                     }
                     let (from, upto) = joined_range(rel, text, starts, &func.attrs, func.span());
                     let (inner_from, inner_upto) = method_inner_range(rel, text, starts, func);
-                    out.push((func.span().start().line, from, upto, inner_from, inner_upto));
+                    let attr_spans: Vec<proc_macro2::Span> =
+                        func.attrs.iter().map(|attr| attr.span()).collect();
+                    let item_from =
+                        item_content_start(rel, text, starts, &attr_spans, func.span(), inner_from);
+                    out.push((
+                        func.span().start().line,
+                        from,
+                        upto,
+                        inner_from,
+                        inner_upto,
+                        item_from,
+                    ));
                 }
             }
         }
@@ -503,6 +577,30 @@ fn is_addressable(ident: &syn::Ident) -> bool {
     is_rust_ident(&text)
 }
 
+/// Every matchable top-level item of one production-stripped text,
+/// in file order. Stripping can leave trailing dangling doc comments
+/// or attributes (attached to the cut test module), which never parse:
+/// trailing lines are dropped until the remainder parses. Only
+/// non-code can dangle (stripping removes whole declarations after
+/// complete items), so the bound below fails closed on a genuinely
+/// truncated text instead of silently dropping code. Trimming only
+/// cuts the tail, so offsets and lines address the shared prefix and
+/// stay valid for the original text.
+pub(super) fn production_items_in_text(rel: &str, text: &str) -> Vec<RawItem> {
+    let mut trimmed = text;
+    for _ in 0..200 {
+        if let Ok(ast) = syn::parse_file(trimmed) {
+            let starts = line_starts(trimmed);
+            return items_in_ast(rel, &ast, trimmed, &starts);
+        }
+        let Some(cut) = trimmed.trim_end().rfind('\n') else {
+            break;
+        };
+        trimmed = &trimmed[..cut + 1];
+    }
+    panic!("split_sources: cannot parse production text of {rel}");
+}
+
 /// Every matchable top-level item of one file's text, in file order:
 /// free items (impl blocks included), then each impl block's methods
 /// directly after their block. File-backed `mod x;` declarations are
@@ -515,6 +613,12 @@ pub(super) fn items_in_file(rel: &str, text: &str) -> Vec<RawItem> {
     let ast = syn::parse_file(text)
         .unwrap_or_else(|error| panic!("split_sources: cannot parse {rel}: {error}"));
     let starts = line_starts(text);
+    items_in_ast(rel, &ast, text, &starts)
+}
+
+/// Enumerate the matchable items of one parsed file. Shared by full
+/// and production-stripped enumeration.
+fn items_in_ast(rel: &str, ast: &syn::File, text: &str, starts: &[usize]) -> Vec<RawItem> {
     let mut out = Vec::new();
     for item in &ast.items {
         match item {
@@ -933,6 +1037,21 @@ mod tests {
     }
 
     #[test]
+    #[test]
+    fn item_sig_returns_the_declaration_without_attrs_or_body() {
+        let dir = tempfile::tempdir().expect("fake root");
+        write(
+            &dir,
+            "src/foo.rs",
+            "/// Doc for target.\nfn target(x: u8) -> u8 {\n    x\n}\n",
+        );
+        assert_eq!(
+            item_sig_at(dir.path(), "src/foo.rs", "target"),
+            "fn target(x: u8) -> u8 "
+        );
+    }
+
+    #[test]
     #[should_panic(expected = "item lookup invalid: not_found:")]
     fn item_inner_zero_matches_is_typed_not_found() {
         let dir = tempfile::tempdir().expect("fake root");
@@ -1071,6 +1190,22 @@ mod tests {
         let items = production_items_in_at(dir.path(), "src/foo.rs");
         let names: Vec<&str> = items.iter().map(|item| item.name.as_str()).collect();
         assert_eq!(names, vec!["root", "kept"]);
+    }
+
+    #[test]
+    fn production_items_in_tolerates_dangling_trailing_docs() {
+        // Stripping leaves the test module's own doc comments
+        // dangling at the cut; they are not code and must not break
+        // enumeration (killed by the real engine.rs production view).
+        let dir = tempfile::tempdir().expect("fake root");
+        write(
+            &dir,
+            "src/foo.rs",
+            "fn root() {}\n\n/// Docs for the cut module.\n/// More docs.\n#[cfg(test)]\nmod tests {\n}\n",
+        );
+        let items = production_items_in_at(dir.path(), "src/foo.rs");
+        let names: Vec<&str> = items.iter().map(|item| item.name.as_str()).collect();
+        assert_eq!(names, vec!["root"]);
     }
 
     #[test]

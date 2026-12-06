@@ -786,16 +786,46 @@ fn counter_growth_without_fresh_tail_stages_nothing() {
 /// pins the wiring itself: removing the restore call fails this test.
 /// Adapters for the item-bounded counter wiring checks: each takes
 /// parser-located item bodies instead of concatenated sections.
-fn check_readmission_route(_route: &str) -> Result<(), String> {
-    unimplemented!("check_readmission_route is not implemented yet")
+fn check_readmission_route(route: &str) -> Result<(), String> {
+    let capture = route
+        .find("let counter_budget = if counter.is_some()")
+        .ok_or("start budget captured before the retain loop")?;
+    let retain = route
+        .find("start_retained_with(self,")
+        .ok_or("attach-preparation retain loop runs the start")?;
+    let restore = route
+        .find("self.restore_counters_policy_after_retain(budget)")
+        .ok_or("retained plan re-admitted after the retain loop")?;
+    if !(capture < retain && retain < restore) {
+        return Err("budget capture, retain loop, and re-admission stay in order".into());
+    }
+    if !route[retain..restore].contains("if let Some(budget) = counter_budget") {
+        return Err("re-admission runs only for counter starts".into());
+    }
+    if !route[restore..].contains("finish_start_capture_attempt(snapshot, Err(error))") {
+        return Err("a re-admission refusal restores the pre-attempt plan".into());
+    }
+    Ok(())
 }
 
-fn check_demote_site(_route: &str, _site: &str) -> Result<(), String> {
-    unimplemented!("check_demote_site is not implemented yet")
+fn check_demote_site(start_route: &str, restore_route: &str) -> Result<(), String> {
+    if !start_route.contains("admit_counters_under_budget") {
+        return Err("the start site funnels through the shared helper".into());
+    }
+    if !restore_route.contains("admit_counters_under_budget") {
+        return Err("the restore site funnels through the shared helper".into());
+    }
+    Ok(())
 }
 
-fn check_staging_pair(_start: &str, _completion: &str) -> Result<(), String> {
-    unimplemented!("check_staging_pair is not implemented yet")
+fn check_staging_pair(start: &str, completion: &str) -> Result<(), String> {
+    if !start.contains("self.stage_counter_initial(&mut session)") {
+        return Err("bank staging stays in the start".into());
+    }
+    if completion.contains("stage_counter_initial") {
+        return Err("the completion never stages banks".into());
+    }
+    Ok(())
 }
 
 fn write_fixture_file(dir: &tempfile::TempDir, rel: &str, text: &str) {
@@ -829,8 +859,7 @@ fn demote_check_rejects_helper_outside_restore() {
         "src/fx.rs",
         "struct Engine;\n\nimpl Engine {\n    fn start_session_with(&self) {\n    }\n\n    fn restore_counters_policy_after_retain(&self) {\n    }\n\n    fn innocent_later_item(&self) {\n        admit_counters_under_budget();\n    }\n}\n",
     );
-    let start =
-        split_sources::item_inner_at(dir.path(), "src/fx.rs", "Engine::start_session_with");
+    let start = split_sources::item_inner_at(dir.path(), "src/fx.rs", "Engine::start_session_with");
     let restore = split_sources::item_inner_at(
         dir.path(),
         "src/fx.rs",
@@ -849,47 +878,16 @@ fn staging_check_rejects_staging_outside_start() {
         "src/fx.rs",
         "struct Engine;\n\nimpl Engine {\n    fn start_session_with(&self) {\n    }\n\n    fn complete_initial_arming(&self) {\n    }\n\n    fn innocent_later_item(&self) {\n        self.stage_counter_initial(&mut session);\n    }\n}\n",
     );
-    let start =
-        split_sources::item_inner_at(dir.path(), "src/fx.rs", "Engine::start_session_with");
-    let completion = split_sources::item_inner_at(
-        dir.path(),
-        "src/fx.rs",
-        "Engine::complete_initial_arming",
-    );
+    let start = split_sources::item_inner_at(dir.path(), "src/fx.rs", "Engine::start_session_with");
+    let completion =
+        split_sources::item_inner_at(dir.path(), "src/fx.rs", "Engine::complete_initial_arming");
     assert!(check_staging_pair(&start, &completion).is_err());
 }
 
 #[test]
 fn counter_start_wiring_readmits_the_retained_plan_after_the_retain_loop() {
-    let source = crate::test_support::split_sources::read("src/discovery/engine.rs");
-    let route = source
-        .split_once("    fn start_session_with(")
-        .expect("start_session_with exists")
-        .1
-        .split_once("\n    }\n}")
-        .expect("start_session_with body ends")
-        .0;
-    let capture = route
-        .find("let counter_budget = if counter.is_some()")
-        .expect("start budget captured before the retain loop");
-    let retain = route
-        .find("start_retained_with(self,")
-        .expect("attach-preparation retain loop runs the start");
-    let restore = route
-        .find("self.restore_counters_policy_after_retain(budget)")
-        .expect("retained plan re-admitted after the retain loop");
-    assert!(
-        capture < retain && retain < restore,
-        "budget capture, retain loop, and re-admission stay in order"
-    );
-    assert!(
-        route[retain..restore].contains("if let Some(budget) = counter_budget"),
-        "re-admission runs only for counter starts"
-    );
-    assert!(
-        route[restore..].contains("finish_start_capture_attempt(snapshot, Err(error))"),
-        "a re-admission refusal restores the pre-attempt plan"
-    );
+    let route = split_sources::item_inner("src/discovery/engine.rs", "Engine::start_session_with");
+    check_readmission_route(route).unwrap();
 }
 
 /// Failure twin of the healthy re-admission path: restoring the Counters
@@ -994,29 +992,13 @@ fn counter_retain_restore_demotes_semantic_slots_before_policy_flip() {
 /// runtime-covered restore site.
 #[test]
 fn counter_readmission_sites_share_the_demote_helper() {
-    let source = crate::test_support::split_sources::read_ordered("src/discovery/engine.rs");
-    let start_route = source
-        .split_once("    fn start_session_with(")
-        .expect("start_session_with exists")
-        .1
-        .split_once("\n    }\n}")
-        .expect("start_session_with body ends")
-        .0;
-    assert!(
-        start_route.contains("admit_counters_under_budget"),
-        "the start site funnels through the shared helper"
+    let start_route =
+        split_sources::item_inner("src/discovery/engine.rs", "Engine::start_session_with");
+    let restore_route = split_sources::item_inner(
+        "src/discovery/engine.rs",
+        "Engine::restore_counters_policy_after_retain",
     );
-    let restore_route = source
-        .split_once("    fn restore_counters_policy_after_retain(")
-        .expect("restore site exists")
-        .1
-        .split_once("    fn counter_preflight_cpus(")
-        .expect("restore site ends before the next method")
-        .0;
-    assert!(
-        restore_route.contains("admit_counters_under_budget"),
-        "the restore site funnels through the shared helper"
-    );
+    check_demote_site(start_route, restore_route).unwrap();
 }
 
 /// Startup T3 twin 5 (counter neighbour): bank staging stays in the start
@@ -1025,29 +1007,10 @@ fn counter_readmission_sites_share_the_demote_helper() {
 /// completion. The counter start-path twins above keep their behavior.
 #[test]
 fn counter_staging_stays_in_start_past_the_ready_split() {
-    let source = crate::test_support::split_sources::read_ordered("src/discovery/engine.rs");
-    let start = source
-        .split_once("    fn start_session_with(")
-        .expect("start_session_with exists")
-        .1
-        .split_once("fn complete_initial_arming(")
-        .expect("completion bounds the start")
-        .0;
-    let completion = source
-        .split_once("fn complete_initial_arming(")
-        .expect("complete_initial_arming exists")
-        .1
-        .split_once("pub(crate) mod session_fixture")
-        .expect("session fixture bounds the completion")
-        .0;
-    assert!(
-        start.contains("self.stage_counter_initial(&mut session)"),
-        "bank staging stays in the start"
-    );
-    assert!(
-        !completion.contains("stage_counter_initial"),
-        "the completion never stages banks"
-    );
+    let start = split_sources::item_inner("src/discovery/engine.rs", "Engine::start_session_with");
+    let completion =
+        split_sources::item_inner("src/discovery/engine.rs", "Engine::complete_initial_arming");
+    check_staging_pair(start, completion).unwrap();
 }
 
 /// Adversarial split fixture: `b_part` declared before `a_part`
@@ -1083,7 +1046,7 @@ fn legacy_path_join(chunks: &[crate::test_support::split_sources::Chunk]) -> Str
 }
 
 #[test]
-fn demote_helper_section_survives_adversarial_split() {
+fn demote_helper_item_survives_adversarial_split() {
     let dir = tempfile::tempdir().expect("fixture tempdir creates");
     adversarial_split_fixture(
         &dir,
@@ -1091,17 +1054,14 @@ fn demote_helper_section_survives_adversarial_split() {
         "fn restore_counters_policy_after_retain() {\n    admit_counters_under_budget();\n}\n",
         "fn counter_preflight_cpus() {}\n",
     );
-    let chunks = crate::test_support::split_sources::read_chunks_at(dir.path(), "src/fx.rs")
-        .expect("fixture validates");
-    let ordered = crate::test_support::split_sources::join_chunk_texts(&chunks);
-    let route = ordered
-        .split_once("fn restore_counters_policy_after_retain(")
-        .expect("restore exists")
-        .1
-        .split_once("fn counter_preflight_cpus(")
-        .expect("restore ends before the next method")
-        .0;
-    assert!(route.contains("admit_counters_under_budget"));
+    let body = split_sources::item_inner_at(
+        dir.path(),
+        "src/fx.rs",
+        "fn restore_counters_policy_after_retain",
+    );
+    assert!(body.contains("admit_counters_under_budget();"));
+    assert!(!body.contains("counter_preflight_cpus"));
+    let chunks = split_sources::read_chunks_at(dir.path(), "src/fx.rs").expect("fixture validates");
     let legacy = legacy_path_join(&chunks);
     let after = legacy
         .split_once("fn restore_counters_policy_after_retain(")
@@ -1113,7 +1073,7 @@ fn demote_helper_section_survives_adversarial_split() {
 }
 
 #[test]
-fn staging_split_section_survives_adversarial_split() {
+fn staging_split_item_survives_adversarial_split() {
     let dir = tempfile::tempdir().expect("fixture tempdir creates");
     adversarial_split_fixture(
         &dir,
@@ -1121,17 +1081,10 @@ fn staging_split_section_survives_adversarial_split() {
         "fn start_session_with() {\n    self.stage_counter_initial(&mut session);\n}\n",
         "fn complete_initial_arming() {}\n",
     );
-    let chunks = crate::test_support::split_sources::read_chunks_at(dir.path(), "src/fx.rs")
-        .expect("fixture validates");
-    let ordered = crate::test_support::split_sources::join_chunk_texts(&chunks);
-    let start = ordered
-        .split_once("fn start_session_with(")
-        .expect("start exists")
-        .1
-        .split_once("fn complete_initial_arming(")
-        .expect("completion bounds the start")
-        .0;
+    let start = split_sources::item_inner_at(dir.path(), "src/fx.rs", "fn start_session_with");
     assert!(start.contains("self.stage_counter_initial(&mut session)"));
+    assert!(!start.contains("complete_initial_arming"));
+    let chunks = split_sources::read_chunks_at(dir.path(), "src/fx.rs").expect("fixture validates");
     let legacy = legacy_path_join(&chunks);
     let after = legacy
         .split_once("fn start_session_with(")

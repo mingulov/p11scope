@@ -3619,7 +3619,8 @@ pub(crate) struct SettleProgress {
 }
 
 impl ScanSealSettle {
-    /// Feed one peek (`None` = the mint failed) and decide.
+    /// Feed one scan's peek (`None` = it minted no subset: the mint
+    /// failed or the scan reconciled no provider) and decide.
     pub(crate) fn observe(&mut self, peek: Option<BTreeSet<ScanSealProvider>>) -> SettleStep {
         let Some(set) = peek else {
             self.streaks.clear();
@@ -5013,12 +5014,18 @@ impl ClassicDriver<'_> {
 
     /// Settle gate: peek the current scan mint and seat once a provider
     /// stayed (see [`ScanSealSettle`]); while held, print the waiting
-    /// line. A failed peek resets the runs and falls through to the
-    /// ordinary start below, which discloses its refusals exactly as
-    /// before; it keeps the last set, so a change across the failure
-    /// still discloses the settle the seal outlasted.
+    /// line. A failed peek (a failed mint, or a scan that reconciled no
+    /// provider) resets the runs and falls through to the ordinary start
+    /// below, which mints only this pass's scan and discloses its
+    /// refusals exactly as before; it keeps the last set, so a change
+    /// across the failure still discloses the settle the seal outlasted.
+    /// A pass without a new scan holds without counting.
     fn settle_scan_seal(&mut self) -> Option<ScanSealAdmission> {
-        let peek = scan_seal_peek_sets(self.coordinator);
+        // A pass without a new scan holds: it neither counts nor
+        // breaks a streak, and never starts over an older scan.
+        let ScanSealPeek::Scan(peek) = scan_seal_peek_sets(self.coordinator) else {
+            return None;
+        };
         if let Some(paths) = &peek {
             self.scan_seal_settle.note_paths(paths);
         }
@@ -5115,7 +5122,7 @@ impl ClassicDriver<'_> {
         if !self.scan_seal_pending_applies() {
             return false;
         }
-        let Some(paths) = scan_seal_peek_sets(self.coordinator) else {
+        let ScanSealPeek::Scan(Some(paths)) = scan_seal_peek_sets(self.coordinator) else {
             return false;
         };
         let present: BTreeSet<ScanSealProvider> = paths.keys().cloned().collect();
@@ -8107,17 +8114,28 @@ fn fallback_shell(
         })
 }
 
-/// The settle peek: the current scan mint's complete-provider set, or
-/// `None` when the mint fails. Silent (no gaps): the start path
-/// discloses refusals when it runs. Tests script peeks through
-/// `seal_startup_test::with_peek`; an empty peek queue drives the
-/// production mint, so twins that never peek behave exactly as before.
-fn scan_seal_peek_sets(
-    coordinator: &mut InventoryCoordinator<OsProcessSource>,
-) -> Option<std::collections::BTreeMap<ScanSealProvider, String>> {
+/// One settle peek's evidence.
+#[derive(Debug)]
+enum ScanSealPeek {
+    /// No scan was stashed since the last peek (the pass's scan failed
+    /// or never reached the absorb): nothing new to count. The older
+    /// stash is never re-counted as a sighting.
+    NoNewScan,
+    /// This pass's scan mint: its complete-provider set, or `None` when
+    /// it minted no subset (the mint failed, or the scan reconciled no
+    /// provider and stashed an empty list).
+    Scan(Option<std::collections::BTreeMap<ScanSealProvider, String>>),
+}
+
+/// The settle peek over the current scan mint. Silent (no gaps): the
+/// start path discloses refusals when it runs. Tests script peeks
+/// through `seal_startup_test::with_peek`; an empty peek queue drives
+/// the production mint, so twins that never peek behave exactly as
+/// before.
+fn scan_seal_peek_sets(coordinator: &mut InventoryCoordinator<OsProcessSource>) -> ScanSealPeek {
     #[cfg(test)]
     if let Some(scripted) = seal_startup_test::take_peek() {
-        return scripted.map(|ids| {
+        return ScanSealPeek::Scan(scripted.map(|ids| {
             ids.into_iter()
                 .map(|id| {
                     (
@@ -8126,15 +8144,23 @@ fn scan_seal_peek_sets(
                     )
                 })
                 .collect()
-        });
+        }));
     }
-    // A completed scan that found no provider mints an empty subset:
-    // an empty set (every streak restarts), never a failed mint and
-    // never an older scan.
-    coordinator
-        .peek_scan_semantic_subset()
-        .subset
-        .map(|subset| scan_seal_peek_identities(&subset))
+    // A run that stashes scans counts each stashed scan once. (Without
+    // a stash request the mint reads the retained engine snapshot, never
+    // a stash; the driver requests it whenever it arms the seal.)
+    if coordinator.scan_mint_requested() && !coordinator.take_scan_mint_fresh() {
+        return ScanSealPeek::NoNewScan;
+    }
+    // A scan that reconciled no provider stashed an empty list, which
+    // mints no subset: the settle takes it as a failed peek (every
+    // streak restarts), never as the older scan.
+    ScanSealPeek::Scan(
+        coordinator
+            .peek_scan_semantic_subset()
+            .subset
+            .map(|subset| scan_seal_peek_identities(&subset)),
+    )
 }
 
 /// One mint's providers under their stable identities, with display
@@ -35806,6 +35832,95 @@ mod seal_readiness_tests {
         });
     }
 
+    /// The settle peek's three outcomes from the production stash: a
+    /// fresh scan with the provider mints it; the same stash again (no
+    /// new scan: the pass's scan failed or never reached the absorb) is
+    /// `NoNewScan`, never a second sighting; a fresh scan that reconciled
+    /// no provider mints no subset (a failed peek), never an empty set
+    /// and never the older scan.
+    #[test]
+    fn scan_seal_peek_counts_each_stashed_scan_once_and_an_empty_scan_as_failed() {
+        use crate::attach::inventory_semantics_tests::ProviderFixture;
+        let provider = ProviderFixture::new();
+        let (modules, pins) = real_scan_modules(&[&provider]);
+        let mut coordinator = coordinator();
+        coordinator.note_scan_mint_requested();
+        assert!(
+            matches!(
+                super::scan_seal_peek_sets(&mut coordinator),
+                super::ScanSealPeek::NoNewScan
+            ),
+            "nothing stashed yet"
+        );
+        coordinator.set_scan_mint_sources_for_test((modules, pins));
+        match super::scan_seal_peek_sets(&mut coordinator) {
+            super::ScanSealPeek::Scan(Some(paths)) => assert_eq!(paths.len(), 1, "{paths:?}"),
+            other => panic!("a fresh scan with the provider mints it: {other:?}"),
+        }
+        assert!(
+            matches!(
+                super::scan_seal_peek_sets(&mut coordinator),
+                super::ScanSealPeek::NoNewScan
+            ),
+            "the same stash never counts twice"
+        );
+        coordinator.absorb_empty_scan_for_test();
+        assert!(
+            matches!(
+                super::scan_seal_peek_sets(&mut coordinator),
+                super::ScanSealPeek::Scan(None)
+            ),
+            "an empty scan is a failed peek"
+        );
+    }
+
+    /// Passes whose scans failed leave the older stash in place: the
+    /// settle holds on them, so a provider that left while every later
+    /// scan failed never reaches the seat on the older scan's evidence.
+    /// A fresh scan counts again.
+    #[test]
+    fn deferred_scan_seal_pass_without_a_new_scan_never_recounts_the_older_scan() {
+        use super::promotion_driver_tests::{driver_with_display, headless_display};
+        use crate::attach::inventory_semantics_tests::ProviderFixture;
+        let provider = ProviderFixture::new();
+        let (modules, pins) = real_scan_modules(&[&provider]);
+        let sources = || (modules.clone(), pins.clone());
+        take_sealed_for_test();
+        let mut coordinator = coordinator();
+        let headless = headless_display();
+        let mut driver = driver_with_display(&mut coordinator, headless.display);
+        driver.scan_seal_pending = true;
+        driver.coordinator.note_scan_mint_requested();
+        let scope = InspectScope::Pid(std::process::id());
+        let mut lane = joint_lane(WindDownIo::completing(), false);
+        lane.set_test_joint_linked(true);
+        seal_startup_test::with_peek(Vec::new(), Vec::new(), Some(Ok(lane)), || {
+            for pass in 1..super::SCAN_SEAL_STABLE_PEEKS {
+                driver.coordinator.set_scan_mint_sources_for_test(sources());
+                driver.attempt_deferred_scan_seal(Scope::from(scope));
+                assert!(driver.semantic.is_none(), "pass {pass} settles");
+            }
+            for pass in 0..super::SCAN_SEAL_STABLE_PEEKS {
+                driver.attempt_deferred_scan_seal(Scope::from(scope));
+                assert!(
+                    driver.semantic.is_none(),
+                    "failed-scan pass {pass} never seats on the older scan"
+                );
+            }
+            assert_eq!(
+                driver.scan_seal_settle.longest(),
+                super::SCAN_SEAL_STABLE_PEEKS - 1,
+                "passes without a new scan neither count nor break a streak"
+            );
+            driver.coordinator.set_scan_mint_sources_for_test(sources());
+            driver.attempt_deferred_scan_seal(Scope::from(scope));
+            assert!(
+                driver.semantic.is_some(),
+                "the eighth scanned sighting seats"
+            );
+        });
+    }
+
     /// Plumbing twin for the defensive missing-provider disclosure: an
     /// admitted provider absent from the start mint is named at the
     /// seat ("changed before per-key tracking started"), never narrowed
@@ -36075,6 +36190,61 @@ mod seal_readiness_tests {
         let gaps = gaps_for_subject(&mut *driver.coordinator, "key operations unavailable");
         assert_eq!(gaps.len(), 1, "exactly one terminal gap: {gaps:?}");
         assert_eq!(gaps[0].1, super::unseated_scan_seal_reason(passes, 2));
+    }
+
+    /// The settle's failed-peek arm (a failed mint or a scan that
+    /// reconciled no provider) restarts every streak and admits nothing
+    /// it remembered: the provider seen before it needs eight fresh
+    /// sightings again, and the start it asks for mints only the current
+    /// scan. The success arm drops a provider absent from one scan.
+    #[test]
+    fn scan_seal_settle_failed_peek_never_keeps_a_stale_provider() {
+        use super::{ScanSealAdmission, ScanSealSettle, SettleStep};
+        use crate::discovery::identity::PinnedObjectId;
+        use std::collections::BTreeSet;
+        let set = |ids: &[u32]| {
+            Some(
+                ids.iter()
+                    .map(|id| super::ScanSealProvider::Scripted(PinnedObjectId(*id)))
+                    .collect::<BTreeSet<_>>(),
+            )
+        };
+        let mut settle = ScanSealSettle::default();
+        for _ in 1..super::SCAN_SEAL_STABLE_PEEKS {
+            assert!(matches!(settle.observe(set(&[0])), SettleStep::Wait(_)));
+        }
+        assert_eq!(
+            settle.observe(None),
+            SettleStep::Start(ScanSealAdmission::All),
+            "a failed peek asks for the ordinary start over the current scan"
+        );
+        assert_eq!(settle.longest(), 0, "every streak restarts");
+        assert_eq!(settle.admitted, None, "nothing remembered is admitted");
+        assert!(
+            settle.settling.is_none(),
+            "no settling set survives the failure"
+        );
+        for _ in 1..super::SCAN_SEAL_STABLE_PEEKS {
+            assert!(
+                matches!(settle.observe(set(&[0])), SettleStep::Wait(_)),
+                "the provider seen before the failure starts over"
+            );
+        }
+        assert_eq!(
+            settle.observe(set(&[0])),
+            SettleStep::Start(ScanSealAdmission::Stayed(set(&[0]).unwrap()))
+        );
+        // Success arm: one scan without the provider drops its streak.
+        let mut settle = ScanSealSettle::default();
+        for _ in 1..super::SCAN_SEAL_STABLE_PEEKS {
+            assert!(matches!(settle.observe(set(&[0])), SettleStep::Wait(_)));
+        }
+        assert!(matches!(settle.observe(set(&[5])), SettleStep::Wait(_)));
+        assert!(
+            matches!(settle.observe(set(&[0])), SettleStep::Wait(_)),
+            "the provider absent from one scan starts over"
+        );
+        assert_eq!(settle.longest(), 1);
     }
 
     /// The pure per-provider settle, step by step, with exact typed

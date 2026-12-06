@@ -634,6 +634,10 @@ pub(crate) struct InventoryCoordinator<Source: ProcessSource> {
         Vec<crate::discovery::identity::ReconciledModule>,
         crate::discovery::identity::PinnedObjects,
     )>,
+    /// Whether a scan was stashed since the settle last peeked. A pass
+    /// whose scan failed or never reached the absorb leaves the older
+    /// stash in place; it must never count as a new sighting.
+    scan_mint_fresh: bool,
     /// The scan seal's admission for its start mints (see
     /// `set_scan_mint_admission`); `None` mints every complete provider.
     scan_mint_admission: Option<BTreeSet<crate::discovery::identity::PinnedContentKey>>,
@@ -2430,6 +2434,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             semantic_inputs: semantics::SemanticInputs::new(Vec::new()),
             scan_mint_requested: false,
             scan_mint_sources: None,
+            scan_mint_fresh: false,
             scan_mint_admission: None,
             scan_mint_missing: BTreeSet::new(),
             count_manifests: Vec::new(),
@@ -3565,6 +3570,12 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
     /// its deferred scan seal, before the first pass.
     pub(crate) fn note_scan_mint_requested(&mut self) {
         self.scan_mint_requested = true;
+    }
+
+    /// Whether absorb stashes scan-mint sources for this run (every
+    /// production run whose scan seal is armed).
+    pub(crate) fn scan_mint_requested(&self) -> bool {
+        self.scan_mint_requested
     }
 
     /// The no-manifest scan mint (DEMO-4), over the same retained
@@ -10546,9 +10557,11 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             self.stash_scan_mint_sources((modules, pins));
         } else {
             if self.scan_mint_requested {
-                // A completed scan that found no provider replaces the
-                // stash too: a stale stash would let a provider that
-                // left count as present on the next settle peek.
+                // A scan that reconciled no provider (complete or
+                // partial) replaces the stash too: a stale stash would
+                // let a provider that left count as present on the next
+                // settle peek. The empty stash mints no subset, so the
+                // settle takes it as a failed peek (streaks restart).
                 self.stash_scan_mint_sources((
                     Vec::new(),
                     crate::discovery::identity::PinnedObjects::empty(),
@@ -10565,9 +10578,10 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         self.record_absorbed(absorbed)
     }
 
-    /// Replace the scan-mint stash with this completed scan's sources.
-    /// The replaced stash owns the previous scan's pinned fds: it goes
-    /// to the reclaim worker, never dropped on the main loop.
+    /// Replace the scan-mint stash with this scan's sources and mark it
+    /// fresh for the next settle peek. The replaced stash owns the
+    /// previous scan's pinned fds: it goes to the reclaim worker, never
+    /// dropped on the main loop.
     fn stash_scan_mint_sources(
         &mut self,
         sources: (
@@ -10578,10 +10592,18 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         if let Some(replaced) = self.scan_mint_sources.replace(sources) {
             self.pass_reclaim.hand_off(replaced);
         }
+        self.scan_mint_fresh = true;
     }
 
-    /// Whether the latest completed scan found no provider module (test
-    /// witness: the settle peek then mints an empty subset).
+    /// Whether a scan was stashed since the last call (taken once): the
+    /// settle peek counts a stash only once, so a pass without a new
+    /// scan never re-counts the older scan's providers.
+    pub(crate) fn take_scan_mint_fresh(&mut self) -> bool {
+        std::mem::take(&mut self.scan_mint_fresh)
+    }
+
+    /// Whether the latest stashed scan found no provider module (test
+    /// witness: the settle peek then mints no subset, a failed peek).
     #[cfg(test)]
     pub(crate) fn scan_mint_scan_is_empty(&self) -> bool {
         matches!(&self.scan_mint_sources, Some((modules, _)) if modules.is_empty())
@@ -16696,8 +16718,9 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                     // field access fits beside the provider borrow.
                     if self.scan_mint_requested {
                         if lowering.modules.is_empty() {
-                            // An empty completed scan replaces the
-                            // stash too (see `absorb_lowering`).
+                            // A scan that reconciled no provider
+                            // replaces the stash too (see
+                            // `absorb_lowering`).
                             self.stash_scan_mint_sources((
                                 Vec::new(),
                                 crate::discovery::identity::PinnedObjects::empty(),
@@ -27226,6 +27249,87 @@ pub(crate) mod tests {
             coordinator.scan_mint_sources.is_some(),
             "the cgroup commit stashes this pass's scan modules for the seal mint"
         );
+    }
+
+    /// Cgroup twin of the stale-stash class: after a scan that found the
+    /// provider, an incomplete scan that never reached it and then an
+    /// empty scope each replace the stash with an empty, fresh list, so
+    /// the settle peek mints no subset (a failed peek) instead of the
+    /// older scan's provider; a pass that stashes nothing is not fresh.
+    #[test]
+    fn cgroup_incomplete_or_empty_scan_never_keeps_the_departed_provider() {
+        let (fixture, child, mut coordinator) = cgroup_provider_scene();
+        coordinator.note_scan_mint_requested();
+        let pid = child.id();
+        let mut state = CgroupWalkState::default();
+        let mut pass = |coordinator: &mut InventoryCoordinator<OsProcessSource>,
+                        members: String,
+                        limits: CgroupWalkLimits,
+                        n: u64| {
+            std::fs::write(fixture.path().join("cgroup.procs"), members).unwrap();
+            let collection = coordinator
+                .cgroup_collector(
+                    std::mem::take(&mut state),
+                    limits,
+                    CollectionControl::new(None),
+                    Some(1),
+                )
+                .unwrap()();
+            coordinator
+                .apply_cgroup_collection(collection, 1_000 + n)
+                .unwrap();
+            coordinator.commit_batch(false).unwrap();
+            let completion = coordinator.take_cgroup_completion().unwrap();
+            state = completion.state;
+            completion.outcome
+        };
+        pass(
+            &mut coordinator,
+            format!("{pid}\n"),
+            CgroupWalkLimits::default(),
+            0,
+        );
+        assert!(
+            !coordinator.scan_mint_scan_is_empty(),
+            "the first scan stashes the provider"
+        );
+        assert!(coordinator.take_scan_mint_fresh());
+        assert!(
+            !coordinator.take_scan_mint_fresh(),
+            "a stash counts as fresh once"
+        );
+        // Incomplete: one member per pass, and the first is not the child.
+        let outcome = pass(
+            &mut coordinator,
+            format!("4000000000\n{pid}\n"),
+            CgroupWalkLimits {
+                members: 1,
+                ..CgroupWalkLimits::default()
+            },
+            1,
+        );
+        assert_ne!(outcome, ScopedCollectionOutcome::Complete);
+        assert!(
+            coordinator.scan_mint_scan_is_empty(),
+            "an incomplete scan that reached no provider replaces the stash"
+        );
+        assert!(coordinator.take_scan_mint_fresh());
+        assert!(
+            coordinator.peek_scan_semantic_subset().subset.is_none(),
+            "the departed provider never mints from the older scan"
+        );
+        pass(
+            &mut coordinator,
+            String::new(),
+            CgroupWalkLimits::default(),
+            2,
+        );
+        assert!(
+            coordinator.scan_mint_scan_is_empty(),
+            "an empty scope replaces the stash"
+        );
+        assert!(coordinator.take_scan_mint_fresh());
+        assert!(coordinator.peek_scan_semantic_subset().subset.is_none());
     }
 
     /// Twin: with no seal requested the cgroup commit stashes

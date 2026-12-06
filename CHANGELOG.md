@@ -38,6 +38,13 @@ versioned separately and are opaque, exact dispatch keys.
   provider file that changed before or while attaching no longer
   carries the misleading "cannot load or attach BPF programs at
   all" hint.
+- A browser helper that exits while p11scope re-scans memory no longer
+  marks the whole capture partial. The report names it under the gap
+  "process exited during its memory re-scan", with per-exit evidence
+  (process id, start time, executable, calls); exits the run could not
+  prove appear as "exit not proven at capture end". The executable is
+  shown from a `/proc/<pid>/exe` read taken while the process was
+  alive; no process name or command line is ever published.
 
 ### Known limitations
 

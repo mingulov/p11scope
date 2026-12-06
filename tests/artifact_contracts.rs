@@ -10643,6 +10643,21 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         ],
         evidence: "0.7.3 per-provider seal and refusal causes",
     },
+    // CHANGELOG.md:41-47 [bullet]
+    KeyopsUnitRow {
+        id: "cl73-fixed#u04",
+        class: "A",
+        file: "CHANGELOG.md",
+        after: Some("## [0.7.3] - 2026-12-06"),
+        start: "### Fixed",
+        end: Some("### Known limitations"),
+        shape_is_table: false,
+        index: 4,
+        parts: &[
+            "- A browser helper that exits while p11scope re-scans memory no longer marks the whole capture partial. The report names it under the gap \"process exited during its memory re-scan\", with per-exit evidence (process id, start time, executable, calls); exits the run could not prove appear as \"exit not proven at capture end\". The executable is shown from a `/proc/<pid>/exe` read taken while the process was alive; no process name or command line is ever published.",
+        ],
+        evidence: "0.7.3 exit-rescan gap",
+    },
     KeyopsUnitRow {
         id: "cl73-known#u00",
         class: "A",

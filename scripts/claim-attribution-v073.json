@@ -122,6 +122,29 @@
    "guard": "cl73-fixed#u03"
   },
   {
+   "id": "CL73-F-exitrescan",
+   "unit": "CHANGELOG:Fixed:3",
+   "site": "CHANGELOG.md:41",
+   "claim": "a browser helper that exits during a memory re-scan no longer partials the capture; named gap row with per-exit evidence",
+   "commits": [
+    {
+     "sha": "664c4d471",
+     "symbols": [
+      "settle_exit_rescans"
+     ]
+    },
+    {
+     "sha": "ea7b4eb2e",
+     "symbols": [
+      "finalize_exit_rescans"
+     ]
+    }
+   ],
+   "limits": [],
+   "measurement": null,
+   "guard": "cl73-fixed#u04"
+  },
+  {
    "id": "KI-48",
    "unit": "KI-48",
    "site": "docs/known-limitations.md:39",
@@ -242,9 +265,32 @@
    "guard": "waived:notes text owned by the docs lane; no contract rows for docs/releases/v0.7.3.md (controller pre-tag round, tmp/controller/v080-tasks.md 2026-12-06 02:31)"
   },
   {
+   "id": "N73-fixed-exitrescan",
+   "unit": "notes:fixed:3",
+   "site": "docs/releases/v0.7.3.md:26",
+   "claim": "an exited helper no longer partials the capture; named gap row with per-exit evidence",
+   "commits": [
+    {
+     "sha": "664c4d471",
+     "symbols": [
+      "settle_exit_rescans"
+     ]
+    },
+    {
+     "sha": "ea7b4eb2e",
+     "symbols": [
+      "finalize_exit_rescans"
+     ]
+    }
+   ],
+   "limits": [],
+   "measurement": null,
+   "guard": "waived:notes bullets carry no contract rows for docs/releases/v0.7.3.md (controller pre-tag round, tmp/controller/v080-tasks.md 2026-12-06 02:31)"
+  },
+  {
    "id": "N73-upgrade-dropin",
    "unit": "notes:upgrade:0",
-   "site": "docs/releases/v0.7.3.md:39",
+   "site": "docs/releases/v0.7.3.md:45",
    "claim": "drop-in, no schema change",
    "commits": [],
    "limits": [
@@ -259,7 +305,7 @@
   {
    "id": "N73-upgrade-docker",
    "unit": "notes:upgrade:1",
-   "site": "docs/releases/v0.7.3.md:41",
+   "site": "docs/releases/v0.7.3.md:47",
    "claim": "docker needs no /boot mount; no --module for the running Firefox",
    "commits": [
     {
@@ -282,7 +328,7 @@
   {
    "id": "N73-upgrade-stderr",
    "unit": "notes:upgrade:2",
-   "site": "docs/releases/v0.7.3.md:44",
+   "site": "docs/releases/v0.7.3.md:50",
    "claim": "new stderr lines while tracking seats and when a start is refused",
    "commits": [
     {
@@ -305,7 +351,7 @@
   {
    "id": "N73-upgrade-suffix",
    "unit": "notes:upgrade:3",
-   "site": "docs/releases/v0.7.3.md:47",
+   "site": "docs/releases/v0.7.3.md:53",
    "claim": "gap and event reasons may carry a :<site> suffix; compare before the first colon",
    "commits": [
     {

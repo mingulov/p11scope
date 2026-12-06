@@ -974,9 +974,15 @@ impl ProcessView {
     /// still holds after the read. The engine calls it at a scan's start
     /// and never once the group is in its final exit.
     pub(crate) fn sample_exe(&self) {
-        let path = crate::discovery::caller_registry::read_exe_identity(self.pid())
-            .and_then(|exe| exe.path)
-            .filter(|_| self.still_the_same());
+        self.sample_exe_with(|pid| {
+            crate::discovery::caller_registry::read_exe_identity(pid).and_then(|exe| exe.path)
+        });
+    }
+
+    /// [`Self::sample_exe`] over the given exe reader (the seam tests use
+    /// to stand in for a pid reused between the pin and the read).
+    pub(crate) fn sample_exe_with(&self, read: impl FnOnce(u32) -> Option<String>) {
+        let path = read(self.pid()).filter(|_| self.still_the_same());
         let mut sampled = self
             .sampled_exe
             .lock()

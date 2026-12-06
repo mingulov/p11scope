@@ -106252,7 +106252,7 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
     // instead of passing green-to-green. Update deliberately with each
     // conversion (bare→guarded moves one unit from the exemption list
     // to the guarded count).
-    assert_eq!(guarded_total, 233, "guarded constructor occurrences");
+    assert_eq!(guarded_total, 234, "guarded constructor occurrences");
     assert_eq!(other, 53, "Other (allowlisted literal) occurrences");
     assert_eq!(waited, 4, "inline-waited occurrences");
     assert_eq!(
@@ -126654,4 +126654,21 @@ fn capture_end_keeps_a_zombie_leader_with_a_live_member_unproven() {
     );
     assert_eq!(engine.scan_unavailable_now(), Some("gone"));
     drop(group);
+}
+
+/// A path read after the view's generation ended (the pid reused by
+/// another process between the pin and the read) is never kept.
+#[test]
+fn an_exe_read_after_the_generation_ended_is_not_kept() {
+    let mut child = ParkedSleep::spawn_parked(std::process::Command::new("sleep").arg("600"));
+    let view = ProcessView::open(ProcessViewId(9603), child.pid()).unwrap();
+    child.inner_mut().kill().unwrap();
+    child.inner_mut().wait().unwrap();
+    view.sample_exe_with(|_| Some("/usr/bin/reused".into()));
+    assert_eq!(
+        view.sampled_exe(),
+        Some(None),
+        "the reused pid's path is dropped"
+    );
+    drop(child);
 }

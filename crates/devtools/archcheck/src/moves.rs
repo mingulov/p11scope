@@ -380,6 +380,26 @@ fn collect_file(
     let Some(homes) = tree.homes.get(rel) else {
         return Ok(());
     };
+    // A cfg-dead file contributes nothing (its text is not compiled);
+    // a malformed live predicate refuses before any comparison.
+    match crate::ra_cfg::file_inner_active(&file, &tree.cfg) {
+        Ok(false) => return Ok(()),
+        Err(line) => {
+            return Err(ArchError::Unsupported {
+                file: display,
+                line,
+                kind: crate::RefusalKind::InvalidCfg,
+            });
+        }
+        Ok(true) => {}
+    }
+    if let Err(line) = crate::ra_cfg::validate_file_cfg(&file, &tree.cfg) {
+        return Err(ArchError::Unsupported {
+            file: display,
+            line,
+            kind: crate::RefusalKind::InvalidCfg,
+        });
+    }
     for file_path in homes.clone() {
         let mut collector = Collector {
             side: &mut *side,

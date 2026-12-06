@@ -554,6 +554,18 @@ api_case!(
 );
 
 api_case!(
+    oracle_macro_scope,
+    "ox_macro_scope",
+    true,
+    None,
+    [
+        "live" "fn" true,
+        "exported" "macro" true,
+        "local" "macro" false,
+    ]
+);
+
+api_case!(
     oracle_dead_twin_use,
     "ox_dead_twin_use",
     true,
@@ -725,6 +737,206 @@ api_case!(
         "m::priv_fn" "fn" false,
         "pub_fn" "use" true,
         "priv_fn" "use" false,
+    ]
+);
+
+api_case!(
+    oracle_include_inner,
+    "ox_include_inner",
+    false,
+    Some(RefusalKind::InvalidCfg),
+    []
+);
+
+api_case!(
+    oracle_thread_local,
+    "ox_thread_local",
+    true,
+    None,
+    ["good" "fn" true, "SHARED" "static" true, "PRIVATE" "static" false,]
+);
+
+api_case!(
+    oracle_thread_local_imported,
+    "ox_thread_local_imported",
+    true,
+    None,
+    ["good" "fn" true, "IMPORTED" "static" false,]
+);
+
+api_case!(
+    oracle_macro_target_kinds,
+    "ox_macro_target_kinds",
+    true,
+    None,
+    [
+        "inner" "mod" true,
+        "inner::deep" "fn" true,
+        "Choice" "enum" true,
+        "helper" "macro" true,
+        "mod_alias" "use" true,
+        "picked" "use" true,
+        "macro_alias" "use" true,
+    ]
+);
+
+api_case!(
+    oracle_cfg_dead_malformed,
+    "ox_cfg_dead_malformed",
+    true,
+    None,
+    ["good" "fn" true, "silent" "fn" false, "live_attr" "fn" true,]
+);
+
+api_case!(
+    oracle_cfg_malformed_dead,
+    "ox_cfg_malformed_dead",
+    false,
+    Some(RefusalKind::InvalidCfg),
+    []
+);
+
+api_case!(
+    oracle_e0254_use_extern,
+    "ox_e0254_use_extern",
+    false,
+    Some(RefusalKind::ContradictedImportVisibility),
+    []
+);
+
+api_case!(
+    oracle_e0259_dup_extern,
+    "ox_e0259_dup_extern",
+    false,
+    Some(RefusalKind::ContradictedImportVisibility),
+    []
+);
+
+api_case!(
+    oracle_e0260_mod_extern,
+    "ox_e0260_mod_extern",
+    false,
+    Some(RefusalKind::ContradictedImportVisibility),
+    []
+);
+
+api_case!(
+    oracle_glob_extern_shadow,
+    "ox_glob_extern_shadow",
+    true,
+    None,
+    [
+        "m" "mod" true,
+        "m::Foo" "struct" true,
+        "Foo" "extern-crate" true,
+    ]
+);
+
+api_case!(
+    oracle_dup_decl,
+    "ox_dup_decl",
+    false,
+    Some(RefusalKind::DuplicateDefinition),
+    []
+);
+
+api_case!(
+    oracle_dup_cross_ns,
+    "ox_dup_cross_ns",
+    false,
+    Some(RefusalKind::DuplicateDefinition),
+    []
+);
+
+api_case!(
+    oracle_dup_method,
+    "ox_dup_method",
+    false,
+    Some(RefusalKind::DuplicateDefinition),
+    []
+);
+
+api_case!(
+    oracle_dup_trait_method,
+    "ox_dup_trait_method",
+    false,
+    Some(RefusalKind::DuplicateDefinition),
+    []
+);
+
+api_case!(
+    oracle_anon_trait_const,
+    "ox_anon_trait_const",
+    false,
+    Some(RefusalKind::DuplicateDefinition),
+    []
+);
+
+api_case!(
+    oracle_anon_impl_const,
+    "ox_anon_impl_const",
+    false,
+    Some(RefusalKind::DuplicateDefinition),
+    []
+);
+
+api_case!(
+    oracle_e0255_use_decl,
+    "ox_e0255_use_decl",
+    false,
+    Some(RefusalKind::ContradictedImportVisibility),
+    []
+);
+
+api_case!(
+    oracle_extern_priv_shadow,
+    "ox_extern_priv_shadow",
+    true,
+    None,
+    ["m" "mod" true, "m::Foo" "struct" true,]
+);
+
+api_case!(
+    oracle_glob_priv_poison,
+    "ox_glob_priv_poison",
+    true,
+    None,
+    ["a" "mod" true, "b" "mod" true, "X" "use" false,]
+);
+
+api_case!(
+    oracle_super_import,
+    "ox_super_import",
+    true,
+    None,
+    [
+        "inner" "mod" true,
+        "inner::deep" "fn" true,
+        "inner::leaf" "mod" true,
+        "inner::leaf::via_super" "use" true,
+        "inner::leaf::via_root" "use" true,
+        "target" "fn" true,
+    ]
+);
+
+api_case!(
+    oracle_explicit_shadows_glob,
+    "ox_explicit_shadows_glob",
+    true,
+    None,
+    ["m" "mod" true, "n" "mod" true, "x" "use" true,]
+);
+
+api_case!(
+    oracle_include_dead_inner,
+    "ox_include_dead_inner",
+    true,
+    None,
+    [
+        "good" "fn" true,
+        "dead" "mod" false,
+        "hidden" "fn" false,
+        "smuggled" "use" false,
     ]
 );
 

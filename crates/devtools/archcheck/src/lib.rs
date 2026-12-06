@@ -106,23 +106,38 @@ pub enum RefusalKind {
     /// would invent or hide inventory.
     InvalidCfg,
     /// Import bindings for one name in one namespace that contradict
-    /// each other (rustc E0252: same leaf bound twice explicitly,
-    /// whatever the targets or visibilities): no single binding can
-    /// be attributed, so the name refuses instead of listing or
+    /// each other (rustc E0252 same leaf bound twice explicitly,
+    /// whatever the targets or visibilities, E0254 explicit import
+    /// colliding with an `extern crate` record, E0255 explicit
+    /// import colliding with a same-scope declaration, E0259
+    /// duplicate `extern crate` leaves, or E0260 `extern crate`
+    /// colliding with a same-scope declaration): no single binding
+    /// can be attributed, so the name refuses instead of listing or
     /// hiding.
     ContradictedImportVisibility,
+    /// Two declarations of one name in one namespace in one scope
+    /// (rustc E0428): both would list the same path, so the scope
+    /// refuses instead of doubling or dropping one.
+    DuplicateDefinition,
     /// A named import rust-analyzer cannot resolve (rustc E0432):
     /// listing it would invent API, skipping it would hide a broken
     /// re-export.
     UnresolvedImport,
+    /// A resolved public import no binding explains (no textual or
+    /// macro-generated `use` attributes it): emitting it would guess
+    /// its provenance, skipping it would hide API.
+    UnattributedImport,
     /// A function-like macro call rust-analyzer cannot resolve or
     /// expand (unknown macro, no matching arm): its generated items
     /// are unprovable. Attribute/derive macros are outside the
     /// loader's expansion boundary and never raise this.
     UnresolvedMacro,
-    /// An explicit `pub` re-export in a public scope whose target is
-    /// less visible (rustc E0364): publishing it would leak privacy,
-    /// hiding it would accept invalid code silently.
+    /// An explicit `pub` re-export in a public scope that rustc
+    /// rejects for visibility (E0364 less-visible target, E0603
+    /// target not visible at the use): publishing it would leak
+    /// privacy, hiding it would accept invalid code silently.
+    /// Glob imports over private names stay private without error
+    /// and never raise this (they skip as proven-private instead).
     InvalidReexport,
     /// The inventory reconciliation failed: visited scope entries do
     /// not equal emitted plus refused plus proven-skipped rows.
@@ -148,6 +163,12 @@ impl fmt::Display for RefusalKind {
             RefusalKind::InvalidCfg => write!(f, "unevaluable cfg predicate"),
             RefusalKind::ContradictedImportVisibility => {
                 write!(f, "contradicted import visibility")
+            }
+            RefusalKind::DuplicateDefinition => {
+                write!(f, "duplicate definition")
+            }
+            RefusalKind::UnattributedImport => {
+                write!(f, "unattributed import")
             }
             RefusalKind::UnresolvedImport => write!(f, "unresolved import"),
             RefusalKind::UnresolvedMacro => write!(f, "unresolved macro call"),
@@ -264,6 +285,19 @@ pub fn normalize_ws(text: &str) -> String {
 /// Strip the raw-identifier marker for resolver-name comparison.
 pub fn unescape_raw(name: &str) -> &str {
     name.strip_prefix("r#").unwrap_or(name)
+}
+
+/// Space-separated token text of a syntax node: every token kept
+/// verbatim, separated so neighbors never merge. Macro-expansion
+/// text carries no inter-token whitespace (whitespace is not a token
+/// tree), so raw expansion text does not reparse (`pubuse...`;
+/// always render through this helper before feeding `syn`.
+pub fn spaced_text(node: &ra_ap_syntax::SyntaxNode) -> String {
+    node.descendants_with_tokens()
+        .filter_map(|element| element.into_token())
+        .map(|token| token.text().to_string())
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 /// True when `path` is exactly the single-segment attribute `name`,

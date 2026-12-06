@@ -535,6 +535,156 @@ impl RaInventory {
         Ok(())
     }
 
+    /// Refuse when rust-analyzer could not resolve or expand a
+    /// non-`include!` macro call in `krate` that could generate
+    /// module-scope items: unresolved item-position calls and every
+    /// failed expansion are typed `UnresolvedMacro` refusals, never
+    /// silent omissions. Attribute and derive macros are outside the
+    /// loader's expansion boundary (no proc-macro server) and never
+    /// raise this; body/type/pattern calls cannot generate items and
+    /// stay silent. `include!` calls belong to
+    /// [`RaInventory::refuse_unresolved_includes`], which callers run
+    /// first. Exemptions (each load-bearing, each pinned):
+    /// path-called macros with an extern/unknown first segment
+    /// (unresolvable without a sysroot or dependencies, by design),
+    /// single-segment calls imported in their file, and prelude
+    /// macro names (see `STDLIB_PRELUDE_MACROS`; `thread_local!`
+    /// entries attribute textually in the api pass, so they never
+    /// refuse here). `compile_error!` always refuses.
+    pub fn refuse_unresolved_macros(&self, krate: Crate) -> Result<(), ArchError> {
+        let db: &dyn HirDatabase = &self.db;
+        let mut leaves: HashMap<ra_ap_hir::HirFileId, HashSet<String>> = HashMap::new();
+        let mut aliases: HashMap<ra_ap_hir::HirFileId, HashSet<String>> = HashMap::new();
+        for info in self.modules_of(krate) {
+            let mut diags = Vec::new();
+            ra_ap_hir_ty::attach_db(db, || info.module.diagnostics(db, &mut diags, false));
+            for diag in &diags {
+                match diag {
+                    AnyDiagnostic::MacroError(error)
+                        if !self.is_include_error(
+                            error.range.file_id,
+                            error.range.value.start(),
+                            self.include_aliases(error.range.file_id, &mut aliases),
+                        ) =>
+                    {
+                        // Any failed expansion is invalid code (the
+                        // analyzed tree compiles, so none fire there).
+                        let (file, line) = self
+                            .diagnostic_position(error.range.file_id, error.range.value.start());
+                        return Err(ArchError::Unsupported {
+                            file,
+                            line,
+                            kind: crate::RefusalKind::UnresolvedMacro,
+                        });
+                    }
+                    AnyDiagnostic::UnresolvedMacroCall(call)
+                        if call.is_bang
+                            && !is_include_call(
+                                call,
+                                self.include_aliases(call.range.file_id, &mut aliases),
+                            )
+                            && self.refuse_macro_call(info.module, call, &mut leaves) =>
+                    {
+                        let (file, line) =
+                            self.diagnostic_position(call.range.file_id, call.range.value.start());
+                        return Err(ArchError::Unsupported {
+                            file,
+                            line,
+                            kind: crate::RefusalKind::UnresolvedMacro,
+                        });
+                    }
+                    _ => {}
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// True when an unresolved non-include `!`-call refuses: it sits
+    /// at item position and is neither extern-pathed, file-imported
+    /// nor prelude-named. `compile_error!` always refuses (see the
+    /// method docs).
+    fn refuse_macro_call(
+        &self,
+        module: Module,
+        call: &UnresolvedMacroCall,
+        leaves: &mut HashMap<ra_ap_hir::HirFileId, HashSet<String>>,
+    ) -> bool {
+        let Some(node) = self.macro_call_at(call.range.file_id, call.range.value.start()) else {
+            return false;
+        };
+        if !is_item_position(&node) {
+            return false;
+        }
+        let Some(path) = node.path() else {
+            return false;
+        };
+        let segments: Vec<String> =
+            path.segments().map(|segment| segment.syntax().text().to_string()).collect();
+        if segments.len() > 1 {
+            // Same-crate-anchored paths must resolve; extern/unknown
+            // first segments are unresolvable by design.
+            let head = segments[0].as_str();
+            if matches!(head, "crate" | "self" | "super" | "$crate") {
+                return true;
+            }
+            let text = head.to_owned();
+            return self.scope_resolves(module, crate::unescape_raw(&text));
+        }
+        let Some(name) = segments.first() else {
+            return false;
+        };
+        let text = name.to_owned();
+        let name = crate::unescape_raw(&text);
+        if name == "compile_error" {
+            return true;
+        }
+        if STDLIB_PRELUDE_MACROS.contains(&name) {
+            return false;
+        }
+        !self
+            .file_use_leaves(call.range.file_id, leaves)
+            .contains(name)
+    }
+
+    /// True when `name` resolves in `module`'s scope.
+    fn scope_resolves(&self, module: Module, name: &str) -> bool {
+        let db: &dyn HirDatabase = &self.db;
+        module
+            .scope(db, None)
+            .into_iter()
+            .any(|(bound, _)| bound.as_str() == name)
+    }
+
+    /// Bound `use` leaf names in one hir file (syn-parsed, cached):
+    /// the imports that could route an unresolved macro call.
+    fn file_use_leaves<'a>(
+        &self,
+        file: ra_ap_hir::HirFileId,
+        cache: &'a mut HashMap<ra_ap_hir::HirFileId, HashSet<String>>,
+    ) -> &'a HashSet<String> {
+        cache.entry(file).or_insert_with(|| {
+            struct Visitor {
+                leaves: HashSet<String>,
+            }
+            impl<'ast> syn::visit::Visit<'ast> for Visitor {
+                fn visit_item_use(&mut self, node: &'ast syn::ItemUse) {
+                    collect_leaf_names(&node.tree, &mut Vec::new(), &mut self.leaves);
+                }
+            }
+            let mut visitor = Visitor {
+                leaves: HashSet::new(),
+            };
+            // Space-separated: expansion files carry no inter-token
+            // whitespace, so raw text would not reparse.
+            let text = crate::spaced_text(&file.parse_or_expand(self.source_db()));
+            if let Ok(parsed) = syn::parse_file(&text) {
+                visitor.visit_file(&parsed);
+            }
+            visitor.leaves
+        })
+    }
+
     /// Position of a diagnostic: call-site file and line, mapped out
     /// of expansions; unknown spans stay empty/zero per the variant.
     fn diagnostic_position(
@@ -579,7 +729,11 @@ impl RaInventory {
         cache: &'a mut HashMap<ra_ap_hir::HirFileId, HashSet<String>>,
     ) -> &'a HashSet<String> {
         cache.entry(file).or_insert_with(|| {
-            collect_include_aliases(&file.parse_or_expand(self.source_db()).text().to_string())
+            // Space-separated: expansion files carry no inter-token
+            // whitespace, so raw text would not reparse.
+            collect_include_aliases(&crate::spaced_text(
+                &file.parse_or_expand(self.source_db()),
+            ))
         })
     }
 
@@ -1094,13 +1248,60 @@ fn is_include_call(call: &UnresolvedMacroCall, aliases: &HashSet<String>) -> boo
     })
 }
 
-/// Inline stack of an `include!` call for fragment homing: `Some`
-/// when the call sits directly in an item list (file top level,
-/// inline module, impl/trait body, extern block), with the enclosing
-/// inline module names outermost-first. Every other position (blocks,
-/// expressions, types, macro arguments) contains no module items.
-fn include_home_stack(call: &MacroCall) -> Option<Vec<String>> {
-    let listed = matches!(
+/// Single-segment macro names the standard prelude provides:
+/// unresolved in these loads only for lack of a sysroot (by
+/// design), so item-position calls stay silent. `compile_error!` is
+/// deliberately absent (it always refuses). `thread_local!` entries
+/// attribute textually in the api pass; every other name here is
+/// expression-only and cannot generate items.
+const STDLIB_PRELUDE_MACROS: &[&str] = &[
+    "addr_of",
+    "addr_of_mut",
+    "assert",
+    "assert_eq",
+    "assert_ne",
+    "cfg",
+    "column",
+    "concat",
+    "concat_idents",
+    "dbg",
+    "debug_assert",
+    "debug_assert_eq",
+    "debug_assert_ne",
+    "env",
+    "eprint",
+    "eprintln",
+    "file",
+    "format",
+    "format_args",
+    "include",
+    "include_bytes",
+    "include_str",
+    "line",
+    "matches",
+    "module_path",
+    "offset_of",
+    "option_env",
+    "panic",
+    "print",
+    "println",
+    "stringify",
+    "thread_local",
+    "todo",
+    "unimplemented",
+    "unreachable",
+    "vec",
+    "write",
+    "writeln",
+];
+
+/// True when a macro call sits directly in an item list (file top
+/// level, inline module, impl/trait body, extern block): positions
+/// whose expansions can contribute module-scope items. Every other
+/// position (blocks, expressions, types, macro arguments) contains
+/// no module items.
+fn is_item_position(call: &MacroCall) -> bool {
+    matches!(
         call.syntax().parent().map(|node| node.kind()),
         Some(
             SyntaxKind::SOURCE_FILE
@@ -1108,8 +1309,53 @@ fn include_home_stack(call: &MacroCall) -> Option<Vec<String>> {
                 | SyntaxKind::ASSOC_ITEM_LIST
                 | SyntaxKind::EXTERN_ITEM_LIST
         )
-    );
-    if !listed {
+    )
+}
+
+/// Bound leaf names of a `use` tree (unescaped, `self` resolved to
+/// the bound name, `as _` and bare scope keywords dropped): the
+/// imports that could route an unresolved macro call.
+fn collect_leaf_names(tree: &syn::UseTree, prefix: &mut Vec<String>, out: &mut HashSet<String>) {
+    match tree {
+        syn::UseTree::Name(name) => {
+            let text = name.ident.to_string();
+            let leaf = crate::unescape_raw(&text);
+            if leaf == "self" {
+                if let Some(bound) = prefix.last() {
+                    out.insert(bound.clone());
+                }
+            } else if !matches!(leaf, "super" | "crate") {
+                out.insert(leaf.to_owned());
+            }
+        }
+        syn::UseTree::Rename(rename) => {
+            let text = rename.rename.to_string();
+            if text != "_" {
+                out.insert(crate::unescape_raw(&text).to_owned());
+            }
+        }
+        syn::UseTree::Glob(_) => {}
+        syn::UseTree::Path(path) => {
+            let text = path.ident.to_string();
+            prefix.push(crate::unescape_raw(&text).to_owned());
+            collect_leaf_names(&path.tree, prefix, out);
+            prefix.pop();
+        }
+        syn::UseTree::Group(group) => {
+            for tree in &group.items {
+                collect_leaf_names(tree, prefix, out);
+            }
+        }
+    }
+}
+
+/// Inline stack of an `include!` call for fragment homing: `Some`
+/// when the call sits directly in an item list (file top level,
+/// inline module, impl/trait body, extern block), with the enclosing
+/// inline module names outermost-first. Every other position (blocks,
+/// expressions, types, macro arguments) contains no module items.
+fn include_home_stack(call: &MacroCall) -> Option<Vec<String>> {
+    if !is_item_position(call) {
         return None;
     }
     let mut stack: Vec<String> = call

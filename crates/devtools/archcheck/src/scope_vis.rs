@@ -11,11 +11,11 @@
 use std::collections::HashMap;
 
 use ra_ap_base_db::{Crate as BaseCrate, FileId, all_crates};
-use ra_ap_hir::{DefMap, Module, ModuleId, Visibility, crate_def_map, db::HirDatabase};
+use ra_ap_hir::{DefMap, Module, ModuleId, Visibility, db::HirDatabase};
 use ra_ap_ide_db::RootDatabase;
 
 /// One namespace slot of one scope name, as resolved.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub(crate) enum SlotNs {
     Types,
     Values,

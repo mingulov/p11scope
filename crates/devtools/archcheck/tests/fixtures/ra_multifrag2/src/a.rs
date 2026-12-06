@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
-//! First fragment: public re-export, private import, anchor.
+// First fragment: public re-export, private import, anchor.
 
 pub use crate::target as public_alias;
 

@@ -1349,9 +1349,84 @@ fn ra_macro_generated_alias_of_own_decl_lists() {
 }
 
 #[test]
+fn ra_extern_priv_shadow_lists_without_leaf() {
+    // A private `extern crate` shadows a public glob offering the
+    // same leaf (rustc warns and resolves internal uses to the
+    // crate; external type/value uses fail): the leaf is publicly
+    // unusable, so no row lists. The oracle pins the crate valid;
+    // the absence pins here (its `use` probe compiles with a
+    // warning, so absence is unassertable there).
+    let root = stage_fixture("ox_extern_priv_shadow");
+    let items = api::public_items(&root).unwrap();
+    assert_eq!(
+        paths(&items),
+        vec!["m", "m::Foo"],
+        "unexpected API inventory: {items:?}"
+    );
+}
+
+#[test]
+fn ra_macro_target_kind_signatures() {
+    // Generated imports alias their target: modules carry the
+    // module row (declaration site); variants and macros have no
+    // item text, so they fall back to the generating call.
+    let root = stage_fixture("ox_macro_target_kinds");
+    let items = api::public_items(&root).unwrap();
+    let row = |path: &str| {
+        items
+            .iter()
+            .find(|item| item.path == path && item.kind == "use")
+            .unwrap_or_else(|| panic!("missing use row for {path}: {items:?}"))
+    };
+    let module = row("mod_alias");
+    assert_eq!(module.signature, "pub mod inner", "{module:?}");
+    assert_eq!(module.line, 7, "{module:?}");
+    for path in ["picked", "macro_alias"] {
+        let fallback = row(path);
+        assert!(
+            fallback.signature.contains("import_kinds"),
+            "fallback carries the call: {fallback:?}"
+        );
+        assert_eq!(fallback.line, 31, "{fallback:?}");
+    }
+}
+
+#[test]
+fn ra_explicit_pub_shadows_glob_text() {
+    // An explicit import shadows a glob offering the same leaf: the
+    // row carries the explicit `use` text, not the glob's.
+    let root = stage_fixture("ox_explicit_shadows_glob");
+    let items = api::public_items(&root).unwrap();
+    let row = items
+        .iter()
+        .find(|item| item.path == "x" && item.kind == "use")
+        .unwrap_or_else(|| panic!("missing use row for x: {items:?}"));
+    assert!(
+        row.signature.contains("m :: x") || row.signature.contains("m::x"),
+        "wrong provenance: {row:?}"
+    );
+}
+
+#[test]
+fn ra_macro_include_refuses() {
+    // `include!` inside a macro expansion refuses: its fragment has
+    // no textual home, so its uses would attribute nowhere. Valid
+    // Rust (rustc expands it), pinned as a fail-closed boundary.
+    let root = stage_fixture("ox_macro_include");
+    let error = api::public_items(&root).unwrap_err();
+    assert_unsupported(
+        &error,
+        RefusalKind::UnresolvedMacro,
+        &root.join("src/lib.rs").display().to_string(),
+        19,
+    );
+}
+
+#[test]
 fn ra_fragment_kinddups_keep_own_lines() {
     // Same name in two namespaces in one fragment: the function and
-    // the struct each report their own line.
+    // the record struct each report their own line (a unit struct
+    // would collide in values; rustc E0428, see ox_dup_cross_ns).
     let root = stage_fixture("ra_frag_kinddups");
     let items = api::public_items(&root).unwrap();
     assert_eq!(
@@ -1372,17 +1447,32 @@ fn ra_fragment_kinddups_keep_own_lines() {
 
 #[test]
 fn ra_raw_use_name_keeps_marker() {
-    // A named re-export of a raw-identifier item lists under the
+    // A named re-export under a raw-identifier leaf lists under the
     // emitted spelling, marker included.
-    let root = stage_fixture("ra_raw_use");
+    let root = stage_fixture("ra_raw_use_alias");
     let items = api::public_items(&root).unwrap();
     assert_eq!(
         paths(&items),
-        vec!["r#match", "r#match"],
+        vec!["r#match", "target"],
         "unexpected API inventory: {items:?}"
     );
     let reexport = items.iter().find(|item| item.kind == "use").unwrap();
     assert_eq!(reexport.line, 10, "{reexport:?}");
+}
+
+#[test]
+fn ra_raw_self_import_refuses() {
+    // A same-name re-export of the scope's own declaration is
+    // invalid (rustc E0255): the listing refuses instead of doubling
+    // the row. Previously this shape listed twice.
+    let root = stage_fixture("ra_raw_use");
+    let error = api::public_items(&root).unwrap_err();
+    assert_unsupported(
+        &error,
+        RefusalKind::ContradictedImportVisibility,
+        &root.join("src/lib.rs").display().to_string(),
+        11,
+    );
 }
 
 #[test]

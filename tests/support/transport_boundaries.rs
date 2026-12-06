@@ -2,8 +2,9 @@
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
 //! Source sentinels shared with a standalone, dependency-free regression seam.
 
-#[path = "../../src/test_support/split_sources.rs"]
-mod split_sources;
+// One declaration per test binary (at the crate root): including the
+// helper here as well trips clippy::duplicate_mod.
+use super::split_sources;
 
 const JOURNAL: &str = "src/semantics_objects/journal.rs";
 const INPUT: &str = "src/discovery/caller_registry/instance_input.rs";
@@ -472,7 +473,7 @@ mod tests {
     #[test]
     fn model_marker_catches_violation_in_split_child_fixture() {
         let dir = tempfile::tempdir().expect("tempdir");
-        std::fs::write(dir.path().join("root.rs"), "ROOT\nmod child;\n").expect("write");
+        std::fs::write(dir.path().join("root.rs"), "// ROOT\nmod child;\n").expect("write");
         std::fs::create_dir_all(dir.path().join("root")).expect("mkdir");
         std::fs::write(
             dir.path().join("root/child.rs"),
@@ -488,7 +489,7 @@ mod tests {
     #[test]
     fn transport_serialize_check_catches_child_fixture() {
         let dir = tempfile::tempdir().expect("tempdir");
-        std::fs::write(dir.path().join("root.rs"), "ROOT\nmod child;\n").expect("write");
+        std::fs::write(dir.path().join("root.rs"), "// ROOT\nmod child;\n").expect("write");
         std::fs::create_dir_all(dir.path().join("root")).expect("mkdir");
         std::fs::write(
             dir.path().join("root/child.rs"),

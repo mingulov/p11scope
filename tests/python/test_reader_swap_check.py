@@ -876,6 +876,160 @@ class SwapSetEndToEndTests(unittest.TestCase):
         self.assertNotEqual(code, 0)
         self.assertIn("matches no swap row", out)
 
+    def test_devin_three_leftover_reads_report_three_violations(self):
+        # Round-3 killing fixture: Devin's mutant (one structural call
+        # beside three leftover legacy reads over four rows) must report
+        # exactly three violations, one per leftover read.
+        base = (
+            'fn a() { let x = read("src/a.rs"); }\n'
+            'fn b() { let x = read("src/a.rs"); }\n'
+            'fn c() { let x = read("src/a.rs"); }\n'
+            'fn d() { let x = read("src/a.rs"); }\n'
+        )
+        head = (
+            'fn r() { let b = split_sources::item_inner("src/a.rs", "fn one"); }\n'
+            'fn a() { let x = read("src/a.rs"); }\n'
+            'fn b() { let x = read("src/a.rs"); }\n'
+            'fn c() { let x = read("src/a.rs"); }\n'
+        )
+        rows = [
+            ["tests/o.rs", str(n), "rs_literal", "src/a.rs", "swap", "r"]
+            for n in (1, 2, 3, 4)
+        ]
+        root = self._make_repo({"tests/o.rs": base}, {"tests/o.rs": head}, rows)
+        code, out = self._check(root)
+        self.assertNotEqual(code, 0)
+        self.assertIn("3 swap-set violation(s)", out)
+        self.assertEqual(out.count("unswapped legacy read"), 3)
+
+    def test_single_item_structural_covers_only_one_row(self):
+        # Devin fixture (a): several rows plus a single single-item
+        # structural call and no legacy read must stay red.
+        base = (
+            'fn a() { let x = read("src/a.rs"); }\n'
+            'fn b() { let x = read("src/a.rs"); }\n'
+            'fn c() { let x = read("src/a.rs"); }\n'
+            'fn d() { let x = read("src/a.rs"); }\n'
+        )
+        head = 'fn r() { let b = split_sources::item_inner("src/a.rs", "fn one"); }\n'
+        rows = [
+            ["tests/o.rs", str(n), "rs_literal", "src/a.rs", "swap", "r"]
+            for n in (1, 2, 3, 4)
+        ]
+        root = self._make_repo({"tests/o.rs": base}, {"tests/o.rs": head}, rows)
+        code, out = self._check(root)
+        self.assertNotEqual(code, 0)
+        self.assertIn("unswapped reader", out)
+
+    def test_structural_plus_leftover_read_is_red(self):
+        # Devin fixture (b): one satisfied row plus one leftover legacy
+        # read must report exactly that read.
+        base = 'fn a() { let x = read("src/a.rs"); }\n'
+        head = (
+            'fn r() { let b = split_sources::item_inner("src/a.rs", "fn one"); }\n'
+            'fn a() { let x = read("src/a.rs"); }\n'
+        )
+        rows = [["tests/o.rs", "1", "rs_literal", "src/a.rs", "swap", "r"]]
+        root = self._make_repo({"tests/o.rs": base}, {"tests/o.rs": head}, rows)
+        code, out = self._check(root)
+        self.assertNotEqual(code, 0)
+        self.assertIn("1 swap-set violation(s)", out)
+        self.assertEqual(out.count("unswapped legacy read"), 1)
+
+    def test_structural_plus_leftover_include_is_red(self):
+        # Devin fixture (b) for include_str!: the leftover include beside
+        # a structural replacement must be reported exactly once.
+        base = 'fn a() { let x = include_str!("o.rs"); }\n'
+        head = (
+            'fn r() { let b = split_sources::item_inner("tests/o.rs", "fn one"); }\n'
+            'fn a() { let x = include_str!("o.rs"); }\n'
+        )
+        rows = [["tests/o.rs", "1", "include_str_rs", "o.rs", "swap", "r"]]
+        root = self._make_repo({"tests/o.rs": base}, {"tests/o.rs": head}, rows)
+        code, out = self._check(root)
+        self.assertNotEqual(code, 0)
+        self.assertIn("1 swap-set violation(s)", out)
+        self.assertEqual(out.count("unswapped legacy read"), 1)
+
+    def test_two_structural_cover_two_rows(self):
+        # Per-call-site counting: two structural calls satisfy two rows.
+        base = (
+            'fn a() { let x = read("src/a.rs"); }\n'
+            'fn b() { let x = read("src/a.rs"); }\n'
+        )
+        head = (
+            'fn r() { let b = split_sources::item_inner("src/a.rs", "fn one"); }\n'
+            'fn s() { let b = split_sources::item_sig("src/a.rs", "fn two"); }\n'
+        )
+        rows = [
+            ["tests/o.rs", "1", "rs_literal", "src/a.rs", "swap", "r"],
+            ["tests/o.rs", "2", "rs_literal", "src/a.rs", "swap", "r"],
+        ]
+        root = self._make_repo({"tests/o.rs": base}, {"tests/o.rs": head}, rows)
+        code, out = self._check(root)
+        self.assertEqual(code, 0, out)
+        self.assertIn("structural coverage", out)
+
+    def test_path_construction_plus_helper_is_green(self):
+        # A leftover path construction whose read moved to a helper is
+        # not a legacy read: only direct read verbs count.
+        base = 'p = ROOT / "src/a.rs"\nt = p.read_text()\n'
+        head = 'p = ROOT / "src/a.rs"\nt = splitsources.read("src/a.rs")\n'
+        rows = [["scripts/o.py", "1", "rs_literal", "src/a.rs", "swap", "r"]]
+        root = self._make_repo({"scripts/o.py": base}, {"scripts/o.py": head}, rows)
+        code, out = self._check(root)
+        self.assertEqual(code, 0, out)
+
+    def test_fixture_write_plus_helper_is_green(self):
+        # A fixture write of a same-named scratch path is not a read.
+        base = 'p = ROOT / "src/a.rs"\nt = p.read_text()\n'
+        head = (
+            "def _write_fixture(root):\n"
+            '    (root / "src" / "a.rs").write_text("mod x;\\n")\n'
+            't = splitsources.read("src/a.rs")\n'
+        )
+        rows = [["scripts/o.py", "1", "rs_literal", "src/a.rs", "swap", "r"]]
+        root = self._make_repo({"scripts/o.py": base}, {"scripts/o.py": head}, rows)
+        code, out = self._check(root)
+        self.assertEqual(code, 0, out)
+
+    def test_structural_production_covers_only_one_row(self):
+        # Per-call-site counting for production verbs: one structural
+        # production call beside two rows must stay red.
+        base = (
+            'fn a() { let x = read("src/a.rs"); }\n'
+            'fn b() { let x = read("src/a.rs"); }\n'
+        )
+        head = 'fn r() { let b = split_sources::production_items_in("src/a.rs"); }\n'
+        rows = [
+            ["tests/o.rs", "1", "rs_literal", "src/a.rs", "swap", "r"],
+            ["tests/o.rs", "2", "rs_literal", "src/a.rs", "swap", "r"],
+        ]
+        root = self._make_repo({"tests/o.rs": base}, {"tests/o.rs": head}, rows)
+        code, out = self._check(root)
+        self.assertNotEqual(code, 0)
+        self.assertIn("unswapped reader", out)
+
+    def test_swap_stay_collision_fails_loud(self):
+        # A target with both swap and stay rows in one file would let a
+        # stay exemption mask a swap row: fail loudly instead.
+        base = (
+            'fn a() { let x = read("src/a.rs"); }\n'
+            'fn b() { let y = read("src/a.rs"); }\n'
+        )
+        head = (
+            'fn a() { let x = split_sources::read_ordered("src/a.rs"); }\n'
+            'fn b() { let y = read("src/a.rs"); }\n'
+        )
+        rows = [
+            ["tests/o.rs", "1", "rs_literal", "src/a.rs", "swap", "r"],
+            ["tests/o.rs", "2", "rs_literal", "src/a.rs", "stay", "r"],
+        ]
+        root = self._make_repo({"tests/o.rs": base}, {"tests/o.rs": head}, rows)
+        code, out = self._check(root)
+        self.assertNotEqual(code, 0)
+        self.assertIn("both swap and stay", out)
+
     def test_shared_binding_covers_shortfall(self):
         # One hoisted call feeding two uses satisfies two rows (noted).
         base = 'fn a() { let x = read("src/a.rs"); }\nfn b() { let y = read("src/a.rs"); }\n'

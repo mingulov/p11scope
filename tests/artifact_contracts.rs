@@ -1788,6 +1788,24 @@ fn handoff_check_rejects_facts_outside_seal() {
     assert!(check_handoff_seal(&body).is_err());
 }
 
+/// A harmless filename mention in a non-root chunk resolves
+/// precisely per chunk (no canonical inclusion), while a joined
+/// split would reject it on the substring backstop.
+#[test]
+fn canonical_check_scans_each_chunk_separately() {
+    let chunks = vec![
+        split_sources::Chunk {
+            file: "src/semantic_capture.rs".to_string(),
+            text: "fn root() {}\n".to_string(),
+        },
+        split_sources::Chunk {
+            file: "src/semantic_capture/part.rs".to_string(),
+            text: "fn helper() {\n    let _ = \"see part/tests.rs for details\";\n}\n".to_string(),
+        },
+    ];
+    assert!(check_canonical_per_chunk(&chunks));
+}
+
 /// Killing fixture: a non-canonical tests.rs reference in a chunk
 /// fails the per-chunk canonical check.
 #[test]

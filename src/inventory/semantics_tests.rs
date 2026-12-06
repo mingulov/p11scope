@@ -1079,14 +1079,20 @@ fn native_semantic_scan_subset_admitting_pins_only_admitted_providers() {
         full.required().keys().copied().collect::<BTreeSet<_>>(),
         BTreeSet::from([stayed_id, churn_id])
     );
-    let admitted = SemanticInputs::new(Vec::new())
-        .prepare_scan_admitting(
-            &mut engine,
-            Some((modules.clone(), pins.clone())),
-            &BTreeSet::from([stayed_key]),
-        )
-        .subset
-        .expect("the admitted provider mints");
+    let (admitted, displaced) = SemanticInputs::new(Vec::new()).prepare_scan_admitting(
+        &mut engine,
+        Some((modules.clone(), pins.clone())),
+        &BTreeSet::from([stayed_key]),
+    );
+    let admitted = admitted.subset.expect("the admitted provider mints");
+    let churn_path = pins.summary(churn_id).expect("pinned").path.to_string();
+    assert_eq!(
+        displaced
+            .expect("a minted subset splits its pins")
+            .paths_for_test(),
+        vec![churn_path],
+        "the copy's pin is handed back for the reclaim, not dropped in the mint"
+    );
     assert_eq!(
         admitted.required().keys().copied().collect::<Vec<_>>(),
         vec![stayed_id]
@@ -1108,17 +1114,50 @@ fn native_semantic_scan_subset_admitting_pins_only_admitted_providers() {
             .all(|slot| slot.object == stayed_id),
         "the copy is never planned"
     );
-    let nothing = SemanticInputs::new(Vec::new()).prepare_scan_admitting(
+    let (nothing, none_displaced) = SemanticInputs::new(Vec::new()).prepare_scan_admitting(
         &mut engine,
         Some((modules, pins.clone())),
         &BTreeSet::new(),
     );
     assert!(nothing.subset.is_none(), "an empty admission mints nothing");
+    assert!(none_displaced.is_none(), "nothing minted, nothing split");
     // The copy goes away: the admitted subset never notices; the
     // unrestricted one would refuse the start.
     std::fs::remove_file(&churn.manifest.module_path).unwrap();
     assert_eq!(admitted.pins().check_unchanged(), Ok(true));
     assert_eq!(full.pins().check_unchanged(), Ok(false));
+}
+
+/// A stashed scan that found no provider mints nothing, even when the
+/// engine's creation-time modules could seed one; only a missing stash
+/// falls back to them.
+#[test]
+fn empty_stashed_scan_mints_no_provider() {
+    let provider = ProviderFixture::new();
+    let mut module = sole_complete_source(&provider);
+    let pins = provider.pins.clone();
+    let object = pins
+        .id_for_path(&provider.manifest.module_path)
+        .expect("pinned");
+    module.object = object;
+    module.entry_objects = vec![vec![object; module.scanned.tables[0].entries.len()]];
+    let mut engine = engine_for_test(Vec::new(), vec![module], pins.clone());
+    let fallback = SemanticInputs::new(Vec::new()).prepare_scan(&mut engine, None);
+    assert!(
+        fallback.subset.is_some(),
+        "no stash: the engine's modules seed the mint"
+    );
+    let empty = SemanticInputs::new(Vec::new()).prepare_scan(
+        &mut engine,
+        Some((
+            Vec::new(),
+            crate::discovery::identity::PinnedObjects::empty(),
+        )),
+    );
+    assert!(
+        empty.subset.is_none(),
+        "an empty current scan mints nothing"
+    );
 }
 
 /// The coordinator's start mint follows the seal's admission: with the
@@ -1240,10 +1279,17 @@ fn native_semantic_scan_start_mint_pins_only_planned_providers() {
         .prepare_scan(&mut engine, Some((vec![module.clone()], pins.clone())))
         .subset
         .expect("the provider mints");
-    let start = SemanticInputs::new(Vec::new())
-        .prepare_scan_start(&mut engine, Some((vec![module], pins.clone())))
-        .subset
-        .expect("the start mints the same provider");
+    let (start, displaced) = SemanticInputs::new(Vec::new())
+        .prepare_scan_start(&mut engine, Some((vec![module], pins.clone())));
+    let start = start.subset.expect("the start mints the same provider");
+    let stray_path = pins.summary(stray_id).expect("pinned").path.to_string();
+    assert_eq!(
+        displaced
+            .expect("a minted subset splits its pins")
+            .paths_for_test(),
+        vec![stray_path],
+        "the stray copy's pin is handed back for the reclaim"
+    );
     assert_eq!(
         full.required().keys().copied().collect::<BTreeSet<_>>(),
         BTreeSet::from([object])

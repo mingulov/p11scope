@@ -3577,11 +3577,12 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         let sources = self.scan_mint_sources.clone();
         match self.scan_mint_admission.clone() {
             Some(admitted) => {
-                let preparation = self.semantic_inputs.prepare_scan_admitting(
+                let (preparation, displaced) = self.semantic_inputs.prepare_scan_admitting(
                     &mut self.engine,
                     sources,
                     &admitted,
                 );
+                self.reclaim_displaced_pins(displaced);
                 let minted: BTreeSet<_> = preparation
                     .subset
                     .as_ref()
@@ -3596,9 +3597,24 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                 self.scan_mint_missing = admitted.difference(&minted).cloned().collect();
                 preparation
             }
-            None => self
-                .semantic_inputs
-                .prepare_scan_start(&mut self.engine, sources),
+            None => {
+                let (preparation, displaced) = self
+                    .semantic_inputs
+                    .prepare_scan_start(&mut self.engine, sources);
+                self.reclaim_displaced_pins(displaced);
+                preparation
+            }
+        }
+    }
+
+    /// Pins a start mint split off own opened files: they close on the
+    /// reclaim worker, never on the main loop.
+    fn reclaim_displaced_pins(
+        &mut self,
+        displaced: Option<crate::discovery::identity::DisplacedPins>,
+    ) {
+        if let Some(displaced) = displaced.filter(|displaced| !displaced.is_empty()) {
+            self.pass_reclaim.hand_off(displaced);
         }
     }
 
@@ -3611,7 +3627,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             crate::discovery::identity::PinnedObjects,
         ),
     ) {
-        self.scan_mint_sources = Some(sources);
+        self.stash_scan_mint_sources(sources);
     }
 
     /// The scan-mint admission the next start mint reads (test seam).
@@ -10527,8 +10543,17 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             modules,
         } = lowering;
         if self.scan_mint_requested && !modules.is_empty() {
-            self.scan_mint_sources = Some((modules, pins));
+            self.stash_scan_mint_sources((modules, pins));
         } else {
+            if self.scan_mint_requested {
+                // A completed scan that found no provider replaces the
+                // stash too: a stale stash would let a provider that
+                // left count as present on the next settle peek.
+                self.stash_scan_mint_sources((
+                    Vec::new(),
+                    crate::discovery::identity::PinnedObjects::empty(),
+                ));
+            }
             // The lowering is the pass's largest transient and was built
             // on the collector thread; free it on the reclaim worker so
             // its arena pages return to the kernel instead of staying
@@ -10538,6 +10563,39 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             self.pass_reclaim.hand_off((plan, pins, modules));
         }
         self.record_absorbed(absorbed)
+    }
+
+    /// Replace the scan-mint stash with this completed scan's sources.
+    /// The replaced stash owns the previous scan's pinned fds: it goes
+    /// to the reclaim worker, never dropped on the main loop.
+    fn stash_scan_mint_sources(
+        &mut self,
+        sources: (
+            Vec<crate::discovery::identity::ReconciledModule>,
+            crate::discovery::identity::PinnedObjects,
+        ),
+    ) {
+        if let Some(replaced) = self.scan_mint_sources.replace(sources) {
+            self.pass_reclaim.hand_off(replaced);
+        }
+    }
+
+    /// Whether the latest completed scan found no provider module: the
+    /// settle peek then sees an empty provider set, never the stash of
+    /// an older scan.
+    pub(crate) fn scan_mint_scan_is_empty(&self) -> bool {
+        matches!(&self.scan_mint_sources, Some((modules, _)) if modules.is_empty())
+    }
+
+    /// Absorb a completed scan that found no provider, through the
+    /// production absorb path (test seam).
+    #[cfg(test)]
+    pub(crate) fn absorb_empty_scan_for_test(&mut self) {
+        self.absorb_lowering(Some(crate::inspect_system::CatalogLowering {
+            plan: crate::plan::AttachPlan::from_slots(Vec::new()),
+            pins: crate::discovery::identity::PinnedObjects::empty(),
+            modules: Vec::new(),
+        }));
     }
 
     fn record_absorbed(
@@ -16636,9 +16694,19 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                     // attempt after the pass. Only when the run will
                     // actually attempt that seal, and only disjoint
                     // field access fits beside the provider borrow.
-                    if self.scan_mint_requested && !lowering.modules.is_empty() {
-                        let crate::inspect_system::CatalogLowering { pins, modules, .. } = lowering;
-                        self.scan_mint_sources = Some((modules, pins));
+                    if self.scan_mint_requested {
+                        if lowering.modules.is_empty() {
+                            // An empty completed scan replaces the
+                            // stash too (see `absorb_lowering`).
+                            self.stash_scan_mint_sources((
+                                Vec::new(),
+                                crate::discovery::identity::PinnedObjects::empty(),
+                            ));
+                        } else {
+                            let crate::inspect_system::CatalogLowering { pins, modules, .. } =
+                                lowering;
+                            self.stash_scan_mint_sources((modules, pins));
+                        }
                     }
                     absorbed
                 }

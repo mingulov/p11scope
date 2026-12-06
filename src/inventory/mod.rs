@@ -4951,10 +4951,10 @@ impl ClassicDriver<'_> {
             && self.scan_seal_settle.key_tracking
     }
 
-    /// Name each admitted provider the start mint did not find (its file
-    /// changed between the settle peek and the mint), so the start never
-    /// narrows silently. Each is marked noted, so a later sighting under
-    /// its old identity is not named twice.
+    /// Name each admitted provider the start mint did not find, so the
+    /// start never narrows silently (defensive: peek and mint read one
+    /// stashed scan, so this is normally empty). Each is marked noted,
+    /// so a later sighting under its old identity is not named twice.
     fn disclose_scan_seal_changed_before_start(
         &mut self,
         missing: &BTreeSet<crate::discovery::identity::PinnedContentKey>,
@@ -8128,6 +8128,11 @@ mod seal_startup_test {
     //! Scripted lane startups: queued subset preparations plus one
     //! live-start verdict, consumed in order by the startup above, so
     //! the seal twins drive the real match arms without manifests or
+    // A completed scan that found no provider is an empty set (every
+    // streak restarts), never a failed mint and never an older scan.
+    if coordinator.scan_mint_scan_is_empty() {
+        return Some(std::collections::BTreeMap::new());
+    }
     //! BPF. The `with` guard clears leftovers, so a twin that returns
     //! early cannot leak scripts into the next test on its thread.
     use super::*;
@@ -35514,10 +35519,61 @@ mod seal_readiness_tests {
         );
     }
 
-    /// An admitted provider whose file changes between the settle peek
-    /// and the start mint is named at the seat ("changed before per-key
-    /// tracking started"), never narrowed out silently; the other
-    /// admitted provider seats.
+    /// A completed scan that finds no provider is an empty settle peek
+    /// through the production absorb path: the provider that left
+    /// restarts its streak and never seats on the scan it was absent
+    /// from (a stale stash would count it as still present), and it
+    /// seats only after eight fresh scans once it is back.
+    #[test]
+    fn deferred_scan_seal_empty_scan_restarts_the_streak() {
+        use super::promotion_driver_tests::{driver_with_display, headless_display};
+        use crate::attach::inventory_semantics_tests::ProviderFixture;
+        let provider = ProviderFixture::new();
+        let (modules, pins) = real_scan_modules(&[&provider]);
+        let sources = || (modules.clone(), pins.clone());
+        take_sealed_for_test();
+        let mut coordinator = coordinator();
+        let headless = headless_display();
+        let mut driver = driver_with_display(&mut coordinator, headless.display);
+        driver.scan_seal_pending = true;
+        driver.coordinator.note_scan_mint_requested();
+        let scope = InspectScope::Pid(std::process::id());
+        let mut lane = joint_lane(WindDownIo::completing(), false);
+        lane.set_test_joint_linked(true);
+        seal_startup_test::with_peek(Vec::new(), Vec::new(), Some(Ok(lane)), || {
+            for pass in 1..super::SCAN_SEAL_STABLE_PEEKS {
+                driver.coordinator.set_scan_mint_sources_for_test(sources());
+                driver.attempt_deferred_scan_seal(Scope::from(scope));
+                assert!(driver.semantic.is_none(), "pass {pass} settles");
+            }
+            assert!(!driver.coordinator.scan_mint_scan_is_empty());
+            // The provider left: this pass's completed scan found none.
+            driver.coordinator.absorb_empty_scan_for_test();
+            assert!(driver.coordinator.scan_mint_scan_is_empty());
+            driver.attempt_deferred_scan_seal(Scope::from(scope));
+            assert!(
+                driver.semantic.is_none(),
+                "the empty scan never seats the provider that left"
+            );
+            // It is back: its streak restarts at one.
+            for pass in 1..super::SCAN_SEAL_STABLE_PEEKS {
+                driver.coordinator.set_scan_mint_sources_for_test(sources());
+                driver.attempt_deferred_scan_seal(Scope::from(scope));
+                assert!(driver.semantic.is_none(), "return pass {pass} settles");
+            }
+            driver.coordinator.set_scan_mint_sources_for_test(sources());
+            driver.attempt_deferred_scan_seal(Scope::from(scope));
+            assert!(driver.semantic.is_some(), "eight fresh scans seat it");
+        });
+    }
+
+    /// Plumbing twin for the defensive missing-provider disclosure: an
+    /// admitted provider absent from the start mint is named at the
+    /// seat ("changed before per-key tracking started"), never narrowed
+    /// out silently; the other admitted provider seats. Production
+    /// peeks and mints read one stashed scan, so the test swaps the
+    /// stash through a mint hook; it is not the in-place file-change
+    /// race, which refuses the start through the pin check instead.
     #[test]
     fn deferred_scan_seal_names_an_admitted_provider_changed_before_the_mint() {
         use super::promotion_driver_tests::{driver_with_display, headless_display};
@@ -35697,6 +35753,31 @@ mod seal_readiness_tests {
         let headless = headless_display();
         let mut driver = driver_with_display(&mut coordinator, headless.display);
         driver.scan_seal_pending = true;
+        // The start mint's split-off pins own opened files: they reach
+        // the reclaim worker as one handoff, never dropped inline.
+        let handoffs = |coordinator: &InventoryCoordinator<OsProcessSource>| {
+            let counts = coordinator.reclaim_counts();
+            counts.handed + counts.held as u64
+        };
+        driver
+            .coordinator
+            .set_scan_mint_sources_for_test(only(&[0]));
+        let before = handoffs(&*driver.coordinator);
+        let preparation = driver.coordinator.prepare_scan_semantic_subset();
+        assert_eq!(
+            preparation
+                .subset
+                .as_ref()
+                .map(|subset| subset.pins().pinned().count()),
+            Some(1),
+            "the unrestricted start keeps only its provider's pin"
+        );
+        assert_eq!(
+            handoffs(&*driver.coordinator),
+            before + 1,
+            "the split-off pins are handed to the reclaim"
+        );
+        drop(preparation);
         let scope = InspectScope::Pid(std::process::id());
         // Each provider stays two peeks, then leaves.
         let peeks: Vec<_> = (0..super::SCAN_SEAL_STABLE_PEEKS * 2)

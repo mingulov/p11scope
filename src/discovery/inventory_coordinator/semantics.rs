@@ -79,12 +79,15 @@ impl AttestedSubset {
         &self.required
     }
 
-    /// Drop every pin the subset's plan and required providers do not
-    /// use. The admitted scan mint carries only its admitted providers'
-    /// objects, so a provider it did not admit (a short-lived copy that
-    /// is deleted moments later) can never fail the start's
-    /// pinned-object check.
-    fn retain_plan_pins(&mut self) {
+    /// Split off every pin the subset's plan and required providers do
+    /// not use. The admitted scan mint carries only its admitted
+    /// providers' objects, so a provider it did not admit (a short-lived
+    /// copy that is deleted moments later) can never fail the start's
+    /// pinned-object check. One indexed pass, linear in the pins (the
+    /// mint itself already copies every one of them); the split-off
+    /// entries own opened files and go back to the caller, which hands
+    /// them to the pass reclaim so no close runs on the main loop.
+    fn retain_plan_pins(&mut self) -> crate::discovery::identity::DisplacedPins {
         let keep: BTreeSet<PinnedObjectId> = self
             .plan
             .slots
@@ -92,15 +95,7 @@ impl AttestedSubset {
             .map(|slot| slot.object)
             .chain(self.required.keys().copied())
             .collect();
-        let unused: Vec<PinnedObjectId> = self
-            .pins
-            .pinned()
-            .map(|summary| summary.id)
-            .filter(|id| !keep.contains(id))
-            .collect();
-        for id in unused {
-            self.pins.remove_unowned_object(id);
-        }
+        self.pins.retain_only(&keep)
     }
 
     /// Two mints must retain the same authorized closure and original opened
@@ -335,17 +330,23 @@ impl SemanticInputs {
     /// [`Self::prepare_scan_admitting`] does). A scan-pinned object the
     /// start never attaches (an incomplete provider copy deleted moments
     /// later) can then never fail the start's pinned-object check. The
-    /// settle peek keeps the full [`Self::prepare_scan`] mint.
+    /// settle peek keeps the full [`Self::prepare_scan`] mint. The
+    /// split-off pins come back beside the preparation: hand them to
+    /// the pass reclaim.
     pub(crate) fn prepare_scan_start(
         &mut self,
         engine: &mut Engine,
         scan_sources: Option<(Vec<ReconciledModule>, PinnedObjects)>,
-    ) -> SubsetPreparation {
+    ) -> (
+        SubsetPreparation,
+        Option<crate::discovery::identity::DisplacedPins>,
+    ) {
         let mut preparation = self.prepare_scan(engine, scan_sources);
-        if let Some(subset) = preparation.subset.as_mut() {
-            subset.retain_plan_pins();
-        }
-        preparation
+        let displaced = preparation
+            .subset
+            .as_mut()
+            .map(AttestedSubset::retain_plan_pins);
+        (preparation, displaced)
     }
 
     /// The no-manifest scan mint restricted to `admitted` providers
@@ -356,13 +357,18 @@ impl SemanticInputs {
     /// (the restriction partitions the full closure, never re-plans
     /// it); the subset then keeps only its own providers' pins, so a
     /// provider outside the admission is neither planned nor pinned.
-    /// An empty intersection mints nothing (a quiet retry).
+    /// An empty intersection mints nothing (a quiet retry). The
+    /// split-off pins come back beside the preparation: hand them to
+    /// the pass reclaim.
     pub(crate) fn prepare_scan_admitting(
         &mut self,
         engine: &mut Engine,
         scan_sources: Option<(Vec<ReconciledModule>, PinnedObjects)>,
         admitted: &BTreeSet<crate::discovery::identity::PinnedContentKey>,
-    ) -> SubsetPreparation {
+    ) -> (
+        SubsetPreparation,
+        Option<crate::discovery::identity::DisplacedPins>,
+    ) {
         let retained = self.retained_or_load(engine);
         let accepted = accept_retained_inputs(engine, retained, true, scan_sources);
         let only: BTreeSet<PinnedObjectId> = accepted
@@ -377,10 +383,11 @@ impl SemanticInputs {
             })
             .collect();
         let mut preparation = build_subset_from_accepted(engine, accepted, Some(&only), true);
-        if let Some(subset) = preparation.subset.as_mut() {
-            subset.retain_plan_pins();
-        }
-        preparation
+        let displaced = preparation
+            .subset
+            .as_mut()
+            .map(AttestedSubset::retain_plan_pins);
+        (preparation, displaced)
     }
 
     /// The memoized retained inputs, loaded once from the operator
@@ -586,14 +593,22 @@ fn accept_retained_inputs(
         // lowering when the coordinator stashed them (live
         // captures); otherwise fall back to the engine's own scan
         // snapshot and creation-time modules.
-        let (modules, scan_pins) = match scan_sources {
-            Some(sources) => sources,
-            None => engine.scan_reconciled_snapshot(),
+        // A stashed scan is the current scan even when it found no
+        // provider: only a missing stash falls back to the snapshot.
+        let (modules, scan_pins, stashed) = match scan_sources {
+            Some((modules, pins)) => (modules, pins, true),
+            None => {
+                let (modules, pins) = engine.scan_reconciled_snapshot();
+                (modules, pins, false)
+            }
         };
         if modules.is_empty() {
-            for module in &engine.modules {
-                if pins.file_for(module.object).is_some() {
-                    accepted.insert(module.object);
+            // An empty stashed scan seeds nothing: it mints no provider.
+            if !stashed {
+                for module in &engine.modules {
+                    if pins.file_for(module.object).is_some() {
+                        accepted.insert(module.object);
+                    }
                 }
             }
         } else {

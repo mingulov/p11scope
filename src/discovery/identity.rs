@@ -2146,6 +2146,31 @@ impl ScanCustody {
     }
 }
 
+/// Pinned entries split off by [`PinnedObjects::retain_only`]. They own
+/// their opened files, so dropping them can close an fd: hand them to
+/// the pass reclaim, never drop them on the main loop.
+#[derive(Debug)]
+pub(crate) struct DisplacedPins(Vec<Entry>);
+
+impl DisplacedPins {
+    #[cfg(test)]
+    pub(crate) fn len(&self) -> usize {
+        self.0.len()
+    }
+
+    pub(crate) fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    /// The displaced objects' paths, sorted (test witness).
+    #[cfg(test)]
+    pub(crate) fn paths_for_test(&self) -> Vec<String> {
+        let mut paths: Vec<String> = self.0.iter().map(|entry| entry.path.clone()).collect();
+        paths.sort();
+        paths
+    }
+}
+
 /// Every object opened, identity-matched, hashed, and pinned by a capture-local ID.
 /// Raw mapping keys remain lookup inputs until reconciliation, never attach identity.
 /// No read leases are held:
@@ -4256,6 +4281,52 @@ impl PinnedObjects {
             claims.pins.retain(|claimed| *claimed != id);
         }
         true
+    }
+
+    /// Keeps only the objects in `keep` and hands back every other
+    /// entry, in one indexed pass over each layer (the same end state
+    /// as [`Self::remove_unowned_object`] per dropped id, without its
+    /// whole-map scan per id). The returned entries own their opened
+    /// files: the caller hands them to the pass reclaim so no close
+    /// runs on its thread. Ids in `keep` that are not pinned are
+    /// ignored.
+    pub(crate) fn retain_only(&mut self, keep: &BTreeSet<PinnedObjectId>) -> DisplacedPins {
+        if self.by_id.keys().all(|id| keep.contains(id)) {
+            return DisplacedPins(Vec::new());
+        }
+        self.bump_revision();
+        let mut removed = BTreeSet::new();
+        let mut displaced = Vec::new();
+        for (id, entry) in std::mem::take(&mut self.by_id) {
+            if keep.contains(&id) {
+                self.by_id.insert(id, entry);
+            } else {
+                removed.insert(id);
+                displaced.push(entry);
+            }
+        }
+        let mut removed_raws = BTreeSet::new();
+        self.raw_to_id.retain(|raw, mapped| {
+            let kept = !removed.contains(mapped);
+            if !kept {
+                removed_raws.insert(raw.clone());
+            }
+            kept
+        });
+        if !removed_raws.is_empty() {
+            for owned in self.raw_ownership.values_mut() {
+                owned.retain(|raw| !removed_raws.contains(raw));
+            }
+        }
+        self.scrub_proven_targets(removed.iter().copied());
+        for claims in self.ownership.values_mut() {
+            claims.tables.retain(|claimed| !removed.contains(claimed));
+            claims
+                .targets
+                .retain(|(claimed, _)| !removed.contains(claimed));
+            claims.pins.retain(|claimed| !removed.contains(claimed));
+        }
+        DisplacedPins(displaced)
     }
 
     /// Keep-respect tripwire (debug/test builds only; compiled out in
@@ -17365,6 +17436,84 @@ mod tests {
             "the referenced entry keeps its proof: {:?}",
             pins.proven_targets
         );
+    }
+
+    /// `retain_only` reaches the same end state as one
+    /// `remove_unowned_object` per dropped id, across every layer
+    /// (entries, raw map, raw custody, proofs, claims), and hands the
+    /// dropped entries back instead of dropping them: their files
+    /// close wherever the caller sends them, never inside the split.
+    #[test]
+    fn retain_only_matches_per_id_removal_and_hands_back_the_dropped_entries() {
+        let mut base = pin_set(
+            &[
+                (overlay(102), SHA, 7),
+                (overlay(104), SHA, 9),
+                (overlay(106), SHA, 11),
+                (overlay(108), SHA, 13),
+            ],
+            false,
+        );
+        let ids: Vec<PinnedObjectId> = base.by_id.keys().copied().collect();
+        assert_eq!(ids.len(), 4);
+        for (view, id) in [(1u32, ids[0]), (1, ids[1]), (2, ids[2]), (2, ids[3])] {
+            let claims = base.ownership.entry(ProcessViewId(view)).or_default();
+            claims.tables.push(id);
+            claims.targets.push((id, 0x40));
+            claims.pins.push(id);
+            base.proven_targets.insert((id, 0x40));
+        }
+        let raws: Vec<RawObjectInstance> = base.raw_to_id.keys().cloned().collect();
+        for (n, raw) in raws.into_iter().enumerate() {
+            base.raw_ownership
+                .entry(ProcessViewId(1 + (n as u32 % 2)))
+                .or_default()
+                .file_fresh(raw);
+        }
+        let keep: BTreeSet<PinnedObjectId> = [ids[1], ids[3]].into_iter().collect();
+        let dropped_paths: Vec<String> = {
+            let mut paths: Vec<String> = [ids[0], ids[2]]
+                .iter()
+                .map(|id| base.by_id[id].path.clone())
+                .collect();
+            paths.sort();
+            paths
+        };
+
+        let mut reference = base.clone();
+        for id in [ids[0], ids[2]] {
+            assert!(reference.remove_unowned_object(id));
+        }
+        let mut split = base.clone();
+        let before = split.revision;
+        let displaced = split.retain_only(&keep);
+
+        assert_eq!(displaced.len(), 2);
+        assert_eq!(displaced.paths_for_test(), dropped_paths);
+        assert!(
+            split.revision > before,
+            "a membership change bumps the revision"
+        );
+        assert!(split.same_pin_content(&reference));
+        assert_eq!(
+            split.by_id.keys().collect::<Vec<_>>(),
+            reference.by_id.keys().collect::<Vec<_>>()
+        );
+        assert_eq!(split.raw_to_id.map, reference.raw_to_id.map);
+        assert_eq!(split.raw_ownership, reference.raw_ownership);
+        assert_eq!(split.proven_targets, reference.proven_targets);
+        assert_eq!(split.ownership, reference.ownership);
+        assert_eq!(split.raw_to_id.len(), 2, "only the kept objects' raws stay");
+
+        let mut whole = base.clone();
+        let revision = whole.revision;
+        let all: BTreeSet<PinnedObjectId> = ids.iter().copied().collect();
+        assert!(whole.retain_only(&all).is_empty());
+        assert_eq!(
+            whole.revision, revision,
+            "keeping everything changes nothing"
+        );
+        assert!(whole.same_pin_content(&base));
     }
 
     /// The Final candidate may reuse the First build only when the rescan

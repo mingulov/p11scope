@@ -10862,7 +10862,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         shape_is_table: false,
         index: 3,
         parts: &[
-            "When many short-lived processes start at once on a busy machine, the observer can briefly run out of its loader-tracking slots. It counts the overflow and marks the run partial instead of guessing. In the observed cases no calls were lost or miscounted, and tracking resumes as processes exit.",
+            "When many short-lived processes start at once (Chromium starts many helper processes even on an idle machine; Firefox does so under heavy CPU load), the observer can briefly run out of its loader-tracking slots. It counts the overflow and marks the run partial instead of guessing. In the observed cases no calls were lost or miscounted, and tracking resumes as processes exit.",
         ],
         evidence: "KI-49 discovery truncated under load",
     },

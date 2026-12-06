@@ -3325,7 +3325,19 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 98,
+   "line": 79,
+   "triggers": [
+    "idle"
+   ],
+   "sentence": "When many short-lived processes start at once (Chromium starts many helper processes even on an idle machine; Firefox does so under heavy CPU load), the observer can briefly run out of its loader-tracking slots.",
+   "sha256": "9bcf73b7ce0dfd3601ef653eefc1278ba942c2e82b8a3c25eee42d9fc62294a6",
+   "category": "known-issue-fact",
+   "reason": "states or evidences a known limitation",
+   "count": 1
+  },
+  {
+   "file": "docs/known-limitations.md",
+   "line": 99,
    "triggers": [
     "run"
    ],
@@ -3337,7 +3349,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 101,
+   "line": 102,
    "triggers": [
     "--module"
    ],
@@ -3349,7 +3361,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 101,
+   "line": 102,
    "triggers": [
     "run"
    ],
@@ -3361,7 +3373,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 130,
+   "line": 131,
    "triggers": [
     "run"
    ],
@@ -3373,7 +3385,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 133,
+   "line": 134,
    "triggers": [
     "run",
     "--module"
@@ -3386,7 +3398,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 183,
+   "line": 184,
    "triggers": [
     "run"
    ],
@@ -3398,7 +3410,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 186,
+   "line": 187,
    "triggers": [
     "run"
    ],
@@ -3410,7 +3422,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 186,
+   "line": 187,
    "triggers": [
     "run"
    ],
@@ -3422,7 +3434,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 190,
+   "line": 191,
    "triggers": [
     "run"
    ],
@@ -3434,7 +3446,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 196,
+   "line": 197,
    "triggers": [
     "run",
     "--module"
@@ -3447,7 +3459,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 212,
+   "line": 213,
    "triggers": [
     "overlap"
    ],
@@ -3459,7 +3471,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 215,
+   "line": 216,
    "triggers": [
     "run",
     "overlap"
@@ -3472,7 +3484,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 297,
+   "line": 298,
    "triggers": [
     "run"
    ],
@@ -3484,7 +3496,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 346,
+   "line": 347,
    "triggers": [
     "run"
    ],
@@ -3496,7 +3508,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 349,
+   "line": 350,
    "triggers": [
     "run"
    ],
@@ -3508,7 +3520,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 356,
+   "line": 357,
    "triggers": [
     "run"
    ],
@@ -3520,7 +3532,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 377,
+   "line": 378,
    "triggers": [
     "run"
    ],
@@ -3532,7 +3544,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 380,
+   "line": 381,
    "triggers": [
     "run"
    ],
@@ -3544,7 +3556,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 388,
+   "line": 389,
    "triggers": [
     "--cgroup"
    ],
@@ -3556,7 +3568,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 398,
+   "line": 399,
    "triggers": [
     "run"
    ],
@@ -3568,7 +3580,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 419,
+   "line": 420,
    "triggers": [
     "--cgroup"
    ],
@@ -3580,7 +3592,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 422,
+   "line": 423,
    "triggers": [
     "--cgroup"
    ],
@@ -3592,7 +3604,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 438,
+   "line": 439,
    "triggers": [
     "run"
    ],
@@ -3604,7 +3616,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 441,
+   "line": 442,
    "triggers": [
     "run"
    ],
@@ -3616,7 +3628,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 486,
+   "line": 487,
    "triggers": [
     "run"
    ],
@@ -3628,7 +3640,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 512,
+   "line": 513,
    "triggers": [
     "run"
    ],
@@ -3640,7 +3652,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 519,
+   "line": 520,
    "triggers": [
     "--cgroup"
    ],
@@ -3652,7 +3664,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 526,
+   "line": 527,
    "triggers": [
     "--cgroup"
    ],
@@ -3664,7 +3676,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 530,
+   "line": 531,
    "triggers": [
     "--cgroup"
    ],
@@ -3676,7 +3688,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 533,
+   "line": 534,
    "triggers": [
     "--cgroup"
    ],
@@ -3688,7 +3700,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 565,
+   "line": 566,
    "triggers": [
     "run"
    ],
@@ -3700,7 +3712,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 565,
+   "line": 566,
    "triggers": [
     "--pid"
    ],
@@ -3712,7 +3724,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 619,
+   "line": 620,
    "triggers": [
     "run"
    ],
@@ -3724,7 +3736,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 619,
+   "line": 620,
    "triggers": [
     "narrow"
    ],
@@ -3736,7 +3748,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 640,
+   "line": 641,
    "triggers": [
     "--pid",
     "run"
@@ -3749,7 +3761,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 650,
+   "line": 651,
    "triggers": [
     "run"
    ],
@@ -3761,7 +3773,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 677,
+   "line": 678,
    "triggers": [
     "--pid"
    ],
@@ -3773,7 +3785,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 697,
+   "line": 698,
    "triggers": [
     "--cgroup"
    ],
@@ -3785,7 +3797,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 697,
+   "line": 698,
    "triggers": [
     "--pid"
    ],
@@ -3797,7 +3809,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 778,
+   "line": 779,
    "triggers": [
     "run"
    ],
@@ -3809,7 +3821,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 794,
+   "line": 795,
    "triggers": [
     "run"
    ],
@@ -3821,7 +3833,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 827,
+   "line": 828,
    "triggers": [
     "--pid",
     "run",
@@ -3835,7 +3847,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 875,
+   "line": 876,
    "triggers": [
     "run"
    ],
@@ -3847,7 +3859,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 875,
+   "line": 876,
    "triggers": [
     "run"
    ],
@@ -3859,7 +3871,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 875,
+   "line": 876,
    "triggers": [
     "run"
    ],
@@ -3871,7 +3883,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 875,
+   "line": 876,
    "triggers": [
     "run"
    ],
@@ -3883,7 +3895,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 875,
+   "line": 876,
    "triggers": [
     "run"
    ],
@@ -3895,7 +3907,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 875,
+   "line": 876,
    "triggers": [
     "run"
    ],
@@ -3907,7 +3919,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 997,
+   "line": 998,
    "triggers": [
     "--pid"
    ],
@@ -3919,7 +3931,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 1052,
+   "line": 1053,
    "triggers": [
     "--pid",
     "--cgroup"
@@ -3932,7 +3944,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 1052,
+   "line": 1053,
    "triggers": [
     "run"
    ],
@@ -3944,7 +3956,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 1066,
+   "line": 1067,
    "triggers": [
     "run"
    ],
@@ -3956,7 +3968,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 1071,
+   "line": 1072,
    "triggers": [
     "--pid",
     "run"
@@ -3969,7 +3981,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 1075,
+   "line": 1076,
    "triggers": [
     "run"
    ],
@@ -3981,7 +3993,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 1075,
+   "line": 1076,
    "triggers": [
     "--cgroup"
    ],
@@ -3993,7 +4005,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 1098,
+   "line": 1099,
    "triggers": [
     "--pid",
     "--cgroup"
@@ -4006,7 +4018,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 1122,
+   "line": 1123,
    "triggers": [
     "run"
    ],
@@ -4018,7 +4030,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 1122,
+   "line": 1123,
    "triggers": [
     "--pid"
    ],
@@ -4030,7 +4042,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 1158,
+   "line": 1159,
    "triggers": [
     "--pid"
    ],
@@ -4042,7 +4054,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 1202,
+   "line": 1203,
    "triggers": [
     "run"
    ],
@@ -4054,7 +4066,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 1216,
+   "line": 1217,
    "triggers": [
     "--cgroup"
    ],
@@ -4066,7 +4078,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 1216,
+   "line": 1217,
    "triggers": [
     "run",
     "--module"
@@ -4079,7 +4091,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 1235,
+   "line": 1236,
    "triggers": [
     "narrow"
    ],
@@ -4091,7 +4103,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 1350,
+   "line": 1351,
    "triggers": [
     "--pid",
     "--cgroup"
@@ -4104,7 +4116,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 1360,
+   "line": 1361,
    "triggers": [
     "quiet"
    ],
@@ -4116,7 +4128,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 1400,
+   "line": 1401,
    "triggers": [
     "--cgroup"
    ],
@@ -4128,7 +4140,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 1400,
+   "line": 1401,
    "triggers": [
     "--pid",
     "run"
@@ -4141,7 +4153,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 1437,
+   "line": 1438,
    "triggers": [
     "--max-scan-pids"
    ],
@@ -4153,7 +4165,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 1437,
+   "line": 1438,
    "triggers": [
     "--cgroup"
    ],
@@ -4165,7 +4177,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 1437,
+   "line": 1438,
    "triggers": [
     "--max-scan-pids"
    ],
@@ -4177,7 +4189,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 1465,
+   "line": 1466,
    "triggers": [
     "run"
    ],
@@ -4189,7 +4201,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 1479,
+   "line": 1480,
    "triggers": [
     "run"
    ],
@@ -4201,7 +4213,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 1496,
+   "line": 1497,
    "triggers": [
     "run"
    ],
@@ -4213,7 +4225,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 1499,
+   "line": 1500,
    "triggers": [
     "run"
    ],
@@ -4225,7 +4237,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 1499,
+   "line": 1500,
    "triggers": [
     "run"
    ],
@@ -4237,7 +4249,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 1529,
+   "line": 1530,
    "triggers": [
     "run"
    ],
@@ -4249,7 +4261,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 1529,
+   "line": 1530,
    "triggers": [
     "run"
    ],
@@ -4261,7 +4273,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 1529,
+   "line": 1530,
    "triggers": [
     "run"
    ],
@@ -4273,7 +4285,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 1529,
+   "line": 1530,
    "triggers": [
     "--pid",
     "run"
@@ -4286,7 +4298,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 1529,
+   "line": 1530,
    "triggers": [
     "run"
    ],
@@ -4298,7 +4310,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 1529,
+   "line": 1530,
    "triggers": [
     "run"
    ],
@@ -4310,7 +4322,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 1529,
+   "line": 1530,
    "triggers": [
     "run"
    ],
@@ -4322,7 +4334,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 1529,
+   "line": 1530,
    "triggers": [
     "quiet"
    ],
@@ -4334,7 +4346,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 1529,
+   "line": 1530,
    "triggers": [
     "run"
    ],
@@ -4346,7 +4358,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 1529,
+   "line": 1530,
    "triggers": [
     "run"
    ],
@@ -4358,7 +4370,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 1529,
+   "line": 1530,
    "triggers": [
     "run"
    ],
@@ -4370,7 +4382,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 1529,
+   "line": 1530,
    "triggers": [
     "--pid"
    ],
@@ -4382,7 +4394,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 1529,
+   "line": 1530,
    "triggers": [
     "run"
    ],
@@ -4394,7 +4406,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 1529,
+   "line": 1530,
    "triggers": [
     "--pid"
    ],
@@ -4406,7 +4418,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 1529,
+   "line": 1530,
    "triggers": [
     "--pid"
    ],
@@ -4418,7 +4430,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 1529,
+   "line": 1530,
    "triggers": [
     "run"
    ],
@@ -4430,7 +4442,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 1529,
+   "line": 1530,
    "triggers": [
     "--pid",
     "--cgroup",
@@ -4444,7 +4456,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 1529,
+   "line": 1530,
    "triggers": [
     "run"
    ],
@@ -4456,7 +4468,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 1529,
+   "line": 1530,
    "triggers": [
     "run"
    ],
@@ -4468,7 +4480,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 1529,
+   "line": 1530,
    "triggers": [
     "run"
    ],
@@ -4480,7 +4492,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 1529,
+   "line": 1530,
    "triggers": [
     "--module"
    ],
@@ -4492,7 +4504,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 1529,
+   "line": 1530,
    "triggers": [
     "concurrency",
     "at-a-time"
@@ -4505,7 +4517,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 1529,
+   "line": 1530,
    "triggers": [
     "run"
    ],
@@ -4517,7 +4529,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 1529,
+   "line": 1530,
    "triggers": [
     "--pid"
    ],
@@ -4529,7 +4541,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 1726,
+   "line": 1727,
    "triggers": [
     "quiet"
    ],
@@ -4541,7 +4553,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 1739,
+   "line": 1740,
    "triggers": [
     "run"
    ],
@@ -4553,7 +4565,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 1739,
+   "line": 1740,
    "triggers": [
     "--module"
    ],
@@ -4565,7 +4577,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 1790,
+   "line": 1791,
    "triggers": [
     "run"
    ],
@@ -4577,7 +4589,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 1790,
+   "line": 1791,
    "triggers": [
     "--pid"
    ],
@@ -4589,7 +4601,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 1790,
+   "line": 1791,
    "triggers": [
     "run"
    ],
@@ -4601,7 +4613,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 1790,
+   "line": 1791,
    "triggers": [
     "run"
    ],
@@ -4613,7 +4625,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 1790,
+   "line": 1791,
    "triggers": [
     "run"
    ],
@@ -4625,7 +4637,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 1790,
+   "line": 1791,
    "triggers": [
     "run"
    ],
@@ -4637,7 +4649,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 1790,
+   "line": 1791,
    "triggers": [
     "--pid",
     "--cgroup",
@@ -4651,7 +4663,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 1838,
+   "line": 1839,
    "triggers": [
     "run"
    ],
@@ -4663,7 +4675,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 1838,
+   "line": 1839,
    "triggers": [
     "run"
    ],
@@ -4675,7 +4687,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 1838,
+   "line": 1839,
    "triggers": [
     "--pid",
     "--cgroup",
@@ -4689,7 +4701,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 1915,
+   "line": 1916,
    "triggers": [
     "--cgroup",
     "run"
@@ -4702,7 +4714,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 1939,
+   "line": 1940,
    "triggers": [
     "--pid"
    ],
@@ -4714,7 +4726,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 1939,
+   "line": 1940,
    "triggers": [
     "narrow"
    ],
@@ -4726,7 +4738,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 1949,
+   "line": 1950,
    "triggers": [
     "--cgroup"
    ],
@@ -4738,7 +4750,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 1980,
+   "line": 1981,
    "triggers": [
     "run"
    ],
@@ -4750,7 +4762,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 2140,
+   "line": 2141,
    "triggers": [
     "fewer"
    ],
@@ -4762,7 +4774,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 2156,
+   "line": 2157,
    "triggers": [
     "run"
    ],
@@ -4774,7 +4786,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 2156,
+   "line": 2157,
    "triggers": [
     "run"
    ],
@@ -4786,7 +4798,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 2156,
+   "line": 2157,
    "triggers": [
     "run"
    ],
@@ -4798,7 +4810,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 2176,
+   "line": 2177,
    "triggers": [
     "run"
    ],
@@ -4810,7 +4822,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 2205,
+   "line": 2206,
    "triggers": [
     "quiet"
    ],
@@ -4822,7 +4834,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 2257,
+   "line": 2258,
    "triggers": [
     "--pid",
     "--cgroup"
@@ -4835,7 +4847,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 2257,
+   "line": 2258,
    "triggers": [
     "idle"
    ],
@@ -4847,7 +4859,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 2257,
+   "line": 2258,
    "triggers": [
     "run",
     "quiet"
@@ -4860,7 +4872,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 2257,
+   "line": 2258,
    "triggers": [
     "run"
    ],
@@ -4872,7 +4884,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 2295,
+   "line": 2296,
    "triggers": [
     "--pid",
     "--cgroup",
@@ -4886,7 +4898,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 2343,
+   "line": 2344,
    "triggers": [
     "run"
    ],
@@ -4898,7 +4910,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 2355,
+   "line": 2356,
    "triggers": [
     "--module"
    ],
@@ -4910,7 +4922,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 2355,
+   "line": 2356,
    "triggers": [
     "--module"
    ],
@@ -4922,7 +4934,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 2385,
+   "line": 2386,
    "triggers": [
     "run"
    ],
@@ -4934,7 +4946,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 2385,
+   "line": 2386,
    "triggers": [
     "narrow"
    ],
@@ -4946,7 +4958,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 2385,
+   "line": 2386,
    "triggers": [
     "run"
    ],
@@ -4958,7 +4970,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 2480,
+   "line": 2481,
    "triggers": [
     "run"
    ],
@@ -4970,7 +4982,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 2576,
+   "line": 2577,
    "triggers": [
     "run"
    ],
@@ -4982,7 +4994,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 2671,
+   "line": 2672,
    "triggers": [
     "quiet"
    ],
@@ -4994,7 +5006,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 2689,
+   "line": 2690,
    "triggers": [
     "quiet"
    ],
@@ -5006,7 +5018,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 2732,
+   "line": 2733,
    "triggers": [
     "--pid"
    ],
@@ -5018,7 +5030,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 2732,
+   "line": 2733,
    "triggers": [
     "--pid",
     "run"
@@ -5031,7 +5043,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 2774,
+   "line": 2775,
    "triggers": [
     "at-a-time"
    ],
@@ -5043,7 +5055,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 2831,
+   "line": 2832,
    "triggers": [
     "--pid"
    ],
@@ -5055,7 +5067,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 2831,
+   "line": 2832,
    "triggers": [
     "--pid"
    ],
@@ -5067,7 +5079,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 2841,
+   "line": 2842,
    "triggers": [
     "--pid"
    ],
@@ -5079,7 +5091,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 2843,
+   "line": 2844,
    "triggers": [
     "--pid"
    ],
@@ -5091,7 +5103,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 2843,
+   "line": 2844,
    "triggers": [
     "--pid"
    ],
@@ -5103,7 +5115,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 2843,
+   "line": 2844,
    "triggers": [
     "--pid"
    ],
@@ -5115,7 +5127,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 2864,
+   "line": 2865,
    "triggers": [
     "run"
    ],
@@ -5127,7 +5139,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 2901,
+   "line": 2902,
    "triggers": [
     "run"
    ],
@@ -5139,7 +5151,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 2901,
+   "line": 2902,
    "triggers": [
     "--cgroup",
     "--max-scan-pids"
@@ -5152,7 +5164,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 2901,
+   "line": 2902,
    "triggers": [
     "run"
    ],
@@ -5164,7 +5176,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 2963,
+   "line": 2964,
    "triggers": [
     "run"
    ],
@@ -5176,7 +5188,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 3067,
+   "line": 3068,
    "triggers": [
     "idle"
    ],
@@ -5188,7 +5200,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 3117,
+   "line": 3118,
    "triggers": [
     "--pid"
    ],
@@ -5200,7 +5212,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 3142,
+   "line": 3143,
    "triggers": [
     "--cgroup"
    ],
@@ -5212,7 +5224,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 3179,
+   "line": 3180,
    "triggers": [
     "run"
    ],
@@ -5224,7 +5236,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 3378,
+   "line": 3379,
    "triggers": [
     "run"
    ],
@@ -5236,7 +5248,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 3427,
+   "line": 3428,
    "triggers": [
     "run"
    ],
@@ -5248,7 +5260,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 3427,
+   "line": 3428,
    "triggers": [
     "run"
    ],
@@ -5260,7 +5272,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 3527,
+   "line": 3528,
    "triggers": [
     "--pid"
    ],
@@ -5272,7 +5284,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 3571,
+   "line": 3572,
    "triggers": [
     "run"
    ],
@@ -5284,7 +5296,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 3571,
+   "line": 3572,
    "triggers": [
     "run"
    ],
@@ -5296,7 +5308,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 3571,
+   "line": 3572,
    "triggers": [
     "run"
    ],
@@ -5308,7 +5320,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 3571,
+   "line": 3572,
    "triggers": [
     "run",
     "idle"
@@ -5321,7 +5333,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 3699,
+   "line": 3700,
    "triggers": [
     "run"
    ],
@@ -5333,7 +5345,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 3715,
+   "line": 3716,
    "triggers": [
     "quiet"
    ],
@@ -5345,7 +5357,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 3717,
+   "line": 3718,
    "triggers": [
     "run",
     "quiet"
@@ -5358,7 +5370,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 3717,
+   "line": 3718,
    "triggers": [
     "run"
    ],
@@ -5370,7 +5382,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 3810,
+   "line": 3811,
    "triggers": [
     "--pid"
    ],
@@ -5382,7 +5394,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 3810,
+   "line": 3811,
    "triggers": [
     "--pid"
    ],
@@ -5394,7 +5406,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 3821,
+   "line": 3822,
    "triggers": [
     "--pid"
    ],
@@ -5406,7 +5418,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 3823,
+   "line": 3824,
    "triggers": [
     "--pid"
    ],
@@ -5418,7 +5430,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 3823,
+   "line": 3824,
    "triggers": [
     "--pid"
    ],
@@ -5430,7 +5442,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 3904,
+   "line": 3905,
    "triggers": [
     "--module"
    ],
@@ -5442,7 +5454,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 3904,
+   "line": 3905,
    "triggers": [
     "run"
    ],
@@ -5454,7 +5466,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 3928,
+   "line": 3929,
    "triggers": [
     "run"
    ],
@@ -5466,7 +5478,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 3928,
+   "line": 3929,
    "triggers": [
     "narrow",
     "--module"
@@ -5479,7 +5491,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 3995,
+   "line": 3996,
    "triggers": [
     "run"
    ],
@@ -5491,7 +5503,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 3997,
+   "line": 3998,
    "triggers": [
     "run"
    ],
@@ -5503,7 +5515,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 3997,
+   "line": 3998,
    "triggers": [
     "run"
    ],
@@ -5515,7 +5527,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 4029,
+   "line": 4030,
    "triggers": [
     "--cgroup"
    ],
@@ -5527,7 +5539,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 4031,
+   "line": 4032,
    "triggers": [
     "--cgroup"
    ],
@@ -5539,7 +5551,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 4031,
+   "line": 4032,
    "triggers": [
     "--pid",
     "--cgroup"
@@ -5552,7 +5564,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 4031,
+   "line": 4032,
    "triggers": [
     "--cgroup",
     "--module"
@@ -5565,7 +5577,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 4057,
+   "line": 4058,
    "triggers": [
     "--pid",
     "--cgroup"
@@ -5578,7 +5590,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 4059,
+   "line": 4060,
    "triggers": [
     "--cgroup"
    ],
@@ -5590,7 +5602,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 4059,
+   "line": 4060,
    "triggers": [
     "--pid"
    ],
@@ -5602,7 +5614,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 4059,
+   "line": 4060,
    "triggers": [
     "--pid"
    ],
@@ -5614,7 +5626,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 4059,
+   "line": 4060,
    "triggers": [
     "--pid",
     "--cgroup",
@@ -5628,7 +5640,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 4086,
+   "line": 4087,
    "triggers": [
     "--cgroup"
    ],
@@ -5640,7 +5652,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 4088,
+   "line": 4089,
    "triggers": [
     "--cgroup"
    ],
@@ -5652,7 +5664,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 4088,
+   "line": 4089,
    "triggers": [
     "run",
     "idle"
@@ -5665,7 +5677,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 4088,
+   "line": 4089,
    "triggers": [
     "idle"
    ],
@@ -5677,7 +5689,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 4219,
+   "line": 4220,
    "triggers": [
     "run"
    ],
@@ -5689,7 +5701,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 4221,
+   "line": 4222,
    "triggers": [
     "run"
    ],
@@ -5701,7 +5713,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 4221,
+   "line": 4222,
    "triggers": [
     "run"
    ],
@@ -5713,7 +5725,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 4240,
+   "line": 4241,
    "triggers": [
     "concurrency"
    ],
@@ -5725,7 +5737,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 4240,
+   "line": 4241,
    "triggers": [
     "concurrency"
    ],
@@ -5737,7 +5749,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 4240,
+   "line": 4241,
    "triggers": [
     "concurrency"
    ],
@@ -5749,7 +5761,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 4306,
+   "line": 4307,
    "triggers": [
     "run"
    ],

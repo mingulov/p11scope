@@ -1938,6 +1938,23 @@ class SwapSetEndToEndTests(unittest.TestCase):
         self.assertIn("refusal (variable-read)", out)
         self.assertIn("unproven path construction nearby", out)
 
+    def test_rust_param_read_refuses_in_clean_scope(self):
+        # A parameter read refuses unconditionally, even with no
+        # other trigger in scope (pins Rust param recording).
+        base = 'fn a() { let x = read("src/a.rs"); }\n'
+        head = (
+            "fn a(path: &str) {\n"
+            '    let s = split_sources::read("src/a.rs");\n'
+            "    let t = std::fs::read_to_string(path);\n"
+            "}\n"
+        )
+        rows = [["tests/o.rs", "1", "rs_literal", "src/a.rs", "swap", "r"]]
+        root = self._make_repo({"tests/o.rs": base}, {"tests/o.rs": head}, rows)
+        code, out = self._check(root)
+        self.assertNotEqual(code, 0)
+        self.assertIn("refusal (variable-read)", out)
+        self.assertIn("parameter or computed path", out)
+
     def test_proven_suffix_read_stays_silent(self):
         # A read whose path provably ends in a non-.rs suffix is
         # not a swap read even beside unproven construction.

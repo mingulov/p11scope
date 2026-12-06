@@ -876,6 +876,51 @@ class SwapSetEndToEndTests(unittest.TestCase):
         self.assertNotEqual(code, 0)
         self.assertIn("matches no swap row", out)
 
+    def test_shared_binding_covers_shortfall(self):
+        # One hoisted call feeding two uses satisfies two rows (noted).
+        base = 'fn a() { let x = read("src/a.rs"); }\nfn b() { let y = read("src/a.rs"); }\n'
+        head = (
+            'fn a() { let capture = split_sources::read_chunks("src/a.rs"); }\n'
+            "fn use_it(c: &str) {}\n"
+            "fn b() { use_it(&capture); use_it(&capture); }\n"
+        )
+        rows = [
+            ["tests/o.rs", "1", "rs_literal", "src/a.rs", "swap", "r"],
+            ["tests/o.rs", "2", "rs_literal", "src/a.rs", "swap", "r"],
+        ]
+        root = self._make_repo({"tests/o.rs": base}, {"tests/o.rs": head}, rows)
+        code, out = self._check(root)
+        self.assertEqual(code, 0, out)
+        self.assertIn("shared bindings cover shortfalls", out)
+
+    def test_shared_binding_short_uses_is_red(self):
+        # One call used once cannot cover two rows (deletion, not hoist).
+        base = 'fn a() { let x = read("src/a.rs"); }\nfn b() { let y = read("src/a.rs"); }\n'
+        head = (
+            'fn a() { let capture = split_sources::read_chunks("src/a.rs"); }\n'
+            "fn use_it(c: &str) {}\n"
+            "fn b() { use_it(&capture); }\n"
+        )
+        rows = [
+            ["tests/o.rs", "1", "rs_literal", "src/a.rs", "swap", "r"],
+            ["tests/o.rs", "2", "rs_literal", "src/a.rs", "swap", "r"],
+        ]
+        root = self._make_repo({"tests/o.rs": base}, {"tests/o.rs": head}, rows)
+        code, out = self._check(root)
+        self.assertNotEqual(code, 0)
+        self.assertIn("unswapped reader", out)
+
+    def test_python_item_verbs_satisfy_rows(self):
+        base = 'text = ROOT.joinpath("src/a.rs").read_text()\n'
+        head = (
+            "items = splitsources.items(\"src/a.rs\")\n"
+            "prod = splitsources.production_items(\"src/a.rs\")\n"
+        )
+        rows = [["tests/o.py", "1", "rs_literal", "src/a.rs", "swap", "r"]]
+        root = self._make_repo({"tests/o.py": base}, {"tests/o.py": head}, rows)
+        code, out = self._check(root)
+        self.assertEqual(code, 0, out)
+
     def test_pending_shell_wrapper_use_undercount_matches_check(self):
         # Pending/check parity: one wrapper use for two same-target
         # rows is short in both modes (pending must not count the

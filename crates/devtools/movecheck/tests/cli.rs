@@ -400,6 +400,31 @@ fn cli_kind_detects_multiline_path_loader() {
 }
 
 #[test]
+fn cli_kind_refuses_absolute_loader() {
+    // Devin's abs-kind probe: an absolute `#[path]` value cannot be mapped
+    // to the repository reliably (different checkouts disagree), so the
+    // lookup refuses instead of missing the root and accepting the plain
+    // `mod` trap.
+    let repo = Scratch::new("kind-absolute");
+    repo.write(
+        "src/lib.rs",
+        &format!("{SPDX}#[path = \"/var/tmp/repo/src/loaded.rs\"]\nmod loaded;\n"),
+    );
+    repo.write(
+        "src/loaded.rs",
+        &format!("{SPDX}pub fn f() -> u32 {{\n    1\n}}\n"),
+    );
+    repo.commit("base");
+    let out = repo.run(&["kind", "src/loaded.rs"]);
+    assert_eq!(
+        out.code, 2,
+        "stdout:\n{}\nstderr:\n{}",
+        out.stdout, out.stderr
+    );
+    assert!(out.stderr.contains("absolute"), "{}", out.stderr);
+}
+
+#[test]
 fn cli_kind_detects_multiline_cfg_attr_loader() {
     let repo = Scratch::new("kind-cfgattr");
     repo.write(
@@ -452,6 +477,45 @@ fn cli_verify_multiline_loader_rejects_plain_decl() {
     );
     assert!(out.stdout.contains("WrongDeclForm"), "{}", out.stdout);
     assert!(out.stdout.contains("resolves to"), "{}", out.stdout);
+}
+
+#[test]
+fn cli_verify_absolute_loader_refuses_trap() {
+    // Devin's abs-verify probe: the root is loaded through an absolute
+    // `#[path]` in an unchanged file, an unrelated sibling child.rs
+    // exists, and the split adds a plain `mod child;`. The reverse
+    // lookup refuses on the absolute value instead of missing the root
+    // and validating the wrong child.
+    let repo = Scratch::new("verify-absolute");
+    repo.write(
+        "src/lib.rs",
+        &format!("{SPDX}#[path = \"/var/tmp/repo/src/loaded.rs\"]\nmod loaded;\n"),
+    );
+    repo.write(
+        "src/loaded.rs",
+        &format!("{SPDX}fn helper() -> u32 {{\n    1\n}}\n\npub fn top() -> u32 {{\n    2\n}}\n"),
+    );
+    repo.write(
+        "src/child.rs",
+        &format!("{SPDX}pub fn staying() -> u32 {{\n    9\n}}\n"),
+    );
+    repo.commit("base");
+    repo.write(
+        "src/loaded.rs",
+        &format!("{SPDX}mod child;\n\npub fn top() -> u32 {{\n    2\n}}\n"),
+    );
+    repo.write(
+        "src/loaded/child.rs",
+        &format!("{SPDX}//! split-from: src/loaded.rs\nfn helper() -> u32 {{\n    1\n}}\n"),
+    );
+    repo.commit("split");
+    let out = repo.run(&["--base", "HEAD~1", "--head", "HEAD"]);
+    assert_eq!(
+        out.code, 2,
+        "stdout:\n{}\nstderr:\n{}",
+        out.stdout, out.stderr
+    );
+    assert!(out.stderr.contains("absolute"), "{}", out.stderr);
 }
 
 #[test]

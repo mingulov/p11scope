@@ -109,6 +109,7 @@ SCHEMAS = {
     "widen": ({"edits"}, list),
     "check": ({"ok"}, None),
     "mods": ({"mods"}, list),
+    "depcheck": ({"ok", "files"}, None),
 }
 
 EDIT_KEYS = {"line", "start", "end", "old", "new", "item"}
@@ -185,6 +186,20 @@ def check_schema(command, data):
                 f"cutscan check returned a malformed success record: {data!r}"
             )
         return
+    if command == "depcheck":
+        # No cutter command consumes depcheck today; the schema is
+        # validated anyway so a future consumer inherits a typed
+        # boundary. `files` is at least 1: a successful depcheck
+        # mapped the crate root itself.
+        if (
+            data["ok"] is not True
+            or not _is_int(data["files"])
+            or data["files"] < 1
+        ):
+            raise SystemExit(
+                f"cutscan depcheck returned a malformed success record: {data!r}"
+            )
+        return
     rows = data[next(iter(keys))]
     if not isinstance(rows, list):
         raise SystemExit(
@@ -198,6 +213,21 @@ def check_schema(command, data):
     }
     for row in rows:
         checkers[command](command, row)
+
+
+def check_spans_within(command, units, line_count):
+    """Refuse items/members rows past the scanned file's last line.
+
+    Type and range checks live in `check_unit`; only the caller knows
+    the file length, so the bound is enforced here, before use.
+    """
+    for unit in units:
+        if unit["end"] > line_count:
+            raise SystemExit(
+                f"cutscan {command} returned a row past end of file "
+                f"({unit['start']}-{unit['end']} of {line_count} lines): "
+                f"{unit!r}"
+            )
 
 
 def run_cutscan(*args):
@@ -270,6 +300,7 @@ def cmd_members(path, start, end):
         raise SystemExit("usage: cut-items.py members <file.rs> <start> <end>")
     members = run_cutscan("members", path, str(start), str(end))["members"]
     lines = lines_of(Path(path).read_text())
+    check_spans_within("members", members, len(lines))
     print(f"# {path} block {start}-{end}: {len(members)} members")
     print_units(members, lines, True)
 
@@ -278,6 +309,7 @@ def cmd_items(path):
     text = Path(path).read_text()
     lines = lines_of(text)
     items = run_cutscan("items", path)["items"]
+    check_spans_within("items", items, len(lines))
     print(
         f"# {path}: {len(lines)} lines, "
         f"header 1-{header_end_of(lines)}, {len(items)} top-level items"

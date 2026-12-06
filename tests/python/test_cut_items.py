@@ -801,6 +801,23 @@ class CutscanShimTest(unittest.TestCase):
         self.assertNotEqual(done.returncode, 0, done.stdout)
         self.assertIn("malformed", (done.stderr + done.stdout).lower())
 
+    def test_ghost_span_past_end_of_file_refused(self):
+        # N3 (Devin's payload): a shimmed items row for lines 99-100
+        # of a one-line file must refuse at the file-length bound.
+        target = self.tree / "src" / "one.rs"
+        target.write_text("fn one() {}\n")
+        ghost = {"start": 99, "end": 100, "kind": "fn", "name": "ghost",
+                 "vis": "", "cfg": [], "first": "fn"}
+        shim = self.tree / "shim.py"
+        shim.write_text(
+            f"#!{sys.executable}\nimport json\n"
+            f"print(json.dumps({{'items': [{ghost!r}]}}))\n"
+        )
+        shim.chmod(0o755)
+        done = run_cut("items", str(target), cwd=self.tree, cutscan=shim)
+        self.assertNotEqual(done.returncode, 0, done.stdout)
+        self.assertIn("past end of file", (done.stderr + done.stdout).lower())
+
     def test_malformed_success_record_aborts(self):
         # N2: well-formed JSON with the wrong schema ({} or a false ok)
         # must refuse, not satisfy the boundary check. All children are
@@ -901,6 +918,8 @@ class SchemaValidationTest(unittest.TestCase):
         self.check("mods", {"mods": [{"name": "m", "path": "x.rs",
                                       "line": 4}]})
         self.check("check", {"ok": True})
+        self.check("depcheck", {"ok": True, "files": 439})
+        self.check("depcheck", {"ok": True, "files": 1})
 
     def test_malformed_records_refuse(self):
         bad = [
@@ -926,6 +945,14 @@ class SchemaValidationTest(unittest.TestCase):
             ("check", {}),
             ("check", {"ok": False}),
             ("check", {"ok": 1}),
+            ("depcheck", {}),
+            ("depcheck", {"ok": True}),
+            ("depcheck", {"ok": False, "files": 3}),
+            ("depcheck", {"ok": 1, "files": 3}),
+            ("depcheck", {"ok": True, "files": 0}),
+            ("depcheck", {"ok": True, "files": -1}),
+            ("depcheck", {"ok": True, "files": True}),
+            ("depcheck", {"ok": True, "files": "3"}),
             ("bogus", {"ok": True}),
         ]
         for command, data in bad:
@@ -937,6 +964,21 @@ class SchemaValidationTest(unittest.TestCase):
                     self.assertIn("no success schema", message)
                 else:
                     self.assertIn("malformed", message)
+
+    def test_spans_bounded_to_file(self):
+        # N3: items/members rows are bounded to the scanned file's
+        # last line; a row ending exactly there passes.
+        bound = load_cutter().check_spans_within
+        at_edge = [dict(self.GOOD_UNIT, start=1, end=9)]
+        bound("items", at_edge, 9)
+        bound("members", at_edge, 9)
+        bound("items", [], 1)
+        for command in ("items", "members"):
+            with self.subTest(command=command):
+                ghost = [dict(self.GOOD_UNIT, start=99, end=100)]
+                with self.assertRaises(SystemExit) as raised:
+                    bound(command, ghost, 1)
+                self.assertIn("past end of file", str(raised.exception))
 
 
 class WholeInlineModuleTest(unittest.TestCase):

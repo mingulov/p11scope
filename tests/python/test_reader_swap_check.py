@@ -1955,6 +1955,23 @@ class SwapSetEndToEndTests(unittest.TestCase):
         self.assertIn("refusal (variable-read)", out)
         self.assertIn("parameter or computed path", out)
 
+    def test_rust_call_shaped_arg_refuses(self):
+        # A computed call-shaped read argument refuses without
+        # consulting bindings (arg shape alone is unprovable).
+        base = 'fn a() { let x = read("src/a.rs"); }\n'
+        head = (
+            "fn a() {\n"
+            '    let s = split_sources::read("src/a.rs");\n'
+            "    let t = std::fs::read_to_string(make_path());\n"
+            "}\n"
+        )
+        rows = [["tests/o.rs", "1", "rs_literal", "src/a.rs", "swap", "r"]]
+        root = self._make_repo({"tests/o.rs": base}, {"tests/o.rs": head}, rows)
+        code, out = self._check(root)
+        self.assertNotEqual(code, 0)
+        self.assertIn("refusal (variable-read)", out)
+        self.assertIn("parameter or computed path", out)
+
     def test_proven_suffix_read_stays_silent(self):
         # A read whose path provably ends in a non-.rs suffix is
         # not a swap read even beside unproven construction.

@@ -10,6 +10,7 @@
 //! variant, or an inline module carrying inner attributes. There is no
 //! skip path.
 
+use proc_macro2::{Spacing, TokenTree};
 use quote::ToTokens;
 use syn::spanned::Spanned;
 
@@ -204,24 +205,33 @@ pub fn vis_detail(vis: &syn::Visibility) -> VisDetail {
 }
 
 /// Why an item is pinned to its file (the R12 rules movecheck can see).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PinReason {
     /// The item calls `module_path!()`.
     ModulePath,
     /// The item uses `include!` or a non-root-relative `include_str!` /
-    /// `include_bytes!`.
-    Include,
+    /// `include_bytes!`, with the resolved path (or `(non-literal)`).
+    Include(String),
     /// The item carries a fenced doctest.
     Doctest,
 }
 
 impl PinReason {
     /// Display word for violation details.
-    pub fn word(self) -> &'static str {
+    pub fn word(&self) -> &'static str {
         match self {
             PinReason::ModulePath => "module_path!",
-            PinReason::Include => "include!",
+            PinReason::Include(_) => "include!",
             PinReason::Doctest => "doctest",
+        }
+    }
+
+    /// Detail for violation reports, with the resolved include path.
+    pub fn detail(&self) -> String {
+        match self {
+            PinReason::ModulePath => "module_path!".to_owned(),
+            PinReason::Include(path) => format!("include! {path}"),
+            PinReason::Doctest => "doctest".to_owned(),
         }
     }
 }
@@ -260,6 +270,10 @@ pub struct NormItem {
     pub is_test: bool,
     /// The pin reason, when the item must not change files.
     pub pin: Option<PinReason>,
+    /// First segments of `super::name` paths in the item (plus
+    /// `super::name`-shaped string literals), deduped in token order: the
+    /// proof behind a root helper import.
+    pub super_uses: Vec<String>,
     /// Readable one-line form, filled for `use` items only.
     pub extra: String,
 }
@@ -320,17 +334,109 @@ pub struct Comment {
 
 /// Collect every non-doc comment of `text` in order.
 ///
-/// Line comments run from `//` to the end of the line; block comments nest.
-/// Strings, character literals, byte strings and raw strings are skipped so
-/// a `//` inside a literal is not a comment. Doc comments (`///`, `//!`,
-/// `/**…*/`, `/*!…*/`) are excluded: they are attributes and part of the
-/// item tokens. `////` and `/***…*/` are plain comments, as in rustc.
-pub fn collect_comments(text: &str) -> Vec<Comment> {
+/// String, character and raw-string spans come from the real tokenizer
+/// (`TokenStream::from_str`, the same lexer `syn::parse_file` uses), so a
+/// `//` inside a literal is never a comment and a comment after a literal
+/// is never missed. Outside literal spans the scan only recognizes `//`
+/// (to the newline) and nestable `/* … */`; both are unambiguous there.
+/// Doc comments (`///`, `//!`, `/**…*/`, `/*!…*/`) are excluded: they are
+/// attributes and part of the item tokens. `////` and `/***…*/` are plain
+/// comments, as in rustc.
+///
+/// A final re-tokenize check blanks the extracted ranges and requires the
+/// identical canonical token stream, so a scan bug refuses instead of
+/// eating code silently.
+pub fn collect_comments(text: &str, rel: &str) -> Result<Vec<Comment>, MoveError> {
+    let stream: proc_macro2::TokenStream = text.parse().map_err(|error| MoveError::Parse {
+        file: rel.to_owned(),
+        message: format!("cannot lex for comments: {error}"),
+    })?;
+    let line_starts = line_starts_of(text);
+    let literals = literal_ranges(&stream, &line_starts);
+    let (comments, ranges) = scan_comments(text, &literals);
+    verify_comment_ranges(text, &stream, &ranges, rel)?;
+    Ok(comments)
+}
+
+/// Byte offset of every line start (line 1 starts at offset 0).
+fn line_starts_of(text: &str) -> Vec<usize> {
+    let mut starts = vec![0];
+    for (index, byte) in text.bytes().enumerate() {
+        if byte == b'\n' {
+            starts.push(index + 1);
+        }
+    }
+    starts
+}
+
+/// Byte ranges of every literal token (strings, chars, raw strings,
+/// numbers), sorted. Columns from `span-locations` are byte offsets, so
+/// adding them to the line starts gives byte ranges.
+fn literal_ranges(stream: &proc_macro2::TokenStream, line_starts: &[usize]) -> Vec<(usize, usize)> {
+    let mut ranges = Vec::new();
+    literal_ranges_into(stream, line_starts, &mut ranges);
+    ranges.sort();
+    ranges
+}
+
+/// Record literal spans recursively; `to > from` always holds for parsed
+/// spans, and the guard keeps a degenerate span from rewinding the scan.
+fn literal_ranges_into(
+    stream: &proc_macro2::TokenStream,
+    line_starts: &[usize],
+    out: &mut Vec<(usize, usize)>,
+) {
+    for tree in stream.clone() {
+        match tree {
+            TokenTree::Literal(literal) => {
+                let span = literal.span();
+                let (start, end) = (span.start(), span.end());
+                let from = line_starts
+                    .get(start.line.saturating_sub(1))
+                    .copied()
+                    .unwrap_or(0)
+                    + start.column;
+                let to = line_starts
+                    .get(end.line.saturating_sub(1))
+                    .copied()
+                    .unwrap_or(0)
+                    + end.column;
+                if to > from {
+                    out.push((from, to));
+                }
+            }
+            TokenTree::Group(group) => literal_ranges_into(&group.stream(), line_starts, out),
+            _ => {}
+        }
+    }
+}
+
+/// Scan `text` outside `literals`, returning the plain comments and their
+/// byte ranges. The range pointer only advances, so overlapping ranges
+/// (which parsed spans never produce) still terminate.
+fn scan_comments(text: &str, literals: &[(usize, usize)]) -> (Vec<Comment>, Vec<(usize, usize)>) {
     let bytes = text.as_bytes();
-    let mut out = Vec::new();
+    let mut comments = Vec::new();
+    let mut ranges = Vec::new();
     let mut index = 0;
+    let mut range_at = 0;
     let mut line = 1;
     while index < bytes.len() {
+        while range_at < literals.len() && literals[range_at].1 <= index {
+            range_at += 1;
+        }
+        if range_at < literals.len()
+            && literals[range_at].0 <= index
+            && index < literals[range_at].1
+        {
+            let end = literals[range_at].1;
+            line += bytes[index..end]
+                .iter()
+                .filter(|byte| **byte == b'\n')
+                .count();
+            index = end;
+            continue;
+        }
         let rest = &bytes[index..];
         if rest.starts_with(b"//") {
             let end = rest
@@ -339,62 +445,87 @@ pub fn collect_comments(text: &str) -> Vec<Comment> {
                 .map_or(bytes.len(), |offset| index + offset);
             let slice = &text[index..end];
             if !is_line_doc(slice) {
-                out.push(Comment {
+                comments.push(Comment {
                     text: slice.strip_suffix('\r').unwrap_or(slice).to_owned(),
                     line,
                 });
+                ranges.push((index, end));
             }
             index = end;
         } else if rest.starts_with(b"/*") {
             let (end, slice) = scan_block(text, index);
             if !is_block_doc(slice) {
-                out.push(Comment {
+                comments.push(Comment {
                     text: normalize_block(slice),
                     line,
                 });
+                ranges.push((index, end));
             }
             line += slice.bytes().filter(|byte| *byte == b'\n').count();
             index = end;
-        } else if rest.starts_with(b"\"") {
-            index = scan_string(bytes, index);
-        } else if is_raw_string_start(rest) {
-            let from = index;
-            index = scan_raw_string(bytes, index);
-            line += bytes[from..index]
-                .iter()
-                .filter(|byte| **byte == b'\n')
-                .count();
-        } else if rest[0] == b'\'' {
-            index = scan_lifetime_or_char(bytes, index);
         } else {
-            if rest[0] == b'\n' {
+            if bytes[index] == b'\n' {
                 line += 1;
             }
             index += 1;
         }
     }
-    out
+    (comments, ranges)
 }
 
-/// True for `///` / `//!` openers that rustc reads as doc comments.
+/// Blanks `ranges` (keeping newlines) and requires the identical canonical
+/// token stream: the scan ate no code. Comment ranges are always character
+/// boundaries, so blanking cannot break UTF-8; `from_utf8_lossy` still
+/// funnels any breakage into the same refusal.
+fn verify_comment_ranges(
+    text: &str,
+    stream: &proc_macro2::TokenStream,
+    ranges: &[(usize, usize)],
+    rel: &str,
+) -> Result<(), MoveError> {
+    let unverified = |message: String| MoveError::Unsupported {
+        file: rel.to_owned(),
+        line: 0,
+        kind: format!("comment extraction unverified: {message}"),
+    };
+    let mut blanked = text.as_bytes().to_vec();
+    for (from, to) in ranges {
+        for byte in &mut blanked[*from..*to] {
+            if *byte != b'\n' {
+                *byte = b' ';
+            }
+        }
+    }
+    let blanked = String::from_utf8_lossy(&blanked);
+    let relexed = blanked
+        .parse::<proc_macro2::TokenStream>()
+        .map_err(|error| unverified(error.to_string()))?;
+    if crate::canon_tokens(&relexed) != crate::canon_tokens(stream) {
+        return Err(unverified("token drift".to_owned()));
+    }
+    Ok(())
+}
+
+/// True for `///` / `//!` openers that the tokenizer reads as doc
+/// comments: every `//!` opener desugars, while `////` stays plain.
 fn is_line_doc(slice: &str) -> bool {
     let bytes = slice.as_bytes();
     if bytes.starts_with(b"///") {
         bytes.get(3) != Some(&b'/')
-    } else if bytes.starts_with(b"//!") {
-        !matches!(bytes.get(3), Some(b'!') | Some(b'/'))
     } else {
-        false
+        bytes.starts_with(b"//!")
     }
 }
 
-/// True for `/**` / `/*!` openers that rustc reads as doc comments.
+/// True for `/**` / `/*!` openers that the tokenizer reads as doc
+/// comments: every `/*!` opener desugars, while `/**` followed by `*` or
+/// `/` stays plain.
 fn is_block_doc(slice: &str) -> bool {
     let bytes = slice.as_bytes();
-    if bytes.starts_with(b"/**") || bytes.starts_with(b"/*!") {
+    if bytes.starts_with(b"/**") {
         !matches!(bytes.get(3), Some(b'*') | Some(b'/'))
     } else {
-        false
+        bytes.starts_with(b"/*!")
     }
 }
 
@@ -441,69 +572,13 @@ fn strip_leading_ws(line: &str) -> &str {
     line.trim_start_matches([' ', '\t'])
 }
 
-/// Scan a `"` string starting at `start`, honouring backslash escapes.
-/// A newline ends the scan at itself (only invalid input reaches it), so
-/// the caller still counts the line.
-fn scan_string(bytes: &[u8], start: usize) -> usize {
-    let mut index = start + 1;
-    while index < bytes.len() {
-        match bytes[index] {
-            b'\\' => index += 2,
-            b'"' => return index + 1,
-            b'\n' => return index,
-            _ => index += 1,
-        }
-    }
-    index
-}
-
-/// True when `rest` may open a raw string (`r"`, `br"`, `r#`, `br#`).
-/// A lone `r` or `b` falls through: [`scan_raw_string`] advances one byte
-/// when no quote follows the hashes.
-fn is_raw_string_start(rest: &[u8]) -> bool {
-    rest.starts_with(b"r\"")
-        || rest.starts_with(b"br\"")
-        || rest.first() == Some(&b'r') && rest.get(1) == Some(&b'#')
-        || rest.starts_with(b"br#")
-}
-
-/// Scan a raw string starting at `start` (`r`, `br`, then `#`* then `"`).
-fn scan_raw_string(bytes: &[u8], start: usize) -> usize {
-    let mut index = start;
-    if bytes[index] == b'b' {
-        index += 1;
-    }
-    index += 1; // the `r`
-    let mut hashes = 0;
-    while bytes.get(index) == Some(&b'#') {
-        hashes += 1;
-        index += 1;
-    }
-    if bytes.get(index) != Some(&b'"') {
-        return start + 1;
-    }
-    index += 1;
-    while index < bytes.len() {
-        if bytes[index] == b'"' && raw_close_is_terminator(bytes, index + 1, hashes) {
-            return index + 1 + hashes;
-        }
-        index += 1;
-    }
-    index
-}
-
-/// True when a `"` at `at - 1` closes a raw string opened with `hashes`
-/// hashes: any quote closes a hash-less string, otherwise the quote must
-/// be followed by exactly the opening count (a longer run belongs to a
-/// longer opener, not to this one).
-fn raw_close_is_terminator(bytes: &[u8], at: usize, hashes: usize) -> bool {
-    if hashes == 0 {
-        return true;
-    }
-    bytes
-        .get(at..at + hashes)
-        .is_some_and(|run| run.iter().all(|byte| *byte == b'#'))
-        && bytes.get(at + hashes) != Some(&b'#')
+/// One macro definition or invocation event, in source order.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MacroEvent {
+    /// Macro name.
+    pub name: String,
+    /// True for a `macro_rules!` definition, false for an invocation.
+    pub is_def: bool,
 }
 
 /// One module declaration (`mod name;`, without a body).
@@ -511,6 +586,10 @@ fn raw_close_is_terminator(bytes: &[u8], at: usize, hashes: usize) -> bool {
 pub struct ModDecl {
     /// Declared module name.
     pub name: String,
+    /// Enclosing containers, outer first. Only chain-empty declarations
+    /// validate as recipe or tests-out declarations of the root; nested
+    /// declarations compare through the generic matcher.
+    pub chain: Vec<EnvelopeFrame>,
     /// 1-based line of the declaration.
     pub line: usize,
     /// Envelope canon with the trailing `;` stripped, so a declaration
@@ -541,6 +620,8 @@ pub struct CollectedFile {
     pub comments: Vec<Comment>,
     /// Every module declaration, in file order.
     pub mod_decls: Vec<ModDecl>,
+    /// Every macro definition and invocation event, in source order.
+    pub macro_events: Vec<MacroEvent>,
 }
 
 /// Collect one file's items, comments and declarations.
@@ -556,8 +637,9 @@ pub fn collect_file(rel: &str, text: &str) -> Result<CollectedFile, MoveError> {
     let mut collected = CollectedFile {
         rel: rel.to_owned(),
         items: Vec::new(),
-        comments: collect_comments(text),
+        comments: collect_comments(text, rel)?,
         mod_decls: Vec::new(),
+        macro_events: Vec::new(),
     };
     let mut collector = Collector {
         collected: &mut collected,
@@ -590,9 +672,12 @@ impl Collector<'_> {
         vis_text: String,
         line: usize,
         end_line: usize,
+        tokens: &proc_macro2::TokenStream,
     ) {
         let is_test = attrs.iter().any(|attr| attr.path().is_ident("test"));
-        let pin = pin_reason(&norm);
+        let pin = pin_of(tokens, attrs, &self.file);
+        let super_uses = super_uses_of(tokens);
+        macro_events_of(tokens, &mut self.collected.macro_events);
         self.collected.items.push(NormItem {
             kind,
             name,
@@ -609,6 +694,7 @@ impl Collector<'_> {
             is_macro_def: false,
             is_test,
             pin,
+            super_uses,
             extra: String::new(),
         });
     }
@@ -627,7 +713,11 @@ impl Collector<'_> {
         if attrs.is_empty() {
             return;
         }
-        let norm = inner_attrs_canon(attrs);
+        let mut tokens = proc_macro2::TokenStream::new();
+        for attr in attrs {
+            attr.to_tokens(&mut tokens);
+        }
+        let norm = canon_tokens(&tokens);
         let line = attrs
             .first()
             .map(|attr| attr.span().start().line)
@@ -644,6 +734,7 @@ impl Collector<'_> {
             String::new(),
             line,
             end_line,
+            &tokens,
         );
     }
 
@@ -668,7 +759,8 @@ impl Collector<'_> {
         }
         let mut envelope = item.clone();
         envelope.content = None;
-        let norm = mod_envelope_canon(&envelope);
+        let envelope_stream = envelope.to_token_stream();
+        let norm = canon_tokens(&envelope_stream);
         let line = item.span().start().line;
         let end_line = item.span().end().line;
         if item.content.is_none() {
@@ -676,6 +768,7 @@ impl Collector<'_> {
             bare_item.attrs.retain(|attr| !attr.path().is_ident("path"));
             self.collected.mod_decls.push(ModDecl {
                 name: name.clone(),
+                chain: self.chain.clone(),
                 line,
                 envelope: norm.clone(),
                 envelope_bare: mod_envelope_canon(&bare_item),
@@ -695,6 +788,7 @@ impl Collector<'_> {
             vis_text(&item.vis),
             line,
             end_line,
+            &envelope_stream,
         );
         if let Some((_, content)) = &item.content {
             self.chain.push(EnvelopeFrame {
@@ -712,7 +806,8 @@ impl Collector<'_> {
         for item in items {
             match item {
                 syn::Item::Use(item_use) => {
-                    let norm = canon_item(item_use);
+                    let stream = item_use.to_token_stream();
+                    let norm = canon_tokens(&stream);
                     let line = item_use.span().start().line;
                     let end_line = item_use.span().end().line;
                     self.push(
@@ -726,9 +821,10 @@ impl Collector<'_> {
                         vis_text(&item_use.vis),
                         line,
                         end_line,
+                        &stream,
                     );
                     if let Some(last) = self.collected.items.last_mut() {
-                        last.extra = item_use.to_token_stream().to_string();
+                        last.extra = stream.to_string();
                     }
                 }
                 syn::Item::Mod(item_mod) => self.mod_item(item_mod)?,
@@ -742,6 +838,7 @@ impl Collector<'_> {
                         strip_item_vis(item_fn),
                         item_fn.span().start().line,
                         item_fn.span().end().line,
+                        &item_fn.to_token_stream(),
                     );
                 }
                 syn::Item::Struct(item) => {
@@ -754,6 +851,7 @@ impl Collector<'_> {
                         strip_struct_vis(item),
                         item.span().start().line,
                         item.span().end().line,
+                        &item.to_token_stream(),
                     );
                     if let Some(last) = self.collected.items.last_mut() {
                         last.field_vis = struct_field_vis(item);
@@ -769,6 +867,7 @@ impl Collector<'_> {
                         strip_enum_vis(item),
                         item.span().start().line,
                         item.span().end().line,
+                        &item.to_token_stream(),
                     );
                     if let Some(last) = self.collected.items.last_mut() {
                         last.field_vis = enum_field_vis(item);
@@ -784,6 +883,7 @@ impl Collector<'_> {
                         strip_union_vis(item),
                         item.span().start().line,
                         item.span().end().line,
+                        &item.to_token_stream(),
                     );
                     if let Some(last) = self.collected.items.last_mut() {
                         last.field_vis = union_field_vis(item);
@@ -799,6 +899,7 @@ impl Collector<'_> {
                         strip_item_vis(item),
                         item.span().start().line,
                         item.span().end().line,
+                        &item.to_token_stream(),
                     );
                 }
                 syn::Item::Static(item) => {
@@ -811,6 +912,7 @@ impl Collector<'_> {
                         strip_item_vis(item),
                         item.span().start().line,
                         item.span().end().line,
+                        &item.to_token_stream(),
                     );
                 }
                 syn::Item::Type(item) => {
@@ -823,6 +925,7 @@ impl Collector<'_> {
                         strip_item_vis(item),
                         item.span().start().line,
                         item.span().end().line,
+                        &item.to_token_stream(),
                     );
                 }
                 syn::Item::Trait(item) => self.trait_block(item)?,
@@ -836,6 +939,7 @@ impl Collector<'_> {
                         strip_item_vis(item),
                         item.span().start().line,
                         item.span().end().line,
+                        &item.to_token_stream(),
                     );
                 }
                 syn::Item::Impl(item) => self.impl_block(item)?,
@@ -846,9 +950,16 @@ impl Collector<'_> {
                         .as_ref()
                         .map(ToString::to_string)
                         .unwrap_or_else(|| format!("{}!", path_text(&item.mac.path)));
-                    let norm = canon_item(item);
+                    let stream = item.to_token_stream();
+                    let norm = canon_tokens(&stream);
                     let line = item.span().start().line;
                     let end_line = item.span().end().line;
+                    if item.ident.is_some() && !item.mac.path.is_ident("macro_rules") {
+                        return Err(self.unsupported(
+                            "non-macro_rules! macro definition",
+                            item.span().start().line,
+                        ));
+                    }
                     let is_def = item.ident.is_some();
                     self.push(
                         ItemKind::Macro,
@@ -861,6 +972,7 @@ impl Collector<'_> {
                         String::new(),
                         line,
                         end_line,
+                        &stream,
                     );
                     if let Some(last) = self.collected.items.last_mut() {
                         last.is_macro_def = is_def;
@@ -881,6 +993,7 @@ impl Collector<'_> {
                         strip_item_vis(item),
                         item.span().start().line,
                         item.span().end().line,
+                        &item.to_token_stream(),
                     );
                 }
                 syn::Item::Verbatim(_) => {
@@ -913,6 +1026,7 @@ impl Collector<'_> {
         bare: String,
         line: usize,
         end_line: usize,
+        tokens: &proc_macro2::TokenStream,
     ) {
         self.push(
             kind,
@@ -925,6 +1039,7 @@ impl Collector<'_> {
             vis_text(vis),
             line,
             end_line,
+            tokens,
         );
     }
 
@@ -940,7 +1055,8 @@ impl Collector<'_> {
     fn impl_block(&mut self, item: &syn::ItemImpl) -> Result<(), MoveError> {
         let mut headless = item.clone();
         headless.items = Vec::new();
-        let header = canon_item(&headless);
+        let header_stream = headless.to_token_stream();
+        let header = canon_tokens(&header_stream);
         let line = item.span().start().line;
         let end_line = item.span().end().line;
         if item.items.is_empty() {
@@ -955,6 +1071,7 @@ impl Collector<'_> {
                 String::new(),
                 line,
                 end_line,
+                &header_stream,
             );
             return Ok(());
         }
@@ -976,6 +1093,7 @@ impl Collector<'_> {
                         strip_item_vis(method),
                         method.span().start().line,
                         method.span().end().line,
+                        &method.to_token_stream(),
                     );
                 }
                 syn::ImplItem::Const(associated) => {
@@ -988,6 +1106,7 @@ impl Collector<'_> {
                         strip_item_vis(associated),
                         associated.span().start().line,
                         associated.span().end().line,
+                        &associated.to_token_stream(),
                     );
                 }
                 syn::ImplItem::Type(associated) => {
@@ -1001,10 +1120,12 @@ impl Collector<'_> {
                         strip_item_vis(associated),
                         associated.span().start().line,
                         associated.span().end().line,
+                        &associated.to_token_stream(),
                     );
                 }
                 syn::ImplItem::Macro(associated) => {
-                    let norm = canon_item(associated);
+                    let stream = associated.to_token_stream();
+                    let norm = canon_tokens(&stream);
                     self.push(
                         ItemKind::AssocMacro,
                         format!("{owner}::{}!", path_text(&associated.mac.path)),
@@ -1016,6 +1137,7 @@ impl Collector<'_> {
                         String::new(),
                         associated.span().start().line,
                         associated.span().end().line,
+                        &stream,
                     );
                 }
                 syn::ImplItem::Verbatim(_) => {
@@ -1042,7 +1164,8 @@ impl Collector<'_> {
     fn trait_block(&mut self, item: &syn::ItemTrait) -> Result<(), MoveError> {
         let mut headless = item.clone();
         headless.items = Vec::new();
-        let header = canon_item(&headless);
+        let header_stream = headless.to_token_stream();
+        let header = canon_tokens(&header_stream);
         let line = item.span().start().line;
         let end_line = item.span().end().line;
         if item.items.is_empty() {
@@ -1055,6 +1178,7 @@ impl Collector<'_> {
                 strip_item_vis(item),
                 line,
                 end_line,
+                &header_stream,
             );
             return Ok(());
         }
@@ -1067,7 +1191,8 @@ impl Collector<'_> {
         for member in &item.items {
             match member {
                 syn::TraitItem::Fn(method) => {
-                    let norm = canon_item(method);
+                    let stream = method.to_token_stream();
+                    let norm = canon_tokens(&stream);
                     self.push(
                         ItemKind::TraitFn,
                         format!("{owner}::{}", method.sig.ident),
@@ -1079,10 +1204,12 @@ impl Collector<'_> {
                         String::new(),
                         method.span().start().line,
                         method.span().end().line,
+                        &stream,
                     );
                 }
                 syn::TraitItem::Const(associated) => {
-                    let norm = canon_item(associated);
+                    let stream = associated.to_token_stream();
+                    let norm = canon_tokens(&stream);
                     self.push(
                         ItemKind::TraitConst,
                         format!("{owner}::{}", associated.ident),
@@ -1094,10 +1221,12 @@ impl Collector<'_> {
                         String::new(),
                         associated.span().start().line,
                         associated.span().end().line,
+                        &stream,
                     );
                 }
                 syn::TraitItem::Type(associated) => {
-                    let norm = canon_item(associated);
+                    let stream = associated.to_token_stream();
+                    let norm = canon_tokens(&stream);
                     self.push(
                         ItemKind::TraitType,
                         format!("{owner}::{}", associated.ident),
@@ -1109,10 +1238,12 @@ impl Collector<'_> {
                         String::new(),
                         associated.span().start().line,
                         associated.span().end().line,
+                        &stream,
                     );
                 }
                 syn::TraitItem::Macro(associated) => {
-                    let norm = canon_item(associated);
+                    let stream = associated.to_token_stream();
+                    let norm = canon_tokens(&stream);
                     self.push(
                         ItemKind::TraitMacro,
                         format!("{owner}::{}!", path_text(&associated.mac.path)),
@@ -1124,6 +1255,7 @@ impl Collector<'_> {
                         String::new(),
                         associated.span().start().line,
                         associated.span().end().line,
+                        &stream,
                     );
                 }
                 syn::TraitItem::Verbatim(_) => {
@@ -1149,7 +1281,8 @@ impl Collector<'_> {
     fn foreign_block(&mut self, item: &syn::ItemForeignMod) -> Result<(), MoveError> {
         let mut headless = item.clone();
         headless.items = Vec::new();
-        let header = canon_item(&headless);
+        let header_stream = headless.to_token_stream();
+        let header = canon_tokens(&header_stream);
         let line = item.span().start().line;
         let end_line = item.span().end().line;
         if item.items.is_empty() {
@@ -1164,6 +1297,7 @@ impl Collector<'_> {
                 String::new(),
                 line,
                 end_line,
+                &header_stream,
             );
             return Ok(());
         }
@@ -1184,6 +1318,7 @@ impl Collector<'_> {
                         strip_item_vis(foreign),
                         foreign.span().start().line,
                         foreign.span().end().line,
+                        &foreign.to_token_stream(),
                     );
                 }
                 syn::ForeignItem::Static(foreign) => {
@@ -1196,6 +1331,7 @@ impl Collector<'_> {
                         strip_item_vis(foreign),
                         foreign.span().start().line,
                         foreign.span().end().line,
+                        &foreign.to_token_stream(),
                     );
                 }
                 syn::ForeignItem::Type(foreign) => {
@@ -1208,10 +1344,12 @@ impl Collector<'_> {
                         strip_item_vis(foreign),
                         foreign.span().start().line,
                         foreign.span().end().line,
+                        &foreign.to_token_stream(),
                     );
                 }
                 syn::ForeignItem::Macro(foreign) => {
-                    let norm = canon_item(foreign);
+                    let stream = foreign.to_token_stream();
+                    let norm = canon_tokens(&stream);
                     self.push(
                         ItemKind::ExternMacro,
                         format!("{}!", path_text(&foreign.mac.path)),
@@ -1223,6 +1361,7 @@ impl Collector<'_> {
                         String::new(),
                         foreign.span().start().line,
                         foreign.span().end().line,
+                        &stream,
                     );
                 }
                 syn::ForeignItem::Verbatim(_) => {
@@ -1405,41 +1544,336 @@ fn vis_text(vis: &syn::Visibility) -> String {
     vis.to_token_stream().to_string()
 }
 
-/// The pin reason for canonical tokens, if the item must not change files:
-/// a `module_path!` call, an `include!` / non-root-relative `include_str!`
-/// / `include_bytes!` call, or a fenced doctest. Matching runs on canon
-/// parts (`i:module_path` followed by `p:!`), never on substrings, so an
-/// identifier that merely contains `include` does not pin.
-fn pin_reason(norm: &str) -> Option<PinReason> {
-    // A `concat!(env!("CARGO_MANIFEST_DIR"), …)` include is the R16
-    // root-relative form: it may move.
-    const MANIFEST: &str = "CARGO_MANIFEST_DIR";
-    // `name!(…)` lexes the `!` as Alone: a group, not punctuation, follows.
-    const BANG: &str = "p:!a";
-    let parts: Vec<&str> = norm.split('\x1f').collect();
+/// The pin reason for an item's tokens and attributes, if the item must
+/// not change files: a `module_path!` call, an `include!` / non-movable
+/// `include_str!` / `include_bytes!` call, or a fenced doctest. Every
+/// include invocation is resolved on its own argument shape: an unrelated
+/// `CARGO_MANIFEST_DIR` elsewhere in the item exempts nothing.
+fn pin_of(
+    tokens: &proc_macro2::TokenStream,
+    attrs: &[syn::Attribute],
+    file: &str,
+) -> Option<PinReason> {
+    if let Some(reason) = macro_pin_of(tokens, file) {
+        return Some(reason);
+    }
+    if has_doctest_fence(attrs) {
+        return Some(PinReason::Doctest);
+    }
+    None
+}
+
+/// The first macro pin in token order: `module_path!` (any shape),
+/// `include!` (any shape: R12 pins every `include!`), or an
+/// `include_str!` / `include_bytes!` that is neither the exact R16 form
+/// nor a single absolute-path literal.
+fn macro_pin_of(tokens: &proc_macro2::TokenStream, file: &str) -> Option<PinReason> {
+    let flat: Vec<TokenTree> = tokens.clone().into_iter().collect();
     let mut index = 0;
-    while index + 1 < parts.len() {
-        if parts[index + 1] == BANG
-            && matches!(
-                parts[index],
-                "i:module_path" | "i:include" | "i:include_str" | "i:include_bytes"
-            )
-        {
-            let reason = if parts[index] == "i:module_path" {
-                PinReason::ModulePath
-            } else {
-                PinReason::Include
-            };
-            if reason == PinReason::ModulePath || !norm.contains(MANIFEST) {
+    while index < flat.len() {
+        if let TokenTree::Group(group) = &flat[index] {
+            if let Some(name) = call_name_at(&flat, index) {
+                match name.as_str() {
+                    "module_path" => return Some(PinReason::ModulePath),
+                    "include" => {
+                        return Some(PinReason::Include(resolve_include_arg(group, file)));
+                    }
+                    "include_str" | "include_bytes" if !include_may_move(group) => {
+                        return Some(PinReason::Include(resolve_include_arg(group, file)));
+                    }
+                    _ => {}
+                }
+            }
+            if let Some(reason) = macro_pin_of(&group.stream(), file) {
                 return Some(reason);
             }
         }
         index += 1;
     }
-    if norm.contains("```") {
-        return Some(PinReason::Doctest);
-    }
     None
+}
+
+/// The invoked name when `flat[index]` (a group) completes `name!`: the
+/// `!` is `Alone` (a group, not punctuation, follows). The `macro_rules`
+/// keyword itself is never an invocation.
+fn call_name_at(flat: &[TokenTree], index: usize) -> Option<String> {
+    if index < 2 {
+        return None;
+    }
+    match (&flat[index - 2], &flat[index - 1]) {
+        (TokenTree::Ident(named), TokenTree::Punct(mark))
+            if named != "macro_rules"
+                && mark.as_char() == '!'
+                && mark.spacing() == Spacing::Alone =>
+        {
+            Some(named.to_string())
+        }
+        _ => None,
+    }
+}
+
+/// The defined name when `flat[index]` (a group) completes
+/// `macro_rules! name`.
+fn def_name_at(flat: &[TokenTree], index: usize) -> Option<String> {
+    if index < 3 {
+        return None;
+    }
+    match (&flat[index - 3], &flat[index - 2], &flat[index - 1]) {
+        (TokenTree::Ident(head), TokenTree::Punct(mark), TokenTree::Ident(named))
+            if head == "macro_rules"
+                && mark.as_char() == '!'
+                && mark.spacing() == Spacing::Alone =>
+        {
+            Some(named.to_string())
+        }
+        _ => None,
+    }
+}
+
+/// True for the movable `include_str!` / `include_bytes!` shapes: the exact
+/// R16 `concat!(env!("CARGO_MANIFEST_DIR"), "/…")` form, or a single
+/// absolute-path literal (R12 pins only relative paths).
+fn include_may_move(group: &proc_macro2::Group) -> bool {
+    let flat: Vec<TokenTree> = group.stream().into_iter().collect();
+    if is_r16_concat(&flat) {
+        return true;
+    }
+    if let [TokenTree::Literal(literal)] = flat.as_slice() {
+        return lit_str_value(literal).is_some_and(|value| value.starts_with('/'));
+    }
+    false
+}
+
+/// True for exactly `concat!(env!("CARGO_MANIFEST_DIR"), "/…", …)`: one
+/// `concat!` call with parens, first argument `env!("CARGO_MANIFEST_DIR")`
+/// with parens, then at least one `/`-led string literal, with an optional
+/// trailing comma. Anything else pins.
+fn is_r16_concat(flat: &[TokenTree]) -> bool {
+    let [head, bang, group] = flat else {
+        return false;
+    };
+    let (TokenTree::Ident(name), TokenTree::Punct(mark), TokenTree::Group(inner)) =
+        (head, bang, group)
+    else {
+        return false;
+    };
+    if name != "concat"
+        || mark.as_char() != '!'
+        || mark.spacing() != Spacing::Alone
+        || inner.delimiter() != proc_macro2::Delimiter::Parenthesis
+    {
+        return false;
+    }
+    let args: Vec<TokenTree> = inner.stream().into_iter().collect();
+    let [env, env_bang, env_group, comma, rest @ ..] = args.as_slice() else {
+        return false;
+    };
+    let (
+        TokenTree::Ident(env_name),
+        TokenTree::Punct(env_mark),
+        TokenTree::Group(env_inner),
+        TokenTree::Punct(sep),
+    ) = (env, env_bang, env_group, comma)
+    else {
+        return false;
+    };
+    if env_name != "env"
+        || env_mark.as_char() != '!'
+        || env_mark.spacing() != Spacing::Alone
+        || env_inner.delimiter() != proc_macro2::Delimiter::Parenthesis
+        || sep.as_char() != ','
+    {
+        return false;
+    }
+    let env_args: Vec<TokenTree> = env_inner.stream().into_iter().collect();
+    let [TokenTree::Literal(env_lit)] = env_args.as_slice() else {
+        return false;
+    };
+    if lit_str_value(env_lit).as_deref() != Some("CARGO_MANIFEST_DIR") {
+        return false;
+    }
+    if rest.is_empty() {
+        return false;
+    }
+    // Literal (`,` literal)* with an optional trailing comma.
+    let mut expect_lit = true;
+    for tree in rest {
+        if expect_lit {
+            let TokenTree::Literal(literal) = tree else {
+                return false;
+            };
+            let Some(value) = lit_str_value(literal) else {
+                return false;
+            };
+            if !value.starts_with('/') {
+                return false;
+            }
+            expect_lit = false;
+        } else {
+            let TokenTree::Punct(next) = tree else {
+                return false;
+            };
+            if next.as_char() != ',' {
+                return false;
+            }
+            expect_lit = true;
+        }
+    }
+    true
+}
+
+/// The string value of a literal, through the real lexer (escapes
+/// resolved). Raw strings decode too; byte strings and numbers are not
+/// string paths.
+fn lit_str_value(literal: &proc_macro2::Literal) -> Option<String> {
+    let parsed: syn::Lit = syn::parse_str(&literal.to_string()).ok()?;
+    match parsed {
+        syn::Lit::Str(text) => Some(text.value()),
+        _ => None,
+    }
+}
+
+/// The resolved include path for pin details: a lone string literal
+/// against the file's directory (absolute values as written), else
+/// `(non-literal)`.
+fn resolve_include_arg(group: &proc_macro2::Group, file: &str) -> String {
+    let flat: Vec<TokenTree> = group.stream().into_iter().collect();
+    if let [TokenTree::Literal(literal)] = flat.as_slice()
+        && let Some(value) = lit_str_value(literal)
+    {
+        if value.starts_with('/') {
+            return value;
+        }
+        let dir = file.rsplit_once('/').map(|(dir, _)| dir).unwrap_or("");
+        let joined = if dir.is_empty() {
+            value
+        } else {
+            format!("{dir}/{value}")
+        };
+        return crate::moves::clean_path(&joined);
+    }
+    "(non-literal)".to_owned()
+}
+
+/// True when a `#[doc = "…"]` value holds a fence line (trimmed start
+/// ` ``` `). Doc comments are attributes from the parse; nothing else can
+/// carry a doctest.
+fn has_doctest_fence(attrs: &[syn::Attribute]) -> bool {
+    attrs.iter().any(|attr| {
+        if !attr.path().is_ident("doc") {
+            return false;
+        }
+        let syn::Meta::NameValue(named) = &attr.meta else {
+            return false;
+        };
+        let syn::Expr::Lit(expr) = &named.value else {
+            return false;
+        };
+        let syn::Lit::Str(text) = &expr.lit else {
+            return false;
+        };
+        text.value()
+            .lines()
+            .any(|line| line.trim_start().starts_with("```"))
+    })
+}
+
+/// First segments of `super::name` paths in token order, deduped: the
+/// proof behind a root helper import. Plain `super::name` token paths
+/// count, plus `super::name`-shaped string literals (for `serde(with)`-style
+/// encoded paths). Turbofish `super::<…>` paths are not followed.
+fn super_uses_of(tokens: &proc_macro2::TokenStream) -> Vec<String> {
+    let mut names = Vec::new();
+    super_uses_into(tokens, &mut names);
+    names
+}
+
+fn super_uses_into(tokens: &proc_macro2::TokenStream, out: &mut Vec<String>) {
+    let flat: Vec<TokenTree> = tokens.clone().into_iter().collect();
+    let mut index = 0;
+    while index < flat.len() {
+        match &flat[index] {
+            TokenTree::Group(group) => super_uses_into(&group.stream(), out),
+            TokenTree::Literal(literal) => {
+                if let Some(name) = super_name_in_literal(literal) {
+                    push_unique(out, name);
+                }
+            }
+            TokenTree::Ident(head) if head == "super" => {
+                if let Some(name) = super_path_at(&flat, index) {
+                    push_unique(out, name);
+                }
+            }
+            _ => {}
+        }
+        index += 1;
+    }
+}
+
+/// The `name` in `super :: name` starting at `index` (the `super`): the
+/// first colon is joint, the second alone, and an identifier follows.
+fn super_path_at(flat: &[TokenTree], index: usize) -> Option<String> {
+    let (first, second, name) = (
+        flat.get(index + 1)?,
+        flat.get(index + 2)?,
+        flat.get(index + 3)?,
+    );
+    match (first, second, name) {
+        (TokenTree::Punct(first), TokenTree::Punct(second), TokenTree::Ident(named))
+            if first.as_char() == ':'
+                && first.spacing() == Spacing::Joint
+                && second.as_char() == ':'
+                && second.spacing() == Spacing::Alone =>
+        {
+            Some(named.to_string())
+        }
+        _ => None,
+    }
+}
+
+/// The `name` in a `"super::name…"` plain string literal value, if shaped
+/// so. Escaped or non-identifier contents safely reject.
+fn super_name_in_literal(literal: &proc_macro2::Literal) -> Option<String> {
+    let text = literal.to_string();
+    let inner = text.strip_prefix('"')?.strip_suffix('"')?;
+    let rest = inner.strip_prefix("super::")?;
+    let first = rest.split("::").next().unwrap_or("");
+    let mut chars = first.chars();
+    let head = chars.next()?;
+    if !(head == '_' || head.is_alphabetic())
+        || !chars.all(|cell| cell.is_alphanumeric() || cell == '_')
+    {
+        return None;
+    }
+    Some(first.to_owned())
+}
+
+fn push_unique(out: &mut Vec<String>, name: String) {
+    if !out.contains(&name) {
+        out.push(name);
+    }
+}
+
+/// Every macro definition and invocation event in source order: groups
+/// complete `name!` calls and `macro_rules! name` definitions, then the
+/// walk descends into the group (its contents come after in the source).
+fn macro_events_of(tokens: &proc_macro2::TokenStream, out: &mut Vec<MacroEvent>) {
+    let flat: Vec<TokenTree> = tokens.clone().into_iter().collect();
+    let mut index = 0;
+    while index < flat.len() {
+        if let TokenTree::Group(group) = &flat[index] {
+            if let Some(name) = def_name_at(&flat, index) {
+                out.push(MacroEvent { name, is_def: true });
+            } else if let Some(name) = call_name_at(&flat, index) {
+                out.push(MacroEvent {
+                    name,
+                    is_def: false,
+                });
+            }
+            macro_events_of(&group.stream(), out);
+        }
+        index += 1;
+    }
 }
 
 fn path_text(path: &syn::Path) -> String {
@@ -1490,181 +1924,201 @@ fn ty_simple_name(ty: &syn::Type) -> String {
     }
 }
 
-/// Scan a `'…'` character literal starting at the quote.
-fn scan_char(bytes: &[u8], start: usize) -> usize {
-    let mut index = start + 1;
-    if bytes.get(index) == Some(&b'\\') {
-        index += 1;
-        // Skip the escaped character or `\u{…}` payload.
-        if bytes.get(index) == Some(&b'u') {
-            while index < bytes.len() && bytes[index] != b'\'' && bytes[index] != b'\n' {
-                index += 1;
-            }
-        } else {
-            index += 1;
-        }
-    } else {
-        index += 1;
-    }
-    if bytes.get(index) == Some(&b'\'') {
-        index + 1
-    } else {
-        start + 1
-    }
-}
-
-/// Scan a lifetime (`'a`) or character literal (`'x'`) starting at the
-/// quote. A quote begins a character literal exactly when the next
-/// character is a backslash or is followed by a closing quote.
-fn scan_lifetime_or_char(bytes: &[u8], start: usize) -> usize {
-    let next = bytes.get(start + 1).copied();
-    let after = bytes.get(start + 2).copied();
-    let is_char = match next {
-        Some(b'\\') => true,
-        Some(byte) if byte != b'\'' && byte != b'\n' && byte != b'\r' => after == Some(b'\''),
-        _ => false,
-    };
-    if is_char {
-        scan_char(bytes, start)
-    } else {
-        let mut index = start + 1;
-        while index < bytes.len() && (bytes[index].is_ascii_alphanumeric() || bytes[index] == b'_')
-        {
-            index += 1;
-        }
-        index.max(start + 1)
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// The comment lexer over tricky inputs: escapes, raw strings with
-    /// interior quotes, lifetimes against characters, byte forms, nesting,
-    /// doc boundaries, unterminated input and exact line numbers. Rows
-    /// marked INVALID are not valid Rust (the parser rejects the file
-    /// first); the lexer must still terminate deterministically there.
+    /// The parse-driven comment extractor over tricky inputs: escapes,
+    /// raw strings with interior quotes, lifetimes against characters, byte
+    /// forms, nesting, doc boundaries and exact line numbers. `None` rows
+    /// do not lex (the collector refuses them before comparing).
     #[test]
-    fn lexer_table() {
-        let rows: &[(&str, &[(&str, usize)])] = &[
+    #[allow(clippy::type_complexity)]
+    fn comment_table() {
+        let rows: &[(&str, Option<&[(&str, usize)]>)] = &[
             (
                 "fn f<'a>(x: &'a str) -> &'static str {\n    let s = \"// not /* a\";\n    let c = '/';\n    let b = b'\"';\n    \"// comment\"\n}\n// real\n",
-                &[("// real", 7)],
+                Some(&[("// real", 7)]),
             ),
             (
                 "fn f() -> &'static str {\n    r#\"// x\"#\n}\n/* real */\n",
-                &[("/* real */", 4)],
+                Some(&[("/* real */", 4)]),
             ),
-            ("fn f() -> &'static str {\n    br##\"a\"#b\"##\n}\n", &[]),
+            (
+                "fn f() -> &'static str {\n    br##\"a\"#b\"##\n}\n",
+                Some(&[]),
+            ),
+            // A comment after a raw string with extra closing hashes is a
+            // real comment: the first hash run terminates the literal.
+            ("foo!(r#\"a\"##); // safety\n", Some(&[("// safety", 1)])),
             (
                 "/// doc\n//! inner\n/** doc */\n/*! doc */\n/* a /* b */ c */\n//// plain\n/*** plain */\n",
-                &[
+                Some(&[
                     ("/* a /* b */ c */", 5),
                     ("//// plain", 6),
                     ("/*** plain */", 7),
-                ],
+                ]),
             ),
             (
                 "/* multi\n       line\n\t tab */\n",
-                &[("/* multi\nline\ntab */", 1)],
+                Some(&[("/* multi\nline\ntab */", 1)]),
             ),
             (
                 "/* a\nb */\nfn f() {\n    let s = \"x\";\n}\n// here\n",
-                &[("/* a\nb */", 1), ("// here", 6)],
+                Some(&[("/* a\nb */", 1), ("// here", 6)]),
             ),
-            // Strings: escapes, adjacency, newline (INVALID), EOF.
-            ("let s = \"a\\\"b\"; // c\n", &[("// c", 1)]),
-            ("let s = \"a\\\\b\"; // c\n", &[("// c", 1)]),
-            ("\"abc\n// c\ndef\"\n", &[("// c", 2)]),
-            ("\"abc", &[]),
-            ("\"\"; // c\n", &[("// c", 1)]),
-            ("\"a\" \"b\"; // c\n", &[("// c", 1)]),
-            ("\"/*\"; // c\n", &[("// c", 1)]),
+            // Strings: escapes and adjacency.
+            ("let s = \"a\\\"b\"; // c\n", Some(&[("// c", 1)])),
+            ("let s = \"a\\\\b\"; // c\n", Some(&[("// c", 1)])),
+            ("\"\"; // c\n", Some(&[("// c", 1)])),
+            ("\"a\" \"b\"; // c\n", Some(&[("// c", 1)])),
+            ("\"/*\"; // c\n", Some(&[("// c", 1)])),
+            // A newline inside a string literal: the tokenizer accepts it
+            // as one literal (invalid Rust, refused earlier by the file
+            // parse), so the scan finds no comments.
+            ("\"abc\n// c\ndef\"\n", Some(&[])),
+            ("\"abc", None),
             // Characters and lifetimes.
-            ("let c = '\\''; // c2\n", &[("// c2", 1)]),
-            ("let c = '\\x41'; // c\n", &[("// c", 1)]),
-            ("let c = '\"'; // c\n", &[("// c", 1)]),
-            ("let c = '\\\"'; // c\n", &[("// c", 1)]),
-            ("'a'r\"a\\\"b\" // c\n", &[]),
-            ("let s = r\"a\\\"b\"; // c\n", &[]),
-            ("br\"a//b\"; // c\n", &[("// c", 1)]),
-            ("'\\u{41", &[]),
-            ("fn f<'_>(x: &'_ u8) // c\n", &[("// c", 1)]),
-            ("let x = ''; // c\n", &[("// c", 1)]),
-            ("'", &[]),
-            ("'a", &[]),
-            ("let x = 'ab'; // c\n", &[("// c", 1)]),
-            ("'static // c\n", &[("// c", 1)]),
-            ("'_ // c\n", &[("// c", 1)]),
-            ("'a1_b2 // c\n", &[("// c", 1)]),
-            ("'rr\"a\\\"b\" // c\n", &[("// c", 1)]),
-            ("'a'; // c\n", &[("// c", 1)]),
-            ("\"'a'\"; // c\n", &[("// c", 1)]),
-            // Byte forms (lexed through re-dispatch, without a prefix arm).
-            ("let b = b'x'; // c\n", &[("// c", 1)]),
-            ("let b = b'\\n'; // c\n", &[("// c", 1)]),
-            ("let b = b\"a//b\"; // c\n", &[("// c", 1)]),
-            ("let b = br\"a//b\"; // c\n", &[("// c", 1)]),
-            ("b'a // c\n", &[("// c", 1)]),
-            ("xb'a' // c\n", &[("// c", 1)]),
+            ("let c = '\\''; // c2\n", Some(&[("// c2", 1)])),
+            ("let c = '\\x41'; // c\n", Some(&[("// c", 1)])),
+            ("let c = '\"'; // c\n", Some(&[("// c", 1)])),
+            ("let c = '\\\"'; // c\n", Some(&[("// c", 1)])),
+            ("let c = '\\u{41}'; // c\n", Some(&[("// c", 1)])),
+            ("br\"a//b\"; // c\n", Some(&[("// c", 1)])),
+            ("fn f<'_>(x: &'_ u8) // c\n", Some(&[("// c", 1)])),
+            ("'static // c\n", Some(&[("// c", 1)])),
+            ("'_ // c\n", Some(&[("// c", 1)])),
+            ("'a1_b2 // c\n", Some(&[("// c", 1)])),
+            ("'rr\"a\\\"b\" // c\n", Some(&[("// c", 1)])),
+            ("'a'; // c\n", Some(&[("// c", 1)])),
+            ("\"'a'\"; // c\n", Some(&[("// c", 1)])),
+            // Byte forms.
+            ("let b = b'x'; // c\n", Some(&[("// c", 1)])),
+            ("let b = b'\\n'; // c\n", Some(&[("// c", 1)])),
+            ("let b = b\"a//b\"; // c\n", Some(&[("// c", 1)])),
+            ("let b = br\"a//b\"; // c\n", Some(&[("// c", 1)])),
+            ("xb'a' // c\n", Some(&[("// c", 1)])),
             // Raw strings: hashes, interior quotes, near-miss closers.
-            ("let s = r\"\"; // c\n", &[("// c", 1)]),
-            ("let s = r\"a//b\"; // c\n", &[("// c", 1)]),
-            ("let s = r#\"a//b\"#; // c\n", &[("// c", 1)]),
-            ("let s = r#\"a\"b\"#; // c\n", &[("// c", 1)]),
-            ("let s = r##\"a\"#b\"##; // c\n", &[("// c", 1)]),
-            ("let s = r#\"a\"##b\"#; // c\n", &[("// c", 1)]),
-            ("foo!(r\"a\"#); // c\n", &[("// c", 1)]),
-            ("r#; // c\n", &[("// c", 1)]),
-            ("r; // c\n", &[("// c", 1)]),
-            ("br; // c\n", &[("// c", 1)]),
-            ("let s = r\"abc", &[]),
-            ("let s = br##\"a", &[]),
-            ("return x; // c\n", &[("// c", 1)]),
-            ("1#\"a\" // c\n", &[("// c", 1)]),
-            ("let s = r\"a\nb\";\n// c\n", &[("// c", 3)]),
-            ("'\n'; // c\n", &[("// c", 2)]),
+            ("let s = r\"\"; // c\n", Some(&[("// c", 1)])),
+            ("let s = r\"a//b\"; // c\n", Some(&[("// c", 1)])),
+            ("let s = r#\"a//b\"#; // c\n", Some(&[("// c", 1)])),
+            ("let s = r#\"a\"b\"#; // c\n", Some(&[("// c", 1)])),
+            ("let s = r##\"a\"#b\"##; // c\n", Some(&[("// c", 1)])),
+            ("foo!(r\"a\"#); // c\n", Some(&[("// c", 1)])),
+            // `r#` must open a raw identifier or string: a lex error.
+            ("r#; // c\n", None),
+            ("r; // c\n", Some(&[("// c", 1)])),
+            ("br; // c\n", Some(&[("// c", 1)])),
+            ("return x; // c\n", Some(&[("// c", 1)])),
+            ("1#\"a\" // c\n", Some(&[("// c", 1)])),
+            ("let s = r\"a\nb\";\n// c\n", Some(&[("// c", 3)])),
+            // The old lexer read `"a"##` as a longer opener; the tokenizer
+            // terminates the raw string at the first hash run, leaving
+            // invalid tokens behind.
+            ("let s = r#\"a\"##b\"#; // c\n", None),
+            ("let s = r\"abc", None),
+            ("let s = br##\"a", None),
             // Blocks: nesting, termination, doc boundaries.
             (
                 "/* a /* b */ c */ // d\n",
-                &[("/* a /* b */ c */", 1), ("// d", 1)],
+                Some(&[("/* a /* b */ c */", 1), ("// d", 1)]),
             ),
-            ("/* unterminated", &[("/* unterminated", 1)]),
-            ("/*/", &[("/*/", 1)]),
-            ("/**/ // c\n", &[("/**/", 1), ("// c", 1)]),
-            ("/***a*/ // c\n", &[("/***a*/", 1), ("// c", 1)]),
-            ("/***/ // c\n", &[("/***/", 1), ("// c", 1)]),
-            ("/*!*/ // c\n", &[("/*!*/", 1), ("// c", 1)]),
-            ("/** doc */ // c\n", &[("// c", 1)]),
-            ("/*! doc */ // c\n", &[("// c", 1)]),
+            ("/* unterminated", None),
+            ("/*/", None),
+            ("/**/ // c\n", Some(&[("/**/", 1), ("// c", 1)])),
+            ("/***a*/ // c\n", Some(&[("/***a*/", 1), ("// c", 1)])),
+            ("/***/ // c\n", Some(&[("/***/", 1), ("// c", 1)])),
+            // `/*!*/` desugars to an empty doc attribute in the token
+            // stream, so the scan skips it as documentation.
+            ("/*!*/ // c\n", Some(&[("// c", 1)])),
+            ("/*!/ x */ // c\n", Some(&[("// c", 1)])),
+            ("/*// */ // c\n", Some(&[("/*// */", 1), ("// c", 1)])),
+            ("/** doc */ // c\n", Some(&[("// c", 1)])),
+            ("/*! doc */ // c\n", Some(&[("// c", 1)])),
             (
                 "/* \"a\" 'b' */ // c\n",
-                &[("/* \"a\" 'b' */", 1), ("// c", 1)],
+                Some(&[("/* \"a\" 'b' */", 1), ("// c", 1)]),
             ),
             // Line comments: doc boundaries, EOF, CR.
-            ("//// x // c\n", &[("//// x // c", 1)]),
-            ("/// doc // c\n", &[]),
-            ("//! doc // c\n", &[]),
-            ("//!! x\n", &[("//!! x", 1)]),
-            ("//!/ x\n", &[("//!/ x", 1)]),
-            ("//!x // c\n", &[]),
-            ("///x // c\n", &[]),
-            ("// c", &[("// c", 1)]),
-            ("// c\r\n// d\n", &[("// c", 1), ("// d", 2)]),
-            ("", &[]),
-            ("fn f() {}\n", &[]),
-            // INVALID: comment-like text inside a char escape span.
-            ("let x = '\\u{ // x }'; // real\n", &[("// real", 1)]),
+            ("//// x // c\n", Some(&[("//// x // c", 1)])),
+            ("/// doc // c\n", Some(&[])),
+            ("//! doc // c\n", Some(&[])),
+            // `//!!` desugars to a doc attribute in the token stream.
+            ("//!! x\n", Some(&[])),
+            // So does `//!/`: every `//!` opener desugars.
+            ("//!/ x\n", Some(&[])),
+            ("//!x // c\n", Some(&[])),
+            ("///x // c\n", Some(&[])),
+            ("// c", Some(&[("// c", 1)])),
+            ("// c\r\n// d\n", Some(&[("// c", 1), ("// d", 2)])),
+            ("", Some(&[])),
+            ("fn f() {}\n", Some(&[])),
+            // Numbers are literals too.
+            ("let x = 0x1F; // c\n", Some(&[("// c", 1)])),
         ];
         for (index, (text, expected)) in rows.iter().enumerate() {
-            let comments = collect_comments(text);
-            let actual: Vec<(&str, usize)> = comments
-                .iter()
-                .map(|comment| (comment.text.as_str(), comment.line))
-                .collect();
-            assert_eq!(actual, *expected, "row {index}: {text:?}");
+            let result = collect_comments(text, "case.rs");
+            match expected {
+                None => assert!(result.is_err(), "row {index}: {text:?} lexed but must not"),
+                Some(wanted) => {
+                    let comments = result
+                        .unwrap_or_else(|error| panic!("row {index}: {text:?} refused: {error}"));
+                    let actual: Vec<(&str, usize)> = comments
+                        .iter()
+                        .map(|comment| (comment.text.as_str(), comment.line))
+                        .collect();
+                    assert_eq!(actual, *wanted, "row {index}: {text:?}");
+                }
+            }
         }
+    }
+
+    #[test]
+    fn doc_classification_matches_the_tokenizer() {
+        // Every boundary the extractor can meet: doc only where the
+        // tokenizer desugars (a doc verdict on plain text would drop the
+        // comment from both comparisons).
+        assert!(is_line_doc("/// x"));
+        assert!(!is_line_doc("//// x"));
+        assert!(!is_line_doc("// x"));
+        assert!(is_line_doc("//! x"));
+        assert!(is_line_doc("//!! x"));
+        assert!(is_line_doc("//!/ x"));
+        assert!(is_block_doc("/** x */"));
+        assert!(!is_block_doc("/*** x */"));
+        assert!(!is_block_doc("/**/"));
+        assert!(!is_block_doc("/* x */"));
+        assert!(is_block_doc("/*! x */"));
+        assert!(is_block_doc("/*!*/"));
+        assert!(is_block_doc("/*!/ x */"));
+        assert!(!is_block_doc("/*// */"));
+    }
+
+    #[test]
+    fn scan_block_runs_to_eof_when_unterminated() {
+        // Unreachable through `collect_comments` (unterminated blocks do
+        // not lex); pinned direct so the fallback stays total.
+        assert_eq!(scan_block("/* x", 0), (4, "/* x"));
+    }
+
+    #[test]
+    fn verify_comment_ranges_refuses_tampered_ranges() {
+        // A range covering code re-lexes to different tokens.
+        let text = "fn f() {}\n";
+        let stream: proc_macro2::TokenStream = text.parse().unwrap();
+        let error = verify_comment_ranges(text, &stream, &[(0, 2)], "t.rs").unwrap_err();
+        assert!(error.to_string().contains("token drift"), "{error}");
+        // A range splitting a literal breaks the re-lex.
+        let text = "let s = \"a\"; // c\n";
+        let stream: proc_macro2::TokenStream = text.parse().unwrap();
+        let error = verify_comment_ranges(text, &stream, &[(10, 11)], "t.rs").unwrap_err();
+        assert!(
+            error.to_string().contains("comment extraction unverified"),
+            "{error}"
+        );
+        // Honest ranges verify.
+        let text = "fn f() {} // c\n";
+        let stream: proc_macro2::TokenStream = text.parse().unwrap();
+        verify_comment_ranges(text, &stream, &[(10, 14)], "t.rs").unwrap();
     }
 
     #[test]
@@ -1753,13 +2207,19 @@ mod tests {
             collect_file("a.rs", "fn f() -> &'static str {\n    module_path!()\n}\n").unwrap();
         assert_eq!(collected.items[0].pin, Some(PinReason::ModulePath));
         let collected = collect_file("a.rs", "fn f() {\n    include!(\"x\");\n}\n").unwrap();
-        assert_eq!(collected.items[0].pin, Some(PinReason::Include));
+        assert_eq!(
+            collected.items[0].pin,
+            Some(PinReason::Include("x".to_owned()))
+        );
         let collected = collect_file(
-            "a.rs",
-            "fn f() -> &'static str {\n    include_str!(\"x\")\n}\n",
+            "src/a.rs",
+            "fn f() -> &'static str {\n    include_str!(\"../x\")\n}\n",
         )
         .unwrap();
-        assert_eq!(collected.items[0].pin, Some(PinReason::Include));
+        assert_eq!(
+            collected.items[0].pin,
+            Some(PinReason::Include("x".to_owned()))
+        );
         let collected =
             collect_file("a.rs", "/// ```\n/// let x = 1;\n/// ```\npub fn f() {}\n").unwrap();
         assert_eq!(collected.items[0].pin, Some(PinReason::Doctest));
@@ -1772,6 +2232,174 @@ mod tests {
         assert_eq!(collected.items[0].pin, None);
         let collected = collect_file("a.rs", "fn included() -> u32 {\n    1\n}\n").unwrap();
         assert_eq!(collected.items[0].pin, None);
+    }
+
+    #[test]
+    fn pin_matrix_resolves_each_invocation_shape() {
+        // (body, expected pin): every include spelling pins or moves on
+        // its own argument shape; an unrelated `CARGO_MANIFEST_DIR`
+        // elsewhere exempts nothing.
+        let rows: &[(&str, Option<PinReason>)] = &[
+            (
+                "include_str!(concat!(env!(\"CARGO_MANIFEST_DIR\"), \"/x\"))",
+                None,
+            ),
+            (
+                "include_str!(concat!(env!(\"CARGO_MANIFEST_DIR\"), \"/x\",))",
+                None,
+            ),
+            (
+                "include_str!(concat!(env!(\"CARGO_MANIFEST_DIR\"), \"/a\", \"/b\"))",
+                None,
+            ),
+            ("include_str!(\"/abs/x.txt\")", None),
+            (
+                "include_str!(concat!(env!(\"CARGO_MANIFEST_DIR\")))",
+                Some(PinReason::Include("(non-literal)".to_owned())),
+            ),
+            (
+                "include_str!(concat!(env!(\"OTHER\"), \"/x\"))",
+                Some(PinReason::Include("(non-literal)".to_owned())),
+            ),
+            (
+                "include_str!(concat!(env!(\"CARGO_MANIFEST_DIR\"), \"x\"))",
+                Some(PinReason::Include("(non-literal)".to_owned())),
+            ),
+            (
+                "include_str!(concat!(env!(\"CARGO_MANIFEST_DIR\"), \"/x\", 1))",
+                Some(PinReason::Include("(non-literal)".to_owned())),
+            ),
+            (
+                "include_str!(concat!{env!(\"CARGO_MANIFEST_DIR\"), \"/x\"})",
+                Some(PinReason::Include("(non-literal)".to_owned())),
+            ),
+            (
+                "include_bytes!(concat!(env!(\"CARGO_MANIFEST_DIR\"), \"/x\"))",
+                None,
+            ),
+            (
+                "include_bytes!(\"x\")",
+                Some(PinReason::Include("src/x".to_owned())),
+            ),
+            (
+                "include!(concat!(env!(\"CARGO_MANIFEST_DIR\"), \"/x\"))",
+                Some(PinReason::Include("(non-literal)".to_owned())),
+            ),
+            (
+                "include!(\"/abs/x\")",
+                Some(PinReason::Include("/abs/x".to_owned())),
+            ),
+            (
+                "let _m = env!(\"CARGO_MANIFEST_DIR\"); include_str!(\"../x\")",
+                Some(PinReason::Include("x".to_owned())),
+            ),
+            (
+                "include_str!(concat!(env!(\"CARGO_MANIFEST_DIR\"), \"/x\")); include_str!(\"y\")",
+                Some(PinReason::Include("src/y".to_owned())),
+            ),
+        ];
+        for (index, (body, expected)) in rows.iter().enumerate() {
+            let source = format!("fn f() {{\n    {body}\n}}\n");
+            let collected = collect_file("src/a.rs", &source).unwrap();
+            assert_eq!(collected.items[0].pin, *expected, "row {index}: {body}");
+        }
+        // `include_str!` without a call is not an invocation.
+        let collected = collect_file("src/a.rs", "fn include_str() {}\n").unwrap();
+        assert_eq!(collected.items[0].pin, None);
+        // A path-qualified `module_path!` still pins.
+        let collected = collect_file("src/a.rs", "fn f() {\n    a::module_path!()\n}\n").unwrap();
+        assert_eq!(collected.items[0].pin, Some(PinReason::ModulePath));
+        // Fence-lookalikes outside doc attributes do not pin.
+        let collected =
+            collect_file("src/a.rs", "fn f() -> &'static str {\n    \"```\"\n}\n").unwrap();
+        assert_eq!(collected.items[0].pin, None);
+        let collected = collect_file("src/a.rs", "fn f() {}\n// ```\n").unwrap();
+        assert_eq!(collected.items[0].pin, None);
+        // An indented fence in a doc comment still pins.
+        let collected = collect_file(
+            "src/a.rs",
+            "///     ```\n///     x\n///     ```\nfn f() {}\n",
+        )
+        .unwrap();
+        assert_eq!(collected.items[0].pin, Some(PinReason::Doctest));
+    }
+
+    #[test]
+    fn super_uses_cover_paths_and_encoded_literals() {
+        let collected = collect_file(
+            "a.rs",
+            "fn f() -> u32 {\n    super::top() + super::deep::x\n}\n",
+        )
+        .unwrap();
+        assert_eq!(collected.items[0].super_uses, vec!["top", "deep"]);
+        // `pub(super)`, the facade glob and lookalike idents prove nothing.
+        let collected = collect_file(
+            "a.rs",
+            "pub(super) fn f() -> u32 {\n    1\n}\nuse super::*;\nfn g() {\n    let super_x = 1;\n}\n",
+        )
+        .unwrap();
+        assert!(collected.items[0].super_uses.is_empty());
+        assert!(collected.items[1].super_uses.is_empty());
+        assert!(collected.items[2].super_uses.is_empty());
+        // A `serde(with)`-style encoded path counts.
+        let collected =
+            collect_file("a.rs", "#[serde(with = \"super::as_str\")]\nstruct S;\n").unwrap();
+        assert_eq!(collected.items[0].super_uses, vec!["as_str"]);
+        // Malformed or non-plain encodings do not count.
+        for body in [
+            "#[x = \"super::\"]\nstruct S;\n",
+            "#[x = \"super::1a\"]\nstruct S;\n",
+            "#[x = \"super::a-b\"]\nstruct S;\n",
+            "#[x = r\"super::a\"]\nstruct S;\n",
+            "fn super_() {}\n",
+        ] {
+            let collected = collect_file("a.rs", body).unwrap();
+            assert!(
+                collected.items[0].super_uses.is_empty(),
+                "over-matched: {body:?} -> {:?}",
+                collected.items[0].super_uses
+            );
+        }
+    }
+
+    #[test]
+    fn super_path_at_rejects_turbofish() {
+        // `super::<T>` does not parse as Rust, so the rejection is pinned
+        // on token streams direct.
+        let stream: proc_macro2::TokenStream = "super :: < T > :: f".parse().unwrap();
+        let flat: Vec<TokenTree> = stream.into_iter().collect();
+        assert_eq!(super_path_at(&flat, 0), None);
+        let stream: proc_macro2::TokenStream = "super :: f".parse().unwrap();
+        let flat: Vec<TokenTree> = stream.into_iter().collect();
+        assert_eq!(super_path_at(&flat, 0), Some("f".to_owned()));
+        let stream: proc_macro2::TokenStream = "super".parse().unwrap();
+        let flat: Vec<TokenTree> = stream.into_iter().collect();
+        assert_eq!(super_path_at(&flat, 0), None);
+    }
+
+    #[test]
+    fn macro_events_follow_source_order() {
+        let collected = collect_file(
+            "a.rs",
+            "macro_rules! value {\n    () => { 1 };\n}\nfn helper() -> u32 {\n    value!()\n}\nvec![1];\n",
+        )
+        .unwrap();
+        let events: Vec<(&str, bool)> = collected
+            .macro_events
+            .iter()
+            .map(|event| (event.name.as_str(), event.is_def))
+            .collect();
+        assert_eq!(
+            events,
+            vec![("value", true), ("value", false), ("vec", false)]
+        );
+        // `!=`, prefix `!` and bare `macro_rules` are not invocations.
+        let collected = collect_file(
+            "a.rs",
+            "fn f(a: u32, b: u32) -> bool {\n    a != b && !false\n}\n",
+        )
+        .unwrap();
+        assert!(collected.macro_events.is_empty());
     }
 
     #[test]
@@ -1795,6 +2423,7 @@ mod tests {
             items: Vec::new(),
             comments: Vec::new(),
             mod_decls: Vec::new(),
+            macro_events: Vec::new(),
         };
         let mut collector = Collector {
             collected: &mut collected,

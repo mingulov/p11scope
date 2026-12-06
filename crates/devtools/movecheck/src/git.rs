@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
 //! Revision reads: the file set from `git diff --name-status`, contents
-//! from `git show`, and the `#[path]`-loaded question from `git grep`.
+//! from `git show`, and the `#[path]`-loaded question from a full parse of
+//! every `.rs` file at the revision.
 //!
 //! The file set is every `.rs` file the revision range touches, with
 //! rename detection off: roots always exist on both sides and children
@@ -9,6 +10,10 @@
 
 use std::collections::{HashMap, HashSet};
 use std::process::Command;
+
+use proc_macro2::{Spacing, TokenTree};
+use quote::ToTokens;
+use syn::visit::Visit;
 
 use crate::MoveError;
 use crate::moves::{FileContent, clean_path};
@@ -102,8 +107,11 @@ fn show_file(rev: &str, path: &str) -> Result<String, MoveError> {
 }
 
 /// The subset of `roots` that a `#[path]` (or a `cfg_attr` carrying
-/// `path`) names at `rev`. Two greps cover every root: every `#[path]`
-/// line and every `cfg_attr` line, resolved in-process.
+/// `path`) names at `rev`. Every `.rs` file at the revision is shown and
+/// parsed with `syn`, so multiline attributes, spaced openers and nested
+/// positions resolve exactly as rustc sees them; a file that cannot be
+/// parsed, or a `path =` value that cannot be resolved, refuses the whole
+/// lookup. Error files are named `rev:path`.
 pub fn path_loaded_map(head_rev: &str, roots: &[String]) -> Result<HashSet<String>, MoveError> {
     if roots.is_empty() {
         return Ok(HashSet::new());
@@ -117,146 +125,246 @@ pub fn path_loaded_map(head_rev: &str, roots: &[String]) -> Result<HashSet<Strin
         map
     };
     let mut loaded = HashSet::new();
-    let attr_lines = grep_lines(head_rev, "#[path")?;
-    for (file, text) in &attr_lines {
-        resolve_path_hits(file, text, &basenames, &mut loaded);
-    }
-    let cfg_lines = grep_lines(head_rev, "cfg_attr")?;
-    for (file, text) in &cfg_lines {
-        if text.contains("path") {
-            resolve_path_hits(file, text, &basenames, &mut loaded);
+    for file in &ls_rs_files(head_rev)? {
+        let text = show_file(head_rev, file)?;
+        let parsed: syn::File = syn::parse_file(&text).map_err(|error| MoveError::Parse {
+            file: format!("{head_rev}:{file}"),
+            message: error.to_string(),
+        })?;
+        for hit in mod_path_hits(&parsed, file, head_rev)? {
+            resolve_path_value(file, &hit.value, &basenames, &mut loaded);
         }
     }
     Ok(loaded)
 }
 
-/// Run `git grep -n -F <pattern> <rev> -- *.rs`, returning (file, text)
-/// per hit. No match (exit 1) is an empty list, not an error.
-fn grep_lines(rev: &str, pattern: &str) -> Result<Vec<(String, String)>, MoveError> {
-    let output = Command::new("git")
-        .args(["grep", "-n", "-F", pattern, rev, "--", "*.rs"])
-        .output()
-        .map_err(|error| MoveError::Git {
-            command: format!("grep -F {pattern}"),
-            message: error.to_string(),
-        })?;
-    if !output.status.success() && output.status.code() != Some(1) {
-        return Err(MoveError::Git {
-            command: format!("grep -F {pattern}"),
-            message: format!(
-                "exit {}: {}",
-                output.status,
-                String::from_utf8_lossy(&output.stderr)
-            ),
-        });
-    }
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    let mut hits = Vec::new();
-    for line in stdout.lines() {
-        // `<rev>:<file>:<lineno>:<text>`. An unparseable line refuses the
-        // whole lookup: guessing could miss a `#[path]` that names a root.
-        let Some(rest) = line
-            .strip_prefix(rev)
-            .and_then(|rest| rest.strip_prefix(':'))
-        else {
-            return Err(unparseable_grep(pattern, line));
-        };
-        let Some((file, rest)) = rest.split_once(':') else {
-            return Err(unparseable_grep(pattern, line));
-        };
-        let Some((lineno, text)) = rest.split_once(':') else {
-            return Err(unparseable_grep(pattern, line));
-        };
-        if lineno.is_empty() || !lineno.bytes().all(|byte| byte.is_ascii_digit()) {
-            return Err(unparseable_grep(pattern, line));
-        }
-        hits.push((file.to_owned(), text.to_owned()));
-    }
-    Ok(hits)
-}
-
-/// A typed error for a grep line outside the expected shape.
-fn unparseable_grep(pattern: &str, line: &str) -> MoveError {
-    MoveError::Git {
-        command: format!("grep -F {pattern}"),
-        message: format!("unparseable hit {line:?}"),
-    }
-}
-
-/// Resolve every `path = "…"` value on a grep line against the declaring
-/// file's directory; mark roots it names as loaded.
-fn resolve_path_hits(
-    file: &str,
-    text: &str,
-    basenames: &HashMap<&str, Vec<&str>>,
-    loaded: &mut HashSet<String>,
-) {
-    for value in path_values_in_line(text) {
-        let Some(base) = value.rsplit('/').next() else {
-            continue;
-        };
-        let Some(roots) = basenames.get(base) else {
-            continue;
-        };
-        let dir = file.rsplit_once('/').map(|(dir, _)| dir).unwrap_or("");
-        let joined = if dir.is_empty() {
-            value.clone()
-        } else {
-            format!("{dir}/{value}")
-        };
-        let target = clean_path(&joined);
-        for root in roots {
-            if target == *root {
-                loaded.insert((*root).to_owned());
-            }
+/// Every `.rs` file at `rev`, NUL-separated (colon/space/newline-safe).
+/// No pathspec: filtering happens in-process so no name shape can hide.
+fn ls_rs_files(rev: &str) -> Result<Vec<String>, MoveError> {
+    let output = run_git(&["ls-tree", "-r", "-z", "--name-only", rev])?;
+    let mut files = Vec::new();
+    for name in output.split('\0') {
+        if name.ends_with(".rs") {
+            files.push(name.to_owned());
         }
     }
+    Ok(files)
 }
 
-/// Every `path = "…"` value on one line.
-fn path_values_in_line(text: &str) -> Vec<String> {
-    let bytes = text.as_bytes();
-    let mut values = Vec::new();
-    let mut index = 0;
-    while index + 4 <= bytes.len() {
-        if bytes[index..].starts_with(b"path")
-            && (index == 0 || !is_ident_byte(bytes[index - 1]))
-            && !is_ident_byte(*bytes.get(index + 4).unwrap_or(&b' '))
-        {
-            let mut cursor = index + 4;
-            while cursor < bytes.len() && bytes[cursor].is_ascii_whitespace() {
-                cursor += 1;
-            }
-            if bytes.get(cursor) == Some(&b'=') {
-                cursor += 1;
-                while cursor < bytes.len() && bytes[cursor].is_ascii_whitespace() {
-                    cursor += 1;
-                }
-                if bytes.get(cursor) == Some(&b'"') {
-                    cursor += 1;
-                    let mut value = String::new();
-                    while cursor < bytes.len() && bytes[cursor] != b'"' {
-                        if bytes[cursor] == b'\\' && cursor + 1 < bytes.len() {
-                            cursor += 1;
-                        }
-                        value.push(bytes[cursor] as char);
-                        cursor += 1;
+/// A `path = "…"` value that may load a module.
+#[derive(Debug)]
+struct PathHit {
+    /// The literal value.
+    value: String,
+}
+
+/// Every load of a parsed file: literal `#[path]` values on declarations
+/// (any nesting or block position), literal `path =` values inside
+/// `cfg_attr` (any cfg may be active), and `#[… path = "…"]` shapes inside
+/// macro token streams (a macro expanding to a loader is opaque, so the
+/// shape over-marks rather than missing it).
+fn mod_path_hits(parsed: &syn::File, file: &str, rev: &str) -> Result<Vec<PathHit>, MoveError> {
+    let mut collector = PathCollector {
+        hits: Vec::new(),
+        error: None,
+    };
+    collector.visit_file(parsed);
+    match collector.error {
+        Some((line, message)) => Err(MoveError::Unsupported {
+            file: format!("{rev}:{file}"),
+            line,
+            kind: message,
+        }),
+        None => Ok(collector.hits),
+    }
+}
+
+struct PathCollector {
+    hits: Vec<PathHit>,
+    error: Option<(usize, String)>,
+}
+
+impl<'ast> Visit<'ast> for PathCollector {
+    fn visit_item_mod(&mut self, node: &'ast syn::ItemMod) {
+        if self.error.is_some() {
+            return;
+        }
+        if node.content.is_none() {
+            match mod_decl_paths(node) {
+                Ok(values) => {
+                    for value in values {
+                        self.hits.push(PathHit { value });
                     }
-                    values.push(value);
-                    index = cursor;
+                }
+                Err(message) => {
+                    self.error = Some((node.mod_token.span.start().line, message));
+                    return;
+                }
+            }
+        }
+        syn::visit::visit_item_mod(self, node);
+    }
+
+    fn visit_macro(&mut self, node: &'ast syn::Macro) {
+        if self.error.is_some() {
+            return;
+        }
+        for value in macro_attr_path_values(&node.tokens) {
+            self.hits.push(PathHit { value });
+        }
+        syn::visit::visit_macro(self, node);
+    }
+}
+
+/// Literal `path =` values of one declaration: at most one direct
+/// `#[path]`, plus any inside `cfg_attr`. A `path =` inside any other
+/// attribute cannot load a module (only `#[path]` and `cfg_attr`-expanded
+/// `#[path]` do), so other attributes are ignored. Anything
+/// unresolvable refuses, never guesses.
+fn mod_decl_paths(node: &syn::ItemMod) -> Result<Vec<String>, String> {
+    let mut values = Vec::new();
+    let mut direct = 0;
+    for attr in &node.attrs {
+        if attr.path().is_ident("path") {
+            direct += 1;
+            if direct > 1 {
+                return Err("two #[path] values on one `mod`".to_owned());
+            }
+            values.push(path_attr_value(attr)?);
+        } else if attr.path().is_ident("cfg_attr") {
+            path_values_in_tokens(&attr.meta.to_token_stream(), &mut values, true)?;
+        }
+    }
+    Ok(values)
+}
+
+/// The literal value of a direct `#[path]` attribute.
+fn path_attr_value(attr: &syn::Attribute) -> Result<String, String> {
+    let syn::Meta::NameValue(named) = &attr.meta else {
+        return Err("#[path] without a value".to_owned());
+    };
+    let syn::Expr::Lit(expr) = &named.value else {
+        return Err("#[path] value is not a literal".to_owned());
+    };
+    let syn::Lit::Str(text) = &expr.lit else {
+        return Err("#[path] value is not a string literal".to_owned());
+    };
+    if text.value().is_empty() {
+        return Err("empty #[path] value".to_owned());
+    }
+    Ok(text.value())
+}
+
+/// Literal `path = "…"` values anywhere in a token stream. Strict mode
+/// (real `cfg_attr`) refuses a non-literal value; lenient mode (macro
+/// innards, which may be a DSL) skips shapes it cannot resolve.
+fn path_values_in_tokens(
+    stream: &proc_macro2::TokenStream,
+    out: &mut Vec<String>,
+    strict: bool,
+) -> Result<(), String> {
+    let flat: Vec<TokenTree> = stream.clone().into_iter().collect();
+    let mut index = 0;
+    while index < flat.len() {
+        match &flat[index] {
+            TokenTree::Group(group) => {
+                path_values_in_tokens(&group.stream(), out, strict)?;
+            }
+            TokenTree::Ident(name) if name == "path" => {
+                let pair = (flat.get(index + 1), flat.get(index + 2));
+                let (Some(TokenTree::Punct(mark)), Some(value)) = pair else {
+                    index += 1;
+                    continue;
+                };
+                if mark.as_char() != '=' || mark.spacing() != Spacing::Alone {
+                    index += 1;
                     continue;
                 }
+                match path_assign_value(value) {
+                    Ok(path) => {
+                        out.push(path);
+                        index += 3;
+                        continue;
+                    }
+                    Err(message) => {
+                        if strict {
+                            return Err(message);
+                        }
+                    }
+                }
             }
+            _ => {}
         }
         index += 1;
     }
+    Ok(())
+}
+
+/// The literal of one `path = <value>` triple.
+fn path_assign_value(value: &TokenTree) -> Result<String, String> {
+    let TokenTree::Literal(literal) = value else {
+        return Err("non-literal path value".to_owned());
+    };
+    let parsed: syn::Lit =
+        syn::parse_str(&literal.to_string()).map_err(|_| "non-literal path value".to_owned())?;
+    match parsed {
+        syn::Lit::Str(text) if !text.value().is_empty() => Ok(text.value()),
+        _ => Err("non-literal path value".to_owned()),
+    }
+}
+
+/// `#[… path = "…"]` shapes inside macro token streams: the walk descends
+/// into every group, and `# […]` groups contribute their literal values
+/// leniently (a DSL shape is skipped, never refused).
+fn macro_attr_path_values(tokens: &proc_macro2::TokenStream) -> Vec<String> {
+    let mut values = Vec::new();
+    macro_attr_paths_into(tokens, &mut values);
     values
 }
 
-/// True for identifier bytes (a `path` with an identifier neighbour is a
-/// longer name, not the attribute key).
-fn is_ident_byte(byte: u8) -> bool {
-    byte.is_ascii_alphanumeric() || byte == b'_'
+fn macro_attr_paths_into(tokens: &proc_macro2::TokenStream, out: &mut Vec<String>) {
+    let flat: Vec<TokenTree> = tokens.clone().into_iter().collect();
+    let mut index = 0;
+    while index < flat.len() {
+        if let TokenTree::Group(group) = &flat[index] {
+            let is_attr = index > 0
+                && matches!(&flat[index - 1], TokenTree::Punct(mark) if mark.as_char() == '#')
+                && group.delimiter() == proc_macro2::Delimiter::Bracket;
+            if is_attr {
+                let _ = path_values_in_tokens(&group.stream(), out, false);
+            }
+            macro_attr_paths_into(&group.stream(), out);
+        }
+        index += 1;
+    }
+}
+
+/// Resolve one `path = "…"` value against the declaring file's directory;
+/// mark roots it names as loaded.
+fn resolve_path_value(
+    file: &str,
+    value: &str,
+    basenames: &HashMap<&str, Vec<&str>>,
+    loaded: &mut HashSet<String>,
+) {
+    let Some(base) = value.rsplit('/').next() else {
+        return;
+    };
+    let Some(roots) = basenames.get(base) else {
+        return;
+    };
+    let dir = file.rsplit_once('/').map(|(dir, _)| dir).unwrap_or("");
+    let joined = if dir.is_empty() {
+        value.to_owned()
+    } else {
+        format!("{dir}/{value}")
+    };
+    let target = clean_path(&joined);
+    for root in roots {
+        if target == *root {
+            loaded.insert((*root).to_owned());
+        }
+    }
 }
 
 /// Truncate text to `limit` bytes, backing off to a character boundary.
@@ -315,40 +423,148 @@ pub fn exists_at(rev: &str, path: &str) -> Result<bool, MoveError> {
 mod tests {
     use super::*;
 
-    #[test]
-    fn path_values_scan_key_forms() {
-        let rows: &[(&str, &[&str])] = &[
-            ("#[path = \"a.rs\"]", &["a.rs"]),
-            ("#[path=\"a.rs\"]", &["a.rs"]),
-            ("#[path  =  \"a.rs\"  ]", &["a.rs"]),
-            ("#[path = \"a b.rs\"]", &["a b.rs"]),
-            ("#[path = 42]", &[]),
-            ("#[path = 'a']", &[]),
-            ("apath = \"x\"", &[]),
-            ("pathx = \"y\"", &[]),
-            ("path = \"v\"", &["v"]),
-            ("ab-path=\"\"", &[""]),
-            ("abcd = \"v\"", &[]),
-            ("#[path = \"a\\\"b\"]", &["a\"b"]),
-            ("#[path = \"a\\", &["a\\"]),
-            ("#[path = \"abc", &["abc"]),
-            ("#[path = \"a\"] #[path = \"b\"]", &["a", "b"]),
-            ("#[cfg_attr(unix, path = \"u.rs\")]", &["u.rs"]),
-            ("path", &[]),
-            ("#[path = \"\"]", &[""]),
-            ("#[Path = \"a\"]", &[]),
-            ("#[paths = \"a\"]", &[]),
-            ("path\t=\t\"v\"", &["v"]),
-            ("ab path   ", &[]),
-            ("path =   ", &[]),
-        ];
-        for (index, (text, expected)) in rows.iter().enumerate() {
-            assert_eq!(
-                path_values_in_line(text),
-                *expected,
-                "row {index}: {text:?}"
-            );
+    /// The first `mod` declaration of a parsed snippet.
+    fn first_decl(source: &str) -> syn::ItemMod {
+        let parsed: syn::File = syn::parse_file(source).unwrap();
+        for item in &parsed.items {
+            if let syn::Item::Mod(decl) = item {
+                return decl.clone();
+            }
         }
+        panic!("no mod declaration in {source:?}");
+    }
+
+    #[test]
+    fn decl_paths_cover_attr_forms() {
+        // (attribute, expected values or refusal needle)
+        let rows: &[(&str, Result<&[&str], &str>)] = &[
+            ("#[path = \"a.rs\"]", Ok(&["a.rs"])),
+            ("#[path=\"a.rs\"]", Ok(&["a.rs"])),
+            // Multiline attributes resolve: the reverse scan parses the
+            // whole file, never isolated lines.
+            ("#[path =\n    \"a.rs\"]", Ok(&["a.rs"])),
+            ("#[ path = \"a.rs\" ]", Ok(&["a.rs"])),
+            ("#[path = \"a b.rs\"]", Ok(&["a b.rs"])),
+            ("#[cfg_attr(unix, path = \"u.rs\")]", Ok(&["u.rs"])),
+            (
+                "#[cfg_attr(\n    unix,\n    path = \"u.rs\"\n)]",
+                Ok(&["u.rs"]),
+            ),
+            (
+                "#[cfg_attr(a, path = \"x.rs\")] #[cfg_attr(b, path = \"y.rs\")]",
+                Ok(&["x.rs", "y.rs"]),
+            ),
+            // A `path =` inside any other attribute cannot load a module.
+            ("#[doc = \"path = \\\"x\\\"\"]", Ok(&[])),
+            ("#[path = 42]", Err("not a string literal")),
+            ("#[path]", Err("without a value")),
+            ("#[path(\"a\")]", Err("without a value")),
+            ("#[path = \"\"]", Err("empty")),
+            ("#[path = \"a\"] #[path = \"b\"]", Err("two #[path]")),
+            (
+                "#[cfg_attr(unix, path = 42)]",
+                Err("non-literal path value"),
+            ),
+        ];
+        for (index, (attr, expected)) in rows.iter().enumerate() {
+            let decl = first_decl(&format!("{attr}\nmod m;\n"));
+            match expected {
+                Ok(wanted) => assert_eq!(
+                    mod_decl_paths(&decl).unwrap(),
+                    *wanted,
+                    "row {index}: {attr}"
+                ),
+                Err(needle) => assert!(
+                    mod_decl_paths(&decl).unwrap_err().contains(needle),
+                    "row {index}: {attr}"
+                ),
+            }
+        }
+    }
+
+    #[test]
+    fn token_path_values_compare_strict_and_lenient() {
+        let stream: proc_macro2::TokenStream = "unix, path = \"u.rs\"".parse().unwrap();
+        let mut values = Vec::new();
+        path_values_in_tokens(&stream, &mut values, true).unwrap();
+        assert_eq!(values, vec!["u.rs"]);
+        // Longer names, doubled `=` and trailing words are not assignments.
+        let stream: proc_macro2::TokenStream =
+            "apath = \"x\", path == \"y\", path".parse().unwrap();
+        let mut values = Vec::new();
+        path_values_in_tokens(&stream, &mut values, true).unwrap();
+        assert!(values.is_empty());
+        // Strict mode refuses what lenient mode skips.
+        let stream: proc_macro2::TokenStream = "path = 42".parse().unwrap();
+        let mut values = Vec::new();
+        assert!(path_values_in_tokens(&stream, &mut values, true).is_err());
+        let mut values = Vec::new();
+        path_values_in_tokens(&stream, &mut values, false).unwrap();
+        assert!(values.is_empty());
+        let stream: proc_macro2::TokenStream = "path = \"\"".parse().unwrap();
+        let mut values = Vec::new();
+        assert!(path_values_in_tokens(&stream, &mut values, true).is_err());
+        let mut values = Vec::new();
+        path_values_in_tokens(&stream, &mut values, false).unwrap();
+        assert!(values.is_empty());
+    }
+
+    #[test]
+    fn macro_attr_shapes_over_mark_leniently() {
+        // A loader shape inside macro tokens is a potential load.
+        let stream: proc_macro2::TokenStream = "#[path = \"m.rs\"] mod m ;".parse().unwrap();
+        assert_eq!(macro_attr_path_values(&stream), vec!["m.rs"]);
+        // Bare `path =` without the attribute envelope is a DSL, not a
+        // loader; non-literals never refuse here.
+        let stream: proc_macro2::TokenStream = "path = \"m.rs\"".parse().unwrap();
+        assert!(macro_attr_path_values(&stream).is_empty());
+        let stream: proc_macro2::TokenStream = "#[path = 42]".parse().unwrap();
+        assert!(macro_attr_path_values(&stream).is_empty());
+        // Nested groups are descended into.
+        let stream: proc_macro2::TokenStream = "outer ! { #[path = \"deep.rs\"] }".parse().unwrap();
+        assert_eq!(macro_attr_path_values(&stream), vec!["deep.rs"]);
+    }
+
+    #[test]
+    fn mod_path_hits_visit_every_position() {
+        let parsed: syn::File = syn::parse_file(
+            "#[path = \"top.rs\"]\nmod top;\nmod outer {\n    #[path = \"nested.rs\"]\n    mod nested;\n}\nfn f() {\n    #[path = \"blocked.rs\"]\n    mod blocked;\n}\n",
+        )
+        .unwrap();
+        let mut values: Vec<String> = mod_path_hits(&parsed, "lib.rs", "HEAD")
+            .unwrap()
+            .into_iter()
+            .map(|hit| hit.value)
+            .collect();
+        values.sort();
+        assert_eq!(values, vec!["blocked.rs", "nested.rs", "top.rs"]);
+        // A broken declaration refuses with its line.
+        let parsed: syn::File =
+            syn::parse_file("#[path = \"a\"] #[path = \"b\"]\nmod m;\n").unwrap();
+        let error = mod_path_hits(&parsed, "lib.rs", "HEAD").unwrap_err();
+        assert!(error.to_string().contains("two #[path]"), "{error}");
+        assert!(error.to_string().contains("HEAD:lib.rs:2"), "{error}");
+    }
+
+    #[test]
+    fn resolve_path_value_joins_and_cleans() {
+        let basenames: HashMap<&str, Vec<&str>> =
+            [("mapped.rs", vec!["src/mapped.rs"])].into_iter().collect();
+        let mut loaded = HashSet::new();
+        resolve_path_value("src/lib.rs", "mapped.rs", &basenames, &mut loaded);
+        assert!(loaded.contains("src/mapped.rs"));
+        // Basename misses and off-target resolutions mark nothing.
+        let mut loaded = HashSet::new();
+        resolve_path_value("src/lib.rs", "other.rs", &basenames, &mut loaded);
+        resolve_path_value("other/lib.rs", "mapped.rs", &basenames, &mut loaded);
+        assert!(loaded.is_empty());
+        // `..` resolves lexically.
+        let mut loaded = HashSet::new();
+        resolve_path_value("src/deep/lib.rs", "../mapped.rs", &basenames, &mut loaded);
+        assert!(loaded.contains("src/mapped.rs"));
+        let mut loaded = HashSet::new();
+        resolve_path_value("other/lib.rs", "../src/mapped.rs", &basenames, &mut loaded);
+        assert!(loaded.contains("src/mapped.rs"));
     }
 
     #[test]

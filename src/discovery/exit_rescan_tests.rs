@@ -94,6 +94,15 @@ fn only_a_proven_zero_call_fully_covered_exit_is_silent() {
     unsettled.hold(record(15, 100, true, Some(Vec::new())));
     unsettled.note_tallies([tally(15, 200, Some(0))]);
     assert_eq!(unsettled.owed().len(), 1);
+
+    // Not yet proven exited, zero calls, fully covered: still owed.
+    let mut pending = ExitRescanLedger::default();
+    pending.hold(record(16, 100, false, Some(Vec::new())));
+    pending.note_tallies([tally(16, 200, Some(0))]);
+    pending.settle_coverage(covers);
+    assert!(!pending.records()[0].silent());
+    assert_eq!(pending.owed().len(), 1);
+    assert_eq!(pending.owed()[0].reason, EXIT_RESCAN_UNPROVEN_REASON);
 }
 
 /// An unknown or still-awaited count is never silent.

@@ -106252,7 +106252,7 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
     // instead of passing green-to-green. Update deliberately with each
     // conversion (bare→guarded moves one unit from the exemption list
     // to the guarded count).
-    assert_eq!(guarded_total, 220, "guarded constructor occurrences");
+    assert_eq!(guarded_total, 221, "guarded constructor occurrences");
     assert_eq!(other, 53, "Other (allowlisted literal) occurrences");
     assert_eq!(waited, 4, "inline-waited occurrences");
     assert_eq!(
@@ -125849,4 +125849,108 @@ fn exit_rescan_with_calls_is_named_even_when_fully_attached() {
     assert_eq!((evidence.processes, evidence.calls), (1, Some(1)));
     assert!(!evidence.list[0].unscanned_mapping);
     assert_eq!(engine.exit_rescan_skips().len(), 1);
+}
+
+/// Mutant guard: a provider file the plan knows but attached no table
+/// or slot for is not covered, so a zero-call exit that held it is named.
+#[test]
+fn exit_rescan_tableless_planned_file_is_not_covered() {
+    use crate::discovery::exit_rescan::ExitRescan;
+    let mut engine = Engine::empty();
+    engine.plan = exit_rescan_plan_with_table(42);
+    engine.plan.modules[0].tables.clear();
+    engine.budget.exit_rescans_mut().hold(ExitRescan::new(
+        ProcessViewId(1),
+        700,
+        100,
+        Some(5),
+        true,
+        Some(vec![exit_rescan_provider_key(42)]),
+    ));
+    engine.settle_exit_rescans(vec![exit_rescan_tally(700, 200, Some(0))]);
+    let evidence = engine.exit_rescan_evidence();
+    assert_eq!(evidence.processes, 1);
+    assert!(evidence.list[0].unscanned_mapping);
+}
+
+/// The published list holds at most `EXIT_RESCAN_LIST_LIMIT` entries in
+/// pid order and counts the rest as dropped; the totals cover all.
+#[test]
+fn exit_rescan_list_is_capped_and_counts_the_rest() {
+    use crate::discovery::exit_rescan::ExitRescan;
+    let mut engine = Engine::empty();
+    engine.plan = exit_rescan_plan_with_table(42);
+    let total = render::EXIT_RESCAN_LIST_LIMIT as u32 + 1;
+    for index in 0..total {
+        let pid = 900 - index;
+        engine.budget.exit_rescans_mut().hold(ExitRescan::new(
+            ProcessViewId(index + 1),
+            pid,
+            100,
+            Some(5),
+            true,
+            Some(vec![exit_rescan_provider_key(42)]),
+        ));
+    }
+    engine.settle_exit_rescans(
+        (0..total)
+            .map(|index| exit_rescan_tally(900 - index, 200, Some(1)))
+            .collect(),
+    );
+    let evidence = engine.exit_rescan_evidence();
+    assert_eq!(evidence.processes, u64::from(total));
+    assert_eq!(evidence.calls, Some(u64::from(total)));
+    assert_eq!(evidence.list.len(), render::EXIT_RESCAN_LIST_LIMIT);
+    assert_eq!(evidence.list_dropped, 1);
+    assert_eq!(evidence.list[0].pid, 900 - total + 1);
+    assert!(
+        evidence
+            .list
+            .windows(2)
+            .all(|pair| pair[0].pid < pair[1].pid)
+    );
+}
+
+/// Loud twin: a wrapped mem failure that names no exit is `unreadable`:
+/// nothing is held, the latch stands and the mem record stays filed.
+#[test]
+fn unreadable_mem_failure_keeps_its_record_and_latch() {
+    let child = ParkedSleep::spawn_parked(std::process::Command::new("sleep").arg("600"));
+    let pid = child.pid();
+    let view = ProcessView::open(ProcessViewId(9193), pid).unwrap();
+    let mut counters = DiscoveryCounters::default();
+    let mut budget = CaptureWorkBudget::default();
+    let result = scan_and_pin_with(
+        &view,
+        &[],
+        &HookRegistry::builtin(),
+        &mut budget,
+        &mut counters,
+        false,
+        &mut crate::timing::StageTimings::default(),
+        &mut TeardownDeferralBudget::new(),
+        None,
+        |request, view, budget| {
+            crate::discovery::scan::scan_with_wrapped_mem_failure_for_test(
+                request,
+                view,
+                budget,
+                "cold process filesystem metadata unreadable: Input/output error (os error 5)",
+            )
+        },
+        None,
+        crate::discovery::handle_table::Filing::Untracked,
+    );
+    assert!(result.is_ok(), "the live scan runs: {result:?}");
+    assert_eq!(counters.scan_unavailable, Some("unreadable"));
+    assert!(budget.exit_rescans().records().is_empty());
+    assert!(
+        counters
+            .object_skips
+            .iter()
+            .any(|skip| skip.subject == format!("/proc/{pid}/mem")),
+        "the mem record stays filed: {:?}",
+        counters.object_skips
+    );
+    child.close();
 }

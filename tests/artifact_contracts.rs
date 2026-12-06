@@ -702,7 +702,10 @@ fn assert_hosted_bpf_external_lane_calls(ci: &str) -> Result<(), String> {
             .any(|token| {
                 token.contains("scripts/") && (token.ends_with(".sh") || token.ends_with(".py"))
             });
-        if names_script && line != r#"python3 -I scripts/check-bpf-noninterference.py \"# {
+        if names_script
+            && line != r#"python3 -I scripts/check-bpf-noninterference.py \"#
+            && line != r#"run: python3 -I scripts/ci-cache-keys.py >>"$GITHUB_OUTPUT""#
+        {
             return Err(format!(
                 "unreviewed comparison-job lane invocation: {line:?}"
             ));
@@ -816,6 +819,51 @@ fn contracts_shard_count(ci: &str) -> Result<usize, String> {
     Ok(shards.len())
 }
 
+/// The lint matrix configurations, in axis order: every value must select at
+/// least one gate step, so no leg runs setup-only and passes vacuously.
+fn lint_configs(ci: &str) -> Result<Vec<String>, String> {
+    let configs = matrix_axis(job_block(ci, "lint"), "config")?;
+    if configs.len() < 2 || configs.iter().any(|config| config.is_empty()) || {
+        let mut sorted = configs.clone();
+        sorted.sort();
+        sorted.dedup();
+        sorted.len() != configs.len()
+    } {
+        return Err(format!(
+            "the lint matrix must name at least two distinct configs, got {configs:?}"
+        ));
+    }
+    Ok(configs)
+}
+
+/// N for the nextest run shards, proved complete the same way: the matrix
+/// names exactly the shards 1..=N, so no slice of the rest archive can
+/// silently go unrun.
+fn tests_run_shard_count(ci: &str) -> Result<usize, String> {
+    let shards = matrix_axis(job_block(ci, "tests-run"), "shard")?;
+    let expected: Vec<String> = (1..=shards.len()).map(|shard| shard.to_string()).collect();
+    if shards.is_empty() || shards != expected {
+        return Err(format!(
+            "the tests-run matrix must name every shard 1..=N exactly once, got {shards:?}"
+        ));
+    }
+    Ok(shards.len())
+}
+
+/// N for the Python suite shards, proved complete the same way: the matrix
+/// names exactly the shards 1..=N, so no share of the RUN registry can
+/// silently go unrun.
+fn scripts_suites_shard_count(ci: &str) -> Result<usize, String> {
+    let shards = matrix_axis(job_block(ci, "scripts-suites"), "shard")?;
+    let expected: Vec<String> = (1..=shards.len()).map(|shard| shard.to_string()).collect();
+    if shards.is_empty() || shards != expected {
+        return Err(format!(
+            "the scripts-suites matrix must name every shard 1..=N exactly once, got {shards:?}"
+        ));
+    }
+    Ok(shards.len())
+}
+
 fn assert_hosted_offline_gates(ci: &str) -> Result<(), String> {
     let lint = job_block(ci, "lint");
     // The shipped configurations compile on push, not only on a manual
@@ -849,25 +897,30 @@ fn assert_hosted_offline_gates(ci: &str) -> Result<(), String> {
         }
     }
     let shards = contracts_shard_count(ci)?;
-    for (job, partition) in [
-        ("tests", "rest".to_string()),
-        (
-            "contracts",
-            format!("\"contracts:${{{{ matrix.shard }}}}/{shards}\""),
+    let run_shards = tests_run_shard_count(ci)?;
+    // The tests job builds once and proves the archive: the exact archive
+    // and ledger steps (the ledger carries the run-shard total).
+    for expected in [
+        "python3 -I scripts/ci-nextest-partition.py archive --archive \"$RUNNER_TEMP/rest.tar.zst\""
+            .to_string(),
+        format!(
+            "python3 -I scripts/ci-nextest-partition.py ledger --archive \"$RUNNER_TEMP/rest.tar.zst\" --shards {run_shards}"
         ),
     ] {
-        let expected = format!("{PARTITION_RUN}{partition} -- {WORKSPACE_TEST_GATE}");
-        let expected = if job == "tests" {
-            format!("{expected} --no-fail-fast")
-        } else {
-            expected
-        };
-        if !step_calls(job_block(ci, job)).any(|call| call == expected) {
+        if !step_calls(job_block(ci, "tests")).any(|call| call == expected) {
             return Err(format!(
-                "the scope line claims the workspace test gate, which the {job} job does not \
-                 run as `{expected}`"
+                "the scope line claims the workspace test gate, which the tests job does not \
+                 build as `{expected}`"
             ));
         }
+    }
+    let partition = format!("\"contracts:${{{{ matrix.shard }}}}/{shards}\"");
+    let expected = format!("{PARTITION_RUN}{partition} -- {WORKSPACE_TEST_GATE}");
+    if !step_calls(job_block(ci, "contracts")).any(|call| call == expected) {
+        return Err(format!(
+            "the scope line claims the workspace test gate, which the contracts job does not \
+             run as `{expected}`"
+        ));
     }
     Ok(())
 }
@@ -28844,24 +28897,30 @@ fn block_under<'a>(source: &'a str, header: &str) -> &'a str {
 /// job. They run on every push and pull request; the BPF comparison follows
 /// tests. Every one gates the run: `archive-log` keeps each one's log and `quarantine`
 /// fires when any one fails.
-const CHECK_JOBS: [&str; 6] = [
+const CHECK_JOBS: [&str; 9] = [
     "lint",
     "audit",
     "tests",
     "bpf-noninterference",
     "contracts",
     "scripts",
+    "scripts-suites",
+    "scripts-merge",
+    "tests-run",
 ];
 
 /// Every job that runs project Cargo after reconstructing the pinned
 /// dependency sources: the check jobs plus the coverage shards and report.
-const CARGO_JOBS: [&str; 8] = [
+/// tests-run dispatches cargo nextest over a prebuilt archive and compiles
+/// nothing, so it reconstructs nothing and stays out.
+const CARGO_JOBS: [&str; 9] = [
     "lint",
     "audit",
     "tests",
     "bpf-noninterference",
     "contracts",
     "scripts",
+    "scripts-suites",
     "coverage",
     "coverage-report",
 ];
@@ -29874,6 +29933,60 @@ fn hosted_pipeline_names_every_unrun_privileged_lane() {
             .iter()
             .any(|script| !dependency_helpers.contains(&script.as_str()))
     );
+    // Setup helpers are not lanes: they print cache keys for the calling step
+    // and run in every job that restores a cache, inside and outside the
+    // checks job. Only their exact reviewed invocations are admitted; any
+    // other script outside the checks job still fails below until this list
+    // is taught about it first.
+    let setup_helpers = ["scripts/ci-cache-keys.py"];
+    let is_exact_setup_helper_call = |line: &str| {
+        let line = line.strip_prefix("- ").unwrap_or(line);
+        matches!(
+            line,
+            "run: python3 -I scripts/ci-cache-keys.py >>\"$GITHUB_OUTPUT\""
+                | "run: python3 -I scripts/ci-cache-keys.py --cc >>\"$GITHUB_OUTPUT\""
+        )
+    };
+    let named_keys = "run: python3 -I scripts/ci-cache-keys.py --cc >>\"$GITHUB_OUTPUT\"";
+    let unnamed_keys = format!("- {named_keys}");
+    assert!(is_exact_setup_helper_call(named_keys));
+    assert!(is_exact_setup_helper_call(&unnamed_keys));
+    assert!(!is_exact_setup_helper_call(
+        "run: python3 -I scripts/ci-cache-keys.py --bogus"
+    ));
+    // The suite-shard and nextest calls are reviewed exact invocations,
+    // admitted outside the checks job like the setup helpers: sharding
+    // moves those lanes out of the checks job, and these lines are the only
+    // way the new jobs name them. Each shard total N is its own matrix's N.
+    let suite_shards = scripts_suites_shard_count(&ci).unwrap();
+    let run_shards = tests_run_shard_count(&ci).unwrap();
+    let shard_inputs = (1..=suite_shards)
+        .map(|shard| format!("\"$RUNNER_TEMP/shards/shard-{shard}.json\""))
+        .collect::<Vec<_>>()
+        .join(" ");
+    let reviewed_calls = [
+        format!(
+            "run: python3 -I scripts/run-python-suites.py --shard ${{{{ matrix.shard }}}}/{suite_shards}"
+        ),
+        format!(
+            "python3 -I scripts/run-python-suites.py --list --shard \"$shard/{suite_shards}\""
+        ),
+        "python3 -I scripts/run-python-suites.py --list | grep '^RUN ' | sort > \"$RUNNER_TEMP/run-list.txt\""
+            .to_string(),
+        format!(
+            "run: python3 -I scripts/run-python-suites.py --merge-shards known-failing-results/python.json {shard_inputs}"
+        ),
+        "run: python3 -I scripts/check-known-failing.py --results known-failing-results/python.json"
+            .to_string(),
+        "run: python3 -I scripts/ci-nextest-partition.py archive --archive \"$RUNNER_TEMP/rest.tar.zst\""
+            .to_string(),
+        format!(
+            "run: python3 -I scripts/ci-nextest-partition.py ledger --archive \"$RUNNER_TEMP/rest.tar.zst\" --shards {run_shards}"
+        ),
+        format!(
+            "run: python3 -I scripts/ci-nextest-partition.py run --archive \"$RUNNER_TEMP/archive/rest.tar.zst\" --partition ${{{{ matrix.shard }}}}/{run_shards} --events \"$RUNNER_TEMP/nextest-events.jsonl\""
+        ),
+    ];
     let mut hosted_full: BTreeSet<&str> = BTreeSet::new();
     // Scoped to the checks job: the label says "runs in this job", so a step that
     // exists only in another job must not satisfy it. The full-run sweep below
@@ -29901,6 +30014,7 @@ fn hosted_pipeline_names_every_unrun_privileged_lane() {
                 "scripts/ci/run-private.sh",
                 "scripts/ci/system-scope-cells-step.sh",
                 "scripts/ci/validate-system-records-step.sh",
+                "scripts/ci-cache-keys.py",
             ],
         ),
         (
@@ -29911,6 +30025,7 @@ fn hosted_pipeline_names_every_unrun_privileged_lane() {
                 "scripts/ci/run-private.sh",
                 "scripts/ci/assemble-release-step.sh",
                 "scripts/ci/release-receipt-summary-step.sh",
+                "scripts/ci-cache-keys.py",
             ],
         ),
         (
@@ -29918,9 +30033,14 @@ fn hosted_pipeline_names_every_unrun_privileged_lane() {
             concat!(
                 "if: ${{ failure() && (needs.tests.result == 'failure' || ",
                 "needs.contracts.result == 'failure' || needs.scripts.result == 'failure' || ",
+                "needs.scripts-suites.result == 'failure' || needs.scripts-merge.result == 'failure' || ",
+                "needs.tests-run.result == 'failure' || ",
                 "needs.bpf-noninterference.result == 'failure') }}",
             ),
-            &["scripts/run-flake-quarantine.sh"],
+            &[
+                "scripts/run-flake-quarantine.sh",
+                "scripts/ci-cache-keys.py",
+            ],
         ),
     ];
     fn manual_job_reference_admitted(
@@ -30053,7 +30173,15 @@ fn hosted_pipeline_names_every_unrun_privileged_lane() {
             && scripts.iter().all(|script| {
                 dependency_helpers.contains(&script.as_str()) || script == partition_helper
             });
-        line.starts_with('#') || !names_lane(line) || dependency_only
+        let setup_only = !scripts.is_empty()
+            && scripts
+                .iter()
+                .all(|script| setup_helpers.contains(&script.as_str()))
+            && is_exact_setup_helper_call(line);
+        let reviewed_only = reviewed_calls
+            .iter()
+            .any(|call| call == line.strip_prefix("- ").unwrap_or(line));
+        line.starts_with('#') || !names_lane(line) || dependency_only || setup_only || reviewed_only
     };
     for rejected in [
         "python3 -I scripts/check-bpf-noninterference.py \\",
@@ -30096,6 +30224,17 @@ fn hosted_pipeline_names_every_unrun_privileged_lane() {
             assert!(
                 is_exact_dependency_helper_call(line),
                 "unreadable dependency preparation invocation {line:?}"
+            );
+            continue;
+        }
+        if !scripts.is_empty()
+            && scripts
+                .iter()
+                .all(|script| setup_helpers.contains(&script.as_str()))
+        {
+            assert!(
+                is_exact_setup_helper_call(line),
+                "unreadable setup helper invocation {line:?}"
             );
             continue;
         }
@@ -30582,24 +30721,52 @@ fn hosted_pipeline_retains_the_job_log() {
         "archive-log must hold exactly one permission, actions: read"
     );
     // The archive covers every check job, as the Actions API names them: the
-    // job id, except that each contracts shard is its own job, named by the
-    // shard. A shard added to the matrix without a log, or a check job added
-    // without one, fails here.
+    // job id, except that each contracts shard and each scripts-suites shard
+    // is its own job, named by the shard. A shard added to a matrix without
+    // a log, or a check job added without one, fails here.
     let shards = contracts_shard_count(&ci).unwrap();
-    for job in ["lint", "audit", "tests", "bpf-noninterference", "scripts"] {
+    let suite_shards = scripts_suites_shard_count(&ci).unwrap();
+    let run_shards = tests_run_shard_count(&ci).unwrap();
+    let configs = lint_configs(&ci).unwrap();
+    for job in [
+        "audit",
+        "tests",
+        "bpf-noninterference",
+        "scripts",
+        "scripts-merge",
+    ] {
         assert!(
             !job_block(&ci, job).contains("\n    name:"),
             "{job} must keep its job id as its name: archive-log finds its log by that name"
         );
     }
     assert!(
+        job_block(&ci, "lint").starts_with("    name: lint-${{ matrix.config }}\n"),
+        "each lint leg must be named lint-<config>: archive-log finds its log by that name"
+    );
+    assert!(
         job_block(&ci, "contracts").starts_with("    name: contracts-${{ matrix.shard }}\n"),
         "each contracts shard must be named contracts-<shard>: archive-log finds its log by that name"
+    );
+    assert!(
+        job_block(&ci, "scripts-suites")
+            .starts_with("    name: scripts-suites-${{ matrix.shard }}\n"),
+        "each scripts-suites shard must be named scripts-suites-<shard>: archive-log finds its log by that name"
+    );
+    assert!(
+        job_block(&ci, "tests-run").starts_with("    name: tests-run-${{ matrix.shard }}\n"),
+        "each tests-run shard must be named tests-run-<shard>: archive-log finds its log by that name"
     );
     let mut names = Vec::new();
     for job in CHECK_JOBS {
         if job == "contracts" {
             names.extend((1..=shards).map(|shard| format!("contracts-{shard}")));
+        } else if job == "scripts-suites" {
+            names.extend((1..=suite_shards).map(|shard| format!("scripts-suites-{shard}")));
+        } else if job == "tests-run" {
+            names.extend((1..=run_shards).map(|shard| format!("tests-run-{shard}")));
+        } else if job == "lint" {
+            names.extend(configs.iter().map(|config| format!("lint-{config}")));
         } else {
             names.push(job.to_string());
         }
@@ -30655,6 +30822,8 @@ fn hosted_pipeline_retains_the_job_log() {
     let quarantine_gate = concat!(
         "    if: ${{ failure() && (needs.tests.result == 'failure' || ",
         "needs.contracts.result == 'failure' || needs.scripts.result == 'failure' || ",
+        "needs.scripts-suites.result == 'failure' || needs.scripts-merge.result == 'failure' || ",
+        "needs.tests-run.result == 'failure' || ",
         "needs.bpf-noninterference.result == 'failure') }}\n",
     );
     assert!(
@@ -30689,17 +30858,22 @@ fn hosted_pipeline_partitions_the_workspace_test_gate() {
             "{job} must run every shard to completion (fail-fast: false)"
         );
     }
-    // Exactly the two shares of the gate, and the gate in no other form.
-    let rest = format!("{PARTITION_RUN}rest -- {WORKSPACE_TEST_GATE} --no-fail-fast");
+    // Exactly the pinned shares of the gate, and the gate in no other form.
+    // The tests job builds the rest archive through the nextest script
+    // (pinned in assert_hosted_offline_gates), never as a direct gate call.
+    // A --no-run warmup compiles without executing, so it is not a gate
+    // run either (the scripts-suites warmup is pinned exactly where the
+    // suite shards are).
     let shard = format!(
         "{PARTITION_RUN}\"contracts:${{{{ matrix.shard }}}}/{shards}\" -- {WORKSPACE_TEST_GATE}"
     );
     for job in CHECK_JOBS {
         let calls: Vec<&str> = step_calls(job_block(&ci, job))
-            .filter(|call| call.contains(" test --locked --offline --workspace"))
+            .filter(|call| {
+                call.contains(" test --locked --offline --workspace") && !call.contains("--no-run")
+            })
             .collect();
         let expected: Vec<&str> = match job {
-            "tests" => vec![rest.as_str()],
             "contracts" => vec![shard.as_str()],
             _ => vec![],
         };
@@ -30709,19 +30883,26 @@ fn hosted_pipeline_partitions_the_workspace_test_gate() {
         );
     }
     // Coverage runs a complete partition of the same gate, each share under
-    // llvm-cov --no-report: rest plus contracts shards 1..=M of one M.
+    // llvm-cov --no-report: rest shards 1..=R of one R plus contracts shards
+    // 1..=M of one M.
     let coverage_partitions = matrix_axis(coverage, "partition").unwrap();
-    let coverage_shards = coverage_partitions.len().saturating_sub(1);
+    let rest_shards = coverage_partitions
+        .iter()
+        .filter(|partition| partition.starts_with("rest:"))
+        .count();
+    let coverage_shards = coverage_partitions.len().saturating_sub(rest_shards);
     assert!(
-        coverage_shards >= 2,
+        rest_shards >= 2 && coverage_shards >= 2,
         "a one-shard coverage split is not a split"
     );
-    let mut partitions = vec!["rest".to_string()];
+    let mut partitions: Vec<String> = (1..=rest_shards)
+        .map(|shard| format!("rest:{shard}/{rest_shards}"))
+        .collect();
     partitions
         .extend((1..=coverage_shards).map(|shard| format!("contracts:{shard}/{coverage_shards}")));
     assert_eq!(
         coverage_partitions, partitions,
-        "the coverage matrix must be exactly rest plus contracts:1..=M/M"
+        "the coverage matrix must be exactly rest:1..=R/R plus contracts:1..=M/M"
     );
     for (block, call) in [
         (
@@ -30737,7 +30918,7 @@ fn hosted_pipeline_partitions_the_workspace_test_gate() {
         (
             report,
             format!(
-                "python3 -I scripts/ci-test-partition.py coverage-unpack --contracts-shards {coverage_shards} --target-dir target/llvm-cov-target \"$RUNNER_TEMP/coverage\""
+                "python3 -I scripts/ci-test-partition.py coverage-unpack --contracts-shards {coverage_shards} --rest-shards {rest_shards} --target-dir target/llvm-cov-target \"$RUNNER_TEMP/coverage\""
             ),
         ),
         (
@@ -30771,6 +30952,258 @@ fn hosted_pipeline_partitions_the_workspace_test_gate() {
     // The helper partitions the target the gate is split on.
     let helper = read("scripts/ci-test-partition.py");
     assert!(helper.contains("\nSHARDED_TARGET = \"artifact_contracts\"\n"));
+}
+
+/// The Python suites run sharded: the scripts-suites matrix names every
+/// shard 1..=N, each leg runs its shard with its own typed document and
+/// uploads it, and scripts-merge proves the shard lists cover the RUN
+/// registry, merges exactly those N documents and judges once. The shard
+/// total N appears in four places (matrix axis, shard step, merge
+/// list-check loop and merge inputs); they must agree, so a narrowed shard
+/// set cannot pass.
+#[test]
+fn hosted_suite_shards_cover_the_registry() {
+    let ci = read(".github/workflows/ci.yml");
+    let suites = job_block(&ci, "scripts-suites");
+    let merge = job_block(&ci, "scripts-merge");
+    let shards = scripts_suites_shard_count(&ci).unwrap();
+    assert!(shards >= 2, "a one-shard suite split is not a split");
+    assert!(
+        suites.contains("    strategy:\n      fail-fast: false\n      matrix:\n"),
+        "scripts-suites must run every shard to completion (fail-fast: false)"
+    );
+    let step =
+        format!("python3 -I scripts/run-python-suites.py --shard ${{{{ matrix.shard }}}}/{shards}");
+    assert!(
+        step_calls(suites).any(|call| call == step),
+        "scripts-suites lacks its shard step {step:?}"
+    );
+    for marker in [
+        "P11SCOPE_KNOWN_FAILING_RESULTS: ${{ github.workspace }}/known-failing-results/shard-${{ matrix.shard }}.json\n",
+        "P11SCOPE_KNOWN_FAILING_HOST: github\n",
+        "name: python-suites-shard-${{ matrix.shard }}\n",
+        "path: known-failing-results/shard-${{ matrix.shard }}.json\n",
+        "if-no-files-found: error\n",
+    ] {
+        assert!(suites.contains(marker), "scripts-suites lacks {marker:?}");
+    }
+    assert!(
+        merge.starts_with("    needs: [dedupe, scripts-suites]\n"),
+        "scripts-merge must wait for every suite shard"
+    );
+    for marker in [
+        "pattern: python-suites-shard-*\n",
+        "merge-multiple: true\n",
+        "python3 -I scripts/check-known-failing.py --results known-failing-results/python.json",
+    ] {
+        assert!(merge.contains(marker), "scripts-merge lacks {marker:?}");
+    }
+    let range = (1..=shards)
+        .map(|shard| shard.to_string())
+        .collect::<Vec<_>>()
+        .join(" ");
+    assert!(
+        merge.contains(&format!("for shard in {range}; do\n")),
+        "the merge list-check must enumerate every shard 1..={shards}"
+    );
+    assert!(
+        merge.contains(&format!(
+            "python3 -I scripts/run-python-suites.py --list --shard \"$shard/{shards}\"\n"
+        )),
+        "the merge list-check must list every shard of {shards}"
+    );
+    let inputs = (1..=shards)
+        .map(|shard| format!("\"$RUNNER_TEMP/shards/shard-{shard}.json\""))
+        .collect::<Vec<_>>()
+        .join(" ");
+    assert!(
+        merge.contains(&format!(
+            "run: python3 -I scripts/run-python-suites.py --merge-shards known-failing-results/python.json {inputs}\n"
+        )),
+        "the merge must join exactly the {shards} shard documents"
+    );
+    // The shard warmup compiles without executing (--no-run), so probe
+    // suites never pay a cold build inside their fail-fast timeouts.
+    assert!(
+        step_calls(suites).any(|call| {
+            call == "cargo +\"$(cat .release-rust-version)\" test --locked --offline --workspace --all-targets --no-run"
+        }),
+        "scripts-suites lacks its warmup build"
+    );
+}
+
+/// The rest gate runs build-once, sliced: the tests job archives (pinned in
+/// assert_hosted_offline_gates) and uploads the archive, and each tests-run
+/// leg downloads it and runs exactly its slice, proving it executed the
+/// listed set. The slice total N is the matrix's own N in the run step.
+/// Nothing compiles in the run legs, so they hold no target cache and run
+/// no dependency fetch; adding either needs this pin taught first.
+#[test]
+fn hosted_nextest_slices_cover_rest() {
+    let ci = read(".github/workflows/ci.yml");
+    let build = job_block(&ci, "tests");
+    let run = job_block(&ci, "tests-run");
+    let shards = tests_run_shard_count(&ci).unwrap();
+    assert!(shards >= 2, "a one-shard nextest split is not a split");
+    assert!(
+        run.contains("    strategy:\n      fail-fast: false\n      matrix:\n"),
+        "tests-run must run every shard to completion (fail-fast: false)"
+    );
+    assert!(
+        run.starts_with("    name: tests-run-${{ matrix.shard }}\n    needs: [dedupe, tests]\n"),
+        "tests-run must wait for the archive its slices execute"
+    );
+    let step = format!(
+        "python3 -I scripts/ci-nextest-partition.py run --archive \"$RUNNER_TEMP/archive/rest.tar.zst\" --partition ${{{{ matrix.shard }}}}/{shards} --events \"$RUNNER_TEMP/nextest-events.jsonl\""
+    );
+    assert!(
+        step_calls(run).any(|call| call == step),
+        "tests-run lacks its slice step {step:?}"
+    );
+    for marker in [
+        "name: rest-tests-archive\n",
+        "path: ${{ runner.temp }}/archive\n",
+        "name: nextest-events-${{ matrix.shard }}\n",
+        "path: ${{ runner.temp }}/nextest-events.jsonl\n",
+        "if-no-files-found: error\n",
+    ] {
+        assert!(run.contains(marker), "tests-run lacks {marker:?}");
+    }
+    for marker in [
+        "name: rest-tests-archive\n",
+        "path: ${{ runner.temp }}/rest.tar.zst\n",
+        "if-no-files-found: error\n",
+        "compression-level: 0\n",
+    ] {
+        assert!(
+            build.contains(marker),
+            "tests lacks its archive upload {marker:?}"
+        );
+    }
+    assert!(
+        build.contains("      - id: cargo-nextest\n")
+            && run.contains("      - id: cargo-nextest\n"),
+        "both nextest jobs must cache the nextest binary"
+    );
+    for banned in ["target/debug", "prepare-dependencies.py", "cargo fetch"] {
+        assert!(
+            !run.contains(banned),
+            "tests-run compiles nothing, so it must not name {banned:?}"
+        );
+    }
+}
+
+/// The lint matrix runs one leg per gate configuration: every axis value
+/// must select at least one gate step (no setup-only leg passes vacuously),
+/// no selector may name a value outside the axis (no orphaned step), and
+/// every gate step must keep its exact command glued to its selector (no
+/// transcription narrowing the pushed gate).
+#[test]
+fn hosted_lint_legs_cover_every_config() {
+    let ci = read(".github/workflows/ci.yml");
+    let lint = job_block(&ci, "lint");
+    let configs = lint_configs(&ci).unwrap();
+    assert!(
+        lint.contains("    strategy:\n      fail-fast: false\n      matrix:\n"),
+        "lint must run every leg to completion (fail-fast: false)"
+    );
+    let mut selected = Vec::new();
+    for line in lint.lines().map(str::trim) {
+        if line.starts_with('#') {
+            continue;
+        }
+        if let Some(config) = line
+            .strip_prefix("if: matrix.config == '")
+            .and_then(|rest| rest.strip_suffix('\''))
+        {
+            selected.push(config.to_string());
+        }
+    }
+    for config in &configs {
+        assert!(
+            selected.contains(config),
+            "lint config {config} selects no gate step: its leg would pass vacuously"
+        );
+    }
+    for config in &selected {
+        assert!(
+            configs.contains(config),
+            "lint selects {config}, outside the matrix axis"
+        );
+    }
+    let cargo = "cargo +\"$(cat .release-rust-version)\"";
+    for (gate, config) in [
+        (
+            "check --locked --offline --workspace --all-targets",
+            "check",
+        ),
+        (
+            "clippy --locked --offline --workspace --all-targets -- -D warnings",
+            "clippy",
+        ),
+        (
+            "clippy --locked --offline -p p11scope --all-targets --features wide-detailed-2112 -- -D warnings",
+            "clippy-wide",
+        ),
+        (
+            "check --locked --offline --workspace --all-targets --target x86_64-unknown-linux-musl",
+            "check-musl",
+        ),
+        (
+            "clippy --locked --offline --workspace --all-targets --target x86_64-unknown-linux-musl -- -D warnings",
+            "clippy-musl",
+        ),
+        (
+            "check --locked --offline --workspace --all-targets --no-default-features --features stub-object-attributes",
+            "check-p0",
+        ),
+        (
+            "check --locked --offline --workspace --all-targets --no-default-features --features stub-object-attributes --target x86_64-unknown-linux-musl",
+            "check-p0-musl",
+        ),
+        ("pipx install ruff==0.16.8", "shell"),
+        ("ruff check scripts/ tests/python/", "shell"),
+    ] {
+        // pipx and ruff run without the cargo prefix.
+        let command = if gate.starts_with("pipx") || gate.starts_with("ruff") {
+            gate.to_string()
+        } else {
+            format!("{cargo} {gate}")
+        };
+        let pair = format!("      - run: {command}\n        if: matrix.config == '{config}'\n");
+        assert!(
+            lint.contains(&pair),
+            "lint leg {config} lacks its exact {gate} step"
+        );
+    }
+    // Block steps select after their last line; the pair keeps the exact
+    // command glued to its selector.
+    for (last, config) in [
+        (
+            r#"if grep -q '^memory allocation of .* bytes failed$' "$RUNNER_TEMP/fmt-check.log"; then exit 1; fi"#,
+            "fmt",
+        ),
+        (
+            r#"grep -q "^test result: ok. 1 passed" "$RUNNER_TEMP/diagnostic-inventory.log""#,
+            "pins",
+        ),
+        (
+            r#"grep -q "^test result: ok. 1 passed" "$RUNNER_TEMP/exec-ticket-p0.log""#,
+            "pins",
+        ),
+        (
+            r#"grep -q "^test result: ok. 4 passed" "$RUNNER_TEMP/p0-shape.log""#,
+            "pins",
+        ),
+        (r#"exit "$feature_regression_status""#, "regressions"),
+        ("done", "shell"),
+    ] {
+        let pair = format!("          {last}\n        if: matrix.config == '{config}'\n");
+        assert!(
+            lint.contains(&pair),
+            "lint leg {config} lacks its exact step ending in {last:?}"
+        );
+    }
 }
 
 /// Every `actions/cache` step (including its `restore`/`save` halves) of a
@@ -30851,6 +31284,7 @@ fn hosted_caches_hold_only_tool_binaries_and_build_products() {
         ("cargo-llvm-cov", "CI_TOOL_LLVM_COV"),
         ("cargo-audit", "CI_TOOL_AUDIT"),
         ("cargo-deny", "CI_TOOL_DENY"),
+        ("cargo-nextest", "CI_TOOL_NEXTEST"),
     ];
     let build_products = [
         "target/debug/.fingerprint",
@@ -30976,6 +31410,12 @@ fn hosted_pipeline_runs_one_full_matrix_per_commit() {
             assert!(block.starts_with(&format!(
                 "    name: contracts-${{{{ matrix.shard }}}}\n{gate}"
             )));
+        } else if job == "scripts-suites" {
+            assert!(block.starts_with(&format!(
+                "    name: scripts-suites-${{{{ matrix.shard }}}}\n{gate}"
+            )));
+        } else if job == "lint" {
+            assert!(block.starts_with(&format!("    name: lint-${{{{ matrix.config }}}}\n{gate}")));
         } else if job == "bpf-noninterference" {
             assert_hosted_bpf_noninterference(&ci).unwrap();
         } else {
@@ -31001,8 +31441,9 @@ fn hosted_pipeline_runs_one_full_matrix_per_commit() {
         // Only earlier push or dispatch runs of this workflow on this commit.
         "/runs?head_sha=$GITHUB_SHA&per_page=100",
         "select(.id < $GITHUB_RUN_ID and (.event == \\\"push\\\" or .event == \\\"workflow_dispatch\\\"))",
-        // A covering run ran the matrix itself.
-        "select((.name == \"lint\" or .name == \"coverage-report\" or .name == \"bpf-noninterference\") and .conclusion == \"success\")",
+        // A covering run ran the matrix itself. The lint legs share no one
+        // name, so the whole scripts job is the checks-phase sentinel.
+        "select((.name == \"scripts\" or .name == \"coverage-report\" or .name == \"bpf-noninterference\") and .conclusion == \"success\")",
         "unique_by(.name) | length",
         "if [ \"$ran\" = 3 ]; then",
         // An unfinished earlier run is waited for, never trusted.
@@ -35803,11 +36244,21 @@ fn architecture_guards_run_in_ci() {
         "the rest partition no longer enumerates every --test target"
     );
     let ci = read(".github/workflows/ci.yml");
-    let expected = format!("{PARTITION_RUN}rest -- {WORKSPACE_TEST_GATE} --no-fail-fast");
-    assert!(
-        step_calls(job_block(&ci, "tests")).any(|call| call == expected),
-        "the tests job no longer runs the rest partition as `{expected}`"
-    );
+    // The tests job builds the rest archive through the nextest script and
+    // proves it with the ledger; the tests-run shards execute it.
+    let run_shards = tests_run_shard_count(&ci).unwrap();
+    for expected in [
+        "python3 -I scripts/ci-nextest-partition.py archive --archive \"$RUNNER_TEMP/rest.tar.zst\""
+            .to_string(),
+        format!(
+            "python3 -I scripts/ci-nextest-partition.py ledger --archive \"$RUNNER_TEMP/rest.tar.zst\" --shards {run_shards}"
+        ),
+    ] {
+        assert!(
+            step_calls(job_block(&ci, "tests")).any(|call| call == expected),
+            "the tests job no longer builds the rest partition as `{expected}`"
+        );
+    }
 }
 
 /// Keymeta Task 2 off-mode identity + routing contract (spec §8.5,

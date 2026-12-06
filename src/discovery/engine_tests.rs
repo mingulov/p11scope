@@ -114698,7 +114698,8 @@ fn churn_mem_failure_on_a_live_group_still_latches_gone() {
     );
     // A retirement without an exit proof keeps the latch.
     let mut decided = std::mem::take(budget.exit_rescans_mut());
-    decided.settle_retired(ProcessViewId(9192), pid, false);
+    let start_time = decided.records()[0].start_time;
+    decided.settle_retired(ProcessViewId(9192), pid, start_time, false);
     assert!(decided.latches(), "an unproven retirement keeps the latch");
     assert_eq!(
         teardown_wait_span_count(&stage),
@@ -125819,7 +125820,7 @@ fn exit_rescan_records_count_name_and_latch_at_the_engine_seam() {
     engine
         .budget
         .exit_rescans_mut()
-        .settle_retired(ProcessViewId(4), 703, true);
+        .settle_retired(ProcessViewId(4), 703, Some(7), true);
     assert_eq!(engine.capture_facts().discovery.scan_unavailable, None);
     engine.settle_exit_rescans(vec![exit_rescan_tally(703, 300, Some(0))]);
     assert_eq!(
@@ -126331,10 +126332,12 @@ fn a_live_scan_samples_the_executable_for_its_exit_record() {
     let records = engine.budget.exit_rescans().records();
     assert_eq!(records.len(), 1, "a live group's failure is held pending");
     assert_eq!(records[0].executable, Some(Some(expected.clone())));
-    engine
-        .budget
-        .exit_rescans_mut()
-        .settle_retired(ProcessViewId(9501), pid, true);
+    engine.budget.exit_rescans_mut().settle_retired(
+        ProcessViewId(9501),
+        pid,
+        view.start_time(),
+        true,
+    );
     engine.settle_exit_rescans(vec![exit_rescan_tally(pid, u64::MAX / 2, Some(2))]);
     let evidence = engine.exit_rescan_evidence();
     assert_eq!(
@@ -126525,7 +126528,7 @@ fn capture_end_proves_a_held_view_through_its_pin() {
         live.id(),
         live.pid(),
         live.admitted_ns(),
-        live.start_time().map(|start| start.wrapping_add(1)),
+        live.start_time(),
         false,
         Some(Vec::new()),
     ));
@@ -126534,42 +126537,51 @@ fn capture_end_proves_a_held_view_through_its_pin() {
     assert_eq!(
         held.budget.exit_rescans().records()[0].proof,
         ExitProof::Unproven,
-        "the held pin, not the start-time fallback, decides"
+        "a held live view stays unproven"
     );
     drop(live_child);
 }
 
-/// The record's listing: the scan's own when complete; the first read
-/// only behind the generation-cut gate (a budget-stopped bracket beside
-/// the cut keeps it unknown); never a stash the gate refuses.
+/// Every removal path releases the view id, and a released or reused id
+/// never lends its new holder's proof: an exploratory eviction (not the
+/// discovery removal) marks the record released, and a live stranger
+/// later admitted under the same id leaves the decision to the record's
+/// own pid and start time (exited: proven). Without the release, the
+/// stranger's live pin would decide it unproven.
 #[test]
-fn exit_rescan_listing_lends_the_first_read_only_through_the_gate() {
-    let outcome = |reasons: &[&str]| ScanOutcome::Unavailable {
-        reason: "gone",
-        modules: Vec::new(),
-        skipped: reasons
-            .iter()
-            .map(|reason| Skipped {
-                subject: "capture discovery".into(),
-                reason: (*reason).into(),
-            })
-            .collect(),
-    };
-    let first = Some(vec![exit_rescan_provider_key(42)]);
-    let cut = "memory scan refused: process generation changed during acquisition: gone";
+fn a_released_view_id_never_decides_another_process_record() {
+    use crate::discovery::exit_rescan::{ExitProof, ExitRescan};
+    let mut child = ParkedSleep::spawn_parked(std::process::Command::new("sleep").arg("600"));
+    let id = ProcessViewId(9803);
+    let view = ProcessView::open(id, child.pid()).unwrap();
+    let mut engine = Engine::empty();
+    engine.budget.exit_rescans_mut().hold(ExitRescan::new(
+        view.id(),
+        view.pid(),
+        view.admitted_ns(),
+        view.start_time(),
+        false,
+        Some(Vec::new()),
+    ));
+    engine.views.push(view);
+    engine.evict_exploratory_views(&BTreeSet::from([id]));
+    assert!(engine.views.is_empty());
+    assert!(engine.budget.exit_rescans().records()[0].view_released);
+    child.inner_mut().kill().unwrap();
+    child.inner_mut().wait().unwrap();
+    drop(child);
+    // A live stranger takes the same id with the same start time field
+    // shape; only an id match would let its pin decide.
+    let stranger = ParkedSleep::spawn_parked(std::process::Command::new("sleep").arg("600"));
+    engine
+        .views
+        .push(ProcessView::open(id, stranger.pid()).unwrap());
+    engine.finalize_exit_rescans(Vec::new());
     assert_eq!(
-        exit_rescan_listing(&outcome(&[]), first.clone()),
-        Some(Vec::new())
+        engine.budget.exit_rescans().records()[0].proof,
+        ExitProof::Proven
     );
-    assert_eq!(exit_rescan_listing(&outcome(&[cut]), first.clone()), first);
-    assert_eq!(
-        exit_rescan_listing(
-            &outcome(&[cut, crate::discovery::scan::COLLECTION_STOP_REASON]),
-            first.clone()
-        ),
-        None
-    );
-    assert_eq!(exit_rescan_listing(&outcome(&[cut]), None), None);
+    drop(stranger);
 }
 
 /// Capture end, dropped view: an unreaped zombie leader of the retained

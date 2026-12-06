@@ -9012,7 +9012,7 @@ fn scan_and_pin_with_proof(
                 view.admitted_ns(),
                 view.start_time(),
                 proven,
-                exit_rescan_listing(&outcome, first_read),
+                first_read,
             )
             .with_scan_ns(scan_start)
             .with_executable(view.sampled_exe()),
@@ -11483,19 +11483,6 @@ fn uncorroborated_count(
         })
         .count();
     (uncorroborated + identity_mismatches + manifest_fallbacks) as u64
-}
-
-/// The provider listing an exit-rescan record is judged by: the scan's
-/// complete listing, else its first successful maps read when the only
-/// gap is the closing generation check (the record's own exit fails it;
-/// a record never proven exited is never silent, whatever its listing).
-fn exit_rescan_listing(
-    outcome: &ScanOutcome,
-    first_read: Option<Vec<ObjectKey>>,
-) -> Option<Vec<ObjectKey>> {
-    outcome
-        .listed_provider_files()
-        .or_else(|| first_read.filter(|_| outcome.listing_cut_only_by_generation_change()))
 }
 
 /// Whether the plan attaches `key`'s provider file: a module of that file
@@ -17605,9 +17592,12 @@ impl Engine {
     /// the scope alive (the latch stays).
     fn settle_exit_rescan_at_removal(&mut self, owner: &ProcessView) {
         let proven = process::whole_group_proven_exited(owner);
-        self.budget
-            .exit_rescans_mut()
-            .settle_retired(owner.id(), owner.pid(), proven);
+        self.budget.exit_rescans_mut().settle_retired(
+            owner.id(),
+            owner.pid(),
+            owner.start_time(),
+            proven,
+        );
     }
 
     /// Capture end: one bounded final exit proof for every record still
@@ -17618,7 +17608,14 @@ impl Engine {
     pub(crate) fn finalize_exit_rescans(&mut self, tallies: Vec<crate::history::ExitCallTally>) {
         let views = &self.views;
         self.budget.exit_rescans_mut().settle_unretired(|record| {
-            match views.iter().find(|view| view.id() == record.view) {
+            // The record's own view only: an unreleased id of the same
+            // pid and start time (a released id may name another process).
+            match views.iter().find(|view| {
+                !record.view_released
+                    && view.id() == record.view
+                    && view.pid() == record.pid
+                    && view.start_time() == record.start_time
+            }) {
                 Some(view) => process::whole_group_proven_exited(view),
                 None => record.start_time.is_some_and(|start_time| {
                     process::pid_generation_ended(record.pid, start_time)
@@ -18912,6 +18909,9 @@ impl Engine {
         // never returns to the free list (no reuse after Q; the Engine ends
         // with its Session). Ordinary behavior is otherwise unchanged (§1.5).
         self.trace_provider_views.remove(&id);
+        // Every removal path releases here: a pending exit-rescan record
+        // of the view is decided by its pid and start time from now on.
+        self.budget.exit_rescans_mut().release_view(id);
         // A removal path that did not retire the view's manifest getter
         // owner hands it to the next Session pass for detach; the id never
         // carries it to a later view.

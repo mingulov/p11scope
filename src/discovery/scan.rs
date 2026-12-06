@@ -4134,46 +4134,6 @@ impl ScanOutcome {
         })
     }
 
-    /// The provider files this scan listed from the target's maps, or
-    /// `None` when that listing may be partial (the initial maps read or
-    /// the generation proof refused it, or a work stop truncated the scan).
-    pub(crate) fn listed_provider_files(&self) -> Option<Vec<ObjectKey>> {
-        let skipped = match self {
-            Self::Scanned { skipped, .. } | Self::Unavailable { skipped, .. } => skipped,
-        };
-        let partial = skipped.iter().any(|skip| {
-            skip.reason.starts_with(INITIAL_MAPS_UNAVAILABLE_REASON)
-                || skip.reason.starts_with(SCAN_GENERATION_CHANGED_REASON)
-                || names_capture_budget_stop(&skip.reason)
-        });
-        if partial {
-            return None;
-        }
-        let mut keys: Vec<ObjectKey> = Vec::new();
-        for module in self.modules() {
-            if !keys.contains(&module.key) {
-                keys.push(module.key);
-            }
-        }
-        Some(keys)
-    }
-
-    /// Whether the listing's only gap is the closing generation check:
-    /// the initial maps read succeeded and no work stop cut the scan, but
-    /// the generation changed before the bracket closed (for an exiting
-    /// process, its own exit). The first read's listing is then complete
-    /// up to that read.
-    pub(crate) fn listing_cut_only_by_generation_change(&self) -> bool {
-        let skipped = self.skipped();
-        skipped
-            .iter()
-            .any(|skip| skip.reason.starts_with(SCAN_GENERATION_CHANGED_REASON))
-            && !skipped.iter().any(|skip| {
-                skip.reason.starts_with(INITIAL_MAPS_UNAVAILABLE_REASON)
-                    || names_capture_budget_stop(&skip.reason)
-            })
-    }
-
     pub fn modules(&self) -> &[ScannedModule] {
         match self {
             Self::Scanned { modules, .. } | Self::Unavailable { modules, .. } => modules,
@@ -10498,6 +10458,9 @@ fn scan_view_examined_mode(
     let consult_same_mount_ns = preopen_same_mount_ns(view);
     let _ = budget.spend(1);
     let consult_same_root = preopen_same_root(view);
+    // A provider object the first read could not open, identify, guard
+    // or read: its listing below is then incomplete.
+    let mut first_read_lost = false;
     for (key, group) in ordered {
         if budget.scan_stopped() {
             break;
@@ -10615,6 +10578,7 @@ fn scan_view_examined_mode(
                         subject: subject.clone(),
                         reason,
                     });
+                    first_read_lost = true;
                     continue;
                 }
                 Err(MapFilesRefusal::Unproven(_)) => {}
@@ -10631,6 +10595,9 @@ fn scan_view_examined_mode(
                         if reason == "deleted mapping"
                             && group.iter().any(|entry| entry.permissions[2] == b'x') =>
                     {
+                        // A running copy that may be a provider: the
+                        // first read cannot list it.
+                        first_read_lost = true;
                         REPLACED_PROVIDER_REASON.into()
                     }
                     Some((MappedPath::Unusable { reason }, _)) => reason,
@@ -10719,6 +10686,7 @@ fn scan_view_examined_mode(
                                         reason: failure.reason,
                                     }),
                                 }
+                                first_read_lost = true;
                             }
                             continue;
                         }
@@ -10732,6 +10700,7 @@ fn scan_view_examined_mode(
             if let Err(reason) = opened_file_identity_guard(view, &file, key, &mut mounts, budget) {
                 if !narrowed_out {
                     skipped.push(Skipped { subject, reason });
+                    first_read_lost = true;
                 }
                 continue;
             }
@@ -10751,6 +10720,7 @@ fn scan_view_examined_mode(
             Err(reason) => {
                 if !narrowed_out {
                     skipped.push(Skipped { subject, reason });
+                    first_read_lost = true;
                 }
                 continue;
             }
@@ -10766,6 +10736,7 @@ fn scan_view_examined_mode(
                 reason: refusal
                     .unwrap_or_else(|| "no --module hint could be attributed here".into()),
             });
+            first_read_lost = true;
             continue;
         }
         // Evaluated for narrowed-out mappings too (F5), which then skip
@@ -10794,6 +10765,7 @@ fn scan_view_examined_mode(
             Ok(facts) => facts,
             Err(reason) => {
                 skipped.push(Skipped { subject, reason });
+                first_read_lost = true;
                 continue;
             }
         };
@@ -10867,6 +10839,7 @@ fn scan_view_examined_mode(
                 Err(reason) => {
                     if !(budget.has_collection_work() && witness_unavailable_refusal(&reason)) {
                         skipped.push(Skipped { subject, reason });
+                        first_read_lost = true;
                         continue;
                     }
                     witness_unproven = true;
@@ -10888,6 +10861,7 @@ fn scan_view_examined_mode(
                         Ok(lower_key) => lower_key,
                         Err(reason) => {
                             skipped.push(Skipped { subject, reason });
+                            first_read_lost = true;
                             continue;
                         }
                     };
@@ -10896,6 +10870,7 @@ fn scan_view_examined_mode(
                             Ok(lower_facts) => lower_facts,
                             Err(reason) => {
                                 skipped.push(Skipped { subject, reason });
+                                first_read_lost = true;
                                 continue;
                             }
                         };
@@ -10939,6 +10914,7 @@ fn scan_view_examined_mode(
                                 "no --module hint could be attributed here".into()
                             }),
                         });
+                        first_read_lost = true;
                         continue;
                     }
                     match evaluate_excludes(
@@ -11938,11 +11914,16 @@ fn scan_view_examined_mode(
     // ran (the bracket starved first).
     // A mem open that failed as an exit keeps this first read's provider
     // listing for the engine's exit-rescan record: the same exit usually
-    // fails the closing bracket below, which clears the modules.
+    // fails the closing bracket below, which clears the modules. The
+    // listing is complete only when no provider object was lost and no
+    // work stop cut the read; otherwise the stash says unknown. Modules
+    // a later bracket drops (or clears) stay listed: they were mapped.
     if unavailable == Some("gone") {
-        budget
-            .exit_rescans_mut()
-            .stash_first_read(pid, modules.iter().map(|module| module.key).collect());
+        let complete = !first_read_lost && !budget.scan_stopped();
+        budget.exit_rescans_mut().stash_first_read(
+            pid,
+            complete.then(|| modules.iter().map(|module| module.key).collect()),
+        );
     }
     let mut bracket_verdicts: Vec<Option<bool>> = vec![None; modules.len()];
     let validation = (|| {
@@ -15172,6 +15153,171 @@ mod tests {
                 outcome.skipped()
             );
         }
+    }
+
+    /// The exit shape for the exit-rescan listing stash: the mem open
+    /// fails as an exit; the closing bracket's maps re-read (`None`
+    /// refuses) and generation check are scripted.
+    struct ExitListingFixture {
+        first: Vec<u8>,
+        again: Option<Vec<u8>>,
+        generation: Result<(), String>,
+        reads: usize,
+    }
+    impl ScanIo for ExitListingFixture {
+        type Memory = File;
+        fn open_maps(
+            &mut self,
+            _: &ProcessView,
+            _: &mut CaptureWorkBudget,
+        ) -> std::io::Result<Box<dyn Read>> {
+            self.reads += 1;
+            let maps = if self.reads == 1 {
+                Some(self.first.clone())
+            } else {
+                self.again.clone()
+            };
+            maps.map(|maps| Box::new(std::io::Cursor::new(maps)) as Box<dyn Read>)
+                .ok_or_else(|| std::io::Error::other("maps re-read refused"))
+        }
+        fn open_mem(
+            &mut self,
+            _: &ProcessView,
+            _: &mut CaptureWorkBudget,
+        ) -> std::io::Result<File> {
+            Err(std::io::Error::other(
+                "opening retained proc member: No such file or directory (os error 2)",
+            ))
+        }
+        fn final_generation(
+            &mut self,
+            _: &ProcessView,
+            _: &mut CaptureWorkBudget,
+        ) -> Result<(), String> {
+            self.generation.clone()
+        }
+    }
+
+    /// Scans this process's view under `fixture` with `hints`, returning
+    /// the outcome and the stashed first-read listing.
+    fn exit_listing_scan(
+        mut fixture: ExitListingFixture,
+        hints: &[PathBuf],
+    ) -> (ScanOutcome, Option<Vec<ObjectKey>>) {
+        let pid = std::process::id();
+        let view = ProcessView::open(ProcessViewId(185), pid).expect("own view opens");
+        let mut budget = CaptureWorkBudget::default();
+        let outcome = scan_process_view_with_io(
+            &ScanRequest {
+                pid,
+                hints,
+                hooks: &HookRegistry::builtin(),
+            },
+            &view,
+            &mut budget,
+            &mut fixture,
+        )
+        .expect("the exit shape scans");
+        assert_eq!(outcome.unavailable_reason(), Some("gone"));
+        let listing = budget.exit_rescans_mut().take_first_read(pid);
+        (outcome, listing)
+    }
+
+    /// The exit-rescan listing is the first read's, decided by the scan
+    /// itself: a closing bracket that fails only its maps re-read, or
+    /// that proves a module changed, clears or drops the module but the
+    /// mapped provider stays listed; a provider object the first read
+    /// could not open makes the listing unknown, never a shorter one.
+    #[test]
+    fn the_exit_listing_is_the_first_reads_and_unknown_when_it_lost_an_object() {
+        let own = std::fs::read_to_string("/proc/self/maps").unwrap();
+        let so = own
+            .lines()
+            .filter(|line| {
+                line.split_whitespace()
+                    .nth(1)
+                    .is_some_and(|p| p.contains('x'))
+            })
+            .filter_map(|line| line.split_whitespace().nth(5))
+            .find(|path| path.starts_with('/') && path.contains(".so"))
+            .expect("this test binary maps a shared library")
+            .to_string();
+        let lines: String = own
+            .lines()
+            .filter(|line| line.split_whitespace().nth(5) == Some(so.as_str()))
+            .map(|line| format!("{line}\n"))
+            .collect();
+        let hints = vec![PathBuf::from(&so)];
+        let fixture = |again: Option<Vec<u8>>, generation: Result<(), String>| ExitListingFixture {
+            first: lines.clone().into_bytes(),
+            again,
+            generation,
+            reads: 0,
+        };
+        // Healthy bracket: the module stays and is the listing.
+        let (outcome, listing) =
+            exit_listing_scan(fixture(Some(lines.clone().into_bytes()), Ok(())), &hints);
+        let keys: Vec<ObjectKey> = outcome.modules().iter().map(|module| module.key).collect();
+        assert_eq!(keys.len(), 1, "{:?}", outcome.skipped());
+        assert_eq!(listing, Some(keys.clone()));
+        // Final maps re-read refused alone: the bracket clears the module.
+        let (outcome, listing) = exit_listing_scan(fixture(None, Ok(())), &hints);
+        assert!(outcome.modules().is_empty());
+        assert!(
+            outcome
+                .skipped()
+                .iter()
+                .any(|skip| skip.reason.starts_with(FINAL_MAPS_UNAVAILABLE_REASON)),
+            "{:?}",
+            outcome.skipped()
+        );
+        assert_eq!(
+            listing,
+            Some(keys.clone()),
+            "final-maps-only keeps it listed"
+        );
+        // The re-read proves the mapping changed: the module drops.
+        let moved: String = lines
+            .lines()
+            .map(|line| {
+                let mut fields: Vec<&str> = line.split_whitespace().collect();
+                fields[0] = "10000-11000";
+                format!("{}\n", fields.join(" "))
+            })
+            .take(1)
+            .collect();
+        let (outcome, listing) =
+            exit_listing_scan(fixture(Some(moved.into_bytes()), Ok(())), &hints);
+        assert!(outcome.modules().is_empty());
+        assert!(
+            outcome
+                .skipped()
+                .iter()
+                .any(|skip| skip.reason == MAPPING_CHANGED_REASON),
+            "{:?}",
+            outcome.skipped()
+        );
+        assert_eq!(listing, Some(keys), "mapping-changed keeps it listed");
+        // A mapped object the first read cannot open: unknown.
+        let gone = b"7f0000000000-7f0000001000 r-xp 00000000 08:01 4242 /nonexistent-p11scope/libgone.so\n";
+        let (outcome, listing) = exit_listing_scan(
+            ExitListingFixture {
+                first: gone.to_vec(),
+                again: Some(gone.to_vec()),
+                generation: Ok(()),
+                reads: 0,
+            },
+            &[],
+        );
+        assert!(
+            outcome
+                .skipped()
+                .iter()
+                .any(|skip| skip.subject.contains("libgone.so")),
+            "{:?}",
+            outcome.skipped()
+        );
+        assert_eq!(listing, None, "a lost object leaves the listing unknown");
     }
 
     /// Scripted maps plus one scripted `/proc/<pid>/mem` errno, for the
@@ -37146,50 +37292,3 @@ mod scan_kthread_tests;
 #[cfg(test)]
 #[path = "hostile_tables_tests.rs"]
 mod hostile_tables_tests;
-
-#[cfg(test)]
-mod exit_listing_tests {
-    use super::*;
-
-    fn unavailable(reasons: &[String]) -> ScanOutcome {
-        ScanOutcome::Unavailable {
-            reason: "gone",
-            modules: Vec::new(),
-            skipped: reasons
-                .iter()
-                .map(|reason| scan_skip("capture discovery", reason.clone()))
-                .collect(),
-        }
-    }
-
-    /// The first read's listing stands in only when the closing
-    /// generation check is the listing's one gap: an initial-maps refusal
-    /// or any capture budget stop beside it keeps the listing unknown,
-    /// and a failed final re-read alone (no generation change) is not
-    /// the exit's cut.
-    #[test]
-    fn only_a_generation_cut_bracket_lends_the_first_read() {
-        let cut = format!("{SCAN_GENERATION_CHANGED_REASON}: original process exited");
-        let final_maps = format!("{FINAL_MAPS_UNAVAILABLE_REASON}: process generation changed");
-        assert!(unavailable(std::slice::from_ref(&cut)).listing_cut_only_by_generation_change());
-        assert!(
-            unavailable(&[final_maps.clone(), cut.clone()]).listing_cut_only_by_generation_change()
-        );
-        assert!(!unavailable(&[final_maps]).listing_cut_only_by_generation_change());
-        assert!(!unavailable(&[]).listing_cut_only_by_generation_change());
-        assert!(
-            !unavailable(&[
-                cut.clone(),
-                format!("{INITIAL_MAPS_UNAVAILABLE_REASON}: unreadable"),
-            ])
-            .listing_cut_only_by_generation_change()
-        );
-        for stop in BUDGET_EXHAUSTION_REASONS {
-            assert!(
-                !unavailable(&[cut.clone(), stop.to_string()])
-                    .listing_cut_only_by_generation_change(),
-                "{stop}"
-            );
-        }
-    }
-}

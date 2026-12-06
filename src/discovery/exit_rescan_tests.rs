@@ -170,16 +170,29 @@ fn pending_records_latch_until_retirement_decides() {
         ledger.owed()[0].reason,
         "memory re-scan failed and the process was not proven exited"
     );
-    ledger.settle_retired(ProcessViewId(51), 50, true);
-    ledger.settle_retired(ProcessViewId(50), 51, true);
-    assert!(ledger.latches());
-    ledger.settle_retired(ProcessViewId(50), 50, true);
+    ledger.settle_retired(ProcessViewId(51), 50, Some(77), true);
+    ledger.settle_retired(ProcessViewId(50), 51, Some(77), true);
+    ledger.settle_retired(ProcessViewId(50), 50, Some(78), true);
+    assert!(
+        ledger.latches(),
+        "another generation of the pid never decides it"
+    );
+    ledger.settle_retired(ProcessViewId(50), 50, Some(77), true);
     assert!(!ledger.latches());
     assert_eq!(ledger.records()[0].proof, ExitProof::Proven);
 
+    // A released view id never decides it: the id may name another
+    // process now; capture end decides by pid and start time.
+    let mut released = ExitRescanLedger::default();
+    released.hold(record(53, 100, false, Some(Vec::new())));
+    released.release_view(ProcessViewId(53));
+    released.settle_retired(ProcessViewId(53), 53, Some(77), true);
+    assert_eq!(released.records()[0].proof, ExitProof::Pending);
+    assert!(released.records()[0].view_released);
+
     let mut departed = ExitRescanLedger::default();
     departed.hold(record(52, 100, false, Some(Vec::new())));
-    departed.settle_retired(ProcessViewId(52), 52, false);
+    departed.settle_retired(ProcessViewId(52), 52, Some(77), false);
     assert_eq!(departed.records()[0].proof, ExitProof::Unproven);
     assert!(departed.latches());
 }
@@ -271,7 +284,7 @@ fn capture_end_decides_pending_records_once() {
     ledger.hold(record(80, 100, false, Some(Vec::new())));
     ledger.hold(record(81, 100, false, Some(Vec::new())));
     ledger.hold(record(82, 100, true, Some(Vec::new())));
-    ledger.settle_retired(ProcessViewId(81), 81, false);
+    ledger.settle_retired(ProcessViewId(81), 81, Some(77), false);
     assert!(ledger.latches());
     ledger.settle_unretired(|record| record.pid != 82);
     assert_eq!(ledger.records()[0].proof, ExitProof::Proven);
@@ -344,10 +357,10 @@ fn the_listing_is_judged_against_the_plan_once() {
 #[test]
 fn the_first_read_stash_is_per_pid_and_taken_once() {
     let mut ledger = ExitRescanLedger::default();
-    ledger.stash_first_read(10, vec![key(3), key(1), key(3)]);
+    ledger.stash_first_read(10, Some(vec![key(3), key(1), key(3)]));
     assert_eq!(ledger.take_first_read(11), None, "another pid's stash");
     assert_eq!(ledger.take_first_read(10), None, "a wrong take clears it");
-    ledger.stash_first_read(10, vec![key(3), key(1), key(3)]);
+    ledger.stash_first_read(10, Some(vec![key(3), key(1), key(3)]));
     assert_eq!(ledger.take_first_read(10), Some(vec![key(1), key(3)]));
     assert_eq!(ledger.take_first_read(10), None);
 }

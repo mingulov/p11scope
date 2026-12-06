@@ -107,6 +107,9 @@ pub(crate) struct ExitRescan {
     /// the view never sampled it, `Some(None)` when that read failed.
     /// Never re-read from the exiting process.
     pub(crate) executable: Option<Option<String>>,
+    /// The view's id was released (any removal path): the id may now
+    /// name another process, so only the pid and start time decide.
+    pub(crate) view_released: bool,
 }
 
 impl ExitRescan {
@@ -135,6 +138,7 @@ impl ExitRescan {
             scan_ns: None,
             listing_covered: None,
             executable: None,
+            view_released: false,
         }
     }
 
@@ -200,7 +204,7 @@ pub(crate) struct ExitRescanLedger {
     witness_overflow: bool,
     /// The provider files of the last exiting scan's first successful
     /// maps read, by pid: what its closing bracket cleared.
-    first_read: Option<(u32, Vec<ObjectKey>)>,
+    first_read: Option<(u32, Option<Vec<ObjectKey>>)>,
 }
 
 impl ExitRescanLedger {
@@ -274,11 +278,23 @@ impl ExitRescanLedger {
         }
     }
 
-    /// The engine retired `view` (pid `pid`): a pending record of it is
-    /// decided now, proven or not.
-    pub(crate) fn settle_retired(&mut self, view: ProcessViewId, pid: u32, proven: bool) {
+    /// The engine retired `view` (pid `pid`, start time `start_time`):
+    /// a pending record of that same generation is decided now, proven
+    /// or not.
+    pub(crate) fn settle_retired(
+        &mut self,
+        view: ProcessViewId,
+        pid: u32,
+        start_time: Option<u64>,
+        proven: bool,
+    ) {
         for record in &mut self.records {
-            if record.view == view && record.pid == pid && record.proof == ExitProof::Pending {
+            if record.view == view
+                && !record.view_released
+                && record.pid == pid
+                && record.start_time == start_time
+                && record.proof == ExitProof::Pending
+            {
                 record.proof = if proven {
                     ExitProof::Proven
                 } else {
@@ -292,14 +308,16 @@ impl ExitRescanLedger {
     /// provider files of its first successful maps read here, before
     /// its closing bracket may clear them. One slot: the engine takes it
     /// right after that scan.
-    pub(crate) fn stash_first_read(&mut self, pid: u32, keys: Vec<ObjectKey>) {
+    /// `None` keys: that read lost a provider object or was cut short.
+    pub(crate) fn stash_first_read(&mut self, pid: u32, keys: Option<Vec<ObjectKey>>) {
         self.first_read = Some((pid, keys));
     }
 
-    /// Takes the stashed first-read listing when it is `pid`'s.
+    /// Takes the stashed first-read listing when it is `pid`'s and
+    /// complete; `None` otherwise (coverage unknown).
     pub(crate) fn take_first_read(&mut self, pid: u32) -> Option<Vec<ObjectKey>> {
         match self.first_read.take() {
-            Some((stashed, mut keys)) if stashed == pid => {
+            Some((stashed, Some(mut keys))) if stashed == pid => {
                 keys.sort_unstable();
                 keys.dedup();
                 Some(keys)
@@ -350,6 +368,15 @@ impl ExitRescanLedger {
 
     /// Capture end: decides every record still pending with one final
     /// exit proof (`prove`); unproven, it keeps the capture-wide latch.
+    /// `view`'s id was released: its records stop answering to that id.
+    pub(crate) fn release_view(&mut self, view: ProcessViewId) {
+        for record in &mut self.records {
+            if record.view == view {
+                record.view_released = true;
+            }
+        }
+    }
+
     pub(crate) fn settle_unretired(&mut self, prove: impl Fn(&ExitRescan) -> bool) {
         for record in &mut self.records {
             if record.proof == ExitProof::Pending {

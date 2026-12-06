@@ -67,15 +67,30 @@ mod cutscan_mods;
 /// Cross-check the walked file set for the crate rooted at `crate_rel`
 /// against rustc dep-info text EXACTLY. `is_active` decides `#[cfg]`
 /// flags for pruning (the caller states the dep-info unit's cfg
-/// universe). Returns the mapped file count; any unexplained entry
-/// (either side, any extension) is a typed refusal naming the file.
+/// universe); `out_dirs` are the unit's supplied OUT_DIR candidates
+/// for `concat!(env!("OUT_DIR"), ...)` targets. Returns the mapped
+/// file count; any unexplained entry (either side, any extension) is
+/// a typed refusal naming the file.
 pub fn depcheck(
     source_root: &Path,
     crate_rel: &str,
     depinfo_text: &str,
     is_active: &dyn Fn(&str) -> bool,
+    out_dirs: &[PathBuf],
 ) -> Result<usize, String> {
-    cutscan_mods::depcheck(source_root, crate_rel, depinfo_text, is_active)
+    cutscan_mods::depcheck(source_root, crate_rel, depinfo_text, is_active, out_dirs)
+}
+
+/// Prove every include-adjacent invocation in the walked closure
+/// (pruned by `is_active`, like depcheck) is a modeled form (see
+/// `cutscan_mods::check_include_shapes`).
+pub fn check_include_shapes(
+    source_root: &Path,
+    crate_rel: &str,
+    is_active: &dyn Fn(&str) -> bool,
+) -> Result<(), String> {
+    let closure = cutscan_mods::closure_files_lenient(source_root, crate_rel, is_active)?;
+    cutscan_mods::check_include_shapes(source_root, &closure, crate_rel)
 }
 
 /// Marker for an inline or file-backed `mod tests` (plain name). Kept as a

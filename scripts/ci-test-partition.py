@@ -1113,17 +1113,27 @@ def scan_self_pins(root):
     return sorted(hits)
 
 
-def self_pin_violations(root=None):
-    """Non-allowlisted self-pin hits under root (default: this checkout)."""
-    root = ROOT if root is None else Path(root)
-    return [hit for hit in scan_self_pins(root)
+def self_pin_violations(root=None, hits=None):
+    """Non-allowlisted self-pin hits under root (default: this checkout).
+
+    Pass a scan's hits to reuse them instead of scanning again.
+    """
+    if hits is None:
+        root = ROOT if root is None else Path(root)
+        hits = scan_self_pins(root)
+    return [hit for hit in hits
             if (hit[0], hit[2]) not in SELF_PIN_ALLOWLIST]
 
 
-def check_self_pin_allowlist(root=None):
-    """Every allowlist entry must still violate, or it is stale."""
-    root = ROOT if root is None else Path(root)
-    hit = {(rel, function) for rel, _, function, _ in scan_self_pins(root)}
+def check_self_pin_allowlist(root=None, hits=None):
+    """Every allowlist entry must still violate, or it is stale.
+
+    Pass a scan's hits to reuse them instead of scanning again.
+    """
+    if hits is None:
+        root = ROOT if root is None else Path(root)
+        hits = scan_self_pins(root)
+    hit = {(rel, function) for rel, _, function, _ in hits}
     stale = sorted(SELF_PIN_ALLOWLIST - hit)
     if stale:
         raise PartitionError(
@@ -1134,7 +1144,8 @@ def check_self_pin_allowlist(root=None):
 
 def coverage_pack(spec, target_dir, output_dir):
     target_dir, output_dir = Path(target_dir), Path(output_dir)
-    hits = self_pin_violations()
+    scanned = scan_self_pins(ROOT)
+    hits = self_pin_violations(hits=scanned)
     if hits:
         detail = "; ".join(f"{rel}:{line} ({function} -> {gate})"
                            for rel, line, function, gate in hits)
@@ -1142,7 +1153,7 @@ def coverage_pack(spec, target_dir, output_dir):
             "a test pins the test binary instead of the small owned fixture: "
             + detail
         )
-    check_self_pin_allowlist()
+    check_self_pin_allowlist(hits=scanned)
     prefix = f"p11scope-{slug(spec)}-"
     profiles = sorted(p for p in target_dir.glob("*.profraw") if p.name.startswith(prefix))
     strays = sorted(p.name for p in target_dir.glob("*.profraw") if not p.name.startswith(prefix))

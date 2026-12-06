@@ -201,6 +201,22 @@ jobs:
           path: ${{ runner.temp }}/release-evidence/${{ matrix.public }}/
           if-no-files-found: error
           retention-days: 30
+      # Failure diagnostics stay out of the public receipt: when the
+      # job fails, the bounded bundle (stderr tail, facts, terminal
+      # status, step name) uploads as a separate short-retention
+      # artifact. The success path above is unchanged.
+      - name: Assemble package failure diagnostics
+        if: failure()
+        shell: bash
+        run: scripts/ci/assemble-package-diag.sh $RUNNER_TEMP/release-evidence ${{ matrix.mode }} 'Build and assemble public package' $RUNNER_TEMP/package-diag-${{ matrix.mode }}
+      - name: Retain package failure diagnostics
+        if: failure()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: package-diag-${{ matrix.mode }}
+          path: ${{ runner.temp }}/package-diag-${{ matrix.mode }}/
+          if-no-files-found: error
+          retention-days: 14
   attest:
     needs: package
     runs-on: ubuntu-26.04

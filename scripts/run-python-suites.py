@@ -219,6 +219,7 @@ RUN = [
     ("test_owner_rule_advice.py", []),
     ("test_package_release.py", []),
     ("test_package_preview.py", []),
+    ("test_package_diag.py", []),
     ("test_prepare_dependencies.py", []),
     ("test_prepared_dependency_evidence.py", []),
     ("test_prepared_dependency_metadata.py", []),

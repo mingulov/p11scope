@@ -7,10 +7,12 @@ Every CI step that can see capture/trace/evidence bytes in the canary
 workflows runs through scripts/ci/run-private.sh, which hides the
 command's stdio in an unuploaded runner-local file and prints/uploads
 only the constant summary from _canary_emit. Upload steps in those jobs
-carry only emitter-written summaries or explicitly audited non-log
-artifacts (binaries, digests, verdicts, counts). Setup steps that read
-no artifacts stay unwrapped so build failures keep triageable output;
-the test verifies they name no lane script.
+carry only emitter-written summaries or explicitly audited artifacts
+(binaries, digests, verdicts, counts, and the one bounded failure
+bundle). Setup steps that read no artifacts stay unwrapped so build
+failures keep triageable output; the test verifies they name no lane
+script. The failure-bundle assembly stays unwrapped too: it prints
+only staged file names and byte counts, never contents.
 
 The workflow parse below is indentation-structural on purpose (no YAML
 dependency on the runner): each listed job pins its parsed run-step
@@ -113,13 +115,22 @@ _SUMMARY_PATHS = {
 }
 
 # Non-log uploads with audited content (binaries, digests, verdicts,
-# counts). Nothing here may end in .log or name a log/tail file.
+# counts), plus the one audited bounded failure bundle. Nothing here
+# may end in .log or name a log/tail file.
 _AUDITED_UPLOADS = {
     # Release binaries, digests and notices; built outputs, no logs.
     "${{ runner.temp }}/release-evidence/public/": "package binaries",
     "${{ runner.temp }}/release-evidence/public-p0/": "package binaries",
     "${{ runner.temp }}/release-evidence/${{ matrix.public }}/":
         "package binaries",
+    # Package failure bundle (failure-only, 14-day retention,
+    # attestation-excluded): the release-body stderr tail (last 400
+    # lines, 256 KiB), facts.log (64 KiB), terminal status, stage
+    # records and step name. No environment, no secrets, no payloads;
+    # the assembler prints only file names and byte counts
+    # (tests/python/test_package_diag.py pins every bound).
+    "${{ runner.temp }}/package-diag-${{ matrix.mode }}/":
+        "bounded failure bundle",
     "${{ runner.temp }}/sbom-observer-container-preview.spdx.json": "SBOM",
     # E2E verdicts: capabilities, doctor labels, and the typed public
     # matrix (schema-checked verdicts/counts/codes; the full matrix.json
@@ -232,7 +243,7 @@ def _parse_workflow(name):
 # instead of passing the boundary checks vacuously.
 _PINNED_RUN_COUNTS = {
     ("upgrade-cells.yml", "package-v072"): 13,
-    ("package-preview.yml", "package"): 13,
+    ("package-preview.yml", "package"): 14,
     ("ci.yml", "scripts"): 99,
     ("ci.yml", "privileged-e2e"): 13,
     ("ci.yml", "release-preview"): 23,
@@ -254,6 +265,7 @@ _PINNED_NAMED_STEPS = {
         "Reconstruct pinned dependency sources",
         "Download verified package tools",
         "Build and assemble public package",
+        "Assemble package failure diagnostics",
     }),
     ("ci.yml", "scripts"): frozenset({
         "Cache keys",
@@ -287,6 +299,7 @@ _PINNED_UPLOADS = {
     }),
     ("package-preview.yml", "package"): frozenset({
         "${{ runner.temp }}/release-evidence/${{ matrix.public }}/",
+        "${{ runner.temp }}/package-diag-${{ matrix.mode }}/",
     }),
     ("ci.yml", "scripts"): frozenset(),
     ("ci.yml", "privileged-e2e"): frozenset({

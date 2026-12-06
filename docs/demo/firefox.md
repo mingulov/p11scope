@@ -143,10 +143,9 @@ p11scope: semantic lane ready; mechanisms and API results are recorded from now 
 ```
 
 Only what happens after that line gets per-key rows. While it runs,
-open a few sites you have not visited today (our 9-minute
-measurement drove 10 TLS sites throughout; two sites over 5 minutes
-gives smaller counts with the same shape). To keep the report, add
-the mount and owner flags from [Saving a
+open a few sites you have not visited today (the measurement below
+drove 10 TLS sites across 9 minutes). To keep the report, add the
+mount and owner flags from [Saving a
 report](README.md#saving-a-report).
 
 Real output, trimmed (`[...]` marks trimmed lines; your sites and
@@ -165,11 +164,18 @@ key operations: 6712 keys on 1 provider; rev 19 partial; 2067 sessions
 In plain words: the `verify` line is Firefox checking site
 certificates — 24 RSA (2048-bit keys), 8 ECDSA P-256 signature
 checks, 1 RSA 4096. The `generate_key_pair` lines are Firefox
-making fresh per-connection TLS key-exchange keys: 624 pairs in
-all, 416 classical plus 208 post-quantum ML-KEM pairs for hybrid
-connections, of which 84 were used (`decapsulate 84`, `probably
-ML-KEM-768: 84`). The saved JSON labels the tracked public halves:
-16 `ec_p256`, 16 `x25519`, 16 `ml_kem_768` (48 pairs; the private
-halves are unlabeled, paired by birth). Counts vary by site and
-duration; the shape — verifies sized by curve and modulus,
-generated pairs split by X25519/P-256/ML-KEM — is the same.
+making fresh per-connection TLS key-exchange keys: 624 pair calls
+in all, 416 classical (ECDH) plus 208 post-quantum ML-KEM. Of
+those 624 calls, 96 became tracked objects in the saved JSON: 48
+public halves carrying creation evidence — 16 labeled `ec_p256`,
+16 labeled `x25519`, 16 carrying numeric creation-template
+`parameter_set: 2` (ML-KEM-768) without the combined object label
+— plus 48 fully unlabeled private halves, each sharing its
+partner's birth interval. The `decapsulate 84 (probably
+ML-KEM-768: 84)` line is a separate operation-row fact about
+ML-KEM use: no key-operation row in this run references a created
+object, so it must not be read as 84 of the generated pairs being
+used. Linking creation labels to later use is a v0.7.4 item.
+Counts vary by site and duration; the shape — verifies sized by
+curve and modulus, generated pairs split by mechanism — is the
+same.

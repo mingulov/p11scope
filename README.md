@@ -95,7 +95,7 @@ first-run coverage matters.
 
 ```
 Doctor: requested-lane checks passed.
-Binary: /tmp/p11scope (p11scope 0.7.3).
+Binary: /var/tmp/p11scope-073 (p11scope 0.7.3).
 verdict: capture available
 Next: choose --pid <PID> or --cgroup <PATH> to assess a target scope.
 run with -v for details

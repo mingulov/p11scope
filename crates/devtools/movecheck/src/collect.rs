@@ -276,6 +276,11 @@ pub struct NormItem {
     /// `super::name`-shaped string literals), deduped in token order: the
     /// proof behind a root helper import.
     pub super_uses: Vec<String>,
+    /// True when the item's tokens hold a parent-denoting `super`: a
+    /// `super::` path segment at any depth, or a bare `super` outside the
+    /// exact `pub(super)` visibility shape. Recipe moves of such items
+    /// refuse: the name rebases to a different scope.
+    pub has_super_path: bool,
     /// Readable one-line form, filled for `use` items only.
     pub extra: String,
 }
@@ -668,6 +673,7 @@ impl Collector<'_> {
         let is_test = attrs.iter().any(|attr| attr.path().is_ident("test"));
         let pin = pin_of(tokens, attrs, &self.file);
         let super_uses = super_uses_of(tokens);
+        let has_super_path = crate::scan::item_has_super_path(tokens);
         self.collected.items.push(NormItem {
             kind,
             name,
@@ -685,6 +691,7 @@ impl Collector<'_> {
             is_test,
             pin,
             super_uses,
+            has_super_path,
             extra: String::new(),
         });
     }
@@ -1798,8 +1805,10 @@ fn stream_mentions_include(tokens: &proc_macro2::TokenStream) -> bool {
 }
 
 /// True when a `#[doc = "…"]` value holds a fence line (trimmed start
-/// ` ``` `). Doc comments are attributes from the parse; nothing else can
-/// carry a doctest.
+/// ` ``` ` or `~~~`, the two CommonMark fence spellings rustdoc executes).
+/// Doc comments are attributes from the parse; nothing else can carry a
+/// doctest. Fence lines compare byte-exact through the item tokens: no
+/// normalization is applied anywhere on this path.
 fn has_doctest_fence(attrs: &[syn::Attribute]) -> bool {
     attrs.iter().any(|attr| {
         if !attr.path().is_ident("doc") {
@@ -1814,9 +1823,10 @@ fn has_doctest_fence(attrs: &[syn::Attribute]) -> bool {
         let syn::Lit::Str(text) = &expr.lit else {
             return false;
         };
-        text.value()
-            .lines()
-            .any(|line| line.trim_start().starts_with("```"))
+        text.value().lines().any(|line| {
+            let trimmed = line.trim_start();
+            trimmed.starts_with("```") || trimmed.starts_with("~~~")
+        })
     })
 }
 

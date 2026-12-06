@@ -25,6 +25,7 @@ pub mod git;
 pub mod items;
 pub mod kind;
 pub mod moves;
+pub mod scan;
 
 use std::fmt;
 

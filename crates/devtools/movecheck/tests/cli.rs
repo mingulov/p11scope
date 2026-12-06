@@ -1,5 +1,5 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
-// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! SPDX-License-Identifier: GPL-3.0-or-later
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
 //! CLI end-to-end tests over scratch git repositories: the file set from
 //! `git diff --name-status`, contents from revisions, `kind`'s reverse
 //! lookup, and exit codes.

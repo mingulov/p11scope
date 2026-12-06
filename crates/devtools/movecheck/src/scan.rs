@@ -223,6 +223,7 @@ mod tests {
         assert_eq!(super_glob_line(&stream("use super::{*};")), Some(1));
         assert_eq!(super_glob_line(&stream("use self::super::*;")), Some(1));
         assert_eq!(super_glob_line(&stream("foo! { use super::*; }")), Some(1));
+        assert_eq!(super_glob_line(&stream("use super::{a::{*}};")), Some(1));
         // Multi-line hits report their own line, not line 1.
         assert_eq!(
             super_glob_line(&stream("fn f() {}\nuse super::*;\n")),
@@ -232,6 +233,7 @@ mod tests {
         // or single colons, macro metavariables, and prose never match.
         assert_eq!(super_glob_line(&stream("use super::{a};")), None);
         assert_eq!(super_glob_line(&stream("use super::{a, b};")), None);
+        assert_eq!(super_glob_line(&stream("use super::{a{b}};")), None);
         assert_eq!(super_glob_line(&stream("use a::*;")), None);
         assert_eq!(super_glob_line(&stream("fn f() { super::a(); }")), None);
         assert_eq!(super_glob_line(&stream("use super;")), None);

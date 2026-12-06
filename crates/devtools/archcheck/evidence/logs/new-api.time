@@ -1,21 +1,21 @@
-	Command being timed: "/home/user/src/m/p11scope-ws/p11scope/.worktrees/v073-archcheck-ra/crates/devtools/archcheck/target/debug/archcheck api --crate /var/tmp/p11-archcheck-ra-tmp/realtree --json"
-	User time (seconds): 278.57
-	System time (seconds): 4.47
-	Percent of CPU this job got: 99%
-	Elapsed (wall clock) time (h:mm:ss or m:ss): 4:43.42
+	Command being timed: "/home/user/src/m/p11scope-ws/p11scope/.worktrees/v073-archcheck-ra/crates/devtools/archcheck/target/debug/archcheck api --crate /var/tmp/p11-archcheck-fix3-tmp/parity-fix3/tree --json"
+	User time (seconds): 297.37
+	System time (seconds): 3.88
+	Percent of CPU this job got: 100%
+	Elapsed (wall clock) time (h:mm:ss or m:ss): 5:00.18
 	Average shared text size (kbytes): 0
 	Average unshared data size (kbytes): 0
 	Average stack size (kbytes): 0
 	Average total size (kbytes): 0
-	Maximum resident set size (kbytes): 742244
+	Maximum resident set size (kbytes): 1629352
 	Average resident set size (kbytes): 0
-	Major (requiring I/O) page faults: 13
-	Minor (reclaiming a frame) page faults: 251697
-	Voluntary context switches: 40781
-	Involuntary context switches: 4585
+	Major (requiring I/O) page faults: 0
+	Minor (reclaiming a frame) page faults: 484526
+	Voluntary context switches: 41601
+	Involuntary context switches: 1913
 	Swaps: 0
-	File system inputs: 69640
-	File system outputs: 1296
+	File system inputs: 32368
+	File system outputs: 1320
 	Socket messages sent: 0
 	Socket messages received: 0
 	Signals delivered: 0

@@ -33,7 +33,7 @@ TREE_SHA="810cadbdb"
 # this script's comments) keep the pin valid; after a behavior
 # change, re-run the full replay and record the new pin. Re-verify
 # by hand as well after changing the build/run steps below.
-EXPECTED_BEHAVIOR="3a5b61e961696cf4ac39f8980860083861ad8f84"
+EXPECTED_BEHAVIOR="b77c99e0448497c2e11880c1b609f8336e867e83"
 
 ROOT="$(cd "$(dirname "$0")/../../../.." && pwd)"
 EVIDENCE="$ROOT/crates/devtools/archcheck/evidence"

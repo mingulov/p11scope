@@ -380,7 +380,7 @@ def _v073_sites(changelog, notes, kilimits):
     return sites
 
 
-# The 0.7.3 notes shape: three fixes, four upgrade notes.
+# The 0.7.3 notes shape: four fixes, four upgrade notes.
 SYNTHETIC_NOTES73 = """# p11scope v0.7.3
 
 What's fixed:
@@ -389,6 +389,7 @@ What's fixed:
 - Two
   continued.
 - Three.
+- Four.
 
 Known issues in 0.7.3:
 
@@ -452,10 +453,10 @@ class ClaimAttributionV073(unittest.TestCase):
         self.assertIn("notes:fixed:2", {row["unit"] for row in verdict["rows"]})
 
     def test_notes_rows_are_exact_once_notes_exist(self):
-        fewer = SYNTHETIC_NOTES73.replace("- Three.\n\nKnown", "\nKnown", 1)
+        fewer = SYNTHETIC_NOTES73.replace("- Four.\n\nKnown", "\nKnown", 1)
         proc = self._run_with(notes_text=fewer)
         self.assertEqual(proc.returncode, 1, msg=proc.stdout[-2000:])
-        self.assertIn("extra row: unit notes:fixed:2 is not an extracted claim unit",
+        self.assertIn("extra row: unit notes:fixed:3 is not an extracted claim unit",
                       proc.stdout)
         def drop_upgrade(rows):
             rows.remove(next(r for r in rows if r["unit"] == "notes:upgrade:1"))
@@ -516,7 +517,7 @@ class ClaimAttributionV073(unittest.TestCase):
             changelog, SYNTHETIC_NOTES73, kilimits)
         self.assertEqual(errors, [])
         self.assertEqual(sorted(u for u in with_notes if u.startswith("notes:")), [
-            "notes:fixed:0", "notes:fixed:1", "notes:fixed:2",
+            "notes:fixed:0", "notes:fixed:1", "notes:fixed:2", "notes:fixed:3",
             "notes:upgrade:0", "notes:upgrade:1", "notes:upgrade:2", "notes:upgrade:3"])
         head, sep, rest = changelog.partition("## [0.7.2]")
         self.assertEqual(sep, "## [0.7.2]")

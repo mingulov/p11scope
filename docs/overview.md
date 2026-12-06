@@ -14,12 +14,13 @@ available function-table or export evidence, including stripped providers
 when their tables can be acquired; probes attach by file offset. Saved inventory
 snapshots support offline comparison; detailed profiles support investigation.
 
-> **Status: v0.7.3** names more of the keys behind observed calls:
-> per-key rows carry inferred families, opt-in size evidence and
-> creation-template metadata, including post-quantum use. Exited callers
-> fold into per-module `departed_use` aggregates, reports survive more
-> output failures, and several key-operation loss paths are named more
-> precisely. Read the
+> **Status: v0.7.3**, a fix release over v0.7.2: per-key tracking now starts
+> on `--system` without `--module`, inside the documented Docker command.
+> v0.7.2 named more of the keys behind observed calls: per-key rows carry
+> inferred families, opt-in size evidence and creation-template metadata,
+> including post-quantum use. Exited callers fold into per-module
+> `departed_use` aggregates, reports survive more output failures, and
+> several key-operation loss paths are named more precisely. Read the
 > [known limitations](../CHANGELOG.md#known-limitations) and
 > [known-limitations.md](known-limitations.md) before relying on a
 > capture. `--system` selects whole-machine scope;

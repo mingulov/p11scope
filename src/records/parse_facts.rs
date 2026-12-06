@@ -887,6 +887,16 @@ impl PatContext {
     }
 }
 
+/// One open pattern group: its kind, line, pending candidates,
+/// and whether idents inside collect (`if`/`while` groups hold
+/// a chain without collecting; only actual `let` patterns do).
+struct PatGroup {
+    context: PatContext,
+    line: usize,
+    consts: Vec<LineIdent>,
+    collecting: bool,
+}
+
 /// Item-definition keywords that make an invoked macro body a
 /// shadowing hazard for mirrored items.
 const ITEM_KEYWORDS: &[&str] = &[
@@ -905,12 +915,9 @@ struct Collector<'a> {
     next_scope: u64,
     /// Depth of inline-module nesting (scopes ordering).
     mod_depth: u64,
-    /// Current refutable-pattern context, if any.
-    pat_context: Option<PatContext>,
-    /// Pending const candidates of the open pattern.
-    pat_consts: Vec<LineIdent>,
-    /// Pending pattern line (outermost pattern start).
-    pat_line: usize,
+    /// Open pattern groups, innermost last (stack: nested groups
+    /// keep their own candidates, never clobbering the outer).
+    pat_groups: Vec<PatGroup>,
     /// (line, value-line) doc pairs for fragment processing.
     doc_lines: Vec<(usize, String)>,
     /// Pending signature mentions while walking a signature.
@@ -982,9 +989,7 @@ impl<'a> Collector<'a> {
             anon_stack: Vec::new(),
             next_scope: 0,
             mod_depth: 0,
-            pat_context: None,
-            pat_consts: Vec::new(),
-            pat_line: 0,
+            pat_groups: Vec::new(),
             doc_lines: Vec::new(),
             in_sig: None,
             processed: Vec::new(),
@@ -1229,28 +1234,56 @@ impl<'a> Collector<'a> {
             .or_insert(0) += 1;
     }
 
-    /// Open a refutable pattern: collect const candidates.
-    fn open_pattern(&mut self, context: PatContext, line: usize) {
-        self.pat_context = Some(context);
-        self.pat_line = line;
-        self.pat_consts.clear();
+    /// Whether the innermost open group collects candidates.
+    fn pat_collecting(&self) -> bool {
+        self.pat_groups
+            .last()
+            .map(|group| group.collecting)
+            .unwrap_or(false)
+    }
+
+    /// Run `visit` with collection disabled, restoring after.
+    /// Expression positions (range endpoints, `const` bodies,
+    /// scrutinees) resolve or break loudly; they never candidate.
+    fn without_collecting<R>(&mut self, visit: impl FnOnce(&mut Self) -> R) -> R {
+        let saved = self.pat_groups.last().map(|group| group.collecting);
+        if let Some(group) = self.pat_groups.last_mut() {
+            group.collecting = false;
+        }
+        let out = visit(self);
+        if let (Some(group), Some(was)) = (self.pat_groups.last_mut(), saved) {
+            group.collecting = was;
+        }
+        out
+    }
+
+    /// Open a pattern group: match arms, `let else` and `matches!`
+    /// collect; `if`/`while` hold a chain while only actual `let`
+    /// patterns collect.
+    fn open_pattern(&mut self, context: PatContext, line: usize, collecting: bool) {
+        self.pat_groups.push(PatGroup {
+            context,
+            line,
+            consts: Vec::new(),
+            collecting,
+        });
         self.count_pat(context.name());
     }
 
-    /// Close a refutable pattern: emit the fact when it names consts.
-    fn close_pattern(&mut self, context: PatContext, via: Option<String>) {
-        self.pat_context = None;
-        if !self.pat_consts.is_empty() {
-            self.pat_consts
-                .sort_by(|a, b| (a.line, &a.ident).cmp(&(b.line, &b.ident)));
-            self.file.patterns.push(PatternFact {
-                kind: context.name().to_string(),
-                line: self.pat_line,
-                via,
-                consts: std::mem::take(&mut self.pat_consts),
-            });
-        } else {
-            self.pat_consts.clear();
+    /// Close the innermost group: emit the fact when it names consts.
+    fn close_pattern(&mut self, via: Option<String>) {
+        if let Some(mut group) = self.pat_groups.pop() {
+            if !group.consts.is_empty() {
+                group
+                    .consts
+                    .sort_by(|a, b| (a.line, &a.ident).cmp(&(b.line, &b.ident)));
+                self.file.patterns.push(PatternFact {
+                    kind: group.context.name().to_string(),
+                    line: group.line,
+                    via,
+                    consts: group.consts,
+                });
+            }
         }
     }
 }
@@ -1958,11 +1991,9 @@ impl<'ast, 'a> syn::visit::Visit<'ast> for Collector<'a> {
             .is_some_and(|init| init.diverge.is_some());
         if is_let_else {
             let line = node.pat.span().start().line;
-            let saved = self.pat_context;
-            self.open_pattern(PatContext::LetElse, line);
+            self.open_pattern(PatContext::LetElse, line, true);
             self.visit_pat(&node.pat);
-            self.close_pattern(PatContext::LetElse, None);
-            self.pat_context = saved;
+            self.close_pattern(None);
             if let Some(init) = &node.init {
                 self.visit_local_init(init);
             }
@@ -1979,11 +2010,9 @@ impl<'ast, 'a> syn::visit::Visit<'ast> for Collector<'a> {
         use syn::spanned::Spanned;
         self.node_attrs(&node.attrs, node.span());
         let line = node.pat.span().start().line;
-        let saved = self.pat_context;
-        self.open_pattern(PatContext::MatchArm, line);
+        self.open_pattern(PatContext::MatchArm, line, true);
         self.visit_pat(&node.pat);
-        self.close_pattern(PatContext::MatchArm, None);
-        self.pat_context = saved;
+        self.close_pattern(None);
         if let Some((_, guard)) = &node.guard {
             self.visit_expr(guard);
         }
@@ -1993,11 +2022,9 @@ impl<'ast, 'a> syn::visit::Visit<'ast> for Collector<'a> {
     fn visit_expr_if(&mut self, node: &'ast syn::ExprIf) {
         use syn::spanned::Spanned;
         let line = node.cond.span().start().line;
-        let saved = self.pat_context;
-        self.open_pattern(PatContext::IfLet, line);
+        self.open_pattern(PatContext::IfLet, line, false);
         self.visit_expr(&node.cond);
-        self.close_pattern(PatContext::IfLet, None);
-        self.pat_context = saved;
+        self.close_pattern(None);
         self.visit_block(&node.then_branch);
         if let Some((_, otherwise)) = &node.else_branch {
             self.visit_expr(otherwise);
@@ -2007,28 +2034,39 @@ impl<'ast, 'a> syn::visit::Visit<'ast> for Collector<'a> {
     fn visit_expr_while(&mut self, node: &'ast syn::ExprWhile) {
         use syn::spanned::Spanned;
         let line = node.cond.span().start().line;
-        let saved = self.pat_context;
-        self.open_pattern(PatContext::WhileLet, line);
+        self.open_pattern(PatContext::WhileLet, line, false);
         self.visit_expr(&node.cond);
-        self.close_pattern(PatContext::WhileLet, None);
-        self.pat_context = saved;
+        self.close_pattern(None);
         self.visit_block(&node.body);
     }
 
     fn visit_expr_let(&mut self, node: &'ast syn::ExprLet) {
         use syn::spanned::Spanned;
         // `let` expressions only occur in `if`/`while`
-        // conditions; a stray one still opens a context so its
-        // pattern consts are collected, never dropped.
-        if self.pat_context.is_none() {
+        // conditions; a stray one still opens a group so its
+        // pattern consts are collected, never dropped. Only the
+        // pattern side collects; the scrutinee is an expression.
+        if self.pat_groups.is_empty() {
             let line = node.pat.span().start().line;
-            self.open_pattern(PatContext::IfLet, line);
+            self.open_pattern(PatContext::IfLet, line, true);
             self.visit_pat(&node.pat);
-            self.close_pattern(PatContext::IfLet, None);
+            self.close_pattern(None);
             self.visit_expr(&node.expr);
         } else {
+            // Inside an if/while group: the pattern collects into
+            // it; the scrutinee and any chain siblings do not.
+            let saved = self.pat_collecting();
+            if let Some(group) = self.pat_groups.last_mut() {
+                group.collecting = true;
+            }
             self.visit_pat(&node.pat);
+            if let Some(group) = self.pat_groups.last_mut() {
+                group.collecting = false;
+            }
             self.visit_expr(&node.expr);
+            if let Some(group) = self.pat_groups.last_mut() {
+                group.collecting = saved;
+            }
         }
     }
 
@@ -2040,18 +2078,16 @@ impl<'ast, 'a> syn::visit::Visit<'ast> for Collector<'a> {
     fn visit_expr_range(&mut self, node: &'ast syn::ExprRange) {
         // Range endpoints are expressions: they resolve or break
         // loudly, so they are occurrences, never candidates.
-        let saved = self.pat_context;
-        self.pat_context = None;
-        syn::visit::visit_expr_range(self, node);
-        self.pat_context = saved;
+        self.without_collecting(|this| {
+            syn::visit::visit_expr_range(this, node);
+        });
     }
 
     fn visit_expr_const(&mut self, node: &'ast syn::ExprConst) {
         // `const { ... }` bodies are expressions (same rule).
-        let saved = self.pat_context;
-        self.pat_context = None;
-        syn::visit::visit_expr_const(self, node);
-        self.pat_context = saved;
+        self.without_collecting(|this| {
+            syn::visit::visit_expr_const(this, node);
+        });
     }
 
     fn visit_lifetime_param(&mut self, node: &'ast syn::LifetimeParam) {
@@ -2111,7 +2147,7 @@ impl<'ast, 'a> syn::visit::Visit<'ast> for Collector<'a> {
     }
 
     fn visit_pat_ident(&mut self, node: &'ast syn::PatIdent) {
-        if self.pat_context.is_some()
+        if self.pat_collecting()
             && node.by_ref.is_none()
             && node.mutability.is_none()
             && node.subpat.is_none()
@@ -2122,7 +2158,7 @@ impl<'ast, 'a> syn::visit::Visit<'ast> for Collector<'a> {
     }
 
     fn visit_expr_path(&mut self, node: &'ast syn::ExprPath) {
-        if self.pat_context.is_some()
+        if self.pat_collecting()
             && node.qself.is_none()
             && node.path.leading_colon.is_none()
             && node.path.segments.len() == 1
@@ -2393,11 +2429,9 @@ impl<'a> Collector<'a> {
         match syn::parse::Parser::parse2(syn::Pat::parse_multi, stream_of(&pat_part)) {
             Ok(pat) => {
                 let pat_line = pat.span().start().line;
-                let saved = self.pat_context;
-                self.open_pattern(PatContext::Matches, pat_line);
+                self.open_pattern(PatContext::Matches, pat_line, true);
                 self.visit_pat(&pat);
-                self.close_pattern(PatContext::Matches, Some(name.to_string()));
-                self.pat_context = saved;
+                self.close_pattern(Some(name.to_string()));
             }
             Err(_) => {
                 self.macro_arg_idents(&stream_of(&pat_part), name, line);
@@ -2472,10 +2506,14 @@ impl<'a> Collector<'a> {
             return;
         }
         let line = ident.span().start().line;
-        self.pat_consts.push(LineIdent {
-            ident: name.clone(),
-            line,
-        });
+        self.pat_groups
+            .last_mut()
+            .expect("candidate outside a pattern group")
+            .consts
+            .push(LineIdent {
+                ident: name.clone(),
+                line,
+            });
         // Candidates in unchecked regions still need R rows.
         self.file.occurrences.push(Occurrence {
             ident: name,

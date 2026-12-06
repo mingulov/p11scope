@@ -266,28 +266,39 @@ fn run_api(case: &ApiCase) {
 
 fn check_subjects(case: &ApiCase, dir: &Path, items: &[p11scope_archcheck::api::ApiItem]) {
     let rlib = dir.join("libfixture.rlib");
-    assert!(rlib.is_file(), "missing rlib for {}", case.fixture);
-    let mut present = Vec::new();
-    for (index, subject) in case.subjects.iter().enumerate() {
-        if subject.present {
-            present.push((subject, index));
-        } else {
-            // Absent paths probe alone: each must fail to resolve.
-            let source = probe_source(case.fixture, &[(subject, index)], false);
+    // Invalid fixtures build no rlib, so their subjects prove
+    // nothing about rustc; the archcheck rows below still pin.
+    // A missing rlib for a VALID fixture is a harness bug.
+    assert!(
+        rlib.is_file() || !case.rustc_valid,
+        "missing rlib for valid {}",
+        case.fixture
+    );
+    // Pinned leniencies (invalid fixtures that list): no rlib, so
+    // no rustc probes; the archcheck rows below still pin.
+    if rlib.is_file() {
+        let mut present = Vec::new();
+        for (index, subject) in case.subjects.iter().enumerate() {
+            if subject.present {
+                present.push((subject, index));
+            } else {
+                // Absent paths probe alone: each must fail to resolve.
+                let source = probe_source(case.fixture, &[(subject, index)], false);
+                assert!(
+                    !rustc_probe(&source, &rlib, case.fixture, dir, &format!("absent{index}")),
+                    "{}: rustc resolved supposedly absent {}",
+                    case.fixture, subject.path
+                );
+            }
+        }
+        if !present.is_empty() {
+            let source = probe_source(case.fixture, &present, true);
             assert!(
-                !rustc_probe(&source, &rlib, case.fixture, dir, &format!("absent{index}")),
-                "{}: rustc resolved supposedly absent {}",
-                case.fixture, subject.path
+                rustc_probe(&source, &rlib, case.fixture, dir, "present"),
+                "{}: rustc failed a present path (see present.probe.log above)",
+                case.fixture
             );
         }
-    }
-    if !present.is_empty() {
-        let source = probe_source(case.fixture, &present, true);
-        assert!(
-            rustc_probe(&source, &rlib, case.fixture, dir, "present"),
-            "{}: rustc failed a present path (see present.probe.log above)",
-            case.fixture
-        );
     }
     for subject in case.subjects {
         let found = items.iter().find(|item| item.path == subject.path);
@@ -590,6 +601,79 @@ api_case!(
         "m" "mod" true,
         "m::r#match" "use" true,
     ]
+);
+
+api_case!(
+    oracle_nested_builtin,
+    "ox_nested_builtin",
+    true,
+    None,
+    [
+        "ObjectHandle" "struct" true,
+        "good" "fn" true,
+    ]
+);
+
+api_case!(
+    oracle_body_user_macro_fail,
+    "ox_body_user_macro_fail",
+    false,
+    Some(RefusalKind::UnresolvedMacro),
+    []
+);
+
+api_case!(
+    oracle_body_compile_error,
+    "ox_body_compile_error",
+    false,
+    None,
+    ["good" "fn" true,]
+);
+
+api_case!(
+    oracle_item_compile_error,
+    "ox_item_compile_error",
+    false,
+    Some(RefusalKind::UnresolvedMacro),
+    []
+);
+
+api_case!(
+    oracle_shadow_builtin_fail,
+    "ox_shadow_builtin_fail",
+    false,
+    Some(RefusalKind::UnresolvedMacro),
+    []
+);
+
+api_case!(
+    oracle_pathed_macro_fail,
+    "ox_pathed_macro_fail",
+    false,
+    Some(RefusalKind::UnresolvedMacro),
+    []
+);
+
+api_case!(
+    oracle_reexport_chain,
+    "ox_reexport_chain",
+    true,
+    None,
+    [
+        "inner" "mod" true,
+        "inner::deep" "fn" true,
+        "facade" "mod" true,
+        "facade::inner" "use" true,
+        "facade::deep" "use" true,
+    ]
+);
+
+api_case!(
+    oracle_priv_broken_use,
+    "ox_priv_broken_use",
+    false,
+    None,
+    ["good" "fn" true,]
 );
 
 api_case!(

@@ -213,6 +213,23 @@ impl RaInventory {
         &self.crates
     }
 
+    /// Canonical names of every loaded crate: first segments naming
+    /// a member resolve as extern (dependency edges are unloaded,
+    /// so contents stay unprovable, but membership itself is
+    /// proven by the workspace).
+    pub fn member_idents(&self) -> HashSet<String> {
+        let db = self.hir_db();
+        self.crates
+            .iter()
+            .filter_map(|found| {
+                found
+                    .krate
+                    .display_name(db)
+                    .map(|name| name.canonical_name().to_string())
+            })
+            .collect()
+    }
+
     /// The configuration items were resolved under: textual side
     /// passes evaluate item `cfg` against exactly this.
     pub fn cfg_options(&self) -> &CfgOptions {
@@ -535,24 +552,29 @@ impl RaInventory {
 
     /// Refuse when rust-analyzer could not resolve or expand a
     /// non-`include!` macro call in `krate` that could generate
-    /// module-scope items: unresolved item-position calls and every
-    /// failed expansion are typed `UnresolvedMacro` refusals, never
-    /// silent omissions. Attribute and derive macros are outside the
-    /// loader's expansion boundary (no proc-macro server) and never
-    /// raise this; body/type/pattern calls cannot generate items and
-    /// stay silent. `include!` calls belong to
-    /// [`RaInventory::refuse_unresolved_includes`], which callers run
-    /// first. Exemptions (each load-bearing, each pinned):
-    /// path-called macros with an extern/unknown first segment
-    /// (unresolvable without a sysroot or dependencies, by design),
-    /// single-segment calls imported in their file, and prelude
-    /// macro names (see `STDLIB_PRELUDE_MACROS`; `thread_local!`
-    /// entries attribute textually in the api pass, so they never
-    /// refuse here). `compile_error!` always refuses.
+    /// module-scope items: unresolved item-position calls and
+    /// failed expansions are typed `UnresolvedMacro` refusals,
+    /// never silent omissions. Attribute and derive macros are
+    /// outside the loader's expansion boundary (no proc-macro
+    /// server) and never raise this; body/type/pattern calls
+    /// cannot generate items and stay silent. `include!` calls
+    /// belong to [`RaInventory::refuse_unresolved_includes`],
+    /// which callers run first. Exemptions (each load-bearing,
+    /// each pinned): path-called macros with an extern/unknown
+    /// first segment (unresolvable without a sysroot or
+    /// dependencies, by design), single-segment calls imported in
+    /// their file, and prelude macro names (see
+    /// `STDLIB_PRELUDE_MACROS`; `thread_local!` entries attribute
+    /// textually in the api pass, so they never refuse here).
+    /// `compile_error!` always refuses. Failed expansions stay
+    /// silent only when confined (see `macro_error_confined`):
+    /// a prelude builtin failing outside item position with no
+    /// same-file shadowing definition.
     pub fn refuse_unresolved_macros(&self, krate: Crate) -> Result<(), ArchError> {
         let db: &dyn HirDatabase = &self.db;
         let mut leaves: HashMap<ra_ap_hir::HirFileId, HashSet<String>> = HashMap::new();
         let mut aliases: HashMap<ra_ap_hir::HirFileId, HashSet<String>> = HashMap::new();
+        let mut defs: HashMap<ra_ap_hir::HirFileId, HashSet<String>> = HashMap::new();
         for info in self.modules_of(krate) {
             let mut diags = Vec::new();
             ra_ap_hir_ty::attach_db(db, || info.module.diagnostics(db, &mut diags, false));
@@ -565,8 +587,17 @@ impl RaInventory {
                             self.include_aliases(error.range.file_id, &mut aliases),
                         ) =>
                     {
-                        // Any failed expansion is invalid code (the
-                        // analyzed tree compiles, so none fire there).
+                        // Sysroot-caused builtin failures outside item
+                        // position cannot generate items (see
+                        // `macro_error_confined`); anything else is a
+                        // genuine failure and refuses.
+                        if self.macro_error_confined(
+                            error.range.file_id,
+                            error.range.value.start(),
+                            &mut defs,
+                        ) {
+                            continue;
+                        }
                         let (file, line) = self
                             .diagnostic_position(error.range.file_id, error.range.value.start());
                         return Err(ArchError::Unsupported {
@@ -643,6 +674,87 @@ impl RaInventory {
         !self
             .file_use_leaves(call.range.file_id, leaves)
             .contains(name)
+    }
+
+    /// True when a macro-expansion failure is confined away from
+    /// module-scope items: the failing call sits outside item
+    /// position, names a single-segment prelude builtin, and no
+    /// same-file `macro_rules!` definition shadows that name. Such
+    /// a failure is sysroot-caused (rust-analyzer's eager input
+    /// expansion cannot resolve prelude macros without one, so
+    /// e.g. `concat!(stringify!(..))` inside a macro's output
+    /// errors here and compiles under rustc) in a place that
+    /// cannot generate items. Pathed calls refuse, and anything
+    /// unlocatable refuses. (`compile_error!` needs no check
+    /// here: it surfaces as unresolved, never as an expansion
+    /// failure, so the unresolved arm owns it. Residual: a
+    /// shadowing definition in another file, or in an enclosing
+    /// scope of an expansion-internal call, is not modeled; that
+    /// shape is body-confined and needs prelude shadowing plus a
+    /// genuine expansion failure.)
+    fn macro_error_confined(
+        &self,
+        file: ra_ap_hir::HirFileId,
+        offset: ra_ap_syntax::TextSize,
+        defs: &mut HashMap<ra_ap_hir::HirFileId, HashSet<String>>,
+    ) -> bool {
+        let Some(call) = self.macro_call_at(file, offset) else {
+            return false;
+        };
+        let Some(path) = call.path() else {
+            return false;
+        };
+        let segments: Vec<String> = path
+            .segments()
+            .map(|segment| segment.syntax().text().to_string())
+            .collect();
+        let [name] = segments.as_slice() else {
+            return false;
+        };
+        let name = crate::unescape_raw(name);
+        if is_item_position(&call) {
+            return false;
+        }
+        if !STDLIB_PRELUDE_MACROS.contains(&name) {
+            return false;
+        }
+        !self.file_macro_defs(file, defs).contains(name)
+    }
+
+    /// `macro_rules!` names defined in one hir file (syn-parsed,
+    /// cached): a failing prelude-named call is only confined when
+    /// no same-file definition shadows the builtin.
+    fn file_macro_defs<'a>(
+        &self,
+        file: ra_ap_hir::HirFileId,
+        cache: &'a mut HashMap<ra_ap_hir::HirFileId, HashSet<String>>,
+    ) -> &'a HashSet<String> {
+        cache.entry(file).or_insert_with(|| {
+            struct Visitor {
+                names: HashSet<String>,
+            }
+            impl<'ast> syn::visit::Visit<'ast> for Visitor {
+                fn visit_item_macro(&mut self, node: &'ast syn::ItemMacro) {
+                    let Some(ident) = node.ident.as_ref() else {
+                        return;
+                    };
+                    if crate::attr_path_is(&node.mac.path, "macro_rules") {
+                        let text = ident.to_string();
+                        self.names.insert(crate::unescape_raw(&text).to_owned());
+                    }
+                }
+            }
+            let mut visitor = Visitor {
+                names: HashSet::new(),
+            };
+            // Space-separated: expansion files carry no inter-token
+            // whitespace, so raw text would not reparse.
+            let text = crate::spaced_text(&file.parse_or_expand(self.source_db()));
+            if let Ok(parsed) = syn::parse_file(&text) {
+                visitor.visit_file(&parsed);
+            }
+            visitor.names
+        })
     }
 
     /// True when `name` resolves in `module`'s scope.

@@ -407,6 +407,10 @@ struct Lister<'a> {
     /// `extern crate` idents declared in the analyzed crate (known
     /// extern first segments for import classification).
     extern_idents: HashSet<String>,
+    /// Canonical names of every loaded crate (workspace members
+    /// resolve as extern; membership is proven by the workspace
+    /// even though dependency edges stay unloaded).
+    member_idents: HashSet<String>,
     /// DefMap module id per module (scope lookup for the sweep).
     module_ids: HashMap<Module, ra_ap_hir::ModuleId>,
     /// Base database crate of the analyzed crate, matched by root
@@ -483,6 +487,7 @@ impl<'a> Lister<'a> {
             public_scopes,
             walkable,
             extern_idents: HashSet::new(),
+            member_idents: loaded.inventory.member_idents(),
             module_ids,
             base_crate,
             declmap: HashMap::new(),
@@ -1931,8 +1936,19 @@ impl Lister<'_> {
                     resolved.push((index, def, ns));
                     extern_only.push(false);
                 }
-                BindingClass::RemainderFails => {
+                BindingClass::RemainderFails if binding.public => {
                     return Err(self.unresolved_import(binding));
+                }
+                BindingClass::RemainderFails => {
+                    // Private imports of unresolvable targets
+                    // (unloaded dependencies, genuinely broken
+                    // paths): they cannot be public API, so they
+                    // skip like unknown-segment ones. The slot
+                    // sweep owns their entries if RA resolved
+                    // them; contradiction checks only cover
+                    // resolved bindings, matching rustc (E0432
+                    // preempts E0252/E0255).
+                    extern_only.push(false);
                 }
                 BindingClass::Unknown if binding.public => {
                     return Err(self.unresolved_import(binding));
@@ -2666,7 +2682,10 @@ impl Lister<'_> {
     /// proof: sysroot crates, textual `extern crate` idents, and the
     /// analyzed crate's own display name (Edition 2024 self-imports).
     fn known_extern(&self, first: &str) -> bool {
-        if SYSROOT_CRATES.contains(&first) || self.extern_idents.contains(first) {
+        if SYSROOT_CRATES.contains(&first)
+            || self.extern_idents.contains(first)
+            || self.member_idents.contains(first)
+        {
             return true;
         }
         self.loaded

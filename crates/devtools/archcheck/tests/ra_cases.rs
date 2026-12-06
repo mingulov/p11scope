@@ -1417,6 +1417,24 @@ fn ra_explicit_pub_shadows_glob_text() {
 }
 
 #[test]
+fn ra_nested_builtin_keeps_outer_expansion() {
+    // The confined eager-builtin failure hides nothing: the outer
+    // macro's items list, and the unexported macro itself never
+    // does. (`fmt` is a trait-impl method, which never lists
+    // anywhere: trait-impl methods report non-public visibility,
+    // pre-existing and unrelated to the eager failure. Inherent
+    // macro-generated methods list; see
+    // `ra_macro_items_list_with_call_site`.)
+    let root = stage_fixture("ox_nested_builtin");
+    let items = api::public_items(&root).unwrap();
+    assert_eq!(
+        paths(&items),
+        vec!["ObjectHandle", "good"],
+        "unexpected API inventory: {items:?}"
+    );
+}
+
+#[test]
 fn ra_macro_include_refuses() {
     // `include!` inside a macro expansion refuses: its fragment has
     // no textual home, so its uses would attribute nowhere. Valid

@@ -106252,7 +106252,7 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
     // instead of passing green-to-green. Update deliberately with each
     // conversion (bare→guarded moves one unit from the exemption list
     // to the guarded count).
-    assert_eq!(guarded_total, 239, "guarded constructor occurrences");
+    assert_eq!(guarded_total, 240, "guarded constructor occurrences");
     assert_eq!(other, 53, "Other (allowlisted literal) occurrences");
     assert_eq!(waited, 4, "inline-waited occurrences");
     assert_eq!(
@@ -126478,6 +126478,35 @@ fn the_exit_record_never_publishes_the_command_name_value() {
     assert!(!json.contains(CANARY), "{json}");
     assert!(!text.contains(CANARY), "{text}");
     drop(child);
+}
+
+/// The metrics startup discovery pass (before `disable_exit_taps`) holds
+/// no exit-rescan record and reads no executable: a scan that fails as
+/// an exit there keeps the v0.7.2 rule. The profile twin holds one.
+#[test]
+fn metrics_startup_discovery_holds_no_exit_record() {
+    for metrics in [true, false] {
+        let child = ParkedSleep::spawn_parked(std::process::Command::new("sleep").arg("600"));
+        let pid = child.pid();
+        let mut args = system_args(Vec::new(), None);
+        args.scope = crate::cli::ScopeArg::Pid(pid);
+        args.metrics = metrics;
+        let view = ProcessView::open(ProcessViewId(0), pid).unwrap();
+        FORCE_SCAN_MEM_GONE.with(|force| force.set(true));
+        let engine = Engine::discover(&args, &Scope::Pid(pid), Some(view));
+        FORCE_SCAN_MEM_GONE.with(|force| force.set(false));
+        let engine = engine.expect("discovery");
+        let records = engine.budget.exit_rescans().records();
+        let sampled: Vec<_> = engine.views.iter().map(ProcessView::sampled_exe).collect();
+        if metrics {
+            assert!(records.is_empty(), "{records:?}");
+            assert!(sampled.iter().all(Option::is_none), "{sampled:?}");
+        } else {
+            assert_eq!(records.len(), 1, "the profile twin holds a record");
+            assert!(sampled.iter().any(Option::is_some), "{sampled:?}");
+        }
+        drop(child);
+    }
 }
 
 /// Metrics captures (exit taps off, no call tally) keep the v0.7.2

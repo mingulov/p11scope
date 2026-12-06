@@ -440,6 +440,16 @@ impl Registry {
     /// A CALL of `pid` the registry could not admit: its exit tally can
     /// no longer be exact.
     pub(crate) fn note_unadmitted_call(&mut self, pid: u32) {
+        // In the pid's post-leader window, the window's exit count turns
+        // unknown too: that CALL may be the exited group's.
+        if let Some(hook_ts_ns) = self.post_leader_windows.remove(&pid) {
+            self.push_exit_call_tally(ExitCallTally {
+                pid,
+                hook_ts_ns,
+                calls: None,
+                late: true,
+            });
+        }
         if self.unadmitted_call_pids.contains(&pid) {
             return;
         }

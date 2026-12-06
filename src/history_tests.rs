@@ -3844,6 +3844,18 @@ fn a_first_call_after_an_unmatched_leader_exit_makes_its_count_unknown() {
         vec![exit_tally(100, 200, None, false)]
     );
 
+    // An unadmitted first CALL (no task cookie) in the window: unknown.
+    let (mut s, mut t, _) = setup(64);
+    tap_exit(&mut t, 100, 200, true);
+    t.take_exit_call_tallies();
+    let mut unadmitted = ev(100, 0, 0, 2);
+    unadmitted.ts_ns = 300;
+    feed(&mut s, &mut t, [unadmitted]);
+    assert_eq!(
+        t.take_exit_call_tallies(),
+        vec![exit_tally(100, 200, None, true)]
+    );
+
     // A matched exit proves its group by the leader cookie: a CALL of
     // another cookie on the pid afterwards is a reused pid's successor,
     // and the exit stays exact.

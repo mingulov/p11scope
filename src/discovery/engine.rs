@@ -8633,6 +8633,9 @@ thread_local! {
         const { std::cell::Cell::new(false) };
     pub(crate) static INJECT_SCAN_SKIPS: std::cell::RefCell<Vec<Skipped>> =
         const { std::cell::RefCell::new(Vec::new()) };
+    /// The next scans on this thread fail their mem open as an exit.
+    pub(crate) static FORCE_SCAN_MEM_GONE: std::cell::Cell<bool> =
+        const { std::cell::Cell::new(false) };
 }
 
 /// Pin refusals that come from the target process's own namespace, root
@@ -8922,15 +8925,28 @@ fn scan_and_pin_with_proof(
         view.sample_exe();
     }
     let scan_start = crate::attach::monotonic_ns();
-    let scanned = scan(
-        &ScanRequest {
-            pid: view.pid(),
-            hints,
-            hooks,
-        },
-        view,
-        budget,
-    );
+    let request = ScanRequest {
+        pid: view.pid(),
+        hints,
+        hooks,
+    };
+    #[cfg(test)]
+    let scanned = if FORCE_SCAN_MEM_GONE.with(std::cell::Cell::get) {
+        crate::discovery::scan::scan_with_wrapped_mem_failure_for_test(
+            &request,
+            view,
+            budget,
+            "opening retained proc member: No such file or directory (os error 2)",
+        )
+        .map(|outcome| (outcome, Vec::new(), BTreeSet::new()))
+    } else {
+        scan(&request, view, budget)
+    };
+    #[cfg(not(test))]
+    let scanned = scan(&request, view, budget);
+    // The scan's first-read stash is taken on every path, the error
+    // return included, so it never reaches another view's record.
+    let first_read = budget.exit_rescans_mut().take_first_read(view.pid());
     stage.span(
         crate::timing::StageKind::Scan,
         "scan_view",
@@ -8995,10 +9011,6 @@ fn scan_and_pin_with_proof(
     // proof read; any other unavailable reason latches as before, and so
     // does a `gone` the full ledger refuses.
     let gone = outcome.unavailable_reason() == Some("gone");
-    // The scan's first successful maps read stashed its provider listing
-    // before the closing bracket; taken on every path so it never leaks
-    // into another view's record.
-    let first_read = budget.exit_rescans_mut().take_first_read(view.pid());
     let gone_proven = gone
         && if deferral_ran {
             deferred_proven
@@ -10617,6 +10629,11 @@ fn discover_plan(
     cancel: Option<&std::sync::atomic::AtomicBool>,
 ) -> Result<Engine> {
     let mut discovered = Engine::empty();
+    // Metrics has no exit tally: its startup scans hold no exit-rescan
+    // record either (the v0.7.2 `gone` rule, as `disable_exit_taps`).
+    if a.metrics {
+        discovered.budget.exit_rescans_mut().switch_off();
+    }
     discovered.broad_admit = broad_admit_from_env();
     discovered.counter_hint = a.metrics && a.counter_mode.is_none();
     discovered.scope = scope.clone();

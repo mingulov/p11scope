@@ -614,6 +614,17 @@ mod tests {
         // A bare declaration inside an inline module loads nothing.
         let parsed: syn::File = syn::parse_file("mod outer {\n    mod plain;\n}\n").unwrap();
         assert!(mod_path_hits(&parsed, "lib.rs", "HEAD").unwrap().is_empty());
+        // Depth is restored after an inline module: a later top-level
+        // loader still resolves instead of refusing.
+        let parsed: syn::File =
+            syn::parse_file("mod outer {\n    mod plain;\n}\n#[path = \"top.rs\"]\nmod top;\n")
+                .unwrap();
+        let values: Vec<String> = mod_path_hits(&parsed, "lib.rs", "HEAD")
+            .unwrap()
+            .into_iter()
+            .map(|hit| hit.value)
+            .collect();
+        assert_eq!(values, vec!["top.rs"]);
     }
 
     #[test]

@@ -149,7 +149,8 @@ mount and owner flags from [Saving a
 report](README.md#saving-a-report).
 
 Real output, trimmed (`[...]` marks trimmed lines; your sites and
-counts will differ):
+counts will differ), recorded with a pre-release build of the 0.7.3
+fix (c1c9792a3):
 
 ```
 key operations: 6712 keys on 1 provider; rev 19 partial; 2067 sessions
@@ -162,8 +163,8 @@ key operations: 6712 keys on 1 provider; rev 19 partial; 2067 sessions
 ```
 
 In plain words: the `verify` line is Firefox checking site
-certificates — 24 RSA (2048-bit keys), 8 ECDSA P-256 signature
-checks, 1 RSA 4096. The `generate_key_pair` lines are Firefox
+certificates — 24 RSA (2048-bit keys), 8 ECDSA checks with probably
+256-bit-class keys, 1 RSA 4096. The `generate_key_pair` lines are Firefox
 making fresh per-connection TLS key-exchange keys: 624 pair calls
 in all, 416 classical (ECDH) plus 208 post-quantum ML-KEM. Of
 those 624 calls, 96 became tracked objects in the saved JSON: 48

@@ -5,6 +5,9 @@
 //! Children are derived from the files, never from an index: every split
 //! child carries a header line naming its parent root, and `read` returns
 //! a file plus every file whose header chain leads to it, in path order.
+//! Every read validates the child graph first: a declared child that is
+//! missing, an undeclared header child, or an unresolvable `#[path]`
+//! fails with a typed `ChildGraphError` instead of partial text.
 //! `production` does the same but excludes tests-out children (determined
 //! structurally from each direct parent's `#[cfg(test)]` module
 //! declarations via `syn`, never by filename) and strips test-module
@@ -117,8 +120,173 @@ fn file_text(rel: &str) -> &'static str {
     leaked
 }
 
+/// A split child graph that does not resolve, typed by kind so tests
+/// decide on the variant instead of matching message text.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum ChildGraphError {
+    /// `file` itself is missing (tool protocol; direct callers fail
+    /// on the missing file first with the legacy message).
+    MissingFile { file: String },
+    /// A plain `mod name;` in `parent` resolves to no file.
+    MissingDeclaredChild { parent: String, name: String },
+    /// `child` claims `parent` in its header but `parent` declares
+    /// no module resolving to it.
+    UndeclaredHeaderChild { parent: String, child: String },
+    /// A `#[path]` on `mod name;` in `parent` is non-literal,
+    /// doubled, unjoinable, or names a missing file.
+    UnresolvablePath {
+        parent: String,
+        name: String,
+        target: String,
+    },
+}
+
+impl ChildGraphError {
+    /// Stable kind token shared with the Python mirror.
+    pub(crate) fn code(&self) -> &'static str {
+        match self {
+            ChildGraphError::MissingFile { .. } => "missing_file",
+            ChildGraphError::MissingDeclaredChild { .. } => "missing_child",
+            ChildGraphError::UndeclaredHeaderChild { .. } => "undeclared_child",
+            ChildGraphError::UnresolvablePath { .. } => "unresolvable_path",
+        }
+    }
+
+    /// Human detail after the kind token.
+    pub(crate) fn detail(&self) -> String {
+        match self {
+            ChildGraphError::MissingFile { file } => file.clone(),
+            ChildGraphError::MissingDeclaredChild { parent, name } => {
+                format!("mod {name} in {parent} resolves to no file")
+            }
+            ChildGraphError::UndeclaredHeaderChild { parent, child } => {
+                format!("header child {child} has no module declaration in {parent}")
+            }
+            ChildGraphError::UnresolvablePath {
+                parent,
+                name,
+                target,
+            } => format!("#[path] on mod {name} in {parent} names no file: {target}"),
+        }
+    }
+}
+
+impl std::fmt::Display for ChildGraphError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}: {}", self.code(), self.detail())
+    }
+}
+
+/// The validated files of `path` under an explicit `root`: the root
+/// plus every file whose header chain leads to it, root first and
+/// the rest in path order. Fails closed in both directions: every
+/// header-claimed child must be declared by its direct parent, and
+/// every file-backed declaration in the chain must resolve to an
+/// existing file. Configurations are ignored (existence does not
+/// depend on them); inline modules are not children.
+pub(crate) fn validate_child_graph_at(
+    root: &std::path::Path,
+    path: &str,
+) -> Result<Vec<String>, ChildGraphError> {
+    let root_text =
+        std::fs::read_to_string(root.join(path)).map_err(|_| ChildGraphError::MissingFile {
+            file: path.to_string(),
+        })?;
+    let pairs = scan::scan_dir_at(root, scan::scan_dir_of(path));
+    let (files, parent_of) = scan::descendants_of(path, &pairs);
+    let mut children_of: HashMap<String, Vec<String>> = HashMap::new();
+    for (file, parent) in &parent_of {
+        children_of
+            .entry(parent.clone())
+            .or_default()
+            .push(file.clone());
+    }
+    let mut order = vec![path.to_string()];
+    let mut queue = vec![path.to_string()];
+    while let Some(current) = queue.pop() {
+        if let Some(children) = children_of.get(&current) {
+            for child in children {
+                order.push(child.clone());
+                queue.push(child.clone());
+            }
+        }
+    }
+    let mut texts: HashMap<String, String> = HashMap::new();
+    texts.insert(path.to_string(), root_text);
+    let mut decls_of: HashMap<String, Vec<modmap::Decl>> = HashMap::new();
+    for file in order.iter().skip(1) {
+        let parent = parent_of
+            .get(file)
+            .expect("split_sources: broken split-from chain");
+        let parent_text = texts
+            .get(parent)
+            .expect("split_sources: parent validated before child");
+        if !decls_of.contains_key(parent) {
+            let decls = modmap::declared_children_in(parent, parent_text)?;
+            decls_of.insert(parent.clone(), decls);
+        }
+        let covering = decls_of[parent]
+            .iter()
+            .find(|decl| decl.targets.iter().any(|target| target == file));
+        let Some(cover) = covering else {
+            return Err(ChildGraphError::UndeclaredHeaderChild {
+                parent: parent.clone(),
+                child: file.clone(),
+            });
+        };
+        if !root.join(file).is_file() {
+            return Err(ChildGraphError::MissingDeclaredChild {
+                parent: parent.clone(),
+                name: cover.name.clone(),
+            });
+        }
+        let text = std::fs::read_to_string(root.join(file)).map_err(|_| {
+            ChildGraphError::MissingDeclaredChild {
+                parent: parent.clone(),
+                name: cover.name.clone(),
+            }
+        })?;
+        texts.insert(file.clone(), text);
+    }
+    for file in &files {
+        if !decls_of.contains_key(file) {
+            let text = texts.get(file).expect("split_sources: validated file text");
+            let decls = modmap::declared_children_in(file, text)?;
+            decls_of.insert(file.clone(), decls);
+        }
+        for decl in &decls_of[file] {
+            if decl
+                .targets
+                .iter()
+                .any(|target| root.join(target).is_file())
+            {
+                continue;
+            }
+            if decl.pathed {
+                return Err(ChildGraphError::UnresolvablePath {
+                    parent: file.clone(),
+                    name: decl.name.clone(),
+                    target: decl.targets.join(", "),
+                });
+            }
+            return Err(ChildGraphError::MissingDeclaredChild {
+                parent: file.clone(),
+                name: decl.name.clone(),
+            });
+        }
+    }
+    Ok(files)
+}
+
+/// `validate_child_graph_at` against the ambient source root.
+pub(crate) fn validate_child_graph(path: &str) -> Result<Vec<String>, ChildGraphError> {
+    validate_child_graph_at(&source_root(), path)
+}
+
 fn files_for(path: &str) -> Vec<String> {
-    scan::descendants_of(path, &scan::scan_cached(scan::scan_dir_of(path))).0
+    file_text(path);
+    validate_child_graph(path)
+        .unwrap_or_else(|error| panic!("split_sources: child graph invalid: {error}"))
 }
 
 /// Locate one item by path and return exactly its source span (attributes
@@ -296,6 +464,12 @@ pub(crate) fn production(path: &str) -> &'static str {
             return text;
         }
     }
+    validate_child_graph(path).unwrap_or_else(|error| match error {
+        ChildGraphError::UndeclaredHeaderChild { parent, child } => panic!(
+            "split_sources: {path}: header child {child} has no module declaration in {parent}"
+        ),
+        other => panic!("split_sources: child graph invalid: {other}"),
+    });
     let (files, parent_of) =
         scan::descendants_of(path, &scan::scan_cached(scan::scan_dir_of(path)));
     let mut modmaps: HashMap<String, HashMap<String, bool>> = HashMap::new();
@@ -572,5 +746,115 @@ mod tests {
                 "split_sources: {file} claims {parent}, which does not declare it"
             );
         }
+    }
+
+    #[test]
+    fn validate_accepts_a_declared_graph() {
+        let dir = tempfile::tempdir().expect("fake root");
+        write(&dir, "src/foo.rs", "mod part;\nfn root() {}\n");
+        write(
+            &dir,
+            "src/foo/part.rs",
+            &child("src/foo.rs", "fn part() {}\n"),
+        );
+        assert_eq!(
+            validate_child_graph_at(dir.path(), "src/foo.rs"),
+            Ok(vec![
+                "src/foo.rs".to_string(),
+                "src/foo/part.rs".to_string(),
+            ])
+        );
+    }
+
+    #[test]
+    fn validate_rejects_an_undeclared_header_child() {
+        let dir = tempfile::tempdir().expect("fake root");
+        write(&dir, "src/foo.rs", "fn root() {}\n");
+        write(
+            &dir,
+            "src/foo/orphan.rs",
+            &child("src/foo.rs", "fn orphan() {}\n"),
+        );
+        assert_eq!(
+            validate_child_graph_at(dir.path(), "src/foo.rs"),
+            Err(ChildGraphError::UndeclaredHeaderChild {
+                parent: "src/foo.rs".to_string(),
+                child: "src/foo/orphan.rs".to_string(),
+            })
+        );
+    }
+
+    #[test]
+    fn validate_rejects_a_declared_but_missing_child() {
+        let dir = tempfile::tempdir().expect("fake root");
+        write(&dir, "src/foo.rs", "mod missing;\nfn root() {}\n");
+        assert_eq!(
+            validate_child_graph_at(dir.path(), "src/foo.rs"),
+            Err(ChildGraphError::MissingDeclaredChild {
+                parent: "src/foo.rs".to_string(),
+                name: "missing".to_string(),
+            })
+        );
+    }
+
+    #[test]
+    fn validate_rejects_an_unresolvable_path() {
+        let dir = tempfile::tempdir().expect("fake root");
+        write(
+            &dir,
+            "src/foo.rs",
+            "#[path = \"foo/nowhere.rs\"]\nmod lost;\nfn root() {}\n",
+        );
+        assert_eq!(
+            validate_child_graph_at(dir.path(), "src/foo.rs"),
+            Err(ChildGraphError::UnresolvablePath {
+                parent: "src/foo.rs".to_string(),
+                name: "lost".to_string(),
+                target: "src/foo/nowhere.rs".to_string(),
+            })
+        );
+    }
+
+    #[test]
+    fn validate_rejects_a_doubled_path() {
+        let dir = tempfile::tempdir().expect("fake root");
+        write(
+            &dir,
+            "src/foo.rs",
+            "#[path = \"foo/a.rs\"]\n#[path = \"foo/b.rs\"]\nmod two;\nfn root() {}\n",
+        );
+        assert!(matches!(
+            validate_child_graph_at(dir.path(), "src/foo.rs"),
+            Err(ChildGraphError::UnresolvablePath { .. })
+        ));
+    }
+
+    #[test]
+    fn validate_ignores_configurations_for_existence() {
+        // An exotic gate still needs its file to exist, and existence
+        // is all validation asks: classification stays with production.
+        let dir = tempfile::tempdir().expect("fake root");
+        write(
+            &dir,
+            "src/foo.rs",
+            "#[cfg(all(test, feature = \"x\"))]\nmod gated;\nfn root() {}\n",
+        );
+        write(
+            &dir,
+            "src/foo/gated.rs",
+            &child("src/foo.rs", "fn gated() {}\n"),
+        );
+        assert!(validate_child_graph_at(dir.path(), "src/foo.rs").is_ok());
+    }
+
+    #[test]
+    fn validate_reports_a_missing_root() {
+        let dir = tempfile::tempdir().expect("fake root");
+        assert_eq!(
+            validate_child_graph_at(dir.path(), "src/nope.rs"),
+            Err(ChildGraphError::MissingFile {
+                file: "src/nope.rs".to_string(),
+            })
+        );
     }
 }

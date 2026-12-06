@@ -7,13 +7,17 @@
 //! from the existing `syn` implementation in `split_sources.rs` (one
 //! parser authority; exact spans including visibility and attributes).
 //!
-//! Request via environment: `P11SCOPE_SPLIT_TOOL_OP` is `production`
-//! or `item_body`, `P11SCOPE_SPLIT_TOOL_PATH` is the repo-relative
-//! file, `P11SCOPE_SPLIT_TOOL_ITEM` is the item path (item_body
-//! only). `P11SCOPE_SOURCE_ROOT` selects a fake root, exactly like
-//! the library. Response on stdout is `SPLIT-TOOL <bytes>\n<payload>`
-//! (length-delimited, so payloads need no escaping). Any failure
-//! panics, so the exit status is nonzero with the reason on stderr.
+//! Request via environment: `P11SCOPE_SPLIT_TOOL_OP` is `production`,
+//! `item_body` or `validate`, `P11SCOPE_SPLIT_TOOL_PATH` is the
+//! repo-relative file, `P11SCOPE_SPLIT_TOOL_ITEM` is the item path
+//! (item_body only). `P11SCOPE_SOURCE_ROOT` selects a fake root,
+//! exactly like the library. Response on stdout is
+//! `SPLIT-TOOL <bytes>\n<payload>` (length-delimited, so payloads
+//! need no escaping). The `validate` payload is JSON:
+//! `{"ok":true,"files":[...]}` or
+//! `{"ok":false,"error":{"kind":...,"detail":...}}`. Any other
+//! failure panics, so the exit status is nonzero with the reason on
+//! stderr.
 //!
 //! Run one query (the `--exact` keeps the helper unit tests below
 //! from also running):
@@ -27,9 +31,21 @@ mod split_sources;
 #[ignore]
 fn print_split_tool() {
     let op = std::env::var("P11SCOPE_SPLIT_TOOL_OP")
-        .unwrap_or_else(|_| panic!("set P11SCOPE_SPLIT_TOOL_OP=production|item_body"));
+        .unwrap_or_else(|_| panic!("set P11SCOPE_SPLIT_TOOL_OP=production|item_body|validate"));
     let path = std::env::var("P11SCOPE_SPLIT_TOOL_PATH")
         .unwrap_or_else(|_| panic!("set P11SCOPE_SPLIT_TOOL_PATH=<rel-path>"));
+    if op == "validate" {
+        let response = match split_sources::validate_child_graph(&path) {
+            Ok(files) => serde_json::json!({"ok": true, "files": files}),
+            Err(error) => serde_json::json!({
+                "ok": false,
+                "error": {"kind": error.code(), "detail": error.detail()},
+            }),
+        };
+        let payload = response.to_string();
+        print!("SPLIT-TOOL {}\n{}", payload.len(), payload);
+        return;
+    }
     let payload: &str = match op.as_str() {
         "production" => split_sources::production(&path),
         "item_body" => {
@@ -37,7 +53,9 @@ fn print_split_tool() {
                 .unwrap_or_else(|_| panic!("set P11SCOPE_SPLIT_TOOL_ITEM=<item-path>"));
             split_sources::item_body(&path, &item)
         }
-        other => panic!("P11SCOPE_SPLIT_TOOL_OP: want production|item_body, got {other:?}"),
+        other => {
+            panic!("P11SCOPE_SPLIT_TOOL_OP: want production|item_body|validate, got {other:?}")
+        }
     };
     print!("SPLIT-TOOL {}\n{}", payload.len(), payload);
 }

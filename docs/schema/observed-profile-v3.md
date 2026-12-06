@@ -1289,19 +1289,25 @@ discovery re-scanned their memory:
   captured by the per-file probes; the row names the account. One row
   per capture whatever the process count. It is filed together with
   four evidence keys, present only then (absent, never null,
-  otherwise), in the profile, metrics and owned-run lanes:
+  otherwise), in the profile, trace (terminal record) and owned-run
+  lanes; metrics captures file none (a proven exit stays silent, an
+  unproven one keeps `discovery.scan_unavailable`, as in v0.7.2):
   `exit_rescan_processes` (u64, at least 1), `exit_rescan_calls`
-  (their captured calls, `null` when any one count is unknown),
+  (their captured calls, `null` when any one count is unknown, as
+  every count is when the EVENTS ring lost records),
   `exit_rescan_list` (at most 16 entries in pid order:
   `{pid, start_time, executable, calls, unscanned_mapping}`, plus
   `executable_unknown` exactly when `executable` is `null`:
   `"not_retained"` when the path was never sampled while the process
   ran, `"unreadable"` when every sample failed; `executable` is the
-  `/proc/<pid>/exe` path sampled at a memory scan start while the
-  process was live, never read from the exiting process; `start_time`
+  `/proc/<pid>/exe` path the discovery engine read at the start of a
+  memory scan of the process while it was live (never at admission,
+  never in metrics), never read from the exiting process; `start_time`
   is the `/proc` start time in clock ticks or `null`;
   `unscanned_mapping` is true when the process held a provider
-  mapping with no attached table, or may have mapped one after its
+  mapping with no attached table, its scan's first maps read could
+  not open, identify or read a mapped object, or it may have mapped
+  one after its
   scan (a loader event of the pid at or after the scan, or a lost
   loader record), so its `calls` may undercount) and
   `exit_rescan_list_dropped` (entries past the limit). A proven exit

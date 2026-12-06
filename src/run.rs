@@ -14485,6 +14485,11 @@ fn terminal_exit_reap(
     // The final retire's tallies reach the exit-rescan records, and
     // every record still pending gets its one final exit proof.
     engine.finalize_exit_rescans(tracker.take_exit_call_tallies());
+    // A CALL the EVENTS ring lost never reached any tally: with any loss
+    // (or an unread loss cell) no per-process count is exact.
+    if metrics::lost_events(session).map_or(true, |lost| lost > 0) {
+        engine.forget_exit_rescan_counts();
+    }
 }
 
 fn drain_profile_events<S: crate::events::BoundedRecordSource>(

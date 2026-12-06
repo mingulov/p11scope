@@ -8918,7 +8918,7 @@ fn scan_and_pin_with_proof(
     // The executable a later exit-rescan record names is sampled here,
     // while the group still runs code — never from a group already in
     // its final exit.
-    if !ending_at_start {
+    if !ending_at_start && !budget.exit_rescans().is_off() {
         view.sample_exe();
     }
     let scan_start = crate::attach::monotonic_ns();
@@ -8999,12 +8999,18 @@ fn scan_and_pin_with_proof(
     // before the closing bracket; taken on every path so it never leaks
     // into another view's record.
     let first_read = budget.exit_rescans_mut().take_first_read(view.pid());
-    let gone_held = gone && {
-        let proven = if deferral_ran {
+    let gone_proven = gone
+        && if deferral_ran {
             deferred_proven
         } else {
             process::whole_group_proven_exited(view)
         };
+    // Metrics (no exit taps, no call tally): the v0.7.2 rule exactly, a
+    // proven `gone` is silent and an unproven one latches; no record.
+    let rescans_off = budget.exit_rescans().is_off();
+    let gone_silenced = rescans_off && gone_proven;
+    let gone_held = gone && !rescans_off && {
+        let proven = gone_proven;
         budget.exit_rescans_mut().hold(
             crate::discovery::exit_rescan::ExitRescan::new(
                 view.id(),
@@ -9018,7 +9024,7 @@ fn scan_and_pin_with_proof(
             .with_executable(view.sampled_exe()),
         )
     };
-    if !gone_held {
+    if !gone_held && !gone_silenced {
         counters.scan_unavailable = counters.scan_unavailable.or(outcome.unavailable_reason());
     }
     // Retain acquisition losses before pinning can fail on an exited
@@ -17623,6 +17629,12 @@ impl Engine {
             }
         });
         self.settle_exit_rescans(tallies);
+    }
+
+    /// The EVENTS ring lost records: every exit-rescan count reads
+    /// unknown (a lost CALL reached no tally).
+    pub(crate) fn forget_exit_rescan_counts(&mut self) {
+        self.budget.exit_rescans_mut().forget_counts();
     }
 
     /// The memory-scan latch as `capture_facts` publishes it: the
@@ -35272,6 +35284,9 @@ impl Engine {
     /// to its bound and then cost a scan per exit. Idempotent.
     pub(crate) fn disable_exit_taps(&mut self) {
         self.exit_taps_enabled = false;
+        // No tally either: exit-rescan records cannot be judged, so the
+        // v0.7.2 mem-`gone` rule stands (see `scan_and_pin_with_proof`).
+        self.budget.exit_rescans_mut().switch_off();
     }
 
     /// Taps one `LEADER_EXIT`/`_MAPPINGS` record for the process-exit

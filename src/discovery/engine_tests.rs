@@ -126353,6 +126353,131 @@ fn a_live_scan_samples_the_executable_for_its_exit_record() {
     drop(child);
 }
 
+/// Value canary: a process whose command name (PR_SET_NAME) differs
+/// from its executable's basename. The published record carries the
+/// executable only: the command name appears in neither the JSON entry
+/// nor the text line.
+#[test]
+fn the_exit_record_never_publishes_the_command_name_value() {
+    const CANARY: &str = "p11canary7q";
+    let script = format!(
+        "import ctypes, time\n\
+         ctypes.CDLL(None).prctl(15, b'{CANARY}', 0, 0, 0)\n\
+         time.sleep(600)\n"
+    );
+    let child =
+        ParkedSleep::spawn_parked(std::process::Command::new("python3").args(["-c", &script]));
+    let pid = child.pid();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while std::fs::read_to_string(format!("/proc/{pid}/comm"))
+        .unwrap_or_default()
+        .trim()
+        != CANARY
+    {
+        assert!(std::time::Instant::now() < deadline, "canary never set");
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+    let view = ProcessView::open(ProcessViewId(9502), pid).unwrap();
+    let mut engine = Engine::empty();
+    let _ = scan_and_pin_with(
+        &view,
+        &[],
+        &HookRegistry::builtin(),
+        &mut engine.budget,
+        &mut DiscoveryCounters::default(),
+        false,
+        &mut crate::timing::StageTimings::default(),
+        &mut TeardownDeferralBudget::new(),
+        None,
+        |request, view, budget| {
+            crate::discovery::scan::scan_with_wrapped_mem_failure_for_test(
+                request,
+                view,
+                budget,
+                "opening retained proc member: No such file or directory (os error 2)",
+            )
+        },
+        None,
+        crate::discovery::handle_table::Filing::Untracked,
+    );
+    engine.budget.exit_rescans_mut().settle_retired(
+        ProcessViewId(9502),
+        pid,
+        view.start_time(),
+        true,
+    );
+    engine.settle_exit_rescans(vec![exit_rescan_tally(pid, u64::MAX / 2, Some(1))]);
+    let evidence = engine.exit_rescan_evidence();
+    assert_eq!(evidence.list.len(), 1);
+    assert!(
+        evidence.list[0].executable.is_some(),
+        "the executable is named"
+    );
+    let json = serde_json::to_string(&evidence.list).unwrap();
+    let text = crate::render::exit_rescan_entry_line_for_test(&evidence.list[0]);
+    assert!(!json.contains(CANARY), "{json}");
+    assert!(!text.contains(CANARY), "{text}");
+    drop(child);
+}
+
+/// Metrics captures (exit taps off, no call tally) keep the v0.7.2
+/// mem-`gone` rule exactly: no record is held and no executable is
+/// read; a proven exit is silent, an unproven one latches `gone`.
+#[test]
+fn metrics_keeps_the_v072_gone_rule_and_holds_no_record() {
+    let scan = |engine: &mut Engine, view: &ProcessView, child: Option<&mut ParkedSleep>| {
+        let mut counters = DiscoveryCounters::default();
+        let mut child = child;
+        let _ = scan_and_pin_with(
+            view,
+            &[],
+            &HookRegistry::builtin(),
+            &mut engine.budget,
+            &mut counters,
+            false,
+            &mut crate::timing::StageTimings::default(),
+            &mut TeardownDeferralBudget::new(),
+            None,
+            |request, view, budget| {
+                let outcome = crate::discovery::scan::scan_with_wrapped_mem_failure_for_test(
+                    request,
+                    view,
+                    budget,
+                    "opening retained proc member: No such file or directory (os error 2)",
+                );
+                if let Some(child) = child.take() {
+                    child.inner_mut().kill().unwrap();
+                    child.inner_mut().wait().unwrap();
+                }
+                outcome
+            },
+            None,
+            crate::discovery::handle_table::Filing::Untracked,
+        );
+        counters.scan_unavailable
+    };
+    // Exited by the decision: silent, as in v0.7.2.
+    let mut exiting = ParkedSleep::spawn_parked(std::process::Command::new("sleep").arg("600"));
+    let view = ProcessView::open(ProcessViewId(9503), exiting.pid()).unwrap();
+    let mut engine = Engine::empty();
+    engine.disable_exit_taps();
+    assert_eq!(scan(&mut engine, &view, Some(&mut exiting)), None);
+    assert!(engine.budget.exit_rescans().records().is_empty());
+    assert_eq!(view.sampled_exe(), None, "no executable read in metrics");
+    assert_eq!(engine.exit_rescan_evidence().processes, 0);
+    assert_eq!(engine.scan_unavailable_now(), None);
+    drop(exiting);
+    // Live: latched under its old reason, no record.
+    let live = ParkedSleep::spawn_parked(std::process::Command::new("sleep").arg("600"));
+    let view = ProcessView::open(ProcessViewId(9504), live.pid()).unwrap();
+    let mut engine = Engine::empty();
+    engine.disable_exit_taps();
+    assert_eq!(scan(&mut engine, &view, None), Some("gone"));
+    assert!(engine.budget.exit_rescans().records().is_empty());
+    assert_eq!(view.sampled_exe(), None);
+    drop(live);
+}
+
 /// The executable is never sampled from a group already in its final
 /// exit at scan start, and a failed later sample keeps the earlier path.
 #[test]

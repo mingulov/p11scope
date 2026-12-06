@@ -868,7 +868,8 @@ pub struct ProcessView {
     /// Unset, the view's mount-table reads are one-shot.
     mount_table_parking: std::sync::OnceLock<SemanticResourceReserver>,
     /// The executable path sampled from `/proc/<pid>/exe` (readlink plus
-    /// stat) at admission and each later scan start of a live group
+    /// stat) at each memory scan start of a live group (never at
+    /// admission, never in metrics captures)
     /// (allowlist-v3, "Processes that exited during their memory
     /// re-scan"): `None` until sampled, `Some(None)` when no read ever
     /// succeeded. A failed later read keeps the earlier path.

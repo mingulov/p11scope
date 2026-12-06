@@ -1394,24 +1394,25 @@ impl Default for ExitRescanEvidence {
     }
 }
 
-/// One process of [`ExitRescanEvidence::list`]: identity retained at
-/// view admission only (pid and `/proc` start time from the pin; an
-/// executable path only when one was retained then — never re-read from
-/// the exiting process, and never `comm` or a command line).
+/// One process of [`ExitRescanEvidence::list`]: pid and `/proc` start
+/// time from the view's admission pin; an executable path only when one
+/// was sampled at a memory scan start while the group was live — never
+/// read from the exiting process, and never `comm` or a command line.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ExitRescanEntry {
     pub pid: u32,
     /// Clock ticks since boot, `null` when unreadable at admission.
     pub start_time: Option<u64>,
-    /// The executable path retained at admission, or `null`.
+    /// The executable path sampled at a live scan start, or `null`.
     pub executable: Option<String>,
     /// Why `executable` is `null`; absent when it is known.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub executable_unknown: Option<&'static str>,
     /// Captured PKCS#11 calls, `null` when the count is unknown.
     pub calls: Option<u64>,
-    /// A provider mapping the process held had no attached table: calls
-    /// through it could not be captured, so `calls` may undercount.
+    /// A provider mapping the process held had no attached table, its
+    /// listing was incomplete, or it may have mapped one after its scan:
+    /// `calls` may undercount.
     pub unscanned_mapping: bool,
 }
 
@@ -1490,6 +1491,11 @@ fn exit_rescan_entry_line(entry: &ExitRescanEntry) -> String {
         entry.pid,
         escape_controls(&executable)
     )
+}
+
+#[cfg(test)]
+pub(crate) fn exit_rescan_entry_line_for_test(entry: &ExitRescanEntry) -> String {
+    exit_rescan_entry_line(entry)
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -1725,8 +1731,9 @@ pub struct Evidence {
     pub object_capture: ObjectCaptureEvidence,
     /// Processes that exited during their memory re-scan and are owed a
     /// record (see `crate::discovery::exit_rescan`). Manually serialized
-    /// as `exit_rescan_processes`/`exit_rescan_calls`, only when nonzero;
-    /// no pid, comm or other per-process value is published.
+    /// as the `exit_rescan_*` keys, only when nonzero; each listed entry
+    /// publishes its pid, start time and sampled executable, never comm
+    /// or a command line.
     #[serde(skip)]
     pub exit_rescans: ExitRescanEvidence,
     #[serde(skip)]
@@ -5396,7 +5403,7 @@ fn cause_fragments(ev: &Evidence, causes: &[&'static str], verbose: bool) -> Vec
                     }
                 }
                 // One coverage line for processes that exited under
-                // their memory re-scan: the counts only, never a pid.
+                // their memory re-scan, then the listed entries' lines.
                 if ev.exit_rescans.processes > 0 {
                     let calls = ev.exit_rescans.calls.map_or_else(
                         || "captured calls unknown".to_string(),

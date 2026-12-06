@@ -364,3 +364,18 @@ fn the_first_read_stash_is_per_pid_and_taken_once() {
     assert_eq!(ledger.take_first_read(10), Some(vec![key(1), key(3)]));
     assert_eq!(ledger.take_first_read(10), None);
 }
+
+/// An EVENTS ring loss makes every count unknown: a silent record (proven,
+/// zero calls, covered) is owed again with an unknown count.
+#[test]
+fn a_forgotten_count_is_never_silent() {
+    let mut ledger = ExitRescanLedger::default();
+    ledger.hold(record(90, 100, true, Some(vec![key(1)])).with_scan_ns(Some(10)));
+    ledger.note_tallies([tally(90, 900, Some(0))]);
+    ledger.settle_coverage(|_| true, true);
+    assert!(ledger.records()[0].silent());
+    ledger.forget_counts();
+    assert_eq!(ledger.records()[0].calls, ExitCalls::Unknown);
+    assert!(!ledger.records()[0].silent());
+    assert_eq!(ledger.owed().len(), 1);
+}

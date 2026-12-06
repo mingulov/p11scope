@@ -103,8 +103,8 @@ pub(crate) struct ExitRescan {
     /// nearest the exit; a later retirement of the file's tables must
     /// not un-cover it). `None` until then.
     pub(crate) listing_covered: Option<bool>,
-    /// The executable path the view retained at admission: `None` when
-    /// the view never sampled it, `Some(None)` when that read failed.
+    /// The executable path the view sampled at a live scan start: `None`
+    /// when never sampled, `Some(None)` when every sample failed.
     /// Never re-read from the exiting process.
     pub(crate) executable: Option<Option<String>>,
     /// The view's id was released (any removal path): the id may now
@@ -148,7 +148,7 @@ impl ExitRescan {
         self
     }
 
-    /// The executable the view retained at admission.
+    /// The executable the view sampled at a live scan start.
     pub(crate) fn with_executable(mut self, executable: Option<Option<String>>) -> Self {
         self.executable = executable;
         self
@@ -205,9 +205,21 @@ pub(crate) struct ExitRescanLedger {
     /// The provider files of the last exiting scan's first successful
     /// maps read, by pid: what its closing bracket cleared.
     first_read: Option<(u32, Option<Vec<ObjectKey>>)>,
+    /// Metrics captures (no exit taps, no call tally): no record is
+    /// held; the v0.7.2 mem-`gone` rule applies.
+    off: bool,
 }
 
 impl ExitRescanLedger {
+    /// No records from now on (metrics captures).
+    pub(crate) fn switch_off(&mut self) {
+        self.off = true;
+    }
+
+    pub(crate) fn is_off(&self) -> bool {
+        self.off
+    }
+
     /// Holds one record, merging a repeat for the same process (a later
     /// pass re-scanning the same view). `false` when the ledger is full:
     /// the caller keeps the capture-wide latch.
@@ -366,8 +378,13 @@ impl ExitRescanLedger {
         }
     }
 
-    /// Capture end: decides every record still pending with one final
-    /// exit proof (`prove`); unproven, it keeps the capture-wide latch.
+    /// Every count reads unknown (the EVENTS ring lost records).
+    pub(crate) fn forget_counts(&mut self) {
+        for record in &mut self.records {
+            record.calls = ExitCalls::Unknown;
+        }
+    }
+
     /// `view`'s id was released: its records stop answering to that id.
     pub(crate) fn release_view(&mut self, view: ProcessViewId) {
         for record in &mut self.records {
@@ -377,6 +394,8 @@ impl ExitRescanLedger {
         }
     }
 
+    /// Capture end: decides every record still pending with one final
+    /// exit proof (`prove`); unproven, it keeps the capture-wide latch.
     pub(crate) fn settle_unretired(&mut self, prove: impl Fn(&ExitRescan) -> bool) {
         for record in &mut self.records {
             if record.proof == ExitProof::Pending {

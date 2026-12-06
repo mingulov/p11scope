@@ -100,8 +100,52 @@ def cutscan_bin():
     return found
 
 
+# Success-record schema per cutscan subcommand: exact top-level keys
+# plus value shapes. A well-formed JSON object with the wrong schema
+# (e.g. `{}`) is refused, not trusted.
+SCHEMAS = {
+    "items": ({"items"}, list),
+    "members": ({"members"}, list),
+    "widen": ({"edits"}, list),
+    "check": ({"ok"}, None),
+    "mods": ({"mods"}, list),
+}
+
+EDIT_KEYS = {"line", "start", "end", "old", "new", "item"}
+
+
+def check_schema(command, data):
+    """Refuse a success record that does not match its schema."""
+    entry = SCHEMAS.get(command)
+    if entry is None:
+        raise SystemExit(f"cutscan {command}: no success schema known")
+    keys, kind = entry
+    if not isinstance(data, dict) or set(data) != keys:
+        raise SystemExit(
+            f"cutscan {command} returned a malformed success record: {data!r}"
+        )
+    if command == "check":
+        if data["ok"] is not True:
+            raise SystemExit(
+                f"cutscan check returned a malformed success record: {data!r}"
+            )
+        return
+    rows = data[next(iter(keys))]
+    if not isinstance(rows, list):
+        raise SystemExit(
+            f"cutscan {command} returned a malformed success record: {data!r}"
+        )
+    if command == "widen":
+        for edit in rows:
+            if not isinstance(edit, dict) or set(edit) != EDIT_KEYS:
+                raise SystemExit(
+                    "cutscan widen returned a malformed edit: "
+                    f"{edit!r}"
+                )
+
+
 def run_cutscan(*args):
-    """Run cutscan, returning parsed JSON or failing closed."""
+    """Run cutscan, returning schema-checked JSON or failing closed."""
     try:
         done = subprocess.run(
             [str(cutscan_bin()), *args],
@@ -114,9 +158,11 @@ def run_cutscan(*args):
     if done.returncode != 0:
         raise SystemExit(f"cutscan {' '.join(args)} failed:\n{done.stderr.strip()}")
     try:
-        return json.loads(done.stdout)
+        data = json.loads(done.stdout)
     except json.JSONDecodeError as error:
         raise SystemExit(f"cutscan returned bad JSON: {error}")
+    check_schema(args[0], data)
+    return data
 
 
 def header_end_of(lines):

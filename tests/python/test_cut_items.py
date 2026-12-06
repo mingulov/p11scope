@@ -726,6 +726,24 @@ class CutscanShimTest(unittest.TestCase):
         shim.chmod(0o755)
         self.assert_cut_aborts(shim, "bad json")
 
+    def test_malformed_success_record_aborts(self):
+        # N2: well-formed JSON with the wrong schema ({} or a false ok)
+        # must refuse, not satisfy the boundary check. All children are
+        # non-vis_up so the first scan call is `check`, pinning that
+        # path's schema (not widen's).
+        bad = CUT_RECIPE.replace("vis_up = true\n", "").replace(
+            "[[38, 39]]", "[[37, 39]]"
+        )
+        (self.tree / "bad.toml").write_text(bad)
+        for payload in ("{}", '{"ok": false}'):
+            shim = self.tree / "shim.py"
+            shim.write_text(f"#!{sys.executable}\nprint({payload!r})\n")
+            shim.chmod(0o755)
+            done = run_cut("cut", "bad.toml", cwd=self.tree, cutscan=shim)
+            self.assertNotEqual(done.returncode, 0, payload)
+            combined = done.stderr.lower() + done.stdout.lower()
+            self.assertIn("malformed", combined, payload)
+
 
 EXTERN_ROOT = """\
 //! SPDX-License-Identifier: GPL-3.0-or-later

@@ -25,12 +25,19 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 # CUT_ITEMS overrides the cutter under test so the F3 mutation sweep can
-# run this suite against a mutated copy; CUTSCAN (per call) overrides the
-# scan helper so shim tests can corrupt its answers.
+# run this suite against a mutated copy; CUTSCAN overrides the scan
+# helper everywhere (cutter invocations, the usage test, shim
+# pass-throughs), so a binary built anywhere (e.g. --target-dir
+# target/review) runs the whole suite. Default is the ignored in-tree
+# build output; build cutscan once before running from a fresh checkout:
+#   cargo build --locked --offline --manifest-path crates/devtools/cutscan/Cargo.toml
 CUTTER = os.environ.get("CUT_ITEMS", str(ROOT / "scripts" / "dev" / "cut-items.py"))
 CUT = [sys.executable, "-I", CUTTER]
-REAL_CUTSCAN = (
-    ROOT / "crates" / "devtools" / "cutscan" / "target" / "debug" / "cutscan"
+REAL_CUTSCAN = Path(
+    os.environ.get(
+        "CUTSCAN",
+        ROOT / "crates" / "devtools" / "cutscan" / "target" / "debug" / "cutscan",
+    )
 )
 
 
@@ -598,6 +605,15 @@ class RefusalsTest(unittest.TestCase):
         bad = CUT_RECIPE.replace(", [27, 35]", "").replace("[[38, 39]]", "[[27, 29]]")
         self.assert_refuses(self.cut_bad_recipe(bad), "cuts through")
 
+    def test_non_widened_child_spans_still_validated(self):
+        # N4: `impl Named` is lines 37-40. A child without vis_up that
+        # takes the header without the close must refuse, not cut.
+        bad = CUT_RECIPE.replace(
+            'no_facade = true\nvis_up = true\npub_super_to = "pub(in crate::shapes)"',
+            "no_facade = true",
+        ).replace("[[38, 39]]", "[[37, 39]]")
+        self.assert_refuses(self.cut_bad_recipe(bad), "boundary")
+
     def test_members_misuse_refused(self):
         target = str(self.tree / "src" / "cutroot.rs")
         # A fn is not a member container.
@@ -709,6 +725,65 @@ class CutscanShimTest(unittest.TestCase):
         shim.write_text(f'#!{sys.executable}\nprint("not json")\n')
         shim.chmod(0o755)
         self.assert_cut_aborts(shim, "bad json")
+
+
+EXTERN_ROOT = """\
+//! SPDX-License-Identifier: GPL-3.0-or-later
+//! SPDX-FileCopyrightText: 2026 Test <t@t.t>
+
+mod existing;
+
+use std::collections::HashMap;
+
+extern "C" fn foreign() {}
+
+fn stays() {}
+"""
+
+EXTERN_RECIPE = """\
+schema = "p11scope-cut-items/1"
+root = "src/externroot.rs"
+
+[decl]
+form = "plain"
+after = "mod existing;"
+
+[facade]
+after = "use std::collections::HashMap;"
+
+[[child]]
+name = "part"
+vis = "pub(crate)"
+vis_up = true
+pub_super_to = "pub(in crate::shapes)"
+spans = [[8, 8]]
+"""
+
+EXPECTED_EXTERN = """\
+//! SPDX-License-Identifier: GPL-3.0-or-later
+//! SPDX-FileCopyrightText: 2026 Test <t@t.t>
+//! split-from: src/externroot.rs
+
+use super::*;
+
+pub(super) extern "C" fn foreign() {}
+"""
+
+
+class ExternFnTest(unittest.TestCase):
+    def test_extern_fn_widens_before_abi(self):
+        # Seaglass F1: the visibility inserts before `extern`, not
+        # between the ABI and `fn` (which would not parse).
+        with tempfile.TemporaryDirectory() as tmp:
+            tree = Path(tmp)
+            (tree / "src").mkdir()
+            (tree / "src" / "externroot.rs").write_text(EXTERN_ROOT)
+            (tree / "recipe.toml").write_text(EXTERN_RECIPE)
+            done = run_cut("cut", "recipe.toml", cwd=tree)
+            self.assertEqual(done.returncode, 0, done.stderr)
+            part = tree / "src" / "externroot" / "part.rs"
+            self.assertTrue(part.exists())
+            self.assertEqual(part.read_text(), EXPECTED_EXTERN)
 
 
 class WholeInlineModuleTest(unittest.TestCase):

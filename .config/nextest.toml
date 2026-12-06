@@ -23,5 +23,20 @@ fail-fast = false
 test-threads = "num-cpus"
 slow-timeout = "60s"
 
+# Serial fixture lane: three test binaries build fixtures in
+# process-local directories (a per-process counter in
+# fixture_provider and stub_pool_first_mint, a process-local once
+# around mw-shared in multi_wrapper_oracle), so nextest's
+# process-per-test execution collides them unless their tests run
+# one at a time. A test group only schedules; the listed set is
+# unchanged with and without it, so the ledger and union proofs
+# hold as written.
+[test-groups.fixture-serial]
+max-threads = 1
+
+[[profile.default.overrides]]
+filter = "binary(=fixture_provider) | binary(=stub_pool_first_mint) | binary(=multi_wrapper_oracle)"
+test-group = "fixture-serial"
+
 [profile.ci]
 inherits = "default"

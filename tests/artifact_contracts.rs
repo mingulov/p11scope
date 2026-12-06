@@ -15335,7 +15335,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         shape_is_table: false,
         index: 3,
         parts: &[
-            "Since: v0.7.1 behaves the same. Planned fix: 0.7.3 (the report will name why the proof was withheld).",
+            "Since: v0.7.1 behaves the same. Planned fix: 0.8.0 (the report will name why the proof was withheld).",
         ],
         evidence: "KI-46 prearm witness Keep",
     },
@@ -15393,7 +15393,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         shape_is_table: false,
         index: 3,
         parts: &[
-            "Since: v0.7.1 behaves the same but did not publish the count. Planned fix: 0.7.3.",
+            "Since: v0.7.1 behaves the same but did not publish the count. Planned fix: 0.8.0.",
         ],
         evidence: "KI-47 ambient burst PARTIAL",
     },

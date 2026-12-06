@@ -13,10 +13,12 @@ fewer tests than the gate it replaces.
 Run: python3 -I tests/python/test_ci_nextest_partition.py -v
 """
 
+import io
 import json
 import runpy
 import subprocess
 import sys
+import tarfile
 import tempfile
 import tomllib
 import unittest
@@ -480,14 +482,9 @@ FAKE_RUN_METADATA = {
 
 class RunShardEnvTests(unittest.TestCase):
     def test_run_enables_libtest_json(self):
-        listed = nextest_list_suites({
-            "p11scope": nextest_suite("p11scope", "lib", [("a::one", False)]),
-        })
-        events_text = libtest_events(("p11scope::p11scope$a::one", "ok"))
         seen = {}
-        real_subprocess = NEXT["run_shard"].__globals__["subprocess"]
 
-        def fake_run(command, **kwargs):
+        def fake_run(command, kwargs, listed, events_text):
             if "list" in command:
                 return mock.Mock(returncode=0, stdout=listed)
             seen["env"] = kwargs.get("env")
@@ -495,23 +492,121 @@ class RunShardEnvTests(unittest.TestCase):
             kwargs["stdout"].write(events_text)
             return mock.Mock(returncode=0)
 
-        glb = NEXT["run_shard"].__globals__
-        fake_module = mock.Mock()
-        fake_module.run = fake_run
-        fake_part = mock.Mock()
-        fake_part.cargo_metadata = lambda command: FAKE_RUN_METADATA
-        real_partition_module = glb["partition_module"]
-        glb["subprocess"] = fake_module
-        glb["partition_module"] = lambda: fake_part
-        try:
-            with tempfile.TemporaryDirectory() as temporary:
-                events = str(Path(temporary) / "events.jsonl")
-                status = NEXT["run_shard"]("archive.tar.zst", "1/1", events)
-        finally:
-            glb["subprocess"] = real_subprocess
-            glb["partition_module"] = real_partition_module
+        status, _root = run_with_fake_root(fake_run)
         self.assertEqual(status, 0)
         self.assertEqual(seen["env"].get(NEXT["LIBTEST_JSON_ENV"]), "1")
+
+
+def write_probe_tar(path, members):
+    """A plain tar whose members mimic the real archive layout."""
+    with tarfile.open(path, "w") as tar:
+        for name in members:
+            info = tarfile.TarInfo(name)
+            body = b"probe"
+            info.size = len(body)
+            tar.addfile(info, io.BytesIO(body))
+
+
+def run_with_fake_root(fake_run, preexisting=()):
+    listed = nextest_list_suites({
+        "p11scope": nextest_suite("p11scope", "lib", [("a::one", False)]),
+    })
+    events_text = libtest_events(("p11scope::p11scope$a::one", "ok"))
+    glb = NEXT["run_shard"].__globals__
+    real_subprocess, real_root = glb["subprocess"], glb["ROOT"]
+    real_partition_module = glb["partition_module"]
+    fake_module = mock.Mock()
+    fake_module.run = lambda command, **kwargs: fake_run(
+        command, kwargs, listed, events_text)
+    fake_part = mock.Mock()
+    fake_part.cargo_metadata = lambda command: FAKE_RUN_METADATA
+    glb["subprocess"] = fake_module
+    glb["partition_module"] = lambda: fake_part
+    try:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary) / "ws"
+            root.mkdir()
+            (root / ".release-rust-version").write_text("1.99.1\n")
+            for rel in preexisting:
+                path = root / rel
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text("x")
+            glb["ROOT"] = root
+            events = str(Path(temporary) / "events.jsonl")
+            status = NEXT["run_shard"]("archive.tar.zst", "1/1", events)
+            return status, root
+    finally:
+        glb["subprocess"] = real_subprocess
+        glb["ROOT"] = real_root
+        glb["partition_module"] = real_partition_module
+
+
+class RunShardLayoutTests(unittest.TestCase):
+    # The archive's members are target/-rooted (target/debug/p11scope,
+    # target/debug/deps/..., verified against a real rest.tar.zst), so
+    # --extract-to must name the workspace root: only that destination
+    # lands the binaries at their build-time CARGO_BIN_EXE_* absolute
+    # paths. One level too deep (target/target/...) reintroduces the
+    # NotFound class, which these tests fail closed on.
+
+    def test_extract_to_lands_bins_at_baked_paths(self):
+        seen = {}
+
+        def fake_run(command, kwargs, listed, events_text):
+            if "list" in command:
+                return mock.Mock(returncode=0, stdout=listed)
+            operand = command[command.index("--extract-to") + 1]
+            seen["operand"] = operand
+            # Simulate nextest's extraction of the real member layout,
+            # then require the baked-path binary to exist: one level
+            # too deep lands it under target/target/... instead.
+            with tarfile.open(seen["probe"]) as tar:
+                tar.extractall(operand, filter="data")
+            baked = Path(operand) / "target" / "debug" / "probe-bin"
+            seen["baked"] = baked.is_file()
+            kwargs["stdout"].write(events_text)
+            return mock.Mock(returncode=0)
+
+        with tempfile.TemporaryDirectory() as temporary:
+            probe = str(Path(temporary) / "probe.tar")
+            write_probe_tar(probe, ["target/debug/probe-bin",
+                                    "target/debug/deps/probe-dep"])
+            seen["probe"] = probe
+            status, root = run_with_fake_root(fake_run)
+        self.assertEqual(status, 0)
+        self.assertEqual(seen["operand"], str(root))
+        self.assertTrue(seen["baked"],
+                        f"baked path missing after extraction to {seen['operand']}")
+
+    def test_run_refuses_an_existing_target_dir(self):
+        def fake_run(command, kwargs, listed, events_text):
+            if "list" in command:
+                return mock.Mock(returncode=0, stdout=listed)
+            raise AssertionError("must refuse before running nextest")
+
+        with self.assertRaises(NEXT["NextestPartitionError"]) as raised:
+            run_with_fake_root(fake_run, preexisting=["target/debug/old"])
+        self.assertIn("refusing to extract", str(raised.exception))
+
+    def test_archive_layout_accepts_target_rooted_members(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            probe = str(Path(temporary) / "probe.tar")
+            write_probe_tar(probe, ["target/debug/p11scope",
+                                    "target/debug/deps/p11scope-abc",
+                                    "target/nextest/binaries-metadata.json"])
+            self.assertIsNone(NEXT["assert_archive_layout"](probe))
+
+    def test_archive_layout_refuses_escapes_and_empty_archives(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            probe = str(Path(temporary) / "probe.tar")
+            write_probe_tar(probe, ["target/debug/p11scope", "other/x"])
+            with self.assertRaises(NEXT["NextestPartitionError"]) as raised:
+                NEXT["assert_archive_layout"](probe)
+            self.assertIn("escapes target/", str(raised.exception))
+            empty = str(Path(temporary) / "empty.tar")
+            write_probe_tar(empty, [])
+            with self.assertRaises(NEXT["NextestPartitionError"]):
+                NEXT["assert_archive_layout"](empty)
 
 
 class CliTests(unittest.TestCase):

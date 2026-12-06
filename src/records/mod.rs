@@ -1800,6 +1800,72 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// The use-scope allowlist is exact: every allowlisted
+    /// (file, line, reason) names a `use-scope-unmodeled` R row
+    /// in the checked-in inventory, and every such row is
+    /// allowlisted. A new refusal without a row fails (missing
+    /// cover); a row without a refusal fails (stale).
+    #[test]
+    fn use_scope_allowlist_is_exact() {
+        use std::collections::BTreeSet;
+        let root = env!("CARGO_MANIFEST_DIR");
+        let list = std::fs::read_to_string(format!("{root}/src/records/callers.tsv"))
+            .expect("read caller list");
+        let allow = std::fs::read_to_string(format!("{root}/src/records/use_scope_allowlist.tsv"))
+            .expect("read use-scope allowlist");
+        let mut allowed = BTreeSet::new();
+        for (index, line) in allow.lines().enumerate() {
+            let mut parts = line.split(':');
+            let (path, number, reason) = (
+                parts.next().expect("allowlist path"),
+                parts.next().expect("allowlist line"),
+                parts.next().expect("allowlist reason"),
+            );
+            assert!(parts.next().is_none(), "allowlist row {index}: {line:?}");
+            assert!(
+                number.parse::<u32>().is_ok(),
+                "allowlist row {index} line not numeric: {line:?}"
+            );
+            assert_eq!(
+                reason, "use-scope-unmodeled",
+                "allowlist row {index} reason: {line:?}"
+            );
+            assert!(
+                allowed.insert((path.to_string(), number.to_string(), reason.to_string())),
+                "allowlist duplicate row: {line:?}"
+            );
+        }
+        let mut rowed = BTreeSet::new();
+        for line in list.lines() {
+            let mut parts = line.split(':');
+            let (path, number, tag) = (
+                parts.next().expect("row path"),
+                parts.next().expect("row line"),
+                parts.next().expect("row tag"),
+            );
+            if tag != "R" {
+                continue;
+            }
+            let rest: Vec<&str> = parts.collect();
+            assert!(rest.len() >= 2, "malformed R row: {line:?}");
+            let reason = rest[rest.len() - 1];
+            if reason != "use-scope-unmodeled" {
+                continue;
+            }
+            rowed.insert((path.to_string(), number.to_string(), reason.to_string()));
+        }
+        let missing: Vec<_> = rowed.difference(&allowed).collect();
+        let stale: Vec<_> = allowed.difference(&rowed).collect();
+        assert!(
+            missing.is_empty() && stale.is_empty(),
+            "allowlist drift: {} missing {:?}, {} stale {:?}",
+            missing.len(),
+            missing.iter().take(5).collect::<Vec<_>>(),
+            stale.len(),
+            stale.iter().take(5).collect::<Vec<_>>()
+        );
+    }
+
     /// The metadata roots the inventory compiles: adding or removing
     /// a target changes coverage, so the golden pins the set.
     /// Regenerate with the probe `roots` subcommand and review.

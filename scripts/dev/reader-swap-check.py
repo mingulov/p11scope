@@ -222,7 +222,8 @@ def _blank_strings(content: str) -> str:
                 j += 1
             if j < n and content[j] == '"':
                 for k in range(i, j + 1):
-                    out[k] = " "
+                    if out[k] != "\n":
+                        out[k] = " "
                 i = j + 1
             else:
                 i += 1

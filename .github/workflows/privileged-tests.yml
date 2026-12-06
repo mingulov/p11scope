@@ -2232,8 +2232,16 @@ jobs:
             --known-failing-results "$out/cells/known-failing-results.json" \
             --known-failing-runner cell:scripts/ci/pkcs11-check-cell.sh \
             --known-failing-host github
-          sudo -n chown -R "$(id -un):$(id -gn)" "$out"
-          rm -rf "$out/cells/leg-a/tokens" "$out/cells/leg-b/tokens" "$out/cells/leg-c/tokens"
+      - name: Take back the smoke outputs
+        if: ${{ always() }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          out="$GITHUB_WORKSPACE/pkcs11-check-smoke-out"
+          if [ -d "$out" ]; then
+            sudo -n chown -R "$(id -un):$(id -gn)" "$out"
+            rm -rf "$out/cells/leg-a/tokens" "$out/cells/leg-b/tokens" "$out/cells/leg-c/tokens"
+          fi
       - name: Upload the smoke results
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
@@ -2292,8 +2300,16 @@ jobs:
             --known-failing-results "$out/cells/known-failing-results.json" \
             --known-failing-runner cell:scripts/ci/pkcs11-check-cell.sh \
             --known-failing-host github
-          sudo -n chown -R "$(id -un):$(id -gn)" "$out"
-          rm -rf "$out/cells/leg-a/tokens" "$out/cells/leg-b/tokens" "$out/cells/leg-c/tokens"
+      - name: Take back the full outputs
+        if: ${{ always() }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          out="$GITHUB_WORKSPACE/pkcs11-check-full-out"
+          if [ -d "$out" ]; then
+            sudo -n chown -R "$(id -un):$(id -gn)" "$out"
+            rm -rf "$out/cells/leg-a/tokens" "$out/cells/leg-b/tokens" "$out/cells/leg-c/tokens"
+          fi
       - name: Upload the full results
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1

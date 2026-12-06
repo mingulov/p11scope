@@ -625,6 +625,50 @@ class TerminalVerdictTests(unittest.TestCase):
                 self.assertIn("has a non-string cause", detail)
 
 
+class ExitRescanSkippedTests(unittest.TestCase):
+    """Proven exit-rescan rows are allowed 0..N; the rest stays exact."""
+
+    def with_rows(self, *reasons):
+        observed = {"evidence": pinned_evidence("smoke", "c")}
+        observed["evidence"]["skipped"].extend(
+            {"name": "discovery subject", "reason": reason}
+            for reason in reasons)
+        return observed
+
+    def test_zero_exit_rescan_rows_pass(self):
+        observed = {"evidence": pinned_evidence("smoke", "c")}
+        ok, detail = _COMPARE.terminal_verdict_check(
+            observed, "smoke", "c")
+        self.assertTrue(ok, detail)
+
+    def test_one_exit_rescan_row_passes(self):
+        observed = self.with_rows(_COMPARE.EXIT_RESCAN_REASON)
+        ok, detail = _COMPARE.terminal_verdict_check(
+            observed, "smoke", "c")
+        self.assertTrue(ok, detail)
+
+    def test_three_exit_rescan_rows_pass(self):
+        observed = self.with_rows(*[_COMPARE.EXIT_RESCAN_REASON] * 3)
+        ok, detail = _COMPARE.terminal_verdict_check(
+            observed, "smoke", "c")
+        self.assertTrue(ok, detail)
+
+    def test_unproven_exit_rescan_row_fails(self):
+        observed = self.with_rows(_COMPARE.EXIT_RESCAN_UNPROVEN_REASON)
+        ok, detail = _COMPARE.terminal_verdict_check(
+            observed, "smoke", "c")
+        self.assertFalse(ok, detail)
+        self.assertIn("unproven exit-rescan row present", detail)
+
+    def test_extra_unrelated_row_still_fails(self):
+        observed = self.with_rows(
+            _COMPARE.EXIT_RESCAN_REASON, "zzz_unrelated")
+        ok, detail = _COMPARE.terminal_verdict_check(
+            observed, "smoke", "c")
+        self.assertFalse(ok, detail)
+        self.assertIn("skipped rows", detail)
+
+
 class BothDirectionsEndToEndTests(unittest.TestCase):
     """The oracle rows through the real entry point, both directions."""
 

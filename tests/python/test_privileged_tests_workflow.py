@@ -1852,6 +1852,20 @@ write_dynamic_selection
                 self.assertIn("rm -rf", job)
                 self.assertIn("tokens", job)
 
+    def test_pkcs11_check_jobs_take_back_outputs_always(self):
+        # The chown/rm handoff must run even when the cell step fails,
+        # or the !cancelled() upload scans root-owned outputs (EACCES).
+        for job_name, outdir in (("pkcs11-check-smoke",
+                                  "pkcs11-check-smoke-out"),
+                                 ("pkcs11-check-full",
+                                  "pkcs11-check-full-out")):
+            with self.subTest(job=job_name):
+                job = job_body(self.yml, job_name)
+                self.assertIn("if: ${{ always() }}", job)
+                self.assertIn("Take back the", job)
+                self.assertIn(f'out="$GITHUB_WORKSPACE/{outdir}"', job)
+                self.assertIn("sudo -n chown -R", job)
+
     def test_pkcs11_check_install_uses_hashed_requirements(self):
         # Both jobs install through --require-hashes from the campaign-pinned
         # requirements file (never a bare version-only pip install), and every

@@ -448,6 +448,13 @@ EXPECTED_TERMINAL_UNVERIFIED = {
           "its earlier calls were not observed")],
     ),
 }
+# Exit-rescan disclosure rows (0.7.3): the fix names a helper that
+# exited during its memory re-scan instead of latching
+# scan_unavailable. Exit timing varies run to run, so proven rows are
+# allowed in any count (0..N); they are a disclosure, not a loss.
+# The unproven twin stays red, consistent with the browser oracle.
+EXIT_RESCAN_REASON = "process exited during its memory re-scan"
+EXIT_RESCAN_UNPROVEN_REASON = "exit not proven at capture end"
 # Modes whose terminal values are UNVERIFIED (no allowed calibration
 # artifact): shape-checked only, values never compared.
 UNVERIFIED_MODES = frozenset({"full"})
@@ -462,12 +469,14 @@ def terminal_verdict_check(observed, mode, leg):
     """(ok, detail): the leg reads its pinned terminal verdict exactly.
 
     Smoke legs compare completeness, verdict_detail, per-class cause
-    sets and the skipped multiset by exact equality. Full-mode values
-    are UNVERIFIED (see EXPECTED_TERMINAL_UNVERIFIED), so full legs
-    are shape-checked only and never fail on values; the detail says
-    UNVERIFIED. Malformed evidence refuses in every mode. A drift in
-    either direction (a new loss row or a silently healed PARTIAL)
-    fails naming the field.
+    sets and the skipped multiset by exact equality, except proven
+    exit-rescan rows, which are allowed in any count. Full-mode
+    values are UNVERIFIED (see EXPECTED_TERMINAL_UNVERIFIED), so
+    full legs are shape-checked only and never fail on values; the
+    detail says UNVERIFIED. Malformed evidence refuses in every
+    mode. A drift in either direction (a new loss row or a silently
+    healed PARTIAL) fails naming the field, as does an unproven
+    exit-rescan row.
     """
     evidence = observed.get("evidence")
     if not isinstance(evidence, dict):
@@ -510,6 +519,13 @@ def terminal_verdict_check(observed, mode, leg):
         return True, (
             f"terminal {got_complete}/{got_detail} UNVERIFIED "
             f"(shapes only, values not compared)")
+    unproven = [pair for pair in pairs
+                if pair[1] == EXIT_RESCAN_UNPROVEN_REASON]
+    if unproven:
+        return False, (
+            f"unproven exit-rescan row present: {unproven}")
+    pairs = [pair for pair in pairs
+             if pair[1] != EXIT_RESCAN_REASON]
     expected = EXPECTED_TERMINAL[(mode, leg)]
     want_complete, want_detail, want_causes, want_skipped = expected
     if got_complete != want_complete:

@@ -13,6 +13,7 @@
 use proc_macro2::{Spacing, TokenTree};
 use quote::ToTokens;
 use syn::spanned::Spanned;
+use syn::visit::Visit;
 
 use crate::{MoveError, canon_item, canon_tokens};
 
@@ -46,7 +47,11 @@ impl Container {
 /// The `canon` is the container header as canonical tokens: for `mod` the
 /// attributes, visibility and name; for `impl` the attributes, `unsafe`,
 /// generics, trait path, self type and `where` clause; likewise the full
-/// `extern` and `trait` headers. Bodies are never part of a frame.
+/// `extern` and `trait` headers. Bodies are never part of a frame. The
+/// `vis` is the container's own visibility where it has one (`mod` and
+/// `trait` headers; always private for `impl` and `extern`): the facade
+/// check reads trait-header visibilities from frames, since non-empty
+/// traits have no item of their own.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EnvelopeFrame {
     /// Which container this frame is.
@@ -55,6 +60,8 @@ pub struct EnvelopeFrame {
     pub name: String,
     /// Canonical header tokens.
     pub canon: String,
+    /// The container's own visibility (`mod`/`trait` only).
+    pub vis: VisDetail,
 }
 
 /// Item kinds. Every `syn::Item`, `syn::ImplItem`, `syn::TraitItem` and
@@ -209,6 +216,9 @@ pub fn vis_detail(vis: &syn::Visibility) -> VisDetail {
 pub enum PinReason {
     /// The item calls `module_path!()`.
     ModulePath,
+    /// The item calls `file!()`: the source path changes on a move
+    /// (`line!`/`column!` are R13-exempt; `file!` is not).
+    FileMacro,
     /// The item uses `include!` or a non-root-relative `include_str!` /
     /// `include_bytes!`, with the resolved path (or `(non-literal)`).
     Include(String),
@@ -221,6 +231,7 @@ impl PinReason {
     pub fn detail(&self) -> String {
         match self {
             PinReason::ModulePath => "module_path!".to_owned(),
+            PinReason::FileMacro => "file!".to_owned(),
             PinReason::Include(path) => format!("include! {path}"),
             PinReason::Doctest => "doctest".to_owned(),
         }
@@ -563,15 +574,6 @@ fn strip_leading_ws(line: &str) -> &str {
     line.trim_start_matches([' ', '\t'])
 }
 
-/// One macro definition or invocation event, in source order.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct MacroEvent {
-    /// Macro name.
-    pub name: String,
-    /// True for a `macro_rules!` definition, false for an invocation.
-    pub is_def: bool,
-}
-
 /// One module declaration (`mod name;`, without a body).
 #[derive(Debug, Clone)]
 pub struct ModDecl {
@@ -611,8 +613,6 @@ pub struct CollectedFile {
     pub comments: Vec<Comment>,
     /// Every module declaration, in file order.
     pub mod_decls: Vec<ModDecl>,
-    /// Every macro definition and invocation event, in source order.
-    pub macro_events: Vec<MacroEvent>,
 }
 
 /// Collect one file's items, comments and declarations.
@@ -625,12 +625,12 @@ pub fn collect_file(rel: &str, text: &str) -> Result<CollectedFile, MoveError> {
         file: rel.to_owned(),
         message: error.to_string(),
     })?;
+    check_doc_attrs(&file, rel)?;
     let mut collected = CollectedFile {
         rel: rel.to_owned(),
         items: Vec::new(),
         comments: collect_comments(text, rel)?,
         mod_decls: Vec::new(),
-        macro_events: Vec::new(),
     };
     let mut collector = Collector {
         collected: &mut collected,
@@ -668,7 +668,6 @@ impl Collector<'_> {
         let is_test = attrs.iter().any(|attr| attr.path().is_ident("test"));
         let pin = pin_of(tokens, attrs, &self.file);
         let super_uses = super_uses_of(tokens);
-        macro_events_of(tokens, &mut self.collected.macro_events);
         self.collected.items.push(NormItem {
             kind,
             name,
@@ -773,7 +772,7 @@ impl Collector<'_> {
             name.clone(),
             norm.clone(),
             norm,
-            VisDetail::Private,
+            vis_detail(&item.vis),
             Vec::new(),
             &item.attrs,
             vis_text(&item.vis),
@@ -786,6 +785,7 @@ impl Collector<'_> {
                 container: Container::Mod,
                 name,
                 canon: mod_envelope_canon(&envelope),
+                vis: vis_detail(&item.vis),
             });
             self.items(content)?;
             self.chain.pop();
@@ -1071,6 +1071,7 @@ impl Collector<'_> {
             container: Container::Impl,
             name: owner.clone(),
             canon: header,
+            vis: VisDetail::Private,
         });
         for associated in &item.items {
             match associated {
@@ -1178,6 +1179,7 @@ impl Collector<'_> {
             container: Container::Trait,
             name: owner.clone(),
             canon: header,
+            vis: vis_detail(&item.vis),
         });
         for member in &item.items {
             match member {
@@ -1296,6 +1298,7 @@ impl Collector<'_> {
             container: Container::Extern,
             name: extern_block_name(item),
             canon: header,
+            vis: VisDetail::Private,
         });
         for foreign in &item.items {
             match foreign {
@@ -1554,8 +1557,8 @@ fn pin_of(
     None
 }
 
-/// The first macro pin in token order: `module_path!` (any shape),
-/// `include!` (any shape: R12 pins every `include!`), or an
+/// The first macro pin in token order: `module_path!` or `file!` (any
+/// shape), `include!` (any shape: R12 pins every `include!`), or an
 /// `include_str!` / `include_bytes!` that is neither the exact R16 form
 /// nor a single absolute-path literal.
 fn macro_pin_of(tokens: &proc_macro2::TokenStream, file: &str) -> Option<PinReason> {
@@ -1566,6 +1569,7 @@ fn macro_pin_of(tokens: &proc_macro2::TokenStream, file: &str) -> Option<PinReas
             if let Some(name) = call_name_at(&flat, index) {
                 match name.as_str() {
                     "module_path" => return Some(PinReason::ModulePath),
+                    "file" => return Some(PinReason::FileMacro),
                     "include" => {
                         return Some(PinReason::Include(resolve_include_arg(group, file)));
                     }
@@ -1594,24 +1598,6 @@ fn call_name_at(flat: &[TokenTree], index: usize) -> Option<String> {
     match (&flat[index - 2], &flat[index - 1]) {
         (TokenTree::Ident(named), TokenTree::Punct(mark))
             if named != "macro_rules"
-                && mark.as_char() == '!'
-                && mark.spacing() == Spacing::Alone =>
-        {
-            Some(named.to_string())
-        }
-        _ => None,
-    }
-}
-
-/// The defined name when `flat[index]` (a group) completes
-/// `macro_rules! name`.
-fn def_name_at(flat: &[TokenTree], index: usize) -> Option<String> {
-    if index < 3 {
-        return None;
-    }
-    match (&flat[index - 3], &flat[index - 2], &flat[index - 1]) {
-        (TokenTree::Ident(head), TokenTree::Punct(mark), TokenTree::Ident(named))
-            if head == "macro_rules"
                 && mark.as_char() == '!'
                 && mark.spacing() == Spacing::Alone =>
         {
@@ -1746,6 +1732,71 @@ fn resolve_include_arg(group: &proc_macro2::Group, file: &str) -> String {
     "(non-literal)".to_owned()
 }
 
+/// Refuse `#[doc = …]` values that are not string literals (and carry
+/// no include): their text, and any fence in it, is unprovable. List and
+/// meta `#[doc(…)]` forms carry no text. Include forms pin through the
+/// item-token walk instead of refusing.
+fn check_doc_attrs(file: &syn::File, rel: &str) -> Result<(), MoveError> {
+    struct DocCheck {
+        error: Option<(usize, String)>,
+    }
+    impl<'ast> syn::visit::Visit<'ast> for DocCheck {
+        fn visit_attribute(&mut self, node: &'ast syn::Attribute) {
+            if self.error.is_some() {
+                return;
+            }
+            if !node.path().is_ident("doc") {
+                return;
+            }
+            let syn::Meta::NameValue(named) = &node.meta else {
+                return;
+            };
+            if matches!(&named.value, syn::Expr::Lit(expr) if matches!(&expr.lit, syn::Lit::Str(_)))
+            {
+                return;
+            }
+            if stream_mentions_include(&named.value.to_token_stream()) {
+                return;
+            }
+            self.error = Some((
+                node.span().start().line,
+                "non-literal #[doc] value (text unprovable)".to_owned(),
+            ));
+        }
+    }
+    let mut check = DocCheck { error: None };
+    check.visit_file(file);
+    match check.error {
+        Some((line, kind)) => Err(MoveError::Unsupported {
+            file: rel.to_owned(),
+            line,
+            kind,
+        }),
+        None => Ok(()),
+    }
+}
+
+/// True when a token stream holds an `include!` / `include_str!` /
+/// `include_bytes!` call shape.
+fn stream_mentions_include(tokens: &proc_macro2::TokenStream) -> bool {
+    let flat: Vec<TokenTree> = tokens.clone().into_iter().collect();
+    let mut index = 0;
+    while index < flat.len() {
+        if let TokenTree::Group(group) = &flat[index] {
+            if let Some(name) = call_name_at(&flat, index)
+                && matches!(name.as_str(), "include" | "include_str" | "include_bytes")
+            {
+                return true;
+            }
+            if stream_mentions_include(&group.stream()) {
+                return true;
+            }
+        }
+        index += 1;
+    }
+    false
+}
+
 /// True when a `#[doc = "…"]` value holds a fence line (trimmed start
 /// ` ``` `). Doc comments are attributes from the parse; nothing else can
 /// carry a doctest.
@@ -1842,28 +1893,6 @@ fn super_name_in_literal(literal: &proc_macro2::Literal) -> Option<String> {
 fn push_unique(out: &mut Vec<String>, name: String) {
     if !out.contains(&name) {
         out.push(name);
-    }
-}
-
-/// Every macro definition and invocation event in source order: groups
-/// complete `name!` calls and `macro_rules! name` definitions, then the
-/// walk descends into the group (its contents come after in the source).
-fn macro_events_of(tokens: &proc_macro2::TokenStream, out: &mut Vec<MacroEvent>) {
-    let flat: Vec<TokenTree> = tokens.clone().into_iter().collect();
-    let mut index = 0;
-    while index < flat.len() {
-        if let TokenTree::Group(group) = &flat[index] {
-            if let Some(name) = def_name_at(&flat, index) {
-                out.push(MacroEvent { name, is_def: true });
-            } else if let Some(name) = call_name_at(&flat, index) {
-                out.push(MacroEvent {
-                    name,
-                    is_def: false,
-                });
-            }
-            macro_events_of(&group.stream(), out);
-        }
-        index += 1;
     }
 }
 
@@ -2101,27 +2130,6 @@ mod tests {
         // Too short to complete a call.
         let flat = flat_of("(x)");
         assert_eq!(call_name_at(&flat, 0), None);
-    }
-
-    #[test]
-    fn def_name_at_rejects_non_defs() {
-        let flat_of = |text: &str| {
-            text.parse::<proc_macro2::TokenStream>()
-                .unwrap()
-                .into_iter()
-                .collect::<Vec<_>>()
-        };
-        // The positive sits at index 5, where every index mutant
-        // (`-` to `/`) lands on a different token (`3 - 2 == 3 / 2` would
-        // hide one).
-        let flat = flat_of("x y macro_rules ! foo { x }");
-        assert_eq!(def_name_at(&flat, 5), Some("foo".to_owned()));
-        let flat = flat_of("macro_rules = foo { x }");
-        assert_eq!(def_name_at(&flat, 3), None);
-        let flat = flat_of("other ! foo { x }");
-        assert_eq!(def_name_at(&flat, 3), None);
-        let flat = flat_of("macro_rules ! { x }");
-        assert_eq!(def_name_at(&flat, 2), None);
     }
 
     #[test]
@@ -2402,6 +2410,34 @@ mod tests {
     }
 
     #[test]
+    fn doc_attrs_refuse_unprovable_text() {
+        // A computed doc value could hide a fence: refuse.
+        let error =
+            collect_file("a.rs", "#[doc = concat!(\"a\", \"b\")]\nfn f() {}\n").unwrap_err();
+        assert!(error.to_string().contains("non-literal #[doc]"), "{error}");
+        // List and meta forms carry no text; literal forms are readable.
+        collect_file("a.rs", "#[doc(hidden)]\nfn f() {}\n").unwrap();
+        collect_file("a.rs", "#[doc = \"plain\"]\nfn f() {}\n").unwrap();
+        // An include in the value pins through the token walk instead.
+        let collected =
+            collect_file("a.rs", "#[doc = include_str!(\"x.md\")]\nfn f() {}\n").unwrap();
+        assert_eq!(
+            collected.items[0].pin,
+            Some(PinReason::Include("x.md".to_owned()))
+        );
+    }
+
+    #[test]
+    fn file_macro_pins_but_line_macros_do_not() {
+        let collected = collect_file("a.rs", "fn f() -> &'static str {\n    file!()\n}\n").unwrap();
+        assert_eq!(collected.items[0].pin, Some(PinReason::FileMacro));
+        // `line!` and `column!` are R13-exempt position markers.
+        let collected =
+            collect_file("a.rs", "fn f() -> u32 {\n    line!() + column!()\n}\n").unwrap();
+        assert_eq!(collected.items[0].pin, None);
+    }
+
+    #[test]
     fn super_uses_cover_paths_and_encoded_literals() {
         let collected = collect_file(
             "a.rs",
@@ -2462,31 +2498,6 @@ mod tests {
     }
 
     #[test]
-    fn macro_events_follow_source_order() {
-        let collected = collect_file(
-            "a.rs",
-            "macro_rules! value {\n    () => { 1 };\n}\nfn helper() -> u32 {\n    value!()\n}\nvec![1];\n",
-        )
-        .unwrap();
-        let events: Vec<(&str, bool)> = collected
-            .macro_events
-            .iter()
-            .map(|event| (event.name.as_str(), event.is_def))
-            .collect();
-        assert_eq!(
-            events,
-            vec![("value", true), ("value", false), ("vec", false)]
-        );
-        // `!=`, prefix `!` and bare `macro_rules` are not invocations.
-        let collected = collect_file(
-            "a.rs",
-            "fn f(a: u32, b: u32) -> bool {\n    a != b && !false\n}\n",
-        )
-        .unwrap();
-        assert!(collected.macro_events.is_empty());
-    }
-
-    #[test]
     fn macro_def_and_call_are_distinguished() {
         let collected =
             collect_file("a.rs", "macro_rules! foo {\n    () => {};\n}\nfoo!(1);\n").unwrap();
@@ -2507,7 +2518,6 @@ mod tests {
             items: Vec::new(),
             comments: Vec::new(),
             mod_decls: Vec::new(),
-            macro_events: Vec::new(),
         };
         let mut collector = Collector {
             collected: &mut collected,

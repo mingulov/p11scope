@@ -831,7 +831,13 @@ mod tests {
 
     #[test]
     fn capture_objects_programs_are_scanned() -> Result<()> {
-        let programs = scan_rust_programs(include_str!("../../crates/ebpf/src/main.rs"));
+        // Runtime read, not `include_str!` (round-7 depcheck rule:
+        // data-includes of Rust-shaped files refuse as ambiguous).
+        let main = std::fs::read_to_string(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("crates/ebpf/src/main.rs"),
+        )
+        .expect("read eBPF main source");
+        let programs = scan_rust_programs(&main);
         let scanned: std::collections::BTreeSet<String> = programs
             .iter()
             .map(|program| program.name.clone())
@@ -930,7 +936,12 @@ mod tests {
     #[test]
     fn capture_source_programs_enter_stop_gate_or_carry_admission() {
         const CARRIED: &[&str] = &["interface_list_worker", "p11_entry_template_second"];
-        let programs = scan_rust_programs(include_str!("../../crates/ebpf/src/main.rs"));
+        // Runtime read, not `include_str!` (round-7 depcheck rule).
+        let main = std::fs::read_to_string(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("crates/ebpf/src/main.rs"),
+        )
+        .expect("read eBPF main source");
+        let programs = scan_rust_programs(&main);
         let names: Vec<&str> = programs
             .iter()
             .map(|program| program.name.as_str())
@@ -1011,7 +1022,12 @@ mod tests {
         }
         // The 2 inventory.rs rows: exactly the usage pair, ungated, owned
         // by the inventory-only module line in main.rs.
-        let usage = scan_rust_programs(include_str!("../../crates/ebpf/src/inventory.rs"));
+        // Runtime read, not `include_str!` (round-7 depcheck rule).
+        let inventory = std::fs::read_to_string(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("crates/ebpf/src/inventory.rs"),
+        )
+        .expect("read eBPF inventory source");
+        let usage = scan_rust_programs(&inventory);
         let mut usage_names: Vec<(&str, RustProgramAttr)> = usage
             .iter()
             .map(|program| (program.name.as_str(), program.attr))
@@ -1033,15 +1049,24 @@ mod tests {
             );
         }
         assert!(
-            include_str!("../../crates/ebpf/src/main.rs")
-                .contains("#[cfg(feature = \"inventory-only\")]\nmod inventory;"),
+            std::fs::read_to_string(
+                std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("crates/ebpf/src/main.rs"),
+            )
+            .expect("read eBPF main source")
+            .contains("#[cfg(feature = \"inventory-only\")]\nmod inventory;"),
             "the usage rows are owned by the inventory-only module line"
         );
         // The 4 counter-bank roots: the counts pair, gated on their
         // signature lines, then the timing pair, gated before their
         // attributes. Private bank-proof build only, so this source
         // check is their only guard; each passes the gate rule.
-        let banks = scan_rust_programs(include_str!("../../crates/ebpf/src/counter_bank_proof.rs"));
+        // Runtime read, not `include_str!` (round-7 depcheck rule).
+        let proof = std::fs::read_to_string(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("crates/ebpf/src/counter_bank_proof.rs"),
+        )
+        .expect("read counter-bank proof source");
+        let banks = scan_rust_programs(&proof);
         let bank_names: Vec<(&str, RustProgramAttr)> = banks
             .iter()
             .map(|program| (program.name.as_str(), program.attr))

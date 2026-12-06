@@ -2061,7 +2061,12 @@ mod tests {
 
     #[test]
     fn production_build_selects_loader_gate_behind_env_switch() {
-        let source = include_str!("../build.rs");
+        // Runtime read, not `include_str!` (round-7 depcheck rule:
+        // data-includes of Rust-shaped files refuse as ambiguous).
+        let source = std::fs::read_to_string(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("build.rs"),
+        )
+        .expect("read build script source");
         // Unset/0 = inactive default, 1 = production wiring, else refuse.
         assert!(
             source.contains("P11SCOPE_LOADER_GATE"),
@@ -2079,7 +2084,11 @@ mod tests {
 
     #[test]
     fn production_flavors_compile_gate_unit_with_define() {
-        let source = include_str!("../build.rs");
+        // Runtime read, not `include_str!` (round-7 depcheck rule).
+        let source = std::fs::read_to_string(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("build.rs"),
+        )
+        .expect("read build script source");
         assert!(
             source.contains("\"loader_gate\""),
             "no flavor compiles the gate unit"
@@ -2543,8 +2552,16 @@ mod tests {
     fn harness_gate_compiles_keep_their_own_define() {
         // The three harness -D sites stay exactly as they are; the
         // production wiring adds a new define, never moves theirs.
-        let standalone = include_str!("../tests/loader_gate_standalone.rs");
-        let retirement = include_str!("../tests/task_owner_contracts.rs");
+        // Runtime reads, not `include_str!` (round-7 depcheck rule).
+        let standalone = std::fs::read_to_string(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("tests/loader_gate_standalone.rs"),
+        )
+        .expect("read standalone harness source");
+        let retirement = std::fs::read_to_string(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/task_owner_contracts.rs"),
+        )
+        .expect("read retirement fixture source");
         assert_eq!(
             standalone.matches("-DP11SCOPE_LOADER_GATE").count(),
             2,

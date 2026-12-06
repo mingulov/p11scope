@@ -257,7 +257,14 @@ mod tests {
             "src/semantic_capture/tests/custody_chain_tests/joint_cells_machine.rs",
         );
         let native = split_sources::read("src/attach/joint_cells_native_tests.rs");
-        const DRIVER: &str = include_str!("../joint_cells_tests.rs");
+        // Runtime read, not `include_str!` (round-7 depcheck rule:
+        // data-includes of Rust-shaped files refuse as ambiguous).
+        let driver = std::fs::read_to_string(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("src/inventory/joint_cells_tests.rs"),
+        )
+        .expect("read driver test source");
+        let driver_text: &str = &driver;
         fn state_id(state: JointState) -> &'static str {
             match state {
                 J0 => "j0",
@@ -297,7 +304,7 @@ mod tests {
         for (state, event, home) in JOINT_CELLS {
             let (file, home_name) = match home {
                 Machine => (machine, "Machine"),
-                Driver => (DRIVER, "Driver"),
+                Driver => (driver_text, "Driver"),
                 Native => (native, "Native"),
                 Unconstructible(_) => {
                     panic!("unconstructible pairs stay out of the table")

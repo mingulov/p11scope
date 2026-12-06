@@ -137,8 +137,8 @@
    "triggers": [
     "run"
    ],
-   "sentence": "(When no provider stays for 8 scans, tracking starts over every provider after 40 scans; a copy deleted in that moment can still refuse that attempt, and the next scan retries.) While it waits, stderr shows `key tracking: waiting for stable scans N/8 (providers changing: +A -D)`; a run where tracking never starts ends with the reason and what to try.",
-   "sha256": "b7e3ff412c1dc8a13317d25e45d0d44e83b3d28cd71b67f660a962af90074cf5",
+   "sentence": "(When no provider stays for 8 scans, tracking starts over every provider after 40 scans; a copy deleted in that moment can still refuse that attempt, and the next scan retries.) While it waits, stderr shows `key tracking: waiting for stable scans N/8 (providers changing: +A -D)` (through the dashboard when it is open); a run where tracking never starts ends with the reason and what to try.",
+   "sha256": "92b70292af33e6d4a7e2859e6094787dbae316f40e0f4e41d94990dd00e15539",
    "category": "describes-a-mode",
    "reason": "documents mode/command/behavior",
    "count": 1
@@ -3021,6 +3021,18 @@
    "file": "docs/demo/firefox.md",
    "line": 128,
    "triggers": [
+    "idle"
+   ],
+   "sentence": "Key tracking needs about 8 stable scans before it starts — a few minutes on a busy machine — so use 5 minutes or more (2 s a scan when idle, 10-15 s on a busy desktop).",
+   "sha256": "08a07c68fbf33b82f027ed7f816bc96dafdcea21f62c157da0522a2e75402d7a",
+   "category": "not-advice",
+   "reason": "wording unrelated to scope/host guidance (verbosity, UI labels, measurements, code mechanics, k8s fields)",
+   "count": 1
+  },
+  {
+   "file": "docs/demo/firefox.md",
+   "line": 128,
+   "triggers": [
     "--module"
    ],
    "sentence": "No `--module`, no `/boot` mount: v0.7.3 starts key tracking over an already-running Firefox by itself, reading the host kernel config through the container.",
@@ -3222,6 +3234,18 @@
    "sha256": "edc402404aec4e51a20da86c8eab488ce774389e5e84f40caa7bacafaac3336d",
    "category": "known-issue-fact",
    "reason": "states or evidences a known limitation",
+   "count": 1
+  },
+  {
+   "file": "docs/known-limitations.md",
+   "line": 49,
+   "triggers": [
+    "idle"
+   ],
+   "sentence": "p11scope looks once per scan (about 2 s on an idle host, 10-15 s on a busy desktop), so a provider that loads and unloads between two scans is never seen and not named; one seen on any scan is named, also when it unloads again before the run ends.",
+   "sha256": "05b81266ba28e283c873fc49c8a5deea4f69ed29dce37e0f230b00054f1a4bbe",
+   "category": "not-advice",
+   "reason": "wording unrelated to scope/host guidance (verbosity, UI labels, measurements, code mechanics, k8s fields)",
    "count": 1
   },
   {

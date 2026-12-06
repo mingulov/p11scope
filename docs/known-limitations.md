@@ -49,12 +49,12 @@ are listed in the report as usual).
 The report names each such provider once, under `key tracking pending`
 (under `semantic lane pending` when the key-tracking start was refused
 and only the ordinary semantic lane started). p11scope looks once per
-scan (on a busy desktop a scan takes about 10 s), so a provider that
-loads and unloads between two scans is never seen and not named; one
-seen on any scan is named, also when it unloads again before the run
-ends. After 256 named providers the report adds one row with the number
-of further scan sightings (a provider seen on several scans counts on
-each), not a count of providers.
+scan (about 2 s on an idle host, 10-15 s on a busy desktop), so a
+provider that loads and unloads between two scans is never seen and
+not named; one seen on any scan is named, also when it unloads again
+before the run ends. After 256 named providers the report adds one row
+with the number of further scan sightings (a provider seen on several
+scans counts on each), not a count of providers.
 
 A provider file that changes in place just before tracking starts
 makes that start refuse, and the next scan retries. The changed file

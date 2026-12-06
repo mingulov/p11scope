@@ -24,8 +24,8 @@ versioned separately and are opaque, exact dispatch keys.
   provider after 40 scans; a copy deleted in that moment can still
   refuse that attempt, and the next scan retries.) While it waits,
   stderr shows `key tracking: waiting for stable scans N/8 (providers
-  changing: +A -D)`; a run where tracking never starts ends with the
-  reason and what to try.
+  changing: +A -D)` (through the dashboard when it is open); a run where
+  tracking never starts ends with the reason and what to try.
 - The container image (`docker run --pid=host ...`) reads the host's
   kernel build config through `/proc/1/root`, so key tracking starts
   without `-v /boot:/boot:ro`. Before, it refused with a bare

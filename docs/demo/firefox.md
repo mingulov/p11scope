@@ -129,7 +129,7 @@ No `--module`, no `/boot` mount: v0.7.3 starts key tracking over an
 already-running Firefox by itself, reading the host kernel config
 through the container. Key tracking needs about 8 stable scans
 before it starts — a few minutes on a busy machine — so use 5
-minutes or more (3 minutes gave only 6 scans on a loaded host).
+minutes or more (2 s a scan when idle, 10-15 s on a busy desktop).
 While it seats, stderr prints its progress:
 
 ```

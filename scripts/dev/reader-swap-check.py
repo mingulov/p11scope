@@ -1177,7 +1177,7 @@ _HELPER_VERBS = frozenset({
 })
 
 
-def _extract_calls(path: str, content: str) -> tuple:
+def _extract_calls(path: str, content: str, swap_targets=None) -> tuple:
     """`(calls, legacy, refusals)` for one head file, lexically extracted.
 
     `calls` are `(line, verb, kind, value, end)` helper calls (`kind`
@@ -1190,15 +1190,37 @@ def _extract_calls(path: str, content: str) -> tuple:
     comments and strings stripped, shell matches on comment-blanked
     text; anything else scans workflow `run:` bodies as shell.
     Helper-shaped text in a comment or string never pairs: it
-    refuses (`comment-helper`) unless allowlisted.
+    refuses (`comment-helper`) unless allowlisted. `swap_targets`
+    enables the variable-read scope gate (`None` skips it): a
+    non-literal legacy read refuses when its scope holds a swap
+    path literal or a directory enumeration.
     """
     if path.endswith(".py"):
-        return _extract_calls_py(path, content)
+        return _extract_calls_py(path, content, swap_targets)
     if path.endswith(".rs"):
-        return _extract_calls_rs(path, content)
+        return _extract_calls_rs(path, content, swap_targets)
     if path.endswith(".sh"):
         return _extract_calls_sh(path, content)
     return _extract_calls_blocks(path, content)
+
+
+def _py_suffix(node):
+    """Rightmost string suffix of a path expression, or None.
+
+    Descends `/` and `+` right spines and f-string trailing literals.
+    A non-`.rs` suffix proves the read cannot be a swap read.
+    """
+    cur = node
+    while True:
+        if isinstance(cur, ast.BinOp) and isinstance(cur.op, (ast.Div, ast.Add)):
+            cur = cur.right
+        elif isinstance(cur, ast.JoinedStr) and cur.values:
+            cur = cur.values[-1]
+        else:
+            break
+    if isinstance(cur, ast.Constant) and isinstance(cur.value, str):
+        return cur.value
+    return None
 
 
 def _py_chain_target(node):
@@ -1271,7 +1293,59 @@ def _py_string_spans(content: str) -> list:
     return sorted(spans)
 
 
-def _extract_calls_py(path: str, content: str) -> tuple:
+def _py_pathlib_clean(tree) -> bool:
+    """Whether bare `Path`/`pathlib.Path` is proven stdlib pathlib.
+
+    False when the file binds `Path` or `pathlib` itself
+    (assignment, import alias, def/class/arg, except-as), imports
+    either name from anywhere but `pathlib`, or uses
+    `from ... import *` (which could shadow either). Only a clean
+    file unwraps `Path(literal)` transparently in read position.
+    """
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Name) and node.id in ("Path", "pathlib"):
+            if isinstance(node.ctx, (ast.Store, ast.Del)):
+                return False
+        elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            if node.name in ("Path", "pathlib"):
+                return False
+            args = node.args if isinstance(
+                node, (ast.FunctionDef, ast.AsyncFunctionDef)
+            ) else None
+            if args is not None:
+                names = [a.arg for a in list(args.posonlyargs) + list(args.args)]
+                names += [a.arg for a in args.kwonlyargs]
+                if args.vararg is not None:
+                    names.append(args.vararg.arg)
+                if args.kwarg is not None:
+                    names.append(args.kwarg.arg)
+                if "Path" in names or "pathlib" in names:
+                    return False
+        elif isinstance(node, ast.ImportFrom):
+            for alias in node.names:
+                if alias.name == "*":
+                    return False
+                if alias.asname in ("Path", "pathlib"):
+                    return False
+                if (
+                    alias.name in ("Path", "pathlib")
+                    and alias.asname is None
+                    and not (
+                        node.level == 0 and node.module == "pathlib"
+                    )
+                ):
+                    return False
+        elif isinstance(node, ast.Import):
+            for alias in node.names:
+                if alias.asname in ("Path", "pathlib"):
+                    return False
+        elif isinstance(node, ast.ExceptHandler):
+            if node.name in ("Path", "pathlib"):
+                return False
+    return True
+
+
+def _extract_calls_py(path: str, content: str, swap_targets=None) -> tuple:
     """`_extract_calls` for Python: `ast` calls plus `tokenize` spans."""
     calls, legacy, refusals = [], [], []
     try:
@@ -1282,6 +1356,7 @@ def _extract_calls_py(path: str, content: str) -> tuple:
         detail = f"unparseable Python: {err}".strip().replace("\n", " ")[:160]
         refusals.append((lineno, "syntax-error", detail))
         return calls, legacy, refusals
+    pathlib_clean = _py_pathlib_clean(tree)
     starts = _line_starts(content)
     for match in _HELPER_CALL_RE.finditer(content):
         kind = _span_kind(spans, match.start())
@@ -1291,28 +1366,166 @@ def _extract_calls_py(path: str, content: str) -> tuple:
                 lineno, "comment-helper",
                 f"helper-shaped text in {kind} ({match.group(1)})",
             ))
-    for node in ast.walk(tree):
-        if not isinstance(node, ast.Call):
-            continue
+    module_frame = {
+        "nonlits": [], "triggers": set(), "bound": set(),
+        "params": set(), "tainted": set(),
+    }
+    frames = [module_frame]
+    display: list = []
+
+    def bind_target(target, tainted):
+        if isinstance(target, ast.Name):
+            if tainted:
+                frames[-1]["tainted"].add(target.id)
+            else:
+                frames[-1]["bound"].add(target.id)
+        elif isinstance(target, (ast.Tuple, ast.List)):
+            for elt in target.elts:
+                bind_target(elt, True)
+        elif isinstance(target, ast.Starred):
+            bind_target(target.value, True)
+
+    def lookup(name):
+        for frame in reversed(frames):
+            if name in frame["tainted"] or name in frame["params"]:
+                return "tainted"
+            if name in frame["bound"]:
+                return "bound"
+        return "global"
+
+    def root_of(node):
+        while isinstance(node, (ast.Attribute, ast.Subscript)):
+            node = node.value
+        return node
+
+    def classify_target(target):
+        if isinstance(target, ast.BinOp) and isinstance(target.op, ast.Div):
+            return "gated"
+        root = root_of(target)
+        if isinstance(root, ast.Call):
+            return "paramlike"
+        if not isinstance(root, ast.Name):
+            return "paramlike"
+        found = lookup(root.id)
+        if found == "tainted":
+            return "paramlike"
+        if found == "bound":
+            return "gated"
+        return "module"
+
+    def is_collection_literal(node):
+        if isinstance(node, (ast.List, ast.Tuple, ast.Set)):
+            return all(
+                isinstance(e, ast.Constant) for e in node.elts
+            )
+        if isinstance(node, ast.Dict):
+            return all(
+                isinstance(k, ast.Constant) and isinstance(v, ast.Constant)
+                for k, v in zip(node.keys, node.values)
+                if k is not None
+            ) and all(k is not None for k in node.keys)
+        return False
+
+    def bind_rhs(target, value):
+        if isinstance(value, ast.Constant):
+            bind_target(target, False)
+        elif isinstance(value, ast.BinOp):
+            kind, _val = _py_chain_target(value)
+            bind_target(target, kind == "nonlit")
+        elif is_collection_literal(value):
+            bind_target(target, False)
+        else:
+            bind_target(target, True)
+
+    def note_trigger(kind):
+        if swap_targets is not None:
+            frames[-1]["triggers"].add(kind)
+
+    def is_swap(value):
+        return swap_targets is not None and value in swap_targets
+
+    def handle_call(node, in_helper):
         func = node.func
         dotted = None
         if isinstance(func, ast.Attribute) and isinstance(func.value, ast.Name):
             dotted = f"{func.value.id}.{func.attr}"
-        if dotted is not None and dotted.startswith("splitsources."):
-            verb = func.attr
-            if verb in _HELPER_VERBS:
-                arg = node.args[0] if node.args else None
-                end = _py_paren_end(content, starts, node)
-                if isinstance(arg, ast.Constant) and isinstance(arg.value, str):
-                    calls.append((node.lineno, verb, "literal", arg.value, end))
-                else:
-                    head = content[end:].strip().split("\n")[0][:40]
-                    calls.append((node.lineno, verb, "other", head, end))
-                continue
-        target = None
-        if isinstance(func, ast.Name) and func.id in ("open", "read") and (
-            node.args or func.id == "open"
+        if (
+            dotted is not None
+            and dotted.startswith("splitsources.")
+            and func.attr in _HELPER_VERBS
         ):
+            verb = func.attr
+            arg = node.args[0] if node.args else None
+            end = _py_paren_end(content, starts, node)
+            if isinstance(arg, ast.Constant) and isinstance(arg.value, str):
+                calls.append((node.lineno, verb, "literal", arg.value, end))
+            else:
+                head = content[end:].strip().split("\n")[0][:40]
+                calls.append((node.lineno, verb, "other", head, end))
+            return True
+        if isinstance(func, ast.Attribute) and func.attr in (
+            "glob", "rglob", "iterdir", "walk", "listdir", "scandir",
+        ):
+            note_trigger("enum")
+        elif isinstance(func, ast.Name) and func.id in (
+            "walk", "listdir", "scandir", "glob",
+        ):
+            note_trigger("enum")
+        if isinstance(func, ast.Attribute) and func.attr == "join":
+            receiver = func.value
+            if isinstance(receiver, ast.Constant) and isinstance(
+                receiver.value, str
+            ):
+                pass
+            else:
+                parts = [receiver] + list(node.args)
+                parts.extend(w.value for w in node.keywords if w.value is not None)
+                if any(
+                    isinstance(p, ast.Constant) and isinstance(p.value, str)
+                    and is_swap(p.value)
+                    for p in parts
+                ):
+                    note_trigger("path")
+                if (
+                    len(node.args) == 1
+                    and not node.keywords
+                    and isinstance(node.args[0], ast.Constant)
+                    and isinstance(node.args[0].value, str)
+                    and not node.args[0].value.endswith(".rs")
+                ):
+                    pass
+                elif any(
+                    not (isinstance(p, ast.Constant) and isinstance(p.value, str))
+                    for p in parts
+                ):
+                    note_trigger("unproven-build")
+        if (
+            isinstance(func, ast.Name)
+            and func.id == "Path"
+            or isinstance(func, ast.Attribute)
+            and func.attr == "Path"
+        ):
+            args = list(node.args)
+            if (
+                len(args) == 1
+                and isinstance(args[0], ast.Constant)
+                and isinstance(args[0].value, str)
+            ):
+                if is_swap(args[0].value):
+                    note_trigger("path")
+            elif args or (
+                isinstance(func, ast.Attribute)
+                and not (
+                    isinstance(func.value, ast.Constant)
+                    and isinstance(func.value.value, str)
+                )
+            ):
+                note_trigger("unproven-build")
+        target, verb = None, None
+        if isinstance(func, ast.Name) and func.id in ("open", "read"):
+            if not node.args and func.id == "read":
+                return False
+            verb = func.id
             if node.args:
                 target = node.args[0]
             else:
@@ -1320,29 +1533,300 @@ def _extract_calls_py(path: str, content: str) -> tuple:
                     if word.arg == "file":
                         target = word.value
             if target is None:
-                continue
+                return False
         elif isinstance(func, ast.Attribute) and func.attr in (
             "read_text", "read_bytes",
         ):
-            target = func.value
+            verb, target = func.attr, func.value
         elif isinstance(func, ast.Attribute) and func.attr == "read":
             if not node.args:
-                continue
-            target = node.args[0]
+                return False
+            verb, target = "read", node.args[0]
         elif isinstance(func, ast.Attribute) and func.attr == "open":
-            if node.args:
-                target = node.args[0]
-            else:
-                target = func.value
+            verb = "open"
+            target = node.args[0] if node.args else func.value
         else:
-            continue
+            return False
+        if (
+            pathlib_clean
+            and isinstance(target, ast.Call)
+            and not target.keywords
+            and target.args
+            and (
+                isinstance(target.func, ast.Name)
+                and target.func.id == "Path"
+                or isinstance(target.func, ast.Attribute)
+                and target.func.attr == "Path"
+                and isinstance(target.func.value, ast.Name)
+                and target.func.value.id == "pathlib"
+            )
+        ):
+            # Transparent stdlib Path(): a single argument is the
+            # path itself; an all-literal relative join is exact;
+            # otherwise only a proven non-.rs last segment silences.
+            args = target.args
+            if len(args) == 1:
+                target = args[0]
+            elif all(
+                isinstance(a, ast.Constant) and isinstance(a.value, str)
+                for a in args
+            ):
+                if any(not a.value or a.value.startswith("/") for a in args):
+                    last = args[-1].value
+                    if not last.endswith(".rs"):
+                        return False
+                else:
+                    target = ast.Constant(value="/".join(a.value for a in args))
+            elif (
+                isinstance(args[-1], ast.Constant)
+                and isinstance(args[-1].value, str)
+                and not args[-1].value.endswith(".rs")
+            ):
+                return False
         if isinstance(target, ast.Constant) and not isinstance(target.value, str):
-            continue
+            return False
+        suffix = _py_suffix(target)
+        if suffix is not None and not suffix.endswith(".rs"):
+            return False
         kind, value = _py_chain_target(target)
         if kind == "lit":
             legacy.append((node.lineno, "rs_literal", value))
-        # "nonlit" refuses under the round-4 scope gate (F1 batch);
-        # "nonrs" is provably not a swap read.
+            return False
+        if kind == "nonrs" or swap_targets is None:
+            return False
+        action = classify_target(target)
+        scope = ".".join(display) or "module"
+        if action == "paramlike":
+            refusals.append((
+                node.lineno, "variable-read",
+                f"{verb} with unproven target in {scope} (parameter or "
+                "computed path)",
+            ))
+        elif action == "module":
+            module_frame["nonlits"].append((node.lineno, verb))
+        else:
+            frames[-1]["nonlits"].append((node.lineno, verb))
+        return False
+
+    def emit_scope_refusals(frame, scope):
+        kinds = set()
+        for frame_ in frames:
+            kinds.update(frame_["triggers"])
+        reasons = []
+        if "path" in kinds:
+            reasons.append("swap path nearby")
+        if "unproven-build" in kinds:
+            reasons.append("unproven path construction nearby")
+        if "enum" in kinds:
+            reasons.append("directory enumeration nearby")
+        if reasons:
+            for lineno, verb in frame["nonlits"]:
+                refusals.append((
+                    lineno, "variable-read",
+                    f"{verb} with unproven target in {scope} "
+                    f"({'; '.join(reasons)})",
+                ))
+
+    def visit(node, in_helper, in_docstring):
+        if isinstance(node, ast.ClassDef):
+            display.append(node.name)
+            for child in ast.iter_child_nodes(node):
+                visit(child, in_helper, in_docstring)
+            display.pop()
+            return
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            for dec in node.decorator_list:
+                visit(dec, in_helper, in_docstring)
+            defaults = list(node.args.defaults) + [
+                d for d in node.args.kw_defaults if d is not None
+            ]
+            for default in defaults:
+                visit(default, in_helper, in_docstring)
+            frame = {
+                "nonlits": [], "triggers": set(), "bound": set(),
+                "params": set(), "tainted": set(),
+            }
+            args = node.args
+            names = [a.arg for a in list(args.posonlyargs) + list(args.args)]
+            names += [a.arg for a in args.kwonlyargs]
+            if args.vararg is not None:
+                names.append(args.vararg.arg)
+            if args.kwarg is not None:
+                names.append(args.kwarg.arg)
+            frame["params"].update(names)
+            frames.append(frame)
+            display.append(node.name)
+            body = node.body
+            if (
+                body
+                and isinstance(body[0], ast.Expr)
+                and isinstance(body[0].value, ast.Constant)
+            ):
+                visit(body[0], in_helper, True)
+                body = body[1:]
+            for stmt in body:
+                visit(stmt, in_helper, in_docstring)
+            emit_scope_refusals(frame, ".".join(display) or "module")
+            display.pop()
+            frames.pop()
+            return
+        if isinstance(node, ast.Lambda):
+            args = node.args
+            names = [a.arg for a in list(args.posonlyargs) + list(args.args)]
+            names += [a.arg for a in args.kwonlyargs]
+            if args.vararg is not None:
+                names.append(args.vararg.arg)
+            if args.kwarg is not None:
+                names.append(args.kwarg.arg)
+            frames[-1]["tainted"].update(names)
+        if isinstance(node, (ast.For, ast.AsyncFor)):
+            tainted_iter = not is_collection_literal(node.iter)
+            bind_target(node.target, tainted_iter)
+            visit(node.iter, in_helper, in_docstring)
+            for stmt in node.body:
+                visit(stmt, in_helper, in_docstring)
+            for stmt in node.orelse:
+                visit(stmt, in_helper, in_docstring)
+            return
+        if isinstance(node, ast.comprehension):
+            tainted_iter = not is_collection_literal(node.iter)
+            bind_target(node.target, tainted_iter)
+            visit(node.iter, in_helper, in_docstring)
+            for cond in node.ifs:
+                visit(cond, in_helper, in_docstring)
+            return
+        if isinstance(node, (ast.Assign, ast.AnnAssign)):
+            value = node.value
+            if value is None:
+                pass
+            else:
+                for target in (
+                    node.targets if isinstance(node, ast.Assign) else [node.target]
+                ):
+                    bind_rhs(target, value)
+        if isinstance(node, ast.NamedExpr):
+            bind_rhs(node.target, node.value)
+        if isinstance(node, ast.With):
+            for item in node.items:
+                if item.optional_vars is not None:
+                    bind_target(item.optional_vars, True)
+        if isinstance(node, ast.ExceptHandler):
+            if node.name:
+                frames[-1]["tainted"].add(node.name)
+        if isinstance(node, (ast.Import, ast.ImportFrom)):
+            for alias in node.names:
+                bound = alias.asname or alias.name.split(".")[0]
+                if isinstance(node, ast.Import):
+                    frames[-1]["bound"].add(bound)
+                else:
+                    frames[-1]["tainted"].add(bound)
+        if isinstance(node, ast.MatchAs):
+            if node.name:
+                frames[-1]["tainted"].add(node.name)
+        if isinstance(node, (ast.MatchStar, ast.MatchMapping)):
+            if getattr(node, "name", None):
+                frames[-1]["tainted"].add(node.name)
+        if isinstance(node, ast.Call):
+            helper = handle_call(node, in_helper)
+            for child in ast.iter_child_nodes(node):
+                visit(child, in_helper or helper, in_docstring)
+            return
+        if (
+            isinstance(node, ast.BinOp)
+            and isinstance(node.op, ast.Div)
+            and not in_helper
+        ):
+            operands = []
+
+            def _operands(expr):
+                if isinstance(expr, ast.BinOp) and isinstance(expr.op, ast.Div):
+                    _operands(expr.left)
+                    _operands(expr.right)
+                else:
+                    operands.append(expr)
+
+            _operands(node)
+            if not any(
+                isinstance(o, ast.Constant) and isinstance(o.value, str)
+                or isinstance(o, ast.Name) and o.id in ("ROOT", "root")
+                for o in operands
+            ):
+                pass
+            else:
+                kind, value = _py_chain_target(node)
+                if kind == "lit":
+                    if is_swap(value):
+                        note_trigger("path")
+                else:
+                    suffix = _py_suffix(node)
+                    if suffix is None or suffix.endswith(".rs"):
+                        note_trigger("unproven-build")
+        if isinstance(node, ast.JoinedStr) and not in_helper:
+            suffix = _py_suffix(node)
+            if suffix is not None and suffix.endswith(".rs"):
+                note_trigger("path")
+        if (
+            isinstance(node, (ast.List, ast.Tuple, ast.Set))
+            and not in_helper
+            and not in_docstring
+        ):
+            for elt in node.elts:
+                if (
+                    isinstance(elt, ast.Constant)
+                    and isinstance(elt.value, str)
+                    and is_swap(elt.value)
+                ):
+                    note_trigger("path")
+        if (
+            isinstance(node, ast.Dict)
+            and not in_helper
+            and not in_docstring
+        ):
+            for keyval in list(node.keys) + list(node.values):
+                if (
+                    isinstance(keyval, ast.Constant)
+                    and isinstance(keyval.value, str)
+                    and is_swap(keyval.value)
+                ):
+                    note_trigger("path")
+        if (
+            isinstance(node, (ast.Assign, ast.AnnAssign, ast.AugAssign))
+            and not in_helper
+        ):
+            val = node.value
+            if (
+                isinstance(val, ast.Constant)
+                and isinstance(val.value, str)
+                and is_swap(val.value)
+            ):
+                note_trigger("path")
+        for child in ast.iter_child_nodes(node):
+            visit(child, in_helper, in_docstring)
+
+    if isinstance(tree, ast.Module) and tree.body:
+        first = tree.body[0]
+        rest = tree.body[1:]
+        if isinstance(first, ast.Expr) and isinstance(first.value, ast.Constant):
+            visit(first, False, True)
+        else:
+            visit(first, False, False)
+        for stmt in rest:
+            visit(stmt, False, False)
+    else:
+        visit(tree, False, False)
+    if module_frame["triggers"]:
+        for lineno, verb in module_frame["nonlits"]:
+            reasons = []
+            if "path" in module_frame["triggers"]:
+                reasons.append("swap path nearby")
+            if "unproven-build" in module_frame["triggers"]:
+                reasons.append("unproven path construction nearby")
+            if "enum" in module_frame["triggers"]:
+                reasons.append("directory enumeration nearby")
+            refusals.append((
+                lineno, "variable-read",
+                f"{verb} with unproven target at module level ({'; '.join(reasons)})",
+            ))
     for start, end, kind in spans:
         if kind != "string":
             continue
@@ -1362,9 +1846,290 @@ def _extract_calls_py(path: str, content: str) -> tuple:
 
 _RS_LEGACY_RE = re.compile(r"(?<![\w#])(read|read_to_string|open)\s*\(")
 _RS_INCLUDE_RE = re.compile(r"include_str!\s*\(")
+_RS_ENUM_RE = re.compile(r"(?<![\w#])(?:(?:std::)?fs::)?read_dir\s*\(")
+_RS_FN_RE = re.compile(r"^\s*(?:pub(?:\([^)]*\))?\s+)?fn\s+(\w+)")
+_RS_KEYWORDS = frozenset({
+    "mut", "ref", "true", "false", "self", "Self", "crate", "super",
+})
 
 
-def _extract_calls_rs(path: str, content: str) -> tuple:
+def _rs_split_top(text: str, sep: str) -> list:
+    """Split `text` on `sep` at paren/bracket/brace depth zero."""
+    parts, depth, current = [], 0, []
+    for ch in text:
+        if ch in "([":
+            depth += 1
+        elif ch in ")]":
+            depth = max(0, depth - 1)
+        if ch == sep and depth == 0:
+            parts.append("".join(current))
+            current = []
+        else:
+            current.append(ch)
+    parts.append("".join(current))
+    return parts
+
+
+def _rs_pattern_idents(pattern: str) -> set:
+    """Identifier names bound by a Rust pattern (over-approximate).
+
+    Every identifier except keywords is reported; type and variant
+    names included are harmless (they are never read as paths),
+    while every true binding is found.
+    """
+    return {
+        word
+        for word in re.findall(r"[A-Za-z_]\w*", pattern)
+        if word not in _RS_KEYWORDS and word != "_"
+    }
+
+
+def _rs_fn_params(code: str, match_start: int) -> set:
+    """Parameter names of the `fn` at `match_start` (self included)."""
+    paren = code.find("(", match_start)
+    if paren < 0:
+        return set()
+    depth, j = 0, paren
+    while j < len(code):
+        if code[j] == "(":
+            depth += 1
+        elif code[j] == ")":
+            depth -= 1
+            if depth == 0:
+                break
+        j += 1
+    names = set()
+    for part in _rs_split_top(code[paren + 1:j], ","):
+        piece = part.strip()
+        if not piece or piece == "_":
+            continue
+        if re.match(r"^(?:&\s*)?(?:mut\s+)?self\b", piece):
+            names.add("self")
+            continue
+        name = piece.split(":")[0].strip().lstrip("&").strip()
+        name = re.sub(r"^(?:mut\s+|ref\s+)+", "", name).strip()
+        if re.fullmatch(r"[A-Za-z_]\w*", name or ""):
+            names.add(name)
+            continue
+        names.update(_rs_pattern_idents(piece.split(":")[0]))
+    return names
+
+
+def _rs_fn_ranges(code: str) -> list:
+    """`[(name, start, end, match)]` function ranges for blanked Rust.
+
+    `code` has comments/strings/chars blanked, so braces nest
+    correctly. Body-less declarations (`fn f();`) cover their own
+    line only. Ranges nest (inner functions contained); unbalanced
+    braces clamp instead of mis-nesting. `match` is the `fn` match
+    start offset (for signature parsing).
+    """
+    lines = code.split("\n")
+    base = 0
+    ranges, stack = [], []
+    depth = 0
+    for lineno, line in enumerate(lines, start=1):
+        match = _RS_FN_RE.match(line)
+        if match is not None:
+            if line.strip().endswith(";"):
+                ranges.append((match.group(1), lineno, lineno, base + match.start()))
+            else:
+                stack.append(
+                    [match.group(1), lineno, depth, False, base + match.start()]
+                )
+        for ch in line:
+            if ch == "{":
+                depth += 1
+                for entry in stack:
+                    entry[3] = True
+            elif ch == "}":
+                depth = max(0, depth - 1)
+                while stack and stack[-1][3] and depth <= stack[-1][2]:
+                    name, start, _, _, mstart = stack.pop()
+                    ranges.append((name, start, lineno, mstart))
+        base += len(line) + 1
+    while stack:
+        name, start, _, _, mstart = stack.pop()
+        ranges.append((name, start, len(lines), mstart))
+    return ranges
+
+
+def _rs_span_is_string(code, by_end, start, end):
+    """Whether `code[start:end]` is exactly one string literal span."""
+    j = start
+    while j < end and code[j] in " \t\n\r\f\v":
+        j += 1
+    k = end
+    while k > j and code[k - 1] in " \t\n\r\f\v":
+        k -= 1
+    return j < k and by_end.get(k) == j
+
+
+def _rs_collect_bindings(code, ranges, starts, strings):
+    """Per-scope bindings for blanked Rust `code`.
+
+    Returns `{scope: {"bound", "tainted", "params"}}` keyed by range
+    tuple (`None` for module level). Parameters (signatures and
+    closures) and anything bound from a non-literal are tainted
+    (monotone: rebinding never clears taint). Bare literals and
+    all-literal collections bind for the scope gate.
+    """
+    by_end = {e: s for s, e, _ in strings}
+    frames = {None: {"bound": set(), "tainted": set(), "params": set()}}
+    for key in ranges:
+        frames[key] = {"bound": set(), "tainted": set(), "params": set()}
+
+    def scope_at(pos):
+        lineno = _offset_lineno(starts, pos)
+        best = None
+        for key in ranges:
+            _name, start, end, _m = key
+            if start <= lineno <= end and (best is None or start > best[1]):
+                best = key
+        return best
+
+    def stmt_end(pos):
+        depth, j = 0, pos
+        while j < len(code):
+            ch = code[j]
+            if ch in "([{":
+                depth += 1
+            elif ch in ")]}":
+                if depth == 0:
+                    break
+                depth -= 1
+            elif ch == ";" and depth == 0:
+                return j
+            j += 1
+        return j
+
+    def is_lit_span(s, e):
+        j = s
+        while j < e and code[j] in " \t\n\r\f\v":
+            j += 1
+        k = e
+        while k > j and code[k - 1] in " \t\n\r\f\v":
+            k -= 1
+        return j < k and by_end.get(k) == j
+
+    def bind_names(frame, text, tainted):
+        for word in _rs_pattern_idents(text):
+            frame["tainted" if tainted else "bound"].add(word)
+
+    def bind_lower(frame, text):
+        for word in _rs_pattern_idents(text):
+            if word[:1].islower() or word.startswith("_"):
+                frame["tainted"].add(word)
+
+    for match in _RS_FN_RE.finditer(code):
+        frames[scope_at(match.start())]["params"].update(
+            _rs_fn_params(code, match.start())
+        )
+    for match in re.finditer(
+        r"\b(?:let\s+(?:mut\s+)?|(?:static|const)\s+)", code
+    ):
+        rest = code[match.end():]
+        parts = re.match(r"\s*(.*?)\s*=(?![=>])", rest, flags=re.DOTALL)
+        if parts is None:
+            continue
+        pattern = parts.group(1)
+        end = stmt_end(match.end() + parts.end())
+        lit = _rs_span_is_string(code, by_end, match.end() + parts.end(), end)
+        bind_names(frames[scope_at(match.start())], pattern, not lit)
+    for match in re.finditer(r"(?<![\w#$.])([A-Za-z_]\w*)\s*=(?![=>])", code):
+        before = code[max(0, match.start() - 8):match.start()]
+        if re.search(r"\b(?:let|const|static)\s+(?:mut\s+)?$", before):
+            continue
+        frame = frames[scope_at(match.start())]
+        end = stmt_end(match.end())
+        if _rs_span_is_string(code, by_end, match.end(), end):
+            frame["bound"].add(match.group(1))
+        else:
+            frame["tainted"].add(match.group(1))
+    for match in re.finditer(r"\bfor\b", code):
+        rest = code[match.end():]
+        invar = re.match(r"\s*(.+?)\s+in\s+", rest, flags=re.DOTALL)
+        if invar is None:
+            continue
+        target, frame = invar.group(1), frames[scope_at(match.start())]
+        raw_after = rest[invar.end():]
+        stripped = raw_after.lstrip(" \t\n\r\f\v")
+        arr_base = match.end() + invar.end() + (len(raw_after) - len(stripped))
+        if stripped.startswith("["):
+            depth, k = 0, 0
+            while k < len(stripped):
+                if stripped[k] == "[":
+                    depth += 1
+                elif stripped[k] == "]":
+                    depth -= 1
+                    if depth == 0:
+                        break
+                k += 1
+            inner = stripped[1:k]
+            ok = True
+            pos = 0
+            for elt in _rs_split_top(inner, ","):
+                start = arr_base + 1 + pos
+                end = start + len(elt)
+                pos += len(elt) + 1
+                if re.fullmatch(r"\s*", elt):
+                    continue
+                if not _rs_span_is_string(code, by_end, start, end):
+                    ok = False
+                    break
+            bind_names(frame, target, not ok)
+        else:
+            bind_names(frame, target, True)
+    for match in re.finditer(r"\b(?:if|while)\s+let\b", code):
+        rest = code[match.end():]
+        pat = re.match(r"\s*(.+?)\s*=(?![=>])", rest, flags=re.DOTALL)
+        if pat is not None:
+            bind_lower(frames[scope_at(match.start())], pat.group(1))
+    for match in re.finditer(r"(?<![=!<>])=>(?![=>])", code):
+        line_start = code.rfind("\n", 0, match.start()) + 1
+        before = code[line_start:match.start()]
+        depth = 0
+        arm = []
+        for ch in reversed(before):
+            if ch in "]})":
+                depth += 1
+            elif ch in "[({":
+                depth = max(0, depth - 1)
+            if depth == 0 and ch in "{,;":
+                break
+            arm.append(ch)
+        bind_lower(frames[scope_at(match.start())], "".join(reversed(arm)))
+    for match in re.finditer(r"\|", code):
+        k = match.start() - 1
+        while k >= 0 and code[k] in " \t\n\r\f\v":
+            k -= 1
+        prev = code[k] if k >= 0 else "\n"
+        word = re.search(r"(\w+)\s*$", code[max(0, k - 16):k + 1])
+        closer = code.find("|", match.start() + 1)
+        if closer < 0:
+            continue
+        is_closure = prev in "=(,;{&:\n" or (
+            word is not None and word.group(1) in ("return", "move")
+        )
+        if not is_closure:
+            continue
+        for name in _rs_pattern_idents(code[match.start() + 1:closer]):
+            frames[scope_at(match.start())]["tainted"].add(name)
+    for match in re.finditer(r"\buse\b(.*?);", code, flags=re.DOTALL):
+        seg = match.group(1)
+        tail = seg.split("::")[-1].strip()
+        if tail.startswith("{"):
+            inner = tail.strip("{}")
+            names = [n.strip().split(" as ")[-1].strip() for n in inner.split(",")]
+        else:
+            names = [tail.split(" as ")[-1].strip().split()[0]]
+        for name in names:
+            if re.fullmatch(r"[A-Za-z_]\w*", name or ""):
+                frames[scope_at(match.start())]["tainted"].add(name)
+    return frames
+
+
+def _extract_calls_rs(path: str, content: str, swap_targets=None) -> tuple:
     """`_extract_calls` for Rust: token stream, comments/strings stripped."""
     calls, legacy, refusals = [], [], []
     comments, strings, chars = _lex_rust_spans(content)
@@ -1403,14 +2168,24 @@ def _extract_calls_rs(path: str, content: str) -> tuple:
             lineno, "comment-helper",
             f"helper-shaped text in {kind} ({match.group(1)})",
         ))
+    nonlits = []
     for match in _RS_LEGACY_RE.finditer(code):
-        before = code[max(0, match.start() - 15):match.start()]
+        before = code[max(0, match.start() - 64):match.start()]
         if before.endswith(("split_sources::", "splitsources.")):
             continue
-        value = literal_after(match.end())
-        if value is None:
+        if re.search(r"\bfn\s+\w+\s*(<[^()]*>)?\s*$", before):
             continue
+        verb = match.group(1)
+        dotted = match.start() > 0 and code[match.start() - 1] == "."
+        value = literal_after(match.end())
         lineno = _offset_lineno(starts, match.start())
+        if value is None:
+            if verb == "read" and dotted:
+                continue
+            if verb == "read_to_string" and dotted:
+                continue
+            nonlits.append((lineno, verb, match.end()))
+            continue
         legacy.append((lineno, "rs_literal", value))
     for match in _RS_INCLUDE_RE.finditer(code):
         value = literal_after(match.end())
@@ -1418,6 +2193,225 @@ def _extract_calls_rs(path: str, content: str) -> tuple:
             continue
         lineno = _offset_lineno(starts, match.start())
         legacy.append((lineno, "include_str_rs", value))
+    if swap_targets is not None:
+        dirname = posixpath.dirname(path)
+        ranges = _rs_fn_ranges(code)
+
+        def scope_of(lineno):
+            best = None
+            for key in ranges:
+                _name, start, end, _m = key
+                if start <= lineno <= end and (
+                    best is None or start > best[1]
+                ):
+                    best = key
+            return best
+
+        def is_swap(value):
+            if value in swap_targets or value.lstrip("/") in swap_targets:
+                return True
+            return posixpath.normpath(
+                posixpath.join(dirname, value)
+            ) in swap_targets
+
+        triggers = {}
+
+        def note_trigger(lineno, kind):
+            triggers.setdefault(scope_of(lineno), set()).add(kind)
+
+        # Only structural positions trigger (builders, arrays,
+        # direct assignments); bare needles and messages never gate
+        # a read.
+        in_string = bytearray(len(content))
+        by_end = {}
+        str_value = {}
+        for s, e, value in strings:
+            for j in range(s, e):
+                in_string[j] = 1
+            by_end[e] = s
+            str_value[s] = value
+        for match in re.finditer(r"(?<![\w#])(join|new)\s*\(", code):
+            end = match.end()
+            depth, j = 1, end
+            while j < len(code) and depth > 0:
+                if code[j] == "(":
+                    depth += 1
+                elif code[j] == ")":
+                    depth -= 1
+                j += 1
+            lineno = _offset_lineno(starts, match.start())
+            dotted = match.start() > 0 and code[match.start() - 1] == "."
+            recv_literal = False
+            if dotted:
+                k = match.start() - 1
+                while k > 0 and code[k] in " \t\n\r\f\v":
+                    k -= 1
+                recv_literal = code[k] in ("\"", "#")
+            if recv_literal:
+                continue
+            for s, e, value in strings:
+                if end <= s and e <= j - 1 and isinstance(value, str):
+                    if is_swap(value):
+                        note_trigger(lineno, "path")
+                        break
+            span = code[end:j - 1]
+            parts = _rs_split_top(span, ",")
+            last = parts[-1] if parts else ""
+            base = end
+            for part in parts[:-1]:
+                base += len(part) + 1
+            suffix_proven = False
+            if len(parts) == 1 and _rs_span_is_string(
+                code, by_end, base, base + len(last)
+            ):
+                a = base
+                while a < len(code) and code[a] in " \t\n\r\f\v":
+                    a += 1
+                value = str_value.get(a)
+                if isinstance(value, str) and not value.endswith(".rs"):
+                    suffix_proven = True
+            nonlit = any(
+                code[k] not in " \t\n\r\f\v" and not in_string[k]
+                for k in range(end, j - 1)
+            )
+            if not suffix_proven and (nonlit or dotted):
+                note_trigger(lineno, "unproven-build")
+        for match in re.finditer(r"\[", code):
+            depth, j = 1, match.start() + 1
+            while j < len(code) and depth > 0:
+                if code[j] == "[":
+                    depth += 1
+                elif code[j] == "]":
+                    depth -= 1
+                j += 1
+            k = match.start() - 1
+            while k >= 0 and code[k] in " \t\n\r\f\v":
+                k -= 1
+            prev = code[k] if k >= 0 else "\n"
+            word = re.search(r"(\w+)\s*$", code[max(0, k - 16):k + 1])
+            arrayish = prev in "= (,;[{" or prev == "\n" or (
+                word is not None and word.group(1) in ("in", "return")
+            ) or code[max(0, k - 1):k + 1] == "=>"
+            if not arrayish:
+                continue
+            lineno = _offset_lineno(starts, match.start())
+            for s, e, value in strings:
+                if match.start() < s and e < j and isinstance(value, str):
+                    if is_swap(value):
+                        note_trigger(lineno, "path")
+                        break
+        for match in re.finditer(
+            r"\b(?:let\s+(?:mut\s+)?|(?:static|const)\s+)([A-Za-z_]\w*)\s*"
+            r"(?::[^=;]+)?=",
+            code,
+        ):
+            j = _skip_trivia(content, comments, match.end())
+            for s, e, value in strings:
+                if s == j and isinstance(value, str) and is_swap(value):
+                    note_trigger(_offset_lineno(starts, s), "path")
+                    break
+        for match in _RS_ENUM_RE.finditer(code):
+            note_trigger(_offset_lineno(starts, match.start()), "enum")
+        bindings = _rs_collect_bindings(code, ranges, starts, strings)
+        module_triggers = triggers.get(None, set())
+
+        def lookup(name, lineno):
+            chain = [r for r in ranges if r[1] <= lineno <= r[2]]
+            chain.sort(key=lambda r: r[1])
+            for key in reversed(chain):
+                frame = bindings[key]
+                if name in frame["tainted"] or name in frame["params"]:
+                    return "paramlike"
+            for key in reversed(chain):
+                if name in bindings[key]["bound"]:
+                    return "bound"
+            frame = bindings[None]
+            if name in frame["tainted"] or name in frame["params"]:
+                return "paramlike"
+            if name in frame["bound"]:
+                return "global-bound"
+            return "global"
+
+        def arg_root(end):
+            j = _skip_trivia(content, comments, end)
+            while True:
+                while j < len(code) and code[j] in " \t\n\r\f\v":
+                    j += 1
+                if code[j:j + 3] == "mut" and (
+                    j + 3 >= len(code) or not re.match(r"\w", code[j + 3])
+                ):
+                    j += 3
+                    continue
+                if j < len(code) and code[j] in "&*":
+                    j += 1
+                    continue
+                break
+            if j < len(code) and (code[j].isdigit() or code[j] == "'"):
+                return ("ignore", None)
+            m = re.match(r"[A-Za-z_]\w*", code[j:])
+            if m is None:
+                return ("paramlike", None)
+            name, after = m.group(0), j + m.end()
+            while after < len(code) and code[after] in " \t\n\r\f\v":
+                after += 1
+            if code[after:after + 2] == "::" or (
+                after < len(code) and code[after] == "("
+            ):
+                return ("paramlike", None)
+            return ("name", name)
+
+        for lineno, verb, end in nonlits:
+            scope = scope_of(lineno)
+            where = f"in {scope[0]}" if scope is not None else "at module level"
+            kind, name = arg_root(end)
+            if kind == "ignore":
+                continue
+            if kind == "paramlike":
+                refusals.append((
+                    lineno, "variable-read",
+                    f"{verb} with unproven target {where} (parameter or "
+                    "computed path)",
+                ))
+                continue
+            found = lookup(name, lineno)
+            if found == "paramlike":
+                refusals.append((
+                    lineno, "variable-read",
+                    f"{verb} with unproven target {where} (parameter or "
+                    "computed path)",
+                ))
+            elif found == "bound":
+                kinds = set(module_triggers)
+                for r in ranges:
+                    if r[1] <= lineno <= r[2]:
+                        kinds.update(triggers.get(r, set()))
+                reasons = []
+                if "path" in kinds:
+                    reasons.append("swap path nearby")
+                if "unproven-build" in kinds:
+                    reasons.append("unproven path construction nearby")
+                if "enum" in kinds:
+                    reasons.append("directory enumeration nearby")
+                if reasons:
+                    refusals.append((
+                        lineno, "variable-read",
+                        f"{verb} with unproven target {where} "
+                        f"({'; '.join(reasons)})",
+                    ))
+            else:
+                reasons = []
+                if "path" in module_triggers:
+                    reasons.append("swap path nearby")
+                if "unproven-build" in module_triggers:
+                    reasons.append("unproven path construction nearby")
+                if "enum" in module_triggers:
+                    reasons.append("directory enumeration nearby")
+                if reasons:
+                    refusals.append((
+                        lineno, "variable-read",
+                        f"{verb} with unproven target {where} "
+                        f"({'; '.join(reasons)})",
+                    ))
     for start, body in _raw_string_bodies(content):
         blocked = _blank_helper_calls(body)
         for line, form, raw in _scan_embedded(
@@ -1929,24 +2923,26 @@ def _resolve_callers(content: str, func: str, lang: str) -> tuple:
     return resolved, problems
 
 
-def _match_production_calls(calls: list, rows: list, path: str, structural: dict) -> tuple:
+def _match_production_calls(calls: list, rows: list, path: str, structural: dict, units=None) -> tuple:
     """Consume mod+read row pairs for direct production-family calls.
 
-    Returns `(violations, claimed_row_ids, claimed_call_lines)`:
-    each original call claims one `mod_tests_cut` row plus one
-    same-target read-family row (direct rows first, else a shared
-    definition row satisfied existentially by the call itself);
-    originals pair before structural calls, so a structural call
-    never steals a pair an original needs. Files without mod rows
-    pair each original call with one same-target read row, exact per
-    target. `structural` maps each target to its structural
-    production call count; each such call covers at most one unit
-    (one mod/read pair, or one read row without mods) and surplus
-    structural calls are allowed extras (the caller notes them).
-    Callers with no pair, and rows left over afterwards, are reported
-    by the caller.
+    Returns `(violations, claimed_row_ids, claimed_call_lines,
+    refusals)`: each original call claims one `mod_tests_cut` row
+    plus one same-target read-family row (direct rows first, else
+    a shared definition row satisfied existentially by the call
+    itself); originals pair before structural calls, so a
+    structural call never steals a pair an original needs. Files
+    without mod rows pair each original call with one same-target
+    read row, exact per target; one call covers extra rows only
+    with binding-use evidence (`units`), and then still refuses
+    (`shared-binding`, read-family parity). `structural` maps
+    each target to its structural production call count; each
+    such call covers at most one unit (one mod/read pair, or one
+    read row without mods) and surplus structural calls are
+    allowed extras (the caller notes them). Callers with no pair,
+    and rows left over afterwards, are reported by the caller.
     """
-    violations, claimed_rows, claimed_calls = [], set(), set()
+    violations, claimed_rows, claimed_calls, refusals = [], set(), set(), []
     mods = [i for i, r in enumerate(rows) if r[1] == "mod_tests_cut"]
     directs: dict = {}
     defs: dict = {}
@@ -1963,25 +2959,44 @@ def _match_production_calls(calls: list, rows: list, path: str, structural: dict
 
     if not mods:
         # Only new-verb calls arrive here (originals without mods
-        # are row-less-allowed by the caller): each call covers its
-        # target's rows, noted by the caller. Calls with no rows stay
-        # unclaimed for the leftover check.
+        # are row-less-allowed by the caller): one call claims at
+        # most one same-target read row (directs first, else a def).
+        # Surplus calls stay unclaimed for the leftover check.
         by_target: dict = {}
         for lineno, target in calls:
             by_target.setdefault(target, []).append(lineno)
         for target, lns in sorted(by_target.items()):
-            idxs = directs.get(target, []) + defs.get(target, [])
-            if not idxs:
-                continue
-            claimed_rows.update(idxs)
-            claimed_calls.update(lns)
+            for lineno in lns:
+                cand = _free_read(target)
+                if cand is None:
+                    break
+                claimed_rows.add(cand)
+                claimed_calls.add(lineno)
         for target, count in sorted(structural.items()):
             for _ in range(count):
                 cand = _free_read(target)
                 if cand is None:
                     break
                 claimed_rows.add(cand)
-        return violations, claimed_rows, claimed_calls
+        if units:
+            for target, lns in sorted(by_target.items()):
+                free = [
+                    i for i in directs.get(target, []) + defs.get(target, [])
+                    if i not in claimed_rows
+                ]
+                have = [ln for ln in lns if ln in claimed_calls]
+                total = sum(units.get(ln, 1) for ln in have)
+                if free and total >= len(free) + len(have):
+                    for ln in have:
+                        uses = units.get(ln, 1)
+                        if uses > 1:
+                            refusals.append((
+                                ln, "shared-binding",
+                                f"{target}: one call site covers "
+                                f"{len(free) + len(have)} rows with {uses} uses",
+                            ))
+                    claimed_rows.update(free)
+        return violations, claimed_rows, claimed_calls, refusals
     for lineno, target in calls:
         if lineno in claimed_calls:
             continue
@@ -2003,7 +3018,7 @@ def _match_production_calls(calls: list, rows: list, path: str, structural: dict
                 break
             claimed_rows.add(free_mods[0])
             claimed_rows.add(cand)
-    return violations, claimed_rows, claimed_calls
+    return violations, claimed_rows, claimed_calls, refusals
 
 
 def _match_item_calls(calls: list, rows: list, path: str) -> tuple:
@@ -2058,16 +3073,18 @@ def _match_read_calls(calls: list, rows: list, path: str, linked: dict, claimed:
     already consumed by production pairing. `structural` maps each
     target to its structural read call count; each such call covers
     at most one row and surplus structural calls are allowed extras
-    (the caller notes them). A shortfall rescued by shared-binding
-    uses (`units` maps call lines to satisfaction units) claims all
-    rows and is reported in `shared` for the caller's note. `hits`
-    maps each target to its legacy direct read count: a shortfall
-    the hits evidence is not a count mismatch (each hit violates
-    separately). A target mixing definition and direct rows is
-    ambiguous and red. Leftover rows and calls are reported by the
-    caller.
+    (the caller notes them). A shortfall that shared-binding uses
+    would cover (`units` maps call lines to satisfaction units)
+    refuses instead of pairing: one call site is counted once, so
+    the multi-use bindings refuse (`shared-binding`, claiming the
+    rows for the allowlist to suppress) rather than satisfying rows
+    silently. `hits` maps each target to its legacy direct read
+    count: a shortfall the hits evidence is not a count mismatch
+    (each hit violates separately). A target mixing definition and
+    direct rows is ambiguous and red. Leftover rows and calls are
+    reported by the caller.
     """
-    violations, claimed_rows, claimed_calls, shared = [], set(), set(), []
+    violations, claimed_rows, claimed_calls, refusals = [], set(), set(), []
     by_target: dict = {}
     for i, r in enumerate(rows):
         if r[1] in ("rs_literal", "include_str_rs") and i not in claimed:
@@ -2108,7 +3125,14 @@ def _match_read_calls(calls: list, rows: list, path: str, linked: dict, claimed:
             if count >= short:
                 filled = short
             elif total >= len(directs):
-                shared.append((target, total, len(directs)))
+                for ln in have:
+                    uses = units.get(ln, 1)
+                    if uses > 1:
+                        refusals.append((
+                            ln, "shared-binding",
+                            f"{target}: one call site covers "
+                            f"{len(directs)} rows with {uses} uses",
+                        ))
                 filled = short
             elif short - filled - hits.get(target, 0) > 0:
                 if count:
@@ -2125,7 +3149,7 @@ def _match_read_calls(calls: list, rows: list, path: str, linked: dict, claimed:
             # each hit violates separately, so no count mismatch here.
         claimed_rows.update(directs[: len(have) + filled])
         claimed_calls.update(have[: len(directs)])
-    return violations, claimed_rows, claimed_calls, shared
+    return violations, claimed_rows, claimed_calls, refusals
 
 
 def _validate_file_calls(path, content, rows, stay_targets, swap_targets, split_targets, pending=None):
@@ -2157,17 +3181,16 @@ def _validate_file_calls(path, content, rows, stay_targets, swap_targets, split_
     wrapper function is the shared binding (scope-checked, never
     multiset-counted) and each invocation is a use; indirect shell
     calls fail loud as unresolvable. Returns `(violations,
-    direct_count, indirect_count, allowed, structural, shared,
-    refusals)`, where `allowed` holds the row-less calls for the
-    summary note, `structural` maps each structurally covered target
-    to its per-family call counts, `shared` holds `(target, units,
-    rows)` for shortfalls rescued by shared bindings, and `refusals`
-    holds `(line, kind, detail)` typed refusals for the caller to
-    match against the allowlist.
+    direct_count, indirect_count, allowed, structural, refusals)`,
+    where `allowed` holds the row-less calls for the summary note,
+    `structural` maps each structurally covered target to its
+    per-family call counts, and `refusals` holds `(line, kind,
+    detail)` typed refusals for the caller to match against the
+    allowlist.
     """
     violations = []
     lang = _detect_lang(content)
-    calls, legacy_all, refusals = _extract_calls(path, content)
+    calls, legacy_all, refusals = _extract_calls(path, content, swap_targets)
     all_directs = [
         (ln, fam, val, end)
         for ln, fam, kind, val, end in calls
@@ -2175,11 +3198,11 @@ def _validate_file_calls(path, content, rows, stay_targets, swap_targets, split_
     ]
     indirects = [(ln, fam, val, end) for ln, fam, kind, val, end in calls if kind == "other"]
     if lang == "sh":
-        for lineno, _family, _head, _end in indirects:
-            violations.append(
-                f"{path}:{lineno}: indirect helper call in shell is not "
-                "resolvable (use a literal target or a wrapper function)"
-            )
+        for lineno, family, _head, _end in indirects:
+            refusals.append((
+                lineno, "indirect-helper",
+                f"helper call with non-literal target ({family})",
+            ))
         indirects = []
     row_targets = {
         r[3] for r in rows if r[1] in ("rs_literal", "include_str_rs") and r[3]
@@ -2294,39 +3317,14 @@ def _validate_file_calls(path, content, rows, stay_targets, swap_targets, split_
     hit_counts: dict = {}
     for _lineno, _form, _raw, norm in legacy:
         hit_counts[norm] = hit_counts.get(norm, 0) + 1
-    # Indirect scope first (its resolutions feed var-def linkage).
+    # Indirect helpers refuse: a non-literal target is not provably
+    # the swap target, and the exact check never resolves callers.
     linked: dict = {}
-    for lineno, family, head, _ in indirects:
-        func = _enclosing_function(content, lineno, lang)
-        if func is None:
-            violations.append(f"{path}:{lineno}: helper call outside any function")
-            continue
-        resolved, problems = _resolve_callers(content, func, lang)
-        for problem in problems:
-            violations.append(f"{path}:{lineno}: {problem}")
-        if not resolved and not problems:
-            callers = _call_first_args(content, func, lang)
-            if not callers:
-                violations.append(f"{path}:{lineno}: no callers found for helper {func}")
-            continue
-        for caller_line, var, target in resolved:
-            norm = _normalize_target(path, target)
-            if norm in stay_targets:
-                violations.append(
-                    f"{path}:{caller_line}: stay reader {norm} reached through helper {func}"
-                )
-            elif (
-                not any(
-                    r[1] in ("rs_literal", "include_str_rs") and r[3] == norm for r in rows
-                )
-                and norm not in swap_targets
-                and norm not in split_targets
-            ):
-                violations.append(
-                    f"{path}:{caller_line}: {func}({norm}) not an in-scope swap target"
-                )
-            if var is not None:
-                linked.setdefault(norm, set()).add(var)
+    for lineno, family, _head, _ in indirects:
+        refusals.append((
+            lineno, "indirect-helper",
+            f"helper call with non-literal target ({family})",
+        ))
     # Direct consumption: production pairs, item pairs, read multiset.
     structural_read = {
         norm: fams.get("read", 0)
@@ -2343,10 +3341,16 @@ def _validate_file_calls(path, content, rows, stay_targets, swap_targets, split_
         for ln, fam, val, _end in directs
         if fam == "production"
     ]
-    v, claimed_rows, claimed_calls = _match_production_calls(
-        productions, rows, path, structural_production
+    units = {
+        ln: _binding_units(content, end, lang)
+        for ln, fam, val, end in directs
+        if fam in ("read", "production")
+    }
+    v, claimed_rows, claimed_calls, p_refusals = _match_production_calls(
+        productions, rows, path, structural_production, units
     )
     violations.extend(v)
+    refusals.extend(p_refusals)
     item_calls = []
     for lineno, fam, val, end in [c for c in directs if c[1] == "item_body"]:
         item = _item_second_arg(content, end)
@@ -2364,17 +3368,13 @@ def _validate_file_calls(path, content, rows, stay_targets, swap_targets, split_
         for ln, fam, val, _end in directs
         if fam == "read"
     ]
-    units = {
-        ln: _binding_units(content, end, lang)
-        for ln, fam, val, end in directs
-        if fam == "read"
-    }
-    v, claimed_rows_r, claimed_calls_r, shared = _match_read_calls(
+    v, claimed_rows_r, claimed_calls_r, r_refusals = _match_read_calls(
         reads, rows, path, linked, claimed_rows, structural_read, units, hit_counts
     )
     violations.extend(v)
     claimed_rows |= claimed_rows_r
     claimed_calls |= claimed_calls_r
+    refusals.extend(r_refusals)
     # Leftover direct calls are out-of-scope extras.
     for lineno, fam, val, _end in directs:
         if lineno not in claimed_calls:
@@ -2407,7 +3407,7 @@ def _validate_file_calls(path, content, rows, stay_targets, swap_targets, split_
         + len(use_allowed)
         + (bound_calls if lang == "sh" else 0)
     )
-    return violations, direct_count, len(indirects), allowed, structural, shared, refusals
+    return violations, direct_count, len(indirects), allowed, structural, refusals
 
 
 def cmd_check(args) -> int:
@@ -2503,7 +3503,6 @@ def cmd_check(args) -> int:
     directs_total, indirects_total = 0, 0
     allowed_all = []
     structural_all: dict = {}
-    shared_all = []
     for path in sorted(set(swap_by_file) | modified):
         if path in new:
             continue
@@ -2514,7 +3513,7 @@ def cmd_check(args) -> int:
                 fail(f"{path}:{row[0]}: swap row file missing at head")
             continue
         rows = swap_by_file.get(path, [])
-        (violations, directs, indirects, allowed, structural, shared,
+        (violations, directs, indirects, allowed, structural,
          refusals) = _validate_file_calls(
             path, content, rows, stay_targets.get(path, set()), swap_targets,
             split_targets, pending_counts.get(path, {}),
@@ -2532,7 +3531,6 @@ def cmd_check(args) -> int:
         allowed_all.extend((path, ln, fam, norm) for (ln, fam, norm) in allowed)
         for norm, fams in structural.items():
             structural_all.setdefault(norm, set()).update(fams)
-        shared_all.extend((path, target, total, want) for (target, total, want) in shared)
     novel_with_calls = []
     for path in sorted(new):
         try:
@@ -2565,15 +3563,6 @@ def cmd_check(args) -> int:
                 ", ".join(
                     f"{norm} ({'/'.join(sorted(fams))})"
                     for norm, fams in sorted(structural_all.items())
-                ),
-            )
-        )
-    if shared_all:
-        print(
-            "check: note: shared bindings cover shortfalls for: {}".format(
-                ", ".join(
-                    f"{path} {target} ({total}/{want})"
-                    for path, target, total, want in sorted(shared_all)
                 ),
             )
         )
@@ -2714,6 +3703,7 @@ def _pending_unclaimed(path, contents, rows, root):
                     units[lineno] = _binding_units(content, end, file_lang)
                 elif fam == "production":
                     productions.append((lineno, root))
+                    units[lineno] = _binding_units(content, end, file_lang)
                 elif fam == "item_body":
                     item = _item_second_arg(content, end)
                     if item is not None:
@@ -2727,12 +3717,12 @@ def _pending_unclaimed(path, contents, rows, root):
                     if var is not None and _normalize_target(name, target) == root:
                         linked.setdefault(root, set()).add(var)
         offset += content.count("\n") + 1
-    _v, claimed, _c = _match_production_calls(
-        productions, rows, path, structural_production
+    _v, claimed, _c, _r = _match_production_calls(
+        productions, rows, path, structural_production, units
     )
     _v, claimed_i, _c = _match_item_calls(item_calls, rows, path)
     claimed |= claimed_i
-    _v, claimed_r, _c, _s = _match_read_calls(
+    _v, claimed_r, _c, _r = _match_read_calls(
         reads, rows, path, linked, claimed, structural_read, units, {}
     )
     claimed |= claimed_r

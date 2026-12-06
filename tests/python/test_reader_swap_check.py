@@ -1258,8 +1258,8 @@ class SwapSetEndToEndTests(unittest.TestCase):
         self.assertEqual(out.count("unswapped legacy read"), 1)
 
     def test_multiline_path_wrapped_read_refuses(self):
-        # Round-4 F1b twin: a Path()-wrapped literal is not a string
-        # literal, so it refuses instead of hitting.
+        # Round-4 F1b twin: a transparent stdlib Path() literal is
+        # the literal itself, so it hits as a legacy read.
         base = 't = Path("src/a.rs").read_text()\n'
         head = (
             't = Path(\n'
@@ -1271,7 +1271,7 @@ class SwapSetEndToEndTests(unittest.TestCase):
         root = self._make_repo({"scripts/o.py": base}, {"scripts/o.py": head}, rows)
         code, out = self._check(root)
         self.assertNotEqual(code, 0)
-        self.assertIn("refusal (variable-read)", out)
+        self.assertIn("unswapped legacy read", out)
 
     def test_rust_path_new_variable_twin_refuses(self):
         # Round-4 F1c: the Rust builder-plus-variable twin refuses.
@@ -1848,6 +1848,22 @@ class SwapSetEndToEndTests(unittest.TestCase):
         code, out = self._check(root)
         self.assertNotEqual(code, 0)
         self.assertIn("refusal (indirect-helper)", out)
+
+    def test_shadowed_path_constructor_refuses(self):
+        # A file-local `Path` is not proven stdlib, so its call
+        # stays opaque and refuses instead of unwrapping.
+        base = 't = (ROOT / "src/a.rs").read_text()\n'
+        head = (
+            "import splitsources\n"
+            "from elsewhere import Path\n"
+            's = splitsources.read("src/a.rs")\n'
+            'maps = Path("/proc/self/maps").read_text()\n'
+        )
+        rows = [["scripts/o.py", "1", "rs_literal", "src/a.rs", "swap", "r"]]
+        root = self._make_repo({"scripts/o.py": base}, {"scripts/o.py": head}, rows)
+        code, out = self._check(root)
+        self.assertNotEqual(code, 0)
+        self.assertIn("refusal (variable-read)", out)
 
     def test_proven_suffix_read_stays_silent(self):
         # A read whose path provably ends in a non-.rs suffix is

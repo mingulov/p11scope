@@ -2111,8 +2111,11 @@ mod tests {
                 .into_iter()
                 .collect::<Vec<_>>()
         };
-        let flat = flat_of("macro_rules ! foo { x }");
-        assert_eq!(def_name_at(&flat, 3), Some("foo".to_owned()));
+        // The positive sits at index 5, where every index mutant
+        // (`-` to `/`) lands on a different token (`3 - 2 == 3 / 2` would
+        // hide one).
+        let flat = flat_of("x y macro_rules ! foo { x }");
+        assert_eq!(def_name_at(&flat, 5), Some("foo".to_owned()));
         let flat = flat_of("macro_rules = foo { x }");
         assert_eq!(def_name_at(&flat, 3), None);
         let flat = flat_of("other ! foo { x }");
@@ -2340,7 +2343,7 @@ mod tests {
                 Some(PinReason::Include("(non-literal)".to_owned())),
             ),
             (
-                "include_str!(concat!(env{\"CARGO_MANIFEST_DIR\"}, \"/x\"))",
+                "include_str!(concat!(env!{\"CARGO_MANIFEST_DIR\"}, \"/x\"))",
                 Some(PinReason::Include("(non-literal)".to_owned())),
             ),
             (

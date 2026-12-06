@@ -101,6 +101,7 @@ class MatchUnitTests(unittest.TestCase):
 
     def test_rust_fn_named_read_is_not_a_call(self):
         content = (
+            "// a definition is not a call\n"
             "fn read(path: &str) -> String {\n"
             '    fs::read_to_string(path).unwrap()\n'
             "}\n"
@@ -114,7 +115,7 @@ class MatchUnitTests(unittest.TestCase):
         self.assertEqual([ln for ln, _form, _raw in legacy], [])
         self.assertEqual(
             [(ln, kind) for ln, kind, _ in refusals],
-            [(2, "variable-read")],
+            [(3, "variable-read")],
         )
 
     def test_helper_verb_set_matches_call_pattern(self):
@@ -1901,6 +1902,26 @@ class SwapSetEndToEndTests(unittest.TestCase):
         self.assertIn("refusal (variable-read)", out)
         self.assertIn("unproven path construction nearby", out)
 
+    def test_scope_gated_function_read_refuses(self):
+        # Function twin: a bound read in a function with unproven
+        # path construction refuses through the function gate.
+        base = 't = (ROOT / "src/a.rs").read_text()\n'
+        head = (
+            "import splitsources\n"
+            "def load():\n"
+            '    s = splitsources.read("src/a.rs")\n'
+            "    q = ROOT / name\n"
+            '    p = "x"\n'
+            "    t = p.read_text()\n"
+            "    return t\n"
+        )
+        rows = [["scripts/o.py", "1", "rs_literal", "src/a.rs", "swap", "r"]]
+        root = self._make_repo({"scripts/o.py": base}, {"scripts/o.py": head}, rows)
+        code, out = self._check(root)
+        self.assertNotEqual(code, 0)
+        self.assertIn("refusal (variable-read)", out)
+        self.assertIn("unproven path construction nearby", out)
+
     def test_augmented_assignment_taints(self):
         # `p += x` rebuilds p unprovably: the read refuses even
         # though p was first bound to a literal.
@@ -1940,9 +1961,11 @@ class SwapSetEndToEndTests(unittest.TestCase):
 
     def test_rust_param_read_refuses_in_clean_scope(self):
         # A parameter read refuses unconditionally, even with no
-        # other trigger in scope (pins Rust param recording).
+        # other trigger in scope (pins Rust param recording; the
+        # leading line keeps the fn off offset 0).
         base = 'fn a() { let x = read("src/a.rs"); }\n'
         head = (
+            "use std::fs;\n"
             "fn a(path: &str) {\n"
             '    let s = split_sources::read("src/a.rs");\n'
             "    let t = std::fs::read_to_string(path);\n"
@@ -1971,6 +1994,22 @@ class SwapSetEndToEndTests(unittest.TestCase):
         self.assertNotEqual(code, 0)
         self.assertIn("refusal (variable-read)", out)
         self.assertIn("parameter or computed path", out)
+
+    def test_fstring_suffix_read_stays_silent(self):
+        # An f-string read with a proven non-.rs trailing literal
+        # is not a swap read (pins the suffix layer itself).
+        base = 't = (ROOT / "src/a.rs").read_text()\n'
+        head = (
+            "import splitsources\n"
+            "def load(directory):\n"
+            '    s = splitsources.read("src/a.rs")\n'
+            '    cfg = open(f"{directory}/cfg.json").read()\n'
+            "    return s, cfg\n"
+        )
+        rows = [["scripts/o.py", "1", "rs_literal", "src/a.rs", "swap", "r"]]
+        root = self._make_repo({"scripts/o.py": base}, {"scripts/o.py": head}, rows)
+        code, out = self._check(root)
+        self.assertEqual(code, 0, out)
 
     def test_proven_suffix_read_stays_silent(self):
         # A read whose path provably ends in a non-.rs suffix is

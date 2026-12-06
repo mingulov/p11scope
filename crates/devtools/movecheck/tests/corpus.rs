@@ -239,6 +239,7 @@ edit_kinds! {
     EncodedSelfBody,
     PlainStringMoves,
     EncodedTestsOut,
+    PlainDocMoves,
     // Refused constructs and errors.
     RefusalInlineInnerAttr,
     RefusalMalformedPath,
@@ -462,6 +463,7 @@ fn edit_kind_name(kind: EditKind) -> &'static str {
         EditKind::EncodedSelfBody => "EncodedSelfBody",
         EditKind::PlainStringMoves => "PlainStringMoves",
         EditKind::EncodedTestsOut => "EncodedTestsOut",
+        EditKind::PlainDocMoves => "PlainDocMoves",
         EditKind::RefusalInlineInnerAttr => "RefusalInlineInnerAttr",
         EditKind::RefusalMalformedPath => "RefusalMalformedPath",
         EditKind::RefusalEmptyPath => "RefusalEmptyPath",
@@ -7147,6 +7149,55 @@ fn it_adds() {
         allowed: &[AllowedKind::TestsOut, AllowedKind::NewFileHeader],
         must_mention: None,
     },
+    // Round 4 twin: only fenced doctests pin — a moved item with
+    // plain prose docs (item and field) stays green.
+    Case {
+        kind: EditKind::PlainDocMoves, name: "plain-doc-moves",
+        base: &[("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+pub struct Row {
+    /// The value, plain prose.
+    pub value: u32,
+}
+
+/// Adds one.
+pub fn helper(x: u32) -> u32 {
+    x + 1
+}
+
+pub fn top() -> u32 {
+    2
+}
+"#)],
+        head: &[
+            ("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+mod child;
+
+pub use self::child::*;
+
+pub fn top() -> u32 {
+    2
+}
+"#),
+            ("src/parent/child.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/parent.rs
+pub struct Row {
+    /// The value, plain prose.
+    pub value: u32,
+}
+
+/// Adds one.
+pub fn helper(x: u32) -> u32 {
+    x + 1
+}
+"#),
+        ],
+        path_loaded: &[], expect: Expect::MoveOnly,
+        allowed: &[AllowedKind::RecipeModule, AllowedKind::NewFileHeader, AllowedKind::Facade],
+        must_mention: None,
+    },
 ];
 
 fn case_inputs(case: &Case) -> (Vec<FileContent>, Vec<FileContent>, VerifyOptions) {
@@ -7194,7 +7245,7 @@ fn kind_words<T: std::fmt::Debug>(kinds: &[T]) -> Vec<String> {
 fn corpus_covers_every_edit_kind() {
     // The macro keeps the enum and the list in lockstep; the length pin
     // documents the size and the per-kind loop below requires a case.
-    assert_eq!(ALL_KINDS.len(), 216, "update ALL_KINDS with the enum");
+    assert_eq!(ALL_KINDS.len(), 217, "update ALL_KINDS with the enum");
     let kinds: HashSet<EditKind> = ALL_KINDS.iter().copied().collect();
     assert_eq!(kinds.len(), ALL_KINDS.len(), "duplicate kind in ALL_KINDS");
     let names: HashSet<&str> = ALL_KINDS.iter().map(|kind| edit_kind_name(*kind)).collect();

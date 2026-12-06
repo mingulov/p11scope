@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
-# file	line	form	target	decision	reason (base ae32af4b1; Rust rows by syn pass, non-Rust by pattern pass, equality cross-validates; swap = swapped, pending = swap before the target splits, stay)
+# file	line	form	target	decision	reason (base ae32af4b1; Rust rows by syn pass except spike/ and embedded-driver rows, non-Rust by pattern pass, equality cross-validates; swap = swapped, pending = swap before the target splits, stay)
 crates/discover/src/discover.rs	3221	include_str_rs	discover.rs	pending	pending: swap before crates/discover/src/discover.rs splits
 crates/discover/src/discover.rs	3223	mod_tests_cut		stay	src/crate cut; owned by later lanes or stays
 crates/manifest/src/identity.rs	891	include_str_rs	identity.rs	pending	pending: swap before crates/manifest/src/identity.rs splits
@@ -940,3 +940,17 @@ tests/support/transport_boundaries.rs	722	mod_tests_cut		stay	not in owned scope
 tests/support/transport_boundaries.rs	852	mod_tests_cut		stay	not in owned scope
 tests/t2_cold_start.rs	259	item_cut	fn 	stay	function-name extraction (not a span); operates on passed segments
 tests/ux_journeys.rs	1439	item_cut	fn 	stay	function-name extraction (not a span); operates on passed segments
+spike/slice1b2-kernel/src/main.rs	8749	item_cut	pub fn signal_return(	stay	spike experiment, never split; cut over local text
+spike/slice1b2-kernel/src/main.rs	8750	item_cut	pub fn late_hit(	stay	spike experiment, never split; cut over local text
+spike/slice1b2-kernel/src/main.rs	8834	item_cut	const GATE_B_PROGRAMS: [&str; 2]	stay	spike experiment, never split; cut over local text
+spike/slice1b2-kernel/src/main.rs	8853	item_cut	fn run_gate_b_case(	stay	spike experiment, never split; cut over local text
+spike/slice1b2-kernel/src/main.rs	8854	item_cut	fn run_gate_b(	stay	spike experiment, never split; cut over local text
+spike/slice1b2-kernel/src/main.rs	8868	item_cut	fn self_check(	stay	spike experiment, never split; cut over local text
+spike/slice1b2-kernel/src/main.rs	8884	item_cut	pub fn late_hit(	stay	spike experiment, never split; cut over local text
+spike/slice1b2-kernel/src/main.rs	8884	item_cut	pub fn signal_return(	stay	spike experiment, never split; cut over local text
+spike/slice1b2-kernel/src/main.rs	8916	item_cut	fn run_gate_b_case(	stay	spike experiment, never split; cut over local text
+spike/slice1b2-kernel/src/main.rs	8917	item_cut	fn run_gate_b(	stay	spike experiment, never split; cut over local text
+spike/slice1b2-kernel/src/main.rs	8919	item_cut	fn finish_gate_b_cleanup<	stay	spike experiment, never split; cut over local text
+spike/slice1b2-kernel/src/main.rs	8921	item_cut	fn pipe_pair(	stay	spike experiment, never split; cut over local text
+spike/slice1b2-loader-host/src/main.rs	3622	item_cut	fn uprobe_runtime_ip(	stay	spike experiment, never split; cut over local text
+tests/receipt_build_subjects.rs	2533	rs_literal	receipt_build_subjects.rs	stay	fanotify watch path on the persisting root inside an executed driver; splits keep the root

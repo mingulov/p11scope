@@ -5,22 +5,27 @@
 
 Three modes:
 
-- `inventory --base <sha>`: grep every source reader in `src/`, `tests/`,
-  `crates/` and `scripts/` at `<base>` and compare (strict equality) with
-  the checked-in inventory (file, line, form, target). Any grep hit
-  missing from the list, or any list row missing from the grep, fails.
-  Run before swapping to prove the inventory is complete.
+- `inventory --base <sha>`: scan every tracked text file at `<base>`,
+  classify each by content into the covered reader languages (Rust,
+  Python, shell, workflow `run:` bodies, embedded drivers), and
+  compare (strict equality) with the checked-in inventory (file,
+  line, form, target). Any scan hit missing from the list, or any
+  list row missing from the scan, fails. Run before swapping to
+  prove the inventory is complete.
 - `check --base <sha> [--head HEAD]`: compare the expected swap set
   (every inventory row with decision `swap`) against the actual
   helper calls at head, exactly, with no carve-outs:
   - every swap row must be satisfied by head helper calls of the
     correct family and target (an unswapped reader is a failure,
-    even in an otherwise unchanged file);
-  - every helper call on every Rust/Python path must resolve to an
-    in-scope target: a swap row, a global swap target, or a
+    even in an otherwise unchanged file), in every covered
+    language (Rust, Python, shell, workflow `run:` bodies);
+  - every helper call on every tracked text path must resolve to
+    an in-scope target: a swap row, a global swap target, or a
     will-split file from `scripts/dev/split-targets.txt` (row-less
     variable-path readers; noted, never silent). A stay, missing
-    or unresolvable target is a failure.
+    or unresolvable target is a failure. Shell wrapper functions
+    link invocations to their binding call; indirect shell calls
+    fail loud as unresolvable.
   Rows with decision `pending` (future swaps) are invisible to this
   mode; `--pending` tracks them. New files contain no substitutions
   by construction (nothing to substitute), so only base-existing
@@ -78,16 +83,31 @@ def _git(args: list, **kwargs):
         ["git", "-C", str(ROOT), *args],
         capture_output=True,
         text=True,
+        errors="replace",
         **kwargs,
     )
     return result
 
 
-def _ls_files(base: str) -> list:
-    result = _git(["ls-tree", "-r", "--name-only", base, "--", "src", "tests", "crates", "scripts"])
-    if result.returncode != 0:
-        raise RuntimeError(f"git ls-tree failed: {result.stderr[:500]}")
-    return [line.strip() for line in result.stdout.splitlines() if line.strip()]
+def _header_files(head: str) -> list:
+    """Tracked files containing `split-from:` at `head` (whole tree).
+
+    Sound prefilter for header-chain expansion: the header parser
+    requires the marker, so files without it can never be children.
+    """
+    result = _git(["grep", "-l", "split-from:", head, "--", "."])
+    if result.returncode not in (0, 1):
+        raise RuntimeError(f"git grep failed: {result.stderr[:500]}")
+    prefix = head + ":"
+    out = []
+    for line in result.stdout.splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        if not line.startswith(prefix):
+            raise RuntimeError(f"git grep output not prefixed: {line[:100]}")
+        out.append(line[len(prefix):])
+    return sorted(out)
 
 
 def _show_file(base: str, path: str) -> str:
@@ -95,6 +115,179 @@ def _show_file(base: str, path: str) -> str:
     if result.returncode != 0:
         raise RuntimeError(f"git show {path} failed: {result.stderr[:500]}")
     return result.stdout
+
+
+# The checker's own inputs: rows about these files would churn whenever
+# the lists change (a row shifts the lines it pins), so they are outside
+# every scan set by path. This is the only path-based exclusion; every
+# other selection is by content, never by extension or directory.
+_SELF_INPUTS = frozenset(
+    {
+        "scripts/dev/reader-inventory.tsv",
+        "scripts/dev/split-targets.txt",
+    }
+)
+
+
+def _tracked_text_files(ref: str) -> list:
+    """`(path, content)` for every tracked text file at `ref`.
+
+    Built from `git ls-files` plus content: binary files (a NUL byte
+    in the first 8 KiB) carry no readers and are skipped; undecodable
+    bytes become U+FFFD so no file crashes the scan. The checker's own
+    inputs are excluded by path (see `_SELF_INPUTS`).
+    """
+    result = _git(["ls-tree", "-r", "--name-only", ref])
+    if result.returncode != 0:
+        raise RuntimeError(f"git ls-tree failed: {result.stderr[:500]}")
+    out = []
+    for path in [line.strip() for line in result.stdout.splitlines() if line.strip()]:
+        if path in _SELF_INPUTS:
+            continue
+        content = _show_file(ref, path)
+        if "\x00" in content[:8192]:
+            continue
+        out.append((path, content))
+    return out
+
+
+def _strip_fences(content: str) -> str:
+    """Blank ``` fenced regions (content kept aligned line by line).
+
+    Probing only: quoted code in prose must not classify prose as
+    source. Scanning always runs on the full content.
+    """
+    lines = content.split("\n")
+    out, in_fence = [], False
+    for line in lines:
+        if line.strip().startswith("```"):
+            in_fence = not in_fence
+            out.append("")
+        else:
+            out.append("" if in_fence else line)
+    return "\n".join(out)
+
+
+_RS_TOP_RE = re.compile(
+    r"^\s*(?:pub\b[^\n;]*?)?fn\s+\w|^\s*mod\s+\w+\s*;", re.MULTILINE
+)
+_RS_USE_RE = re.compile(
+    r'\b(?:read_to_string|read|open|join|from|new|push)\s*\(\s*"[^"\n]*\.rs"'
+)
+_PY_TOP_RE = re.compile(r"^\s*(?:def|import|from)\s+\w", re.MULTILINE)
+_PY_USE_RE = re.compile(
+    r"(?:\b(?:open|read_text|read_bytes|join|Path)\s*\(|ROOT\s*/)[^\n]*\.rs[\"']"
+)
+_SH_DEF_RE = re.compile(
+    r"^#!.*\b(?:bash|sh|dash)\b|^\s*[A-Za-z_]\w*\(\)\s*\{", re.MULTILINE
+)
+_SH_DEF_NEXT_BRACE_RE = re.compile(
+    r"^\s*[A-Za-z_]\w*\(\)\s*$\n^\s*\{", re.MULTILINE
+)
+_SH_USE_RE = re.compile(r"\b(?:grep|cat)\b[^\n]*\.rs")
+_SH_IDIOM_RE = re.compile(
+    r"\|\||&&|\||^\s*(?:if|for|while|case|function|set|export|exit|echo|test|command)\b",
+    re.MULTILINE,
+)
+
+
+def _blank_raw_strings(content: str) -> str:
+    """Blank Rust raw-string bodies (newlines kept, offsets preserved).
+
+    Probing only: embedded drivers must not classify their container
+    (they are extracted and scanned separately with mapped lines).
+    """
+    chars = list(content)
+    for match in re.finditer(r'b?r(#+)?"(.*?)"\1', content, flags=re.DOTALL):
+        for index in range(match.start(2), match.end(2)):
+            if chars[index] != "\n":
+                chars[index] = " "
+    return "".join(chars)
+
+
+def _classify_langs(content: str) -> set:
+    """Covered reader languages of `content`, by structure, not extension.
+
+    Returns a subset of {"rs", "py", "sh"}. First pass is structural:
+    Rust needs a top-level `fn`/`mod`/`include_str!` shape (probed on
+    fence-stripped text so quoted code stays prose), Python a
+    top-level `def`/`import`/`from`, shell a shell shebang or a
+    `name() {` definition. Files matching nothing get a second pass
+    over bare reader shapes (a script with no declarations at all can
+    still read): a read-verb `.rs` use reads as its language, a
+    grep/cat `.rs` shape plus a shell idiom reads as shell. Workflow
+    `run:` bodies are extracted separately by `_run_block_bodies`.
+    Files matching neither pass are not reader sources; any helper
+    call anywhere is still validated in check mode (see
+    `_validate_file_calls`), so prose can never hide a substitution.
+    """
+    probed = _blank_raw_strings(_strip_fences(content))
+    langs = set()
+    if "include_str!" in probed or _RS_TOP_RE.search(probed):
+        langs.add("rs")
+    if _PY_TOP_RE.search(probed):
+        langs.add("py")
+    if _SH_DEF_RE.search(probed) or _SH_DEF_NEXT_BRACE_RE.search(probed):
+        langs.add("sh")
+    if langs:
+        return langs
+    if _RS_USE_RE.search(probed) or (
+        "mod tests" in probed
+        and ('"' in probed or "'" in probed)
+        and ("fn " in probed or "const " in probed or "static " in probed)
+    ):
+        langs.add("rs")
+    if _PY_USE_RE.search(probed):
+        langs.add("py")
+    if _SH_USE_RE.search(probed) and _SH_IDIOM_RE.search(probed):
+        langs.add("sh")
+    return langs
+
+
+def _run_block_bodies(content: str) -> list:
+    """`(start_line, body)` for workflow `run:` steps in `content`.
+
+    Single-line `run: <shell>` yields the rest of the line; block
+    scalars (`run: |` or `run: >`) yield the more-indented lines that
+    follow, attributed to their file lines. Only files with workflow
+    structure (`jobs:`/`steps:`/`uses:`/`with:` plus a `run:` key)
+    qualify, so `run:` struct fields elsewhere never parse. Bodies
+    scan as shell (folding ignored: reader shapes are single-line).
+    """
+    if "run:" not in content:
+        return []
+    if not re.search(r"(?m)^\s*(?:jobs|steps|uses|with)\s*:", content):
+        return []
+    lines = content.split("\n")
+    bodies = []
+    index = 0
+    while index < len(lines):
+        match = re.match(r"^(\s*)(?:-\s+)?run:\s*(.*)$", lines[index])
+        if not match:
+            index += 1
+            continue
+        indent, rest = match.group(1), match.group(2)
+        stripped = rest.strip()
+        if stripped.startswith(("|", ">")):
+            key_indent = len(indent)
+            collected, cursor = [], index + 1
+            while cursor < len(lines):
+                line = lines[cursor]
+                if line.strip() and len(line) - len(line.lstrip()) <= key_indent:
+                    break
+                collected.append(line)
+                cursor += 1
+            while collected and not collected[-1].strip():
+                collected.pop()
+            if collected:
+                bodies.append((index + 2, "\n".join(collected)))
+            index = cursor
+        elif stripped and not stripped.startswith("#"):
+            bodies.append((index + 1, stripped))
+            index += 1
+        else:
+            index += 1
+    return bodies
 
 
 def _line_of(content: str, offset: int) -> int:
@@ -408,12 +601,69 @@ def _scan_shell_file(content: str) -> list:
     return rows
 
 
+def _raw_string_bodies(content: str) -> list:
+    """`(start_line, body)` for Rust raw strings in `content`.
+
+    Raw strings carry embedded drivers (Python/shell scripts the tests
+    write out and execute, Rust harnesses compiled by rustc): real
+    code in another language, scanned with file line numbers. One
+    level only; regular strings cannot span lines in Rust.
+    """
+    bodies = []
+    for match in re.finditer(r'b?r(#+)?"(.*?)"\1', content, flags=re.DOTALL):
+        bodies.append((_line_of(content, match.start()), match.group(2)))
+    return bodies
+
+
+def _scan_rust_guarded(content: str) -> list:
+    """`_scan_rust_file`, total over non-Rust text.
+
+    Real Rust always parses (an unterminated block comment would not
+    compile), so a raise on content without top-level Rust structure
+    means "not Rust", not "broken Rust": those files scan as nothing
+    here and remain eligible for the other languages. Content with
+    top-level `fn`/`mod`/`include_str!` that fails to parse re-raises
+    (fail closed: a broken reader file must not scan empty).
+    """
+    try:
+        return _scan_rust_file(content)
+    except AssertionError:
+        probed = _strip_fences(content)
+        if (
+            "include_str!" in probed
+            or _RS_TOP_RE.search(probed)
+            or _RS_USE_RE.search(probed)
+        ):
+            raise
+        return []
+
+
+def _scan_embedded(body: str) -> list:
+    """Rows for one embedded body, scanned as its own language(s)."""
+    rows = []
+    for lang in sorted(_classify_langs(body)):
+        if lang == "rs":
+            rows.extend(_scan_rust_guarded(body))
+        elif lang == "py":
+            rows.extend(_scan_python_file(body))
+        elif lang == "sh":
+            rows.extend(
+                (line, "rs_literal", target)
+                for line, _form, target in _scan_shell_file(body)
+            )
+            rows.extend(_scan_python_file(body))
+    return rows
+
+
 def collect_inventory(base: str) -> list:
     """Scan every reader pattern at `base`; return sorted (file, line, form, target).
 
-    Independent of the syn generator: Rust rows come from pattern scans
-    over full file contents (multi-line aware), non-Rust rows from
-    line scans. Equality with the committed (syn-generated) list
+    The file set comes from `git ls-files` plus content
+    classification (`_classify_langs`), never from an extension or
+    directory shortlist: Rust rows come from pattern scans over full
+    file contents (multi-line aware), Python/shell rows from their
+    line scans, workflow `run:` bodies scan as shell with file line
+    numbers. Equality with the committed (syn-generated) list
     cross-validates both implementations.
     """
     hits: dict = {}
@@ -421,18 +671,22 @@ def collect_inventory(base: str) -> list:
     def add(path, line, form, target):
         hits[(path, line, form, target)] = True
 
-    for path in _ls_files(base):
-        content = _show_file(base, path)
-        if path.endswith(".rs"):
-            for line, form, target in _scan_rust_file(content):
+    for path, content in _tracked_text_files(base):
+        langs = _classify_langs(content)
+        if "rs" in langs:
+            for line, form, target in _scan_rust_guarded(content):
                 # The include walk emits one row per literal; a line with
                 # two identical literals collapses (same key), matching
                 # the generator's per-literal rows only when distinct.
                 add(path, line, form, target)
-        elif path.endswith(".py"):
+            # Embedded drivers: raw strings classified per language.
+            for start, body in _raw_string_bodies(content):
+                for line, form, target in _scan_embedded(body):
+                    add(path, start + line - 1, form, target)
+        if "py" in langs:
             for line, form, target in _scan_python_file(content):
                 add(path, line, form, target)
-        elif path.endswith(".sh"):
+        if "sh" in langs:
             # Shell greps (unquoted paths) plus embedded-Python chains
             # (polyglot scripts like run-flake-quarantine.sh carry real
             # `root / "src/..."` path constructions).
@@ -440,6 +694,11 @@ def collect_inventory(base: str) -> list:
                 add(path, line, "rs_literal", target)
             for line, form, target in _scan_python_file(content):
                 add(path, line, form, target)
+        for start, body in _run_block_bodies(content):
+            for line, form, target in _scan_shell_file(body):
+                add(path, start + line - 1, "rs_literal", target)
+            for line, form, target in _scan_python_file(body):
+                add(path, start + line - 1, form, target)
     return sorted(hits.keys())
 
 
@@ -585,8 +844,156 @@ def _item_second_arg(content: str, call_end: int):
     return lit.group(1) if lit else None
 
 
+def _strip_shell(content: str) -> str:
+    """Blank shell comments and quotes (newlines kept, offsets preserved).
+
+    Best-effort brace accounting: `#` comments outside quotes, `'...'`
+    and `"..."` (backslash escapes inside double quotes). Command
+    substitutions keep their braces (real nesting). Misparsing fails
+    loud downstream (unclaimed rows/calls), never silent.
+    """
+    out = list(content)
+    i, n = 0, len(content)
+
+    def blank(start: int, end: int) -> None:
+        for j in range(start, end):
+            if out[j] != "\n":
+                out[j] = " "
+
+    while i < n:
+        ch = content[i]
+        if ch == "#":
+            end = content.find("\n", i)
+            end = n if end < 0 else end
+            blank(i, end)
+            i = end
+        elif ch in ("'", '"'):
+            quote, j = ch, i + 1
+            while j < n:
+                if quote == '"' and content[j] == "\\":
+                    j += 2
+                    continue
+                if content[j] == quote:
+                    j += 1
+                    break
+                if content[j] == "\n" and quote == "'":
+                    break
+                j += 1
+            # Single-quoted shell strings never span lines; an opening
+            # quote with no close on the line is code (apostrophe), not
+            # a string start.
+            if quote == "'" and (j >= n or content[j - 1] != "'"):
+                i += 1
+            else:
+                blank(i, j)
+                i = j
+        else:
+            i += 1
+    return "".join(out)
+
+
+def _sh_func_ranges(content: str) -> list:
+    """`(name, start_line, end_line)` for shell `name() { ... }` bodies.
+
+    Ranges come from brace matching on stripped text (comments and
+    quotes blanked); a body without a parseable close runs to end of
+    file (fail loud downstream on misuse).
+    """
+    stripped = _strip_shell(content)
+    lines = stripped.split("\n")
+    defs = []
+    for number, line in enumerate(lines, start=1):
+        match = re.match(r"^\s*(?:function\s+)?([A-Za-z_]\w*)\s*\(\s*\)\s*(\{?)\s*$", line)
+        if match:
+            defs.append((number, match.group(1), match.group(2) == "{"))
+    ranges = []
+    for start, name, braced in defs:
+        if not braced:
+            cursor = start
+            while cursor < len(lines) and not lines[cursor].strip():
+                cursor += 1
+            if cursor >= len(lines) or lines[cursor].strip() != "{":
+                ranges.append((name, start, start))
+                continue
+        depth, end = 0, len(lines)
+        for number in range(start, len(lines) + 1):
+            for char in lines[number - 1]:
+                if char == "{":
+                    depth += 1
+                elif char == "}":
+                    depth -= 1
+                    if depth == 0:
+                        end = number
+                        break
+            else:
+                continue
+            break
+        ranges.append((name, start, end))
+    return ranges
+
+
+def _sh_invocations(content: str, name: str) -> list:
+    """`(lineno, rest)` for shell invocations of `name` outside any definition.
+
+    An invocation is a `name` word starting a simple command (line
+    start modulo whitespace, or after `;`, `&`, `|`, backquote or
+    `$()`), excluding the `name() {` definition lines themselves.
+    Uses inside other function bodies count (they still execute).
+    Best-effort positions fail loud downstream (unclaimed rows or
+    calls), never silent.
+    """
+    stripped = _strip_shell(content)
+    lines = stripped.split("\n")
+    own_defs = set()
+    for func, start, _stop in _sh_func_ranges(content):
+        if func == name:
+            own_defs.add(start)
+    out = []
+    for number, line in enumerate(lines, start=1):
+        if number in own_defs:
+            continue
+        for match in re.finditer(rf"(^|[;&|`]|\$\()\s*{re.escape(name)}(?=\s|[;&|]|$)", line):
+            _ = match
+            out.append((number, line.strip()[:80]))
+    return out
+
+
+def _detect_lang(content: str) -> str:
+    """Check-mode language for `content` (enclosing/indirect flavor).
+
+    Shell structure wins (polyglot scripts need wrapper linkage;
+    real Rust/Python never has shell `name() {` definitions), then
+    Rust, then Python; content with `run:` bodies but no code
+    structure reads as shell, and anything else defaults to Python
+    (direct calls are language-independent; indirects without any
+    enclosing function fail loud either way).
+    """
+    langs = _classify_langs(content)
+    if "sh" in langs:
+        return "sh"
+    if "rs" in langs:
+        return "rs"
+    if "py" in langs:
+        return "py"
+    if _run_block_bodies(content):
+        return "sh"
+    return "py"
+
+
 def _enclosing_function(content: str, lineno: int, lang: str):
-    """Nearest `fn`/`def` name above (and including) 1-based `lineno`."""
+    """Nearest enclosing function name at 1-based `lineno` (inclusive).
+
+    Rust/Python scan upward for the nearest `fn`/`def` line; shell
+    resolves the innermost `name() { ... }` range containing the line
+    (a use after a nested wrapper belongs to the outer function, not
+    the nearer definition line).
+    """
+    if lang == "sh":
+        best = None
+        for name, start, end in _sh_func_ranges(content):
+            if start <= lineno <= end and (best is None or start > best[1]):
+                best = (name, start)
+        return best[0] if best else None
     lines = content.split("\n")
     pattern = (
         r"^\s*(?:pub(?:\([^)]*\))?\s+)?fn\s+(\w+)"
@@ -674,9 +1081,11 @@ def _row_def_var(base: str, path: str, lineno: int, cache: dict):
     if lines is None or not 0 < lineno <= len(lines):
         return None
     line = lines[lineno - 1]
-    pattern = _VAR_DEF_RS if path.endswith(".rs") else _VAR_DEF_PY
-    match = pattern.match(line)
-    return match.group(1) if match else None
+    for pattern in (_VAR_DEF_RS, _VAR_DEF_PY):
+        match = pattern.match(line)
+        if match:
+            return match.group(1)
+    return None
 
 
 def _resolve_callers(content: str, func: str, lang: str) -> tuple:
@@ -843,12 +1252,15 @@ def _validate_file_calls(path, content, rows, stay_targets, swap_targets, split_
     swap row of the family it would pair with (read rows for
     `read`, any mod rows for `production`, any item rows for
     `item_body`) and no stay read row for its target; otherwise it
-    pair-matches as usual. Returns `(violations, direct_count,
-    indirect_count, allowed)`, where `allowed` holds the row-less
-    calls for the summary note.
+    pair-matches as usual. In shell, a direct call inside an invoked
+    wrapper function is the shared binding (scope-checked, never
+    multiset-counted) and each invocation is a use; indirect shell
+    calls fail loud as unresolvable. Returns `(violations,
+    direct_count, indirect_count, allowed)`, where `allowed` holds
+    the row-less calls for the summary note.
     """
     violations = []
-    lang = "rs" if path.endswith(".rs") else "py"
+    lang = _detect_lang(content)
     calls = _extract_calls(content)
     all_directs = [
         (ln, fam, val, end)
@@ -856,12 +1268,86 @@ def _validate_file_calls(path, content, rows, stay_targets, swap_targets, split_
         if kind == "literal"
     ]
     indirects = [(ln, fam, val, end) for ln, fam, kind, val, end in calls if kind == "other"]
+    if lang == "sh":
+        for lineno, _family, _head, _end in indirects:
+            violations.append(
+                f"{path}:{lineno}: indirect helper call in shell is not "
+                "resolvable (use a literal target or a wrapper function)"
+            )
+        indirects = []
     row_targets = {
         r[3] for r in rows if r[1] in ("rs_literal", "include_str_rs") and r[3]
     }
     has_mod_rows = any(r[1] == "mod_tests_cut" for r in rows)
     has_item_rows = any(r[1] == "item_cut" for r in rows)
+    # Shell wrapper linkage: a direct call inside an invoked shell
+    # function is the shared binding (scope-checked, never
+    # multiset-counted); each invocation of that function is a use.
+    # Calls in never-invoked functions pair textually like any other
+    # direct call (same dead-code semantics as Rust/Python).
+    use_item_calls: list = []
+    use_allowed: list = []
+    if lang == "sh":
+        ranges = _sh_func_ranges(content)
+        by_line = {}
+        for lineno, _fam, _val, _end in all_directs:
+            enclosing = None
+            for name, start, stop in ranges:
+                if start <= lineno <= stop and (
+                    enclosing is None or start > enclosing[1]
+                ):
+                    enclosing = (name, start)
+            if enclosing is not None:
+                by_line[lineno] = enclosing[0]
+        invoked = {}
+        for name, _start, _stop in ranges:
+            sites = _sh_invocations(content, name)
+            if sites:
+                invoked[name] = sites
+        bound_lines = set()
+        bound_calls = 0
+        use_directs = []
+        for lineno, fam, val, end in all_directs:
+            func = by_line.get(lineno)
+            if func is None or func not in invoked:
+                continue
+            bound_lines.add(lineno)
+            bound_calls += 1
+            norm = _normalize_target(path, val)
+            if norm in stay_targets:
+                violations.append(
+                    f"{path}:{lineno}: stay reader {norm} bound in shell wrapper {func}"
+                )
+            elif (
+                norm not in row_targets
+                and norm not in swap_targets
+                and norm not in split_targets
+            ):
+                violations.append(
+                    f"{path}:{lineno}: shell wrapper {func}({norm}) not an in-scope target"
+                )
+            item = None
+            if fam == "item_body":
+                item = _item_second_arg(content, end)
+                if item is None:
+                    violations.append(
+                        f"{path}:{lineno}: item_body call without a readable item path"
+                    )
+                    continue
+                item = _bare_item_name(item)
+            for site, _rest in invoked[func]:
+                if fam == "item_body":
+                    if norm in split_targets and not has_item_rows:
+                        use_allowed.append((site, fam, norm))
+                    else:
+                        use_item_calls.append((site, item))
+                else:
+                    use_directs.append((site, fam, norm, -1))
+        all_directs = [
+            c for c in all_directs if c[0] not in bound_lines
+        ] + use_directs
     allowed, directs = [], []
+    allowed.extend(use_allowed)
     for lineno, fam, val, end in all_directs:
         norm = _normalize_target(path, val)
         if norm not in split_targets or norm in stay_targets:
@@ -922,6 +1408,7 @@ def _validate_file_calls(path, content, rows, stay_targets, swap_targets, split_
             violations.append(f"{path}:{lineno}: item_body call without a readable item path")
             continue
         item_calls.append((lineno, _bare_item_name(item)))
+    item_calls.extend(use_item_calls)
     v, claimed_rows_i, claimed_calls_i = _match_item_calls(item_calls, rows, path)
     violations.extend(v)
     claimed_rows |= claimed_rows_i
@@ -950,7 +1437,13 @@ def _validate_file_calls(path, content, rows, stay_targets, swap_targets, split_
             violations.append(
                 f"{path}:{row[0]}: unswapped reader ({row[1]} {row[2]!r})"
             )
-    return violations, len(all_directs), len(indirects), allowed
+    direct_count = (
+        len(all_directs)
+        + len(use_item_calls)
+        + len(use_allowed)
+        + (bound_calls if lang == "sh" else 0)
+    )
+    return violations, direct_count, len(indirects), allowed
 
 
 def cmd_check(args) -> int:
@@ -964,20 +1457,15 @@ def cmd_check(args) -> int:
         print(f"check: {message}")
 
     # V0: the base must predate helper calls; otherwise additions do
-    # not cover every helper call and attribution is unsound.
+    # not cover every helper call and attribution is unsound. Every
+    # tracked text file is examined: helper text in any language at
+    # the base breaks the substitution argument.
     try:
-        base_files = _ls_files(base)
+        base_texts = _tracked_text_files(base)
     except RuntimeError as error:
         fail(str(error))
         return 1
-    for path in base_files:
-        if not path.endswith((".rs", ".py")):
-            continue
-        try:
-            content = _show_file(base, path)
-        except RuntimeError as error:
-            fail(str(error))
-            return 1
+    for path, content in base_texts:
         if _HELPER_CALL_RE.search(content):
             fail(f"{path}: base tree already contains helper calls")
     # Name status: modified files are compared; new files contain no
@@ -1024,7 +1512,7 @@ def cmd_check(args) -> int:
     directs_total, indirects_total = 0, 0
     allowed_all = []
     for path in sorted(set(swap_by_file) | modified):
-        if path in new or not path.endswith((".rs", ".py")):
+        if path in new:
             continue
         try:
             content = _show_file(head, path)
@@ -1044,8 +1532,6 @@ def cmd_check(args) -> int:
         allowed_all.extend((path, ln, fam, norm) for (ln, fam, norm) in allowed)
     novel_with_calls = []
     for path in sorted(new):
-        if not path.endswith((".rs", ".py")):
-            continue
         try:
             content = _show_file(head, path)
         except RuntimeError:
@@ -1146,7 +1632,7 @@ def _pending_unclaimed(path, contents, rows, root):
     linked: dict = {}
     offset = 0
     for name, content in contents.items():
-        file_lang = "rs" if name.endswith(".rs") else "py"
+        file_lang = _detect_lang(content)
         calls = _extract_calls(content)
         for lineno, fam, kind, val, end in calls:
             lineno += offset
@@ -1217,11 +1703,7 @@ def cmd_pending(args) -> int:
         print(f"pending: no swap or pending rows for {root}", file=sys.stderr)
         return 0
     try:
-        rs_files = [
-            f
-            for f in _ls_files(head)
-            if f.endswith(".rs")
-        ]
+        rs_files = _header_files(head)
     except RuntimeError as error:
         print(f"pending: {error}", file=sys.stderr)
         return 2

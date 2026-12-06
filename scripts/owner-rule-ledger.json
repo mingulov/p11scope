@@ -3023,8 +3023,8 @@
    "triggers": [
     "run"
    ],
-   "sentence": "The `decapsulate 84 (probably ML-KEM-768: 84)` line is a separate operation-row fact about ML-KEM use: no key-operation row in this run references a created object, so it must not be read as 84 of the generated pairs being used.",
-   "sha256": "8c038a0e27365e6d6a0ced6870793f1fe265714f6c8aafe71e07508b2b25cbf5",
+   "sentence": "The `decapsulate 84 (probably ML-KEM-768: 84)` line is a separate operation-row fact about ML-KEM use: no key-operation row in this run references a created object, so it must not be read as 84 of the generated pairs being used, and v0.7.3 claims no linkage from creation labels to later use rows.",
+   "sha256": "0c747d9273a787272cfce12880e99a59a45eb58d2d0976562765ede38c4e9b7f",
    "category": "describes-a-mode",
    "reason": "documents scope/mode/command behavior, syntax, errors, examples, or measurements",
    "count": 1

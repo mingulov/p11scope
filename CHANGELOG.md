@@ -47,6 +47,10 @@ versioned separately and are opaque, exact dispatch keys.
   the ordinary lane started), also when it unloads again before the
   run ends; one loaded and unloaded between two scans is not seen. See
   [KI-48](docs/known-limitations.md#ki-48). Planned fix: 0.8.0.
+- Under heavy CPU load, a browser capture can report the gap cause
+  `discovery_truncated` and read PARTIAL; the gap is named and counts
+  stay exact. See [KI-49](docs/known-limitations.md#ki-49). Planned
+  fix: 0.8.x.
 - The [v0.7.2 limits](docs/known-limitations.md#known-limitations-in-072)
   not fixed above still apply.
 

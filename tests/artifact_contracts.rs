@@ -10669,7 +10669,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         ],
         evidence: "0.7.3 KI-48 pointer",
     },
-    // CHANGELOG.md:50-51 [bullet]
+    // CHANGELOG.md:50-53 [bullet]
     KeyopsUnitRow {
         id: "cl73-known#u02",
         class: "A",
@@ -10679,6 +10679,21 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         end: Some("### Qualification of this release"),
         shape_is_table: false,
         index: 2,
+        parts: &[
+            "- Under heavy CPU load, a browser capture can report the gap cause `discovery_truncated` and read PARTIAL; the gap is named and counts stay exact. See [KI-49](docs/known-limitations.md#ki-49). Planned fix: 0.8.x.",
+        ],
+        evidence: "0.7.3 KI-49 pointer",
+    },
+    // CHANGELOG.md:54-55 [bullet]
+    KeyopsUnitRow {
+        id: "cl73-known#u03",
+        class: "A",
+        file: "CHANGELOG.md",
+        after: Some("## [0.7.3] - 2026-12-06"),
+        start: "### Known limitations",
+        end: Some("### Qualification of this release"),
+        shape_is_table: false,
+        index: 3,
         parts: &[
             "- The [v0.7.2 limits](docs/known-limitations.md#known-limitations-in-072) not fixed above still apply.",
         ],
@@ -10690,7 +10705,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         file: "docs/known-limitations.md",
         after: None,
         start: "<a id=\"ki-48\"></a>",
-        end: Some("## Known limitations in 0.7.2"),
+        end: Some("<a id=\"ki-49\"></a>"),
         shape_is_table: false,
         index: 0,
         parts: &["<a id=\"ki-48\"></a>"],
@@ -10702,7 +10717,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         file: "docs/known-limitations.md",
         after: None,
         start: "<a id=\"ki-48\"></a>",
-        end: Some("## Known limitations in 0.7.2"),
+        end: Some("<a id=\"ki-49\"></a>"),
         shape_is_table: false,
         index: 1,
         parts: &["### KI-48: A provider first loaded after key tracking starts is not key-tracked"],
@@ -10714,7 +10729,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         file: "docs/known-limitations.md",
         after: None,
         start: "<a id=\"ki-48\"></a>",
-        end: Some("## Known limitations in 0.7.2"),
+        end: Some("<a id=\"ki-49\"></a>"),
         shape_is_table: false,
         index: 2,
         parts: &[
@@ -10728,7 +10743,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         file: "docs/known-limitations.md",
         after: None,
         start: "<a id=\"ki-48\"></a>",
-        end: Some("## Known limitations in 0.7.2"),
+        end: Some("<a id=\"ki-49\"></a>"),
         shape_is_table: false,
         index: 3,
         parts: &[
@@ -10742,7 +10757,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         file: "docs/known-limitations.md",
         after: None,
         start: "<a id=\"ki-48\"></a>",
-        end: Some("## Known limitations in 0.7.2"),
+        end: Some("<a id=\"ki-49\"></a>"),
         shape_is_table: false,
         index: 4,
         parts: &[
@@ -10756,7 +10771,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         file: "docs/known-limitations.md",
         after: None,
         start: "<a id=\"ki-48\"></a>",
-        end: Some("## Known limitations in 0.7.2"),
+        end: Some("<a id=\"ki-49\"></a>"),
         shape_is_table: false,
         index: 5,
         parts: &[
@@ -10770,13 +10785,86 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         file: "docs/known-limitations.md",
         after: None,
         start: "<a id=\"ki-48\"></a>",
-        end: Some("## Known limitations in 0.7.2"),
+        end: Some("<a id=\"ki-49\"></a>"),
         shape_is_table: false,
         index: 6,
         parts: &[
             "Since: v0.7.1 behaves the same. Planned fix: 0.8.0 (providers join one by one as they appear).",
         ],
         evidence: "KI-48 late provider pending",
+    },
+    // docs/known-limitations.md:70-70 [anchor]
+    KeyopsUnitRow {
+        id: "kl-ki49#u00",
+        class: "K",
+        file: "docs/known-limitations.md",
+        after: None,
+        start: "<a id=\"ki-49\"></a>",
+        end: Some("## Known limitations in 0.7.2"),
+        shape_is_table: false,
+        index: 0,
+        parts: &["<a id=\"ki-49\"></a>"],
+        evidence: "KI-49 discovery truncated under load",
+    },
+    // docs/known-limitations.md:71-71 [head]
+    KeyopsUnitRow {
+        id: "kl-ki49#u01",
+        class: "K",
+        file: "docs/known-limitations.md",
+        after: None,
+        start: "<a id=\"ki-49\"></a>",
+        end: Some("## Known limitations in 0.7.2"),
+        shape_is_table: false,
+        index: 1,
+        parts: &[
+            "### KI-49: A browser capture under heavy CPU load can report `discovery_truncated` and read PARTIAL",
+        ],
+        evidence: "KI-49 discovery truncated under load",
+    },
+    // docs/known-limitations.md:73-76 [para]
+    KeyopsUnitRow {
+        id: "kl-ki49#u02",
+        class: "K",
+        file: "docs/known-limitations.md",
+        after: None,
+        start: "<a id=\"ki-49\"></a>",
+        end: Some("## Known limitations in 0.7.2"),
+        shape_is_table: false,
+        index: 2,
+        parts: &[
+            "Rarely, under heavy CPU load, a browser capture — seen with Firefox without `--module` — reports the gap cause `discovery_truncated` and reads PARTIAL: about 1 run in 30 under `stress-ng --cpu 2` on a 5-vCPU VM, never seen idle.",
+        ],
+        evidence: "KI-49 discovery truncated under load",
+    },
+    // docs/known-limitations.md:78-80 [para]
+    KeyopsUnitRow {
+        id: "kl-ki49#u03",
+        class: "K",
+        file: "docs/known-limitations.md",
+        after: None,
+        start: "<a id=\"ki-49\"></a>",
+        end: Some("## Known limitations in 0.7.2"),
+        shape_is_table: false,
+        index: 3,
+        parts: &[
+            "The gap is named in the report and counts stay exact. What is unknown is what the truncated discovery missed, if anything, and what triggers the truncation; the cause is still under investigation.",
+        ],
+        evidence: "KI-49 discovery truncated under load",
+    },
+    // docs/known-limitations.md:82-82 [para]
+    KeyopsUnitRow {
+        id: "kl-ki49#u04",
+        class: "K",
+        file: "docs/known-limitations.md",
+        after: None,
+        start: "<a id=\"ki-49\"></a>",
+        end: Some("## Known limitations in 0.7.2"),
+        shape_is_table: false,
+        index: 4,
+        parts: &[
+            "Since: v0.7.1 behaves the same. Planned fix: 0.8.x.",
+        ],
+        evidence: "KI-49 discovery truncated under load",
     },
     // CHANGELOG.md:11-11 [head]
     KeyopsUnitRow {
@@ -14527,7 +14615,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         shape_is_table: false,
         index: 1,
         parts: &[
-            "<!-- p11scope-known-issues-v1 {\"schema\":\"p11scope/known-issues/v1\",\"issues\":[{\"id\":\"KI-01\",\"test\":true},{\"id\":\"KI-02\",\"test\":true},{\"id\":\"KI-03\",\"test\":true},{\"id\":\"KI-04\",\"test\":true},{\"id\":\"KI-05\",\"test\":false},{\"id\":\"KI-06\",\"test\":true},{\"id\":\"KI-07\",\"test\":false},{\"id\":\"KI-08\",\"test\":true},{\"id\":\"KI-09\",\"test\":false},{\"id\":\"KI-11\",\"test\":false},{\"id\":\"KI-12\",\"test\":false},{\"id\":\"KI-13\",\"test\":false},{\"id\":\"KI-14\",\"test\":false},{\"id\":\"KI-15\",\"test\":false},{\"id\":\"KI-16\",\"test\":false},{\"id\":\"KI-17\",\"test\":false},{\"id\":\"KI-18\",\"test\":false},{\"id\":\"KI-19\",\"test\":false},{\"id\":\"KI-20\",\"test\":false},{\"id\":\"KI-21\",\"test\":false},{\"id\":\"KI-22\",\"test\":false},{\"id\":\"KI-23\",\"test\":false},{\"id\":\"KI-24\",\"test\":false},{\"id\":\"KI-25\",\"test\":true},{\"id\":\"KI-26\",\"test\":false},{\"id\":\"KI-27\",\"test\":false},{\"id\":\"KI-28\",\"test\":true},{\"id\":\"KI-30\",\"test\":false},{\"id\":\"KI-31\",\"test\":false},{\"id\":\"KI-32\",\"test\":false},{\"id\":\"KI-33\",\"test\":false},{\"id\":\"KI-34\",\"test\":false},{\"id\":\"KI-35\",\"test\":false},{\"id\":\"KI-36\",\"test\":false},{\"id\":\"KI-37\",\"test\":false},{\"id\":\"KI-38\",\"test\":false},{\"id\":\"KI-39\",\"test\":false},{\"id\":\"KI-40\",\"test\":false},{\"id\":\"KI-41\",\"test\":false},{\"id\":\"KI-42\",\"test\":false},{\"id\":\"KI-43\",\"test\":false},{\"id\":\"KI-44\",\"test\":false},{\"id\":\"KI-45\",\"test\":false},{\"id\":\"KI-46\",\"test\":true},{\"id\":\"KI-47\",\"test\":true},{\"id\":\"KI-48\",\"test\":false}]} -->",
+            "<!-- p11scope-known-issues-v1 {\"schema\":\"p11scope/known-issues/v1\",\"issues\":[{\"id\":\"KI-01\",\"test\":true},{\"id\":\"KI-02\",\"test\":true},{\"id\":\"KI-03\",\"test\":true},{\"id\":\"KI-04\",\"test\":true},{\"id\":\"KI-05\",\"test\":false},{\"id\":\"KI-06\",\"test\":true},{\"id\":\"KI-07\",\"test\":false},{\"id\":\"KI-08\",\"test\":true},{\"id\":\"KI-09\",\"test\":false},{\"id\":\"KI-11\",\"test\":false},{\"id\":\"KI-12\",\"test\":false},{\"id\":\"KI-13\",\"test\":false},{\"id\":\"KI-14\",\"test\":false},{\"id\":\"KI-15\",\"test\":false},{\"id\":\"KI-16\",\"test\":false},{\"id\":\"KI-17\",\"test\":false},{\"id\":\"KI-18\",\"test\":false},{\"id\":\"KI-19\",\"test\":false},{\"id\":\"KI-20\",\"test\":false},{\"id\":\"KI-21\",\"test\":false},{\"id\":\"KI-22\",\"test\":false},{\"id\":\"KI-23\",\"test\":false},{\"id\":\"KI-24\",\"test\":false},{\"id\":\"KI-25\",\"test\":true},{\"id\":\"KI-26\",\"test\":false},{\"id\":\"KI-27\",\"test\":false},{\"id\":\"KI-28\",\"test\":true},{\"id\":\"KI-30\",\"test\":false},{\"id\":\"KI-31\",\"test\":false},{\"id\":\"KI-32\",\"test\":false},{\"id\":\"KI-33\",\"test\":false},{\"id\":\"KI-34\",\"test\":false},{\"id\":\"KI-35\",\"test\":false},{\"id\":\"KI-36\",\"test\":false},{\"id\":\"KI-37\",\"test\":false},{\"id\":\"KI-38\",\"test\":false},{\"id\":\"KI-39\",\"test\":false},{\"id\":\"KI-40\",\"test\":false},{\"id\":\"KI-41\",\"test\":false},{\"id\":\"KI-42\",\"test\":false},{\"id\":\"KI-43\",\"test\":false},{\"id\":\"KI-44\",\"test\":false},{\"id\":\"KI-45\",\"test\":false},{\"id\":\"KI-46\",\"test\":true},{\"id\":\"KI-47\",\"test\":true},{\"id\":\"KI-48\",\"test\":false},{\"id\":\"KI-49\",\"test\":false}]} -->",
         ],
         evidence: "KI registry block",
     },

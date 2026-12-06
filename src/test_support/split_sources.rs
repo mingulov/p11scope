@@ -779,6 +779,111 @@ pub(crate) fn production(path: &str) -> &'static str {
 }
 
 #[cfg(test)]
+pub(crate) fn item_inner_at(root: &std::path::Path, path: &str, item: &str) -> String {
+    let parsed = spans::parse_item_path(item);
+    let files = validate_child_graph_at(root, path)
+        .unwrap_or_else(|error| panic!("split_sources: child graph invalid: {error}"));
+    let loaded: Vec<(String, String)> = files
+        .iter()
+        .map(|file| (file.clone(), read_explicit_file(root, file)))
+        .collect();
+    let borrowed: Vec<(&str, &str)> = loaded
+        .iter()
+        .map(|pair| (pair.0.as_str(), pair.1.as_str()))
+        .collect();
+    let (file, from, upto) = spans::one_item_inner_span(&borrowed, path, item, &parsed);
+    loaded
+        .iter()
+        .find(|pair| pair.0 == file)
+        .expect("winner loaded")
+        .1[from..upto]
+        .to_string()
+}
+
+#[cfg(test)]
+pub(crate) fn item_index_at(root: &std::path::Path, path: &str, item: &str) -> usize {
+    let parsed = spans::parse_item_path(item);
+    let files = validate_child_graph_at(root, path)
+        .unwrap_or_else(|error| panic!("split_sources: child graph invalid: {error}"));
+    let loaded: Vec<(String, String)> = files
+        .iter()
+        .map(|file| (file.clone(), read_explicit_file(root, file)))
+        .collect();
+    let borrowed: Vec<(&str, &str)> = loaded
+        .iter()
+        .map(|pair| (pair.0.as_str(), pair.1.as_str()))
+        .collect();
+    let (file, line, _, _) = spans::one_item_span(&borrowed, path, item, &parsed);
+    let wanted = spans::match_key(&parsed);
+    items_in_at(root, path)
+        .iter()
+        .position(|found| {
+            found.file == file
+                && found.line == line
+                && found.name == wanted.0
+                && (wanted.1.is_empty() || found.kind == wanted.1)
+                && found.ty == wanted.2
+        })
+        .expect("split_sources: unique match enumerates")
+}
+
+#[cfg(test)]
+pub(crate) fn items_in_at(root: &std::path::Path, path: &str) -> Vec<Item> {
+    let files = declaration_order_files_at(root, path)
+        .unwrap_or_else(|error| panic!("split_sources: child graph invalid: {error}"));
+    let mut out = Vec::new();
+    for file in &files {
+        let text = read_explicit_file(root, file);
+        for raw in spans::items_in_file(file, &text) {
+            out.push(Item {
+                name: raw.name,
+                kind: raw.kind.to_string(),
+                ty: raw.ty,
+                file: file.clone(),
+                line: raw.line,
+                body: text[raw.inner_from..raw.inner_upto].to_string(),
+            });
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+pub(crate) fn production_items_in_at(root: &std::path::Path, path: &str) -> Vec<Item> {
+    let chunks = production_chunks_at(root, path)
+        .unwrap_or_else(|error| panic!("split_sources: child graph invalid: {error}"));
+    let mut out = Vec::new();
+    for chunk in &chunks {
+        for raw in spans::items_in_file(&chunk.file, &chunk.text) {
+            out.push(Item {
+                name: raw.name,
+                kind: raw.kind.to_string(),
+                ty: raw.ty,
+                file: chunk.file.clone(),
+                line: raw.line,
+                body: chunk.text[raw.inner_from..raw.inner_upto].to_string(),
+            });
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+pub(crate) fn production_ordered_at(root: &std::path::Path, path: &str) -> String {
+    join_chunk_texts(
+        &production_chunks_at(root, path)
+            .unwrap_or_else(|error| panic!("split_sources: child graph invalid: {error}")),
+    )
+}
+
+/// Read one repo-relative file under an explicit root (fixture loader).
+#[cfg(test)]
+pub(crate) fn read_explicit_file(root: &std::path::Path, rel: &str) -> String {
+    std::fs::read_to_string(root.join(rel))
+        .unwrap_or_else(|error| panic!("split_sources: missing file {rel}: {error}"))
+}
+
+#[cfg(test)]
 mod testkit {
     //! Test-only explicit-root mirrors of the public helpers. They take
     //! the source root as a parameter and keep no global state, so
@@ -841,98 +946,10 @@ mod testkit {
             .to_string()
     }
 
-    pub(super) fn item_inner_at(root: &std::path::Path, path: &str, item: &str) -> String {
-        let parsed = spans::parse_item_path(item);
-        let files = super::validate_child_graph_at(root, path)
-            .unwrap_or_else(|error| panic!("split_sources: child graph invalid: {error}"));
-        let loaded: Vec<(String, String)> = files
-            .iter()
-            .map(|file| (file.clone(), read_file_at(root, file)))
-            .collect();
-        let borrowed: Vec<(&str, &str)> = loaded
-            .iter()
-            .map(|pair| (pair.0.as_str(), pair.1.as_str()))
-            .collect();
-        let (file, from, upto) = spans::one_item_inner_span(&borrowed, path, item, &parsed);
-        loaded
-            .iter()
-            .find(|pair| pair.0 == file)
-            .expect("winner loaded")
-            .1[from..upto]
-            .to_string()
-    }
-
-    pub(super) fn item_index_at(root: &std::path::Path, path: &str, item: &str) -> usize {
-        let parsed = spans::parse_item_path(item);
-        let files = super::validate_child_graph_at(root, path)
-            .unwrap_or_else(|error| panic!("split_sources: child graph invalid: {error}"));
-        let loaded: Vec<(String, String)> = files
-            .iter()
-            .map(|file| (file.clone(), read_file_at(root, file)))
-            .collect();
-        let borrowed: Vec<(&str, &str)> = loaded
-            .iter()
-            .map(|pair| (pair.0.as_str(), pair.1.as_str()))
-            .collect();
-        let (file, line, _, _) = spans::one_item_span(&borrowed, path, item, &parsed);
-        let wanted = spans::match_key(&parsed);
-        items_in_at(root, path)
-            .iter()
-            .position(|found| {
-                found.file == file
-                    && found.line == line
-                    && found.name == wanted.0
-                    && (wanted.1.is_empty() || found.kind == wanted.1)
-                    && found.ty == wanted.2
-            })
-            .expect("split_sources: unique match enumerates")
-    }
-
-    pub(super) fn items_in_at(root: &std::path::Path, path: &str) -> Vec<super::Item> {
-        let files = super::declaration_order_files_at(root, path)
-            .unwrap_or_else(|error| panic!("split_sources: child graph invalid: {error}"));
-        let mut out = Vec::new();
-        for file in &files {
-            let text = read_file_at(root, file);
-            for raw in spans::items_in_file(file, &text) {
-                out.push(super::Item {
-                    name: raw.name,
-                    kind: raw.kind.to_string(),
-                    ty: raw.ty,
-                    file: file.clone(),
-                    line: raw.line,
-                    body: text[raw.inner_from..raw.inner_upto].to_string(),
-                });
-            }
-        }
-        out
-    }
-
-    pub(super) fn production_items_in_at(root: &std::path::Path, path: &str) -> Vec<super::Item> {
-        let chunks = super::production_chunks_at(root, path)
-            .unwrap_or_else(|error| panic!("split_sources: child graph invalid: {error}"));
-        let mut out = Vec::new();
-        for chunk in &chunks {
-            for raw in spans::items_in_file(&chunk.file, &chunk.text) {
-                out.push(super::Item {
-                    name: raw.name,
-                    kind: raw.kind.to_string(),
-                    ty: raw.ty,
-                    file: chunk.file.clone(),
-                    line: raw.line,
-                    body: chunk.text[raw.inner_from..raw.inner_upto].to_string(),
-                });
-            }
-        }
-        out
-    }
-
-    pub(super) fn production_ordered_at(root: &std::path::Path, path: &str) -> String {
-        super::join_chunk_texts(
-            &super::production_chunks_at(root, path)
-                .unwrap_or_else(|error| panic!("split_sources: child graph invalid: {error}")),
-        )
-    }
+    pub(super) use super::{
+        item_index_at, item_inner_at, items_in_at, production_items_in_at,
+        production_ordered_at,
+    };
 
     pub(super) fn write(dir: &tempfile::TempDir, rel: &str, text: &str) {
         let path = dir.path().join(rel);

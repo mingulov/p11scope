@@ -7,7 +7,7 @@
 # arguments:
 #   docker run --rm --pid=host --cap-add SYS_ADMIN --cap-add SYS_PTRACE \
 #     --cap-add DAC_READ_SEARCH -v /sys/fs/cgroup:/sys/fs/cgroup:ro \
-#     ghcr.io/mingulov/p11scope:0.7.2 inventory --system
+#     ghcr.io/mingulov/p11scope:0.7.3 inventory --system
 # (see deploy/README.md for the measured DaemonSet set and what each grant is
 # for). The in-cluster entry script stays available by explicit name for
 # `kubectl exec` into the DaemonSet pod; the DaemonSet overrides the
@@ -17,7 +17,7 @@
 #   SOURCE_DATE_EPOCH=$(git log -1 --format=%ct HEAD) \
 #     docker build --network=none --provenance=false \
 #     -f deploy/Dockerfile.observer-release \
-#     --build-arg TARBALL=p11scope-0.7.2-x86_64-linux-musl.tar.gz \
+#     --build-arg TARBALL=p11scope-0.7.3-x86_64-linux-musl.tar.gz \
 #     --build-arg TARBALL_SHA256=<sha256 from SHA256SUMS> \
 #     --output type=docker,rewrite-timestamp=true,unpack=false \
 #     -t <tag> "$CTX"
@@ -34,7 +34,7 @@
 # The tarball must hold exactly one `*/p11scope` regular file (the release
 # layout); anything else is refused. LICENSE, LICENSES/, notices/ and
 # RELEASE.json ride along from the same verified bytes for provenance
-# (COPYRIGHT too: 0.7.2 tarballs carry it, and the final stage refuses an
+# (COPYRIGHT too: 0.7.3 tarballs carry it, and the final stage refuses an
 # image without it).
 # The base tag+digest stay matched with Dockerfile.observer.
 # Base rationale (see deploy/k8s/README.md): the observer is static-pie and

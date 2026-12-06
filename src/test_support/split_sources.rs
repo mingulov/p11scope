@@ -1008,17 +1008,17 @@ mod tests {
     /// sorts after it, so declaration order and path order disagree.
     fn ordered_fixture(dir: &tempfile::TempDir) {
         write(
-            &dir,
+            dir,
             "src/foo.rs",
             "mod b_part;\nmod a_part;\nfn root() {}\n",
         );
         write(
-            &dir,
+            dir,
             "src/foo/b_part.rs",
             &child("src/foo.rs", "fn first() {}\n"),
         );
         write(
-            &dir,
+            dir,
             "src/foo/a_part.rs",
             &child("src/foo.rs", "fn second() {}\n"),
         );

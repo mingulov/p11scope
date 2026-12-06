@@ -1029,7 +1029,7 @@ def cmd_inventory(args) -> int:
 # --- Exact swap-set comparison (no carve-outs) ---
 
 _HELPER_CALL_RE = re.compile(
-    r"(?:split_sources::|splitsources\.)"
+    r"(?<![A-Za-z0-9_])(?:split_sources::|splitsources\.)"
     r"(read_ordered|production_ordered|read_chunks|production_chunks"
     r"|production_items_in|production_items|items_in|items|item_index|item_inner|item_sig"
     r"|read|production|item_body)\s*\("
@@ -1140,6 +1140,38 @@ def load_allowlist() -> list:
     return rows
 
 
+_ALLOWLIST_PATH_RE = re.compile(
+    r"\b((?:src|tests|scripts|crates|docs|deploy|examples|build_support"
+    r"|third-party)/[A-Za-z0-9_./-]*\.[A-Za-z0-9]+)\b"
+)
+
+
+def _allowlist_split_hits(reason: str, split_targets: set) -> list:
+    """Split targets falsely claimed stay/non-swap by one reason.
+
+    Only reasons containing a `stay` or `non-swap` claim word are
+    examined. Path tokens match split targets exactly, or by suffix
+    past a `...` abbreviation (ambiguous abbreviations still hit:
+    fail closed, and the author disambiguates).
+    """
+    if not split_targets:
+        return []
+    if not re.search(r"\bstay\b|\bnon-swap\b", reason):
+        return []
+    hits = []
+    for token in _ALLOWLIST_PATH_RE.findall(reason):
+        token = token.rstrip(".,;:)]\"'")
+        if token in split_targets:
+            hits.append(token)
+        elif "..." in token:
+            suffix = token.split("...", 1)[1]
+            hits.extend(
+                target for target in sorted(split_targets)
+                if target.endswith(suffix)
+            )
+    return sorted(set(hits))
+
+
 def _line_starts(content: str) -> list:
     """Offsets of every 1-based line start in `content`."""
     starts, pos = [0], content.find("\n")
@@ -1188,7 +1220,8 @@ def _extract_calls(path: str, content: str, swap_targets=None) -> tuple:
     `(line, kind, detail)` typed refusals. Python parses with `ast`
     (plus `tokenize` spans), Rust lexes its token stream with
     comments and strings stripped, shell matches on comment-blanked
-    text; anything else scans workflow `run:` bodies as shell.
+    text with `python3 -c` bodies parsed by the same Python AST
+    extractor; anything else scans workflow `run:` bodies as shell.
     Helper-shaped text in a comment or string never pairs: it
     refuses (`comment-helper`) unless allowlisted. `swap_targets`
     enables the variable-read scope gate (`None` skips it): a
@@ -1200,8 +1233,8 @@ def _extract_calls(path: str, content: str, swap_targets=None) -> tuple:
     if path.endswith(".rs"):
         return _extract_calls_rs(path, content, swap_targets)
     if path.endswith(".sh"):
-        return _extract_calls_sh(path, content)
-    return _extract_calls_blocks(path, content)
+        return _extract_calls_sh(path, content, swap_targets)
+    return _extract_calls_blocks(path, content, swap_targets)
 
 
 def _py_suffix(node):
@@ -2173,7 +2206,9 @@ def _extract_calls_rs(path: str, content: str, swap_targets=None) -> tuple:
     nonlits = []
     for match in _RS_LEGACY_RE.finditer(code):
         before = code[max(0, match.start() - 64):match.start()]
-        if before.endswith(("split_sources::", "splitsources.")):
+        if re.search(
+            r"(?<![A-Za-z0-9_])(?:split_sources::|splitsources\.)$", before
+        ):
             continue
         if re.search(r"\bfn\s+$", before):
             continue
@@ -2189,9 +2224,11 @@ def _extract_calls_rs(path: str, content: str, swap_targets=None) -> tuple:
             nonlits.append((lineno, verb, match.end()))
             continue
         legacy.append((lineno, "rs_literal", value))
+    nonlit_includes = []
     for match in _RS_INCLUDE_RE.finditer(code):
         value = literal_after(match.end())
         if value is None:
+            nonlit_includes.append(_offset_lineno(starts, match.start()))
             continue
         lineno = _offset_lineno(starts, match.start())
         legacy.append((lineno, "include_str_rs", value))
@@ -2220,6 +2257,15 @@ def _extract_calls_rs(path: str, content: str, swap_targets=None) -> tuple:
 
         def note_trigger(lineno, kind):
             triggers.setdefault(scope_of(lineno), set()).add(kind)
+
+        for lineno in nonlit_includes:
+            scope = scope_of(lineno)
+            where = f"in {scope[0]}" if scope is not None else "at module level"
+            refusals.append((
+                lineno, "variable-read",
+                f"include_str! with unproven target {where} (parameter or "
+                "computed path)",
+            ))
 
         # Only structural positions trigger (builders, arrays,
         # direct assignments); bare needles and messages never gate
@@ -2264,7 +2310,7 @@ def _extract_calls_rs(path: str, content: str, swap_targets=None) -> tuple:
                 base += len(part) + 1
             suffix_proven = False
             if len(parts) == 1 and _rs_span_is_string(
-                code, by_end, base, base + len(last)
+                content, by_end, base, base + len(last)
             ):
                 a = base
                 while a < len(code) and code[a] in " \t\n\r\f\v":
@@ -2435,10 +2481,14 @@ def _sh_spans(content: str) -> tuple:
 
     Single/double quotes (backslash-aware) and heredocs (`<<DELIM`
     to `^DELIM`) are strings; unquoted `#` starts a comment.
-    `python3 -c '...'` bodies are recorded separately: they execute,
-    so helper calls inside them extract normally instead of
-    refusing. Backticks and `$(...)` count as code (documented
-    limitation: a `#` inside them may misread as a comment start).
+    `python3 -c '...'` bodies are `(kw_start, start, end, cont):
+    the `python3` keyword offset plus the body span inside the
+    quotes. A body whose keyword sits inside a comment or string
+    is not recorded (plain text, never a driver). `cont` marks a
+    single-quote body continued past shell `'\\''` escapes, whose
+    full program cannot be extracted exactly. Backticks and `$(...)`
+    count as code (documented limitation: a `#` inside them may
+    misread as a comment start).
     """
     comments, strings = [], []
     i, n = 0, len(content)
@@ -2480,25 +2530,47 @@ def _sh_spans(content: str) -> tuple:
     for m in re.finditer(
         r"python3?\s+-c\s+('[^']*'|\"(?:[^\"\\]|\\.)*\")", content
     ):
+        if any(s <= m.start() < e for s, e in comments + strings):
+            continue
         text = m.group(1)
         start = m.start(1) + (1 if text[:1] in ("'", '"') else 0)
-        c_bodies.append((start, m.end(1) - 1))
+        cont = text[:1] == "'" and content[m.end(1):m.end(1) + 3] == "\\''"
+        c_bodies.append((m.start(), start, m.end(1) - 1, cont))
     return comments, strings, c_bodies
 
 
-def _extract_calls_sh(path: str, content: str) -> tuple:
-    """`_extract_calls` for shell: comment-blanked patterns."""
+def _extract_calls_sh(path: str, content: str, swap_targets=None) -> tuple:
+    """`_extract_calls` for shell: comment-blanked patterns.
+
+    Each `python3 -c` body parses with the Python AST extractor
+    (body lines and call offsets mapped into the shell file); a
+    body that does not parse, or continues past shell quote
+    escapes, refuses the whole site. Bodies are blanked for the
+    textual shell passes, which never see inside them.
+    """
     calls, legacy, refusals = [], [], []
     comments, strings, c_bodies = _sh_spans(content)
-    c_covered = set()
-    for start, end in c_bodies:
-        c_covered.update(range(start, end))
-    helper_blank = [
-        s for s in (comments + strings)
-        if not any(p in c_covered for p in range(s[0], s[1]))
-    ]
-    code = _blanked_code(content, helper_blank)
     starts = _line_starts(content)
+    body_spans = []
+    for _kw, start, end, cont in c_bodies:
+        lineno = _offset_lineno(starts, start)
+        body_spans.append((start, end))
+        if cont:
+            refusals.append((
+                lineno, "syntax-error",
+                "python3 -c body continues past shell quote escapes; refusing",
+            ))
+            continue
+        b_calls, b_legacy, b_refusals = _extract_calls_py(
+            path, content[start:end], swap_targets)
+        for ln, verb, kind, val, e in b_calls:
+            calls.append((ln + lineno - 1, verb, kind, val, start + e))
+        legacy.extend((ln + lineno - 1, f, raw) for ln, f, raw in b_legacy)
+        refusals.extend((ln + lineno - 1, k, d) for ln, k, d in b_refusals)
+    c_covered = set()
+    for start, end in body_spans:
+        c_covered.update(range(start, end))
+    code = _blanked_code(content, comments + strings)
     code_helper_starts = set()
     for match in _HELPER_CALL_RE.finditer(code):
         code_helper_starts.add(match.start())
@@ -2528,17 +2600,18 @@ def _extract_calls_sh(path: str, content: str) -> tuple:
             lineno, "comment-helper",
             f"helper-shaped text in {kind} ({match.group(1)})",
         ))
-    read_code = _blank_helper_calls(_blanked_code(content, comments))
+    read_code = _blank_helper_calls(
+        _blanked_code(content, comments + body_spans))
     for line, _form, target in _scan_shell_file(read_code):
         legacy.append((line, "rs_literal", target))
     return calls, legacy, refusals
 
 
-def _extract_calls_blocks(path: str, content: str) -> tuple:
+def _extract_calls_blocks(path: str, content: str, swap_targets=None) -> tuple:
     """`_extract_calls` for workflow files: `run:` bodies as shell."""
     calls, legacy, refusals = [], [], []
     for start, body in _run_block_bodies(content):
-        b_calls, b_legacy, b_refusals = _extract_calls_sh(path, body)
+        b_calls, b_legacy, b_refusals = _extract_calls_sh(path, body, swap_targets)
         calls.extend((ln + start - 1, v, k, val, e) for ln, v, k, val, e in b_calls)
         legacy.extend((ln + start - 1, f, raw) for ln, f, raw in b_legacy)
         refusals.extend((ln + start - 1, k, d) for ln, k, d in b_refusals)
@@ -3500,6 +3573,14 @@ def cmd_check(args) -> int:
         fail(str(error))
         return 1
     allowlisted = {(path, lineno, kind) for path, lineno, kind, _ in allowlist}
+    for path, lineno, _kind, reason in allowlist:
+        for target in _allowlist_split_hits(reason, split_targets):
+            fail(
+                f"allowlist row {path}:{lineno} claims non-swap "
+                f"for split target {target}"
+            )
+    if failures:
+        return 1
     fired: set = set()
     suppressed: list = []
     directs_total, indirects_total = 0, 0

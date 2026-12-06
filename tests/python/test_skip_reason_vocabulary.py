@@ -125,15 +125,20 @@ HANDOFF_PRODUCER_CONSTANTS = (
 )
 
 
-def producer_constant_from(path, name):
-    """The exact string value of a `const NAME: &str = "..."` in a source file."""
-    text = splitsources.read(str(Path(path).relative_to(ROOT)))
+def producer_constant_in(text, path, name):
+    """The exact string value of a `const NAME: &str = "..."` in the given text."""
     match = re.search(
         r'const %s: &str =\s*\n?\s*"((?:[^"\\]|\\.)*)"' % re.escape(name),
         text,
     )
     assert match is not None, f"producer constant {name} missing from {path}"
     return match.group(1).replace('\\"', '"').replace("\\\\", "\\")
+
+
+def producer_constant_from(path, name):
+    """The exact string value of a `const NAME: &str = "..."` in a source file."""
+    text = splitsources.read(str(Path(path).relative_to(ROOT)))
+    return producer_constant_in(text, path, name)
 
 
 def producer_constant(name):
@@ -225,8 +230,9 @@ def producer_reasons():
         const["PAUSE_RELEASE_UNPROVEN_REASON"],
     }
     member_stop = {const["MEMBER_STOP_UNAVAILABLE_REASON"]}
+    run_text = splitsources.read("src/run.rs")
     handoff_const = {
-        name: producer_constant_from(RUN_RS, name)
+        name: producer_constant_in(run_text, RUN_RS, name)
         for name in HANDOFF_PRODUCER_CONSTANTS
     }
     handoff = set(handoff_const.values())

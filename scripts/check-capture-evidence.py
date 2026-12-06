@@ -1589,7 +1589,11 @@ EXIT_RESCAN_ENTRY_KEYS = frozenset({
     "pid", "start_time", "executable", "calls", "unscanned_mapping",
 })
 EXIT_RESCAN_LIST_LIMIT = 16
-EXIT_RESCAN_EXECUTABLE_UNKNOWN = {"not_retained"}
+EXIT_RESCAN_EXECUTABLE_UNKNOWN = {"not_retained", "unreadable"}
+# A held process never proven exited by capture end keeps the memory
+# latch under its own named row (render.rs
+# `EXIT_RESCAN_UNPROVEN_PUBLIC_REASON`).
+EXIT_RESCAN_UNPROVEN_REASON = "exit not proven at capture end"
 SCAN_BUDGET_REASON = "scan budget exhausted"
 LOADER_CONTEXT_REASON = "no unique attached loader context"
 # Run-tree (v0.7.0): a run that follows the command's child processes
@@ -1839,6 +1843,7 @@ DISCOVERY_REASONS = {
     DISCOVERY_TRANSPORT_UNAVAILABLE,
     MID_FLIGHT_REASON,
     EXIT_RESCAN_REASON,
+    EXIT_RESCAN_UNPROVEN_REASON,
     SCAN_BUDGET_REASON,
     LOADER_CONTEXT_REASON,
 }
@@ -7022,6 +7027,18 @@ def exit_rescan_self_test(base):
     )
     settle_fixture_verdict(full)
     exact_profile_v3_selection(full)
+    # A failed executable sample is its own typed unknown.
+    unreadable = exit_rescan_doc(base)
+    unreadable["evidence"]["exit_rescan_list"][0]["executable_unknown"] = "unreadable"
+    exact_profile_v3_selection(unreadable)
+    # A held process never proven exited is a named discovery row of its
+    # own, beside or without the proven-exit disclosure.
+    unproven = exit_rescan_doc(base)
+    unproven["evidence"]["skipped"].append(
+        {"name": "discovery subject", "reason": EXIT_RESCAN_UNPROVEN_REASON}
+    )
+    settle_fixture_verdict(unproven)
+    exact_profile_v3_selection(unproven)
     first = lambda d: d["evidence"]["exit_rescan_list"][0]
     second = lambda d: d["evidence"]["exit_rescan_list"][1]
     for mutate in (

@@ -1294,14 +1294,24 @@ discovery re-scanned their memory:
   (their captured calls, `null` when any one count is unknown),
   `exit_rescan_list` (at most 16 entries in pid order:
   `{pid, start_time, executable, calls, unscanned_mapping}`, plus
-  `executable_unknown: "not_retained"` exactly when `executable` is
-  `null`; `start_time` is the `/proc` start time in clock ticks or
-  `null`; `unscanned_mapping` is true when the process held a provider
-  mapping with no attached table, so its `calls` may undercount) and
+  `executable_unknown` exactly when `executable` is `null`:
+  `"not_retained"` when the path was never sampled while the process
+  ran, `"unreadable"` when every sample failed; `executable` is the
+  `/proc/<pid>/exe` path sampled at a memory scan start while the
+  process was live, never read from the exiting process; `start_time`
+  is the `/proc` start time in clock ticks or `null`;
+  `unscanned_mapping` is true when the process held a provider
+  mapping with no attached table, or may have mapped one after its
+  scan (a loader event of the pid at or after the scan, or a lost
+  loader record), so its `calls` may undercount) and
   `exit_rescan_list_dropped` (entries past the limit). A proven exit
-  with zero calls and every provider mapping attached files nothing;
-  a process never proven exited keeps `discovery.scan_unavailable`
-  (`gone`) instead. No `comm` or command line is published.
+  with zero calls and every provider mapping attached files nothing.
+  No `comm` or command line is published.
+- `exit not proven at capture end`: a process whose memory re-scan
+  failed as it exited but whose exit was still not proven by one final
+  check at capture end. It keeps `discovery.scan_unavailable`
+  (`gone`): its calls after the failed scan may be missing. One row
+  per capture.
 
 Folding renames rows, never drops them: JSON keeps one row per
 underlying internal record. The text names each folded row with its

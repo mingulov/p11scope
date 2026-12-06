@@ -5137,6 +5137,20 @@ class BrowserS1Oracle(unittest.TestCase):
                 ):
                     self.assertNotEqual(check(bad), [], bad)
 
+    def test_exit_not_proven_row_is_a_named_gap(self):
+        """A held process never proven exited by capture end is a named
+        row, never structural: its calls after the failed scan may be
+        missing, so the cell stays red under that name."""
+        doc = {"evidence": {"skipped": [
+            {"name": "discovery subject",
+             "reason": "exit not proven at capture end"}]}}
+        for check in (oracle.check_skipped_structural,
+                      oracle.check_skipped_run_floor):
+            with self.subTest(check=check.__name__):
+                failures = check(doc)
+                self.assertNotEqual(failures, [])
+                self.assertIn("exit not proven at capture end", failures[0])
+
     def test_skipped_run_floor_check_report_wiring(self):
         """Twin: the qualification routes through check_report, exclusively."""
         sha = "ab" * 32

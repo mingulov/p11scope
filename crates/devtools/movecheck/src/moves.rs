@@ -290,11 +290,19 @@ fn verify_inner(
             .unwrap_or("");
         state.validate_new_file(file, text, base);
     }
-    // Textual macro scope cannot be proven by multiset comparison: refuse
-    // before any matching trusts the multisets.
-    check_macro_defs(&base_files, &head_files)?;
+    // Token-level fail-closed scans over every compared file: unmodeled
+    // loader and macro-definition shapes refuse before any matching
+    // trusts the multisets. The macro scan subsumes item-level detection
+    // (it also sees function bodies and macro token streams).
+    scan_compared_files(base, head)?;
     // Declarations in head roots: recipe, tests-out, or a violation.
     state.validate_decls(&base_files, &head_files)?;
+    // A `use super::*;` line already present in a recipe split root
+    // makes the child's facade-shaped line provenance-unprovable (it
+    // may be moved, not new). Runs after declarations so tests-out-only
+    // roots stay exempt: their children have no facade and preserve
+    // the module path, so a moved glob is unaffected there.
+    check_recipe_root_globs(base, head, &state.children, &state.recipe_pairs)?;
     // Every child must be named by its root.
     state.check_children_named();
     let report = state.finish(&base_files, &head_files, &base_rels, &head_rels)?;
@@ -982,6 +990,34 @@ impl<'o> State<'o> {
         Ok(())
     }
 
+    /// Refuse when a recipe-moved item holds a parent-denoting `super`:
+    /// the path rebases to a different scope and no helper proof is
+    /// attempted. Tests-out moves preserve the module path, so their
+    /// `super` uses are unaffected and exempt.
+    fn check_moved_super(&self) -> Result<(), MoveError> {
+        for (base_index, base_item) in self.base_items.iter().enumerate() {
+            let Some(head_index) = self.base_twin[base_index] else {
+                continue;
+            };
+            if self.match_kind[head_index] != MatchKind::Recipe {
+                continue;
+            }
+            let head_item = &self.head_items[head_index];
+            if base_item.has_super_path || head_item.has_super_path {
+                return Err(MoveError::Unsupported {
+                    file: head_item.file.clone(),
+                    line: head_item.line,
+                    kind: format!(
+                        "super path segment in moved {} {} (rebasing unprovable)",
+                        head_item.kind.word(),
+                        head_item.name,
+                    ),
+                });
+            }
+        }
+        Ok(())
+    }
+
     /// Stage 3: classify every unmatched base item into its typed
     /// violation, pairing with an unmatched head twin of the same kind
     /// and name when one exists.
@@ -1332,6 +1368,7 @@ impl<'o> State<'o> {
     ) -> Result<MoveReport, MoveError> {
         self.match_exact();
         self.match_visibility()?;
+        self.check_moved_super()?;
         self.classify()?;
         self.compare_comments(base_files, head_files);
         let inner_dropped = self
@@ -2028,21 +2065,72 @@ fn required_facade_vis(child: &str, entries: &[CoverEntry]) -> Result<RequiredVi
     Ok(RequiredVis::Private)
 }
 
-/// Refuse when any compared file defines `macro_rules!` on either side.
-/// Textual macro scope depends on definition order AND definition identity
-/// at each position, neither of which a multiset comparison proves; an
-/// invocation (or a swapped definition) can rebind while its tokens stay
-/// identical. Expansions are never compared.
-fn check_macro_defs(base_files: &[Collected], head_files: &[Collected]) -> Result<(), MoveError> {
-    for file in base_files.iter().chain(head_files) {
-        if let Some(item) = file.items.iter().find(|item| item.is_macro_def) {
+/// Refuse unmodeled token shapes in every compared file: any `#[path]`
+/// attribute (loader resolution is not modeled), and any `macro_rules!`
+/// definition shape at any depth (textual scope depends on order and
+/// identity, neither of which is compared; expansions are never
+/// compared).
+fn scan_compared_files(base: &[FileContent], head: &[FileContent]) -> Result<(), MoveError> {
+    use crate::scan::{macro_def_line, path_attr_line};
+    for file in base.iter().chain(head) {
+        let stream: proc_macro2::TokenStream =
+            file.text.parse().map_err(|error| MoveError::Parse {
+                file: file.rel.clone(),
+                message: format!("cannot lex for token scan: {error}"),
+            })?;
+        if let Some(line) = path_attr_line(&stream) {
             return Err(MoveError::Unsupported {
                 file: file.rel.clone(),
-                line: item.line,
-                kind: format!(
-                    "macro textual scope: macro_rules! {} definition (scope unprovable)",
-                    item.name
-                ),
+                line,
+                kind: "`#[path]` attribute in a compared file (loader unmodeled)".to_owned(),
+            });
+        }
+        if let Some(line) = macro_def_line(&stream) {
+            return Err(MoveError::Unsupported {
+                file: file.rel.clone(),
+                line,
+                kind: "macro textual scope: macro_rules! definition shape (scope unprovable)"
+                    .to_owned(),
+            });
+        }
+    }
+    Ok(())
+}
+
+/// Refuse a `use super::*;` shape in a recipe-involved split root: a
+/// glob already present in the root makes the child's facade-shaped
+/// line provenance-unprovable (it may be moved, not new). The child's
+/// own facade line is deliberately out of scope: R6 mandates exactly
+/// `use super::*;` as the child's new import, so refusing it would
+/// block every legal recipe. The moved-facade pattern always carries
+/// its base-root glob, so it refuses via the root side without any
+/// provenance modeling; a child glob over a clean root is provably new
+/// and stays under the facade-exactness rules. Tests-out-only roots
+/// are exempt: their children have no facade and preserve the module
+/// path, so a moved glob there is unaffected.
+fn check_recipe_root_globs(
+    base: &[FileContent],
+    head: &[FileContent],
+    children: &HashMap<String, String>,
+    recipe_pairs: &HashSet<(String, String)>,
+) -> Result<(), MoveError> {
+    use crate::scan::super_glob_line;
+    for file in base.iter().chain(head) {
+        let is_recipe_root = children.values().any(|root| root == &file.rel)
+            && recipe_pairs.iter().any(|(root, _)| root == &file.rel);
+        if !is_recipe_root {
+            continue;
+        }
+        let stream: proc_macro2::TokenStream =
+            file.text.parse().map_err(|error| MoveError::Parse {
+                file: file.rel.clone(),
+                message: format!("cannot lex for token scan: {error}"),
+            })?;
+        if let Some(line) = super_glob_line(&stream) {
+            return Err(MoveError::Unsupported {
+                file: file.rel.clone(),
+                line,
+                kind: "use super::*; in a split root (facade provenance unprovable)".to_owned(),
             });
         }
     }
@@ -2578,6 +2666,7 @@ mod tests {
             is_test: false,
             pin: None,
             super_uses: Vec::new(),
+            has_super_path: false,
             extra: String::new(),
         }
     }

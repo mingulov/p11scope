@@ -770,7 +770,10 @@ mod tests {
         write_mini_fixture(
             &dir,
             &[
-                ("src/lib.rs", "pub mod owner;\npub mod user;\npub mod scoped;\n"),
+                (
+                    "src/lib.rs",
+                    "pub mod owner;\npub mod user;\npub mod scoped;\n",
+                ),
                 ("src/owner.rs", "pub const LIMIT: u32 = 7;\n"),
                 (
                     "src/user.rs",
@@ -815,7 +818,10 @@ mod tests {
         write_mini_fixture(
             &dir,
             &[
-                ("src/lib.rs", "pub mod owner;\npub mod user;\npub mod blocked;\n"),
+                (
+                    "src/lib.rs",
+                    "pub mod owner;\npub mod user;\npub mod blocked;\n",
+                ),
                 ("src/owner.rs", "pub const LIMIT: u32 = 7;\n"),
                 (
                     "src/user.rs",
@@ -857,7 +863,10 @@ mod tests {
         write_mini_fixture(
             &dir,
             &[
-                ("src/lib.rs", "pub mod owner;\npub mod user;\npub mod scoped;\n"),
+                (
+                    "src/lib.rs",
+                    "pub mod owner;\npub mod user;\npub mod scoped;\n",
+                ),
                 ("src/owner.rs", "pub const LIMIT: u32 = 7;\n"),
                 (
                     "src/user.rs",
@@ -940,10 +949,7 @@ mod tests {
         write_mini_fixture(
             &dir,
             &[
-                (
-                    "src/lib.rs",
-                    "pub mod owner;\npub mod a;\npub mod b;\n",
-                ),
+                ("src/lib.rs", "pub mod owner;\npub mod a;\npub mod b;\n"),
                 ("src/owner.rs", "pub const LIMIT: u32 = 7;\n"),
                 ("src/a.rs", "mod m {\n    use crate::owner::LIMIT;\n}\n"),
                 ("src/b.rs", "use crate::owner::LIMIT;\n"),
@@ -992,7 +998,10 @@ mod tests {
             &[
                 ("src/lib.rs", "pub mod owner;\npub mod user;\n"),
                 ("src/owner.rs", "pub const LIMIT: u32 = 7;\n"),
-                ("src/user.rs", "pub fn f() -> u32 {\n    LIMIT\n    LIMIT\n}\n"),
+                (
+                    "src/user.rs",
+                    "pub fn f() -> u32 {\n    LIMIT\n    LIMIT\n}\n",
+                ),
             ],
             "[[mirrors]]\nold_file = \"src/owner.rs\"\nitem = \"LIMIT\"\nlive = true\n",
             "| site | notes | disposition |\n|---|---|---|\n| `src/owner.rs:1` `LIMIT` | limit | PORTED (`records::x::L`) |\n",
@@ -1023,7 +1032,12 @@ mod tests {
             String::from_utf8_lossy(&output.stderr)
         );
         let got = String::from_utf8(output.stdout).expect("probe output is UTF-8");
-        assert_eq!(got, "src/user.rs:3:U:LIMIT\n", "fixture dir: {}", dir.display());
+        assert_eq!(
+            got,
+            "src/user.rs:3:U:LIMIT\n",
+            "fixture dir: {}",
+            dir.display()
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -1041,10 +1055,7 @@ mod tests {
             &[
                 ("src/lib.rs", "pub mod owner;\npub mod user;\n"),
                 ("src/owner.rs", "pub const LIMIT: u32 = 7;\n"),
-                (
-                    "src/user.rs",
-                    "use crate::owner::{\n    LIMIT,\n};\n",
-                ),
+                ("src/user.rs", "use crate::owner::{\n    LIMIT,\n};\n"),
             ],
             "[[mirrors]]\nold_file = \"src/owner.rs\"\nitem = \"LIMIT\"\nlive = true\n",
             "| site | notes | disposition |\n|---|---|---|\n| `src/owner.rs:1` `LIMIT` | limit | PORTED (`records::x::L`) |\n",
@@ -1112,7 +1123,8 @@ mod tests {
         );
         let got = String::from_utf8(output.stdout).expect("probe output is UTF-8");
         assert_eq!(
-            got, "src/user.rs:4:R:LIMIT:macro-arg-opaque:m\n",
+            got,
+            "src/user.rs:4:R:LIMIT:macro-arg-opaque:m\n",
             "fixture dir: {}",
             dir.display()
         );

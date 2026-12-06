@@ -32,9 +32,16 @@ jobs:
         run: |
           set -euo pipefail
           ref=dev/v0.7.3
-          if ! gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/$ref" --jq .object.sha; then
-            echo "daily-full-dispatch: ref $ref missing; nothing to dispatch (retire this file)" | tee -a "$GITHUB_STEP_SUMMARY"
+          probe_err="$RUNNER_TEMP/ref-probe.err"
+          if sha=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/$ref" --jq .object.sha 2>"$probe_err"); then
+            echo "daily-full-dispatch: ref $ref at $sha; dispatching the full tier"
+          elif grep -q "HTTP 404" "$probe_err"; then
+            echo "daily-full-dispatch: SKIP ref $ref missing (HTTP 404); nothing to dispatch (retire this file)" | tee -a "$GITHUB_STEP_SUMMARY"
             exit 0
+          else
+            echo "daily-full-dispatch: ref probe failed; not dispatching" >&2
+            cat "$probe_err" >&2
+            exit 1
           fi
           for workflow in ci.yml bpf-kernels.yml upgrade-cells.yml; do
             # -R selects the repository explicitly: this job never checks

@@ -13,7 +13,10 @@ SHA. This suite pins every trigger, gate expression and the summary shape,
 so a dropped exclusion, gate or summary line fails here rather than
 silently restoring the flood or hiding a skip.
 """
+import os
 import re
+import subprocess
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -389,8 +392,110 @@ class FastLaneTests(unittest.TestCase):
         for marker in ("for workflow in ci.yml bpf-kernels.yml upgrade-cells.yml",
                        'gh workflow run "$workflow" --ref "$ref" -F full=true',
                        "git/ref/heads/$ref",
-                       "retire this file"):
+                       "retire this file",
+                       "HTTP 404"):
             self.assertIn(marker, body, f"dispatcher lacks {marker!r}")
+
+
+FAKE_GH = """#!/usr/bin/env python3
+import os
+import sys
+with open(os.environ["GH_CALL_LOG"], "a", encoding="utf-8") as log:
+    log.write(" ".join(sys.argv[1:]) + "\\n")
+scenario = os.environ.get("GH_SCENARIO", "ok")
+args = sys.argv[1:]
+if args and args[0] == "api":
+    if scenario in ("ok", "dispatch-fail"):
+        print("abc123def456")
+        sys.exit(0)
+    messages = {
+        "404": "gh: Not Found (HTTP 404)",
+        "403": "gh: API rate limit exceeded for user (HTTP 403)",
+        "500": "gh: Internal Server Error (HTTP 500)",
+        "network": "failed to run external command: dial tcp: i/o timeout",
+    }
+    print(messages.get(scenario, "gh: boom"), file=sys.stderr)
+    sys.exit(1)
+if args[:2] == ["workflow", "run"]:
+    if scenario == "dispatch-fail":
+        print("gh: Unprocessable Entity (HTTP 422)", file=sys.stderr)
+        sys.exit(1)
+    sys.exit(0)
+print(f"fake gh: unexpected call: {args}", file=sys.stderr)
+sys.exit(2)
+"""
+
+
+def run_dispatcher_body(scenario):
+    """Execute the committed dispatcher step body with a fake gh.
+
+    Returns (returncode, stdout, stderr, summary text, gh call log).
+    No network: every gh invocation is served by the fake."""
+    body = load("daily-full-dispatch.yml")["jobs"]["dispatch"]["steps"][0]["run"]
+    with tempfile.TemporaryDirectory(prefix="p11scope-dispatch-") as tmp:
+        tmpdir = Path(tmp)
+        bindir = tmpdir / "bin"
+        bindir.mkdir()
+        fake = bindir / "gh"
+        fake.write_text(FAKE_GH, encoding="utf-8")
+        fake.chmod(0o755)
+        summary = tmpdir / "summary.md"
+        summary.write_text("", encoding="utf-8")
+        env = dict(os.environ)
+        env.update(PATH=f"{bindir}{os.pathsep}{env['PATH']}",
+                   GITHUB_REPOSITORY="o/r",
+                   GITHUB_STEP_SUMMARY=str(summary),
+                   RUNNER_TEMP=str(tmpdir),
+                   GH_CALL_LOG=str(tmpdir / "calls.log"),
+                   GH_SCENARIO=scenario)
+        proc = subprocess.run(["bash", "-c", body], env=env,
+                              capture_output=True, text=True, timeout=60)
+        calls = ((tmpdir / "calls.log").read_text(encoding="utf-8")
+                 if (tmpdir / "calls.log").exists() else "")
+        return (proc.returncode, proc.stdout, proc.stderr,
+                summary.read_text(encoding="utf-8"), calls)
+
+
+class DispatcherBehaviorTests(unittest.TestCase):
+    def test_ref_probe_404_skips_green(self):
+        rc, out, _, summary, _ = run_dispatcher_body("404")
+        self.assertEqual(rc, 0)
+        self.assertIn("SKIP", out)
+        self.assertIn("SKIP", summary)
+
+    def test_ref_probe_403_fails_red(self):
+        rc, out, err, summary, _ = run_dispatcher_body("403")
+        self.assertNotEqual(rc, 0)
+        self.assertNotIn("SKIP", out + summary)
+        self.assertIn("ref probe failed", out + err)
+
+    def test_ref_probe_500_fails_red(self):
+        rc, _, _, summary, _ = run_dispatcher_body("500")
+        self.assertNotEqual(rc, 0)
+        self.assertNotIn("SKIP", summary)
+
+    def test_ref_probe_network_error_fails_red(self):
+        rc, _, _, summary, _ = run_dispatcher_body("network")
+        self.assertNotEqual(rc, 0)
+        self.assertNotIn("SKIP", summary)
+
+    def test_dispatch_failure_fails_red(self):
+        rc, _, _, _, _ = run_dispatcher_body("dispatch-fail")
+        self.assertNotEqual(rc, 0)
+
+    def test_happy_path_dispatches_all_three(self):
+        rc, out, _, _, calls = run_dispatcher_body("ok")
+        self.assertEqual(rc, 0)
+        self.assertNotIn("SKIP", out)
+        runs = [line for line in calls.splitlines()
+                if line.startswith("workflow run ")]
+        self.assertEqual(len(runs), 3)
+        for line, workflow in zip(runs, ("ci.yml", "bpf-kernels.yml",
+                                         "upgrade-cells.yml")):
+            self.assertIn(workflow, line)
+            self.assertIn("--ref dev/v0.7.3", line)
+            self.assertIn("-F full=true", line)
+            self.assertIn("-R o/r", line)
 
     def test_every_script_job_checks_out_first(self):
         for name in RUNTIME_FILES:

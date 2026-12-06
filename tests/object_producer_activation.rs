@@ -4684,3 +4684,51 @@ fn object_attributes_refuse_before_unsafe_read() {
         );
     }
 }
+
+/// Killing test: a struct-to-enum section split across children in
+/// declaration order. Path order puts the enum first and the section
+/// end vanishes.
+#[test]
+fn admission_section_survives_adversarial_split() {
+    let dir = tempfile::tempdir().expect("fixture tempdir creates");
+    let root = dir.path().join("src/fx.rs");
+    std::fs::create_dir_all(root.parent().expect("src dir")).expect("src creates");
+    std::fs::write(&root, "mod b_part;\nmod a_part;\nfn root() {}\n").expect("root writes");
+    let b_child = dir.path().join("src/fx/b_part.rs");
+    std::fs::create_dir_all(b_child.parent().expect("child dir")).expect("child dir creates");
+    std::fs::write(
+        &b_child,
+        "//! split-from: src/fx.rs\npub(crate) struct AdmittedInstanceCall {\n    tail: Option<u8>,\n}\n",
+    )
+    .expect("b writes");
+    let a_child = dir.path().join("src/fx/a_part.rs");
+    std::fs::write(
+        &a_child,
+        "//! split-from: src/fx.rs\nenum InstanceScope {\n    A,\n}\n",
+    )
+    .expect("a writes");
+    let chunks = split_sources::read_chunks_at(dir.path(), "src/fx.rs").expect("fixture validates");
+    let ordered = split_sources::join_chunk_texts(&chunks);
+    let admitted = source_between(
+        &ordered,
+        "pub(crate) struct AdmittedInstanceCall {",
+        "enum InstanceScope {",
+    );
+    assert!(admitted.contains("tail: Option<u8>"));
+    let mut rest: Vec<_> = chunks.iter().skip(1).collect();
+    rest.sort_by(|a, b| a.file.cmp(&b.file));
+    let mut legacy = chunks[0].text.clone();
+    for chunk in rest {
+        if !legacy.ends_with('\n') && !chunk.text.starts_with('\n') {
+            legacy.push('\n');
+        }
+        legacy.push_str(&chunk.text);
+    }
+    let after = legacy
+        .split_once("pub(crate) struct AdmittedInstanceCall {")
+        .expect("start exists");
+    assert!(
+        after.1.find("enum InstanceScope {").is_none(),
+        "path order puts the section end before its start"
+    );
+}

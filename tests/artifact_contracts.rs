@@ -36606,3 +36606,319 @@ fn task7_info_reads_fault_outside_their_spans() {
         );
     }
 }
+
+/// Killing tests for split-aware ordering: every positional guard
+/// below reads through declaration-ordered chunks. Each fixture
+/// declares `b_part` before `a_part` while path order sorts the
+/// opposite way, so a guard that still follows path order breaks
+/// while the declaration-ordered verdict holds.
+fn adversarial_split_fixture(dir: &tempfile::TempDir, root_body: &str, b_body: &str, a_body: &str) {
+    let root = dir.path().join("src/fx.rs");
+    std::fs::create_dir_all(root.parent().expect("src dir")).expect("src creates");
+    std::fs::write(&root, format!("mod b_part;\nmod a_part;\n{root_body}")).expect("root writes");
+    for (name, body) in [("b_part", b_body), ("a_part", a_body)] {
+        let child = dir.path().join(format!("src/fx/{name}.rs"));
+        std::fs::create_dir_all(child.parent().expect("child dir")).expect("child dir creates");
+        std::fs::write(&child, format!("//! split-from: src/fx.rs\n{body}")).expect("child writes");
+    }
+}
+
+/// Legacy path-ordered concatenation of chunks: root first, the rest
+/// path-sorted, joined like `read`. Demonstrates what the old
+/// ordering did to the same chunks; every killing test shows it
+/// breaking.
+fn legacy_path_join(chunks: &[split_sources::Chunk]) -> String {
+    let mut rest: Vec<&split_sources::Chunk> = chunks.iter().skip(1).collect();
+    rest.sort_by(|a, b| a.file.cmp(&b.file));
+    let mut out = chunks[0].text.clone();
+    for chunk in rest {
+        if !out.ends_with('\n') && !chunk.text.starts_with('\n') {
+            out.push('\n');
+        }
+        out.push_str(&chunk.text);
+    }
+    out
+}
+
+#[test]
+fn prearm_wiring_order_survives_adversarial_split() {
+    let dir = tempfile::tempdir().expect("fixture tempdir creates");
+    adversarial_split_fixture(
+        &dir,
+        "fn root() {}\n",
+        "fn discover_plan() {\n    prearm_witness::start();\n    set_scope_start_ns();\n}\n",
+        "fn resolve_prearm_pieces() {}\n",
+    );
+    let chunks = split_sources::read_chunks_at(dir.path(), "src/fx.rs").expect("fixture validates");
+    let ordered = split_sources::join_chunk_texts(&chunks);
+    let plan = between(&ordered, "fn discover_plan(", "fn resolve_prearm_pieces(");
+    require_before(
+        plan,
+        "prearm_witness::start(",
+        "set_scope_start_ns(",
+        "fixture",
+    )
+    .unwrap();
+    let legacy = legacy_path_join(&chunks);
+    let after = legacy
+        .split_once("fn discover_plan(")
+        .expect("start exists");
+    assert!(
+        after.1.find("fn resolve_prearm_pieces(").is_none(),
+        "path order puts the section end before its start"
+    );
+}
+
+#[test]
+fn attach_scheduling_order_survives_adversarial_split() {
+    let dir = tempfile::tempdir().expect("fixture tempdir creates");
+    adversarial_split_fixture(
+        &dir,
+        "fn root() {}\n",
+        "fn attach_targets_observed_with_roots() {\n    collect::<Result<Vec<_>>>()?;\n}\n",
+        "fn standard_async_catalog() {}\n",
+    );
+    let chunks = split_sources::read_chunks_at(dir.path(), "src/fx.rs").expect("fixture validates");
+    let ordered = split_sources::join_chunk_texts(&chunks);
+    let scheduling = between(
+        &ordered,
+        "fn attach_targets_observed_with_roots(",
+        "fn standard_async_catalog",
+    );
+    assert!(scheduling.contains("collect::<Result<Vec<_>>>()?"));
+    let legacy = legacy_path_join(&chunks);
+    let after = legacy
+        .split_once("fn attach_targets_observed_with_roots(")
+        .expect("start exists");
+    assert!(
+        after.1.find("fn standard_async_catalog").is_none(),
+        "path order puts the section end before its start"
+    );
+}
+
+#[test]
+fn abi_routing_section_survives_adversarial_split() {
+    let dir = tempfile::tempdir().expect("fixture tempdir creates");
+    adversarial_split_fixture(
+        &dir,
+        "fn root() {}\n",
+        "fn prepare_session_with() {\n    let marker = 1;\n}\n",
+        "fn publish_tail_calls_with() {}\n",
+    );
+    let chunks = split_sources::read_chunks_at(dir.path(), "src/fx.rs").expect("fixture validates");
+    let ordered = split_sources::join_chunk_texts(&chunks);
+    let section = contract_section(
+        &ordered,
+        "fn prepare_session_with(",
+        "fn publish_tail_calls_with",
+    )
+    .unwrap();
+    assert!(section.contains("let marker = 1;"));
+    let legacy = legacy_path_join(&chunks);
+    assert!(
+        contract_section(
+            &legacy,
+            "fn prepare_session_with(",
+            "fn publish_tail_calls_with",
+        )
+        .is_err(),
+        "path order breaks the contract section"
+    );
+}
+
+#[test]
+fn descriptor_cookie_section_survives_adversarial_split() {
+    let dir = tempfile::tempdir().expect("fixture tempdir creates");
+    adversarial_split_fixture(
+        &dir,
+        "fn root() {}\n",
+        "fn cookie_first() {\n    let cookie = 1;\n}\n",
+        "fn cookie_last() {}\n",
+    );
+    let chunks = split_sources::read_chunks_at(dir.path(), "src/fx.rs").expect("fixture validates");
+    let ordered = split_sources::join_chunk_texts(&chunks);
+    let section = between(&ordered, "fn cookie_first(", "fn cookie_last(");
+    assert!(section.contains("let cookie = 1;"));
+    let legacy = legacy_path_join(&chunks);
+    let after = legacy.split_once("fn cookie_first(").expect("start exists");
+    assert!(
+        after.1.find("fn cookie_last(").is_none(),
+        "path order puts the section end before its start"
+    );
+}
+
+#[test]
+fn host_contract_order_survives_adversarial_split() {
+    let dir = tempfile::tempdir().expect("fixture tempdir creates");
+    adversarial_split_fixture(
+        &dir,
+        "fn root() {}\n",
+        "fn early_step() {\n    let pause_key = pause_key_for();\n}\n",
+        "fn late_step() {\n    Self::start_inner();\n}\n",
+    );
+    let chunks = split_sources::read_chunks_at(dir.path(), "src/fx.rs").expect("fixture validates");
+    let ordered = split_sources::join_chunk_texts(&chunks);
+    require_before(
+        &ordered,
+        "let pause_key = pause_key_for(",
+        "Self::start_inner(",
+        "fixture",
+    )
+    .unwrap();
+    let legacy = legacy_path_join(&chunks);
+    assert!(
+        require_before(
+            &legacy,
+            "let pause_key = pause_key_for(",
+            "Self::start_inner(",
+            "fixture",
+        )
+        .is_err(),
+        "path order inverts the required order"
+    );
+}
+
+#[test]
+fn profile_wiring_section_survives_adversarial_split() {
+    let dir = tempfile::tempdir().expect("fixture tempdir creates");
+    adversarial_split_fixture(
+        &dir,
+        "fn root() {}\n",
+        "fn capture_profile() {\n    let collection = 1;\n}\n",
+        "fn write_json_report() {}\n",
+    );
+    let chunks = split_sources::read_chunks_at(dir.path(), "src/fx.rs").expect("fixture validates");
+    let ordered = split_sources::join_chunk_texts(&chunks);
+    let profile =
+        contract_section(&ordered, "fn capture_profile(", "fn write_json_report(").unwrap();
+    assert!(profile.contains("let collection = 1;"));
+    let legacy = legacy_path_join(&chunks);
+    assert!(
+        contract_section(&legacy, "fn capture_profile(", "fn write_json_report(").is_err(),
+        "path order breaks the contract section"
+    );
+}
+
+#[test]
+fn evidence_section_survives_adversarial_split() {
+    let dir = tempfile::tempdir().expect("fixture tempdir creates");
+    adversarial_split_fixture(
+        &dir,
+        "fn root() {}\n",
+        "fn evidence_for() {\n    let redacted = 1;\n}\n",
+        "/// doc tail\nfn next_item() {}\n",
+    );
+    let chunks = split_sources::read_chunks_at(dir.path(), "src/fx.rs").expect("fixture validates");
+    let ordered = split_sources::join_chunk_texts(&chunks);
+    let evidence = between(&ordered, "fn evidence_for(", "\n/// doc tail");
+    assert!(evidence.contains("let redacted = 1;"));
+    let legacy = legacy_path_join(&chunks);
+    let after = legacy.split_once("fn evidence_for(").expect("start exists");
+    assert!(
+        after.1.find("\n/// doc tail").is_none(),
+        "path order puts the section end before its start"
+    );
+}
+
+#[test]
+fn retain_window_survives_adversarial_split() {
+    let dir = tempfile::tempdir().expect("fixture tempdir creates");
+    let b_body = "fn setup() {\n    settle_leader_exits_at_removal();\n}\n";
+    let a_body = "fn use_it() {\n    let _ = self.views.retain(x);\n}\n";
+    adversarial_split_fixture(&dir, "fn root() {}\n", &b_body, a_body);
+    let chunks =
+        split_sources::production_chunks_at(dir.path(), "src/fx.rs").expect("fixture validates");
+    let ordered = split_sources::join_chunk_texts(&chunks);
+    let at = ordered
+        .find("self.views.retain(")
+        .expect("retain exists in order");
+    assert!(
+        ordered[at.saturating_sub(400)..at].contains("settle_leader_exits_at_removal"),
+        "the settle call precedes the retain in declaration order"
+    );
+    let legacy = legacy_path_join(&chunks);
+    let at = legacy
+        .find("self.views.retain(")
+        .expect("retain exists in legacy order");
+    assert!(
+        !legacy[at.saturating_sub(400)..at].contains("settle_leader_exits_at_removal"),
+        "path order moves the settle call out of the window"
+    );
+}
+
+/// Split-aware form of `semantic_capture_private_test_children_are_isolated`:
+/// the tail-after-declaration check runs on the root chunk (children
+/// legitimately follow the declaration in joined text), while
+/// reference checks keep the full ordered text.
+fn semantic_capture_private_test_children_are_isolated_in(
+    _capture_root: &str,
+    _capture_full: &str,
+    _tests: &str,
+    _validation: &str,
+    _owner_admission_present: bool,
+) -> bool {
+    todo!()
+}
+
+/// Split-aware form of `successor_replay_test_child_is_isolated`.
+fn successor_replay_test_child_is_isolated_in(
+    _capture_root: &str,
+    _capture_full: &str,
+    _tests: &str,
+    _validation: &str,
+    _owner: &str,
+) -> bool {
+    todo!()
+}
+
+#[test]
+fn semantic_isolation_tail_survives_adversarial_split() {
+    let dir = tempfile::tempdir().expect("fixture tempdir creates");
+    let root = dir.path().join("src/fx.rs");
+    std::fs::create_dir_all(root.parent().expect("src dir")).expect("src creates");
+    std::fs::write(&root, "mod part;\nfn f() {}\n#[cfg(test)]\nmod tests;\n").expect("root writes");
+    let child = dir.path().join("src/fx/part.rs");
+    std::fs::create_dir_all(child.parent().expect("child dir")).expect("child dir creates");
+    std::fs::write(&child, "//! split-from: src/fx.rs\nfn g() {}\n").expect("child writes");
+    std::fs::write(dir.path().join("src/fx/tests.rs"), "#[test]\nfn t() {}\n")
+        .expect("tests child writes");
+    let chunks = split_sources::read_chunks_at(dir.path(), "src/fx.rs").expect("fixture validates");
+    assert!(semantic_capture_private_test_children_are_isolated_in(
+        &chunks[0].text,
+        &split_sources::join_chunk_texts(&chunks),
+        "head\nmod custody_chain_tests {\n    mod semantic_validation;\n}\n",
+        "fn v() {}\n",
+        false,
+    ));
+    // The old defect: joined text appends the child after the
+    // declaration, so a tail check on the concatenation never passes.
+    let full = split_sources::join_chunk_texts(&chunks);
+    let (_, tail) = full
+        .split_once("\n#[cfg(test)]\nmod tests;\n")
+        .expect("decl exists");
+    assert!(
+        !tail.trim().is_empty(),
+        "joined text keeps children after the declaration"
+    );
+}
+
+#[test]
+fn successor_isolation_survives_adversarial_split() {
+    let dir = tempfile::tempdir().expect("fixture tempdir creates");
+    let root = dir.path().join("src/fx.rs");
+    std::fs::create_dir_all(root.parent().expect("src dir")).expect("src creates");
+    std::fs::write(&root, "mod part;\nfn f() {}\n#[cfg(test)]\nmod tests;\n").expect("root writes");
+    let child = dir.path().join("src/fx/part.rs");
+    std::fs::create_dir_all(child.parent().expect("child dir")).expect("child dir creates");
+    std::fs::write(&child, "//! split-from: src/fx.rs\nfn g() {}\n").expect("child writes");
+    std::fs::write(dir.path().join("src/fx/tests.rs"), "#[test]\nfn t() {}\n")
+        .expect("tests child writes");
+    let chunks = split_sources::read_chunks_at(dir.path(), "src/fx.rs").expect("fixture validates");
+    assert!(successor_replay_test_child_is_isolated_in(
+        &chunks[0].text,
+        &split_sources::join_chunk_texts(&chunks),
+        "head\nmod custody_chain_tests {\n    mod semantic_validation;\n}\n",
+        "fn v() {}\n",
+        "head\n#[path = \"owner_admission/successor_replay.rs\"]\nmod successor_replay;\n",
+    ));
+}

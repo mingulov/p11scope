@@ -124,4 +124,45 @@ mod tests {
             );
         }
     }
+
+    /// Killing test: production text hidden in a split child must
+    /// still be inspected. A prefix cut at the root's own test
+    /// marker stops before the child and misses the violation.
+    #[test]
+    fn cursor_prefix_cut_survives_adversarial_split() {
+        let dir = tempfile::tempdir().expect("fixture tempdir creates");
+        let root = dir.path().join("src/fx.rs");
+        std::fs::create_dir_all(root.parent().expect("src dir")).expect("src creates");
+        std::fs::write(&root, "mod part;\nfn f() {}\n#[cfg(test)]\nmod tests;\n")
+            .expect("root writes");
+        let child = dir.path().join("src/fx/part.rs");
+        std::fs::create_dir_all(child.parent().expect("child dir")).expect("child dir creates");
+        std::fs::write(
+            &child,
+            "//! split-from: src/fx.rs\nfn g() {\n    let _ = Credit::slice;\n}\n",
+        )
+        .expect("child writes");
+        std::fs::write(dir.path().join("src/fx/tests.rs"), "#[test]\nfn t() {}\n")
+            .expect("tests child writes");
+        let chunks =
+            crate::test_support::split_sources::production_chunks_at(dir.path(), "src/fx.rs")
+                .expect("fixture validates");
+        let ordered = crate::test_support::split_sources::join_chunk_texts(&chunks);
+        assert!(
+            ordered.contains("Credit::slice"),
+            "ordered production text exposes the child violation"
+        );
+        let legacy_prefix = crate::test_support::split_sources::join_chunk_texts(
+            &crate::test_support::split_sources::read_chunks_at(dir.path(), "src/fx.rs")
+                .expect("fixture reads"),
+        )
+        .split("#[cfg(test)]\nmod tests")
+        .next()
+        .expect("marker exists")
+        .to_owned();
+        assert!(
+            !legacy_prefix.contains("Credit::slice"),
+            "a prefix cut at the root marker misses child production text"
+        );
+    }
 }

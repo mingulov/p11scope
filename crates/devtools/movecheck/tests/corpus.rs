@@ -123,6 +123,7 @@ edit_kinds! {
     MacroOrderDifferentNames,
     DoubleInlineSameName,
     ForwardMultilinePathDecl,
+    TestsOutKeepsMovedUse,
     // Forbidden edits: `verify_files` must report violations.
     ChangedBody,
     ChangedString,
@@ -301,6 +302,7 @@ fn edit_kind_name(kind: EditKind) -> &'static str {
         EditKind::MacroOrderDifferentNames => "MacroOrderDifferentNames",
         EditKind::DoubleInlineSameName => "DoubleInlineSameName",
         EditKind::ForwardMultilinePathDecl => "ForwardMultilinePathDecl",
+        EditKind::TestsOutKeepsMovedUse => "TestsOutKeepsMovedUse",
         EditKind::ChangedBody => "ChangedBody",
         EditKind::ChangedString => "ChangedString",
         EditKind::ChangedDoc => "ChangedDoc",
@@ -5210,6 +5212,49 @@ fn helper() -> u32 {
         allowed: &[AllowedKind::RecipeModule, AllowedKind::NewFileHeader],
         must_mention: Some("foo"),
     },
+    Case {
+        kind: EditKind::TestsOutKeepsMovedUse, name: "tests-out-child-keeps-moved-use",
+        base: &[("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+pub fn top() -> u32 {
+    2
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::RefCell;
+
+    #[test]
+    fn counts() {
+        let _ = RefCell::new(1);
+    }
+}
+"#)],
+        head: &[
+            ("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+pub fn top() -> u32 {
+    2
+}
+
+#[cfg(test)]
+mod tests;
+"#),
+            ("src/parent/tests.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/parent.rs
+use std::cell::RefCell;
+
+#[test]
+fn counts() {
+    let _ = RefCell::new(1);
+}
+"#),
+        ],
+        path_loaded: &[], expect: Expect::MoveOnly,
+        allowed: &[AllowedKind::TestsOut, AllowedKind::NewFileHeader],
+        must_mention: None,
+    },
 ];
 
 fn case_inputs(case: &Case) -> (Vec<FileContent>, Vec<FileContent>, VerifyOptions) {
@@ -5257,7 +5302,7 @@ fn kind_words<T: std::fmt::Debug>(kinds: &[T]) -> Vec<String> {
 fn corpus_covers_every_edit_kind() {
     // The macro keeps the enum and the list in lockstep; the length pin
     // documents the size and the per-kind loop below requires a case.
-    assert_eq!(ALL_KINDS.len(), 170, "update ALL_KINDS with the enum");
+    assert_eq!(ALL_KINDS.len(), 171, "update ALL_KINDS with the enum");
     let kinds: HashSet<EditKind> = ALL_KINDS.iter().copied().collect();
     assert_eq!(kinds.len(), ALL_KINDS.len(), "duplicate kind in ALL_KINDS");
     let names: HashSet<&str> = ALL_KINDS.iter().map(|kind| edit_kind_name(*kind)).collect();

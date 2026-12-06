@@ -1242,9 +1242,17 @@ impl<'o> State<'o> {
 
     /// Every `use` in a child must be exactly the facade line, even when
     /// it matched a base twin (unmatched ones are already classified).
+    /// The exception is a verbatim move through a tests-out extraction:
+    /// the module path is unchanged, so its imports keep working
+    /// identically (R6 allows every moved `use`; only new lines must be
+    /// the facade). A recipe move changes the module path, so moved
+    /// imports there still fail.
     fn check_child_uses(&mut self, moved_super: &HashMap<String, HashSet<String>>) {
         for head_index in 0..self.head_items.len() {
             if self.head_consumed[head_index] || !self.head_matched[head_index] {
+                continue;
+            }
+            if self.match_kind[head_index] == MatchKind::TestsOut {
                 continue;
             }
             let head_item = self.head_items[head_index].clone();

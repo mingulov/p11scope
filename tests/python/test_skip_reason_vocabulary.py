@@ -65,6 +65,9 @@ PRODUCER_CONSTANTS = (
     "MID_FLIGHT_REASON",
     "SCAN_BUDGET_REASON",
     "LOADER_CONTEXT_REASON",
+    # Exit-rescan skips: the named exit row and its unproven twin.
+    "EXIT_RESCAN_PUBLIC_REASON",
+    "EXIT_RESCAN_UNPROVEN_PUBLIC_REASON",
     "DISCOVERY_WORK_CEILING_DEFERRED",
     # Run-tree scope gaps: survivors, degradation, unreadable
     # membership — filed under their own subject with finite reasons.
@@ -153,7 +156,7 @@ def producer_reasons():
 
     Entry granularity (function subjects and the one gated null) renders
     "null pointer" or ENTRY_UNAVAILABLE; discovery scope renders one of the
-    twenty discovery reasons; the run-tree scope renders one of its three
+    twenty-two discovery reasons; the run-tree scope renders one of its three
     reasons under its own subject, the learned-file scope renders one
     of its thirteen reasons under its own subject, the metrics
     short-lived scope renders its one reason under its own subject,
@@ -190,6 +193,8 @@ def producer_reasons():
         const["SCAN_BUDGET_REASON"],
         const["LOADER_CONTEXT_REASON"],
         const["DISCOVERY_WORK_CEILING_DEFERRED"],
+        const["EXIT_RESCAN_PUBLIC_REASON"],
+        const["EXIT_RESCAN_UNPROVEN_PUBLIC_REASON"],
     }
     run_tree = {
         const["RUN_TREE_SURVIVORS"],
@@ -225,7 +230,7 @@ def producer_reasons():
     handoff = set(handoff_const.values())
     assert (
         len(entry) == 2
-        and len(discovery) == 20
+        and len(discovery) == 22
         and len(run_tree) == 3
         and len(learned) == 13
         and len(metrics) == 1

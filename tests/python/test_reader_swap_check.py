@@ -118,6 +118,12 @@ class MatchUnitTests(unittest.TestCase):
             [(3, "variable-read")],
         )
 
+    def test_blank_strings_preserves_newlines(self):
+        content = 'let a = "x\\\n    y";\nlet b = 1;\n'
+        blanked = rsc._blank_strings(content)
+        self.assertEqual(blanked.count("\n"), content.count("\n"))
+        self.assertEqual(len(blanked), len(content))
+
     def test_helper_verb_set_matches_call_pattern(self):
         alts = rsc._HELPER_CALL_RE.pattern.split("(?:split_sources::|splitsources\\.)")[1]
         alts = alts.split("\\s*\\(")[0].strip("()").split("|")

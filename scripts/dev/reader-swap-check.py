@@ -2173,7 +2173,7 @@ def _extract_calls_rs(path: str, content: str, swap_targets=None) -> tuple:
         before = code[max(0, match.start() - 64):match.start()]
         if before.endswith(("split_sources::", "splitsources.")):
             continue
-        if re.search(r"\bfn\s+\w+\s*(<[^()]*>)?\s*$", before):
+        if re.search(r"\bfn\s+$", before):
             continue
         verb = match.group(1)
         dotted = match.start() > 0 and code[match.start() - 1] == "."

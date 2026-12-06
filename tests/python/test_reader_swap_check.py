@@ -99,6 +99,24 @@ class MatchUnitTests(unittest.TestCase):
             ],
         )
 
+    def test_rust_fn_named_read_is_not_a_call(self):
+        content = (
+            "fn read(path: &str) -> String {\n"
+            '    fs::read_to_string(path).unwrap()\n'
+            "}\n"
+        )
+        calls, legacy, refusals = rsc._extract_calls(
+            "tests/o.rs", content, {"src/a.rs"}
+        )
+        self.assertEqual(
+            [ln for ln, _fam, _kind, _val, _ in calls], []
+        )
+        self.assertEqual([ln for ln, _form, _raw in legacy], [])
+        self.assertEqual(
+            [(ln, kind) for ln, kind, _ in refusals],
+            [(2, "variable-read")],
+        )
+
     def test_helper_verb_set_matches_call_pattern(self):
         alts = rsc._HELPER_CALL_RE.pattern.split("(?:split_sources::|splitsources\\.)")[1]
         alts = alts.split("\\s*\\(")[0].strip("()").split("|")

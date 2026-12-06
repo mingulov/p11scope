@@ -437,13 +437,14 @@ def supplement_archive(archive):
 
     nextest archives linked binaries plus top-level build outputs, but
     tests also read build-output subdirectories (journal ELFs, counter
-    artifacts: baked OUT_DIR paths) and prepared dependency sources
-    (third-party/src: read relative to the checkout). Neither survives
-    to run runners, so the build appends whole trees here (future
-    subdirectories and sources ride automatically). Everything stays
-    under target/ (nextest refuses other roots): prepared sources ride
-    as target/prepared-sources and the run shard relocates them into
-    place. Appending needs an uncompressed tar, hence the zstd
+    artifacts: baked OUT_DIR paths), re-execute the build-script driver
+    (baked absolute path), and read prepared dependency sources
+    (third-party/src: read relative to the checkout). None survives to
+    run runners, so the build appends whole trees plus the drivers here
+    (future subdirectories and sources ride automatically). Everything
+    stays under target/ (nextest refuses other roots): prepared sources
+    ride as target/prepared-sources and the run shard relocates them
+    into place. Appending needs an uncompressed tar, hence the zstd
     round-trip through a temp file.
     """
     for helper in ("tar", "zstd"):
@@ -454,6 +455,13 @@ def supplement_archive(archive):
     if not out_dirs:
         raise NextestPartitionError(
             "no build output dirs under target/debug/build to supplement")
+    build_dir = ROOT / "target" / "debug" / "build"
+    drivers = sorted(build_dir.glob("p11scope-*/build-script-build"))
+    drivers += sorted(build_dir.glob("p11scope-*/build_script_build"))
+    drivers = [path for path in drivers if path.is_file()]
+    if not drivers:
+        raise NextestPartitionError(
+            "no p11scope build-script driver to supplement")
     sources = ROOT / "third-party" / "src"
     if not sources.is_dir():
         raise NextestPartitionError(f"prepared sources missing: {sources}")
@@ -469,6 +477,7 @@ def supplement_archive(archive):
         if step.returncode != 0:
             raise NextestPartitionError(f"cannot decompress {archive} with zstd")
         members = [str(path.relative_to(ROOT)) for path in out_dirs]
+        members += [str(path.relative_to(ROOT)) for path in drivers]
         # Nested cargo target trees (build scratch) carry hardlinks and
         # other entries nextest's reader refuses; tests read only the
         # plain files beside them. Exclude by the CACHEDIR.TAG marker,
@@ -495,7 +504,8 @@ def supplement_archive(archive):
     finally:
         shutil.rmtree(tmpdir, ignore_errors=True)
     print(f"ci-nextest-partition: supplemented {archive} with "
-          f"{len(out_dirs)} build output dirs and prepared sources", flush=True)
+          f"{len(out_dirs)} build output dirs, {len(drivers)} drivers "
+          f"and prepared sources", flush=True)
 
 
 def run_archive(archive):

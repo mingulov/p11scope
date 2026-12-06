@@ -10876,9 +10876,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         end: Some("## Known limitations in 0.7.2"),
         shape_is_table: false,
         index: 4,
-        parts: &[
-            "Since: v0.7.1 behaves the same. Planned fix: 0.8.x.",
-        ],
+        parts: &["Since: v0.7.1 behaves the same. Planned fix: 0.8.x."],
         evidence: "KI-49 discovery truncated under load",
     },
     // CHANGELOG.md:11-11 [head]

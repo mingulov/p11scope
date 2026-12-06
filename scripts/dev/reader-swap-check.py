@@ -20,9 +20,10 @@ Three modes:
     even in an otherwise unchanged file), in every covered
     language (Rust, Python, shell, workflow `run:` bodies).
     Ordered and chunk verbs pair exactly like the originals of
-    their family; structural per-item readers suspend exact
-    counts for their target with a visible note; explicit-root
-    `_at` calls are fixture-scoped and ignored;
+    their family; each structural per-item reader covers at most
+    one swap row, with a visible note; explicit-root `_at` calls
+    are fixture-scoped and ignored. A head scan reports every
+    leftover direct legacy read of a swap target beside claiming;
   - every helper call on every tracked text path must resolve to
     an in-scope target: a swap row, a global swap target, or a
     will-split file from `scripts/dev/split-targets.txt` (row-less
@@ -610,7 +611,7 @@ def _blank_comments(content: str) -> str:
     return "".join(out)
 
 
-def _scan_rust_file(content: str) -> list:
+def _scan_rust_file(content: str, verbs=("read", "read_to_string", "open", "join", "from", "new", "push")) -> list:
     """Rows for one Rust file: (line, form, target). Multi-line aware.
 
     All patterns run on comment-blanked code (comments can quote fake
@@ -620,7 +621,9 @@ def _scan_rust_file(content: str) -> list:
     - `include_str!("...rs")` incl. whitespace/newlines inside parens; a
       bare `include_str!` without a string literal yields target `""`
       (unparseable marker, fail closed via equality).
-    - read-verb calls with `.rs` literals (multi-line aware).
+    - read-verb calls with `.rs` literals (multi-line aware); `verbs`
+      selects them (the default covers path builders for two-step
+      reads, the legacy head scan passes direct read verbs only).
     - string literals containing `mod tests` (regular + raw, incl.
       multi-line raws reported at literal start).
     - cut-verb calls with item-start literals (multi-line aware).
@@ -659,7 +662,7 @@ def _scan_rust_file(content: str) -> list:
             rows.append((line, "include_str_rs", target))
     # Read verbs (plus path builders for two-step reads) with source
     # `.rs` literals (multi-line aware). Bare fixture names never match.
-    for verb in ("read", "read_to_string", "open", "join", "from", "new", "push"):
+    for verb in verbs:
         for match in re.finditer(rf"(?<![\w#]){verb}\s*\(\s*\"([^\"]*\.rs)\"", code):
             target = match.group(1)
             if target == "build.rs" or target.startswith(
@@ -682,7 +685,7 @@ def _scan_rust_file(content: str) -> list:
     return rows
 
 
-def _scan_python_file(content: str) -> list:
+def _scan_python_file(content: str, read_verbs=None) -> list:
     """Rows for one Python/shell file (non-Rust readers).
 
     `ROOT / "a" / "b.rs"` chains (single-line; multi-line chains record
@@ -690,15 +693,18 @@ def _scan_python_file(content: str) -> list:
     quoted `mod tests` markers, and unquoted shell `grep`/`cat` paths.
     Line-based by design; multi-line chains keep their historical
     last-part targets so equality stays byte-stable with the review.
+    `read_verbs` selects the beside-verb gate (the default covers path
+    constructions; the legacy head scan passes direct read verbs only).
     """
     rows: list = []
     chain_re = re.compile(
         r"(?:ROOT|root)\s*/\s*((?:\"[^\"]+\"|'[^']+')(?:\s*/\s*(?:\"[^\"]+\"|'[^']+'))*)"
     )
-    read_verbs = (
-        "read(", "read_to_string", "read_text", "read_bytes", "open(",
-        "Path(", "ROOT /", "root /", ".join(", "read_dir",
-    )
+    if read_verbs is None:
+        read_verbs = (
+            "read(", "read_to_string", "read_text", "read_bytes", "open(",
+            "Path(", "ROOT /", "root /", ".join(", "read_dir",
+        )
     for number, line in enumerate(content.split("\n"), start=1):
         if "include_str" in line and (".rs\"" in line or ".rs'" in line):
             for match in re.finditer(r'include_str!\s*\(\s*"([^"]+)"', line):
@@ -750,7 +756,7 @@ def _raw_string_bodies(content: str) -> list:
     return bodies
 
 
-def _scan_rust_guarded(content: str) -> list:
+def _scan_rust_guarded(content: str, verbs=("read", "read_to_string", "open", "join", "from", "new", "push")) -> list:
     """`_scan_rust_file`, total over non-Rust text.
 
     The scanner is regexes over comment-blanked text, not a parser:
@@ -762,10 +768,10 @@ def _scan_rust_guarded(content: str) -> list:
     failure; any other malformed reader scans partial hits (never a
     quiet empty: the inventory strict-equality check cross-validates
     every scan against the `syn`-generated list, and `_extract_calls`
-    runs on raw text).
+    runs on raw text). `verbs` passes through to `_scan_rust_file`.
     """
     try:
-        return _scan_rust_file(content)
+        return _scan_rust_file(content, verbs)
     except AssertionError:
         probed = _strip_fences(content)
         if (
@@ -777,20 +783,24 @@ def _scan_rust_guarded(content: str) -> list:
         return []
 
 
-def _scan_embedded(body: str) -> list:
-    """Rows for one embedded body, scanned as its own language(s)."""
+def _scan_embedded(body: str, rs_verbs=("read", "read_to_string", "open", "join", "from", "new", "push"), py_verbs=None) -> list:
+    """Rows for one embedded body, scanned as its own language(s).
+
+    `rs_verbs`/`py_verbs` pass through to the language scanners (the
+    legacy head scan narrows both to direct read verbs).
+    """
     rows = []
     for lang in sorted(_classify_langs(body)):
         if lang == "rs":
-            rows.extend(_scan_rust_guarded(body))
+            rows.extend(_scan_rust_guarded(body, rs_verbs))
         elif lang == "py":
-            rows.extend(_scan_python_file(body))
+            rows.extend(_scan_python_file(body, py_verbs))
         elif lang == "sh":
             rows.extend(
                 (line, "rs_literal", target)
                 for line, _form, target in _scan_shell_file(body)
             )
-            rows.extend(_scan_python_file(body))
+            rows.extend(_scan_python_file(body, py_verbs))
     return rows
 
 
@@ -870,22 +880,30 @@ _HELPER_CALL_RE = re.compile(
 )
 
 # Verb families: ordered/chunk verbs are 1:1 substitutions of the
-# originals (exact pairing); structural verbs (per-item readers)
-# suspend exact counts per target with a visible note. Explicit-root
-# `_at` verbs, `join_chunk_texts`, `validate_child_graph*` and
-# `declaration_order_files_at` never match (fixture-scoped or not
-# text readers): `_at` calls end in `_at(` so no alternative above
-# can end before them, pinned by `test_at_calls_are_invisible`.
+# originals (exact pairing); each structural verb call (per-item
+# readers) covers at most one swap row, with a visible note.
+# Explicit-root `_at` verbs, `join_chunk_texts`,
+# `validate_child_graph*` and `declaration_order_files_at` never
+# match (fixture-scoped or not text readers): `_at` calls end in
+# `_at(` so no alternative above can end before them, pinned by
+# `test_at_calls_are_invisible`.
 _READ_VERBS = frozenset({"read", "read_ordered", "read_chunks"})
 _PRODUCTION_VERBS = frozenset({"production", "production_ordered", "production_chunks"})
 _STRUCTURAL_READ_VERBS = frozenset({"item_inner", "items_in", "items", "item_index", "item_sig"})
 _STRUCTURAL_PRODUCTION_VERBS = frozenset({"production_items_in", "production_items"})
 
+# Direct read verbs for the legacy head scan: only these count as a
+# leftover unswapped read. Path builders (`join`, `Path(`, `ROOT /`
+# and the like) and fixture writes never count, even beside a swap
+# target literal. Shell keeps `grep`/`cat` (both read content).
+_LEGACY_RS_VERBS = ("read", "read_to_string", "open")
+_LEGACY_PY_VERBS = ("read(", "read_text", "read_bytes", "open(")
+
 
 def _canon_fam(verb: str):
     """`(family, structural)` for a helper verb: `read`,
     `production` or `item_body`, with structural per-item readers
-    flagged for count suspension."""
+    flagged for per-call-site cover."""
     if verb in _READ_VERBS:
         return ("read", False)
     if verb in _PRODUCTION_VERBS:
@@ -962,6 +980,87 @@ def _extract_calls(content: str) -> list:
             continue
         head = rest.strip().split("\n")[0][:40]
         out.append((lineno, family, "other", head, match.end()))
+    return out
+
+
+def _blank_helper_calls(content: str) -> str:
+    """`content` with helper calls blanked (offsets preserved).
+
+    Blanks each `_HELPER_CALL_RE` match through its first string
+    literal (when present), so the legacy head scan never mistakes a
+    swapped helper call (notably `split_sources::read(`) for a legacy
+    direct read. Same match and literal grammar as `_extract_calls`.
+    """
+    chars = list(content)
+    for match in _HELPER_CALL_RE.finditer(content):
+        rest = content[match.end():]
+        lit = re.match(r"\s*\"((?:[^\"\n\\]|\\.)*)\"", rest) or re.match(
+            r"\s*'((?:[^'\n\\]|\\.)*)'", rest
+        )
+        end = match.end() + (lit.end() if lit else 0)
+        for j in range(match.start(), end):
+            if chars[j] != "\n":
+                chars[j] = " "
+    return "".join(chars)
+
+
+def _scan_head_legacy(path: str, content: str, swap_targets: set, stay_targets: set) -> list:
+    """Direct legacy reads in head `content`: `[(line, form, raw, norm)]`.
+
+    Mirrors the per-file half of `collect_inventory` (language
+    classification, embedded drivers, workflow `run:` bodies) over
+    helper-blanked text with the direct read verbs only
+    (`_LEGACY_RS_VERBS`/`_LEGACY_PY_VERBS`, shell `grep`/`cat`), so a
+    leftover `read`/`include_str!` beside a swapped helper still
+    counts. Only hits on global swap targets count, minus this file's
+    stay targets (swap and stay never share a target: `cmd_check`
+    fails loud on a collision). One entry per call site: scanners
+    merge by key keeping the highest per-scanner multiplicity, so two
+    identical reads on one line count twice while one read seen by
+    two language scanners counts once.
+    """
+    found: list = []
+    langs = _classify_langs(content)
+    blanked = _blank_helper_calls(content)
+    if "rs" in langs:
+        for line, form, raw in _scan_rust_guarded(blanked, _LEGACY_RS_VERBS):
+            found.append(("rs", line, form, raw))
+        for start, body in _raw_string_bodies(content):
+            for line, form, raw in _scan_embedded(
+                _blank_helper_calls(body), _LEGACY_RS_VERBS, _LEGACY_PY_VERBS
+            ):
+                found.append(("emb", start + line - 1, form, raw))
+    if "py" in langs:
+        for line, form, raw in _scan_python_file(blanked, _LEGACY_PY_VERBS):
+            found.append(("py", line, form, raw))
+    if "sh" in langs:
+        for line, form, raw in _scan_shell_file(blanked):
+            found.append(("sh", line, "rs_literal", raw))
+        for line, form, raw in _scan_python_file(blanked, _LEGACY_PY_VERBS):
+            found.append(("shpy", line, form, raw))
+    for start, body in _run_block_bodies(content):
+        blocked = _blank_helper_calls(body)
+        for line, form, raw in _scan_shell_file(blocked):
+            found.append(("run", start + line - 1, "rs_literal", raw))
+        for line, form, raw in _scan_python_file(blocked, _LEGACY_PY_VERBS):
+            found.append(("runpy", start + line - 1, form, raw))
+    per_scanner: dict = {}
+    for scanner, line, form, raw in found:
+        if form not in ("rs_literal", "include_str_rs") or not raw:
+            continue
+        norm = _normalize_target(path, raw, form)
+        if norm not in swap_targets or norm in stay_targets:
+            continue
+        key = (line, form, raw, norm)
+        bucket = per_scanner.setdefault(scanner, {})
+        bucket[key] = bucket.get(key, 0) + 1
+    merged: dict = {}
+    for bucket in per_scanner.values():
+        for key, count in bucket.items():
+            merged[key] = max(merged.get(key, 0), count)
+    out: list = []
+    for key in sorted(merged):
+        out.extend([key] * merged[key])
     return out
 
 
@@ -1324,16 +1423,20 @@ def _resolve_callers(content: str, func: str, lang: str) -> tuple:
     return resolved, problems
 
 
-def _match_production_calls(calls: list, rows: list, path: str, structural: set) -> tuple:
+def _match_production_calls(calls: list, rows: list, path: str, structural: dict) -> tuple:
     """Consume mod+read row pairs for direct production-family calls.
 
     Returns `(violations, claimed_row_ids, claimed_call_lines)`:
-    each call claims one `mod_tests_cut` row plus one same-target
-    read-family row (direct rows first, else a shared definition row
-    satisfied existentially by the call itself). Files without mod
-    rows pair each call with one same-target read row, exact per
-    target. Targets in `structural` suspend count pairing (a
-    structural per-item reader covers them; the caller notes it).
+    each original call claims one `mod_tests_cut` row plus one
+    same-target read-family row (direct rows first, else a shared
+    definition row satisfied existentially by the call itself);
+    originals pair before structural calls, so a structural call
+    never steals a pair an original needs. Files without mod rows
+    pair each original call with one same-target read row, exact per
+    target. `structural` maps each target to its structural
+    production call count; each such call covers at most one unit
+    (one mod/read pair, or one read row without mods) and surplus
+    structural calls are allowed extras (the caller notes them).
     Callers with no pair, and rows left over afterwards, are reported
     by the caller.
     """
@@ -1345,18 +1448,18 @@ def _match_production_calls(calls: list, rows: list, path: str, structural: set)
         if r[1] in ("rs_literal", "include_str_rs"):
             bucket = defs if r[4] is not None else directs
             bucket.setdefault(r[3], []).append(i)
-    # Structural production readers cover their targets' rows (and
-    # the file's mod rows, which mark production-style reads)
-    # whether or not an original call shares the target.
-    for target in sorted(structural):
-        claimed_rows.update(directs.get(target, []))
-        claimed_rows.update(defs.get(target, []))
-        claimed_rows.update(mods)
+
+    def _free_read(target):
+        cands = [i for i in directs.get(target, []) if i not in claimed_rows]
+        if not cands:
+            cands = [i for i in defs.get(target, []) if i not in claimed_rows]
+        return cands[0] if cands else None
+
     if not mods:
         # Only new-verb calls arrive here (originals without mods
-        # are row-less-allowed by the caller): each call suspends
-        # exact counts for its target, noted by the caller. Calls
-        # with no rows stay unclaimed for the leftover check.
+        # are row-less-allowed by the caller): each call covers its
+        # target's rows, noted by the caller. Calls with no rows stay
+        # unclaimed for the leftover check.
         by_target: dict = {}
         for lineno, target in calls:
             by_target.setdefault(target, []).append(lineno)
@@ -1366,22 +1469,34 @@ def _match_production_calls(calls: list, rows: list, path: str, structural: set)
                 continue
             claimed_rows.update(idxs)
             claimed_calls.update(lns)
+        for target, count in sorted(structural.items()):
+            for _ in range(count):
+                cand = _free_read(target)
+                if cand is None:
+                    break
+                claimed_rows.add(cand)
         return violations, claimed_rows, claimed_calls
     for lineno, target in calls:
         if lineno in claimed_calls:
             continue
         free_mods = [i for i in mods if i not in claimed_rows]
-        cands = [i for i in directs.get(target, []) if i not in claimed_rows]
-        if not cands:
-            cands = [i for i in defs.get(target, []) if i not in claimed_rows]
-        if not free_mods or not cands:
+        cand = _free_read(target)
+        if not free_mods or cand is None:
             violations.append(
                 f"{path}:{lineno}: production({target}) without a paired mod/read swap row"
             )
             continue
         claimed_rows.add(free_mods[0])
-        claimed_rows.add(cands[0])
+        claimed_rows.add(cand)
         claimed_calls.add(lineno)
+    for target, count in sorted(structural.items()):
+        for _ in range(count):
+            free_mods = [i for i in mods if i not in claimed_rows]
+            cand = _free_read(target)
+            if not free_mods or cand is None:
+                break
+            claimed_rows.add(free_mods[0])
+            claimed_rows.add(cand)
     return violations, claimed_rows, claimed_calls
 
 
@@ -1427,20 +1542,24 @@ def _match_item_calls(calls: list, rows: list, path: str) -> tuple:
     return violations, claimed_rows, claimed_calls
 
 
-def _match_read_calls(calls: list, rows: list, path: str, linked: dict, claimed: set, structural: set, units: dict) -> tuple:
+def _match_read_calls(calls: list, rows: list, path: str, linked: dict, claimed: set, structural: dict, units: dict, hits: dict) -> tuple:
     """Consume read-family rows for direct `read(T)` calls.
 
     Exact multiset per target, except targets with a shared-definition
-    row, which are satisfied existentially (a literal read or a
-    linked indirect use). `linked` maps targets to resolved indirect
-    variable sets; `claimed` holds row ids already consumed by
-    production pairing. Targets in `structural` suspend count pairing
-    (a structural per-item reader covers them; the caller notes it).
-    A shortfall rescued by shared-binding uses (`units` maps call
-    lines to satisfaction units) claims all rows and is reported in
-    `shared` for the caller's note. A target mixing definition and
-    direct rows is ambiguous and red. Leftover rows and calls are
-    reported by the caller.
+    row, which are satisfied existentially (a literal read, a
+    structural read, or a linked indirect use). `linked` maps targets
+    to resolved indirect variable sets; `claimed` holds row ids
+    already consumed by production pairing. `structural` maps each
+    target to its structural read call count; each such call covers
+    at most one row and surplus structural calls are allowed extras
+    (the caller notes them). A shortfall rescued by shared-binding
+    uses (`units` maps call lines to satisfaction units) claims all
+    rows and is reported in `shared` for the caller's note. `hits`
+    maps each target to its legacy direct read count: a shortfall
+    the hits evidence is not a count mismatch (each hit violates
+    separately). A target mixing definition and direct rows is
+    ambiguous and red. Leftover rows and calls are reported by the
+    caller.
     """
     violations, claimed_rows, claimed_calls, shared = [], set(), set(), []
     by_target: dict = {}
@@ -1449,10 +1568,7 @@ def _match_read_calls(calls: list, rows: list, path: str, linked: dict, claimed:
             by_target.setdefault(r[3], []).append(i)
     for target, idxs in sorted(by_target.items()):
         have = [ln for ln, tgt in calls if tgt == target and ln not in claimed_calls]
-        if target in structural:
-            claimed_rows.update(idxs)
-            claimed_calls.update(have)
-            continue
+        count = structural.get(target, 0)
         defs = [i for i in idxs if rows[i][4] is not None]
         directs = [i for i in idxs if rows[i][4] is None]
         if defs and directs:
@@ -1461,8 +1577,10 @@ def _match_read_calls(calls: list, rows: list, path: str, linked: dict, claimed:
             )
             continue
         if defs:
-            ok = bool(have) or any(
-                rows[i][4] in linked.get(target, set()) for i in defs
+            ok = (
+                bool(have)
+                or count > 0
+                or any(rows[i][4] in linked.get(target, set()) for i in defs)
             )
             if not ok:
                 violations.append(
@@ -1472,22 +1590,39 @@ def _match_read_calls(calls: list, rows: list, path: str, linked: dict, claimed:
             claimed_rows.update(idxs)
             claimed_calls.update(have)
             continue
-        if len(have) != len(directs):
-            total = sum(units.get(ln, 1) for ln in have)
-            if len(have) < len(directs) and total >= len(directs):
-                shared.append((target, total, len(directs)))
-                claimed_rows.update(directs)
-                claimed_calls.update(have)
-                continue
+        short = len(directs) - len(have)
+        filled = 0
+        if short < 0:
             violations.append(
                 f"{path}: {len(have)} read({target}) call(s) for {len(directs)} swap row(s)"
             )
-        claimed_rows.update(directs[: len(have)])
+        elif short > 0:
+            filled = min(count, short)
+            total = sum(units.get(ln, 1) for ln in have) + count
+            if count >= short:
+                filled = short
+            elif total >= len(directs):
+                shared.append((target, total, len(directs)))
+                filled = short
+            elif short - filled - hits.get(target, 0) > 0:
+                if count:
+                    violations.append(
+                        f"{path}: {len(have)} read({target}) call(s) "
+                        f"+ {count} structural for {len(directs)} swap row(s)"
+                    )
+                else:
+                    violations.append(
+                        f"{path}: {len(have)} read({target}) call(s) "
+                        f"for {len(directs)} swap row(s)"
+                    )
+            # Else the legacy reads evidence the rest of the shortfall;
+            # each hit violates separately, so no count mismatch here.
+        claimed_rows.update(directs[: len(have) + filled])
         claimed_calls.update(have[: len(directs)])
     return violations, claimed_rows, claimed_calls, shared
 
 
-def _validate_file_calls(path, content, rows, stay_targets, swap_targets, split_targets):
+def _validate_file_calls(path, content, rows, stay_targets, swap_targets, split_targets, pending=None):
     """Match one head file's helper calls against its swap rows.
 
     `rows` are `(line, form, raw_target, norm_target, def_var)` swap
@@ -1495,24 +1630,32 @@ def _validate_file_calls(path, content, rows, stay_targets, swap_targets, split_
     `stay_targets` are normalized stay read-family targets in `path`;
     `swap_targets` are normalized swap read-family targets globally;
     `split_targets` are will-split files allowed row-less (variable-
-    path readers invisible to the inventory patterns). Ordered and
+    path readers invisible to the inventory patterns). `pending` maps
+    normalized targets to their pending read-row count in `path`:
+    pending readers stay raw until regen promotes them, so the head
+    scan tolerates exactly that many legacy reads per target (a
+    `cmd_pending` concern, never a swap violation, and never
+    consuming a swap row). Ordered and
     chunk verbs pair exactly like the originals of their family. A
     direct call for a split target is scope-checked only when the
     file has no swap row of the family it would pair with (read rows
     for `read`, any mod rows plus same-target read rows for
     `production`, any item rows for `item_body`) and no stay read
     row for its target; otherwise it pair-matches as usual.
-    Structural per-item readers suspend exact counts for their
-    target (noted, never silent) and fail closed out of scope. In
-    shell, a direct call inside an invoked wrapper function is the
-    shared binding (scope-checked, never multiset-counted) and each
-    invocation is a use; indirect shell calls fail loud as
-    unresolvable. Returns `(violations, direct_count,
-    indirect_count, allowed, suspended, shared)`, where `allowed`
-    holds the row-less calls for the summary note, `suspended` maps
-    each structurally covered target to its family, and `shared`
-    holds `(target, units, rows)` for shortfalls rescued by shared
-    bindings.
+    Structural per-item readers cover at most one swap row per call
+    site (noted, never silent) and fail closed out of scope. A head
+    scan for direct legacy reads of swap targets runs beside row
+    claiming: every leftover `read`/`include_str!` is one violation,
+    consuming one unclaimed same-target row so it never double-counts
+    with the row pairing. In shell, a direct call inside an invoked
+    wrapper function is the shared binding (scope-checked, never
+    multiset-counted) and each invocation is a use; indirect shell
+    calls fail loud as unresolvable. Returns `(violations,
+    direct_count, indirect_count, allowed, structural, shared)`,
+    where `allowed` holds the row-less calls for the summary note,
+    `structural` maps each structurally covered target to its
+    per-family call counts, and `shared` holds `(target, units,
+    rows)` for shortfalls rescued by shared bindings.
     """
     violations = []
     lang = _detect_lang(content)
@@ -1609,9 +1752,9 @@ def _validate_file_calls(path, content, rows, stay_targets, swap_targets, split_
             allowed.append((lineno, verb, norm))
         else:
             directs.append((lineno, fam, val, end))
-    # Structural per-item readers suspend exact counts for their
-    # target (noted, never silent); out-of-scope ones fail closed.
-    suspended: dict = {}
+    # Structural per-item readers cover at most one swap row per
+    # call site (noted, never silent); out-of-scope ones fail closed.
+    structural: dict = {}
     for lineno, verb, fam, norm in structural_calls:
         if norm in stay_targets or (
             norm not in row_targets
@@ -1620,9 +1763,28 @@ def _validate_file_calls(path, content, rows, stay_targets, swap_targets, split_
         ):
             violations.append(f"{path}:{lineno}: {verb}({norm}) matches no swap row")
             continue
-        suspended.setdefault(norm, fam)
+        fams = structural.setdefault(norm, {})
+        fams[fam] = fams.get(fam, 0) + 1
         if norm not in row_targets:
             allowed.append((lineno, verb, norm))
+    # Legacy direct reads of swap targets, beside row claiming: each
+    # is one violation (reported after pairing, consuming one
+    # unclaimed same-target row); counts feed the read matcher so an
+    # evidenced shortfall is not also a count mismatch. Pending
+    # readers are tolerated up to their row count (never violating,
+    # never consuming a swap row).
+    pending_left = dict(pending or {})
+    legacy = []
+    for lineno, form, raw, norm in _scan_head_legacy(
+        path, content, swap_targets, stay_targets
+    ):
+        if pending_left.get(norm, 0) > 0:
+            pending_left[norm] -= 1
+            continue
+        legacy.append((lineno, form, raw, norm))
+    hit_counts: dict = {}
+    for _lineno, _form, _raw, norm in legacy:
+        hit_counts[norm] = hit_counts.get(norm, 0) + 1
     # Indirect scope first (its resolutions feed var-def linkage).
     linked: dict = {}
     for lineno, family, head, _ in indirects:
@@ -1657,9 +1819,15 @@ def _validate_file_calls(path, content, rows, stay_targets, swap_targets, split_
             if var is not None:
                 linked.setdefault(norm, set()).add(var)
     # Direct consumption: production pairs, item pairs, read multiset.
-    structural_read = {norm for norm, fam in suspended.items() if fam == "read"}
+    structural_read = {
+        norm: fams.get("read", 0)
+        for norm, fams in structural.items()
+        if fams.get("read", 0)
+    }
     structural_production = {
-        norm for norm, fam in suspended.items() if fam == "production"
+        norm: fams.get("production", 0)
+        for norm, fams in structural.items()
+        if fams.get("production", 0)
     }
     productions = [
         (ln, _normalize_target(path, val))
@@ -1693,7 +1861,7 @@ def _validate_file_calls(path, content, rows, stay_targets, swap_targets, split_
         if fam == "read"
     }
     v, claimed_rows_r, claimed_calls_r, shared = _match_read_calls(
-        reads, rows, path, linked, claimed_rows, structural_read, units
+        reads, rows, path, linked, claimed_rows, structural_read, units, hit_counts
     )
     violations.extend(v)
     claimed_rows |= claimed_rows_r
@@ -1705,6 +1873,19 @@ def _validate_file_calls(path, content, rows, stay_targets, swap_targets, split_
             violations.append(
                 f"{path}:{lineno}: {fam}({norm}) matches no swap row"
             )
+    # Legacy direct reads are unswapped readers, one violation
+    # each; each consumes one unclaimed same-target read row so the
+    # row pairing never double-counts it.
+    for lineno, form, raw, norm in legacy:
+        for idx, row in enumerate(rows):
+            if (
+                idx not in claimed_rows
+                and row[1] in ("rs_literal", "include_str_rs")
+                and row[3] == norm
+            ):
+                claimed_rows.add(idx)
+                break
+        violations.append(f"{path}:{lineno}: unswapped legacy read ({form} {raw!r})")
     # Leftover rows are unswapped readers.
     for idx, row in enumerate(rows):
         if idx not in claimed_rows:
@@ -1717,7 +1898,7 @@ def _validate_file_calls(path, content, rows, stay_targets, swap_targets, split_
         + len(use_allowed)
         + (bound_calls if lang == "sh" else 0)
     )
-    return violations, direct_count, len(indirects), allowed, suspended, shared
+    return violations, direct_count, len(indirects), allowed, structural, shared
 
 
 def cmd_check(args) -> int:
@@ -1777,15 +1958,34 @@ def cmd_check(args) -> int:
     for (path, _lineno, form, target, decision, _reason) in inventory:
         if decision == "stay" and form in ("rs_literal", "include_str_rs") and target:
             stay_targets.setdefault(path, set()).add(_normalize_target(path, target, form))
+    pending_counts: dict = {}
+    for (path, _lineno, form, target, decision, _reason) in inventory:
+        if decision == "pending" and form in ("rs_literal", "include_str_rs") and target:
+            norm = _normalize_target(path, target, form)
+            counts = pending_counts.setdefault(path, {})
+            counts[norm] = counts.get(norm, 0) + 1
     swap_targets = set()
     for rows in swap_by_file.values():
         for (_lineno, form, _raw, norm, _defvar) in rows:
             if form in ("rs_literal", "include_str_rs") and norm:
                 swap_targets.add(norm)
+    # A target with both swap and stay rows in one file would let a
+    # stay exemption mask a swap row: fail loudly instead of pairing
+    # under ambiguity.
+    for path in sorted(set(swap_by_file) | set(stay_targets)):
+        norms = {
+            norm
+            for (_lineno, form, _raw, norm, _defvar) in swap_by_file.get(path, [])
+            if form in ("rs_literal", "include_str_rs") and norm
+        }
+        for norm in sorted(norms & stay_targets.get(path, set())):
+            fail(f"{path}: {norm} has both swap and stay rows")
+    if failures:
+        return 1
     split_targets = load_split_targets()
     directs_total, indirects_total = 0, 0
     allowed_all = []
-    suspended_all: dict = {}
+    structural_all: dict = {}
     shared_all = []
     for path in sorted(set(swap_by_file) | modified):
         if path in new:
@@ -1797,17 +1997,17 @@ def cmd_check(args) -> int:
                 fail(f"{path}:{row[0]}: swap row file missing at head")
             continue
         rows = swap_by_file.get(path, [])
-        violations, directs, indirects, allowed, suspended, shared = _validate_file_calls(
+        violations, directs, indirects, allowed, structural, shared = _validate_file_calls(
             path, content, rows, stay_targets.get(path, set()), swap_targets,
-            split_targets,
+            split_targets, pending_counts.get(path, {}),
         )
         for violation in violations:
             fail(violation)
         directs_total += directs
         indirects_total += indirects
         allowed_all.extend((path, ln, fam, norm) for (ln, fam, norm) in allowed)
-        for norm, fam in suspended.items():
-            suspended_all.setdefault(norm, set()).add(fam)
+        for norm, fams in structural.items():
+            structural_all.setdefault(norm, set()).update(fams)
         shared_all.extend((path, target, total, want) for (target, total, want) in shared)
     novel_with_calls = []
     for path in sorted(new):
@@ -1832,12 +2032,12 @@ def cmd_check(args) -> int:
                 ", ".join(sorted({norm for (_, _, _, norm) in allowed_all})),
             )
         )
-    if suspended_all:
+    if structural_all:
         print(
-            "check: note: structural coverage suspends exact counts for: {}".format(
+            "check: note: structural coverage (exact per call site) for: {}".format(
                 ", ".join(
                     f"{norm} ({'/'.join(sorted(fams))})"
-                    for norm, fams in sorted(suspended_all.items())
+                    for norm, fams in sorted(structural_all.items())
                 ),
             )
         )
@@ -1927,7 +2127,7 @@ def _pending_unclaimed(path, contents, rows, root):
     satisfaction, not exactness."""
     productions, item_calls, reads = [], [], []
     linked: dict = {}
-    structural_read, structural_production = set(), set()
+    structural_read, structural_production = {}, {}
     units: dict = {}
     offset = 0
     for name, content in contents.items():
@@ -1966,9 +2166,11 @@ def _pending_unclaimed(path, contents, rows, root):
                 fam, structural = _canon_fam(verb)
                 if structural:
                     if fam == "read":
-                        structural_read.add(root)
+                        structural_read[root] = structural_read.get(root, 0) + 1
                     else:
-                        structural_production.add(root)
+                        structural_production[root] = (
+                            structural_production.get(root, 0) + 1
+                        )
                     continue
                 if fam == "read":
                     reads.append((lineno, root))
@@ -1994,7 +2196,7 @@ def _pending_unclaimed(path, contents, rows, root):
     _v, claimed_i, _c = _match_item_calls(item_calls, rows, path)
     claimed |= claimed_i
     _v, claimed_r, _c, _s = _match_read_calls(
-        reads, rows, path, linked, claimed, structural_read, units
+        reads, rows, path, linked, claimed, structural_read, units, {}
     )
     claimed |= claimed_r
     unclaimed = []

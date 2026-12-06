@@ -10611,7 +10611,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         shape_is_table: false,
         index: 1,
         parts: &[
-            "- `inventory --system --key-operations` without `--module` starts per-key tracking on a busy machine. v0.7.2 waited until the provider set looked the same for 8 scans, but it compared positions in each scan's own list, and those shift whenever other libraries are listed first, so the set often never looked stable and tracking often did not start in a short run. The check now compares each provider's file and content digest and counts per provider: one provider that stayed for 8 scans starts tracking while unrelated providers come and go, and tracking covers only the providers that stayed, so a short-lived provider copy deleted moments later no longer refuses the start. (When no provider stays for 8 scans, tracking starts over every provider after 40 scans; a copy deleted in that moment can still refuse that attempt, and the next scan retries.) While it waits, stderr shows `key tracking: waiting for stable scans N/8 (providers changing: +A -D)` (through the dashboard when it is open); a run where tracking never starts ends with the reason and what to try.",
+            "- `inventory --system --key-operations` without `--module` starts per-key tracking on a busy machine. v0.7.2 waited until the provider set looked the same for 8 scans, but it compared positions in each scan's own list, and those shift whenever other libraries are listed first, so the set often never looked stable and tracking often did not start in a short run. The check now compares each provider's file and content digest and counts per provider: one provider that stayed for 8 scans starts tracking while unrelated providers come and go, and tracking covers only the providers that stayed, so a short-lived provider copy deleted moments later no longer refuses the start. (When no provider stays for 8 scans, tracking starts over every provider after 40 scans; a copy deleted in that moment can still refuse that attempt, and the next scan retries.) While it waits, `key tracking: waiting for stable scans N/8 (providers changing: +A -D)` goes to stderr, or the dashboard when it is open; a run where tracking never starts ends with the reason and what to try.",
         ],
         evidence: "0.7.3 per-provider seal and refusal causes",
     },
@@ -10639,7 +10639,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         shape_is_table: false,
         index: 3,
         parts: &[
-            "- A refused key-tracking start names its cause: the reason names the exact site (for example `instance_tracking_unavailable:kernel_config_unreadable` with the next step), and stderr prints the refusal's own detail, each distinct refusal once per run (through the dashboard when it is open). A provider file that changed before or while attaching no longer carries the misleading \"cannot load or attach BPF programs at all\" hint.",
+            "- A refused key-tracking start names its cause: the reason names the exact site (for example `instance_tracking_unavailable:kernel_config_unreadable` with the next step), and the refusal's own detail goes to stderr, or the dashboard when it is open, each distinct refusal once per run. A provider file that changed before or while attaching no longer carries the misleading \"cannot load or attach BPF programs at all\" hint.",
         ],
         evidence: "0.7.3 per-provider seal and refusal causes",
     },

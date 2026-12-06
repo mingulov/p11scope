@@ -23,9 +23,9 @@ versioned separately and are opaque, exact dispatch keys.
   (When no provider stays for 8 scans, tracking starts over every
   provider after 40 scans; a copy deleted in that moment can still
   refuse that attempt, and the next scan retries.) While it waits,
-  stderr shows `key tracking: waiting for stable scans N/8 (providers
-  changing: +A -D)` (through the dashboard when it is open); a run where
-  tracking never starts ends with the reason and what to try.
+  `key tracking: waiting for stable scans N/8 (providers changing:
+  +A -D)` goes to stderr, or the dashboard when it is open; a run
+  where tracking never starts ends with the reason and what to try.
 - The container image (`docker run --pid=host ...`) reads the host's
   kernel build config through `/proc/1/root`, so key tracking starts
   without `-v /boot:/boot:ro`. Before, it refused with a bare
@@ -33,10 +33,10 @@ versioned separately and are opaque, exact dispatch keys.
 - A refused key-tracking start names its cause: the reason names the
   exact site (for example
   `instance_tracking_unavailable:kernel_config_unreadable` with the
-  next step), and stderr prints the refusal's own detail, each
-  distinct refusal once per run (through the dashboard when it is
-  open). A provider file that changed before or while attaching no
-  longer carries the misleading "cannot load or attach BPF programs at
+  next step), and the refusal's own detail goes to stderr, or the
+  dashboard when it is open, each distinct refusal once per run. A
+  provider file that changed before or while attaching no longer
+  carries the misleading "cannot load or attach BPF programs at
   all" hint.
 
 ### Known limitations

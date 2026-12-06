@@ -111,6 +111,18 @@
    "file": "CHANGELOG.md",
    "line": 13,
    "triggers": [
+    "run"
+   ],
+   "sentence": "(When no provider stays for 8 scans, tracking starts over every provider after 40 scans; a copy deleted in that moment can still refuse that attempt, and the next scan retries.) While it waits, `key tracking: waiting for stable scans N/8 (providers changing: +A -D)` goes to stderr, or the dashboard when it is open; a run where tracking never starts ends with the reason and what to try.",
+   "sha256": "2c6762350a955336bae0aad52beff1ff1ca95674f5db618a814ecc87df78d586",
+   "category": "describes-a-mode",
+   "reason": "documents mode/command/behavior",
+   "count": 1
+  },
+  {
+   "file": "CHANGELOG.md",
+   "line": 13,
+   "triggers": [
     "--module"
    ],
    "sentence": "- `inventory --system --key-operations` without `--module` starts per-key tracking on a busy machine.",
@@ -125,20 +137,8 @@
    "triggers": [
     "run"
    ],
-   "sentence": "- A refused key-tracking start names its cause: the reason names the exact site (for example `instance_tracking_unavailable:kernel_config_unreadable` with the next step), and stderr prints the refusal's own detail, each distinct refusal once per run (through the dashboard when it is open).",
-   "sha256": "8ac834d8d3c27707d4d466de50b99f170c1221c346c19431dfa8f78405ba066b",
-   "category": "describes-a-mode",
-   "reason": "documents mode/command/behavior",
-   "count": 1
-  },
-  {
-   "file": "CHANGELOG.md",
-   "line": 13,
-   "triggers": [
-    "run"
-   ],
-   "sentence": "(When no provider stays for 8 scans, tracking starts over every provider after 40 scans; a copy deleted in that moment can still refuse that attempt, and the next scan retries.) While it waits, stderr shows `key tracking: waiting for stable scans N/8 (providers changing: +A -D)` (through the dashboard when it is open); a run where tracking never starts ends with the reason and what to try.",
-   "sha256": "92b70292af33e6d4a7e2859e6094787dbae316f40e0f4e41d94990dd00e15539",
+   "sentence": "- A refused key-tracking start names its cause: the reason names the exact site (for example `instance_tracking_unavailable:kernel_config_unreadable` with the next step), and the refusal's own detail goes to stderr, or the dashboard when it is open, each distinct refusal once per run.",
+   "sha256": "ecc21ad8415df14f2fbdb0f528a12683fdec0853d8a27c2b36faa2cc5d6ed2d8",
    "category": "describes-a-mode",
    "reason": "documents mode/command/behavior",
    "count": 1

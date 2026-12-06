@@ -130,7 +130,7 @@ already-running Firefox by itself, reading the host kernel config
 through the container. Key tracking needs about 8 stable scans
 before it starts — a few minutes on a busy machine — so use 5
 minutes or more (2 s a scan when idle, 10-15 s on a busy desktop).
-While it seats, stderr prints its progress:
+While it seats, its progress goes to stderr, or the dashboard when it is open:
 
 ```
 p11scope: key tracking: waiting for stable scans 3/8 (providers changing: +0 -0)

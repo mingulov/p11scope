@@ -364,16 +364,19 @@ pub fn join_unbounded(dir: &str, path: &str) -> String {
 // Lenient discovery for the dep-info cross-check.
 // ---------------------------------------------------------------------------
 
-/// Lenient discovery output: naive declarations plus literal include
-/// targets (`include!`/`include_str!`/`include_bytes!`) with their
-/// kind. Returned without error: anything undecidable is skipped,
-/// and the dep-info SET COMPARISON backstops every skip (a missed or
-/// wrongly-mapped file always surfaces as a diff refusal, never a
-/// silent gap).
+/// Lenient discovery output: naive declarations, literal include
+/// targets with their kind, `OUT_DIR`-concat suffixes, and the raw
+/// record of every include-adjacent invocation (for the committed
+/// shape gate). Returned without error: anything undecidable is
+/// skipped, and the dep-info SET COMPARISON backstops every skip (a
+/// missed or wrongly-mapped file always surfaces as a diff refusal,
+/// never a silent gap).
 #[derive(Default, Debug)]
 pub struct LenientOut {
     pub decls: Vec<LenientDecl>,
     pub includes: Vec<LenientInclude>,
+    pub out_dir_suffixes: Vec<String>,
+    pub raw: Vec<LenientRawInclude>,
 }
 
 /// A literal include target: the file-relative path plus whether the
@@ -384,6 +387,31 @@ pub struct LenientOut {
 pub struct LenientInclude {
     pub target: String,
     pub data_only: bool,
+}
+
+/// One include-adjacent invocation, exactly as scanned: the full
+/// macro path plus the classified argument shape. The shape gate
+/// (`check_include_shapes`) proves every recorded form is modeled;
+/// depcheck itself consumes only `includes`/`out_dir_suffixes`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LenientRawInclude {
+    pub path: String,
+    pub shape: LenientArgShape,
+}
+
+/// Classified include-macro argument shape.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum LenientArgShape {
+    /// A single string literal (file-relative target).
+    Literal(String),
+    /// `concat!(env!("OUT_DIR"), lit, ...)` (evaluated suffix).
+    OutDirConcat(String),
+    /// `concat!(env!("CARGO_MANIFEST_DIR"), lit, ...)` (evaluated
+    /// suffix; depcheck skips it, the shape gate requires a walked
+    /// target).
+    ManifestConcat(String),
+    /// Anything else (unmodeled by construction).
+    Other,
 }
 
 /// A naively discovered declaration: name, optional explicit path,
@@ -439,30 +467,163 @@ impl LenientCollector<'_> {
             })
     }
 
-    /// Record a literal include target (`include!`/`include_str!`/
-    /// `include_bytes!`), file-relative like rustc, classed by macro
-    /// kind. Non-literal arguments are skipped (diff-backstopped).
+    /// Record an include-adjacent invocation. Known data macros
+    /// (`include_str!`/`include_bytes!`, plus the foreign
+    /// bytes-aligned form used for OUT_DIR artifacts) record literal
+    /// targets file-relative like rustc, and `concat!(env!(...),
+    /// lit, ...)` suffixes for the modeled environment shapes.
+    /// `include!` records literal targets only. Every recorded form
+    /// lands in `raw` for the shape gate; anything unrecognized is
+    /// skipped (diff-backstopped).
     fn record_include(&mut self, node: &syn::Macro) {
         let Some(last) = node.path.segments.last() else {
             return;
         };
-        let data_only = if last.ident == "include" {
+        let name = last.ident.to_string();
+        let data_only = if name == "include" {
             false
-        } else if last.ident == "include_str" || last.ident == "include_bytes" {
+        } else if name == "include_str"
+            || name == "include_bytes"
+            || name == "include_bytes_aligned"
+        {
             true
+        } else if name.contains("include") {
+            // Adjacent but unmodeled (a future `include_flate!`
+            // spelling): raw-recorded so the shape gate fires loudly.
+            self.out.raw.push(LenientRawInclude {
+                path: macro_path(node),
+                shape: LenientArgShape::Other,
+            });
+            return;
         } else {
             return;
         };
-        let mut tokens = node.tokens.clone().into_iter();
-        let Some(proc_macro2::TokenTree::Literal(literal)) = tokens.next() else {
-            return;
-        };
-        if let Ok(target) = syn::parse_str::<syn::LitStr>(&literal.to_string()) {
-            self.out.includes.push(LenientInclude {
-                target: target.value(),
-                data_only,
-            });
+        let shape = classify_include_args(&node.tokens);
+        self.out.raw.push(LenientRawInclude {
+            path: macro_path(node),
+            shape: shape.clone(),
+        });
+        match shape {
+            LenientArgShape::Literal(target) => {
+                self.out.includes.push(LenientInclude { target, data_only });
+            }
+            // `concat!(env!("OUT_DIR"), ...)` under a data macro:
+            // depcheck evaluates it against the unit's supplied
+            // OUT_DIR candidates. Under `include!`, or any other
+            // environment, it stays unmapped (diff-backstopped; the
+            // shape gate covers the walked-target case).
+            LenientArgShape::OutDirConcat(suffix) if data_only => {
+                self.out.out_dir_suffixes.push(suffix);
+            }
+            LenientArgShape::OutDirConcat(_)
+            | LenientArgShape::ManifestConcat(_)
+            | LenientArgShape::Other => {}
         }
+    }
+}
+
+/// Full `a::b::c` path of a macro invocation.
+fn macro_path(node: &syn::Macro) -> String {
+    node.path
+        .segments
+        .iter()
+        .map(|segment| segment.ident.to_string())
+        .collect::<Vec<_>>()
+        .join("::")
+}
+
+/// One string literal's value, or `None` for any other token tree.
+fn lit_str_value(tree: &proc_macro2::TokenTree) -> Option<String> {
+    let proc_macro2::TokenTree::Literal(literal) = tree else {
+        return None;
+    };
+    syn::parse_str::<syn::LitStr>(&literal.to_string())
+        .ok()
+        .map(|lit| lit.value())
+}
+
+/// True for a `!` punct.
+fn is_bang(tree: &proc_macro2::TokenTree) -> bool {
+    matches!(tree, proc_macro2::TokenTree::Punct(mark) if mark.as_char() == '!')
+}
+
+/// Classify include-macro arguments: a single string literal, the
+/// exact `concat!(env!("OUT_DIR"|"CARGO_MANIFEST_DIR"), lit, ...)`
+/// shape (suffix concatenated like rustc), or `Other`. Anything
+/// inexact (extra tokens, non-literal parts, another variable) is
+/// `Other`: unmodeled by construction.
+fn classify_include_args(tokens: &proc_macro2::TokenStream) -> LenientArgShape {
+    let trees: Vec<proc_macro2::TokenTree> = tokens.clone().into_iter().collect();
+    if let [only] = trees.as_slice()
+        && let Some(target) = lit_str_value(only)
+    {
+        return LenientArgShape::Literal(target);
+    }
+    let [
+        proc_macro2::TokenTree::Ident(name),
+        bang,
+        proc_macro2::TokenTree::Group(body),
+    ] = trees.as_slice()
+    else {
+        return LenientArgShape::Other;
+    };
+    if name != "concat" || !is_bang(bang) {
+        return LenientArgShape::Other;
+    }
+    let inner: Vec<proc_macro2::TokenTree> = body.stream().into_iter().collect();
+    let mut parts: Vec<Vec<proc_macro2::TokenTree>> = vec![Vec::new()];
+    for tree in inner {
+        if is_comma(&tree) {
+            parts.push(Vec::new());
+            continue;
+        }
+        let Some(part) = parts.last_mut() else {
+            return LenientArgShape::Other;
+        };
+        part.push(tree);
+    }
+    // A trailing comma leaves a final empty part; anything else
+    // empty (leading/doubled commas) is malformed.
+    if parts.last().is_some_and(Vec::is_empty) {
+        parts.pop();
+    }
+    if parts.iter().any(Vec::is_empty) || parts.len() < 2 {
+        return LenientArgShape::Other;
+    }
+    let [
+        proc_macro2::TokenTree::Ident(env),
+        bang,
+        proc_macro2::TokenTree::Group(var),
+    ] = parts[0].as_slice()
+    else {
+        return LenientArgShape::Other;
+    };
+    if env != "env" || !is_bang(bang) {
+        return LenientArgShape::Other;
+    }
+    let var_trees: Vec<proc_macro2::TokenTree> = var.stream().into_iter().collect();
+    let [only] = var_trees.as_slice() else {
+        return LenientArgShape::Other;
+    };
+    let Some(var_name) = lit_str_value(only) else {
+        return LenientArgShape::Other;
+    };
+    let mut suffix = String::new();
+    for part in &parts[1..] {
+        let [only] = part.as_slice() else {
+            return LenientArgShape::Other;
+        };
+        let Some(piece) = lit_str_value(only) else {
+            return LenientArgShape::Other;
+        };
+        suffix.push_str(&piece);
+    }
+    if var_name == "OUT_DIR" {
+        LenientArgShape::OutDirConcat(suffix)
+    } else if var_name == "CARGO_MANIFEST_DIR" {
+        LenientArgShape::ManifestConcat(suffix)
+    } else {
+        LenientArgShape::Other
     }
 }
 
@@ -725,23 +886,69 @@ pub enum FileProvenance {
     IncludeData,
 }
 
+/// Lenient closure from `rel`: the file map with per-file
+/// provenance, the `OUT_DIR`-concat suffixes to evaluate against the
+/// unit's supplied candidates, and every include-adjacent invocation
+/// by file (for the shape gate).
+#[derive(Debug)]
+pub struct LenientClosure {
+    pub files: HashMap<String, FileProvenance>,
+    pub out_dir_suffixes: Vec<String>,
+    pub raw: Vec<(String, LenientRawInclude)>,
+}
+
 /// Lenient closure file set from `rel` with per-file provenance:
 /// filename-naive ownership plus exact inline-path and path-loaded
 /// base tracking, first-visit wins, first-existing pick,
 /// cfg-pruned, include targets mapped, everything undecidable
 /// skipped (the dep-info comparison backstops every skip).
+/// Provenance precedence is Module, then Include, then IncludeData:
+/// a compile-declared role always explains a file's Rust shape, so
+/// only data-only mappings face the ambiguity veto.
 pub fn closure_files_lenient(
     source_root: &Path,
     rel: &str,
     is_active: &dyn Fn(&str) -> bool,
-) -> Result<HashMap<String, FileProvenance>, String> {
+) -> Result<LenientClosure, String> {
     if !source_root.join(rel).is_file() {
         return Err(format!("depcheck {rel}: crate root is not a readable file"));
     }
     let mut walked = HashSet::new();
-    let mut files = HashMap::new();
-    collect_lenient(source_root, rel, false, is_active, &mut walked, &mut files);
-    Ok(files)
+    let mut closure = LenientClosure {
+        files: HashMap::new(),
+        out_dir_suffixes: Vec::new(),
+        raw: Vec::new(),
+    };
+    collect_lenient(
+        source_root,
+        rel,
+        false,
+        is_active,
+        &mut walked,
+        &mut closure,
+    );
+    Ok(closure)
+}
+
+/// Record an include mapping, upgrading toward compilation: Module
+/// beats everything, Include beats IncludeData. A file the walk
+/// reached as a module, or that any `include!` compiles, never
+/// faces the data-ambiguity veto for lack of ordering luck.
+fn record_include_mapping(
+    files: &mut HashMap<String, FileProvenance>,
+    joined: String,
+    prov: FileProvenance,
+) {
+    files
+        .entry(joined)
+        .and_modify(|kept| {
+            if (*kept == FileProvenance::IncludeData && prov != FileProvenance::IncludeData)
+                || (*kept == FileProvenance::Include && prov == FileProvenance::Module)
+            {
+                *kept = prov;
+            }
+        })
+        .or_insert(prov);
 }
 
 /// Logical directory for declarations nested inside the inline
@@ -790,7 +997,7 @@ fn collect_lenient(
     via_path: bool,
     is_active: &dyn Fn(&str) -> bool,
     walked: &mut HashSet<String>,
-    files: &mut HashMap<String, FileProvenance>,
+    closure: &mut LenientClosure,
 ) {
     // First visit wins (naive aliasing included: a `#[path]` alias of
     // an already-walked file walks nothing new, and any ownership
@@ -803,7 +1010,9 @@ fn collect_lenient(
     };
     // A walked file is module provenance even if an include recorded
     // it first: the walk (which governs recursion) already happened.
-    files.insert(rel.to_string(), FileProvenance::Module);
+    closure
+        .files
+        .insert(rel.to_string(), FileProvenance::Module);
     let found = mods_of_source_lenient(&text, is_active);
     for decl in found.decls {
         let base = lenient_decl_base(rel, via_path, &decl);
@@ -818,24 +1027,40 @@ fn collect_lenient(
             .into_iter()
             .find(|candidate| root.join(candidate).is_file())
         {
-            collect_lenient(root, &child, decl.path.is_some(), is_active, walked, files);
+            collect_lenient(
+                root,
+                &child,
+                decl.path.is_some(),
+                is_active,
+                walked,
+                closure,
+            );
         }
     }
     // Include targets join the set WITHOUT marking walked: finding a
     // file through `include!` must never block its later module walk
     // (and vice versa). Content is never walked: modules hiding in
-    // included content surface as dep-info diffs. First record wins
-    // among includes; a later module walk overwrites (see above).
+    // included content surface as dep-info diffs. Provenance follows
+    // the Module > Include > IncludeData precedence (never walk
+    // order).
     for include in found.includes {
         let joined = join_unbounded(&parent_dir(rel), &include.target);
         if root.join(&joined).is_file() {
-            files.entry(joined).or_insert(if include.data_only {
-                FileProvenance::IncludeData
-            } else {
-                FileProvenance::Include
-            });
+            record_include_mapping(
+                &mut closure.files,
+                joined,
+                if include.data_only {
+                    FileProvenance::IncludeData
+                } else {
+                    FileProvenance::Include
+                },
+            );
         }
     }
+    closure.out_dir_suffixes.extend(found.out_dir_suffixes);
+    closure
+        .raw
+        .extend(found.raw.into_iter().map(|raw| (rel.to_string(), raw)));
 }
 
 /// Canonicalize one compared path against the source root.
@@ -869,16 +1094,15 @@ fn display_path(source_root: &Path, path: &Path) -> String {
 /// not Rust input (rustc accepts a `#[path]` module file with any
 /// extension). Each dep-info entry passes only by provenance: mapped
 /// by the resolver (module, `include!`, or `include_str!`/
-/// `include_bytes!` target, any extension), or proven inert because
-/// its bytes are not valid UTF-8 (probed: rustc refuses non-UTF-8
-/// module files with "stream did not contain valid UTF-8", and
-/// `include!`/`include_str!` parse their input the same way, so only
-/// the `include_bytes!` family can have read it). Anything else is a
-/// typed refusal naming the file: resolver-only entries,
-/// dep-info-only `.rs` files (unmapped sources), dep-info-only
-/// non-`.rs` files with unknown provenance (valid UTF-8: could be a
-/// compiled module), and dep-info-only non-`.rs` files whose bytes
-/// cannot be read (byte-artifacthood unprovable).
+/// `include_bytes!` target, or evaluated `OUT_DIR`-concat target —
+/// any extension). No content sniffing: file bytes never justify
+/// passage; they only feed the ambiguity veto below (refusal
+/// direction). Anything else is a typed refusal naming the file:
+/// resolver-only entries, dep-info-only `.rs` files (unmapped
+/// sources), dep-info-only non-`.rs` files with unknown provenance
+/// (unmapped, whatever their bytes), and data-only mappings whose
+/// bytes parse as Rust (ambiguous: a data include launders a hidden
+/// module, since dep-info is a set without edge provenance).
 pub fn compare_sets(
     source_root: &Path,
     crate_rel: &str,
@@ -886,8 +1110,11 @@ pub fn compare_sets(
     depinfo: &[String],
 ) -> Result<(), String> {
     let mut resolver_set = HashSet::new();
-    for rel in resolver.keys() {
-        resolver_set.insert(canon_path(source_root, rel)?);
+    let mut provenance_of: HashMap<PathBuf, FileProvenance> = HashMap::new();
+    for (rel, prov) in resolver {
+        let canon = canon_path(source_root, rel)?;
+        resolver_set.insert(canon.clone());
+        provenance_of.insert(canon, *prov);
     }
     let mut depinfo_set = HashSet::new();
     for entry in depinfo {
@@ -899,46 +1126,67 @@ pub fn compare_sets(
         .collect();
     let mut only_source: Vec<String> = Vec::new();
     let mut unknown_provenance: Vec<String> = Vec::new();
-    let mut unprovable: Vec<String> = Vec::new();
     for path in depinfo_set.difference(&resolver_set) {
         let shown = display_path(source_root, path);
         if shown.ends_with(".rs") {
             only_source.push(shown);
+        } else {
+            // Unmapped, whatever the bytes: no scanner provenance,
+            // no passage (round-7 F2: content sniffing removed).
+            unknown_provenance.push(shown);
+        }
+    }
+    // Ambiguity veto (round-7 F1): a file the resolver knows ONLY as
+    // included data, whose bytes parse as Rust, could equally be a
+    // macro-generated module the scanner cannot see (dep-info cannot
+    // prove single use). Module-walked and `include!`-compiled files
+    // are exempt by precedence: a compile-declared role explains
+    // their Rust shape. Non-UTF-8 bytes cannot be Rust (probed round
+    // 6: rustc refuses them as modules), so they never veto — the
+    // mapping (scanner provenance) is the passage basis either way;
+    // bytes only veto, never pass. Unreadable data-only mappings
+    // veto (data-ness unestablished; reachable only through a race).
+    let mut ambiguous: Vec<String> = Vec::new();
+    for (canon, prov) in &provenance_of {
+        if *prov != FileProvenance::IncludeData {
             continue;
         }
-        match std::fs::read(path) {
-            // Proven byte artifact: not valid UTF-8, so no Rust
-            // input form except `include_bytes!` could have read it.
-            Ok(bytes) if std::str::from_utf8(&bytes).is_err() => {}
-            // Valid UTF-8 but unmapped: could be a compiled module
-            // (e.g. a macro-generated `#[path = "secret.txt"]`).
-            Ok(_) => unknown_provenance.push(shown),
-            // Unreadable: byte-artifacthood cannot be proven.
-            Err(_) => unprovable.push(shown),
+        let veto = match std::fs::read(canon) {
+            Err(_) => true,
+            Ok(bytes) => match std::str::from_utf8(&bytes) {
+                Err(_) => false,
+                Ok(text) => syn::parse_file(text).is_ok(),
+            },
+        };
+        if veto {
+            ambiguous.push(display_path(source_root, canon));
         }
     }
     only_resolver.sort();
     only_source.sort();
     unknown_provenance.sort();
-    unprovable.sort();
+    ambiguous.sort();
     if !only_resolver.is_empty()
         || !only_source.is_empty()
         || !unknown_provenance.is_empty()
-        || !unprovable.is_empty()
+        || !ambiguous.is_empty()
     {
         return Err(format!(
             "depcheck {crate_rel}: resolver-only: [{}]; dep-info-only: [{}]{}",
             only_resolver.join(", "),
             only_source.join(", "),
-            match (unknown_provenance.is_empty(), unprovable.is_empty(),) {
+            match (unknown_provenance.is_empty(), ambiguous.is_empty()) {
                 (true, true) => String::new(),
-                (false, true) =>
-                    format!("; unknown-provenance: [{}]", unknown_provenance.join(", ")),
-                (true, false) => format!("; unprovable-artifact: [{}]", unprovable.join(", ")),
+                (false, true) => {
+                    format!("; unknown-provenance: [{}]", unknown_provenance.join(", "))
+                }
+                (true, false) => {
+                    format!("; ambiguous-provenance: [{}]", ambiguous.join(", "))
+                }
                 (false, false) => format!(
-                    "; unknown-provenance: [{}]; unprovable-artifact: [{}]",
+                    "; unknown-provenance: [{}]; ambiguous-provenance: [{}]",
                     unknown_provenance.join(", "),
-                    unprovable.join(", ")
+                    ambiguous.join(", ")
                 ),
             }
         ));
@@ -947,19 +1195,25 @@ pub fn compare_sets(
 }
 
 /// Cross-check the naive resolver file set for the crate rooted at
-/// `crate_rel` against rustc dep-info text EXACTLY. Returns the mapped
-/// file count on success. Refuses when the dep-info does not even list
-/// the crate root (wrong or stale unit selected); any other
-/// unexplained entry (either side, any extension) is a typed refusal
-/// naming the file (see `compare_sets`).
+/// `crate_rel` against rustc dep-info text EXACTLY. `out_dirs` are
+/// the unit's supplied OUT_DIR candidates (typed provenance): when
+/// the walk recorded `concat!(env!("OUT_DIR"), ...)` suffixes, the
+/// unique candidate whose evaluated paths all appear in dep-info is
+/// selected and its paths map as data; zero or several consistent
+/// candidates refuse. Returns the mapped file count on success.
+/// Refuses when the dep-info does not even list the crate root
+/// (wrong or stale unit selected); any other unexplained entry
+/// (either side, any extension) is a typed refusal naming the file
+/// (see `compare_sets`).
 pub fn depcheck(
     source_root: &Path,
     crate_rel: &str,
     depinfo_text: &str,
     is_active: &dyn Fn(&str) -> bool,
+    out_dirs: &[PathBuf],
 ) -> Result<usize, String> {
     let prereqs = parse_depinfo(depinfo_text)?;
-    let mapped = closure_files_lenient(source_root, crate_rel, is_active)?;
+    let mut closure = closure_files_lenient(source_root, crate_rel, is_active)?;
     let root_canon = canon_path(source_root, crate_rel)?;
     let mut listed = false;
     for entry in &prereqs {
@@ -973,7 +1227,143 @@ pub fn depcheck(
             "depcheck {crate_rel}: dep-info does not list the crate root (wrong unit?)"
         ));
     }
-    let count = mapped.len();
-    compare_sets(source_root, crate_rel, &mapped, &prereqs)?;
+    map_out_dir_targets(source_root, crate_rel, &mut closure, &prereqs, out_dirs)?;
+    let count = closure.files.len();
+    compare_sets(source_root, crate_rel, &closure.files, &prereqs)?;
     Ok(count)
+}
+
+/// Evaluate recorded `OUT_DIR`-concat suffixes against the supplied
+/// candidates. A candidate is consistent when every evaluated path
+/// resolves into the dep-info set; exactly one consistent candidate
+/// maps its paths as data (the ambiguity veto still applies to
+/// them). Vacuous when no suffix was recorded. Refusals name the
+/// suffixes and the candidate count: the caller must supply the
+/// unit's OUT_DIR (twin: build-layout discovery; CLI: --out-dir).
+fn map_out_dir_targets(
+    source_root: &Path,
+    crate_rel: &str,
+    closure: &mut LenientClosure,
+    prereqs: &[String],
+    out_dirs: &[PathBuf],
+) -> Result<(), String> {
+    let mut suffixes = closure.out_dir_suffixes.clone();
+    suffixes.sort();
+    suffixes.dedup();
+    if suffixes.is_empty() {
+        return Ok(());
+    }
+    let mut depinfo_set = HashSet::new();
+    for entry in prereqs {
+        if let Ok(canon) = canon_path(source_root, entry) {
+            depinfo_set.insert(canon);
+        }
+    }
+    let mut consistent: Vec<&PathBuf> = Vec::new();
+    for candidate in out_dirs {
+        let base = candidate.display().to_string();
+        let mut ok = true;
+        for suffix in &suffixes {
+            // String concatenation, exactly like `concat!` (the
+            // suffix starts with `/`, so this is not path joining).
+            let evaluated = format!("{base}{suffix}");
+            match canon_path(source_root, &evaluated) {
+                Ok(canon) if depinfo_set.contains(&canon) => {}
+                _ => {
+                    ok = false;
+                    break;
+                }
+            }
+        }
+        if ok {
+            consistent.push(candidate);
+        }
+    }
+    if consistent.len() != 1 {
+        return Err(format!(
+            "depcheck {crate_rel}: OUT_DIR unestablished for {} recorded suffix(es) \
+             ({} of {} candidate(s) consistent with dep-info)",
+            suffixes.len(),
+            consistent.len(),
+            out_dirs.len(),
+        ));
+    }
+    let base = consistent[0].display().to_string();
+    for suffix in &suffixes {
+        record_include_mapping(
+            &mut closure.files,
+            format!("{base}{suffix}"),
+            FileProvenance::IncludeData,
+        );
+    }
+    Ok(())
+}
+
+/// Committed shape gate over a walked closure: prove every recorded
+/// include-adjacent invocation is a modeled form, so future shape
+/// drift fails loudly here instead of silently widening a skip.
+/// Literal targets of any known name pass (depcheck covers them);
+/// `OUT_DIR`-concat passes (depcheck evaluates it);
+/// `CARGO_MANIFEST_DIR`-concat passes only onto a walked module
+/// target (depcheck skips it, so the walk must already explain the
+/// file); anything else — another variable, another shape, or an
+/// adjacent-but-unknown macro name — is a typed refusal naming the
+/// includer. Unrecognized macro names (no `include` substring) are
+/// invisible to both scanner and gate and stay diff-backstopped.
+pub fn check_include_shapes(
+    source_root: &Path,
+    closure: &LenientClosure,
+    crate_rel: &str,
+) -> Result<(), String> {
+    let mut module_set = HashSet::new();
+    for (rel, prov) in &closure.files {
+        if *prov == FileProvenance::Module
+            && let Ok(canon) = canon_path(source_root, rel)
+        {
+            module_set.insert(canon);
+        }
+    }
+    let mut violations: Vec<String> = Vec::new();
+    for (rel, raw) in &closure.raw {
+        let last = raw.path.rsplit("::").next().unwrap_or(&raw.path);
+        let known = last == "include"
+            || last == "include_str"
+            || last == "include_bytes"
+            || last == "include_bytes_aligned";
+        if !known {
+            violations.push(format!(
+                "{rel}: unmodeled include-adjacent macro {}",
+                raw.path
+            ));
+            continue;
+        }
+        match &raw.shape {
+            LenientArgShape::Literal(_) => {}
+            LenientArgShape::OutDirConcat(_) if last != "include" => {}
+            LenientArgShape::ManifestConcat(suffix) if last != "include" => {
+                let base = source_root.display().to_string();
+                let evaluated = format!("{base}{suffix}");
+                match canon_path(source_root, &evaluated) {
+                    Ok(canon) if module_set.contains(&canon) => {}
+                    _ => violations.push(format!(
+                        "{rel}: manifest-concat target outside the walked modules: {evaluated}"
+                    )),
+                }
+            }
+            _ => violations.push(format!(
+                "{rel}: unmodeled {} argument shape ({:?})",
+                raw.path, raw.shape
+            )),
+        }
+    }
+    violations.sort();
+    violations.dedup();
+    if violations.is_empty() {
+        Ok(())
+    } else {
+        Err(format!(
+            "depcheck {crate_rel}: unmodeled include shape(s): {}",
+            violations.join("; ")
+        ))
+    }
 }

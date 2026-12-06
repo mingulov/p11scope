@@ -136,7 +136,9 @@ fn is_trivia_line(line: &str) -> bool {
 /// Cross-check the naive resolver file set for the crate rooted at
 /// `crate_root` (relative to `source_root`) against the dep-info file
 /// at `depinfo_path` EXACTLY. `active_cfgs` states the dep-info unit's
-/// cfg universe for pruning (e.g. `test` for a lib-test unit).
+/// cfg universe for pruning (e.g. `test` for a lib-test unit);
+/// `out_dirs` are the unit's supplied OUT_DIR candidates for
+/// `concat!(env!("OUT_DIR"), ...)` targets (typed provenance).
 /// Returns the mapped file count; any unexplained entry (either
 /// side, any extension) is a typed refusal naming the file.
 pub fn depcheck(
@@ -144,11 +146,18 @@ pub fn depcheck(
     crate_root: &str,
     depinfo_path: &str,
     active_cfgs: &[String],
+    out_dirs: &[std::path::PathBuf],
 ) -> Result<usize, String> {
     let text = std::fs::read_to_string(depinfo_path)
         .map_err(|error| format!("cannot read {depinfo_path}: {error}"))?;
     let is_active = |flag: &str| active_cfgs.iter().any(|active| active == flag);
-    mods::depcheck(Path::new(source_root), crate_root, &text, &is_active)
+    mods::depcheck(
+        Path::new(source_root),
+        crate_root,
+        &text,
+        &is_active,
+        out_dirs,
+    )
 }
 
 /// Every top-level item of a file with its span.

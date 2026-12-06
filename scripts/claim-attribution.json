@@ -957,7 +957,7 @@
   },
   {
    "id": "CL-A-orecovery",
-   "site": "CHANGELOG.md:62",
+   "site": "CHANGELOG.md:64",
    "claim": "-o recovery",
    "commits": [
     {
@@ -974,7 +974,7 @@
   },
   {
    "id": "CL-A-v6",
-   "site": "CHANGELOG.md:86",
+   "site": "CHANGELOG.md:88",
    "claim": "v6 creation metadata",
    "commits": [
     {
@@ -991,7 +991,7 @@
   },
   {
    "id": "CL-A-v7",
-   "site": "CHANGELOG.md:97",
+   "site": "CHANGELOG.md:99",
    "claim": "v7 families/sizes",
    "commits": [
     {
@@ -1014,7 +1014,7 @@
   },
   {
    "id": "CL-A-provinfo",
-   "site": "CHANGELOG.md:110",
+   "site": "CHANGELOG.md:112",
    "claim": "provider-info v8",
    "commits": [
     {
@@ -1031,7 +1031,7 @@
   },
   {
    "id": "CL-A-pq",
-   "site": "CHANGELOG.md:125",
+   "site": "CHANGELOG.md:127",
    "claim": "PQ inference",
    "commits": [
     {
@@ -1054,7 +1054,7 @@
   },
   {
    "id": "CL-A-vendor",
-   "site": "CHANGELOG.md:133",
+   "site": "CHANGELOG.md:135",
    "claim": "vendor journal publication",
    "commits": [
     {
@@ -1077,7 +1077,7 @@
   },
   {
    "id": "CL-A-kmatrix",
-   "site": "CHANGELOG.md:148",
+   "site": "CHANGELOG.md:150",
    "claim": "7.4-rc3 matrix",
    "commits": [
     {
@@ -1094,7 +1094,7 @@
   },
   {
    "id": "CL-C-fold",
-   "site": "CHANGELOG.md:152",
+   "site": "CHANGELOG.md:154",
    "claim": "departed fold",
    "commits": [
     {
@@ -1112,7 +1112,7 @@
   },
   {
    "id": "CL-C-mixeddiff",
-   "site": "CHANGELOG.md:180",
+   "site": "CHANGELOG.md:182",
    "claim": "pre-fold diff caveat",
    "commits": [
     {
@@ -1129,7 +1129,7 @@
   },
   {
    "id": "CL-C-downgrade",
-   "site": "CHANGELOG.md:187",
+   "site": "CHANGELOG.md:189",
    "claim": "0.7.1 misreads",
    "commits": [
     {
@@ -1147,7 +1147,7 @@
   },
   {
    "id": "CL-C-cbomfewer",
-   "site": "CHANGELOG.md:191",
+   "site": "CHANGELOG.md:193",
    "claim": "withheld CBOM links",
    "commits": [
     {
@@ -1165,7 +1165,7 @@
   },
   {
    "id": "CL-C-B3",
-   "site": "CHANGELOG.md:195",
+   "site": "CHANGELOG.md:197",
    "claim": "optional evidence fields",
    "commits": [
     {
@@ -1188,7 +1188,7 @@
   },
   {
    "id": "CL-C-coverage",
-   "site": "CHANGELOG.md:209",
+   "site": "CHANGELOG.md:211",
    "claim": "retirement disclosure",
    "commits": [
     {
@@ -1211,7 +1211,7 @@
   },
   {
    "id": "CL-C-notes",
-   "site": "CHANGELOG.md:221",
+   "site": "CHANGELOG.md:223",
    "claim": "typed notes[]",
    "commits": [
     {
@@ -1228,7 +1228,7 @@
   },
   {
    "id": "CL-C-native",
-   "site": "CHANGELOG.md:227",
+   "site": "CHANGELOG.md:229",
    "claim": "native_departed accounting",
    "commits": [
     {
@@ -1246,7 +1246,7 @@
   },
   {
    "id": "CL-C-eventout",
-   "site": "CHANGELOG.md:231",
+   "site": "CHANGELOG.md:233",
    "claim": "event-log outcome",
    "commits": [
     {
@@ -1264,7 +1264,7 @@
   },
   {
    "id": "CL-C-doctor",
-   "site": "CHANGELOG.md:235",
+   "site": "CHANGELOG.md:237",
    "claim": "Binary line",
    "commits": [
     {
@@ -1281,7 +1281,7 @@
   },
   {
    "id": "CL-C-opcounts",
-   "site": "CHANGELOG.md:237",
+   "site": "CHANGELOG.md:239",
    "claim": "length-query convention",
    "commits": [
     {
@@ -1299,7 +1299,7 @@
   },
   {
    "id": "CL-C-skipped",
-   "site": "CHANGELOG.md:241",
+   "site": "CHANGELOG.md:243",
    "claim": "reason vocabulary",
    "commits": [
     {
@@ -1340,7 +1340,7 @@
   },
   {
    "id": "CL-C-pidsplit",
-   "site": "CHANGELOG.md:250",
+   "site": "CHANGELOG.md:252",
    "claim": "gap split text",
    "commits": [
     {
@@ -1363,7 +1363,7 @@
   },
   {
    "id": "CL-C-inspect",
-   "site": "CHANGELOG.md:254",
+   "site": "CHANGELOG.md:256",
    "claim": "inspect strict proof",
    "commits": [
     {
@@ -1381,7 +1381,7 @@
   },
   {
    "id": "CL-C-strictproof",
-   "site": "CHANGELOG.md:257",
+   "site": "CHANGELOG.md:259",
    "claim": "entry proof",
    "commits": [
     {
@@ -1404,7 +1404,7 @@
   },
   {
    "id": "CL-C-diffflags",
-   "site": "CHANGELOG.md:268",
+   "site": "CHANGELOG.md:270",
    "claim": "diff facet flagging",
    "commits": [
     {
@@ -1421,7 +1421,7 @@
   },
   {
    "id": "CL-C-cbompreinfo",
-   "site": "CHANGELOG.md:272",
+   "site": "CHANGELOG.md:274",
    "claim": "unrecorded-source counting",
    "commits": [
     {
@@ -1439,7 +1439,7 @@
   },
   {
    "id": "CL-C-watchdog",
-   "site": "CHANGELOG.md:280",
+   "site": "CHANGELOG.md:282",
    "claim": "scoped recovery",
    "commits": [
     {
@@ -1457,7 +1457,7 @@
   },
   {
    "id": "CL-C-keyopspartial",
-   "site": "CHANGELOG.md:296",
+   "site": "CHANGELOG.md:298",
    "claim": "partial outcome",
    "commits": [
     {
@@ -1486,7 +1486,7 @@
   },
   {
    "id": "CL-C-slower",
-   "site": "CHANGELOG.md:299",
+   "site": "CHANGELOG.md:301",
    "claim": "perf observation",
    "commits": [
     {
@@ -1503,7 +1503,7 @@
   },
   {
    "id": "CL-C-discretries",
-   "site": "CHANGELOG.md:301",
+   "site": "CHANGELOG.md:303",
    "claim": "retry row",
    "commits": [
     {
@@ -1520,7 +1520,7 @@
   },
   {
    "id": "CL-C-arenas",
-   "site": "CHANGELOG.md:303",
+   "site": "CHANGELOG.md:305",
    "claim": "emergency arenas",
    "commits": [
     {
@@ -1537,7 +1537,7 @@
   },
   {
    "id": "CL-C-cbommac",
-   "site": "CHANGELOG.md:306",
+   "site": "CHANGELOG.md:308",
    "claim": "MAC classification",
    "commits": [
     {
@@ -1554,7 +1554,7 @@
   },
   {
    "id": "CL-C-pausenever",
-   "site": "CHANGELOG.md:308",
+   "site": "CHANGELOG.md:310",
    "claim": "pause-never stops",
    "commits": [
     {
@@ -1571,7 +1571,7 @@
   },
   {
    "id": "CL-F-pinomission",
-   "site": "CHANGELOG.md:335",
+   "site": "CHANGELOG.md:337",
    "claim": "pin-omission settlement proof",
    "commits": [
     {
@@ -1589,7 +1589,7 @@
   },
   {
    "id": "CL-F-arenas",
-   "site": "CHANGELOG.md:348",
+   "site": "CHANGELOG.md:350",
    "claim": "arena broadcast",
    "commits": [
     {
@@ -1606,7 +1606,7 @@
   },
   {
    "id": "CL-F-flood",
-   "site": "CHANGELOG.md:351",
+   "site": "CHANGELOG.md:353",
    "claim": "flood fix",
    "commits": [
     {
@@ -1624,7 +1624,7 @@
   },
   {
    "id": "CL-F-handover",
-   "site": "CHANGELOG.md:358",
+   "site": "CHANGELOG.md:360",
    "claim": "commit handover",
    "commits": [
     {
@@ -1643,7 +1643,7 @@
   },
   {
    "id": "CL-F-disctemps",
-   "site": "CHANGELOG.md:366",
+   "site": "CHANGELOG.md:368",
    "claim": "randomized temps",
    "commits": [
     {
@@ -1661,7 +1661,7 @@
   },
   {
    "id": "CL-F-rv",
-   "site": "CHANGELOG.md:372",
+   "site": "CHANGELOG.md:374",
    "claim": "RV per-item",
    "commits": [
     {
@@ -1684,7 +1684,7 @@
   },
   {
    "id": "CL-F-ostdout",
-   "site": "CHANGELOG.md:377",
+   "site": "CHANGELOG.md:379",
    "claim": "stdout rescue",
    "commits": [
     {
@@ -1702,7 +1702,7 @@
   },
   {
    "id": "CL-F-turnover",
-   "site": "CHANGELOG.md:381",
+   "site": "CHANGELOG.md:383",
    "claim": "turnover fix",
    "commits": [
     {
@@ -1725,7 +1725,7 @@
   },
   {
    "id": "CL-F-cgroupverdict",
-   "site": "CHANGELOG.md:385",
+   "site": "CHANGELOG.md:387",
    "claim": "cgroup verdict notes",
    "commits": [
     {
@@ -1742,7 +1742,7 @@
   },
   {
    "id": "CL-F-reentry",
-   "site": "CHANGELOG.md:389",
+   "site": "CHANGELOG.md:391",
    "claim": "void re-entry",
    "commits": [
     {
@@ -1771,7 +1771,7 @@
   },
   {
    "id": "CL-F-learned",
-   "site": "CHANGELOG.md:394",
+   "site": "CHANGELOG.md:396",
    "claim": "learned strictness",
    "commits": [
     {
@@ -1794,7 +1794,7 @@
   },
   {
    "id": "CL-F-sandbox",
-   "site": "CHANGELOG.md:401",
+   "site": "CHANGELOG.md:403",
    "claim": "helper sandbox",
    "commits": [
     {
@@ -1868,7 +1868,7 @@
   },
   {
    "id": "CL-F-rebind",
-   "site": "CHANGELOG.md:408",
+   "site": "CHANGELOG.md:410",
    "claim": "rebind marker + ELF",
    "commits": [
     {
@@ -1886,7 +1886,7 @@
   },
   {
    "id": "CL-F-voidfold",
-   "site": "CHANGELOG.md:410",
+   "site": "CHANGELOG.md:412",
    "claim": "disposal-drain fold",
    "commits": [
     {
@@ -1910,7 +1910,7 @@
   },
   {
    "id": "CL-F-pausearm",
-   "site": "CHANGELOG.md:413",
+   "site": "CHANGELOG.md:415",
    "claim": "pause-arm release",
    "commits": [
     {
@@ -1940,7 +1940,7 @@
   },
   {
    "id": "CL-F-cbomrobust",
-   "site": "CHANGELOG.md:417",
+   "site": "CHANGELOG.md:419",
    "claim": "unknowns tallies",
    "commits": [
     {
@@ -1969,7 +1969,7 @@
   },
   {
    "id": "CL-F-sighup",
-   "site": "CHANGELOG.md:421",
+   "site": "CHANGELOG.md:423",
    "claim": "SIGHUP preserve",
    "commits": [
     {
@@ -1987,7 +1987,7 @@
   },
   {
    "id": "CL-F-stoploss",
-   "site": "CHANGELOG.md:423",
+   "site": "CHANGELOG.md:425",
    "claim": "stop-loss counting",
    "commits": [
     {
@@ -2005,7 +2005,7 @@
   },
   {
    "id": "CL-F-jointfeed",
-   "site": "CHANGELOG.md:425",
+   "site": "CHANGELOG.md:427",
    "claim": "folded feed counters",
    "commits": [
     {
@@ -2028,7 +2028,7 @@
   },
   {
    "id": "CL-F-foldcustody",
-   "site": "CHANGELOG.md:434",
+   "site": "CHANGELOG.md:436",
    "claim": "fold custody release",
    "commits": [
     {
@@ -2045,7 +2045,7 @@
   },
   {
    "id": "CL-F-streamwait",
-   "site": "CHANGELOG.md:439",
+   "site": "CHANGELOG.md:441",
    "claim": "exact terminal payloads",
    "commits": [
     {
@@ -2063,7 +2063,7 @@
   },
   {
    "id": "CL-F-foldcallback",
-   "site": "CHANGELOG.md:444",
+   "site": "CHANGELOG.md:446",
    "claim": "batched fold scans",
    "commits": [
     {
@@ -2080,7 +2080,7 @@
   },
   {
    "id": "CL-F-foldgate",
-   "site": "CHANGELOG.md:448",
+   "site": "CHANGELOG.md:450",
    "claim": "binder clearing gate",
    "commits": [
     {
@@ -2098,7 +2098,7 @@
   },
   {
    "id": "CL-F-concise",
-   "site": "CHANGELOG.md:451",
+   "site": "CHANGELOG.md:453",
    "claim": "concise departed rows",
    "commits": [
     {
@@ -2115,7 +2115,7 @@
   },
   {
    "id": "CL-F-diffjoin",
-   "site": "CHANGELOG.md:455",
+   "site": "CHANGELOG.md:457",
    "claim": "diff grouping",
    "commits": [
     {
@@ -2133,7 +2133,7 @@
   },
   {
    "id": "CL-F-diffread",
-   "site": "CHANGELOG.md:460",
+   "site": "CHANGELOG.md:462",
    "claim": "folded gap links",
    "commits": [
     {
@@ -2151,7 +2151,7 @@
   },
   {
    "id": "CL-F-cbomcount",
-   "site": "CHANGELOG.md:465",
+   "site": "CHANGELOG.md:467",
    "claim": "pathless counting",
    "commits": [
     {
@@ -2169,7 +2169,7 @@
   },
   {
    "id": "CL-F-recertify",
-   "site": "CHANGELOG.md:467",
+   "site": "CHANGELOG.md:469",
    "claim": "FIFO revision keep",
    "commits": [
     {
@@ -2187,7 +2187,7 @@
   },
   {
    "id": "CL-F-ticket",
-   "site": "CHANGELOG.md:472",
+   "site": "CHANGELOG.md:474",
    "claim": "folded tickets",
    "commits": [
     {
@@ -2204,7 +2204,7 @@
   },
   {
    "id": "CL-F-rowbudget",
-   "site": "CHANGELOG.md:477",
+   "site": "CHANGELOG.md:479",
    "claim": "row-budget partial",
    "commits": [
     {
@@ -2221,7 +2221,7 @@
   },
   {
    "id": "CL-F-planpaces",
-   "site": "CHANGELOG.md:480",
+   "site": "CHANGELOG.md:482",
    "claim": "paced planning",
    "commits": [
     {
@@ -2239,7 +2239,7 @@
   },
   {
    "id": "CL-F-ticketindex",
-   "site": "CHANGELOG.md:485",
+   "site": "CHANGELOG.md:487",
    "claim": "per-domain fail-closed",
    "commits": [
     {
@@ -2257,7 +2257,7 @@
   },
   {
    "id": "CL-F-foldadmit",
-   "site": "CHANGELOG.md:489",
+   "site": "CHANGELOG.md:491",
    "claim": "admission charging",
    "commits": [
     {
@@ -2274,7 +2274,7 @@
   },
   {
    "id": "CL-F-pidfd",
-   "site": "CHANGELOG.md:496",
+   "site": "CHANGELOG.md:498",
    "claim": "close drain",
    "commits": [
     {
@@ -2292,7 +2292,7 @@
   },
   {
    "id": "CL-F-plansizes",
-   "site": "CHANGELOG.md:500",
+   "site": "CHANGELOG.md:502",
    "claim": "per-pass sizing",
    "commits": [
     {
@@ -2310,7 +2310,7 @@
   },
   {
    "id": "CL-F-termcert",
-   "site": "CHANGELOG.md:503",
+   "site": "CHANGELOG.md:505",
    "claim": "paced certification",
    "commits": [
     {
@@ -2328,7 +2328,7 @@
   },
   {
    "id": "CL-F-oversized",
-   "site": "CHANGELOG.md:508",
+   "site": "CHANGELOG.md:510",
    "claim": "oversized deferral",
    "commits": [
     {
@@ -2345,7 +2345,7 @@
   },
   {
    "id": "CL-F-partialret",
-   "site": "CHANGELOG.md:518",
+   "site": "CHANGELOG.md:520",
    "claim": "retained partial",
    "commits": [
     {
@@ -2362,7 +2362,7 @@
   },
   {
    "id": "CL-F-highrate",
-   "site": "CHANGELOG.md:524",
+   "site": "CHANGELOG.md:526",
    "claim": "indexed staging",
    "commits": [
     {
@@ -2380,7 +2380,7 @@
   },
   {
    "id": "CL-F-unidentified",
-   "site": "CHANGELOG.md:527",
+   "site": "CHANGELOG.md:529",
    "claim": "unbound retention",
    "commits": [
     {
@@ -2398,7 +2398,7 @@
   },
   {
    "id": "CL-F-departedtasks",
-   "site": "CHANGELOG.md:531",
+   "site": "CHANGELOG.md:533",
    "claim": "task eviction",
    "commits": [
     {
@@ -2416,7 +2416,7 @@
   },
   {
    "id": "CL-F-gaprepeats",
-   "site": "CHANGELOG.md:533",
+   "site": "CHANGELOG.md:535",
    "claim": "gap folding",
    "commits": [
     {
@@ -2439,7 +2439,7 @@
   },
   {
    "id": "CL-F-nested",
-   "site": "CHANGELOG.md:536",
+   "site": "CHANGELOG.md:538",
    "claim": "nested binding",
    "commits": [
     {
@@ -2456,7 +2456,7 @@
   },
   {
    "id": "CL-F-newcomer",
-   "site": "CHANGELOG.md:546",
+   "site": "CHANGELOG.md:548",
    "claim": "newcomer counting",
    "commits": [
     {
@@ -2474,7 +2474,7 @@
   },
   {
    "id": "CL-F-stopsignals",
-   "site": "CHANGELOG.md:555",
+   "site": "CHANGELOG.md:557",
    "claim": "stop ownership",
    "commits": [
     {
@@ -2498,7 +2498,7 @@
   },
   {
    "id": "CL-F-foldlabels",
-   "site": "CHANGELOG.md:562",
+   "site": "CHANGELOG.md:564",
    "claim": "folded instance semantic labels",
    "commits": [
     {
@@ -2523,7 +2523,7 @@
   },
   {
    "id": "CL-F-stampretry",
-   "site": "CHANGELOG.md:569",
+   "site": "CHANGELOG.md:571",
    "claim": "skipped arms retry past startup races",
    "commits": [
     {
@@ -2562,7 +2562,7 @@
   },
   {
    "id": "CL-F-evmarkers",
-   "site": "CHANGELOG.md:575",
+   "site": "CHANGELOG.md:577",
    "claim": "event markers carry pending aggregates",
    "commits": [
     {
@@ -2580,7 +2580,7 @@
   },
   {
    "id": "CL-F-gapsubject",
-   "site": "CHANGELOG.md:580",
+   "site": "CHANGELOG.md:582",
    "claim": "gap subjects name the latest pass",
    "commits": [
     {
@@ -3149,7 +3149,7 @@
   {
    "id": "CL-C-versionflavour",
    "unit": "CHANGELOG:Changed:24",
-   "site": "CHANGELOG.md:310",
+   "site": "CHANGELOG.md:312",
    "claim": "--version names build flavour",
    "commits": [
     {
@@ -3174,7 +3174,7 @@
   {
    "id": "CL-C-overload",
    "unit": "CHANGELOG:Changed:25",
-   "site": "CHANGELOG.md:314",
+   "site": "CHANGELOG.md:316",
    "claim": "Joint overload exit",
    "commits": [
     {
@@ -3190,7 +3190,7 @@
   {
    "id": "CL-C-rvbound",
    "unit": "CHANGELOG:Changed:26",
-   "site": "CHANGELOG.md:317",
+   "site": "CHANGELOG.md:319",
    "claim": "RV lower bound",
    "commits": [
     {
@@ -3206,7 +3206,7 @@
   {
    "id": "CL-C-detach",
    "unit": "CHANGELOG:Changed:27",
-   "site": "CHANGELOG.md:321",
+   "site": "CHANGELOG.md:323",
    "claim": "first detach signal",
    "commits": [
     {
@@ -3222,7 +3222,7 @@
   {
    "id": "CL-C-metricsshortlived",
    "unit": "CHANGELOG:Changed:28",
-   "site": "CHANGELOG.md:324",
+   "site": "CHANGELOG.md:326",
    "claim": "metrics short-lived disclosure",
    "commits": [
     {

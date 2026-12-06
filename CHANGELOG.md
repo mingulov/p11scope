@@ -47,6 +47,8 @@ versioned separately and are opaque, exact dispatch keys.
   the ordinary lane started), also when it unloads again before the
   run ends; one loaded and unloaded between two scans is not seen. See
   [KI-48](docs/known-limitations.md#ki-48). Planned fix: 0.7.4.
+- The [v0.7.2 limits](docs/known-limitations.md#known-limitations-in-072)
+  not fixed above still apply.
 
 ### Qualification of this release
 

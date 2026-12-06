@@ -10669,6 +10669,21 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         ],
         evidence: "0.7.3 KI-48 pointer",
     },
+    // CHANGELOG.md:50-51 [bullet]
+    KeyopsUnitRow {
+        id: "cl73-known#u02",
+        class: "A",
+        file: "CHANGELOG.md",
+        after: Some("## [0.7.3] - 2026-12-06"),
+        start: "### Known limitations",
+        end: Some("### Qualification of this release"),
+        shape_is_table: false,
+        index: 2,
+        parts: &[
+            "- The [v0.7.2 limits](docs/known-limitations.md#known-limitations-in-072) not fixed above still apply.",
+        ],
+        evidence: "0.7.2 limits still apply",
+    },
     KeyopsUnitRow {
         id: "kl-ki48#u00",
         class: "K",

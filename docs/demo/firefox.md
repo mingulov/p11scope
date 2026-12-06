@@ -168,14 +168,18 @@ making fresh per-connection TLS key-exchange keys: 624 pair calls
 in all, 416 classical (ECDH) plus 208 post-quantum ML-KEM. Of
 those 624 calls, 96 became tracked objects in the saved JSON: 48
 public halves carrying creation evidence — 16 labeled `ec_p256`,
-16 labeled `x25519`, 16 carrying numeric creation-template
-`parameter_set: 2` (ML-KEM-768) without the combined object label
-— plus 48 fully unlabeled private halves, each sharing its
+16 labeled `x25519`, 16 carrying only the raw numeric
+creation-template code `parameter_set: 2` with no combined object
+label. That code alone names no family: the schema reads it only
+beside an established key_type (code 2 spans ML-DSA-65,
+ML-KEM-768 and SLH-DSA sets; `ml_kem_768` needs key_type
+CKK_ML_KEM beside it), and key_type here is unestablished. The
+other 48 are fully unlabeled private halves, each sharing its
 partner's birth interval. The `decapsulate 84 (probably
 ML-KEM-768: 84)` line is a separate operation-row fact about
 ML-KEM use: no key-operation row in this run references a created
 object, so it must not be read as 84 of the generated pairs being
-used. Linking creation labels to later use is a v0.7.4 item.
-Counts vary by site and duration; the shape — verifies sized by
-curve and modulus, generated pairs split by mechanism — is the
-same.
+used, and v0.7.3 claims no linkage from creation labels to later
+use rows. Counts vary by site and duration; the shape — verifies
+sized by curve and modulus, generated pairs split by mechanism —
+is the same.

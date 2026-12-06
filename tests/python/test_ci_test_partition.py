@@ -328,6 +328,41 @@ class VerifySummaryOracleTests(unittest.TestCase):
         pool = [name for chunk in self.chunks(listed, 2) for _, name in chunk]
         self.assertEqual(sorted(pool), ["a1", "a2", "b1", "b2"])
 
+    def test_terminal_sum_mismatch_refuses(self):
+        # running == assigned but no test reports a terminal state:
+        # the terminal guard must refuse, not the running guard.
+        silent = (
+            "\n"
+            "running 1 test\n"
+            "\n"
+            "test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; "
+            "3 filtered out; finished in 0.00s\n"
+            "\n"
+        )
+        with self.assertRaises(PART["PartitionError"]) as raised:
+            self.verify(silent, 1, 4)
+        self.assertIn("accounted for 0 tests", str(raised.exception))
+
+    def test_extra_execution_refuses(self):
+        extra = (
+            "\n"
+            "running 2 tests\n"
+            "test a1 ... ok\n"
+            "test a2 ... ok\n"
+            "\n"
+            "test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; "
+            "2 filtered out; finished in 0.00s\n"
+            "\n"
+        )
+        with self.assertRaises(PART["PartitionError"]) as raised:
+            self.verify(extra, 1, 4)
+        self.assertIn("ran 2 tests", str(raised.exception))
+
+    def test_missing_summary_refuses(self):
+        with self.assertRaises(PART["PartitionError"]) as raised:
+            self.verify("cargo chatter\nno summary here\n", 1, 4)
+        self.assertIn("no libtest summary", str(raised.exception))
+
 
 if __name__ == "__main__":
     unittest.main()

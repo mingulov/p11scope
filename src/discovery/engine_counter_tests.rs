@@ -918,7 +918,7 @@ fn counter_retain_restore_demotes_semantic_slots_before_policy_flip() {
 /// runtime-covered restore site.
 #[test]
 fn counter_readmission_sites_share_the_demote_helper() {
-    let source = crate::test_support::split_sources::read("src/discovery/engine.rs");
+    let source = crate::test_support::split_sources::read_ordered("src/discovery/engine.rs");
     let start_route = source
         .split_once("    fn start_session_with(")
         .expect("start_session_with exists")
@@ -949,7 +949,7 @@ fn counter_readmission_sites_share_the_demote_helper() {
 /// completion. The counter start-path twins above keep their behavior.
 #[test]
 fn counter_staging_stays_in_start_past_the_ready_split() {
-    let source = crate::test_support::split_sources::read("src/discovery/engine.rs");
+    let source = crate::test_support::split_sources::read_ordered("src/discovery/engine.rs");
     let start = source
         .split_once("    fn start_session_with(")
         .expect("start_session_with exists")

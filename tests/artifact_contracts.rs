@@ -1979,7 +1979,7 @@ fn ordinary_entry_width_specialization_refuses_before_observation() {
     assert!(entry.contains("LinuxLayout::Lp64"));
     assert!(entry.contains("LinuxLayout::Ilp32"));
 
-    let attach = split_sources::read("src/attach.rs").to_owned();
+    let attach = split_sources::read_ordered("src/attach.rs");
     let scheduling = between(
         &attach,
         "fn attach_targets_observed_with_roots(",
@@ -3867,7 +3867,7 @@ fn native_helper_suite_abi_routing_driver_preserves_runtime_ownership_and_failur
 
 #[test]
 fn abi_routing_example_prepares_unowned_identity_before_either_attach() {
-    let attach = split_sources::read("src/attach.rs").to_owned();
+    let attach = split_sources::read_ordered("src/attach.rs");
     let example = read("examples/abi-routing.rs");
     assert_abi_routing_identity_contract(&attach, &example).unwrap();
 
@@ -6578,7 +6578,7 @@ fn diagnostic_helpers_require_global_linkage() {
 
 #[test]
 fn descriptor_cookie_and_consumers_source_guard_rejects_contract_regressions() {
-    let attach = split_sources::read("src/attach.rs").to_owned();
+    let attach = split_sources::read_ordered("src/attach.rs");
     let ebpf = read("crates/ebpf/src/main.rs");
     let owner = read("crates/ebpf/native/task_owner.c");
     let flow = read("crates/ebpf-common/src/object_flow.rs");
@@ -6828,7 +6828,7 @@ fn compiled_birth_and_interface_name_contracts() {
 
 #[test]
 fn live_discovery_host_contract_is_opaque_fixed_purpose_and_owned_child_only() {
-    let attach = split_sources::read("src/attach.rs").to_owned();
+    let attach = split_sources::read_ordered("src/attach.rs");
     let scope = read("src/scope.rs");
     let events = split_sources::read("src/events.rs").to_owned();
     let hooks = read("src/discovery/hooks.rs");
@@ -8161,8 +8161,8 @@ fn prearm_witness_native_harness_covers_every_path() {
 fn prearm_witness_engine_wiring_source_order() {
     // Spec P2-6 source-order contract (precedent: run.rs source-scan test).
     // All reorder failure modes are fail-closed; this pins the order.
-    let engine = split_sources::read("src/discovery/engine.rs").to_owned();
-    let run = split_sources::read("src/run.rs").to_owned();
+    let engine = split_sources::read_ordered("src/discovery/engine.rs");
+    let run = split_sources::read_ordered("src/run.rs");
     let plan = between(&engine, "fn discover_plan(", "fn resolve_prearm_pieces(");
     require_before(
         plan,
@@ -31524,7 +31524,7 @@ fn both_capture_loops_wire_behavioral_helpers_and_terminal_publication() {
     // Ordering inside the helpers is exercised by capture_loop_tests, including
     // compiled mutation controls. This guard binds their real production callers
     // and the mode-specific publication callbacks that those tests do not invoke.
-    let run = split_sources::read("src/run.rs").to_owned();
+    let run = split_sources::read_ordered("src/run.rs");
     let projection = read("src/metrics/counter_projection.rs");
     assert_profile_collection_wiring(&run, &projection).unwrap();
     for (original, replacement, role) in [
@@ -32559,7 +32559,7 @@ print(json.dumps(sorted(checker.DISCOVERY_RETRY_CLASSES)))
 /// capture facts; coordinator fields use only its own finite aggregate.
 #[test]
 fn the_capture_loop_consumer_map_is_frozen() {
-    let run = split_sources::read("src/run.rs").to_owned();
+    let run = split_sources::read_ordered("src/run.rs");
     let evidence = between(
         &run,
         "fn evidence_for(",
@@ -33723,7 +33723,7 @@ fn every_view_retirement_settles_its_leader_exit_assessment_first() {
     // published capture gap that never happened. This reads every retirement
     // site rather than the two that were wrong, because the next one added is
     // the one that will forget.
-    let production = split_sources::production("src/discovery/engine.rs");
+    let production = split_sources::production_ordered("src/discovery/engine.rs");
     let sites: Vec<usize> = ["self.views.retain(", "discovered.views.retain("]
         .iter()
         .flat_map(|form| production.match_indices(form).map(|(at, _)| at))
@@ -35364,85 +35364,26 @@ fn semantic_capture_private_test_child_references_are_canonical(path: &str, sour
     .any(|reference| remainder.contains(reference))
 }
 
-fn semantic_capture_private_test_children_are_isolated(
-    capture: &str,
-    tests: &str,
-    validation: &str,
-    owner_admission_present: bool,
-) -> bool {
-    if !semantic_capture_private_test_child_references_are_canonical(
-        "src/semantic_capture.rs",
-        capture,
-    ) || !semantic_capture_private_test_child_references_are_canonical(
-        SEMANTIC_CAPTURE_TESTS,
-        tests,
-    ) || !semantic_capture_private_test_child_references_are_canonical(
-        SEMANTIC_VALIDATION_TEST_CHILD,
-        validation,
-    ) {
-        return false;
-    }
-    // The unique external module gate protects the whole tests.rs file.
-    // Its canonical, rustfmt-indented custody boundary then proves ancestry;
-    // an unrelated cfg(test) elsewhere cannot license a private-field reader.
-    let Some((production, tail)) = capture.split_once("\n#[cfg(test)]\nmod tests;\n") else {
-        return false;
-    };
-    // No path attribute may redirect this declaration to a different file.
-    if !production.trim_end().ends_with('}') || !tail.trim().is_empty() {
-        return false;
-    }
-    let Some((_, custody)) = tests.split_once("\nmod custody_chain_tests {\n") else {
-        return false;
-    };
-    let Some((custody, _)) = custody.split_once("\n}") else {
-        return false;
-    };
-    if !custody.contains("\n    mod semantic_validation;\n")
-        || tests.matches("mod semantic_validation;").count() != 1
-    {
-        return false;
-    }
-    !owner_admission_present
-        || (validation.contains("\n#[path = \"owner_admission.rs\"]\nmod owner_admission;\n")
-            && validation.matches("mod owner_admission;").count() == 1)
-}
-
-fn successor_replay_test_child_is_isolated(
-    capture: &str,
-    tests: &str,
-    validation: &str,
-    owner: &str,
-) -> bool {
-    semantic_capture_private_test_children_are_isolated(capture, tests, validation, true)
-        && semantic_capture_private_test_child_references_are_canonical(
-            OWNER_ADMISSION_TEST_CHILD,
-            owner,
-        )
-        && owner.contains(
-            "\n#[path = \"owner_admission/successor_replay.rs\"]\nmod successor_replay;\n",
-        )
-        && owner.matches("mod successor_replay;").count() == 1
-}
-
 #[test]
 fn successor_replay_record_consumer_requires_exact_test_ancestry() {
-    let capture = split_sources::read("src/semantic_capture.rs").to_owned();
+    let capture = split_sources::read_chunks("src/semantic_capture.rs");
     let tests = read(SEMANTIC_CAPTURE_TESTS);
     let validation = read(SEMANTIC_VALIDATION_TEST_CHILD);
     let owner = read(OWNER_ADMISSION_TEST_CHILD);
-    assert!(successor_replay_test_child_is_isolated(
+    assert!(successor_replay_test_child_is_isolated_in(
         &capture,
         &tests,
         &validation,
         &owner,
     ));
+    let mut ungated = capture.clone();
+    for chunk in &mut ungated {
+        chunk.text = chunk
+            .text
+            .replacen("#[cfg(test)]\nmod tests;", "mod tests;", 1);
+    }
     for (capture, validation, owner) in [
-        (
-            capture.replacen("#[cfg(test)]\nmod tests;", "mod tests;", 1),
-            validation.clone(),
-            owner.clone(),
-        ),
+        (ungated, validation.clone(), owner.clone()),
         (
             capture.clone(),
             validation.replace("mod owner_admission;", ""),
@@ -35470,7 +35411,7 @@ fn successor_replay_record_consumer_requires_exact_test_ancestry() {
         ),
     ] {
         assert!(
-            !successor_replay_test_child_is_isolated(&capture, &tests, &validation, &owner),
+            !successor_replay_test_child_is_isolated_in(&capture, &tests, &validation, &owner),
             "an alternate inclusion must not license private-record consumption",
         );
     }
@@ -35494,12 +35435,12 @@ fn successor_replay_record_consumer_requires_exact_test_ancestry() {
 
 #[test]
 fn semantic_capture_private_record_test_children_remain_test_only() {
-    let capture = split_sources::read("src/semantic_capture.rs").to_owned();
+    let capture = split_sources::read_chunks("src/semantic_capture.rs");
     let tests = read(SEMANTIC_CAPTURE_TESTS);
     let validation = read(SEMANTIC_VALIDATION_TEST_CHILD);
     let owner_admission_present = std::path::Path::new(OWNER_ADMISSION_TEST_CHILD).is_file();
     assert!(
-        semantic_capture_private_test_children_are_isolated(
+        semantic_capture_private_test_children_are_isolated_in(
             &capture,
             &tests,
             &validation,
@@ -35508,9 +35449,16 @@ fn semantic_capture_private_record_test_children_remain_test_only() {
         "private-record test children must inherit semantic_capture's cfg(test) gate"
     );
 
-    let without_cfg = capture.replacen("#[cfg(test)]\nmod tests;", "mod tests;", 1);
+    let joined = split_sources::join_chunk_texts(&capture);
+    let single = |text: String| {
+        vec![split_sources::Chunk {
+            file: "src/semantic_capture.rs".to_string(),
+            text,
+        }]
+    };
+    let without_cfg = single(joined.replacen("#[cfg(test)]\nmod tests;", "mod tests;", 1));
     assert!(
-        !semantic_capture_private_test_children_are_isolated(
+        !semantic_capture_private_test_children_are_isolated_in(
             &without_cfg,
             &tests,
             &validation,
@@ -35519,15 +35467,15 @@ fn semantic_capture_private_record_test_children_remain_test_only() {
         "removing the actual test-module gate must revoke child exemptions"
     );
     for redirected in [
-        capture.replace(
+        single(joined.replace(
             "#[cfg(test)]\nmod tests;",
             "#[path = \"other.rs\"]\n#[cfg(test)]\nmod tests;",
-        ),
-        capture.replace("#[cfg(test)]\nmod tests;", "#[cfg(any())]\nmod tests;"),
-        format!("{capture}\nmod tests;\n"),
+        )),
+        single(joined.replace("#[cfg(test)]\nmod tests;", "#[cfg(any())]\nmod tests;")),
+        single(format!("{joined}\nmod tests;\n")),
     ] {
         assert!(
-            !semantic_capture_private_test_children_are_isolated(
+            !semantic_capture_private_test_children_are_isolated_in(
                 &redirected,
                 &tests,
                 &validation,
@@ -35541,7 +35489,7 @@ fn semantic_capture_private_record_test_children_remain_test_only() {
         tests.replace("    mod semantic_validation;\n", ""),
     );
     assert!(
-        !semantic_capture_private_test_children_are_isolated(
+        !semantic_capture_private_test_children_are_isolated_in(
             &capture,
             &outside_custody,
             &validation,
@@ -35549,12 +35497,11 @@ fn semantic_capture_private_record_test_children_remain_test_only() {
         ),
         "the external test file must retain the child's exact custody ancestry",
     );
-    let moved_child = format!(
-        "{}\n#[path = \"semantic_capture/tests/custody_chain_tests/semantic_validation.rs\"]\nmod semantic_validation;\n",
-        capture,
-    );
+    let moved_child = single(format!(
+        "{joined}\n#[path = \"semantic_capture/tests/custody_chain_tests/semantic_validation.rs\"]\nmod semantic_validation;\n",
+    ));
     assert!(
-        !semantic_capture_private_test_children_are_isolated(
+        !semantic_capture_private_test_children_are_isolated_in(
             &moved_child,
             &tests.replace("    mod semantic_validation;\n", ""),
             &validation,
@@ -35573,9 +35520,9 @@ fn semantic_capture_private_record_test_children_remain_test_only() {
         "#[path = \"semantic_capture/tests.rs\"]\nmod production_tests;",
         "include!(\"semantic_capture/tests.rs\");",
     ] {
-        let alias = format!("{capture}\n{inclusion}\n");
+        let alias = single(format!("{joined}\n{inclusion}\n"));
         assert!(
-            !semantic_capture_private_test_children_are_isolated(
+            !semantic_capture_private_test_children_are_isolated_in(
                 &alias,
                 &tests,
                 &validation,
@@ -35656,7 +35603,7 @@ fn semantic_capture_private_record_test_children_remain_test_only() {
     } else {
         owner_parent.as_str()
     };
-    assert!(semantic_capture_private_test_children_are_isolated(
+    assert!(semantic_capture_private_test_children_are_isolated_in(
         &capture,
         &tests,
         owner_parent,
@@ -35669,7 +35616,7 @@ fn semantic_capture_private_record_test_children_remain_test_only() {
         format!("{owner_parent}\ninclude!(\"owner_admission.rs\");\n"),
     ] {
         assert!(
-            !semantic_capture_private_test_children_are_isolated(
+            !semantic_capture_private_test_children_are_isolated_in(
                 &capture,
                 &tests,
                 &invalid_parent,
@@ -35776,9 +35723,10 @@ fn instance_entry_ip_and_stamps_have_no_rendering_consumers() {
         read("src/lib.rs").contains("#[cfg(test)]\nmod s1_tests;"),
         "the public projection privacy sentinel must remain test-only"
     );
+    let capture = split_sources::read_chunks("src/semantic_capture.rs");
     assert!(
-        semantic_capture_private_test_children_are_isolated(
-            split_sources::read("src/semantic_capture.rs"),
+        semantic_capture_private_test_children_are_isolated_in(
+            &capture,
             &read(SEMANTIC_CAPTURE_TESTS),
             &read(SEMANTIC_VALIDATION_TEST_CHILD),
             std::path::Path::new(OWNER_ADMISSION_TEST_CHILD).is_file(),
@@ -35786,8 +35734,8 @@ fn instance_entry_ip_and_stamps_have_no_rendering_consumers() {
         "the exact semantic fixture exemptions require their cfg(test) ancestry"
     );
     assert!(
-        successor_replay_test_child_is_isolated(
-            split_sources::read("src/semantic_capture.rs"),
+        successor_replay_test_child_is_isolated_in(
+            &capture,
             &read(SEMANTIC_CAPTURE_TESTS),
             &read(SEMANTIC_VALIDATION_TEST_CHILD),
             &read(OWNER_ADMISSION_TEST_CHILD),
@@ -36851,24 +36799,68 @@ fn retain_window_survives_adversarial_split() {
 /// legitimately follow the declaration in joined text), while
 /// reference checks keep the full ordered text.
 fn semantic_capture_private_test_children_are_isolated_in(
-    _capture_root: &str,
-    _capture_full: &str,
-    _tests: &str,
-    _validation: &str,
-    _owner_admission_present: bool,
+    capture: &[split_sources::Chunk],
+    tests: &str,
+    validation: &str,
+    owner_admission_present: bool,
 ) -> bool {
-    todo!()
+    let full = split_sources::join_chunk_texts(capture);
+    if !semantic_capture_private_test_child_references_are_canonical(
+        "src/semantic_capture.rs",
+        &full,
+    ) || !semantic_capture_private_test_child_references_are_canonical(
+        SEMANTIC_CAPTURE_TESTS,
+        tests,
+    ) || !semantic_capture_private_test_child_references_are_canonical(
+        SEMANTIC_VALIDATION_TEST_CHILD,
+        validation,
+    ) {
+        return false;
+    }
+    let holders: Vec<&split_sources::Chunk> = capture
+        .iter()
+        .filter(|chunk| chunk.text.contains("\n#[cfg(test)]\nmod tests;\n"))
+        .collect();
+    let [holder] = holders.as_slice() else {
+        return false;
+    };
+    let Some((production, tail)) = holder.text.split_once("\n#[cfg(test)]\nmod tests;\n") else {
+        return false;
+    };
+    if !production.trim_end().ends_with('}') || !tail.trim().is_empty() {
+        return false;
+    }
+    let Some((_, custody)) = tests.split_once("\nmod custody_chain_tests {\n") else {
+        return false;
+    };
+    if !custody
+        .split_once("\n}")
+        .is_some_and(|(custody, _)| custody.contains("\n    mod semantic_validation;\n"))
+        || tests.matches("mod semantic_validation;").count() != 1
+    {
+        return false;
+    }
+    !owner_admission_present
+        || (validation.contains("\n#[path = \"owner_admission.rs\"]\nmod owner_admission;\n")
+            && validation.matches("mod owner_admission;").count() == 1)
 }
 
 /// Split-aware form of `successor_replay_test_child_is_isolated`.
 fn successor_replay_test_child_is_isolated_in(
-    _capture_root: &str,
-    _capture_full: &str,
-    _tests: &str,
-    _validation: &str,
-    _owner: &str,
+    capture: &[split_sources::Chunk],
+    tests: &str,
+    validation: &str,
+    owner: &str,
 ) -> bool {
-    todo!()
+    semantic_capture_private_test_children_are_isolated_in(capture, tests, validation, true)
+        && semantic_capture_private_test_child_references_are_canonical(
+            OWNER_ADMISSION_TEST_CHILD,
+            owner,
+        )
+        && owner.contains(
+            "\n#[path = \"owner_admission/successor_replay.rs\"]\nmod successor_replay;\n",
+        )
+        && owner.matches("mod successor_replay;").count() == 1
 }
 
 #[test]
@@ -36884,9 +36876,8 @@ fn semantic_isolation_tail_survives_adversarial_split() {
         .expect("tests child writes");
     let chunks = split_sources::read_chunks_at(dir.path(), "src/fx.rs").expect("fixture validates");
     assert!(semantic_capture_private_test_children_are_isolated_in(
-        &chunks[0].text,
-        &split_sources::join_chunk_texts(&chunks),
-        "head\nmod custody_chain_tests {\n    mod semantic_validation;\n}\n",
+        &chunks,
+        "head\nmod custody_chain_tests {\n    //! filler\n    mod semantic_validation;\n    //! tail\n}\n",
         "fn v() {}\n",
         false,
     ));
@@ -36915,10 +36906,9 @@ fn successor_isolation_survives_adversarial_split() {
         .expect("tests child writes");
     let chunks = split_sources::read_chunks_at(dir.path(), "src/fx.rs").expect("fixture validates");
     assert!(successor_replay_test_child_is_isolated_in(
-        &chunks[0].text,
-        &split_sources::join_chunk_texts(&chunks),
-        "head\nmod custody_chain_tests {\n    mod semantic_validation;\n}\n",
-        "fn v() {}\n",
+        &chunks,
+        "head\nmod custody_chain_tests {\n    //! filler\n    mod semantic_validation;\n    //! tail\n}\n",
+        "fn v() {}\n#[path = \"owner_admission.rs\"]\nmod owner_admission;\n",
         "head\n#[path = \"owner_admission/successor_replay.rs\"]\nmod successor_replay;\n",
     ));
 }

@@ -594,8 +594,43 @@ fn single_fn_body_in_file(rel: &str, name: &str) -> (usize, String) {
 /// Detailed-only switch. Returns the hit's file and function.
 /// Chunk coordinates stay inside the chunk they index, so a call
 /// that a split moved keeps its context.
-fn verify_run_arming_call(_chunks: &[split_sources::Chunk]) -> Result<(String, String), String> {
-    todo!()
+fn verify_run_arming_call(chunks: &[split_sources::Chunk]) -> Result<(String, String), String> {
+    let mut found = Vec::new();
+    for chunk in chunks {
+        let file = scan_text(&chunk.file, &chunk.text);
+        for hit in hits_in_file(&file, "start_file_learning") {
+            if hit.text.contains("fn start_file_learning") {
+                continue;
+            }
+            let end = hit.line_no.min(file.lines.len());
+            let start = hit.line_no.saturating_sub(9);
+            let context = file.lines[start..end].join("\n");
+            if !context.contains("file_learning_armed") {
+                return Err(format!(
+                    "the arming call left its `file_learning_armed(policy)` (Detailed-only) switch ({}:{})",
+                    hit.rel, hit.line_no
+                ));
+            }
+            found.push((hit.rel.clone(), hit.func.clone()));
+        }
+    }
+    if found.len() != 1 {
+        return Err(format!(
+            "expected the single production arming call, found {}: {:?}",
+            found.len(),
+            found
+                .iter()
+                .map(|(rel, func)| format!("{rel} in `{func}`"))
+                .collect::<Vec<_>>()
+        ));
+    }
+    let (rel, func) = found.into_iter().next().expect("checked above");
+    if func != "capture_with_host" {
+        return Err(format!(
+            "the arming call moved to `{func}`; re-pin file and function, keeping the Detailed-only switch"
+        ));
+    }
+    Ok((rel, func))
 }
 
 /// The no-new-bridge guard: every production `makedev(` site must be the
@@ -677,18 +712,16 @@ fn non_system_scopes_never_arm_file_learning() {
             .map(|hit| format!("{}:{} in `{}`", hit.rel, hit.line_no, hit.func))
             .collect::<Vec<_>>(),
     );
-    assert_eq!(calls[0].rel, "src/run.rs");
+    let chunks = split_sources::production_chunks("src/run.rs");
+    let (rel, func) = verify_run_arming_call(&chunks).expect("run arming call wiring holds");
     assert_eq!(
-        calls[0].func, "capture_with_host",
-        "the arming call moved; re-pin file and function, keeping the Detailed-only switch",
+        (rel.as_str(), func.as_str()),
+        (calls[0].rel.as_str(), calls[0].func.as_str()),
+        "tree scan and chunk scan disagree on the arming call"
     );
-    let run_text = split_sources::read("src/run.rs").to_owned();
-    let run_lines: Vec<&str> = run_text.lines().collect();
-    let call = calls[0].line_no;
-    let context = run_lines[call.saturating_sub(9)..call.min(run_lines.len())].join("\n");
-    assert!(
-        context.contains("file_learning_armed"),
-        "the arming call left its `file_learning_armed(policy)` (Detailed-only) switch:\n{context}",
+    assert_eq!(
+        func, "capture_with_host",
+        "the arming call moved; re-pin file and function, keeping the Detailed-only switch"
     );
 }
 

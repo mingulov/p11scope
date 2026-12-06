@@ -563,6 +563,23 @@ class SplitsourcesTests(unittest.TestCase):
             splitsources.production("src/foo.rs")
         self.assertEqual(ctx.exception.kind, "missing_child")
 
+    def test_validate_child_graph_lists_files_or_typed_errors(self):
+        root = self._make_root()
+        self._write(root, "src/foo.rs", "mod part;\nfn root() {}\n")
+        self._write(
+            root, "src/foo/part.rs", self._child("src/foo.rs", "fn part() {}\n")
+        )
+        splitsources._reset_for_tests()
+        self.assertEqual(
+            splitsources.validate_child_graph("src/foo.rs"),
+            ["src/foo.rs", "src/foo/part.rs"],
+        )
+        self._write(root, "src/bad.rs", "mod missing;\nfn root() {}\n")
+        splitsources._reset_for_tests()
+        with self.assertRaises(splitsources.ChildGraphError) as ctx:
+            splitsources.validate_child_graph("src/bad.rs")
+        self.assertEqual(ctx.exception.kind, "missing_child")
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

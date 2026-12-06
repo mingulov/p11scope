@@ -7,8 +7,9 @@
 //! from the existing `syn` implementation in `split_sources.rs` (one
 //! parser authority; exact spans including visibility and attributes).
 //!
-//! Request via environment: `P11SCOPE_SPLIT_TOOL_OP` is `production`,
-//! `item_body` or `validate`, `P11SCOPE_SPLIT_TOOL_PATH` is the
+//! Request via environment: `P11SCOPE_SPLIT_TOOL_OP` is `read`,
+//! `read_ordered`, `production`, `production_ordered`, `item_body`
+//! or `validate`, `P11SCOPE_SPLIT_TOOL_PATH` is the
 //! repo-relative file, `P11SCOPE_SPLIT_TOOL_ITEM` is the item path
 //! (item_body only). `P11SCOPE_SOURCE_ROOT` selects a fake root,
 //! exactly like the library. Response on stdout is
@@ -30,8 +31,9 @@ mod split_sources;
 #[test]
 #[ignore]
 fn print_split_tool() {
-    let op = std::env::var("P11SCOPE_SPLIT_TOOL_OP")
-        .unwrap_or_else(|_| panic!("set P11SCOPE_SPLIT_TOOL_OP=production|item_body|validate"));
+    let op = std::env::var("P11SCOPE_SPLIT_TOOL_OP").unwrap_or_else(|_| {
+        panic!("set P11SCOPE_SPLIT_TOOL_OP=read|production|item_body|validate")
+    });
     let path = std::env::var("P11SCOPE_SPLIT_TOOL_PATH")
         .unwrap_or_else(|_| panic!("set P11SCOPE_SPLIT_TOOL_PATH=<rel-path>"));
     if op == "validate" {
@@ -46,7 +48,17 @@ fn print_split_tool() {
         print!("SPLIT-TOOL {}\n{}", payload.len(), payload);
         return;
     }
+    if op == "read_ordered" || op == "production_ordered" {
+        let text = if op == "read_ordered" {
+            split_sources::read_ordered(&path)
+        } else {
+            split_sources::production_ordered(&path)
+        };
+        print!("SPLIT-TOOL {}\n{}", text.len(), text);
+        return;
+    }
     let payload: &str = match op.as_str() {
+        "read" => split_sources::read(&path),
         "production" => split_sources::production(&path),
         "item_body" => {
             let item = std::env::var("P11SCOPE_SPLIT_TOOL_ITEM")
@@ -54,7 +66,9 @@ fn print_split_tool() {
             split_sources::item_body(&path, &item)
         }
         other => {
-            panic!("P11SCOPE_SPLIT_TOOL_OP: want production|item_body|validate, got {other:?}")
+            panic!(
+                "P11SCOPE_SPLIT_TOOL_OP: want read|read_ordered|production|production_ordered|item_body|validate, got {other:?}"
+            )
         }
     };
     print!("SPLIT-TOOL {}\n{}", payload.len(), payload);

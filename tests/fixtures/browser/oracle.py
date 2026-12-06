@@ -377,6 +377,37 @@ def check_capture_intact(report: dict[str, Any]) -> list[str]:
 #: never mapped (the structural never-mapped shape).
 STRUCTURAL_SKIPPED_REASONS = frozenset({"null pointer", "discovery unavailable"})
 
+#: A helper process whose memory re-scan failed while it exited, proven
+#: exited (src/render.rs EXIT_RESCAN_PUBLIC_REASON, verbatim). Its calls
+#: were captured by the per-file probes and are counted in
+#: ``exit_rescan_calls``; the row is structural only while no listed
+#: process held a provider mapping without an attached table and none
+#: was dropped from the list (otherwise its calls could be missing).
+EXIT_RESCAN_REASON = "process exited during its memory re-scan"
+
+
+def exit_rescan_structural(report: dict[str, Any]) -> bool:
+    """Whether the exit-rescan row carries no coverage gap."""
+    ev = evidence(report)
+    entries = ev.get("exit_rescan_list")
+    return (isinstance(entries, list)
+            and ev.get("exit_rescan_list_dropped") == 0
+            and len(entries) == ev.get("exit_rescan_processes")
+            and all(isinstance(entry, dict)
+                    and entry.get("unscanned_mapping") is False
+                    for entry in entries))
+
+
+def skipped_is_structural(report: dict[str, Any], record: dict[str, Any]) -> bool:
+    """A structural skipped record: a structural reason, or the
+    discovery-subject exit-rescan row of a fully covered disclosure."""
+    reason = record.get("reason")
+    if reason in STRUCTURAL_SKIPPED_REASONS:
+        return True
+    return (record.get("name") == "discovery subject"
+            and reason == EXIT_RESCAN_REASON
+            and exit_rescan_structural(report))
+
 
 def check_skipped_structural(report: dict[str, Any]) -> list[str]:
     """Every skipped record is structural, never a detach-coverage gap.
@@ -389,7 +420,7 @@ def check_skipped_structural(report: dict[str, Any]) -> list[str]:
     failures = []
     for record in evidence(report).get("skipped") or []:
         reason = (record or {}).get("reason")
-        if reason not in STRUCTURAL_SKIPPED_REASONS:
+        if not skipped_is_structural(report, record or {}):
             failures.append(
                 f"skipped record {(record or {}).get('name')!r} reason {reason!r}: "
                 f"possible coverage gap, want structural only")
@@ -428,7 +459,7 @@ def check_skipped_run_floor(report: dict[str, Any]) -> list[str]:
         record = record or {}
         name = record.get("name")
         reason = record.get("reason")
-        if reason in STRUCTURAL_SKIPPED_REASONS:
+        if skipped_is_structural(report, record):
             continue
         if name == "discovery subject" and reason == MID_FLIGHT_REASON:
             continue

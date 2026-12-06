@@ -1577,6 +1577,19 @@ DISCOVERY_TRANSPORT_UNAVAILABLE = "discovery transport unavailable"
 # Each folds exact internal pairs only; folding renames rows, never
 # drops them. The validator must accept what the producer emits.
 MID_FLIGHT_REASON = "process exited mid-flight"
+# A process whose memory re-scan failed while it exited, proven exited:
+# one finite row (render.rs `EXIT_RESCAN_PUBLIC_REASON`), its counts and
+# bounded per-process list in the `exit_rescan_*` evidence keys.
+EXIT_RESCAN_REASON = "process exited during its memory re-scan"
+EXIT_RESCAN_KEYS = frozenset({
+    "exit_rescan_processes", "exit_rescan_calls",
+    "exit_rescan_list", "exit_rescan_list_dropped",
+})
+EXIT_RESCAN_ENTRY_KEYS = frozenset({
+    "pid", "start_time", "executable", "calls", "unscanned_mapping",
+})
+EXIT_RESCAN_LIST_LIMIT = 16
+EXIT_RESCAN_EXECUTABLE_UNKNOWN = {"not_retained"}
 SCAN_BUDGET_REASON = "scan budget exhausted"
 LOADER_CONTEXT_REASON = "no unique attached loader context"
 # Run-tree (v0.7.0): a run that follows the command's child processes
@@ -1825,6 +1838,7 @@ DISCOVERY_REASONS = {
     PREARM_OBJECT_UNAVAILABLE,
     DISCOVERY_TRANSPORT_UNAVAILABLE,
     MID_FLIGHT_REASON,
+    EXIT_RESCAN_REASON,
     SCAN_BUDGET_REASON,
     LOADER_CONTEXT_REASON,
 }
@@ -2445,6 +2459,15 @@ def exact_evidence_keys(evidence, *, profile, terminal=False, child=False, histo
     if not historical and "target_exec_hints" in evidence:
         wanted.add("target_exec_hints")
         exact_static_hint_split(evidence["target_exec_hints"], "target_exec_hints")
+    # Processes that exited during their memory re-scan: additive in
+    # every current lane, all four keys together, only when one is owed.
+    if not historical and EXIT_RESCAN_KEYS & set(evidence):
+        wanted |= EXIT_RESCAN_KEYS
+        exact_exit_rescans(evidence)
+    else:
+        # Single-line head: the guard-sweep IDs guards by their first
+        # line plus occurrence (see exact_profile_v3_selection).
+        require(not exit_rescan_rows(evidence), "an exit-rescan skip row needs its exit_rescan_* counts")
     if not historical and "gap_exit_mappings" in evidence:
         # 7.10b: instance hooks never attach under aggregate policy,
         # so the exit-mapping split never arms in metrics documents.
@@ -2663,6 +2686,98 @@ def exact_deep_scan_selection(selection):
     require(
         deep_scanned + shape_covered <= processes,
         f"deep_scan_selection counts exceed its processes: {selection!r}",
+    )
+
+
+def exit_rescan_rows(evidence):
+    """The skip rows carrying the exit-rescan reason."""
+    return [
+        row for row in evidence.get("skipped") or []
+        if isinstance(row, dict) and row.get("reason") == EXIT_RESCAN_REASON
+    ]
+
+
+def exact_exit_rescans(evidence):
+    """The exit-rescan disclosure: proven-exited processes whose failed
+    memory re-scan owes a record, their captured calls (null when one
+    count is unknown) and a bounded pid-ordered list of
+    {pid, start_time, executable, calls, unscanned_mapping} retained at
+    admission (never comm or a command line), with the overflow count.
+    The paired finite skip row is present exactly when the keys are."""
+    for key in EXIT_RESCAN_KEYS:
+        require(key in evidence, f"exit_rescan_* keys travel together: missing {key}")
+    processes = evidence["exit_rescan_processes"]
+    calls = evidence["exit_rescan_calls"]
+    entries = evidence["exit_rescan_list"]
+    dropped = evidence["exit_rescan_list_dropped"]
+    require(u64(processes, positive=True), f"invalid exit_rescan_processes: {processes!r}")
+    require(calls is None or u64(calls), f"invalid exit_rescan_calls: {calls!r}")
+    require(u64(dropped), f"invalid exit_rescan_list_dropped: {dropped!r}")
+    require(
+        isinstance(entries, list) and len(entries) <= EXIT_RESCAN_LIST_LIMIT,
+        f"invalid exit_rescan_list: {entries!r}",
+    )
+    require(
+        len(entries) + dropped == processes,
+        f"exit_rescan_list plus dropped must equal processes: {len(entries)}+{dropped} != {processes}",
+    )
+    require(
+        dropped == 0 or len(entries) == EXIT_RESCAN_LIST_LIMIT,
+        "exit_rescan_list drops only past its limit",
+    )
+    pids = []
+    for entry in entries:
+        keys = set(entry) if isinstance(entry, dict) else set()
+        optional = keys - EXIT_RESCAN_ENTRY_KEYS
+        require(
+            EXIT_RESCAN_ENTRY_KEYS <= keys and optional <= {"executable_unknown"},
+            f"exit_rescan_list entry key set: {entry!r}",
+        )
+        uint(entry["pid"], 0xFFFF_FFFF, "exit_rescan_list pid", positive=True)
+        require(
+            entry["start_time"] is None or u64(entry["start_time"]),
+            f"invalid exit_rescan_list start_time: {entry!r}",
+        )
+        if entry["executable"] is None:
+            require(
+                entry.get("executable_unknown") in EXIT_RESCAN_EXECUTABLE_UNKNOWN,
+                f"an unknown exit_rescan executable names its reason: {entry!r}",
+            )
+        else:
+            require(
+                isinstance(entry["executable"], str) and entry["executable"].startswith("/")
+                and "executable_unknown" not in entry,
+                f"invalid exit_rescan_list executable: {entry!r}",
+            )
+        require(
+            entry["calls"] is None or u64(entry["calls"]),
+            f"invalid exit_rescan_list calls: {entry!r}",
+        )
+        require(
+            isinstance(entry["unscanned_mapping"], bool),
+            f"invalid exit_rescan_list unscanned_mapping: {entry!r}",
+        )
+        pids.append(entry["pid"])
+    require(pids == sorted(pids), f"exit_rescan_list is pid-ordered: {pids!r}")
+    listed = [entry["calls"] for entry in entries]
+    if calls is not None:
+        require(
+            all(count is not None for count in listed),
+            "a known exit_rescan_calls total has known entries",
+        )
+        require(
+            sum(listed) <= calls and (dropped > 0 or sum(listed) == calls),
+            f"exit_rescan_list calls disagree with the total: {listed!r} vs {calls}",
+        )
+    else:
+        require(
+            dropped > 0 or any(count is None for count in listed),
+            "an unknown exit_rescan_calls total names an unknown entry",
+        )
+    rows = exit_rescan_rows(evidence)
+    require(
+        rows == [{"name": "discovery subject", "reason": EXIT_RESCAN_REASON}],
+        f"exit_rescan_* counts need exactly one discovery-subject skip row: {rows!r}",
     )
 
 
@@ -6867,6 +6982,85 @@ def document_fixture(evidence, *, schema=PROFILE_SCHEMA, mode="profile", privacy
     }
 
 
+def exit_rescan_doc(base):
+    """Self-test fixture: `base` plus one owed exit-rescan disclosure."""
+    doc = copy.deepcopy(base)
+    doc["evidence"].update(
+        exit_rescan_processes=2,
+        exit_rescan_calls=5,
+        exit_rescan_list=[
+            {"pid": 41, "start_time": 7, "executable": None,
+             "executable_unknown": "not_retained", "calls": 5,
+             "unscanned_mapping": False},
+            {"pid": 90, "start_time": None, "executable": "/usr/bin/p11-kit",
+             "calls": 0, "unscanned_mapping": True},
+        ],
+        exit_rescan_list_dropped=0,
+    )
+    doc["evidence"]["skipped"] = list(doc["evidence"].get("skipped") or []) + [
+        {"name": "discovery subject", "reason": EXIT_RESCAN_REASON}
+    ]
+    settle_fixture_verdict(doc)
+    return doc
+
+
+def exit_rescan_self_test(base):
+    """Positive exit-rescan disclosure plus one killing mutant per guard."""
+    good = exit_rescan_doc(base)
+    exact_profile_v3_selection(good)
+    # Past the list limit: the overflow is counted, the total unknown
+    # only through an unknown entry or a dropped one.
+    full = exit_rescan_doc(base)
+    entry = full["evidence"]["exit_rescan_list"][0]
+    full["evidence"]["exit_rescan_list"] = [
+        dict(entry, pid=100 + index, calls=1) for index in range(EXIT_RESCAN_LIST_LIMIT)
+    ]
+    full["evidence"].update(
+        exit_rescan_processes=EXIT_RESCAN_LIST_LIMIT + 3,
+        exit_rescan_list_dropped=3,
+        exit_rescan_calls=None,
+    )
+    settle_fixture_verdict(full)
+    exact_profile_v3_selection(full)
+    first = lambda d: d["evidence"]["exit_rescan_list"][0]
+    second = lambda d: d["evidence"]["exit_rescan_list"][1]
+    for mutate in (
+        lambda d: d["evidence"].pop("exit_rescan_calls"),
+        lambda d: d["evidence"].pop("exit_rescan_list_dropped"),
+        lambda d: d["evidence"].update(exit_rescan_processes=0),
+        lambda d: d["evidence"].update(exit_rescan_calls=-1),
+        lambda d: d["evidence"].update(exit_rescan_list_dropped=-1),
+        lambda d: d["evidence"].update(exit_rescan_list={}),
+        lambda d: d["evidence"].update(exit_rescan_processes=3),
+        lambda d: d["evidence"].update(exit_rescan_processes=3, exit_rescan_list_dropped=1),
+        lambda d: first(d).update(comm="secret-canary"),
+        lambda d: first(d).pop("unscanned_mapping"),
+        lambda d: first(d).update(pid=0),
+        lambda d: first(d).update(start_time=-1),
+        lambda d: first(d).pop("executable_unknown"),
+        lambda d: first(d).update(executable_unknown="secret-canary"),
+        lambda d: second(d).update(executable="relative/name"),
+        lambda d: second(d).update(executable_unknown="not_retained"),
+        lambda d: first(d).update(calls=-1),
+        lambda d: first(d).update(unscanned_mapping=1),
+        lambda d: d["evidence"]["exit_rescan_list"].reverse(),
+        lambda d: first(d).update(calls=None),
+        lambda d: d["evidence"].update(exit_rescan_calls=6),
+        lambda d: d["evidence"].update(exit_rescan_calls=None),
+        lambda d: d["evidence"].update(skipped=[
+            row for row in d["evidence"]["skipped"] if row["reason"] != EXIT_RESCAN_REASON
+        ]),
+        lambda d: d["evidence"]["skipped"].append(
+            {"name": "discovery subject", "reason": EXIT_RESCAN_REASON}
+        ),
+        lambda d: [d["evidence"].pop(key) for key in sorted(EXIT_RESCAN_KEYS)],
+    ):
+        bad = exit_rescan_doc(base)
+        mutate(bad)
+        settle_fixture_verdict(bad)
+        rejected(lambda bad=bad: exact_profile_v3_selection(bad))
+
+
 def rejected(action):
     try:
         action()
@@ -9270,6 +9464,7 @@ def self_test():
         mutate(bad)
         settle_fixture_verdict(bad)
         rejected(lambda bad=bad: exact_profile_v3_selection(bad))
+    exit_rescan_self_test(selection_doc)
     unordered = copy.deepcopy(selection_doc)
     failed = copy.deepcopy(unordered["evidence"]["interface_selection"]["tuples"][0])
     failed.update(rv=5, result=None, table_match=False, inventory_matches=[], authority="none", count=1)

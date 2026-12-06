@@ -229,7 +229,7 @@ def known_failure_signature(cell, report, failures, allowed_gaps):
                  if ((record or {}).get("name"), (record or {}).get("reason"))
                  in FF_NOMOD_KNOWN_SKIPS]
         structural = [record for record in skipped
-                      if (record or {}).get("reason") in oracle.STRUCTURAL_SKIPPED_REASONS]
+                      if oracle.skipped_is_structural(report, record or {})]
         if not known or len(known) + len(structural) != len(skipped):
             return None
         expected = sorted(
@@ -5104,6 +5104,38 @@ class BrowserS1Oracle(unittest.TestCase):
                     {"name": name, "reason": reason}]}}
                 self.assertNotEqual(
                     oracle.check_skipped_run_floor(doc), [])
+
+    def test_exit_rescan_row_is_structural_only_when_covered(self):
+        """Twin: a proven helper exit under its memory re-scan passes the
+        structural and run-floor checks only while every listed process
+        had its provider mappings attached and none was dropped."""
+        row = {"name": "discovery subject",
+               "reason": oracle.EXIT_RESCAN_REASON}
+        entry = {"pid": 41, "start_time": 7, "executable": None,
+                 "executable_unknown": "not_retained", "calls": 3,
+                 "unscanned_mapping": False}
+
+        def doc(**overrides):
+            ev = {"skipped": [row], "exit_rescan_processes": 1,
+                  "exit_rescan_calls": 3, "exit_rescan_list": [entry],
+                  "exit_rescan_list_dropped": 0}
+            ev.update(overrides)
+            return {"evidence": ev}
+
+        for check in (oracle.check_skipped_structural,
+                      oracle.check_skipped_run_floor):
+            with self.subTest(check=check.__name__):
+                self.assertEqual(check(doc()), [])
+                for bad in (
+                        doc(exit_rescan_list=[dict(entry, unscanned_mapping=True)]),
+                        doc(exit_rescan_list_dropped=1),
+                        doc(exit_rescan_processes=2),
+                        doc(exit_rescan_list=None),
+                        {"evidence": {"skipped": [row]}},
+                        doc(skipped=[dict(row, name="C_Sign")]),
+                        doc(skipped=[dict(row, reason=row["reason"] + "!")]),
+                ):
+                    self.assertNotEqual(check(bad), [], bad)
 
     def test_skipped_run_floor_check_report_wiring(self):
         """Twin: the qualification routes through check_report, exclusively."""

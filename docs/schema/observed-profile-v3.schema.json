@@ -34,6 +34,12 @@
     "evidence": {
       "type": "object",
       "additionalProperties": false,
+      "dependentRequired": {
+        "exit_rescan_processes": ["exit_rescan_calls", "exit_rescan_list", "exit_rescan_list_dropped"],
+        "exit_rescan_calls": ["exit_rescan_processes", "exit_rescan_list", "exit_rescan_list_dropped"],
+        "exit_rescan_list": ["exit_rescan_processes", "exit_rescan_calls", "exit_rescan_list_dropped"],
+        "exit_rescan_list_dropped": ["exit_rescan_processes", "exit_rescan_calls", "exit_rescan_list"]
+      },
       "required": [
         "abi_refusals", "active_slots",
         "aliased", "async_duplicates", "async_evictions",
@@ -197,6 +203,26 @@
             "scan_cap": {"type": "integer", "minimum": 0}
           }
         },
+        "exit_rescan_processes": {"type": "integer", "minimum": 1, "maximum": 18446744073709551615},
+        "exit_rescan_calls": {"type": ["integer", "null"], "minimum": 0, "maximum": 18446744073709551615},
+        "exit_rescan_list": {
+          "type": "array",
+          "maxItems": 16,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["pid", "start_time", "executable", "calls", "unscanned_mapping"],
+            "properties": {
+              "pid": {"type": "integer", "minimum": 1, "maximum": 4294967295},
+              "start_time": {"type": ["integer", "null"], "minimum": 0, "maximum": 18446744073709551615},
+              "executable": {"type": ["string", "null"]},
+              "executable_unknown": {"enum": ["not_retained"]},
+              "calls": {"type": ["integer", "null"], "minimum": 0, "maximum": 18446744073709551615},
+              "unscanned_mapping": {"type": "boolean"}
+            }
+          }
+        },
+        "exit_rescan_list_dropped": {"type": "integer", "minimum": 0, "maximum": 18446744073709551615},
         "discovery_retry_classes": {
           "type": "object",
           "propertyNames": {"enum": ["process-ended", "maps-snapshot", "object-missing", "process-view", "stale-view", "other"]},
@@ -637,6 +663,7 @@
                   "prearm object unavailable",
                   "discovery transport unavailable",
                   "process exited mid-flight",
+                  "process exited during its memory re-scan",
                   "scan budget exhausted",
                   "no unique attached loader context",
                   "process-tree members were still present when the command exited; their calls after the run end are out of scope",

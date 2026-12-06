@@ -1117,8 +1117,32 @@ class SchemaOracleAgreement(unittest.TestCase):
                "pause_refused", "snapshot_failure",
                "deep_scan_selection", "discovery_retry_classes",
                "pin_omission_notes"}
+            | set(CHECKER["EXIT_RESCAN_KEYS"])
         )
         self.assertEqual(set(evidence_schema()["properties"]), wanted)
+
+    def test_exit_rescan_schema_matches_oracle_shape(self):
+        """The exit-rescan keys travel together, stay optional, and the
+        list entries are the oracle's closed shape: no comm, no command
+        line, an executable or its typed unknown reason."""
+        schema = evidence_schema()
+        keys = set(CHECKER["EXIT_RESCAN_KEYS"])
+        self.assertFalse(keys & set(schema["required"]))
+        for key in keys:
+            self.assertEqual(set(schema["dependentRequired"][key]), keys - {key})
+        listing = schema["properties"]["exit_rescan_list"]
+        self.assertEqual(listing["maxItems"], CHECKER["EXIT_RESCAN_LIST_LIMIT"])
+        items = listing["items"]
+        self.assertFalse(items["additionalProperties"])
+        self.assertEqual(set(items["required"]), set(CHECKER["EXIT_RESCAN_ENTRY_KEYS"]))
+        self.assertEqual(
+            set(items["properties"]),
+            set(CHECKER["EXIT_RESCAN_ENTRY_KEYS"]) | {"executable_unknown"})
+        self.assertEqual(
+            set(items["properties"]["executable_unknown"]["enum"]),
+            CHECKER["EXIT_RESCAN_EXECUTABLE_UNKNOWN"])
+        for forbidden in ("comm", "cmdline", "argv", "environ"):
+            self.assertNotIn(forbidden, items["properties"])
 
     def test_pin_omission_notes_schema_matches_oracle_shape(self):
         notes = evidence_schema()["properties"]["pin_omission_notes"]

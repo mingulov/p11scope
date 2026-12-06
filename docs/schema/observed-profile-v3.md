@@ -1280,6 +1280,29 @@ one of:
   context could not be uniquely attached. Distinct from the ceiling
   row: a different operator action.
 
+One more discovery-subject reason names processes that exited while
+discovery re-scanned their memory:
+
+- `process exited during its memory re-scan`: a process whose
+  `/proc/<pid>/mem` re-scan failed because it was exiting, and whose
+  whole thread group was proven exited. Its PKCS#11 calls were still
+  captured by the per-file probes; the row names the account. One row
+  per capture whatever the process count. It is filed together with
+  four evidence keys, present only then (absent, never null,
+  otherwise), in the profile, metrics and owned-run lanes:
+  `exit_rescan_processes` (u64, at least 1), `exit_rescan_calls`
+  (their captured calls, `null` when any one count is unknown),
+  `exit_rescan_list` (at most 16 entries in pid order:
+  `{pid, start_time, executable, calls, unscanned_mapping}`, plus
+  `executable_unknown: "not_retained"` exactly when `executable` is
+  `null`; `start_time` is the `/proc` start time in clock ticks or
+  `null`; `unscanned_mapping` is true when the process held a provider
+  mapping with no attached table, so its `calls` may undercount) and
+  `exit_rescan_list_dropped` (entries past the limit). A proven exit
+  with zero calls and every provider mapping attached files nothing;
+  a process never proven exited keeps `discovery.scan_unavailable`
+  (`gone`) instead. No `comm` or command line is published.
+
 Folding renames rows, never drops them: JSON keeps one row per
 underlying internal record. The text names each folded row with its
 count and leaves folded rows out of the generic `discovery steps

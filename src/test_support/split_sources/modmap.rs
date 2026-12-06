@@ -28,26 +28,56 @@ fn normalize_join(dir: &str, rel: &str) -> String {
     parts.join("/")
 }
 
+/// True when `path` is a crate root, whose plain `mod` children
+/// resolve beside it rather than in a stem directory: the fixed
+/// root names, immediate children of target directories, and the
+/// build script. No custom target paths exist in this tree, so any
+/// future one must extend this rule (an unrecognized root fails
+/// loud as an unresolvable graph, never silently).
+fn is_crate_root(path: &str) -> bool {
+    let file = path.rsplit('/').next().unwrap_or(path);
+    if matches!(file, "lib.rs" | "main.rs" | "mod.rs" | "build.rs") {
+        return true;
+    }
+    let segments: Vec<&str> = path.split('/').collect();
+    if segments.len() >= 2
+        && matches!(
+            segments[segments.len() - 2],
+            "tests" | "examples" | "benches" | "bin"
+        )
+        && file.ends_with(".rs")
+    {
+        return true;
+    }
+    false
+}
+
 /// Standard child candidates for plain `mod name;` (no `#[path]`) in
-/// `root`: `<base>/name.rs` and `<base>/name/mod.rs`, where `<base>` is
-/// the module directory (`.../name` for `.../name.rs`, `...` for
-/// `.../mod.rs`).
+/// `root`: beside the file for crate roots (`<dir>/name.rs` and
+/// `<dir>/name/mod.rs`), otherwise `<base>/name.rs` and
+/// `<base>/name/mod.rs`, where `<base>` is the module directory
+/// (`.../name` for `.../name.rs`, `...` for `.../mod.rs`).
 fn plain_mod_candidates(root: &str, name: &str) -> Vec<String> {
     let (dir, file) = match root.rfind('/') {
         Some(at) => (&root[..at], &root[at + 1..]),
         None => ("", root),
     };
-    let base = if file == "mod.rs" {
+    if !file.ends_with(".rs") {
+        panic!("split_sources: {root}: not a Rust file, cannot resolve mod {name}");
+    }
+    let base = if is_crate_root(root) {
         dir.to_string()
-    } else if let Some(stem) = file.strip_suffix(".rs") {
+    } else {
+        let stem = file.strip_suffix(".rs").expect("checked above");
         if dir.is_empty() {
             stem.to_string()
         } else {
             format!("{dir}/{stem}")
         }
-    } else {
-        panic!("split_sources: {root}: not a Rust file, cannot resolve mod {name}");
     };
+    if base.is_empty() {
+        return vec![format!("{name}.rs"), format!("{name}/mod.rs")];
+    }
     vec![format!("{base}/{name}.rs"), format!("{base}/{name}/mod.rs")]
 }
 
@@ -110,6 +140,122 @@ pub(super) fn child_mod_map(root: &str) -> HashMap<String, bool> {
     child_map_from_ast(root, &ast)
 }
 
+/// One file-backed module declaration: its name, resolved candidate
+/// targets, and whether a `#[path]` attribute (rather than plain
+/// module resolution) produced them. Configuration attributes are
+/// deliberately ignored here: existence does not depend on them.
+pub(super) struct Decl {
+    pub(super) name: String,
+    pub(super) targets: Vec<String>,
+    pub(super) pathed: bool,
+}
+
+/// Join `dir` and a `#[path]` value, normalizing `.` and `..`.
+/// Absolute values or escapes above the root yield `None` (the
+/// typed counterpart to `normalize_join`, which panics for the
+/// production path).
+fn join_attr_path(dir: &str, rel: &str) -> Option<String> {
+    if rel.starts_with('/') {
+        return None;
+    }
+    let mut parts: Vec<&str> = Vec::new();
+    let joined = format!("{dir}/{rel}");
+    for component in joined.split('/') {
+        match component {
+            "" | "." => {}
+            ".." => {
+                parts.pop()?;
+            }
+            normal => parts.push(normal),
+        }
+    }
+    Some(parts.join("/"))
+}
+
+/// Every file-backed child module declared by `text` (claimed to be
+/// `root`), without judging configurations: inline modules are not
+/// children. A `#[path]` that is non-literal, doubled, or unjoinable
+/// yields a typed `UnresolvablePath` instead of panicking.
+pub(super) fn declared_children_in(
+    root: &str,
+    text: &str,
+) -> Result<Vec<Decl>, super::ChildGraphError> {
+    use super::ChildGraphError;
+    let ast = syn::parse_file(text)
+        .unwrap_or_else(|error| panic!("split_sources: cannot parse {root}: {error}"));
+    let mut decls = Vec::new();
+    for item in &ast.items {
+        let syn::Item::Mod(module) = item else {
+            continue;
+        };
+        if module.content.is_some() {
+            continue;
+        }
+        let name = module.ident.to_string();
+        let mut paths = Vec::new();
+        for attr in &module.attrs {
+            if !attr.path().is_ident("path") {
+                continue;
+            }
+            let syn::Meta::NameValue(named) = &attr.meta else {
+                continue;
+            };
+            if !named.path.is_ident("path") {
+                continue;
+            }
+            let syn::Expr::Lit(literal) = &named.value else {
+                return Err(ChildGraphError::UnresolvablePath {
+                    parent: root.to_string(),
+                    name: name.clone(),
+                    target: "non-string #[path]".to_string(),
+                });
+            };
+            let syn::Lit::Str(value) = &literal.lit else {
+                return Err(ChildGraphError::UnresolvablePath {
+                    parent: root.to_string(),
+                    name: name.clone(),
+                    target: "non-string #[path]".to_string(),
+                });
+            };
+            paths.push(value.value());
+        }
+        if paths.len() > 1 {
+            return Err(ChildGraphError::UnresolvablePath {
+                parent: root.to_string(),
+                name: name.clone(),
+                target: format!("several #[path] attributes: {paths:?}"),
+            });
+        }
+        if let Some(path) = paths.into_iter().next() {
+            let dir = match root.rfind('/') {
+                Some(at) => &root[..at],
+                None => "",
+            };
+            match join_attr_path(dir, &path) {
+                Some(joined) => decls.push(Decl {
+                    name,
+                    targets: vec![joined],
+                    pathed: true,
+                }),
+                None => {
+                    return Err(ChildGraphError::UnresolvablePath {
+                        parent: root.to_string(),
+                        name,
+                        target: path,
+                    });
+                }
+            }
+        } else {
+            decls.push(Decl {
+                name: name.clone(),
+                targets: plain_mod_candidates(root, &name),
+                pathed: false,
+            });
+        }
+    }
+    Ok(decls)
+}
+
 /// Pure core of `child_mod_map`: classify declarations in a given AST.
 /// Test-only callers use this directly with explicit roots (no cache).
 pub(super) fn child_map_from_ast(root: &str, ast: &syn::File) -> HashMap<String, bool> {
@@ -167,6 +313,17 @@ mod tests {
                 "src/foo/bar.rs".to_string(),
                 "src/foo/bar/mod.rs".to_string()
             ]
+        );
+        assert_eq!(
+            plain_mod_candidates("tests/x.rs", "support"),
+            vec![
+                "tests/support.rs".to_string(),
+                "tests/support/mod.rs".to_string()
+            ]
+        );
+        assert_eq!(
+            plain_mod_candidates("src/lib.rs", "m"),
+            vec!["src/m.rs".to_string(), "src/m/mod.rs".to_string()]
         );
         assert_eq!(normalize_join("src/a", "b/c.rs"), "src/a/b/c.rs");
         assert_eq!(normalize_join("src/a", "../b.rs"), "src/b.rs");

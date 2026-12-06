@@ -86,20 +86,22 @@ class SplitsourcesTests(unittest.TestCase):
 
     def test_no_header_returns_the_file_alone(self):
         root = self._make_root()
-        (root / "src/foo.rs").write_text("line one\nline two\n", encoding="utf-8")
-        self.assertEqual(splitsources.read("src/foo.rs"), "line one\nline two\n")
+        (root / "src/foo.rs").write_text("fn one() {}\nfn two() {}\n", encoding="utf-8")
+        self.assertEqual(splitsources.read("src/foo.rs"), "fn one() {}\nfn two() {}\n")
 
     def test_two_child_chain_returns_three_texts_in_path_order(self):
         root = self._make_root()
-        (root / "src/foo.rs").write_text("root\n", encoding="utf-8")
-        self._write(root, "src/foo/b_.rs", self._child("src/foo.rs", "child b\n"))
-        self._write(root, "src/foo/a_.rs", self._child("src/foo.rs", "child a\n"))
+        (root / "src/foo.rs").write_text(
+            "mod a_;\nmod b_;\nfn root() {}\n", encoding="utf-8"
+        )
+        self._write(root, "src/foo/b_.rs", self._child("src/foo.rs", "fn b() {}\n"))
+        self._write(root, "src/foo/a_.rs", self._child("src/foo.rs", "fn a() {}\n"))
         splitsources._reset_for_tests()
         self.assertEqual(
             splitsources.read("src/foo.rs"),
-            "root\n"
-            + self._child("src/foo.rs", "child a\n")
-            + self._child("src/foo.rs", "child b\n"),
+            "mod a_;\nmod b_;\nfn root() {}\n"
+            + self._child("src/foo.rs", "fn a() {}\n")
+            + self._child("src/foo.rs", "fn b() {}\n"),
         )
 
     def test_missing_file_names_its_path(self):
@@ -110,7 +112,7 @@ class SplitsourcesTests(unittest.TestCase):
 
     def test_item_body_finds_an_item_moved_to_a_child(self):
         root = self._make_root()
-        (root / "src/foo.rs").write_text("fn kept() {}\n", encoding="utf-8")
+        (root / "src/foo.rs").write_text("mod a_;\nfn kept() {}\n", encoding="utf-8")
         self._write(
             root,
             "src/foo/a_.rs",

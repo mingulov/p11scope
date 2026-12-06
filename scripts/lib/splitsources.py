@@ -5,12 +5,13 @@
 
 Mirrors `src/test_support/split_sources.rs` (v0.7.3 readers-r1).
 `read` concatenates a file with every file whose header chain leads to
-it, in path order (pure Python: header scan plus file concatenation,
-no Rust parsing). `production` and `item_body` answer from the
-existing Rust `syn` implementation by shelling out to the
-`split_sources_tool` test target: one parser authority, exact spans
-including visibility and attributes. This module performs no Rust
-parsing of its own.
+it, in path order, after the Rust `syn` tool validates the child
+graph: a declared child that is missing, an undeclared header child,
+or an unresolvable `#[path]` raises `ChildGraphError` naming its
+kind. `production` and `item_body` answer from the same Rust `syn`
+implementation by shelling out to the `split_sources_tool` test
+target: one parser authority, exact spans including visibility and
+attributes. This module performs no Rust parsing of its own.
 
 Item paths: `"Name"` (free item), `"kind Name"` (`fn struct enum mod
 const static type trait union`), `"impl Type"` (impl blocks),
@@ -33,6 +34,7 @@ movecheck at split time; the twin suites catch drift on covered
 targets.
 """
 
+import json
 import os
 import re
 import subprocess
@@ -44,6 +46,25 @@ _HEADER_SCAN_BYTES = 4096
 _HEADER_SCAN_LINES = 10
 
 _CACHE: dict = {}
+
+
+class ChildGraphError(AssertionError):
+    """Typed child-graph failure: `kind` is one of `missing_child`
+    (a declared child resolves to no file), `undeclared_child` (a
+    header claims a child its direct parent never declares) or
+    `unresolvable_path` (a `#[path]` attribute names no file).
+    `detail` names the file and declaration; tests decide on `kind`."""
+
+    def __init__(self, kind: str, detail: str = "") -> None:
+        super().__init__(f"splitsources: child graph invalid: {kind}: {detail}")
+        self.kind = kind
+        self.detail = detail
+
+
+_CHILD_GRAPH_KINDS = frozenset(
+    {"missing_child", "undeclared_child", "unresolvable_path", "missing_file"}
+)
+_CHILD_GRAPH_RE = re.compile(r"child graph invalid: (\w+): (.*)")
 
 
 def source_root() -> Path:
@@ -197,20 +218,83 @@ def _join_texts(texts: list) -> str:
     return out
 
 
+def _raise_for_child_graph(tail: str) -> None:
+    """Raise a typed `ChildGraphError` for a tool-reported graph
+    failure, if `tail` carries the typed marker from the Rust side.
+    Unknown markers fall through to the caller's generic failure."""
+    match = _CHILD_GRAPH_RE.search(tail)
+    if match is not None and match.group(1) in _CHILD_GRAPH_KINDS:
+        kind, detail = match.group(1), match.group(2).strip()
+        if kind == "missing_file":
+            raise FileNotFoundError(f"splitsources: missing file {detail}")
+        raise ChildGraphError(kind, detail)
+
+
+def validate_child_graph(path: str) -> list:
+    """The validated files of `path` (root first, path order).
+
+    Answered by the Rust `syn` tool (`validate` op, JSON payload):
+    the single authority for module declarations. Raises
+    `ChildGraphError` (typed by `kind`) when a declared child is
+    missing, a header child is undeclared, or a `#[path]` does not
+    resolve; raises `FileNotFoundError` when `path` itself is
+    missing. Anything else (tool errors, malformed payloads) raises
+    `AssertionError`: fail closed, never a partial file list.
+    """
+    key = _key("validate", path)
+    if key not in _CACHE:
+        payload = _run_rust_tool("validate", path, None)
+        try:
+            decoded = json.loads(payload)
+        except ValueError as error:
+            raise AssertionError(
+                f"splitsources: Rust split tool validate response is not JSON: {error}"
+            )
+        if not isinstance(decoded, dict) or "ok" not in decoded:
+            raise AssertionError(
+                "splitsources: Rust split tool validate response has no verdict"
+            )
+        if not decoded["ok"]:
+            error = decoded.get("error", {})
+            kind = error.get("kind", "") if isinstance(error, dict) else ""
+            detail = error.get("detail", "") if isinstance(error, dict) else ""
+            if kind not in _CHILD_GRAPH_KINDS:
+                raise AssertionError(
+                    f"splitsources: Rust split tool validate error has unknown kind: {kind!r}"
+                )
+            if kind == "missing_file":
+                raise FileNotFoundError(f"splitsources: missing file {detail}")
+            raise ChildGraphError(kind, detail)
+        files = decoded.get("files", [])
+        if (
+            not isinstance(files, list)
+            or not files
+            or not all(isinstance(f, str) for f in files)
+        ):
+            raise AssertionError(
+                "splitsources: Rust split tool validate file list is malformed"
+            )
+        _CACHE[key] = list(files)
+    return list(_CACHE[key])
+
+
 def read(path: str) -> str:
     """Read `path` plus every file whose header chain leads to it, in
-    path order."""
+    path order. The child graph is validated first (see
+    `validate_child_graph`): anything unresolved raises instead of
+    returning a partial concatenation."""
     key = _key("read", path)
     if key in _CACHE:
         return _CACHE[key]
-    texts = [_load_file(f) for f in _files_for(path)]
+    _load_file(path)
+    texts = [_load_file(f) for f in validate_child_graph(path)]
     joined = _join_texts(texts)
     _CACHE[key] = joined
     return joined
 
 
 def _run_rust_tool(op: str, path: str, item: str | None) -> str:
-    """Answer one `production`/`item_body` query from the Rust tool.
+    """Answer one `production`/`item_body`/`validate` query from the Rust tool.
 
     Runs `tests/split_sources_tool.rs` (`print_split_tool`, ignored)
     with the request in the environment and the resolved source root
@@ -261,6 +345,7 @@ def _run_rust_tool(op: str, path: str, item: str | None) -> str:
     if proc.returncode != 0:
         detail = proc.stderr.decode("utf-8", errors="replace").strip()
         tail = detail[-1500:] if len(detail) > 1500 else detail
+        _raise_for_child_graph(tail)
         if "missing file" in tail:
             raise FileNotFoundError(f"splitsources: Rust split tool: {tail}")
         raise AssertionError(f"splitsources: Rust split tool failed: {tail}")

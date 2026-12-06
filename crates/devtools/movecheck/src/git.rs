@@ -277,6 +277,9 @@ fn path_attr_value(attr: &syn::Attribute) -> Result<String, String> {
     if text.value().is_empty() {
         return Err("empty #[path] value".to_owned());
     }
+    if text.value().starts_with('/') {
+        return Err("absolute #[path] value (unmappable to the repository)".to_owned());
+    }
     Ok(text.value())
 }
 
@@ -333,7 +336,12 @@ fn path_assign_value(value: &TokenTree) -> Result<String, String> {
     let parsed: syn::Lit =
         syn::parse_str(&literal.to_string()).map_err(|_| "non-literal path value".to_owned())?;
     match parsed {
-        syn::Lit::Str(text) if !text.value().is_empty() => Ok(text.value()),
+        syn::Lit::Str(text) if !text.value().is_empty() => {
+            if text.value().starts_with('/') {
+                return Err("absolute path value (unmappable to the repository)".to_owned());
+            }
+            Ok(text.value())
+        }
         _ => Err("non-literal path value".to_owned()),
     }
 }
@@ -485,6 +493,7 @@ mod tests {
             ("#[path]", Err("without a value")),
             ("#[path(\"a\")]", Err("without a value")),
             ("#[path = \"\"]", Err("empty")),
+            ("#[path = \"/abs/a.rs\"]", Err("absolute")),
             ("#[path = \"a\"] #[path = \"b\"]", Err("two #[path]")),
             (
                 "#[cfg_attr(unix, path = 42)]",
@@ -529,6 +538,14 @@ mod tests {
         let stream: proc_macro2::TokenStream = "path = \"\"".parse().unwrap();
         let mut values = Vec::new();
         assert!(path_values_in_tokens(&stream, &mut values, true).is_err());
+        let mut values = Vec::new();
+        path_values_in_tokens(&stream, &mut values, false).unwrap();
+        assert!(values.is_empty());
+        // Absolute values refuse strictly (unmappable) and drop leniently.
+        let stream: proc_macro2::TokenStream = "path = \"/abs/a.rs\"".parse().unwrap();
+        let mut values = Vec::new();
+        let error = path_values_in_tokens(&stream, &mut values, true).unwrap_err();
+        assert!(error.contains("absolute"), "{error}");
         let mut values = Vec::new();
         path_values_in_tokens(&stream, &mut values, false).unwrap();
         assert!(values.is_empty());

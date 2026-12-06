@@ -15,9 +15,15 @@ WORKFLOW = ".github/workflows/ci.yml"
 # Keep this in step with ci.yml. The registered orchestration suite checks
 # the ordinary jobs and both expanded matrices against this contract.
 REQUIRED_JOBS = {
-    "dedupe", "lint", "audit", "tests", "bpf-noninterference", "scripts", "archive-log",
+    "dedupe", "audit", "tests", "bpf-noninterference", "scripts", "archive-log",
+    "lint-fmt", "lint-check", "lint-clippy", "lint-clippy-wide", "lint-check-musl",
+    "lint-clippy-musl", "lint-check-p0", "lint-check-p0-musl", "lint-pins",
+    "lint-regressions", "lint-shell",
     *(f"contracts-{index}" for index in range(1, 9)),
-    "coverage (rest)", *(f"coverage (contracts:{index}/6)" for index in range(1, 7)),
+    *(f"scripts-suites-{index}" for index in range(1, 7)), "scripts-merge",
+    *(f"tests-run-{index}" for index in range(1, 5)),
+    *(f"coverage (rest:{index}/4)" for index in range(1, 5)),
+    *(f"coverage (contracts:{index}/6)" for index in range(1, 7)),
     "coverage-report",
 }
 PRIV_WORKFLOW = ".github/workflows/privileged-tests.yml"

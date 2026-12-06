@@ -231,15 +231,16 @@ def _parse_workflow(name):
 # a silently misparsed job (dropped steps, lost uploads) fails here
 # instead of passing the boundary checks vacuously.
 _PINNED_RUN_COUNTS = {
-    ("upgrade-cells.yml", "package-v072"): 13,
+    ("upgrade-cells.yml", "package-v072"): 14,
     ("package-preview.yml", "package"): 13,
-    ("ci.yml", "scripts"): 99,
-    ("ci.yml", "privileged-e2e"): 13,
-    ("ci.yml", "release-preview"): 23,
+    ("ci.yml", "scripts"): 98,
+    ("ci.yml", "privileged-e2e"): 14,
+    ("ci.yml", "release-preview"): 24,
 }
 _PINNED_NAMED_STEPS = {
     ("upgrade-cells.yml", "package-v072"): frozenset({
         "Verify package checkout",
+        "Cache keys",
         "Install packaged bpftool",
         "Reconstruct pinned dependency sources",
         "Download verified package tools",
@@ -259,11 +260,10 @@ _PINNED_NAMED_STEPS = {
         "Cache keys",
         "Install packaged bpftool",
         "Reconstruct pinned dependency sources",
-        "tests/python suites (help-drift, schema, residual gates, "
-        "every standalone suite)",
     }),
     ("ci.yml", "privileged-e2e"): frozenset({
         "Prepare owned hosted test storage",
+        "Cache keys",
         "Check hosted capture prerequisites",
         "Reconstruct pinned dependency sources",
         "Build observer and discovery helper",
@@ -272,6 +272,7 @@ _PINNED_NAMED_STEPS = {
         "Collect bounded capture context",
     }),
     ("ci.yml", "release-preview"): frozenset({
+        "Cache keys",
         "Install packaged bpftool",
         "Reconstruct pinned dependency sources",
         "Download verified release tools",

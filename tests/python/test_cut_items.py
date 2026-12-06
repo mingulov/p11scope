@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
 # SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
-"""Killing tests for scripts/dev/cut-items.py (F5).
+"""Killing tests for scripts/dev/cut-items.py (F5; round 2 adds F2/F4).
 
 Every lexical shape that has corrupted a cut (or could): strings with
 braces and quotes, raw strings single-line and multiline, byte strings,
@@ -9,11 +9,14 @@ char literals versus lifetimes, line/block/nested comments, macro
 bodies, nested functions, trait definitions and implementations, and
 `pub(super)` text inside string literals. Span cases pin exact
 (start, end, kind) triples; cut cases assert exact child text.
+Round 2 adds the whole-inline-module interior rule (F2: only the moved
+`mod` line widens) and the container-boundary refusal (F4).
 
 The cutter resolves the cutscan helper itself and fails fast with the
 build command when it is missing or stale; this suite never skips.
 """
 
+import os
 import subprocess
 import sys
 import tempfile
@@ -21,16 +24,27 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-CUT = [sys.executable, "-I", str(ROOT / "scripts" / "dev" / "cut-items.py")]
+# CUT_ITEMS overrides the cutter under test so the F3 mutation sweep can
+# run this suite against a mutated copy; CUTSCAN (per call) overrides the
+# scan helper so shim tests can corrupt its answers.
+CUTTER = os.environ.get("CUT_ITEMS", str(ROOT / "scripts" / "dev" / "cut-items.py"))
+CUT = [sys.executable, "-I", CUTTER]
+REAL_CUTSCAN = (
+    ROOT / "crates" / "devtools" / "cutscan" / "target" / "debug" / "cutscan"
+)
 
 
-def run_cut(*args, cwd=None):
+def run_cut(*args, cwd=None, cutscan=None):
+    env = None
+    if cutscan is not None:
+        env = dict(os.environ, CUTSCAN=str(cutscan))
     return subprocess.run(
         CUT + list(args),
         cwd=cwd or ROOT,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         text=True,
+        env=env,
     )
 
 
@@ -437,6 +451,281 @@ class CutWideningTest(unittest.TestCase):
         done = run_cut("cut", "bad.toml", cwd=self.tree)
         self.assertNotEqual(done.returncode, 0)
         self.assertIn("overlap", done.stderr.lower() + done.stdout.lower())
+
+    def test_container_boundary_cut_refused(self):
+        # F4: `impl Named` is lines 37-40. Taking the header without the
+        # close (or the close without the header) must refuse, not cut.
+        for spans in ("[[37, 39]]", "[[38, 40]]"):
+            bad = CUT_RECIPE.replace("[[38, 39]]", spans)
+            (self.tree / "bad.toml").write_text(bad)
+            done = run_cut("cut", "bad.toml", cwd=self.tree)
+            self.assertNotEqual(done.returncode, 0, spans)
+            combined = done.stderr.lower() + done.stdout.lower()
+            self.assertIn("boundary", combined, spans)
+
+
+WHOLE_MOD_ROOT = """\
+//! SPDX-License-Identifier: GPL-3.0-or-later
+//! SPDX-FileCopyrightText: 2026 Test <t@t.t>
+
+mod existing;
+
+use std::collections::HashMap;
+
+mod outer {
+    fn hidden() {}
+    pub(super) fn raised() {}
+}
+
+fn stays() {}
+"""
+
+WHOLE_MOD_RECIPE = """\
+schema = "p11scope-cut-items/1"
+root = "src/modroot.rs"
+
+[decl]
+form = "plain"
+after = "mod existing;"
+
+[facade]
+after = "use std::collections::HashMap;"
+
+[[child]]
+name = "whole"
+vis = "pub(crate)"
+vis_up = true
+pub_super_to = "pub(in crate::shapes)"
+spans = [[8, 11]]
+"""
+
+EXPECTED_WHOLE = """\
+//! SPDX-License-Identifier: GPL-3.0-or-later
+//! SPDX-FileCopyrightText: 2026 Test <t@t.t>
+//! split-from: src/modroot.rs
+
+use super::*;
+
+pub(super) mod outer {
+    fn hidden() {}
+    pub(super) fn raised() {}
+}
+"""
+
+
+class RefusalsTest(unittest.TestCase):
+    """Every cutter/scan refusal site (F3 class table) has a trigger."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        tree = Path(self.tmp.name)
+        (tree / "src").mkdir()
+        (tree / "src" / "cutroot.rs").write_text(CUT_ROOT)
+        (tree / "recipe.toml").write_text(CUT_RECIPE)
+        self.tree = tree
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def assert_refuses(self, done, needle):
+        self.assertNotEqual(done.returncode, 0, done.stdout)
+        self.assertIn(needle, (done.stderr + done.stdout).lower())
+
+    def cut_bad_recipe(self, recipe_text):
+        (self.tree / "bad.toml").write_text(recipe_text)
+        return run_cut("cut", "bad.toml", cwd=self.tree)
+
+    def test_bad_spdx_refused(self):
+        root = CUT_ROOT.replace("//! SPDX-License-Identifier", "// no spdx", 1)
+        (self.tree / "src" / "cutroot.rs").write_text(root)
+        done = run_cut("cut", "recipe.toml", cwd=self.tree)
+        self.assert_refuses(done, "spdx")
+
+    def test_span_out_of_range_refused(self):
+        bad = CUT_RECIPE.replace("[[38, 39]]", "[[38, 99]]")
+        self.assert_refuses(self.cut_bad_recipe(bad), "out of range")
+
+    def test_replace_absent_refused(self):
+        anchor = "spans = [[8, 8], [12, 17], [19, 25], [27, 35]]"
+        bad = CUT_RECIPE.replace(
+            anchor, anchor + '\nreplace = [["THIS-TEXT-IS-ABSENT", "x"]]'
+        )
+        self.assert_refuses(self.cut_bad_recipe(bad), "found 0 times")
+
+    def test_overwrite_refused(self):
+        dest = self.tree / "src" / "cutroot" / "part.rs"
+        dest.parent.mkdir(parents=True)
+        dest.write_text("previous cut\n")
+        done = run_cut("cut", "recipe.toml", cwd=self.tree)
+        self.assert_refuses(done, "refusing to overwrite")
+
+    def test_dup_anchor_refused(self):
+        root = CUT_ROOT + "\nuse std::collections::HashMap;\n"
+        (self.tree / "src" / "cutroot.rs").write_text(root)
+        done = run_cut("cut", "recipe.toml", cwd=self.tree)
+        self.assert_refuses(done, "want exactly once")
+
+    def test_bad_form_refused(self):
+        bad = CUT_RECIPE.replace('form = "plain"', 'form = "weird"')
+        self.assert_refuses(self.cut_bad_recipe(bad), "want plain|path")
+
+    def test_bad_child_name_refused(self):
+        bad = CUT_RECIPE.replace('name = "part"', 'name = "Bad-Name"')
+        self.assert_refuses(self.cut_bad_recipe(bad), "bad child name")
+
+    def test_unwrap_attrs_refused(self):
+        bad = CUT_RECIPE.replace(
+            'name = "part"\n',
+            'name = "part"\nunwrap = "fn top_private() {}"\nattrs = ["#[cfg(test)]"]\n',
+        )
+        self.assert_refuses(self.cut_bad_recipe(bad), "would duplicate")
+
+    def test_missing_decl_after_refused(self):
+        bad = CUT_RECIPE.replace(
+            '[decl]\nform = "plain"\nafter = "mod existing;"', "[decl]\nform = \"plain\""
+        )
+        self.assert_refuses(self.cut_bad_recipe(bad), "need decl.after")
+
+    def test_missing_facade_after_refused(self):
+        bad = CUT_RECIPE.replace(
+            '[facade]\nafter = "use std::collections::HashMap;"', "[facade]"
+        )
+        self.assert_refuses(self.cut_bad_recipe(bad), "need facade.after")
+
+    def test_unit_cut_refused(self):
+        # `with_nested` is lines 27-30; [27, 29] cuts its end off.
+        # Part's [27, 35] span is dropped so only the scan refuses.
+        bad = CUT_RECIPE.replace(", [27, 35]", "").replace("[[38, 39]]", "[[27, 29]]")
+        self.assert_refuses(self.cut_bad_recipe(bad), "cuts through")
+
+    def test_members_misuse_refused(self):
+        target = str(self.tree / "src" / "cutroot.rs")
+        # A fn is not a member container.
+        done = run_cut("members", target, "8", "8", cwd=self.tree)
+        self.assert_refuses(done, "supports impl/trait/mod")
+        # No item spans exactly the blank line 9.
+        done = run_cut("members", target, "9", "9", cwd=self.tree)
+        self.assert_refuses(done, "spans exactly")
+        # `mod existing;` (line 4) is a declaration, not a block.
+        done = run_cut("members", target, "4", "4", cwd=self.tree)
+        self.assert_refuses(done, "not a block")
+
+    def test_items_garbage_refused(self):
+        target = self.tree / "src" / "garbage.rs"
+        target.write_text("this is not rust {{{")
+        done = run_cut("items", str(target), cwd=self.tree)
+        self.assert_refuses(done, "cannot parse")
+
+    def test_bad_schema_refused(self):
+        bad = CUT_RECIPE.replace(
+            'schema = "p11scope-cut-items/1"', 'schema = "bogus/0"'
+        )
+        self.assert_refuses(self.cut_bad_recipe(bad), "want schema")
+
+    def test_missing_root_refused(self):
+        bad = CUT_RECIPE.replace('root = "src/cutroot.rs"\n', "")
+        self.assert_refuses(self.cut_bad_recipe(bad), "missing root")
+
+    def test_no_children_refused(self):
+        bad = CUT_RECIPE.replace("[[child]]", "[[renamed]]")
+        self.assert_refuses(self.cut_bad_recipe(bad), "no [[child]] entries")
+
+    def test_missing_cutscan_refused(self):
+        done = run_cut(
+            "cut", "recipe.toml", cwd=self.tree, cutscan="/nonexistent/cutscan"
+        )
+        self.assert_refuses(done, "missing")
+
+    def test_cutscan_usage_error(self):
+        done = subprocess.run(
+            [str(REAL_CUTSCAN), "bogus"],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
+        self.assertNotEqual(done.returncode, 0)
+        self.assertIn("usage", (done.stderr + done.stdout).lower())
+
+
+SHIM_PREAMBLE = """\
+import json
+import subprocess
+import sys
+
+real = {real!r}
+done = subprocess.run([real, *sys.argv[1:]], capture_output=True, text=True)
+data = json.loads(done.stdout)
+"""
+
+
+class CutscanShimTest(unittest.TestCase):
+    """Corrupted scan answers must abort the cut, never apply (F3)."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        tree = Path(self.tmp.name)
+        (tree / "src").mkdir()
+        (tree / "src" / "cutroot.rs").write_text(CUT_ROOT)
+        (tree / "recipe.toml").write_text(CUT_RECIPE)
+        self.tree = tree
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def write_shim(self, name, corrupt):
+        shim = self.tree / name
+        shim.write_text(
+            f"#!{sys.executable}\n"
+            + SHIM_PREAMBLE.format(real=str(REAL_CUTSCAN))
+            + corrupt
+            + 'print(json.dumps(data))\n'
+        )
+        shim.chmod(0o755)
+        return shim
+
+    def assert_cut_aborts(self, shim, needle):
+        done = run_cut("cut", "recipe.toml", cwd=self.tree, cutscan=shim)
+        self.assertNotEqual(done.returncode, 0, done.stdout)
+        self.assertIn(needle, (done.stderr + done.stdout).lower())
+
+    def test_mismatched_edit_aborts(self):
+        shim = self.write_shim("shim.py", 'data["edits"][0]["old"] = "MISMATCH"\n')
+        self.assert_cut_aborts(shim, "changed under cutscan")
+
+    def test_edit_past_end_aborts(self):
+        shim = self.write_shim("shim.py", 'data["edits"][0]["line"] = 9999\n')
+        self.assert_cut_aborts(shim, "edit past line")
+
+    def test_scan_failure_propagates(self):
+        shim = self.tree / "shim.py"
+        shim.write_text(
+            f"#!{sys.executable}\nimport sys\nsys.stderr.write('boom\\n')\nsys.exit(3)\n"
+        )
+        shim.chmod(0o755)
+        self.assert_cut_aborts(shim, "failed")
+
+    def test_bad_json_aborts(self):
+        shim = self.tree / "shim.py"
+        shim.write_text(f'#!{sys.executable}\nprint("not json")\n')
+        shim.chmod(0o755)
+        self.assert_cut_aborts(shim, "bad json")
+
+
+class WholeInlineModuleTest(unittest.TestCase):
+    def test_only_the_moved_mod_line_widens(self):
+        # F2 (Devin's shape): the whole inline module moves, so its
+        # interior keeps its nesting and widens nothing; only the `mod`
+        # declaration itself takes the cross-file visibility.
+        with tempfile.TemporaryDirectory() as tmp:
+            tree = Path(tmp)
+            (tree / "src").mkdir()
+            (tree / "src" / "modroot.rs").write_text(WHOLE_MOD_ROOT)
+            (tree / "recipe.toml").write_text(WHOLE_MOD_RECIPE)
+            done = run_cut("cut", "recipe.toml", cwd=tree)
+            self.assertEqual(done.returncode, 0, done.stderr)
+            whole = tree / "src" / "modroot" / "whole.rs"
+            self.assertTrue(whole.exists())
+            self.assertEqual(whole.read_text(), EXPECTED_WHOLE)
 
 
 if __name__ == "__main__":

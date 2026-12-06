@@ -283,6 +283,92 @@ pub(crate) fn validate_child_graph(path: &str) -> Result<Vec<String>, ChildGraph
     validate_child_graph_at(&source_root(), path)
 }
 
+/// One file's contribution to a split-aware read: the repo-relative
+/// file plus its text (full or production-stripped). Chunks of one
+/// read come in declaration order (see
+/// `declaration_order_files_at`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Chunk {
+    pub(crate) file: String,
+    pub(crate) text: String,
+}
+
+impl Chunk {
+    /// `(1-based line, text)` per line of this chunk. Lines address
+    /// the chunk text: for unstripped chunks these are the file's
+    /// physical lines; stripped production chunks removed lines, so
+    /// their numbers are chunk-relative by construction.
+    pub(crate) fn lines(&self) -> impl Iterator<Item = (usize, &str)> {
+        self.text.lines().enumerate().map(|(i, l)| (i + 1, l))
+    }
+}
+
+/// Join chunk texts with the same rule as `read` (a newline between
+/// chunks that neither end nor start with one), preserving chunk
+/// order.
+pub(crate) fn join_chunk_texts(chunks: &[Chunk]) -> String {
+    join_texts(
+        &chunks
+            .iter()
+            .map(|chunk| chunk.text.clone())
+            .collect::<Vec<_>>(),
+    )
+}
+
+/// The validated files of `path` in declaration order: the root
+/// first, then each file's children in the order their `mod`
+/// declarations appear (depth-first). Declaration order is the
+/// defined cross-file order for positional guards; path order is an
+/// artifact of filenames.
+pub(crate) fn declaration_order_files_at(
+    _root: &std::path::Path,
+    _path: &str,
+) -> Result<Vec<String>, ChildGraphError> {
+    todo!()
+}
+
+/// Full-text chunks of `path` under an explicit `root`, in
+/// declaration order.
+pub(crate) fn read_chunks_at(
+    _root: &std::path::Path,
+    _path: &str,
+) -> Result<Vec<Chunk>, ChildGraphError> {
+    todo!()
+}
+
+/// Production-stripped chunks of `path` under an explicit `root`,
+/// in declaration order.
+pub(crate) fn production_chunks_at(
+    _root: &std::path::Path,
+    _path: &str,
+) -> Result<Vec<Chunk>, ChildGraphError> {
+    todo!()
+}
+
+/// Full-text chunks of `path` in declaration order.
+pub(crate) fn read_chunks(path: &str) -> Vec<Chunk> {
+    let _ = path;
+    todo!()
+}
+
+/// Production-stripped chunks of `path` in declaration order.
+pub(crate) fn production_chunks(path: &str) -> Vec<Chunk> {
+    let _ = path;
+    todo!()
+}
+
+/// Full text of `path` concatenated in declaration order.
+pub(crate) fn read_ordered(path: &str) -> String {
+    let _ = path;
+    todo!()
+}
+
+/// Production text of `path` concatenated in declaration order.
+pub(crate) fn production_ordered(path: &str) -> String {
+    let _ = path;
+    todo!()
+}
+
 fn files_for(path: &str) -> Vec<String> {
     file_text(path);
     validate_child_graph(path)
@@ -856,5 +942,105 @@ mod tests {
                 file: "src/nope.rs".to_string(),
             })
         );
+    }
+
+    /// Adversarial split: `b_part` is declared before `a_part` but
+    /// sorts after it, so declaration order and path order disagree.
+    fn ordered_fixture(dir: &tempfile::TempDir) {
+        write(
+            &dir,
+            "src/foo.rs",
+            "mod b_part;\nmod a_part;\nfn root() {}\n",
+        );
+        write(
+            &dir,
+            "src/foo/b_part.rs",
+            &child("src/foo.rs", "fn first() {}\n"),
+        );
+        write(
+            &dir,
+            "src/foo/a_part.rs",
+            &child("src/foo.rs", "fn second() {}\n"),
+        );
+    }
+
+    #[test]
+    fn declaration_order_follows_mod_declarations() {
+        let dir = tempfile::tempdir().expect("fake root");
+        ordered_fixture(&dir);
+        assert_eq!(
+            declaration_order_files_at(dir.path(), "src/foo.rs"),
+            Ok(vec![
+                "src/foo.rs".to_string(),
+                "src/foo/b_part.rs".to_string(),
+                "src/foo/a_part.rs".to_string(),
+            ])
+        );
+    }
+
+    #[test]
+    fn ordered_text_differs_from_path_text_only_by_order() {
+        let dir = tempfile::tempdir().expect("fake root");
+        ordered_fixture(&dir);
+        let chunks = read_chunks_at(dir.path(), "src/foo.rs").expect("valid graph");
+        assert_eq!(
+            chunks.iter().map(|c| c.file.as_str()).collect::<Vec<_>>(),
+            vec!["src/foo.rs", "src/foo/b_part.rs", "src/foo/a_part.rs"]
+        );
+        let ordered = join_chunk_texts(&chunks);
+        assert!(ordered.find("fn first()").unwrap() < ordered.find("fn second()").unwrap());
+        let mut ordered_lines: Vec<&str> = ordered.lines().collect();
+        ordered_lines.sort_unstable();
+        let path_text = read_at(dir.path(), "src/foo.rs");
+        let mut path_lines: Vec<&str> = path_text.lines().collect();
+        path_lines.sort_unstable();
+        assert_eq!(ordered_lines, path_lines);
+    }
+
+    #[test]
+    fn chunk_lines_address_chunk_text() {
+        let dir = tempfile::tempdir().expect("fake root");
+        ordered_fixture(&dir);
+        let chunks = read_chunks_at(dir.path(), "src/foo.rs").expect("valid graph");
+        let child = chunks
+            .iter()
+            .find(|c| c.file == "src/foo/b_part.rs")
+            .expect("b_part chunk");
+        let numbered: Vec<(usize, &str)> = child.lines().collect();
+        assert_eq!(
+            numbered[0],
+            (1, "//! SPDX-License-Identifier: GPL-3.0-or-later")
+        );
+        assert!(
+            numbered
+                .iter()
+                .any(|(n, l)| *n == 4 && *l == "fn first() {}")
+        );
+    }
+
+    #[test]
+    fn production_chunks_strip_test_children() {
+        let dir = tempfile::tempdir().expect("fake root");
+        write(
+            &dir,
+            "src/foo.rs",
+            "mod part;\n#[cfg(test)]\n#[path = \"foo/tests.rs\"]\nmod tests;\nfn root() {}\n",
+        );
+        write(
+            &dir,
+            "src/foo/part.rs",
+            &child("src/foo.rs", "fn part() {}\n"),
+        );
+        write(
+            &dir,
+            "src/foo/tests.rs",
+            &child("src/foo.rs", "#[test]\nfn t() {}\n"),
+        );
+        let chunks = production_chunks_at(dir.path(), "src/foo.rs").expect("valid graph");
+        assert_eq!(
+            chunks.iter().map(|c| c.file.as_str()).collect::<Vec<_>>(),
+            vec!["src/foo.rs", "src/foo/part.rs"]
+        );
+        assert!(!join_chunk_texts(&chunks).contains("fn t()"));
     }
 }

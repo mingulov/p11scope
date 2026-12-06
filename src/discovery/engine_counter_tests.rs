@@ -973,3 +973,95 @@ fn counter_staging_stays_in_start_past_the_ready_split() {
         "the completion never stages banks"
     );
 }
+
+/// Adversarial split fixture: `b_part` declared before `a_part`
+/// while sorting after it. Bodies must parse as Rust.
+fn adversarial_split_fixture(dir: &tempfile::TempDir, root_body: &str, b_body: &str, a_body: &str) {
+    let root = dir.path().join("src/fx.rs");
+    std::fs::create_dir_all(root.parent().expect("src dir")).expect("src creates");
+    let mut text = String::from("mod b_part;\nmod a_part;\n");
+    text.push_str(root_body);
+    std::fs::write(&root, text).expect("root writes");
+    for (name, body) in [("b_part", b_body), ("a_part", a_body)] {
+        let child = dir.path().join(format!("src/fx/{name}.rs"));
+        std::fs::create_dir_all(child.parent().expect("child dir")).expect("child dir creates");
+        let mut text = String::from("//! split-from: src/fx.rs\n");
+        text.push_str(body);
+        std::fs::write(&child, text).expect("child writes");
+    }
+}
+
+/// Legacy path-ordered concatenation of chunks: root first, the rest
+/// path-sorted. Demonstrates what the old ordering did.
+fn legacy_path_join(chunks: &[crate::test_support::split_sources::Chunk]) -> String {
+    let mut rest: Vec<_> = chunks.iter().skip(1).collect();
+    rest.sort_by(|a, b| a.file.cmp(&b.file));
+    let mut out = chunks[0].text.clone();
+    for chunk in rest {
+        if !out.ends_with('\n') && !chunk.text.starts_with('\n') {
+            out.push('\n');
+        }
+        out.push_str(&chunk.text);
+    }
+    out
+}
+
+#[test]
+fn demote_helper_section_survives_adversarial_split() {
+    let dir = tempfile::tempdir().expect("fixture tempdir creates");
+    adversarial_split_fixture(
+        &dir,
+        "fn root() {}\n",
+        "fn restore_counters_policy_after_retain() {\n    admit_counters_under_budget();\n}\n",
+        "fn counter_preflight_cpus() {}\n",
+    );
+    let chunks = crate::test_support::split_sources::read_chunks_at(dir.path(), "src/fx.rs")
+        .expect("fixture validates");
+    let ordered = crate::test_support::split_sources::join_chunk_texts(&chunks);
+    let route = ordered
+        .split_once("fn restore_counters_policy_after_retain(")
+        .expect("restore exists")
+        .1
+        .split_once("fn counter_preflight_cpus(")
+        .expect("restore ends before the next method")
+        .0;
+    assert!(route.contains("admit_counters_under_budget"));
+    let legacy = legacy_path_join(&chunks);
+    let after = legacy
+        .split_once("fn restore_counters_policy_after_retain(")
+        .expect("start exists");
+    assert!(
+        after.1.find("fn counter_preflight_cpus(").is_none(),
+        "path order puts the section end before its start"
+    );
+}
+
+#[test]
+fn staging_split_section_survives_adversarial_split() {
+    let dir = tempfile::tempdir().expect("fixture tempdir creates");
+    adversarial_split_fixture(
+        &dir,
+        "fn root() {}\n",
+        "fn start_session_with() {\n    self.stage_counter_initial(&mut session);\n}\n",
+        "fn complete_initial_arming() {}\n",
+    );
+    let chunks = crate::test_support::split_sources::read_chunks_at(dir.path(), "src/fx.rs")
+        .expect("fixture validates");
+    let ordered = crate::test_support::split_sources::join_chunk_texts(&chunks);
+    let start = ordered
+        .split_once("fn start_session_with(")
+        .expect("start exists")
+        .1
+        .split_once("fn complete_initial_arming(")
+        .expect("completion bounds the start")
+        .0;
+    assert!(start.contains("self.stage_counter_initial(&mut session)"));
+    let legacy = legacy_path_join(&chunks);
+    let after = legacy
+        .split_once("fn start_session_with(")
+        .expect("start exists");
+    assert!(
+        after.1.find("fn complete_initial_arming(").is_none(),
+        "path order puts the section end before its start"
+    );
+}

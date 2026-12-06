@@ -589,6 +589,15 @@ fn single_fn_body_in_file(rel: &str, name: &str) -> (usize, String) {
     defs.into_iter().next().expect("checked above")
 }
 
+/// Verify the single production arming call over split-aware chunks:
+/// exactly one non-definition hit whose chunk context carries its
+/// Detailed-only switch. Returns the hit's file and function.
+/// Chunk coordinates stay inside the chunk they index, so a call
+/// that a split moved keeps its context.
+fn verify_run_arming_call(_chunks: &[split_sources::Chunk]) -> Result<(String, String), String> {
+    todo!()
+}
+
 /// The no-new-bridge guard: every production `makedev(` site must be the
 /// one reviewed bridge below. `makedev` builds the userspace `st_dev`
 /// layout, so any new production use either compares across device
@@ -680,6 +689,46 @@ fn non_system_scopes_never_arm_file_learning() {
     assert!(
         context.contains("file_learning_armed"),
         "the arming call left its `file_learning_armed(policy)` (Detailed-only) switch:\n{context}",
+    );
+}
+
+/// Killing test: the arming call moves to a split child at a
+/// child-local line, while the root holds filler lines. Chunk
+/// coordinates find the call and its switch; indexing the
+/// concatenated text by the child-local line reads the filler
+/// instead (the old defect, demonstrated below).
+#[test]
+fn arming_call_verdict_survives_a_split_child() {
+    let dir = tempfile::tempdir().expect("fixture tempdir creates");
+    let root = dir.path().join("src/run.rs");
+    std::fs::create_dir_all(root.parent().expect("src dir")).expect("src creates");
+    let mut root_text = String::from("mod part;\n");
+    for index in 0..30 {
+        root_text.push_str(&format!("fn filler{index:02}() {{}}\n"));
+    }
+    std::fs::write(&root, &root_text).expect("root writes");
+    let child = dir.path().join("src/run/part.rs");
+    std::fs::create_dir_all(child.parent().expect("child dir")).expect("child dir creates");
+    std::fs::write(
+        &child,
+        "//! split-from: src/run.rs\nfn capture_with_host() {\n    let armed = file_learning_armed(policy);\n    start_file_learning();\n}\n",
+    )
+    .expect("child writes");
+    let chunks = split_sources::production_chunks_at(dir.path(), "src/run.rs")
+        .expect("fixture graph validates");
+    let (rel, func) = verify_run_arming_call(&chunks).expect("verdict holds");
+    assert_eq!(rel, "src/run/part.rs");
+    assert_eq!(func, "capture_with_host");
+    // The old defect: the child-local line 4 indexes filler in the
+    // concatenated text, so the switch check reads the wrong lines.
+    let concat = split_sources::join_chunk_texts(
+        &split_sources::read_chunks_at(dir.path(), "src/run.rs").expect("fixture reads"),
+    );
+    let lines: Vec<&str> = concat.lines().collect();
+    let wrong = lines[4usize.saturating_sub(9)..4usize.min(lines.len())].join("\n");
+    assert!(
+        !wrong.contains("file_learning_armed"),
+        "concatenated indexing must miss the moved switch, proving the old defect"
     );
 }
 

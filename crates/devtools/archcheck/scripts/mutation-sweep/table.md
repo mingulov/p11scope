@@ -10,42 +10,48 @@ Dead, equivalent and out-of-class branches are listed in
 
 | id | site | guard | selector | verdict |
 |----|------|-------|----------|---------|
-| T1 | src/ra_tree.rs:254 | `for child in children.into_iter().rev() {` | stage:stage_flat_declaration_links | KILLED |
-| T2 | src/ra_tree.rs:277 | `if info.is_file_module` | stage:stage_inline_module_does_not_capture_file | KILLED |
-| T3 | src/ra_tree.rs:286 | `if matches!(def, ModuleDef::Module(_)) {` | stage:stage_flat_declaration_links | KILLED |
-| T4 | src/ra_tree.rs:298 | `if Some(&home) != info.file.as_ref() {` | stage:stage_inline_module_does_not_capture_file | KILLED |
-| T5 | src/ra_tree.rs:343 | `if !call_id.loc(&self.db).def.is_include() {` | ra_cases:ra_import_only_fragment_lists | KILLED |
-| T6 | src/ra_tree.rs:351 | `let Some(target) = self.reverse.get(&joined) else { /                         continue; /                     };` | stage:stage_unlisted_include_stays_lenient | KILLED |
-| T7 | src/ra_tree.rs:410 | `if include_aware && let Some(fragment) = self.include_fragment(call) {` | ra_cases:ra_include_api_lists_fragment_positions | KILLED |
-| T8 | src/ra_tree.rs:434 | `if !loc.def.is_include() {` | ra_cases:ra_include_api_lists_fragment_positions | KILLED |
-| T9 | src/ra_tree.rs:486 | `if call.is_bang /                             && is_include_call(` | ra_cases:ra_qualified_include_refuses | KILLED |
-| T44 | src/ra_tree.rs:579 | `if call.is_bang /                             && !is_include_call(` | rustc_oracle:oracle_unresolved_macro | KILLED |
-| T10 | src/ra_tree.rs:504 | `kind: crate::RefusalKind::UnresolvedIncludePath,` | ra_cases:ra_qualified_include_refuses | KILLED |
-| T11 | src/ra_tree.rs:514 | `if self.include_lenient( /                             error.range.file_id, /                             error.range...` | stage:stage_unlisted_include_stays_lenient | KILLED |
-| T12 | src/ra_tree.rs:508 | `if self.is_include_error(` | ra_cases:ra_missing_include_refuses | KILLED |
-| T13 | src/ra_tree.rs:526 | `kind: crate::RefusalKind::UnexpandedInclude,` | ra_cases:ra_missing_include_refuses | KILLED |
-| T14 | src/ra_tree.rs:712 | `let text = unescape_raw(&text); /                         text == "include" \|\| aliases.contains(text)` | ra_cases:ra_missing_include_refuses | KILLED |
-| T15 | src/ra_tree.rs:1243 | `name.as_str(); /         text == "include" \|\| aliases.contains(text)` | ra_cases:ra_aliased_include_refuses | KILLED |
-| T16 | src/ra_tree.rs:762 | `let Some(literal) = include_literal(call.syntax()) else { /             return false; /         };` | ra_cases:ra_env_include_refuses | KILLED |
-| T17 | src/ra_tree.rs:770 | `if self.reverse.contains_key(&joined) { /             return false; /         }` | stage:stage_qualified_include_refuses | KILLED |
-| T18 | src/ra_tree.rs:776 | `disk_base.is_some_and(\|base\| base.join(&joined).is_file())` | stage:stage_unlisted_include_stays_lenient | KILLED |
-| T19 | src/ra_tree.rs:808 | `ra_ap_hir::ModuleSource::SourceFile(_) => 0, /             _ => first_content_offset(&source.value.node()).unwrap_or(0),` | ra_cases:ra_fragment_kinddups_keep_own_lines | KILLED |
-| T20 | src/ra_tree.rs:815 | `matches!( /             module.definition_source(db).value, /             ra_ap_hir::ModuleSource::SourceFile(_)` | stage:stage_empty_file_homes | KILLED |
-| T22 | src/ra_tree.rs:838 | `if current.visibility(db) != ra_ap_hir::Visibility::Public {` | api:api_resolves_nested_path_modules | KILLED |
-| T23 | src/ra_tree.rs:1355 | `if !is_item_position(call) {` | ra_cases:ra_import_only_fragment_lists | KILLED |
-| T24 | src/ra_tree.rs:1236 | `text.value().ok().map(\|value\| value.into_owned())` | ra_cases:ra_raw_string_include_lists | KILLED |
-| T25 | src/ra_tree.rs:1385 | `if unescape_raw(&rename.ident.to_string()) == "include" {` | ra_cases:ra_aliased_include_refuses | KILLED |
-| T26 | src/ra_tree.rs:1390 | `syn::UseTree::Group(group) => { /                 for tree in &group.items { /                     collect_aliases(tr...` | ra_cases:ra_aliased_include_refuses | KILLED |
-| T28 | src/ra_tree.rs:1208 | `if !paths.iter().any(\|known\| known == path) {` | stage:stage_empty_file_homes | KILLED |
-| T29 | src/ra_tree.rs:930 | `Some(display_path) => display.insert(id, display_path.clone()),` | stage:stage_nested_declaration_links | KILLED |
-| T30 | src/ra_tree.rs:1661 | `} else if kind.is_file() && path.extension().is_some_and(\|ext\| ext == "rs") {` | ra_cargo:ra_cargo_self_host_lists_lib_items | KILLED |
-| T31 | src/ra_tree.rs:1463 | `for _ in 0..16 {` | ra_cases:ra_symlink_escape_lists | KILLED |
-| T32 | src/ra_tree.rs:1486 | `.find(\|candidate\| rels.contains(candidate))` | ra_cases:ra_bin_prefers_lib_root | KILLED |
-| T33 | src/ra_tree.rs:1496 | `features.extend(crate::ra_cfg::features_in_source(&text));` | ra_cases:ra_cfg_gated_items_apply | KILLED |
-| T34 | src/ra_tree.rs:1525 | `std::path::Component::ParentDir => Some("..".to_owned()),` | lib:ra_tree::tests::display_key_keeps_parent_segments | KILLED |
-| T35 | src/ra_tree.rs:1544 | `if crate::attr_path_is(attr.path(), "path")` | ra_cases:ra_symlink_escape_lists | KILLED |
-| T36 | src/ra_tree.rs:1557 | `if crate::attr_path_is(attr.path(), "cfg_attr") {` | ra_cases:ra_symlink_escape_lists | KILLED |
-| T37 | src/ra_tree.rs:1604 | `for item in &items { /                     out.extend(attr_strings(item)); /                 }` | ra_cases:ra_symlink_escape_lists | KILLED |
+| T1 | src/ra_tree.rs:271 | `for child in children.into_iter().rev() {` | stage:stage_flat_declaration_links | KILLED |
+| T2 | src/ra_tree.rs:294 | `if info.is_file_module` | stage:stage_inline_module_does_not_capture_file | KILLED |
+| T3 | src/ra_tree.rs:303 | `if matches!(def, ModuleDef::Module(_)) {` | stage:stage_flat_declaration_links | KILLED |
+| T4 | src/ra_tree.rs:315 | `if Some(&home) != info.file.as_ref() {` | stage:stage_inline_module_does_not_capture_file | KILLED |
+| T5 | src/ra_tree.rs:360 | `if !call_id.loc(&self.db).def.is_include() {` | ra_cases:ra_import_only_fragment_lists | KILLED |
+| T6 | src/ra_tree.rs:368 | `let Some(target) = self.reverse.get(&joined) else { /                         continue; /                     };` | stage:stage_unlisted_include_stays_lenient | KILLED |
+| T7 | src/ra_tree.rs:427 | `if include_aware && let Some(fragment) = self.include_fragment(call) {` | ra_cases:ra_include_api_lists_fragment_positions | KILLED |
+| T8 | src/ra_tree.rs:451 | `if !loc.def.is_include() {` | ra_cases:ra_include_api_lists_fragment_positions | KILLED |
+| T9 | src/ra_tree.rs:503 | `if call.is_bang /                             && is_include_call(` | ra_cases:ra_qualified_include_refuses | KILLED |
+| T44 | src/ra_tree.rs:610 | `if call.is_bang /                             && !is_include_call(` | rustc_oracle:oracle_unresolved_macro | KILLED |
+| T45 | src/ra_tree.rs:594 | `if self.macro_error_confined(` | rustc_oracle:oracle_nested_builtin | KILLED |
+| T46 | src/ra_tree.rs:715 | `if is_item_position(&call) {` | rustc_oracle:oracle_nested_builtin | KILLED |
+| T47 | src/ra_tree.rs:666 | `let text = name.to_owned(); /         let name = crate::unescape_raw(&text); /         if name == "compile_error" { /...` | rustc_oracle:oracle_item_compile_error | KILLED |
+| T48 | src/ra_tree.rs:718 | `if !STDLIB_PRELUDE_MACROS.contains(&name) {` | rustc_oracle:oracle_nested_builtin | KILLED |
+| T49 | src/ra_tree.rs:721 | `!self.file_macro_defs(file, defs).contains(name)` | rustc_oracle:oracle_shadow_builtin_fail | KILLED |
+| T50 | src/ra_tree.rs:711 | `let [name] = segments.as_slice() else { /             return false; /         };` | rustc_oracle:oracle_pathed_macro_fail | KILLED |
+| T10 | src/ra_tree.rs:521 | `kind: crate::RefusalKind::UnresolvedIncludePath,` | ra_cases:ra_qualified_include_refuses | KILLED |
+| T11 | src/ra_tree.rs:531 | `if self.include_lenient( /                             error.range.file_id, /                             error.range...` | stage:stage_unlisted_include_stays_lenient | KILLED |
+| T12 | src/ra_tree.rs:525 | `if self.is_include_error(` | ra_cases:ra_missing_include_refuses | KILLED |
+| T13 | src/ra_tree.rs:543 | `kind: crate::RefusalKind::UnexpandedInclude,` | ra_cases:ra_missing_include_refuses | KILLED |
+| T14 | src/ra_tree.rs:824 | `let text = unescape_raw(&text); /                         text == "include" \|\| aliases.contains(text)` | ra_cases:ra_missing_include_refuses | KILLED |
+| T15 | src/ra_tree.rs:1355 | `name.as_str(); /         text == "include" \|\| aliases.contains(text)` | ra_cases:ra_aliased_include_refuses | KILLED |
+| T16 | src/ra_tree.rs:874 | `let Some(literal) = include_literal(call.syntax()) else { /             return false; /         };` | ra_cases:ra_env_include_refuses | KILLED |
+| T17 | src/ra_tree.rs:882 | `if self.reverse.contains_key(&joined) { /             return false; /         }` | stage:stage_qualified_include_refuses | KILLED |
+| T18 | src/ra_tree.rs:888 | `disk_base.is_some_and(\|base\| base.join(&joined).is_file())` | stage:stage_unlisted_include_stays_lenient | KILLED |
+| T19 | src/ra_tree.rs:920 | `ra_ap_hir::ModuleSource::SourceFile(_) => 0, /             _ => first_content_offset(&source.value.node()).unwrap_or(0),` | ra_cases:ra_fragment_kinddups_keep_own_lines | KILLED |
+| T20 | src/ra_tree.rs:927 | `matches!( /             module.definition_source(db).value, /             ra_ap_hir::ModuleSource::SourceFile(_)` | stage:stage_empty_file_homes | KILLED |
+| T22 | src/ra_tree.rs:950 | `if current.visibility(db) != ra_ap_hir::Visibility::Public {` | api:api_resolves_nested_path_modules | KILLED |
+| T23 | src/ra_tree.rs:1467 | `if !is_item_position(call) {` | ra_cases:ra_import_only_fragment_lists | KILLED |
+| T24 | src/ra_tree.rs:1348 | `text.value().ok().map(\|value\| value.into_owned())` | ra_cases:ra_raw_string_include_lists | KILLED |
+| T25 | src/ra_tree.rs:1497 | `if unescape_raw(&rename.ident.to_string()) == "include" {` | ra_cases:ra_aliased_include_refuses | KILLED |
+| T26 | src/ra_tree.rs:1502 | `syn::UseTree::Group(group) => { /                 for tree in &group.items { /                     collect_aliases(tr...` | ra_cases:ra_aliased_include_refuses | KILLED |
+| T28 | src/ra_tree.rs:1320 | `if !paths.iter().any(\|known\| known == path) {` | stage:stage_empty_file_homes | KILLED |
+| T29 | src/ra_tree.rs:1042 | `Some(display_path) => display.insert(id, display_path.clone()),` | stage:stage_nested_declaration_links | KILLED |
+| T30 | src/ra_tree.rs:1773 | `} else if kind.is_file() && path.extension().is_some_and(\|ext\| ext == "rs") {` | ra_cargo:ra_cargo_self_host_lists_lib_items | KILLED |
+| T31 | src/ra_tree.rs:1575 | `for _ in 0..16 {` | ra_cases:ra_symlink_escape_lists | KILLED |
+| T32 | src/ra_tree.rs:1598 | `.find(\|candidate\| rels.contains(candidate))` | ra_cases:ra_bin_prefers_lib_root | KILLED |
+| T33 | src/ra_tree.rs:1608 | `features.extend(crate::ra_cfg::features_in_source(&text));` | ra_cases:ra_cfg_gated_items_apply | KILLED |
+| T34 | src/ra_tree.rs:1637 | `std::path::Component::ParentDir => Some("..".to_owned()),` | lib:ra_tree::tests::display_key_keeps_parent_segments | KILLED |
+| T35 | src/ra_tree.rs:1656 | `if crate::attr_path_is(attr.path(), "path")` | ra_cases:ra_symlink_escape_lists | KILLED |
+| T36 | src/ra_tree.rs:1669 | `if crate::attr_path_is(attr.path(), "cfg_attr") {` | ra_cases:ra_symlink_escape_lists | KILLED |
+| T37 | src/ra_tree.rs:1716 | `for item in &items { /                     out.extend(attr_strings(item)); /                 }` | ra_cases:ra_symlink_escape_lists | KILLED |
 | G1 | src/ra_cfg.rs:62 | `if line.is_empty() { /         return None; /     }` | ra_cfg:ra_parse_print_cfg_atom_covers_forms | KILLED |
 | G2 | src/ra_cfg.rs:73 | `None => Some(CfgAtom::Flag(Symbol::intern(line))),` | ra_cfg:ra_parse_print_cfg_atom_covers_forms | KILLED |
 | G3 | src/ra_cfg.rs:67 | `let value = quoted.trim().trim_matches('"');` | lib:ra_cfg::tests::print_cfg_values_unquote_exactly | KILLED |
@@ -73,76 +79,78 @@ Dead, equivalent and out-of-class branches are listed in
 | A8 | src/api.rs:192 | `if selected.is_some() { /                 break; /             }` | ra_cases:ra_cargo_bin_prefers_lib_root | KILLED |
 | A9 | src/api.rs:196 | `let Some(krate) = selected else {` | ra_cases:ra_cargo_bin_prefers_lib_root | KILLED |
 | A10 | src/api.rs:212 | `&["src/lib.rs", "src/main.rs", "lib.rs", "main.rs"],` | api:api_lists_public_items_with_signatures | KILLED |
-| A11 | src/api.rs:429 | `if info.path.is_empty() /                 && let Some(file) = &info.file` | ra_cases:ra_raw_ident_resolves | KILLED |
-| A12 | src/api.rs:435 | `if info.public_chain { /                 public_paths.insert(info.path.clone()); /             }` | api:api_respects_privacy_and_path_attr | KILLED |
-| A44 | src/api.rs:454 | `if info.public_chain { /                 public_scopes.insert(scope); /             }` | api:api_respects_privacy_and_path_attr | KILLED |
-| A13 | src/api.rs:439 | `public_paths.insert(Vec::new());` | api:api_lists_public_items_with_signatures | KILLED |
-| A14 | src/api.rs:517 | `if !self.public_paths.contains(&info.path) {` | api:api_hides_private_inline_subtree | KILLED |
-| A15 | src/api.rs:523 | `if !info.path.is_empty() {` | api:api_resolves_nested_path_modules | KILLED |
-| A16 | src/api.rs:699 | `let Some((kind, name)) = self.def_kind_name(def) else {` | api:api_lists_public_items_with_signatures | KILLED |
-| A17 | src/api.rs:703 | `if def.visibility(db) != Visibility::Public {` | api:api_lists_public_items_with_signatures | KILLED |
-| A18 | src/api.rs:712 | `source.value.assoc_item_list().is_none()` | api:api_renders_qualifiers_comments_and_side_pass_items | KILLED |
-| A19 | src/api.rs:717 | `self.item_text(module, def, kind, &name, None)? else {` | api:api_lists_public_items_with_signatures | KILLED |
-| A20 | src/api.rs:729 | `if let ModuleDef::Trait(trait_) = def { /             for item in trait_.items(db) {` | ra_cases:ra_glob_reexports_expand | KILLED |
-| A45 | src/api.rs:581 | `if let ModuleDef::Trait(trait_) = def { /                 self.guard_trait_items(info, trait_)?; /             }` | rustc_oracle:oracle_dup_trait_method | KILLED |
+| A11 | src/api.rs:433 | `if info.path.is_empty() /                 && let Some(file) = &info.file` | ra_cases:ra_raw_ident_resolves | KILLED |
+| A12 | src/api.rs:439 | `if info.public_chain { /                 public_paths.insert(info.path.clone()); /             }` | api:api_respects_privacy_and_path_attr | KILLED |
+| A44 | src/api.rs:458 | `if info.public_chain { /                 public_scopes.insert(scope); /             }` | api:api_respects_privacy_and_path_attr | KILLED |
+| A13 | src/api.rs:443 | `public_paths.insert(Vec::new());` | api:api_lists_public_items_with_signatures | KILLED |
+| A14 | src/api.rs:522 | `if !self.public_paths.contains(&info.path) {` | api:api_hides_private_inline_subtree | KILLED |
+| A15 | src/api.rs:528 | `if !info.path.is_empty() {` | api:api_resolves_nested_path_modules | KILLED |
+| A16 | src/api.rs:704 | `let Some((kind, name)) = self.def_kind_name(def) else {` | api:api_lists_public_items_with_signatures | KILLED |
+| A17 | src/api.rs:708 | `if def.visibility(db) != Visibility::Public {` | api:api_lists_public_items_with_signatures | KILLED |
+| A18 | src/api.rs:717 | `source.value.assoc_item_list().is_none()` | api:api_renders_qualifiers_comments_and_side_pass_items | KILLED |
+| A19 | src/api.rs:722 | `self.item_text(module, def, kind, &name, None)? else {` | api:api_lists_public_items_with_signatures | KILLED |
+| A20 | src/api.rs:734 | `if let ModuleDef::Trait(trait_) = def { /             for item in trait_.items(db) {` | ra_cases:ra_glob_reexports_expand | KILLED |
+| A45 | src/api.rs:586 | `if let ModuleDef::Trait(trait_) = def { /                 self.guard_trait_items(info, trait_)?; /             }` | rustc_oracle:oracle_dup_trait_method | KILLED |
 | A46 | src/api.rs:360 | `let skipped: u64 = self.skipped.values().sum(); /         self.visited == self.emitted + skipped` | ra_cases:ra_fragment_kinddups_keep_own_lines | KILLED |
-| A21 | src/api.rs:734 | `let AssocItem::Function(function) = item else {` | ra_cases:ra_glob_reexports_expand | KILLED |
-| A22 | src/api.rs:829 | `if function.visibility(db) != Visibility::Public {` | api:api_lists_public_items_with_signatures | KILLED |
-| A23 | src/api.rs:855 | `if item.visibility(db) != Visibility::Public {` | ra_cases:ra_fragment_positions_cover_every_item_kind | KILLED |
-| A25 | src/api.rs:919 | `if info.is_file_module` | ra_cases:ra_raw_ident_resolves | KILLED |
-| A26 | src/api.rs:928 | `if info.line != 0 {` | ra_cases:ra_fragment_positions_cover_every_item_kind | KILLED |
-| A28 | src/api.rs:1000 | `if let Some(info) = self.modules.get(prefix) /                 && info.is_file_module /                 && let Some(f...` | api:api_resolves_nested_path_modules | KILLED |
-| A30 | src/api.rs:1493 | `if module.is_empty() { /         name.to_owned() /     } else {` | api:api_lists_public_items_with_signatures | KILLED |
-| A31 | src/api.rs:1519 | `.map(\|name\| node_text(name.syntax()))` | ra_cases:ra_fragment_positions_cover_every_item_kind | KILLED |
-| A32 | src/api.rs:1781 | `collector.file = self.loaded.display(file).display().to_string();` | ra_cases:ra_glob_in_second_fragment_reports_own_file | KILLED |
-| D1 | src/api.rs:807 | `.unwrap_or_else(\|\| "_".to_owned()),` | api:api_renders_qualifiers_comments_and_side_pass_items | KILLED |
-| D2 | src/api.rs:2295 | `LeafProvenance::Glob(index) => { /                 let glob = &entry.globs[*index]; /                 ( /            ...` | ra_cases:ra_glob_reexports_expand | KILLED |
-| Q1 | src/api.rs:3234 | `file: loaded.display(Path::new(&file)).display().to_string(),` | ra_cases:ra_qualified_include_refuses | KILLED |
-| B2 | src/api.rs:2040 | `if target.is_none() && glob.public { /                 return Err(ArchError::Unsupported { /                     file...` | ra_cases:ra_unresolved_glob_refuses | KILLED |
-| B3 | src/api.rs:2040 | `if target.is_none() && glob.public {` | ra_cases:ra_glob_reexports_expand | KILLED |
-| B5 | src/api.rs:1953 | `if let Some(declared) = decls.get(&binding.leaf) /                     && !declared.is_disjoint(ns)` | rustc_oracle:oracle_e0255_use_decl | KILLED |
-| B11 | src/api.rs:2727 | `Some("crate") => (module.crate_root(db), &segments[1..]),` | ra_cases:ra_glob_reexports_expand | KILLED |
-| B12 | src/api.rs:2732 | `while rest.first().is_some_and(\|first\| first == "super") { /                     current = current.parent(db)?;` | ra_cases:ra_glob_reexports_expand | KILLED |
-| B56 | src/api.rs:2586 | `while rest.first().is_some_and(\|first\| first == "super") { /                     let Some(parent) = current.parent(...` | rustc_oracle:oracle_super_import | KILLED |
-| B13 | src/api.rs:2736 | `(current, rest) /             } /             _ => (module, segments),` | ra_cases:ra_unresolved_glob_refuses | KILLED |
-| B57 | src/api.rs:2595 | `"$crate" => return BindingClass::Extern, /             _ => (module, segments),` | api:api_lists_public_items_with_signatures | KILLED |
-| B14 | src/api.rs:2740 | `if rest.is_empty() { /             // `use crate::*`, `use self::*`, `use super::*`: the base /             // module...` | ra_cases:ra_glob_reexports_expand | KILLED |
-| B15 | src/api.rs:2746 | `for segment in &rest[..rest.len() - 1] { /             current = child_module(db, current, unescape_raw(segment))?;` | ra_cases:ra_glob_reexports_expand | KILLED |
-| B58 | src/api.rs:2621 | `for segment in &rest[..rest.len() - 1] { /             if current_enum.is_some() {` | rustc_oracle:oracle_macro_namespaces | KILLED |
-| B16 | src/api.rs:2751 | `if name.as_str() != last {` | ra_cases:ra_glob_reexports_expand | KILLED |
-| B17 | src/api.rs:2758 | `ra_ap_hir::ScopeDef::ModuleDef(ModuleDef::Adt(Adt::Enum(enumeration))) => { /                     Some(GlobTarget::En...` | ra_cases:ra_trait_glob_refuses | KILLED |
-| B20 | src/api.rs:2438 | `if let ModuleDef::Module(target_module) = target { /             let Some(info) = self.modules.values().find(\|info\|...` | ra_cases:ra_macro_target_kind_signatures | KILLED |
-| B23 | src/api.rs:2380 | `if let Some(found) = self.generated_target_text(target)? { /             return Ok(found); /         }` | ra_cases:ra_macro_generated_use_lists | KILLED |
-| B24 | src/api.rs:2809 | `if name.as_str() != segment {` | ra_cases:ra_glob_reexports_expand | KILLED |
-| B28 | src/api.rs:2967 | `self.stack.push(name);` | ra_cases:ra_glob_reexports_expand | KILLED |
-| B29 | src/api.rs:2975 | `fn visit_block(&mut self, _node: &'ast syn::Block) {` | rustc_oracle:oracle_block_mod | KILLED |
-| B30 | src/api.rs:3037 | `let public = is_public(&node.vis) && self.public_scopes.contains(&self.stack_path());` | api:api_renders_qualifiers_comments_and_side_pass_items | KILLED |
-| B31 | src/api.rs:2884 | `if crate::attr_path_is(attr.path(), "macro_export") {` | api:api_respects_privacy_and_path_attr | KILLED |
-| B55 | src/api.rs:2906 | `for payload in nested { /             if crate::attr_path_is(payload.path(), "macro_export") { /                 retu...` | rustc_oracle:oracle_cfgattr_macro_export | KILLED |
-| B32 | src/api.rs:2147 | `if !record.public \|\| !public_scope {` | api:api_renders_qualifiers_comments_and_side_pass_items | KILLED |
-| B33 | src/api.rs:3156 | `.map(\|(_, renamed)\| renamed.to_string())` | api:api_renders_qualifiers_comments_and_side_pass_items | KILLED |
-| B34 | src/api.rs:3226 | `matches!(vis, syn::Visibility::Public(_))` | ra_cases:ra_import_only_fragment_lists | KILLED |
+| A21 | src/api.rs:739 | `let AssocItem::Function(function) = item else {` | ra_cases:ra_glob_reexports_expand | KILLED |
+| A22 | src/api.rs:834 | `if function.visibility(db) != Visibility::Public {` | api:api_lists_public_items_with_signatures | KILLED |
+| A23 | src/api.rs:860 | `if item.visibility(db) != Visibility::Public {` | ra_cases:ra_fragment_positions_cover_every_item_kind | KILLED |
+| A25 | src/api.rs:924 | `if info.is_file_module` | ra_cases:ra_raw_ident_resolves | KILLED |
+| A26 | src/api.rs:933 | `if info.line != 0 {` | ra_cases:ra_fragment_positions_cover_every_item_kind | KILLED |
+| A28 | src/api.rs:1005 | `if let Some(info) = self.modules.get(prefix) /                 && info.is_file_module /                 && let Some(f...` | api:api_resolves_nested_path_modules | KILLED |
+| A30 | src/api.rs:1498 | `if module.is_empty() { /         name.to_owned() /     } else {` | api:api_lists_public_items_with_signatures | KILLED |
+| A31 | src/api.rs:1524 | `.map(\|name\| node_text(name.syntax()))` | ra_cases:ra_fragment_positions_cover_every_item_kind | KILLED |
+| A32 | src/api.rs:1786 | `collector.file = self.loaded.display(file).display().to_string();` | ra_cases:ra_glob_in_second_fragment_reports_own_file | KILLED |
+| D1 | src/api.rs:812 | `.unwrap_or_else(\|\| "_".to_owned()),` | api:api_renders_qualifiers_comments_and_side_pass_items | KILLED |
+| D2 | src/api.rs:2311 | `LeafProvenance::Glob(index) => { /                 let glob = &entry.globs[*index]; /                 ( /            ...` | ra_cases:ra_glob_reexports_expand | KILLED |
+| Q1 | src/api.rs:3253 | `file: loaded.display(Path::new(&file)).display().to_string(),` | ra_cases:ra_qualified_include_refuses | KILLED |
+| B2 | src/api.rs:2056 | `if target.is_none() && glob.public { /                 return Err(ArchError::Unsupported { /                     file...` | ra_cases:ra_unresolved_glob_refuses | KILLED |
+| B3 | src/api.rs:2056 | `if target.is_none() && glob.public {` | ra_cases:ra_glob_reexports_expand | KILLED |
+| B5 | src/api.rs:1969 | `if let Some(declared) = decls.get(&binding.leaf) /                     && !declared.is_disjoint(ns)` | rustc_oracle:oracle_e0255_use_decl | KILLED |
+| B11 | src/api.rs:2746 | `Some("crate") => (module.crate_root(db), &segments[1..]),` | ra_cases:ra_glob_reexports_expand | KILLED |
+| B12 | src/api.rs:2751 | `while rest.first().is_some_and(\|first\| first == "super") { /                     current = current.parent(db)?;` | ra_cases:ra_glob_reexports_expand | KILLED |
+| B56 | src/api.rs:2602 | `while rest.first().is_some_and(\|first\| first == "super") { /                     let Some(parent) = current.parent(...` | rustc_oracle:oracle_super_import | KILLED |
+| B13 | src/api.rs:2755 | `(current, rest) /             } /             _ => (module, segments),` | ra_cases:ra_unresolved_glob_refuses | KILLED |
+| B57 | src/api.rs:2611 | `"$crate" => return BindingClass::Extern, /             _ => (module, segments),` | api:api_lists_public_items_with_signatures | KILLED |
+| B14 | src/api.rs:2759 | `if rest.is_empty() { /             // `use crate::*`, `use self::*`, `use super::*`: the base /             // module...` | ra_cases:ra_glob_reexports_expand | KILLED |
+| B15 | src/api.rs:2765 | `for segment in &rest[..rest.len() - 1] { /             current = child_module(db, current, unescape_raw(segment))?;` | ra_cases:ra_glob_reexports_expand | KILLED |
+| B58 | src/api.rs:2637 | `for segment in &rest[..rest.len() - 1] { /             if current_enum.is_some() {` | rustc_oracle:oracle_macro_namespaces | KILLED |
+| B59 | src/api.rs:2686 | `\|\| self.extern_idents.contains(first) /             \|\| self.member_idents.contains(first)` | ra_cargo:ra_cargo_member_reexport_lists_declared | KILLED |
+| B60 | src/api.rs:1939 | `BindingClass::RemainderFails if binding.public => {` | rustc_oracle:oracle_priv_broken_use | KILLED |
+| B16 | src/api.rs:2770 | `if name.as_str() != last {` | ra_cases:ra_glob_reexports_expand | KILLED |
+| B17 | src/api.rs:2777 | `ra_ap_hir::ScopeDef::ModuleDef(ModuleDef::Adt(Adt::Enum(enumeration))) => { /                     Some(GlobTarget::En...` | ra_cases:ra_trait_glob_refuses | KILLED |
+| B20 | src/api.rs:2454 | `if let ModuleDef::Module(target_module) = target { /             let Some(info) = self.modules.values().find(\|info\|...` | ra_cases:ra_macro_target_kind_signatures | KILLED |
+| B23 | src/api.rs:2396 | `if let Some(found) = self.generated_target_text(target)? { /             return Ok(found); /         }` | ra_cases:ra_macro_generated_use_lists | KILLED |
+| B24 | src/api.rs:2828 | `if name.as_str() != segment {` | ra_cases:ra_glob_reexports_expand | KILLED |
+| B28 | src/api.rs:2986 | `self.stack.push(name);` | ra_cases:ra_glob_reexports_expand | KILLED |
+| B29 | src/api.rs:2994 | `fn visit_block(&mut self, _node: &'ast syn::Block) {` | rustc_oracle:oracle_block_mod | KILLED |
+| B30 | src/api.rs:3056 | `let public = is_public(&node.vis) && self.public_scopes.contains(&self.stack_path());` | api:api_renders_qualifiers_comments_and_side_pass_items | KILLED |
+| B31 | src/api.rs:2903 | `if crate::attr_path_is(attr.path(), "macro_export") {` | api:api_respects_privacy_and_path_attr | KILLED |
+| B55 | src/api.rs:2925 | `for payload in nested { /             if crate::attr_path_is(payload.path(), "macro_export") { /                 retu...` | rustc_oracle:oracle_cfgattr_macro_export | KILLED |
+| B32 | src/api.rs:2163 | `if !record.public \|\| !public_scope {` | api:api_renders_qualifiers_comments_and_side_pass_items | KILLED |
+| B33 | src/api.rs:3175 | `.map(\|(_, renamed)\| renamed.to_string())` | api:api_renders_qualifiers_comments_and_side_pass_items | KILLED |
+| B34 | src/api.rs:3245 | `matches!(vis, syn::Visibility::Public(_))` | ra_cases:ra_import_only_fragment_lists | KILLED |
 | B35 | src/lib.rs:287 | `name.strip_prefix("r#").unwrap_or(name)` | ra_cases:ra_glob_reexports_expand | KILLED |
-| B36 | src/api.rs:3272 | `path.push(rename.ident.to_string()); /                 leaves.push((unescape_raw(&text).to_owned(), path));` | ra_cases:ra_glob_reexports_expand | KILLED |
-| B37 | src/api.rs:3276 | `syn::UseTree::Glob(_) => globs.push(prefix.clone()),` | ra_cases:ra_glob_reexports_expand | KILLED |
-| B38 | src/api.rs:2747 | `current = child_module(db, current, unescape_raw(segment))?;` | ra_cases:ra_glob_reexports_expand | KILLED |
-| B39 | src/api.rs:3283 | `for tree in &group.items {` | ra_cases:ra_glob_reexports_expand | KILLED |
-| P1 | src/api.rs:1104 | `if line != 0 { /             return Ok(Some((file, line))); /         }` | ra_cases:ra_include_api_lists_fragment_positions | KILLED |
-| P2 | src/api.rs:1107 | `if let Some(found) = self.fragment_line(&file, module, kind, name, owner)? { /             return Ok(Some((file, foun...` | ra_cases:ra_include_api_lists_fragment_positions | KILLED |
-| P3 | src/api.rs:1135 | `let Some(homes) = self.homes.get(display) else { /             return Ok(None); /         };` | ra_cases:ra_include_api_lists_fragment_positions | KILLED |
-| P4 | src/api.rs:1141 | `let Some(stack) = module.strip_prefix(home.as_slice()) else {` | ra_cases:ra_include_api_lists_fragment_positions | KILLED |
-| P5 | src/api.rs:1144 | `match find_item_line(&parsed.items, kind, name, owner, stack, cfg) { /                 Ok(Some(line)) => return Ok(So...` | ra_cases:ra_include_api_lists_fragment_positions | KILLED |
-| P6 | src/api.rs:1228 | `&& candidate.content.is_none()` | ra_cases:ra_raw_ident_resolves | KILLED |
-| P7 | src/api.rs:1228 | `&& candidate.content.is_none() /             && candidate.ident == leaf` | ra_cases:ra_raw_ident_resolves | KILLED |
-| P8 | src/api.rs:1252 | `&& candidate.content.is_some()` | ra_cases:ra_fragment_positions_cover_every_item_kind | KILLED |
-| P9 | src/api.rs:1197 | `if let syn::Item::Mod(candidate) = item /                 && candidate.ident == frame.as_str()` | ra_cases:ra_fragment_dup_names_follow_module_suffix | KILLED |
-| P10 | src/api.rs:1367 | `if item_kind == kind && item_name == name` | ra_cases:ra_include_api_lists_fragment_positions | KILLED |
-| P11 | src/api.rs:1380 | `if matches!(kind, "method" \| "assoc-const" \| "assoc-type")` | ra_cases:ra_fragment_positions_cover_every_item_kind | KILLED |
-| P12 | src/api.rs:1381 | `&& owner.is_some_and(\|want\| syn_simple_name(&candidate.self_ty) == want)` | ra_cases:ra_fragment_positions_cover_every_item_kind | KILLED |
-| P13 | src/api.rs:1389 | `if kind == "trait-method"` | ra_cases:ra_fragment_positions_cover_every_item_kind | KILLED |
-| P14 | src/api.rs:1337 | `syn::ImplItem::Const(candidate) => ( /             "assoc-const",` | ra_cases:ra_fragment_positions_cover_every_item_kind | KILLED |
-| P15 | src/api.rs:1433 | `if let syn::TraitItem::Fn(candidate) = item /             && candidate.sig.ident == name` | ra_cases:ra_fragment_positions_cover_every_item_kind | KILLED |
-| P16 | src/api.rs:1449 | `.segments /             .last()` | ra_cases:ra_fragment_positions_cover_every_item_kind | KILLED |
+| B36 | src/api.rs:3291 | `path.push(rename.ident.to_string()); /                 leaves.push((unescape_raw(&text).to_owned(), path));` | ra_cases:ra_glob_reexports_expand | KILLED |
+| B37 | src/api.rs:3295 | `syn::UseTree::Glob(_) => globs.push(prefix.clone()),` | ra_cases:ra_glob_reexports_expand | KILLED |
+| B38 | src/api.rs:2766 | `current = child_module(db, current, unescape_raw(segment))?;` | ra_cases:ra_glob_reexports_expand | KILLED |
+| B39 | src/api.rs:3302 | `for tree in &group.items {` | ra_cases:ra_glob_reexports_expand | KILLED |
+| P1 | src/api.rs:1109 | `if line != 0 { /             return Ok(Some((file, line))); /         }` | ra_cases:ra_include_api_lists_fragment_positions | KILLED |
+| P2 | src/api.rs:1112 | `if let Some(found) = self.fragment_line(&file, module, kind, name, owner)? { /             return Ok(Some((file, foun...` | ra_cases:ra_include_api_lists_fragment_positions | KILLED |
+| P3 | src/api.rs:1140 | `let Some(homes) = self.homes.get(display) else { /             return Ok(None); /         };` | ra_cases:ra_include_api_lists_fragment_positions | KILLED |
+| P4 | src/api.rs:1146 | `let Some(stack) = module.strip_prefix(home.as_slice()) else {` | ra_cases:ra_include_api_lists_fragment_positions | KILLED |
+| P5 | src/api.rs:1149 | `match find_item_line(&parsed.items, kind, name, owner, stack, cfg) { /                 Ok(Some(line)) => return Ok(So...` | ra_cases:ra_include_api_lists_fragment_positions | KILLED |
+| P6 | src/api.rs:1233 | `&& candidate.content.is_none()` | ra_cases:ra_raw_ident_resolves | KILLED |
+| P7 | src/api.rs:1233 | `&& candidate.content.is_none() /             && candidate.ident == leaf` | ra_cases:ra_raw_ident_resolves | KILLED |
+| P8 | src/api.rs:1257 | `&& candidate.content.is_some()` | ra_cases:ra_fragment_positions_cover_every_item_kind | KILLED |
+| P9 | src/api.rs:1202 | `if let syn::Item::Mod(candidate) = item /                 && candidate.ident == frame.as_str()` | ra_cases:ra_fragment_dup_names_follow_module_suffix | KILLED |
+| P10 | src/api.rs:1372 | `if item_kind == kind && item_name == name` | ra_cases:ra_include_api_lists_fragment_positions | KILLED |
+| P11 | src/api.rs:1385 | `if matches!(kind, "method" \| "assoc-const" \| "assoc-type")` | ra_cases:ra_fragment_positions_cover_every_item_kind | KILLED |
+| P12 | src/api.rs:1386 | `&& owner.is_some_and(\|want\| syn_simple_name(&candidate.self_ty) == want)` | ra_cases:ra_fragment_positions_cover_every_item_kind | KILLED |
+| P13 | src/api.rs:1394 | `if kind == "trait-method"` | ra_cases:ra_fragment_positions_cover_every_item_kind | KILLED |
+| P14 | src/api.rs:1342 | `syn::ImplItem::Const(candidate) => ( /             "assoc-const",` | ra_cases:ra_fragment_positions_cover_every_item_kind | KILLED |
+| P15 | src/api.rs:1438 | `if let syn::TraitItem::Fn(candidate) = item /             && candidate.sig.ident == name` | ra_cases:ra_fragment_positions_cover_every_item_kind | KILLED |
+| P16 | src/api.rs:1454 | `.segments /             .last()` | ra_cases:ra_fragment_positions_cover_every_item_kind | KILLED |
 | X1 | src/excerpt.rs:63 | `ordered.sort();` | stage:stage_strict_beats_basename | KILLED |
 | X2 | src/excerpt.rs:96 | `.filter(\|file\| !targeted.contains(*file))` | stage:stage_flat_declaration_links | KILLED |
 | X3 | src/excerpt.rs:102 | `features.extend(features_in_source(text));` | stage:stage_feature_gated_declaration_links | KILLED |
@@ -239,40 +247,40 @@ Dead, equivalent and out-of-class branches are listed in
 | VR1 | src/moves.rs:145 | `"moves: no files listed".to_owned()` | moves:moves_empty_file_list_is_a_usage_error | KILLED |
 | VR2 | src/moves.rs:158 | `"moves: {} exists on neither side (base {}, head {})",` | moves:moves_missing_file_on_both_sides_is_a_usage_error | KILLED |
 | VR8 | src/moves.rs:731 | `syn::Item::Verbatim(tokens) => { /                     let norm = canon_tokens(tokens);` | lib:moves::tests::verbatim_arms_compare_token_streams | KILLED |
-| T40 | src/ra_tree.rs:1554 | `.join(value.value()),` | ra_cases:ra_symlink_escape_lists | KILLED |
-| T41 | src/ra_tree.rs:492 | `if self.include_lenient( /                             call.range.file_id, /                             call.range.v...` | stage:stage_qualified_unlisted_include_stays_lenient | KILLED |
-| T42 | src/ra_tree.rs:1526 | `std::path::Component::CurDir /             \| std::path::Component::RootDir /             \| std::path::Component::Pr...` | lib:ra_tree::tests::display_key_keeps_parent_segments | KILLED |
-| T43 | src/ra_tree.rs:1569 | `if crate::attr_path_is(&node.path, "include")` | ra_cases:ra_symlink_escape_lists | KILLED |
-| A29 | src/api.rs:1000 | `if let Some(info) = self.modules.get(prefix) /                 && info.is_file_module /                 && let Some(f...` | ra_cases:ra_nested_file_module_decl_site | KILLED |
-| A34 | src/api.rs:1522 | `Some(inner) => simple_type_name(&inner),` | ra_cases:ra_impl_for_reference_names_inner | KILLED |
+| T40 | src/ra_tree.rs:1666 | `.join(value.value()),` | ra_cases:ra_symlink_escape_lists | KILLED |
+| T41 | src/ra_tree.rs:509 | `if self.include_lenient( /                             call.range.file_id, /                             call.range.v...` | stage:stage_qualified_unlisted_include_stays_lenient | KILLED |
+| T42 | src/ra_tree.rs:1638 | `std::path::Component::CurDir /             \| std::path::Component::RootDir /             \| std::path::Component::Pr...` | lib:ra_tree::tests::display_key_keeps_parent_segments | KILLED |
+| T43 | src/ra_tree.rs:1681 | `if crate::attr_path_is(&node.path, "include")` | ra_cases:ra_symlink_escape_lists | KILLED |
+| A29 | src/api.rs:1005 | `if let Some(info) = self.modules.get(prefix) /                 && info.is_file_module /                 && let Some(f...` | ra_cases:ra_nested_file_module_decl_site | KILLED |
+| A34 | src/api.rs:1527 | `Some(inner) => simple_type_name(&inner),` | ra_cases:ra_impl_for_reference_names_inner | KILLED |
 | A35 | src/expansion.rs:886 | `if dollar { /             segments[0] = "crate".to_owned();` | ra_cases:ra_macro_generated_glob_visibility_exact | KILLED |
 | A36 | src/expansion.rs:906 | `if rename.underscore_token().is_none() /             && let Some(name) = rename.name()` | lib:expansion::tests::use_bindings_cover_shapes | KILLED |
 | A37 | src/expansion.rs:916 | `Some("self") => { /             if let Some(bound) = segments.iter().rev().nth(1) {` | lib:expansion::tests::use_bindings_cover_shapes | KILLED |
 | A38 | src/expansion.rs:894 | `if tree.star_token().is_some() { /         globs.push(segments); /         return; /     }` | lib:expansion::tests::use_bindings_cover_shapes | KILLED |
 | A39 | src/expansion.rs:898 | `if let Some(list) = tree.use_tree_list() { /         for subtree in list.use_trees() {` | lib:expansion::tests::use_bindings_cover_shapes | KILLED |
 | A40 | src/expansion.rs:922 | `Some("super" \| "crate" \| "$crate") \| None => {}` | lib:expansion::tests::use_bindings_cover_shapes | KILLED |
-| B41 | src/api.rs:2728 | `Some("self") => (module, &segments[1..]),` | ra_cases:ra_self_glob_expands_importing_module | KILLED |
-| B42 | src/api.rs:2733 | `current = current.parent(db)?;` | ra_cases:ra_super_above_root_refuses | KILLED |
-| B43 | src/api.rs:2812 | `match def { /             ra_ap_hir::ScopeDef::ModuleDef(ModuleDef::Module(child)) => Some(child), /             _ =>...` | ra_cases:ra_nonmodule_intermediate_glob_refuses | KILLED |
-| B44 | src/api.rs:2722 | `if segments.is_empty() { /             return None; /         }` | ra_cases:ra_bare_star_refuses | KILLED |
-| B45 | src/api.rs:3265 | `path.push(text.clone()); /             leaves.push((unescape_raw(&text).to_owned(), path));` | rustc_oracle:oracle_raw_use_name | KILLED |
-| B46 | src/api.rs:2861 | `match crate::ra_cfg::cfg_live(attrs, self.loaded.inventory.cfg_options()) { /             Ok(active) => active,` | ra_cases:ra_cfg_gated_uses_and_items_list_active_only | KILLED |
-| B49 | src/api.rs:2249 | `if let Some(only) = covering.first().copied() { /                 emittable.push((ns, LeafProvenance::Explicit(only))...` | ra_cases:ra_explicit_pub_shadows_glob_text | KILLED |
-| B50 | src/api.rs:2199 | `.find(\|index\| entry.explicit[**index].public)` | rustc_oracle:oracle_explicit_priv_reexport | KILLED |
-| B52 | src/api.rs:1987 | `if covering.len() > 1 {` | rustc_oracle:oracle_text_text_dup | KILLED |
+| B41 | src/api.rs:2747 | `Some("self") => (module, &segments[1..]),` | ra_cases:ra_self_glob_expands_importing_module | KILLED |
+| B42 | src/api.rs:2752 | `current = current.parent(db)?;` | ra_cases:ra_super_above_root_refuses | KILLED |
+| B43 | src/api.rs:2831 | `match def { /             ra_ap_hir::ScopeDef::ModuleDef(ModuleDef::Module(child)) => Some(child), /             _ =>...` | ra_cases:ra_nonmodule_intermediate_glob_refuses | KILLED |
+| B44 | src/api.rs:2741 | `if segments.is_empty() { /             return None; /         }` | ra_cases:ra_bare_star_refuses | KILLED |
+| B45 | src/api.rs:3284 | `path.push(text.clone()); /             leaves.push((unescape_raw(&text).to_owned(), path));` | rustc_oracle:oracle_raw_use_name | KILLED |
+| B46 | src/api.rs:2880 | `match crate::ra_cfg::cfg_live(attrs, self.loaded.inventory.cfg_options()) { /             Ok(active) => active,` | ra_cases:ra_cfg_gated_uses_and_items_list_active_only | KILLED |
+| B49 | src/api.rs:2265 | `if let Some(only) = covering.first().copied() { /                 emittable.push((ns, LeafProvenance::Explicit(only))...` | ra_cases:ra_explicit_pub_shadows_glob_text | KILLED |
+| B50 | src/api.rs:2215 | `.find(\|index\| entry.explicit[**index].public)` | rustc_oracle:oracle_explicit_priv_reexport | KILLED |
+| B52 | src/api.rs:2003 | `if covering.len() > 1 {` | rustc_oracle:oracle_text_text_dup | KILLED |
 | B53 | src/expansion.rs:340 | `let public = item /             .visibility() /             .is_some_and(\|visible\| visible.visibility_inner().is_no...` | ra_cases:ra_macro_generated_inline_use_visibility_exact | KILLED |
-| B54 | src/api.rs:3255 | `syn::UseTree::Name(name) if name.ident == "self" => { /             // `use a::{self}` binds the prefix name with the...` | ra_cases:ra_self_import_binds_prefix_name | KILLED |
-| P17 | src/api.rs:1367 | `if item_kind == kind && item_name == name && crate::ra_cfg::cfg_live(attrs, cfg)?` | ra_cases:ra_fragment_kinddups_keep_own_lines | KILLED |
-| P18 | src/api.rs:1453 | `syn::Type::Reference(reference) => syn_simple_name(&reference.elem),` | ra_cases:ra_impl_for_reference_names_inner | KILLED |
-| P19 | src/api.rs:1199 | `&& let Some((_, content)) = &candidate.content /                 && crate::ra_cfg::cfg_live(&candidate.attrs, cfg)?` | ra_cases:ra_fragment_cfg_twinned_modules_descend_active | KILLED |
-| P20 | src/api.rs:1228 | `&& candidate.content.is_none() /             && candidate.ident == leaf /             && crate::ra_cfg::cfg_live(&can...` | ra_cases:ra_fragment_cfg_twinned_modules_descend_active | KILLED |
-| P21 | src/api.rs:1252 | `&& candidate.content.is_some() /             && candidate.ident == leaf /             && crate::ra_cfg::cfg_live(&can...` | ra_cases:ra_fragment_cfg_twinned_modules_descend_active | KILLED |
-| P22 | src/api.rs:1367 | `if item_kind == kind && item_name == name && crate::ra_cfg::cfg_live(attrs, cfg)?` | ra_cases:ra_fragment_cfg_siblings_resolve_active_lines | KILLED |
-| P23 | src/api.rs:1380 | `if matches!(kind, "method" \| "assoc-const" \| "assoc-type") /                     && owner.is_some_and(\|want\| syn_...` | ra_cases:ra_fragment_cfg_siblings_resolve_active_lines | KILLED |
-| P24 | src/api.rs:1389 | `if kind == "trait-method" /                     && owner.is_some_and(\|want\| candidate.ident == want) /             ...` | ra_cases:ra_fragment_cfg_siblings_resolve_active_lines | KILLED |
-| P25 | src/api.rs:1418 | `if crate::ra_cfg::cfg_live(attrs, cfg)? { /             return Ok(Some(line)); /         }` | ra_cases:ra_fragment_cfg_siblings_resolve_active_lines | KILLED |
-| P26 | src/api.rs:1433 | `if let syn::TraitItem::Fn(candidate) = item /             && candidate.sig.ident == name /             && crate::ra_c...` | ra_cases:ra_fragment_cfg_siblings_resolve_active_lines | KILLED |
-| P27 | src/api.rs:1374 | `if !matches!(item, syn::Item::Trait(_)) {` | ra_cases:ra_fragment_cfg_siblings_resolve_active_lines | KILLED |
+| B54 | src/api.rs:3274 | `syn::UseTree::Name(name) if name.ident == "self" => { /             // `use a::{self}` binds the prefix name with the...` | ra_cases:ra_self_import_binds_prefix_name | KILLED |
+| P17 | src/api.rs:1372 | `if item_kind == kind && item_name == name && crate::ra_cfg::cfg_live(attrs, cfg)?` | ra_cases:ra_fragment_kinddups_keep_own_lines | KILLED |
+| P18 | src/api.rs:1458 | `syn::Type::Reference(reference) => syn_simple_name(&reference.elem),` | ra_cases:ra_impl_for_reference_names_inner | KILLED |
+| P19 | src/api.rs:1204 | `&& let Some((_, content)) = &candidate.content /                 && crate::ra_cfg::cfg_live(&candidate.attrs, cfg)?` | ra_cases:ra_fragment_cfg_twinned_modules_descend_active | KILLED |
+| P20 | src/api.rs:1233 | `&& candidate.content.is_none() /             && candidate.ident == leaf /             && crate::ra_cfg::cfg_live(&can...` | ra_cases:ra_fragment_cfg_twinned_modules_descend_active | KILLED |
+| P21 | src/api.rs:1257 | `&& candidate.content.is_some() /             && candidate.ident == leaf /             && crate::ra_cfg::cfg_live(&can...` | ra_cases:ra_fragment_cfg_twinned_modules_descend_active | KILLED |
+| P22 | src/api.rs:1372 | `if item_kind == kind && item_name == name && crate::ra_cfg::cfg_live(attrs, cfg)?` | ra_cases:ra_fragment_cfg_siblings_resolve_active_lines | KILLED |
+| P23 | src/api.rs:1385 | `if matches!(kind, "method" \| "assoc-const" \| "assoc-type") /                     && owner.is_some_and(\|want\| syn_...` | ra_cases:ra_fragment_cfg_siblings_resolve_active_lines | KILLED |
+| P24 | src/api.rs:1394 | `if kind == "trait-method" /                     && owner.is_some_and(\|want\| candidate.ident == want) /             ...` | ra_cases:ra_fragment_cfg_siblings_resolve_active_lines | KILLED |
+| P25 | src/api.rs:1423 | `if crate::ra_cfg::cfg_live(attrs, cfg)? { /             return Ok(Some(line)); /         }` | ra_cases:ra_fragment_cfg_siblings_resolve_active_lines | KILLED |
+| P26 | src/api.rs:1438 | `if let syn::TraitItem::Fn(candidate) = item /             && candidate.sig.ident == name /             && crate::ra_c...` | ra_cases:ra_fragment_cfg_siblings_resolve_active_lines | KILLED |
+| P27 | src/api.rs:1379 | `if !matches!(item, syn::Item::Trait(_)) {` | ra_cases:ra_fragment_cfg_siblings_resolve_active_lines | KILLED |
 | X27 | src/excerpt.rs:393 | `for edge in edges { /         path_loaded.insert(display_key(&edge.target)); /     }` | stage:stage_nested_declaration_in_edge_target_links | KILLED |
 | Y06 | src/layers.rs:203 | `let (Some(to_top), Some(to_layer)) = (to_top, resolve(&target, table)) else { /                 unknown.insert(segmen...` | layers:layers_target_only_unknown_refuses | KILLED |
 | Y30 | src/layers.rs:495 | `Some("self") => (stack.to_vec(), 1),` | layers:layers_path_guards_skip_invalid | KILLED |

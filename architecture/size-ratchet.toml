@@ -2,7 +2,7 @@
 # SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
 # B0 size ceilings for the v0.7.3 split (T1). Format from the baseline
 # lane (schema p11scope-size-ratchet/1, [[file]] path/max_lines); counts
-# measured at the v0.7.2 tag 01aff5baf (wc -l) for every in-scope file
+# measured at B0 ae32af4b1 (wc -l) for every in-scope file
 # over 1,000 lines that the split brings down. Files that are not split
 # in v0.7.3 carry rows in architecture/size-exceptions.d/ instead.
 # Enforced by size_ratchet_holds in tests/workspace_contracts.rs: a file
@@ -49,7 +49,7 @@ max_lines = 2232
 
 [[file]]
 path = "src/attach.rs"
-max_lines = 28309
+max_lines = 28311
 
 [[file]]
 path = "src/attach/cleanup_worker.rs"
@@ -149,7 +149,7 @@ max_lines = 1250
 
 [[file]]
 path = "src/attach/pid_continuity.rs"
-max_lines = 2846
+max_lines = 3074
 
 [[file]]
 path = "src/attach/prearm_witness.rs"
@@ -193,7 +193,7 @@ max_lines = 4712
 
 [[file]]
 path = "src/discovery/caller_registry.rs"
-max_lines = 16335
+max_lines = 16341
 
 [[file]]
 path = "src/discovery/caller_registry/instance_input.rs"
@@ -229,15 +229,15 @@ max_lines = 3742
 
 [[file]]
 path = "src/discovery/demotion_retirement_tests.rs"
-max_lines = 10973
+max_lines = 10976
 
 [[file]]
 path = "src/discovery/engine.rs"
-max_lines = 49573
+max_lines = 49848
 
 [[file]]
 path = "src/discovery/engine_tests.rs"
-max_lines = 125486
+max_lines = 128190
 
 [[file]]
 path = "src/discovery/export_linkage_tests.rs"
@@ -277,7 +277,7 @@ max_lines = 2095
 
 [[file]]
 path = "src/discovery/inventory_coordinator.rs"
-max_lines = 60909
+max_lines = 61829
 
 [[file]]
 path = "src/discovery/inventory_coordinator/semantics.rs"
@@ -350,6 +350,10 @@ max_lines = 9713
 [[file]]
 path = "src/discovery/publication_tests.rs"
 max_lines = 4797
+
+[[file]]
+path = "src/discovery/refresh_queue.rs"
+max_lines = 1018
 
 [[file]]
 path = "src/discovery/retained_member_tests.rs"

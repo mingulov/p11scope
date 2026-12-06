@@ -2035,8 +2035,7 @@ class IgnoredTestsTests(unittest.TestCase):
         inspect = splitsources.read("src/inspect_system.rs")
         self.assertEqual(inspect.count("P11SCOPE_CELL_BRANCH=denied"), 1)
         self.assertEqual(inspect.count("P11SCOPE_CELL_BRANCH=eligible"), 1)
-        capture = (ROOT / "src/attach/inventory/capture"
-                   / "privileged_tests.rs").read_text()
+        capture = splitsources.read("src/attach/inventory/capture/privileged_tests.rs")
         self.assertEqual(
             capture.count("P11SCOPE_CELL_BRANCH=pid_filter_refused"), 1)
 

@@ -195,7 +195,83 @@ _SH_IDIOM_RE = re.compile(
 )
 
 
-def _blank_raw_strings(content: str) -> str:
+def _blank_strings(content: str) -> str:
+    """`content` with string literals blanked (same length).
+
+    Double-quoted runs without newlines (escapes honored) and
+    single-quoted runs without whitespace before their same-line
+    closing quote (Rust chars, Python short strings) become spaces.
+    Rust lifetimes never match (no closing quote, or whitespace
+    before it), so no code is eaten; a use hidden in a spaced
+    string is missed, failing closed toward red.
+    """
+    out = list(content)
+    i, n = 0, len(content)
+    while i < n:
+        ch = content[i]
+        if ch == '"':
+            j = i + 1
+            while j < n and content[j] != '"' and content[j] != "\n":
+                if content[j] == "\\":
+                    j += 1
+                j += 1
+            if j < n and content[j] == '"':
+                for k in range(i, j + 1):
+                    out[k] = " "
+                i = j + 1
+            else:
+                i += 1
+        elif ch == "'":
+            j = i + 1
+            while j < n and content[j] != "'" and content[j] != "\n":
+                if content[j] in " \t\r":
+                    break
+                j += 1
+            if j < n and content[j] == "'":
+                for k in range(i, j + 1):
+                    out[k] = " "
+                i = j + 1
+            else:
+                i += 1
+        else:
+            i += 1
+    return "".join(out)
+
+
+def _binding_units(content: str, end: int) -> int:
+    """Satisfaction units of one helper call: 1 plus extra uses of
+    its bound variable. A shared binding (`let capture = ...` used
+    twice) satisfies two same-target rows; a dead or unbound call
+    counts 1 (pairs textually, like dead shell wrappers). `end` is
+    the call's opening-paren offset; the binding must precede it on
+    its line (a Rust `let` anywhere before it, else a Python
+    line-start assignment, so keyword arguments never count). Uses
+    are counted after the binding line on comment- and
+    string-blanked text, so prose never credits a use.
+    """
+    line_start = content.rfind("\n", 0, end) + 1
+    head = content[line_start:end]
+    lets = list(re.finditer(r"let\s+(?:mut\s+)?([A-Za-z_]\w*)\s*=(?!=)", head))
+    if lets:
+        name = lets[-1].group(1)
+    else:
+        match = re.match(r"\s*([A-Za-z_]\w*)\s*=(?!=)", head)
+        if match is None:
+            return 1
+        name = match.group(1)
+    lineno = content.count("\n", 0, end) + 1
+    try:
+        blanked = _blank_comments(_blank_strings(content)).split("\n")
+    except AssertionError:
+        return 1
+    uses = sum(
+        len(re.findall(r"\b" + re.escape(name) + r"\b", line))
+        for line in blanked[lineno:]
+    )
+    return max(1, uses)
+
+
+def _blank_raw_strings(content: str) -> list:
     """Blank Rust raw-string bodies (newlines kept, offsets preserved).
 
     Probing only: embedded drivers must not classify their container
@@ -734,7 +810,7 @@ def cmd_inventory(args) -> int:
 _HELPER_CALL_RE = re.compile(
     r"(?:split_sources::|splitsources\.)"
     r"(read_ordered|production_ordered|read_chunks|production_chunks"
-    r"|production_items_in|items_in|item_index|item_inner|item_sig"
+    r"|production_items_in|production_items|items_in|items|item_index|item_inner|item_sig"
     r"|read|production|item_body)\s*\("
 )
 
@@ -747,8 +823,8 @@ _HELPER_CALL_RE = re.compile(
 # can end before them, pinned by `test_at_calls_are_invisible`.
 _READ_VERBS = frozenset({"read", "read_ordered", "read_chunks"})
 _PRODUCTION_VERBS = frozenset({"production", "production_ordered", "production_chunks"})
-_STRUCTURAL_READ_VERBS = frozenset({"item_inner", "items_in", "item_index", "item_sig"})
-_STRUCTURAL_PRODUCTION_VERBS = frozenset({"production_items_in"})
+_STRUCTURAL_READ_VERBS = frozenset({"item_inner", "items_in", "items", "item_index", "item_sig"})
+_STRUCTURAL_PRODUCTION_VERBS = frozenset({"production_items_in", "production_items"})
 
 
 def _canon_fam(verb: str):
@@ -1296,7 +1372,7 @@ def _match_item_calls(calls: list, rows: list, path: str) -> tuple:
     return violations, claimed_rows, claimed_calls
 
 
-def _match_read_calls(calls: list, rows: list, path: str, linked: dict, claimed: set, structural: set) -> tuple:
+def _match_read_calls(calls: list, rows: list, path: str, linked: dict, claimed: set, structural: set, units: dict) -> tuple:
     """Consume read-family rows for direct `read(T)` calls.
 
     Exact multiset per target, except targets with a shared-definition
@@ -1305,10 +1381,13 @@ def _match_read_calls(calls: list, rows: list, path: str, linked: dict, claimed:
     variable sets; `claimed` holds row ids already consumed by
     production pairing. Targets in `structural` suspend count pairing
     (a structural per-item reader covers them; the caller notes it).
-    A target mixing definition and direct rows is ambiguous and red.
-    Leftover rows and calls are reported by the caller.
+    A shortfall rescued by shared-binding uses (`units` maps call
+    lines to satisfaction units) claims all rows and is reported in
+    `shared` for the caller's note. A target mixing definition and
+    direct rows is ambiguous and red. Leftover rows and calls are
+    reported by the caller.
     """
-    violations, claimed_rows, claimed_calls = [], set(), set()
+    violations, claimed_rows, claimed_calls, shared = [], set(), set(), []
     by_target: dict = {}
     for i, r in enumerate(rows):
         if r[1] in ("rs_literal", "include_str_rs") and i not in claimed:
@@ -1339,12 +1418,18 @@ def _match_read_calls(calls: list, rows: list, path: str, linked: dict, claimed:
             claimed_calls.update(have)
             continue
         if len(have) != len(directs):
+            total = sum(units.get(ln, 1) for ln in have)
+            if len(have) < len(directs) and total >= len(directs):
+                shared.append((target, total, len(directs)))
+                claimed_rows.update(directs)
+                claimed_calls.update(have)
+                continue
             violations.append(
                 f"{path}: {len(have)} read({target}) call(s) for {len(directs)} swap row(s)"
             )
         claimed_rows.update(directs[: len(have)])
         claimed_calls.update(have[: len(directs)])
-    return violations, claimed_rows, claimed_calls
+    return violations, claimed_rows, claimed_calls, shared
 
 
 def _validate_file_calls(path, content, rows, stay_targets, swap_targets, split_targets):
@@ -1368,9 +1453,11 @@ def _validate_file_calls(path, content, rows, stay_targets, swap_targets, split_
     shared binding (scope-checked, never multiset-counted) and each
     invocation is a use; indirect shell calls fail loud as
     unresolvable. Returns `(violations, direct_count,
-    indirect_count, allowed, suspended)`, where `allowed` holds the
-    row-less calls for the summary note and `suspended` maps each
-    structurally covered target to its family.
+    indirect_count, allowed, suspended, shared)`, where `allowed`
+    holds the row-less calls for the summary note, `suspended` maps
+    each structurally covered target to its family, and `shared`
+    holds `(target, units, rows)` for shortfalls rescued by shared
+    bindings.
     """
     violations = []
     lang = _detect_lang(content)
@@ -1545,8 +1632,13 @@ def _validate_file_calls(path, content, rows, stay_targets, swap_targets, split_
         for ln, fam, val, _end in directs
         if fam == "read"
     ]
-    v, claimed_rows_r, claimed_calls_r = _match_read_calls(
-        reads, rows, path, linked, claimed_rows, structural_read
+    units = {
+        ln: _binding_units(content, end)
+        for ln, fam, val, end in directs
+        if fam == "read"
+    }
+    v, claimed_rows_r, claimed_calls_r, shared = _match_read_calls(
+        reads, rows, path, linked, claimed_rows, structural_read, units
     )
     violations.extend(v)
     claimed_rows |= claimed_rows_r
@@ -1570,7 +1662,7 @@ def _validate_file_calls(path, content, rows, stay_targets, swap_targets, split_
         + len(use_allowed)
         + (bound_calls if lang == "sh" else 0)
     )
-    return violations, direct_count, len(indirects), allowed, suspended
+    return violations, direct_count, len(indirects), allowed, suspended, shared
 
 
 def cmd_check(args) -> int:
@@ -1639,6 +1731,7 @@ def cmd_check(args) -> int:
     directs_total, indirects_total = 0, 0
     allowed_all = []
     suspended_all: dict = {}
+    shared_all = []
     for path in sorted(set(swap_by_file) | modified):
         if path in new:
             continue
@@ -1649,7 +1742,7 @@ def cmd_check(args) -> int:
                 fail(f"{path}:{row[0]}: swap row file missing at head")
             continue
         rows = swap_by_file.get(path, [])
-        violations, directs, indirects, allowed, suspended = _validate_file_calls(
+        violations, directs, indirects, allowed, suspended, shared = _validate_file_calls(
             path, content, rows, stay_targets.get(path, set()), swap_targets,
             split_targets,
         )
@@ -1660,6 +1753,7 @@ def cmd_check(args) -> int:
         allowed_all.extend((path, ln, fam, norm) for (ln, fam, norm) in allowed)
         for norm, fam in suspended.items():
             suspended_all.setdefault(norm, set()).add(fam)
+        shared_all.extend((path, target, total, want) for (target, total, want) in shared)
     novel_with_calls = []
     for path in sorted(new):
         try:
@@ -1689,6 +1783,15 @@ def cmd_check(args) -> int:
                 ", ".join(
                     f"{norm} ({'/'.join(sorted(fams))})"
                     for norm, fams in sorted(suspended_all.items())
+                ),
+            )
+        )
+    if shared_all:
+        print(
+            "check: note: shared bindings cover shortfalls for: {}".format(
+                ", ".join(
+                    f"{path} {target} ({total}/{want})"
+                    for path, target, total, want in sorted(shared_all)
                 ),
             )
         )
@@ -1770,6 +1873,7 @@ def _pending_unclaimed(path, contents, rows, root):
     productions, item_calls, reads = [], [], []
     linked: dict = {}
     structural_read, structural_production = set(), set()
+    units: dict = {}
     offset = 0
     for name, content in contents.items():
         file_lang = _detect_lang(content)
@@ -1791,14 +1895,16 @@ def _pending_unclaimed(path, contents, rows, root):
                 fam, _ = _canon_fam(verb)
                 if fam == "read":
                     reads.append((site + offset, root))
+                    units[site + offset] = 1
                 elif fam == "production":
                     productions.append((site + offset, root))
                 elif fam == "item_body" and item is not None:
                     item_calls.append((site + offset, _bare_item_name(item)))
         for lineno, verb, kind, val, end in calls:
+            local = lineno
             lineno += offset
             if kind == "literal":
-                if (lineno - offset) in bound_lines:
+                if local in bound_lines:
                     continue
                 if _normalize_target(name, val) != root:
                     continue
@@ -1811,6 +1917,7 @@ def _pending_unclaimed(path, contents, rows, root):
                     continue
                 if fam == "read":
                     reads.append((lineno, root))
+                    units[lineno] = _binding_units(content, end)
                 elif fam == "production":
                     productions.append((lineno, root))
                 elif fam == "item_body":
@@ -1831,8 +1938,8 @@ def _pending_unclaimed(path, contents, rows, root):
     )
     _v, claimed_i, _c = _match_item_calls(item_calls, rows, path)
     claimed |= claimed_i
-    _v, claimed_r, _c = _match_read_calls(
-        reads, rows, path, linked, claimed, structural_read
+    _v, claimed_r, _c, _s = _match_read_calls(
+        reads, rows, path, linked, claimed, structural_read, units
     )
     claimed |= claimed_r
     unclaimed = []

@@ -1128,9 +1128,11 @@ def entry_is_top_level(entry):
 def find_module_imports(graph, module_file, ident, unscoped_hits):
     """[(segments, is_pub, pos)] binding `ident` in a module file.
 
-    Private non-top-level imports are skipped (their scope is not
-    resolved) and recorded in `unscoped_hits` as (file, ident);
-    top-level and `pub` imports are module-namespace facts.
+    Non-top-level imports are never followed (their scope is not
+    resolved): each is skipped and recorded in `unscoped_hits` as
+    (file, ident), `pub` or not — a `pub use` inside an inline
+    module must never answer for a sibling namespace. Only
+    top-level imports are module-namespace facts.
     """
     starts = graph.starts[module_file]
     found = []
@@ -1140,7 +1142,7 @@ def find_module_imports(graph, module_file, ident, unscoped_hits):
                 continue
             if entry.get("bound") != ident:
                 continue
-            if not use_is_top_level(use) and not use.get("is_pub", False):
+            if not use_is_top_level(use):
                 unscoped_hits.add((module_file, ident))
                 continue
             pos = starts[use["line"] - 1]

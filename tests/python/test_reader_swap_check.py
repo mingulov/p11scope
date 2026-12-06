@@ -1883,6 +1883,61 @@ class SwapSetEndToEndTests(unittest.TestCase):
         self.assertNotEqual(code, 0)
         self.assertIn("refusal (variable-read)", out)
 
+    def test_scope_gated_bound_read_refuses(self):
+        # A bound (non-parameter) read in a scope with unproven
+        # path construction refuses through the scope gate.
+        base = 't = (ROOT / "src/a.rs").read_text()\n'
+        head = (
+            "import splitsources\n"
+            's = splitsources.read("src/a.rs")\n'
+            "q = ROOT / name\n"
+            'p = "x"\n'
+            "t = p.read_text()\n"
+        )
+        rows = [["scripts/o.py", "1", "rs_literal", "src/a.rs", "swap", "r"]]
+        root = self._make_repo({"scripts/o.py": base}, {"scripts/o.py": head}, rows)
+        code, out = self._check(root)
+        self.assertNotEqual(code, 0)
+        self.assertIn("refusal (variable-read)", out)
+        self.assertIn("unproven path construction nearby", out)
+
+    def test_augmented_assignment_taints(self):
+        # `p += x` rebuilds p unprovably: the read refuses even
+        # though p was first bound to a literal.
+        base = 't = (ROOT / "src/a.rs").read_text()\n'
+        head = (
+            "import splitsources\n"
+            's = splitsources.read("src/a.rs")\n'
+            'p = "x"\n'
+            "p += name\n"
+            "t = p.read_text()\n"
+        )
+        rows = [["scripts/o.py", "1", "rs_literal", "src/a.rs", "swap", "r"]]
+        root = self._make_repo({"scripts/o.py": base}, {"scripts/o.py": head}, rows)
+        code, out = self._check(root)
+        self.assertNotEqual(code, 0)
+        self.assertIn("refusal (variable-read)", out)
+
+    def test_scope_gated_bound_read_refuses_rust(self):
+        # Rust twin: a bound read in a function with unproven
+        # path construction refuses through the scope gate.
+        base = 'fn a() { let x = read("src/a.rs"); }\n'
+        head = (
+            "fn a() {\n"
+            '    let s = split_sources::read("src/a.rs");\n'
+            '    let base = std::path::PathBuf::from("x");\n'
+            "    let q = base.join(name);\n"
+            '    let p = "y";\n'
+            "    let t = std::fs::read_to_string(p);\n"
+            "}\n"
+        )
+        rows = [["tests/o.rs", "1", "rs_literal", "src/a.rs", "swap", "r"]]
+        root = self._make_repo({"tests/o.rs": base}, {"tests/o.rs": head}, rows)
+        code, out = self._check(root)
+        self.assertNotEqual(code, 0)
+        self.assertIn("refusal (variable-read)", out)
+        self.assertIn("unproven path construction nearby", out)
+
     def test_proven_suffix_read_stays_silent(self):
         # A read whose path provably ends in a non-.rs suffix is
         # not a swap read even beside unproven construction.

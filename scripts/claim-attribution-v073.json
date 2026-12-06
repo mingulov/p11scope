@@ -1,0 +1,291 @@
+{
+ "rows": [
+  {
+   "id": "CL73-F-seal",
+   "unit": "CHANGELOG:Fixed:0",
+   "site": "CHANGELOG.md:13",
+   "claim": "per-provider seal starts key tracking on a busy machine over the stayed providers",
+   "commits": [
+    {
+     "sha": "f3c526ad7",
+     "symbols": [
+      "ScanSealProvider",
+      "scan_seal_waiting_line"
+     ]
+    },
+    {
+     "sha": "a055c85f8",
+     "symbols": [
+      "ScanSealAdmission",
+      "prepare_scan_admitting"
+     ]
+    },
+    {
+     "sha": "60e6f12ae",
+     "symbols": [
+      "take_pending"
+     ]
+    },
+    {
+     "sha": "c1c9792a3",
+     "symbols": [
+      "prepare_scan_start"
+     ]
+    },
+    {
+     "sha": "eaebd821a",
+     "symbols": [
+      "retain_only",
+      "scan_mint_scan_is_empty"
+     ]
+    }
+   ],
+   "limits": [],
+   "measurement": "lu26 headless Firefox, traffic before and after the seat: 1077 keys on 1 provider (product source of 77465d0c7)",
+   "guard": "cl73-fixed#u01"
+  },
+  {
+   "id": "CL73-F-container",
+   "unit": "CHANGELOG:Fixed:1",
+   "site": "CHANGELOG.md:29",
+   "claim": "container reads the host kernel config through /proc/1/root",
+   "commits": [
+    {
+     "sha": "7cfa46ac0",
+     "symbols": [
+      "lto_config_roots"
+     ]
+    },
+    {
+     "sha": "6538258c8",
+     "symbols": [
+      "lto_config_roots_never_skip_the_init_root"
+     ]
+    }
+   ],
+   "limits": [],
+   "measurement": null,
+   "guard": "cl73-fixed#u02"
+  },
+  {
+   "id": "CL73-F-refusal",
+   "unit": "CHANGELOG:Fixed:2",
+   "site": "CHANGELOG.md:33",
+   "claim": "a refused start names its exact site and prints each distinct refusal once",
+   "commits": [
+    {
+     "sha": "bbd8a15be",
+     "symbols": [
+      "AttachmentSite"
+     ]
+    },
+    {
+     "sha": "dfeb749fd",
+     "symbols": [
+      "plain_reason"
+     ]
+    },
+    {
+     "sha": "eeec7d824",
+     "symbols": [
+      "key tracking start refused"
+     ]
+    },
+    {
+     "sha": "43f965142",
+     "symbols": [
+      "escape_controls"
+     ]
+    },
+    {
+     "sha": "05a8cdc08",
+     "symbols": [
+      "start_refused_line"
+     ]
+    },
+    {
+     "sha": "b4f13c735",
+     "symbols": [
+      "PinnedProviderChanged"
+     ]
+    },
+    {
+     "sha": "91ee2f676",
+     "symbols": [
+      "warn_start_refused_once",
+      "collect_start_refused_lines"
+     ]
+    }
+   ],
+   "limits": [],
+   "measurement": null,
+   "guard": "cl73-fixed#u03"
+  },
+  {
+   "id": "KI-48",
+   "unit": "KI-48",
+   "site": "docs/known-limitations.md:39",
+   "claim": "a provider loaded after key tracking starts is not key-tracked; the report names it",
+   "commits": [
+    {
+     "sha": "a055c85f8",
+     "symbols": [
+      "SCAN_SEAL_PENDING_SUBJECT",
+      "disclose_scan_seal_pending"
+     ]
+    },
+    {
+     "sha": "b24f4fca2",
+     "symbols": [
+      "SCAN_SEAL_PENDING_NAMED_MAX",
+      "disclose_post_seat_scan_seal_pending"
+     ]
+    },
+    {
+     "sha": "91ee2f676",
+     "symbols": [
+      "SCAN_SEAL_ORDINARY_PENDING_SUBJECT"
+     ]
+    }
+   ],
+   "limits": [
+    {
+     "symbol": "scan_seal_pending",
+     "v071": "present"
+    }
+   ],
+   "measurement": "pre-existing since v0.7.1; named under key tracking pending; per-provider admission planned 0.7.4",
+   "guard": "kl-ki48#u01"
+  },
+  {
+   "id": "N73-fixed-seal",
+   "unit": "notes:fixed:0",
+   "site": "docs/releases/v0.7.3.md:18",
+   "claim": "per-key tracking starts without --module on a busy machine",
+   "commits": [
+    {
+     "sha": "f3c526ad7",
+     "symbols": [
+      "ScanSealProvider"
+     ]
+    },
+    {
+     "sha": "a055c85f8",
+     "symbols": [
+      "ScanSealAdmission"
+     ]
+    }
+   ],
+   "limits": [],
+   "measurement": null,
+   "guard": "waived:notes text owned by the docs lane; no contract rows for docs/releases/v0.7.3.md (controller pre-tag round, tmp/controller/v080-tasks.md 2026-12-06 02:31)"
+  },
+  {
+   "id": "N73-fixed-container",
+   "unit": "notes:fixed:1",
+   "site": "docs/releases/v0.7.3.md:21",
+   "claim": "container reads the host kernel config through /proc/1/root",
+   "commits": [
+    {
+     "sha": "7cfa46ac0",
+     "symbols": [
+      "lto_config_roots"
+     ]
+    }
+   ],
+   "limits": [],
+   "measurement": null,
+   "guard": "waived:notes text owned by the docs lane; no contract rows for docs/releases/v0.7.3.md (controller pre-tag round, tmp/controller/v080-tasks.md 2026-12-06 02:31)"
+  },
+  {
+   "id": "N73-fixed-refusal",
+   "unit": "notes:fixed:2",
+   "site": "docs/releases/v0.7.3.md:23",
+   "claim": "refused start names its site; no BPF hint on a changed provider",
+   "commits": [
+    {
+     "sha": "bbd8a15be",
+     "symbols": [
+      "AttachmentSite"
+     ]
+    },
+    {
+     "sha": "eeec7d824",
+     "symbols": [
+      "key tracking start refused"
+     ]
+    },
+    {
+     "sha": "b4f13c735",
+     "symbols": [
+      "PinnedProviderChanged"
+     ]
+    }
+   ],
+   "limits": [],
+   "measurement": null,
+   "guard": "waived:notes text owned by the docs lane; no contract rows for docs/releases/v0.7.3.md (controller pre-tag round, tmp/controller/v080-tasks.md 2026-12-06 02:31)"
+  },
+  {
+   "id": "N73-upgrade-dropin",
+   "unit": "notes:upgrade:0",
+   "site": "docs/releases/v0.7.3.md:37",
+   "claim": "drop-in, no schema change",
+   "commits": [],
+   "limits": [
+    {
+     "symbol": "p11scope/inventory/v1",
+     "v071": "present"
+    }
+   ],
+   "measurement": null,
+   "guard": "waived:notes text owned by the docs lane; no contract rows for docs/releases/v0.7.3.md (controller pre-tag round, tmp/controller/v080-tasks.md 2026-12-06 02:31)"
+  },
+  {
+   "id": "N73-upgrade-docker",
+   "unit": "notes:upgrade:1",
+   "site": "docs/releases/v0.7.3.md:39",
+   "claim": "docker needs no /boot mount; no --module for the running Firefox",
+   "commits": [
+    {
+     "sha": "7cfa46ac0",
+     "symbols": [
+      "lto_config_roots"
+     ]
+    },
+    {
+     "sha": "a055c85f8",
+     "symbols": [
+      "ScanSealAdmission"
+     ]
+    }
+   ],
+   "limits": [],
+   "measurement": null,
+   "guard": "waived:notes text owned by the docs lane; no contract rows for docs/releases/v0.7.3.md (controller pre-tag round, tmp/controller/v080-tasks.md 2026-12-06 02:31)"
+  },
+  {
+   "id": "N73-upgrade-stderr",
+   "unit": "notes:upgrade:2",
+   "site": "docs/releases/v0.7.3.md:42",
+   "claim": "new stderr lines while tracking seats and when a start is refused",
+   "commits": [
+    {
+     "sha": "f3c526ad7",
+     "symbols": [
+      "scan_seal_waiting_line"
+     ]
+    },
+    {
+     "sha": "eeec7d824",
+     "symbols": [
+      "key tracking start refused"
+     ]
+    }
+   ],
+   "limits": [],
+   "measurement": null,
+   "guard": "waived:notes text owned by the docs lane; no contract rows for docs/releases/v0.7.3.md (controller pre-tag round, tmp/controller/v080-tasks.md 2026-12-06 02:31)"
+  }
+ ]
+}

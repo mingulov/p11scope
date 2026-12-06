@@ -1,20 +1,35 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
 # SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
-"""Machine-check the v0.7.2 claim-attribution table by exact set equality.
+"""Machine-check a release's claim-attribution table by exact set equality.
 
 The checker extracts the claim-unit inventory from the release docs
-itself and requires the table's row set to EQUAL it. Exact rules:
+itself and requires the table's row set to EQUAL it. `--release`
+selects the release (default 0.7.3); the 0.7.2 rules follow, then the
+0.7.3 differences.
 
-Units (keys the checker derives; every one needs exactly one row):
+Units for 0.7.2 (keys the checker derives; every one needs exactly one row):
   CHANGELOG:<Added|Changed|Fixed>:<n>  top-level bullets, 0-based, in the
       0.7.2 section. The Known-limitations index and Qualification
       sections hold pointers, not claims, and are not units.
   notes:whatsnew:<n>, notes:upgrade:<n>  bullets under those headings in
       docs/releases/v0.7.2.md, 0-based. TODO(delta) placeholders and the
       KI index are not units.
-  KI-<nn>  every "### KI-<nn>:" entry in docs/known-limitations.md.
+  KI-<nn>  every "### KI-<nn>:" entry in docs/known-limitations.md
+      outside the next-release (0.7.3) section.
   X-1  the "(X-1)" loader-context entry (controller-ordered).
+
+Units for 0.7.3 (table scripts/claim-attribution-v073.json, base v0.7.2,
+tip HEAD):
+  CHANGELOG:<Added|Changed|Fixed>:<n>  in the `## [0.7.3]` section (the
+      `## [Unreleased]` one until the release heading lands); each
+      subsection is optional, at least one bullet is required.
+  notes:fixed:<n>, notes:upgrade:<n>  bullets under "What's fixed:" and
+      "Upgrade notes:" in docs/releases/v0.7.3.md (or the --notes file).
+      While no notes file exists yet, notes rows are reported as
+      pending, not checked.
+  KI-<nn>  every "### KI-<nn>:" entry in the "Known limitations in the
+      next release (unreleased)" (or "in 0.7.3") section only.
 
 Row evidence (a row with neither fails as an empty row):
   commits[]  each citation's SHA must be an ancestor of --tip and NOT an
@@ -34,8 +49,8 @@ a duplicated unit, an empty table, an unparseable doc section. Exit 0
 only when units and rows match exactly and every row passes.
 
 Usage:
-  python3 -I scripts/check-claim-attribution.py [--base v0.7.1]
-      [--tip 03d6ee3ca] [--data scripts/claim-attribution.json]
+  python3 -I scripts/check-claim-attribution.py [--release 0.7.3|0.7.2]
+      [--base REV] [--tip REV] [--data TABLE] [--notes NOTES (0.7.3)]
 Prints one JSON verdict document to stdout, a human summary to stderr.
 Exit 1: row/unit failures. Exit 2: usage, schema, or extraction errors.
 """
@@ -52,11 +67,25 @@ ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_DATA = ROOT / "scripts" / "claim-attribution.json"
 DEFAULT_BASE = "v0.7.1"
 DEFAULT_TIP = "03d6ee3ca"
+DEFAULT_RELEASE = "0.7.3"
+# Per release: table, range base and default tip.
+PROFILES = {
+    "0.7.2": (DEFAULT_DATA, DEFAULT_BASE, DEFAULT_TIP),
+    "0.7.3": (ROOT / "scripts" / "claim-attribution-v073.json", "v0.7.2", "HEAD"),
+}
+# The KI section of the release after 0.7.2: its entries are 0.7.3
+# units, never 0.7.2 ones.
+NEXT_KI_HEADINGS = (
+    "## Known limitations in the next release (unreleased)",
+    "## Known limitations in 0.7.3",
+)
 CLAIM_FILES = frozenset({
     "CHANGELOG.md",
     "docs/releases/v0.7.2.md",
+    "docs/releases/v0.7.3.md",
     "docs/known-limitations.md",
     "scripts/claim-attribution.json",
+    "scripts/claim-attribution-v073.json",
 })
 V071_CHOICES = ("present", "absent", "any")
 
@@ -220,6 +249,20 @@ def _bullet_run(lines, start):
     return (["\n".join(b).strip() for b in bullets], i)
 
 
+def split_next_ki_section(kilimits):
+    """(the next-release KI section, the text without it).
+
+    The section runs from its heading to the next `## ` heading; an
+    absent section is the empty string."""
+    for heading in NEXT_KI_HEADINGS:
+        m = re.search(rf"(?m)^{re.escape(heading)}[ \t]*$", kilimits)
+        if m:
+            end = re.search(r"(?m)^## ", kilimits[m.end():])
+            stop = m.end() + end.start() if end else len(kilimits)
+            return (kilimits[m.start():stop], kilimits[:m.start()] + kilimits[stop:])
+    return ("", kilimits)
+
+
 def extract_units_from_texts(changelog, notes, kilimits):
     """Derive {unit_key: where} from doc texts (pure, unit-testable).
 
@@ -256,7 +299,8 @@ def extract_units_from_texts(changelog, notes, kilimits):
         for pos, _ in enumerate(kept):
             units[f"{key}:{pos}"] = f"docs/releases/v0.7.2.md {marker} bullet {pos}"
     found_ki = False
-    for ki in re.findall(r"(?m)^### (KI-\d+):", kilimits):
+    _, kilimits72 = split_next_ki_section(kilimits)
+    for ki in re.findall(r"(?m)^### (KI-\d+):", kilimits72):
         found_ki = True
         units[ki] = f"docs/known-limitations.md {ki}"
     if not found_ki:
@@ -266,6 +310,66 @@ def extract_units_from_texts(changelog, notes, kilimits):
     else:
         errors.append("docs/known-limitations.md: no '(X-1)' entry")
     return (units, errors)
+
+
+def extract_units_v073_from_texts(changelog, notes, kilimits):
+    """Derive the 0.7.3 {unit_key: where} (pure, unit-testable).
+
+    `notes` is None while docs/releases/v0.7.3.md does not exist.
+    Returns (units, errors), failing closed like the 0.7.2 rules.
+    """
+    units = {}
+    errors = []
+    m = re.search(r"^## \[(?:0\.7\.3|Unreleased)\].*?(?=^## \[0\.7\.2\])",
+                  changelog, re.M | re.S)
+    if not m:
+        errors.append("CHANGELOG.md: no 0.7.3 (or Unreleased) section before 0.7.2")
+        sect = ""
+    else:
+        sect = m.group(0)
+    total = 0
+    for section in ("Added", "Changed", "Fixed"):
+        sm = re.search(rf"^### {section}\n(.*?)(?=^### |\Z)", sect, re.M | re.S)
+        if not sm:
+            continue
+        bullets, _ = _bullet_run(sm.group(1).splitlines(), 0)
+        if not bullets:
+            errors.append(f"CHANGELOG.md: 0.7.3 '### {section}' yields no bullets")
+        for pos, _ in enumerate(bullets):
+            units[f"CHANGELOG:{section}:{pos}"] = f"CHANGELOG.md 0.7.3 {section} bullet {pos}"
+        total += len(bullets)
+    if m and total == 0:
+        errors.append("CHANGELOG.md: 0.7.3 has no Added/Changed/Fixed bullets")
+    if notes is not None:
+        note_lines = notes.splitlines()
+        for marker, key in (("What's fixed:", "notes:fixed"), ("Upgrade notes:", "notes:upgrade")):
+            if marker not in note_lines:
+                errors.append(f"docs/releases/v0.7.3.md: no '{marker}' marker")
+                continue
+            bullets, _ = _bullet_run(note_lines, note_lines.index(marker) + 1)
+            if not bullets:
+                errors.append(f"docs/releases/v0.7.3.md: '{marker}' yields no bullets")
+            for pos, _ in enumerate(bullets):
+                units[f"{key}:{pos}"] = f"docs/releases/v0.7.3.md {marker} bullet {pos}"
+    section, _ = split_next_ki_section(kilimits)
+    if not section:
+        errors.append("docs/known-limitations.md: no next-release (0.7.3) KI section")
+    for ki in re.findall(r"(?m)^### (KI-\d+):", section):
+        units[ki] = f"docs/known-limitations.md {ki}"
+    return (units, errors)
+
+
+def extract_units_v073(notes_path=None):
+    """The 0.7.3 units from the docs on disk, and whether notes exist."""
+    notes_path = notes_path or ROOT / "docs" / "releases" / "v0.7.3.md"
+    try:
+        changelog = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
+        kilimits = (ROOT / "docs" / "known-limitations.md").read_text(encoding="utf-8")
+        notes = notes_path.read_text(encoding="utf-8") if notes_path.exists() else None
+    except OSError as exc:
+        return ({}, [f"cannot read docs: {exc}"], False)
+    units, errors = extract_units_v073_from_texts(changelog, notes, kilimits)
+    return (units, errors, notes is not None)
 
 
 def extract_units():
@@ -379,11 +483,22 @@ def check_limits(entries, base, tip, search):
 
 
 def main(argv):
-    base, tip, data = DEFAULT_BASE, DEFAULT_TIP, DEFAULT_DATA
+    release = DEFAULT_RELEASE
+    base = tip = data = notes = None
     args = list(argv)
     while args:
         flag = args.pop(0)
-        if flag == "--base" and args:
+        if flag == "--release" and args:
+            release = args.pop(0)
+            if release not in PROFILES:
+                print(f"unknown release: {release}", file=sys.stderr)
+                return 2
+        elif flag == "--notes" and args:
+            notes = Path(args.pop(0))
+            if not notes.is_file():
+                print(f"notes file not found: {notes}", file=sys.stderr)
+                return 2
+        elif flag == "--base" and args:
             base = args.pop(0)
         elif flag == "--tip" and args:
             tip = args.pop(0)
@@ -392,6 +507,13 @@ def main(argv):
         else:
             print(f"unknown argument: {flag}", file=sys.stderr)
             return 2
+    if notes is not None and release != "0.7.3":
+        print("--notes applies to --release 0.7.3 only", file=sys.stderr)
+        return 2
+    profile_data, profile_base, profile_tip = PROFILES[release]
+    data = data or profile_data
+    base = base or profile_base
+    tip = tip or profile_tip
     try:
         table = json.loads(data.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as exc:
@@ -404,7 +526,11 @@ def main(argv):
         print(f"claim-attribution: table shape invalid ({len(schema_issues)} issues)",
               file=sys.stderr)
         return 2
-    units, extraction_errors = extract_units()
+    if release == "0.7.2":
+        units, extraction_errors = extract_units()
+        notes_present = True
+    else:
+        units, extraction_errors, notes_present = extract_units_v073(notes)
     if extraction_errors:
         print(json.dumps({"verdict": "error", "reason": "unit extraction failed",
                           "issues": extraction_errors}))
@@ -412,6 +538,12 @@ def main(argv):
               file=sys.stderr)
         return 2
     rows = table.get("rows", [])
+    # Notes rows wait for their notes file: reported, never checked.
+    pending = []
+    if not notes_present:
+        pending = sorted(row.get("unit", "") for row in rows
+                         if str(row.get("unit", "")).startswith("notes:"))
+        rows = [row for row in rows if not str(row.get("unit", "")).startswith("notes:")]
     seen_units = {}
     duplicate_units = []
     for row in rows:
@@ -499,9 +631,9 @@ def main(argv):
         unit_failures.append(f"missing row for unit {unit} ({units[unit]})")
     verdict = "pass" if failures == 0 and not missing and not duplicate_units else "fail"
     print(json.dumps({
-        "base": base, "tip": tip,
+        "release": release, "base": base, "tip": tip,
         "units": {"extracted": len(units), "missing": missing, "extra": extra,
-                  "duplicate": sorted(set(duplicate_units))},
+                  "duplicate": sorted(set(duplicate_units)), "pending": pending},
         "rows": rows_out, "unit_failures": unit_failures, "verdict": verdict,
     }, indent=1))
     summary = (f"claim-attribution: {len(rows_out) - failures}/{len(rows_out)} rows pass, "

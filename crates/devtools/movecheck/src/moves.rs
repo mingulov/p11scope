@@ -2400,6 +2400,56 @@ mod tests {
         assert_eq!(vis_transition(&base, &head, &empty), VisVerdict::No);
     }
 
+    /// A minimal macro-bearing item for order-line tests.
+    fn named_item(kind: ItemKind, name: &str, line: usize) -> NormItem {
+        NormItem {
+            kind,
+            name: name.to_owned(),
+            norm: String::new(),
+            bare: String::new(),
+            vis: VisDetail::Private,
+            field_vis: Vec::new(),
+            chain: Vec::new(),
+            file: "a.rs".to_owned(),
+            line,
+            end_line: line,
+            attrs_cfg: Vec::new(),
+            vis_text: String::new(),
+            is_macro_def: false,
+            is_test: false,
+            pin: None,
+            super_uses: Vec::new(),
+            extra: String::new(),
+        }
+    }
+
+    #[test]
+    fn macro_item_line_prefers_first_macro() {
+        let file_of = |items: Vec<NormItem>| Collected {
+            rel: "a.rs".to_owned(),
+            items,
+            comments: Vec::new(),
+            mod_decls: Vec::new(),
+            macro_events: Vec::new(),
+        };
+        // A same-named function never wins over a macro item.
+        let file = file_of(vec![
+            named_item(ItemKind::Fn, "value", 1),
+            named_item(ItemKind::Macro, "value", 5),
+            named_item(ItemKind::Macro, "value!", 9),
+        ]);
+        assert_eq!(macro_item_line(&file, "value"), 5);
+        // A leading invocation (with the `!` name) reports its own line.
+        let file = file_of(vec![
+            named_item(ItemKind::Macro, "value!", 2),
+            named_item(ItemKind::Macro, "value", 6),
+        ]);
+        assert_eq!(macro_item_line(&file, "value"), 2);
+        // No macro item, no line.
+        let file = file_of(vec![named_item(ItemKind::Fn, "other", 1)]);
+        assert_eq!(macro_item_line(&file, "value"), 0);
+    }
+
     #[test]
     fn two_pub_in_paths_still_violate() {
         // Exact-path validation admits only one path per root, so this arm

@@ -217,15 +217,6 @@ pub enum PinReason {
 }
 
 impl PinReason {
-    /// Display word for violation details.
-    pub fn word(&self) -> &'static str {
-        match self {
-            PinReason::ModulePath => "module_path!",
-            PinReason::Include(_) => "include!",
-            PinReason::Doctest => "doctest",
-        }
-    }
-
     /// Detail for violation reports, with the resolved include path.
     pub fn detail(&self) -> String {
         match self {
@@ -1970,6 +1961,9 @@ mod tests {
             ("let s = \"a\\\"b\"; // c\n", Some(&[("// c", 1)])),
             ("let s = \"a\\\\b\"; // c\n", Some(&[("// c", 1)])),
             ("\"\"; // c\n", Some(&[("// c", 1)])),
+            // The skip ends exactly at the literal end: an adjacent
+            // comment still counts.
+            ("\"a\"// c\n", Some(&[("// c", 1)])),
             ("\"a\" \"b\"; // c\n", Some(&[("// c", 1)])),
             ("\"/*\"; // c\n", Some(&[("// c", 1)])),
             // A newline inside a string literal: the tokenizer accepts it
@@ -2070,6 +2064,61 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn line_starts_mark_each_line() {
+        assert_eq!(line_starts_of(""), vec![0]);
+        assert_eq!(line_starts_of("a\nb\n"), vec![0, 2, 4]);
+        assert_eq!(line_starts_of("\n\n"), vec![0, 1, 2]);
+    }
+
+    #[test]
+    fn literal_ranges_drop_empty_spans() {
+        // Call-site spans are empty; they must not become skip ranges.
+        let mut stream = proc_macro2::TokenStream::new();
+        stream.extend([TokenTree::Literal(proc_macro2::Literal::string("x"))]);
+        assert!(literal_ranges(&stream, &[0]).is_empty());
+        let stream: proc_macro2::TokenStream = "let s = \"a\";".parse().unwrap();
+        assert_eq!(literal_ranges(&stream, &[0]), vec![(8, 11)]);
+    }
+
+    #[test]
+    fn call_name_at_rejects_non_calls() {
+        let flat_of = |text: &str| {
+            text.parse::<proc_macro2::TokenStream>()
+                .unwrap()
+                .into_iter()
+                .collect::<Vec<_>>()
+        };
+        let flat = flat_of("foo ! (x)");
+        assert_eq!(call_name_at(&flat, 2), Some("foo".to_owned()));
+        // `=` is not `!`; `macro_rules` itself is never an invocation.
+        let flat = flat_of("foo = (x)");
+        assert_eq!(call_name_at(&flat, 2), None);
+        let flat = flat_of("macro_rules ! (x)");
+        assert_eq!(call_name_at(&flat, 2), None);
+        // Too short to complete a call.
+        let flat = flat_of("(x)");
+        assert_eq!(call_name_at(&flat, 0), None);
+    }
+
+    #[test]
+    fn def_name_at_rejects_non_defs() {
+        let flat_of = |text: &str| {
+            text.parse::<proc_macro2::TokenStream>()
+                .unwrap()
+                .into_iter()
+                .collect::<Vec<_>>()
+        };
+        let flat = flat_of("macro_rules ! foo { x }");
+        assert_eq!(def_name_at(&flat, 3), Some("foo".to_owned()));
+        let flat = flat_of("macro_rules = foo { x }");
+        assert_eq!(def_name_at(&flat, 3), None);
+        let flat = flat_of("other ! foo { x }");
+        assert_eq!(def_name_at(&flat, 3), None);
+        let flat = flat_of("macro_rules ! { x }");
+        assert_eq!(def_name_at(&flat, 2), None);
     }
 
     #[test]
@@ -2273,6 +2322,31 @@ mod tests {
                 "include_str!(concat!{env!(\"CARGO_MANIFEST_DIR\"), \"/x\"})",
                 Some(PinReason::Include("(non-literal)".to_owned())),
             ),
+            // Single-failure R16 shapes: each pins on its own clause.
+            (
+                "include_str!(concot!(env!(\"CARGO_MANIFEST_DIR\"), \"/x\"))",
+                Some(PinReason::Include("(non-literal)".to_owned())),
+            ),
+            (
+                "include_str!(concat? (env!(\"CARGO_MANIFEST_DIR\"), \"/x\"))",
+                Some(PinReason::Include("(non-literal)".to_owned())),
+            ),
+            (
+                "include_str!(concat!(environ!(\"CARGO_MANIFEST_DIR\"), \"/x\"))",
+                Some(PinReason::Include("(non-literal)".to_owned())),
+            ),
+            (
+                "include_str!(concat!(env? (\"CARGO_MANIFEST_DIR\"), \"/x\"))",
+                Some(PinReason::Include("(non-literal)".to_owned())),
+            ),
+            (
+                "include_str!(concat!(env{\"CARGO_MANIFEST_DIR\"}, \"/x\"))",
+                Some(PinReason::Include("(non-literal)".to_owned())),
+            ),
+            (
+                "include_str!(concat!(env!(\"CARGO_MANIFEST_DIR\"); \"/x\"))",
+                Some(PinReason::Include("(non-literal)".to_owned())),
+            ),
             (
                 "include_bytes!(concat!(env!(\"CARGO_MANIFEST_DIR\"), \"/x\"))",
                 None,
@@ -2375,6 +2449,13 @@ mod tests {
         let stream: proc_macro2::TokenStream = "super".parse().unwrap();
         let flat: Vec<TokenTree> = stream.into_iter().collect();
         assert_eq!(super_path_at(&flat, 0), None);
+        // Single-failure separators: a spaced, wrong or trailing pair is
+        // not `::`.
+        for text in ["super : : f", "super ;: f", "super :; f"] {
+            let stream: proc_macro2::TokenStream = text.parse().unwrap();
+            let flat: Vec<TokenTree> = stream.into_iter().collect();
+            assert_eq!(super_path_at(&flat, 0), None, "{text}");
+        }
     }
 
     #[test]

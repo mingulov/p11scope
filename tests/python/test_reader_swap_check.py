@@ -89,7 +89,7 @@ class MatchUnitTests(unittest.TestCase):
             ");\n"
             'let c = split_sources::read(path).to_owned();\n'
         )
-        calls = rsc._extract_calls(content)
+        calls, _legacy, _refusals = rsc._extract_calls("tests/o.rs", content)
         self.assertEqual(
             [(ln, fam, kind, val) for ln, fam, kind, val, _ in calls],
             [
@@ -98,6 +98,11 @@ class MatchUnitTests(unittest.TestCase):
                 (5, "read", "other", "path).to_owned();"),
             ],
         )
+
+    def test_helper_verb_set_matches_call_pattern(self):
+        alts = rsc._HELPER_CALL_RE.pattern.split("(?:split_sources::|splitsources\\.)")[1]
+        alts = alts.split("\\s*\\(")[0].strip("()").split("|")
+        self.assertEqual(set(alts), set(rsc._HELPER_VERBS))
 
     def test_normalize_target_resolves_relative(self):
         self.assertEqual(

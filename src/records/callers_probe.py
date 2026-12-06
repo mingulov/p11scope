@@ -2582,6 +2582,30 @@ def span_text_lines(probe, file_name, start, end):
 # ---------------------------------------------------------------------------
 
 
+def suppress_span(path, start, end, item):
+    """(path, line, item) triples covering a refused use span.
+
+    rustc reports E0432 at the failing import segment, which for
+    a wrapped `use` sits lines below the `use` keyword; tolerance
+    must span the whole use, not just its first line.
+    """
+    return [(path, line, item) for line in range(start, end + 1)]
+
+
+def parse_suppress_token(token):
+    """Parse a --suppress token into (path, line, item) triples.
+
+    Tokens are path:line:item or path:start-end:item; ranges
+    cover wrapped imports (see suppress_span).
+    """
+    path, _, rest = token.partition(":")
+    number, _, item = rest.partition(":")
+    if "-" in number:
+        start, _, end = number.partition("-")
+        return suppress_span(path, int(start), int(end), item)
+    return suppress_span(path, int(number), int(number), item)
+
+
 def attribute_errors(probe, errors, mirrors, markers, methods_only, tracked, suppress_lines):
     """Partition errors into U rows, R rows, and ignored cascades.
 
@@ -2979,13 +3003,23 @@ def cmd_inventory(args):
             (path, number, "R", item, "use-scope-unmodeled")
             for path, number, item in refused_a
         ]
-        suppress = {
-            (path, number, item)
-            for path, number, _tag, item, _reason in use_scope_rows
-        }
+        # Refused use rows carry the use keyword line; tolerance
+        # spans the whole use (E0432 lands at the failing segment).
+        # Rows without a use at their line keep a single line.
+        use_end = {}
+        for path in files:
+            for use in graph.uses_of(path):
+                use_end.setdefault(
+                    (path, use["line"]), use.get("end_line", use["line"])
+                )
+        suppress = set()
+        for path, number, _tag, item, _reason in use_scope_rows:
+            end = use_end.get((path, number), number)
+            suppress.update(suppress_span(path, number, end, item))
         for row in pattern_rows + sep_r:
             if len(row) == 5 and row[4] == "use-scope-unmodeled":
-                suppress.add((row[0], row[1], row[3]))
+                end = use_end.get((row[0], row[1]), row[1])
+                suppress.update(suppress_span(row[0], row[1], end, row[3]))
         errors_a = collect_run(probe_a, cargo, configs)
         print(f"probe: run A {len(errors_a)} errors", file=sys.stderr)
         u_a, r_a = attribute_errors(
@@ -3278,9 +3312,7 @@ def cmd_parse(args):
     suppress = set()
     if args.suppress:
         for token in args.suppress.split(","):
-            path, _, rest = token.partition(":")
-            number, _, item = rest.partition(":")
-            suppress.add((path, int(number), item))
+            suppress.update(parse_suppress_token(token))
     u_rows, r_rows = attribute_errors(
         args.root, errors, mirrors, markers, payload.get("methods_only", False), tracked,
         suppress,

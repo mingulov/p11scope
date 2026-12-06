@@ -52,10 +52,14 @@ failure names the file and the offending row or call site.
 """
 
 import argparse
+import ast
+import bisect
+import io
 import posixpath
 import re
 import subprocess
 import sys
+import tokenize
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -267,7 +271,9 @@ def _fn_end_lineno(content: str, lineno: int, lang: str) -> int:
                 break
         return end
     try:
-        cleaned = _blank_comments(_blank_strings(content)).split("\n")
+        cleaned = _blank_comments(
+            _blank_raw_strings(_blank_strings(content))
+        ).split("\n")
     except AssertionError:
         return lineno
     start = lineno
@@ -316,7 +322,9 @@ def _binding_units(content: str, end: int, lang: str) -> int:
         name = match.group(1)
     lineno = content.count("\n", 0, end) + 1
     try:
-        blanked = _blank_comments(_blank_strings(content)).split("\n")
+        blanked = _blank_comments(
+            _blank_raw_strings(_blank_strings(content))
+        ).split("\n")
     except AssertionError:
         return 1
     end_lineno = _fn_end_lineno(content, lineno, lang)
@@ -609,6 +617,154 @@ def _blank_comments(content: str) -> str:
         else:
             i += 1
     return "".join(out)
+
+
+def _lex_rust_spans(content: str) -> tuple:
+    """(comments, strings, chars) offset spans for Rust `content`.
+
+    Same grammar as `_blank_comments` (nested block comments, raw
+    hashes, char escapes, lifetimes excluded from chars): comments
+    are [(start, end)]; strings [(start, end, value_or_None)] for
+    regular, raw and byte strings (value unescaped for str kinds,
+    None for byte kinds and unterminated literals); chars are
+    [(start, end)]. Unterminated block comments raise (fail closed,
+    like `_blank_comments`); unterminated strings run to the newline
+    (quote kinds) or EOF (raw kinds) with value None.
+    """
+    comments, strings, chars = [], [], []
+    i, n = 0, len(content)
+    while i < n:
+        c = content[i]
+        nxt = content[i + 1] if i + 1 < n else ""
+        if c == "/" and nxt == "/":
+            end = content.find("\n", i)
+            end = n if end < 0 else end
+            comments.append((i, end))
+            i = end
+        elif c == "/" and nxt == "*":
+            depth, j = 1, i + 2
+            while j < n and depth > 0:
+                if content[j] == "/" and j + 1 < n and content[j + 1] == "*":
+                    depth += 1
+                    j += 2
+                elif content[j] == "*" and j + 1 < n and content[j + 1] == "/":
+                    depth -= 1
+                    j += 2
+                else:
+                    j += 1
+            if depth > 0:
+                raise AssertionError("reader-swap-check: unterminated block comment")
+            comments.append((i, j))
+            i = j
+        elif c == '"' or (c == "b" and nxt == '"'):
+            start, is_byte = i, c == "b"
+            i += 2 if is_byte else 1
+            body: list = []
+            closed = False
+            while i < n:
+                if content[i] == "\n":
+                    break
+                if content[i] == "\\":
+                    if i + 1 >= n:
+                        body.append("\\")
+                        i += 1
+                    else:
+                        body.append(content[i:i + 2])
+                        i += 2
+                    continue
+                if content[i] == '"':
+                    closed = True
+                    i += 1
+                    break
+                body.append(content[i])
+                i += 1
+            raw = "".join(body)
+            value = None if (is_byte or not closed) else _unescape_rust(raw)
+            strings.append((start, i, value))
+        elif c == "r" or (c == "b" and nxt == "r"):
+            start = i
+            j = i + (2 if c == "b" else 1)
+            hashes = 0
+            while j < n and content[j] == "#":
+                hashes += 1
+                j += 1
+            if j >= n or content[j] != '"':
+                i += 1
+                continue
+            j += 1
+            closer = '"' + "#" * hashes
+            end = content.find(closer, j)
+            if end < 0:
+                strings.append((start, n, None))
+                i = n
+            else:
+                body = content[j:end]
+                strings.append(
+                    (start, end + len(closer), None if c == "b" else body)
+                )
+                i = end + len(closer)
+        elif c == "'" or (c == "b" and nxt == "'"):
+            start = i
+            j = i + (2 if c == "b" else 1)
+            if j < n and content[j] == "\\":
+                j += 1
+                if j < n and content[j] == "u":
+                    m = re.match(r"u\{[0-9a-fA-F]{1,6}\}", content[j:])
+                    j = j + (m.end() if m else 1)
+                elif j < n:
+                    j += 1
+            elif j < n and content[j] not in ("'", "\n"):
+                j += 1
+            else:
+                i += 1
+                continue
+            if j < n and content[j] == "'":
+                chars.append((start, j + 1))
+                i = j + 1
+            else:
+                i += 1
+        else:
+            i += 1
+    return comments, strings, chars
+
+
+def _skip_trivia(content: str, comments: list, pos: int) -> int:
+    """Offset past whitespace and comments starting at `pos`.
+
+    `comments` are (start, end) sorted by start. Used to find the
+    first real token after an opening paren on the raw text (blanked
+    text would also skip the blanked literal itself).
+    """
+    n = len(content)
+    ci = 0
+    while ci < len(comments) and comments[ci][1] <= pos:
+        ci += 1
+    j = pos
+    while j < n:
+        if content[j] in " \t\n\r\f\v":
+            j += 1
+            continue
+        if ci < len(comments) and comments[ci][0] <= j < comments[ci][1]:
+            j = comments[ci][1]
+            ci += 1
+            continue
+        break
+    return j
+
+
+def _blanked_code(content: str, spans: list) -> str:
+    """`content` with `spans` blanked to spaces (newlines kept).
+
+    Spans are (start, end[, ...]) offset pairs; offsets and line
+    layout are preserved, so matches on the blanked text map 1:1 to
+    the original.
+    """
+    chars = list(content)
+    for span in spans:
+        for j in range(span[0], span[1]):
+            if chars[j] != "\n":
+                chars[j] = " "
+    return "".join(chars)
 
 
 def _scan_rust_file(content: str, verbs=("read", "read_to_string", "open", "join", "from", "new", "push")) -> list:
@@ -955,32 +1111,442 @@ def load_split_targets() -> set:
     }
 
 
-def _extract_calls(content: str) -> list:
-    """`(line, family, kind, value, end)` for every helper call in `content`.
+def load_allowlist() -> list:
+    """`[(file, line, kind, reason)]` refusal suppressions.
 
-    Full-content scan (multi-line calls aware: whitespace including
-    newlines may precede a single-line quoted literal). `kind` is
-    `"literal"` with the raw string value, else `"other"` with a short
-    head for messaging (indirect call: resolved through callers).
-    `end` is the offset just past the opening paren (for `_item_second_arg`).
-    Matches inside strings/comments would false-positive; none exist
-    in the lane diff (verified), so any future one fails loudly with
-    its line instead of being silently skipped.
+    From `scripts/dev/reader-swap-allowlist.tsv` (tab-separated file,
+    line, reason; the reason's `kind:` prefix names the refusal kind
+    suppressed). A missing file means an empty list. Malformed rows
+    fail the check loudly at load time.
     """
-    out = []
+    path = ROOT / "scripts" / "dev" / "reader-swap-allowlist.tsv"
+    try:
+        text = path.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return []
+    rows = []
+    for number, line in enumerate(text.splitlines(), start=1):
+        if not line.strip() or line.startswith("#"):
+            continue
+        parts = line.split("\t")
+        if len(parts) != 3:
+            raise RuntimeError(f"allowlist line {number}: want file, line, reason")
+        try:
+            lineno = int(parts[1])
+        except ValueError:
+            raise RuntimeError(f"allowlist line {number}: bad line {parts[1]!r}")
+        kind = parts[2].split(":", 1)[0].strip()
+        rows.append((parts[0], lineno, kind, parts[2]))
+    return rows
+
+
+def _line_starts(content: str) -> list:
+    """Offsets of every 1-based line start in `content`."""
+    starts, pos = [0], content.find("\n")
+    while pos >= 0:
+        starts.append(pos + 1)
+        pos = content.find("\n", pos + 1)
+    return starts
+
+
+def _offset_lineno(starts: list, offset: int) -> int:
+    """1-based line number for `offset`."""
+    return bisect.bisect_right(starts, offset)
+
+
+def _span_kind(spans: list, pos: int):
+    """Kind of the span containing `pos`, or None.
+
+    `spans` are (start, end, kind) sorted by start (span kinds:
+    comment, string).
+    """
+    idx = bisect.bisect_right([s for s, _, _ in spans], pos) - 1
+    if idx >= 0:
+        start, end, kind = spans[idx]
+        if start <= pos < end:
+            return kind
+    return None
+
+
+# Helper verbs, kept in sync with `_HELPER_CALL_RE` (pinned by
+# `test_helper_verb_set_matches_call_pattern`).
+_HELPER_VERBS = frozenset({
+    "read_ordered", "production_ordered", "read_chunks", "production_chunks",
+    "production_items_in", "production_items", "items_in", "items",
+    "item_index", "item_inner", "item_sig", "read", "production", "item_body",
+})
+
+
+def _extract_calls(path: str, content: str) -> tuple:
+    """`(calls, legacy, refusals)` for one head file, lexically extracted.
+
+    `calls` are `(line, verb, kind, value, end)` helper calls (`kind`
+    `"literal"` with the string value, else `"other"` with a short
+    head; `end` is the offset just past the opening paren).
+    `legacy` are `(line, form, raw)` literal legacy reads (unfiltered
+    by target; the caller applies swap/stay/pending). `refusals` are
+    `(line, kind, detail)` typed refusals. Python parses with `ast`
+    (plus `tokenize` spans), Rust lexes its token stream with
+    comments and strings stripped, shell matches on comment-blanked
+    text; anything else scans workflow `run:` bodies as shell.
+    Helper-shaped text in a comment or string never pairs: it
+    refuses (`comment-helper`) unless allowlisted.
+    """
+    if path.endswith(".py"):
+        return _extract_calls_py(path, content)
+    if path.endswith(".rs"):
+        return _extract_calls_rs(path, content)
+    if path.endswith(".sh"):
+        return _extract_calls_sh(path, content)
+    return _extract_calls_blocks(path, content)
+
+
+def _py_chain_target(node):
+    """`(kind, value)` for a possible `ROOT`-chain path expression.
+
+    Mirrors the inventory's chain rule: a `/`-chain whose parts are
+    all string constants (modulo a `ROOT`/`root` base) joins to a
+    literal (`"lit"`); a chain ending in a constant non-`.rs` part
+    is provably not a swap read (`"nonrs"`, ignored); anything with
+    a variable part in a `.rs`-capable position is unproven
+    (`"nonlit"`).
+    """
+    parts = []
+    cur = node
+    while isinstance(cur, ast.BinOp) and isinstance(cur.op, ast.Div):
+        if isinstance(cur.right, ast.Constant) and isinstance(
+            cur.right.value, str
+        ):
+            parts.append(cur.right.value)
+        else:
+            parts.append(None)
+        cur = cur.left
+    if isinstance(cur, ast.Name) and cur.id in ("ROOT", "root"):
+        base_ok = True
+    elif isinstance(cur, ast.Constant) and isinstance(cur.value, str):
+        parts.append(cur.value)
+        base_ok = True
+    else:
+        base_ok = False
+    parts.reverse()
+    if parts and parts[-1] is not None and not parts[-1].endswith(".rs"):
+        return ("nonrs", None)
+    if base_ok and parts and all(p is not None for p in parts):
+        joined = "/".join(parts)
+        return ("lit", joined) if joined.endswith(".rs") else ("nonrs", None)
+    return ("nonlit", None)
+
+
+def _py_paren_end(content: str, starts: list, node) -> int:
+    """Offset just past the opening paren of an `ast.Call` node."""
+    off = starts[node.func.end_lineno - 1] + node.func.end_col_offset
+    while off < len(content) and content[off] in " \t\n\r\f\v":
+        off += 1
+    return off + 1 if off < len(content) and content[off] == "(" else off
+
+
+def _py_string_spans(content: str) -> list:
+    """(start, end, kind) comment/string spans for Python `content`.
+
+    Covers comments, strings and f-string literal middles (not
+    f-string replacement fields, whose calls are real code).
+    """
+    extra = [
+        t for name in ("FSTRING_MIDDLE", "FSTRING_START", "FSTRING_END")
+        if (t := getattr(tokenize, name, None)) is not None
+    ]
+    wanted = {tokenize.COMMENT, tokenize.STRING, *extra}
+    starts = _line_starts(content)
+    spans = []
+    toks = tokenize.generate_tokens(io.StringIO(content).readline)
+    for tok in toks:
+        if tok.type not in wanted:
+            continue
+        kind = "comment" if tok.type == tokenize.COMMENT else "string"
+        srow, scol = tok.start
+        erow, ecol = tok.end
+        spans.append(
+            (starts[srow - 1] + scol, starts[erow - 1] + ecol, kind)
+        )
+    return sorted(spans)
+
+
+def _extract_calls_py(path: str, content: str) -> tuple:
+    """`_extract_calls` for Python: `ast` calls plus `tokenize` spans."""
+    calls, legacy, refusals = [], [], []
+    try:
+        tree = ast.parse(content)
+        spans = _py_string_spans(content)
+    except (SyntaxError, ValueError, tokenize.TokenError, IndentationError) as err:
+        lineno = getattr(err, "lineno", None) or 1
+        detail = f"unparseable Python: {err}".strip().replace("\n", " ")[:160]
+        refusals.append((lineno, "syntax-error", detail))
+        return calls, legacy, refusals
+    starts = _line_starts(content)
     for match in _HELPER_CALL_RE.finditer(content):
-        family = match.group(1)
-        rest = content[match.end():]
+        kind = _span_kind(spans, match.start())
+        if kind is not None:
+            lineno = _offset_lineno(starts, match.start())
+            refusals.append((
+                lineno, "comment-helper",
+                f"helper-shaped text in {kind} ({match.group(1)})",
+            ))
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call):
+            continue
+        func = node.func
+        dotted = None
+        if isinstance(func, ast.Attribute) and isinstance(func.value, ast.Name):
+            dotted = f"{func.value.id}.{func.attr}"
+        if dotted is not None and dotted.startswith("splitsources."):
+            verb = func.attr
+            if verb in _HELPER_VERBS:
+                arg = node.args[0] if node.args else None
+                end = _py_paren_end(content, starts, node)
+                if isinstance(arg, ast.Constant) and isinstance(arg.value, str):
+                    calls.append((node.lineno, verb, "literal", arg.value, end))
+                else:
+                    head = content[end:].strip().split("\n")[0][:40]
+                    calls.append((node.lineno, verb, "other", head, end))
+                continue
+        target = None
+        if isinstance(func, ast.Name) and func.id in ("open", "read") and (
+            node.args or func.id == "open"
+        ):
+            if node.args:
+                target = node.args[0]
+            else:
+                for word in node.keywords:
+                    if word.arg == "file":
+                        target = word.value
+            if target is None:
+                continue
+        elif isinstance(func, ast.Attribute) and func.attr in (
+            "read_text", "read_bytes",
+        ):
+            target = func.value
+        elif isinstance(func, ast.Attribute) and func.attr == "read":
+            if not node.args:
+                continue
+            target = node.args[0]
+        elif isinstance(func, ast.Attribute) and func.attr == "open":
+            if node.args:
+                target = node.args[0]
+            else:
+                target = func.value
+        else:
+            continue
+        if isinstance(target, ast.Constant) and not isinstance(target.value, str):
+            continue
+        kind, value = _py_chain_target(target)
+        if kind == "lit":
+            legacy.append((node.lineno, "rs_literal", value))
+        # "nonlit" refuses under the round-4 scope gate (F1 batch);
+        # "nonrs" is provably not a swap read.
+    for start, end, kind in spans:
+        if kind != "string":
+            continue
+        body = _blank_helper_calls(content[start:end])
+        first = _offset_lineno(starts, start)
+        for line, form, raw in _scan_python_file(body, _LEGACY_PY_VERBS):
+            if form in ("rs_literal", "include_str_rs") and raw:
+                legacy.append((first + line - 1, form, raw))
+    seen = set()
+    unique = []
+    for hit in legacy:
+        if hit not in seen:
+            seen.add(hit)
+            unique.append(hit)
+    return calls, unique, refusals
+
+
+_RS_LEGACY_RE = re.compile(r"(?<![\w#])(read|read_to_string|open)\s*\(")
+_RS_INCLUDE_RE = re.compile(r"include_str!\s*\(")
+
+
+def _extract_calls_rs(path: str, content: str) -> tuple:
+    """`_extract_calls` for Rust: token stream, comments/strings stripped."""
+    calls, legacy, refusals = [], [], []
+    comments, strings, chars = _lex_rust_spans(content)
+    code = _blanked_code(content, comments + strings + chars)
+    starts = _line_starts(content)
+    by_start = {start: (end, value) for start, end, value in strings}
+
+    def literal_after(end):
+        j = _skip_trivia(content, comments, end)
+        if j in by_start:
+            return by_start[j][1]
+        return None
+
+    spans = sorted(
+        [(s, e, "comment") for s, e in comments]
+        + [(s, e, "string") for s, e, _ in strings]
+    )
+    code_helper_starts = set()
+    for match in _HELPER_CALL_RE.finditer(code):
+        code_helper_starts.add(match.start())
+        verb, end = match.group(1), match.end()
+        lineno = _offset_lineno(starts, match.start())
+        value = literal_after(end)
+        if value is not None:
+            calls.append((lineno, verb, "literal", value, end))
+        else:
+            rest = content[end:]
+            head = rest.strip().split("\n")[0][:40]
+            calls.append((lineno, verb, "other", head, end))
+    for match in _HELPER_CALL_RE.finditer(content):
+        if match.start() in code_helper_starts:
+            continue
+        kind = _span_kind(spans, match.start()) or "string"
+        lineno = _offset_lineno(starts, match.start())
+        refusals.append((
+            lineno, "comment-helper",
+            f"helper-shaped text in {kind} ({match.group(1)})",
+        ))
+    for match in _RS_LEGACY_RE.finditer(code):
+        before = code[max(0, match.start() - 15):match.start()]
+        if before.endswith(("split_sources::", "splitsources.")):
+            continue
+        value = literal_after(match.end())
+        if value is None:
+            continue
+        lineno = _offset_lineno(starts, match.start())
+        legacy.append((lineno, "rs_literal", value))
+    for match in _RS_INCLUDE_RE.finditer(code):
+        value = literal_after(match.end())
+        if value is None:
+            continue
+        lineno = _offset_lineno(starts, match.start())
+        legacy.append((lineno, "include_str_rs", value))
+    for start, body in _raw_string_bodies(content):
+        blocked = _blank_helper_calls(body)
+        for line, form, raw in _scan_embedded(
+            blocked, _LEGACY_RS_VERBS, _LEGACY_PY_VERBS
+        ):
+            if form in ("rs_literal", "include_str_rs") and raw:
+                legacy.append((start + line - 1, form, raw))
+    seen = set()
+    unique = []
+    for hit in legacy:
+        if hit not in seen:
+            seen.add(hit)
+            unique.append(hit)
+    return calls, unique, refusals
+
+
+def _sh_spans(content: str) -> tuple:
+    """(comments, strings, c_bodies) offset spans for shell `content`.
+
+    Single/double quotes (backslash-aware) and heredocs (`<<DELIM`
+    to `^DELIM`) are strings; unquoted `#` starts a comment.
+    `python3 -c '...'` bodies are recorded separately: they execute,
+    so helper calls inside them extract normally instead of
+    refusing. Backticks and `$(...)` count as code (documented
+    limitation: a `#` inside them may misread as a comment start).
+    """
+    comments, strings = [], []
+    i, n = 0, len(content)
+    while i < n:
+        c = content[i]
+        if c == "#":
+            end = content.find("\n", i)
+            end = n if end < 0 else end
+            comments.append((i, end))
+            i = end
+        elif c in ("'", '"'):
+            quote, j = c, i + 1
+            while j < n:
+                if quote == '"' and content[j] == "\\":
+                    j += 2
+                    continue
+                if content[j] == quote:
+                    j += 1
+                    break
+                j += 1
+            strings.append((i, j))
+            i = j
+        elif c == "<" and content[i:i + 2] == "<<":
+            m = re.match(r"<<-?\s*['\"]?([A-Za-z_]\w*)", content[i:])
+            if m is None:
+                i += 2
+                continue
+            delim = m.group(1)
+            j = content.find("\n", i)
+            j = n if j < 0 else j + 1
+            term = re.compile(r"^" + re.escape(delim) + r"$", re.MULTILINE)
+            found = term.search(content, j)
+            end = n if found is None else found.end() + 1
+            strings.append((i, end))
+            i = end
+        else:
+            i += 1
+    c_bodies = []
+    for m in re.finditer(
+        r"python3?\s+-c\s+('[^']*'|\"(?:[^\"\\]|\\.)*\")", content
+    ):
+        text = m.group(1)
+        start = m.start(1) + (1 if text[:1] in ("'", '"') else 0)
+        c_bodies.append((start, m.end(1) - 1))
+    return comments, strings, c_bodies
+
+
+def _extract_calls_sh(path: str, content: str) -> tuple:
+    """`_extract_calls` for shell: comment-blanked patterns."""
+    calls, legacy, refusals = [], [], []
+    comments, strings, c_bodies = _sh_spans(content)
+    c_covered = set()
+    for start, end in c_bodies:
+        c_covered.update(range(start, end))
+    helper_blank = [
+        s for s in (comments + strings)
+        if not any(p in c_covered for p in range(s[0], s[1]))
+    ]
+    code = _blanked_code(content, helper_blank)
+    starts = _line_starts(content)
+    code_helper_starts = set()
+    for match in _HELPER_CALL_RE.finditer(code):
+        code_helper_starts.add(match.start())
+        verb, end = match.group(1), match.end()
+        rest = code[end:]
         lit = re.match(r"\s*\"((?:[^\"\n\\]|\\.)*)\"", rest) or re.match(
             r"\s*'((?:[^'\n\\]|\\.)*)'", rest
         )
-        lineno = content.count("\n", 0, match.start()) + 1
+        lineno = _offset_lineno(starts, match.start())
         if lit:
-            out.append((lineno, family, "literal", lit.group(1), match.end()))
+            calls.append((lineno, verb, "literal", lit.group(1), end))
+        else:
+            head = rest.strip().split("\n")[0][:40]
+            calls.append((lineno, verb, "other", head, end))
+    spans = sorted(
+        [(s, e, "comment") for s, e in comments]
+        + [(s, e, "string") for s, e in strings]
+    )
+    for match in _HELPER_CALL_RE.finditer(content):
+        if match.start() in code_helper_starts:
             continue
-        head = rest.strip().split("\n")[0][:40]
-        out.append((lineno, family, "other", head, match.end()))
-    return out
+        if match.start() in c_covered:
+            continue
+        kind = _span_kind(spans, match.start()) or "string"
+        lineno = _offset_lineno(starts, match.start())
+        refusals.append((
+            lineno, "comment-helper",
+            f"helper-shaped text in {kind} ({match.group(1)})",
+        ))
+    read_code = _blank_helper_calls(_blanked_code(content, comments))
+    for line, _form, target in _scan_shell_file(read_code):
+        legacy.append((line, "rs_literal", target))
+    return calls, legacy, refusals
+
+
+def _extract_calls_blocks(path: str, content: str) -> tuple:
+    """`_extract_calls` for workflow files: `run:` bodies as shell."""
+    calls, legacy, refusals = [], [], []
+    for start, body in _run_block_bodies(content):
+        b_calls, b_legacy, b_refusals = _extract_calls_sh(path, body)
+        calls.extend((ln + start - 1, v, k, val, e) for ln, v, k, val, e in b_calls)
+        legacy.extend((ln + start - 1, f, raw) for ln, f, raw in b_legacy)
+        refusals.extend((ln + start - 1, k, d) for ln, k, d in b_refusals)
+    return calls, legacy, refusals
 
 
 def _blank_helper_calls(content: str) -> str:
@@ -1002,66 +1568,6 @@ def _blank_helper_calls(content: str) -> str:
             if chars[j] != "\n":
                 chars[j] = " "
     return "".join(chars)
-
-
-def _scan_head_legacy(path: str, content: str, swap_targets: set, stay_targets: set) -> list:
-    """Direct legacy reads in head `content`: `[(line, form, raw, norm)]`.
-
-    Mirrors the per-file half of `collect_inventory` (language
-    classification, embedded drivers, workflow `run:` bodies) over
-    helper-blanked text with the direct read verbs only
-    (`_LEGACY_RS_VERBS`/`_LEGACY_PY_VERBS`, shell `grep`/`cat`), so a
-    leftover `read`/`include_str!` beside a swapped helper still
-    counts. Only hits on global swap targets count, minus this file's
-    stay targets (swap and stay never share a target: `cmd_check`
-    fails loud on a collision). One entry per call site: scanners
-    merge by key keeping the highest per-scanner multiplicity, so two
-    identical reads on one line count twice while one read seen by
-    two language scanners counts once.
-    """
-    found: list = []
-    langs = _classify_langs(content)
-    blanked = _blank_helper_calls(content)
-    if "rs" in langs:
-        for line, form, raw in _scan_rust_guarded(blanked, _LEGACY_RS_VERBS):
-            found.append(("rs", line, form, raw))
-        for start, body in _raw_string_bodies(content):
-            for line, form, raw in _scan_embedded(
-                _blank_helper_calls(body), _LEGACY_RS_VERBS, _LEGACY_PY_VERBS
-            ):
-                found.append(("emb", start + line - 1, form, raw))
-    if "py" in langs:
-        for line, form, raw in _scan_python_file(blanked, _LEGACY_PY_VERBS):
-            found.append(("py", line, form, raw))
-    if "sh" in langs:
-        for line, form, raw in _scan_shell_file(blanked):
-            found.append(("sh", line, "rs_literal", raw))
-        for line, form, raw in _scan_python_file(blanked, _LEGACY_PY_VERBS):
-            found.append(("shpy", line, form, raw))
-    for start, body in _run_block_bodies(content):
-        blocked = _blank_helper_calls(body)
-        for line, form, raw in _scan_shell_file(blocked):
-            found.append(("run", start + line - 1, "rs_literal", raw))
-        for line, form, raw in _scan_python_file(blocked, _LEGACY_PY_VERBS):
-            found.append(("runpy", start + line - 1, form, raw))
-    per_scanner: dict = {}
-    for scanner, line, form, raw in found:
-        if form not in ("rs_literal", "include_str_rs") or not raw:
-            continue
-        norm = _normalize_target(path, raw, form)
-        if norm not in swap_targets or norm in stay_targets:
-            continue
-        key = (line, form, raw, norm)
-        bucket = per_scanner.setdefault(scanner, {})
-        bucket[key] = bucket.get(key, 0) + 1
-    merged: dict = {}
-    for bucket in per_scanner.values():
-        for key, count in bucket.items():
-            merged[key] = max(merged.get(key, 0), count)
-    out: list = []
-    for key in sorted(merged):
-        out.extend([key] * merged[key])
-    return out
 
 
 def _bare_item_name(item: str) -> str:
@@ -1651,15 +2157,17 @@ def _validate_file_calls(path, content, rows, stay_targets, swap_targets, split_
     wrapper function is the shared binding (scope-checked, never
     multiset-counted) and each invocation is a use; indirect shell
     calls fail loud as unresolvable. Returns `(violations,
-    direct_count, indirect_count, allowed, structural, shared)`,
-    where `allowed` holds the row-less calls for the summary note,
-    `structural` maps each structurally covered target to its
-    per-family call counts, and `shared` holds `(target, units,
-    rows)` for shortfalls rescued by shared bindings.
+    direct_count, indirect_count, allowed, structural, shared,
+    refusals)`, where `allowed` holds the row-less calls for the
+    summary note, `structural` maps each structurally covered target
+    to its per-family call counts, `shared` holds `(target, units,
+    rows)` for shortfalls rescued by shared bindings, and `refusals`
+    holds `(line, kind, detail)` typed refusals for the caller to
+    match against the allowlist.
     """
     violations = []
     lang = _detect_lang(content)
-    calls = _extract_calls(content)
+    calls, legacy_all, refusals = _extract_calls(path, content)
     all_directs = [
         (ln, fam, val, end)
         for ln, fam, kind, val, end in calls
@@ -1775,9 +2283,10 @@ def _validate_file_calls(path, content, rows, stay_targets, swap_targets, split_
     # never consuming a swap row).
     pending_left = dict(pending or {})
     legacy = []
-    for lineno, form, raw, norm in _scan_head_legacy(
-        path, content, swap_targets, stay_targets
-    ):
+    for lineno, form, raw in legacy_all:
+        norm = _normalize_target(path, raw, form)
+        if norm not in swap_targets or norm in stay_targets:
+            continue
         if pending_left.get(norm, 0) > 0:
             pending_left[norm] -= 1
             continue
@@ -1898,7 +2407,7 @@ def _validate_file_calls(path, content, rows, stay_targets, swap_targets, split_
         + len(use_allowed)
         + (bound_calls if lang == "sh" else 0)
     )
-    return violations, direct_count, len(indirects), allowed, structural, shared
+    return violations, direct_count, len(indirects), allowed, structural, shared, refusals
 
 
 def cmd_check(args) -> int:
@@ -1983,6 +2492,14 @@ def cmd_check(args) -> int:
     if failures:
         return 1
     split_targets = load_split_targets()
+    try:
+        allowlist = load_allowlist()
+    except RuntimeError as error:
+        fail(str(error))
+        return 1
+    allowlisted = {(path, lineno, kind) for path, lineno, kind, _ in allowlist}
+    fired: set = set()
+    suppressed: list = []
     directs_total, indirects_total = 0, 0
     allowed_all = []
     structural_all: dict = {}
@@ -1997,12 +2514,19 @@ def cmd_check(args) -> int:
                 fail(f"{path}:{row[0]}: swap row file missing at head")
             continue
         rows = swap_by_file.get(path, [])
-        violations, directs, indirects, allowed, structural, shared = _validate_file_calls(
+        (violations, directs, indirects, allowed, structural, shared,
+         refusals) = _validate_file_calls(
             path, content, rows, stay_targets.get(path, set()), swap_targets,
             split_targets, pending_counts.get(path, {}),
         )
         for violation in violations:
             fail(violation)
+        for lineno, kind, detail in refusals:
+            fired.add((path, lineno, kind))
+            if (path, lineno, kind) in allowlisted:
+                suppressed.append((path, lineno, kind))
+            else:
+                fail(f"{path}:{lineno}: refusal ({kind}): {detail}")
         directs_total += directs
         indirects_total += indirects
         allowed_all.extend((path, ln, fam, norm) for (ln, fam, norm) in allowed)
@@ -2015,8 +2539,11 @@ def cmd_check(args) -> int:
             content = _show_file(head, path)
         except RuntimeError:
             continue
-        if _extract_calls(content):
+        if _extract_calls(path, content)[0]:
             novel_with_calls.append(path)
+    for entry in allowlist:
+        if (entry[0], entry[1], entry[2]) not in fired:
+            fail(f"stale allowlist row {entry[0]}:{entry[1]} ({entry[3]})")
     if failures:
         print(f"check: {len(failures)} swap-set violation(s)")
         return 1
@@ -2054,6 +2581,16 @@ def cmd_check(args) -> int:
         print(
             "check: note: new files with helper calls (not substitutions): "
             + ", ".join(novel_with_calls)
+        )
+    if suppressed:
+        print(
+            "check: note: {} allowlisted refusal(s) suppressed: {}".format(
+                len(suppressed),
+                ", ".join(
+                    f"{path}:{lineno} ({kind})"
+                    for path, lineno, kind in sorted(set(suppressed))
+                ),
+            )
         )
     return 0
 
@@ -2132,7 +2669,7 @@ def _pending_unclaimed(path, contents, rows, root):
     offset = 0
     for name, content in contents.items():
         file_lang = _detect_lang(content)
-        calls = _extract_calls(content)
+        calls, _legacy, _refusals = _extract_calls(name, content)
         bound_lines: set = set()
         if file_lang == "sh":
             bound, uses = _shell_linkage(

@@ -10018,9 +10018,29 @@ pub(crate) fn scan_with_exit_cut_bracket_for_test(
     budget: &mut CaptureWorkBudget,
     message: &str,
 ) -> Result<ScanOutcome, String> {
+    scan_with_exit_cut_bracket_maps_for_test(
+        request,
+        view,
+        budget,
+        message,
+        b"00400000-00401000 r--p 00000000 08:01 1234 /bin/true\n".to_vec(),
+    )
+}
+
+/// [`scan_with_exit_cut_bracket_for_test`] with the first read's maps
+/// text supplied by the caller.
+#[cfg(test)]
+pub(crate) fn scan_with_exit_cut_bracket_maps_for_test(
+    request: &ScanRequest<'_>,
+    view: &ProcessView,
+    budget: &mut CaptureWorkBudget,
+    message: &str,
+    maps: Vec<u8>,
+) -> Result<ScanOutcome, String> {
     struct ExitCutBracket {
         message: String,
         maps_reads: usize,
+        maps: Vec<u8>,
     }
     impl ScanIo for ExitCutBracket {
         type Memory = File;
@@ -10035,9 +10055,7 @@ pub(crate) fn scan_with_exit_cut_bracket_for_test(
                     "process generation changed before target access",
                 ));
             }
-            Ok(Box::new(std::io::Cursor::new(
-                b"00400000-00401000 r--p 00000000 08:01 1234 /bin/true\n".to_vec(),
-            )))
+            Ok(Box::new(std::io::Cursor::new(self.maps.clone())))
         }
         fn open_mem(
             &mut self,
@@ -10061,6 +10079,7 @@ pub(crate) fn scan_with_exit_cut_bracket_for_test(
         &mut ExitCutBracket {
             message: message.into(),
             maps_reads: 0,
+            maps,
         },
     )
 }

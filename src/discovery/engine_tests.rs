@@ -126041,6 +126041,66 @@ fn exe_path_of_test_binary_child() -> String {
     path
 }
 
+/// The engine files the scan's first-read listing, not the cleared
+/// outcome: a hinted provider the closing bracket cleared stays in the
+/// record's listing (a listing from the outcome would be empty).
+#[test]
+fn the_record_lists_the_first_read_not_the_cleared_outcome() {
+    let own = std::fs::read_to_string("/proc/self/maps").unwrap();
+    let so = own
+        .lines()
+        .filter(|line| {
+            line.split_whitespace()
+                .nth(1)
+                .is_some_and(|p| p.contains('x'))
+        })
+        .filter_map(|line| line.split_whitespace().nth(5))
+        .find(|path| path.starts_with('/') && path.contains(".so"))
+        .expect("this test binary maps a shared library")
+        .to_string();
+    let lines: String = own
+        .lines()
+        .filter(|line| line.split_whitespace().nth(5) == Some(so.as_str()))
+        .map(|line| format!("{line}\n"))
+        .collect();
+    let entry = parse_maps(lines.as_bytes()).unwrap().remove(0);
+    let key = ObjectKey {
+        device: entry.device,
+        inode: entry.inode,
+    };
+    let view = ProcessView::open(ProcessViewId(9303), std::process::id()).unwrap();
+    let mut engine = Engine::empty();
+    let _ = scan_and_pin_with(
+        &view,
+        &[PathBuf::from(&so)],
+        &HookRegistry::builtin(),
+        &mut engine.budget,
+        &mut DiscoveryCounters::default(),
+        false,
+        &mut crate::timing::StageTimings::default(),
+        &mut TeardownDeferralBudget::new(),
+        None,
+        |request, view, budget| {
+            let outcome = crate::discovery::scan::scan_with_exit_cut_bracket_maps_for_test(
+                request,
+                view,
+                budget,
+                "opening retained proc member: No such file or directory (os error 2)",
+                lines.clone().into_bytes(),
+            );
+            if let Ok(outcome) = &outcome {
+                assert!(outcome.modules().is_empty(), "the bracket cleared it");
+            }
+            outcome
+        },
+        None,
+        crate::discovery::handle_table::Filing::Untracked,
+    );
+    let records = engine.budget.exit_rescans().records();
+    assert_eq!(records.len(), 1, "{records:?}");
+    assert_eq!(records[0].mapped, Some(vec![key]));
+}
+
 /// Exact live shape, nothing loaded after the first read: silent.
 #[test]
 fn exit_cut_bracket_with_first_read_listing_is_silent() {

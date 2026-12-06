@@ -1850,7 +1850,9 @@ def _extract_calls_py(path: str, content: str, swap_targets=None) -> tuple:
 _RS_LEGACY_RE = re.compile(r"(?<![\w#])(read|read_to_string|open)\s*\(")
 _RS_INCLUDE_RE = re.compile(r"include_str!\s*\(")
 _RS_ENUM_RE = re.compile(r"(?<![\w#])(?:(?:std::)?fs::)?read_dir\s*\(")
-_RS_FN_RE = re.compile(r"^\s*(?:pub(?:\([^)]*\))?\s+)?fn\s+(\w+)")
+_RS_FN_RE = re.compile(
+    r"^\s*(?:pub(?:\([^)]*\))?\s+)?fn\s+(\w+)", re.MULTILINE
+)
 _RS_KEYWORDS = frozenset({
     "mut", "ref", "true", "false", "self", "Self", "crate", "super",
 })

@@ -41,10 +41,17 @@ impl Scratch {
 
     /// Run the movecheck binary in this repository.
     fn run(&self, args: &[&str]) -> Output {
+        self.run_in(".", args)
+    }
+
+    /// Run the movecheck binary from `subdir` of this repository: git
+    /// discovery anchors at the top level, so the verdict must equal
+    /// the root run.
+    fn run_in(&self, subdir: &str, args: &[&str]) -> Output {
         let bin = env!("CARGO_BIN_EXE_movecheck");
         let output = Command::new(bin)
             .args(args)
-            .current_dir(&self.dir)
+            .current_dir(self.dir.join(subdir))
             .output()
             .unwrap();
         Output {
@@ -662,4 +669,123 @@ fn cli_refuses_unparseable_repo_file() {
     );
     assert!(out.stderr.contains("parse error"), "{}", out.stderr);
     assert!(out.stderr.contains("broken.rs"), "{}", out.stderr);
+}
+
+#[test]
+fn cli_verify_from_subdir_reports_top_level_edit() {
+    // Devin's cwd probe: a clean split under src/ plus a real token
+    // edit in top-level other.rs. From src/ the unanchored `*.rs`
+    // pathspec used to narrow to the subtree and exit MOVE-ONLY;
+    // anchored discovery must report the same violation as the root.
+    let repo = Scratch::new("verify-subdir");
+    repo.write(
+        "src/parent.rs",
+        &format!("{SPDX}fn helper() -> u32 {{\n    1\n}}\n\npub fn top() -> u32 {{\n    2\n}}\n"),
+    );
+    repo.write(
+        "other.rs",
+        &format!("{SPDX}pub fn other() -> u32 {{\n    1\n}}\n"),
+    );
+    repo.commit("base");
+    repo.write(
+        "src/parent.rs",
+        &format!("{SPDX}mod child;\n\npub fn top() -> u32 {{\n    2\n}}\n"),
+    );
+    repo.write(
+        "src/parent/child.rs",
+        &format!("{SPDX}//! split-from: src/parent.rs\nfn helper() -> u32 {{\n    1\n}}\n"),
+    );
+    repo.write(
+        "other.rs",
+        &format!("{SPDX}pub fn other() -> u32 {{\n    2\n}}\n"),
+    );
+    repo.commit("mixed");
+    let root = repo.run(&["--base", "HEAD~1", "--head", "HEAD"]);
+    assert_eq!(
+        root.code, 1,
+        "stdout:\n{}\nstderr:\n{}",
+        root.stdout, root.stderr
+    );
+    assert!(root.stdout.contains("ChangedTokens"), "{}", root.stdout);
+    assert!(root.stdout.contains("fn other"), "{}", root.stdout);
+    let sub = repo.run_in("src", &["--base", "HEAD~1", "--head", "HEAD"]);
+    assert_eq!(
+        sub.code, 1,
+        "stdout:\n{}\nstderr:\n{}",
+        sub.stdout, sub.stderr
+    );
+    assert!(
+        sub.stdout.contains("files: 3"),
+        "subdir run narrowed the file set: {}",
+        sub.stdout
+    );
+    assert!(sub.stdout.contains("ChangedTokens"), "{}", sub.stdout);
+    assert!(sub.stdout.contains("fn other"), "{}", sub.stdout);
+}
+
+#[test]
+fn cli_kind_from_subdir_sees_full_tree() {
+    // The reverse #[path] scan must see files outside the caller's
+    // subdirectory: the loader lives beside the file here, and the
+    // query runs from src/ with a cwd-relative path.
+    let repo = Scratch::new("kind-subdir");
+    repo.write(
+        "src/lib.rs",
+        &format!("{SPDX}#[path = \"mapped.rs\"]\nmod mapped;\n"),
+    );
+    repo.write(
+        "src/mapped.rs",
+        &format!("{SPDX}pub fn f() -> u32 {{\n    1\n}}\n"),
+    );
+    repo.commit("base");
+    let root = repo.run(&["kind", "src/mapped.rs"]);
+    assert_eq!(
+        root.code, 0,
+        "stdout:\n{}\nstderr:\n{}",
+        root.stdout, root.stderr
+    );
+    assert!(root.stdout.contains("path-loaded: yes"), "{}", root.stdout);
+    let sub = repo.run_in("src", &["kind", "mapped.rs"]);
+    assert_eq!(
+        sub.code, 0,
+        "stdout:\n{}\nstderr:\n{}",
+        sub.stdout, sub.stderr
+    );
+    assert!(sub.stdout.contains("path-loaded: yes"), "{}", sub.stdout);
+}
+
+#[test]
+fn cli_verify_from_subdir_stays_green_on_clean_split() {
+    // Healthy twin: a clean split verifies MOVE-ONLY identically from
+    // the root and from a subdirectory.
+    let repo = Scratch::new("verify-subdir-clean");
+    repo.write(
+        "src/parent.rs",
+        &format!("{SPDX}fn helper() -> u32 {{\n    1\n}}\n\npub fn top() -> u32 {{\n    2\n}}\n"),
+    );
+    repo.commit("base");
+    repo.write(
+        "src/parent.rs",
+        &format!("{SPDX}mod child;\n\npub fn top() -> u32 {{\n    2\n}}\n"),
+    );
+    repo.write(
+        "src/parent/child.rs",
+        &format!("{SPDX}//! split-from: src/parent.rs\nfn helper() -> u32 {{\n    1\n}}\n"),
+    );
+    repo.commit("split");
+    let root = repo.run(&["--base", "HEAD~1", "--head", "HEAD"]);
+    assert_eq!(
+        root.code, 0,
+        "stdout:\n{}\nstderr:\n{}",
+        root.stdout, root.stderr
+    );
+    assert!(root.stdout.contains("MOVE-ONLY"), "{}", root.stdout);
+    let sub = repo.run_in("src", &["--base", "HEAD~1", "--head", "HEAD"]);
+    assert_eq!(
+        sub.code, 0,
+        "stdout:\n{}\nstderr:\n{}",
+        sub.stdout, sub.stderr
+    );
+    assert!(sub.stdout.contains("MOVE-ONLY"), "{}", sub.stdout);
+    assert_eq!(sub.stdout, root.stdout, "subdir output differs");
 }

@@ -8,9 +8,13 @@
 # sites the probe refuses with a typed reason (`:<reason>`). The
 # checked-in `callers.tsv` must equal this output byte for byte
 # (`records::tests::caller_inventory_is_exact`, in the default
-# suite). Regenerate with
-# `src/records/callers.sh --exclusions-out src/records/method_exclusions.tsv > src/records/callers.tsv`
-# and review both diffs: a new caller joins the switch list, a lost
+# suite). Regenerate on this host with the whole command wrapped:
+# `muse/bin/p11-lock bash src/records/callers.sh --exclusions-out
+# src/records/method_exclusions.tsv > src/records/callers.tsv`
+# (the wrapper holds one local slot for the nested checks and
+# keeps the facts environment). In CI, where no lock exists, run
+# `src/records/callers.sh` directly with the same arguments.
+# Review both diffs: a new caller joins the switch list, a lost
 # one is a bug. The list is the wave 4B switch list.
 #
 # Method: `callers_probe.py` renames every mirrored item to a unique
@@ -26,8 +30,10 @@
 # cross-check (run A suppresses them) and ship as the typed
 # exclusion list instead.
 #
-# Cargo runs through the build-queue lock when $P11_LOCK names it
-# (local lanes); without it the probe shells out directly (CI).
+# Do not export $P11_LOCK for the inventory: prefixing the nested
+# cargo commands would route the facts dump remotely and drop
+# P11_FACTS_*. The host route is the whole-script wrapper above;
+# without it the probe shells out directly (CI).
 set -euo pipefail
 export LC_ALL=C
 

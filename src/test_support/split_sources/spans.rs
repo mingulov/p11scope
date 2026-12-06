@@ -5,11 +5,16 @@
 
 use syn::spanned::Spanned as _;
 
-/// Matches of `parsed` in one file's text: `(line, from, upto)` per
-/// hit. The AST is parsed fresh per call (`syn::File` is not `Sync`, so
-/// ASTs are deliberately never cached; file bytes are). An unparseable
-/// file panics naming the file and the `syn` error.
-fn item_matches_in(rel: &str, text: &str, parsed: &ItemPath) -> Vec<(usize, usize, usize)> {
+/// Matches of `parsed` in one file's text: `(line, from, upto,
+/// inner_from, inner_upto)` per hit. The AST is parsed fresh per call
+/// (`syn::File` is not `Sync`, so ASTs are deliberately never cached;
+/// file bytes are). An unparseable file panics naming the file and the
+/// `syn` error.
+fn item_matches_in(
+    rel: &str,
+    text: &str,
+    parsed: &ItemPath,
+) -> Vec<(usize, usize, usize, usize, usize)> {
     let ast = syn::parse_file(text)
         .unwrap_or_else(|error| panic!("split_sources: cannot parse {rel}: {error}"));
     let starts = line_starts(text);
@@ -18,38 +23,74 @@ fn item_matches_in(rel: &str, text: &str, parsed: &ItemPath) -> Vec<(usize, usiz
 
 /// The single match of `parsed` across explicitly loaded files: each
 /// `(file, text)` pair contributes its hits, and the winner's file and
-/// byte range are returned. Zero or several matches panic naming path,
-/// item and match locations. Shared by the cached `item_body` and the
-/// explicit-root test core.
+/// byte range are returned. Zero or several matches panic with a typed
+/// item-lookup error naming path, item and match locations. Shared by
+/// the cached `item_body` and the explicit-root test core.
 pub(super) fn one_item_span(
     files: &[(&str, &str)],
     path: &str,
     item: &str,
     parsed: &ItemPath,
+) -> (String, usize, usize, usize) {
+    let (file, line, from, upto, _, _) = one_item_match(files, path, item, parsed);
+    (file, line, from, upto)
+}
+
+/// The single match's inner byte range (block statements, fields,
+/// members, or initializer): the positional-guard search domain.
+/// Same unique-or-typed-error rule as `one_item_span`.
+pub(super) fn one_item_inner_span(
+    files: &[(&str, &str)],
+    path: &str,
+    item: &str,
+    parsed: &ItemPath,
 ) -> (String, usize, usize) {
-    let mut hits: Vec<(String, usize, usize, usize)> = Vec::new();
+    let (file, _, _, _, inner_from, inner_upto) = one_item_match(files, path, item, parsed);
+    (file, inner_from, inner_upto)
+}
+
+/// One matched item across explicitly loaded files: `(file, line,
+/// from, upto, inner_from, inner_upto)`. Zero or several matches
+/// panic with the typed `ItemLookupError`.
+fn one_item_match(
+    files: &[(&str, &str)],
+    path: &str,
+    item: &str,
+    parsed: &ItemPath,
+) -> (String, usize, usize, usize, usize, usize) {
+    let mut hits: Vec<(String, usize, usize, usize, usize, usize)> = Vec::new();
     for (file, text) in files {
-        for (line, from, upto) in item_matches_in(file, text, parsed) {
-            hits.push(((*file).to_string(), line, from, upto));
+        for (line, from, upto, inner_from, inner_upto) in item_matches_in(file, text, parsed) {
+            hits.push((
+                (*file).to_string(),
+                line,
+                from,
+                upto,
+                inner_from,
+                inner_upto,
+            ));
         }
     }
     if hits.len() != 1 {
         let locations: Vec<String> = hits
             .iter()
-            .map(|(file, line, _, _)| format!("{file}:{line}"))
+            .map(|(file, line, _, _, _, _)| format!("{file}:{line}"))
             .collect();
-        panic!(
-            "split_sources: item_body({path:?}, {item:?}) matched {} times ({}), want exactly once",
-            hits.len(),
-            if locations.is_empty() {
-                "none".to_string()
-            } else {
-                locations.join(", ")
+        let error = if hits.is_empty() {
+            ItemLookupError::NotFound {
+                path: path.to_string(),
+                item: item.to_string(),
             }
-        );
+        } else {
+            ItemLookupError::Ambiguous {
+                path: path.to_string(),
+                item: item.to_string(),
+                locations,
+            }
+        };
+        panic!("split_sources: item lookup invalid: {error}");
     }
-    let (file, _, from, upto) = hits.into_iter().next().expect("checked above");
-    (file, from, upto)
+    hits.into_iter().next().expect("checked above")
 }
 
 /// Byte offsets at which each line starts (line 1 starts at 0).
@@ -298,15 +339,78 @@ fn free_item_spans(
     Some((attrs.iter().map(|attr| attr.span()).collect(), span))
 }
 
-/// Collect `(file, start_line, from_byte, upto_byte)` for every match of
-/// `path` in `rel`'s AST. `text`/`starts` must belong to the same file.
+/// Inner byte range of one free item: block statements, fields,
+/// variants, members, contents, or the initializer/type expression.
+/// Delimiter-less shapes (unit structs, file-backed modules,
+/// bodiless declarations) have an empty inner range at the span end.
+fn free_inner_range(rel: &str, text: &str, starts: &[usize], item: &syn::Item) -> (usize, usize) {
+    match item {
+        syn::Item::Fn(item) => brace_inner(rel, text, starts, item.block.brace_token.span.join()),
+        syn::Item::Struct(item) => match &item.fields {
+            syn::Fields::Named(fields) => {
+                brace_inner(rel, text, starts, fields.brace_token.span.join())
+            }
+            syn::Fields::Unnamed(fields) => {
+                brace_inner(rel, text, starts, fields.paren_token.span.join())
+            }
+            syn::Fields::Unit => empty_at_end(rel, text, starts, item.span()),
+        },
+        syn::Item::Enum(item) => brace_inner(rel, text, starts, item.brace_token.span.join()),
+        syn::Item::Union(item) => {
+            brace_inner(rel, text, starts, item.fields.brace_token.span.join())
+        }
+        syn::Item::Trait(item) => brace_inner(rel, text, starts, item.brace_token.span.join()),
+        syn::Item::Impl(item) => brace_inner(rel, text, starts, item.brace_token.span.join()),
+        syn::Item::Mod(item) => match &item.content {
+            Some((braces, _)) => brace_inner(rel, text, starts, braces.span.join()),
+            None => empty_at_end(rel, text, starts, item.span()),
+        },
+        syn::Item::Const(item) => span_bytes(rel, text, starts, item.expr.span()),
+        syn::Item::Static(item) => span_bytes(rel, text, starts, item.expr.span()),
+        syn::Item::Type(item) => span_bytes(rel, text, starts, item.ty.span()),
+        _ => empty_at_end(rel, text, starts, item.span()),
+    }
+}
+
+/// Content between a delimiter pair's bytes: `{`/`}` and `(`/`)` are
+/// ASCII, so the inner range is the joined span shrunk by one byte at
+/// each end.
+fn brace_inner(rel: &str, text: &str, starts: &[usize], span: proc_macro2::Span) -> (usize, usize) {
+    let (from, upto) = span_bytes(rel, text, starts, span);
+    (from + 1, upto.saturating_sub(1).max(from + 1))
+}
+
+/// Empty inner range at an item span's end (shapes with no inner text).
+fn empty_at_end(
+    rel: &str,
+    text: &str,
+    starts: &[usize],
+    span: proc_macro2::Span,
+) -> (usize, usize) {
+    let (_, upto) = span_bytes(rel, text, starts, span);
+    (upto, upto)
+}
+
+/// Inner byte range of one impl method: its block statements.
+fn method_inner_range(
+    rel: &str,
+    text: &str,
+    starts: &[usize],
+    func: &syn::ImplItemFn,
+) -> (usize, usize) {
+    brace_inner(rel, text, starts, func.block.brace_token.span.join())
+}
+
+/// Collect `(start_line, from_byte, upto_byte, inner_from,
+/// inner_upto)` for every match of `path` in `rel`'s AST.
+/// `text`/`starts` must belong to the same file.
 fn matches_in_file(
     rel: &str,
     ast: &syn::File,
     text: &str,
     starts: &[usize],
     path: &ItemPath,
-) -> Vec<(usize, usize, usize)> {
+) -> Vec<(usize, usize, usize, usize, usize)> {
     let mut out = Vec::new();
     match path {
         ItemPath::Free { kind, name } => {
@@ -319,7 +423,8 @@ fn matches_in_file(
                         upto = upto.max(attr_upto);
                     }
                     let line = span.start().line;
-                    out.push((line, from, upto));
+                    let (inner_from, inner_upto) = free_inner_range(rel, text, starts, item);
+                    out.push((line, from, upto, inner_from, inner_upto));
                 }
             }
         }
@@ -332,7 +437,15 @@ fn matches_in_file(
                     continue;
                 }
                 let (from, upto) = joined_range(rel, text, starts, &block.attrs, block.span());
-                out.push((block.span().start().line, from, upto));
+                let (inner_from, inner_upto) =
+                    brace_inner(rel, text, starts, block.brace_token.span.join());
+                out.push((
+                    block.span().start().line,
+                    from,
+                    upto,
+                    inner_from,
+                    inner_upto,
+                ));
             }
         }
         ItemPath::Method { ty, method } => {
@@ -351,9 +464,198 @@ fn matches_in_file(
                         continue;
                     }
                     let (from, upto) = joined_range(rel, text, starts, &func.attrs, func.span());
-                    out.push((func.span().start().line, from, upto));
+                    let (inner_from, inner_upto) = method_inner_range(rel, text, starts, func);
+                    out.push((func.span().start().line, from, upto, inner_from, inner_upto));
                 }
             }
+        }
+    }
+    out
+}
+
+/// Match key for locating a parsed path in an enumeration: bare
+/// name, kind token (empty when the path leaves the kind open), and
+/// optional type. Shared by the cached and explicit-root index.
+pub(super) fn match_key(parsed: &ItemPath) -> (String, String, Option<String>) {
+    match parsed {
+        ItemPath::Free { kind, name } => (name.clone(), kind.clone().unwrap_or_default(), None),
+        ItemPath::Impl { ty } => (ty.clone(), "impl".to_string(), Some(ty.clone())),
+        ItemPath::Method { ty, method } => (method.clone(), "fn".to_string(), Some(ty.clone())),
+    }
+}
+
+/// One enumerated item before it is attributed to a file: bare
+/// name, kind token, optional type (impl blocks and methods), the
+/// span's start line, and the full/inner byte ranges.
+pub(super) struct RawItem {
+    pub(super) name: String,
+    pub(super) kind: &'static str,
+    pub(super) ty: Option<String>,
+    pub(super) line: usize,
+    pub(super) inner_from: usize,
+    pub(super) inner_upto: usize,
+}
+
+/// True when `ident` can be addressed by an item path: plain Rust
+/// identifiers only (raw identifiers never match, fail closed).
+fn is_addressable(ident: &syn::Ident) -> bool {
+    let text = ident.to_string();
+    is_rust_ident(&text)
+}
+
+/// Every matchable top-level item of one file's text, in file order:
+/// free items (impl blocks included), then each impl block's methods
+/// directly after their block. File-backed `mod x;` declarations are
+/// structural (no matchable content) and skipped; inline modules are
+/// enumerated (their span covers their contents). Uses, `extern
+/// crate`, macros, foreign items, associated consts/types, raw
+/// identifiers and unresolvable self types never enumerate (fail
+/// closed, exactly the shapes `one_item_span` never matches).
+pub(super) fn items_in_file(rel: &str, text: &str) -> Vec<RawItem> {
+    let ast = syn::parse_file(text)
+        .unwrap_or_else(|error| panic!("split_sources: cannot parse {rel}: {error}"));
+    let starts = line_starts(text);
+    let mut out = Vec::new();
+    for item in &ast.items {
+        match item {
+            syn::Item::Fn(func) if is_addressable(&func.sig.ident) => {
+                let (inner_from, inner_upto) = free_inner_range(rel, text, &starts, item);
+                out.push(RawItem {
+                    name: func.sig.ident.to_string(),
+                    kind: "fn",
+                    ty: None,
+                    line: item.span().start().line,
+                    inner_from,
+                    inner_upto,
+                });
+            }
+            syn::Item::Struct(st) if is_addressable(&st.ident) => {
+                let (inner_from, inner_upto) = free_inner_range(rel, text, &starts, item);
+                out.push(RawItem {
+                    name: st.ident.to_string(),
+                    kind: "struct",
+                    ty: None,
+                    line: item.span().start().line,
+                    inner_from,
+                    inner_upto,
+                });
+            }
+            syn::Item::Enum(en) if is_addressable(&en.ident) => {
+                let (inner_from, inner_upto) = free_inner_range(rel, text, &starts, item);
+                out.push(RawItem {
+                    name: en.ident.to_string(),
+                    kind: "enum",
+                    ty: None,
+                    line: item.span().start().line,
+                    inner_from,
+                    inner_upto,
+                });
+            }
+            syn::Item::Union(un) if is_addressable(&un.ident) => {
+                let (inner_from, inner_upto) = free_inner_range(rel, text, &starts, item);
+                out.push(RawItem {
+                    name: un.ident.to_string(),
+                    kind: "union",
+                    ty: None,
+                    line: item.span().start().line,
+                    inner_from,
+                    inner_upto,
+                });
+            }
+            syn::Item::Trait(tr) if is_addressable(&tr.ident) => {
+                let (inner_from, inner_upto) = free_inner_range(rel, text, &starts, item);
+                out.push(RawItem {
+                    name: tr.ident.to_string(),
+                    kind: "trait",
+                    ty: None,
+                    line: item.span().start().line,
+                    inner_from,
+                    inner_upto,
+                });
+            }
+            syn::Item::Const(co) if is_addressable(&co.ident) => {
+                let (inner_from, inner_upto) = free_inner_range(rel, text, &starts, item);
+                out.push(RawItem {
+                    name: co.ident.to_string(),
+                    kind: "const",
+                    ty: None,
+                    line: item.span().start().line,
+                    inner_from,
+                    inner_upto,
+                });
+            }
+            syn::Item::Static(sta) if is_addressable(&sta.ident) => {
+                let (inner_from, inner_upto) = free_inner_range(rel, text, &starts, item);
+                out.push(RawItem {
+                    name: sta.ident.to_string(),
+                    kind: "static",
+                    ty: None,
+                    line: item.span().start().line,
+                    inner_from,
+                    inner_upto,
+                });
+            }
+            syn::Item::Type(ty) if is_addressable(&ty.ident) => {
+                let (inner_from, inner_upto) = free_inner_range(rel, text, &starts, item);
+                out.push(RawItem {
+                    name: ty.ident.to_string(),
+                    kind: "type",
+                    ty: None,
+                    line: item.span().start().line,
+                    inner_from,
+                    inner_upto,
+                });
+            }
+            syn::Item::Mod(mo) if is_addressable(&mo.ident) => {
+                if mo.content.is_none() {
+                    continue;
+                }
+                let (inner_from, inner_upto) = free_inner_range(rel, text, &starts, item);
+                out.push(RawItem {
+                    name: mo.ident.to_string(),
+                    kind: "mod",
+                    ty: None,
+                    line: item.span().start().line,
+                    inner_from,
+                    inner_upto,
+                });
+            }
+            syn::Item::Impl(block) => {
+                let Some(ty) = self_ty_base(&block.self_ty) else {
+                    continue;
+                };
+                if !is_rust_ident(&ty) {
+                    continue;
+                }
+                let (inner_from, inner_upto) =
+                    brace_inner(rel, text, &starts, block.brace_token.span.join());
+                out.push(RawItem {
+                    name: ty.clone(),
+                    kind: "impl",
+                    ty: Some(ty.clone()),
+                    line: block.span().start().line,
+                    inner_from,
+                    inner_upto,
+                });
+                for member in &block.items {
+                    let syn::ImplItem::Fn(func) = member else {
+                        continue;
+                    };
+                    if !is_addressable(&func.sig.ident) {
+                        continue;
+                    }
+                    let (inner_from, inner_upto) = method_inner_range(rel, text, &starts, func);
+                    out.push(RawItem {
+                        name: func.sig.ident.to_string(),
+                        kind: "fn",
+                        ty: Some(ty.clone()),
+                        line: func.span().start().line,
+                        inner_from,
+                        inner_upto,
+                    });
+                }
+            }
+            _ => {}
         }
     }
     out
@@ -588,11 +890,7 @@ mod tests {
     #[test]
     fn item_inner_struct_gives_fields() {
         let dir = tempfile::tempdir().expect("fake root");
-        write(
-            &dir,
-            "src/foo.rs",
-            "struct Target {\n    kept: u8,\n}\n",
-        );
+        write(&dir, "src/foo.rs", "struct Target {\n    kept: u8,\n}\n");
         assert_eq!(
             item_inner_at(dir.path(), "src/foo.rs", "struct Target"),
             "\n    kept: u8,\n"
@@ -603,10 +901,7 @@ mod tests {
     fn item_inner_const_gives_initializer() {
         let dir = tempfile::tempdir().expect("fake root");
         write(&dir, "src/foo.rs", "const LIMIT: u8 = 7;\n");
-        assert_eq!(
-            item_inner_at(dir.path(), "src/foo.rs", "const LIMIT"),
-            "7"
-        );
+        assert_eq!(item_inner_at(dir.path(), "src/foo.rs", "const LIMIT"), "7");
     }
 
     #[test]
@@ -676,13 +971,21 @@ mod tests {
     #[test]
     fn item_index_follows_declaration_order() {
         let dir = tempfile::tempdir().expect("fake root");
-        write(&dir, "src/foo.rs", "mod b_part;\nmod a_part;\nfn root() {}\n");
+        write(
+            &dir,
+            "src/foo.rs",
+            "mod b_part;\nmod a_part;\nfn root() {}\n",
+        );
         write(
             &dir,
             "src/foo/b_part.rs",
             &child("src/foo.rs", "fn bee() {}\n"),
         );
-        write(&dir, "src/foo/a_part.rs", &child("src/foo.rs", "fn aye() {}\n"));
+        write(
+            &dir,
+            "src/foo/a_part.rs",
+            &child("src/foo.rs", "fn aye() {}\n"),
+        );
         assert_eq!(item_index_at(dir.path(), "src/foo.rs", "root"), 0);
         assert_eq!(item_index_at(dir.path(), "src/foo.rs", "bee"), 1);
         assert_eq!(item_index_at(dir.path(), "src/foo.rs", "aye"), 2);
@@ -711,7 +1014,11 @@ mod tests {
             "src/foo/b_part.rs",
             &child("src/foo.rs", "fn bee() {\n    1\n}\n"),
         );
-        write(&dir, "src/foo/a_part.rs", &child("src/foo.rs", "fn aye() {}\n"));
+        write(
+            &dir,
+            "src/foo/a_part.rs",
+            &child("src/foo.rs", "fn aye() {}\n"),
+        );
         let items = items_in_at(dir.path(), "src/foo.rs");
         let names: Vec<&str> = items.iter().map(|item| item.name.as_str()).collect();
         assert_eq!(names, vec!["root", "bee", "aye"]);
@@ -754,10 +1061,7 @@ mod tests {
         write(
             &dir,
             "src/foo/tests.rs",
-            &child(
-                "src/foo.rs",
-                "mod helper;\n#[test]\nfn gated() {}\n",
-            ),
+            &child("src/foo.rs", "mod helper;\n#[test]\nfn gated() {}\n"),
         );
         write(
             &dir,

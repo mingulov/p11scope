@@ -325,27 +325,82 @@ pub(crate) struct Item {
 /// Like `item_body` but without attributes, signature or outer
 /// delimiters: the search domain for positional guards. Zero or
 /// several matches panic with a typed item-lookup error.
-pub(crate) fn item_inner(_path: &str, _item: &str) -> &'static str {
-    unimplemented!("split_sources: item_inner is not implemented yet")
+pub(crate) fn item_inner(path: &str, item: &str) -> &'static str {
+    let parsed = spans::parse_item_path(item);
+    let files = files_for(path);
+    let loaded: Vec<(&str, &str)> = files
+        .iter()
+        .map(|file| (file.as_str(), file_text(file)))
+        .collect();
+    let (file, from, upto) = spans::one_item_inner_span(&loaded, path, item, &parsed);
+    &file_text(&file)[from..upto]
 }
 
 /// Declaration-order index of one item among `items_in(path)`.
 /// Unique-or-typed-error like `item_inner`.
-pub(crate) fn item_index(_path: &str, _item: &str) -> usize {
-    unimplemented!("split_sources: item_index is not implemented yet")
+pub(crate) fn item_index(path: &str, item: &str) -> usize {
+    let parsed = spans::parse_item_path(item);
+    let files = files_for(path);
+    let loaded: Vec<(&str, &str)> = files
+        .iter()
+        .map(|file| (file.as_str(), file_text(file)))
+        .collect();
+    let (file, line, _, _) = spans::one_item_span(&loaded, path, item, &parsed);
+    let wanted = spans::match_key(&parsed);
+    items_in(path)
+        .iter()
+        .position(|found| {
+            found.file == file
+                && found.line == line
+                && found.name == wanted.0
+                && (wanted.1.is_empty() || found.kind == wanted.1)
+                && found.ty == wanted.2
+        })
+        .expect("split_sources: unique match enumerates")
 }
 
 /// Every matchable item of `path` in declaration order (root first,
 /// depth-first through the header chain).
-pub(crate) fn items_in(_path: &str) -> Vec<Item> {
-    unimplemented!("split_sources: items_in is not implemented yet")
+pub(crate) fn items_in(path: &str) -> Vec<Item> {
+    let files = declaration_order_files_at(&source_root(), path)
+        .unwrap_or_else(|error| panic!("split_sources: child graph invalid: {error}"));
+    let mut out = Vec::new();
+    for file in &files {
+        let text = file_text(file);
+        for raw in spans::items_in_file(file, text) {
+            out.push(Item {
+                name: raw.name,
+                kind: raw.kind.to_string(),
+                ty: raw.ty,
+                file: file.clone(),
+                line: raw.line,
+                body: text[raw.inner_from..raw.inner_upto].to_string(),
+            });
+        }
+    }
+    out
 }
 
 /// Every matchable item of the production view of `path`: test-gated
 /// children and their descendants contribute nothing; each kept file
-/// contributes the items of its production-stripped text.
-pub(crate) fn production_items_in(_path: &str) -> Vec<Item> {
-    unimplemented!("split_sources: production_items_in is not implemented yet")
+/// contributes the items of its production-stripped text. Lines
+/// address the stripped chunk text (chunk-relative, like
+/// `Chunk::lines`), not physical file lines.
+pub(crate) fn production_items_in(path: &str) -> Vec<Item> {
+    let mut out = Vec::new();
+    for chunk in production_chunks(path) {
+        for raw in spans::items_in_file(&chunk.file, &chunk.text) {
+            out.push(Item {
+                name: raw.name,
+                kind: raw.kind.to_string(),
+                ty: raw.ty,
+                file: chunk.file.clone(),
+                line: raw.line,
+                body: chunk.text[raw.inner_from..raw.inner_upto].to_string(),
+            });
+        }
+    }
+    out
 }
 
 /// Join chunk texts with the same rule as `read` (a newline between
@@ -418,9 +473,56 @@ pub(crate) fn read_chunks_at(
     Ok(chunks)
 }
 
+/// Files of `files` excluded from production: a file is excluded
+/// when any link of its header chain is declared `#[cfg(test)]` by
+/// its direct parent (whole test subtrees, not just direct test
+/// children). `load_modmap` resolves one parent's child map; the
+/// caller chooses the cached or the freshly parsed loader, but the
+/// exclusion walk itself is shared by every production reader.
+/// Children missing from a validated graph panic typed (resolver
+/// drift only; validation fails first on undeclared children).
+fn production_excluded(
+    path: &str,
+    files: &[String],
+    parent_of: &HashMap<String, String>,
+    load_modmap: &mut dyn FnMut(&str) -> HashMap<String, bool>,
+) -> HashSet<String> {
+    debug_assert_eq!(files.first().map(String::as_str), Some(path));
+    let mut modmaps: HashMap<String, HashMap<String, bool>> = HashMap::new();
+    let mut excluded = HashSet::new();
+    for file in files.iter().skip(1) {
+        let mut cursor = file.as_str();
+        while cursor != path {
+            let parent = parent_of
+                .get(cursor)
+                .expect("split_sources: broken split-from chain");
+            let declared = modmaps
+                .entry(parent.clone())
+                .or_insert_with(|| load_modmap(parent));
+            match declared.get(cursor) {
+                Some(true) => {
+                    excluded.insert(file.clone());
+                    break;
+                }
+                Some(false) => {}
+                None => panic!(
+                    "split_sources: child graph invalid: {}",
+                    ChildGraphError::UndeclaredHeaderChild {
+                        parent: parent.clone(),
+                        child: cursor.to_string(),
+                    }
+                ),
+            }
+            cursor = parent;
+        }
+    }
+    excluded
+}
+
 /// Production-stripped chunks of `path` under an explicit `root`,
-/// in declaration order. Test-gated children are excluded (not
-/// stripped): they are not production code, mirroring `production`.
+/// in declaration order. Test-gated children and all their
+/// descendants are excluded (not stripped): they are not production
+/// code, mirroring `production`.
 pub(crate) fn production_chunks_at(
     root: &std::path::Path,
     path: &str,
@@ -434,15 +536,15 @@ pub(crate) fn production_chunks_at(
             .map_err(|_| ChildGraphError::MissingFile { file: file.clone() })?;
         texts.insert(file.clone(), text);
     }
+    let excluded = production_excluded(path, &files, &parent_of, &mut |parent| {
+        let ast = syn::parse_file(&texts[parent])
+            .unwrap_or_else(|error| panic!("split_sources: cannot parse {parent}: {error}"));
+        modmap::child_map_from_ast(parent, &ast)
+    });
     let mut chunks = Vec::new();
     for file in &files {
-        if file != path {
-            let parent = parent_of.get(file).expect("validated graph");
-            let ast = syn::parse_file(&texts[parent])
-                .unwrap_or_else(|error| panic!("split_sources: cannot parse {parent}: {error}"));
-            if modmap::child_map_from_ast(parent, &ast).get(file) == Some(&true) {
-                continue;
-            }
+        if excluded.contains(file) {
+            continue;
         }
         chunks.push(Chunk {
             file: file.clone(),
@@ -493,7 +595,7 @@ pub(crate) fn item_body(path: &str, item: &str) -> &'static str {
         .iter()
         .map(|file| (file.as_str(), file_text(file)))
         .collect();
-    let (file, from, upto) = spans::one_item_span(&loaded, path, item, &parsed);
+    let (file, _, from, upto) = spans::one_item_span(&loaded, path, item, &parsed);
     &file_text(&file)[from..upto]
 }
 
@@ -655,39 +757,14 @@ pub(crate) fn production(path: &str) -> &'static str {
             return text;
         }
     }
-    validate_child_graph(path).unwrap_or_else(|error| match error {
-        ChildGraphError::UndeclaredHeaderChild { parent, child } => panic!(
-            "split_sources: {path}: header child {child} has no module declaration in {parent}"
-        ),
-        other => panic!("split_sources: child graph invalid: {other}"),
-    });
+    validate_child_graph(path)
+        .unwrap_or_else(|error| panic!("split_sources: child graph invalid: {error}"));
     let (files, parent_of) =
         scan::descendants_of(path, &scan::scan_cached(scan::scan_dir_of(path)));
-    let mut modmaps: HashMap<String, HashMap<String, bool>> = HashMap::new();
+    let excluded = production_excluded(path, &files, &parent_of, &mut modmap::child_mod_map);
     let mut texts = vec![production_of_one(path, file_text(path))];
     for file in files.iter().skip(1) {
-        let mut excluded = false;
-        let mut cursor = file.as_str();
-        while cursor != path {
-            let parent = parent_of
-                .get(cursor)
-                .expect("split_sources: broken split-from chain");
-            let declared = modmaps
-                .entry(parent.clone())
-                .or_insert_with(|| modmap::child_mod_map(parent));
-            match declared.get(cursor) {
-                Some(true) => {
-                    excluded = true;
-                    break;
-                }
-                Some(false) => {}
-                None => panic!(
-                    "split_sources: {path}: header child {cursor} has no module declaration in {parent}"
-                ),
-            }
-            cursor = parent;
-        }
-        if !excluded {
+        if !excluded.contains(file) {
             texts.push(production_of_one(file, file_text(file)));
         }
     }
@@ -710,7 +787,6 @@ mod testkit {
     //! `scan_dir_at`, `one_item_span`, `child_map_from_ast`,
     //! `production_of_one`) with the cached public wrappers.
     use super::{join_texts, modmap, production_of_one, scan, spans};
-    use std::collections::HashMap;
 
     pub(super) fn read_file_at(root: &std::path::Path, rel: &str) -> String {
         std::fs::read_to_string(root.join(rel))
@@ -718,44 +794,26 @@ mod testkit {
     }
 
     pub(super) fn read_at(root: &std::path::Path, path: &str) -> String {
-        let (files, _) =
-            scan::descendants_of(path, &scan::scan_dir_at(root, scan::scan_dir_of(path)));
+        let files = super::validate_child_graph_at(root, path)
+            .unwrap_or_else(|error| panic!("split_sources: child graph invalid: {error}"));
         let texts: Vec<String> = files.iter().map(|file| read_file_at(root, file)).collect();
         join_texts(&texts)
     }
 
     pub(super) fn production_at(root: &std::path::Path, path: &str) -> String {
-        let (files, parent_of) =
-            scan::descendants_of(path, &scan::scan_dir_at(root, scan::scan_dir_of(path)));
-        let mut modmaps: HashMap<String, HashMap<String, bool>> = HashMap::new();
+        let files = super::validate_child_graph_at(root, path)
+            .unwrap_or_else(|error| panic!("split_sources: child graph invalid: {error}"));
+        let pairs = scan::scan_dir_at(root, scan::scan_dir_of(path));
+        let (_paths, parent_of) = scan::descendants_of(path, &pairs);
+        let excluded = super::production_excluded(path, &files, &parent_of, &mut |parent| {
+            let text = read_file_at(root, parent);
+            let ast = syn::parse_file(&text)
+                .unwrap_or_else(|error| panic!("split_sources: cannot parse {parent}: {error}"));
+            modmap::child_map_from_ast(parent, &ast)
+        });
         let mut texts = vec![production_of_one(path, &read_file_at(root, path))];
         for file in files.iter().skip(1) {
-            let mut excluded = false;
-            let mut cursor = file.as_str();
-            while cursor != path {
-                let parent = parent_of
-                    .get(cursor)
-                    .expect("split_sources: broken split-from chain");
-                let declared = modmaps.entry(parent.clone()).or_insert_with(|| {
-                    let text = read_file_at(root, parent);
-                    let ast = syn::parse_file(&text).unwrap_or_else(|error| {
-                        panic!("split_sources: cannot parse {parent}: {error}")
-                    });
-                    modmap::child_map_from_ast(parent, &ast)
-                });
-                match declared.get(cursor) {
-                    Some(true) => {
-                        excluded = true;
-                        break;
-                    }
-                    Some(false) => {}
-                    None => panic!(
-                        "split_sources: {path}: header child {cursor} has no module declaration in {parent}"
-                    ),
-                }
-                cursor = parent;
-            }
-            if !excluded {
+            if !excluded.contains(file) {
                 texts.push(production_of_one(file, &read_file_at(root, file)));
             }
         }
@@ -764,8 +822,8 @@ mod testkit {
 
     pub(super) fn item_body_at(root: &std::path::Path, path: &str, item: &str) -> String {
         let parsed = spans::parse_item_path(item);
-        let (files, _) =
-            scan::descendants_of(path, &scan::scan_dir_at(root, scan::scan_dir_of(path)));
+        let files = super::validate_child_graph_at(root, path)
+            .unwrap_or_else(|error| panic!("split_sources: child graph invalid: {error}"));
         let loaded: Vec<(String, String)> = files
             .iter()
             .map(|file| (file.clone(), read_file_at(root, file)))
@@ -774,7 +832,7 @@ mod testkit {
             .iter()
             .map(|pair| (pair.0.as_str(), pair.1.as_str()))
             .collect();
-        let (file, from, upto) = spans::one_item_span(&borrowed, path, item, &parsed);
+        let (file, _, from, upto) = spans::one_item_span(&borrowed, path, item, &parsed);
         loaded
             .iter()
             .find(|pair| pair.0 == file)
@@ -783,34 +841,90 @@ mod testkit {
             .to_string()
     }
 
-    pub(super) fn item_inner_at(
-        _root: &std::path::Path,
-        _path: &str,
-        _item: &str,
-    ) -> String {
-        unimplemented!("split_sources: item_inner_at is not implemented yet")
+    pub(super) fn item_inner_at(root: &std::path::Path, path: &str, item: &str) -> String {
+        let parsed = spans::parse_item_path(item);
+        let files = super::validate_child_graph_at(root, path)
+            .unwrap_or_else(|error| panic!("split_sources: child graph invalid: {error}"));
+        let loaded: Vec<(String, String)> = files
+            .iter()
+            .map(|file| (file.clone(), read_file_at(root, file)))
+            .collect();
+        let borrowed: Vec<(&str, &str)> = loaded
+            .iter()
+            .map(|pair| (pair.0.as_str(), pair.1.as_str()))
+            .collect();
+        let (file, from, upto) = spans::one_item_inner_span(&borrowed, path, item, &parsed);
+        loaded
+            .iter()
+            .find(|pair| pair.0 == file)
+            .expect("winner loaded")
+            .1[from..upto]
+            .to_string()
     }
 
-    pub(super) fn item_index_at(
-        _root: &std::path::Path,
-        _path: &str,
-        _item: &str,
-    ) -> usize {
-        unimplemented!("split_sources: item_index_at is not implemented yet")
+    pub(super) fn item_index_at(root: &std::path::Path, path: &str, item: &str) -> usize {
+        let parsed = spans::parse_item_path(item);
+        let files = super::validate_child_graph_at(root, path)
+            .unwrap_or_else(|error| panic!("split_sources: child graph invalid: {error}"));
+        let loaded: Vec<(String, String)> = files
+            .iter()
+            .map(|file| (file.clone(), read_file_at(root, file)))
+            .collect();
+        let borrowed: Vec<(&str, &str)> = loaded
+            .iter()
+            .map(|pair| (pair.0.as_str(), pair.1.as_str()))
+            .collect();
+        let (file, line, _, _) = spans::one_item_span(&borrowed, path, item, &parsed);
+        let wanted = spans::match_key(&parsed);
+        items_in_at(root, path)
+            .iter()
+            .position(|found| {
+                found.file == file
+                    && found.line == line
+                    && found.name == wanted.0
+                    && (wanted.1.is_empty() || found.kind == wanted.1)
+                    && found.ty == wanted.2
+            })
+            .expect("split_sources: unique match enumerates")
     }
 
-    pub(super) fn items_in_at(
-        _root: &std::path::Path,
-        _path: &str,
-    ) -> Vec<super::Item> {
-        unimplemented!("split_sources: items_in_at is not implemented yet")
+    pub(super) fn items_in_at(root: &std::path::Path, path: &str) -> Vec<super::Item> {
+        let files = super::declaration_order_files_at(root, path)
+            .unwrap_or_else(|error| panic!("split_sources: child graph invalid: {error}"));
+        let mut out = Vec::new();
+        for file in &files {
+            let text = read_file_at(root, file);
+            for raw in spans::items_in_file(file, &text) {
+                out.push(super::Item {
+                    name: raw.name,
+                    kind: raw.kind.to_string(),
+                    ty: raw.ty,
+                    file: file.clone(),
+                    line: raw.line,
+                    body: text[raw.inner_from..raw.inner_upto].to_string(),
+                });
+            }
+        }
+        out
     }
 
-    pub(super) fn production_items_in_at(
-        _root: &std::path::Path,
-        _path: &str,
-    ) -> Vec<super::Item> {
-        unimplemented!("split_sources: production_items_in_at is not implemented yet")
+    pub(super) fn production_items_in_at(root: &std::path::Path, path: &str) -> Vec<super::Item> {
+        let chunks = super::production_chunks_at(root, path)
+            .unwrap_or_else(|error| panic!("split_sources: child graph invalid: {error}"));
+        let mut out = Vec::new();
+        for chunk in &chunks {
+            for raw in spans::items_in_file(&chunk.file, &chunk.text) {
+                out.push(super::Item {
+                    name: raw.name,
+                    kind: raw.kind.to_string(),
+                    ty: raw.ty,
+                    file: chunk.file.clone(),
+                    line: raw.line,
+                    body: chunk.text[raw.inner_from..raw.inner_upto].to_string(),
+                });
+            }
+        }
+        out
     }
 
     pub(super) fn production_ordered_at(root: &std::path::Path, path: &str) -> String {

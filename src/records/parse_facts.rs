@@ -3023,6 +3023,139 @@ pub fn g() -> u32 {
 }
 "#;
 
+    const PLAINCONDS_SRC: &str = r#"pub const LIMIT: u32 = 7;
+pub fn f(x: u32) -> u32 {
+    if LIMIT == 1 {
+        1
+    } else if x > LIMIT {
+        2
+    } else {
+        3
+    }
+}
+pub fn h(x: u32) -> u32 {
+    while x > LIMIT {
+        break;
+    }
+    0
+}
+pub fn k() -> u32 {
+    if done(|LIMIT| LIMIT > 0) {
+        1
+    } else {
+        0
+    }
+}
+"#;
+
+    #[test]
+    fn plain_conditions_collect_no_const_candidates() {
+        // A plain `if`/`while` condition is an expression, never a
+        // refutable pattern: mirrored idents there (including inside
+        // a closure in the condition) must not candidate.
+        let seen = mirrored(&["LIMIT"], &[]);
+        let facts = facts_for_source(PLAINCONDS_SRC, &seen);
+        assert!(facts.parsed);
+        assert!(
+            facts.patterns.is_empty(),
+            "plain conditions collected: {:?}",
+            facts.patterns
+        );
+    }
+
+    const LETRHS_SRC: &str = r#"pub const LIMIT: u32 = 7;
+pub fn g(o: Option<u32>) -> u32 {
+    if let Some(y) = LIMIT {
+        y
+    } else {
+        0
+    }
+}
+pub fn h(o: Option<u32>) -> u32 {
+    if let Some(z) = check(LIMIT) {
+        z
+    } else {
+        0
+    }
+}
+pub fn w(o: Option<u32>) -> u32 {
+    while let Some(v) = LIMIT {
+        break;
+    }
+    0
+}
+"#;
+
+    #[test]
+    fn let_scrutinees_collect_no_const_candidates() {
+        // The scrutinee of `if let` / `while let` is an expression:
+        // mirrored idents there (direct or nested in a call) must
+        // not candidate; only the pattern side collects.
+        let seen = mirrored(&["LIMIT"], &[]);
+        let facts = facts_for_source(LETRHS_SRC, &seen);
+        assert!(facts.parsed);
+        assert!(
+            facts.patterns.is_empty(),
+            "scrutinees collected: {:?}",
+            facts.patterns
+        );
+    }
+
+    const FNPARAMS_SRC: &str = r#"pub fn f(LIMIT: u32, x: u32) -> u32 {
+    LIMIT + x
+}
+"#;
+
+    #[test]
+    fn fn_params_bind_never_candidate() {
+        // Function parameters are bindings, never refutable const
+        // uses: a mirrored parameter name must not candidate (naming
+        // a parameter like an in-scope const is E0005, so parameters
+        // can only shadow when no const is in scope).
+        let seen = mirrored(&["LIMIT"], &[]);
+        let facts = facts_for_source(FNPARAMS_SRC, &seen);
+        assert!(facts.parsed);
+        assert!(
+            facts.patterns.is_empty(),
+            "params collected: {:?}",
+            facts.patterns
+        );
+    }
+
+    const NESTEDCONDS_SRC: &str = r#"pub const LIMIT: u32 = 7;
+pub fn f(x: u32, o: Option<u32>) -> u32 {
+    if let Some(LIMIT) = x && matches!(o, Some(LIMIT)) {
+        1
+    } else {
+        0
+    }
+}
+"#;
+
+    #[test]
+    fn nested_pattern_groups_keep_both_rows() {
+        // A `matches!` inside an `if let` chain nests groups: both
+        // the chain row and the matches row survive (a flat group
+        // state would clobber the outer consts silently).
+        let seen = mirrored(&["LIMIT"], &[]);
+        let facts = facts_for_source(NESTEDCONDS_SRC, &seen);
+        assert!(facts.parsed);
+        let chain: Vec<&PatternFact> = facts
+            .patterns
+            .iter()
+            .filter(|pattern| pattern.kind == "if_let")
+            .collect();
+        assert_eq!(chain.len(), 1, "chain row lost: {:?}", facts.patterns);
+        assert_eq!(chain[0].consts.len(), 1);
+        let inner: Vec<&PatternFact> = facts
+            .patterns
+            .iter()
+            .filter(|pattern| pattern.kind == "matches")
+            .collect();
+        assert_eq!(inner.len(), 1, "matches row lost: {:?}", facts.patterns);
+        assert_eq!(inner[0].consts.len(), 1);
+    }
+
     #[test]
     fn use_facts_record_lexical_owners() {
         // Every `use` carries its lexical owner (inline-module path

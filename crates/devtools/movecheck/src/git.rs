@@ -28,19 +28,25 @@ pub struct RevisionFiles {
 }
 
 /// Read every `.rs` file that differs between `base_rev` and `head_rev`.
-pub fn read_revision_files(base_rev: &str, head_rev: &str) -> Result<RevisionFiles, MoveError> {
-    let entries = diff_rs_files(base_rev, head_rev)?;
+/// All git queries run at `top` (see [`repo_toplevel`]), so the file set
+/// never depends on the caller's working directory.
+pub fn read_revision_files(
+    top: &std::path::Path,
+    base_rev: &str,
+    head_rev: &str,
+) -> Result<RevisionFiles, MoveError> {
+    let entries = diff_rs_files(top, base_rev, head_rev)?;
     let mut out = RevisionFiles::default();
     for (status, path) in &entries {
         if *status != 'A' {
-            let text = show_file(base_rev, path)?;
+            let text = show_file(top, base_rev, path)?;
             out.base.push(FileContent {
                 rel: path.clone(),
                 text,
             });
         }
         if *status != 'D' {
-            let text = show_file(head_rev, path)?;
+            let text = show_file(top, head_rev, path)?;
             out.head.push(FileContent {
                 rel: path.clone(),
                 text,
@@ -53,17 +59,26 @@ pub fn read_revision_files(base_rev: &str, head_rev: &str) -> Result<RevisionFil
 /// Every `.rs` file of `git diff --name-status --no-renames`, as
 /// (status, path). Only added, modified, deleted and type-changed files
 /// occur; anything else refuses.
-fn diff_rs_files(base_rev: &str, head_rev: &str) -> Result<Vec<(char, String)>, MoveError> {
-    let output = run_git(&[
-        "diff",
-        "--name-status",
-        "--no-renames",
-        "-z",
-        base_rev,
-        head_rev,
-        "--",
-        "*.rs",
-    ])?;
+fn diff_rs_files(
+    top: &std::path::Path,
+    base_rev: &str,
+    head_rev: &str,
+) -> Result<Vec<(char, String)>, MoveError> {
+    // From the top level the `*.rs` pathspec is tree-wide and the
+    // reported paths are top-relative, whatever the caller's cwd is.
+    let output = run_git_at(
+        top,
+        &[
+            "diff",
+            "--name-status",
+            "--no-renames",
+            "-z",
+            base_rev,
+            head_rev,
+            "--",
+            "*.rs",
+        ],
+    )?;
     // `-z` separates every field with NUL: `<STATUS>\0<path>\0…`.
     // (Rename detection is off, so no record carries a second path.)
     let fields: Vec<&str> = output.split('\0').collect();
@@ -101,9 +116,9 @@ fn diff_rs_files(base_rev: &str, head_rev: &str) -> Result<Vec<(char, String)>, 
 }
 
 /// The content of `path` at `rev`.
-fn show_file(rev: &str, path: &str) -> Result<String, MoveError> {
+fn show_file(top: &std::path::Path, rev: &str, path: &str) -> Result<String, MoveError> {
     let spec = format!("{rev}:{path}");
-    run_git(&["show", spec.as_str()])
+    run_git_at(top, &["show", spec.as_str()])
 }
 
 /// The subset of `roots` that a `#[path]` (or a `cfg_attr` carrying
@@ -112,7 +127,11 @@ fn show_file(rev: &str, path: &str) -> Result<String, MoveError> {
 /// positions resolve exactly as rustc sees them; a file that cannot be
 /// parsed, or a `path =` value that cannot be resolved, refuses the whole
 /// lookup. Error files are named `rev:path`.
-pub fn path_loaded_map(head_rev: &str, roots: &[String]) -> Result<HashSet<String>, MoveError> {
+pub fn path_loaded_map(
+    top: &std::path::Path,
+    head_rev: &str,
+    roots: &[String],
+) -> Result<HashSet<String>, MoveError> {
     if roots.is_empty() {
         return Ok(HashSet::new());
     }
@@ -125,8 +144,8 @@ pub fn path_loaded_map(head_rev: &str, roots: &[String]) -> Result<HashSet<Strin
         map
     };
     let mut loaded = HashSet::new();
-    for file in &ls_rs_files(head_rev)? {
-        let text = show_file(head_rev, file)?;
+    for file in &ls_rs_files(top, head_rev)? {
+        let text = show_file(top, head_rev, file)?;
         let parsed: syn::File = syn::parse_file(&text).map_err(|error| MoveError::Parse {
             file: format!("{head_rev}:{file}"),
             message: error.to_string(),
@@ -140,8 +159,8 @@ pub fn path_loaded_map(head_rev: &str, roots: &[String]) -> Result<HashSet<Strin
 
 /// Every `.rs` file at `rev`, NUL-separated (colon/space/newline-safe).
 /// No pathspec: filtering happens in-process so no name shape can hide.
-fn ls_rs_files(rev: &str) -> Result<Vec<String>, MoveError> {
-    let output = run_git(&["ls-tree", "-r", "-z", "--name-only", rev])?;
+fn ls_rs_files(top: &std::path::Path, rev: &str) -> Result<Vec<String>, MoveError> {
+    let output = run_git_at(top, &["ls-tree", "-r", "-z", "--name-only", rev])?;
     let mut files = Vec::new();
     for name in output.split('\0') {
         if name.ends_with(".rs") {
@@ -411,37 +430,52 @@ fn truncate_text(text: &str, limit: usize) -> String {
 
 /// Run a git command, returning stdout or a typed error.
 fn run_git(args: &[&str]) -> Result<String, MoveError> {
-    let output = Command::new("git")
-        .args(args)
-        .output()
-        .map_err(|error| MoveError::Git {
-            command: args.join(" "),
-            message: error.to_string(),
-        })?;
+    run_command(Command::new("git").args(args), &args.join(" "))
+}
+
+/// Run a git command at `top`, returning stdout or a typed error.
+/// Every repository query goes through here so pathspecs, reported
+/// paths and `rev:path` lookups never depend on the caller's cwd.
+fn run_git_at(top: &std::path::Path, args: &[&str]) -> Result<String, MoveError> {
+    run_command(
+        Command::new("git").current_dir(top).args(args),
+        &args.join(" "),
+    )
+}
+
+fn run_command(command: &mut Command, display: &str) -> Result<String, MoveError> {
+    let output = command.output().map_err(|error| MoveError::Git {
+        command: display.to_owned(),
+        message: error.to_string(),
+    })?;
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr);
         let stderr = truncate_text(&stderr, 500);
         return Err(MoveError::Git {
-            command: args.join(" "),
+            command: display.to_owned(),
             message: format!("exit {}: {}", output.status, stderr.trim()),
         });
     }
     String::from_utf8(output.stdout).map_err(|error| MoveError::Git {
-        command: args.join(" "),
+        command: display.to_owned(),
         message: format!("non-UTF-8 output: {error}"),
     })
 }
 
-/// The repository top level for the current directory.
-pub fn repo_toplevel() -> Result<String, MoveError> {
-    Ok(run_git(&["rev-parse", "--show-toplevel"])?
-        .trim()
-        .to_owned())
+/// The repository top level for the current directory. Outside a
+/// worktree `rev-parse` fails and the typed error names it.
+pub fn repo_toplevel() -> Result<std::path::PathBuf, MoveError> {
+    Ok(std::path::PathBuf::from(
+        run_git(&["rev-parse", "--show-toplevel"])?
+            .trim()
+            .to_owned(),
+    ))
 }
 
 /// True when `path` exists at `rev`.
-pub fn exists_at(rev: &str, path: &str) -> Result<bool, MoveError> {
+pub fn exists_at(top: &std::path::Path, rev: &str, path: &str) -> Result<bool, MoveError> {
     let output = Command::new("git")
+        .current_dir(top)
         .args(["cat-file", "-e"])
         .arg(format!("{rev}:{path}"))
         .output()

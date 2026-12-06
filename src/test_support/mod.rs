@@ -13,4 +13,6 @@ pub(crate) mod isolation;
 pub(crate) mod split_sources;
 #[cfg(test)]
 mod split_sources_twin;
+#[cfg(test)]
+pub(crate) mod test_paths;
 pub mod typed_failure;

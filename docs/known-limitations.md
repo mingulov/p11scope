@@ -68,13 +68,13 @@ Since: v0.7.1 behaves the same. Planned fix: 0.8.0 (providers join one
 by one as they appear).
 
 <a id="ki-49"></a>
-### KI-49: Under CPU load, Chromium signing runs report `discovery_truncated` and read PARTIAL; some Firefox runs do too
+### KI-49: Chromium signing runs report `discovery_truncated` and read PARTIAL, idle or loaded; some loaded Firefox runs do too
 
-Under CPU load, every Chromium client-certificate signing run reports
-the gap cause `discovery_truncated` and reads PARTIAL (10/10 and 5/5
-in the two measured rounds under `stress-ng --cpu 2`); Firefox runs
-without `--module` report it in about 1 run in 8 under stress. It was
-not seen idle.
+Every Chromium client-certificate signing capture reports the gap
+cause `discovery_truncated` and reads PARTIAL, idle or loaded (10/10
+idle; 10/10 and 5/5 loaded). Firefox runs without `--module` report
+it in about 1 run in 8 under heavy CPU load; in Firefox it was not
+seen idle.
 
 When many short-lived processes start at once on a busy machine, the
 observer can briefly run out of its loader-tracking slots. It counts

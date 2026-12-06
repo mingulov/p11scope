@@ -172,10 +172,12 @@
    "file": "CHANGELOG.md",
    "line": 51,
    "triggers": [
+    "run",
+    "idle",
     "--module"
    ],
-   "sentence": "- Under CPU load, every Chromium signing run reports the gap cause `discovery_truncated` and reads PARTIAL (10/10 and 5/5 in the two measured rounds); Firefox runs without `--module` report it in about 1 run in 8.",
-   "sha256": "b8e3c00e52a0efb36439db37f33c89cc0ed565048ee7d4026e78082911ec8f6f",
+   "sentence": "- Every Chromium signing capture reports the gap cause `discovery_truncated` and reads PARTIAL, idle or loaded (10/10 idle; 10/10 and 5/5 loaded); Firefox runs without `--module` report it in about 1 run in 8 under load.",
+   "sha256": "af79293d2a09d597d521506f127e3e3b88c18dbf1ee51c39eddc2b7c65a780d5",
    "category": "known-issue-fact",
    "reason": "states or evidences a known limitation",
    "count": 1
@@ -3274,12 +3276,12 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 73,
+   "line": 70,
    "triggers": [
     "idle"
    ],
-   "sentence": "It was not seen idle.",
-   "sha256": "0a1b7887cd8f0b946e162d3c7b548990597c1e037eee08a8718baeb007eb76a1",
+   "sentence": "<a id=\"ki-49\"></a> ### KI-49: Chromium signing runs report `discovery_truncated` and read PARTIAL, idle or loaded; some loaded Firefox runs do too",
+   "sha256": "7daf0c912a223c762f9264b576c18d31482394c09fc14c44a93d56b0029e3986",
    "category": "known-issue-fact",
    "reason": "states or evidences a known limitation",
    "count": 1
@@ -3288,10 +3290,23 @@
    "file": "docs/known-limitations.md",
    "line": 73,
    "triggers": [
+    "idle"
+   ],
+   "sentence": "Every Chromium client-certificate signing capture reports the gap cause `discovery_truncated` and reads PARTIAL, idle or loaded (10/10 idle; 10/10 and 5/5 loaded).",
+   "sha256": "0ac81d774206f17db67736cee00b50524f9d1703cb7d5eb61f7a09ccb47d2817",
+   "category": "known-issue-fact",
+   "reason": "states or evidences a known limitation",
+   "count": 1
+  },
+  {
+   "file": "docs/known-limitations.md",
+   "line": 73,
+   "triggers": [
+    "idle",
     "--module"
    ],
-   "sentence": "Under CPU load, every Chromium client-certificate signing run reports the gap cause `discovery_truncated` and reads PARTIAL (10/10 and 5/5 in the two measured rounds under `stress-ng --cpu 2`); Firefox runs without `--module` report it in about 1 run in 8 under stress.",
-   "sha256": "85ddf4c57fbf1c04202aaf18056a3cf6d69c6d7b23ad9c4c771bcc5d5eef56b4",
+   "sentence": "Firefox runs without `--module` report it in about 1 run in 8 under heavy CPU load; in Firefox it was not seen idle.",
+   "sha256": "6ee7ede89f2bc6563aac6f18a9ba997dd83cb5e686ab24621be7aeaeb8bdd6c9",
    "category": "known-issue-fact",
    "reason": "states or evidences a known limitation",
    "count": 1
@@ -7746,10 +7761,10 @@
    "file": "docs/releases/v0.7.3.md",
    "line": 36,
    "triggers": [
-    "--module"
+    "idle"
    ],
-   "sentence": "- [KI-49](../known-limitations.md#ki-49): under CPU load Chromium signing runs report `discovery_truncated` (10/10, 5/5), and about 1 in 8 Firefox runs without `--module` does too.",
-   "sha256": "4c0d2992fbcafc7681307db4e0cc1c1146894f817ee61fd59e72051aa6ebc7af",
+   "sentence": "- [KI-49](../known-limitations.md#ki-49): every Chromium signing capture reports `discovery_truncated` (10/10 idle; 10/10, 5/5 loaded); about 1 in 8 Firefox runs does too, under load.",
+   "sha256": "55f72519aebd6780850ea6772615aedcdf6a3afa1cdfe22bf7271bee2e52dee4",
    "category": "known-issue-fact",
    "reason": "states or evidences a known limitation",
    "count": 1

@@ -184,7 +184,7 @@
    "id": "KI-49",
    "unit": "KI-49",
    "site": "docs/known-limitations.md:71",
-   "claim": "Chromium signing runs under CPU load report discovery_truncated and read PARTIAL; gap named, counts exact, loader-slot overflow cause",
+   "claim": "Chromium signing captures report discovery_truncated and read PARTIAL idle or loaded; gap named, counts exact, loader-slot overflow cause",
    "commits": [],
    "limits": [
     {
@@ -192,7 +192,7 @@
      "v071": "present"
     }
    ],
-   "measurement": "every Chromium signing run under stress-ng --cpu 2 in the two measured rounds (10/10, 5/5); about 1 in 8 Firefox runs; not seen idle",
+   "measurement": "Chromium signing 10/10 idle and 10/10, 5/5 loaded; about 1 in 8 Firefox runs under stress; Firefox not seen idle",
    "guard": "kl-ki49#u01"
   },
   {

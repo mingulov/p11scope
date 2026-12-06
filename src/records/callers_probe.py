@@ -1158,9 +1158,12 @@ def resolve_use_path(graph, lib_crate, dep_edges, path, pos, segments, markers, 
 
     Exact path resolution against the module graph with marker
     cross-checks; anything unresolvable returns None (never a
-    guess). Shared files resolve under every mapping: agreement
-    or a typed refusal. Skipped non-top-level bindings are
-    recorded in `unscoped_hits` (required keyword; pass a set).
+    guess). Local paths that cannot resolve record
+    `unscoped_hits` (refusal rows, never silent); foreign paths
+    return None quietly. Shared files resolve under every
+    mapping: agreement or a typed refusal. Skipped non-top-level
+    bindings are recorded in `unscoped_hits` (required keyword;
+    pass a set).
     """
     if not segments or "*" in segments:
         return None
@@ -1204,7 +1207,12 @@ def resolve_use_path(graph, lib_crate, dep_edges, path, pos, segments, markers, 
 
 def resolve_under(graph, lib_crate, dep_edges, path, pos, crate, scope, segments, markers, seen,
                   unscoped_hits):
-    """Single-mapping resolution; None when foreign/unresolvable."""
+    """Single-mapping resolution; None when foreign/unresolvable.
+
+    Absolute (provably local) prefixes that do not resolve
+    record `unscoped_hits`; bare-first misses stay silent
+    unless a local interpretation was attempted and blocked.
+    """
     first = segments[0]
     if first == "crate":
         crate_root, rest = crate, segments[1:]
@@ -1235,6 +1243,10 @@ def resolve_under(graph, lib_crate, dep_edges, path, pos, crate, scope, segments
         return None
     module_file = graph.resolve_module(crate_root, rest[:-1])
     if module_file is None:
+        # Absolute paths (crate/self/super/lib-crate) are
+        # provably local: an unresolvable module prefix —
+        # inline tails or otherwise — refuses, never None.
+        unscoped_hits.add((path, segments[-1]))
         return None
     return resolve_in_module(
         graph, lib_crate, dep_edges, module_file, rest[-1], markers, seen,
@@ -1331,16 +1343,22 @@ def resolve_bare_first(graph, lib_crate, dep_edges, path, pos, crate, scope, seg
     cycles).
     """
     first, rest = segments[0], segments[1:]
-    # (i) Child module (file-backed or inline): descend, then the item.
-    target = module_file_for(graph, crate, scope + [first] + rest[:-1])
-    if target is not None:
-        hit = resolve_in_module(
-            graph, lib_crate, dep_edges, target, rest[-1], markers, seen,
-            crate, scope, crate, scope + [first] + rest[:-1],
-            unscoped_hits,
-        )
-        if hit is not None:
-            return hit
+    # (i) Child module (file-backed only): descend, then the item.
+    # Inline tails refuse (unmodeled namespace); the branches
+    # below still try decls and own imports.
+    prefix = scope + [first] + rest[:-1]
+    if inline_traversed(graph, crate, prefix):
+        unscoped_hits.add((path, segments[-1]))
+    else:
+        target = module_file_for(graph, crate, prefix)
+        if target is not None:
+            hit = resolve_in_module(
+                graph, lib_crate, dep_edges, target, rest[-1], markers, seen,
+                crate, scope, crate, prefix,
+                unscoped_hits,
+            )
+            if hit is not None:
+                return hit
     # (ii) Same-module declared item (variants through enums).
     scope_file = graph.resolve_module(crate, scope)
     if scope_file is not None:
@@ -1368,12 +1386,16 @@ def resolve_bare_first(graph, lib_crate, dep_edges, path, pos, crate, scope, seg
         )
         if located is not None:
             _, mod_crate, mod_segs = located
-            deeper = module_file_for(graph, mod_crate, mod_segs + rest[:-1])
+            extended = mod_segs + rest[:-1]
+            if inline_traversed(graph, mod_crate, extended):
+                unscoped_hits.add((path, segments[-1]))
+                continue
+            deeper = module_file_for(graph, mod_crate, extended)
             if deeper is not None:
                 hit = resolve_in_module(
                     graph, lib_crate, dep_edges, deeper, rest[-1],
                     markers, seen, crate, scope,
-                    mod_crate, mod_segs + rest[:-1],
+                    mod_crate, extended,
                     unscoped_hits,
                 )
                 if hit is not None:
@@ -1393,6 +1415,19 @@ def resolve_bare_first(graph, lib_crate, dep_edges, path, pos, crate, scope, seg
     if results:
         return results.pop()
     return None
+
+
+def inline_traversed(graph, crate, segments):
+    """True when a module path needs inline tails to resolve.
+
+    The path verifies through inline modules (module_file_for)
+    but has no file-backed mapping (resolve_module): following
+    it would answer from file-wide facts for an inline
+    namespace, so callers refuse instead of resolving.
+    """
+    if graph.resolve_module(crate, segments) is not None:
+        return False
+    return module_file_for(graph, crate, segments) is not None
 
 
 def descend_inline(graph, crate, prefix, segments):
@@ -1423,8 +1458,8 @@ def resolve_in_module(graph, lib_crate, dep_edges, module_file, ident, markers, 
     child-visibility: descendants see ancestor privates through
     any path spelling, others get E0603). Followed paths resolve
     relative to their DEFINING module. Shared files: agreement
-    across mappings or a typed refusal. Skipped private non-top
-    imports are recorded in `unscoped_hits`.
+    across mappings or a typed refusal. Skipped non-top-level
+    imports (`pub` or not) are recorded in `unscoped_hits`.
     """
     if (module_file, ident) in seen:
         return None

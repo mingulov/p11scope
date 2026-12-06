@@ -1034,7 +1034,6 @@ mod tests {
     }
 
     #[test]
-    #[test]
     fn item_sig_returns_the_declaration_without_attrs_or_body() {
         let dir = tempfile::tempdir().expect("fake root");
         write(

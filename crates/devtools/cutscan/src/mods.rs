@@ -393,17 +393,28 @@ pub struct LenientInclude {
     pub line: u32,
 }
 
+/// Where an include-family use sits: item, expression/statement,
+/// attribute (`#[doc = ...]` and modeled `cfg_attr`), or inside a
+/// `macro_rules!` body. Attribute position forces the
+/// `attribute-doc` triple kind however the inner macro is spelled.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MacroPos {
+    Item,
+    Expr,
+    Attr,
+    Body,
+}
+
 /// One include-adjacent invocation, exactly as scanned: the full
-/// macro path, the classified argument shape, and the 1-based
-/// invocation line. The shape gate (`check_include_shapes`) proves
-/// every recorded form is modeled or allowlisted; depcheck itself
-/// consumes only `includes`/`out_dir_suffixes` plus data-row
-/// authorization.
+/// macro path, the classified argument shape, the 1-based
+/// invocation line, and its position. Every site needs an exact
+/// triple row (depcheck) unless its shape is gate-absolute.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LenientRawInclude {
     pub path: String,
     pub shape: LenientArgShape,
     pub line: u32,
+    pub pos: MacroPos,
 }
 
 /// A `use` item naming the include family (round-8 R2): the 1-based
@@ -502,7 +513,7 @@ impl LenientCollector<'_> {
     /// `include!` records literal targets only. Every recorded form
     /// lands in `raw` for the shape gate; anything unrecognized is
     /// skipped (diff-backstopped).
-    fn record_include(&mut self, node: &syn::Macro) {
+    fn record_include(&mut self, node: &syn::Macro, pos: MacroPos) {
         let Some(last) = node.path.segments.last() else {
             return;
         };
@@ -521,6 +532,7 @@ impl LenientCollector<'_> {
                 path: macro_path(node),
                 shape: LenientArgShape::Other,
                 line: macro_line(node),
+                pos,
             });
             return;
         } else {
@@ -531,6 +543,7 @@ impl LenientCollector<'_> {
             path: macro_path(node),
             shape: shape.clone(),
             line: macro_line(node),
+            pos,
         });
         match shape {
             LenientArgShape::Literal(target) => self.out.includes.push(LenientInclude {
@@ -549,6 +562,87 @@ impl LenientCollector<'_> {
             LenientArgShape::OutDirConcat(_)
             | LenientArgShape::ManifestConcat(_)
             | LenientArgShape::Other => {}
+        }
+    }
+
+    /// Record include-family invocations inside a `macro_rules!`
+    /// body as Body-position sites (triple-rowed like any use; never
+    /// mapped, since unexpanded bodies read nothing).
+    fn record_body_uses(&mut self, tokens: &proc_macro2::TokenStream) {
+        fn walk(out: &mut LenientOut, stream: &proc_macro2::TokenStream) {
+            let trees: Vec<proc_macro2::TokenTree> = stream.clone().into_iter().collect();
+            let mut index = 0;
+            while index < trees.len() {
+                if let Some(proc_macro2::TokenTree::Group(group)) = trees.get(index) {
+                    walk(out, &group.stream());
+                    index += 1;
+                    continue;
+                }
+                if let (
+                    Some(proc_macro2::TokenTree::Ident(name)),
+                    Some(proc_macro2::TokenTree::Punct(bang)),
+                    Some(proc_macro2::TokenTree::Group(args)),
+                ) = (trees.get(index), trees.get(index + 1), trees.get(index + 2))
+                    && bang.as_char() == '!'
+                    && bang.spacing() == proc_macro2::Spacing::Alone
+                    && (name == "include"
+                        || name == "include_str"
+                        || name == "include_bytes"
+                        || name == "include_bytes_aligned")
+                {
+                    out.raw.push(LenientRawInclude {
+                        path: name.to_string(),
+                        shape: classify_include_args(&args.stream()),
+                        line: name.span().start().line as u32,
+                        pos: MacroPos::Body,
+                    });
+                    index += 3;
+                    continue;
+                }
+                index += 1;
+            }
+        }
+        walk(self.out, tokens);
+    }
+
+    /// Expand a simple active `cfg_attr(pred, metas...)`: evaluate
+    /// the predicate against the unit flags; when active, record
+    /// `doc = macro!(...)` metas as attribute-position uses.
+    /// Anything unparseable is skipped (diff-backstopped).
+    fn record_cfg_attr(&mut self, node: &syn::Attribute) {
+        let syn::Meta::List(list) = &node.meta else {
+            return;
+        };
+        let trees: Vec<proc_macro2::TokenTree> = list.tokens.clone().into_iter().collect();
+        let mut parts: Vec<Vec<proc_macro2::TokenTree>> = vec![Vec::new()];
+        for tree in trees {
+            if is_comma(&tree) {
+                parts.push(Vec::new());
+            } else if let Some(part) = parts.last_mut() {
+                part.push(tree);
+            }
+        }
+        let [pred, metas @ ..] = parts.as_slice() else {
+            return;
+        };
+        if pred.is_empty() || metas.iter().any(Vec::is_empty) {
+            return;
+        }
+        let pred_stream: proc_macro2::TokenStream = pred.iter().cloned().collect();
+        if !cfg_tokens_active(&pred_stream, self.is_active) {
+            return;
+        }
+        for meta in metas {
+            let stream: proc_macro2::TokenStream = meta.iter().cloned().collect();
+            let Ok(parsed) = syn::parse2::<syn::Meta>(stream) else {
+                continue;
+            };
+            if let syn::Meta::NameValue(value) = parsed
+                && value.path.is_ident("doc")
+                && let syn::Expr::Macro(expr) = &value.value
+            {
+                self.record_include(&expr.mac, MacroPos::Attr);
+            }
         }
     }
 }
@@ -684,8 +778,10 @@ impl<'ast> syn::visit::Visit<'ast> for LenientCollector<'_> {
             }
             return;
         }
-        for attr in &node.attrs {
-            self.visit_attribute(attr);
+        if self.attrs_active(&node.attrs) {
+            for attr in &node.attrs {
+                self.visit_attribute(attr);
+            }
         }
         self.inline_stack.push(node.ident.to_string());
         syn::visit::visit_item_mod(self, node);
@@ -693,24 +789,34 @@ impl<'ast> syn::visit::Visit<'ast> for LenientCollector<'_> {
     }
 
     fn visit_item_macro(&mut self, node: &'ast syn::ItemMacro) {
+        // Outer attributes first (round-9 2b: early returns must not
+        // hide attribute-position includes).
+        if self.attrs_active(&node.attrs) {
+            for attr in &node.attrs {
+                self.visit_attribute(attr);
+            }
+        }
         // `macro_rules!` definitions whose body mentions the include
-        // family or `concat!` are R3 hits (expansion unknowable);
-        // anything else item-position records include targets
-        // (cfg-gated) and ignores the rest (expansion gaps surface
-        // as diffs). Macro tokens are otherwise opaque.
+        // family, `concat!`, or any nested macro invocation are R3
+        // hits (expansion unknowable); include-family invocations
+        // inside the body are additionally recorded as Body sites.
+        // Anything else item-position records include targets
+        // (cfg-gated) and ignores the rest.
         if node.mac.path.is_ident("macro_rules") {
-            if let Some(ident) = node.ident.as_ref()
-                && macro_body_mentions_include(&node.mac.tokens)
-            {
-                self.out.macro_defs.push(LenientMacroDef {
-                    line: node.span().start().line as u32,
-                    name: ident.to_string(),
-                });
+            if let Some(ident) = node.ident.as_ref() {
+                let tokens = &node.mac.tokens;
+                if macro_body_mentions_include(tokens) || macro_body_has_invocation(tokens) {
+                    self.out.macro_defs.push(LenientMacroDef {
+                        line: node.span().start().line as u32,
+                        name: ident.to_string(),
+                    });
+                }
+                self.record_body_uses(tokens);
             }
             return;
         }
         if self.attrs_active(&node.attrs) {
-            self.record_include(&node.mac);
+            self.record_include(&node.mac, MacroPos::Item);
         }
     }
 
@@ -719,13 +825,19 @@ impl<'ast> syn::visit::Visit<'ast> for LenientCollector<'_> {
         // targets; ignore the rest. Macro tokens are opaque.
         // (Attributes on the enclosing statement are not tracked: an
         // inactive-gated include would surface as a diff refusal.)
-        self.record_include(node);
+        self.record_include(node, MacroPos::Expr);
     }
 
     fn visit_item_use(&mut self, node: &'ast syn::ItemUse) {
-        // R2: any `use` naming the include family (plain, renamed,
-        // grouped, re-exported) is recorded; aliases make macro
-        // identity unprovable from syntax, so the gate refuses them.
+        // Outer attributes first (round-9 2b), then R2: any `use`
+        // naming the include family (plain, renamed, grouped,
+        // re-exported) is recorded; aliases make macro identity
+        // unprovable from syntax, so the gate refuses them.
+        if self.attrs_active(&node.attrs) {
+            for attr in &node.attrs {
+                self.visit_attribute(attr);
+            }
+        }
         if let Some(rendered) = use_tree_include_path(&node.tree) {
             self.out.use_aliases.push(LenientUseAlias {
                 line: node.span().start().line as u32,
@@ -735,15 +847,35 @@ impl<'ast> syn::visit::Visit<'ast> for LenientCollector<'_> {
     }
 
     fn visit_attribute(&mut self, node: &'ast syn::Attribute) {
-        // Attribute-position include (`#[doc = include_str!(...)]`):
-        // mapped like any other invocation. Sibling `#[cfg]` gating
-        // is visible only where the caller evaluates it (item-mods
-        // above); elsewhere an inactive-gated include surfaces as a
-        // diff refusal, like statement-position includes.
+        // Attribute-position include, direct (`#[doc = ...]`) or via
+        // an active simple `cfg_attr` expansion (round-9 2a).
+        // Sibling `#[cfg]` gating is visible only where the caller
+        // evaluates it; elsewhere an inactive-gated include surfaces
+        // as a diff refusal, like statement-position includes.
         if let syn::Meta::NameValue(value) = &node.meta
             && let syn::Expr::Macro(expr) = &value.value
         {
-            self.record_include(&expr.mac);
+            if node.path().is_ident("doc") {
+                self.record_include(&expr.mac, MacroPos::Attr);
+            } else {
+                // Non-doc attribute macros are unmodelable: record
+                // an absolute marker the gate refuses without rows.
+                self.out.raw.push(LenientRawInclude {
+                    path: format!(
+                        "attr:{}",
+                        node.path()
+                            .segments
+                            .last()
+                            .map_or_else(|| "?".to_string(), |segment| segment.ident.to_string(),)
+                    ),
+                    shape: LenientArgShape::Other,
+                    line: node.span().start().line as u32,
+                    pos: MacroPos::Attr,
+                });
+            }
+        }
+        if node.path().is_ident("cfg_attr") {
+            self.record_cfg_attr(node);
         }
         // No default recursion: attributes contain no items, uses or
         // mod declarations, and recursing would record the same
@@ -754,6 +886,33 @@ impl<'ast> syn::visit::Visit<'ast> for LenientCollector<'_> {
 /// 1-based line of a macro invocation.
 fn macro_line(node: &syn::Macro) -> u32 {
     node.span().start().line as u32
+}
+
+/// True when `tokens` (recursing into groups) contain a macro
+/// invocation: an identifier followed by a lone `!` (round-9 R3
+/// extension). Catches metavariable forwarders (`$mac!(...)`) as
+/// well as direct calls; `!=` (joint bang) never matches.
+fn macro_body_has_invocation(tokens: &proc_macro2::TokenStream) -> bool {
+    fn walk(stream: &proc_macro2::TokenStream) -> bool {
+        let trees: Vec<proc_macro2::TokenTree> = stream.clone().into_iter().collect();
+        for (index, tree) in trees.iter().enumerate() {
+            if let proc_macro2::TokenTree::Group(group) = tree {
+                if walk(&group.stream()) {
+                    return true;
+                }
+                continue;
+            }
+            if matches!(tree, proc_macro2::TokenTree::Ident(_))
+                && let Some(proc_macro2::TokenTree::Punct(bang)) = trees.get(index + 1)
+                && bang.as_char() == '!'
+                && bang.spacing() == proc_macro2::Spacing::Alone
+            {
+                return true;
+            }
+        }
+        false
+    }
+    walk(tokens)
 }
 
 /// True when any identifier in `tokens` (recursing into groups)
@@ -1043,9 +1202,11 @@ pub struct LenientClosure {
 /// base tracking, first-visit wins, first-existing pick,
 /// cfg-pruned, include targets mapped, everything undecidable
 /// skipped (the dep-info comparison backstops every skip).
-/// Provenance precedence is Module, then Include, then IncludeData:
-/// a compile-declared role always explains a file's Rust shape, so
-/// only data-only mappings face the ambiguity veto.
+/// Provenance precedence is Module, then Include, then IncludeData.
+/// Literal `include!` targets are walked as Rust source recursively
+/// (round 9): their mods resolve, their includes record, and their
+/// macro bodies face the token nets — everything included as code
+/// is scanned exactly like a `.rs` file.
 pub fn closure_files_lenient(
     source_root: &Path,
     rel: &str,
@@ -1065,11 +1226,12 @@ pub fn closure_files_lenient(
     collect_lenient(
         source_root,
         rel,
-        false,
+        (rel, false),
+        FileProvenance::Module,
         is_active,
         &mut walked,
         &mut closure,
-    );
+    )?;
     Ok(closure)
 }
 
@@ -1094,25 +1256,28 @@ fn record_include_mapping(
         .or_insert(prov);
 }
 
-/// Logical directory for declarations nested inside the inline
-/// modules of `rel`: the file's own base (mod-rs-like for `mod.rs`/
-/// `main.rs`/`lib.rs` names, top-level test roots, and `#[path]`-loaded
-/// files; `<stem>/` otherwise) plus the inline segments. The
-/// `main.rs`/`lib.rs` filename rule stays naive by design (only the
-/// dep-info diff can tell a non-root `lib.rs` apart); everything else
-/// here matches rustc exactly.
-fn lenient_inline_base(rel: &str, via_path: bool, inline_path: &[String]) -> String {
-    let file_name = rel.rsplit('/').next().unwrap_or(rel);
-    let mut base = if via_path
+/// Logical directory for declarations in scope context
+/// `base_rel`/`base_via_path`: the base file's own base (mod-rs-like
+/// for `mod.rs`/`main.rs`/`lib.rs` names, top-level test roots, and
+/// `#[path]`-loaded files; `<stem>/` otherwise) plus the inline
+/// segments. Modules use their own file as context; `include!`
+/// targets inherit their includer's (their content splices into the
+/// includer's scope, exactly like rustc). The `main.rs`/`lib.rs`
+/// filename rule stays naive by design (only the dep-info diff can
+/// tell a non-root `lib.rs` apart); everything else here matches
+/// rustc exactly.
+fn lenient_inline_base(base_rel: &str, base_via_path: bool, inline_path: &[String]) -> String {
+    let file_name = base_rel.rsplit('/').next().unwrap_or(base_rel);
+    let mut base = if base_via_path
         || file_name == "mod.rs"
         || file_name == "main.rs"
         || file_name == "lib.rs"
-        || is_top_level_tests_file(rel)
+        || is_top_level_tests_file(base_rel)
     {
-        parent_dir(rel)
+        parent_dir(base_rel)
     } else {
         let stem = file_name.strip_suffix(".rs").unwrap_or(file_name);
-        join_segment(&parent_dir(rel), stem)
+        join_segment(&parent_dir(base_rel), stem)
     };
     for segment in inline_path {
         base = join_segment(&base, segment);
@@ -1122,43 +1287,56 @@ fn lenient_inline_base(rel: &str, via_path: bool, inline_path: &[String]) -> Str
 
 /// Base directory for one naive declaration. Plain mods resolve
 /// from the logical directory always. Explicit `#[path]` joins the
-/// file's own directory at top level (probed: a top-level path
+/// scope file's own directory at top level (probed: a top-level path
 /// ignores the stem rule) but the logical directory when
 /// inline-nested (probed: `m.rs` + `mod outer` + `#[path]` lands under
 /// `m/outer/`).
-fn lenient_decl_base(rel: &str, via_path: bool, decl: &LenientDecl) -> String {
+fn lenient_decl_base(base_rel: &str, base_via_path: bool, decl: &LenientDecl) -> String {
     if decl.path.is_some() && decl.inline_path.is_empty() {
-        parent_dir(rel)
+        parent_dir(base_rel)
     } else {
-        lenient_inline_base(rel, via_path, &decl.inline_path)
+        lenient_inline_base(base_rel, base_via_path, &decl.inline_path)
     }
 }
 
+/// `scope` is the `(file, via_path)` whose directory context
+/// resolves this file's `mod` declarations: a module's own file, or
+/// the includer's for `include!` targets (spliced scope).
 fn collect_lenient(
     root: &Path,
     rel: &str,
-    via_path: bool,
+    scope: (&str, bool),
+    prov: FileProvenance,
     is_active: &dyn Fn(&str) -> bool,
     walked: &mut HashSet<String>,
     closure: &mut LenientClosure,
-) {
+) -> Result<(), String> {
     // First visit wins (naive aliasing included: a `#[path]` alias of
     // an already-walked file walks nothing new, and any ownership
     // divergence surfaces as a dep-info diff).
     if !walked.insert(rel.to_string()) {
-        return;
+        return Ok(());
     }
-    let Ok(text) = std::fs::read_to_string(root.join(rel)) else {
-        return;
+    // Include-compiled targets must read and tokenize (round 9):
+    // rustc parses them, so an unreadable or unparseable one is a
+    // typed refusal, never a silent skip. Module files keep the
+    // lenient empty-on-unreadable rule (diff-backstopped).
+    let text = match std::fs::read_to_string(root.join(rel)) {
+        Ok(text) => text,
+        Err(_) if prov == FileProvenance::Include => {
+            return Err(format!("depcheck: unreadable include! target: {rel}"));
+        }
+        Err(_) => return Ok(()),
     };
-    // A walked file is module provenance even if an include recorded
-    // it first: the walk (which governs recursion) already happened.
-    closure
-        .files
-        .insert(rel.to_string(), FileProvenance::Module);
+    if prov == FileProvenance::Include && syn::parse_file(&text).is_err() {
+        return Err(format!("depcheck: unparseable include! target: {rel}"));
+    }
+    // The walk's own provenance upgrades any earlier include
+    // record (precedence); the walk governs recursion.
+    record_include_mapping(&mut closure.files, rel.to_string(), prov);
     let found = mods_of_source_lenient(&text, is_active);
     for decl in found.decls {
-        let base = lenient_decl_base(rel, via_path, &decl);
+        let base = lenient_decl_base(scope.0, scope.1, &decl);
         let candidates = match &decl.path {
             Some(path) => vec![join_unbounded(&base, path)],
             None => vec![
@@ -1173,31 +1351,53 @@ fn collect_lenient(
             collect_lenient(
                 root,
                 &child,
-                decl.path.is_some(),
+                (&child, decl.path.is_some()),
+                FileProvenance::Module,
                 is_active,
                 walked,
                 closure,
-            );
+            )?;
         }
     }
     // Include targets join the set WITHOUT marking walked: finding a
-    // file through `include!` must never block its later module walk
-    // (and vice versa). Content is never walked: modules hiding in
-    // included content surface as dep-info diffs. Provenance follows
-    // the Module > Include > IncludeData precedence (never walk
-    // order).
-    for include in found.includes {
+    // file through an include must never block its later module walk
+    // (and vice versa). Provenance follows the Module > Include >
+    // IncludeData precedence (never walk order). Literal `include!`
+    // targets are then walked as Rust source recursively (round 9):
+    // everything included as code is scanned exactly like a `.rs`
+    // file, so compiled content cannot hide macros or includes.
+    for include in &found.includes {
         let joined = join_unbounded(&parent_dir(rel), &include.target);
+        if !include.data_only && !root.join(&joined).is_file() {
+            // A literal `include!` target that cannot be read
+            // refuses (round 9 rule 1); unprovable activity is no
+            // excuse, and successful builds never have one.
+            return Err(format!(
+                "depcheck: unreadable include! target: {joined} (via {rel}:{})",
+                include.line
+            ));
+        }
         if root.join(&joined).is_file() {
             record_include_mapping(
                 &mut closure.files,
-                joined,
+                joined.clone(),
                 if include.data_only {
                     FileProvenance::IncludeData
                 } else {
                     FileProvenance::Include
                 },
             );
+            if !include.data_only {
+                collect_lenient(
+                    root,
+                    &joined,
+                    scope,
+                    FileProvenance::Include,
+                    is_active,
+                    walked,
+                    closure,
+                )?;
+            }
         }
     }
     closure.out_dir_suffixes.extend(found.out_dir_suffixes);
@@ -1216,6 +1416,7 @@ fn collect_lenient(
             .into_iter()
             .map(|hit| (rel.to_string(), hit)),
     );
+    Ok(())
 }
 
 /// Canonicalize one compared path against the source root.
@@ -1340,95 +1541,62 @@ pub fn depcheck(
             "depcheck {crate_rel}: dep-info does not list the crate root (wrong unit?)"
         ));
     }
-    let selected = map_out_dir_targets(source_root, crate_rel, &mut closure, &prereqs, out_dirs)?;
+    map_out_dir_targets(source_root, crate_rel, &mut closure, &prereqs, out_dirs)?;
     let mut used: std::collections::HashSet<usize> = std::collections::HashSet::new();
-    check_data_rows(
-        source_root,
-        crate_rel,
-        &closure,
-        &prereqs,
-        allow,
-        selected.as_ref(),
-        &mut used,
-    )?;
+    check_triple_rows(crate_rel, &closure, allow, &mut used)?;
     let count = closure.files.len();
     compare_sets(source_root, crate_rel, &closure.files, &prereqs)?;
-    allow.check_stale(&used, &["data-literal", "data-concat"], crate_rel)?;
+    allow.check_stale(
+        &used,
+        &["include", "include_str", "include_bytes", "attribute-doc"],
+        crate_rel,
+    )?;
     Ok(count)
 }
 
-/// Data-only mappings need an allowlist row per site (round 8:
-/// data-only provenance is accepted only by explicit row — bytes
-/// can always be a fragment in some `include!` position, so no
-/// content check can prove data-ness). Module-walked and
-/// `include!`-compiled files are exempt by precedence (no row
-/// needed). A rowed site whose mapped target is absent from dep-info
-/// is a stale-row error, not a diff. Consumed row indices go into
+/// Every include-family site needs an exact triple row
+/// (round 9 rule 2): `(including file, macro kind, literal
+/// target-or-suffix)`, with attribute position forcing the
+/// `attribute-doc` kind. Matching is exact and lineless: identical
+/// sites share one row, and no row authorizes another target.
+/// Unrowed sites refuse as ambiguous (a data include may launder
+/// compilation; an `include!` site needs explicit compilation
+/// authorization). Non-literal shapes without a recorded literal
+/// belong to the gate (absolute). Consumed row indices go into
 /// `used` for the staleness check.
-fn check_data_rows(
-    source_root: &Path,
+fn check_triple_rows(
     crate_rel: &str,
     closure: &LenientClosure,
-    prereqs: &[String],
     allow: &Allowlist,
-    selected_out_dir: Option<&PathBuf>,
     used: &mut std::collections::HashSet<usize>,
 ) -> Result<(), String> {
-    let mut depinfo_set = HashSet::new();
-    for entry in prereqs {
-        if let Ok(canon) = canon_path(source_root, entry) {
-            depinfo_set.insert(canon);
-        }
-    }
-    let mut province: HashMap<PathBuf, FileProvenance> = HashMap::new();
-    for (rel, prov) in &closure.files {
-        if let Ok(canon) = canon_path(source_root, rel) {
-            province.insert(canon, *prov);
-        }
-    }
     let mut unrowed: Vec<String> = Vec::new();
     for (rel, raw) in &closure.raw {
         let last = raw.path.rsplit("::").next().unwrap_or(&raw.path);
-        let is_data_macro =
-            last == "include_str" || last == "include_bytes" || last == "include_bytes_aligned";
-        if !is_data_macro {
+        let known = last == "include"
+            || last == "include_str"
+            || last == "include_bytes"
+            || last == "include_bytes_aligned";
+        if !known {
             continue;
         }
-        let (kind, detail, target) = match &raw.shape {
-            LenientArgShape::Literal(target) => (
-                "data-literal",
-                target.clone(),
-                join_unbounded(&parent_dir(rel), target),
-            ),
-            LenientArgShape::OutDirConcat(suffix) => {
-                let Some(selected) = selected_out_dir else {
-                    continue;
-                };
-                let target = format!("{}{suffix}", selected.display());
-                ("data-concat", suffix.clone(), target)
-            }
-            _ => continue,
+        let kind = if raw.pos == MacroPos::Attr {
+            "attribute-doc"
+        } else if last == "include_bytes_aligned" {
+            "include_bytes"
+        } else {
+            last
         };
-        // A data site needs a row only when its target mapped
-        // data-only (dual-visible Module/Include wins uniformly).
-        let mapped_data_only = canon_path(source_root, &target)
-            .ok()
-            .is_some_and(|canon| province.get(&canon) == Some(&FileProvenance::IncludeData));
-        if !mapped_data_only {
-            continue;
-        }
+        let detail = match &raw.shape {
+            LenientArgShape::Literal(target) => target.clone(),
+            LenientArgShape::OutDirConcat(suffix) | LenientArgShape::ManifestConcat(suffix) => {
+                suffix.clone()
+            }
+            LenientArgShape::Other => continue,
+        };
         let site = format!("{rel}:{}", raw.line);
-        if !allow.consume(used, &site, kind, &detail) {
+        if !allow.consume_triple(used, rel, kind, &detail) {
             unrowed.push(format!("{site} -> {detail}"));
-            continue;
-        }
-        if canon_path(source_root, &target)
-            .ok()
-            .is_none_or(|canon| !depinfo_set.contains(&canon))
-        {
-            return Err(format!(
-                "depcheck {crate_rel}: stale allowlist row: {site} ({kind}) target absent from dep-info"
-            ));
         }
     }
     unrowed.sort();
@@ -1510,19 +1678,20 @@ fn map_out_dir_targets(
 }
 
 /// One explicit allowlist row: a site plus its kind, detail, and
-/// human reason. Data rows authorize a data-only mapping (the
-/// mapping itself still has to match dep-info exactly); shape rows
-/// authorize one R1/R2/R3 token hit. Every row must be consumed by
-/// exactly its site every run — an unconsumed row is a stale-row
-/// error, never silently kept.
+/// human reason. Triple rows authorize an include-family use by
+/// exact `(including file, macro kind, literal target-or-suffix)`.
+/// Shape rows authorize one `use`/macro token hit by exact site.
+/// Every row must be consumed every run — an unconsumed row is a
+/// stale-row error, never silently kept.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct AllowRow {
-    /// `rel/path.rs:LINE` of the invocation, `use`, or definition.
+    /// Including file (bare, for triple kinds) or `rel/path.rs:LINE`
+    /// (for `use-alias`/`macro-def` shape rows).
     pub site: String,
-    /// `data-literal`, `data-concat`, `nonliteral-include`,
+    /// `include`, `include_str`, `include_bytes`, `attribute-doc`,
     /// `use-alias`, or `macro-def`.
     pub kind: String,
-    /// Recorded target, suffix, shape, use rendering, or macro name.
+    /// Recorded target-or-suffix, use rendering, or macro name.
     pub detail: String,
     /// Human reason, reviewed per row.
     pub reason: String,
@@ -1535,15 +1704,16 @@ pub struct Allowlist {
 }
 
 impl Allowlist {
-    /// Parse the committed JSON allowlist (`{"version": 1, ...}`).
+    /// Parse the committed JSON allowlist (`{"version": 2, ...}`).
     /// Anything malformed (bad JSON, wrong version, bad site shape,
     /// unknown kind, empty detail/reason) is a typed refusal: the
-    /// authorization basis must never be guessed.
+    /// authorization basis must never be guessed. Triple rows carry
+    /// a bare including file; shape rows carry `file:LINE`.
     pub fn parse(text: &str) -> Result<Self, String> {
         let value: serde_json::Value =
             serde_json::from_str(text).map_err(|error| format!("allowlist: bad JSON: {error}"))?;
-        if value.get("version") != Some(&serde_json::Value::from(1)) {
-            return Err("allowlist: want {\"version\": 1}".to_string());
+        if value.get("version") != Some(&serde_json::Value::from(2)) {
+            return Err("allowlist: want {\"version\": 2}".to_string());
         }
         let Some(list) = value.get("rows").and_then(serde_json::Value::as_array) else {
             return Err("allowlist: missing \"rows\" array".to_string());
@@ -1552,15 +1722,22 @@ impl Allowlist {
         for (index, entry) in list.iter().enumerate() {
             let row: AllowRow = serde_json::from_value(entry.clone())
                 .map_err(|error| format!("allowlist row {index}: bad shape: {error}"))?;
-            let bad_site = match row.site.rsplit_once(':') {
-                Some((_, line)) => line.parse::<u32>().map_or(true, |line| line < 1),
-                None => true,
-            };
-            let bad_kind = !matches!(
+            let triple = matches!(
                 row.kind.as_str(),
-                "data-literal" | "data-concat" | "nonliteral-include" | "use-alias" | "macro-def"
+                "include" | "include_str" | "include_bytes" | "attribute-doc"
             );
-            if bad_site || bad_kind || row.detail.is_empty() || row.reason.is_empty() {
+            let shaped = row.kind.as_str() == "use-alias" || row.kind.as_str() == "macro-def";
+            let bad_site = if triple {
+                row.site.contains(':') || row.site.is_empty()
+            } else if shaped {
+                match row.site.rsplit_once(':') {
+                    Some((_, line)) => line.parse::<u32>().map_or(true, |line| line < 1),
+                    None => true,
+                }
+            } else {
+                true
+            };
+            if bad_site || row.detail.is_empty() || row.reason.is_empty() {
                 return Err(format!(
                     "allowlist row {index}: bad site/kind/detail/reason"
                 ));
@@ -1589,6 +1766,19 @@ impl Allowlist {
         false
     }
 
+    /// Consume the triple row exactly matching `(file, kind,
+    /// detail)` — lineless, so identical sites share one row, and no
+    /// row authorizes another target.
+    pub fn consume_triple(
+        &self,
+        used: &mut std::collections::HashSet<usize>,
+        file: &str,
+        kind: &str,
+        detail: &str,
+    ) -> bool {
+        self.consume(used, file, kind, detail)
+    }
+
     /// Staleness error for allowlist rows of `kinds` never consumed
     /// this run, or `Ok` when every such row fired.
     pub fn check_stale(
@@ -1615,16 +1805,14 @@ impl Allowlist {
     }
 }
 
-/// Committed shape gate over a walked closure: prove every recorded
-/// include-adjacent invocation is a modeled form, so future shape
-/// drift fails loudly here instead of silently widening a skip.
-/// Literal targets of any known name pass (depcheck covers them);
-/// `OUT_DIR`-concat under a data macro passes (depcheck evaluates
-/// it); `include!`/`include_str!` in any other shape refuses (R1);
-/// `use`/aliases and `macro_rules!` bodies refuse (R2/R3); an
-/// adjacent-but-unknown macro name refuses absolutely. Refusals
-/// name the site and take an allowlist row, except unknown macro
-/// names (remove the code). Unrecognized macro names (no `include`
+/// Committed shape gate over a walked closure: `use` items naming
+/// the include family refuse (R2), `macro_rules!` bodies mentioning
+/// include/concat or any nested invocation refuse (R3), and known
+/// include-family invocations in unmodelable shapes (non-literal
+/// without a recorded literal) refuse absolutely. Literal and
+/// concat-suffix sites belong to depcheck's triple rows, not here.
+/// Refusals name the site; R2/R3 take allowlist rows, absolute shapes
+/// do not (remove the code). Unrecognized macro names (no `include`
 /// substring) are invisible to both scanner and gate and stay
 /// diff-backstopped.
 pub fn check_include_shapes(
@@ -1650,19 +1838,12 @@ pub fn check_include_shapes(
             ));
             continue;
         }
-        let is_data_macro = last != "include";
-        match &raw.shape {
-            LenientArgShape::Literal(_) => {}
-            LenientArgShape::OutDirConcat(_) if is_data_macro => {}
-            _ => {
-                // R1: `include!`/`include_str!` in any non-literal
-                // shape, including manifest-concat (round-7 modeled
-                // it; round-8 refuses it into the allowlist).
-                let detail = format!("{} {:?}", raw.path, raw.shape);
-                if !allow.consume(&mut used, &site, "nonliteral-include", &detail) {
-                    violations.push(format!("{site}: non-literal {} refuses", raw.path));
-                }
-            }
+        // Known-macro sites with a recorded literal (target or
+        // concat suffix) belong to depcheck's triple rows. Shapes
+        // without one (non-concat dynamic arguments) refuse
+        // absolutely: no triple can name them.
+        if matches!(raw.shape, LenientArgShape::Other) {
+            violations.push(format!("{site}: unmodelable {} arguments refuse", raw.path));
         }
     }
     for (rel, hit) in &closure.use_aliases {
@@ -1691,9 +1872,5 @@ pub fn check_include_shapes(
             violations.join("; ")
         ));
     }
-    allow.check_stale(
-        &used,
-        &["nonliteral-include", "use-alias", "macro-def"],
-        crate_rel,
-    )
+    allow.check_stale(&used, &["use-alias", "macro-def"], crate_rel)
 }

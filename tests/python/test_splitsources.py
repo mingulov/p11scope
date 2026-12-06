@@ -139,6 +139,22 @@ class SplitsourcesTests(unittest.TestCase):
             splitsources.item_body("src/foo.rs", "dup")
         self.assertIn("2 times", str(ctx.exception))
 
+    def test_item_body_on_a_missing_item_is_a_typed_error(self):
+        root = self._make_root()
+        (root / "src/foo.rs").write_text("fn kept() {}\n", encoding="utf-8")
+        splitsources._reset_for_tests()
+        with self.assertRaises(splitsources.ItemLookupError) as ctx:
+            splitsources.item_body("src/foo.rs", "no_such_item_xyz")
+        self.assertEqual(ctx.exception.kind, "not_found")
+
+    def test_item_body_on_several_matches_is_a_typed_error(self):
+        root = self._make_root()
+        (root / "src/foo.rs").write_text("fn dup() {}\nfn dup() {}\n", encoding="utf-8")
+        splitsources._reset_for_tests()
+        with self.assertRaises(splitsources.ItemLookupError) as ctx:
+            splitsources.item_body("src/foo.rs", "dup")
+        self.assertEqual(ctx.exception.kind, "ambiguous")
+
     def test_production_strips_the_test_module(self):
         root = self._make_root()
         (root / "src/foo.rs").write_text(

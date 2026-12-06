@@ -129,6 +129,80 @@ class HelpUsageDrift(unittest.TestCase):
                 os.environ["P11SCOPE_SOURCE_ROOT"] = old_root
             splitsources._reset_for_tests()
 
+    def _write_item_fixture(self, root):
+        (root / "src" / "cli").mkdir(parents=True)
+        (root / "src" / "cli.rs").write_text(
+            "mod b_part;\nmod a_part;\nfn root() {}\n"
+            'const USAGE: &str = "use --aaa";\n'
+            "#[cfg(test)]\nmod tests;\n",
+            encoding="utf-8",
+        )
+        (root / "src" / "cli" / "b_part.rs").write_text(
+            "//! split-from: src/cli.rs\n"
+            'fn unknown_arg(arg: &str) {\n    let _ = "--bogus-flag";\n}\n',
+            encoding="utf-8",
+        )
+        (root / "src" / "cli" / "a_part.rs").write_text(
+            "//! split-from: src/cli.rs\n"
+            'fn accept() {\n    let _ = "--real-flag";\n}\n'
+            'const A_HELP: &str = "see --bbb";\n',
+            encoding="utf-8",
+        )
+        (root / "src" / "cli" / "tests.rs").write_text(
+            "#[test]\nfn t() {}\n", encoding="utf-8"
+        )
+
+    def test_production_items_expose_bodies_per_item(self):
+        # Killing fixture: the refused flag sits in unknown_arg's body
+        # while a real flag sits in another item; per-item iteration
+        # keeps them separate so the consumer can skip unknown_arg.
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        root = Path(tmp.name)
+        self._write_item_fixture(root)
+        old_root = os.environ.get("P11SCOPE_SOURCE_ROOT")
+        try:
+            os.environ["P11SCOPE_SOURCE_ROOT"] = str(root)
+            splitsources._reset_for_tests()
+            items = splitsources.production_items("src/cli.rs")
+            bodies = {item["name"]: item["body"] for item in items}
+            self.assertIn("--bogus-flag", bodies["unknown_arg"])
+            rest = "\n".join(
+                body for name, body in bodies.items() if name != "unknown_arg"
+            )
+            self.assertNotIn("--bogus-flag", rest)
+            self.assertIn("--real-flag", rest)
+        finally:
+            if old_root is None:
+                os.environ.pop("P11SCOPE_SOURCE_ROOT", None)
+            else:
+                os.environ["P11SCOPE_SOURCE_ROOT"] = old_root
+            splitsources._reset_for_tests()
+
+    def test_items_list_help_consts_per_item(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        root = Path(tmp.name)
+        self._write_item_fixture(root)
+        old_root = os.environ.get("P11SCOPE_SOURCE_ROOT")
+        try:
+            os.environ["P11SCOPE_SOURCE_ROOT"] = str(root)
+            splitsources._reset_for_tests()
+            items = splitsources.items("src/cli.rs")
+            consts = {
+                item["name"]: item["body"]
+                for item in items
+                if item["kind"] == "const"
+            }
+            self.assertIn("--aaa", consts["USAGE"])
+            self.assertIn("--bbb", consts["A_HELP"])
+        finally:
+            if old_root is None:
+                os.environ.pop("P11SCOPE_SOURCE_ROOT", None)
+            else:
+                os.environ["P11SCOPE_SOURCE_ROOT"] = old_root
+            splitsources._reset_for_tests()
+
 
 if __name__ == "__main__":
     unittest.main()

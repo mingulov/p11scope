@@ -118,14 +118,29 @@ fn gap_lint_reads_split_children() {
     assert!(registry_sources().contains(&marker));
 }
 
-/// Killing test (F1): a forbidden primitive smuggled into
-/// child-shaped text must fail the check. The probe is spelled in
-/// halves so this file itself stays clean under the lint.
+/// Killing test (F1/F5): a forbidden primitive physically located in
+/// a split child file must fail the check through the closure read.
+/// The probe is spelled in halves so this file itself stays clean
+/// under the lint; the failure is pinned to the probe spelling so a
+/// merely structureless fixture cannot pass vacuously.
 #[test]
 fn gap_lint_catches_mutation_planted_in_a_child() {
     let probe = [".gaps.iter", "_mut()"].concat();
-    let poisoned = format!("{}\nlet _ = self{};\n", registry_sources(), probe);
-    assert!(check_published_gap_rows(&poisoned).is_err());
+    let dir = tempfile::tempdir().expect("tempdir");
+    std::fs::write(dir.path().join("root.rs"), "// ROOT\nmod child;\n").expect("write");
+    std::fs::create_dir(dir.path().join("root")).expect("mkdir");
+    std::fs::write(
+        dir.path().join("root/child.rs"),
+        format!("fn evil() {{\n    let _ = self{probe};\n}}\n"),
+    )
+    .expect("write");
+    let closure = crate::test_support::split_sources::read_with_root(dir.path(), "root.rs");
+    assert!(closure.contains(&probe), "closure carries the child bytes");
+    let error = check_published_gap_rows(&closure).expect_err("probe must fail the lint");
+    assert!(
+        error.contains("retained-row mutation primitive"),
+        "failure names the probe, not the fixture shape: {error}"
+    );
 }
 
 #[test]

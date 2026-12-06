@@ -410,14 +410,14 @@ def ledger_rows_from_nextest(archive):
 
 
 def assert_archive_layout(archive):
-    """Every archive member sits under target/ or third-party/.
+    """Every archive member sits under target/ (nextest's own rule).
 
-    The run shards extract at the workspace root, which lands the
-    binaries at their build-time absolute paths only when the members
-    are workspace-rooted (target/debug/p11scope, ...). Supplements
-    (runtime-read build outputs, prepared sources) ride under the same
-    roots. Anything else fails the build loudly here, never surfaces
-    as mysterious NotFound failures in the slices.
+    nextest refuses to read an archive with members outside target/,
+    and the run shards extract at the workspace root, which lands the
+    binaries at their build-time absolute paths only for target/-rooted
+    members (target/debug/p11scope, ...). Supplements ride under the
+    same root. Anything else fails the build loudly here, never
+    surfaces as mysterious failures in the slices.
     """
     status, output = run_capture(["tar", "-tf", archive])
     if status != 0:
@@ -426,11 +426,10 @@ def assert_archive_layout(archive):
                if line and not line.endswith("/")]
     if not members:
         raise NextestPartitionError(f"archive {archive} holds no files")
-    outside = sorted({line.split("/", 1)[0] for line in members}
-                     - {"target", "third-party"})
+    outside = sorted({line.split("/", 1)[0] for line in members} - {"target"})
     if outside:
         raise NextestPartitionError(
-            f"archive {archive} escapes its roots: {outside[0]}...")
+            f"archive {archive} escapes target/: {outside[0]}...")
 
 
 def supplement_archive(archive):
@@ -441,9 +440,11 @@ def supplement_archive(archive):
     artifacts: baked OUT_DIR paths) and prepared dependency sources
     (third-party/src: read relative to the checkout). Neither survives
     to run runners, so the build appends whole trees here (future
-    subdirectories and sources ride automatically); --extract-to ROOT
-    then lands every member where the tests look. Appending needs an
-    uncompressed tar, hence the zstd round-trip through a temp file.
+    subdirectories and sources ride automatically). Everything stays
+    under target/ (nextest refuses other roots): prepared sources ride
+    as target/prepared-sources and the run shard relocates them into
+    place. Appending needs an uncompressed tar, hence the zstd
+    round-trip through a temp file.
     """
     for helper in ("tar", "zstd"):
         if shutil.which(helper) is None:
@@ -456,10 +457,10 @@ def supplement_archive(archive):
     sources = ROOT / "third-party" / "src"
     if not sources.is_dir():
         raise NextestPartitionError(f"prepared sources missing: {sources}")
-    members = [str(path.relative_to(ROOT)) for path in out_dirs]
-    members.append("third-party/src")
     tmpdir = Path(tempfile.mkdtemp(prefix="archive-supplement-"))
     try:
+        staging = tmpdir / "staging" / "target" / "prepared-sources"
+        shutil.copytree(sources, staging)
         plain = tmpdir / "rest.tar"
         with open(plain, "wb") as sink:
             step = subprocess.run(
@@ -467,8 +468,10 @@ def supplement_archive(archive):
                 stderr=subprocess.PIPE, text=False)
         if step.returncode != 0:
             raise NextestPartitionError(f"cannot decompress {archive} with zstd")
+        members = [str(path.relative_to(ROOT)) for path in out_dirs]
         step = subprocess.run(
-            ["tar", "-rf", str(plain), "-C", str(ROOT), *members],
+            ["tar", "-rf", str(plain), "-C", str(ROOT), *members,
+             "-C", str(tmpdir / "staging"), "target/prepared-sources"],
             stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         if step.returncode != 0:
             raise NextestPartitionError(
@@ -482,7 +485,7 @@ def supplement_archive(archive):
     finally:
         shutil.rmtree(tmpdir, ignore_errors=True)
     print(f"ci-nextest-partition: supplemented {archive} with "
-          f"{len(out_dirs)} build output dirs and third-party/src", flush=True)
+          f"{len(out_dirs)} build output dirs and prepared sources", flush=True)
 
 
 def run_archive(archive):
@@ -696,18 +699,40 @@ def verify_run(partition_rows, outcomes, suite_failed, event_problems, binaries)
     return problems
 
 
+def place_prepared_sources(extracted):
+    """Copy the archive's prepared sources into the checkout tree.
+
+    The build ships third-party/src as target/prepared-sources (nextest
+    refuses other archive roots); the slice list-extracts to a fixed
+    temp dir so this copy lands the sources where the tests read them.
+    Archive bytes win over anything already there.
+    """
+    staged = Path(extracted) / "target" / "prepared-sources"
+    if not staged.is_dir():
+        raise NextestPartitionError(
+            f"archive extraction lacks prepared sources: {staged}")
+    shutil.copytree(staged, ROOT / "third-party" / "src", dirs_exist_ok=True)
+
+
 def run_shard(archive, spec, events_path):
     """Run slice K/N from the archive and prove it executed its listed set."""
     index, total = parse_partition(spec)
     toolchain = release_toolchain()
-    status, listed_output = json_capture([
-        "cargo", f"+{toolchain}", "nextest", "list",
-        "--archive-file", archive, "--run-ignored", "all",
-        "--partition", f"slice:{index}/{total}",
-        "-P", PROFILE, "-T", "json",
-    ])
-    if status != 0:
-        raise NextestPartitionError(f"nextest list slice:{spec} failed with status {status}")
+    list_extract = Path(tempfile.mkdtemp(prefix="nextest-list-"))
+    try:
+        status, listed_output = json_capture([
+            "cargo", f"+{toolchain}", "nextest", "list",
+            "--archive-file", archive, "--run-ignored", "all",
+            "--extract-to", str(list_extract),
+            "--partition", f"slice:{index}/{total}",
+            "-P", PROFILE, "-T", "json",
+        ])
+        if status != 0:
+            raise NextestPartitionError(
+                f"nextest list slice:{spec} failed with status {status}")
+        place_prepared_sources(list_extract)
+    finally:
+        shutil.rmtree(list_extract, ignore_errors=True)
     partition_rows = parse_nextest_list(listed_output, f"slice:{spec}", partition=True)
     if not partition_rows:
         raise NextestPartitionError(f"slice:{spec} lists no tests")

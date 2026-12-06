@@ -6,7 +6,7 @@ All notable changes to p11scope are recorded here. Versions follow
 [Semantic Versioning](https://semver.org/). Report schema identifiers are
 versioned separately and are opaque, exact dispatch keys.
 
-## [Unreleased]
+## [0.7.3] - 2026-12-06
 
 ### Fixed
 
@@ -22,9 +22,10 @@ versioned separately and are opaque, exact dispatch keys.
   provider copy deleted moments later no longer refuses the start.
   (When no provider stays for 8 scans, tracking starts over every
   provider after 40 scans; a copy deleted in that moment can still
-  refuse that attempt, and the next scan retries.) While it waits, stderr shows `key tracking: waiting for stable scans
-  N/8 (providers changing: +A -D)`; a run where tracking never starts
-  ends with the reason and what to try.
+  refuse that attempt, and the next scan retries.) While it waits,
+  stderr shows `key tracking: waiting for stable scans N/8 (providers
+  changing: +A -D)`; a run where tracking never starts ends with the
+  reason and what to try.
 - The container image (`docker run --pid=host ...`) reads the host's
   kernel build config through `/proc/1/root`, so key tracking starts
   without `-v /boot:/boot:ro`. Before, it refused with a bare
@@ -32,16 +33,27 @@ versioned separately and are opaque, exact dispatch keys.
 - A refused key-tracking start names its cause: the reason names the
   exact site (for example
   `instance_tracking_unavailable:kernel_config_unreadable` with the
-  next step), and stderr prints the refusal's own detail. A provider
-  file that changed before or while attaching no longer carries the
-  misleading "cannot load or attach BPF programs at all" hint.
+  next step), and stderr prints the refusal's own detail, each
+  distinct refusal once per run (through the dashboard when it is
+  open). A provider file that changed before or while attaching no
+  longer carries the misleading "cannot load or attach BPF programs at
+  all" hint.
 
 ### Known limitations
 
 - A provider first loaded after per-key tracking starts gets no
-  per-key rows in that run (the report names it under `key tracking
-  pending`, also when it unloads again before the run ends); see
+  per-key rows in that run. The report names each one it sees on a
+  scan under `key tracking pending` (`semantic lane pending` when only
+  the ordinary lane started), also when it unloads again before the
+  run ends; one loaded and unloaded between two scans is not seen. See
   [KI-48](docs/known-limitations.md#ki-48). Planned fix: 0.7.4.
+
+### Qualification of this release
+
+The tag identity, hosted CI runs on the tagged commit, toolchain
+versions, artifact hashes and the container digest are recorded here
+after the tag is published; the release notes carry the draft
+[verification record](docs/releases/v0.7.3.md#verification-record).
 
 ## [0.7.2] - 2026-12-05
 

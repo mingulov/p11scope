@@ -32,8 +32,8 @@ Readiness bounds are disclosed harness parameters, never a cold-start SLA.
 
 ## Known limitations in the next release (unreleased)
 
-These limits remain after the key-tracking fixes listed under
-Unreleased in the [changelog](../CHANGELOG.md).
+These limits remain after the key-tracking fixes listed under 0.7.3
+in the [changelog](../CHANGELOG.md#073---2026-12-06).
 
 <a id="ki-48"></a>
 ### KI-48: A provider first loaded after key tracking starts is not key-tracked
@@ -42,14 +42,27 @@ Unreleased in the [changelog](../CHANGELOG.md).
 per-key tracking once a provider has stayed loaded for 8 scans, over
 the providers that stayed that long. A provider that a program loads
 later, or one that was loaded for fewer scans when tracking started,
-still shows its calls, mechanisms and API results, but no per-key rows
-in that run. The report names each such provider once under `key
-tracking pending`, also one that loads and unloads again before the run
-ends (scanned once per pass; past 256 names it gives a count). A
-provider whose file changes just before tracking starts is named there
-as "changed before per-key tracking started". Start
-p11scope after the program has loaded its provider, and keep it running
-for a little while, to get its per-key rows.
+gets no per-key rows in that run. Broad inventory still records its
+calls, mechanisms and API results, within its own coverage (its gaps
+are listed in the report as usual).
+
+The report names each such provider once, under `key tracking pending`
+(under `semantic lane pending` when the key-tracking start was refused
+and only the ordinary semantic lane started). p11scope looks once per
+scan (on a busy desktop a scan takes about 10 s), so a provider that
+loads and unloads between two scans is never seen and not named; one
+seen on any scan is named, also when it unloads again before the run
+ends. After 256 named providers the report adds one row with the number
+of further scan sightings (a provider seen on several scans counts on
+each), not a count of providers.
+
+A provider file that changes in place just before tracking starts
+makes that start refuse, and the next scan retries. The changed file
+counts as a new provider: it is admitted once it has stayed for 8
+scans, or named as pending if tracking starts before that.
+
+Start p11scope after the program has loaded its provider, and keep it
+running for a little while, to get its per-key rows.
 
 Since: v0.7.1 behaves the same. Planned fix: 0.7.4 (providers join one
 by one as they appear).
@@ -57,7 +70,7 @@ by one as they appear).
 ## Known limitations in 0.7.2
 
 <!-- p11scope-known-issues-v1
-{"schema":"p11scope/known-issues/v1","issues":[{"id":"KI-01","test":true},{"id":"KI-02","test":true},{"id":"KI-03","test":true},{"id":"KI-04","test":true},{"id":"KI-05","test":false},{"id":"KI-06","test":true},{"id":"KI-07","test":false},{"id":"KI-08","test":true},{"id":"KI-09","test":false},{"id":"KI-11","test":false},{"id":"KI-12","test":false},{"id":"KI-13","test":false},{"id":"KI-14","test":false},{"id":"KI-15","test":false},{"id":"KI-16","test":false},{"id":"KI-17","test":false},{"id":"KI-18","test":false},{"id":"KI-19","test":false},{"id":"KI-20","test":false},{"id":"KI-21","test":false},{"id":"KI-22","test":false},{"id":"KI-23","test":false},{"id":"KI-24","test":false},{"id":"KI-25","test":true},{"id":"KI-26","test":false},{"id":"KI-27","test":false},{"id":"KI-28","test":true},{"id":"KI-30","test":false},{"id":"KI-31","test":false},{"id":"KI-32","test":false},{"id":"KI-33","test":false},{"id":"KI-34","test":false},{"id":"KI-35","test":false},{"id":"KI-36","test":false},{"id":"KI-37","test":false},{"id":"KI-38","test":false},{"id":"KI-39","test":false},{"id":"KI-40","test":false},{"id":"KI-41","test":false},{"id":"KI-42","test":false},{"id":"KI-43","test":false},{"id":"KI-44","test":false},{"id":"KI-45","test":false},{"id":"KI-46","test":true},{"id":"KI-47","test":true}]}
+{"schema":"p11scope/known-issues/v1","issues":[{"id":"KI-01","test":true},{"id":"KI-02","test":true},{"id":"KI-03","test":true},{"id":"KI-04","test":true},{"id":"KI-05","test":false},{"id":"KI-06","test":true},{"id":"KI-07","test":false},{"id":"KI-08","test":true},{"id":"KI-09","test":false},{"id":"KI-11","test":false},{"id":"KI-12","test":false},{"id":"KI-13","test":false},{"id":"KI-14","test":false},{"id":"KI-15","test":false},{"id":"KI-16","test":false},{"id":"KI-17","test":false},{"id":"KI-18","test":false},{"id":"KI-19","test":false},{"id":"KI-20","test":false},{"id":"KI-21","test":false},{"id":"KI-22","test":false},{"id":"KI-23","test":false},{"id":"KI-24","test":false},{"id":"KI-25","test":true},{"id":"KI-26","test":false},{"id":"KI-27","test":false},{"id":"KI-28","test":true},{"id":"KI-30","test":false},{"id":"KI-31","test":false},{"id":"KI-32","test":false},{"id":"KI-33","test":false},{"id":"KI-34","test":false},{"id":"KI-35","test":false},{"id":"KI-36","test":false},{"id":"KI-37","test":false},{"id":"KI-38","test":false},{"id":"KI-39","test":false},{"id":"KI-40","test":false},{"id":"KI-41","test":false},{"id":"KI-42","test":false},{"id":"KI-43","test":false},{"id":"KI-44","test":false},{"id":"KI-45","test":false},{"id":"KI-46","test":true},{"id":"KI-47","test":true},{"id":"KI-48","test":false}]}
 -->
 
 The following limits are current for v0.7.2. Each entry says what you

@@ -18,7 +18,9 @@ is a nested JSON record of enum-like typed values only, never a log line or
 a textual pattern.
 
 Known-issue authority is the typed `p11scope/known-issues/v1` block in the
-`## Known limitations in 0.7.2` section of docs/known-limitations.md. Until
+`## Known limitations in 0.7.2` section of docs/known-limitations.md; it
+also registers the KI entries of the `## Known limitations in the next
+release (unreleased)` section, so a new KI cannot ship unregistered. Until
 that section lands, only an empty list is valid; once
 docs/releases/v0.7.2.md exists the typed registry must exist, and rule 2
 exact equality governs (zero `test: true` issues means zero rows is valid).
@@ -97,6 +99,9 @@ LIST_SCHEMA = "p11scope/known-failing/v1"
 ISSUE_SCHEMA = "p11scope/known-issues/v1"
 RESULT_SCHEMA = "p11scope/known-failing-results/v1"
 ISSUE_HEADING = "## Known limitations in 0.7.2"
+# KI entries added after 0.7.2 live here until their release renames it;
+# the registry block above must register them too.
+ISSUE_NEXT_HEADING = "## Known limitations in the next release (unreleased)"
 ISSUE_MARKER = "<!-- p11scope-known-issues-v1"
 TARGETS = {"0.7.3", "0.8.0"}
 MODES = {"always", "intermittent"}
@@ -452,8 +457,8 @@ def load_list(path):
     return rows, problems
 
 
-def issue_section(text):
-    match = re.search(rf"(?m)^{re.escape(ISSUE_HEADING)}\s*$", text)
+def issue_section(text, heading=ISSUE_HEADING):
+    match = re.search(rf"(?m)^{re.escape(heading)}\s*$", text)
     if match is None:
         return None
     following = re.search(r"(?m)^## ", text[match.end():])
@@ -506,9 +511,12 @@ def load_issue_registry(root):
             problems.append(f"known-issue registry: duplicate issue {raw['id']}")
             continue
         registry[raw["id"]] = raw["test"]
+    next_section = issue_section(text, ISSUE_NEXT_HEADING) or ""
+    if ISSUE_MARKER in next_section:
+        problems.append(f"known-issue registry: {ISSUE_NEXT_HEADING} must not carry its own {ISSUE_MARKER} block")
     heading_ids = {
         match.group(1)
-        for match in re.finditer(r"(?m)^###\s+(KI-[0-9]{2})(?=\s|:|$)", section)
+        for match in re.finditer(r"(?m)^###\s+(KI-[0-9]{2})(?=\s|:|$)", section + "\n" + next_section)
     }
     missing_sections = sorted(set(registry) - heading_ids)
     unregistered_sections = sorted(heading_ids - set(registry))

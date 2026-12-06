@@ -124,8 +124,20 @@
    "triggers": [
     "run"
    ],
-   "sentence": "While it waits, stderr shows `key tracking: waiting for stable scans N/8 (providers changing: +A -D)`; a run where tracking never starts ends with the reason and what to try.",
-   "sha256": "76a4f7e608616ddd0769e39cc4e0fed48c173ae005c29932ed875de8bfdbd251",
+   "sentence": "- A refused key-tracking start names its cause: the reason names the exact site (for example `instance_tracking_unavailable:kernel_config_unreadable` with the next step), and stderr prints the refusal's own detail, each distinct refusal once per run (through the dashboard when it is open).",
+   "sha256": "8ac834d8d3c27707d4d466de50b99f170c1221c346c19431dfa8f78405ba066b",
+   "category": "describes-a-mode",
+   "reason": "documents mode/command/behavior",
+   "count": 1
+  },
+  {
+   "file": "CHANGELOG.md",
+   "line": 13,
+   "triggers": [
+    "run"
+   ],
+   "sentence": "(When no provider stays for 8 scans, tracking starts over every provider after 40 scans; a copy deleted in that moment can still refuse that attempt, and the next scan retries.) While it waits, stderr shows `key tracking: waiting for stable scans N/8 (providers changing: +A -D)`; a run where tracking never starts ends with the reason and what to try.",
+   "sha256": "b7e3ff412c1dc8a13317d25e45d0d44e83b3d28cd71b67f660a962af90074cf5",
    "category": "describes-a-mode",
    "reason": "documents mode/command/behavior",
    "count": 1
@@ -145,7 +157,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 72,
+   "line": 86,
    "triggers": [
     "run"
    ],
@@ -157,7 +169,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 138,
+   "line": 152,
    "triggers": [
     "run",
     "narrow"
@@ -170,7 +182,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 138,
+   "line": 152,
    "triggers": [
     "fewer"
    ],
@@ -182,7 +194,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 138,
+   "line": 152,
    "triggers": [
     "--pid"
    ],
@@ -194,7 +206,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 138,
+   "line": 152,
    "triggers": [
     "run"
    ],
@@ -206,7 +218,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 138,
+   "line": 152,
    "triggers": [
     "fewer"
    ],
@@ -218,7 +230,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 266,
+   "line": 280,
    "triggers": [
     "--cgroup"
    ],
@@ -230,7 +242,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 266,
+   "line": 280,
    "triggers": [
     "run"
    ],
@@ -242,7 +254,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 321,
+   "line": 335,
    "triggers": [
     "run"
    ],
@@ -254,7 +266,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 321,
+   "line": 335,
    "triggers": [
     "overlap"
    ],
@@ -266,7 +278,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 321,
+   "line": 335,
    "triggers": [
     "run"
    ],
@@ -278,7 +290,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 321,
+   "line": 335,
    "triggers": [
     "run"
    ],
@@ -290,7 +302,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 321,
+   "line": 335,
    "triggers": [
     "run"
    ],
@@ -302,7 +314,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 321,
+   "line": 335,
    "triggers": [
     "run"
    ],
@@ -314,7 +326,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 321,
+   "line": 335,
    "triggers": [
     "quiet"
    ],
@@ -326,7 +338,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 321,
+   "line": 335,
    "triggers": [
     "run"
    ],
@@ -338,7 +350,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 576,
+   "line": 590,
    "triggers": [
     "run"
    ],
@@ -350,7 +362,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 576,
+   "line": 590,
    "triggers": [
     "run"
    ],
@@ -362,7 +374,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 576,
+   "line": 590,
    "triggers": [
     "run"
    ],
@@ -374,7 +386,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 576,
+   "line": 590,
    "triggers": [
     "run"
    ],
@@ -386,7 +398,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 576,
+   "line": 590,
    "triggers": [
     "run"
    ],
@@ -398,7 +410,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 576,
+   "line": 590,
    "triggers": [
     "run"
    ],
@@ -410,7 +422,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 576,
+   "line": 590,
    "triggers": [
     "--cgroup"
    ],
@@ -422,7 +434,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 576,
+   "line": 590,
    "triggers": [
     "overlap"
    ],
@@ -434,7 +446,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 576,
+   "line": 590,
    "triggers": [
     "--cgroup"
    ],
@@ -446,7 +458,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 624,
+   "line": 638,
    "triggers": [
     "run"
    ],
@@ -458,7 +470,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 647,
+   "line": 661,
    "triggers": [
     "narrow",
     "--module"
@@ -471,7 +483,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 647,
+   "line": 661,
    "triggers": [
     "run"
    ],
@@ -483,7 +495,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 647,
+   "line": 661,
    "triggers": [
     "run"
    ],
@@ -495,7 +507,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 647,
+   "line": 661,
    "triggers": [
     "run"
    ],
@@ -507,7 +519,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 647,
+   "line": 661,
    "triggers": [
     "run"
    ],
@@ -519,7 +531,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 713,
+   "line": 727,
    "triggers": [
     "--pid",
     "run"
@@ -532,7 +544,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 713,
+   "line": 727,
    "triggers": [
     "--pid"
    ],
@@ -544,7 +556,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 713,
+   "line": 727,
    "triggers": [
     "--module"
    ],
@@ -556,7 +568,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 713,
+   "line": 727,
    "triggers": [
     "quiet"
    ],
@@ -568,7 +580,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 713,
+   "line": 727,
    "triggers": [
     "run"
    ],
@@ -580,7 +592,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 713,
+   "line": 727,
    "triggers": [
     "quiet"
    ],
@@ -592,7 +604,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 713,
+   "line": 727,
    "triggers": [
     "concurrency"
    ],
@@ -604,7 +616,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 713,
+   "line": 727,
    "triggers": [
     "--pid"
    ],
@@ -616,7 +628,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 713,
+   "line": 727,
    "triggers": [
     "run"
    ],
@@ -628,7 +640,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 910,
+   "line": 924,
    "triggers": [
     "--pid",
     "run"
@@ -641,7 +653,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 910,
+   "line": 924,
    "triggers": [
     "--cgroup"
    ],
@@ -653,7 +665,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 910,
+   "line": 924,
    "triggers": [
     "run"
    ],
@@ -665,7 +677,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 962,
+   "line": 976,
    "triggers": [
     "run"
    ],
@@ -677,7 +689,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 962,
+   "line": 976,
    "triggers": [
     "run"
    ],
@@ -689,7 +701,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 962,
+   "line": 976,
    "triggers": [
     "run"
    ],
@@ -701,7 +713,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 962,
+   "line": 976,
    "triggers": [
     "run"
    ],
@@ -713,7 +725,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 962,
+   "line": 976,
    "triggers": [
     "run"
    ],
@@ -725,7 +737,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 962,
+   "line": 976,
    "triggers": [
     "--cgroup",
     "run"
@@ -738,7 +750,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 962,
+   "line": 976,
    "triggers": [
     "quiet"
    ],
@@ -750,7 +762,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 1034,
+   "line": 1048,
    "triggers": [
     "--pid",
     "run"
@@ -763,7 +775,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 1034,
+   "line": 1048,
    "triggers": [
     "--pid"
    ],
@@ -775,7 +787,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 1034,
+   "line": 1048,
    "triggers": [
     "run"
    ],
@@ -787,7 +799,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 1034,
+   "line": 1048,
    "triggers": [
     "--cgroup"
    ],
@@ -799,7 +811,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 1034,
+   "line": 1048,
    "triggers": [
     "run"
    ],
@@ -811,7 +823,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 1034,
+   "line": 1048,
    "triggers": [
     "--cgroup",
     "quiet"
@@ -824,7 +836,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 1034,
+   "line": 1048,
    "triggers": [
     "narrow"
    ],
@@ -836,7 +848,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 1155,
+   "line": 1169,
    "triggers": [
     "--pid",
     "--cgroup"
@@ -849,7 +861,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 1155,
+   "line": 1169,
    "triggers": [
     "run"
    ],
@@ -861,7 +873,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 1155,
+   "line": 1169,
    "triggers": [
     "run"
    ],
@@ -873,7 +885,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 1155,
+   "line": 1169,
    "triggers": [
     "run"
    ],
@@ -885,7 +897,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 1155,
+   "line": 1169,
    "triggers": [
     "--cgroup"
    ],
@@ -897,7 +909,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 1155,
+   "line": 1169,
    "triggers": [
     "run"
    ],
@@ -909,7 +921,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 1155,
+   "line": 1169,
    "triggers": [
     "run"
    ],
@@ -921,7 +933,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 1155,
+   "line": 1169,
    "triggers": [
     "run"
    ],
@@ -933,7 +945,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 1155,
+   "line": 1169,
    "triggers": [
     "concurrency"
    ],
@@ -945,7 +957,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 1155,
+   "line": 1169,
    "triggers": [
     "run"
    ],
@@ -957,7 +969,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 1155,
+   "line": 1169,
    "triggers": [
     "run"
    ],
@@ -969,7 +981,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 1155,
+   "line": 1169,
    "triggers": [
     "run"
    ],
@@ -981,7 +993,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 1261,
+   "line": 1275,
    "triggers": [
     "--cgroup"
    ],
@@ -993,7 +1005,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 1261,
+   "line": 1275,
    "triggers": [
     "run",
     "idle"
@@ -1006,7 +1018,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 1261,
+   "line": 1275,
    "triggers": [
     "--pid",
     "run"
@@ -1019,7 +1031,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 1337,
+   "line": 1351,
    "triggers": [
     "run"
    ],
@@ -1031,7 +1043,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 1337,
+   "line": 1351,
    "triggers": [
     "run"
    ],
@@ -1043,7 +1055,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 1378,
+   "line": 1392,
    "triggers": [
     "run"
    ],
@@ -1055,7 +1067,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 1395,
+   "line": 1409,
    "triggers": [
     "--pid",
     "--cgroup",
@@ -1069,7 +1081,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 1395,
+   "line": 1409,
    "triggers": [
     "run"
    ],
@@ -1081,7 +1093,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 1395,
+   "line": 1409,
    "triggers": [
     "run",
     "quiet"
@@ -1094,7 +1106,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 1395,
+   "line": 1409,
    "triggers": [
     "run",
     "--module"
@@ -1107,7 +1119,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 1395,
+   "line": 1409,
    "triggers": [
     "run"
    ],
@@ -1119,7 +1131,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 1489,
+   "line": 1503,
    "triggers": [
     "run"
    ],
@@ -1131,7 +1143,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 1499,
+   "line": 1513,
    "triggers": [
     "--pid"
    ],
@@ -1143,7 +1155,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 1499,
+   "line": 1513,
    "triggers": [
     "run"
    ],
@@ -1155,7 +1167,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 1499,
+   "line": 1513,
    "triggers": [
     "quiet"
    ],
@@ -1167,7 +1179,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 1550,
+   "line": 1564,
    "triggers": [
     "run"
    ],
@@ -1179,7 +1191,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 1550,
+   "line": 1564,
    "triggers": [
     "run",
     "quiet"
@@ -1192,7 +1204,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 1550,
+   "line": 1564,
    "triggers": [
     "run"
    ],
@@ -1204,7 +1216,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 1550,
+   "line": 1564,
    "triggers": [
     "--module"
    ],
@@ -1216,7 +1228,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 1550,
+   "line": 1564,
    "triggers": [
     "run"
    ],
@@ -1228,7 +1240,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 1550,
+   "line": 1564,
    "triggers": [
     "quiet"
    ],
@@ -1240,7 +1252,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 1550,
+   "line": 1564,
    "triggers": [
     "run"
    ],
@@ -1252,7 +1264,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 1550,
+   "line": 1564,
    "triggers": [
     "--pid",
     "--module"
@@ -1265,7 +1277,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 1626,
+   "line": 1640,
    "triggers": [
     "--pid"
    ],
@@ -1277,7 +1289,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 1626,
+   "line": 1640,
    "triggers": [
     "--pid"
    ],
@@ -1289,7 +1301,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 1626,
+   "line": 1640,
    "triggers": [
     "run"
    ],
@@ -1301,7 +1313,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 1626,
+   "line": 1640,
    "triggers": [
     "--cgroup"
    ],
@@ -1313,7 +1325,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 1626,
+   "line": 1640,
    "triggers": [
     "--pid",
     "run"
@@ -1326,7 +1338,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 1678,
+   "line": 1692,
    "triggers": [
     "--pid",
     "quiet"
@@ -1339,7 +1351,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 1678,
+   "line": 1692,
    "triggers": [
     "--pid",
     "run"
@@ -1352,7 +1364,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 1755,
+   "line": 1769,
    "triggers": [
     "run"
    ],
@@ -1364,7 +1376,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 1805,
+   "line": 1819,
    "triggers": [
     "run"
    ],
@@ -1376,7 +1388,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 1805,
+   "line": 1819,
    "triggers": [
     "run"
    ],
@@ -1388,7 +1400,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 1887,
+   "line": 1901,
    "triggers": [
     "--cgroup"
    ],
@@ -1400,7 +1412,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 1904,
+   "line": 1918,
    "triggers": [
     "--pid",
     "--cgroup"
@@ -1413,7 +1425,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 1904,
+   "line": 1918,
    "triggers": [
     "--cgroup"
    ],
@@ -1425,7 +1437,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 1904,
+   "line": 1918,
    "triggers": [
     "--pid"
    ],
@@ -1437,7 +1449,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 1904,
+   "line": 1918,
    "triggers": [
     "quiet"
    ],
@@ -1449,7 +1461,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 1979,
+   "line": 1993,
    "triggers": [
     "run"
    ],
@@ -1461,7 +1473,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 2003,
+   "line": 2017,
    "triggers": [
     "run"
    ],
@@ -1473,7 +1485,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 2014,
+   "line": 2028,
    "triggers": [
     "--cgroup"
    ],
@@ -1485,7 +1497,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 2021,
+   "line": 2035,
    "triggers": [
     "quiet"
    ],
@@ -1497,7 +1509,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 2029,
+   "line": 2043,
    "triggers": [
     "--module"
    ],
@@ -1509,7 +1521,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 2076,
+   "line": 2090,
    "triggers": [
     "--cgroup",
     "--max-scan-pids"
@@ -1522,7 +1534,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 2116,
+   "line": 2130,
    "triggers": [
     "quiet"
    ],
@@ -1534,7 +1546,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 2116,
+   "line": 2130,
    "triggers": [
     "run"
    ],
@@ -1546,7 +1558,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 2137,
+   "line": 2151,
    "triggers": [
     "--pid"
    ],
@@ -1558,7 +1570,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 2137,
+   "line": 2151,
    "triggers": [
     "--max-scan-pids"
    ],
@@ -1570,7 +1582,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 2137,
+   "line": 2151,
    "triggers": [
     "concurrency"
    ],
@@ -1582,7 +1594,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 2137,
+   "line": 2151,
    "triggers": [
     "--pid"
    ],
@@ -1594,7 +1606,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 2220,
+   "line": 2234,
    "triggers": [
     "quiet"
    ],
@@ -1606,7 +1618,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 2220,
+   "line": 2234,
    "triggers": [
     "--pid"
    ],
@@ -1618,7 +1630,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 2220,
+   "line": 2234,
    "triggers": [
     "run"
    ],
@@ -1630,7 +1642,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 2220,
+   "line": 2234,
    "triggers": [
     "--pid"
    ],
@@ -1642,7 +1654,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 2266,
+   "line": 2280,
    "triggers": [
     "overlap"
    ],
@@ -1654,7 +1666,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 2266,
+   "line": 2280,
    "triggers": [
     "--pid",
     "--cgroup",
@@ -1668,7 +1680,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 2308,
+   "line": 2322,
    "triggers": [
     "--pid"
    ],
@@ -1680,7 +1692,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 2355,
+   "line": 2369,
    "triggers": [
     "--pid"
    ],
@@ -1692,7 +1704,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 2355,
+   "line": 2369,
    "triggers": [
     "--pid"
    ],
@@ -1704,7 +1716,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 2406,
+   "line": 2420,
    "triggers": [
     "--pid",
     "--cgroup"
@@ -1717,7 +1729,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 2406,
+   "line": 2420,
    "triggers": [
     "--pid",
     "--cgroup"
@@ -1730,7 +1742,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 2406,
+   "line": 2420,
    "triggers": [
     "--pid"
    ],
@@ -1742,7 +1754,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 2406,
+   "line": 2420,
    "triggers": [
     "run"
    ],
@@ -1754,7 +1766,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 2406,
+   "line": 2420,
    "triggers": [
     "--module"
    ],
@@ -1766,7 +1778,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 2510,
+   "line": 2524,
    "triggers": [
     "run"
    ],
@@ -1778,7 +1790,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 2521,
+   "line": 2535,
    "triggers": [
     "--cgroup"
    ],
@@ -1790,7 +1802,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 2521,
+   "line": 2535,
    "triggers": [
     "--cgroup",
     "--max-scan-pids"
@@ -1803,7 +1815,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 2521,
+   "line": 2535,
    "triggers": [
     "--cgroup"
    ],
@@ -1815,7 +1827,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 2587,
+   "line": 2601,
    "triggers": [
     "--pid",
     "run"
@@ -1828,7 +1840,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 2587,
+   "line": 2601,
    "triggers": [
     "--cgroup"
    ],
@@ -1840,7 +1852,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 2587,
+   "line": 2601,
    "triggers": [
     "--cgroup",
     "--module"
@@ -1853,7 +1865,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 2587,
+   "line": 2601,
    "triggers": [
     "--pid"
    ],
@@ -1865,7 +1877,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 2587,
+   "line": 2601,
    "triggers": [
     "--pid",
     "run",
@@ -1879,7 +1891,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 2587,
+   "line": 2601,
    "triggers": [
     "run"
    ],
@@ -1891,7 +1903,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 2646,
+   "line": 2660,
    "triggers": [
     "run"
    ],
@@ -1903,7 +1915,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 2646,
+   "line": 2660,
    "triggers": [
     "run"
    ],
@@ -1915,7 +1927,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 2646,
+   "line": 2660,
    "triggers": [
     "--pid"
    ],
@@ -1927,7 +1939,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 2646,
+   "line": 2660,
    "triggers": [
     "--cgroup"
    ],
@@ -1939,7 +1951,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 2646,
+   "line": 2660,
    "triggers": [
     "--cgroup",
     "--module"
@@ -1952,7 +1964,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 2646,
+   "line": 2660,
    "triggers": [
     "--pid",
     "run"
@@ -1965,7 +1977,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 2646,
+   "line": 2660,
    "triggers": [
     "run"
    ],
@@ -1977,7 +1989,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 2646,
+   "line": 2660,
    "triggers": [
     "idle"
    ],
@@ -1989,7 +2001,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 2646,
+   "line": 2660,
    "triggers": [
     "run"
    ],
@@ -2001,7 +2013,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 2646,
+   "line": 2660,
    "triggers": [
     "--cgroup"
    ],
@@ -2013,7 +2025,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 2789,
+   "line": 2803,
    "triggers": [
     "--pid",
     "run"
@@ -2026,7 +2038,7 @@
   },
   {
    "file": "CHANGELOG.md",
-   "line": 2789,
+   "line": 2803,
    "triggers": [
     "run"
    ],
@@ -3132,15 +3144,15 @@
    "triggers": [
     "fewer"
    ],
-   "sentence": "A provider that a program loads later, or one that was loaded for fewer scans when tracking started, still shows its calls, mechanisms and API results, but no per-key rows in that run; the report names it under `key tracking pending`.",
-   "sha256": "517d4976bc0274fd88818ee55ba2c318be2a291d8bbd8a1b2d289d0c3226d4b2",
+   "sentence": "A provider that a program loads later, or one that was loaded for fewer scans when tracking started, gets no per-key rows in that run.",
+   "sha256": "edc402404aec4e51a20da86c8eab488ce774389e5e84f40caa7bacafaac3336d",
    "category": "known-issue-fact",
-   "reason": "KI-48 entry text",
+   "reason": "states or evidences a known limitation",
    "count": 1
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 64,
+   "line": 81,
    "triggers": [
     "run"
    ],
@@ -3152,7 +3164,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 67,
+   "line": 84,
    "triggers": [
     "--module"
    ],
@@ -3164,7 +3176,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 67,
+   "line": 84,
    "triggers": [
     "run"
    ],
@@ -3176,7 +3188,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 96,
+   "line": 113,
    "triggers": [
     "run"
    ],
@@ -3188,7 +3200,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 99,
+   "line": 116,
    "triggers": [
     "run",
     "--module"
@@ -3201,7 +3213,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 149,
+   "line": 166,
    "triggers": [
     "run"
    ],
@@ -3213,7 +3225,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 152,
+   "line": 169,
    "triggers": [
     "run"
    ],
@@ -3225,7 +3237,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 152,
+   "line": 169,
    "triggers": [
     "run"
    ],
@@ -3237,7 +3249,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 156,
+   "line": 173,
    "triggers": [
     "run"
    ],
@@ -3249,7 +3261,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 162,
+   "line": 179,
    "triggers": [
     "run",
     "--module"
@@ -3262,7 +3274,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 178,
+   "line": 195,
    "triggers": [
     "overlap"
    ],
@@ -3274,7 +3286,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 181,
+   "line": 198,
    "triggers": [
     "run",
     "overlap"
@@ -3287,7 +3299,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 263,
+   "line": 280,
    "triggers": [
     "run"
    ],
@@ -3299,7 +3311,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 312,
+   "line": 329,
    "triggers": [
     "run"
    ],
@@ -3311,7 +3323,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 315,
+   "line": 332,
    "triggers": [
     "run"
    ],
@@ -3323,7 +3335,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 322,
+   "line": 339,
    "triggers": [
     "run"
    ],
@@ -3335,7 +3347,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 343,
+   "line": 360,
    "triggers": [
     "run"
    ],
@@ -3347,7 +3359,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 346,
+   "line": 363,
    "triggers": [
     "run"
    ],
@@ -3359,7 +3371,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 354,
+   "line": 371,
    "triggers": [
     "--cgroup"
    ],
@@ -3371,7 +3383,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 364,
+   "line": 381,
    "triggers": [
     "run"
    ],
@@ -3383,7 +3395,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 385,
+   "line": 402,
    "triggers": [
     "--cgroup"
    ],
@@ -3395,7 +3407,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 388,
+   "line": 405,
    "triggers": [
     "--cgroup"
    ],
@@ -3407,7 +3419,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 404,
+   "line": 421,
    "triggers": [
     "run"
    ],
@@ -3419,7 +3431,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 407,
+   "line": 424,
    "triggers": [
     "run"
    ],
@@ -3431,7 +3443,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 452,
+   "line": 469,
    "triggers": [
     "run"
    ],
@@ -3443,7 +3455,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 478,
+   "line": 495,
    "triggers": [
     "run"
    ],
@@ -3455,7 +3467,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 485,
+   "line": 502,
    "triggers": [
     "--cgroup"
    ],
@@ -3467,7 +3479,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 492,
+   "line": 509,
    "triggers": [
     "--cgroup"
    ],
@@ -3479,7 +3491,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 496,
+   "line": 513,
    "triggers": [
     "--cgroup"
    ],
@@ -3491,7 +3503,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 499,
+   "line": 516,
    "triggers": [
     "--cgroup"
    ],
@@ -3503,7 +3515,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 531,
+   "line": 548,
    "triggers": [
     "run"
    ],
@@ -3515,7 +3527,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 531,
+   "line": 548,
    "triggers": [
     "--pid"
    ],
@@ -3527,7 +3539,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 585,
+   "line": 602,
    "triggers": [
     "run"
    ],
@@ -3539,7 +3551,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 585,
+   "line": 602,
    "triggers": [
     "narrow"
    ],
@@ -3551,7 +3563,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 606,
+   "line": 623,
    "triggers": [
     "--pid",
     "run"
@@ -3564,7 +3576,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 616,
+   "line": 633,
    "triggers": [
     "run"
    ],
@@ -3576,7 +3588,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 643,
+   "line": 660,
    "triggers": [
     "--pid"
    ],
@@ -3588,7 +3600,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 663,
+   "line": 680,
    "triggers": [
     "--cgroup"
    ],
@@ -3600,7 +3612,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 663,
+   "line": 680,
    "triggers": [
     "--pid"
    ],
@@ -3612,7 +3624,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 744,
+   "line": 761,
    "triggers": [
     "run"
    ],
@@ -3624,7 +3636,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 760,
+   "line": 777,
    "triggers": [
     "run"
    ],
@@ -3636,7 +3648,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 793,
+   "line": 810,
    "triggers": [
     "--pid",
     "run",
@@ -3650,7 +3662,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 841,
+   "line": 858,
    "triggers": [
     "run"
    ],
@@ -3662,7 +3674,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 841,
+   "line": 858,
    "triggers": [
     "run"
    ],
@@ -3674,7 +3686,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 841,
+   "line": 858,
    "triggers": [
     "run"
    ],
@@ -3686,7 +3698,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 841,
+   "line": 858,
    "triggers": [
     "run"
    ],
@@ -3698,7 +3710,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 841,
+   "line": 858,
    "triggers": [
     "run"
    ],
@@ -3710,7 +3722,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 841,
+   "line": 858,
    "triggers": [
     "run"
    ],
@@ -3722,7 +3734,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 963,
+   "line": 980,
    "triggers": [
     "--pid"
    ],
@@ -3734,7 +3746,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 1018,
+   "line": 1035,
    "triggers": [
     "--pid",
     "--cgroup"
@@ -3747,7 +3759,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 1018,
+   "line": 1035,
    "triggers": [
     "run"
    ],
@@ -3759,7 +3771,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 1032,
+   "line": 1049,
    "triggers": [
     "run"
    ],
@@ -3771,7 +3783,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 1037,
+   "line": 1054,
    "triggers": [
     "--pid",
     "run"
@@ -3784,7 +3796,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 1041,
+   "line": 1058,
    "triggers": [
     "run"
    ],
@@ -3796,7 +3808,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 1041,
+   "line": 1058,
    "triggers": [
     "--cgroup"
    ],
@@ -3808,7 +3820,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 1064,
+   "line": 1081,
    "triggers": [
     "--pid",
     "--cgroup"
@@ -3821,7 +3833,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 1088,
+   "line": 1105,
    "triggers": [
     "run"
    ],
@@ -3833,7 +3845,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 1088,
+   "line": 1105,
    "triggers": [
     "--pid"
    ],
@@ -3845,7 +3857,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 1124,
+   "line": 1141,
    "triggers": [
     "--pid"
    ],
@@ -3857,7 +3869,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 1168,
+   "line": 1185,
    "triggers": [
     "run"
    ],
@@ -3869,7 +3881,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 1182,
+   "line": 1199,
    "triggers": [
     "--cgroup"
    ],
@@ -3881,7 +3893,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 1182,
+   "line": 1199,
    "triggers": [
     "run",
     "--module"
@@ -3894,7 +3906,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 1197,
+   "line": 1218,
    "triggers": [
     "narrow"
    ],
@@ -3906,7 +3918,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 1312,
+   "line": 1333,
    "triggers": [
     "--pid",
     "--cgroup"
@@ -3919,7 +3931,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 1322,
+   "line": 1343,
    "triggers": [
     "quiet"
    ],
@@ -3931,7 +3943,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 1362,
+   "line": 1383,
    "triggers": [
     "--cgroup"
    ],
@@ -3943,7 +3955,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 1362,
+   "line": 1383,
    "triggers": [
     "--pid",
     "run"
@@ -3956,7 +3968,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 1399,
+   "line": 1420,
    "triggers": [
     "--max-scan-pids"
    ],
@@ -3968,7 +3980,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 1399,
+   "line": 1420,
    "triggers": [
     "--cgroup"
    ],
@@ -3980,7 +3992,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 1399,
+   "line": 1420,
    "triggers": [
     "--max-scan-pids"
    ],
@@ -3992,7 +4004,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 1427,
+   "line": 1448,
    "triggers": [
     "run"
    ],
@@ -4004,7 +4016,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 1441,
+   "line": 1462,
    "triggers": [
     "run"
    ],
@@ -4016,7 +4028,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 1458,
+   "line": 1479,
    "triggers": [
     "run"
    ],
@@ -4028,7 +4040,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 1461,
+   "line": 1482,
    "triggers": [
     "run"
    ],
@@ -4040,7 +4052,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 1461,
+   "line": 1482,
    "triggers": [
     "run"
    ],
@@ -4052,7 +4064,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 1491,
+   "line": 1512,
    "triggers": [
     "run"
    ],
@@ -4064,7 +4076,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 1491,
+   "line": 1512,
    "triggers": [
     "run"
    ],
@@ -4076,7 +4088,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 1491,
+   "line": 1512,
    "triggers": [
     "run"
    ],
@@ -4088,7 +4100,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 1491,
+   "line": 1512,
    "triggers": [
     "--pid",
     "run"
@@ -4101,7 +4113,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 1491,
+   "line": 1512,
    "triggers": [
     "run"
    ],
@@ -4113,7 +4125,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 1491,
+   "line": 1512,
    "triggers": [
     "run"
    ],
@@ -4125,7 +4137,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 1491,
+   "line": 1512,
    "triggers": [
     "run"
    ],
@@ -4137,7 +4149,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 1491,
+   "line": 1512,
    "triggers": [
     "quiet"
    ],
@@ -4149,7 +4161,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 1491,
+   "line": 1512,
    "triggers": [
     "run"
    ],
@@ -4161,7 +4173,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 1491,
+   "line": 1512,
    "triggers": [
     "run"
    ],
@@ -4173,7 +4185,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 1491,
+   "line": 1512,
    "triggers": [
     "run"
    ],
@@ -4185,7 +4197,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 1491,
+   "line": 1512,
    "triggers": [
     "--pid"
    ],
@@ -4197,7 +4209,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 1491,
+   "line": 1512,
    "triggers": [
     "run"
    ],
@@ -4209,7 +4221,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 1491,
+   "line": 1512,
    "triggers": [
     "--pid"
    ],
@@ -4221,7 +4233,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 1491,
+   "line": 1512,
    "triggers": [
     "--pid"
    ],
@@ -4233,7 +4245,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 1491,
+   "line": 1512,
    "triggers": [
     "run"
    ],
@@ -4245,7 +4257,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 1491,
+   "line": 1512,
    "triggers": [
     "--pid",
     "--cgroup",
@@ -4259,7 +4271,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 1491,
+   "line": 1512,
    "triggers": [
     "run"
    ],
@@ -4271,7 +4283,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 1491,
+   "line": 1512,
    "triggers": [
     "run"
    ],
@@ -4283,7 +4295,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 1491,
+   "line": 1512,
    "triggers": [
     "run"
    ],
@@ -4295,7 +4307,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 1491,
+   "line": 1512,
    "triggers": [
     "--module"
    ],
@@ -4307,7 +4319,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 1491,
+   "line": 1512,
    "triggers": [
     "concurrency",
     "at-a-time"
@@ -4320,7 +4332,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 1491,
+   "line": 1512,
    "triggers": [
     "run"
    ],
@@ -4332,7 +4344,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 1491,
+   "line": 1512,
    "triggers": [
     "--pid"
    ],
@@ -4344,7 +4356,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 1688,
+   "line": 1709,
    "triggers": [
     "quiet"
    ],
@@ -4356,7 +4368,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 1701,
+   "line": 1722,
    "triggers": [
     "run"
    ],
@@ -4368,7 +4380,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 1701,
+   "line": 1722,
    "triggers": [
     "--module"
    ],
@@ -4380,7 +4392,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 1752,
+   "line": 1773,
    "triggers": [
     "run"
    ],
@@ -4392,7 +4404,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 1752,
+   "line": 1773,
    "triggers": [
     "--pid"
    ],
@@ -4404,7 +4416,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 1752,
+   "line": 1773,
    "triggers": [
     "run"
    ],
@@ -4416,7 +4428,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 1752,
+   "line": 1773,
    "triggers": [
     "run"
    ],
@@ -4428,7 +4440,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 1752,
+   "line": 1773,
    "triggers": [
     "run"
    ],
@@ -4440,7 +4452,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 1752,
+   "line": 1773,
    "triggers": [
     "run"
    ],
@@ -4452,7 +4464,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 1752,
+   "line": 1773,
    "triggers": [
     "--pid",
     "--cgroup",
@@ -4466,7 +4478,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 1800,
+   "line": 1821,
    "triggers": [
     "run"
    ],
@@ -4478,7 +4490,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 1800,
+   "line": 1821,
    "triggers": [
     "run"
    ],
@@ -4490,7 +4502,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 1800,
+   "line": 1821,
    "triggers": [
     "--pid",
     "--cgroup",
@@ -4504,7 +4516,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 1877,
+   "line": 1898,
    "triggers": [
     "--cgroup",
     "run"
@@ -4517,7 +4529,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 1901,
+   "line": 1922,
    "triggers": [
     "--pid"
    ],
@@ -4529,7 +4541,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 1901,
+   "line": 1922,
    "triggers": [
     "narrow"
    ],
@@ -4541,7 +4553,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 1911,
+   "line": 1932,
    "triggers": [
     "--cgroup"
    ],
@@ -4553,7 +4565,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 1942,
+   "line": 1963,
    "triggers": [
     "run"
    ],
@@ -4565,7 +4577,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 2102,
+   "line": 2123,
    "triggers": [
     "fewer"
    ],
@@ -4577,7 +4589,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 2118,
+   "line": 2139,
    "triggers": [
     "run"
    ],
@@ -4589,7 +4601,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 2118,
+   "line": 2139,
    "triggers": [
     "run"
    ],
@@ -4601,7 +4613,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 2118,
+   "line": 2139,
    "triggers": [
     "run"
    ],
@@ -4613,7 +4625,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 2138,
+   "line": 2159,
    "triggers": [
     "run"
    ],
@@ -4625,7 +4637,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 2167,
+   "line": 2188,
    "triggers": [
     "quiet"
    ],
@@ -4637,7 +4649,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 2219,
+   "line": 2240,
    "triggers": [
     "--pid",
     "--cgroup"
@@ -4650,7 +4662,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 2219,
+   "line": 2240,
    "triggers": [
     "idle"
    ],
@@ -4662,7 +4674,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 2219,
+   "line": 2240,
    "triggers": [
     "run",
     "quiet"
@@ -4675,7 +4687,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 2219,
+   "line": 2240,
    "triggers": [
     "run"
    ],
@@ -4687,7 +4699,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 2257,
+   "line": 2278,
    "triggers": [
     "--pid",
     "--cgroup",
@@ -4701,7 +4713,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 2305,
+   "line": 2326,
    "triggers": [
     "run"
    ],
@@ -4713,7 +4725,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 2317,
+   "line": 2338,
    "triggers": [
     "--module"
    ],
@@ -4725,7 +4737,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 2317,
+   "line": 2338,
    "triggers": [
     "--module"
    ],
@@ -4737,7 +4749,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 2347,
+   "line": 2368,
    "triggers": [
     "run"
    ],
@@ -4749,7 +4761,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 2347,
+   "line": 2368,
    "triggers": [
     "narrow"
    ],
@@ -4761,7 +4773,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 2347,
+   "line": 2368,
    "triggers": [
     "run"
    ],
@@ -4773,7 +4785,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 2442,
+   "line": 2463,
    "triggers": [
     "run"
    ],
@@ -4785,7 +4797,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 2538,
+   "line": 2559,
    "triggers": [
     "run"
    ],
@@ -4797,7 +4809,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 2633,
+   "line": 2654,
    "triggers": [
     "quiet"
    ],
@@ -4809,7 +4821,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 2651,
+   "line": 2672,
    "triggers": [
     "quiet"
    ],
@@ -4821,7 +4833,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 2694,
+   "line": 2715,
    "triggers": [
     "--pid"
    ],
@@ -4833,7 +4845,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 2694,
+   "line": 2715,
    "triggers": [
     "--pid",
     "run"
@@ -4846,7 +4858,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 2736,
+   "line": 2757,
    "triggers": [
     "at-a-time"
    ],
@@ -4858,7 +4870,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 2793,
+   "line": 2814,
    "triggers": [
     "--pid"
    ],
@@ -4870,7 +4882,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 2793,
+   "line": 2814,
    "triggers": [
     "--pid"
    ],
@@ -4882,7 +4894,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 2803,
+   "line": 2824,
    "triggers": [
     "--pid"
    ],
@@ -4894,7 +4906,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 2805,
+   "line": 2826,
    "triggers": [
     "--pid"
    ],
@@ -4906,7 +4918,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 2805,
+   "line": 2826,
    "triggers": [
     "--pid"
    ],
@@ -4918,7 +4930,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 2805,
+   "line": 2826,
    "triggers": [
     "--pid"
    ],
@@ -4930,7 +4942,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 2826,
+   "line": 2847,
    "triggers": [
     "run"
    ],
@@ -4942,7 +4954,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 2863,
+   "line": 2884,
    "triggers": [
     "run"
    ],
@@ -4954,7 +4966,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 2863,
+   "line": 2884,
    "triggers": [
     "--cgroup",
     "--max-scan-pids"
@@ -4967,7 +4979,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 2863,
+   "line": 2884,
    "triggers": [
     "run"
    ],
@@ -4979,7 +4991,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 2925,
+   "line": 2946,
    "triggers": [
     "run"
    ],
@@ -4991,7 +5003,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 3029,
+   "line": 3050,
    "triggers": [
     "idle"
    ],
@@ -5003,7 +5015,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 3079,
+   "line": 3100,
    "triggers": [
     "--pid"
    ],
@@ -5015,7 +5027,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 3104,
+   "line": 3125,
    "triggers": [
     "--cgroup"
    ],
@@ -5027,7 +5039,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 3141,
+   "line": 3162,
    "triggers": [
     "run"
    ],
@@ -5039,7 +5051,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 3340,
+   "line": 3361,
    "triggers": [
     "run"
    ],
@@ -5051,7 +5063,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 3389,
+   "line": 3410,
    "triggers": [
     "run"
    ],
@@ -5063,7 +5075,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 3389,
+   "line": 3410,
    "triggers": [
     "run"
    ],
@@ -5075,7 +5087,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 3489,
+   "line": 3510,
    "triggers": [
     "--pid"
    ],
@@ -5087,7 +5099,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 3533,
+   "line": 3554,
    "triggers": [
     "run"
    ],
@@ -5099,7 +5111,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 3533,
+   "line": 3554,
    "triggers": [
     "run"
    ],
@@ -5111,7 +5123,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 3533,
+   "line": 3554,
    "triggers": [
     "run"
    ],
@@ -5123,7 +5135,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 3533,
+   "line": 3554,
    "triggers": [
     "run",
     "idle"
@@ -5136,7 +5148,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 3661,
+   "line": 3682,
    "triggers": [
     "run"
    ],
@@ -5148,7 +5160,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 3677,
+   "line": 3698,
    "triggers": [
     "quiet"
    ],
@@ -5160,7 +5172,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 3679,
+   "line": 3700,
    "triggers": [
     "run",
     "quiet"
@@ -5173,7 +5185,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 3679,
+   "line": 3700,
    "triggers": [
     "run"
    ],
@@ -5185,7 +5197,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 3772,
+   "line": 3793,
    "triggers": [
     "--pid"
    ],
@@ -5197,7 +5209,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 3772,
+   "line": 3793,
    "triggers": [
     "--pid"
    ],
@@ -5209,7 +5221,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 3783,
+   "line": 3804,
    "triggers": [
     "--pid"
    ],
@@ -5221,7 +5233,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 3785,
+   "line": 3806,
    "triggers": [
     "--pid"
    ],
@@ -5233,7 +5245,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 3785,
+   "line": 3806,
    "triggers": [
     "--pid"
    ],
@@ -5245,7 +5257,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 3866,
+   "line": 3887,
    "triggers": [
     "--module"
    ],
@@ -5257,7 +5269,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 3866,
+   "line": 3887,
    "triggers": [
     "run"
    ],
@@ -5269,7 +5281,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 3890,
+   "line": 3911,
    "triggers": [
     "run"
    ],
@@ -5281,7 +5293,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 3890,
+   "line": 3911,
    "triggers": [
     "narrow",
     "--module"
@@ -5294,7 +5306,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 3957,
+   "line": 3978,
    "triggers": [
     "run"
    ],
@@ -5306,7 +5318,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 3959,
+   "line": 3980,
    "triggers": [
     "run"
    ],
@@ -5318,7 +5330,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 3959,
+   "line": 3980,
    "triggers": [
     "run"
    ],
@@ -5330,7 +5342,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 3991,
+   "line": 4012,
    "triggers": [
     "--cgroup"
    ],
@@ -5342,7 +5354,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 3993,
+   "line": 4014,
    "triggers": [
     "--cgroup"
    ],
@@ -5354,7 +5366,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 3993,
+   "line": 4014,
    "triggers": [
     "--pid",
     "--cgroup"
@@ -5367,7 +5379,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 3993,
+   "line": 4014,
    "triggers": [
     "--cgroup",
     "--module"
@@ -5380,7 +5392,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 4019,
+   "line": 4040,
    "triggers": [
     "--pid",
     "--cgroup"
@@ -5393,7 +5405,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 4021,
+   "line": 4042,
    "triggers": [
     "--cgroup"
    ],
@@ -5405,7 +5417,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 4021,
+   "line": 4042,
    "triggers": [
     "--pid"
    ],
@@ -5417,7 +5429,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 4021,
+   "line": 4042,
    "triggers": [
     "--pid"
    ],
@@ -5429,7 +5441,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 4021,
+   "line": 4042,
    "triggers": [
     "--pid",
     "--cgroup",
@@ -5443,7 +5455,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 4048,
+   "line": 4069,
    "triggers": [
     "--cgroup"
    ],
@@ -5455,7 +5467,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 4050,
+   "line": 4071,
    "triggers": [
     "--cgroup"
    ],
@@ -5467,7 +5479,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 4050,
+   "line": 4071,
    "triggers": [
     "run",
     "idle"
@@ -5480,7 +5492,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 4050,
+   "line": 4071,
    "triggers": [
     "idle"
    ],
@@ -5492,7 +5504,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 4181,
+   "line": 4202,
    "triggers": [
     "run"
    ],
@@ -5504,7 +5516,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 4183,
+   "line": 4204,
    "triggers": [
     "run"
    ],
@@ -5516,7 +5528,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 4183,
+   "line": 4204,
    "triggers": [
     "run"
    ],
@@ -5528,7 +5540,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 4202,
+   "line": 4223,
    "triggers": [
     "concurrency"
    ],
@@ -5540,7 +5552,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 4202,
+   "line": 4223,
    "triggers": [
     "concurrency"
    ],
@@ -5552,7 +5564,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 4202,
+   "line": 4223,
    "triggers": [
     "concurrency"
    ],
@@ -5564,7 +5576,7 @@
   },
   {
    "file": "docs/known-limitations.md",
-   "line": 4268,
+   "line": 4289,
    "triggers": [
     "run"
    ],
@@ -13381,7 +13393,31 @@
   },
   {
    "file": "src/inventory/mod.rs",
-   "line": 3632,
+   "line": 3520,
+   "triggers": [
+    "narrow"
+   ],
+   "sentence": "No live lane (not seated, or a shell): nothing is narrowed.",
+   "sha256": "8925e8e0e2a92a3ffa99441119c1e244a6fcef33addda37fb0baed3451ea564b",
+   "category": "not-advice",
+   "reason": "internal code comment, not user guidance",
+   "count": 1
+  },
+  {
+   "file": "src/inventory/mod.rs",
+   "line": 3568,
+   "triggers": [
+    "run"
+   ],
+   "sentence": "Distinct pending providers named per run; later sightings are counted in one aggregate disclosure instead.",
+   "sha256": "6ade43cb91b6cd9f3d81ddd5fecd54f184231ee0688a761df9a7e76ffa4dc635",
+   "category": "not-advice",
+   "reason": "internal code comment, not user guidance",
+   "count": 1
+  },
+  {
+   "file": "src/inventory/mod.rs",
+   "line": 3725,
    "triggers": [
     "run"
    ],
@@ -13393,7 +13429,7 @@
   },
   {
    "file": "src/inventory/mod.rs",
-   "line": 3721,
+   "line": 3866,
    "triggers": [
     "run"
    ],
@@ -13405,7 +13441,7 @@
   },
   {
    "file": "src/inventory/mod.rs",
-   "line": 3735,
+   "line": 3880,
    "triggers": [
     "quiet",
     "at-a-time"
@@ -13418,7 +13454,7 @@
   },
   {
    "file": "src/inventory/mod.rs",
-   "line": 3739,
+   "line": 3884,
    "triggers": [
     "run"
    ],
@@ -13430,7 +13466,7 @@
   },
   {
    "file": "src/inventory/mod.rs",
-   "line": 3745,
+   "line": 3890,
    "triggers": [
     "idle"
    ],
@@ -13442,7 +13478,7 @@
   },
   {
    "file": "src/inventory/mod.rs",
-   "line": 4336,
+   "line": 4481,
    "triggers": [
     "idle"
    ],
@@ -13454,7 +13490,7 @@
   },
   {
    "file": "src/inventory/mod.rs",
-   "line": 4639,
+   "line": 4784,
    "triggers": [
     "run"
    ],
@@ -13466,7 +13502,7 @@
   },
   {
    "file": "src/inventory/mod.rs",
-   "line": 4682,
+   "line": 4827,
    "triggers": [
     "run"
    ],
@@ -13478,7 +13514,7 @@
   },
   {
    "file": "src/inventory/mod.rs",
-   "line": 4733,
+   "line": 4878,
    "triggers": [
     "run"
    ],
@@ -13490,7 +13526,19 @@
   },
   {
    "file": "src/inventory/mod.rs",
-   "line": 5108,
+   "line": 5066,
+   "triggers": [
+    "narrow"
+   ],
+   "sentence": "Name each admitted provider the start mint did not find, so the start never narrows silently (defensive: peek and mint read one stashed scan, so this is normally empty).",
+   "sha256": "23696536bbce23f7c747fbcd9c48796f237852973cb580041220f13a86731f58",
+   "category": "not-advice",
+   "reason": "internal code comment, not user guidance",
+   "count": 1
+  },
+  {
+   "file": "src/inventory/mod.rs",
+   "line": 5348,
    "triggers": [
     "at-a-time"
    ],
@@ -13502,7 +13550,7 @@
   },
   {
    "file": "src/inventory/mod.rs",
-   "line": 5176,
+   "line": 5416,
    "triggers": [
     "quiet"
    ],
@@ -13514,7 +13562,7 @@
   },
   {
    "file": "src/inventory/mod.rs",
-   "line": 5323,
+   "line": 5563,
    "triggers": [
     "idle"
    ],
@@ -13526,7 +13574,7 @@
   },
   {
    "file": "src/inventory/mod.rs",
-   "line": 6341,
+   "line": 6581,
    "triggers": [
     "run"
    ],
@@ -13538,7 +13586,7 @@
   },
   {
    "file": "src/inventory/mod.rs",
-   "line": 6712,
+   "line": 6952,
    "triggers": [
     "run"
    ],
@@ -13550,7 +13598,7 @@
   },
   {
    "file": "src/inventory/mod.rs",
-   "line": 6888,
+   "line": 7128,
    "triggers": [
     "quiet"
    ],
@@ -13562,7 +13610,7 @@
   },
   {
    "file": "src/inventory/mod.rs",
-   "line": 6985,
+   "line": 7225,
    "triggers": [
     "run"
    ],
@@ -13574,7 +13622,7 @@
   },
   {
    "file": "src/inventory/mod.rs",
-   "line": 7006,
+   "line": 7246,
    "triggers": [
     "quiet"
    ],
@@ -13586,7 +13634,7 @@
   },
   {
    "file": "src/inventory/mod.rs",
-   "line": 7074,
+   "line": 7314,
    "triggers": [
     "run"
    ],
@@ -13598,7 +13646,7 @@
   },
   {
    "file": "src/inventory/mod.rs",
-   "line": 7316,
+   "line": 7556,
    "triggers": [
     "run"
    ],
@@ -13610,7 +13658,7 @@
   },
   {
    "file": "src/inventory/mod.rs",
-   "line": 7592,
+   "line": 7832,
    "triggers": [
     "run"
    ],
@@ -13622,7 +13670,7 @@
   },
   {
    "file": "src/inventory/mod.rs",
-   "line": 7683,
+   "line": 7923,
    "triggers": [
     "quiet"
    ],
@@ -13634,7 +13682,7 @@
   },
   {
    "file": "src/inventory/mod.rs",
-   "line": 7737,
+   "line": 7977,
    "triggers": [
     "quiet"
    ],
@@ -13646,7 +13694,7 @@
   },
   {
    "file": "src/inventory/mod.rs",
-   "line": 7790,
+   "line": 8030,
    "triggers": [
     "run"
    ],
@@ -13658,7 +13706,7 @@
   },
   {
    "file": "src/inventory/mod.rs",
-   "line": 7927,
+   "line": 8188,
    "triggers": [
     "run"
    ],
@@ -13670,7 +13718,7 @@
   },
   {
    "file": "src/inventory/mod.rs",
-   "line": 8047,
+   "line": 8351,
    "triggers": [
     "run"
    ],
@@ -13682,7 +13730,7 @@
   },
   {
    "file": "src/inventory/mod.rs",
-   "line": 8315,
+   "line": 8622,
    "triggers": [
     "run"
    ],
@@ -13694,7 +13742,7 @@
   },
   {
    "file": "src/inventory/mod.rs",
-   "line": 8347,
+   "line": 8654,
    "triggers": [
     "run"
    ],
@@ -13706,7 +13754,7 @@
   },
   {
    "file": "src/inventory/mod.rs",
-   "line": 8416,
+   "line": 8723,
    "triggers": [
     "run"
    ],
@@ -13718,7 +13766,7 @@
   },
   {
    "file": "src/inventory/mod.rs",
-   "line": 8440,
+   "line": 8747,
    "triggers": [
     "run"
    ],
@@ -13730,7 +13778,7 @@
   },
   {
    "file": "src/inventory/mod.rs",
-   "line": 8557,
+   "line": 8864,
    "triggers": [
     "run"
    ],
@@ -13742,7 +13790,7 @@
   },
   {
    "file": "src/inventory/mod.rs",
-   "line": 9239,
+   "line": 9546,
    "triggers": [
     "run"
    ],
@@ -13754,7 +13802,7 @@
   },
   {
    "file": "src/inventory/mod.rs",
-   "line": 9398,
+   "line": 9705,
    "triggers": [
     "run"
    ],
@@ -13766,7 +13814,7 @@
   },
   {
    "file": "src/inventory/mod.rs",
-   "line": 9505,
+   "line": 9812,
    "triggers": [
     "run"
    ],
@@ -13778,7 +13826,7 @@
   },
   {
    "file": "src/inventory/mod.rs",
-   "line": 9660,
+   "line": 9967,
    "triggers": [
     "run"
    ],
@@ -13790,7 +13838,7 @@
   },
   {
    "file": "src/inventory/mod.rs",
-   "line": 10043,
+   "line": 10350,
    "triggers": [
     "run"
    ],
@@ -13802,7 +13850,7 @@
   },
   {
    "file": "src/inventory/mod.rs",
-   "line": 10100,
+   "line": 10407,
    "triggers": [
     "run"
    ],
@@ -13814,7 +13862,7 @@
   },
   {
    "file": "src/inventory/mod.rs",
-   "line": 10413,
+   "line": 10720,
    "triggers": [
     "--pid",
     "--cgroup"
@@ -13827,7 +13875,7 @@
   },
   {
    "file": "src/inventory/mod.rs",
-   "line": 10856,
+   "line": 11163,
    "triggers": [
     "run"
    ],
@@ -13839,7 +13887,7 @@
   },
   {
    "file": "src/inventory/mod.rs",
-   "line": 10897,
+   "line": 11204,
    "triggers": [
     "run"
    ],
@@ -13851,7 +13899,7 @@
   },
   {
    "file": "src/inventory/mod.rs",
-   "line": 10917,
+   "line": 11224,
    "triggers": [
     "run"
    ],
@@ -13863,7 +13911,7 @@
   },
   {
    "file": "src/inventory/mod.rs",
-   "line": 11322,
+   "line": 11629,
    "triggers": [
     "run"
    ],
@@ -13875,7 +13923,7 @@
   },
   {
    "file": "src/inventory/mod.rs",
-   "line": 13025,
+   "line": 13332,
    "triggers": [
     "run"
    ],
@@ -13887,7 +13935,7 @@
   },
   {
    "file": "src/inventory/mod.rs",
-   "line": 13132,
+   "line": 13439,
    "triggers": [
     "run"
    ],
@@ -13899,7 +13947,7 @@
   },
   {
    "file": "src/inventory/mod.rs",
-   "line": 13339,
+   "line": 13646,
    "triggers": [
     "run"
    ],
@@ -13911,7 +13959,7 @@
   },
   {
    "file": "src/inventory/mod.rs",
-   "line": 13579,
+   "line": 13886,
    "triggers": [
     "run"
    ],
@@ -13923,7 +13971,7 @@
   },
   {
    "file": "src/inventory/mod.rs",
-   "line": 14352,
+   "line": 14659,
    "triggers": [
     "run"
    ],
@@ -13935,7 +13983,7 @@
   },
   {
    "file": "src/inventory/mod.rs",
-   "line": 17080,
+   "line": 17387,
    "triggers": [
     "--pid"
    ],
@@ -13947,7 +13995,7 @@
   },
   {
    "file": "src/inventory/mod.rs",
-   "line": 17117,
+   "line": 17424,
    "triggers": [
     "--pid"
    ],
@@ -13959,7 +14007,7 @@
   },
   {
    "file": "src/inventory/mod.rs",
-   "line": 19103,
+   "line": 19410,
    "triggers": [
     "quiet"
    ],
@@ -13971,7 +14019,7 @@
   },
   {
    "file": "src/inventory/mod.rs",
-   "line": 19611,
+   "line": 19918,
    "triggers": [
     "run"
    ],
@@ -13983,7 +14031,7 @@
   },
   {
    "file": "src/inventory/mod.rs",
-   "line": 19694,
+   "line": 20001,
    "triggers": [
     "quiet"
    ],
@@ -13995,7 +14043,7 @@
   },
   {
    "file": "src/inventory/mod.rs",
-   "line": 22732,
+   "line": 23039,
    "triggers": [
     "idle"
    ],
@@ -14007,7 +14055,7 @@
   },
   {
    "file": "src/inventory/mod.rs",
-   "line": 22835,
+   "line": 23142,
    "triggers": [
     "idle"
    ],
@@ -14019,7 +14067,7 @@
   },
   {
    "file": "src/inventory/mod.rs",
-   "line": 25212,
+   "line": 25519,
    "triggers": [
     "run"
    ],
@@ -14031,7 +14079,7 @@
   },
   {
    "file": "src/inventory/mod.rs",
-   "line": 25242,
+   "line": 25549,
    "triggers": [
     "run"
    ],
@@ -14043,7 +14091,7 @@
   },
   {
    "file": "src/inventory/mod.rs",
-   "line": 25270,
+   "line": 25577,
    "triggers": [
     "run"
    ],
@@ -14055,7 +14103,7 @@
   },
   {
    "file": "src/inventory/mod.rs",
-   "line": 25288,
+   "line": 25595,
    "triggers": [
     "run"
    ],
@@ -14067,7 +14115,7 @@
   },
   {
    "file": "src/inventory/mod.rs",
-   "line": 26696,
+   "line": 27003,
    "triggers": [
     "quiet"
    ],
@@ -14079,7 +14127,7 @@
   },
   {
    "file": "src/inventory/mod.rs",
-   "line": 26898,
+   "line": 27205,
    "triggers": [
     "quiet"
    ],
@@ -14091,7 +14139,7 @@
   },
   {
    "file": "src/inventory/mod.rs",
-   "line": 27641,
+   "line": 27948,
    "triggers": [
     "quiet"
    ],
@@ -14103,7 +14151,7 @@
   },
   {
    "file": "src/inventory/mod.rs",
-   "line": 28120,
+   "line": 28427,
    "triggers": [
     "run"
    ],
@@ -14115,7 +14163,7 @@
   },
   {
    "file": "src/inventory/mod.rs",
-   "line": 28231,
+   "line": 28538,
    "triggers": [
     "at-a-time"
    ],
@@ -14127,7 +14175,7 @@
   },
   {
    "file": "src/inventory/mod.rs",
-   "line": 28466,
+   "line": 28773,
    "triggers": [
     "quiet"
    ],
@@ -14139,7 +14187,7 @@
   },
   {
    "file": "src/inventory/mod.rs",
-   "line": 32806,
+   "line": 33113,
    "triggers": [
     "quiet"
    ],
@@ -14151,7 +14199,7 @@
   },
   {
    "file": "src/inventory/mod.rs",
-   "line": 32931,
+   "line": 33238,
    "triggers": [
     "quiet"
    ],
@@ -14163,7 +14211,7 @@
   },
   {
    "file": "src/inventory/mod.rs",
-   "line": 32939,
+   "line": 33246,
    "triggers": [
     "quiet"
    ],
@@ -14175,7 +14223,7 @@
   },
   {
    "file": "src/inventory/mod.rs",
-   "line": 34737,
+   "line": 35044,
    "triggers": [
     "quiet"
    ],
@@ -14187,7 +14235,19 @@
   },
   {
    "file": "src/inventory/mod.rs",
-   "line": 35430,
+   "line": 35754,
+   "triggers": [
+    "narrow"
+   ],
+   "sentence": "Plumbing twin for the defensive missing-provider disclosure: an admitted provider absent from the start mint is named at the seat (\"changed before per-key tracking started\"), never narrowed out silently; the other admitted provider seats.",
+   "sha256": "638713f213ce0fc6f2696943cc2bbb2f2a3f7e60f16dfbd7c8ee32e9469c9ff3",
+   "category": "not-advice",
+   "reason": "test evidence and procedure",
+   "count": 1
+  },
+  {
+   "file": "src/inventory/mod.rs",
+   "line": 36458,
    "triggers": [
     "run"
    ],
@@ -14199,7 +14259,7 @@
   },
   {
    "file": "src/inventory/mod.rs",
-   "line": 35430,
+   "line": 36458,
    "triggers": [
     "run",
     "fewer"
@@ -14212,7 +14272,7 @@
   },
   {
    "file": "src/inventory/mod.rs",
-   "line": 35519,
+   "line": 36547,
    "triggers": [
     "--cgroup",
     "run"
@@ -14225,7 +14285,7 @@
   },
   {
    "file": "src/inventory/mod.rs",
-   "line": 35598,
+   "line": 36626,
    "triggers": [
     "run"
    ],
@@ -14237,7 +14297,7 @@
   },
   {
    "file": "src/inventory/mod.rs",
-   "line": 36166,
+   "line": 37194,
    "triggers": [
     "--cgroup",
     "run"
@@ -14250,7 +14310,7 @@
   },
   {
    "file": "src/inventory/mod.rs",
-   "line": 37004,
+   "line": 38032,
    "triggers": [
     "run"
    ],
@@ -14262,7 +14322,7 @@
   },
   {
    "file": "src/inventory/mod.rs",
-   "line": 37058,
+   "line": 38086,
    "triggers": [
     "run"
    ],
@@ -14274,7 +14334,7 @@
   },
   {
    "file": "src/inventory/mod.rs",
-   "line": 37129,
+   "line": 38157,
    "triggers": [
     "quiet"
    ],
@@ -14286,7 +14346,7 @@
   },
   {
    "file": "src/inventory/mod.rs",
-   "line": 37577,
+   "line": 38605,
    "triggers": [
     "run"
    ],
@@ -14298,7 +14358,7 @@
   },
   {
    "file": "src/inventory/mod.rs",
-   "line": 37577,
+   "line": 38605,
    "triggers": [
     "run"
    ],
@@ -14310,7 +14370,7 @@
   },
   {
    "file": "src/inventory/mod.rs",
-   "line": 37638,
+   "line": 38666,
    "triggers": [
     "run"
    ],
@@ -14322,7 +14382,7 @@
   },
   {
    "file": "src/inventory/mod.rs",
-   "line": 37849,
+   "line": 38877,
    "triggers": [
     "run"
    ],
@@ -14334,7 +14394,7 @@
   },
   {
    "file": "src/inventory/mod.rs",
-   "line": 37956,
+   "line": 38984,
    "triggers": [
     "run"
    ],
@@ -14346,7 +14406,7 @@
   },
   {
    "file": "src/inventory/mod.rs",
-   "line": 38249,
+   "line": 39277,
    "triggers": [
     "--pid"
    ],
@@ -14358,7 +14418,7 @@
   },
   {
    "file": "src/inventory/mod.rs",
-   "line": 38460,
+   "line": 39499,
    "triggers": [
     "quiet"
    ],
@@ -14370,7 +14430,7 @@
   },
   {
    "file": "src/inventory/mod.rs",
-   "line": 38698,
+   "line": 39737,
    "triggers": [
     "quiet"
    ],
@@ -14673,7 +14733,7 @@
   },
   {
    "file": "src/inventory/present.rs",
-   "line": 4644,
+   "line": 4657,
    "triggers": [
     "quiet"
    ],
@@ -14685,7 +14745,7 @@
   },
   {
    "file": "src/inventory/present.rs",
-   "line": 6093,
+   "line": 6106,
    "triggers": [
     "quiet"
    ],
@@ -14697,7 +14757,7 @@
   },
   {
    "file": "src/inventory/present.rs",
-   "line": 6152,
+   "line": 6165,
    "triggers": [
     "--module"
    ],
@@ -14962,7 +15022,7 @@
   },
   {
    "file": "src/inventory/semantics.rs",
-   "line": 755,
+   "line": 791,
    "triggers": [
     "quiet"
    ],
@@ -14974,7 +15034,7 @@
   },
   {
    "file": "src/inventory/semantics.rs",
-   "line": 876,
+   "line": 912,
    "triggers": [
     "run"
    ],
@@ -14986,7 +15046,7 @@
   },
   {
    "file": "src/inventory/semantics.rs",
-   "line": 997,
+   "line": 1033,
    "triggers": [
     "run"
    ],
@@ -14998,7 +15058,7 @@
   },
   {
    "file": "src/inventory/semantics.rs",
-   "line": 1412,
+   "line": 1448,
    "triggers": [
     "quiet"
    ],
@@ -15010,7 +15070,7 @@
   },
   {
    "file": "src/inventory/semantics.rs",
-   "line": 1416,
+   "line": 1452,
    "triggers": [
     "quiet"
    ],
@@ -15022,7 +15082,7 @@
   },
   {
    "file": "src/inventory/semantics.rs",
-   "line": 1741,
+   "line": 1777,
    "triggers": [
     "quiet"
    ],
@@ -15034,7 +15094,7 @@
   },
   {
    "file": "src/inventory/semantics.rs",
-   "line": 1830,
+   "line": 1866,
    "triggers": [
     "run"
    ],
@@ -15046,7 +15106,7 @@
   },
   {
    "file": "src/inventory/semantics.rs",
-   "line": 3148,
+   "line": 3182,
    "triggers": [
     "quiet"
    ],
@@ -15058,7 +15118,7 @@
   },
   {
    "file": "src/inventory/semantics.rs",
-   "line": 4226,
+   "line": 4260,
    "triggers": [
     "run"
    ],
@@ -15070,7 +15130,7 @@
   },
   {
    "file": "src/inventory/semantics.rs",
-   "line": 4688,
+   "line": 4733,
    "triggers": [
     "quiet"
    ],
@@ -15082,7 +15142,7 @@
   },
   {
    "file": "src/inventory/semantics.rs",
-   "line": 5349,
+   "line": 5400,
    "triggers": [
     "quiet"
    ],
@@ -15094,7 +15154,7 @@
   },
   {
    "file": "src/inventory/semantics.rs",
-   "line": 5393,
+   "line": 5444,
    "triggers": [
     "run"
    ],
@@ -15106,7 +15166,7 @@
   },
   {
    "file": "src/inventory/semantics.rs",
-   "line": 5542,
+   "line": 5593,
    "triggers": [
     "quiet"
    ],
@@ -15118,7 +15178,7 @@
   },
   {
    "file": "src/inventory/semantics.rs",
-   "line": 5708,
+   "line": 5759,
    "triggers": [
     "quiet"
    ],
@@ -15130,7 +15190,7 @@
   },
   {
    "file": "src/inventory/semantics.rs",
-   "line": 5725,
+   "line": 5776,
    "triggers": [
     "run"
    ],
@@ -15142,7 +15202,19 @@
   },
   {
    "file": "src/inventory/semantics.rs",
-   "line": 6101,
+   "line": 6019,
+   "triggers": [
+    "run"
+   ],
+   "sentence": "Run `start` with its start-refusal lines collected instead of printed; returns its value and the lines in order.",
+   "sha256": "04939848758243d3c1096cbf51ee77c760650d02861f12a12590873a1bc2f6ac",
+   "category": "not-advice",
+   "reason": "internal code comment, not user guidance",
+   "count": 1
+  },
+  {
+   "file": "src/inventory/semantics.rs",
+   "line": 6298,
    "triggers": [
     "run"
    ],
@@ -15154,7 +15226,7 @@
   },
   {
    "file": "src/inventory/semantics.rs",
-   "line": 7536,
+   "line": 7733,
    "triggers": [
     "idle"
    ],

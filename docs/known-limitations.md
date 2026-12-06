@@ -64,7 +64,7 @@ scans, or named as pending if tracking starts before that.
 Start p11scope after the program has loaded its provider, and keep it
 running for a little while, to get its per-key rows.
 
-Since: v0.7.1 behaves the same. Planned fix: 0.7.4 (providers join one
+Since: v0.7.1 behaves the same. Planned fix: 0.8.0 (providers join one
 by one as they appear).
 
 ## Known limitations in 0.7.2

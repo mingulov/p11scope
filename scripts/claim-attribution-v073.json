@@ -154,7 +154,7 @@
      "v071": "present"
     }
    ],
-   "measurement": "pre-existing since v0.7.1; named under key tracking pending; per-provider admission planned 0.7.4",
+   "measurement": "pre-existing since v0.7.1; named under key tracking pending; per-provider admission planned 0.8.0",
    "guard": "kl-ki48#u01"
   },
   {

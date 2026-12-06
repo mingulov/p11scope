@@ -10665,7 +10665,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         shape_is_table: false,
         index: 1,
         parts: &[
-            "- A provider first loaded after per-key tracking starts gets no per-key rows in that run. The report names each one it sees on a scan under `key tracking pending` (`semantic lane pending` when only the ordinary lane started), also when it unloads again before the run ends; one loaded and unloaded between two scans is not seen. See [KI-48](docs/known-limitations.md#ki-48). Planned fix: 0.7.4.",
+            "- A provider first loaded after per-key tracking starts gets no per-key rows in that run. The report names each one it sees on a scan under `key tracking pending` (`semantic lane pending` when only the ordinary lane started), also when it unloads again before the run ends; one loaded and unloaded between two scans is not seen. See [KI-48](docs/known-limitations.md#ki-48). Planned fix: 0.8.0.",
         ],
         evidence: "0.7.3 KI-48 pointer",
     },
@@ -10774,7 +10774,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         shape_is_table: false,
         index: 6,
         parts: &[
-            "Since: v0.7.1 behaves the same. Planned fix: 0.7.4 (providers join one by one as they appear).",
+            "Since: v0.7.1 behaves the same. Planned fix: 0.8.0 (providers join one by one as they appear).",
         ],
         evidence: "KI-48 late provider pending",
     },

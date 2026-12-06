@@ -1802,6 +1802,200 @@ class SwapSetEndToEndTests(unittest.TestCase):
         code, out = self._check(root)
         self.assertEqual(code, 0, out)
 
+    def test_embedded_comment_body_refuses(self):
+        # Round-5 finding 1: a comment inside a python3 -c body is
+        # not a call and never satisfies a row.
+        base = "#!/bin/sh\ngrep -q 'alpha' src/a.rs || exit 1\n"
+        head = (
+            "#!/bin/sh\n"
+            "python3 -c '# splitsources.read(\"src/a.rs\")'\n"
+        )
+        rows = [["scripts/job.sh", "2", "rs_literal", "src/a.rs", "swap", "r"]]
+        root = self._make_repo({"scripts/job.sh": base}, {"scripts/job.sh": head}, rows)
+        code, out = self._check(root)
+        self.assertNotEqual(code, 0)
+        self.assertIn("refusal (comment-helper)", out)
+
+    def test_embedded_string_body_refuses(self):
+        # Round-5 finding 1: helper-shaped text in a body string
+        # refuses instead of pairing.
+        base = "#!/bin/sh\ngrep -q 'alpha' src/a.rs || exit 1\n"
+        head = (
+            "#!/bin/sh\n"
+            "python3 -c 'x = \"splitsources.read(\\\"src/a.rs\\\")\"'\n"
+        )
+        rows = [["scripts/job.sh", "2", "rs_literal", "src/a.rs", "swap", "r"]]
+        root = self._make_repo({"scripts/job.sh": base}, {"scripts/job.sh": head}, rows)
+        code, out = self._check(root)
+        self.assertNotEqual(code, 0)
+        self.assertIn("refusal (comment-helper)", out)
+
+    def test_embedded_bare_attribute_pairs_nothing(self):
+        # Round-5 finding 1: a helper attribute without a call node
+        # pairs nothing; the row stays unswapped.
+        base = "#!/bin/sh\ngrep -q 'alpha' src/a.rs || exit 1\n"
+        head = (
+            "#!/bin/sh\n"
+            "python3 -c 'x = splitsources.read'\n"
+        )
+        rows = [["scripts/job.sh", "2", "rs_literal", "src/a.rs", "swap", "r"]]
+        root = self._make_repo({"scripts/job.sh": base}, {"scripts/job.sh": head}, rows)
+        code, out = self._check(root)
+        self.assertNotEqual(code, 0)
+        self.assertIn("unswapped reader", out)
+
+    def test_embedded_plain_statement_pairs_nothing(self):
+        # Round-5 finding 1: a call-free body pairs nothing.
+        base = "#!/bin/sh\ngrep -q 'alpha' src/a.rs || exit 1\n"
+        head = "#!/bin/sh\npython3 -c 'x = 1'\n"
+        rows = [["scripts/job.sh", "2", "rs_literal", "src/a.rs", "swap", "r"]]
+        root = self._make_repo({"scripts/job.sh": base}, {"scripts/job.sh": head}, rows)
+        code, out = self._check(root)
+        self.assertNotEqual(code, 0)
+        self.assertIn("unswapped reader", out)
+
+    def test_embedded_unparseable_body_refuses(self):
+        # Round-5 finding 1: a body that does not parse refuses
+        # the whole site instead of pairing textually.
+        base = "#!/bin/sh\ngrep -q 'alpha' src/a.rs || exit 1\n"
+        head = "#!/bin/sh\npython3 -c 'def broken(:'\n"
+        rows = [["scripts/job.sh", "2", "rs_literal", "src/a.rs", "swap", "r"]]
+        root = self._make_repo({"scripts/job.sh": base}, {"scripts/job.sh": head}, rows)
+        code, out = self._check(root)
+        self.assertNotEqual(code, 0)
+        self.assertIn("refusal (syntax-error)", out)
+
+    def test_embedded_multiline_body_maps_lines(self):
+        # Round-5 finding 1: body findings map to shell lines (the
+        # legacy read on body line 2 reports shell line 3).
+        base = "#!/bin/sh\ngrep -q 'alpha' src/a.rs || exit 1\n"
+        head = (
+            "#!/bin/sh\n"
+            "python3 -c 'import splitsources\n"
+            "x = open(\"src/a.rs\").read()'\n"
+        )
+        rows = [["scripts/job.sh", "2", "rs_literal", "src/a.rs", "swap", "r"]]
+        root = self._make_repo({"scripts/job.sh": base}, {"scripts/job.sh": head}, rows)
+        code, out = self._check(root)
+        self.assertNotEqual(code, 0)
+        self.assertIn("job.sh:3: unswapped legacy read", out)
+
+    def test_helper_namespace_boundary_rejects(self):
+        # Round-5 finding 3: a wrong namespace concatenated to the
+        # helper name is not the helper (legacy read, not a pair).
+        base = 'fn a() { let x = read("src/a.rs"); }\n'
+        head = 'fn a() { let x = xsplit_sources::read("src/a.rs"); }\n'
+        rows = [["tests/o.rs", "1", "rs_literal", "src/a.rs", "swap", "r"]]
+        root = self._make_repo({"tests/o.rs": base}, {"tests/o.rs": head}, rows)
+        code, out = self._check(root)
+        self.assertNotEqual(code, 0)
+        self.assertIn("unswapped legacy read", out)
+
+    def test_helper_namespace_boundary_allows_qualified(self):
+        # A path-qualified helper call is still the helper.
+        base = 'fn a() { let x = read("src/a.rs"); }\n'
+        head = 'fn a() { let x = crate::split_sources::read("src/a.rs"); }\n'
+        rows = [["tests/o.rs", "1", "rs_literal", "src/a.rs", "swap", "r"]]
+        root = self._make_repo({"tests/o.rs": base}, {"tests/o.rs": head}, rows)
+        code, out = self._check(root)
+        self.assertEqual(code, 0, out)
+
+    def test_shell_comment_wrong_namespace_is_not_helper_shaped(self):
+        # Round-5 finding 3 (shell): the misspelled namespace in a
+        # comment is not helper-shaped text (no comment refusal;
+        # the row still fails as unswapped).
+        base = "#!/bin/sh\ngrep -q 'alpha' src/a.rs || exit 1\n"
+        head = '#!/bin/sh\n# xsplit_sources::read("src/a.rs")\n'
+        rows = [["scripts/job.sh", "2", "rs_literal", "src/a.rs", "swap", "r"]]
+        root = self._make_repo({"scripts/job.sh": base}, {"scripts/job.sh": head}, rows)
+        code, out = self._check(root)
+        self.assertNotEqual(code, 0)
+        self.assertNotIn("refusal (comment-helper)", out)
+
+    def test_nonliteral_include_refuses(self):
+        # Round-5 finding 4: a non-literal include beside a helper
+        # refuses instead of staying invisible.
+        base = 'fn a() { let x = read("src/a.rs"); }\n'
+        head = (
+            "fn a() {\n"
+            '    let x = split_sources::read("src/a.rs");\n'
+            '    let y = include_str!(concat!("src/", "a.rs"));\n'
+            "}\n"
+        )
+        rows = [["tests/o.rs", "1", "rs_literal", "src/a.rs", "swap", "r"]]
+        root = self._make_repo({"tests/o.rs": base}, {"tests/o.rs": head}, rows)
+        code, out = self._check(root)
+        self.assertNotEqual(code, 0)
+        self.assertIn("refusal (variable-read)", out)
+        self.assertIn("include_str!", out)
+
+    def test_allowlist_split_target_mislabeled_fails(self):
+        # Round-5 finding 2: a row claiming stay/non-swap for a
+        # path listed in split-targets.txt fails the check.
+        base = 't = (ROOT / "src/a.rs").read_text()\n'
+        head = (
+            "import splitsources\n"
+            's = splitsources.read("src/a.rs")\n'
+            'p = ROOT / "src/a.rs"\n'
+            "t = p.read_text()\n"
+        )
+        rows = [["scripts/o.py", "1", "rs_literal", "src/a.rs", "swap", "r"]]
+        allow = [[
+            "scripts/o.py", "4",
+            "variable-read: reads p via ROOT chain (src/a.rs; stay, non-swap)",
+        ]]
+        root = self._make_repo(
+            {"scripts/o.py": base}, {"scripts/o.py": head}, rows,
+            split_targets=["src/a.rs"], allowlist_rows=allow,
+        )
+        code, out = self._check(root)
+        self.assertNotEqual(code, 0)
+        self.assertIn("split target", out)
+
+    def test_allowlist_split_target_abbrev_mislabeled_fails(self):
+        # Round-5 finding 2 twin: abbreviated `...` paths match by
+        # suffix, so they cannot dodge the self-check either.
+        base = 't = (ROOT / "src/a.rs").read_text()\n'
+        head = (
+            "import splitsources\n"
+            's = splitsources.read("src/a.rs")\n'
+            'p = ROOT / "src/a.rs"\n'
+            "t = p.read_text()\n"
+        )
+        rows = [["scripts/o.py", "1", "rs_literal", "src/a.rs", "swap", "r"]]
+        allow = [[
+            "scripts/o.py", "4",
+            "variable-read: reads p (src/.../a.rs; stay, non-swap)",
+        ]]
+        root = self._make_repo(
+            {"scripts/o.py": base}, {"scripts/o.py": head}, rows,
+            split_targets=["src/a.rs"], allowlist_rows=allow,
+        )
+        code, out = self._check(root)
+        self.assertNotEqual(code, 0)
+        self.assertIn("split target", out)
+
+    def test_allowlist_honest_nonswap_row_passes(self):
+        # Control: a non-swap claim over a non-split path stays green.
+        base = 't = (ROOT / "src/a.rs").read_text()\n'
+        head = (
+            "import splitsources\n"
+            's = splitsources.read("src/a.rs")\n'
+            'p = ROOT / "src/a.rs"\n'
+            "t = p.read_text()\n"
+        )
+        rows = [["scripts/o.py", "1", "rs_literal", "src/a.rs", "swap", "r"]]
+        allow = [[
+            "scripts/o.py", "4",
+            "variable-read: reads temp fragment (tempdir; non-swap)",
+        ]]
+        root = self._make_repo(
+            {"scripts/o.py": base}, {"scripts/o.py": head}, rows,
+            split_targets=["src/a.rs"], allowlist_rows=allow,
+        )
+        code, out = self._check(root)
+        self.assertEqual(code, 0, out)
+
     def test_f3_one_production_call_two_rows_is_red(self):
         # F3: one production call claims at most one row; the
         # second row stays an unswapped reader.

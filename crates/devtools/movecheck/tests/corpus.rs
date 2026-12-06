@@ -5167,6 +5167,49 @@ fn helper() -> u32 {
         allowed: &[AllowedKind::NewFileHeader],
         must_mention: Some("other than #[path]"),
     },
+    Case {
+        kind: EditKind::VisChangedSameFile, name: "vis-r7-shape-unmoved",
+        base: &[("src/parent.rs", "fn f() -> u32 {\n    1\n}\n")],
+        head: &[("src/parent.rs", "pub(super) fn f() -> u32 {\n    1\n}\n")],
+        path_loaded: &[], expect: Expect::Violations(&[ViolationKind::VisibilityWidened]),
+        allowed: &[],
+        must_mention: Some("fn f"),
+    },
+    Case {
+        kind: EditKind::RootOtherGroupUse, name: "proven-group-use-from-elsewhere",
+        base: &[("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+fn helper() -> u32 {
+    super::top()
+}
+
+pub fn top() -> u32 {
+    2
+}
+"#)],
+        head: &[
+            ("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+mod child;
+
+use foo::{top};
+
+pub fn top() -> u32 {
+    2
+}
+"#),
+            ("src/parent/child.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/parent.rs
+fn helper() -> u32 {
+    super::top()
+}
+"#),
+        ],
+        path_loaded: &[], expect: Expect::Violations(&[ViolationKind::UseChanged]),
+        allowed: &[AllowedKind::RecipeModule, AllowedKind::NewFileHeader],
+        must_mention: Some("foo"),
+    },
 ];
 
 fn case_inputs(case: &Case) -> (Vec<FileContent>, Vec<FileContent>, VerifyOptions) {

@@ -44,7 +44,7 @@
 //! use a subset of its functions; unused ones must not warn.
 #![allow(dead_code)]
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::{Mutex, OnceLock};
 
@@ -321,52 +321,112 @@ pub(crate) fn join_chunk_texts(chunks: &[Chunk]) -> String {
 /// defined cross-file order for positional guards; path order is an
 /// artifact of filenames.
 pub(crate) fn declaration_order_files_at(
-    _root: &std::path::Path,
-    _path: &str,
+    root: &std::path::Path,
+    path: &str,
 ) -> Result<Vec<String>, ChildGraphError> {
-    todo!()
+    let files = validate_child_graph_at(root, path)?;
+    let pairs = scan::scan_dir_at(root, scan::scan_dir_of(path));
+    let (_paths, parent_of) = scan::descendants_of(path, &pairs);
+    let in_graph: HashSet<String> = files.iter().cloned().collect();
+    let mut ordered: HashMap<String, Vec<String>> = HashMap::new();
+    for file in &files {
+        let text = std::fs::read_to_string(root.join(file))
+            .map_err(|_| ChildGraphError::MissingFile { file: file.clone() })?;
+        for decl in modmap::declared_children_in(file, &text)? {
+            for target in decl.targets {
+                if parent_of.get(&target).is_some_and(|p| p == file) && in_graph.contains(&target) {
+                    ordered.entry(file.clone()).or_default().push(target);
+                }
+            }
+        }
+    }
+    let mut out = Vec::new();
+    let mut seen = HashSet::new();
+    let mut stack = vec![path.to_string()];
+    while let Some(current) = stack.pop() {
+        if !seen.insert(current.clone()) {
+            continue;
+        }
+        out.push(current.clone());
+        if let Some(children) = ordered.get(&current) {
+            for child in children.iter().rev() {
+                stack.push(child.clone());
+            }
+        }
+    }
+    debug_assert_eq!(out.len(), files.len());
+    Ok(out)
 }
 
 /// Full-text chunks of `path` under an explicit `root`, in
 /// declaration order.
 pub(crate) fn read_chunks_at(
-    _root: &std::path::Path,
-    _path: &str,
+    root: &std::path::Path,
+    path: &str,
 ) -> Result<Vec<Chunk>, ChildGraphError> {
-    todo!()
+    let mut chunks = Vec::new();
+    for file in declaration_order_files_at(root, path)? {
+        let text = std::fs::read_to_string(root.join(&file))
+            .map_err(|_| ChildGraphError::MissingFile { file: file.clone() })?;
+        chunks.push(Chunk { file, text });
+    }
+    Ok(chunks)
 }
 
 /// Production-stripped chunks of `path` under an explicit `root`,
-/// in declaration order.
+/// in declaration order. Test-gated children are excluded (not
+/// stripped): they are not production code, mirroring `production`.
 pub(crate) fn production_chunks_at(
-    _root: &std::path::Path,
-    _path: &str,
+    root: &std::path::Path,
+    path: &str,
 ) -> Result<Vec<Chunk>, ChildGraphError> {
-    todo!()
+    let files = declaration_order_files_at(root, path)?;
+    let pairs = scan::scan_dir_at(root, scan::scan_dir_of(path));
+    let (_paths, parent_of) = scan::descendants_of(path, &pairs);
+    let mut texts: HashMap<String, String> = HashMap::new();
+    for file in &files {
+        let text = std::fs::read_to_string(root.join(file))
+            .map_err(|_| ChildGraphError::MissingFile { file: file.clone() })?;
+        texts.insert(file.clone(), text);
+    }
+    let mut chunks = Vec::new();
+    for file in &files {
+        if file != path {
+            let parent = parent_of.get(file).expect("validated graph");
+            let ast = syn::parse_file(&texts[parent])
+                .unwrap_or_else(|error| panic!("split_sources: cannot parse {parent}: {error}"));
+            if modmap::child_map_from_ast(parent, &ast).get(file) == Some(&true) {
+                continue;
+            }
+        }
+        chunks.push(Chunk {
+            file: file.clone(),
+            text: production_of_one(file, &texts[file]),
+        });
+    }
+    Ok(chunks)
 }
 
 /// Full-text chunks of `path` in declaration order.
 pub(crate) fn read_chunks(path: &str) -> Vec<Chunk> {
-    let _ = path;
-    todo!()
+    read_chunks_at(&source_root(), path)
+        .unwrap_or_else(|error| panic!("split_sources: child graph invalid: {error}"))
 }
 
 /// Production-stripped chunks of `path` in declaration order.
 pub(crate) fn production_chunks(path: &str) -> Vec<Chunk> {
-    let _ = path;
-    todo!()
+    production_chunks_at(&source_root(), path)
+        .unwrap_or_else(|error| panic!("split_sources: child graph invalid: {error}"))
 }
 
 /// Full text of `path` concatenated in declaration order.
 pub(crate) fn read_ordered(path: &str) -> String {
-    let _ = path;
-    todo!()
+    join_chunk_texts(&read_chunks(path))
 }
 
 /// Production text of `path` concatenated in declaration order.
 pub(crate) fn production_ordered(path: &str) -> String {
-    let _ = path;
-    todo!()
+    join_chunk_texts(&production_chunks(path))
 }
 
 fn files_for(path: &str) -> Vec<String> {
@@ -1016,6 +1076,15 @@ mod tests {
                 .iter()
                 .any(|(n, l)| *n == 4 && *l == "fn first() {}")
         );
+    }
+
+    #[test]
+    fn chunks_agree_with_mirrors_up_to_order() {
+        let dir = tempfile::tempdir().expect("fake root");
+        ordered_fixture(&dir);
+        let mut chunks = read_chunks_at(dir.path(), "src/foo.rs").expect("valid graph");
+        chunks[1..].sort_by(|a, b| a.file.cmp(&b.file));
+        assert_eq!(join_chunk_texts(&chunks), read_at(dir.path(), "src/foo.rs"));
     }
 
     #[test]

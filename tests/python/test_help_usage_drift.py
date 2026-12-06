@@ -20,8 +20,10 @@ CI runs this file (help-drift step). The Rust test
 Run: python3 -I tests/python/test_help_usage_drift.py -v
 """
 
+import os
 import re
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -63,13 +65,10 @@ def parser_flags():
     hints live there and are refused with a named error, never accepted
     (pinned by `removed_flags_get_a_named_hint`).
     """
-    text = splitsources.read("src/cli.rs")
+    text = splitsources.production_ordered("src/cli.rs")
     start = text.index("fn unknown_arg(")
     end = text.index("fn run_unknown_arg(")
     text = text[:start] + text[end:]
-    # Unit tests name every flag including removed ones; only production
-    # code says what the parser accepts.
-    text = text[: text.index("mod tests")]
     flags = set()
     for match in re.finditer(r'"(--[a-z][a-z0-9-]*)"', text):
         flags.add(match.group(1))
@@ -90,6 +89,45 @@ class HelpUsageDrift(unittest.TestCase):
         doc = USAGE_MD.read_text(encoding="utf-8")
         for flag in sorted(set(FLAG.findall(usage_text()))):
             self.assertIn(flag, doc, f"USAGE advertises {flag}, docs/usage.md never documents it")
+
+    def test_parser_cutout_survives_adversarial_split(self):
+        # b_part (unknown_arg) is declared before a_part
+        # (run_unknown_arg) while sorting after it: the cutout only
+        # works in declaration order.
+        old_root = os.environ.get("P11SCOPE_SOURCE_ROOT")
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        try:
+            root = Path(tmp.name)
+            (root / "src" / "cli").mkdir(parents=True)
+            (root / "src" / "cli.rs").write_text(
+                "mod b_part;\nmod a_part;\nfn root() {}\n"
+                "#[cfg(test)]\nmod tests;\n",
+                encoding="utf-8",
+            )
+            (root / "src" / "cli" / "b_part.rs").write_text(
+                "//! split-from: src/cli.rs\n"
+                'fn unknown_arg(arg: &str) {\n    let _ = "--bogus-flag";\n}\n',
+                encoding="utf-8",
+            )
+            (root / "src" / "cli" / "a_part.rs").write_text(
+                "//! split-from: src/cli.rs\n"
+                'fn run_unknown_arg(arg: &str) {\n}\n'
+                'fn accept() {\n    let _ = "--real-flag";\n}\n',
+                encoding="utf-8",
+            )
+            (root / "src" / "cli" / "tests.rs").write_text(
+                "#[test]\nfn t() {}\n", encoding="utf-8"
+            )
+            os.environ["P11SCOPE_SOURCE_ROOT"] = str(root)
+            splitsources._reset_for_tests()
+            self.assertEqual(parser_flags(), {"--real-flag"})
+        finally:
+            if old_root is None:
+                os.environ.pop("P11SCOPE_SOURCE_ROOT", None)
+            else:
+                os.environ["P11SCOPE_SOURCE_ROOT"] = old_root
+            splitsources._reset_for_tests()
 
 
 if __name__ == "__main__":

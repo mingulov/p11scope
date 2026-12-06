@@ -1503,7 +1503,7 @@ fn object_producer_tail_has_no_raw_debug_or_serialize() {
 /// public object projection.
 #[test]
 fn object_producer_public_surface_has_no_object_labels() {
-    let input = split_sources::read("src/discovery/caller_registry/instance_input.rs").to_owned();
+    let input = split_sources::read_ordered("src/discovery/caller_registry/instance_input.rs");
     // Existence: the admission result carries the tail.
     let admitted = source_between(
         &input,

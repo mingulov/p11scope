@@ -8,10 +8,13 @@ Mirrors `src/test_support/split_sources.rs` (v0.7.3 readers-r1).
 it, in path order, after the Rust `syn` tool validates the child
 graph: a declared child that is missing, an undeclared header child,
 or an unresolvable `#[path]` raises `ChildGraphError` naming its
-kind. `production` and `item_body` answer from the same Rust `syn`
-implementation by shelling out to the `split_sources_tool` test
-target: one parser authority, exact spans including visibility and
-attributes. This module performs no Rust parsing of its own.
+kind. `read_ordered` and `production_ordered` concatenate in
+declaration order instead: the defined cross-file order for
+positional consumers. `production` and `item_body` answer from the
+same Rust `syn` implementation by shelling out to the
+`split_sources_tool` test target: one parser authority, exact spans
+including visibility and attributes. This module performs no Rust
+parsing of its own.
 
 Item paths: `"Name"` (free item), `"kind Name"` (`fn struct enum mod
 const static type trait union`), `"impl Type"` (impl blocks),
@@ -280,17 +283,16 @@ def validate_child_graph(path: str) -> list:
 
 def read(path: str) -> str:
     """Read `path` plus every file whose header chain leads to it, in
-    path order. The child graph is validated first (see
-    `validate_child_graph`): anything unresolved raises instead of
-    returning a partial concatenation."""
+    path order. Answered by the Rust `syn` tool (`read` op), which
+    validates the child graph first: anything unresolved raises a
+    typed `ChildGraphError` instead of returning partial text."""
     key = _key("read", path)
     if key in _CACHE:
         return _CACHE[key]
     _load_file(path)
-    texts = [_load_file(f) for f in validate_child_graph(path)]
-    joined = _join_texts(texts)
-    _CACHE[key] = joined
-    return joined
+    result = _run_rust_tool("read", path, None)
+    _CACHE[key] = result
+    return result
 
 
 def _run_rust_tool(op: str, path: str, item: str | None) -> str:
@@ -375,6 +377,28 @@ def production(path: str) -> str:
     result = _run_rust_tool("production", path, None)
     _CACHE[key] = result
     return result
+
+
+def read_ordered(path: str) -> str:
+    """Read `path` concatenated in declaration order (see the Rust
+    `read_ordered`): the defined cross-file order for positional
+    consumers. Answered by the Rust `syn` tool, like `production`."""
+
+    key = _key("read_ordered", path)
+    if key not in _CACHE:
+        _CACHE[key] = _run_rust_tool("read_ordered", path, None)
+    return _CACHE[key]
+
+
+def production_ordered(path: str) -> str:
+    """Read `path` plus its production children, without test
+    modules, concatenated in declaration order. Answered by the Rust
+    `syn` tool, like `production`."""
+
+    key = _key("production_ordered", path)
+    if key not in _CACHE:
+        _CACHE[key] = _run_rust_tool("production_ordered", path, None)
+    return _CACHE[key]
 
 
 def item_body(path: str, item: str) -> str:

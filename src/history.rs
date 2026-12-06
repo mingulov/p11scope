@@ -195,9 +195,8 @@ pub(crate) struct Registry {
     /// CALL of the pid may be a surviving thread of that group (leader
     /// gone, members running) or a reused pid's successor, and nothing
     /// tells them apart. Its first CALL there makes that exit's count
-    /// unknown. The window stays until capture end, a matched exit of
-    /// the pid (a new group holds the pid, so the old one is gone), or a
-    /// capacity close.
+    /// unknown. The window stays until that first CALL, capture end, or
+    /// a capacity close.
     post_leader_windows: BTreeMap<u32, u64>,
 }
 impl Registry {
@@ -684,10 +683,6 @@ impl Registry {
                 });
                 if matched.is_empty() {
                     self.open_post_leader_window(pending.tap.pid, pending.tap.hook_ts_ns);
-                } else {
-                    // A group that held this pid exited: an older window
-                    // of the pid belongs to a group long gone.
-                    self.post_leader_windows.remove(&pending.tap.pid);
                 }
                 // Calls these tasks reduce from now on add to this exit.
                 for key in &matched {

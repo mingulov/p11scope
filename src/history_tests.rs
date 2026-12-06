@@ -3863,26 +3863,4 @@ fn a_first_call_after_an_unmatched_leader_exit_makes_its_count_unknown() {
         t.take_exit_call_tallies().is_empty(),
         "a successor files nothing"
     );
-
-    // A later matched exit of the pid closes an older window: the new
-    // group's CALLs never reach the gone group's exit.
-    let (mut s, mut t, _) = setup(64);
-    tap_exit(&mut t, 100, 200, true);
-    t.take_exit_call_tallies();
-    let mut next = ev(100, 92, 0, 0);
-    next.ts_ns = 300;
-    feed(&mut s, &mut t, [next]);
-    assert_eq!(
-        t.take_exit_call_tallies(),
-        vec![exit_tally(100, 200, None, true)]
-    );
-    tap_exit(&mut t, 100, 400, false);
-    assert_eq!(
-        t.take_exit_call_tallies(),
-        vec![exit_tally(100, 400, Some(1), false)]
-    );
-    let mut reborn = ev(100, 93, 0, 0);
-    reborn.ts_ns = 500;
-    feed(&mut s, &mut t, [reborn]);
-    assert!(t.take_exit_call_tallies().is_empty());
 }

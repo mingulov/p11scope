@@ -10700,8 +10700,8 @@ fn scan_view_examined_mode(
             if let Err(reason) = opened_file_identity_guard(view, &file, key, &mut mounts, budget) {
                 if !narrowed_out {
                     skipped.push(Skipped { subject, reason });
-                    first_read_lost = true;
                 }
+                first_read_lost |= !narrowed_out;
                 continue;
             }
         }

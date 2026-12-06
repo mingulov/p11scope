@@ -2,7 +2,8 @@
 # SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
 # B0 size ceilings for the v0.7.3 split (T1). Format from the baseline
 # lane (schema p11scope-size-ratchet/1, [[file]] path/max_lines); counts
-# measured at B0 ae32af4b1 (wc -l) for every in-scope file
+# measured at B1-partial 281a14b76 (B0 + guardrails/movecheck/
+# ci-splitproof/components-spec; wc -l) for every in-scope file
 # over 1,000 lines that the split brings down. Files that are not split
 # in v0.7.3 carry rows in architecture/size-exceptions.d/ instead.
 # Enforced by size_ratchet_holds in tests/workspace_contracts.rs: a file
@@ -757,7 +758,7 @@ max_lines = 2854
 
 [[file]]
 path = "tests/artifact_contracts.rs"
-max_lines = 36302
+max_lines = 36321
 
 [[file]]
 path = "tests/bpf_load_feasibility.rs"

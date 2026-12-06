@@ -8725,5 +8725,39 @@ class CallerExecHelperTest(unittest.TestCase):
                               pin_cls("/w/caller-b"))
 
 
+class InventoryEarlyGapReasonTest(unittest.TestCase):
+    """Gap reasons carry a producer site after the code; the filter compares the code."""
+
+    @staticmethod
+    def _gap(reason, seq=5, at=50):
+        return {"kind": "gap_recorded", "seq": seq, "at_ns": at,
+                "event": {"module": "m1", "pid": None, "caller": "c1", "reason": reason}}
+
+    def test_site_suffixed_codes_match_and_others_do_not(self):
+        admission = {"seq": 1, "caller": "c1"}
+        owner = SimpleNamespace(pid=7)
+        cases = {
+            "provider_instance_unproven": True,
+            "provider_instance_unproven:admission_validation": True,
+            "provider_instance_unproven:admission_subject": True,
+            "provider_instance_unproven:admission_no_module": True,
+            "instance_unproven": True,
+            "before_semantic_boundary": True,
+            "semantic_attachment_refused:session_factory": False,
+            "provider_instance_unprovenx": False,
+            "x:provider_instance_unproven": False,
+            None: False,
+        }
+        for reason, expected in cases.items():
+            with self.subTest(reason=reason):
+                got = H6["inventory_early_gaps"]([self._gap(reason)], owner, admission, "m1", 0, 100)
+                self.assertEqual(len(got), 1 if expected else 0)
+
+    def test_reason_code_is_the_text_before_the_first_colon(self):
+        self.assertEqual(H6["gap_reason_code"]("a:b:c"), "a")
+        self.assertEqual(H6["gap_reason_code"]("a"), "a")
+        self.assertIsNone(H6["gap_reason_code"](None))
+
+
 if __name__ == "__main__":
     unittest.main()

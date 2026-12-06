@@ -6855,9 +6855,19 @@ def inventory_early_gaps(records, owner, admission, module, lower, upper):
             and record["event"].get("pid") in (None, owner.pid)
             and (record["event"].get("caller") == admission["caller"]
                  or record["event"].get("caller") is None and record["event"].get("pid") == owner.pid)
-            and record["event"].get("reason") in (
-                "use_before_admission", "before_admission", "before_semantic_boundary",
-                "retired_before_coverage", "instance_unproven", "provider_instance_unproven")]
+            and gap_reason_code(record["event"].get("reason")) in INVENTORY_EARLY_GAP_CODES]
+
+
+# Gap reasons may carry a producer site after the code
+# (`provider_instance_unproven:admission_validation`); compare the code.
+INVENTORY_EARLY_GAP_CODES = frozenset((
+    "use_before_admission", "before_admission", "before_semantic_boundary",
+    "retired_before_coverage", "instance_unproven", "provider_instance_unproven"))
+
+
+def gap_reason_code(reason):
+    """The finite code of a gap reason: the text before the first ':'."""
+    return reason.split(":", 1)[0] if isinstance(reason, str) else None
 
 
 RECOVERED_HISTORY_LIMITATION = (

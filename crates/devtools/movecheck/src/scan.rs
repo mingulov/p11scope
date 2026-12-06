@@ -197,13 +197,20 @@ mod tests {
             path_attr_line(&stream("mod m { #[path = \"a.rs\"] }")),
             Some(1)
         );
-        // Other attributes, macro names and prose never match.
+        // Multi-line hits report their own line, not line 1.
+        assert_eq!(
+            path_attr_line(&stream("fn f() {}\n#[path = \"a.rs\"]\n")),
+            Some(2)
+        );
+        // Other attributes, macro names, bracket lookalikes without `#`,
+        // and prose never match.
         assert_eq!(
             path_attr_line(&stream("#[cfg_attr(x, path = \"a.rs\")]")),
             None
         );
         assert_eq!(path_attr_line(&stream("#[doc = \"path\"]")), None);
         assert_eq!(path_attr_line(&stream("path!(x);")), None);
+        assert_eq!(path_attr_line(&stream("let x = [path];")), None);
         assert_eq!(path_attr_line(&stream("\"#[path = \\\"a\\\"]\"")), None);
         assert_eq!(path_attr_line(&stream("fn f() {}")), None);
     }
@@ -216,10 +223,21 @@ mod tests {
         assert_eq!(super_glob_line(&stream("use super::{*};")), Some(1));
         assert_eq!(super_glob_line(&stream("use self::super::*;")), Some(1));
         assert_eq!(super_glob_line(&stream("foo! { use super::*; }")), Some(1));
-        // Plain paths, groups without stars, and prose never match.
+        // Multi-line hits report their own line, not line 1.
+        assert_eq!(
+            super_glob_line(&stream("fn f() {}\nuse super::*;\n")),
+            Some(2)
+        );
+        // Plain paths, groups without stars, non-super globs, missing
+        // or single colons, macro metavariables, and prose never match.
         assert_eq!(super_glob_line(&stream("use super::{a};")), None);
+        assert_eq!(super_glob_line(&stream("use super::{a, b};")), None);
+        assert_eq!(super_glob_line(&stream("use a::*;")), None);
         assert_eq!(super_glob_line(&stream("fn f() { super::a(); }")), None);
         assert_eq!(super_glob_line(&stream("use super;")), None);
+        assert_eq!(super_glob_line(&stream("m! { super a * b }")), None);
+        assert_eq!(super_glob_line(&stream("m! { super : a * b }")), None);
+        assert_eq!(super_glob_line(&stream("m! { super::$x }")), None);
         assert_eq!(super_glob_line(&stream("\"super::*\"")), None);
         assert_eq!(super_glob_line(&stream("fn f() {}")), None);
     }
@@ -238,10 +256,19 @@ mod tests {
             macro_def_line(&stream("foo! { macro_rules! m { () => {}; } }")),
             Some(1)
         );
-        // Calls, bare idents and prose never match.
+        // Multi-line hits report their own line, not line 1.
+        assert_eq!(
+            macro_def_line(&stream("fn f() {}\nmacro_rules! m { () => {}; }\n")),
+            Some(2)
+        );
+        // Calls, bare idents, near-shapes with a wrong triple, and prose
+        // never match.
         assert_eq!(macro_def_line(&stream("m!();")), None);
         assert_eq!(macro_def_line(&stream("let macro_rules = 1;")), None);
         assert_eq!(macro_def_line(&stream("macro_rules!(x);")), None);
+        assert_eq!(macro_def_line(&stream("x ! name {}")), None);
+        assert_eq!(macro_def_line(&stream("macro_rules x y {}")), None);
+        assert_eq!(macro_def_line(&stream("macro_rules ! 42 {}")), None);
         assert_eq!(macro_def_line(&stream("\"macro_rules! m\"")), None);
     }
 
@@ -253,6 +280,8 @@ mod tests {
         )));
         assert!(item_has_super_path(&stream("use super;")));
         assert!(item_has_super_path(&stream("fn f() { m! { super::a } }")));
+        assert!(item_has_super_path(&stream("f(super)")));
+        assert!(item_has_super_path(&stream("pub(super, x)")));
         // Visibility, lookalikes and prose never match.
         assert!(!item_has_super_path(&stream("pub(super) fn f() {}")));
         assert!(!item_has_super_path(&stream("fn super_() {}")));

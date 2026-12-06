@@ -173,7 +173,11 @@ mod tests {
         assert!(is_test_path("src/inventory/capture/tests.rs"));
         assert!(is_test_path("src/test_support/isolation.rs"));
         assert!(is_test_path("src/test_support/split_sources.rs"));
+        assert!(is_test_path("src/test_support/split_sources/modmap.rs"));
+        assert!(is_test_path("src/test_support/split_sources/scan.rs"));
+        assert!(is_test_path("src/test_support/split_sources/spans.rs"));
         assert!(is_test_path("src/test_support/split_sources_twin.rs"));
+        assert!(is_test_path("src/test_support/test_paths.rs"));
         assert!(!is_test_path("src/test_support/mod.rs"));
         assert!(!is_test_path("src/test_support/typed_failure.rs"));
         assert!(!is_test_path("src/semantics_objects/journal.rs"));

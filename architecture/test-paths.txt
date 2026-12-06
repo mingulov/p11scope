@@ -38,4 +38,8 @@ src/run/root_fence_runtime.rs
 src/test_alloc.rs
 src/test_support/isolation.rs
 src/test_support/split_sources.rs
+src/test_support/split_sources/modmap.rs
+src/test_support/split_sources/scan.rs
+src/test_support/split_sources/spans.rs
 src/test_support/split_sources_twin.rs
+src/test_support/test_paths.rs

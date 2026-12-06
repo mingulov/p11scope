@@ -159,6 +159,39 @@ class CellResult:
     screenshot_bytes: int = 0
     flow: dict = field(default_factory=dict)
     observer_stderr_tail: str = ""
+    #: The observer's full stdout/stderr files when the cell kept them in
+    #: its workdir (``keep_cell_evidence`` copies them out on failure).
+    observer_logs: tuple[Path, ...] = ()
+
+
+#: Where a failed cell's observer report and logs are copied (the cell's
+#: workdir is wiped at teardown). Unset: the process temp directory.
+CELL_KEEP_ENV = "P11SCOPE_CELL_KEEP_DIR"
+
+
+def keep_cell_evidence(result: CellResult, keep_root: Path | None = None) -> Path:
+    """Copy one failed cell's observer report and logs out of its workdir.
+
+    Returns the new directory (0700) under ``keep_root``, else under
+    ``$P11SCOPE_CELL_KEEP_DIR``, else under the temp directory. A file
+    the cell never wrote is listed in ``missing.txt``, never invented.
+    """
+    root = Path(keep_root or os.environ.get(CELL_KEEP_ENV)
+                or tempfile.gettempdir())
+    root.mkdir(mode=0o700, parents=True, exist_ok=True)
+    stamp = time.strftime("%Y%m%dT%H%M%S")
+    dest = Path(tempfile.mkdtemp(prefix=f"p11scope-cell-{result.name}-{stamp}-",
+                                 dir=root))
+    missing = []
+    for source in (result.report_path, *result.observer_logs):
+        if source.is_file():
+            shutil.copy2(source, dest / source.name)
+        else:
+            missing.append(str(source))
+    if missing:
+        (dest / "missing.txt").write_text("\n".join(missing) + "\n",
+                                          encoding="utf-8")
+    return dest
 
 
 def _tail(text: str, lines: int = 25) -> str:
@@ -606,6 +639,7 @@ def observe_first_system(name: str, browser: str, workdir: Path, *,
                       "p11scope: key tracking: waiting for stable scans ")),
               **facts},
         observer_stderr_tail=_tail(err_text),
+        observer_logs=(observer_err, observer_out),
     )
 
 

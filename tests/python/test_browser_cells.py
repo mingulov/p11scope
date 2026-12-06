@@ -15,6 +15,7 @@ Harness: tests/fixtures/browser/ (cells, flows, oracle, servers, profiles).
 """
 
 import ast
+import contextlib
 import functools
 import inspect
 import io
@@ -1191,68 +1192,115 @@ class BrowserCells(unittest.TestCase):
                 plain_url=plain.url, cc_url=cc.url, nss_credential=cred,
                 duration_seconds=150, extra_prefs=FIREFOX_STABLE_PREFS,
                 browser_first=True, key_sizes=True)
+            with _kept_on_failure(result):
+                self.assertGreaterEqual(
+                    plain.requests_served, 1, "plain flow saw no request")
+                self.assertGreaterEqual(
+                    cc.handshakes_ok, 1, "client-cert flow never handshook")
+                self.assertGreaterEqual(
+                    cc.client_certs_presented, 1, "client cert never presented")
+        with _kept_on_failure(result):
+            self.assertEqual(result.flow.get("observer_exit"), 0,
+                             f"observer failed: {result.observer_stderr_tail}")
+            self.assertGreater(
+                result.flow.get("settle_waits", 0), 0,
+                "the observer printed no settle progress line")
+            with open(result.report_path, encoding="utf-8") as handle:
+                report = json.load(handle)
+            observations = report.get("object_observations") or {}
+            browser_modules = {
+                module.get("id")
+                for module in report.get("modules") or []
+                if any(str(path).endswith("libsoftokn3.so")
+                       for path in (module.get("paths") or []))
+            }
+            self.assertGreater(
+                len(browser_modules), 0, "browser softokn module missing")
+            browser_instances = {
+                instance.get("id")
+                for instance in report.get("instances") or []
+                if instance.get("module") in browser_modules
+            }
+            self.assertGreater(
+                len(browser_instances), 0,
+                "no live browser softokn instance (the browser stays open)")
+            if observations.get("reason") == "journal_unavailable":
+                judge_key_observations_journal_branch(
+                    observations, report,
+                    journal_omitted=observer_omits_journal())
+                return
+            reason = observations.get("reason")
+            self.assertNotEqual(
+                reason, "bootstrap_unavailable",
+                "per-key tracking never started over the running browser; "
+                f"observation gaps={observations.get('gaps')}")
+            self.assertIn(
+                observations.get("status"), ("populated", "partial"),
+                f"key observations {observations.get('status')} ({reason})")
+            rows = observations.get("key_operations") or []
+            browser_rows = [row for row in rows
+                            if row.get("instance") in browser_instances]
+            self.assertGreater(
+                len(browser_rows), 0,
+                "no key-operation rows on the running browser instance")
+            completed_signs = sum(
+                row.get("completed", 0) for row in browser_rows
+                if row.get("category") == "sign")
             self.assertGreaterEqual(
-                plain.requests_served, 1, "plain flow saw no request")
-            self.assertGreaterEqual(
-                cc.handshakes_ok, 1, "client-cert flow never handshook")
-            self.assertGreaterEqual(
-                cc.client_certs_presented, 1, "client cert never presented")
-        self.assertEqual(result.flow.get("observer_exit"), 0,
-                         f"observer failed: {result.observer_stderr_tail}")
-        self.assertGreater(
-            result.flow.get("settle_waits", 0), 0,
-            "the observer printed no settle progress line")
-        with open(result.report_path, encoding="utf-8") as handle:
-            report = json.load(handle)
-        observations = report.get("object_observations") or {}
-        browser_modules = {
-            module.get("id")
-            for module in report.get("modules") or []
-            if any(str(path).endswith("libsoftokn3.so")
-                   for path in (module.get("paths") or []))
-        }
-        self.assertGreater(
-            len(browser_modules), 0, "browser softokn module missing")
-        browser_instances = {
-            instance.get("id")
-            for instance in report.get("instances") or []
-            if instance.get("module") in browser_modules
-        }
-        self.assertGreater(
-            len(browser_instances), 0,
-            "no live browser softokn instance (the browser stays open)")
-        if observations.get("reason") == "journal_unavailable":
-            judge_key_observations_journal_branch(
-                observations, report,
-                journal_omitted=observer_omits_journal())
-            return
-        reason = observations.get("reason")
-        self.assertNotEqual(
-            reason, "bootstrap_unavailable",
-            "per-key tracking never started over the running browser; "
-            f"observation gaps={observations.get('gaps')}")
-        self.assertIn(
-            observations.get("status"), ("populated", "partial"),
-            f"key observations {observations.get('status')} ({reason})")
-        rows = observations.get("key_operations") or []
-        browser_rows = [row for row in rows
-                        if row.get("instance") in browser_instances]
-        self.assertGreater(
-            len(browser_rows), 0,
-            "no key-operation rows on the running browser instance")
-        completed_signs = sum(
-            row.get("completed", 0) for row in browser_rows
-            if row.get("category") == "sign")
-        self.assertGreaterEqual(
-            completed_signs, 1, "no completed client-cert sign on the browser")
-        # The servers sign with RSA-2048 keys: the browser's completed
-        # verify rows carry that size class from the operation length.
+                completed_signs, 1, "no completed client-cert sign on the browser")
+            # The servers sign with RSA-2048 keys: the browser's completed
+            # verify rows carry that size class from the operation length.
+            self.assertEqual(
+                _rsa2048_verify_rows(browser_rows), True,
+                "no completed browser verify row with an inferred RSA 2048 "
+                f"size class: {[row.get('inferred_size') for row in browser_rows]}")
+            capture = (report.get("observation") or {}).get("semantic_capture") or {}
+            self.assertEqual(capture.get("events_lost"), 0, "semantic events lost")
+
+    def test_failed_cell_keeps_its_observer_report_and_logs(self):
+        """Twin: a failing cell copies its report and logs out of the workdir.
+
+        The kept copy is byte-identical, a file the cell never wrote is
+        listed in missing.txt, a pass or a skip keeps nothing, and the
+        failure is re-raised unchanged.
+        """
+        cell = self.work / "cell"
+        cell.mkdir()
+        report = cell / "inventory.json"
+        report.write_text('{"rows": 1}', encoding="utf-8")
+        err = cell / "observer.err"
+        err.write_text("p11scope: semantic lane ready\n", encoding="utf-8")
+        result = cells.CellResult(
+            name="FF-TWIN", report_path=report,
+            observer_logs=(err, cell / "observer.out"))
+        keep_root = self.work / "keep"
+        with patch.dict(os.environ, {cells.CELL_KEEP_ENV: str(keep_root)}):
+            with _kept_on_failure(result):
+                pass
+            with self.assertRaises(unittest.SkipTest):
+                with _kept_on_failure(result):
+                    raise unittest.SkipTest("not this host")
+            self.assertFalse(keep_root.exists(), "a pass or a skip keeps nothing")
+            with self.assertRaises(AssertionError) as caught, \
+                    redirect_stderr(io.StringIO()) as said:
+                with _kept_on_failure(result):
+                    raise AssertionError("no verify row")
+        self.assertEqual(str(caught.exception), "no verify row")
+        kept = sorted(keep_root.iterdir())
+        self.assertEqual(len(kept), 1)
+        self.assertTrue(kept[0].name.startswith("p11scope-cell-FF-TWIN-"))
+        self.assertEqual(kept[0].stat().st_mode & 0o777, 0o700)
         self.assertEqual(
-            _rsa2048_verify_rows(browser_rows), True,
-            "no completed browser verify row with an inferred RSA 2048 "
-            f"size class: {[row.get('inferred_size') for row in browser_rows]}")
-        capture = (report.get("observation") or {}).get("semantic_capture") or {}
-        self.assertEqual(capture.get("events_lost"), 0, "semantic events lost")
+            sorted(path.name for path in kept[0].iterdir()),
+            ["inventory.json", "missing.txt", "observer.err"])
+        self.assertEqual((kept[0] / "inventory.json").read_bytes(),
+                         report.read_bytes())
+        self.assertEqual((kept[0] / "observer.err").read_bytes(),
+                         err.read_bytes())
+        self.assertEqual((kept[0] / "missing.txt").read_text(encoding="utf-8"),
+                         f"{cell / 'observer.out'}\n")
+        self.assertIn(f"FF-TWIN: kept the observer report and logs in {kept[0]}",
+                      said.getvalue())
 
     # -- Unprivileged counterexample twins (P2-2/P2-3; run everywhere) --
     #
@@ -3717,6 +3765,25 @@ def healthy_sessions(opened=2, inherited=0, closed=1, async_opened=0,
     return {"opened": opened, "inherited": inherited, "closed": closed,
             "async_opened": async_opened, "peak_concurrent": peak,
             "balance": total - min(closed, total)}
+
+
+@contextlib.contextmanager
+def _kept_on_failure(result):
+    """Copy the cell's observer report and logs out before teardown wipes them.
+
+    Any failure except a skip keeps them (``cells.keep_cell_evidence``)
+    and names the kept directory on stderr; the failure itself is
+    re-raised unchanged, so typed results keep their signature.
+    """
+    try:
+        yield
+    except unittest.SkipTest:
+        raise
+    except BaseException:
+        kept = cells.keep_cell_evidence(result)
+        print(f"{result.name}: kept the observer report and logs in {kept}",
+              file=sys.stderr, flush=True)
+        raise
 
 
 def _rsa2048_verify_rows(rows):

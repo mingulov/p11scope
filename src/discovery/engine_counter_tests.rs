@@ -7,6 +7,7 @@ use super::*;
 use crate::attach::counter_banks::{BankExtent, BankPublication, BankRefusal};
 use crate::attach::{BackendSelection, CapturePolicy};
 use crate::discovery::identity::PinnedObjectId;
+use crate::test_support::split_sources;
 use p11scope_ebpf_common::CounterMode;
 
 fn counter_slot(index: u32, object: PinnedObjectId) -> plan::Slot {
@@ -783,6 +784,81 @@ fn counter_growth_without_fresh_tail_stages_nothing() {
 /// observe this without a successful session start — fake pins fail first
 /// and the failure path restores the pre-conversion snapshot plan — so this
 /// pins the wiring itself: removing the restore call fails this test.
+/// Adapters for the item-bounded counter wiring checks: each takes
+/// parser-located item bodies instead of concatenated sections.
+fn check_readmission_route(_route: &str) -> Result<(), String> {
+    unimplemented!("check_readmission_route is not implemented yet")
+}
+
+fn check_demote_site(_route: &str, _site: &str) -> Result<(), String> {
+    unimplemented!("check_demote_site is not implemented yet")
+}
+
+fn check_staging_pair(_start: &str, _completion: &str) -> Result<(), String> {
+    unimplemented!("check_staging_pair is not implemented yet")
+}
+
+fn write_fixture_file(dir: &tempfile::TempDir, rel: &str, text: &str) {
+    let path = dir.path().join(rel);
+    std::fs::create_dir_all(path.parent().expect("fixture parent")).expect("fixture dirs");
+    std::fs::write(&path, text).expect("fixture writes");
+}
+
+/// Killing fixture: the re-admission markers sit in a later item
+/// between the old textual section markers, while the guarded
+/// function body is empty. The item-bounded check must fail.
+#[test]
+fn readmission_check_rejects_markers_outside_start() {
+    let dir = tempfile::tempdir().expect("fixture tempdir");
+    write_fixture_file(
+        &dir,
+        "src/fx.rs",
+        "struct Engine;\n\nimpl Engine {\n    fn start_session_with(&self) {\n    }\n\n    fn innocent_later_item(&self) {\n        let counter_budget = if counter.is_some() { 1 } else { 0 };\n        start_retained_with(self, 0);\n        self.restore_counters_policy_after_retain(budget);\n        let _ = if let Some(budget) = counter_budget { 1 } else { 0 };\n        finish_start_capture_attempt(snapshot, Err(error));\n    }\n}\n",
+    );
+    let body = split_sources::item_inner_at(dir.path(), "src/fx.rs", "Engine::start_session_with");
+    assert!(check_readmission_route(&body).is_err());
+}
+
+/// Killing fixture: the shared demote helper is called next door,
+/// not at the restore site.
+#[test]
+fn demote_check_rejects_helper_outside_restore() {
+    let dir = tempfile::tempdir().expect("fixture tempdir");
+    write_fixture_file(
+        &dir,
+        "src/fx.rs",
+        "struct Engine;\n\nimpl Engine {\n    fn start_session_with(&self) {\n    }\n\n    fn restore_counters_policy_after_retain(&self) {\n    }\n\n    fn innocent_later_item(&self) {\n        admit_counters_under_budget();\n    }\n}\n",
+    );
+    let start =
+        split_sources::item_inner_at(dir.path(), "src/fx.rs", "Engine::start_session_with");
+    let restore = split_sources::item_inner_at(
+        dir.path(),
+        "src/fx.rs",
+        "Engine::restore_counters_policy_after_retain",
+    );
+    assert!(check_demote_site(&start, &restore).is_err());
+}
+
+/// Killing fixture: bank staging sits in a third item while the
+/// start body is empty; the completion stays clean.
+#[test]
+fn staging_check_rejects_staging_outside_start() {
+    let dir = tempfile::tempdir().expect("fixture tempdir");
+    write_fixture_file(
+        &dir,
+        "src/fx.rs",
+        "struct Engine;\n\nimpl Engine {\n    fn start_session_with(&self) {\n    }\n\n    fn complete_initial_arming(&self) {\n    }\n\n    fn innocent_later_item(&self) {\n        self.stage_counter_initial(&mut session);\n    }\n}\n",
+    );
+    let start =
+        split_sources::item_inner_at(dir.path(), "src/fx.rs", "Engine::start_session_with");
+    let completion = split_sources::item_inner_at(
+        dir.path(),
+        "src/fx.rs",
+        "Engine::complete_initial_arming",
+    );
+    assert!(check_staging_pair(&start, &completion).is_err());
+}
+
 #[test]
 fn counter_start_wiring_readmits_the_retained_plan_after_the_retain_loop() {
     let source = crate::test_support::split_sources::read("src/discovery/engine.rs");

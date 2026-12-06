@@ -107,6 +107,38 @@ mod tests {
         assert_eq!(budget, 98);
     }
 
+    /// Per-item absence of credit construction: no production item
+    /// may mint credit. The error names the offending item.
+    fn check_no_credit_construction(
+        _items: &[crate::test_support::split_sources::Item],
+    ) -> Result<(), String> {
+        unimplemented!("check_no_credit_construction is not implemented yet")
+    }
+
+    fn write_fixture_file(dir: &tempfile::TempDir, rel: &str, text: &str) {
+        let path = dir.path().join(rel);
+        std::fs::create_dir_all(path.parent().expect("fixture parent")).expect("fixture dirs");
+        std::fs::write(&path, text).expect("fixture writes");
+    }
+
+    /// Killing fixture: a clean root item plus a violating later
+    /// item; the per-item check must fail naming the violator.
+    #[test]
+    fn credit_check_rejects_construction_in_later_item() {
+        let dir = tempfile::tempdir().expect("fixture tempdir");
+        write_fixture_file(
+            &dir,
+            "src/fx.rs",
+            "fn clean() {}\n\nfn violator() {\n    let _ = Credit::slice;\n}\n",
+        );
+        let items = crate::test_support::split_sources::production_items_in_at(
+            dir.path(),
+            "src/fx.rs",
+        );
+        let error = check_no_credit_construction(&items).expect_err("violator must fail");
+        assert!(error.contains("violator"), "{error:?}");
+    }
+
     /// The recovery cursor never mints its own credit: every slice it
     /// spends comes from the service budget its caller passed in.
     #[test]

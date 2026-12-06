@@ -1498,6 +1498,52 @@ fn object_producer_tail_has_no_raw_debug_or_serialize() {
     );
 }
 
+/// The admission-result check over parser-located bodies: the struct
+/// carries the private tail and no impl block projects it publicly.
+fn check_admission_result(_struct_body: &str, _impl_bodies: &[&str]) -> Result<(), String> {
+    unimplemented!("check_admission_result is not implemented yet")
+}
+
+fn write_fixture_file(dir: &tempfile::TempDir, rel: &str, text: &str) {
+    let path = dir.path().join(rel);
+    std::fs::create_dir_all(path.parent().expect("fixture parent")).expect("fixture dirs");
+    std::fs::write(&path, text).expect("fixture writes");
+}
+
+/// Killing fixture: a public object projection sits in the impl
+/// block while the struct carries the tail.
+#[test]
+fn admission_check_rejects_projection_in_impl() {
+    let dir = tempfile::tempdir().expect("fixture tempdir");
+    write_fixture_file(
+        &dir,
+        "src/fx.rs",
+        "pub(crate) struct AdmittedInstanceCall {\n    tail: Option<ValidatedObjectCall>,\n}\n\nimpl AdmittedInstanceCall {\n    pub fn objects(&self) {}\n}\n\nenum InstanceScope {\n}\n",
+    );
+    let struct_body =
+        split_sources::item_inner_at(dir.path(), "src/fx.rs", "struct AdmittedInstanceCall");
+    let impl_body =
+        split_sources::item_inner_at(dir.path(), "src/fx.rs", "impl AdmittedInstanceCall");
+    assert!(check_admission_result(&struct_body, &[&impl_body]).is_err());
+}
+
+/// Killing fixture: the private tail sits in a later item while the
+/// struct body is empty.
+#[test]
+fn admission_check_rejects_tail_outside_struct() {
+    let dir = tempfile::tempdir().expect("fixture tempdir");
+    write_fixture_file(
+        &dir,
+        "src/fx.rs",
+        "pub(crate) struct AdmittedInstanceCall {\n}\n\nimpl AdmittedInstanceCall {\n}\n\nfn innocent_later_item() {\n    let _: Option<ValidatedObjectCall> = None;\n}\n\nenum InstanceScope {\n}\n",
+    );
+    let struct_body =
+        split_sources::item_inner_at(dir.path(), "src/fx.rs", "struct AdmittedInstanceCall");
+    let impl_body =
+        split_sources::item_inner_at(dir.path(), "src/fx.rs", "impl AdmittedInstanceCall");
+    assert!(check_admission_result(&struct_body, &[&impl_body]).is_err());
+}
+
 /// H7 publishes no object arrays, IDs, birth/destruction or key-use
 /// labels: the admission result carries the tail privately with no
 /// public object projection.

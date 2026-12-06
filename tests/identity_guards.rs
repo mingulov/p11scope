@@ -633,6 +633,42 @@ fn verify_run_arming_call(chunks: &[split_sources::Chunk]) -> Result<(String, St
     Ok((rel, func))
 }
 
+fn write_fixture_file(dir: &tempfile::TempDir, rel: &str, text: &str) {
+    let path = dir.path().join(rel);
+    std::fs::create_dir_all(path.parent().expect("fixture parent")).expect("fixture dirs");
+    std::fs::write(&path, text).expect("fixture writes");
+}
+
+/// Killing fixture: the filesystem gate sits in a later item while
+/// the bridge body is empty; the parser-located body must not see it.
+#[test]
+fn bridge_gate_check_rejects_gate_outside_bridge() {
+    let dir = tempfile::tempdir().expect("fixture tempdir");
+    write_fixture_file(
+        &dir,
+        "src/fx.rs",
+        "struct MappedFile;\n\nimpl MappedFile {\n    fn key_is_identity(&self) {\n    }\n\n    fn innocent_later_item(&self) {\n        let _ = KEY_IS_IDENTITY_FILESYSTEMS;\n    }\n}\n",
+    );
+    let body =
+        split_sources::item_inner_at(dir.path(), "src/fx.rs", "MappedFile::key_is_identity");
+    assert!(!body.contains("KEY_IS_IDENTITY_FILESYSTEMS"));
+}
+
+/// Killing fixture: the scope gate and arming step sit in a later
+/// item while the learner body is empty.
+#[test]
+fn learner_gate_check_rejects_gate_outside_learner() {
+    let dir = tempfile::tempdir().expect("fixture tempdir");
+    write_fixture_file(
+        &dir,
+        "src/fx.rs",
+        "struct Engine;\n\nimpl Engine {\n    fn start_file_learning(&mut self) {\n    }\n\n    fn innocent_later_item(&mut self) {\n        if !matches!(self.scope, Scope::System) {\n            return;\n        }\n        FileLearner::start();\n    }\n}\n",
+    );
+    let body =
+        split_sources::item_inner_at(dir.path(), "src/fx.rs", "Engine::start_file_learning");
+    assert!(!gate_returns_before_arm(&body));
+}
+
 /// The no-new-bridge guard: every production `makedev(` site must be the
 /// one reviewed bridge below. `makedev` builds the userspace `st_dev`
 /// layout, so any new production use either compares across device

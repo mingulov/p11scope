@@ -85,6 +85,37 @@ fn tail_call_continuations_are_never_selected_for_direct_attach() {
     assert_eq!(selected, attachable);
 }
 
+/// The publication half of the continuation lookup guard over one
+/// parser-located body: the by-name lookup must sit inside tail-call
+/// publication, not merely somewhere in the file.
+fn check_publication_lookup(_publication: &str, _continuation: &str) -> Result<(), String> {
+    unimplemented!("check_publication_lookup is not implemented yet")
+}
+
+fn write_fixture_file(dir: &tempfile::TempDir, rel: &str, text: &str) {
+    let path = dir.path().join(rel);
+    std::fs::create_dir_all(path.parent().expect("fixture parent")).expect("fixture dirs");
+    std::fs::write(&path, text).expect("fixture writes");
+}
+
+/// Killing fixture: the continuation lookup sits in a later item
+/// while the publication body is empty.
+#[test]
+fn publication_check_rejects_lookup_outside_publication() {
+    let dir = tempfile::tempdir().expect("fixture tempdir");
+    write_fixture_file(
+        &dir,
+        "src/fx.rs",
+        "fn publish_and_freeze_tail_calls() {\n}\n\nfn innocent_later_item() {\n    let _ = tails.program(\"interface_list_worker\");\n}\n",
+    );
+    let body = crate::test_support::split_sources::item_inner_at(
+        dir.path(),
+        "src/fx.rs",
+        "fn publish_and_freeze_tail_calls",
+    );
+    assert!(check_publication_lookup(&body, "interface_list_worker").is_err());
+}
+
 #[test]
 fn tail_call_continuations_are_looked_up_only_for_tail_call_publication() {
     let source = crate::test_support::split_sources::read("src/attach.rs");

@@ -112,6 +112,61 @@ SCHEMAS = {
 }
 
 EDIT_KEYS = {"line", "start", "end", "old", "new", "item"}
+UNIT_KEYS = {"start", "end", "kind", "name", "vis", "cfg", "first"}
+MOD_KEYS = {"name", "path", "line"}
+
+
+def _is_int(value):
+    # bool is an int subclass; a True line number is still malformed.
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+def _malformed(command, what, value):
+    raise SystemExit(f"cutscan {command} returned malformed {what}: {value!r}")
+
+
+def check_edit(command, edit):
+    """Validate one widen edit's types and ranges (not its position)."""
+    if not isinstance(edit, dict) or set(edit) != EDIT_KEYS:
+        _malformed(command, "edit", edit)
+    line, start, end = edit["line"], edit["start"], edit["end"]
+    if not (_is_int(line) and _is_int(start) and _is_int(end)):
+        _malformed(command, "edit offsets", edit)
+    if line < 1 or start < 0 or end < start:
+        _malformed(command, "edit offsets", edit)
+    for key in ("old", "new", "item"):
+        if not isinstance(edit[key], str):
+            _malformed(command, "edit text", edit)
+
+
+def check_unit(command, unit):
+    """Validate one items/members row's types and ranges."""
+    if not isinstance(unit, dict) or set(unit) != UNIT_KEYS:
+        _malformed(command, "row", unit)
+    start, end = unit["start"], unit["end"]
+    if not (_is_int(start) and _is_int(end)):
+        _malformed(command, "row span", unit)
+    if start < 1 or end < start:
+        _malformed(command, "row span", unit)
+    for key in ("kind", "name", "vis", "first"):
+        if not isinstance(unit[key], str):
+            _malformed(command, "row text", unit)
+    if not isinstance(unit["cfg"], list) or not all(
+        isinstance(entry, str) for entry in unit["cfg"]
+    ):
+        _malformed(command, "row cfg", unit)
+
+
+def check_mod(command, row):
+    """Validate one mods row's types and ranges."""
+    if not isinstance(row, dict) or set(row) != MOD_KEYS:
+        _malformed(command, "row", row)
+    if not isinstance(row["name"], str):
+        _malformed(command, "row name", row)
+    if row["path"] is not None and not isinstance(row["path"], str):
+        _malformed(command, "row path", row)
+    if not _is_int(row["line"]) or row["line"] < 1:
+        _malformed(command, "row line", row)
 
 
 def check_schema(command, data):
@@ -135,13 +190,14 @@ def check_schema(command, data):
         raise SystemExit(
             f"cutscan {command} returned a malformed success record: {data!r}"
         )
-    if command == "widen":
-        for edit in rows:
-            if not isinstance(edit, dict) or set(edit) != EDIT_KEYS:
-                raise SystemExit(
-                    "cutscan widen returned a malformed edit: "
-                    f"{edit!r}"
-                )
+    checkers = {
+        "items": check_unit,
+        "members": check_unit,
+        "widen": check_edit,
+        "mods": check_mod,
+    }
+    for row in rows:
+        checkers[command](command, row)
 
 
 def run_cutscan(*args):
@@ -441,6 +497,11 @@ def widen_child_lines(root, root_path, lines, spans, pub_super_to, name):
         raw = lines[lineno - 1].encode("utf-8")
         for edit in sorted(group, key=lambda item: item["start"], reverse=True):
             start, end = edit["start"], edit["end"]
+            if end > len(raw):
+                raise SystemExit(
+                    f"{root}: {name}: line {lineno} edit past end of line "
+                    f"({start}:{end} on {len(raw)} bytes)"
+                )
             want = edit["old"].encode("utf-8")
             if raw[start:end] != want:
                 raise SystemExit(

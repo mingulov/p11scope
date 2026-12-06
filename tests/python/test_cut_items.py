@@ -16,6 +16,7 @@ The cutter resolves the cutscan helper itself and fails fast with the
 build command when it is missing or stale; this suite never skips.
 """
 
+import importlib.util
 import os
 import subprocess
 import sys
@@ -39,6 +40,14 @@ REAL_CUTSCAN = Path(
         ROOT / "crates" / "devtools" / "cutscan" / "target" / "debug" / "cutscan",
     )
 )
+
+
+def load_cutter():
+    """Import cut-items.py as a module (it is main-guarded)."""
+    spec = importlib.util.spec_from_file_location("cut_items", CUTTER)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
 
 
 def run_cut(*args, cwd=None, cutscan=None):
@@ -726,6 +735,72 @@ class CutscanShimTest(unittest.TestCase):
         shim.chmod(0o755)
         self.assert_cut_aborts(shim, "bad json")
 
+    def test_negative_offset_refused(self):
+        # N3 (Devin's payload): a negative byte offset must refuse at
+        # the schema boundary, never reach Python slicing.
+        shim = self.tree / "shim.py"
+        payload = {"edits": [{"line": 8, "start": -1, "end": 1,
+                               "old": "", "new": "X", "item": "bad"}]}
+        shim.write_text(f"#!{sys.executable}\nimport json\nprint(json.dumps({payload!r}))\n")
+        shim.chmod(0o755)
+        self.assert_cut_aborts(shim, "malformed")
+
+    def test_bool_and_reversed_offsets_refused(self):
+        # N3: bool is an int subclass but never a valid offset; an
+        # end before its start is likewise malformed.
+        for edit in ({"line": True, "start": 0, "end": 0,
+                      "old": "", "new": "X", "item": "bad"},
+                     {"line": 8, "start": 5, "end": 2,
+                      "old": "", "new": "X", "item": "bad"}):
+            shim = self.tree / "shim.py"
+            shim.write_text(
+                f"#!{sys.executable}\nimport json\n"
+                f"print(json.dumps({{'edits': [{edit!r}]}}))\n"
+            )
+            shim.chmod(0o755)
+            self.assert_cut_aborts(shim, "malformed")
+
+    def test_edit_past_end_of_line_refused(self):
+        # N3: offsets beyond the target line's byte length refuse after
+        # the line is read (line 8 is 19 bytes).
+        shim = self.tree / "shim.py"
+        edit = {"line": 8, "start": 0, "end": 99,
+                "old": "", "new": "X", "item": "bad"}
+        shim.write_text(
+            f"#!{sys.executable}\nimport json\n"
+            f"print(json.dumps({{'edits': [{edit!r}]}}))\n"
+        )
+        shim.chmod(0o755)
+        done = run_cut("cut", "recipe.toml", cwd=self.tree, cutscan=shim)
+        self.assertNotEqual(done.returncode, 0, done.stdout)
+        combined = done.stderr.lower() + done.stdout.lower()
+        self.assertIn("past end of line", combined)
+
+    def test_malformed_span_rows_refused(self):
+        # N3: items/members rows validate spans and types too.
+        bad_item = {"start": 0, "end": 8, "kind": "fn", "name": "x",
+                    "vis": "", "cfg": [], "first": "fn"}
+        target = str(self.tree / "src" / "cutroot.rs")
+        shim = self.tree / "shim.py"
+        shim.write_text(
+            f"#!{sys.executable}\nimport json\n"
+            f"print(json.dumps({{'items': [{bad_item!r}]}}))\n"
+        )
+        shim.chmod(0o755)
+        done = run_cut("items", target, cwd=self.tree, cutscan=shim)
+        self.assertNotEqual(done.returncode, 0, done.stdout)
+        self.assertIn("malformed", (done.stderr + done.stdout).lower())
+        bad_member = {"start": 38, "end": 37, "kind": "fn", "name": "m",
+                      "vis": "", "cfg": [], "first": "fn"}
+        shim.write_text(
+            f"#!{sys.executable}\nimport json\n"
+            f"print(json.dumps({{'members': [{bad_member!r}]}}))\n"
+        )
+        done = run_cut("members", target, "37", "40", cwd=self.tree,
+                       cutscan=shim)
+        self.assertNotEqual(done.returncode, 0, done.stdout)
+        self.assertIn("malformed", (done.stderr + done.stdout).lower())
+
     def test_malformed_success_record_aborts(self):
         # N2: well-formed JSON with the wrong schema ({} or a false ok)
         # must refuse, not satisfy the boundary check. All children are
@@ -802,6 +877,66 @@ class ExternFnTest(unittest.TestCase):
             part = tree / "src" / "externroot" / "part.rs"
             self.assertTrue(part.exists())
             self.assertEqual(part.read_text(), EXPECTED_EXTERN)
+
+
+class SchemaValidationTest(unittest.TestCase):
+    """Exhaustive schema checks, including the mods rows the cutter
+    never queries (N3: every subcommand validates types and ranges)."""
+
+    GOOD_EDIT = {"line": 8, "start": 0, "end": 0, "old": "",
+                 "new": "pub(super) ", "item": "fn f"}
+    GOOD_UNIT = {"start": 8, "end": 8, "kind": "fn", "name": "f",
+                 "vis": "", "cfg": ["test"], "first": "fn f() {}"}
+    GOOD_MOD = {"name": "m", "path": None, "line": 4}
+
+    def check(self, command, data):
+        load_cutter().check_schema(command, data)
+
+    def test_valid_records_pass(self):
+        self.check("widen", {"edits": [dict(self.GOOD_EDIT)]})
+        self.check("widen", {"edits": []})
+        self.check("items", {"items": [dict(self.GOOD_UNIT)]})
+        self.check("members", {"members": [dict(self.GOOD_UNIT)]})
+        self.check("mods", {"mods": [dict(self.GOOD_MOD)]})
+        self.check("mods", {"mods": [{"name": "m", "path": "x.rs",
+                                      "line": 4}]})
+        self.check("check", {"ok": True})
+
+    def test_malformed_records_refuse(self):
+        bad = [
+            ("widen", {}),
+            ("widen", {"edits": [{"line": 8}]}),
+            ("widen", {"edits": [dict(self.GOOD_EDIT, line=0)]}),
+            ("widen", {"edits": [dict(self.GOOD_EDIT, line=True)]}),
+            ("widen", {"edits": [dict(self.GOOD_EDIT, start=-1)]}),
+            ("widen", {"edits": [dict(self.GOOD_EDIT, start=2, end=1)]}),
+            ("widen", {"edits": [dict(self.GOOD_EDIT, old=5)]}),
+            ("widen", {"edits": [dict(self.GOOD_EDIT, new=None)]}),
+            ("widen", {"edits": [dict(self.GOOD_EDIT, extra=1)]}),
+            ("widen", {"edits": [dict(self.GOOD_EDIT)], "ok": True}),
+            ("items", {"items": [dict(self.GOOD_UNIT, start=0)]}),
+            ("items", {"items": [dict(self.GOOD_UNIT, end=7)]}),
+            ("items", {"items": [dict(self.GOOD_UNIT, kind=7)]}),
+            ("items", {"items": [dict(self.GOOD_UNIT, cfg="test")]}),
+            ("items", {"items": [dict(self.GOOD_UNIT, cfg=[1])]}),
+            ("members", {"members": [dict(self.GOOD_UNIT, first=9)]}),
+            ("mods", {"mods": [dict(self.GOOD_MOD, line=0)]}),
+            ("mods", {"mods": [dict(self.GOOD_MOD, path=7)]}),
+            ("mods", {"mods": [dict(self.GOOD_MOD, name=None)]}),
+            ("check", {}),
+            ("check", {"ok": False}),
+            ("check", {"ok": 1}),
+            ("bogus", {"ok": True}),
+        ]
+        for command, data in bad:
+            with self.subTest(command=command, data=data):
+                with self.assertRaises(SystemExit) as raised:
+                    self.check(command, data)
+                message = str(raised.exception).lower()
+                if command == "bogus":
+                    self.assertIn("no success schema", message)
+                else:
+                    self.assertIn("malformed", message)
 
 
 class WholeInlineModuleTest(unittest.TestCase):

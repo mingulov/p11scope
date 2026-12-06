@@ -32,8 +32,10 @@ import importlib.util
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -403,13 +405,14 @@ def ledger_rows_from_nextest(archive):
 
 
 def assert_archive_layout(archive):
-    """Every archive member sits under target/ (the --extract-to contract).
+    """Every archive member sits under target/ or third-party/.
 
     The run shards extract at the workspace root, which lands the
     binaries at their build-time absolute paths only when the members
-    are target/-rooted (target/debug/p11scope, ...). A layout change on
-    the nextest side must fail the build loudly here, never surface as
-    mysterious NotFound failures in the slices.
+    are workspace-rooted (target/debug/p11scope, ...). Supplements
+    (runtime-read build outputs, prepared sources) ride under the same
+    roots. Anything else fails the build loudly here, never surfaces
+    as mysterious NotFound failures in the slices.
     """
     status, output = run_capture(["tar", "-tf", archive])
     if status != 0:
@@ -418,10 +421,63 @@ def assert_archive_layout(archive):
                if line and not line.endswith("/")]
     if not members:
         raise NextestPartitionError(f"archive {archive} holds no files")
-    outside = sorted({line.split("/", 1)[0] for line in members} - {"target"})
+    outside = sorted({line.split("/", 1)[0] for line in members}
+                     - {"target", "third-party"})
     if outside:
         raise NextestPartitionError(
-            f"archive {archive} escapes target/: {outside[0]}...")
+            f"archive {archive} escapes its roots: {outside[0]}...")
+
+
+def supplement_archive(archive):
+    """Append runtime-read build outputs and prepared sources to the archive.
+
+    nextest archives linked binaries plus top-level build outputs, but
+    tests also read build-output subdirectories (journal ELFs, counter
+    artifacts: baked OUT_DIR paths) and prepared dependency sources
+    (third-party/src: read relative to the checkout). Neither survives
+    to run runners, so the build appends whole trees here (future
+    subdirectories and sources ride automatically); --extract-to ROOT
+    then lands every member where the tests look. Appending needs an
+    uncompressed tar, hence the zstd round-trip through a temp file.
+    """
+    for helper in ("tar", "zstd"):
+        if shutil.which(helper) is None:
+            raise NextestPartitionError(
+                f"cannot supplement {archive}: no {helper} on PATH")
+    out_dirs = sorted((ROOT / "target" / "debug" / "build").glob("*/out"))
+    if not out_dirs:
+        raise NextestPartitionError(
+            "no build output dirs under target/debug/build to supplement")
+    sources = ROOT / "third-party" / "src"
+    if not sources.is_dir():
+        raise NextestPartitionError(f"prepared sources missing: {sources}")
+    members = [str(path.relative_to(ROOT)) for path in out_dirs]
+    members.append("third-party/src")
+    tmpdir = Path(tempfile.mkdtemp(prefix="archive-supplement-"))
+    try:
+        plain = tmpdir / "rest.tar"
+        with open(plain, "wb") as sink:
+            step = subprocess.run(
+                ["zstd", "-d", "-c", archive], stdout=sink,
+                stderr=subprocess.PIPE, text=False)
+        if step.returncode != 0:
+            raise NextestPartitionError(f"cannot decompress {archive} with zstd")
+        step = subprocess.run(
+            ["tar", "-rf", str(plain), "-C", str(ROOT), *members],
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        if step.returncode != 0:
+            raise NextestPartitionError(
+                f"cannot append supplements to {archive}: "
+                f"{step.stderr.decode('utf-8', 'replace')[:200]}")
+        step = subprocess.run(
+            ["zstd", "-f", "-o", archive, str(plain)],
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        if step.returncode != 0:
+            raise NextestPartitionError(f"cannot recompress {archive} with zstd")
+    finally:
+        shutil.rmtree(tmpdir, ignore_errors=True)
+    print(f"ci-nextest-partition: supplemented {archive} with "
+          f"{len(out_dirs)} build output dirs and third-party/src", flush=True)
 
 
 def run_archive(archive):
@@ -435,6 +491,7 @@ def run_archive(archive):
     ])
     if status != 0:
         raise NextestPartitionError(f"nextest archive failed with status {status}")
+    supplement_archive(archive)
     assert_archive_layout(archive)
     print(f"ci-nextest-partition: archived rest to {archive}", flush=True)
     return 0

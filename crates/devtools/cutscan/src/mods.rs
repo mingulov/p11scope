@@ -18,10 +18,11 @@
 //! cross-check maps with the naive rules and compares the resulting
 //! file SET against rustc's dep-info EXACTLY, so every naive-rule
 //! deviation (non-root `lib.rs` ownership, aliasing, macro-generated
-//! modules) surfaces as a typed refusal listing both diffs.
+//! modules, whatever the filename extension) surfaces as a typed
+//! refusal naming every unexplained file.
 
 use serde::Serialize;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use syn::spanned::Spanned;
 use syn::visit::Visit;
@@ -364,14 +365,25 @@ pub fn join_unbounded(dir: &str, path: &str) -> String {
 // ---------------------------------------------------------------------------
 
 /// Lenient discovery output: naive declarations plus literal include
-/// targets (`include!`/`include_str!`/`include_bytes!`). Returned
-/// without error: anything undecidable is skipped, and the dep-info
-/// SET COMPARISON backstops every skip (a missed or wrongly-mapped
-/// file always surfaces as a diff refusal, never a silent gap).
+/// targets (`include!`/`include_str!`/`include_bytes!`) with their
+/// kind. Returned without error: anything undecidable is skipped,
+/// and the dep-info SET COMPARISON backstops every skip (a missed or
+/// wrongly-mapped file always surfaces as a diff refusal, never a
+/// silent gap).
 #[derive(Default, Debug)]
 pub struct LenientOut {
     pub decls: Vec<LenientDecl>,
-    pub includes: Vec<String>,
+    pub includes: Vec<LenientInclude>,
+}
+
+/// A literal include target: the file-relative path plus whether the
+/// macro treats it as inert data (`include_str!`/`include_bytes!`)
+/// or compiles it (`include!`). Either way the target joins the file
+/// set without its content being walked.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LenientInclude {
+    pub target: String,
+    pub data_only: bool,
 }
 
 /// A naively discovered declaration: name, optional explicit path,
@@ -428,21 +440,28 @@ impl LenientCollector<'_> {
     }
 
     /// Record a literal include target (`include!`/`include_str!`/
-    /// `include_bytes!`), file-relative like rustc. Non-literal
-    /// arguments are skipped (diff-backstopped).
+    /// `include_bytes!`), file-relative like rustc, classed by macro
+    /// kind. Non-literal arguments are skipped (diff-backstopped).
     fn record_include(&mut self, node: &syn::Macro) {
         let Some(last) = node.path.segments.last() else {
             return;
         };
-        if last.ident != "include" && last.ident != "include_str" && last.ident != "include_bytes" {
+        let data_only = if last.ident == "include" {
+            false
+        } else if last.ident == "include_str" || last.ident == "include_bytes" {
+            true
+        } else {
             return;
-        }
+        };
         let mut tokens = node.tokens.clone().into_iter();
         let Some(proc_macro2::TokenTree::Literal(literal)) = tokens.next() else {
             return;
         };
         if let Ok(target) = syn::parse_str::<syn::LitStr>(&literal.to_string()) {
-            self.out.includes.push(target.value());
+            self.out.includes.push(LenientInclude {
+                target: target.value(),
+                data_only,
+            });
         }
     }
 }
@@ -688,21 +707,39 @@ fn unescape_depinfo(text: &str) -> String {
     out
 }
 
-/// Lenient closure file set from `rel`: filename-naive ownership
-/// plus exact inline-path and path-loaded base tracking, first-visit
-/// wins, first-existing pick, cfg-pruned, include targets mapped,
-/// everything undecidable skipped (the dep-info comparison backstops
-/// every skip).
+/// How the lenient resolver mapped a file. Provenance, never the
+/// filename extension, decides what a dep-info entry is: rustc
+/// accepts a `#[path]` module file with any extension, so filtering
+/// by `.rs` would hide compiled sources (round-6 F1).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FileProvenance {
+    /// A `mod` target (any extension): mapped and walked.
+    Module,
+    /// A literal `include!` target (any extension): mapped, never
+    /// walked (included content joins the includer's scope, which the
+    /// naive walk does not model; modules hiding in it surface as
+    /// dep-info diffs).
+    Include,
+    /// A literal `include_str!`/`include_bytes!` target (any
+    /// extension): inert data, mapped, never walked.
+    IncludeData,
+}
+
+/// Lenient closure file set from `rel` with per-file provenance:
+/// filename-naive ownership plus exact inline-path and path-loaded
+/// base tracking, first-visit wins, first-existing pick,
+/// cfg-pruned, include targets mapped, everything undecidable
+/// skipped (the dep-info comparison backstops every skip).
 pub fn closure_files_lenient(
     source_root: &Path,
     rel: &str,
     is_active: &dyn Fn(&str) -> bool,
-) -> Result<HashSet<String>, String> {
+) -> Result<HashMap<String, FileProvenance>, String> {
     if !source_root.join(rel).is_file() {
         return Err(format!("depcheck {rel}: crate root is not a readable file"));
     }
     let mut walked = HashSet::new();
-    let mut files = HashSet::new();
+    let mut files = HashMap::new();
     collect_lenient(source_root, rel, false, is_active, &mut walked, &mut files);
     Ok(files)
 }
@@ -753,7 +790,7 @@ fn collect_lenient(
     via_path: bool,
     is_active: &dyn Fn(&str) -> bool,
     walked: &mut HashSet<String>,
-    files: &mut HashSet<String>,
+    files: &mut HashMap<String, FileProvenance>,
 ) {
     // First visit wins (naive aliasing included: a `#[path]` alias of
     // an already-walked file walks nothing new, and any ownership
@@ -764,7 +801,9 @@ fn collect_lenient(
     let Ok(text) = std::fs::read_to_string(root.join(rel)) else {
         return;
     };
-    files.insert(rel.to_string());
+    // A walked file is module provenance even if an include recorded
+    // it first: the walk (which governs recursion) already happened.
+    files.insert(rel.to_string(), FileProvenance::Module);
     let found = mods_of_source_lenient(&text, is_active);
     for decl in found.decls {
         let base = lenient_decl_base(rel, via_path, &decl);
@@ -785,11 +824,16 @@ fn collect_lenient(
     // Include targets join the set WITHOUT marking walked: finding a
     // file through `include!` must never block its later module walk
     // (and vice versa). Content is never walked: modules hiding in
-    // included content surface as dep-info diffs.
-    for target in found.includes {
-        let joined = join_unbounded(&parent_dir(rel), &target);
+    // included content surface as dep-info diffs. First record wins
+    // among includes; a later module walk overwrites (see above).
+    for include in found.includes {
+        let joined = join_unbounded(&parent_dir(rel), &include.target);
         if root.join(&joined).is_file() {
-            files.insert(joined);
+            files.entry(joined).or_insert(if include.data_only {
+                FileProvenance::IncludeData
+            } else {
+                FileProvenance::Include
+            });
         }
     }
 }
@@ -820,43 +864,83 @@ fn display_path(source_root: &Path, path: &Path) -> String {
         .unwrap_or_else(|_| path.display().to_string())
 }
 
-/// Compare a resolver file set against dep-info prereqs EXACTLY over
-/// Rust sources. Either difference is a typed refusal listing both
-/// diffs. Non-`.rs` entries are out of the module-closure domain on
-/// both sides (byte artifacts cannot declare modules; a `.rs` file
-/// hiding behind a non-Rust include still surfaces, because only its
-/// own bytes are unscanned, never its compiled children).
+/// Compare a resolver file set against dep-info prereqs EXACTLY
+/// over EVERY entry: filename extension never proves an entry is
+/// not Rust input (rustc accepts a `#[path]` module file with any
+/// extension). Each dep-info entry passes only by provenance: mapped
+/// by the resolver (module, `include!`, or `include_str!`/
+/// `include_bytes!` target, any extension), or proven inert because
+/// its bytes are not valid UTF-8 (probed: rustc refuses non-UTF-8
+/// module files with "stream did not contain valid UTF-8", and
+/// `include!`/`include_str!` parse their input the same way, so only
+/// the `include_bytes!` family can have read it). Anything else is a
+/// typed refusal naming the file: resolver-only entries,
+/// dep-info-only `.rs` files (unmapped sources), dep-info-only
+/// non-`.rs` files with unknown provenance (valid UTF-8: could be a
+/// compiled module), and dep-info-only non-`.rs` files whose bytes
+/// cannot be read (byte-artifacthood unprovable).
 pub fn compare_sets(
     source_root: &Path,
     crate_rel: &str,
-    resolver: &HashSet<String>,
+    resolver: &HashMap<String, FileProvenance>,
     depinfo: &[String],
 ) -> Result<(), String> {
     let mut resolver_set = HashSet::new();
-    for rel in resolver {
-        if rel.ends_with(".rs") {
-            resolver_set.insert(canon_path(source_root, rel)?);
-        }
+    for rel in resolver.keys() {
+        resolver_set.insert(canon_path(source_root, rel)?);
     }
     let mut depinfo_set = HashSet::new();
-    for entry in depinfo.iter().filter(|entry| entry.ends_with(".rs")) {
+    for entry in depinfo {
         depinfo_set.insert(canon_path(source_root, entry)?);
     }
     let mut only_resolver: Vec<String> = resolver_set
         .difference(&depinfo_set)
         .map(|path| display_path(source_root, path))
         .collect();
-    let mut only_depinfo: Vec<String> = depinfo_set
-        .difference(&resolver_set)
-        .map(|path| display_path(source_root, path))
-        .collect();
+    let mut only_source: Vec<String> = Vec::new();
+    let mut unknown_provenance: Vec<String> = Vec::new();
+    let mut unprovable: Vec<String> = Vec::new();
+    for path in depinfo_set.difference(&resolver_set) {
+        let shown = display_path(source_root, path);
+        if shown.ends_with(".rs") {
+            only_source.push(shown);
+            continue;
+        }
+        match std::fs::read(path) {
+            // Proven byte artifact: not valid UTF-8, so no Rust
+            // input form except `include_bytes!` could have read it.
+            Ok(bytes) if std::str::from_utf8(&bytes).is_err() => {}
+            // Valid UTF-8 but unmapped: could be a compiled module
+            // (e.g. a macro-generated `#[path = "secret.txt"]`).
+            Ok(_) => unknown_provenance.push(shown),
+            // Unreadable: byte-artifacthood cannot be proven.
+            Err(_) => unprovable.push(shown),
+        }
+    }
     only_resolver.sort();
-    only_depinfo.sort();
-    if !only_resolver.is_empty() || !only_depinfo.is_empty() {
+    only_source.sort();
+    unknown_provenance.sort();
+    unprovable.sort();
+    if !only_resolver.is_empty()
+        || !only_source.is_empty()
+        || !unknown_provenance.is_empty()
+        || !unprovable.is_empty()
+    {
         return Err(format!(
-            "depcheck {crate_rel}: resolver-only: [{}]; dep-info-only: [{}]",
+            "depcheck {crate_rel}: resolver-only: [{}]; dep-info-only: [{}]{}",
             only_resolver.join(", "),
-            only_depinfo.join(", ")
+            only_source.join(", "),
+            match (unknown_provenance.is_empty(), unprovable.is_empty(),) {
+                (true, true) => String::new(),
+                (false, true) =>
+                    format!("; unknown-provenance: [{}]", unknown_provenance.join(", ")),
+                (true, false) => format!("; unprovable-artifact: [{}]", unprovable.join(", ")),
+                (false, false) => format!(
+                    "; unknown-provenance: [{}]; unprovable-artifact: [{}]",
+                    unknown_provenance.join(", "),
+                    unprovable.join(", ")
+                ),
+            }
         ));
     }
     Ok(())
@@ -865,7 +949,9 @@ pub fn compare_sets(
 /// Cross-check the naive resolver file set for the crate rooted at
 /// `crate_rel` against rustc dep-info text EXACTLY. Returns the mapped
 /// file count on success. Refuses when the dep-info does not even list
-/// the crate root (wrong or stale unit selected).
+/// the crate root (wrong or stale unit selected); any other
+/// unexplained entry (either side, any extension) is a typed refusal
+/// naming the file (see `compare_sets`).
 pub fn depcheck(
     source_root: &Path,
     crate_rel: &str,

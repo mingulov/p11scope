@@ -1704,6 +1704,9 @@ def _extract_calls_py(path: str, content: str, swap_targets=None) -> tuple:
                     node.targets if isinstance(node, ast.Assign) else [node.target]
                 ):
                     bind_rhs(target, value)
+        if isinstance(node, ast.AugAssign):
+            # `p += x` rebuilds p unprovably, even over a literal.
+            bind_target(node.target, True)
         if isinstance(node, ast.NamedExpr):
             bind_rhs(node.target, node.value)
         if isinstance(node, ast.With):
@@ -1954,25 +1957,31 @@ def _rs_fn_ranges(code: str) -> list:
     return ranges
 
 
-def _rs_span_is_string(code, by_end, start, end):
-    """Whether `code[start:end]` is exactly one string literal span."""
+def _rs_span_is_string(text, by_end, start, end):
+    """Whether `text[start:end]` is exactly one string literal span.
+
+    `text` is the unblanked source: blanked spans are whitespace,
+    so the quote offsets only resolve against the original.
+    """
     j = start
-    while j < end and code[j] in " \t\n\r\f\v":
+    while j < end and text[j] in " \t\n\r\f\v":
         j += 1
     k = end
-    while k > j and code[k - 1] in " \t\n\r\f\v":
+    while k > j and text[k - 1] in " \t\n\r\f\v":
         k -= 1
     return j < k and by_end.get(k) == j
 
 
-def _rs_collect_bindings(code, ranges, starts, strings):
+def _rs_collect_bindings(code, ranges, starts, strings, content):
     """Per-scope bindings for blanked Rust `code`.
 
     Returns `{scope: {"bound", "tainted", "params"}}` keyed by range
     tuple (`None` for module level). Parameters (signatures and
     closures) and anything bound from a non-literal are tainted
     (monotone: rebinding never clears taint). Bare literals and
-    all-literal collections bind for the scope gate.
+    all-literal collections bind for the scope gate. Matching runs
+    on blanked `code`, but literal-span checks read `content`
+    (same offsets; blanking erases the quotes).
     """
     by_end = {e: s for s, e, _ in strings}
     frames = {None: {"bound": set(), "tainted": set(), "params": set()}}
@@ -2003,15 +2012,6 @@ def _rs_collect_bindings(code, ranges, starts, strings):
             j += 1
         return j
 
-    def is_lit_span(s, e):
-        j = s
-        while j < e and code[j] in " \t\n\r\f\v":
-            j += 1
-        k = e
-        while k > j and code[k - 1] in " \t\n\r\f\v":
-            k -= 1
-        return j < k and by_end.get(k) == j
-
     def bind_names(frame, text, tainted):
         for word in _rs_pattern_idents(text):
             frame["tainted" if tainted else "bound"].add(word)
@@ -2034,7 +2034,7 @@ def _rs_collect_bindings(code, ranges, starts, strings):
             continue
         pattern = parts.group(1)
         end = stmt_end(match.end() + parts.end())
-        lit = _rs_span_is_string(code, by_end, match.end() + parts.end(), end)
+        lit = _rs_span_is_string(content, by_end, match.end() + parts.end(), end)
         bind_names(frames[scope_at(match.start())], pattern, not lit)
     for match in re.finditer(r"(?<![\w#$.])([A-Za-z_]\w*)\s*=(?![=>])", code):
         before = code[max(0, match.start() - 8):match.start()]
@@ -2042,7 +2042,7 @@ def _rs_collect_bindings(code, ranges, starts, strings):
             continue
         frame = frames[scope_at(match.start())]
         end = stmt_end(match.end())
-        if _rs_span_is_string(code, by_end, match.end(), end):
+        if _rs_span_is_string(content, by_end, match.end(), end):
             frame["bound"].add(match.group(1))
         else:
             frame["tainted"].add(match.group(1))
@@ -2074,7 +2074,7 @@ def _rs_collect_bindings(code, ranges, starts, strings):
                 pos += len(elt) + 1
                 if re.fullmatch(r"\s*", elt):
                     continue
-                if not _rs_span_is_string(code, by_end, start, end):
+                if not _rs_span_is_string(content, by_end, start, end):
                     ok = False
                     break
             bind_names(frame, target, not ok)
@@ -2312,7 +2312,7 @@ def _extract_calls_rs(path: str, content: str, swap_targets=None) -> tuple:
                     break
         for match in _RS_ENUM_RE.finditer(code):
             note_trigger(_offset_lineno(starts, match.start()), "enum")
-        bindings = _rs_collect_bindings(code, ranges, starts, strings)
+        bindings = _rs_collect_bindings(code, ranges, starts, strings, content)
         module_triggers = triggers.get(None, set())
 
         def lookup(name, lineno):

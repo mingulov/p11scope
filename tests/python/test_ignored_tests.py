@@ -2745,8 +2745,10 @@ def wide_only_from_sources():
     FULL-present. Macro-definition gates join the invocation gate.
     Only privileged_tests.rs holds ignore-bearing sweep macros (see
     the guard test); every other src file is guarded separately.
+    The read goes through the split-aware helper so macro
+    invocations keep scanning after the target splits.
     """
-    text = PRIVILEGED_TESTS_RS.read_text(encoding="utf-8")
+    text = splitsources.read("src/attach/inventory/activation/privileged_tests.rs")
     lines = text.splitlines()
     def_gate = {}
     for name in SWEEP_MACROS:

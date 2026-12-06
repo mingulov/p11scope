@@ -36213,9 +36213,14 @@ fn semantic_capture_private_test_child_references_are_canonical(path: &str, sour
 #[test]
 fn successor_replay_record_consumer_requires_exact_test_ancestry() {
     let capture = split_sources::read_chunks("src/semantic_capture.rs");
-    let tests = read(SEMANTIC_CAPTURE_TESTS);
-    let validation = read(SEMANTIC_VALIDATION_TEST_CHILD);
-    let owner = read(OWNER_ADMISSION_TEST_CHILD);
+    let tests = split_sources::read("src/semantic_capture/tests.rs").to_owned();
+    let validation = split_sources::read(
+        "src/semantic_capture/tests/custody_chain_tests/semantic_validation.rs",
+    )
+    .to_owned();
+    let owner =
+        split_sources::read("src/semantic_capture/tests/custody_chain_tests/owner_admission.rs")
+            .to_owned();
     assert!(successor_replay_test_child_is_isolated_in(
         &capture,
         &tests,
@@ -36282,8 +36287,11 @@ fn successor_replay_record_consumer_requires_exact_test_ancestry() {
 #[test]
 fn semantic_capture_private_record_test_children_remain_test_only() {
     let capture = split_sources::read_chunks("src/semantic_capture.rs");
-    let tests = read(SEMANTIC_CAPTURE_TESTS);
-    let validation = read(SEMANTIC_VALIDATION_TEST_CHILD);
+    let tests = split_sources::read("src/semantic_capture/tests.rs").to_owned();
+    let validation = split_sources::read(
+        "src/semantic_capture/tests/custody_chain_tests/semantic_validation.rs",
+    )
+    .to_owned();
     let owner_admission_present = std::path::Path::new(OWNER_ADMISSION_TEST_CHILD).is_file();
     assert!(
         semantic_capture_private_test_children_are_isolated_in(
@@ -36573,8 +36581,10 @@ fn instance_entry_ip_and_stamps_have_no_rendering_consumers() {
     assert!(
         semantic_capture_private_test_children_are_isolated_in(
             &capture,
-            &read(SEMANTIC_CAPTURE_TESTS),
-            &read(SEMANTIC_VALIDATION_TEST_CHILD),
+            split_sources::read("src/semantic_capture/tests.rs"),
+            split_sources::read(
+                "src/semantic_capture/tests/custody_chain_tests/semantic_validation.rs",
+            ),
             std::path::Path::new(OWNER_ADMISSION_TEST_CHILD).is_file(),
         ),
         "the exact semantic fixture exemptions require their cfg(test) ancestry"
@@ -36582,9 +36592,13 @@ fn instance_entry_ip_and_stamps_have_no_rendering_consumers() {
     assert!(
         successor_replay_test_child_is_isolated_in(
             &capture,
-            &read(SEMANTIC_CAPTURE_TESTS),
-            &read(SEMANTIC_VALIDATION_TEST_CHILD),
-            &read(OWNER_ADMISSION_TEST_CHILD),
+            split_sources::read("src/semantic_capture/tests.rs"),
+            split_sources::read(
+                "src/semantic_capture/tests/custody_chain_tests/semantic_validation.rs",
+            ),
+            split_sources::read(
+                "src/semantic_capture/tests/custody_chain_tests/owner_admission.rs",
+            ),
         ),
         "the exact replay consumer requires its whole cfg(test) ancestry",
     );

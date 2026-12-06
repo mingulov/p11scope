@@ -3792,3 +3792,97 @@ fn exit_call_tallies_are_exact_or_unknown() {
         vec![exit_tally(200, 500, Some(0), false)]
     );
 }
+
+/// The surviving-thread shape: no CALL before the leader exit, so the
+/// exit matches no task and drops with a zero tally; the group's first
+/// CALL then comes from a surviving thread (same leader cookie, admitted
+/// after the hook) and must make that exit's count unknown, never leave
+/// it a silent zero. The CALL before the drop does the same at the tally.
+#[test]
+fn a_first_call_after_an_unmatched_leader_exit_makes_its_count_unknown() {
+    // The first CALL lands after the zero tally: a late unknown follows.
+    let (mut s, mut t, _) = setup(64);
+    tap_exit(&mut t, 100, 200, true);
+    assert_eq!(
+        t.take_exit_call_tallies(),
+        vec![exit_tally(100, 200, Some(0), false)]
+    );
+    let mut survivor = ev(100, 90, 0, 0);
+    survivor.ts_ns = 300;
+    let mut sign = ev(100, 90, 0, 2);
+    sign.ts_ns = 310;
+    feed(&mut s, &mut t, [survivor, sign]);
+    assert_eq!(
+        t.take_exit_call_tallies(),
+        vec![exit_tally(100, 200, None, true)],
+        "one unknown late tally for the window's exit"
+    );
+    let mut again = ev(100, 90, 0, 2);
+    again.ts_ns = 320;
+    feed(&mut s, &mut t, [again]);
+    assert!(
+        t.take_exit_call_tallies().is_empty(),
+        "the window closes once"
+    );
+
+    // The first CALL lands before the unmatched exit drops: the tally
+    // itself reads unknown.
+    let (mut s, mut t, _) = setup(64);
+    t.note_exit_taps(
+        vec![crate::history::ExitTap {
+            pid: 100,
+            hook_ts_ns: 200,
+        }],
+        1000,
+    );
+    let mut survivor = ev(100, 90, 0, 0);
+    survivor.ts_ns = 300;
+    feed(&mut s, &mut t, [survivor]);
+    t.retire_exits_due(1000, 1000, EXIT_RETIRE_PER_DRAIN_BUDGET, true);
+    assert_eq!(
+        t.take_exit_call_tallies(),
+        vec![exit_tally(100, 200, None, false)]
+    );
+
+    // A matched exit proves its group by the leader cookie: a CALL of
+    // another cookie on the pid afterwards is a reused pid's successor,
+    // and the exit stays exact.
+    let (mut s, mut t, _) = setup(64);
+    let mut open = ev(100, 90, 0, 0);
+    open.ts_ns = 100;
+    feed(&mut s, &mut t, [open]);
+    tap_exit(&mut t, 100, 200, false);
+    assert_eq!(
+        t.take_exit_call_tallies(),
+        vec![exit_tally(100, 200, Some(1), false)]
+    );
+    let mut successor = ev(100, 91, 0, 0);
+    successor.ts_ns = 300;
+    feed(&mut s, &mut t, [successor]);
+    assert!(
+        t.take_exit_call_tallies().is_empty(),
+        "a successor files nothing"
+    );
+
+    // A later matched exit of the pid closes an older window: the new
+    // group's CALLs never reach the gone group's exit.
+    let (mut s, mut t, _) = setup(64);
+    tap_exit(&mut t, 100, 200, true);
+    t.take_exit_call_tallies();
+    let mut next = ev(100, 92, 0, 0);
+    next.ts_ns = 300;
+    feed(&mut s, &mut t, [next]);
+    assert_eq!(
+        t.take_exit_call_tallies(),
+        vec![exit_tally(100, 200, None, true)]
+    );
+    tap_exit(&mut t, 100, 400, false);
+    assert_eq!(
+        t.take_exit_call_tallies(),
+        vec![exit_tally(100, 400, Some(1), false)]
+    );
+    let mut reborn = ev(100, 93, 0, 0);
+    reborn.ts_ns = 500;
+    feed(&mut s, &mut t, [reborn]);
+    assert!(t.take_exit_call_tallies().is_empty());
+}

@@ -114,6 +114,11 @@ pub(crate) struct ExitCallTally {
 /// reads unknown.
 const UNADMITTED_CALL_PIDS_LIMIT: usize = 4096;
 
+/// Most pids with an open post-leader window (an exit that matched no
+/// task). Past it the oldest window closes with an unknown late tally
+/// (fail closed), never silently.
+const POST_LEADER_WINDOW_LIMIT: usize = 4096;
+
 /// Bound on tapped exits held anywhere: the engine tap queue and the
 /// tracker's pending queue each hold at most this many. Transfer
 /// moves only what fits, so drops happen only at tap time and count
@@ -184,6 +189,16 @@ pub(crate) struct Registry {
     /// their tallies read unknown. Past the bound every tally does.
     unadmitted_call_pids: BTreeSet<u32>,
     unadmitted_call_overflow: bool,
+    /// Post-leader windows, pid -> exit hook: a leader exit that matched
+    /// no task. CALL identity is the group leader's cookie, so a task the
+    /// exit matched proves its group; with none matched, a later first
+    /// CALL of the pid may be a surviving thread of that group (leader
+    /// gone, members running) or a reused pid's successor, and nothing
+    /// tells them apart. Its first CALL there makes that exit's count
+    /// unknown. The window stays until capture end, a matched exit of
+    /// the pid (a new group holds the pid, so the old one is gone), or a
+    /// capacity close.
+    post_leader_windows: BTreeMap<u32, u64>,
 }
 impl Registry {
     // Legacy-ladder support only (SYSPLAN residual F-44): the production
@@ -205,6 +220,7 @@ impl Registry {
             exit_call_tallies: VecDeque::new(),
             unadmitted_call_pids: BTreeSet::new(),
             unadmitted_call_overflow: false,
+            post_leader_windows: BTreeMap::new(),
         }
     }
     pub(crate) fn new(domain: crate::events::EventsDomain, limit: usize) -> Self {
@@ -223,6 +239,7 @@ impl Registry {
             exit_call_tallies: VecDeque::new(),
             unadmitted_call_pids: BTreeSet::new(),
             unadmitted_call_overflow: false,
+            post_leader_windows: BTreeMap::new(),
         }
     }
     pub(crate) fn domain(&self) -> u64 {
@@ -393,6 +410,22 @@ impl Registry {
             task.calls = task.calls.saturating_add(1);
             late_exit = task.tallied_exit_ns;
         }
+        // A first CALL of a task no exit counted, in the pid's
+        // post-leader window: the window's exit count turns unknown.
+        if late_exit.is_none()
+            && self
+                .tasks
+                .get(&key.generation)
+                .is_some_and(|task| task.key == key && !task.closed)
+            && let Some(hook_ts_ns) = self.post_leader_windows.remove(&key.pid)
+        {
+            self.push_exit_call_tally(ExitCallTally {
+                pid: key.pid,
+                hook_ts_ns,
+                calls: None,
+                late: true,
+            });
+        }
         // A late CALL on an already-retired exit: one more call for that
         // exit's tally, so a count taken before it stays exact.
         if let Some(hook_ts_ns) = late_exit {
@@ -437,6 +470,35 @@ impl Registry {
                     .map_or(0, |task| task.calls),
             )
         }))
+    }
+
+    /// Whether an open task of `pid` has reduced a CALL.
+    fn pid_has_called_task(&self, pid: u32) -> bool {
+        self.pid_index
+            .range((pid, 0)..=(pid, u64::MAX))
+            .filter_map(|(_, cookie)| self.tasks.get(cookie))
+            .any(|task| !task.closed && task.calls > 0)
+    }
+
+    /// Opens `pid`'s post-leader window at `hook_ts_ns`. At capacity the
+    /// oldest window closes with an unknown late tally for its exit.
+    fn open_post_leader_window(&mut self, pid: u32, hook_ts_ns: u64) {
+        if !self.post_leader_windows.contains_key(&pid)
+            && self.post_leader_windows.len() >= POST_LEADER_WINDOW_LIMIT
+            && let Some((&old_pid, &old_hook)) = self
+                .post_leader_windows
+                .iter()
+                .min_by_key(|(_, hook)| **hook)
+        {
+            self.post_leader_windows.remove(&old_pid);
+            self.push_exit_call_tally(ExitCallTally {
+                pid: old_pid,
+                hook_ts_ns: old_hook,
+                calls: None,
+                late: true,
+            });
+        }
+        self.post_leader_windows.insert(pid, hook_ts_ns);
     }
 
     fn push_exit_call_tally(&mut self, tally: ExitCallTally) {
@@ -605,7 +667,11 @@ impl Registry {
                 && !tie_seen
                 && (final_drain || pending.passes >= EXIT_UNMATCHED_RETRIES);
             if !pending.synthetic && (!matched.is_empty() || tie_seen || final_unmatched) {
-                let calls = if tie_seen {
+                // An exit that matched no task: a task of the pid that
+                // already called may be the group's surviving thread.
+                let calls = if tie_seen
+                    || (matched.is_empty() && self.pid_has_called_task(pending.tap.pid))
+                {
                     None
                 } else {
                     self.exit_calls(pending.tap.pid, &matched)
@@ -616,6 +682,13 @@ impl Registry {
                     calls,
                     late: false,
                 });
+                if matched.is_empty() {
+                    self.open_post_leader_window(pending.tap.pid, pending.tap.hook_ts_ns);
+                } else {
+                    // A group that held this pid exited: an older window
+                    // of the pid belongs to a group long gone.
+                    self.post_leader_windows.remove(&pending.tap.pid);
+                }
                 // Calls these tasks reduce from now on add to this exit.
                 for key in &matched {
                     if let Some(task) = self.tasks.get_mut(&key.generation)

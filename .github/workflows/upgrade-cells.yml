@@ -137,7 +137,7 @@ jobs:
           set -euo pipefail
           sudo scripts/upgrade-gate5.sh --format deb \
             --old "$RUNNER_TEMP/old-pkgs/p11scope_0.7.1_amd64.deb" \
-            --new "$RUNNER_TEMP/new-pkgs/p11scope_0.7.2_amd64.deb" \
+            --new "$RUNNER_TEMP/new-pkgs/p11scope_0.7.3_amd64.deb" \
             --workdir "$RUNNER_TEMP/gate5-deb"
       - name: Show DEB result
         if: always()
@@ -180,7 +180,7 @@ jobs:
               dnf install -y python3 softhsm
               /src/scripts/upgrade-gate5.sh --format rpm \
                 --old /old-pkgs/p11scope-0.7.1-1.x86_64.rpm \
-                --new /new-pkgs/p11scope-0.7.2-1.x86_64.rpm \
+                --new /new-pkgs/p11scope-0.7.3-1.x86_64.rpm \
                 --workdir /gate5-rpm
             '
       - name: Show RPM result
@@ -207,9 +207,9 @@ jobs:
           set -euo pipefail
           (cd "$RUNNER_TEMP/new-pkgs" && sha256sum --check SHA256SUMS)
           mkdir -p "$RUNNER_TEMP/new-bin" "$RUNNER_TEMP/old-bin"
-          tar xzf "$RUNNER_TEMP/new-pkgs/p11scope-0.7.2-x86_64-linux-musl.tar.gz" \
+          tar xzf "$RUNNER_TEMP/new-pkgs/p11scope-0.7.3-x86_64-linux-musl.tar.gz" \
             -C "$RUNNER_TEMP/new-bin" --strip-components=1
-          tar xzf "$RUNNER_TEMP/new-pkgs/p11scope-discover-0.7.2-x86_64-linux-gnu.tar.gz" \
+          tar xzf "$RUNNER_TEMP/new-pkgs/p11scope-discover-0.7.3-x86_64-linux-gnu.tar.gz" \
             -C "$RUNNER_TEMP/new-bin" --strip-components=1
           sha256sum "$RUNNER_TEMP/new-bin/p11scope" | tee "$RUNNER_TEMP/new-bin/official-v072.sha256"
           sha256sum "$RUNNER_TEMP/new-bin/p11scope-discover" | tee "$RUNNER_TEMP/new-bin/official-v072-discover.sha256"
@@ -270,14 +270,14 @@ jobs:
           tar xzf "$RUNNER_TEMP/old-tarball/p11scope-0.7.1-x86_64-linux-musl.tar.gz" \
             -C "$RUNNER_TEMP/old-tarball" --strip-components=1
           sudo install -m 0755 "$RUNNER_TEMP/old-tarball/p11scope" /usr/local/bin/p11scope
-          sudo apt-get install -y "$RUNNER_TEMP/new-pkgs/p11scope_0.7.2_amd64.deb"
+          sudo apt-get install -y "$RUNNER_TEMP/new-pkgs/p11scope_0.7.3_amd64.deb"
           resolved="$(command -v p11scope)"
           echo "resolved=$resolved"
           echo "usr-local-version=$(/usr/local/bin/p11scope --version)"
           echo "usr-bin-version=$(/usr/bin/p11scope --version)"
           test "$resolved" = /usr/local/bin/p11scope
           /usr/local/bin/p11scope --version | grep -F '0.7.1'
-          /usr/bin/p11scope --version | grep -F '0.7.2'
+          /usr/bin/p11scope --version | grep -F '0.7.3'
           sudo_resolved="$(sudo -n sh -c 'command -v p11scope')"
           echo "sudo_resolved=$sudo_resolved"
           test -n "$sudo_resolved"

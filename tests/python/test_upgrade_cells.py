@@ -899,7 +899,7 @@ def write_gate5_mockbin(mockbin: Path) -> None:
     )
 
 
-def run_gate5_simulation(format_name="deb", old_version="0.7.1", new_version="0.7.2", controls=None):
+def run_gate5_simulation(format_name="deb", old_version="0.7.1", new_version="0.7.3", controls=None):
     """Run gate5's production main flow against a typed fake package root.
 
     The seam is shell-internal sourcing, not a production environment override:
@@ -1722,7 +1722,7 @@ class UpgradeGate5ContractTests(unittest.TestCase):
         self.assertEqual(passed["binary"], "/usr/bin/p11scope")
         self.assertEqual(passed["status"], "pass")
         self.assertEqual(passed["old_installed_package_version"], "0.7.1")
-        self.assertEqual(passed["new_installed_package_version"], "0.7.2")
+        self.assertEqual(passed["new_installed_package_version"], "0.7.3")
         self.assertIs(passed["doctor_rcs_equal"], True)
         self.assertIs(passed["canary_survived"], True)
         self.assertIs(passed["synthetic"], True)
@@ -1769,11 +1769,11 @@ class UpgradeGate5SimulationTests(unittest.TestCase):
                 self.assertIs(result["synthetic"], False)
                 self.assertEqual(result["format"], format_name)
                 self.assertEqual(result["old_version"], "0.7.1")
-                self.assertEqual(result["new_version"], "0.7.2")
+                self.assertEqual(result["new_version"], "0.7.3")
                 self.assertEqual(result["old_package_version"], "0.7.1")
-                self.assertEqual(result["new_package_version"], "0.7.2")
+                self.assertEqual(result["new_package_version"], "0.7.3")
                 self.assertEqual(result["old_installed_package_version"], "0.7.1")
-                self.assertEqual(result["new_installed_package_version"], "0.7.2")
+                self.assertEqual(result["new_installed_package_version"], "0.7.3")
                 self.assertIs(result["doctor_rcs_equal"], True)
                 self.assertEqual(result["capture_old_rc"], 0)
                 self.assertEqual(result["capture_new_rc"], 0)
@@ -1802,7 +1802,7 @@ class UpgradeGate5SimulationTests(unittest.TestCase):
                 self.assertEqual(result["status"], "fail")
                 self.assertEqual(
                     result["fail_reason"],
-                    "new package is version '0.7.1', expected '0.7.2'",
+                    "new package is version '0.7.1', expected '0.7.3'",
                 )
 
     def test_simulated_negative_controls_fail_with_exact_typed_reasons(self):
@@ -1845,9 +1845,9 @@ class UpgradeGate5SimulationTests(unittest.TestCase):
             ),
             (
                 "wrong_old_metadata",
-                {"old_version": "0.7.2"},
+                {"old_version": "0.7.3"},
                 {},
-                "old package is version '0.7.2', expected 0.7.1",
+                "old package is version '0.7.3', expected 0.7.1",
             ),
             (
                 "fail_old_install",
@@ -1858,8 +1858,8 @@ class UpgradeGate5SimulationTests(unittest.TestCase):
             (
                 "wrong_old_binary_version",
                 {},
-                {"binary-old-version": "0.7.2"},
-                "old version is '0.7.2', expected 0.7.1",
+                {"binary-old-version": "0.7.3"},
+                "old version is '0.7.3', expected 0.7.1",
             ),
             (
                 "old_package_manager_mismatch",
@@ -1919,7 +1919,7 @@ class UpgradeGate5SimulationTests(unittest.TestCase):
                 "wrong_new_binary_version",
                 {},
                 {"binary-new-version": "0.7.1"},
-                "new version is '0.7.1', expected '0.7.2'",
+                "new version is '0.7.1', expected '0.7.3'",
             ),
             (
                 "new doctor invalid",
@@ -1985,7 +1985,7 @@ class UpgradeGate5SimulationTests(unittest.TestCase):
                 "new package manager mismatch",
                 {},
                 {"query-new-version": "0.7.1"},
-                "package manager version is '0.7.1', expected '0.7.2'",
+                "package manager version is '0.7.1', expected '0.7.3'",
             ),
             (
                 "old uninstall rc",

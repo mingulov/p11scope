@@ -17,11 +17,11 @@
 # Usage (as root):
 #   scripts/upgrade-gate5.sh --format deb \
 #     --old /path/p11scope_0.7.1_amd64.deb \
-#     --new /path/p11scope_0.7.2_amd64.deb \
+#     --new /path/p11scope_0.7.3_amd64.deb \
 #     --workdir /tmp/gate5-deb
 #   scripts/upgrade-gate5.sh --format rpm \
 #     --old /path/p11scope-0.7.1-1.x86_64.rpm \
-#     --new /path/p11scope-0.7.2-1.x86_64.rpm \
+#     --new /path/p11scope-0.7.3-1.x86_64.rpm \
 #     --workdir /tmp/gate5-rpm
 #
 # Exit 0 on pass, 1 on fail. Writes typed JSON to $WORKDIR/gate5-result.json
@@ -51,7 +51,7 @@ SYNTHETIC=0
 # (the rpm file list names only /usr/share/doc/p11scope itself plus
 # files; dpkg tracks and removes every listed dir, so the deb leg
 # expects none). Observed live on the official 0.7.1 rpm. The new
-# (0.7.2) rpm owns every doc subdir, so the new phase expects no
+# (0.7.3) rpm owns every doc subdir, so the new phase expects no
 # leftovers on either format. Sorted LC_ALL=C.
 # The rust-1.99.1 / rust-nightly-2026-05-20 components are historical facts
 # about the v0.7.1 package (v0.7.1 tag: .release-rust-version and
@@ -182,11 +182,11 @@ run_self_test() {
   OLD="old-package"
   NEW="new-package"
   OLD_VERSION="0.7.1"
-  NEW_VERSION="0.7.2"
+  NEW_VERSION="0.7.3"
   OLD_PACKAGE_VERSION="0.7.1"
-  NEW_PACKAGE_VERSION="0.7.2"
+  NEW_PACKAGE_VERSION="0.7.3"
   OLD_INSTALLED_PACKAGE_VERSION="0.7.1"
-  NEW_INSTALLED_PACKAGE_VERSION="0.7.2"
+  NEW_INSTALLED_PACKAGE_VERSION="0.7.3"
   DOCTOR_OLD_RC=0
   DOCTOR_NEW_RC=0
   CAPTURE_OLD_RC=0

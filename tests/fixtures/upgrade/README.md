@@ -12,7 +12,7 @@ signers). The v0.7.1 files come from the official release binaries:
   sha256 `22721e04323d84581ca4b2d0029a8d739964b2b52f16e60921b1ed3098749338`
 
 (both verified against the release `SHA256SUMS`). The v0.7.2 files
-come from this tree's debug binary. The workload is SoftHSM 2.6.1
+were captured with the v0.7.2 tree's debug binary. The workload is SoftHSM 2.6.1
 with a long-lived catalog-driver anchor plus staggered
 `shortlived-sign` children (churn), a steady creator-signer
 (key-ops), and short signing anchors (profile/metrics).

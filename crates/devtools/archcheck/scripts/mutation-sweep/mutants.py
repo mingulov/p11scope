@@ -149,11 +149,6 @@ MUTANTS = [
             module.definition_source(db).value,
             ra_ap_hir::ModuleSource::SourceFile(_)""",
          note="file-module classification (out-of-line/root vs inline)"),
-    dict(id="T21", file="src/ra_tree.rs", target="ra_cases",
-         selector="ra_three_fragments_and_inline_macro_use_list",
-         find="is_block: module.nearest_non_block_module(db) != module,",
-         replace="is_block: module.nearest_non_block_module(db) == module,",
-         note="block-module attribution"),
     dict(id="T22", file="src/ra_tree.rs", target="api",
          selector="api_resolves_nested_path_modules",
          find="if current.visibility(db) != ra_ap_hir::Visibility::Public {",
@@ -725,8 +720,8 @@ MUTANTS = [
          find="            self.stack.push(name);",
          replace="            let _ = name;",
          note="inline modules extend the attribution stack"),
-    dict(id="B29", file="src/api.rs", target="ra_cases",
-         selector="ra_glob_reexports_expand",
+    dict(id="B29", file="src/api.rs", target="rustc_oracle",
+         selector="oracle_block_mod",
          find="fn visit_block(&mut self, _node: &'ast syn::Block) {",
          replace="fn visit_block(&mut self, node: &'ast syn::Block) {\n            syn::visit::visit_block(self, node);",
          note="function-body imports are not module scope"),
@@ -1717,8 +1712,8 @@ MUTANTS = [
         }""",
          replace="",
          note="empty glob paths resolve nowhere"),
-    dict(id="B45", file="src/api.rs", target="ra_cases",
-         selector="ra_raw_use_name_keeps_marker",
+    dict(id="B45", file="src/api.rs", target="rustc_oracle",
+         selector="oracle_raw_use_name",
          find="""            path.push(text.clone());
             leaves.push((unescape_raw(&text).to_owned(), path));""",
          replace="""            path.push(text.clone());
@@ -1742,12 +1737,8 @@ MUTANTS = [
          note="explicit bindings shadow glob bindings"),
     dict(id="B50", file="src/api.rs", target="rustc_oracle",
          selector="oracle_explicit_priv_reexport",
-         find="""            if let Some(first) = covering
-                .iter()
-                .find(|index| entry.explicit[**index].public)
-                .copied()
-            {""",
-         replace="""            if false {""",
+         find=".find(|index| entry.explicit[**index].public)",
+         replace=".find(|index| !entry.explicit[**index].public)",
          note="a pub binding capped below public refuses"),
     dict(id="B52", file="src/api.rs", target="rustc_oracle",
          selector="oracle_text_text_dup",

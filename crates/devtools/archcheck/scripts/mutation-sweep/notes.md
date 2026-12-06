@@ -253,3 +253,21 @@ whether `$crate` survives literally into expansions decides
 `A35` (live mapping vs defensive branch); fragment refusal
 files now absolute-ize like listed items
 (`position_refusal` callers fixed).
+
+## Triage log (fix3)
+
+First full sweep: 284/289 (`T21`, `B29`, `B41`, `B45`
+survived; `B50` broken). `T21`: the scope sweep dropped the
+only `is_block` reader, so the field died; removed the field
+and the mutant, and pinned block-module absence structurally
+with `oracle_block_mod` (probed: block DefMaps are unreachable
+from `modules_of`, and the oracle agrees with rustc that body
+items never list). `B29`: the old killer had no body imports;
+re-pointed at `oracle_block_mod` (its body `pub use` refuses
+as unreconciled once the visitor descends). `B41`: `use
+self::*` needs no glob provenance (the declaration shadows);
+extended `ra_self_glob` with `use self::inner::*`, which
+resolves nowhere from the root. `B45`: the fix3 fixture swap
+moved the killer off the Name arm; new `oracle_raw_use_name`
+twin. `B50`: `if false` orphaned the `first` binding; the
+mutant now flips the publicity predicate instead.

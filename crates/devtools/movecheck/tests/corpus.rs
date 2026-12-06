@@ -39,7 +39,6 @@ edit_kinds! {
     MoveStructFieldVis,
     VisItemToSuper,
     VisSuperToPubIn,
-    FacadeRootPub,
     HelperSuperImport,
     HelperNamedImport,
     TestsOut,
@@ -195,6 +194,25 @@ edit_kinds! {
     HelperNameNotNeeded,
     DuplicateHelperSuper,
     CfgAttrDeclRejected,
+    HelperTestsOutOnly,
+    SuperGroupNewInChild,
+    SuperGroupMovesWithTestsOut,
+    PinnedFileMacro,
+    FileMacroStays,
+    R13LineColMoves,
+    DocLiteralAttrMoves,
+    RefusalNonLiteralDoc,
+    FacadeRootPub,
+    FacadePrivateForPub,
+    FacadeOverWide,
+    FacadeArbitraryPubIn,
+    FacadeMissingForPub,
+    FacadePubExact,
+    FacadeCrateExact,
+    FacadeNamedExactCover,
+    FacadePinExact,
+    RefusalFacadeMixedPins,
+    FacadeNamedMismatch,
     // Refused constructs and errors.
     RefusalInlineInnerAttr,
     RefusalMalformedPath,
@@ -207,6 +225,7 @@ edit_kinds! {
     RefusalMacroDefInSplit,
     RefusalMacroDefStaysInRoot,
     RefusalVisPubInUnprovable,
+    RefusalMacroDefSwap,
 }
 
 /// Display name per kind. Deliberately exhaustive with no wildcard: adding
@@ -373,6 +392,24 @@ fn edit_kind_name(kind: EditKind) -> &'static str {
         EditKind::HelperNameNotNeeded => "HelperNameNotNeeded",
         EditKind::DuplicateHelperSuper => "DuplicateHelperSuper",
         EditKind::CfgAttrDeclRejected => "CfgAttrDeclRejected",
+        EditKind::HelperTestsOutOnly => "HelperTestsOutOnly",
+        EditKind::SuperGroupNewInChild => "SuperGroupNewInChild",
+        EditKind::SuperGroupMovesWithTestsOut => "SuperGroupMovesWithTestsOut",
+        EditKind::PinnedFileMacro => "PinnedFileMacro",
+        EditKind::FileMacroStays => "FileMacroStays",
+        EditKind::R13LineColMoves => "R13LineColMoves",
+        EditKind::DocLiteralAttrMoves => "DocLiteralAttrMoves",
+        EditKind::RefusalNonLiteralDoc => "RefusalNonLiteralDoc",
+        EditKind::FacadePrivateForPub => "FacadePrivateForPub",
+        EditKind::FacadeOverWide => "FacadeOverWide",
+        EditKind::FacadeArbitraryPubIn => "FacadeArbitraryPubIn",
+        EditKind::FacadeMissingForPub => "FacadeMissingForPub",
+        EditKind::FacadePubExact => "FacadePubExact",
+        EditKind::FacadeCrateExact => "FacadeCrateExact",
+        EditKind::FacadeNamedExactCover => "FacadeNamedExactCover",
+        EditKind::FacadePinExact => "FacadePinExact",
+        EditKind::RefusalFacadeMixedPins => "RefusalFacadeMixedPins",
+        EditKind::FacadeNamedMismatch => "FacadeNamedMismatch",
         EditKind::RefusalInlineInnerAttr => "RefusalInlineInnerAttr",
         EditKind::RefusalMalformedPath => "RefusalMalformedPath",
         EditKind::RefusalEmptyPath => "RefusalEmptyPath",
@@ -384,6 +421,7 @@ fn edit_kind_name(kind: EditKind) -> &'static str {
         EditKind::RefusalMacroDefInSplit => "RefusalMacroDefInSplit",
         EditKind::RefusalMacroDefStaysInRoot => "RefusalMacroDefStaysInRoot",
         EditKind::RefusalVisPubInUnprovable => "RefusalVisPubInUnprovable",
+        EditKind::RefusalMacroDefSwap => "RefusalMacroDefSwap",
     }
 }
 
@@ -431,7 +469,7 @@ pub fn top() -> u32 {
 // SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
 mod child;
 
-pub(crate) use self::child::*;
+use self::child::*;
 
 pub fn top() -> u32 {
     2
@@ -591,6 +629,8 @@ pub fn top() -> u32 {
 // SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
 mod child;
 
+pub(in crate) use self::child::*;
+
 pub fn top() -> u32 {
     2
 }
@@ -604,7 +644,7 @@ pub(in crate) fn secret() -> u32 {
 "#),
         ],
         path_loaded: &[], expect: Expect::MoveOnly,
-        allowed: &[AllowedKind::RecipeModule, AllowedKind::NewFileHeader, AllowedKind::Visibility],
+        allowed: &[AllowedKind::RecipeModule, AllowedKind::NewFileHeader, AllowedKind::Visibility, AllowedKind::Facade],
         must_mention: None,
     },
     Case {
@@ -640,9 +680,9 @@ fn helper() -> u32 {
 }
 "#),
         ],
-        path_loaded: &[], expect: Expect::MoveOnly,
-        allowed: &[AllowedKind::RecipeModule, AllowedKind::NewFileHeader, AllowedKind::Facade, AllowedKind::Facade],
-        must_mention: None,
+        path_loaded: &[], expect: Expect::Violations(&[ViolationKind::UseChanged]),
+        allowed: &[AllowedKind::RecipeModule, AllowedKind::NewFileHeader, AllowedKind::Facade],
+        must_mention: Some("over-wide"),
     },
     Case {
         kind: EditKind::HelperSuperImport, name: "root-helper-use-super",
@@ -833,7 +873,7 @@ pub fn top() -> u32 {
 #[path = "parent/child.rs"]
 mod child;
 
-pub use self::child::*;
+use self::child::*;
 
 pub fn top() -> u32 {
     2
@@ -1030,6 +1070,8 @@ pub fn top() -> u32 {
 // SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
 mod child;
 
+pub use self::child::*;
+
 pub fn top() -> u32 {
     2
 }
@@ -1044,7 +1086,7 @@ pub struct Widget {
 "#),
         ],
         path_loaded: &[], expect: Expect::MoveOnly,
-        allowed: &[AllowedKind::RecipeModule, AllowedKind::NewFileHeader],
+        allowed: &[AllowedKind::RecipeModule, AllowedKind::NewFileHeader, AllowedKind::Facade],
         must_mention: None,
     },
     Case {
@@ -1179,6 +1221,8 @@ pub fn top() -> u32 {
 // SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
 mod child;
 
+pub use self::child::*;
+
 pub fn top() -> u32 {
     2
 }
@@ -1194,7 +1238,7 @@ pub mod outer {
 "#),
         ],
         path_loaded: &[], expect: Expect::MoveOnly,
-        allowed: &[AllowedKind::RecipeModule, AllowedKind::NewFileHeader],
+        allowed: &[AllowedKind::RecipeModule, AllowedKind::NewFileHeader, AllowedKind::Facade],
         must_mention: None,
     },
     Case {
@@ -1520,6 +1564,8 @@ pub fn top() -> u32 {
 // SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
 mod child;
 
+pub use self::child::*;
+
 pub fn top() -> u32 {
     2
 }
@@ -1535,7 +1581,7 @@ pub trait T {
 "#),
         ],
         path_loaded: &[], expect: Expect::MoveOnly,
-        allowed: &[AllowedKind::RecipeModule, AllowedKind::NewFileHeader],
+        allowed: &[AllowedKind::RecipeModule, AllowedKind::NewFileHeader, AllowedKind::Facade],
         must_mention: None,
     },
     Case {
@@ -1565,6 +1611,8 @@ pub fn top() -> u32 {
 // SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
 mod child;
 
+pub use self::child::*;
+
 pub fn top() -> u32 {
     2
 }
@@ -1588,7 +1636,7 @@ pub enum E {
 "#),
         ],
         path_loaded: &[], expect: Expect::MoveOnly,
-        allowed: &[AllowedKind::RecipeModule, AllowedKind::NewFileHeader],
+        allowed: &[AllowedKind::RecipeModule, AllowedKind::NewFileHeader, AllowedKind::Facade],
         must_mention: None,
     },
     Case {
@@ -1609,6 +1657,8 @@ pub fn top() -> u32 {
 // SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
 mod child;
 
+pub use self::child::*;
+
 pub fn top() -> u32 {
     2
 }
@@ -1623,7 +1673,7 @@ pub fn gated() -> u32 {
 "#),
         ],
         path_loaded: &[], expect: Expect::MoveOnly,
-        allowed: &[AllowedKind::RecipeModule, AllowedKind::NewFileHeader],
+        allowed: &[AllowedKind::RecipeModule, AllowedKind::NewFileHeader, AllowedKind::Facade],
         must_mention: None,
     },
     Case {
@@ -2126,17 +2176,17 @@ fn helper() -> u32 {
                 "pub fn other() -> u32 {\n    0\n}\n\nmacro_rules! foo {\n    () => {\n        1\n    };\n}\n",
             ),
         ],
-        path_loaded: &[], expect: Expect::Violations(&[ViolationKind::MacroMoved]),
+        path_loaded: &[], expect: Expect::Refusal("macro textual scope"),
         allowed: &[],
-        must_mention: Some("foo"),
+        must_mention: None,
     },
     Case {
         kind: EditKind::MacroDefEdited, name: "macro-definition-edited",
         base: &[("src/parent.rs", "macro_rules! foo {\n    () => {\n        1\n    };\n}\n")],
         head: &[("src/parent.rs", "macro_rules! foo {\n    () => {\n        2\n    };\n}\n")],
-        path_loaded: &[], expect: Expect::Violations(&[ViolationKind::ChangedTokens]),
+        path_loaded: &[], expect: Expect::Refusal("macro textual scope"),
         allowed: &[],
-        must_mention: Some("foo"),
+        must_mention: None,
     },
     Case {
         kind: EditKind::PinnedModulePath, name: "module-path-item-moved",
@@ -2259,6 +2309,8 @@ pub fn top() -> u32 {
 // SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
 mod child;
 
+pub use self::child::*;
+
 pub fn top() -> u32 {
     2
 }
@@ -2277,7 +2329,7 @@ pub fn f(x: u32) -> u32 {
 "#),
         ],
         path_loaded: &[], expect: Expect::Violations(&[ViolationKind::PinnedMoved]),
-        allowed: &[AllowedKind::RecipeModule, AllowedKind::NewFileHeader],
+        allowed: &[AllowedKind::RecipeModule, AllowedKind::NewFileHeader, AllowedKind::Facade],
         must_mention: Some("doctest"),
     },
     Case {
@@ -2297,6 +2349,8 @@ pub fn top() -> u32 {
 // SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
 mod child;
 
+pub use self::child::*;
+
 pub fn top() -> u32 {
     2
 }
@@ -2310,7 +2364,7 @@ pub fn secret() -> u32 {
 "#),
         ],
         path_loaded: &[], expect: Expect::Violations(&[ViolationKind::VisibilityWidened]),
-        allowed: &[AllowedKind::RecipeModule, AllowedKind::NewFileHeader],
+        allowed: &[AllowedKind::RecipeModule, AllowedKind::NewFileHeader, AllowedKind::Facade],
         must_mention: Some("secret"),
     },
     Case {
@@ -2330,6 +2384,8 @@ pub fn top() -> u32 {
 // SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
 mod child;
 
+pub(crate) use self::child::*;
+
 pub fn top() -> u32 {
     2
 }
@@ -2343,7 +2399,7 @@ pub(crate) fn secret() -> u32 {
 "#),
         ],
         path_loaded: &[], expect: Expect::Violations(&[ViolationKind::VisibilityWidened]),
-        allowed: &[AllowedKind::RecipeModule, AllowedKind::NewFileHeader],
+        allowed: &[AllowedKind::RecipeModule, AllowedKind::NewFileHeader, AllowedKind::Facade],
         must_mention: Some("secret"),
     },
     Case {
@@ -2363,6 +2419,8 @@ pub fn top() -> u32 {
 // SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
 mod child;
 
+pub(in crate::engine) use self::child::*;
+
 pub fn top() -> u32 {
     2
 }
@@ -2376,7 +2434,7 @@ pub(in crate::engine) fn secret() -> u32 {
 "#),
         ],
         path_loaded: &[], expect: Expect::Violations(&[ViolationKind::VisibilityWidened]),
-        allowed: &[AllowedKind::RecipeModule, AllowedKind::NewFileHeader],
+        allowed: &[AllowedKind::RecipeModule, AllowedKind::NewFileHeader, AllowedKind::Facade],
         must_mention: Some("secret"),
     },
     Case {
@@ -2424,7 +2482,7 @@ pub(in crate::two) fn two() -> u32 {
 }
 "#),
         ],
-        path_loaded: &[], expect: Expect::Violations(&[ViolationKind::VisibilityWidened, ViolationKind::VisibilityWidened]),
+        path_loaded: &[], expect: Expect::Violations(&[ViolationKind::UseChanged, ViolationKind::VisibilityWidened, ViolationKind::VisibilityWidened]),
         allowed: &[AllowedKind::RecipeModule, AllowedKind::NewFileHeader],
         must_mention: Some("pub(in crate :: one)"),
     },
@@ -2445,6 +2503,8 @@ pub fn top() -> u32 {
 // SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
 mod child;
 
+pub use self::child::*;
+
 pub fn top() -> u32 {
     2
 }
@@ -2458,7 +2518,7 @@ pub struct Point {
 "#),
         ],
         path_loaded: &[], expect: Expect::Violations(&[ViolationKind::VisibilityWidened]),
-        allowed: &[AllowedKind::RecipeModule, AllowedKind::NewFileHeader],
+        allowed: &[AllowedKind::RecipeModule, AllowedKind::NewFileHeader, AllowedKind::Facade],
         must_mention: Some("Point"),
     },
     Case {
@@ -3099,6 +3159,8 @@ pub fn top() -> u32 {
 // SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
 mod child;
 
+pub use self::child::*;
+
 pub fn top() -> u32 {
     2
 }
@@ -3112,7 +3174,7 @@ pub trait Alias = Clone;
 "#),
         ],
         path_loaded: &[], expect: Expect::MoveOnly,
-        allowed: &[AllowedKind::RecipeModule, AllowedKind::NewFileHeader],
+        allowed: &[AllowedKind::RecipeModule, AllowedKind::NewFileHeader, AllowedKind::Facade],
         must_mention: None,
     },
     Case {
@@ -3406,9 +3468,9 @@ fn f() -> u32 {
         kind: EditKind::MacroDefEnvelopeSameFile, name: "macro-def-moves-inline-modules",
         base: &[("src/parent.rs", "mod one {\n    macro_rules! foo {\n        () => {\n            1\n        };\n    }\n}\n\nmod two {}\n")],
         head: &[("src/parent.rs", "mod one {}\n\nmod two {\n    macro_rules! foo {\n        () => {\n            1\n        };\n    }\n}\n")],
-        path_loaded: &[], expect: Expect::Violations(&[ViolationKind::EnvelopeChanged]),
+        path_loaded: &[], expect: Expect::Refusal("macro textual scope"),
         allowed: &[],
-        must_mention: Some("foo"),
+        must_mention: None,
     },
     Case {
         kind: EditKind::MatchedTwinNotReused, name: "matched-twin-not-reused",
@@ -3613,7 +3675,7 @@ fn helper() -> u32 {
         ],
         path_loaded: &[], expect: Expect::Violations(&[ViolationKind::UseChanged]),
         allowed: &[AllowedKind::RecipeModule, AllowedKind::NewFileHeader],
-        must_mention: Some("unexpected use shape"),
+        must_mention: Some("does not match helper"),
     },
     Case {
         kind: EditKind::RootPubSuperImport, name: "pub-super-import-in-root",
@@ -4015,6 +4077,8 @@ pub fn top() -> u32 {
 // SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
 mod child;
 
+pub use self::child::*;
+
 pub fn top() -> u32 {
     2
 }
@@ -4028,7 +4092,7 @@ pub trait T {
 "#),
         ],
         path_loaded: &[], expect: Expect::MoveOnly,
-        allowed: &[AllowedKind::RecipeModule, AllowedKind::NewFileHeader],
+        allowed: &[AllowedKind::RecipeModule, AllowedKind::NewFileHeader, AllowedKind::Facade],
         must_mention: None,
     },
     Case {
@@ -4089,6 +4153,8 @@ pub fn top() -> u32 {
 // SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
 mod child;
 
+pub use self::child::*;
+
 pub fn top() -> u32 {
     2
 }
@@ -4106,7 +4172,7 @@ pub union U {
 "#),
         ],
         path_loaded: &[], expect: Expect::MoveOnly,
-        allowed: &[AllowedKind::RecipeModule, AllowedKind::NewFileHeader, AllowedKind::Visibility, AllowedKind::Visibility],
+        allowed: &[AllowedKind::RecipeModule, AllowedKind::NewFileHeader, AllowedKind::Visibility, AllowedKind::Visibility, AllowedKind::Facade],
         must_mention: None,
     },
     Case {
@@ -4126,6 +4192,8 @@ pub fn top() -> u32 {
 // SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
 mod child;
 
+pub use self::child::*;
+
 pub fn top() -> u32 {
     2
 }
@@ -4139,7 +4207,7 @@ pub union U {
 "#),
         ],
         path_loaded: &[], expect: Expect::Violations(&[ViolationKind::VisibilityWidened]),
-        allowed: &[AllowedKind::RecipeModule, AllowedKind::NewFileHeader],
+        allowed: &[AllowedKind::RecipeModule, AllowedKind::NewFileHeader, AllowedKind::Facade],
         must_mention: Some("U"),
     },
     Case {
@@ -4300,6 +4368,8 @@ pub fn top() -> u32 {
 // SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
 mod child;
 
+pub(in crate::engine) use self::child::*;
+
 pub fn top() -> u32 {
     2
 }
@@ -4313,7 +4383,7 @@ pub(in crate::engine) fn secret() -> u32 {
 "#),
         ],
         path_loaded: &[], expect: Expect::MoveOnly,
-        allowed: &[AllowedKind::RecipeModule, AllowedKind::NewFileHeader, AllowedKind::Visibility],
+        allowed: &[AllowedKind::RecipeModule, AllowedKind::NewFileHeader, AllowedKind::Visibility, AllowedKind::Facade],
         must_mention: None,
     },
     Case {
@@ -4781,6 +4851,8 @@ pub fn top() -> u32 {
 // SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
 mod child;
 
+pub(in crate) use self::child::*;
+
 pub fn top() -> u32 {
     2
 }
@@ -4794,7 +4866,7 @@ pub(in crate) fn secret() -> u32 {
 "#),
         ],
         path_loaded: &[], expect: Expect::Violations(&[ViolationKind::VisibilityWidened]),
-        allowed: &[AllowedKind::RecipeModule, AllowedKind::NewFileHeader],
+        allowed: &[AllowedKind::RecipeModule, AllowedKind::NewFileHeader, AllowedKind::Facade],
         must_mention: Some("pub(in crate)"),
     },
     Case {
@@ -4814,6 +4886,8 @@ pub fn top() -> u32 {
 // SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
 mod child;
 
+pub(in crate::engine::parent) use self::child::*;
+
 pub fn top() -> u32 {
     2
 }
@@ -4827,7 +4901,7 @@ pub(in crate::engine::parent) fn secret() -> u32 {
 "#),
         ],
         path_loaded: &[], expect: Expect::Violations(&[ViolationKind::VisibilityWidened]),
-        allowed: &[AllowedKind::RecipeModule, AllowedKind::NewFileHeader],
+        allowed: &[AllowedKind::RecipeModule, AllowedKind::NewFileHeader, AllowedKind::Facade],
         must_mention: Some("crate :: engine :: parent"),
     },
     Case {
@@ -4849,6 +4923,8 @@ fn stays() {
 #[path = "foo/child.rs"]
 mod child;
 
+pub(in crate) use self::child::*;
+
 #[test]
 fn stays() {
     assert!(true);
@@ -4863,7 +4939,7 @@ pub(in crate) fn secret() -> u32 {
 "#),
         ],
         path_loaded: &[], expect: Expect::Violations(&[ViolationKind::VisibilityWidened]),
-        allowed: &[AllowedKind::RecipeModule, AllowedKind::NewFileHeader],
+        allowed: &[AllowedKind::RecipeModule, AllowedKind::NewFileHeader, AllowedKind::Facade],
         must_mention: Some("secret"),
     },
     Case {
@@ -5255,6 +5331,662 @@ fn counts() {
         allowed: &[AllowedKind::TestsOut, AllowedKind::NewFileHeader],
         must_mention: None,
     },
+    Case {
+        kind: EditKind::RefusalMacroDefSwap, name: "macro-definition-swap",
+        base: &[("src/a.rs", "macro_rules! value {\n    () => {\n        1\n    };\n}\n\nmacro_rules! value {\n    () => {\n        2\n    };\n}\n\nfn helper() -> u32 {\n    value!()\n}\n")],
+        head: &[("src/a.rs", "macro_rules! value {\n    () => {\n        2\n    };\n}\n\nmacro_rules! value {\n    () => {\n        1\n    };\n}\n\nfn helper() -> u32 {\n    value!()\n}\n")],
+        path_loaded: &[], expect: Expect::Refusal("macro textual scope"),
+        allowed: &[],
+        must_mention: None,
+    },
+    Case {
+        kind: EditKind::HelperTestsOutOnly, name: "testsout-helper-overproof",
+        base: &[("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+pub fn top() -> u32 {
+    2
+}
+
+mod tests {
+    #[test]
+    fn t() {
+        super::upstream();
+    }
+}
+"#)],
+        head: &[
+            ("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+pub fn top() -> u32 {
+    2
+}
+
+mod tests;
+
+use super::{upstream};
+"#),
+            ("src/parent/tests.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/parent.rs
+#[test]
+fn t() {
+    super::upstream();
+}
+"#),
+        ],
+        path_loaded: &[], expect: Expect::Violations(&[ViolationKind::UseChanged]),
+        allowed: &[AllowedKind::TestsOut, AllowedKind::NewFileHeader],
+        must_mention: Some("unused by moved bodies"),
+    },
+    Case {
+        kind: EditKind::SuperGroupNewInChild, name: "super-group-new-in-child",
+        base: &[("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+fn helper() -> u32 {
+    1
+}
+
+pub fn top() -> u32 {
+    2
+}
+"#)],
+        head: &[
+            ("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+mod child;
+
+pub fn top() -> u32 {
+    2
+}
+"#),
+            ("src/parent/child.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/parent.rs
+use super::{top};
+
+fn helper() -> u32 {
+    1
+}
+"#),
+        ],
+        path_loaded: &[], expect: Expect::Violations(&[ViolationKind::UseChanged]),
+        allowed: &[AllowedKind::RecipeModule, AllowedKind::NewFileHeader],
+        must_mention: Some("not the facade line"),
+    },
+    Case {
+        kind: EditKind::SuperGroupMovesWithTestsOut, name: "super-group-moves-with-tests-out",
+        base: &[("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+pub fn top() -> u32 {
+    2
+}
+
+mod tests {
+    use super::{upstream};
+
+    #[test]
+    fn t() {
+        upstream();
+    }
+}
+"#)],
+        head: &[
+            ("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+pub fn top() -> u32 {
+    2
+}
+
+mod tests;
+"#),
+            ("src/parent/tests.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/parent.rs
+use super::{upstream};
+
+#[test]
+fn t() {
+    upstream();
+}
+"#),
+        ],
+        path_loaded: &[], expect: Expect::MoveOnly,
+        allowed: &[AllowedKind::TestsOut, AllowedKind::NewFileHeader],
+        must_mention: None,
+    },
+    Case {
+        kind: EditKind::PinnedFileMacro, name: "file-macro-item-moved",
+        base: &[("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+fn here() -> &'static str {
+    file!()
+}
+
+pub fn top() -> u32 {
+    2
+}
+"#)],
+        head: &[
+            ("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+mod child;
+
+pub fn top() -> u32 {
+    2
+}
+"#),
+            ("src/parent/child.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/parent.rs
+fn here() -> &'static str {
+    file!()
+}
+"#),
+        ],
+        path_loaded: &[], expect: Expect::Violations(&[ViolationKind::PinnedMoved]),
+        allowed: &[AllowedKind::RecipeModule, AllowedKind::NewFileHeader],
+        must_mention: Some("file!"),
+    },
+    Case {
+        kind: EditKind::FileMacroStays, name: "file-macro-stays",
+        base: &[("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+fn here() -> &'static str {
+    file!()
+}
+
+fn helper() -> u32 {
+    1
+}
+"#)],
+        head: &[
+            ("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+fn here() -> &'static str {
+    file!()
+}
+
+mod child;
+"#),
+            ("src/parent/child.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/parent.rs
+fn helper() -> u32 {
+    1
+}
+"#),
+        ],
+        path_loaded: &[], expect: Expect::MoveOnly,
+        allowed: &[AllowedKind::RecipeModule, AllowedKind::NewFileHeader],
+        must_mention: None,
+    },
+    Case {
+        kind: EditKind::R13LineColMoves, name: "r13-line-col-moves",
+        base: &[("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+fn pos() -> u32 {
+    line!() + column!()
+}
+
+pub fn top() -> u32 {
+    2
+}
+"#)],
+        head: &[
+            ("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+mod child;
+
+pub fn top() -> u32 {
+    2
+}
+"#),
+            ("src/parent/child.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/parent.rs
+fn pos() -> u32 {
+    line!() + column!()
+}
+"#),
+        ],
+        path_loaded: &[], expect: Expect::MoveOnly,
+        allowed: &[AllowedKind::RecipeModule, AllowedKind::NewFileHeader],
+        must_mention: None,
+    },
+    Case {
+        kind: EditKind::DocLiteralAttrMoves, name: "explicit-doc-literal-moves",
+        base: &[("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+#[doc = "plain text"]
+fn helper() -> u32 {
+    1
+}
+
+pub fn top() -> u32 {
+    2
+}
+"#)],
+        head: &[
+            ("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+mod child;
+
+pub fn top() -> u32 {
+    2
+}
+"#),
+            ("src/parent/child.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/parent.rs
+#[doc = "plain text"]
+fn helper() -> u32 {
+    1
+}
+"#),
+        ],
+        path_loaded: &[], expect: Expect::MoveOnly,
+        allowed: &[AllowedKind::RecipeModule, AllowedKind::NewFileHeader],
+        must_mention: None,
+    },
+    Case {
+        kind: EditKind::RefusalNonLiteralDoc, name: "non-literal-doc-refused",
+        base: &[("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+#[doc = concat!("a", "b")]
+fn helper() -> u32 {
+    1
+}
+
+pub fn top() -> u32 {
+    2
+}
+"#)],
+        head: &[
+            ("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+mod child;
+
+pub fn top() -> u32 {
+    2
+}
+"#),
+            ("src/parent/child.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/parent.rs
+#[doc = concat!("a", "b")]
+fn helper() -> u32 {
+    1
+}
+"#),
+        ],
+        path_loaded: &[], expect: Expect::Refusal("non-literal #[doc]"),
+        allowed: &[],
+        must_mention: None,
+    },
+    Case {
+        kind: EditKind::FacadePrivateForPub, name: "facade-private-for-pub-item",
+        base: &[("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+pub fn helper() -> u32 {
+    1
+}
+
+pub fn top() -> u32 {
+    2
+}
+"#)],
+        head: &[
+            ("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+mod child;
+
+use self::child::*;
+
+pub fn top() -> u32 {
+    2
+}
+"#),
+            ("src/parent/child.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/parent.rs
+pub fn helper() -> u32 {
+    1
+}
+"#),
+        ],
+        path_loaded: &[], expect: Expect::Violations(&[ViolationKind::UseChanged]),
+        allowed: &[AllowedKind::RecipeModule, AllowedKind::NewFileHeader],
+        must_mention: Some("narrows"),
+    },
+    Case {
+        kind: EditKind::FacadeOverWide, name: "facade-over-wide",
+        base: &[("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+pub(crate) fn helper() -> u32 {
+    1
+}
+
+pub fn top() -> u32 {
+    2
+}
+"#)],
+        head: &[
+            ("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+mod child;
+
+pub use self::child::*;
+
+pub fn top() -> u32 {
+    2
+}
+"#),
+            ("src/parent/child.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/parent.rs
+pub(crate) fn helper() -> u32 {
+    1
+}
+"#),
+        ],
+        path_loaded: &[], expect: Expect::Violations(&[ViolationKind::UseChanged]),
+        allowed: &[AllowedKind::RecipeModule, AllowedKind::NewFileHeader],
+        must_mention: Some("over-wide"),
+    },
+    Case {
+        kind: EditKind::FacadeArbitraryPubIn, name: "facade-arbitrary-pub-in",
+        base: &[("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+pub(crate) fn helper() -> u32 {
+    1
+}
+
+pub fn top() -> u32 {
+    2
+}
+"#)],
+        head: &[
+            ("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+mod child;
+
+pub(in crate::other) use self::child::*;
+
+pub fn top() -> u32 {
+    2
+}
+"#),
+            ("src/parent/child.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/parent.rs
+pub(crate) fn helper() -> u32 {
+    1
+}
+"#),
+        ],
+        path_loaded: &[], expect: Expect::Violations(&[ViolationKind::UseChanged]),
+        allowed: &[AllowedKind::RecipeModule, AllowedKind::NewFileHeader],
+        must_mention: Some("required pub(crate)"),
+    },
+    Case {
+        kind: EditKind::FacadeMissingForPub, name: "facade-missing-for-pub-item",
+        base: &[("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+pub fn helper() -> u32 {
+    1
+}
+
+pub fn top() -> u32 {
+    2
+}
+"#)],
+        head: &[
+            ("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+mod child;
+
+pub fn top() -> u32 {
+    2
+}
+"#),
+            ("src/parent/child.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/parent.rs
+pub fn helper() -> u32 {
+    1
+}
+"#),
+        ],
+        path_loaded: &[], expect: Expect::Violations(&[ViolationKind::UseChanged]),
+        allowed: &[AllowedKind::RecipeModule, AllowedKind::NewFileHeader],
+        must_mention: Some("facade missing"),
+    },
+    Case {
+        kind: EditKind::FacadePubExact, name: "facade-pub-exact",
+        base: &[("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+pub fn helper() -> u32 {
+    1
+}
+
+pub fn top() -> u32 {
+    2
+}
+"#)],
+        head: &[
+            ("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+mod child;
+
+pub use self::child::*;
+
+pub fn top() -> u32 {
+    2
+}
+"#),
+            ("src/parent/child.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/parent.rs
+pub fn helper() -> u32 {
+    1
+}
+"#),
+        ],
+        path_loaded: &[], expect: Expect::MoveOnly,
+        allowed: &[AllowedKind::RecipeModule, AllowedKind::NewFileHeader, AllowedKind::Facade],
+        must_mention: None,
+    },
+    Case {
+        kind: EditKind::FacadeCrateExact, name: "facade-crate-exact",
+        base: &[("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+pub(crate) fn helper() -> u32 {
+    1
+}
+
+pub fn top() -> u32 {
+    2
+}
+"#)],
+        head: &[
+            ("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+mod child;
+
+pub(crate) use self::child::*;
+
+pub fn top() -> u32 {
+    2
+}
+"#),
+            ("src/parent/child.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/parent.rs
+pub(crate) fn helper() -> u32 {
+    1
+}
+"#),
+        ],
+        path_loaded: &[], expect: Expect::MoveOnly,
+        allowed: &[AllowedKind::RecipeModule, AllowedKind::NewFileHeader, AllowedKind::Facade],
+        must_mention: None,
+    },
+    Case {
+        kind: EditKind::FacadeNamedExactCover, name: "facade-named-exact-cover",
+        base: &[("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+pub(crate) fn deliver() -> u32 {
+    1
+}
+
+fn helper() -> u32 {
+    2
+}
+
+pub fn top() -> u32 {
+    3
+}
+"#)],
+        head: &[
+            ("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+mod child;
+
+pub(crate) use self::child::deliver;
+
+pub fn top() -> u32 {
+    3
+}
+"#),
+            ("src/parent/child.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/parent.rs
+pub(crate) fn deliver() -> u32 {
+    1
+}
+
+fn helper() -> u32 {
+    2
+}
+"#),
+        ],
+        path_loaded: &[], expect: Expect::MoveOnly,
+        allowed: &[AllowedKind::RecipeModule, AllowedKind::NewFileHeader, AllowedKind::RootHelperImport],
+        must_mention: None,
+    },
+    Case {
+        kind: EditKind::FacadePinExact, name: "facade-pin-exact",
+        base: &[("src/engine/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+pub(super) fn secret() -> u32 {
+    7
+}
+
+pub fn top() -> u32 {
+    2
+}
+"#)],
+        head: &[
+            ("src/engine/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+mod child;
+
+pub(in crate::engine) use self::child::*;
+
+pub fn top() -> u32 {
+    2
+}
+"#),
+            ("src/engine/parent/child.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/engine/parent.rs
+pub(in crate::engine) fn secret() -> u32 {
+    7
+}
+"#),
+        ],
+        path_loaded: &[], expect: Expect::MoveOnly,
+        allowed: &[AllowedKind::RecipeModule, AllowedKind::NewFileHeader, AllowedKind::Visibility, AllowedKind::Facade],
+        must_mention: None,
+    },
+    Case {
+        kind: EditKind::RefusalFacadeMixedPins, name: "facade-mixed-pins-refused",
+        base: &[("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+pub(in crate::a) fn first() -> u32 {
+    1
+}
+
+pub(in crate::b) fn second() -> u32 {
+    2
+}
+
+pub fn top() -> u32 {
+    3
+}
+"#)],
+        head: &[
+            ("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+mod child;
+
+pub(crate) use self::child::*;
+
+pub fn top() -> u32 {
+    3
+}
+"#),
+            ("src/parent/child.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/parent.rs
+pub(in crate::a) fn first() -> u32 {
+    1
+}
+
+pub(in crate::b) fn second() -> u32 {
+    2
+}
+"#),
+        ],
+        path_loaded: &[], expect: Expect::Refusal("unique facade visibility"),
+        allowed: &[],
+        must_mention: None,
+    },
+    Case {
+        kind: EditKind::FacadeNamedMismatch, name: "facade-named-mismatch",
+        base: &[("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+pub(crate) fn helper() -> u32 {
+    1
+}
+
+pub fn top() -> u32 {
+    2
+}
+"#)],
+        head: &[
+            ("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+mod child;
+
+use self::child::helper;
+
+pub fn top() -> u32 {
+    2
+}
+"#),
+            ("src/parent/child.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/parent.rs
+pub(crate) fn helper() -> u32 {
+    1
+}
+"#),
+        ],
+        path_loaded: &[], expect: Expect::Violations(&[ViolationKind::UseChanged, ViolationKind::UseChanged]),
+        allowed: &[AllowedKind::RecipeModule, AllowedKind::NewFileHeader],
+        must_mention: Some("does not match"),
+    },
 ];
 
 fn case_inputs(case: &Case) -> (Vec<FileContent>, Vec<FileContent>, VerifyOptions) {
@@ -5302,7 +6034,7 @@ fn kind_words<T: std::fmt::Debug>(kinds: &[T]) -> Vec<String> {
 fn corpus_covers_every_edit_kind() {
     // The macro keeps the enum and the list in lockstep; the length pin
     // documents the size and the per-kind loop below requires a case.
-    assert_eq!(ALL_KINDS.len(), 171, "update ALL_KINDS with the enum");
+    assert_eq!(ALL_KINDS.len(), 190, "update ALL_KINDS with the enum");
     let kinds: HashSet<EditKind> = ALL_KINDS.iter().copied().collect();
     assert_eq!(kinds.len(), ALL_KINDS.len(), "duplicate kind in ALL_KINDS");
     let names: HashSet<&str> = ALL_KINDS.iter().map(|kind| edit_kind_name(*kind)).collect();

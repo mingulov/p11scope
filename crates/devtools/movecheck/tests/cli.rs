@@ -83,9 +83,7 @@ fn split_repo(name: &str) -> Scratch {
     repo.commit("base");
     repo.write(
         "src/parent.rs",
-        &format!(
-            "{SPDX}mod child;\n\npub use self::child::*;\n\npub fn top() -> u32 {{\n    2\n}}\n"
-        ),
+        &format!("{SPDX}mod child;\n\nuse self::child::*;\n\npub fn top() -> u32 {{\n    2\n}}\n"),
     );
     repo.write(
         "src/parent/child.rs",
@@ -457,9 +455,10 @@ fn cli_verify_multiline_loader_rejects_plain_decl() {
 }
 
 #[test]
-fn cli_kind_sees_loader_shape_in_macro_tokens() {
-    // A macro expanding to a loader is opaque; the attribute shape in its
-    // tokens still marks the target as loaded.
+fn cli_kind_refuses_loader_shape_in_macro_tokens() {
+    // A loader shape inside macro tokens may expand at any module
+    // position: the lookup refuses rather than resolving it against the
+    // wrong directory.
     let repo = Scratch::new("kind-macro");
     repo.write(
         "src/lib.rs",
@@ -472,11 +471,95 @@ fn cli_kind_sees_loader_shape_in_macro_tokens() {
     repo.commit("base");
     let out = repo.run(&["kind", "src/mapped.rs"]);
     assert_eq!(
+        out.code, 2,
+        "stdout:\n{}\nstderr:\n{}",
+        out.stdout, out.stderr
+    );
+    assert!(
+        out.stderr.contains("expansion position unprovable"),
+        "{}",
+        out.stderr
+    );
+}
+
+#[test]
+fn cli_kind_ignores_macro_without_loader_shape() {
+    // The healthy twin: a macro with no loader shape changes nothing.
+    let repo = Scratch::new("kind-macro-plain");
+    repo.write(
+        "src/lib.rs",
+        &format!(
+            "{SPDX}macro_rules! loader {{\n    () => {{ pub mod mapped; }};\n}}\nloader!();\n"
+        ),
+    );
+    repo.write(
+        "src/mapped.rs",
+        &format!("{SPDX}pub fn f() -> u32 {{\n    1\n}}\n"),
+    );
+    repo.commit("base");
+    let out = repo.run(&["kind", "src/mapped.rs"]);
+    assert_eq!(
         out.code, 0,
         "stdout:\n{}\nstderr:\n{}",
         out.stdout, out.stderr
     );
-    assert!(out.stdout.contains("path-loaded: yes"), "{}", out.stdout);
+    assert!(out.stdout.contains("path-loaded: no"), "{}", out.stdout);
+}
+
+#[test]
+fn cli_kind_refuses_inline_loader_in_module_file() {
+    // Devin's probe shape: in `src/lib.rs`, `mod outer { #[path =
+    // "engine/parent.rs"] mod parent; }` loads `src/outer/engine/parent.rs`
+    // by directory ownership, not beside `lib.rs`. The lookup does not
+    // model that rule and refuses instead of missing the root.
+    let repo = Scratch::new("kind-inline");
+    repo.write(
+        "src/lib.rs",
+        &format!("{SPDX}mod outer {{\n    #[path = \"engine/parent.rs\"]\n    mod parent;\n}}\n"),
+    );
+    repo.write(
+        "src/outer/engine/parent.rs",
+        &format!("{SPDX}pub fn f() -> u32 {{\n    1\n}}\n"),
+    );
+    repo.commit("base");
+    let out = repo.run(&["kind", "src/outer/engine/parent.rs"]);
+    assert_eq!(
+        out.code, 2,
+        "stdout:\n{}\nstderr:\n{}",
+        out.stdout, out.stderr
+    );
+    assert!(
+        out.stderr.contains("inside an inline module"),
+        "{}",
+        out.stderr
+    );
+}
+
+#[test]
+fn cli_kind_refuses_inline_loader_in_mod_rs() {
+    // Same rule inside a `mod.rs` file, where the base directory differs
+    // again and is equally unmodeled.
+    let repo = Scratch::new("kind-inline-modrs");
+    repo.write(
+        "src/outer/mod.rs",
+        &format!("{SPDX}mod inner {{\n    #[path = \"leaf.rs\"]\n    mod leaf;\n}}\n"),
+    );
+    repo.write(
+        "src/outer/inner/leaf.rs",
+        &format!("{SPDX}pub fn f() -> u32 {{\n    1\n}}\n"),
+    );
+    repo.commit("base");
+    let out = repo.run(&["kind", "src/outer/inner/leaf.rs"]);
+    assert_eq!(
+        out.code, 2,
+        "stdout:\n{}\nstderr:\n{}",
+        out.stdout, out.stderr
+    );
+    assert!(
+        out.stderr.contains("inside an inline module"),
+        "{}",
+        out.stderr
+    );
 }
 
 #[test]

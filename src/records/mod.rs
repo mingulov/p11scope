@@ -1701,6 +1701,102 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// A glob whose base crosses an inline module refuses instead
+    /// of resolving or vanishing: the file-backed glob twin still
+    /// rows `U`.
+    #[test]
+    fn probe_patterns_refuses_glob_through_inline() {
+        let dir = std::env::temp_dir().join(format!(
+            "records-probe-fixture-inlglob-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        write_mini_fixture(
+            &dir,
+            &[
+                (
+                    "src/lib.rs",
+                    "pub mod mid;\npub mod owner;\npub mod user;\npub mod user2;\n",
+                ),
+                ("src/owner.rs", "pub const LIMIT: u32 = 7;\n"),
+                (
+                    "src/mid.rs",
+                    "pub mod inner {\n    pub use crate::owner::LIMIT;\n}\n",
+                ),
+                (
+                    "src/user.rs",
+                    "use crate::mid::inner::*;\n\npub fn f(x: u32) -> u32 {\n    match x {\n        LIMIT => 1,\n        _ => 0,\n    }\n}\n",
+                ),
+                (
+                    "src/user2.rs",
+                    "use crate::owner::*;\n\npub fn g(x: u32) -> u32 {\n    match x {\n        LIMIT => 1,\n        _ => 0,\n    }\n}\n",
+                ),
+            ],
+            "[[mirrors]]\nold_file = \"src/owner.rs\"\nitem = \"LIMIT\"\nlive = true\n",
+            "| site | notes | disposition |\n|---|---|---|\n| `src/owner.rs:1` `LIMIT` | limit | PORTED (`records::x::L`) |\n",
+        );
+        let output = probe_output(&dir, &["patterns"]);
+        assert!(
+            output.status.success(),
+            "probe patterns failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let got = String::from_utf8(output.stdout).expect("probe output is UTF-8");
+        assert_eq!(
+            got,
+            "src/user.rs:5:R:LIMIT:use-scope-unmodeled\nsrc/user2.rs:5:U:LIMIT\n",
+            "fixture dir: {}",
+            dir.display()
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A re-export chain through an inline module refuses at the
+    /// traversal instead of resolving or vanishing. Already
+    /// refused via prefix recording; pins the composed chain
+    /// behavior (and fails if that recording is removed).
+    #[test]
+    fn probe_resolve_refuses_reexport_chain_through_inline() {
+        let dir = std::env::temp_dir().join(format!(
+            "records-probe-fixture-chain-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        write_mini_fixture(
+            &dir,
+            &[
+                ("src/lib.rs", "pub mod mid;\npub mod owner;\n"),
+                ("src/owner.rs", "pub const LIMIT: u32 = 7;\n"),
+                (
+                    "src/mid.rs",
+                    "pub use self::a::LIMIT;\npub mod a {\n    pub use crate::owner::LIMIT;\n}\n",
+                ),
+            ],
+            "[[mirrors]]\nold_file = \"src/owner.rs\"\nitem = \"LIMIT\"\nlive = true\n",
+            "| site | notes | disposition |\n|---|---|---|\n| `src/owner.rs:1` `LIMIT` | limit | PORTED (`records::x::L`) |\n",
+        );
+        let queries = dir.join("queries.json");
+        std::fs::write(
+            &queries,
+            r##"[{"file": "src/lib.rs", "line": 1, "segments": ["crate", "mid", "LIMIT"]}]"##,
+        )
+        .expect("write queries");
+        let output = probe_output(&dir, &["resolve", "--queries", queries.to_str().unwrap()]);
+        assert!(
+            output.status.success(),
+            "probe resolve failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let got = String::from_utf8(output.stdout).expect("probe output is UTF-8");
+        assert_eq!(
+            got,
+            "src/lib.rs crate::mid::LIMIT -> REFUSED\n",
+            "fixture dir: {}",
+            dir.display()
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// The metadata roots the inventory compiles: adding or removing
     /// a target changes coverage, so the golden pins the set.
     /// Regenerate with the probe `roots` subcommand and review.

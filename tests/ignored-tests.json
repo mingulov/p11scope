@@ -6,7 +6,8 @@
     "feature": "ignored test needing a cargo feature or a dedicated build configuration; `owner` names the lane that runs it",
     "performance": "ignored timing loop with no pass/fail bar, run by hand",
     "helper": "ignored private helper re-executed by its owning test; never a standalone cell",
-    "known-failing": "ignored test owned by a typed known-failing row; recorded as a co-site alongside the lane cell"
+    "known-failing": "ignored test owned by a typed known-failing row; recorded as a co-site alongside the lane cell",
+    "manual": "ignored manual generator with no pass/fail bar, run by hand"
   },
   "sites": [
     {
@@ -2536,6 +2537,18 @@
       "path": "privileged_profile_pid_prearm_clean_exact_counts",
       "reason": "KI-46: prearm witness Keep verdict under load (typed known-failing row)",
       "cell": "known-failing"
+    },
+    {
+      "file": "tests/architecture_guards/reader_scan.rs",
+      "path": "reader_scan::print_syn_inventory",
+      "reason": "manual: reader-inventory Rust-row generator; run by hand with SYN_INVENTORY_BASE=<sha> --ignored --nocapture",
+      "cell": "manual"
+    },
+    {
+      "file": "tests/split_sources_tool.rs",
+      "path": "print_split_tool",
+      "reason": "manual: syn query tool behind splitsources.py production()/item_body(); run by hand with P11SCOPE_SPLIT_TOOL_OP/PATH/ITEM --exact --ignored --nocapture",
+      "cell": "manual"
     }
   ]
 }

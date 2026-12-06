@@ -756,6 +756,357 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// Sibling inline modules do not share imports: the mention in
+    /// `importer` resolves only through its scoped import (refused),
+    /// the sibling's is a binding (refused: unprovable without scope
+    /// resolution), and the top-level twin stays a proven `U`.
+    #[test]
+    fn probe_patterns_rows_unscoped_inline_uses() {
+        let dir = std::env::temp_dir().join(format!(
+            "records-probe-fixture-usescope-inline-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        write_mini_fixture(
+            &dir,
+            &[
+                ("src/lib.rs", "pub mod owner;\npub mod user;\npub mod scoped;\n"),
+                ("src/owner.rs", "pub const LIMIT: u32 = 7;\n"),
+                (
+                    "src/user.rs",
+                    "use crate::owner::LIMIT;\npub fn top(x: u32) -> u32 {\n    match x {\n        LIMIT => 1,\n        _ => 0,\n    }\n}\n",
+                ),
+                (
+                    "src/scoped.rs",
+                    "mod importer {\n    use crate::owner::LIMIT;\n    pub fn f(x: u32) -> u32 {\n        match x {\n            LIMIT => 1,\n            _ => 0,\n        }\n    }\n}\nmod sibling {\n    pub fn g(x: u32) -> u32 {\n        match x {\n            LIMIT => 1,\n            _ => 0,\n        }\n    }\n}\n",
+                ),
+            ],
+            "[[mirrors]]\nold_file = \"src/owner.rs\"\nitem = \"LIMIT\"\nlive = true\n",
+            "| site | notes | disposition |\n|---|---|---|\n| `src/owner.rs:1` `LIMIT` | limit | PORTED (`records::x::L`) |\n",
+        );
+        let output = probe_output(&dir, &["patterns"]);
+        assert!(
+            output.status.success(),
+            "probe patterns failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let got = String::from_utf8(output.stdout).expect("probe output is UTF-8");
+        assert_eq!(
+            got,
+            "src/user.rs:4:U:LIMIT\n\
+             src/scoped.rs:5:R:LIMIT:use-scope-unmodeled\n\
+             src/scoped.rs:13:R:LIMIT:use-scope-unmodeled\n",
+            "fixture dir: {}",
+            dir.display()
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Block-level imports are block-scoped: the mention inside the
+    /// block refuses instead of resolving file-wide; the top-level
+    /// twin in a clean file stays `U`.
+    #[test]
+    fn probe_patterns_rows_unscoped_block_uses() {
+        let dir = std::env::temp_dir().join(format!(
+            "records-probe-fixture-usescope-block-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        write_mini_fixture(
+            &dir,
+            &[
+                ("src/lib.rs", "pub mod owner;\npub mod user;\npub mod blocked;\n"),
+                ("src/owner.rs", "pub const LIMIT: u32 = 7;\n"),
+                (
+                    "src/user.rs",
+                    "use crate::owner::LIMIT;\npub fn top(x: u32) -> u32 {\n    match x {\n        LIMIT => 1,\n        _ => 0,\n    }\n}\n",
+                ),
+                (
+                    "src/blocked.rs",
+                    "pub fn f(x: u32) -> u32 {\n    use crate::owner::LIMIT;\n    match x {\n        LIMIT => 1,\n        _ => 0,\n    }\n}\n",
+                ),
+            ],
+            "[[mirrors]]\nold_file = \"src/owner.rs\"\nitem = \"LIMIT\"\nlive = true\n",
+            "| site | notes | disposition |\n|---|---|---|\n| `src/owner.rs:1` `LIMIT` | limit | PORTED (`records::x::L`) |\n",
+        );
+        let output = probe_output(&dir, &["patterns"]);
+        assert!(
+            output.status.success(),
+            "probe patterns failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let got = String::from_utf8(output.stdout).expect("probe output is UTF-8");
+        assert_eq!(
+            got,
+            "src/user.rs:4:U:LIMIT\nsrc/blocked.rs:4:R:LIMIT:use-scope-unmodeled\n",
+            "fixture dir: {}",
+            dir.display()
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Glob imports are scope-bound too: an inline-module glob refuses
+    /// its dependent mentions; the top-level glob twin stays `U`.
+    #[test]
+    fn probe_patterns_rows_unscoped_glob_uses() {
+        let dir = std::env::temp_dir().join(format!(
+            "records-probe-fixture-usescope-glob-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        write_mini_fixture(
+            &dir,
+            &[
+                ("src/lib.rs", "pub mod owner;\npub mod user;\npub mod scoped;\n"),
+                ("src/owner.rs", "pub const LIMIT: u32 = 7;\n"),
+                (
+                    "src/user.rs",
+                    "use crate::owner::*;\npub fn top(x: u32) -> u32 {\n    match x {\n        LIMIT => 1,\n        _ => 0,\n    }\n}\n",
+                ),
+                (
+                    "src/scoped.rs",
+                    "mod m {\n    use crate::owner::*;\n    pub fn f(x: u32) -> u32 {\n        match x {\n            LIMIT => 1,\n            _ => 0,\n        }\n    }\n}\n",
+                ),
+            ],
+            "[[mirrors]]\nold_file = \"src/owner.rs\"\nitem = \"LIMIT\"\nlive = true\n",
+            "| site | notes | disposition |\n|---|---|---|\n| `src/owner.rs:1` `LIMIT` | limit | PORTED (`records::x::L`) |\n",
+        );
+        let output = probe_output(&dir, &["patterns"]);
+        assert!(
+            output.status.success(),
+            "probe patterns failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let got = String::from_utf8(output.stdout).expect("probe output is UTF-8");
+        assert_eq!(
+            got,
+            "src/user.rs:4:U:LIMIT\nsrc/scoped.rs:5:R:LIMIT:use-scope-unmodeled\n",
+            "fixture dir: {}",
+            dir.display()
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Import rewriting refuses unscoped mirror-binding imports (no
+    /// splice, `refused` record) while the top-level twin rewrites.
+    #[test]
+    fn probe_apply_refuses_unscoped_imports() {
+        let dir = std::env::temp_dir().join(format!(
+            "records-probe-fixture-usescope-apply-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        write_mini_fixture(
+            &dir,
+            &[
+                ("src/lib.rs", "pub mod owner;\npub mod user;\n"),
+                ("src/owner.rs", "pub const LIMIT: u32 = 7;\n"),
+                (
+                    "src/user.rs",
+                    "use crate::owner::LIMIT;\nmod inner {\n    use crate::owner::LIMIT;\n}\n",
+                ),
+            ],
+            "[[mirrors]]\nold_file = \"src/owner.rs\"\nitem = \"LIMIT\"\nlive = true\n",
+            "| site | notes | disposition |\n|---|---|---|\n| `src/owner.rs:1` `LIMIT` | limit | PORTED (`records::x::L`) |\n",
+        );
+        let output = probe_output(&dir, &["apply"]);
+        assert!(
+            output.status.success(),
+            "probe apply failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let got = String::from_utf8(output.stdout).expect("probe output is UTF-8");
+        assert_eq!(
+            got,
+            "renamed src/owner.rs:1 LIMIT -> LIMIT__probe0XQ\n\
+             import src/user.rs:1 LIMIT\n\
+             refused src/user.rs:3 LIMIT:use-scope-unmodeled\n",
+            "fixture dir: {}",
+            dir.display()
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Path resolution refuses queries through unscoped bindings
+    /// (`REFUSED`) instead of resolving file-wide; the top-level
+    /// twin still resolves to the marker.
+    #[test]
+    fn probe_resolve_refuses_unscoped_paths() {
+        let dir = std::env::temp_dir().join(format!(
+            "records-probe-fixture-usescope-resolve-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        write_mini_fixture(
+            &dir,
+            &[
+                (
+                    "src/lib.rs",
+                    "pub mod owner;\npub mod a;\npub mod b;\n",
+                ),
+                ("src/owner.rs", "pub const LIMIT: u32 = 7;\n"),
+                ("src/a.rs", "mod m {\n    use crate::owner::LIMIT;\n}\n"),
+                ("src/b.rs", "use crate::owner::LIMIT;\n"),
+            ],
+            "[[mirrors]]\nold_file = \"src/owner.rs\"\nitem = \"LIMIT\"\nlive = true\n",
+            "| site | notes | disposition |\n|---|---|---|\n| `src/owner.rs:1` `LIMIT` | limit | PORTED (`records::x::L`) |\n",
+        );
+        let queries = dir.join("queries.json");
+        std::fs::write(
+            &queries,
+            r##"[
+  {"file": "src/a.rs", "line": 2, "segments": ["LIMIT"]},
+  {"file": "src/b.rs", "line": 1, "segments": ["LIMIT"]}
+]"##,
+        )
+        .expect("write queries");
+        let output = probe_output(&dir, &["resolve", "--queries", queries.to_str().unwrap()]);
+        assert!(
+            output.status.success(),
+            "probe resolve failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let got = String::from_utf8(output.stdout).expect("probe output is UTF-8");
+        assert_eq!(
+            got,
+            "src/a.rs LIMIT -> REFUSED\nsrc/b.rs LIMIT -> src/owner.rs LIMIT\n",
+            "fixture dir: {}",
+            dir.display()
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Errors on suppressed (refused) lines are tolerated: a broken
+    /// skipped import and its knock-on mention error stay silent,
+    /// while the control error still rows.
+    #[test]
+    fn probe_parse_tolerates_suppressed_lines() {
+        let dir = std::env::temp_dir().join(format!(
+            "records-probe-fixture-usescope-parse-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        write_mini_fixture(
+            &dir,
+            &[
+                ("src/lib.rs", "pub mod owner;\npub mod user;\n"),
+                ("src/owner.rs", "pub const LIMIT: u32 = 7;\n"),
+                ("src/user.rs", "pub fn f() -> u32 {\n    LIMIT\n    LIMIT\n}\n"),
+            ],
+            "[[mirrors]]\nold_file = \"src/owner.rs\"\nitem = \"LIMIT\"\nlive = true\n",
+            "| site | notes | disposition |\n|---|---|---|\n| `src/owner.rs:1` `LIMIT` | limit | PORTED (`records::x::L`) |\n",
+        );
+        let errors = dir.join("errors.json");
+        std::fs::write(
+            &errors,
+            r##"{"methods_only": false, "errors": [
+  ["E0432", "unresolved import `crate::owner::LIMIT`", "", [["src/user.rs", 1, 1]]],
+  ["E0425", "cannot find value `LIMIT` in this scope", "", [["src/user.rs", 2, 2]]],
+  ["E0425", "cannot find value `LIMIT` in this scope", "", [["src/user.rs", 3, 3]]]
+]}"##,
+        )
+        .expect("write errors");
+        let output = probe_output(
+            &dir,
+            &[
+                "parse",
+                "--errors",
+                errors.to_str().unwrap(),
+                "--suppress",
+                "src/user.rs:1:LIMIT,src/user.rs:2:LIMIT",
+            ],
+        );
+        assert!(
+            output.status.success(),
+            "probe parse failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let got = String::from_utf8(output.stdout).expect("probe output is UTF-8");
+        assert_eq!(got, "src/user.rs:3:U:LIMIT\n", "fixture dir: {}", dir.display());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Macro-opaque twin filtering keeps rows it cannot prove are
+    /// twins: an unscoped same-named import blocks the twin-drop.
+    #[test]
+    fn probe_scan_keeps_macro_rows_on_unscoped_twins() {
+        let dir = std::env::temp_dir().join(format!(
+            "records-probe-fixture-usescope-twinkeep-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        write_mini_fixture(
+            &dir,
+            &[
+                (
+                    "src/lib.rs",
+                    "pub mod owner;\npub mod user;\npub mod twin;\npub mod other;\n",
+                ),
+                ("src/owner.rs", "pub const LIMIT: u32 = 7;\n"),
+                ("src/twin.rs", "pub const LIMIT: u32 = 1;\n"),
+                ("src/other.rs", "pub const LIMIT: u32 = 2;\n"),
+                (
+                    "src/user.rs",
+                    "use crate::twin::LIMIT;\npub fn f() -> u32 {\n    use crate::other::LIMIT;\n    let _ = m!(LIMIT);\n    0\n}\n",
+                ),
+            ],
+            "[[mirrors]]\nold_file = \"src/owner.rs\"\nitem = \"LIMIT\"\nlive = true\n",
+            "| site | notes | disposition |\n|---|---|---|\n| `src/owner.rs:1` `LIMIT` | limit | PORTED (`records::x::L`) |\n",
+        );
+        let output = probe_output(&dir, &["scan"]);
+        assert!(
+            output.status.success(),
+            "probe scan failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let got = String::from_utf8(output.stdout).expect("probe output is UTF-8");
+        assert_eq!(
+            got, "src/user.rs:4:R:LIMIT:macro-arg-opaque:m\n",
+            "fixture dir: {}",
+            dir.display()
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Mentions inside an inline module never resolve through
+    /// file-top imports: the inline mention refuses while the
+    /// top-level twin in the same clean file stays `U`.
+    #[test]
+    fn probe_patterns_rows_inline_mentions_unscoped() {
+        let dir = std::env::temp_dir().join(format!(
+            "records-probe-fixture-usescope-mirror-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        write_mini_fixture(
+            &dir,
+            &[
+                ("src/lib.rs", "pub mod owner;\npub mod user;\n"),
+                ("src/owner.rs", "pub const LIMIT: u32 = 7;\n"),
+                (
+                    "src/user.rs",
+                    "use crate::owner::LIMIT;\npub fn top(x: u32) -> u32 {\n    match x {\n        LIMIT => 1,\n        _ => 0,\n    }\n}\nmod inner {\n    pub fn g(x: u32) -> u32 {\n        match x {\n            LIMIT => 1,\n            _ => 0,\n        }\n    }\n}\n",
+                ),
+            ],
+            "[[mirrors]]\nold_file = \"src/owner.rs\"\nitem = \"LIMIT\"\nlive = true\n",
+            "| site | notes | disposition |\n|---|---|---|\n| `src/owner.rs:1` `LIMIT` | limit | PORTED (`records::x::L`) |\n",
+        );
+        let output = probe_output(&dir, &["patterns"]);
+        assert!(
+            output.status.success(),
+            "probe patterns failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let got = String::from_utf8(output.stdout).expect("probe output is UTF-8");
+        assert_eq!(
+            got,
+            "src/user.rs:4:U:LIMIT\nsrc/user.rs:11:R:LIMIT:use-scope-unmodeled\n",
+            "fixture dir: {}",
+            dir.display()
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// A `#[path]` module pointing nowhere refuses loudly.
     #[test]
     fn probe_scan_refuses_missing_path_targets() {

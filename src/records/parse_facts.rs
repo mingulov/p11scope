@@ -218,6 +218,11 @@ pub(crate) struct UseFact {
     /// Any `pub` visibility (`pub`, `pub(crate)`, ...).
     pub(crate) is_pub: bool,
     pub(crate) entries: Vec<UseEntry>,
+    /// Named-module path relative to the file top (empty at top).
+    /// Imports resolve by scope; only top-level uses are followed.
+    pub(crate) modules: Vec<String>,
+    /// Innermost enclosing function/block scope id, if any.
+    pub(crate) anon: Option<u64>,
 }
 
 /// A `mod` declaration.
@@ -1800,6 +1805,8 @@ impl<'ast, 'a> syn::visit::Visit<'ast> for Collector<'a> {
             end_line,
             is_pub: is_pub(&node.vis),
             entries,
+            modules: Vec::new(),
+            anon: None,
         });
     }
 
@@ -3000,6 +3007,39 @@ use multi::{
                 "missing use occurrence {ident}@{line}"
             );
         }
+    }
+
+    const USEOWNERS_SRC: &str = r#"use crate::owner::LIMIT;
+mod inner {
+    use crate::owner::LIMIT;
+    pub fn f() -> u32 {
+        1
+    }
+}
+pub fn g() -> u32 {
+    use crate::owner::LIMIT;
+    let _ = 1;
+    2
+}
+"#;
+
+    #[test]
+    fn use_facts_record_lexical_owners() {
+        // Every `use` carries its lexical owner (inline-module path
+        // plus block scope): only top-level uses resolve file-wide.
+        let seen = mirrored(&["LIMIT"], &[]);
+        let facts = facts_for_source(USEOWNERS_SRC, &seen);
+        assert!(facts.parsed);
+        assert_eq!(facts.uses.len(), 3);
+        let top = facts.uses.iter().find(|fact| fact.line == 1).expect("row");
+        assert!(top.modules.is_empty());
+        assert!(top.anon.is_none());
+        let inner = facts.uses.iter().find(|fact| fact.line == 3).expect("row");
+        assert_eq!(inner.modules, vec!["inner".to_string()]);
+        assert!(inner.anon.is_none());
+        let blocked = facts.uses.iter().find(|fact| fact.line == 9).expect("row");
+        assert!(blocked.modules.is_empty());
+        assert!(blocked.anon.is_some());
     }
 
     const MODS_SRC: &str = r#"#[path = "real.rs"]

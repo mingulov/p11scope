@@ -1176,6 +1176,13 @@ class BrowserCells(unittest.TestCase):
         settle progress, and the client-cert sign must land in key rows
         on the live browser instance (the browser stays open until the
         observer exits, so no folded leg applies).
+
+        The browser is warmed before the observer (one visit to a third
+        server): a cold browser's helper process using its provider for
+        the first time right after the seat starts a fault era, and the
+        seat's first segment (the flows) is fenced as
+        ``proof_refused_fallback`` — a disclosed loss, not this cell's
+        guarantee. The measured flows still run only after the seal.
         """
         missing = cells.missing_nss_seed_tools()
         if missing:
@@ -1184,15 +1191,19 @@ class BrowserCells(unittest.TestCase):
                 f"{', '.join(missing)}")
         cred = softhsm.generate_client_credential(self.work / "cred")
         key, cert = tls_server.make_server_credential(self.work / "srv")
-        with tls_server.FlowServer(cert=cert, key=key) as plain, \
+        with tls_server.FlowServer(cert=cert, key=key) as warm, \
+                tls_server.FlowServer(cert=cert, key=key) as plain, \
                 tls_server.FlowServer(cert=cert, key=key, require_client_cert=True,
                                       client_ca=cred.cert_pem) as cc:
             result = cells.observe_first_system(
                 "FF-ATTACH-AFTER", "firefox", self.work / "cell",
                 plain_url=plain.url, cc_url=cc.url, nss_credential=cred,
                 duration_seconds=150, extra_prefs=FIREFOX_STABLE_PREFS,
-                browser_first=True, key_sizes=True)
+                browser_first=True, key_sizes=True, warm_url=warm.url)
             with _kept_on_failure(result):
+                self.assertGreaterEqual(
+                    warm.requests_served, 1,
+                    "the warm-up visit before the observer saw no request")
                 self.assertGreaterEqual(
                     plain.requests_served, 1, "plain flow saw no request")
                 self.assertGreaterEqual(
@@ -1243,11 +1254,16 @@ class BrowserCells(unittest.TestCase):
             self.assertGreater(
                 len(browser_rows), 0,
                 "no key-operation rows on the running browser instance")
+            # The client key is RSA-2048: a generic-secret (HMAC) sign
+            # row is TLS key schedule work, never the client-cert sign.
             completed_signs = sum(
                 row.get("completed", 0) for row in browser_rows
-                if row.get("category") == "sign")
+                if row.get("category") == "sign"
+                and (row.get("inferred_family") or {}).get("value") == "rsa")
             self.assertGreaterEqual(
-                completed_signs, 1, "no completed client-cert sign on the browser")
+                completed_signs, 1,
+                "no completed RSA client-cert sign on the browser: "
+                f"{[(row.get('category'), row.get('inferred_family')) for row in browser_rows]}")
             # The servers sign with RSA-2048 keys: the browser's completed
             # verify rows carry that size class from the operation length.
             self.assertEqual(
@@ -1314,6 +1330,8 @@ class BrowserCells(unittest.TestCase):
         cell.mkdir()
         report = cell / "inventory.json"
         rows = [{"instance": "i0", "category": category, "completed": 1,
+                 "inferred_family": {"status": "inferred", "value": "rsa",
+                                     "completions": 1},
                  "inferred_size": {"status": "unknown", "detail": None,
                                    "completions": 1}}
                 for category in ("sign", "verify")]
@@ -1349,19 +1367,213 @@ class BrowserCells(unittest.TestCase):
                                            Path("/fake/cert"))), \
                 patch.object(tls_server, "FlowServer", return_value=entered), \
                 patch.object(cells, "observe_first_system",
-                             return_value=fake), \
+                             return_value=fake) as drive, \
                 patch.dict(os.environ, {cells.CELL_KEEP_ENV: str(keep_root)}), \
                 redirect_stderr(io.StringIO()), \
                 self.assertRaises(AssertionError) as caught:
             case.test_ff_running_browser_system_key_operations_populate()
         self.assertIn("no completed browser verify row with an inferred RSA "
                       "2048 size class", str(caught.exception))
+        # The browser is warmed before the observer, on its own server.
+        self.assertTrue(drive.call_args.kwargs["browser_first"])
+        self.assertEqual(drive.call_args.kwargs["warm_url"], server.url)
         kept = sorted(keep_root.iterdir())
         self.assertEqual(len(kept), 1)
         self.assertEqual((kept[0] / "inventory.json").read_bytes(),
                          report.read_bytes())
         self.assertEqual((kept[0] / "observer.err").read_bytes(),
                          err.read_bytes())
+
+    def _attach_after_rows_rig(self, rows, warm_served=1):
+        """Run the real FF-ATTACH-AFTER body over synthetic browser rows.
+
+        The three servers open in the cell's order: warm, plain, cc.
+        """
+        cell = self.work / "rows-cell"
+        cell.mkdir()
+        report = cell / "inventory.json"
+        report.write_text(json.dumps({
+            "modules": [{"id": "m0", "paths": ["/fake/libsoftokn3.so"]}],
+            "instances": [{"id": "i0", "module": "m0"}],
+            "object_observations": {"status": "populated",
+                                    "key_operations": rows},
+            "observation": {"semantic_capture": {"events_lost": 0}},
+        }), encoding="utf-8")
+        fake = cells.CellResult(
+            "FF-ATTACH-AFTER", report,
+            flow={"observer_exit": 0, "settle_waits": 1})
+        servers = []
+        for port, served in ((1, warm_served), (2, 1), (3, 1)):
+            server = SimpleNamespace(
+                url=f"https://127.0.0.1:{port}/", requests_served=served,
+                handshakes_ok=1, client_certs_presented=1)
+            entered = MagicMock()
+            entered.__enter__.return_value = server
+            servers.append(entered)
+        case = BrowserCells(
+            "test_ff_running_browser_system_key_operations_populate")
+        case.work = self.work
+        with patch.object(cells, "preflight", return_value=None), \
+                patch.object(cells, "missing_nss_seed_tools", return_value=[]), \
+                patch.object(softhsm, "generate_client_credential",
+                             return_value=SimpleNamespace(
+                                 cert_pem=Path("/fake/client.pem"))), \
+                patch.object(tls_server, "make_server_credential",
+                             return_value=(Path("/fake/key"),
+                                           Path("/fake/cert"))), \
+                patch.object(tls_server, "FlowServer", side_effect=servers), \
+                patch.object(cells, "observe_first_system",
+                             return_value=fake) as drive, \
+                patch.dict(os.environ,
+                           {cells.CELL_KEEP_ENV: str(self.work / "keep")}), \
+                redirect_stderr(io.StringIO()):
+            case.test_ff_running_browser_system_key_operations_populate()
+        return drive
+
+    @staticmethod
+    def _attach_after_row(category, family, size_class=None):
+        size = ({"status": "inferred", "completions": 1,
+                 "detail": {"kind": "rsa", "size_class": size_class}}
+                if size_class else
+                {"status": "unknown", "detail": None, "completions": 1})
+        return {"instance": "i0", "category": category, "completed": 1,
+                "inferred_family": {"status": "inferred", "value": family,
+                                    "completions": 1},
+                "inferred_size": size}
+
+    def test_ff_attach_after_passes_an_rsa_sign_and_a_sized_verify(self):
+        """Twin: the real cell passes an RSA client-cert sign plus an
+        RSA 2048 verify on the browser instance (the healthy shape)."""
+        drive = self._attach_after_rows_rig([
+            self._attach_after_row("sign", "rsa"),
+            self._attach_after_row("verify", "rsa", 2048)])
+        kwargs = drive.call_args.kwargs
+        # Warm, plain and client-cert visits each go to their own server.
+        self.assertEqual(
+            (kwargs["warm_url"], kwargs["plain_url"], kwargs["cc_url"]),
+            ("https://127.0.0.1:1/", "https://127.0.0.1:2/",
+             "https://127.0.0.1:3/"))
+        self.assertTrue(kwargs["browser_first"])
+        self.assertTrue(kwargs["key_sizes"])
+
+    def test_ff_attach_after_unwarmed_browser_fails(self):
+        """Twin: a warm server that saw no request fails the cell (the
+        warm-up precondition is asserted, never assumed)."""
+        with self.assertRaises(AssertionError) as caught:
+            self._attach_after_rows_rig([
+                self._attach_after_row("sign", "rsa"),
+                self._attach_after_row("verify", "rsa", 2048)], warm_served=0)
+        self.assertIn("the warm-up visit before the observer saw no request",
+                      str(caught.exception))
+
+    def test_ff_attach_after_hmac_signs_are_not_the_client_cert_sign(self):
+        """Twin: generic-secret (HMAC) sign rows never satisfy the
+        client-cert sign leg (the fenced-flow shape seen on fedora:
+        two HMAC sign rows, the RSA ops unattributed)."""
+        with self.assertRaises(AssertionError) as caught:
+            self._attach_after_rows_rig([
+                self._attach_after_row("sign", "generic_secret"),
+                self._attach_after_row("sign", "generic_secret"),
+                self._attach_after_row("verify", "rsa", 2048)])
+        self.assertIn("no completed RSA client-cert sign on the browser",
+                      str(caught.exception))
+
+    def _warm_rig(self, warm_visit):
+        """Drive observe_first_system's browser-first path with fakes.
+
+        Returns (events, result-or-exception): ``events`` records the
+        warm visit, the observer start and the measured visits in order.
+        """
+        events = []
+        page = SimpleNamespace()
+        context = SimpleNamespace(pages=[page], close=lambda: None)
+
+        class FakePopen:
+            returncode = 0
+
+            def __init__(self, argv, **_kwargs):
+                events.append(("observer", argv[2]))
+
+            def poll(self):
+                return None
+
+            def wait(self, timeout=None):
+                return 0
+
+        def visit(url):
+            def run(_page, _context):
+                if url == "https://warm.invalid/":
+                    return warm_visit(url, events)
+                events.append(("visit", url))
+                return {"flow": "visit", "http_status": 200}
+            return run
+
+        def cc_visit(url):
+            def run(_page, _context):
+                events.append(("cc", url))
+                return {"flow": "cc"}
+            return run
+
+        pw = MagicMock()
+        fake_api = SimpleNamespace(sync_playwright=lambda: pw)
+        workdir = self.work / "warm-cell"
+        # Both keys: the twin runs where Playwright is not installed.
+        with patch.dict(sys.modules, {"playwright": SimpleNamespace(),
+                                      "playwright.sync_api": fake_api}), \
+                patch.object(cells, "p11scope_bin", return_value=Path("/fake/p11scope")), \
+                patch.object(cells, "check_sudo", return_value=None), \
+                patch.object(cells, "launch_browser_context",
+                             return_value=(context, "firefox", None)), \
+                patch.object(cells, "main_browser_pid", return_value=4242), \
+                patch.object(cells, "wait_for_mapping", return_value=True), \
+                patch.object(cells, "_wait_for_seal", return_value=None), \
+                patch.object(cells, "_reown_report", return_value=None), \
+                patch.object(cells.subprocess, "Popen", FakePopen), \
+                patch.object(flows, "make_visit", side_effect=visit), \
+                patch.object(flows, "make_client_cert_visit", side_effect=cc_visit):
+            try:
+                outcome = cells.observe_first_system(
+                    "FF-ATTACH-AFTER", "firefox", workdir,
+                    plain_url="https://plain.invalid/",
+                    cc_url="https://cc.invalid/", nss_credential=None,
+                    browser_first=True, warm_url="https://warm.invalid/")
+            except cells.CellError as exc:
+                outcome = exc
+        return events, outcome
+
+    def test_attach_after_warms_the_browser_before_the_observer(self):
+        """Twin: the warm visit runs before the observer starts; the
+        measured visits run after it, and the warm result is recorded."""
+        def warm(url, events):
+            events.append(("warm", url))
+            return {"flow": "visit", "http_status": 200}
+        events, outcome = self._warm_rig(warm)
+        self.assertIsInstance(outcome, cells.CellResult)
+        self.assertEqual(events, [
+            ("warm", "https://warm.invalid/"),
+            ("observer", "/fake/p11scope"),
+            ("visit", "https://plain.invalid/"),
+            ("cc", "https://cc.invalid/")])
+        self.assertEqual(outcome.flow["warmup"],
+                         {"flow": "visit", "http_status": 200})
+
+    def test_attach_after_failed_warm_visit_is_a_cell_error(self):
+        """Twin: a failed warm visit is a cell error before any observer
+        starts, never a silent cold run; warm_url needs browser_first."""
+        def warm(url, events):
+            events.append(("warm", url))
+            raise RuntimeError("net::ERR_CONNECTION_RESET\nstack")
+        events, outcome = self._warm_rig(warm)
+        self.assertIsInstance(outcome, cells.CellError)
+        self.assertEqual(
+            str(outcome), "the warm-up visit before the observer failed: "
+            "RuntimeError: net::ERR_CONNECTION_RESET")
+        self.assertEqual(events, [("warm", "https://warm.invalid/")])
+        with self.assertRaises(cells.CellError) as caught:
+            cells.observe_first_system(
+                "X", "firefox", self.work / "x", plain_url="p", cc_url="c",
+                nss_credential=None, warm_url="https://warm.invalid/")
+        self.assertEqual(str(caught.exception), "warm_url needs browser_first")
 
     # -- Unprivileged counterexample twins (P2-2/P2-3; run everywhere) --
     #

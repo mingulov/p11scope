@@ -537,7 +537,8 @@ def observe_first_system(name: str, browser: str, workdir: Path, *,
                          duration_seconds: int = 90,
                          extra_prefs: dict | None = None,
                          browser_first: bool = False,
-                         key_sizes: bool = False) -> CellResult:
+                         key_sizes: bool = False,
+                         warm_url: str | None = None) -> CellResult:
     """``inventory --system --key-operations`` browser cell, no ``--module``.
 
     Observer-first (the default, v0.6.0 F1): the observer starts before
@@ -554,7 +555,16 @@ def observe_first_system(name: str, browser: str, workdir: Path, *,
     report. ``flow["settle_waits"]`` counts the observer's
     ``key tracking: waiting for stable scans`` lines. ``key_sizes`` adds
     ``--key-sizes`` (operation-length size classes on the key rows).
+    ``warm_url`` (``browser_first`` only) is visited before the observer
+    starts, so every browser process that does TLS has already used its
+    provider: the running browser is warmed, as on a desktop. A cold
+    browser's helper process using the provider for the first time
+    right after the seat starts a fault era that fences the seat's
+    first segment (``proof_refused_fallback``). A failed warm visit is
+    a cell error, never a silent cold run.
     """
+    if warm_url is not None and not browser_first:
+        raise CellError("warm_url needs browser_first")
     _trusted_dir(workdir)
     report = workdir / "inventory.json"
     observer_out = workdir / "observer.out"
@@ -607,6 +617,17 @@ def observe_first_system(name: str, browser: str, workdir: Path, *,
                         raise CellError(
                             f"{browser} pid {pid} never mapped libsoftokn3 in 20s")
                     facts["browser_pid"] = pid
+                    if warm_url is not None:
+                        warm_page = (context.pages[0] if context.pages
+                                     else context.new_page())
+                        try:
+                            facts["warmup"] = make_visit(warm_url)(
+                                warm_page, context)
+                        except Exception as exc:  # noqa: BLE001 - named below
+                            raise CellError(
+                                "the warm-up visit before the observer failed: "
+                                f"{type(exc).__name__}: {exc}".split("\n")[0]
+                            ) from exc
                     observer = start_observer()
                 _wait_for_seal(observer_err, observer, timeout_seconds=300.0)
                 page = context.pages[0] if context.pages else context.new_page()

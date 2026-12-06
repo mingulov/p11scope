@@ -449,6 +449,7 @@ pub struct LenientRawInclude {
     pub path: String,
     pub shape: LenientArgShape,
     pub line: u32,
+    pub column: u32,
     pub pos: MacroPos,
 }
 
@@ -549,7 +550,8 @@ impl LenientCollector<'_> {
     /// lands in `raw` for the shape gate; anything unrecognized is
     /// skipped (diff-backstopped).
     fn record_include(&mut self, node: &syn::Macro, pos: MacroPos) {
-        self.record_include_at(&macro_path(node), &node.tokens, macro_line(node), pos, true);
+        let (line, column) = macro_ident_span(node);
+        self.record_include_at(&macro_path(node), &node.tokens, line, column, pos, true);
         // Nested sites (round 10): token-walk every invocation's
         // tokens — an include hidden inside `assert!`/`vec!`/`format!`
         // reads at compile time exactly like a direct one.
@@ -569,6 +571,7 @@ impl LenientCollector<'_> {
         path: &str,
         tokens: &proc_macro2::TokenStream,
         line: u32,
+        column: u32,
         pos: MacroPos,
         map: bool,
     ) {
@@ -587,6 +590,7 @@ impl LenientCollector<'_> {
                 path: path.to_string(),
                 shape: LenientArgShape::Other,
                 line,
+                column,
                 pos,
             });
             return;
@@ -598,6 +602,7 @@ impl LenientCollector<'_> {
             path: path.to_string(),
             shape: shape.clone(),
             line,
+            column,
             pos,
         });
         if !map {
@@ -661,6 +666,7 @@ impl LenientCollector<'_> {
                     &name.to_string(),
                     &args.stream(),
                     name.span().start().line as u32,
+                    name.span().start().column as u32,
                     pos,
                     map,
                 );
@@ -729,11 +735,12 @@ impl LenientCollector<'_> {
             .segments
             .last()
             .map_or_else(|| "?".to_string(), |segment| segment.ident.to_string());
-        for line in attr_include_lines(tokens) {
+        for (line, column) in attr_include_lines(tokens) {
             self.out.raw.push(LenientRawInclude {
                 path: format!("attr:{name}"),
                 shape: LenientArgShape::Other,
                 line,
+                column,
                 pos: MacroPos::Attr,
             });
         }
@@ -962,10 +969,12 @@ impl<'ast> syn::visit::Visit<'ast> for LenientCollector<'_> {
                 .segments
                 .last()
                 .map_or_else(|| "?".to_string(), |segment| segment.ident.to_string());
+            let (line, column) = macro_ident_span(&expr.mac);
             self.out.raw.push(LenientRawInclude {
                 path: format!("attr:{name}"),
                 shape: LenientArgShape::Other,
-                line: macro_line(&expr.mac),
+                line,
+                column,
                 pos: MacroPos::Attr,
             });
             self.record_attr_marker(node, &expr.mac.tokens);
@@ -988,22 +997,30 @@ impl<'ast> syn::visit::Visit<'ast> for LenientCollector<'_> {
     }
 }
 
+/// Census site key: exact per-occurrence position (round 11 —
+/// per-line keys let a dropped same-line call hide).
+fn site_key(file: &str, line: u32, column: u32) -> (String, u32, u32) {
+    (file.to_string(), line, column)
+}
+
 /// Non-circular scanner census (round 10 B1 item 5): lex every
 /// walked file independently and require every include-family
 /// invocation-shaped token triple (`Ident` containing `include`,
 /// lone `!`, argument group) to be a recorded site at the same
-/// file and line. Independent of the collector traversal (fresh
-/// lex, own walk); the only shared input is the source bytes.
-/// Comments and string contents can never match (the lexer does not
-/// produce idents for them); `!=` never matches (joint bang).
+/// file, line, and column. Per occurrence, not per line (round 11):
+/// two invocations on one line are two keys. Independent of the
+/// collector traversal (fresh lex, own walk); the only shared input
+/// is the source bytes. Comments and string contents can never match
+/// (the lexer does not produce idents for them); `!=` never matches
+/// (joint bang).
 pub fn check_scanner_census(
     source_root: &Path,
     closure: &LenientClosure,
     crate_rel: &str,
 ) -> Result<(), String> {
-    let mut recorded: HashSet<(String, u32)> = HashSet::new();
+    let mut recorded: HashSet<(String, u32, u32)> = HashSet::new();
     for (rel, raw) in &closure.raw {
-        recorded.insert((rel.clone(), raw.line));
+        recorded.insert(site_key(rel, raw.line, raw.column));
     }
     let mut missing: Vec<String> = Vec::new();
     for (rel, prov) in &closure.files {
@@ -1016,9 +1033,9 @@ pub fn check_scanner_census(
         let tokens: proc_macro2::TokenStream = text
             .parse()
             .map_err(|error| format!("depcheck {crate_rel}: census cannot lex {rel}: {error}"))?;
-        for line in census_include_lines(&tokens) {
-            if !recorded.contains(&(rel.clone(), line)) {
-                missing.push(format!("{rel}:{line}"));
+        for (line, column) in census_include_lines(&tokens) {
+            if !recorded.contains(&site_key(rel, line, column)) {
+                missing.push(format!("{rel}:{line}:{column}"));
             }
         }
     }
@@ -1035,8 +1052,8 @@ pub fn check_scanner_census(
 }
 
 /// Lines of include-family invocation shapes in lexed `tokens`.
-fn census_include_lines(tokens: &proc_macro2::TokenStream) -> Vec<u32> {
-    fn walk(stream: &proc_macro2::TokenStream, out: &mut Vec<u32>) {
+fn census_include_lines(tokens: &proc_macro2::TokenStream) -> Vec<(u32, u32)> {
+    fn walk(stream: &proc_macro2::TokenStream, out: &mut Vec<(u32, u32)>) {
         let trees: Vec<proc_macro2::TokenTree> = stream.clone().into_iter().collect();
         for (index, tree) in trees.iter().enumerate() {
             if let proc_macro2::TokenTree::Group(group) = tree {
@@ -1052,7 +1069,10 @@ fn census_include_lines(tokens: &proc_macro2::TokenStream) -> Vec<u32> {
                 && bang.spacing() == proc_macro2::Spacing::Alone
                 && name.to_string().contains("include")
             {
-                out.push(name.span().start().line as u32);
+                out.push((
+                    name.span().start().line as u32,
+                    name.span().start().column as u32,
+                ));
             }
         }
     }
@@ -1061,10 +1081,10 @@ fn census_include_lines(tokens: &proc_macro2::TokenStream) -> Vec<u32> {
     out
 }
 
-/// Lines of include-family `ident!` invocations in `tokens`
-/// (recursing into groups; round-10 Devin 1).
-fn attr_include_lines(tokens: &proc_macro2::TokenStream) -> Vec<u32> {
-    fn walk(stream: &proc_macro2::TokenStream, out: &mut Vec<u32>) {
+/// (Line, column) of include-family `ident!` invocations in
+/// `tokens` (recursing into groups; round-10 Devin 1).
+fn attr_include_lines(tokens: &proc_macro2::TokenStream) -> Vec<(u32, u32)> {
+    fn walk(stream: &proc_macro2::TokenStream, out: &mut Vec<(u32, u32)>) {
         let trees: Vec<proc_macro2::TokenTree> = stream.clone().into_iter().collect();
         for (index, tree) in trees.iter().enumerate() {
             if let proc_macro2::TokenTree::Group(group) = tree {
@@ -1079,7 +1099,10 @@ fn attr_include_lines(tokens: &proc_macro2::TokenStream) -> Vec<u32> {
                 && bang.spacing() == proc_macro2::Spacing::Alone
                 && name.to_string().contains("include")
             {
-                out.push(name.span().start().line as u32);
+                out.push((
+                    name.span().start().line as u32,
+                    name.span().start().column as u32,
+                ));
             }
         }
     }
@@ -1091,6 +1114,19 @@ fn attr_include_lines(tokens: &proc_macro2::TokenStream) -> Vec<u32> {
 /// 1-based line of a macro invocation.
 fn macro_line(node: &syn::Macro) -> u32 {
     node.span().start().line as u32
+}
+
+/// (Line, column) of a macro invocation's final path ident (round
+/// 11: the census matches per occurrence, so multi-segment paths
+/// key by the invocation ident both sides can see identically).
+fn macro_ident_span(node: &syn::Macro) -> (u32, u32) {
+    let start = node
+        .path
+        .segments
+        .last()
+        .map(|segment| segment.ident.span().start())
+        .unwrap_or_else(|| node.span().start());
+    (start.line as u32, start.column as u32)
 }
 
 /// True when `tokens` (recursing into groups) contain a macro

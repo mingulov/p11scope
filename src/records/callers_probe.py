@@ -1036,14 +1036,21 @@ class ModuleGraph:
         return self.facts[path].get("uses", [])
 
     def bindings_of(self, path):
-        """{bound: [entries]} for a file's uses (globs aside)."""
+        """{bound: [entries]} for a file's uses (globs aside).
+
+        Each entry carries its use's lexical owner (`_modules`,
+        `_anon`): only top-level uses resolve file-wide.
+        """
         bindings = {}
         for use in self.uses_of(path):
             for entry in use.get("entries", []):
                 bound = entry.get("bound", "")
                 if not bound or entry.get("glob"):
                     continue
-                bindings.setdefault(bound, []).append(entry)
+                scoped = dict(entry)
+                scoped["_modules"] = use.get("modules", [])
+                scoped["_anon"] = use.get("anon")
+                bindings.setdefault(bound, []).append(scoped)
         return bindings
 
     def decl_candidates(self, path, name, crate, scope, kinds=None):
@@ -1103,8 +1110,28 @@ class ModuleGraph:
 # ---------------------------------------------------------------------------
 
 
-def find_module_imports(graph, module_file, ident):
-    """[(segments, is_pub, pos)] binding `ident` in a module file."""
+def is_top_scope(modules, anon):
+    """True for file-top scope (no inline modules, no block)."""
+    return not modules and anon is None
+
+
+def use_is_top_level(use):
+    """True when a `use` fact sits at its file's top module scope."""
+    return is_top_scope(use.get("modules", []), use.get("anon"))
+
+
+def entry_is_top_level(entry):
+    """True when a bound entry's `use` sits at file-top scope."""
+    return is_top_scope(entry.get("_modules", []), entry.get("_anon"))
+
+
+def find_module_imports(graph, module_file, ident, unscoped_hits):
+    """[(segments, is_pub, pos)] binding `ident` in a module file.
+
+    Private non-top-level imports are skipped (their scope is not
+    resolved) and recorded in `unscoped_hits` as (file, ident);
+    top-level and `pub` imports are module-namespace facts.
+    """
     starts = graph.starts[module_file]
     found = []
     for use in graph.uses_of(module_file):
@@ -1113,6 +1140,9 @@ def find_module_imports(graph, module_file, ident):
                 continue
             if entry.get("bound") != ident:
                 continue
+            if not use_is_top_level(use) and not use.get("is_pub", False):
+                unscoped_hits.add((module_file, ident))
+                continue
             pos = starts[use["line"] - 1]
             found.append(
                 (entry["segments"], use.get("is_pub", False), pos)
@@ -1120,13 +1150,15 @@ def find_module_imports(graph, module_file, ident):
     return found
 
 
-def resolve_use_path(graph, lib_crate, dep_edges, path, pos, segments, markers, seen=None):
+def resolve_use_path(graph, lib_crate, dep_edges, path, pos, segments, markers, seen=None,
+                     *, unscoped_hits):
     """Marker key (file, item) a use-path names, or None.
 
     Exact path resolution against the module graph with marker
     cross-checks; anything unresolvable returns None (never a
     guess). Shared files resolve under every mapping: agreement
-    or a typed refusal.
+    or a typed refusal. Skipped non-top-level bindings are
+    recorded in `unscoped_hits` (required keyword; pass a set).
     """
     if not segments or "*" in segments:
         return None
@@ -1147,13 +1179,15 @@ def resolve_use_path(graph, lib_crate, dep_edges, path, pos, segments, markers, 
     for crate, scope in mappings:
         cache_key = (path, crate, tuple(scope), tuple(segments), frozenset(seen))
         if cache_key in graph._resolve_cache:
-            hit = graph._resolve_cache[cache_key]
+            hit, cached_hits = graph._resolve_cache[cache_key]
+            unscoped_hits.update(cached_hits)
         else:
+            before = set(unscoped_hits)
             hit = resolve_under(
                 graph, lib_crate, dep_edges, path, pos, crate, scope,
-                segments, markers, seen,
+                segments, markers, seen, unscoped_hits,
             )
-            graph._resolve_cache[cache_key] = hit
+            graph._resolve_cache[cache_key] = (hit, frozenset(unscoped_hits - before))
         if hit is not None:
             results.add(hit)
     if not results:
@@ -1166,7 +1200,8 @@ def resolve_use_path(graph, lib_crate, dep_edges, path, pos, segments, markers, 
     return results.pop()
 
 
-def resolve_under(graph, lib_crate, dep_edges, path, pos, crate, scope, segments, markers, seen):
+def resolve_under(graph, lib_crate, dep_edges, path, pos, crate, scope, segments, markers, seen,
+                  unscoped_hits):
     """Single-mapping resolution; None when foreign/unresolvable."""
     first = segments[0]
     if first == "crate":
@@ -1186,11 +1221,13 @@ def resolve_under(graph, lib_crate, dep_edges, path, pos, crate, scope, segments
         crate_root, rest = lib_crate, segments[1:]
     elif len(segments) == 1:
         return resolve_bare_name(
-            graph, lib_crate, dep_edges, path, pos, crate, scope, first, markers, seen
+            graph, lib_crate, dep_edges, path, pos, crate, scope, first, markers, seen,
+            unscoped_hits,
         )
     else:
         return resolve_bare_first(
-            graph, lib_crate, dep_edges, path, pos, crate, scope, segments, markers, seen
+            graph, lib_crate, dep_edges, path, pos, crate, scope, segments, markers, seen,
+            unscoped_hits,
         )
     if not rest:
         return None
@@ -1200,11 +1237,17 @@ def resolve_under(graph, lib_crate, dep_edges, path, pos, crate, scope, segments
     return resolve_in_module(
         graph, lib_crate, dep_edges, module_file, rest[-1], markers, seen,
         crate, scope, crate_root, rest[:-1],
+        unscoped_hits,
     )
 
 
-def resolve_bare_name(graph, lib_crate, dep_edges, path, pos, crate, scope, name, markers, seen):
-    """Marker key for single-segment `use Name`, or None."""
+def resolve_bare_name(graph, lib_crate, dep_edges, path, pos, crate, scope, name, markers, seen,
+                      unscoped_hits):
+    """Marker key for single-segment `use Name`, or None.
+
+    Non-top-level bindings are skipped and recorded in
+    `unscoped_hits` instead of resolved.
+    """
     module_file = graph.resolve_module(crate, scope)
     if module_file is not None:
         decls = graph.decl_candidates(module_file, name, crate, scope)
@@ -1216,8 +1259,12 @@ def resolve_bare_name(graph, lib_crate, dep_edges, path, pos, crate, scope, name
     for entry in graph.bindings_of(path).get(name, []):
         if entry.get("leading_colon"):
             continue
+        if not entry_is_top_level(entry):
+            unscoped_hits.add((path, name))
+            continue
         hit = resolve_use_path(
-            graph, lib_crate, dep_edges, path, pos, entry["segments"], markers, seen
+            graph, lib_crate, dep_edges, path, pos, entry["segments"], markers, seen,
+            unscoped_hits=unscoped_hits,
         )
         if hit is not None:
             return hit
@@ -1269,7 +1316,8 @@ def resolve_module_file(graph, lib_crate, dep_edges, crate, scope, segments):
     return file, base_crate, base
 
 
-def resolve_bare_first(graph, lib_crate, dep_edges, path, pos, crate, scope, segments, markers, seen):
+def resolve_bare_first(graph, lib_crate, dep_edges, path, pos, crate, scope, segments, markers, seen,
+                       unscoped_hits):
     """Marker key for `use Name::rest`, or None.
 
     The first segment resolves in scope: a child module, a
@@ -1287,6 +1335,7 @@ def resolve_bare_first(graph, lib_crate, dep_edges, path, pos, crate, scope, seg
         hit = resolve_in_module(
             graph, lib_crate, dep_edges, target, rest[-1], markers, seen,
             crate, scope, crate, scope + [first] + rest[:-1],
+            unscoped_hits,
         )
         if hit is not None:
             return hit
@@ -1308,6 +1357,9 @@ def resolve_bare_first(graph, lib_crate, dep_edges, path, pos, crate, scope, seg
     for entry in bindings:
         if entry.get("leading_colon"):
             continue
+        if not entry_is_top_level(entry):
+            unscoped_hits.add((path, first))
+            continue
         bound = entry["segments"]
         located = resolve_module_file(
             graph, lib_crate, dep_edges, crate, scope, list(bound)
@@ -1320,12 +1372,14 @@ def resolve_bare_first(graph, lib_crate, dep_edges, path, pos, crate, scope, seg
                     graph, lib_crate, dep_edges, deeper, rest[-1],
                     markers, seen, crate, scope,
                     mod_crate, mod_segs + rest[:-1],
+                    unscoped_hits,
                 )
                 if hit is not None:
                     results.add(hit)
             continue
         hit = resolve_use_path(
-            graph, lib_crate, dep_edges, path, pos, bound, markers, seen
+            graph, lib_crate, dep_edges, path, pos, bound, markers, seen,
+            unscoped_hits=unscoped_hits,
         )
         if hit is not None:
             results.add(hit)
@@ -1358,7 +1412,8 @@ def descend_inline(graph, crate, prefix, segments):
 
 
 def resolve_in_module(graph, lib_crate, dep_edges, module_file, ident, markers, seen,
-                      use_crate, use_scope, target_crate, target_segments):
+                      use_crate, use_scope, target_crate, target_segments,
+                      unscoped_hits):
     """Marker key for `ident` in a module file, following imports.
 
     `pub use` hops always; private-import hops only when the
@@ -1366,7 +1421,8 @@ def resolve_in_module(graph, lib_crate, dep_edges, module_file, ident, markers, 
     child-visibility: descendants see ancestor privates through
     any path spelling, others get E0603). Followed paths resolve
     relative to their DEFINING module. Shared files: agreement
-    across mappings or a typed refusal.
+    across mappings or a typed refusal. Skipped private non-top
+    imports are recorded in `unscoped_hits`.
     """
     if (module_file, ident) in seen:
         return None
@@ -1379,7 +1435,7 @@ def resolve_in_module(graph, lib_crate, dep_edges, module_file, ident, markers, 
         if key in markers and markers[key] == decls[0]["line"]:
             return key
         return None
-    bindings = find_module_imports(graph, module_file, ident)
+    bindings = find_module_imports(graph, module_file, ident, unscoped_hits)
     if not bindings:
         return None
     mappings = graph.modules_of(module_file)
@@ -1403,6 +1459,7 @@ def resolve_in_module(graph, lib_crate, dep_edges, module_file, ident, markers, 
             hit = resolve_under(
                 graph, lib_crate, dep_edges, module_file, use_pos,
                 mod_crate, defining, target, markers, seen,
+                unscoped_hits,
             )
             if hit is not None:
                 results.add(hit)
@@ -1419,7 +1476,7 @@ def resolve_in_module(graph, lib_crate, dep_edges, module_file, ident, markers, 
 # ---------------------------------------------------------------------------
 
 
-def resolve_bare_at(graph, lib_crate, dep_edges, path, pos, ident, markers):
+def resolve_bare_at(graph, lib_crate, dep_edges, path, pos, ident, markers, unscoped_hits):
     """'marker', 'twin', or None for a bare ident at a position.
 
     General lexical name resolution (patterns, bare mentions,
@@ -1429,7 +1486,11 @@ def resolve_bare_at(graph, lib_crate, dep_edges, path, pos, ident, markers):
     through their target module's declarations. File-level
     over-approximation across cfg-alternatives (any-marker
     wins): sound for recall, with each row reviewed for
-    precision. Shared-file disagreement refuses.
+    precision. Shared-file disagreement refuses. Non-top-level
+    bindings are never followed (imports resolve by scope, which
+    is refused, never guessed): skipped same-named bindings are
+    recorded in `unscoped_hits` as (file, ident), as are
+    file-wide resolutions for mentions inside inline modules.
     """
     mappings = graph.modules_of(path, pos)
     verdicts = set()
@@ -1456,14 +1517,22 @@ def resolve_bare_at(graph, lib_crate, dep_edges, path, pos, ident, markers):
         )
     if verdicts:
         return verdicts.pop()
+    in_mod = bool(graph.inline_scope_at(path, line_of(graph.starts[path], pos)))
     explicit_twin = False
     for entry in graph.bindings_of(path).get(ident, []):
         if entry.get("leading_colon"):
             continue
+        if not entry_is_top_level(entry):
+            unscoped_hits.add((path, ident))
+            continue
         hit = resolve_use_path(
             graph, lib_crate, dep_edges, path, pos, entry["segments"], markers,
+            unscoped_hits=unscoped_hits,
         )
         if hit is not None and hit[1] == ident:
+            if in_mod:
+                unscoped_hits.add((path, ident))
+                continue
             return "marker"
         explicit_twin = True
     for use in graph.uses_of(path):
@@ -1483,7 +1552,13 @@ def resolve_bare_at(graph, lib_crate, dep_edges, path, pos, ident, markers):
                 )
                 if len(decls) != 1:
                     continue
+                if not use_is_top_level(use):
+                    unscoped_hits.add((path, ident))
+                    continue
                 if (target, ident) in markers and markers[(target, ident)] == decls[0]["line"]:
+                    if in_mod:
+                        unscoped_hits.add((path, ident))
+                        continue
                     return "marker"
                 explicit_twin = True
     if explicit_twin:
@@ -1711,10 +1786,16 @@ def scan_pattern_consts(files, graph, lib_crate, dep_edges, markers,
                 if (path, number) in skip:
                     continue
                 pos = starts[number - 1]
+                unscoped = set()
                 verdict = resolve_bare_at(
-                    graph, lib_crate, dep_edges, path, pos, word, markers
+                    graph, lib_crate, dep_edges, path, pos, word, markers,
+                    unscoped,
                 )
-                if verdict == "marker":
+                if unscoped:
+                    rows.append(
+                        (path, number, "R", item_of[word], "use-scope-unmodeled")
+                    )
+                elif verdict == "marker":
                     rows.append((path, number, "U", item_of[word]))
     return rows
 
@@ -1766,16 +1847,36 @@ def attribute_separate_crates(files, graph, lib_crate, dep_edges, mirrors,
                 segments = um_entry.get("segments", [])
                 if not segments or um_entry.get("glob") or um_entry.get("leading_colon"):
                     continue
+                number = use["line"]
+                if not use_is_top_level(use) and segments[-1] in item_of:
+                    if (path, number) not in skip:
+                        r_rows.append(
+                            (
+                                path, number, "R", item_of[segments[-1]],
+                                "use-scope-unmodeled",
+                            )
+                        )
+                    continue
+                unscoped = set()
                 key = resolve_use_path(
                     graph, lib_crate, dep_edges, path, starts[use["line"] - 1],
-                    segments, markers,
+                    segments, markers, unscoped_hits=unscoped,
                 )
+                if unscoped:
+                    item = key[1] if key is not None else item_of.get(segments[-1])
+                    if item is not None and (path, number) not in skip:
+                        r_rows.append(
+                            (
+                                path, number, "R", item,
+                                "use-scope-unmodeled",
+                            )
+                        )
+                    continue
                 if key is None:
                     continue
                 _, item = key
                 if "::" in item:
                     raise Refusal("probe-method-import", f"{path} {item}")
-                number = use["line"]
                 if (path, number) not in skip:
                     u_rows.append((path, number, "U", item))
         # Qualified paths: longest module prefix, then head-marker
@@ -1787,18 +1888,30 @@ def attribute_separate_crates(files, graph, lib_crate, dep_edges, mirrors,
             if (path, number) in skip:
                 continue
             pos = starts[number - 1]
+            unscoped = set()
             key = resolve_use_path(
                 graph, lib_crate, dep_edges, path, pos,
-                segments, markers,
+                segments, markers, unscoped_hits=unscoped,
             )
+            if unscoped:
+                item = key[1] if key is not None else item_of.get(segments[-1])
+                if item is not None:
+                    r_rows.append((path, number, "R", item, "use-scope-unmodeled"))
+                continue
             if key is not None:
                 u_rows.append((path, number, "U", key[1]))
                 continue
             head, rest = segments[0], segments[1:]
+            head_unscoped = set()
             head_hit = resolve_use_path(
                 graph, lib_crate, dep_edges, path, pos,
-                [head], markers,
+                [head], markers, unscoped_hits=head_unscoped,
             )
+            if head_unscoped:
+                item = head_hit[1] if head_hit is not None else item_of.get(head)
+                if item is not None:
+                    r_rows.append((path, number, "R", item, "use-scope-unmodeled"))
+                continue
             if head_hit is None:
                 continue
             u_rows.append((path, number, "U", head_hit[1]))
@@ -1814,11 +1927,16 @@ def attribute_separate_crates(files, graph, lib_crate, dep_edges, mirrors,
                 continue
             if (path, number) in skip:
                 continue
+            unscoped = set()
             verdict = resolve_bare_at(
                 graph, lib_crate, dep_edges, path, starts[number - 1],
-                ident, markers,
+                ident, markers, unscoped,
             )
-            if verdict == "marker":
+            if unscoped:
+                r_rows.append(
+                    (path, number, "R", ident, "use-scope-unmodeled")
+                )
+            elif verdict == "marker":
                 u_rows.append((path, number, "U", ident))
             elif verdict is None:
                 r_rows.append(
@@ -1989,13 +2107,16 @@ def macro_opaque_rows(graph, files, item_of, consts, lib_crate, dep_edges, marke
             # Definition bodies resolve at their (unknown)
             # expansion sites, never at the def; only argument
             # idents resolve lexically and can twin-drop.
-            if hit.get("context") != "def-body" and (
-                resolve_bare_at(
+            twin_drop = False
+            if hit.get("context") != "def-body":
+                unscoped = set()
+                verdict = resolve_bare_at(
                     graph, lib_crate, dep_edges, path,
                     graph.starts[path][number - 1], ident, markers,
+                    unscoped,
                 )
-                == "twin"
-            ):
+                twin_drop = not unscoped and verdict == "twin"
+            if twin_drop:
                 continue
             item = item_of[ident]
             if (path, number, item) in u_shadow:
@@ -2212,16 +2333,20 @@ def classify_impl_candidates(files, graph, mirrors, kinds, applied, splices):
 
 
 def rewrite_resolving_imports(files, graph, lib_crate, dep_edges, markers, probe_of,
-                              splices, skip_lines=()):
+                              splices, item_of, skip_lines=()):
     """Plan import rewrites resolving to mirrored items.
 
-    Returns [(file, line, item)] recorded for U rows and extends
-    the splice plan. Only exact marker matches are rewritten;
-    globs, foreign paths and twins are left untouched. Lines in
-    skip_lines (R-flagged regions) keep their text.
+    Returns ([(file, line, item)] recorded for U rows, [(file,
+    line, item)] refused with use-scope-unmodeled R rows) and
+    extends the splice plan. Only exact marker matches are
+    rewritten; globs, foreign paths and twins are left untouched.
+    Lines in skip_lines (R-flagged regions) keep their text.
+    Imports outside file-top scope are never rewritten (imports
+    resolve by scope, which is refused, never guessed).
     """
     skip = set(skip_lines)
     recorded = []
+    refused = []
     for path in files:
         if not graph.modules_of(path):
             continue
@@ -2233,10 +2358,20 @@ def rewrite_resolving_imports(files, graph, lib_crate, dep_edges, markers, probe
                     continue
                 if not any(ident in segments for ident in probe_of):
                     continue
+                if not use_is_top_level(use):
+                    if segments[-1] in item_of and (path, use["line"]) not in skip:
+                        refused.append((path, use["line"], item_of[segments[-1]]))
+                    continue
+                unscoped = set()
                 key = resolve_use_path(
                     graph, lib_crate, dep_edges, path, starts[use["line"] - 1],
-                    segments, markers,
+                    segments, markers, unscoped_hits=unscoped,
                 )
+                if unscoped:
+                    item = key[1] if key is not None else item_of.get(segments[-1])
+                    if item is not None and (path, use["line"]) not in skip:
+                        refused.append((path, use["line"], item))
+                    continue
                 if key is None:
                     continue
                 _decl_file, item = key
@@ -2254,7 +2389,7 @@ def rewrite_resolving_imports(files, graph, lib_crate, dep_edges, markers, probe
                     continue
                 splices.setdefault(path, []).append((offset, target, probe_of[item]))
                 recorded.append((path, number, item))
-    return recorded
+    return recorded, refused
 
 
 # ---------------------------------------------------------------------------
@@ -2446,7 +2581,7 @@ def span_text_lines(probe, file_name, start, end):
 # ---------------------------------------------------------------------------
 
 
-def attribute_errors(probe, errors, mirrors, markers, methods_only, tracked):
+def attribute_errors(probe, errors, mirrors, markers, methods_only, tracked, suppress_lines):
     """Partition errors into U rows, R rows, and ignored cascades.
 
     Returns (u_rows, r_rows). Refuses on rewritten-import
@@ -2454,7 +2589,9 @@ def attribute_errors(probe, errors, mirrors, markers, methods_only, tracked):
     drift, genuinely-foreign scope mismatches, and
     foreign/generated spans. E0599 receivers that are exactly a
     renamed scope's probe name (aliased or glob imports keep
-    resolving it) attribute to that scope.
+    resolving it) attribute to that scope. Errors at suppressed
+    (use-scope-refused) lines are tolerated: those sites already
+    carry R rows, so their breakage is expected, never proof.
     """
     bare_of = {}
     for _old_file, item in mirrors:
@@ -2531,6 +2668,16 @@ def attribute_errors(probe, errors, mirrors, markers, methods_only, tracked):
                 where = (
                     f"{spans[0][0]}:{spans[0][1]}" if spans else "no-span"
                 )
+                if spans and all(
+                    (
+                        normalize_span(probe, spans[0][0], tracked),
+                        spans[0][1],
+                        ident,
+                    )
+                    in suppress_lines
+                    for ident in mentioned
+                ):
+                    continue
                 raise Refusal(
                     "probe-unrewritten-import",
                     f"{sorted(mentioned)} {where} {message[:100]}",
@@ -2544,6 +2691,8 @@ def attribute_errors(probe, errors, mirrors, markers, methods_only, tracked):
                     for offset, line in enumerate(covered):
                         for ident in bare_of:
                             if re.search(r"\b" + re.escape(ident) + r"\b", line):
+                                if (rel, start + offset, ident) in suppress_lines:
+                                    continue
                                 r_rows.append(
                                     (
                                         rel, start + offset, "R", ident,
@@ -2564,6 +2713,8 @@ def attribute_errors(probe, errors, mirrors, markers, methods_only, tracked):
                             )
                         }
                     ):
+                        if (rel, start + offset, ident) in suppress_lines:
+                            continue
                         u_rows.append((rel, start + offset, "U", ident))
             continue
         # Any other code at a line mentioning a mirrored ident is an
@@ -2782,17 +2933,25 @@ def cmd_inventory(args):
             verdicts = classify_impl_candidates(
                 files, graph, mirrors, kinds, applied, splices
             )
-            imports = rewrite_resolving_imports(
+            imports, refused = rewrite_resolving_imports(
                 files, graph, lib_crate, dep_edges, markers,
-                probe_of, splices, skip_lines=skip_lines,
+                probe_of, splices, item_of, skip_lines=skip_lines,
             )
             apply_splices(probe_dry, splices)
             print(
                 f"probe: dry {len(applied)} renames, "
-                f"{len(verdicts)} impls, {len(imports)} imports",
+                f"{len(verdicts)} impls, {len(imports)} imports, "
+                f"{len(refused)} refused",
                 file=sys.stderr,
             )
-            validate_row_items(r_scan + pattern_rows + sep_u + sep_r, items)
+            validate_row_items(
+                r_scan + pattern_rows + sep_u + sep_r
+                + [
+                    (path, number, "R", item, "use-scope-unmodeled")
+                    for path, number, item in refused
+                ],
+                items,
+            )
             print("probe: dry run clean", file=sys.stderr)
             return 0
         rows = []
@@ -2804,20 +2963,32 @@ def cmd_inventory(args):
         verdicts_a = classify_impl_candidates(
             files, graph, mirrors, kinds_a, applied_a, splices_a
         )
-        imports_a = rewrite_resolving_imports(
+        imports_a, refused_a = rewrite_resolving_imports(
             files, graph, lib_crate, dep_edges, markers, probe_of,
-            splices_a, skip_lines=skip_lines,
+            splices_a, item_of, skip_lines=skip_lines,
         )
         apply_splices(probe_a, splices_a)
         print(
             f"probe: run A {len(applied_a)} renames, "
-            f"{len(verdicts_a)} impls, {len(imports_a)} imports",
+            f"{len(verdicts_a)} impls, {len(imports_a)} imports, "
+            f"{len(refused_a)} refused",
             file=sys.stderr,
         )
+        use_scope_rows = [
+            (path, number, "R", item, "use-scope-unmodeled")
+            for path, number, item in refused_a
+        ]
+        suppress = {
+            (path, number, item)
+            for path, number, _tag, item, _reason in use_scope_rows
+        }
+        for row in pattern_rows + sep_r:
+            if len(row) == 5 and row[4] == "use-scope-unmodeled":
+                suppress.add((row[0], row[1], row[3]))
         errors_a = collect_run(probe_a, cargo, configs)
         print(f"probe: run A {len(errors_a)} errors", file=sys.stderr)
         u_a, r_a = attribute_errors(
-            probe_a, errors_a, mirrors, markers, False, tracked
+            probe_a, errors_a, mirrors, markers, False, tracked, suppress
         )
         # Import sites are switch entries (they name the item).
         for path, number, item in imports_a:
@@ -2840,7 +3011,7 @@ def cmd_inventory(args):
         errors_b = collect_run(probe_b, cargo, configs)
         print(f"probe: run B {len(errors_b)} errors", file=sys.stderr)
         u_b, r_b = attribute_errors(
-            probe_b, errors_b, mirrors, markers, True, tracked
+            probe_b, errors_b, mirrors, markers, True, tracked, suppress
         )
         # Cross-checks. Direct run-A methods (intact-type
         # receivers; renamed-type receivers suppress) equal run-B
@@ -2907,7 +3078,9 @@ def cmd_inventory(args):
             if tag == "U"
         }
         u_shadow |= {
-            (path, number, item) for path, number, _tag, item in pattern_rows
+            (path, number, item)
+            for path, number, tag, item in pattern_rows
+            if tag == "U"
         }
         u_shadow |= {(path, number, item) for path, number, _tag, item in sep_u}
         macro_rows = macro_opaque_rows(
@@ -2922,6 +3095,7 @@ def cmd_inventory(args):
         rows.extend(pattern_rows)
         rows.extend(sep_u)
         rows.extend(sep_r)
+        rows.extend(use_scope_rows)
         rows.extend(macro_rows)
         validate_row_items(rows, items)
         assert_no_u_r_collisions(rows)
@@ -3073,12 +3247,15 @@ def cmd_apply(args):
             dep_edges = {
                 crate: {args.lib_crate} for crate, _, _ in roots
             }
-            records = rewrite_resolving_imports(
+            item_of = {item.rsplit("::", 1)[-1]: item for _, item in mirrors}
+            records, refused = rewrite_resolving_imports(
                 files, graph, args.lib_crate, dep_edges, markers, probe_of,
-                splices,
+                splices, item_of,
             )
             for path, line, item in sorted(records):
                 print(f"import {path}:{line} {item}")
+            for path, line, item in sorted(refused):
+                print(f"refused {path}:{line} {item}:use-scope-unmodeled")
         apply_splices(probe, splices)
     finally:
         if not args.keep_work:
@@ -3097,8 +3274,15 @@ def cmd_parse(args):
         for code, message, rendered, spans in payload["errors"]
     ]
     tracked = set(walk_rs_files(args.root))
+    suppress = set()
+    if args.suppress:
+        for token in args.suppress.split(","):
+            path, _, rest = token.partition(":")
+            number, _, item = rest.partition(":")
+            suppress.add((path, int(number), item))
     u_rows, r_rows = attribute_errors(
-        args.root, errors, mirrors, markers, payload.get("methods_only", False), tracked
+        args.root, errors, mirrors, markers, payload.get("methods_only", False), tracked,
+        suppress,
     )
     for row in sorted(set(u_rows)):
         print(f"{row[0]}:{row[1]}:{row[2]}:{row[3]}")
@@ -3144,7 +3328,7 @@ def cmd_scan(args):
 
 
 def cmd_patterns(args):
-    """Pattern-const U rows over a fixture tree."""
+    """Pattern-const rows over a fixture tree (U, plus R refusals)."""
     files, mirrors, markers, graph, dep_edges, _ = _fixture_graph(args)
     item_of = {item.rsplit("::", 1)[-1]: item for _, item in mirrors}
     consts = mirrored_const_idents(graph, mirrors, markers)
@@ -3154,7 +3338,11 @@ def cmd_patterns(args):
     )
     validate_row_items(rows, {item for _, item in mirrors})
     for row in sorted(set(rows)):
-        print(f"{row[0]}:{row[1]}:{row[2]}:{row[3]}")
+        if len(row) == 4:
+            print(f"{row[0]}:{row[1]}:{row[2]}:{row[3]}")
+    for row in sorted(set(rows)):
+        if len(row) == 5:
+            print(f"{row[0]}:{row[1]}:{row[2]}:{row[3]}:{row[4]}")
     return 0
 
 
@@ -3185,11 +3373,14 @@ def cmd_resolve(args):
             pos = entry["pos"]
         else:
             pos = graph.starts[path][entry["line"] - 1]
+        unscoped = set()
         hit = resolve_use_path(
             graph, args.lib_crate, dep_edges, path, pos,
-            entry["segments"], markers,
+            entry["segments"], markers, unscoped_hits=unscoped,
         )
-        if hit is None:
+        if unscoped:
+            print(f"{path} {'::'.join(entry['segments'])} -> REFUSED")
+        elif hit is None:
             print(f"{path} {'::'.join(entry['segments'])} -> None")
         else:
             print(f"{path} {'::'.join(entry['segments'])} -> {hit[0]} {hit[1]}")

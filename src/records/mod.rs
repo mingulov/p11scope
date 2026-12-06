@@ -865,7 +865,7 @@ mod tests {
                 ),
                 (
                     "src/scoped.rs",
-                    "mod m {\n    use crate::owner::*;\n    pub fn f(x: u32) -> u32 {\n        match x {\n            LIMIT => 1,\n            _ => 0,\n        }\n    }\n}\n",
+                    "mod m {\n    use crate::owner::*;\n    pub fn f(x: u32) -> u32 {\n        match x {\n            LIMIT => 1,\n            _ => 0,\n        }\n    }\n}\npub fn g(x: u32) -> u32 {\n    match x {\n        LIMIT => 1,\n        _ => 0,\n    }\n}\n",
                 ),
             ],
             "[[mirrors]]\nold_file = \"src/owner.rs\"\nitem = \"LIMIT\"\nlive = true\n",
@@ -880,7 +880,7 @@ mod tests {
         let got = String::from_utf8(output.stdout).expect("probe output is UTF-8");
         assert_eq!(
             got,
-            "src/user.rs:4:U:LIMIT\nsrc/scoped.rs:5:R:LIMIT:use-scope-unmodeled\n",
+            "src/user.rs:4:U:LIMIT\nsrc/scoped.rs:5:R:LIMIT:use-scope-unmodeled\nsrc/scoped.rs:12:R:LIMIT:use-scope-unmodeled\n",
             "fixture dir: {}",
             dir.display()
         );
@@ -956,7 +956,8 @@ mod tests {
             &queries,
             r##"[
   {"file": "src/a.rs", "line": 2, "segments": ["LIMIT"]},
-  {"file": "src/b.rs", "line": 1, "segments": ["LIMIT"]}
+  {"file": "src/b.rs", "line": 1, "segments": ["LIMIT"]},
+  {"file": "src/a.rs", "line": 1, "segments": ["m", "LIMIT"]}
 ]"##,
         )
         .expect("write queries");
@@ -969,7 +970,7 @@ mod tests {
         let got = String::from_utf8(output.stdout).expect("probe output is UTF-8");
         assert_eq!(
             got,
-            "src/a.rs LIMIT -> REFUSED\nsrc/b.rs LIMIT -> src/owner.rs LIMIT\n",
+            "src/a.rs LIMIT -> REFUSED\nsrc/b.rs LIMIT -> src/owner.rs LIMIT\nsrc/a.rs m::LIMIT -> REFUSED\n",
             "fixture dir: {}",
             dir.display()
         );
@@ -1991,11 +1992,11 @@ live = true
         import src/user.rs:3 Reason\n\
         import src/user.rs:4 helper\n\
         import src/user2.rs:1 Reason\n\
-        import src/user2.rs:10 Reason\n\
         import tests/support/helper.rs:1 LIMIT\n\
         import tests/t1.rs:1 Handle\n\
         import tests/t1.rs:1 helper\n\
-        import tests/t1.rs:14 LIMIT\n";
+        import tests/t1.rs:14 LIMIT\n\
+        refused src/user2.rs:10 Reason:use-scope-unmodeled\n";
 
     const PROBE_PARSE_EXPECTED: &str = "src/inner/deep.rs:4:U:helper\n\
         src/user.rs:7:U:Handle\n\
@@ -2044,7 +2045,7 @@ live = true
         tests/t2.rs:9:R:LIMIT:cross-crate-bare-unresolved\n\
         tests/t2.rs:12:R:helper:cross-crate-bare-unresolved\n";
 
-    const PROBE_RESOLVE_EXPECTED: &str = "src/user2.rs super::Reason -> src/owner.rs Reason\n\
+    const PROBE_RESOLVE_EXPECTED: &str = "src/user2.rs super::Reason -> REFUSED\n\
         src/user.rs crate::owner::Handle -> src/owner.rs Handle\n\
         src/user.rs Reason::Timeout -> src/owner.rs Reason\n\
         src/user.rs crate::owner::Nope -> None\n\

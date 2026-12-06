@@ -577,7 +577,7 @@ def write_probe_tar(path, members):
 
 def run_with_fake_root(fake_run, preexisting=(), listed=None,
                        metadata=None, events_text=None,
-                       simulate_list_extract=True):
+                       simulate_list_extract=True, tools_ok=True):
     if listed is None:
         listed = nextest_list_suites({
             "p11scope": nextest_suite("p11scope", "lib", [("a::one", False)]),
@@ -591,6 +591,12 @@ def run_with_fake_root(fake_run, preexisting=(), listed=None,
     real_partition_module = glb["partition_module"]
 
     def fake_capture(command, **kwargs):
+        if not command or command[0] != "cargo":
+            kwargs = {key: (real_subprocess.PIPE
+                            if key in ("stdout", "stderr", "stdin")
+                            and isinstance(value, mock.Mock) else value)
+                      for key, value in kwargs.items()}
+            return real_subprocess.run(command, **kwargs)
         if simulate_list_extract and "list" in command \
                 and "--extract-to" in command:
             staged = Path(command[command.index("--extract-to") + 1])
@@ -614,9 +620,23 @@ def run_with_fake_root(fake_run, preexisting=(), listed=None,
                 path = root / rel
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_text("x")
+            bindir = Path(temporary) / "bin"
+            bindir.mkdir()
+            rustup = bindir / "rustup"
+            rustup.write_text("#!/bin/sh\nexit %d\n" % (0 if tools_ok else 1))
+            rustup.chmod(0o755)
+            home = Path(temporary) / "home" / ".cargo" / "bin"
+            home.mkdir(parents=True)
+            if tools_ok:
+                linker = home / "bpf-linker"
+                linker.write_bytes(b"x")
+                linker.chmod(0o755)
             glb["ROOT"] = root
             events = str(Path(temporary) / "events.jsonl")
-            status = NEXT["run_shard"]("archive.tar.zst", "1/1", events)
+            patched = {"PATH": f"{bindir}{os.pathsep}{os.environ['PATH']}",
+                       "CARGO_HOME": str(Path(temporary) / "home" / ".cargo")}
+            with mock.patch.dict(os.environ, patched):
+                status = NEXT["run_shard"]("archive.tar.zst", "1/1", events)
             return status, root
     finally:
         glb["subprocess"] = real_subprocess
@@ -848,6 +868,47 @@ class RunShardLayoutTests(unittest.TestCase):
         with self.assertRaises(NEXT["NextestPartitionError"]) as raised:
             run_with_fake_root(fake_run, simulate_list_extract=False)
         self.assertIn("lacks prepared sources", str(raised.exception))
+
+    def test_nightly_constant_matches_provisioners(self):
+        toolchain = NEXT["NIGHTLY_TOOLCHAIN"]
+        release = (ROOT / "scripts" / "build-release.sh").read_text(encoding="utf-8")
+        self.assertIn(f"--toolchain {toolchain} cargo", release)
+        workflow = (ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+        self.assertIn(f"rustup toolchain install {toolchain}", workflow)
+
+    def test_slice_tools(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            bindir = Path(temporary) / "bin"
+            bindir.mkdir()
+            home = Path(temporary) / "home" / ".cargo"
+            (home / "bin").mkdir(parents=True)
+            patched = {"PATH": f"{bindir}{os.pathsep}{os.environ['PATH']}",
+                       "CARGO_HOME": str(home)}
+            rustup = bindir / "rustup"
+            rustup.write_text("#!/bin/sh\nexit 1\n")
+            rustup.chmod(0o755)
+            with mock.patch.dict(os.environ, patched):
+                with self.assertRaises(NEXT["NextestPartitionError"]) as raised:
+                    NEXT["assert_slice_tools"]()
+                self.assertIn("toolchain installed", str(raised.exception))
+            rustup.write_text("#!/bin/sh\nexit 0\n")
+            with mock.patch.dict(os.environ, patched):
+                with self.assertRaises(NEXT["NextestPartitionError"]) as raised:
+                    NEXT["assert_slice_tools"]()
+                self.assertIn("bpf-linker", str(raised.exception))
+            linker = home / "bin" / "bpf-linker"
+            linker.write_bytes(b"x")
+            linker.chmod(0o755)
+            with mock.patch.dict(os.environ, patched):
+                self.assertIsNone(NEXT["assert_slice_tools"]())
+
+    def test_run_refuses_without_slice_tools(self):
+        def fake_run(command, kwargs, listed, events_text):
+            raise AssertionError("must refuse before listing")
+
+        with self.assertRaises(NEXT["NextestPartitionError"]) as raised:
+            run_with_fake_root(fake_run, tools_ok=False)
+        self.assertIn("toolchain installed", str(raised.exception))
 
 
 class CliTests(unittest.TestCase):

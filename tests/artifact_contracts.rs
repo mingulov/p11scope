@@ -10695,7 +10695,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         shape_is_table: false,
         index: 2,
         parts: &[
-            "- Under heavy CPU load, a browser capture can report the gap cause `discovery_truncated` and read PARTIAL; the gap is named and counts stay exact. See [KI-49](docs/known-limitations.md#ki-49). Planned fix: 0.8.x.",
+            "- Under CPU load, every Chromium signing run reports the gap cause `discovery_truncated` and reads PARTIAL (10/10 and 5/5 in the two measured rounds); Firefox runs without `--module` report it in about 1 run in 8. The gap is named and counts stay exact; the cause is a brief overflow of the loader-tracking slots. See [KI-49](docs/known-limitations.md#ki-49). Planned fix: 0.8.x.",
         ],
         evidence: "0.7.3 KI-49 pointer",
     },
@@ -10832,7 +10832,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         shape_is_table: false,
         index: 1,
         parts: &[
-            "### KI-49: A browser capture under heavy CPU load can report `discovery_truncated` and read PARTIAL",
+            "### KI-49: Under CPU load, Chromium signing runs report `discovery_truncated` and read PARTIAL; some Firefox runs do too",
         ],
         evidence: "KI-49 discovery truncated under load",
     },
@@ -10847,7 +10847,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         shape_is_table: false,
         index: 2,
         parts: &[
-            "Rarely, under heavy CPU load, a browser capture — seen with Firefox without `--module` — reports the gap cause `discovery_truncated` and reads PARTIAL: about 1 run in 30 under `stress-ng --cpu 2` on a 5-vCPU VM, never seen idle.",
+            "Under CPU load, every Chromium client-certificate signing run reports the gap cause `discovery_truncated` and reads PARTIAL (10/10 and 5/5 in the two measured rounds under `stress-ng --cpu 2`); Firefox runs without `--module` report it in about 1 run in 8 under stress. It was not seen idle.",
         ],
         evidence: "KI-49 discovery truncated under load",
     },
@@ -10862,7 +10862,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         shape_is_table: false,
         index: 3,
         parts: &[
-            "The gap is named in the report and counts stay exact. What is unknown is what the truncated discovery missed, if anything, and what triggers the truncation; the cause is still under investigation.",
+            "When many short-lived processes start at once on a busy machine, the observer can briefly run out of its loader-tracking slots. It counts the overflow and marks the run partial instead of guessing. In the observed cases no calls were lost or miscounted, and tracking resumes as processes exit.",
         ],
         evidence: "KI-49 discovery truncated under load",
     },

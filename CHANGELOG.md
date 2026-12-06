@@ -54,10 +54,12 @@ versioned separately and are opaque, exact dispatch keys.
   the ordinary lane started), also when it unloads again before the
   run ends; one loaded and unloaded between two scans is not seen. See
   [KI-48](docs/known-limitations.md#ki-48). Planned fix: 0.8.0.
-- Under heavy CPU load, a browser capture can report the gap cause
-  `discovery_truncated` and read PARTIAL; the gap is named and counts
-  stay exact. See [KI-49](docs/known-limitations.md#ki-49). Planned
-  fix: 0.8.x.
+- Under CPU load, every Chromium signing run reports the gap cause
+  `discovery_truncated` and reads PARTIAL (10/10 and 5/5 in the two
+  measured rounds); Firefox runs without `--module` report it in
+  about 1 run in 8. The gap is named and counts stay exact; the
+  cause is a brief overflow of the loader-tracking slots. See
+  [KI-49](docs/known-limitations.md#ki-49). Planned fix: 0.8.x.
 - The [v0.7.2 limits](docs/known-limitations.md#known-limitations-in-072)
   not fixed above still apply.
 

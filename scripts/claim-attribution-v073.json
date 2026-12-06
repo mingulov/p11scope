@@ -184,7 +184,7 @@
    "id": "KI-49",
    "unit": "KI-49",
    "site": "docs/known-limitations.md:71",
-   "claim": "a browser capture under heavy CPU load can report discovery_truncated and read PARTIAL; the gap is named, counts stay exact, cause unknown",
+   "claim": "Chromium signing runs under CPU load report discovery_truncated and read PARTIAL; gap named, counts exact, loader-slot overflow cause",
    "commits": [],
    "limits": [
     {
@@ -192,7 +192,7 @@
      "v071": "present"
     }
    ],
-   "measurement": "about 1 run in 30 under stress-ng --cpu 2 on a 5-vCPU VM; never seen idle",
+   "measurement": "every Chromium signing run under stress-ng --cpu 2 in the two measured rounds (10/10, 5/5); about 1 in 8 Firefox runs; not seen idle",
    "guard": "kl-ki49#u01"
   },
   {
@@ -290,7 +290,7 @@
   {
    "id": "N73-upgrade-dropin",
    "unit": "notes:upgrade:0",
-   "site": "docs/releases/v0.7.3.md:45",
+   "site": "docs/releases/v0.7.3.md:46",
    "claim": "drop-in, no schema change",
    "commits": [],
    "limits": [
@@ -305,7 +305,7 @@
   {
    "id": "N73-upgrade-docker",
    "unit": "notes:upgrade:1",
-   "site": "docs/releases/v0.7.3.md:49",
+   "site": "docs/releases/v0.7.3.md:50",
    "claim": "docker needs no /boot mount; no --module for the running Firefox",
    "commits": [
     {
@@ -328,7 +328,7 @@
   {
    "id": "N73-upgrade-stderr",
    "unit": "notes:upgrade:2",
-   "site": "docs/releases/v0.7.3.md:52",
+   "site": "docs/releases/v0.7.3.md:53",
    "claim": "new stderr lines while tracking seats and when a start is refused",
    "commits": [
     {
@@ -351,7 +351,7 @@
   {
    "id": "N73-upgrade-suffix",
    "unit": "notes:upgrade:3",
-   "site": "docs/releases/v0.7.3.md:55",
+   "site": "docs/releases/v0.7.3.md:56",
    "claim": "gap and event reasons may carry a :<site> suffix; compare before the first colon",
    "commits": [
     {

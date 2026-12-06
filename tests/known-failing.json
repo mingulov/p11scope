@@ -239,7 +239,7 @@
       "issues": [
         "KI-46"
       ],
-      "target": "0.7.3",
+      "target": "0.8.0",
       "runner": "cell:scripts/ci/run-witness-cli.sh",
       "signature": {
         "branch": "witness_keep_proof_withheld",
@@ -267,7 +267,7 @@
       "issues": [
         "KI-47"
       ],
-      "target": "0.7.3",
+      "target": "0.8.0",
       "runner": "cell:scripts/qualify-public-cli.sh",
       "signature": {
         "cell": "counter-counts-system",
@@ -291,7 +291,7 @@
       "issues": [
         "KI-47"
       ],
-      "target": "0.7.3",
+      "target": "0.8.0",
       "runner": "cell:scripts/qualify-public-cli.sh",
       "signature": {
         "cell": "counter-timestamps-system",
@@ -315,7 +315,7 @@
       "issues": [
         "KI-47"
       ],
-      "target": "0.7.3",
+      "target": "0.8.0",
       "runner": "cell:scripts/qualify-public-cli.sh",
       "signature": {
         "cell": "counter-latency-system",
@@ -339,7 +339,7 @@
       "issues": [
         "KI-47"
       ],
-      "target": "0.7.3",
+      "target": "0.8.0",
       "runner": "cell:scripts/qualify-public-cli.sh",
       "signature": {
         "cell": "select-endpoint-system",

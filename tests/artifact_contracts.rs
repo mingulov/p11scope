@@ -1439,8 +1439,7 @@ fn policy_check_rejects_marker_outside_validator() {
     let freeze = split_sources::item_inner_at(dir.path(), "src/fx.rs", "fn freeze_published_maps");
     let defers =
         split_sources::item_inner_at(dir.path(), "src/fx.rs", "fn defers_freeze_until_loaded");
-    let read_meta =
-        split_sources::item_inner_at(dir.path(), "src/fx.rs", "fn read_map_metadata");
+    let read_meta = split_sources::item_inner_at(dir.path(), "src/fx.rs", "fn read_map_metadata");
     let compare_meta =
         split_sources::item_inner_at(dir.path(), "src/fx.rs", "fn compare_map_metadata");
     let policy_maps =
@@ -1745,16 +1744,10 @@ fn trace_emit_check_rejects_emit_outside_emit() {
     let trace_idx = split_sources::item_index_at(dir.path(), "src/fx.rs", "fn capture_trace");
     let emit = split_sources::item_inner_at(dir.path(), "src/fx.rs", "fn emit_trace_terminal");
     let emit_idx = split_sources::item_index_at(dir.path(), "src/fx.rs", "fn emit_trace_terminal");
-    let accounted = split_sources::item_inner_at(
-        dir.path(),
-        "src/fx.rs",
-        "fn emit_trace_terminal_accounted",
-    );
-    let accounted_idx = split_sources::item_index_at(
-        dir.path(),
-        "src/fx.rs",
-        "fn emit_trace_terminal_accounted",
-    );
+    let accounted =
+        split_sources::item_inner_at(dir.path(), "src/fx.rs", "fn emit_trace_terminal_accounted");
+    let accounted_idx =
+        split_sources::item_index_at(dir.path(), "src/fx.rs", "fn emit_trace_terminal_accounted");
     assert!(check_trace_emit_order(trace_idx, &emit, emit_idx, &accounted, accounted_idx).is_err());
 }
 
@@ -32720,10 +32713,8 @@ fn both_capture_loops_wire_behavioral_helpers_and_terminal_publication() {
     let trace_idx = split_sources::item_index("src/run.rs", "fn capture_trace");
     let emit = split_sources::item_inner("src/run.rs", "fn emit_trace_terminal");
     let emit_idx = split_sources::item_index("src/run.rs", "fn emit_trace_terminal");
-    let accounted =
-        split_sources::item_inner("src/run.rs", "fn emit_trace_terminal_accounted");
-    let accounted_idx =
-        split_sources::item_index("src/run.rs", "fn emit_trace_terminal_accounted");
+    let accounted = split_sources::item_inner("src/run.rs", "fn emit_trace_terminal_accounted");
+    let accounted_idx = split_sources::item_index("src/run.rs", "fn emit_trace_terminal_accounted");
     check_trace_emit_order(trace_idx, emit, emit_idx, accounted, accounted_idx).unwrap();
 }
 

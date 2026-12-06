@@ -93,10 +93,7 @@ fn item_content_start(
         from = from.max(attr_upto);
     }
     let bytes = text.as_bytes();
-    while from < inner_from
-        && from < bytes.len()
-        && bytes[from].is_ascii_whitespace()
-    {
+    while from < inner_from && from < bytes.len() && bytes[from].is_ascii_whitespace() {
         from += 1;
     }
     from.min(inner_from)

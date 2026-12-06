@@ -294,10 +294,8 @@ class SwapSetEndToEndTests(unittest.TestCase):
             "from pathlib import Path\n"
             'ROOT = Path(".")\n'
             'A_RS = ROOT / "src" / "a.rs"\n'
-            "def helper(path):\n"
-            "    return splitsources.read(str(Path(path).relative_to(ROOT)))\n"
             "def use_a():\n"
-            "    return helper(A_RS)\n"
+            '    return splitsources.read("src/a.rs")\n'
             "def use_b():\n"
             '    text = splitsources.read("src/b.rs")\n'
             "    return text\n"
@@ -1326,6 +1324,93 @@ class SwapSetEndToEndTests(unittest.TestCase):
         root = self._make_repo({"tests/o.rs": base}, {"tests/o.rs": head}, rows)
         code, out = self._check(root)
         self.assertEqual(code, 0, out)
+
+    def test_python_param_read_refuses(self):
+        # Round-4: a read of a parameter refuses (callers are
+        # unknowable), even with no trigger in scope.
+        base = 'def f(p):\n    return p.read_text()\n'
+        head = (
+            'def f(p):\n'
+            '    return p.read_text()\n'
+            'u = splitsources.read("src/a.rs")\n'
+        )
+        rows = [["scripts/o.py", "1", "rs_literal", "src/a.rs", "swap", "r"]]
+        root = self._make_repo({"scripts/o.py": base}, {"scripts/o.py": head}, rows)
+        code, out = self._check(root)
+        self.assertNotEqual(code, 0)
+        self.assertIn("refusal (variable-read)", out)
+
+    def test_python_param_default_read_refuses(self):
+        # Round-4: a literal default does not save a parameter read
+        # (callers override it).
+        base = 'def f(p):\n    return p.read_text()\n'
+        head = (
+            'def f(p="docs/x.md"):\n'
+            '    return p.read_text()\n'
+            'u = splitsources.read("src/a.rs")\n'
+        )
+        rows = [["scripts/o.py", "1", "rs_literal", "src/a.rs", "swap", "r"]]
+        root = self._make_repo({"scripts/o.py": base}, {"scripts/o.py": head}, rows)
+        code, out = self._check(root)
+        self.assertNotEqual(code, 0)
+        self.assertIn("refusal (variable-read)", out)
+
+    def test_rust_param_read_refuses(self):
+        # Round-4: a read of a Rust parameter refuses.
+        base = 'fn a() { let t = read("src/a.rs"); }\n'
+        head = (
+            'fn f(p: &std::path::Path) { let t = read(p); }\n'
+            'fn a() { let x = split_sources::read("src/a.rs"); }\n'
+        )
+        rows = [["tests/o.rs", "1", "rs_literal", "src/a.rs", "swap", "r"]]
+        root = self._make_repo({"tests/o.rs": base}, {"tests/o.rs": head}, rows)
+        code, out = self._check(root)
+        self.assertNotEqual(code, 0)
+        self.assertIn("refusal (variable-read)", out)
+
+    def test_rust_closure_param_read_refuses(self):
+        # Round-4: a read of a closure parameter refuses.
+        base = 'fn a() { let t = read("src/a.rs"); }\n'
+        head = (
+            'fn a() { let x = split_sources::read("src/a.rs"); }\n'
+            'fn f(list: &[&str]) { list.iter().map(|p| read(p)); }\n'
+        )
+        rows = [["tests/o.rs", "1", "rs_literal", "src/a.rs", "swap", "r"]]
+        root = self._make_repo({"tests/o.rs": base}, {"tests/o.rs": head}, rows)
+        code, out = self._check(root)
+        self.assertNotEqual(code, 0)
+        self.assertIn("refusal (variable-read)", out)
+
+    def test_bare_assign_read_refuses(self):
+        # Round-4: a bare literal assigned then read via variable
+        # refuses (the literal triggers, the read is unproven).
+        base = 'p = "x"\nt = p.read_text()\n'
+        head = (
+            'p = "src/a.rs"\n'
+            't = p.read_text()\n'
+            'u = splitsources.read("src/a.rs")\n'
+        )
+        rows = [["scripts/o.py", "1", "rs_literal", "src/a.rs", "swap", "r"]]
+        root = self._make_repo({"scripts/o.py": base}, {"scripts/o.py": head}, rows)
+        code, out = self._check(root)
+        self.assertNotEqual(code, 0)
+        self.assertIn("refusal (variable-read)", out)
+
+    def test_rust_bare_assign_read_refuses(self):
+        # Round-4: the Rust bare-assign twin refuses.
+        base = 'fn a() { let t = read("src/a.rs"); }\n'
+        head = (
+            'fn a() {\n'
+            '    let p = "src/a.rs";\n'
+            '    let t = read(p);\n'
+            '    let u = split_sources::read("src/a.rs");\n'
+            '}\n'
+        )
+        rows = [["tests/o.rs", "1", "rs_literal", "src/a.rs", "swap", "r"]]
+        root = self._make_repo({"tests/o.rs": base}, {"tests/o.rs": head}, rows)
+        code, out = self._check(root)
+        self.assertNotEqual(code, 0)
+        self.assertIn("refusal (variable-read)", out)
 
     def test_chain_target_classifies_shapes(self):
         import ast as py_ast

@@ -134,10 +134,7 @@ fn mod_trap_guard_detects_planted_traps() {
     );
     assert_eq!(
         mod_trap_violations(&[loader.clone(), trapped.clone(), stem.clone()]),
-        vec![
-            "src/loaded.rs:1: plain `mod part;` in #[path]-loaded file (use #[path])"
-                .to_string()
-        ]
+        vec!["src/loaded.rs:1: plain `mod part;` in #[path]-loaded file (use #[path])".to_string()]
     );
     // An explicit #[path] declaration is the fix, not a trap.
     let pathed = (
@@ -154,8 +151,7 @@ fn mod_trap_guard_detects_planted_traps() {
     assert_eq!(
         mod_trap_violations(&[loader.clone(), unshadowed, stem]),
         vec![
-            "src/loaded.rs:1: plain `mod other;` in #[path]-loaded file (use #[path])"
-                .to_string()
+            "src/loaded.rs:1: plain `mod other;` in #[path]-loaded file (use #[path])".to_string()
         ]
     );
     // Attributes other than #[path] do not fix the shape either.
@@ -165,10 +161,7 @@ fn mod_trap_guard_detects_planted_traps() {
     );
     assert_eq!(
         mod_trap_violations(&[loader, gated]),
-        vec![
-            "src/loaded.rs:2: plain `mod part;` in #[path]-loaded file (use #[path])"
-                .to_string()
-        ]
+        vec!["src/loaded.rs:2: plain `mod part;` in #[path]-loaded file (use #[path])".to_string()]
     );
     // `mod.rs` children always resolve beside the file.
     let root_loader = (

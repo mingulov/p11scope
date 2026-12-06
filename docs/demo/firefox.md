@@ -111,6 +111,60 @@ only which cryptographic functions ran, how often and how long they
 took. Calls from before the `capturing:` line are not counted, and a
 site you already had open may reuse its connection and stay quiet.
 
-Prefer a system package? Install v0.7.1 as on the [front
+Prefer a system package? Install v0.7.3 as on the [front
 page](README.md), then run `sudo p11scope profile --pid "$FFPID"
 --duration 60s` instead of the `docker run` line.
+
+## Key operations: which keys, how big
+
+The view above counts calls. To see the keys behind them — which
+signatures were checked with which key sizes, and which key-exchange
+keys Firefox created — run a system capture with key tracking:
+
+```sh
+docker run --rm --pid=host --cap-drop ALL --cap-add BPF --cap-add PERFMON --cap-add CHECKPOINT_RESTORE --cap-add SYS_PTRACE --cap-add DAC_READ_SEARCH -v /sys/fs/cgroup:/sys/fs/cgroup:ro --security-opt apparmor=unconfined ghcr.io/mingulov/p11scope:latest inventory --system --key-operations --key-sizes --duration 3m -v
+```
+
+No `--module`, no `/boot` mount: v0.7.3 starts key tracking over an
+already-running Firefox by itself, reading the host kernel config
+through the container. While it seats, stderr prints its progress:
+
+```
+p11scope: key tracking: waiting for stable scans 3/8 (providers changing: +0 -0)
+```
+
+then, when tracking starts:
+
+```
+p11scope: semantic lane ready; mechanisms and API results are recorded from now on (key operations: recorded)
+```
+
+Only what happens after that line gets per-key rows. While it runs,
+open one or two sites you have not visited today (in our run:
+example.com and mozilla.org). To keep the report, add the mount and
+owner flags from [Saving a report](README.md#saving-a-report).
+
+Real output, trimmed (`[...]` marks trimmed lines; your sites and
+counts will differ):
+
+```
+key operations: 942 keys on 1 provider; rev 25 partial; 182 sessions
+  /snap/firefox/9057/usr/lib/firefox/libsoftokn3.so: decapsulate 3 completed, 0 returned errors, 0 active operations (probably ML-KEM-768: 3) (i0)
+[...]
+  /snap/firefox/9057/usr/lib/firefox/libsoftokn3.so: verify 11 completed, 0 returned errors, 0 active operations (probably EC 256-bit class: 7; probably EC 384-bit class: 2; probably RSA 2048: 2) (i0)
+[...]
+  unknown keys: generate_key_pair 27 completed, [...]
+  unknown key row generate_key_pair/not_applicable: CKM_NSS_ECDHE_NO_PAIRWISE_CHECK_KEY_PAIR_GEN terminals=18, CKM_NSS_ML_KEM_KEY_PAIR_GEN terminals=9
+```
+
+In plain words: the `verify` line is Firefox checking site
+certificates — 7 ECDSA P-256 signature checks, 2 ECDSA P-384, 2 RSA
+(2048-bit keys). The `generate_key_pair` lines are Firefox making
+fresh per-connection TLS key-exchange keys: 27 pairs in all, 18
+classical (9 X25519, 9 P-256 — the saved JSON labels them `x25519`
+and `ec_p256`) plus 9 post-quantum ML-KEM-768 pairs for hybrid
+connections, of which 3 were used (`decapsulate 3`, `probably
+ML-KEM-768: 3`). The JSON also holds 7 imported P-256 and 2 P-384
+public keys from the sites. Counts vary by site; the shape —
+verifies sized by curve and modulus, generated pairs split by
+X25519/P-256/ML-KEM — is the same.

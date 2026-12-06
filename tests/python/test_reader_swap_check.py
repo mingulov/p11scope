@@ -880,9 +880,12 @@ class SwapSetEndToEndTests(unittest.TestCase):
         # One hoisted call feeding two uses satisfies two rows (noted).
         base = 'fn a() { let x = read("src/a.rs"); }\nfn b() { let y = read("src/a.rs"); }\n'
         head = (
-            'fn a() { let capture = split_sources::read_chunks("src/a.rs"); }\n'
+            "fn a() {\n"
+            '    let capture = split_sources::read_chunks("src/a.rs");\n'
+            "    use_it(&capture);\n"
+            "    use_it(&capture);\n"
+            "}\n"
             "fn use_it(c: &str) {}\n"
-            "fn b() { use_it(&capture); use_it(&capture); }\n"
         )
         rows = [
             ["tests/o.rs", "1", "rs_literal", "src/a.rs", "swap", "r"],
@@ -892,6 +895,25 @@ class SwapSetEndToEndTests(unittest.TestCase):
         code, out = self._check(root)
         self.assertEqual(code, 0, out)
         self.assertIn("shared bindings cover shortfalls", out)
+
+    def test_shared_binding_ignores_later_function_uses(self):
+        # Same-named variables in later functions never credit a use:
+        # one real use for two rows stays red.
+        base = 'fn a() { let x = read("src/a.rs"); }\nfn b() { let y = read("src/a.rs"); }\n'
+        head = (
+            'fn a() {\n    let capture = split_sources::read_chunks("src/a.rs");\n'
+            "    use_it(&capture);\n}\n"
+            "fn use_it(c: &str) {}\n"
+            "fn b() {\n    let capture = 1;\n    use_it(&capture);\n}\n"
+        )
+        rows = [
+            ["tests/o.rs", "1", "rs_literal", "src/a.rs", "swap", "r"],
+            ["tests/o.rs", "2", "rs_literal", "src/a.rs", "swap", "r"],
+        ]
+        root = self._make_repo({"tests/o.rs": base}, {"tests/o.rs": head}, rows)
+        code, out = self._check(root)
+        self.assertNotEqual(code, 0)
+        self.assertIn("unswapped reader", out)
 
     def test_shared_binding_short_uses_is_red(self):
         # One call used once cannot cover two rows (deletion, not hoist).

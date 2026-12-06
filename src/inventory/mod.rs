@@ -3508,10 +3508,68 @@ pub(crate) struct ScanSealSettle {
     /// Pass sightings of unadmitted providers past the named cap: each
     /// is counted, never named (bounded state under heavy churn).
     pending_unnamed: u64,
-    /// The seated lane tracks keys (latched at the seat: a linked
-    /// journal producer). Pending disclosures apply only then.
-    key_tracking: bool,
+    /// What the seated lane observes (latched at the seat): pending
+    /// disclosures apply to a live lane, worded for its kind.
+    seated: SeatedLane,
+    /// Distinct start-refusal lines already printed this run, at most
+    /// [`SCAN_SEAL_REFUSED_LINES_MAX`]: a refused start retries every
+    /// pass, and each distinct cause is printed once.
+    refused_lines: BTreeSet<String>,
+    /// A distinct refusal line arrived past the cap (noted once).
+    refused_lines_overflow: bool,
 }
+
+/// What the lane the scan seal seated observes, for the pending
+/// disclosure of providers it left out.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SeatedLane {
+    /// No live lane (not seated, or a shell): nothing is narrowed.
+    #[default]
+    Inert,
+    /// A live ordinary lane: instance semantics, no per-key rows.
+    Ordinary,
+    /// A live journal-linked lane: per-key tracking.
+    KeyTracking,
+}
+
+impl SeatedLane {
+    /// The pending disclosure's subject for this lane.
+    pub(crate) fn pending_subject(self) -> &'static str {
+        match self {
+            Self::KeyTracking => SCAN_SEAL_PENDING_SUBJECT,
+            Self::Ordinary | Self::Inert => SCAN_SEAL_ORDINARY_PENDING_SUBJECT,
+        }
+    }
+
+    /// The pending reason for one provider path left out of this lane.
+    pub(crate) fn pending_reason(self, path: &str) -> String {
+        match self {
+            Self::KeyTracking => scan_seal_pending_reason(path),
+            Self::Ordinary | Self::Inert => scan_seal_ordinary_pending_reason(path),
+        }
+    }
+
+    /// The pending reason for an admitted provider the start mint missed.
+    pub(crate) fn changed_reason(self, path: &str) -> String {
+        match self {
+            Self::KeyTracking => scan_seal_changed_before_start_reason(path),
+            Self::Ordinary | Self::Inert => scan_seal_ordinary_changed_before_start_reason(path),
+        }
+    }
+
+    /// The aggregate pending reason past the named cap.
+    pub(crate) fn unnamed_reason(self, sightings: u64) -> String {
+        match self {
+            Self::KeyTracking => scan_seal_pending_unnamed_reason(sightings),
+            Self::Ordinary | Self::Inert => scan_seal_ordinary_pending_unnamed_reason(sightings),
+        }
+    }
+}
+
+/// Distinct start-refusal lines printed per run; a further distinct
+/// line is replaced by one notice (the refusal itself is still recorded
+/// as the lane's unavailability gap).
+pub(crate) const SCAN_SEAL_REFUSED_LINES_MAX: usize = 16;
 
 /// Distinct pending providers named per run; later sightings are
 /// counted in one aggregate disclosure instead.
@@ -3721,8 +3779,8 @@ pub(crate) const SCAN_SEAL_PENDING_SUBJECT: &str = "key tracking pending";
 /// shows the first `;` segment.
 pub(crate) fn scan_seal_pending_reason(path: &str) -> String {
     format!(
-        "{path}: arrived after the seal (per-key tracking started without it); its calls, \
-         mechanisms and API results are still recorded"
+        "{path}: arrived after the seal (per-key tracking started without it); broad \
+         inventory still records its calls, mechanisms and API results where it covers them"
     )
 }
 
@@ -3730,17 +3788,51 @@ pub(crate) fn scan_seal_pending_reason(path: &str) -> String {
 /// between the settle peek and the start mint.
 pub(crate) fn scan_seal_changed_before_start_reason(path: &str) -> String {
     format!(
-        "{path}: changed before per-key tracking started (not tracked in this run); its calls, \
-         mechanisms and API results are still recorded"
+        "{path}: changed before per-key tracking started (not tracked in this run); broad \
+         inventory still records its calls, mechanisms and API results where it covers them"
     )
 }
 
-/// The aggregate pending reason past the named cap.
+/// The aggregate pending reason past the named cap: it counts scan
+/// sightings (a provider seen on several passes counts on each), not
+/// providers.
 pub(crate) fn scan_seal_pending_unnamed_reason(sightings: u64) -> String {
     format!(
         "{sightings} further scan sightings of providers that arrived after the seal \
-         (only the first {SCAN_SEAL_PENDING_NAMED_MAX} are named); their calls, mechanisms \
-         and API results are still recorded"
+         (only the first {SCAN_SEAL_PENDING_NAMED_MAX} providers are named); broad inventory \
+         still records their calls, mechanisms and API results where it covers them"
+    )
+}
+
+/// The pending subject when the seated lane is an ordinary one (its
+/// journal start refused): a provider it left out has no instance
+/// semantics in this run.
+pub(crate) const SCAN_SEAL_ORDINARY_PENDING_SUBJECT: &str = "semantic lane pending";
+
+/// The ordinary lane's pending reason for one provider path.
+pub(crate) fn scan_seal_ordinary_pending_reason(path: &str) -> String {
+    format!(
+        "{path}: arrived after the semantic lane started (no instance semantics for it in \
+         this run); broad inventory still records its calls, mechanisms and API results where \
+         it covers them"
+    )
+}
+
+/// The ordinary lane's reason for an admitted provider the start mint missed.
+pub(crate) fn scan_seal_ordinary_changed_before_start_reason(path: &str) -> String {
+    format!(
+        "{path}: changed before the semantic lane started (no instance semantics for it in \
+         this run); broad inventory still records its calls, mechanisms and API results where \
+         it covers them"
+    )
+}
+
+/// The ordinary lane's aggregate pending reason past the named cap.
+pub(crate) fn scan_seal_ordinary_pending_unnamed_reason(sightings: u64) -> String {
+    format!(
+        "{sightings} further scan sightings of providers that arrived after the semantic lane \
+         started (only the first {SCAN_SEAL_PENDING_NAMED_MAX} providers are named); broad \
+         inventory still records their calls, mechanisms and API results where it covers them"
     )
 }
 
@@ -4861,15 +4953,26 @@ impl ClassicDriver<'_> {
             // else ever mints under it.
             self.coordinator
                 .set_scan_mint_admission(scan_seal_admitted_keys(&admission));
-            let started = start_semantic_lane(
-                self.coordinator,
-                &engine_scope,
-                self.attach_backend,
-                true,
-                true,
-                run_control.as_ref(),
-            );
+            let (started, refused_lines) =
+                crate::inventory_semantics::collect_start_refused_lines(|| {
+                    start_semantic_lane(
+                        self.coordinator,
+                        &engine_scope,
+                        self.attach_backend,
+                        true,
+                        true,
+                        run_control.as_ref(),
+                    )
+                });
             self.coordinator.set_scan_mint_admission(None);
+            for line in refused_lines {
+                self.warn_start_refused_once(line);
+            }
+            // Defensive: the settle peek and the start mint read one
+            // stashed scan, so an admitted provider is normally never
+            // missing from the mint (an in-place file change refuses
+            // the start instead). Should one go missing anyway, it is
+            // named, never narrowed out silently.
             let missing = self.coordinator.take_scan_mint_missing();
             if let Some(lane) = started {
                 // A refused live start returns the fallback shell:
@@ -4880,7 +4983,11 @@ impl ClassicDriver<'_> {
                 // startup seats and clears the pending flag.
                 if !lane.startup_failed() {
                     let live = lane.is_live();
-                    self.scan_seal_settle.key_tracking = live && lane.key_tracking_linked();
+                    self.scan_seal_settle.seated = match (live, lane.key_tracking_linked()) {
+                        (false, _) => SeatedLane::Inert,
+                        (true, false) => SeatedLane::Ordinary,
+                        (true, true) => SeatedLane::KeyTracking,
+                    };
                     self.semantic = Some(lane);
                     self.scan_seal_pending = false;
                     self.disclose_scan_seal_settle();
@@ -4921,34 +5028,61 @@ impl ClassicDriver<'_> {
         {
             SettleStep::Start(admission) => Some(admission),
             SettleStep::Wait(progress) => {
-                inventory_diagnostic(&scan_seal_waiting_line(progress));
+                // Through the display when it is open (the dashboard
+                // never gets raw stderr beside its screen).
+                self.warn(&scan_seal_waiting_line(progress));
                 None
             }
         }
     }
 
+    /// Print one start-refusal line unless this run already printed the
+    /// same text: a persistently refused start retries every pass, and
+    /// the operator needs each distinct cause once, through the display
+    /// when it is open. Past [`SCAN_SEAL_REFUSED_LINES_MAX`] distinct
+    /// lines, one notice replaces the rest (bounded state).
+    fn warn_start_refused_once(&mut self, line: String) {
+        let settle = &mut self.scan_seal_settle;
+        if settle.refused_lines.contains(&line) {
+            return;
+        }
+        if settle.refused_lines.len() >= SCAN_SEAL_REFUSED_LINES_MAX {
+            if !settle.refused_lines_overflow {
+                settle.refused_lines_overflow = true;
+                self.warn(
+                    "p11scope: further distinct start refusals are not printed; each refusal \
+                     is still recorded as a gap",
+                );
+            }
+            return;
+        }
+        settle.refused_lines.insert(line.clone());
+        self.warn(&line);
+    }
+
     /// Name each provider in `present` the seated scan seal did not
-    /// admit (once per run): its calls, mechanisms and API results are
-    /// recorded, its per-key rows are not. True when anything staged.
+    /// admit (once per run), in the seated lane's wording: broad
+    /// inventory still records it where it covers it, the lane does not.
+    /// True when anything staged.
     fn disclose_scan_seal_pending(&mut self, present: &BTreeSet<ScanSealProvider>) -> bool {
         let pending = self.scan_seal_settle.take_pending(present);
+        let lane = self.scan_seal_settle.seated;
         for path in &pending {
-            self.coordinator.note_scope_gap(
-                SCAN_SEAL_PENDING_SUBJECT.into(),
-                scan_seal_pending_reason(path),
-            );
+            self.coordinator
+                .note_scope_gap(lane.pending_subject().into(), lane.pending_reason(path));
         }
         !pending.is_empty()
     }
 
     /// Whether pending disclosures apply: an admission-restricted scan
-    /// seal seated a live lane that tracks keys. An ordinary fallback
-    /// lane (its journal start refused) tracks no key for any provider,
-    /// so "per-key tracking started without it" would be false there.
+    /// seal seated a live lane. A key-tracking lane names left-out
+    /// providers as "key tracking pending"; an ordinary lane (its
+    /// journal start refused) tracks no key for any provider, so it
+    /// names them in its own wording ("semantic lane pending").
     fn scan_seal_pending_applies(&self) -> bool {
         self.semantic.is_some()
             && self.scan_seal_settle.admitted.is_some()
-            && self.scan_seal_settle.key_tracking
+            && self.scan_seal_settle.seated != SeatedLane::Inert
     }
 
     /// Name each admitted provider the start mint did not find, so the
@@ -4968,10 +5102,9 @@ impl ClassicDriver<'_> {
                 .cloned()
                 .unwrap_or_default();
             self.scan_seal_settle.pending_noted.insert(id);
-            self.coordinator.note_scope_gap(
-                SCAN_SEAL_PENDING_SUBJECT.into(),
-                scan_seal_changed_before_start_reason(&path),
-            );
+            let lane = self.scan_seal_settle.seated;
+            self.coordinator
+                .note_scope_gap(lane.pending_subject().into(), lane.changed_reason(&path));
         }
     }
 
@@ -4996,10 +5129,9 @@ impl ClassicDriver<'_> {
         let named = self.disclose_post_seat_scan_seal_pending();
         let unnamed = self.scan_seal_settle.take_pending_unnamed();
         if unnamed > 0 {
-            self.coordinator.note_scope_gap(
-                SCAN_SEAL_PENDING_SUBJECT.into(),
-                scan_seal_pending_unnamed_reason(unnamed),
-            );
+            let lane = self.scan_seal_settle.seated;
+            self.coordinator
+                .note_scope_gap(lane.pending_subject().into(), lane.unnamed_reason(unnamed));
         }
         named || unnamed > 0
     }
@@ -7996,6 +8128,11 @@ fn scan_seal_peek_sets(
                 .collect()
         });
     }
+    // A completed scan that found no provider is an empty set (every
+    // streak restarts), never a failed mint and never an older scan.
+    if coordinator.scan_mint_scan_is_empty() {
+        return Some(std::collections::BTreeMap::new());
+    }
     coordinator
         .peek_scan_semantic_subset()
         .subset
@@ -8128,11 +8265,6 @@ mod seal_startup_test {
     //! Scripted lane startups: queued subset preparations plus one
     //! live-start verdict, consumed in order by the startup above, so
     //! the seal twins drive the real match arms without manifests or
-    // A completed scan that found no provider is an empty set (every
-    // streak restarts), never a failed mint and never an older scan.
-    if coordinator.scan_mint_scan_is_empty() {
-        return Some(std::collections::BTreeMap::new());
-    }
     //! BPF. The `with` guard clears leftovers, so a twin that returns
     //! early cannot leak scripts into the next test on its thread.
     use super::*;
@@ -35061,6 +35193,90 @@ mod seal_readiness_tests {
         );
     }
 
+    /// A persistently refused start retries every pass; its refusal
+    /// lines reach the operator through the display (never raw stderr
+    /// beside the dashboard), each distinct text once per run, and past
+    /// the distinct-line cap one notice replaces the rest. The settle's
+    /// waiting line goes through the display too.
+    #[test]
+    fn deferred_scan_seal_prints_each_refusal_once_through_the_display() {
+        use super::promotion_driver_tests::{driver_with_display, headless_display};
+        use crate::discovery::identity::PinnedObjectId;
+        use std::collections::BTreeSet;
+        take_sealed_for_test();
+        let _ = take_warned_for_test();
+        let mut coordinator = coordinator();
+        let headless = headless_display();
+        let mut driver = driver_with_display(&mut coordinator, headless.display);
+        driver.scan_seal_pending = true;
+        let scope = InspectScope::Pid(std::process::id());
+        seal_startup_test::with_peek(
+            vec![Some(BTreeSet::from([PinnedObjectId(0)]))],
+            vec![],
+            None,
+            || driver.attempt_deferred_scan_seal(Scope::from(scope)),
+        );
+        let waiting = take_warned_for_test();
+        assert_eq!(
+            waiting.len(),
+            1,
+            "one held pass, one waiting line: {waiting:?}"
+        );
+        assert!(
+            waiting[0].starts_with("p11scope: key tracking: waiting for stable scans 1/8"),
+            "{waiting:?}"
+        );
+        for texts in [
+            ["refused A", "refused B"],
+            ["refused A", "refused B"],
+            ["refused A", "refused C"],
+        ] {
+            seal_startup_test::with_start_queue(
+                refused_attempt_preparations(),
+                vec![
+                    Err(SemanticRefusal::Unavailable),
+                    Err(SemanticRefusal::Unavailable),
+                ],
+                || {
+                    for text in texts {
+                        seal_startup_test::queue_start_hook(Box::new(move || {
+                            crate::inventory_semantics::emit_start_refused_line(text.into());
+                        }));
+                    }
+                    driver.attempt_deferred_scan_seal(Scope::from(scope));
+                },
+            );
+            assert!(
+                driver.semantic.is_none() && driver.scan_seal_pending,
+                "still refused"
+            );
+        }
+        let refused: Vec<String> = take_warned_for_test()
+            .into_iter()
+            .filter(|line| line.starts_with("refused "))
+            .collect();
+        assert_eq!(refused, ["refused A", "refused B", "refused C"]);
+        // Past the cap: one notice, then nothing for further new texts.
+        while driver.scan_seal_settle.refused_lines.len() < super::SCAN_SEAL_REFUSED_LINES_MAX {
+            let n = driver.scan_seal_settle.refused_lines.len();
+            driver
+                .scan_seal_settle
+                .refused_lines
+                .insert(format!("filler {n}"));
+        }
+        driver.warn_start_refused_once("refused D".into());
+        driver.warn_start_refused_once("refused E".into());
+        driver.warn_start_refused_once("refused A".into());
+        assert_eq!(
+            take_warned_for_test(),
+            vec![
+                "p11scope: further distinct start refusals are not printed; each refusal is \
+                 still recorded as a gap"
+                    .to_string()
+            ]
+        );
+    }
+
     /// DEMO-4 regression (v0.6.0 F1): a pre-existing provider lets the
     /// first scan mint succeed while the browser's provider is still
     /// arriving. Seating at once excludes the browser forever
@@ -35486,6 +35702,31 @@ mod seal_readiness_tests {
             Ok(false),
             "the whole scan set sees the deletion"
         );
+        // The start mint's split-off pins own opened files: they reach
+        // the reclaim worker as one handoff, never dropped inline.
+        let handoffs = |coordinator: &InventoryCoordinator<OsProcessSource>| {
+            let counts = coordinator.reclaim_counts();
+            counts.handed + counts.held as u64
+        };
+        driver
+            .coordinator
+            .set_scan_mint_sources_for_test(only(&[0]));
+        let before = handoffs(&*driver.coordinator);
+        let preparation = driver.coordinator.prepare_scan_semantic_subset();
+        assert_eq!(
+            preparation
+                .subset
+                .as_ref()
+                .map(|subset| subset.pins().pinned().count()),
+            Some(1),
+            "the unrestricted start keeps only its provider's pin"
+        );
+        assert_eq!(
+            handoffs(&*driver.coordinator),
+            before + 1,
+            "the split-off pins are handed to the reclaim"
+        );
+        drop(preparation);
         // After the seat: a copy comes and goes; one is there only at
         // the end, named by the real terminal disclosures.
         driver
@@ -35653,9 +35894,11 @@ mod seal_readiness_tests {
 
     /// Twin: when only the ordinary lane seats (its journal start was
     /// refused, so no key is tracked for any provider), no pending row
-    /// claims per-key tracking started, at the seat or after it.
+    /// claims per-key tracking started; the providers its stayed-only
+    /// start left out are still named, in the ordinary lane's wording,
+    /// at the seat, on later passes and at the end.
     #[test]
-    fn deferred_scan_seal_ordinary_lane_names_no_pending_provider() {
+    fn deferred_scan_seal_ordinary_lane_names_left_out_providers_in_its_own_wording() {
         use super::promotion_driver_tests::{driver_with_display, headless_display};
         use crate::discovery::identity::PinnedObjectId;
         use std::collections::BTreeSet;
@@ -35687,14 +35930,37 @@ mod seal_readiness_tests {
                 for _ in 0..attempts {
                     driver.attempt_deferred_scan_seal(Scope::from(scope));
                 }
-                assert!(!driver.disclose_terminal_scan_seal_pending());
+                assert!(driver.disclose_terminal_scan_seal_pending());
             },
         );
         assert!(driver.semantic.is_some(), "the ordinary lane seats");
-        assert!(!driver.scan_seal_settle.key_tracking, "no key is tracked");
+        assert_eq!(
+            driver.scan_seal_settle.seated,
+            super::SeatedLane::Ordinary,
+            "no key is tracked"
+        );
         assert!(
             gaps_for_subject(&mut *driver.coordinator, super::SCAN_SEAL_PENDING_SUBJECT).is_empty(),
             "no pending row claims per-key tracking started"
+        );
+        // Twin: the ordinary lane still names, in its own wording, every
+        // provider it left out (the start covered only the stayed set).
+        let named = gaps_for_subject(
+            &mut *driver.coordinator,
+            super::SCAN_SEAL_ORDINARY_PENDING_SUBJECT,
+        );
+        let expected: Vec<(String, String)> = [108, 200, 300]
+            .iter()
+            .map(|id| {
+                (
+                    super::SCAN_SEAL_ORDINARY_PENDING_SUBJECT.to_string(),
+                    super::scan_seal_ordinary_pending_reason(&format!("/scripted/{id}.so")),
+                )
+            })
+            .collect();
+        assert_eq!(
+            named, expected,
+            "at the seat, on a later pass and at the end"
         );
     }
 
@@ -35737,7 +36003,39 @@ mod seal_readiness_tests {
         assert_eq!(
             super::scan_seal_pending_unnamed_reason(3),
             "3 further scan sightings of providers that arrived after the seal (only the first \
-             256 are named); their calls, mechanisms and API results are still recorded"
+             256 providers are named); broad inventory still records their calls, mechanisms and \
+             API results where it covers them"
+        );
+        assert_eq!(
+            super::SeatedLane::KeyTracking.pending_subject(),
+            "key tracking pending"
+        );
+        assert_eq!(
+            super::SeatedLane::Ordinary.pending_subject(),
+            "semantic lane pending"
+        );
+        assert_eq!(
+            super::SeatedLane::Ordinary.unnamed_reason(3),
+            "3 further scan sightings of providers that arrived after the semantic lane started \
+             (only the first 256 providers are named); broad inventory still records their \
+             calls, mechanisms and API results where it covers them"
+        );
+        assert_eq!(
+            super::SeatedLane::Ordinary.pending_reason("/p.so"),
+            "/p.so: arrived after the semantic lane started (no instance semantics for it in this \
+             run); broad inventory still records its calls, mechanisms and API results where it \
+             covers them"
+        );
+        assert_eq!(
+            super::SeatedLane::Ordinary.changed_reason("/p.so"),
+            "/p.so: changed before the semantic lane started (no instance semantics for it in \
+             this run); broad inventory still records its calls, mechanisms and API results \
+             where it covers them"
+        );
+        assert_eq!(
+            super::SeatedLane::KeyTracking.changed_reason("/p.so"),
+            "/p.so: changed before per-key tracking started (not tracked in this run); broad \
+             inventory still records its calls, mechanisms and API results where it covers them"
         );
     }
 
@@ -35753,31 +36051,6 @@ mod seal_readiness_tests {
         let headless = headless_display();
         let mut driver = driver_with_display(&mut coordinator, headless.display);
         driver.scan_seal_pending = true;
-        // The start mint's split-off pins own opened files: they reach
-        // the reclaim worker as one handoff, never dropped inline.
-        let handoffs = |coordinator: &InventoryCoordinator<OsProcessSource>| {
-            let counts = coordinator.reclaim_counts();
-            counts.handed + counts.held as u64
-        };
-        driver
-            .coordinator
-            .set_scan_mint_sources_for_test(only(&[0]));
-        let before = handoffs(&*driver.coordinator);
-        let preparation = driver.coordinator.prepare_scan_semantic_subset();
-        assert_eq!(
-            preparation
-                .subset
-                .as_ref()
-                .map(|subset| subset.pins().pinned().count()),
-            Some(1),
-            "the unrestricted start keeps only its provider's pin"
-        );
-        assert_eq!(
-            handoffs(&*driver.coordinator),
-            before + 1,
-            "the split-off pins are handed to the reclaim"
-        );
-        drop(preparation);
         let scope = InspectScope::Pid(std::process::id());
         // Each provider stays two peeks, then leaves.
         let peeks: Vec<_> = (0..super::SCAN_SEAL_STABLE_PEEKS * 2)

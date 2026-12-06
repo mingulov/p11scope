@@ -262,6 +262,8 @@ def cmd_cut(recipe_path, dry_run):
                 child.get("pub_super_to", "pub(in crate::discovery)"),
                 name,
             )
+        elif spans:
+            check_child_spans(root_path, spans)
         parts = []
         for start, end in spans:
             parts.append("\n".join(lines[start - 1 : end]).strip("\n"))
@@ -363,6 +365,13 @@ def cmd_cut(recipe_path, dry_run):
     print(f"cut {root}: {len(planned)} children, {len(lines) - len(kept)} lines moved")
     for name, dest, text, _ in planned:
         print(f"  {dest}: {len(text.splitlines())} lines")
+
+
+def check_child_spans(root_path, spans):
+    """Validate span boundaries for a child without visibility edits."""
+    args = ["check", str(root_path)]
+    args.extend(f"{start}:{end}" for start, end in spans)
+    run_cutscan(*args)
 
 
 def widen_child_lines(root, root_path, lines, spans, pub_super_to, name):

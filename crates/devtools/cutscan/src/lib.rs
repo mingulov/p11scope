@@ -496,6 +496,17 @@ pub struct Span {
     pub end: u32,
 }
 
+/// Validate that spans align with item and container boundaries,
+/// without producing edits. Children that take no visibility widening
+/// still get their spans checked through this query.
+pub fn check_spans(path: &str, spans: &[Span]) -> Result<(), String> {
+    let source = SourceFile::parse(path)?;
+    for span in spans {
+        check_span(path, span, &source)?;
+    }
+    Ok(())
+}
+
 /// R7 visibility edits for moved spans. Items inside a whole-moved
 /// inline module keep their visibility: the module preserves their
 /// nesting, so the cross-file move needs no re-expression there.
@@ -625,11 +636,15 @@ fn vis_edit(
     }
 }
 
-/// Insertion point for a function-like item: before any qualifier.
+/// Insertion point for a function-like item: before any qualifier,
+/// including an `extern "C"` ABI prefix.
 fn fn_insert_span(sig: &syn::Signature) -> proc_macro2::Span {
-    // Earliest of asyncness/constness/unsafety/fn on the same line;
+    // Earliest of abi/asyncness/constness/unsafety/fn on the same line;
     // syn joins them, so compare starts and take the minimum line/col.
     let mut spans = vec![sig.fn_token.span];
+    if let Some(abi) = &sig.abi {
+        spans.push(abi.extern_token.span);
+    }
     if let Some(value) = &sig.asyncness {
         spans.push(value.span);
     }

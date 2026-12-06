@@ -26,11 +26,20 @@ fn main() -> ExitCode {
             cutscan::widen(&args[2], &args[3], &spans)
                 .and_then(|edits| to_json(&serde_json::json!({ "edits": edits })))
         }),
-        Some("mods") if args.len() == 3 => std::fs::read_to_string(&args[2])
-            .map_err(|error| format!("cannot read {}: {error}", args[2]))
-            .and_then(|text| cutscan::mods::mods_of_source(&text))
-            .and_then(|decls| to_json(&serde_json::json!({ "mods": decls }))),
-        _ => Err("usage: cutscan items <file> | members <file> <start> <end> | widen <file> <pub-super-to> <start:end>... | mods <file>".to_string()),
+        Some("check") if args.len() >= 4 => parse_spans(&args[3..]).and_then(|spans| {
+            cutscan::check_spans(&args[2], &spans)
+                .and_then(|()| to_json(&serde_json::json!({ "ok": true })))
+        }),
+        Some("mods") if args.len() == 3 => {
+            let path = &args[2];
+            match std::fs::read_to_string(path) {
+                Err(error) => Err(format!("cannot read {path}: {error}")),
+                Ok(text) => cutscan::mods::mods_of_source(&text)
+                    .map_err(|error| format!("{path}: {error}"))
+                    .and_then(|decls| to_json(&serde_json::json!({ "mods": decls }))),
+            }
+        }
+        _ => Err("usage: cutscan items <file> | members <file> <start> <end> | widen <file> <pub-super-to> <start:end>... | check <file> <start:end>... | mods <file>".to_string()),
     };
     match result {
         Ok(json) => {

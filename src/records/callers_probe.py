@@ -3231,6 +3231,7 @@ def main(argv):
     apply_p.add_argument("--methods-only", action="store_true")
     parse_p = sub.add_parser("parse", help="attribute canned rustc JSON errors")
     parse_p.add_argument("--errors", required=True)
+    parse_p.add_argument("--suppress", default=None)
     scan_p = sub.add_parser("scan", help="refusal scans on a fixture tree")
     scan_p.add_argument("--shadow", default=None)
     sub.add_parser("patterns", help="pattern-const rows on a fixture tree")

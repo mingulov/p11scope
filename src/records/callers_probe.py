@@ -2016,8 +2016,9 @@ def audit_macro_impls(graph, files, bare_idents, skip):
         for mac in entry.get("macros", []):
             if "impl" not in mac.get("item_keywords", []):
                 continue
-            if mac.get("has_cfg_tokens"):
-                continue
+            # NOTE: cfg-bearing macros are NOT skipped: an `impl`
+            # behind `#[cfg(...)]` still breaks the configs where it
+            # expands, so it refuses like any other impl.
             name, line = mac.get("name", ""), mac.get("line", 0)
             if mac.get("kind") == "def":
                 if name not in invoked:

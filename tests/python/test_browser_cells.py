@@ -1302,6 +1302,67 @@ class BrowserCells(unittest.TestCase):
         self.assertIn(f"FF-TWIN: kept the observer report and logs in {kept[0]}",
                       said.getvalue())
 
+    def test_ff_attach_after_cell_keeps_evidence_on_failure(self):
+        """Twin: the real FF-ATTACH-AFTER cell keeps its report when it fails.
+
+        The cell body runs for real over a synthetic report whose
+        browser verify row carries an unknown size: the size leg fails
+        with its own message, and the cell's report and observer logs
+        survive in the keep directory (the workdir is wiped).
+        """
+        cell = self.work / "cell"
+        cell.mkdir()
+        report = cell / "inventory.json"
+        rows = [{"instance": "i0", "category": category, "completed": 1,
+                 "inferred_size": {"status": "unknown", "detail": None,
+                                   "completions": 1}}
+                for category in ("sign", "verify")]
+        report.write_text(json.dumps({
+            "modules": [{"id": "m0", "paths": ["/fake/libsoftokn3.so"]}],
+            "instances": [{"id": "i0", "module": "m0"}],
+            "object_observations": {"status": "populated",
+                                    "key_operations": rows},
+            "observation": {"semantic_capture": {"events_lost": 0}},
+        }), encoding="utf-8")
+        err = cell / "observer.err"
+        err.write_text("p11scope: key tracking: waiting for stable scans\n",
+                       encoding="utf-8")
+        fake = cells.CellResult(
+            "FF-ATTACH-AFTER", report,
+            flow={"observer_exit": 0, "settle_waits": 1},
+            observer_logs=(err, cell / "observer.out"))
+        server = SimpleNamespace(url="https://127.0.0.1:1/", requests_served=1,
+                                 handshakes_ok=1, client_certs_presented=1)
+        entered = MagicMock()
+        entered.__enter__.return_value = server
+        case = BrowserCells(
+            "test_ff_running_browser_system_key_operations_populate")
+        case.work = self.work
+        keep_root = self.work / "keep"
+        with patch.object(cells, "preflight", return_value=None), \
+                patch.object(cells, "missing_nss_seed_tools", return_value=[]), \
+                patch.object(softhsm, "generate_client_credential",
+                             return_value=SimpleNamespace(
+                                 cert_pem=Path("/fake/client.pem"))), \
+                patch.object(tls_server, "make_server_credential",
+                             return_value=(Path("/fake/key"),
+                                           Path("/fake/cert"))), \
+                patch.object(tls_server, "FlowServer", return_value=entered), \
+                patch.object(cells, "observe_first_system",
+                             return_value=fake), \
+                patch.dict(os.environ, {cells.CELL_KEEP_ENV: str(keep_root)}), \
+                redirect_stderr(io.StringIO()), \
+                self.assertRaises(AssertionError) as caught:
+            case.test_ff_running_browser_system_key_operations_populate()
+        self.assertIn("no completed browser verify row with an inferred RSA "
+                      "2048 size class", str(caught.exception))
+        kept = sorted(keep_root.iterdir())
+        self.assertEqual(len(kept), 1)
+        self.assertEqual((kept[0] / "inventory.json").read_bytes(),
+                         report.read_bytes())
+        self.assertEqual((kept[0] / "observer.err").read_bytes(),
+                         err.read_bytes())
+
     # -- Unprivileged counterexample twins (P2-2/P2-3; run everywhere) --
     #
     # Each twin drives a real seam (the common oracle, a named predicate,

@@ -19,7 +19,7 @@
 //! - `cutscan mods <file>`: file-backed `mod` declarations.
 //! - `cutscan depcheck <source-root> <crate-root> <depinfo> [--cfg NAME]...`:
 //!   cross-check the naive resolver file set for a crate against rustc
-//!   dep-info EXACTLY (typed refusal with both diffs on any mismatch).
+//!   dep-info EXACTLY (typed refusal naming every unexplained file).
 //!
 //! Spans include leading trivia (doc comments, attributes, `//` and
 //! `/* */` comment lines directly above, blank separators excluded).
@@ -137,8 +137,8 @@ fn is_trivia_line(line: &str) -> bool {
 /// `crate_root` (relative to `source_root`) against the dep-info file
 /// at `depinfo_path` EXACTLY. `active_cfgs` states the dep-info unit's
 /// cfg universe for pruning (e.g. `test` for a lib-test unit).
-/// Returns the mapped file count; any set difference in either
-/// direction is a typed refusal listing both diffs.
+/// Returns the mapped file count; any unexplained entry (either
+/// side, any extension) is a typed refusal naming the file.
 pub fn depcheck(
     source_root: &str,
     crate_root: &str,

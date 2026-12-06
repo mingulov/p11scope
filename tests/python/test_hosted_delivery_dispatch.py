@@ -79,7 +79,9 @@ sys.stdout.write(answer.stdout)
 
     def test_dispatch_defaults_preserve_checks_and_legacy_manual_options(self):
         data = workflow()
-        self.assertEqual(set(data["on"]), {"push", "pull_request", "workflow_dispatch"})
+        # ci-speed approach B added the daily schedule trigger next to the
+        # three dispatch-dedupe events; the dedupe short-circuit below runs it.
+        self.assertEqual(set(data["on"]), {"push", "pull_request", "workflow_dispatch", "schedule"})
         inputs = data["on"]["workflow_dispatch"]["inputs"]
         self.assertIn("delivery_task", inputs)
         self.assertEqual(inputs["delivery_task"]["options"], ["checks", "packages", "docker", "kubernetes"])
@@ -157,6 +159,15 @@ sys.stdout.write(answer.stdout)
         self.assertNotIn("already passed", summary)
         self.assertEqual(len(calls), 3)
 
+    def test_scheduled_runs_execute_the_check_matrix_without_api(self):
+        # The daily schedule short-circuits the dedupe lookup like any
+        # non-push event: no earlier-run probe, the matrix just runs.
+        result, output, summary, calls = self.dedupe(event="schedule")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(output, {"run": "true"})
+        self.assertIn("schedule run: the check matrix runs", summary)
+        self.assertEqual(calls, [])
+
     def test_successful_ordinary_checks_still_dedupe_and_api_errors_run_checks(self):
         result, output, summary, _ = self.dedupe(event="push", prior="ordinary")
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -168,9 +179,14 @@ sys.stdout.write(answer.stdout)
 
     def test_legacy_manual_jobs_cannot_run_alongside_delivery(self):
         jobs = workflow()["jobs"]
-        for identifier, flag in (("release-preview", "release_preview"), ("privileged-e2e", "privileged_e2e")):
+        # release-preview additionally skips default dev dispatches (ci-speed
+        # approach B fast lane); privileged-e2e keeps the legacy guard.
+        cases = (("release-preview", "release_preview",
+                  " && (github.ref != 'refs/heads/dev/v0.7.3' || inputs.full == true)"),
+                 ("privileged-e2e", "privileged_e2e", ""))
+        for identifier, flag, extra in cases:
             with self.subTest(identifier=identifier):
-                self.assertEqual(jobs[identifier]["if"], "${{ github.event_name == 'workflow_dispatch' && inputs.delivery_task == 'checks' && inputs." + flag + " }}")
+                self.assertEqual(jobs[identifier]["if"], "${{ github.event_name == 'workflow_dispatch' && inputs.delivery_task == 'checks' && inputs." + flag + extra + " }}")
 
     def test_invalid_manual_delivery_choice_fails_without_side_effects(self):
         result, output, _, calls = self.dedupe(task="other")

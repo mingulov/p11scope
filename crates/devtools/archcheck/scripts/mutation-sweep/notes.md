@@ -86,6 +86,12 @@ single mutants with named killers:
   the inline stack extends homes through inline modules only
   (`visit_item_mod` pushes solely for content, `visit_block` skips
   bodies), so the scope lookup cannot miss. Defense in depth.
+- No-slot non-extern public binding (`api.rs` `sweep_scope`): a
+  public binding past the slot sweep is same-crate (in `resolved`,
+  refused just above), same-crate-anchored-but-broken or
+  unknown-first (both refused during classification), or extern
+  (`extern_only`); the refusal arm is unreachable. Fail closed if
+  the classification ever grows a new public class.
 - `modules_of` `seen` set (`ra_tree.rs`): RA modules form a tree;
   each module has one parent, so the walk cannot revisit. Defense
   against cycles.

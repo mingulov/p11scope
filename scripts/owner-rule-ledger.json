@@ -6635,7 +6635,7 @@
   },
   {
    "file": "docs/privacy/allowlist-v3.md",
-   "line": 1795,
+   "line": 1814,
    "triggers": [
     "run"
    ],
@@ -6647,7 +6647,7 @@
   },
   {
    "file": "docs/privacy/allowlist-v3.md",
-   "line": 1870,
+   "line": 1889,
    "triggers": [
     "--pid",
     "--cgroup"
@@ -6660,7 +6660,7 @@
   },
   {
    "file": "docs/privacy/allowlist-v3.md",
-   "line": 1870,
+   "line": 1889,
    "triggers": [
     "run"
    ],
@@ -6672,7 +6672,7 @@
   },
   {
    "file": "docs/privacy/allowlist-v3.md",
-   "line": 1881,
+   "line": 1900,
    "triggers": [
     "--pid"
    ],
@@ -6684,7 +6684,7 @@
   },
   {
    "file": "docs/privacy/allowlist-v3.md",
-   "line": 1881,
+   "line": 1900,
    "triggers": [
     "--pid",
     "--cgroup"
@@ -6697,7 +6697,7 @@
   },
   {
    "file": "docs/privacy/allowlist-v3.md",
-   "line": 1881,
+   "line": 1900,
    "triggers": [
     "--pid",
     "--cgroup"
@@ -6710,7 +6710,7 @@
   },
   {
    "file": "docs/privacy/allowlist-v3.md",
-   "line": 1881,
+   "line": 1900,
    "triggers": [
     "--cgroup"
    ],
@@ -6722,7 +6722,7 @@
   },
   {
    "file": "docs/privacy/allowlist-v3.md",
-   "line": 1972,
+   "line": 1991,
    "triggers": [
     "run"
    ],
@@ -6734,7 +6734,7 @@
   },
   {
    "file": "docs/privacy/allowlist-v3.md",
-   "line": 2035,
+   "line": 2054,
    "triggers": [
     "--pid",
     "run"
@@ -6747,7 +6747,7 @@
   },
   {
    "file": "docs/privacy/allowlist-v3.md",
-   "line": 2037,
+   "line": 2056,
    "triggers": [
     "narrow"
    ],
@@ -6759,7 +6759,7 @@
   },
   {
    "file": "docs/privacy/allowlist-v3.md",
-   "line": 2055,
+   "line": 2074,
    "triggers": [
     "--pid",
     "--cgroup",
@@ -6773,7 +6773,7 @@
   },
   {
    "file": "docs/privacy/allowlist-v3.md",
-   "line": 2062,
+   "line": 2081,
    "triggers": [
     "--pid",
     "run"
@@ -6786,7 +6786,7 @@
   },
   {
    "file": "docs/privacy/allowlist-v3.md",
-   "line": 2062,
+   "line": 2081,
    "triggers": [
     "--cgroup"
    ],
@@ -6798,7 +6798,7 @@
   },
   {
    "file": "docs/privacy/allowlist-v3.md",
-   "line": 2062,
+   "line": 2081,
    "triggers": [
     "--pid",
     "run"
@@ -6811,7 +6811,7 @@
   },
   {
    "file": "docs/privacy/allowlist-v3.md",
-   "line": 2081,
+   "line": 2100,
    "triggers": [
     "--cgroup"
    ],
@@ -6823,7 +6823,7 @@
   },
   {
    "file": "docs/privacy/allowlist-v3.md",
-   "line": 2081,
+   "line": 2100,
    "triggers": [
     "run"
    ],
@@ -6835,7 +6835,7 @@
   },
   {
    "file": "docs/privacy/allowlist-v3.md",
-   "line": 2102,
+   "line": 2121,
    "triggers": [
     "--pid",
     "--cgroup",
@@ -6849,7 +6849,7 @@
   },
   {
    "file": "docs/privacy/allowlist-v3.md",
-   "line": 2102,
+   "line": 2121,
    "triggers": [
     "--pid"
    ],
@@ -6861,7 +6861,7 @@
   },
   {
    "file": "docs/privacy/allowlist-v3.md",
-   "line": 2113,
+   "line": 2132,
    "triggers": [
     "--pid",
     "run"
@@ -6874,7 +6874,7 @@
   },
   {
    "file": "docs/privacy/allowlist-v3.md",
-   "line": 2168,
+   "line": 2187,
    "triggers": [
     "narrow"
    ],
@@ -6886,7 +6886,7 @@
   },
   {
    "file": "docs/privacy/allowlist-v3.md",
-   "line": 2179,
+   "line": 2198,
    "triggers": [
     "--module"
    ],
@@ -6898,7 +6898,7 @@
   },
   {
    "file": "docs/privacy/allowlist-v3.md",
-   "line": 2179,
+   "line": 2198,
    "triggers": [
     "--module"
    ],
@@ -6910,7 +6910,7 @@
   },
   {
    "file": "docs/privacy/allowlist-v3.md",
-   "line": 2207,
+   "line": 2226,
    "triggers": [
     "--pid"
    ],
@@ -6922,7 +6922,7 @@
   },
   {
    "file": "docs/privacy/allowlist-v3.md",
-   "line": 2224,
+   "line": 2243,
    "triggers": [
     "fewer"
    ],
@@ -6934,7 +6934,7 @@
   },
   {
    "file": "docs/privacy/allowlist-v3.md",
-   "line": 2224,
+   "line": 2243,
    "triggers": [
     "--pid"
    ],
@@ -6946,7 +6946,7 @@
   },
   {
    "file": "docs/privacy/allowlist-v3.md",
-   "line": 2257,
+   "line": 2276,
    "triggers": [
     "run"
    ],
@@ -6958,7 +6958,7 @@
   },
   {
    "file": "docs/privacy/allowlist-v3.md",
-   "line": 2295,
+   "line": 2314,
    "triggers": [
     "run"
    ],
@@ -6970,7 +6970,7 @@
   },
   {
    "file": "docs/privacy/allowlist-v3.md",
-   "line": 2295,
+   "line": 2314,
    "triggers": [
     "run"
    ],
@@ -6982,7 +6982,7 @@
   },
   {
    "file": "docs/privacy/allowlist-v3.md",
-   "line": 2295,
+   "line": 2314,
    "triggers": [
     "run"
    ],
@@ -6994,7 +6994,7 @@
   },
   {
    "file": "docs/privacy/allowlist-v3.md",
-   "line": 2295,
+   "line": 2314,
    "triggers": [
     "run"
    ],
@@ -7006,7 +7006,7 @@
   },
   {
    "file": "docs/privacy/allowlist-v3.md",
-   "line": 2295,
+   "line": 2314,
    "triggers": [
     "run"
    ],
@@ -7018,7 +7018,7 @@
   },
   {
    "file": "docs/privacy/allowlist-v3.md",
-   "line": 2388,
+   "line": 2407,
    "triggers": [
     "run"
    ],
@@ -7030,7 +7030,7 @@
   },
   {
    "file": "docs/privacy/allowlist-v3.md",
-   "line": 2477,
+   "line": 2496,
    "triggers": [
     "overlap"
    ],
@@ -7042,7 +7042,7 @@
   },
   {
    "file": "docs/privacy/allowlist-v3.md",
-   "line": 2517,
+   "line": 2536,
    "triggers": [
     "run"
    ],
@@ -7054,7 +7054,7 @@
   },
   {
    "file": "docs/privacy/allowlist-v3.md",
-   "line": 2541,
+   "line": 2560,
    "triggers": [
     "narrow"
    ],
@@ -8623,7 +8623,19 @@
   },
   {
    "file": "docs/schema/observed-profile-v3.md",
-   "line": 1301,
+   "line": 1286,
+   "triggers": [
+    "run"
+   ],
+   "sentence": "It is filed together with four evidence keys, present only then (absent, never null, otherwise), in the profile, metrics and owned-run lanes: `exit_rescan_processes` (u64, at least 1), `exit_rescan_calls` (their captured calls, `null` when any one count is unknown), `exit_rescan_list` (at most 16 entries in pid order: `{pid, start_time, executable, calls, unscanned_mapping}`, plus `executable_unknown` exactly when `executable` is `null`: `\"not_retained\"` when the path was never sampled while the process ran, `\"unreadable\"` when every sample failed; `executable` is the `/proc/<pid>/exe` path sampled at a memory scan start while the process was live, never read from the exiting process; `start_time` is the `/proc` start time in clock ticks or `null`; `unscanned_mapping` is true when the process held a provider mapping with no attached table, or may have mapped one after its scan (a loader event of the pid at or after the scan, or a lost loader record), so its `calls` may undercount) and `exit_rescan_list_dropped` (entries past the limit).",
+   "sha256": "ccb88c9ad59ce391a6743ce046a61804cf6e3bfe040920b41e8007e998580464",
+   "category": "describes-a-mode",
+   "reason": "documents scope/mode/command behavior, syntax, errors, examples, or measurements",
+   "count": 1
+  },
+  {
+   "file": "docs/schema/observed-profile-v3.md",
+   "line": 1334,
    "triggers": [
     "run"
    ],
@@ -8635,7 +8647,7 @@
   },
   {
    "file": "docs/schema/observed-profile-v3.md",
-   "line": 1301,
+   "line": 1334,
    "triggers": [
     "run"
    ],
@@ -8647,7 +8659,7 @@
   },
   {
    "file": "docs/schema/observed-profile-v3.md",
-   "line": 1304,
+   "line": 1337,
    "triggers": [
     "run"
    ],
@@ -8659,7 +8671,7 @@
   },
   {
    "file": "docs/schema/observed-profile-v3.md",
-   "line": 1319,
+   "line": 1352,
    "triggers": [
     "--pid"
    ],
@@ -8671,7 +8683,7 @@
   },
   {
    "file": "docs/schema/observed-profile-v3.md",
-   "line": 1319,
+   "line": 1352,
    "triggers": [
     "run"
    ],
@@ -8683,7 +8695,7 @@
   },
   {
    "file": "docs/schema/observed-profile-v3.md",
-   "line": 1393,
+   "line": 1426,
    "triggers": [
     "run"
    ],
@@ -8695,7 +8707,7 @@
   },
   {
    "file": "docs/schema/observed-profile-v3.md",
-   "line": 1450,
+   "line": 1483,
    "triggers": [
     "run"
    ],
@@ -8707,7 +8719,7 @@
   },
   {
    "file": "docs/schema/observed-profile-v3.md",
-   "line": 1461,
+   "line": 1494,
    "triggers": [
     "run"
    ],

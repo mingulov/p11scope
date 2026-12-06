@@ -8653,15 +8653,15 @@
    "triggers": [
     "run"
    ],
-   "sentence": "It is filed together with four evidence keys, present only then (absent, never null, otherwise), in the profile, metrics and owned-run lanes: `exit_rescan_processes` (u64, at least 1), `exit_rescan_calls` (their captured calls, `null` when any one count is unknown), `exit_rescan_list` (at most 16 entries in pid order: `{pid, start_time, executable, calls, unscanned_mapping}`, plus `executable_unknown` exactly when `executable` is `null`: `\"not_retained\"` when the path was never sampled while the process ran, `\"unreadable\"` when every sample failed; `executable` is the `/proc/<pid>/exe` path sampled at a memory scan start while the process was live, never read from the exiting process; `start_time` is the `/proc` start time in clock ticks or `null`; `unscanned_mapping` is true when the process held a provider mapping with no attached table, or may have mapped one after its scan (a loader event of the pid at or after the scan, or a lost loader record), so its `calls` may undercount) and `exit_rescan_list_dropped` (entries past the limit).",
-   "sha256": "ccb88c9ad59ce391a6743ce046a61804cf6e3bfe040920b41e8007e998580464",
+   "sentence": "It is filed together with four evidence keys, present only then (absent, never null, otherwise), in the profile, trace (terminal record) and owned-run lanes; metrics captures file none (a proven exit stays silent, an unproven one keeps `discovery.scan_unavailable`, as in v0.7.2): `exit_rescan_processes` (u64, at least 1), `exit_rescan_calls` (their captured calls, `null` when any one count is unknown, as every count is when the EVENTS ring lost records), `exit_rescan_list` (at most 16 entries in pid order: `{pid, start_time, executable, calls, unscanned_mapping}`, plus `executable_unknown` exactly when `executable` is `null`: `\"not_retained\"` when the path was never sampled while the process ran, `\"unreadable\"` when every sample failed; `executable` is the `/proc/<pid>/exe` path the discovery engine read at the start of a memory scan of the process while it was live (never at admission, never in metrics), never read from the exiting process; `start_time` is the `/proc` start time in clock ticks or `null`; `unscanned_mapping` is true when the process held a provider mapping with no attached table, its scan's first maps read could not open, identify or read a mapped object, or it may have mapped one after its scan (a loader event of the pid at or after the scan, or a lost loader record), so its `calls` may undercount) and `exit_rescan_list_dropped` (entries past the limit).",
+   "sha256": "93c2cea1298cdef9fae583548180fa43cb3e7aa9e1a7fc737cf3014e8452beb6",
    "category": "describes-a-mode",
    "reason": "documents scope/mode/command behavior, syntax, errors, examples, or measurements",
    "count": 1
   },
   {
    "file": "docs/schema/observed-profile-v3.md",
-   "line": 1334,
+   "line": 1340,
    "triggers": [
     "run"
    ],
@@ -8673,7 +8673,7 @@
   },
   {
    "file": "docs/schema/observed-profile-v3.md",
-   "line": 1334,
+   "line": 1340,
    "triggers": [
     "run"
    ],
@@ -8685,7 +8685,7 @@
   },
   {
    "file": "docs/schema/observed-profile-v3.md",
-   "line": 1337,
+   "line": 1343,
    "triggers": [
     "run"
    ],
@@ -8697,7 +8697,7 @@
   },
   {
    "file": "docs/schema/observed-profile-v3.md",
-   "line": 1352,
+   "line": 1358,
    "triggers": [
     "--pid"
    ],
@@ -8709,7 +8709,7 @@
   },
   {
    "file": "docs/schema/observed-profile-v3.md",
-   "line": 1352,
+   "line": 1358,
    "triggers": [
     "run"
    ],
@@ -8721,7 +8721,7 @@
   },
   {
    "file": "docs/schema/observed-profile-v3.md",
-   "line": 1426,
+   "line": 1432,
    "triggers": [
     "run"
    ],
@@ -8733,7 +8733,7 @@
   },
   {
    "file": "docs/schema/observed-profile-v3.md",
-   "line": 1483,
+   "line": 1489,
    "triggers": [
     "run"
    ],
@@ -8745,7 +8745,7 @@
   },
   {
    "file": "docs/schema/observed-profile-v3.md",
-   "line": 1494,
+   "line": 1500,
    "triggers": [
     "run"
    ],

@@ -2673,7 +2673,7 @@ mod tests {
         ];
         for (index, (kind, chain, expected)) in rows.iter().enumerate() {
             assert_eq!(
-                is_coverable_item(&chained_item(kind.clone(), chain.clone())),
+                is_coverable_item(&chained_item(*kind, chain.clone())),
                 *expected,
                 "row {index}: {kind:?} {chain:?}"
             );

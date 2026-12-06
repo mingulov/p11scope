@@ -45,7 +45,7 @@
 #![allow(dead_code)]
 
 use std::collections::{HashMap, HashSet};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 
 // Split children (change 9). The `#[path]` form is required: this
@@ -57,6 +57,26 @@ mod modmap;
 mod scan;
 #[path = "split_sources/spans.rs"]
 mod spans;
+
+// Shared syn-based `mod` discovery: the same source the cutscan binary
+// uses, so guards and the cutter can never disagree about the tree
+// (split-pilot delegation; the readers-r1 resolver above stays primary).
+#[path = "../../crates/devtools/cutscan/src/mods.rs"]
+mod cutscan_mods;
+
+/// Cross-check the walked file set for the crate rooted at `crate_rel`
+/// against rustc dep-info text EXACTLY. `is_active` decides `#[cfg]`
+/// flags for pruning (the caller states the dep-info unit's cfg
+/// universe). Returns the mapped file count; any unexplained entry
+/// (either side, any extension) is a typed refusal naming the file.
+pub fn depcheck(
+    source_root: &Path,
+    crate_rel: &str,
+    depinfo_text: &str,
+    is_active: &dyn Fn(&str) -> bool,
+) -> Result<usize, String> {
+    cutscan_mods::depcheck(source_root, crate_rel, depinfo_text, is_active)
+}
 
 /// Marker for an inline or file-backed `mod tests` (plain name). Kept as a
 /// substring cut (not a syn search) so pre-split bytes stay identical to

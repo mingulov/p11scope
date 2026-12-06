@@ -101,7 +101,7 @@ RESULT_SCHEMA = "p11scope/known-failing-results/v1"
 ISSUE_HEADING = "## Known limitations in 0.7.2"
 # KI entries added after 0.7.2 live here until their release renames it;
 # the registry block above must register them too.
-ISSUE_NEXT_HEADING = "## Known limitations in the next release (unreleased)"
+ISSUE_NEXT_HEADING = "## Known limitations in 0.7.3"
 ISSUE_MARKER = "<!-- p11scope-known-issues-v1"
 TARGETS = {"0.7.3", "0.8.0"}
 MODES = {"always", "intermittent"}

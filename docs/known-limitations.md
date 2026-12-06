@@ -1,16 +1,16 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 <!-- SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com> -->
-# Known limitations (v0.7.2)
+# Known limitations (v0.7.3)
 
-v0.7.2 names more of the keys behind observed calls, folds exited
-callers into per-module `departed_use` aggregates, and discloses
-key-operation loss more precisely. The list below is current for this
-release; the entries under Prior releases retain their historical context.
+v0.7.3, a fix release over v0.7.2, starts per-key tracking on
+`--system` without `--module`. The list below is current for this
+release; v0.7.2 added inferred families, creation-template metadata
+and the `departed_use` fold. Prior entries retain their context.
 
 New to p11scope? Start here:
 
 - [Quickstart](usage.md#quickstart) — a throwaway SoftHSM token and your first observed workload, in a few minutes.
-- [Current release limits](#known-limitations-in-072) — the limits in force for this release.
+- [Current release limits](#known-limitations-in-073) — the limits in force for this release.
 - [Troubleshooting](troubleshooting.md) — what a refusal or an empty capture means, and the fix.
 
 Live capture requires a Linux x86-64 host with usable `uprobe_multi` load and
@@ -30,7 +30,7 @@ scoped Singles stays correct, finite and disclosed in `observation.attach` and
 `evidence.attach_backend`; it does not establish Multi performance coverage.
 Readiness bounds are disclosed harness parameters, never a cold-start SLA.
 
-## Known limitations in the next release (unreleased)
+## Known limitations in 0.7.3
 
 These limits remain after the key-tracking fixes listed under 0.7.3
 in the [changelog](../CHANGELOG.md#073---2026-12-06).

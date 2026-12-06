@@ -88,8 +88,12 @@ def _derived_unit_sites(changelog, notes, kilimits):
                 if "TODO(delta)" not in b]
         for pos, (start, _) in enumerate(kept):
             sites[f"{key}:{pos}"] = f"docs/releases/v0.7.2.md:{first + start + 1}"
-    nxt = re.search(r"(?ms)^## Known limitations in the next release \(unreleased\)\n.*?(?=^## )",
-                    kilimits)
+    nxt = None
+    for heading in ("## Known limitations in the next release (unreleased)",
+                    "## Known limitations in 0.7.3"):
+        nxt = re.search(rf"(?ms)^{re.escape(heading)}\n.*?(?=^## )", kilimits)
+        if nxt:
+            break
     for found in re.finditer(r"(?m)^### (KI-\d+):", kilimits):
         if nxt and nxt.start() <= found.start() < nxt.end():
             continue
@@ -364,8 +368,12 @@ def _v073_sites(changelog, notes, kilimits):
             first = note_lines.index(marker) + 1
             for pos, (start, _) in enumerate(_bullets_with_lines(note_lines[first:])):
                 sites[f"{key}:{pos}"] = f"docs/releases/v0.7.3.md:{first + start + 1}"
-    nxt = re.search(r"(?ms)^## Known limitations in the next release \(unreleased\)\n.*?(?=^## )",
-                    kilimits)
+    nxt = None
+    for heading in ("## Known limitations in the next release (unreleased)",
+                    "## Known limitations in 0.7.3"):
+        nxt = re.search(rf"(?ms)^{re.escape(heading)}\n.*?(?=^## )", kilimits)
+        if nxt:
+            break
     for found in re.finditer(r"(?m)^### (KI-\d+):", nxt.group(0)):
         sites[found.group(1)] = "docs/known-limitations.md:%d" % (
             kilimits.count("\n", 0, nxt.start() + found.start()) + 1)
@@ -517,6 +525,7 @@ class ClaimAttributionV073(unittest.TestCase):
             ("no-bullets", (re.sub(r"(?ms)^### Fixed\n.*?(?=^### )", "", head) + sep + rest,
                             None, kilimits)),
             ("no-next-ki-section", (changelog, None, kilimits.replace(
+                "## Known limitations in 0.7.3", "## Elsewhere").replace(
                 "## Known limitations in the next release (unreleased)", "## Elsewhere"))),
             ("no-fixed-marker", (changelog, SYNTHETIC_NOTES73.replace("What's fixed:", "Fixed:"),
                                  kilimits)),

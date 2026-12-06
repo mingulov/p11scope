@@ -3202,6 +3202,18 @@
   },
   {
    "file": "docs/known-limitations.md",
+   "line": 5,
+   "triggers": [
+    "--module"
+   ],
+   "sentence": "v0.7.3, a fix release over v0.7.2, starts per-key tracking on `--system` without `--module`.",
+   "sha256": "912fad2c142c86ed01c9ebbf8fb55400b1108e2837dae5246d79d6c100fad485",
+   "category": "describes-a-mode",
+   "reason": "documents mode/command/behavior",
+   "count": 1
+  },
+  {
+   "file": "docs/known-limitations.md",
    "line": 41,
    "triggers": [
     "fewer"

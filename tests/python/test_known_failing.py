@@ -2355,7 +2355,7 @@ class RegistryReadStateTests(unittest.TestCase):
                 issues = ",".join('{"id":"%s","test":false}' % ki for ki in ids)
                 (root / "docs/known-limitations.md").write_text(
                     "# Known limitations\n\n"
-                    "## Known limitations in the next release (unreleased)\n\n"
+                    "## Known limitations in 0.7.3\n\n"
                     + next_block +
                     "### KI-48: late provider\nplain explanation\n\n"
                     "## Known limitations in 0.7.2\n\n"
@@ -2375,7 +2375,7 @@ class RegistryReadStateTests(unittest.TestCase):
             ["KI-01", "KI-48"],
             '<!-- p11scope-known-issues-v1\n{"schema":"p11scope/known-issues/v1","issues":[]}\n-->\n')
         self.assertEqual(problems, [
-            "known-issue registry: ## Known limitations in the next release (unreleased) "
+            "known-issue registry: ## Known limitations in 0.7.3 "
             "must not carry its own <!-- p11scope-known-issues-v1 block"])
 
     def test_trailing_malformed_site_refuses_registry(self):

@@ -765,6 +765,82 @@ fn arming_call_verdict_survives_a_split_child() {
     );
 }
 
+/// Negative fixtures for the arming verdict: a call without its
+/// switch, a second call, and a call outside the pinned function
+/// must each fail the verdict.
+fn arming_fixture(dir: &tempfile::TempDir, bodies: &[(&str, &str, &str)]) {
+    let root = dir.path().join("src/run.rs");
+    std::fs::create_dir_all(root.parent().expect("src dir")).expect("src creates");
+    let mut root_text = String::new();
+    for (name, _, _) in bodies {
+        root_text.push_str(&format!("mod {name};\n"));
+    }
+    root_text.push_str("fn root() {}\n");
+    std::fs::write(&root, root_text).expect("root writes");
+    for (name, body, header) in bodies {
+        let child = dir.path().join(format!("src/run/{name}.rs"));
+        std::fs::create_dir_all(child.parent().expect("child dir")).expect("child dir creates");
+        std::fs::write(&child, format!("{header}\n{body}")).expect("child writes");
+    }
+}
+
+const SPLIT_HEADER: &str = "//! split-from: src/run.rs";
+
+#[test]
+fn arming_verdict_rejects_a_call_without_its_switch() {
+    let dir = tempfile::tempdir().expect("fixture tempdir creates");
+    arming_fixture(
+        &dir,
+        &[(
+            "part",
+            "fn capture_with_host() {\n    start_file_learning();\n}\n",
+            SPLIT_HEADER,
+        )],
+    );
+    let chunks = split_sources::production_chunks_at(dir.path(), "src/run.rs")
+        .expect("fixture validates");
+    assert!(verify_run_arming_call(&chunks).is_err());
+}
+
+#[test]
+fn arming_verdict_rejects_a_second_call() {
+    let dir = tempfile::tempdir().expect("fixture tempdir creates");
+    arming_fixture(
+        &dir,
+        &[
+            (
+                "part",
+                "fn capture_with_host() {\n    let armed = file_learning_armed(policy);\n    start_file_learning();\n}\n",
+                SPLIT_HEADER,
+            ),
+            (
+                "extra",
+                "fn capture_with_host() {\n    let armed = file_learning_armed(policy);\n    start_file_learning();\n}\n",
+                SPLIT_HEADER,
+            ),
+        ],
+    );
+    let chunks = split_sources::production_chunks_at(dir.path(), "src/run.rs")
+        .expect("fixture validates");
+    assert!(verify_run_arming_call(&chunks).is_err());
+}
+
+#[test]
+fn arming_verdict_rejects_a_call_outside_the_pinned_function() {
+    let dir = tempfile::tempdir().expect("fixture tempdir creates");
+    arming_fixture(
+        &dir,
+        &[(
+            "part",
+            "fn elsewhere() {\n    let armed = file_learning_armed(policy);\n    start_file_learning();\n}\n",
+            SPLIT_HEADER,
+        )],
+    );
+    let chunks = split_sources::production_chunks_at(dir.path(), "src/run.rs")
+        .expect("fixture validates");
+    assert!(verify_run_arming_call(&chunks).is_err());
+}
+
 /// True when `body` (of `start_file_learning`) gates on the System-only
 /// scope check and returns before any arming step. `return` must be the
 /// keyword, not part of a longer identifier.

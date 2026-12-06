@@ -136,7 +136,7 @@ fn mod_trap_guard_detects_planted_traps() {
     assert_eq!(
         mod_trap_violations(&[loader.clone(), trapped.clone(), stem.clone()]),
         vec![
-            "src/loaded.rs:1: plain `mod part;` shadows src/loaded/part.rs (use #[path])"
+            "src/loaded.rs:1: plain `mod part;` in #[path]-loaded file (use #[path])"
                 .to_string()
         ]
     );
@@ -146,12 +146,31 @@ fn mod_trap_guard_detects_planted_traps() {
         "#[path = \"loaded/part.rs\"]\nmod part;\n".to_string(),
     );
     assert!(mod_trap_violations(&[loader.clone(), pathed, stem.clone()]).is_empty());
-    // A plain mod with no stem file resolves beside the file: fine.
+    // A plain mod with no stem file is still the forbidden shape: the
+    // trap is the declaration form, not the file it would shadow.
     let unshadowed = (
         "src/loaded.rs".to_string(),
         "mod other;\nfn x() {}\n".to_string(),
     );
-    assert!(mod_trap_violations(&[loader.clone(), unshadowed, stem]).is_empty());
+    assert_eq!(
+        mod_trap_violations(&[loader.clone(), unshadowed, stem]),
+        vec![
+            "src/loaded.rs:1: plain `mod other;` in #[path]-loaded file (use #[path])"
+                .to_string()
+        ]
+    );
+    // Attributes other than #[path] do not fix the shape either.
+    let gated = (
+        "src/loaded.rs".to_string(),
+        "#[cfg(test)]\nmod part;\nfn x() {}\n".to_string(),
+    );
+    assert_eq!(
+        mod_trap_violations(&[loader, gated]),
+        vec![
+            "src/loaded.rs:2: plain `mod part;` in #[path]-loaded file (use #[path])"
+                .to_string()
+        ]
+    );
     // `mod.rs` children always resolve beside the file.
     let root_loader = (
         "src/root.rs".to_string(),

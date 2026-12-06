@@ -201,7 +201,8 @@ class SwapSetEndToEndTests(unittest.TestCase):
             message,
         )
 
-    def _make_repo(self, base_files, head_files, tsv_rows, split_targets=None):
+    def _make_repo(self, base_files, head_files, tsv_rows, split_targets=None,
+                     allowlist_rows=None):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         root = Path(tmp.name)
@@ -222,6 +223,14 @@ class SwapSetEndToEndTests(unittest.TestCase):
             targets = root / "scripts" / "dev" / "split-targets.txt"
             targets.write_text(
                 "# will-split files\n" + "".join(t + "\n" for t in split_targets),
+                encoding="utf-8",
+            )
+        if allowlist_rows is not None:
+            allow = root / "scripts" / "dev" / "reader-swap-allowlist.tsv"
+            allow.write_text(
+                "# file\tline\treason\n" + "".join(
+                    "\t".join(row) + "\n" for row in allowlist_rows
+                ),
                 encoding="utf-8",
             )
         self._commit_all(root, "base")
@@ -1071,6 +1080,133 @@ class SwapSetEndToEndTests(unittest.TestCase):
         code, out = self._check(root)
         self.assertNotEqual(code, 0)
         self.assertIn("both swap and stay", out)
+
+    def test_rust_commented_helper_refuses(self):
+        # Round-4 F2: helper-shaped text in a comment never satisfies
+        # a row; it refuses with a typed reason.
+        base = 'fn a() { let x = read("src/a.rs"); }\n'
+        head = 'fn a() {}\n// split_sources::read("src/a.rs")\n'
+        rows = [["tests/o.rs", "1", "rs_literal", "src/a.rs", "swap", "r"]]
+        root = self._make_repo({"tests/o.rs": base}, {"tests/o.rs": head}, rows)
+        code, out = self._check(root)
+        self.assertNotEqual(code, 0)
+        self.assertIn("refusal (comment-helper)", out)
+
+    def test_rust_raw_string_helper_refuses(self):
+        # Round-4 F2: helper-shaped text in a raw string never
+        # satisfies a row; it refuses unless allowlisted.
+        base = 'fn a() { let x = read("src/a.rs"); }\n'
+        head = (
+            'fn a() {\n'
+            '    let sample = r#"fn f() { split_sources::read("src/a.rs"); }"#;\n'
+            '}\n'
+        )
+        rows = [["tests/o.rs", "1", "rs_literal", "src/a.rs", "swap", "r"]]
+        root = self._make_repo({"tests/o.rs": base}, {"tests/o.rs": head}, rows)
+        code, out = self._check(root)
+        self.assertNotEqual(code, 0)
+        self.assertIn("refusal (comment-helper)", out)
+
+    def test_rust_quoted_string_helper_refuses(self):
+        # Round-4 F2: helper-shaped text in a regular string literal
+        # refuses like any other string span.
+        base = 'fn a() { let x = read("src/a.rs"); }\n'
+        head = 'fn a() { let s = "see split_sources::read(\\"src/a.rs\\")"; }\n'
+        rows = [["tests/o.rs", "1", "rs_literal", "src/a.rs", "swap", "r"]]
+        root = self._make_repo({"tests/o.rs": base}, {"tests/o.rs": head}, rows)
+        code, out = self._check(root)
+        self.assertNotEqual(code, 0)
+        self.assertIn("refusal (comment-helper)", out)
+
+    def test_python_comment_helper_refuses(self):
+        # Round-4 F2: helper-shaped text in a Python comment refuses.
+        base = 'x = (ROOT / "src" / "a.rs").read_text()\n'
+        head = 'x = 1\n# splitsources.read("src/a.rs")\n'
+        rows = [["scripts/o.py", "1", "rs_literal", "src/a.rs", "swap", "r"]]
+        root = self._make_repo({"scripts/o.py": base}, {"scripts/o.py": head}, rows)
+        code, out = self._check(root)
+        self.assertNotEqual(code, 0)
+        self.assertIn("refusal (comment-helper)", out)
+
+    def test_python_triple_quoted_helper_refuses(self):
+        # Round-4 F2: helper-shaped text in a triple-quoted string
+        # refuses.
+        base = 'x = (ROOT / "src" / "a.rs").read_text()\n'
+        head = 'x = 1\ndoc = """use splitsources.read("src/a.rs")"""\n'
+        rows = [["scripts/o.py", "1", "rs_literal", "src/a.rs", "swap", "r"]]
+        root = self._make_repo({"scripts/o.py": base}, {"scripts/o.py": head}, rows)
+        code, out = self._check(root)
+        self.assertNotEqual(code, 0)
+        self.assertIn("refusal (comment-helper)", out)
+
+    def test_shell_comment_helper_refuses(self):
+        # Round-4 F2: helper-shaped text in a shell comment refuses
+        # instead of pairing.
+        base = '#!/bin/sh\ngrep -q alpha src/a.rs\n'
+        head = '#!/bin/sh\n# splitsources.read("src/a.rs")\n'
+        rows = [["scripts/job.sh", "2", "rs_literal", "src/a.rs", "swap", "r"]]
+        root = self._make_repo({"scripts/job.sh": base}, {"scripts/job.sh": head}, rows)
+        code, out = self._check(root)
+        self.assertNotEqual(code, 0)
+        self.assertIn("refusal (comment-helper)", out)
+
+    def test_embedded_driver_without_allowlist_refuses(self):
+        # Round-4 F2: an embedded driver string is not proven
+        # executable by classification alone; without an allowlist row
+        # its helper-shaped text refuses.
+        base = 'fn a() { let x = read("src/a.rs"); }\n'
+        head = (
+            'fn a() {\n'
+            '    let driver = r#"def f():\n'
+            '    return splitsources.read("src/a.rs")\n'
+            '"#;\n'
+            '}\n'
+        )
+        rows = [["tests/o.rs", "1", "rs_literal", "src/a.rs", "swap", "r"]]
+        root = self._make_repo({"tests/o.rs": base}, {"tests/o.rs": head}, rows)
+        code, out = self._check(root)
+        self.assertNotEqual(code, 0)
+        self.assertIn("refusal (comment-helper)", out)
+
+    def test_embedded_driver_with_allowlist_is_green(self):
+        # Round-4 F2 positive control: an allowlisted embedded driver
+        # (human-proven executable) suppresses the refusal, and the
+        # row pairs with the top-level helper.
+        base = 'fn a() { let x = read("src/a.rs"); }\n'
+        head = (
+            'fn a() { let x = split_sources::read("src/a.rs"); }\n'
+            'fn b() {\n'
+            '    let driver = r#"def f():\n'
+            '    return splitsources.read("src/a.rs")\n'
+            '"#;\n'
+            '}\n'
+        )
+        rows = [["tests/o.rs", "1", "rs_literal", "src/a.rs", "swap", "r"]]
+        allow = [[
+            "tests/o.rs", "4",
+            "comment-helper: embedded python driver, verified executed",
+        ]]
+        root = self._make_repo(
+            {"tests/o.rs": base}, {"tests/o.rs": head}, rows,
+            allowlist_rows=allow,
+        )
+        code, out = self._check(root)
+        self.assertEqual(code, 0, out)
+
+    def test_stale_allowlist_row_fails(self):
+        # Round-4: an allowlist row with no matching refusal is stale
+        # and fails the check.
+        base = 'fn a() { let x = read("src/a.rs"); }\n'
+        head = 'fn a() { let x = split_sources::read("src/a.rs"); }\n'
+        rows = [["tests/o.rs", "1", "rs_literal", "src/a.rs", "swap", "r"]]
+        allow = [["tests/o.rs", "9", "comment-helper: stale row"]]
+        root = self._make_repo(
+            {"tests/o.rs": base}, {"tests/o.rs": head}, rows,
+            allowlist_rows=allow,
+        )
+        code, out = self._check(root)
+        self.assertNotEqual(code, 0)
+        self.assertIn("stale allowlist", out)
 
     def test_shared_binding_covers_shortfall(self):
         # One hoisted call feeding two uses satisfies two rows (noted).

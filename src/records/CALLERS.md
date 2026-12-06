@@ -11,8 +11,8 @@ Machine-checked inventory in two parts. `src/records/callers.sh`
 emits every site that names a mirrored old item (`MIRRORS.toml`), one
 `path:line:tag:item` row, sorted; `U` marks proven uses, `R` marks
 sites the probe refuses with a typed reason (`:<reason>`).
-`src/records/callers.tsv` (3,205 rows over 74 files: 3,026 `U`,
-179 `R`) must equal that output byte for byte
+`src/records/callers.tsv` (3,104 rows over 76 files: 2,690 `U`,
+414 `R`) must equal that output byte for byte
 (`records::tests::caller_inventory_is_exact`, in the default
 suite: a full probe takes about two hours through the shared
 build queue). Regenerate with
@@ -38,9 +38,10 @@ and the genuinely suppressed rows ship as the typed
 `method_exclusions.tsv` list instead (each corroborated
 syntactically by `method_exclusions_are_call_sites`): of the
 64 method `U` rows, 25 `Evidence::gap_classes` rows agree
-directly across runs, 5 alias-mediated rows reappear in run B
-by subset, and 34 rows on the five mirrored-scope methods are
-listed as `suppressed-in-run-a`. Renaming a const turns its
+directly across runs, no alias-mediated rows survive run A
+(refused imports suppress the mediation paths), and 39 rows
+on the five mirrored-scope methods are listed as
+`suppressed-in-run-a`. Renaming a const turns its
 pattern uses into bindings silently, so those resolve
 structurally with visibility checks; bins, tests, examples and
 benches never compile against the broken lib (cargo skips
@@ -89,8 +90,9 @@ name is the mirrored item. Three-column hostenv shape.
 - Name collisions the probe already separates (no `U` rows for
   the foreign side): `UnknownReason` is declared twice
   (`caller_registry.rs:2804`, mirrored here, and `instances.rs:385`,
-  a different enum about call instances; that file's 3 rows are
-  doc-link refusals, not uses); `RefusalKind` is declared twice
+  a different enum about call instances; that file's 5 rows are
+  refusals, not uses (3 doc-link, 2 refused-import));
+  `RefusalKind` is declared twice
   (`plan.rs:414`, mirrored here, and the private copy at
   `inventory_attach_set.rs:2096`, deleted at the switch — that file
   is on the list through 2 genuine plan-function uses, and the
@@ -100,10 +102,15 @@ name is the mirrored item. Three-column hostenv shape.
 - `R` rows are refused-unproven, not callers: triage each at the
   switch. Most are mentions in never-compiled code (option-gated
   files, spikes, the separate BPF workspace); the rest are doc
-  links, doctests, unexpanded macros, and macro-opaque positions
-  naming mirrored items. The beside module itself is wired
-  (`#[cfg(test)] mod records;`) and compiles, so its differential
-  tests contribute `U` rows like any other caller.
+  links, doctests, unexpanded macros, macro-opaque positions
+  naming mirrored items, and refused imports
+  (`use-scope-unmodeled`: a `use` inside an inline module or a
+  block, or one the probe cannot resolve without guessing — the
+  import is flagged once and its downstream mentions stay
+  unlisted, so review the whole importing module). The beside
+  module itself is wired (`#[cfg(test)] mod records;`) and
+  compiles, so its differential tests contribute `U` rows like
+  any other caller.
 - Private text matchers stay out of the live rows because no live
   test can call them; their files are on the switch list through
   their references to mirrored items: `present.rs`
@@ -131,7 +138,7 @@ name is the mirrored item. Three-column hostenv shape.
 ## Caller counts per file
 
 | file | rows |
-|---|---|---|
+|---|---|
 | `crates/ebpf/src/main.rs` | 26 |
 | `scripts/provider-matrix/static-embed/kryoptic-embed/src/main.rs` | 1 |
 | `spike/slice1b2-kernel/src/main.rs` | 24 |
@@ -139,22 +146,23 @@ name is the mirrored item. Three-column hostenv shape.
 | `src/attach/image_bank_proof.rs` | 11 |
 | `src/attach/inventory/activation/privileged_tests.rs` | 3 |
 | `src/discovery/async_global_tests.rs` | 20 |
-| `src/discovery/attribution.rs` | 17 |
+| `src/discovery/attribution.rs` | 9 |
 | `src/discovery/caller_registry.rs` | 161 |
 | `src/discovery/carried_fix3_tests.rs` | 2 |
 | `src/discovery/cgroup_native_owner_tests.rs` | 1 |
 | `src/discovery/cold_view_tests.rs` | 1 |
 | `src/discovery/demotion_retirement_tests.rs` | 2 |
-| `src/discovery/engine.rs` | 233 |
-| `src/discovery/engine_tests.rs` | 338 |
-| `src/discovery/export_linkage_tests.rs` | 4 |
+| `src/discovery/engine.rs` | 232 |
+| `src/discovery/engine_tests.rs` | 337 |
+| `src/discovery/export_linkage_tests.rs` | 3 |
 | `src/discovery/handle_table.rs` | 31 |
-| `src/discovery/identity.rs` | 300 |
-| `src/discovery/instances.rs` | 3 |
+| `src/discovery/identity.rs` | 291 |
+| `src/discovery/instances.rs` | 5 |
 | `src/discovery/inventory.rs` | 1 |
 | `src/discovery/inventory_attach_set.rs` | 2 |
 | `src/discovery/inventory_claims_tests.rs` | 3 |
-| `src/discovery/inventory_coordinator.rs` | 231 |
+| `src/discovery/inventory_coordinator.rs` | 161 |
+| `src/discovery/inventory_coordinator/semantics.rs` | 8 |
 | `src/discovery/inventory_owner_tests.rs` | 5 |
 | `src/discovery/member_stop.rs` | 10 |
 | `src/discovery/pause.rs` | 2 |
@@ -168,44 +176,46 @@ name is the mirrored item. Three-column hostenv shape.
 | `src/discovery/sweep_attribution_tests.rs` | 2 |
 | `src/discovery/sweep_shards_tests.rs` | 10 |
 | `src/fd_budget.rs` | 1 |
-| `src/inspect.rs` | 15 |
-| `src/inspect_system.rs` | 83 |
-| `src/inspect_system/inventory_cgroup.rs` | 20 |
+| `src/inspect.rs` | 9 |
+| `src/inspect_system.rs` | 77 |
+| `src/inspect_system/inventory_cgroup.rs` | 14 |
 | `src/inventory/capture.rs` | 2 |
-| `src/inventory/capture_tests.rs` | 29 |
+| `src/inventory/capture_tests.rs` | 24 |
 | `src/inventory/dashboard_tests.rs` | 13 |
-| `src/inventory/edge_stream_tests.rs` | 8 |
+| `src/inventory/edge_stream_tests.rs` | 6 |
 | `src/inventory/events.rs` | 2 |
-| `src/inventory/mod.rs` | 11 |
+| `src/inventory/mod.rs` | 10 |
 | `src/inventory/nullable_pairs_tests.rs` | 9 |
 | `src/inventory/present.rs` | 67 |
-| `src/inventory/present_tests.rs` | 97 |
-| `src/inventory/privileged_tests.rs` | 3 |
-| `src/inventory/privileged_tests/operator_diagnostics_wrap.rs` | 7 |
+| `src/inventory/present_tests.rs` | 76 |
+| `src/inventory/privileged_tests.rs` | 6 |
+| `src/inventory/privileged_tests/operator_diagnostics_wrap.rs` | 3 |
 | `src/inventory/promotion/lifecycle.rs` | 2 |
-| `src/inventory/semantics_tests.rs` | 1 |
+| `src/inventory/semantics_tests.rs` | 2 |
 | `src/inventory/semantics_tests/initial_coverage.rs` | 5 |
 | `src/metrics.rs` | 1 |
-| `src/plan.rs` | 181 |
+| `src/plan.rs` | 179 |
 | `src/process.rs` | 20 |
 | `src/process/view_filesystem.rs` | 3 |
-| `src/records/catalogue.rs` | 60 |
-| `src/records/coverage.rs` | 20 |
-| `src/records/deferral.rs` | 21 |
-| `src/records/gap.rs` | 2 |
-| `src/records/refusal.rs` | 46 |
-| `src/records/skip.rs` | 77 |
-| `src/render.rs` | 299 |
-| `src/run.rs` | 143 |
-| `src/run/capture_loop_tests.rs` | 7 |
+| `src/records/catalogue.rs` | 61 |
+| `src/records/coverage.rs` | 22 |
+| `src/records/deferral.rs` | 28 |
+| `src/records/gap.rs` | 3 |
+| `src/records/refusal.rs` | 48 |
+| `src/records/skip.rs` | 134 |
+| `src/render.rs` | 282 |
+| `src/run.rs` | 118 |
+| `src/run/capture_loop_tests.rs` | 6 |
 | `src/s1_tests.rs` | 3 |
 | `src/semantic_capture/tests/custody_chain_tests/owner_admission/initial_coverage.rs` | 3 |
+| `src/semantic_capture/tests/custody_chain_tests/sem2_feed.rs` | 1 |
 | `src/semantics_objects/credit.rs` | 1 |
 | `src/semantics_objects/journal.rs` | 1 |
 | `src/trace.rs` | 1 |
 | `tests/artifact_contracts.rs` | 1 |
 | `tests/cross_command_capture.rs` | 1 |
 | `tests/system_scope.rs` | 1 |
+
 ## Ported items
 
 One row per `MIRRORS.toml` row. The marker sits on the old item's

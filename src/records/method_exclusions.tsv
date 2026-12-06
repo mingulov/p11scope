@@ -31,4 +31,9 @@ src/inventory/present_tests.rs:143:UnknownReason::code:suppressed-in-run-a
 src/inventory/present_tests.rs:2127:UseCoverage::state:suppressed-in-run-a
 src/inventory/present_tests.rs:2322:UseCoverage::state:suppressed-in-run-a
 src/inventory/present_tests.rs:2370:UseCoverage::state:suppressed-in-run-a
+src/records/coverage.rs:491:UnknownReason::code:suppressed-in-run-a
+src/records/coverage.rs:492:UnknownReason::detail:suppressed-in-run-a
+src/records/coverage.rs:493:UnknownReason::text:suppressed-in-run-a
+src/records/coverage.rs:523:UseCoverage::state:suppressed-in-run-a
+src/records/coverage.rs:524:UseCoverage::is_witnessed:suppressed-in-run-a
 src/s1_tests.rs:2204:UseCoverage::state:suppressed-in-run-a

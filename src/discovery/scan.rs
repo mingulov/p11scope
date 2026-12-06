@@ -4158,6 +4158,22 @@ impl ScanOutcome {
         Some(keys)
     }
 
+    /// Whether the listing's only gap is the closing generation check:
+    /// the initial maps read succeeded and no work stop cut the scan, but
+    /// the generation changed before the bracket closed (for an exiting
+    /// process, its own exit). The first read's listing is then complete
+    /// up to that read.
+    pub(crate) fn listing_cut_only_by_generation_change(&self) -> bool {
+        let skipped = self.skipped();
+        skipped
+            .iter()
+            .any(|skip| skip.reason.starts_with(SCAN_GENERATION_CHANGED_REASON))
+            && !skipped.iter().any(|skip| {
+                skip.reason.starts_with(INITIAL_MAPS_UNAVAILABLE_REASON)
+                    || names_capture_budget_stop(&skip.reason)
+            })
+    }
+
     pub fn modules(&self) -> &[ScannedModule] {
         match self {
             Self::Scanned { modules, .. } | Self::Unavailable { modules, .. } => modules,
@@ -10029,6 +10045,66 @@ pub(crate) fn scan_with_wrapped_mem_failure_for_test(
     )
 }
 
+/// The live exit shape: [`scan_with_wrapped_mem_failure_for_test`]'s
+/// scan whose closing bracket the same exit also fails — the re-read of
+/// the maps refuses and the final generation check reports the original
+/// process gone — so the bracket clears its modules.
+/// The scripted maps line names no provider file, so the first read's
+/// stashed listing is empty.
+#[cfg(test)]
+pub(crate) fn scan_with_exit_cut_bracket_for_test(
+    request: &ScanRequest<'_>,
+    view: &ProcessView,
+    budget: &mut CaptureWorkBudget,
+    message: &str,
+) -> Result<ScanOutcome, String> {
+    struct ExitCutBracket {
+        message: String,
+        maps_reads: usize,
+    }
+    impl ScanIo for ExitCutBracket {
+        type Memory = File;
+        fn open_maps(
+            &mut self,
+            _: &ProcessView,
+            _: &mut CaptureWorkBudget,
+        ) -> std::io::Result<Box<dyn Read>> {
+            self.maps_reads += 1;
+            if self.maps_reads > 1 {
+                return Err(std::io::Error::other(
+                    "process generation changed before target access",
+                ));
+            }
+            Ok(Box::new(std::io::Cursor::new(
+                b"00400000-00401000 r--p 00000000 08:01 1234 /bin/true\n".to_vec(),
+            )))
+        }
+        fn open_mem(
+            &mut self,
+            _: &ProcessView,
+            _: &mut CaptureWorkBudget,
+        ) -> std::io::Result<File> {
+            Err(std::io::Error::other(self.message.clone()))
+        }
+        fn final_generation(
+            &mut self,
+            _: &ProcessView,
+            _: &mut CaptureWorkBudget,
+        ) -> Result<(), String> {
+            Err("original process exited during cold filesystem proof".into())
+        }
+    }
+    scan_process_view_with_io(
+        request,
+        view,
+        budget,
+        &mut ExitCutBracket {
+            message: message.into(),
+            maps_reads: 0,
+        },
+    )
+}
+
 /// [`scan_process_view`] plus the objects this scan examined: opened,
 /// identified, and found to export nothing wanted, read from this scan's
 /// own maps snapshot (never an earlier sweep's). Empty when the scan's
@@ -11860,6 +11936,14 @@ fn scan_view_examined_mode(
     // step cannot throw a proven change away: `Some(false)` is a module
     // the check itself proved changed, `Some(true)` passed, `None` never
     // ran (the bracket starved first).
+    // A mem open that failed as an exit keeps this first read's provider
+    // listing for the engine's exit-rescan record: the same exit usually
+    // fails the closing bracket below, which clears the modules.
+    if unavailable == Some("gone") {
+        budget
+            .exit_rescans_mut()
+            .stash_first_read(pid, modules.iter().map(|module| module.key).collect());
+    }
     let mut bracket_verdicts: Vec<Option<bool>> = vec![None; modules.len()];
     let validation = (|| {
         let maps_b = acquire_scan_maps(view, budget, io).map_err(|error| error.reason)?;
@@ -37062,3 +37146,50 @@ mod scan_kthread_tests;
 #[cfg(test)]
 #[path = "hostile_tables_tests.rs"]
 mod hostile_tables_tests;
+
+#[cfg(test)]
+mod exit_listing_tests {
+    use super::*;
+
+    fn unavailable(reasons: &[String]) -> ScanOutcome {
+        ScanOutcome::Unavailable {
+            reason: "gone",
+            modules: Vec::new(),
+            skipped: reasons
+                .iter()
+                .map(|reason| scan_skip("capture discovery", reason.clone()))
+                .collect(),
+        }
+    }
+
+    /// The first read's listing stands in only when the closing
+    /// generation check is the listing's one gap: an initial-maps refusal
+    /// or any capture budget stop beside it keeps the listing unknown,
+    /// and a failed final re-read alone (no generation change) is not
+    /// the exit's cut.
+    #[test]
+    fn only_a_generation_cut_bracket_lends_the_first_read() {
+        let cut = format!("{SCAN_GENERATION_CHANGED_REASON}: original process exited");
+        let final_maps = format!("{FINAL_MAPS_UNAVAILABLE_REASON}: process generation changed");
+        assert!(unavailable(std::slice::from_ref(&cut)).listing_cut_only_by_generation_change());
+        assert!(
+            unavailable(&[final_maps.clone(), cut.clone()]).listing_cut_only_by_generation_change()
+        );
+        assert!(!unavailable(&[final_maps]).listing_cut_only_by_generation_change());
+        assert!(!unavailable(&[]).listing_cut_only_by_generation_change());
+        assert!(
+            !unavailable(&[
+                cut.clone(),
+                format!("{INITIAL_MAPS_UNAVAILABLE_REASON}: unreadable"),
+            ])
+            .listing_cut_only_by_generation_change()
+        );
+        for stop in BUDGET_EXHAUSTION_REASONS {
+            assert!(
+                !unavailable(&[cut.clone(), stop.to_string()])
+                    .listing_cut_only_by_generation_change(),
+                "{stop}"
+            );
+        }
+    }
+}

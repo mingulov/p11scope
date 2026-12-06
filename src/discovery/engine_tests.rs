@@ -106252,7 +106252,7 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
     // instead of passing green-to-green. Update deliberately with each
     // conversion (bare→guarded moves one unit from the exemption list
     // to the guarded count).
-    assert_eq!(guarded_total, 221, "guarded constructor occurrences");
+    assert_eq!(guarded_total, 233, "guarded constructor occurrences");
     assert_eq!(other, 53, "Other (allowlisted literal) occurrences");
     assert_eq!(waited, 4, "inline-waited occurrences");
     assert_eq!(
@@ -125953,4 +125953,670 @@ fn unreadable_mem_failure_keeps_its_record_and_latch() {
         counters.object_skips
     );
     child.close();
+}
+
+/// The live exit shape (FF-NOMOD / CR-RUN-SIGN helpers): the exit fails
+/// the mem open AND the closing bracket's maps re-read and generation
+/// check, which clears the scan's modules. The record is filed with the
+/// first successful maps read's provider listing, stamped with its scan
+/// start, and carries the executable the view sampled while live.
+fn exit_cut_live_shape(id: ProcessViewId, engine: &mut Engine) -> (u32, u64) {
+    let mut child = ParkedSleep::spawn_parked(std::process::Command::new("sleep").arg("600"));
+    let pid = child.pid();
+    let view = ProcessView::open(id, pid).unwrap();
+    let mut counters = DiscoveryCounters::default();
+    let before = crate::attach::monotonic_ns().unwrap();
+    let result = scan_and_pin_with(
+        &view,
+        &[],
+        &HookRegistry::builtin(),
+        &mut engine.budget,
+        &mut counters,
+        false,
+        &mut crate::timing::StageTimings::default(),
+        &mut TeardownDeferralBudget::new(),
+        None,
+        |request, view, budget| {
+            // The scripted IO plays the exit inside the scan (mem open
+            // and bracket); the real exit and reap follow before the
+            // engine's decision, making the whole-group proof final.
+            let outcome = crate::discovery::scan::scan_with_exit_cut_bracket_for_test(
+                request,
+                view,
+                budget,
+                "opening retained proc member: No such file or directory (os error 2)",
+            );
+            let inner = child.inner_mut();
+            inner.kill().unwrap();
+            inner.wait().unwrap();
+            outcome
+        },
+        None,
+        crate::discovery::handle_table::Filing::Untracked,
+    );
+    if let Err(error) = &result {
+        assert!(
+            error.to_string().contains("process generation exited")
+                || error.to_string().contains("pinning process view"),
+            "the pin fails only on the proven exit: {error:?}"
+        );
+    }
+    assert_eq!(
+        counters.scan_unavailable, None,
+        "{:?}",
+        counters.object_skips
+    );
+    let records = engine.budget.exit_rescans().records();
+    assert_eq!(records.len(), 1, "{records:?}");
+    assert_eq!(
+        records[0].proof,
+        crate::discovery::exit_rescan::ExitProof::Proven
+    );
+    assert_eq!(
+        records[0].mapped,
+        Some(Vec::new()),
+        "the first read's listing survives the cleared bracket"
+    );
+    let scan_ns = records[0].scan_ns.expect("the scan start is stamped");
+    assert!(scan_ns >= before);
+    let expected = exe_path_of_test_binary_child();
+    assert_eq!(
+        records[0].executable,
+        Some(Some(expected)),
+        "sampled at scan start, while the group was live"
+    );
+    drop(child);
+    (pid, scan_ns)
+}
+
+/// What `/proc/<pid>/exe` names for a `sleep` child (the sampled path).
+fn exe_path_of_test_binary_child() -> String {
+    let child = ParkedSleep::spawn_parked(std::process::Command::new("sleep").arg("600"));
+    let path = std::fs::read_link(format!("/proc/{}/exe", child.pid()))
+        .unwrap()
+        .to_string_lossy()
+        .into_owned();
+    drop(child);
+    path
+}
+
+/// Exact live shape, nothing loaded after the first read: silent.
+#[test]
+fn exit_cut_bracket_with_first_read_listing_is_silent() {
+    let mut engine = Engine::empty();
+    let (pid, _) = exit_cut_live_shape(ProcessViewId(9301), &mut engine);
+    engine.settle_exit_rescans(vec![exit_rescan_tally(pid, u64::MAX / 2, Some(0))]);
+    assert!(
+        engine.exit_rescan_skips().is_empty(),
+        "{:?}",
+        engine.exit_rescan_skips()
+    );
+    assert_eq!(engine.exit_rescan_evidence().processes, 0);
+    assert_eq!(engine.scan_unavailable_now(), None);
+}
+
+/// Same shape plus a loader event of the pid after the first read
+/// (still parked, not yet dispatched): the process may have mapped a
+/// provider the listing never saw, so the record is emitted. An event
+/// before the scan, or of another pid, leaves it silent.
+#[test]
+fn exit_cut_bracket_with_a_later_witnessed_load_is_emitted() {
+    let parked = |pid: u32, ts: u64| {
+        let mut record: DiscoveryRecord = unsafe { std::mem::zeroed() };
+        record.kind = DISCOVERY_KIND_LOADER;
+        record.pid_tgid = (u64::from(pid) << 32) | u64::from(pid);
+        record.hook_ts_ns = ts;
+        QueuedDiscoveryRecord {
+            record,
+            terminal_owner: None,
+            terminal_exports: Vec::new(),
+        }
+    };
+    let mut engine = Engine::empty();
+    let (pid, scan_ns) = exit_cut_live_shape(ProcessViewId(9302), &mut engine);
+    engine
+        .pending_discovery_records
+        .push(parked(pid, scan_ns - 1));
+    engine
+        .pending_discovery_records
+        .push(parked(pid + 1, scan_ns + 5));
+    engine.settle_exit_rescans(vec![exit_rescan_tally(pid, u64::MAX / 2, Some(0))]);
+    assert!(
+        engine.exit_rescan_skips().is_empty(),
+        "{:?}",
+        engine.exit_rescan_skips()
+    );
+
+    // A deletion maps nothing: an RT_DELETE record after the scan is no
+    // witness.
+    let mut deletion = parked(pid, scan_ns + 3);
+    deletion.record.announced_count = 2;
+    engine.pending_discovery_records.push(deletion);
+    engine.settle_exit_rescans(Vec::new());
+    assert!(
+        engine.exit_rescan_skips().is_empty(),
+        "{:?}",
+        engine.exit_rescan_skips()
+    );
+
+    // RT_ADD (the mapping follows) is a witness.
+    let mut added = Engine::empty();
+    let (added_pid, added_scan) = exit_cut_live_shape(ProcessViewId(9304), &mut added);
+    let mut adding = parked(added_pid, added_scan + 4);
+    adding.record.announced_count = 1;
+    added.pending_discovery_records.push(adding);
+    added.settle_exit_rescans(vec![exit_rescan_tally(added_pid, u64::MAX / 2, Some(0))]);
+    assert_eq!(added.exit_rescan_evidence().processes, 1);
+
+    // RT_CONSISTENT (state 0, the mapping precedes it) is a witness.
+    engine
+        .pending_discovery_records
+        .push(parked(pid, scan_ns + 5));
+    engine.settle_exit_rescans(Vec::new());
+    let evidence = engine.exit_rescan_evidence();
+    assert_eq!(evidence.processes, 1);
+    assert!(evidence.list[0].unscanned_mapping);
+    assert_eq!(engine.exit_rescan_skips().len(), 1);
+
+    // A lost loader record trusts no listing either.
+    let mut lossy = Engine::empty();
+    let (pid, _) = exit_cut_live_shape(ProcessViewId(9303), &mut lossy);
+    lossy.counter_snapshot.ring_loss = 1;
+    lossy.settle_exit_rescans(vec![exit_rescan_tally(pid, u64::MAX / 2, Some(0))]);
+    assert_eq!(lossy.exit_rescan_evidence().processes, 1);
+}
+
+/// A dispatched loader record is a witness too (the record has left the
+/// parked queue by the time the exit settles).
+#[test]
+fn a_dispatched_loader_record_witnesses_a_later_load() {
+    use crate::discovery::exit_rescan::ExitRescan;
+    let (_fixture, mut engine, _context, mut record, mut session) =
+        armed_seed_route_with_retained_provider(1);
+    record.announced_count = 0;
+    let pid = (record.pid_tgid >> 32) as u32;
+    record.hook_ts_ns = 5_000;
+    engine.update_counter_snapshot(&session).unwrap();
+    engine
+        .dispatch_discovery_record(
+            QueuedDiscoveryRecord {
+                record,
+                terminal_owner: None,
+                terminal_exports: Vec::new(),
+            },
+            &mut session,
+            &mut true,
+            &mut PendingViewRetirements::new(),
+            &mut BTreeSet::new(),
+            &mut Vec::new(),
+        )
+        .unwrap();
+    let hold = |scan_ns| {
+        ExitRescan::new(ProcessViewId(77), pid, 1, Some(5), true, Some(Vec::new()))
+            .with_scan_ns(Some(scan_ns))
+    };
+    engine.budget.exit_rescans_mut().hold(hold(4_000));
+    engine.settle_exit_rescans(vec![exit_rescan_tally(pid, u64::MAX / 2, Some(0))]);
+    assert_eq!(
+        engine.exit_rescan_evidence().processes,
+        1,
+        "load after scan"
+    );
+
+    let (_fixture, mut early, _context, mut record, mut session) =
+        armed_seed_route_with_retained_provider(1);
+    record.announced_count = 0;
+    record.hook_ts_ns = 5_000;
+    let pid = (record.pid_tgid >> 32) as u32;
+    early.update_counter_snapshot(&session).unwrap();
+    early
+        .dispatch_discovery_record(
+            QueuedDiscoveryRecord {
+                record,
+                terminal_owner: None,
+                terminal_exports: Vec::new(),
+            },
+            &mut session,
+            &mut true,
+            &mut PendingViewRetirements::new(),
+            &mut BTreeSet::new(),
+            &mut Vec::new(),
+        )
+        .unwrap();
+    early.budget.exit_rescans_mut().hold(
+        ExitRescan::new(ProcessViewId(77), pid, 1, Some(5), true, Some(Vec::new()))
+            .with_scan_ns(Some(6_000)),
+    );
+    early.settle_exit_rescans(vec![exit_rescan_tally(pid, u64::MAX / 2, Some(0))]);
+    assert_eq!(
+        early.exit_rescan_evidence().processes,
+        0,
+        "load before scan"
+    );
+}
+
+/// Capture end: a record never retired gets one final exit proof. A
+/// view still held proves through its pin; a dropped view proves by its
+/// pid naming no process of the retained start time. Still unproven, it
+/// keeps the latch under the named unproven reason.
+#[test]
+fn capture_end_gives_unretired_records_one_final_proof() {
+    use crate::discovery::exit_rescan::{ExitProof, ExitRescan};
+    // Dropped view, pid gone: proven, then silent.
+    let mut engine = Engine::empty();
+    let mut child = ParkedSleep::spawn_parked(std::process::Command::new("sleep").arg("600"));
+    let gone_pid = child.pid();
+    let start_time = crate::process::process_start_time(gone_pid).unwrap();
+    child.inner_mut().kill().unwrap();
+    child.inner_mut().wait().unwrap();
+    drop(child);
+    engine.budget.exit_rescans_mut().hold(ExitRescan::new(
+        ProcessViewId(9401),
+        gone_pid,
+        1,
+        Some(start_time),
+        false,
+        Some(Vec::new()),
+    ));
+    assert_eq!(engine.scan_unavailable_now(), Some("gone"));
+    engine.finalize_exit_rescans(vec![exit_rescan_tally(gone_pid, u64::MAX / 2, Some(0))]);
+    assert_eq!(
+        engine.budget.exit_rescans().records()[0].proof,
+        ExitProof::Proven
+    );
+    assert_eq!(engine.scan_unavailable_now(), None);
+    assert!(engine.exit_rescan_skips().is_empty());
+
+    // Live pid of the same generation (no view held): unproven, latched,
+    // named.
+    let mut live = Engine::empty();
+    let child = ParkedSleep::spawn_parked(std::process::Command::new("sleep").arg("600"));
+    let live_pid = child.pid();
+    let live_start = crate::process::process_start_time(live_pid).unwrap();
+    live.budget.exit_rescans_mut().hold(ExitRescan::new(
+        ProcessViewId(9402),
+        live_pid,
+        1,
+        Some(live_start),
+        false,
+        Some(Vec::new()),
+    ));
+    live.finalize_exit_rescans(Vec::new());
+    assert_eq!(
+        live.budget.exit_rescans().records()[0].proof,
+        ExitProof::Unproven
+    );
+    assert_eq!(live.scan_unavailable_now(), Some("gone"));
+    let skips = live.exit_rescan_skips();
+    assert_eq!(skips.len(), 1);
+    assert_eq!(
+        skips[0].reason,
+        crate::discovery::exit_rescan::EXIT_RESCAN_UNPROVEN_REASON
+    );
+    assert_eq!(
+        render::capture_skipped_out(&skips[0]).reason,
+        render::EXIT_RESCAN_UNPROVEN_PUBLIC_REASON
+    );
+    // A different start time on the same pid is another generation:
+    // the held one ended.
+    let mut reused = Engine::empty();
+    reused.budget.exit_rescans_mut().hold(ExitRescan::new(
+        ProcessViewId(9403),
+        live_pid,
+        1,
+        Some(live_start.wrapping_add(1)),
+        false,
+        Some(Vec::new()),
+    ));
+    reused.finalize_exit_rescans(Vec::new());
+    assert_eq!(
+        reused.budget.exit_rescans().records()[0].proof,
+        ExitProof::Proven
+    );
+    // An unknown start time proves nothing.
+    let mut untimed = Engine::empty();
+    untimed.budget.exit_rescans_mut().hold(ExitRescan::new(
+        ProcessViewId(9404),
+        gone_pid,
+        1,
+        None,
+        false,
+        Some(Vec::new()),
+    ));
+    untimed.finalize_exit_rescans(Vec::new());
+    assert_eq!(
+        untimed.budget.exit_rescans().records()[0].proof,
+        ExitProof::Unproven
+    );
+    drop(child);
+}
+
+/// A live group's scan samples its executable (readlink plus stat of
+/// `/proc/<pid>/exe`) for a later record; the evidence names that path
+/// and never a command name.
+#[test]
+fn a_live_scan_samples_the_executable_for_its_exit_record() {
+    let child = ParkedSleep::spawn_parked(std::process::Command::new("sleep").arg("600"));
+    let pid = child.pid();
+    let view = ProcessView::open(ProcessViewId(9501), pid).unwrap();
+    assert_eq!(view.sampled_exe(), None);
+    let mut engine = Engine::empty();
+    let mut counters = DiscoveryCounters::default();
+    let _ = scan_and_pin_with(
+        &view,
+        &[],
+        &HookRegistry::builtin(),
+        &mut engine.budget,
+        &mut counters,
+        false,
+        &mut crate::timing::StageTimings::default(),
+        &mut TeardownDeferralBudget::new(),
+        None,
+        |request, view, budget| {
+            crate::discovery::scan::scan_with_wrapped_mem_failure_for_test(
+                request,
+                view,
+                budget,
+                "opening retained proc member: No such file or directory (os error 2)",
+            )
+        },
+        None,
+        crate::discovery::handle_table::Filing::Untracked,
+    );
+    let expected = std::fs::read_link(format!("/proc/{pid}/exe"))
+        .unwrap()
+        .to_string_lossy()
+        .into_owned();
+    assert_eq!(view.sampled_exe(), Some(Some(expected.clone())));
+    let records = engine.budget.exit_rescans().records();
+    assert_eq!(records.len(), 1, "a live group's failure is held pending");
+    assert_eq!(records[0].executable, Some(Some(expected.clone())));
+    engine
+        .budget
+        .exit_rescans_mut()
+        .settle_retired(ProcessViewId(9501), pid, true);
+    engine.settle_exit_rescans(vec![exit_rescan_tally(pid, u64::MAX / 2, Some(2))]);
+    let evidence = engine.exit_rescan_evidence();
+    assert_eq!(
+        evidence.list[0].executable.as_deref(),
+        Some(expected.as_str())
+    );
+    assert_eq!(evidence.list[0].executable_unknown, None);
+    let json = serde_json::to_string(&evidence.list[0]).unwrap();
+    assert!(
+        !json.contains("comm") && !json.contains("cmdline"),
+        "{json}"
+    );
+    drop(child);
+}
+
+/// The executable is never sampled from a group already in its final
+/// exit at scan start, and a failed later sample keeps the earlier path.
+#[test]
+fn the_executable_sample_skips_ending_groups_and_keeps_a_good_path() {
+    let child = ParkedSleep::spawn_parked(std::process::Command::new("sleep").arg("600"));
+    let pid = child.pid();
+    let view = ProcessView::open(ProcessViewId(9601), pid).unwrap();
+    FORCE_ENDING_AT_SCAN_START.with(|force| force.set(true));
+    let mut budget = CaptureWorkBudget::default();
+    let _ = scan_and_pin_with(
+        &view,
+        &[],
+        &HookRegistry::builtin(),
+        &mut budget,
+        &mut DiscoveryCounters::default(),
+        false,
+        &mut crate::timing::StageTimings::default(),
+        &mut TeardownDeferralBudget::new(),
+        None,
+        |request, view, budget| {
+            crate::discovery::scan::scan_with_wrapped_mem_failure_for_test(
+                request,
+                view,
+                budget,
+                "opening retained proc member: No such file or directory (os error 2)",
+            )
+        },
+        None,
+        crate::discovery::handle_table::Filing::Untracked,
+    );
+    FORCE_ENDING_AT_SCAN_START.with(|force| force.set(false));
+    assert_eq!(view.sampled_exe(), None, "an ending group is never sampled");
+
+    view.sample_exe();
+    let sampled = view.sampled_exe();
+    assert!(
+        matches!(&sampled, Some(Some(path)) if path.starts_with('/')),
+        "{sampled:?}"
+    );
+    let mut child = child;
+    child.inner_mut().kill().unwrap();
+    child.inner_mut().wait().unwrap();
+    view.sample_exe();
+    assert_eq!(
+        view.sampled_exe(),
+        sampled,
+        "a failed resample keeps the path"
+    );
+
+    drop(child);
+
+    // Never read successfully: the typed unreadable unknown.
+    let mut late = ParkedSleep::spawn_parked(std::process::Command::new("sleep").arg("600"));
+    let late_view = ProcessView::open(ProcessViewId(9602), late.pid()).unwrap();
+    late.inner_mut().kill().unwrap();
+    late.inner_mut().wait().unwrap();
+    late_view.sample_exe();
+    assert_eq!(late_view.sampled_exe(), Some(None));
+    drop(late);
+}
+
+/// Each executable state maps to its typed evidence: a sampled path, a
+/// failed sample (`unreadable`) and no sample (`not_retained`).
+#[test]
+fn exit_rescan_executable_states_publish_typed() {
+    use crate::discovery::exit_rescan::ExitRescan;
+    let mut engine = Engine::empty();
+    for (pid, executable) in [
+        (801, Some(Some("/usr/lib/firefox/firefox-bin".to_string()))),
+        (802, Some(None)),
+        (803, None),
+    ] {
+        engine.budget.exit_rescans_mut().hold(
+            ExitRescan::new(ProcessViewId(pid), pid, 1, Some(5), true, None)
+                .with_executable(executable),
+        );
+    }
+    engine.settle_exit_rescans(Vec::new());
+    let list = engine.exit_rescan_evidence().list;
+    assert_eq!(list.len(), 3);
+    assert_eq!(
+        (list[0].executable.as_deref(), list[0].executable_unknown),
+        (Some("/usr/lib/firefox/firefox-bin"), None)
+    );
+    assert_eq!(
+        (list[1].executable.as_deref(), list[1].executable_unknown),
+        (None, Some(render::EXIT_RESCAN_EXECUTABLE_UNREADABLE))
+    );
+    assert_eq!(
+        (list[2].executable.as_deref(), list[2].executable_unknown),
+        (None, Some(render::EXIT_RESCAN_EXECUTABLE_NOT_RETAINED))
+    );
+}
+
+/// The removal seam decides a held record by the retiring view's own
+/// whole-group proof: a reaped group proves (latch clears), a live one
+/// stays unproven (latch kept, named).
+#[test]
+fn removal_settles_a_held_record_by_the_views_exit_proof() {
+    use crate::discovery::exit_rescan::{ExitProof, ExitRescan};
+    let mut child = ParkedSleep::spawn_parked(std::process::Command::new("sleep").arg("600"));
+    let view = ProcessView::open(ProcessViewId(9701), child.pid()).unwrap();
+    let mut engine = Engine::empty();
+    engine.budget.exit_rescans_mut().hold(ExitRescan::new(
+        view.id(),
+        view.pid(),
+        view.admitted_ns(),
+        view.start_time(),
+        false,
+        Some(Vec::new()),
+    ));
+    child.inner_mut().kill().unwrap();
+    child.inner_mut().wait().unwrap();
+    engine.settle_exit_rescan_at_removal(&view);
+    assert_eq!(
+        engine.budget.exit_rescans().records()[0].proof,
+        ExitProof::Proven
+    );
+    assert_eq!(engine.scan_unavailable_now(), None);
+    drop(child);
+
+    let live_child = ParkedSleep::spawn_parked(std::process::Command::new("sleep").arg("600"));
+    let live = ProcessView::open(ProcessViewId(9702), live_child.pid()).unwrap();
+    let mut alive = Engine::empty();
+    alive.budget.exit_rescans_mut().hold(ExitRescan::new(
+        live.id(),
+        live.pid(),
+        live.admitted_ns(),
+        live.start_time(),
+        false,
+        Some(Vec::new()),
+    ));
+    alive.settle_exit_rescan_at_removal(&live);
+    assert_eq!(
+        alive.budget.exit_rescans().records()[0].proof,
+        ExitProof::Unproven
+    );
+    assert_eq!(alive.scan_unavailable_now(), Some("gone"));
+    drop(live_child);
+}
+
+/// Capture end with the view still held: the pin's whole-group proof
+/// decides (the start-time fallback is for dropped views only). A held
+/// live view stays unproven even when its record's start time is stale.
+#[test]
+fn capture_end_proves_a_held_view_through_its_pin() {
+    use crate::discovery::exit_rescan::{ExitProof, ExitRescan};
+    let mut child = ParkedSleep::spawn_parked(std::process::Command::new("sleep").arg("600"));
+    let view = ProcessView::open(ProcessViewId(9801), child.pid()).unwrap();
+    let mut engine = Engine::empty();
+    engine.budget.exit_rescans_mut().hold(ExitRescan::new(
+        view.id(),
+        view.pid(),
+        view.admitted_ns(),
+        view.start_time(),
+        false,
+        Some(Vec::new()),
+    ));
+    engine.views.push(view);
+    child.inner_mut().kill().unwrap();
+    child.inner_mut().wait().unwrap();
+    engine.finalize_exit_rescans(Vec::new());
+    assert_eq!(
+        engine.budget.exit_rescans().records()[0].proof,
+        ExitProof::Proven
+    );
+    drop(child);
+
+    let live_child = ParkedSleep::spawn_parked(std::process::Command::new("sleep").arg("600"));
+    let live = ProcessView::open(ProcessViewId(9802), live_child.pid()).unwrap();
+    let mut held = Engine::empty();
+    held.budget.exit_rescans_mut().hold(ExitRescan::new(
+        live.id(),
+        live.pid(),
+        live.admitted_ns(),
+        live.start_time().map(|start| start.wrapping_add(1)),
+        false,
+        Some(Vec::new()),
+    ));
+    held.views.push(live);
+    held.finalize_exit_rescans(Vec::new());
+    assert_eq!(
+        held.budget.exit_rescans().records()[0].proof,
+        ExitProof::Unproven,
+        "the held pin, not the start-time fallback, decides"
+    );
+    drop(live_child);
+}
+
+/// The record's listing: the scan's own when complete; the first read
+/// only behind the generation-cut gate (a budget-stopped bracket beside
+/// the cut keeps it unknown); never a stash the gate refuses.
+#[test]
+fn exit_rescan_listing_lends_the_first_read_only_through_the_gate() {
+    let outcome = |reasons: &[&str]| ScanOutcome::Unavailable {
+        reason: "gone",
+        modules: Vec::new(),
+        skipped: reasons
+            .iter()
+            .map(|reason| Skipped {
+                subject: "capture discovery".into(),
+                reason: (*reason).into(),
+            })
+            .collect(),
+    };
+    let first = Some(vec![exit_rescan_provider_key(42)]);
+    let cut = "memory scan refused: process generation changed during acquisition: gone";
+    assert_eq!(
+        exit_rescan_listing(&outcome(&[]), first.clone()),
+        Some(Vec::new())
+    );
+    assert_eq!(exit_rescan_listing(&outcome(&[cut]), first.clone()), first);
+    assert_eq!(
+        exit_rescan_listing(
+            &outcome(&[cut, crate::discovery::scan::COLLECTION_STOP_REASON]),
+            first.clone()
+        ),
+        None
+    );
+    assert_eq!(exit_rescan_listing(&outcome(&[cut]), None), None);
+}
+
+/// Capture end, dropped view: an unreaped zombie leader of the retained
+/// generation with no member left is a whole group that exited; the
+/// sole-task read is the leader's own tid only (a multi-threaded
+/// process, like this test binary, never passes it).
+#[test]
+fn capture_end_proves_an_unreaped_single_task_zombie() {
+    use crate::discovery::exit_rescan::{ExitProof, ExitRescan};
+    let mut child = ParkedSleep::spawn_parked(std::process::Command::new("sleep").arg("600"));
+    let pid = child.pid();
+    let start_time = crate::process::process_start_time(pid).unwrap();
+    assert!(
+        !crate::process::pid_generation_ended(pid, start_time),
+        "live"
+    );
+    child.inner_mut().kill().unwrap();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while !crate::process::process_is_zombie(pid) {
+        assert!(std::time::Instant::now() < deadline, "never reached zombie");
+        std::thread::yield_now();
+    }
+    let mut engine = Engine::empty();
+    engine.budget.exit_rescans_mut().hold(ExitRescan::new(
+        ProcessViewId(9901),
+        pid,
+        1,
+        Some(start_time),
+        false,
+        Some(Vec::new()),
+    ));
+    engine.finalize_exit_rescans(Vec::new());
+    assert_eq!(
+        engine.budget.exit_rescans().records()[0].proof,
+        ExitProof::Proven
+    );
+    assert!(crate::process::leader_is_sole_task(pid));
+    child.inner_mut().wait().unwrap();
+    drop(child);
+    // This multi-threaded test process is no sole-task zombie.
+    std::thread::scope(|scope| {
+        let (tx, rx) = std::sync::mpsc::channel::<()>();
+        scope.spawn(move || rx.recv().ok());
+        assert!(!crate::process::leader_is_sole_task(std::process::id()));
+        drop(tx);
+    });
+    let me = std::process::id();
+    let my_start = crate::process::process_start_time(me).unwrap();
+    assert!(!crate::process::pid_generation_ended(me, my_start));
 }

@@ -14482,8 +14482,9 @@ fn terminal_exit_reap(
             break;
         }
     }
-    // The final retire's tallies reach the exit-rescan records.
-    engine.settle_exit_rescans(tracker.take_exit_call_tallies());
+    // The final retire's tallies reach the exit-rescan records, and
+    // every record still pending gets its one final exit proof.
+    engine.finalize_exit_rescans(tracker.take_exit_call_tallies());
 }
 
 fn drain_profile_events<S: crate::events::BoundedRecordSource>(

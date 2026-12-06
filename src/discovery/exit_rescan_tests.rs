@@ -46,7 +46,7 @@ fn only_a_proven_zero_call_fully_covered_exit_is_silent() {
     let mut silent = ExitRescanLedger::default();
     assert!(silent.hold(record(10, 100, true, Some(vec![key(1)]))));
     silent.note_tallies([tally(10, 200, Some(0))]);
-    silent.settle_coverage(covers);
+    silent.settle_coverage(covers, true);
     assert!(silent.records()[0].silent());
     assert!(silent.owed().is_empty());
     assert!(!silent.latches());
@@ -55,14 +55,14 @@ fn only_a_proven_zero_call_fully_covered_exit_is_silent() {
     let mut none_mapped = ExitRescanLedger::default();
     none_mapped.hold(record(11, 100, true, Some(Vec::new())));
     none_mapped.note_tallies([tally(11, 200, Some(0))]);
-    none_mapped.settle_coverage(covers);
+    none_mapped.settle_coverage(covers, true);
     assert!(none_mapped.owed().is_empty());
 
     // K > 0: owed, with the exact count.
     let mut called = ExitRescanLedger::default();
     called.hold(record(12, 100, true, Some(vec![key(1)])));
     called.note_tallies([tally(12, 200, Some(5))]);
-    called.settle_coverage(covers);
+    called.settle_coverage(covers, true);
     let owed = called.owed();
     assert_eq!(owed.len(), 1);
     assert_eq!(owed[0].subject, "/proc/12/mem");
@@ -75,7 +75,7 @@ fn only_a_proven_zero_call_fully_covered_exit_is_silent() {
     let mut unscanned = ExitRescanLedger::default();
     unscanned.hold(record(13, 100, true, Some(vec![key(1), key(2)])));
     unscanned.note_tallies([tally(13, 200, Some(0))]);
-    unscanned.settle_coverage(covers);
+    unscanned.settle_coverage(covers, true);
     assert_eq!(
         unscanned.owed()[0].reason,
         "memory re-scan failed while it exited; 0 captured calls; a provider mapping it held was not scanned"
@@ -85,7 +85,7 @@ fn only_a_proven_zero_call_fully_covered_exit_is_silent() {
     let mut unlisted = ExitRescanLedger::default();
     unlisted.hold(record(14, 100, true, None));
     unlisted.note_tallies([tally(14, 200, Some(0))]);
-    unlisted.settle_coverage(|_| true);
+    unlisted.settle_coverage(|_| true, true);
     assert_eq!(unlisted.records()[0].covered, Some(false));
     assert_eq!(unlisted.owed().len(), 1);
 
@@ -99,7 +99,7 @@ fn only_a_proven_zero_call_fully_covered_exit_is_silent() {
     let mut pending = ExitRescanLedger::default();
     pending.hold(record(16, 100, false, Some(Vec::new())));
     pending.note_tallies([tally(16, 200, Some(0))]);
-    pending.settle_coverage(covers);
+    pending.settle_coverage(covers, true);
     assert!(!pending.records()[0].silent());
     assert_eq!(pending.owed().len(), 1);
     assert_eq!(pending.owed()[0].reason, EXIT_RESCAN_UNPROVEN_REASON);
@@ -111,7 +111,7 @@ fn unknown_and_awaited_counts_stay_owed() {
     let mut unknown = ExitRescanLedger::default();
     unknown.hold(record(20, 100, true, Some(Vec::new())));
     unknown.note_tallies([tally(20, 200, None)]);
-    unknown.settle_coverage(|_| true);
+    unknown.settle_coverage(|_| true, true);
     assert_eq!(unknown.records()[0].calls, ExitCalls::Unknown);
     assert_eq!(
         unknown.owed()[0].reason,
@@ -120,7 +120,7 @@ fn unknown_and_awaited_counts_stay_owed() {
 
     let mut awaited = ExitRescanLedger::default();
     awaited.hold(record(21, 100, true, Some(Vec::new())));
-    awaited.settle_coverage(|_| true);
+    awaited.settle_coverage(|_| true, true);
     assert_eq!(awaited.records()[0].calls, ExitCalls::Awaiting);
     assert_eq!(awaited.owed().len(), 1);
 }
@@ -205,4 +205,149 @@ fn repeats_merge_and_a_full_ledger_latches() {
     assert!(!full.hold(record(99_999, 1, true, Some(Vec::new()))));
     assert!(full.overflowed());
     assert!(full.latches());
+}
+
+/// A loader event of the pid at or after the failed scan's start means
+/// the process may have mapped a provider file the listing never saw:
+/// the record stays named. Earlier events, other pids' events and a
+/// complete witness stream leave it silent; a lost loader record or a
+/// full witness set trusts no listing.
+#[test]
+fn a_later_loader_event_or_lost_witness_keeps_the_record_named() {
+    let silent_twin = || {
+        let mut ledger = ExitRescanLedger::default();
+        ledger.hold(record(70, 100, true, Some(Vec::new())).with_scan_ns(Some(500)));
+        ledger.note_tallies([tally(70, 900, Some(0))]);
+        ledger
+    };
+    let mut quiet = silent_twin();
+    quiet.note_loader_witness(70, 499);
+    quiet.note_loader_witness(71, 600);
+    quiet.settle_coverage(|_| true, true);
+    assert!(quiet.owed().is_empty(), "{:?}", quiet.records());
+
+    let mut loaded = silent_twin();
+    loaded.note_loader_witness(70, 500);
+    loaded.settle_coverage(|_| true, true);
+    assert_eq!(loaded.records()[0].covered, Some(false));
+    assert_eq!(loaded.owed().len(), 1);
+
+    let mut lost = silent_twin();
+    lost.settle_coverage(|_| true, false);
+    assert_eq!(lost.owed().len(), 1);
+
+    let mut full = silent_twin();
+    for pid in 0..LOADER_WITNESS_LIMIT as u32 {
+        full.note_loader_witness(1000 + pid, 1);
+    }
+    full.settle_coverage(|_| true, true);
+    assert!(full.owed().is_empty(), "a full set alone still trusts");
+    full.note_loader_witness(99_999, 1);
+    full.settle_coverage(|_| true, true);
+    assert_eq!(full.owed().len(), 1, "a dropped witness trusts no listing");
+
+    // Unknown scan time: any loader event of the pid counts.
+    let mut untimed = ExitRescanLedger::default();
+    untimed.hold(record(72, 100, true, Some(Vec::new())));
+    untimed.note_tallies([tally(72, 900, Some(0))]);
+    untimed.note_loader_witness(72, 1);
+    untimed.settle_coverage(|_| true, true);
+    assert_eq!(untimed.owed().len(), 1);
+
+    // Coverage is re-judged at every settle: a later witness un-silences.
+    let mut late = silent_twin();
+    late.settle_coverage(|_| true, true);
+    assert!(late.owed().is_empty());
+    late.note_loader_witness(70, 700);
+    late.settle_coverage(|_| true, true);
+    assert_eq!(late.owed().len(), 1);
+}
+
+/// Capture end decides a still-pending record with one final proof:
+/// proven clears the latch, unproven keeps it; decided records stay.
+#[test]
+fn capture_end_decides_pending_records_once() {
+    let mut ledger = ExitRescanLedger::default();
+    ledger.hold(record(80, 100, false, Some(Vec::new())));
+    ledger.hold(record(81, 100, false, Some(Vec::new())));
+    ledger.hold(record(82, 100, true, Some(Vec::new())));
+    ledger.settle_retired(ProcessViewId(81), 81, false);
+    assert!(ledger.latches());
+    ledger.settle_unretired(|record| record.pid != 82);
+    assert_eq!(ledger.records()[0].proof, ExitProof::Proven);
+    assert_eq!(
+        ledger.records()[1].proof,
+        ExitProof::Unproven,
+        "decided stays"
+    );
+    assert_eq!(ledger.records()[2].proof, ExitProof::Proven);
+    assert!(ledger.latches(), "the unproven retirement keeps the latch");
+
+    let mut unproven = ExitRescanLedger::default();
+    unproven.hold(record(83, 100, false, Some(Vec::new())));
+    unproven.settle_unretired(|_| false);
+    assert_eq!(unproven.records()[0].proof, ExitProof::Unproven);
+    assert!(unproven.latches());
+    assert_eq!(
+        unproven.owed()[0].reason,
+        EXIT_RESCAN_UNPROVEN_REASON,
+        "still named, under the unproven reason"
+    );
+}
+
+/// A repeat merge keeps the earliest scan time and the first sampled
+/// executable.
+#[test]
+fn repeats_keep_the_earliest_scan_and_the_admission_executable() {
+    let mut ledger = ExitRescanLedger::default();
+    ledger.hold(
+        record(90, 100, true, Some(Vec::new()))
+            .with_scan_ns(Some(700))
+            .with_executable(Some(Some("/usr/bin/helper".into()))),
+    );
+    ledger.hold(
+        record(90, 100, true, Some(Vec::new()))
+            .with_scan_ns(Some(600))
+            .with_executable(Some(None)),
+    );
+    assert_eq!(ledger.records()[0].scan_ns, Some(600));
+    assert_eq!(
+        ledger.records()[0].executable,
+        Some(Some("/usr/bin/helper".into()))
+    );
+}
+
+/// The listing is judged against the plan once, at the first settle
+/// after filing: a file whose tables retire later (its last process
+/// gone) does not un-cover the record, and a file attached only later
+/// does not cover it.
+#[test]
+fn the_listing_is_judged_against_the_plan_once() {
+    let mut retired = ExitRescanLedger::default();
+    retired.hold(record(95, 100, true, Some(vec![key(7)])).with_scan_ns(Some(10)));
+    retired.note_tallies([tally(95, 900, Some(0))]);
+    retired.settle_coverage(|_| true, true);
+    assert!(retired.owed().is_empty());
+    retired.settle_coverage(|_| false, true);
+    assert!(retired.owed().is_empty(), "{:?}", retired.records());
+
+    let mut late = ExitRescanLedger::default();
+    late.hold(record(96, 100, true, Some(vec![key(7)])).with_scan_ns(Some(10)));
+    late.note_tallies([tally(96, 900, Some(0))]);
+    late.settle_coverage(|_| false, true);
+    late.settle_coverage(|_| true, true);
+    assert_eq!(late.owed().len(), 1);
+}
+
+/// The stashed first-read listing is the stashing pid's only, and is
+/// consumed by its first take.
+#[test]
+fn the_first_read_stash_is_per_pid_and_taken_once() {
+    let mut ledger = ExitRescanLedger::default();
+    ledger.stash_first_read(10, vec![key(3), key(1), key(3)]);
+    assert_eq!(ledger.take_first_read(11), None, "another pid's stash");
+    assert_eq!(ledger.take_first_read(10), None, "a wrong take clears it");
+    ledger.stash_first_read(10, vec![key(3), key(1), key(3)]);
+    assert_eq!(ledger.take_first_read(10), Some(vec![key(1), key(3)]));
+    assert_eq!(ledger.take_first_read(10), None);
 }

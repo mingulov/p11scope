@@ -1420,12 +1420,18 @@ pub struct ExitRescanEntry {
 pub(crate) const EXIT_RESCAN_LIST_LIMIT: usize = 16;
 /// Default-text entries before "+N more" (`-v` shows every entry).
 const EXIT_RESCAN_CONCISE_LIMIT: usize = 3;
-/// `executable_unknown`: no executable identity was retained at the
-/// view's admission (profile and run captures retain none).
+/// `executable_unknown`: the view never sampled its executable while
+/// the group was live (its first scan already found it in its final exit).
 pub(crate) const EXIT_RESCAN_EXECUTABLE_NOT_RETAINED: &str = "not_retained";
+/// `executable_unknown`: every sample of `/proc/<pid>/exe` while the
+/// group was live failed or lost its generation.
+pub(crate) const EXIT_RESCAN_EXECUTABLE_UNREADABLE: &str = "unreadable";
 
 /// The public reason of an exit-rescan record.
 pub(crate) const EXIT_RESCAN_PUBLIC_REASON: &str = "process exited during its memory re-scan";
+/// The public reason of a held process never proven exited by capture
+/// end: it keeps the capture-wide memory latch, named.
+pub(crate) const EXIT_RESCAN_UNPROVEN_PUBLIC_REASON: &str = "exit not proven at capture end";
 
 /// Inserts the exit-rescan counts into an evidence object, only when a
 /// record is owed (absent otherwise, so documents without one keep their
@@ -2430,11 +2436,22 @@ fn limit_skip_reason(subject: &str, reason: &str) -> Option<&'static str> {
 /// A proven-exit exit-rescan record: the mem-open subject of one pid and
 /// the engine's own reason. Neither text is published.
 fn is_exit_rescan_pair(subject: &str, reason: &str) -> bool {
+    is_mem_open_subject(subject)
+        && reason.starts_with(crate::discovery::exit_rescan::EXIT_RESCAN_REASON)
+}
+
+/// A held exit-rescan record never proven exited: the exact engine
+/// reason on one pid's mem-open subject. Neither text is published.
+fn is_exit_rescan_unproven_pair(subject: &str, reason: &str) -> bool {
+    is_mem_open_subject(subject)
+        && reason == crate::discovery::exit_rescan::EXIT_RESCAN_UNPROVEN_REASON
+}
+
+fn is_mem_open_subject(subject: &str) -> bool {
     subject
         .strip_prefix("/proc/")
         .and_then(|rest| rest.strip_suffix("/mem"))
         .is_some_and(|pid| !pid.is_empty() && pid.bytes().all(|b| b.is_ascii_digit()))
-        && reason.starts_with(crate::discovery::exit_rescan::EXIT_RESCAN_REASON)
 }
 
 fn is_mid_flight_pair(subject: &str, reason: &str) -> bool {
@@ -2610,6 +2627,8 @@ pub fn capture_skipped_out(s: &Skipped) -> SkippedOut {
         MID_FLIGHT_REASON
     } else if is_exit_rescan_pair(&s.subject, &s.reason) {
         EXIT_RESCAN_PUBLIC_REASON
+    } else if is_exit_rescan_unproven_pair(&s.subject, &s.reason) {
+        EXIT_RESCAN_UNPROVEN_PUBLIC_REASON
     } else if s
         .reason
         .contains(crate::discovery::scan::WORK_CEILING_REASON)
@@ -2944,6 +2963,37 @@ fn exit_rescan_reason_is_a_schema_reason() {
     for allowed in &enums {
         assert!(allowed.contains(&projected.reason), "{allowed:?}");
     }
+}
+
+/// A held process never proven exited by capture end projects to its
+/// own named schema reason (it still keeps the memory latch); a near
+/// miss of the engine reason stays generic.
+#[cfg(test)]
+#[test]
+fn exit_rescan_unproven_reason_is_a_named_schema_reason() {
+    let enums = schema_skip_reason_enums();
+    let projected = capture_skipped_out(&Skipped {
+        subject: crate::discovery::scan::mem_open_subject(4243),
+        reason: crate::discovery::exit_rescan::EXIT_RESCAN_UNPROVEN_REASON.into(),
+    });
+    assert_eq!(projected.name, DISCOVERY_SUBJECT);
+    assert_eq!(projected.reason, EXIT_RESCAN_UNPROVEN_PUBLIC_REASON);
+    for allowed in &enums {
+        assert!(allowed.contains(&projected.reason), "{allowed:?}");
+    }
+    let near = capture_skipped_out(&Skipped {
+        subject: crate::discovery::scan::mem_open_subject(4243),
+        reason: format!(
+            "{}; extra",
+            crate::discovery::exit_rescan::EXIT_RESCAN_UNPROVEN_REASON
+        ),
+    });
+    assert_ne!(near.reason, EXIT_RESCAN_UNPROVEN_PUBLIC_REASON);
+    let other_subject = capture_skipped_out(&Skipped {
+        subject: "/proc/self/mem".into(),
+        reason: crate::discovery::exit_rescan::EXIT_RESCAN_UNPROVEN_REASON.into(),
+    });
+    assert_ne!(other_subject.reason, EXIT_RESCAN_UNPROVEN_PUBLIC_REASON);
 }
 
 /// Dropped inventory passes project to a reason the published schema
@@ -5275,6 +5325,7 @@ fn cause_fragments(ev: &Evidence, causes: &[&'static str], verbose: bool) -> Vec
                             && skip.reason != SCAN_BUDGET_REASON
                             && skip.reason != LOADER_CONTEXT_REASON
                             && skip.reason != EXIT_RESCAN_PUBLIC_REASON
+                            && skip.reason != EXIT_RESCAN_UNPROVEN_PUBLIC_REASON
                         {
                             subjects += 1;
                         }
@@ -5316,6 +5367,7 @@ fn cause_fragments(ev: &Evidence, causes: &[&'static str], verbose: bool) -> Vec
                     LOADER_ARM_LEDGER_FULL,
                     DISCOVERY_WORK_CEILING_DEFERRED,
                     MID_FLIGHT_REASON,
+                    EXIT_RESCAN_UNPROVEN_PUBLIC_REASON,
                     SCAN_BUDGET_REASON,
                     LOADER_CONTEXT_REASON,
                     LEARNED_FIRST_RUN_REASON,
@@ -8075,10 +8127,6 @@ pub(crate) mod tests {
             ),
             ("/proc//mem", "memory re-scan failed while it exited"),
             ("/proc/1/maps", "memory re-scan failed while it exited"),
-            (
-                "/proc/1/mem",
-                "memory re-scan failed and the process was not proven exited",
-            ),
         ] {
             assert_eq!(
                 capture_skipped_out(&Skipped {
@@ -8090,6 +8138,16 @@ pub(crate) mod tests {
                 "{subject} {reason}"
             );
         }
+        // The unproven record takes its own named reason, never the
+        // proven-exit one.
+        assert_eq!(
+            capture_skipped_out(&Skipped {
+                subject: "/proc/1/mem".into(),
+                reason: "memory re-scan failed and the process was not proven exited".into(),
+            })
+            .reason,
+            EXIT_RESCAN_UNPROVEN_PUBLIC_REASON,
+        );
         let quiet = evidence();
         let profile = profile_json(
             &reports_fixture(),
@@ -8203,6 +8261,22 @@ pub(crate) mod tests {
         assert!(verbose.contains("(captured calls unknown)"), "{verbose}");
         assert!(verbose.contains("+4 more"), "{verbose}");
         assert!(coverage_line(&dropped, false).contains("+17 more"));
+    }
+
+    /// A held process never proven exited by capture end renders as its
+    /// own named fragment, not as a generic unavailable discovery step.
+    #[test]
+    fn exit_rescan_unproven_row_renders_named() {
+        let mut ev = evidence();
+        ev.skipped = vec![capture_skipped_out(&Skipped {
+            subject: "/proc/4100/mem".into(),
+            reason: crate::discovery::exit_rescan::EXIT_RESCAN_UNPROVEN_REASON.into(),
+        })];
+        ev.verdict();
+        let line = coverage_line(&ev, false);
+        assert!(line.contains("exit not proven at capture end: 1"), "{line}");
+        assert!(!line.contains("discovery step"), "{line}");
+        assert!(!line.contains("4100"), "{line}");
     }
 
     #[test]

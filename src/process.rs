@@ -867,6 +867,12 @@ pub struct ProcessView {
     /// view across passes, with the pool every parked slot is charged to.
     /// Unset, the view's mount-table reads are one-shot.
     mount_table_parking: std::sync::OnceLock<SemanticResourceReserver>,
+    /// The executable path sampled from `/proc/<pid>/exe` (readlink plus
+    /// stat) at admission and each later scan start of a live group
+    /// (allowlist-v3, "Processes that exited during their memory
+    /// re-scan"): `None` until sampled, `Some(None)` when no read ever
+    /// succeeded. A failed later read keeps the earlier path.
+    sampled_exe: std::sync::Mutex<Option<Option<String>>>,
 }
 
 #[cfg(test)]
@@ -959,7 +965,36 @@ impl ProcessView {
             cold_filesystem_observed: std::sync::atomic::AtomicBool::new(cold_filesystem),
             parked_mount_table: std::sync::Mutex::new(None),
             mount_table_parking: std::sync::OnceLock::new(),
+            sampled_exe: std::sync::Mutex::new(None),
         })
+    }
+
+    /// Samples the executable path of this live view: one readlink plus
+    /// stat of `/proc/<pid>/exe`, kept only when the view's generation
+    /// still holds after the read. The engine calls it at a scan's start
+    /// and never once the group is in its final exit.
+    pub(crate) fn sample_exe(&self) {
+        let path = crate::discovery::caller_registry::read_exe_identity(self.pid())
+            .and_then(|exe| exe.path)
+            .filter(|_| self.still_the_same());
+        let mut sampled = self
+            .sampled_exe
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        match (path, sampled.as_ref()) {
+            (Some(path), _) => *sampled = Some(Some(path)),
+            (None, None) => *sampled = Some(None),
+            (None, Some(_)) => {}
+        }
+    }
+
+    /// The executable path retained by [`Self::sample_exe`]: `None` when
+    /// never sampled, `Some(None)` when every read failed.
+    pub(crate) fn sampled_exe(&self) -> Option<Option<String>> {
+        self.sampled_exe
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
     }
 
     /// Grants this view's mount-table reads the right to park across
@@ -2610,6 +2645,49 @@ fn stat_state_live_word(stat: &str) -> bool {
     state.len() == 1
         && state.bytes().all(|byte| byte.is_ascii_alphabetic())
         && !stat_state_is_dead(state)
+}
+
+/// Whether the generation `(pid, start_time)` has ended for good: no
+/// process holds the pid, another generation (a different start time)
+/// holds it, or it is an unreaped zombie leader whose task directory
+/// lists no thread but itself (every member exited). A zombie leader
+/// with a listed member, a live state and an unreadable stat line or
+/// task directory prove nothing.
+pub(crate) fn pid_generation_ended(pid: u32, start_time: u64) -> bool {
+    let stat = match read_proc_stat(pid) {
+        Ok(stat) => stat,
+        Err(error) => return error.kind() == io::ErrorKind::NotFound,
+    };
+    match start_time_from_stat(&stat) {
+        Ok(birth) if birth != start_time => true,
+        Ok(_) => {
+            let zombie = stat
+                .rfind(')')
+                .is_some_and(|end| stat[end + 1..].split_whitespace().next() == Some("Z"));
+            zombie && leader_is_sole_task(pid)
+        }
+        Err(_) => false,
+    }
+}
+
+/// Whether `/proc/<pid>/task` lists exactly the leader's own tid (one
+/// bounded directory read; any read failure answers false).
+pub(crate) fn leader_is_sole_task(pid: u32) -> bool {
+    let Ok(entries) = std::fs::read_dir(format!("/proc/{pid}/task")) else {
+        return false;
+    };
+    let leader = pid.to_string();
+    let mut seen_leader = false;
+    for entry in entries.take(2) {
+        let Ok(entry) = entry else {
+            return false;
+        };
+        if entry.file_name().to_str() != Some(leader.as_str()) {
+            return false;
+        }
+        seen_leader = true;
+    }
+    seen_leader
 }
 
 /// True when `pid` is provably dead: reaped (`/proc/<pid>/stat` is gone),

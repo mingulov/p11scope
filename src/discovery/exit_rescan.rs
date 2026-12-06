@@ -17,6 +17,12 @@
 //! * it falls silent only for a proven exit with `K == 0` whose every
 //!   provider mapping already had an attached table — nothing in it was
 //!   left unscanned. Anything unknown stays a record.
+//! * the provider listing is the failed scan's own: its complete listing,
+//!   or — when the only gap is the closing generation check that the same
+//!   exit failed — the listing of its first successful maps read. A
+//!   mapping the process made after that read is a loader event: any
+//!   loader record of its pid at or after the scan's start (or a lost
+//!   loader record) leaves the record unsilenced.
 //!
 //! The ledger rides the capture's one [`CaptureWorkBudget`]: every
 //! production scan already threads that budget, so no scan can file into
@@ -24,7 +30,7 @@
 //!
 //! [`CaptureWorkBudget`]: crate::discovery::scan::CaptureWorkBudget
 
-use std::collections::VecDeque;
+use std::collections::{BTreeSet, VecDeque};
 
 use p11scope_manifest::maps::ObjectKey;
 
@@ -35,6 +41,10 @@ use crate::process::ProcessViewId;
 /// Most records one capture holds. A record past it is refused and the
 /// caller latches the capture-wide `gone` instead: never a silent drop.
 pub(crate) const EXIT_RESCAN_LIMIT: usize = 4096;
+
+/// Most loader witnesses (pid, hook time) kept. Past it the ledger
+/// trusts no listing: every record stays unsilenced.
+pub(crate) const LOADER_WITNESS_LIMIT: usize = 4096;
 
 /// Most exit call tallies kept for records filed after their tally
 /// arrived (the tally of an exit the drain passed before the scan that
@@ -80,9 +90,23 @@ pub(crate) struct ExitRescan {
     /// Provider files the failed scan listed from the process's maps, or
     /// `None` when that listing is not known to be complete.
     pub(crate) mapped: Option<Vec<ObjectKey>>,
-    /// Whether every listed provider file had an attached table when the
-    /// engine settled the record; `None` until settled.
+    /// Whether every listed provider file had an attached table, and no
+    /// later loader event of the pid could have mapped another, at the
+    /// engine's last settle; `None` until settled.
     pub(crate) covered: Option<bool>,
+    /// Monotonic time just before the failed scan read the maps its
+    /// listing came from; `None` when unknown (any loader event of the
+    /// pid then counts).
+    pub(crate) scan_ns: Option<u64>,
+    /// Whether every listed provider file had an attached table, judged
+    /// once at the first settle after the record was filed (the plan
+    /// nearest the exit; a later retirement of the file's tables must
+    /// not un-cover it). `None` until then.
+    pub(crate) listing_covered: Option<bool>,
+    /// The executable path the view retained at admission: `None` when
+    /// the view never sampled it, `Some(None)` when that read failed.
+    /// Never re-read from the exiting process.
+    pub(crate) executable: Option<Option<String>>,
 }
 
 impl ExitRescan {
@@ -108,7 +132,22 @@ impl ExitRescan {
             exit_hook_ns: None,
             mapped,
             covered: None,
+            scan_ns: None,
+            listing_covered: None,
+            executable: None,
         }
+    }
+
+    /// The monotonic time the failed scan started reading maps.
+    pub(crate) fn with_scan_ns(mut self, scan_ns: Option<u64>) -> Self {
+        self.scan_ns = scan_ns;
+        self
+    }
+
+    /// The executable the view retained at admission.
+    pub(crate) fn with_executable(mut self, executable: Option<Option<String>>) -> Self {
+        self.executable = executable;
+        self
     }
 
     /// The one case that owes nothing: a proven exit with no captured call
@@ -156,6 +195,12 @@ pub(crate) struct ExitRescanLedger {
     records: Vec<ExitRescan>,
     tallies: VecDeque<ExitCallTally>,
     overflow: bool,
+    /// Loader events (pid, hook time) seen by loader discovery.
+    witnesses: BTreeSet<(u32, u64)>,
+    witness_overflow: bool,
+    /// The provider files of the last exiting scan's first successful
+    /// maps read, by pid: what its closing bracket cleared.
+    first_read: Option<(u32, Vec<ObjectKey>)>,
 }
 
 impl ExitRescanLedger {
@@ -183,6 +228,14 @@ impl ExitRescanLedger {
                 _ => None,
             };
             held.covered = None;
+            held.listing_covered = None;
+            held.scan_ns = match (held.scan_ns, record.scan_ns) {
+                (Some(held), Some(new)) => Some(held.min(new)),
+                _ => None,
+            };
+            if held.executable.is_none() {
+                held.executable = record.executable;
+            }
             return true;
         }
         if self.records.len() >= EXIT_RESCAN_LIMIT {
@@ -235,18 +288,76 @@ impl ExitRescanLedger {
         }
     }
 
-    /// Settles each unsettled record's coverage against what is attached
-    /// now: `covers` answers whether one provider file has an attached
-    /// table. An unknown listing is never covered.
-    pub(crate) fn settle_coverage(&mut self, covers: impl Fn(&ObjectKey) -> bool) {
+    /// The scan of `pid` whose mem open failed as an exit keeps the
+    /// provider files of its first successful maps read here, before
+    /// its closing bracket may clear them. One slot: the engine takes it
+    /// right after that scan.
+    pub(crate) fn stash_first_read(&mut self, pid: u32, keys: Vec<ObjectKey>) {
+        self.first_read = Some((pid, keys));
+    }
+
+    /// Takes the stashed first-read listing when it is `pid`'s.
+    pub(crate) fn take_first_read(&mut self, pid: u32) -> Option<Vec<ObjectKey>> {
+        match self.first_read.take() {
+            Some((stashed, mut keys)) if stashed == pid => {
+                keys.sort_unstable();
+                keys.dedup();
+                Some(keys)
+            }
+            _ => None,
+        }
+    }
+
+    /// A loader event of `pid` at `hook_ts_ns`: the process may have
+    /// mapped another provider file then.
+    pub(crate) fn note_loader_witness(&mut self, pid: u32, hook_ts_ns: u64) {
+        if self.witnesses.contains(&(pid, hook_ts_ns)) {
+            return;
+        }
+        if self.witnesses.len() >= LOADER_WITNESS_LIMIT {
+            self.witness_overflow = true;
+            return;
+        }
+        self.witnesses.insert((pid, hook_ts_ns));
+    }
+
+    /// Settles every record's coverage against what is attached now:
+    /// `covers` answers whether one provider file has an attached table;
+    /// `witnesses_complete` is false once any loader record was lost. An
+    /// unknown listing is never covered, and neither is a listing a later
+    /// loader event of the pid (or a lost one) may have outdated.
+    pub(crate) fn settle_coverage(
+        &mut self,
+        covers: impl Fn(&ObjectKey) -> bool,
+        witnesses_complete: bool,
+    ) {
+        let trusted = witnesses_complete && !self.witness_overflow;
         for record in &mut self.records {
-            if record.covered.is_none() {
-                record.covered = Some(
-                    record
-                        .mapped
-                        .as_ref()
-                        .is_some_and(|keys| keys.iter().all(&covers)),
-                );
+            let listing_covered = *record.listing_covered.get_or_insert_with(|| {
+                record
+                    .mapped
+                    .as_ref()
+                    .is_some_and(|keys| keys.iter().all(&covers))
+            });
+            let later_load = self
+                .witnesses
+                .range((record.pid, record.scan_ns.unwrap_or(0))..=(record.pid, u64::MAX))
+                .next()
+                .is_some();
+            record.covered = Some(listing_covered && trusted && !later_load);
+        }
+    }
+
+    /// Capture end: decides every record still pending with one final
+    /// exit proof (`prove`); unproven, it keeps the capture-wide latch.
+    pub(crate) fn settle_unretired(&mut self, prove: impl Fn(&ExitRescan) -> bool) {
+        for record in &mut self.records {
+            if record.proof == ExitProof::Pending {
+                record.proof = if prove(record) {
+                    ExitProof::Proven
+                } else {
+                    ExitProof::Unproven
+                };
             }
         }
     }

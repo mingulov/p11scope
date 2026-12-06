@@ -8915,6 +8915,12 @@ fn scan_and_pin_with_proof(
     let ending_at_start = view.final_exit_in_progress();
     #[cfg(test)]
     let ending_at_start = ending_at_start || FORCE_ENDING_AT_SCAN_START.with(std::cell::Cell::get);
+    // The executable a later exit-rescan record names is sampled here,
+    // while the group still runs code — never from a group already in
+    // its final exit.
+    if !ending_at_start {
+        view.sample_exe();
+    }
     let scan_start = crate::attach::monotonic_ns();
     let scanned = scan(
         &ScanRequest {
@@ -8989,22 +8995,28 @@ fn scan_and_pin_with_proof(
     // proof read; any other unavailable reason latches as before, and so
     // does a `gone` the full ledger refuses.
     let gone = outcome.unavailable_reason() == Some("gone");
+    // The scan's first successful maps read stashed its provider listing
+    // before the closing bracket; taken on every path so it never leaks
+    // into another view's record.
+    let first_read = budget.exit_rescans_mut().take_first_read(view.pid());
     let gone_held = gone && {
         let proven = if deferral_ran {
             deferred_proven
         } else {
             process::whole_group_proven_exited(view)
         };
-        budget
-            .exit_rescans_mut()
-            .hold(crate::discovery::exit_rescan::ExitRescan::new(
+        budget.exit_rescans_mut().hold(
+            crate::discovery::exit_rescan::ExitRescan::new(
                 view.id(),
                 view.pid(),
                 view.admitted_ns(),
                 view.start_time(),
                 proven,
-                outcome.listed_provider_files(),
-            ))
+                exit_rescan_listing(&outcome, first_read),
+            )
+            .with_scan_ns(scan_start)
+            .with_executable(view.sampled_exe()),
+        )
     };
     if !gone_held {
         counters.scan_unavailable = counters.scan_unavailable.or(outcome.unavailable_reason());
@@ -11471,6 +11483,19 @@ fn uncorroborated_count(
         })
         .count();
     (uncorroborated + identity_mismatches + manifest_fallbacks) as u64
+}
+
+/// The provider listing an exit-rescan record is judged by: the scan's
+/// complete listing, else its first successful maps read when the only
+/// gap is the closing generation check (the record's own exit fails it;
+/// a record never proven exited is never silent, whatever its listing).
+fn exit_rescan_listing(
+    outcome: &ScanOutcome,
+    first_read: Option<Vec<ObjectKey>>,
+) -> Option<Vec<ObjectKey>> {
+    outcome
+        .listed_provider_files()
+        .or_else(|| first_read.filter(|_| outcome.listing_cut_only_by_generation_change()))
 }
 
 /// Whether the plan attaches `key`'s provider file: a module of that file
@@ -15565,6 +15590,15 @@ fn record_could_publish_callable_code(record: &DiscoveryRecord) -> bool {
     !(record.kind == DISCOVERY_KIND_LOADER && matches!(record.announced_count, RT_ADD | RT_DELETE))
 }
 
+/// Whether a loader record may witness a new mapping for the exit-rescan
+/// account: every loader state but RT_DELETE (a deletion maps nothing;
+/// RT_ADD precedes the mapping, RT_CONSISTENT follows it, and an
+/// unreadable state proves neither).
+fn loader_record_may_map(record: &DiscoveryRecord) -> bool {
+    const RT_DELETE: u32 = 2;
+    record.kind == DISCOVERY_KIND_LOADER && record.announced_count != RT_DELETE
+}
+
 fn process_view_is_current(
     views: &[ProcessView],
     extra_views: &[&ProcessView],
@@ -17543,10 +17577,55 @@ impl Engine {
     /// Called by the run loop after each exit-tap transfer and at the
     /// terminal reap.
     pub(crate) fn settle_exit_rescans(&mut self, tallies: Vec<crate::history::ExitCallTally>) {
+        // Loader records still parked count as witnesses too: their loads
+        // happened whether or not dispatch reached them yet.
+        let parked: Vec<(u32, u64)> = self
+            .pending_discovery_records
+            .iter()
+            .filter(|queued| loader_record_may_map(&queued.record))
+            .map(|queued| {
+                (
+                    (queued.record.pid_tgid >> 32) as u32,
+                    queued.record.hook_ts_ns,
+                )
+            })
+            .collect();
+        let witnesses_complete = self.counter_snapshot.ring_loss == 0;
         let plan = &self.plan;
         let ledger = self.budget.exit_rescans_mut();
+        for (pid, hook_ts_ns) in parked {
+            ledger.note_loader_witness(pid, hook_ts_ns);
+        }
         ledger.note_tallies(tallies);
-        ledger.settle_coverage(|key| plan_covers_file(plan, key));
+        ledger.settle_coverage(|key| plan_covers_file(plan, key), witnesses_complete);
+    }
+
+    /// A process held for its failed memory re-scan is decided when its
+    /// view retires as an expected removal: exited (proven now) or left
+    /// the scope alive (the latch stays).
+    fn settle_exit_rescan_at_removal(&mut self, owner: &ProcessView) {
+        let proven = process::whole_group_proven_exited(owner);
+        self.budget
+            .exit_rescans_mut()
+            .settle_retired(owner.id(), owner.pid(), proven);
+    }
+
+    /// Capture end: one bounded final exit proof for every record still
+    /// pending (its view never retired as an expected removal), then the
+    /// final settle. A view still held proves through its pin; a view
+    /// already gone proves only by its pid naming no live process of the
+    /// retained start time. Unproven, the latch stays.
+    pub(crate) fn finalize_exit_rescans(&mut self, tallies: Vec<crate::history::ExitCallTally>) {
+        let views = &self.views;
+        self.budget.exit_rescans_mut().settle_unretired(|record| {
+            match views.iter().find(|view| view.id() == record.view) {
+                Some(view) => process::whole_group_proven_exited(view),
+                None => record.start_time.is_some_and(|start_time| {
+                    process::pid_generation_ended(record.pid, start_time)
+                }),
+            }
+        });
+        self.settle_exit_rescans(tallies);
     }
 
     /// The memory-scan latch as `capture_facts` publishes it: the
@@ -17589,14 +17668,19 @@ impl Engine {
                 .zip(calls)
                 .map(|(sum, calls)| sum.saturating_add(calls));
             if evidence.list.len() < render::EXIT_RESCAN_LIST_LIMIT {
-                // Profile and run captures retain no executable identity
-                // at view admission, and an exiting process is never
-                // re-read for one: the path stays unknown, typed.
+                // The path the view sampled while the group was live;
+                // an exiting process is never re-read for one, so an
+                // absent sample stays unknown, typed.
+                let (executable, executable_unknown) = match &record.executable {
+                    Some(Some(path)) => (Some(path.clone()), None),
+                    Some(None) => (None, Some(render::EXIT_RESCAN_EXECUTABLE_UNREADABLE)),
+                    None => (None, Some(render::EXIT_RESCAN_EXECUTABLE_NOT_RETAINED)),
+                };
                 evidence.list.push(render::ExitRescanEntry {
                     pid: record.pid,
                     start_time: record.start_time,
-                    executable: None,
-                    executable_unknown: Some(render::EXIT_RESCAN_EXECUTABLE_NOT_RETAINED),
+                    executable,
+                    executable_unknown,
                     calls,
                     unscanned_mapping: record.covered != Some(true),
                 });
@@ -29116,6 +29200,13 @@ impl Engine {
             terminal_exports,
         } = queued;
         let record = &record;
+        // A loader record that may map is a witness that the process may
+        // have mapped another provider file (the exit-rescan account).
+        if loader_record_may_map(record) {
+            self.budget
+                .exit_rescans_mut()
+                .note_loader_witness((record.pid_tgid >> 32) as u32, record.hook_ts_ns);
+        }
         if self.loader_records_accepted >= self.counter_snapshot.loader_hits {
             self.mark_live_loss(
                 "live loader discovery",
@@ -36656,13 +36747,7 @@ impl Engine {
                     self.settle_leader_exits_at_removal([view]);
                     if let Some(index) = self.views.iter().position(|owner| owner.id() == view) {
                         let owner = self.views.remove(index);
-                        // A process held for its failed memory re-scan is
-                        // decided here: exited (proven now) or left the
-                        // scope alive (the latch stays).
-                        let proven = process::whole_group_proven_exited(&owner);
-                        self.budget
-                            .exit_rescans_mut()
-                            .settle_retired(view, owner.pid(), proven);
+                        self.settle_exit_rescan_at_removal(&owner);
                         // Ready ExpectedRemoval: every scanned mapper
                         // exited or provably left the scope — the pin
                         // proved the exit, or a complete walk proved the

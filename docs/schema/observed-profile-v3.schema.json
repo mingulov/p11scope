@@ -216,7 +216,7 @@
               "pid": {"type": "integer", "minimum": 1, "maximum": 4294967295},
               "start_time": {"type": ["integer", "null"], "minimum": 0, "maximum": 18446744073709551615},
               "executable": {"type": ["string", "null"]},
-              "executable_unknown": {"enum": ["not_retained"]},
+              "executable_unknown": {"enum": ["not_retained", "unreadable"]},
               "calls": {"type": ["integer", "null"], "minimum": 0, "maximum": 18446744073709551615},
               "unscanned_mapping": {"type": "boolean"}
             }
@@ -664,6 +664,7 @@
                   "discovery transport unavailable",
                   "process exited mid-flight",
                   "process exited during its memory re-scan",
+                  "exit not proven at capture end",
                   "scan budget exhausted",
                   "no unique attached loader context",
                   "process-tree members were still present when the command exited; their calls after the run end are out of scope",

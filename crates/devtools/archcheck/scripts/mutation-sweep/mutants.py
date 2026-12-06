@@ -74,6 +74,48 @@ MUTANTS = [
          replace="""                        if !call.is_bang
                             && !is_include_call(""",
          note="unresolved bang non-include calls refuse"),
+    dict(id="T45", file="src/ra_tree.rs", target="rustc_oracle",
+         selector="oracle_nested_builtin",
+         find="if self.macro_error_confined(",
+         replace="if !self.macro_error_confined(",
+         note="confined expansion failures stay silent"),
+    dict(id="T46", file="src/ra_tree.rs", target="rustc_oracle",
+         selector="oracle_nested_builtin",
+         find="if is_item_position(&call) {",
+         replace="if !is_item_position(&call) {",
+         note="confinement needs non-item position"),
+    dict(id="T47", file="src/ra_tree.rs", target="rustc_oracle",
+         selector="oracle_item_compile_error",
+         find="""        let text = name.to_owned();
+        let name = crate::unescape_raw(&text);
+        if name == "compile_error" {
+            return true;
+        }""",
+         replace="""        let text = name.to_owned();
+        let name = crate::unescape_raw(&text);
+        if name == "compile_error" {
+            return false;
+        }""",
+         note="compile_error refuses at item position"),
+    dict(id="T48", file="src/ra_tree.rs", target="rustc_oracle",
+         selector="oracle_nested_builtin",
+         find="if !STDLIB_PRELUDE_MACROS.contains(&name) {",
+         replace="if STDLIB_PRELUDE_MACROS.contains(&name) {",
+         note="confinement needs a prelude builtin name"),
+    dict(id="T49", file="src/ra_tree.rs", target="rustc_oracle",
+         selector="oracle_shadow_builtin_fail",
+         find="!self.file_macro_defs(file, defs).contains(name)",
+         replace="self.file_macro_defs(file, defs).contains(name)",
+         note="same-file shadowing definitions refuse"),
+    dict(id="T50", file="src/ra_tree.rs", target="rustc_oracle",
+         selector="oracle_pathed_macro_fail",
+         find="""        let [name] = segments.as_slice() else {
+            return false;
+        };""",
+         replace="""        let [name] = segments.as_slice() else {
+            return true;
+        };""",
+         note="pathed expansion failures refuse"),
     dict(id="T10", file="src/ra_tree.rs", target="ra_cases",
          selector="ra_qualified_include_refuses",
          find="kind: crate::RefusalKind::UnresolvedIncludePath,",
@@ -672,6 +714,17 @@ MUTANTS = [
          replace="""        for segment in &rest[..rest.len()] {
             if current_enum.is_some() {""",
          note="binding paths descend all but the last segment"),
+    dict(id="B59", file="src/api.rs", target="ra_cargo",
+         selector="ra_cargo_member_reexport_lists_declared",
+         find="""            || self.extern_idents.contains(first)
+            || self.member_idents.contains(first)""",
+         replace="""            || self.extern_idents.contains(first)""",
+         note="workspace members resolve as extern"),
+    dict(id="B60", file="src/api.rs", target="rustc_oracle",
+         selector="oracle_priv_broken_use",
+         find="BindingClass::RemainderFails if binding.public => {",
+         replace="BindingClass::RemainderFails => {",
+         note="private unresolvable imports skip"),
     dict(id="B16", file="src/api.rs", target="ra_cases",
          selector="ra_glob_reexports_expand",
          find="if name.as_str() != last {",

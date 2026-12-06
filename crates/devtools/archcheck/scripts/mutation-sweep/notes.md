@@ -92,6 +92,10 @@ single mutants with named killers:
   unknown-first (both refused during classification), or extern
   (`extern_only`); the refusal arm is unreachable. Fail closed if
   the classification ever grows a new public class.
+- Unlocatable/pathless macro failure (`ra_tree.rs`
+  `macro_error_confined`): rust-analyzer parses every file, so a
+  diagnostic offset always lands in a macro call with a path;
+  the `None` arms refuse (fail closed) and have no mutant.
 - `modules_of` `seen` set (`ra_tree.rs`): RA modules form a tree;
   each module has one parent, so the walk cannot revisit. Defense
   against cycles.
@@ -228,6 +232,19 @@ upward-rank and occurrence-count decisions are swept anyway
   inside include fragments under RA 0.0.369; probed and pinned by
   `ra_macro_module_in_fragment_has_no_site`), so the fallback has
   no mutant; it stays as the documented fail-closed floor.
+- Body eager-macro leniency: rust-analyzer never surfaces
+  body-position eager-macro failures, so a body `compile_error!`
+  lists instead of refusing (pinned by
+  `oracle_body_compile_error`, invalid fixture, no rlib probes).
+  Bodies generate no items, so the inventory is unaffected;
+  item-position failures always refuse (`T47`).
+- Private unresolvable-import leniency (`B60`): private imports
+  whose targets the loader cannot resolve (unloaded
+  dependencies, genuinely broken paths) skip instead of
+  refusing (pinned by `oracle_priv_broken_use`, invalid
+  fixture, no rlib probes). Private imports cannot be public
+  API; dependency edges stay unloaded by design, so the two
+  causes are indistinguishable. Public ones always refuse.
 
 ## Triage log (fix1 round 2)
 

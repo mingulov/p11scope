@@ -35302,6 +35302,16 @@ mod seal_readiness_tests {
                 let admissions = seal_startup_test::take_prepare_admissions();
                 driver.attempt_deferred_scan_seal(Scope::from(scope));
                 driver.attempt_deferred_scan_seal(Scope::from(scope));
+                // The visitor came and went between passes: named by the
+                // passes themselves, before any terminal snapshot.
+                assert!(
+                    gaps_for_subject(&mut *driver.coordinator, super::SCAN_SEAL_PENDING_SUBJECT)
+                        .contains(&(
+                            super::SCAN_SEAL_PENDING_SUBJECT.to_string(),
+                            super::scan_seal_pending_reason("/scripted/200.so")
+                        )),
+                    "the post-seat pass names the visitor"
+                );
                 // Sightings past the named cap surface once, at the end.
                 driver.scan_seal_settle.pending_unnamed = 2;
                 assert!(driver.disclose_terminal_scan_seal_pending());

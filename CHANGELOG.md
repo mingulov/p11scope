@@ -14,8 +14,8 @@ versioned separately and are opaque, exact dispatch keys.
   per-key tracking on a busy machine. v0.7.2 waited until the
   provider set looked the same for 8 scans, but it compared positions
   in each scan's own list, and those shift whenever other libraries
-  are listed first, so the set never looked stable and tracking never
-  started in a short run. The check now compares each provider's file
+  are listed first, so the set often never looked stable and tracking often
+  did not start in a short run. The check now compares each provider's file
   and content digest and counts per provider: one provider that stayed
   for 8 scans starts tracking while unrelated providers come and go,
   and tracking covers only the providers that stayed, so a short-lived

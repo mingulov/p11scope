@@ -1272,18 +1272,18 @@ impl<'a> Collector<'a> {
 
     /// Close the innermost group: emit the fact when it names consts.
     fn close_pattern(&mut self, via: Option<String>) {
-        if let Some(mut group) = self.pat_groups.pop() {
-            if !group.consts.is_empty() {
-                group
-                    .consts
-                    .sort_by(|a, b| (a.line, &a.ident).cmp(&(b.line, &b.ident)));
-                self.file.patterns.push(PatternFact {
-                    kind: group.context.name().to_string(),
-                    line: group.line,
-                    via,
-                    consts: group.consts,
-                });
-            }
+        if let Some(mut group) = self.pat_groups.pop()
+            && !group.consts.is_empty()
+        {
+            group
+                .consts
+                .sort_by(|a, b| (a.line, &a.ident).cmp(&(b.line, &b.ident)));
+            self.file.patterns.push(PatternFact {
+                kind: group.context.name().to_string(),
+                line: group.line,
+                via,
+                consts: group.consts,
+            });
         }
     }
 }

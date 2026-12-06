@@ -456,6 +456,9 @@ mod tests {
         )));
         assert!(!has_doc_fence_anywhere(&stream("#[doc(hidden)] fn f() {}")));
         assert!(!has_doc_fence_anywhere(&stream(
+            "#[doc : \"```\"] fn f() {}"
+        )));
+        assert!(!has_doc_fence_anywhere(&stream(
             "fn f() { let doc = \"```\"; }"
         )));
         assert!(!has_doc_fence_anywhere(&stream("foo! { doc = \"```\" }")));
@@ -482,12 +485,18 @@ mod tests {
         assert!(item_has_encoded_path(&stream(
             "fn f() { let p = \"self::x\"; }"
         )));
-        // Escapes are interpreted through the value.
+        // Escapes are interpreted through the value, per string kind.
         assert!(item_has_encoded_path(&stream(
             "fn f() { let p = \"super\\x3a\\x3ay\"; }"
         )));
         assert!(item_has_encoded_path(&stream(
             "fn f() { let p = b\"super::y\"; }"
+        )));
+        assert!(item_has_encoded_path(&stream(
+            "fn f() { let p = b\"super\\x3a\\x3ay\"; }"
+        )));
+        assert!(item_has_encoded_path(&stream(
+            "fn f() { let p = c\"super\\x3a\\x3ay\"; }"
         )));
         // Plain strings, bare idents, numbers and prose never match.
         assert!(!item_has_encoded_path(&stream(

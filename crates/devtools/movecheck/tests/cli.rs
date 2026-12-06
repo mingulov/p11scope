@@ -755,6 +755,36 @@ fn cli_kind_from_subdir_sees_full_tree() {
 }
 
 #[test]
+fn cli_verify_single_file_root_keeps_loadedness() {
+    // The loaded-roots set is base files also present at head: with a
+    // single-file diff the set must still hold the root, so the
+    // whole-tree reverse scan runs. The absolute loader below lives
+    // in an unchanged file; only the scanned lookup refuses on it.
+    let repo = Scratch::new("verify-single-loaded");
+    repo.write(
+        "src/lib.rs",
+        &format!("{SPDX}#[path = \"/var/tmp/repo/src/loaded.rs\"]\nmod loaded;\n"),
+    );
+    repo.write(
+        "src/other.rs",
+        &format!("{SPDX}pub fn other() -> u32 {{\n    1\n}}\n"),
+    );
+    repo.commit("base");
+    repo.write(
+        "src/other.rs",
+        &format!("{SPDX}pub fn other() -> u32 {{\n    2\n}}\n"),
+    );
+    repo.commit("edit-only");
+    let out = repo.run(&["--base", "HEAD~1", "--head", "HEAD"]);
+    assert_eq!(
+        out.code, 2,
+        "stdout:\n{}\nstderr:\n{}",
+        out.stdout, out.stderr
+    );
+    assert!(out.stderr.contains("absolute"), "{}", out.stderr);
+}
+
+#[test]
 fn cli_verify_from_subdir_stays_green_on_clean_split() {
     // Healthy twin: a clean split verifies MOVE-ONLY identically from
     // the root and from a subdirectory.

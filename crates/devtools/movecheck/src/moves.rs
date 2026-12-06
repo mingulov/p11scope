@@ -2593,6 +2593,28 @@ mod tests {
         assert_eq!(normalize_in_path("crate::engine"), "crate::engine");
     }
 
+    #[test]
+    fn inner_diff_names_first_difference() {
+        let base = vec![(1, "a".to_owned()), (2, "b".to_owned())];
+        // A changed entry reports the base side's line.
+        assert_eq!(
+            first_inner_diff(&base, &[(1, "a".to_owned()), (2, "DIFFERENT".to_owned())]),
+            2
+        );
+        // A removed entry reports the base line past the shared prefix.
+        assert_eq!(first_inner_diff(&base, &[(1, "a".to_owned())]), 2);
+        // An added entry reports the head side's line.
+        assert_eq!(
+            first_inner_diff(
+                &[(1, "a".to_owned())],
+                &[(1, "a".to_owned()), (9, "b".to_owned())]
+            ),
+            9
+        );
+        // Identical lists have no difference; the fallback is line 1.
+        assert_eq!(first_inner_diff(&base, &base), 1);
+    }
+
     /// One visibility pair verdict.
     fn pair(
         before: VisDetail,

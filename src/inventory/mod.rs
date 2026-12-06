@@ -35921,6 +35921,83 @@ mod seal_readiness_tests {
         });
     }
 
+    /// Post-seat twin: past the named cap every scanned sighting of an
+    /// unadmitted provider counts once, and a seated pass without a new
+    /// scan never re-counts the older scan into the aggregate.
+    #[test]
+    fn post_seat_pass_without_a_new_scan_never_recounts_a_sighting_past_the_cap() {
+        use super::promotion_driver_tests::{driver_with_display, headless_display};
+        use crate::attach::inventory_semantics_tests::ProviderFixture;
+        use crate::discovery::identity::PinnedObjectId;
+        let admitted = ProviderFixture::new();
+        let newcomer = ProviderFixture::new();
+        let (modules, pins) = real_scan_modules(&[&admitted, &newcomer]);
+        let sources = |indices: &[usize]| {
+            (
+                indices
+                    .iter()
+                    .map(|&i| modules[i].clone())
+                    .collect::<Vec<_>>(),
+                pins.clone(),
+            )
+        };
+        take_sealed_for_test();
+        let mut coordinator = coordinator();
+        let headless = headless_display();
+        let mut driver = driver_with_display(&mut coordinator, headless.display);
+        driver.scan_seal_pending = true;
+        driver.coordinator.note_scan_mint_requested();
+        let scope = InspectScope::Pid(std::process::id());
+        let mut lane = joint_lane(WindDownIo::completing(), false);
+        lane.set_test_joint_linked(true);
+        seal_startup_test::with_peek(Vec::new(), Vec::new(), Some(Ok(lane)), || {
+            for _ in 0..super::SCAN_SEAL_STABLE_PEEKS {
+                driver
+                    .coordinator
+                    .set_scan_mint_sources_for_test(sources(&[0]));
+                driver.attempt_deferred_scan_seal(Scope::from(scope));
+            }
+            assert!(driver.semantic.is_some(), "the admitted provider seats");
+            assert!(driver.scan_seal_pending_applies());
+            // Fill the named cap with providers already disclosed.
+            driver.scan_seal_settle.pending_noted = (0..super::SCAN_SEAL_PENDING_NAMED_MAX as u32)
+                .map(|id| super::ScanSealProvider::Scripted(PinnedObjectId(u32::MAX - id)))
+                .collect();
+            driver
+                .coordinator
+                .set_scan_mint_sources_for_test(sources(&[0, 1]));
+            driver.attempt_deferred_scan_seal(Scope::from(scope));
+            assert_eq!(
+                driver.scan_seal_settle.pending_unnamed, 1,
+                "a scanned sighting past the cap counts"
+            );
+            for pass in 0..3 {
+                driver.attempt_deferred_scan_seal(Scope::from(scope));
+                assert!(
+                    !driver.disclose_post_seat_scan_seal_pending(),
+                    "pass {pass} without a new scan discloses nothing"
+                );
+                assert_eq!(
+                    driver.scan_seal_settle.pending_unnamed, 1,
+                    "pass {pass} without a new scan never re-counts the older scan"
+                );
+            }
+            driver
+                .coordinator
+                .set_scan_mint_sources_for_test(sources(&[0, 1]));
+            driver.attempt_deferred_scan_seal(Scope::from(scope));
+            assert_eq!(
+                driver.scan_seal_settle.pending_unnamed, 2,
+                "the next scanned sighting counts once"
+            );
+            assert_eq!(
+                driver.scan_seal_settle.pending_noted.len(),
+                super::SCAN_SEAL_PENDING_NAMED_MAX,
+                "past the cap nothing more is named"
+            );
+        });
+    }
+
     /// Plumbing twin for the defensive missing-provider disclosure: an
     /// admitted provider absent from the start mint is named at the
     /// seat ("changed before per-key tracking started"), never narrowed

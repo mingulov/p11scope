@@ -14998,7 +14998,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         end: Some("<a id=\"ki-41\"></a>"),
         shape_is_table: false,
         index: 3,
-        parts: &["Since: new in v0.7.2. Planned fix: 0.7.3."],
+        parts: &["Since: new in v0.7.2. Planned fix: 0.8.0."],
         evidence: "KI-40 uncharged pin sweep",
     },
     // docs/known-limitations.md:474-474 [anchor]
@@ -15166,7 +15166,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         end: Some("<a id=\"ki-44\"></a>"),
         shape_is_table: false,
         index: 3,
-        parts: &["Since: 0.1.0 behaves the same. Planned fix: 0.7.3."],
+        parts: &["Since: 0.1.0 behaves the same. Planned fix: 0.8.0."],
         evidence: "KI-43 refused first scan never rescanned",
     },
     // docs/known-limitations.md:470-470 [anchor]
@@ -15222,7 +15222,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         end: Some("<a id=\"ki-45\"></a>"),
         shape_is_table: false,
         index: 3,
-        parts: &["Since: 0.2.0 behaves the same. Planned fix: 0.7.3."],
+        parts: &["Since: 0.2.0 behaves the same. Planned fix: 0.8.0."],
         evidence: "KI-44 late-arrival undercount",
     },
     // docs/known-limitations.md:477-477 [anchor]

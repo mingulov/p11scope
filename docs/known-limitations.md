@@ -480,7 +480,7 @@ Since: v0.7.1 behaves the same. Planned fix: 0.8.0.
 
 After a pin-omission gap, the check that re-proves healed windows walks every open window on each commit, and that work is not charged to the capture work budget. The work is in-memory only; on long churn captures it can delay the run without tripping the budget. The run's elapsed time shows the delay; the budget counters stay exact.
 
-Since: new in v0.7.2. Planned fix: 0.7.3.
+Since: new in v0.7.2. Planned fix: 0.8.0.
 
 <a id="ki-41"></a>
 ### KI-41: On kernels without time namespaces, loader reuse and native per-caller binding are refused
@@ -501,14 +501,14 @@ Since: new in v0.7.2. Planned fix: 0.8.0.
 
 In a live `--cgroup` or `--system` capture, when the first scan of a newly seen process is refused because its mappings changed during acquisition and the process is assigned an internal slot number previously used for a process whose scan found provider modules, p11scope does not rescan it, so its PKCS#11 provider stays unattached and its calls are missed unless another process keeps the same provider file attached. The run reads PARTIAL: the report shows `1 discovery step unavailable` and `discovery retries: 1`, but no retry happens. Inventory and collected modes do not reuse the slot and are unaffected.
 
-Since: 0.1.0 behaves the same. Planned fix: 0.7.3.
+Since: 0.1.0 behaves the same. Planned fix: 0.8.0.
 
 <a id="ki-44"></a>
 ### KI-44: A late process that reuses a freed slot is missing from the late-arrival count
 
 In a live `--cgroup` capture, a process that joins the cgroup after the capture starts is not counted in `pid_descendant_gaps_admitted` (rendered `seen after start`) when it reuses an internal slot freed by a process that exited. The run still reads PARTIAL in every case tested (64 of 64 live runs) because other gap causes are present, but the count of late arrivals in the report can be too low (often 0).
 
-Since: 0.2.0 behaves the same. Planned fix: 0.7.3.
+Since: 0.2.0 behaves the same. Planned fix: 0.8.0.
 
 <a id="ki-45"></a>
 ### KI-45: `metrics --system` and `metrics --cgroup` read PARTIAL on a busy host

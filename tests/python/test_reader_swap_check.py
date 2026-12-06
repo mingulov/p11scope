@@ -336,7 +336,7 @@ class SwapSetEndToEndTests(unittest.TestCase):
         )
         code, out = self._check(root)
         self.assertNotEqual(code, 0)
-        self.assertIn("unswapped reader", out)
+        self.assertIn("unswapped legacy read", out)
 
     def test_identical_tree_is_red(self):
         base = 'x = (ROOT / "src" / "a.rs").read_text()\n'
@@ -344,7 +344,7 @@ class SwapSetEndToEndTests(unittest.TestCase):
         root = self._make_repo({"tests/o.py": base}, None, rows)
         code, out = self._check(root, base="HEAD", head="HEAD")
         self.assertNotEqual(code, 0)
-        self.assertIn("unswapped reader", out)
+        self.assertIn("unswapped legacy read", out)
 
     def test_direct_stay_literal_is_red(self):
         base = 'let a = read("src/stay.rs");\n'
@@ -623,7 +623,7 @@ class SwapSetEndToEndTests(unittest.TestCase):
         )
         code, out = self._check(root)
         self.assertNotEqual(code, 0)
-        self.assertIn("unswapped reader", out)
+        self.assertIn("unswapped legacy read", out)
 
     def test_shell_wrapper_swap_is_green(self):
         base = (
@@ -690,7 +690,7 @@ class SwapSetEndToEndTests(unittest.TestCase):
         )
         code, out = self._check(root)
         self.assertNotEqual(code, 0)
-        self.assertIn("unswapped reader", out)
+        self.assertIn("unswapped legacy read", out)
 
     def test_workflow_run_swap_is_green(self):
         base = (
@@ -1009,6 +1009,48 @@ class SwapSetEndToEndTests(unittest.TestCase):
         code, out = self._check(root)
         self.assertNotEqual(code, 0)
         self.assertIn("unswapped reader", out)
+
+    def test_pending_legacy_reads_are_tolerated(self):
+        # Pending rows are future swaps: their raw readers stay until
+        # regen promotes them, so the head scan tolerates the pending
+        # count per target instead of flagging it.
+        base = (
+            'fn a() { let x = read("src/a.rs"); }\n'
+            'fn b() { let y = read("src/a.rs"); }\n'
+        )
+        head = (
+            'fn a() { let x = split_sources::read_ordered("src/a.rs"); }\n'
+            'fn b() { let y = read("src/a.rs"); }\n'
+        )
+        rows = [
+            ["tests/o.rs", "1", "rs_literal", "src/a.rs", "swap", "r"],
+            ["tests/o.rs", "2", "rs_literal", "src/a.rs", "pending", "r"],
+        ]
+        root = self._make_repo({"tests/o.rs": base}, {"tests/o.rs": head}, rows)
+        code, out = self._check(root)
+        self.assertEqual(code, 0, out)
+
+    def test_pending_allowance_is_exact(self):
+        # The pending tolerance covers exactly the pending count: one
+        # raw read beyond it is still one violation.
+        base = (
+            'fn a() { let x = read("src/a.rs"); }\n'
+            'fn b() { let y = read("src/a.rs"); }\n'
+        )
+        head = (
+            'fn a() { let x = split_sources::read_ordered("src/a.rs"); }\n'
+            'fn b() { let y = read("src/a.rs"); }\n'
+            'fn c() { let z = read("src/a.rs"); }\n'
+        )
+        rows = [
+            ["tests/o.rs", "1", "rs_literal", "src/a.rs", "swap", "r"],
+            ["tests/o.rs", "2", "rs_literal", "src/a.rs", "pending", "r"],
+        ]
+        root = self._make_repo({"tests/o.rs": base}, {"tests/o.rs": head}, rows)
+        code, out = self._check(root)
+        self.assertNotEqual(code, 0)
+        self.assertIn("1 swap-set violation(s)", out)
+        self.assertEqual(out.count("unswapped legacy read"), 1)
 
     def test_swap_stay_collision_fails_loud(self):
         # A target with both swap and stay rows in one file would let a

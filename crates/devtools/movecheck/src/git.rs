@@ -523,6 +523,13 @@ mod tests {
         // Nested groups are descended into.
         let stream: proc_macro2::TokenStream = "outer ! { #[path = \"deep.rs\"] }".parse().unwrap();
         assert_eq!(macro_attr_path_values(&stream), vec!["deep.rs"]);
+        // A leading group has no `#` before it (index 0 is never an
+        // attribute), but its contents still count.
+        let stream: proc_macro2::TokenStream = "{ #[path = \"g.rs\"] }".parse().unwrap();
+        assert_eq!(macro_attr_path_values(&stream), vec!["g.rs"]);
+        // `#` with a non-bracket group is not an attribute.
+        let stream: proc_macro2::TokenStream = "# (path = \"x.rs\")".parse().unwrap();
+        assert!(macro_attr_path_values(&stream).is_empty());
     }
 
     #[test]

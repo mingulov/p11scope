@@ -12,8 +12,17 @@
 //! item-position macro invocation, any other macro invocation mentioning
 //! `mod` or invoking `include!`. The shared v073-readers resolver will
 //! handle the general case.
+//!
+//! This file also hosts the naive resolution core shared by the strict
+//! reader and the lenient dep-info cross-check (`depcheck`): the
+//! cross-check maps with the naive rules and compares the resulting
+//! file SET against rustc's dep-info EXACTLY, so every naive-rule
+//! deviation (non-root `lib.rs` ownership, aliasing, macro-generated
+//! modules) surfaces as a typed refusal listing both diffs.
 
 use serde::Serialize;
+use std::collections::HashSet;
+use std::path::{Path, PathBuf};
 use syn::spanned::Spanned;
 use syn::visit::Visit;
 
@@ -266,4 +275,619 @@ fn check_nested_meta(meta: &syn::meta::ParseNestedMeta<'_>, found: &mut bool) {
         check_nested_meta(&inner, found);
         Ok(())
     });
+}
+
+// ---------------------------------------------------------------------------
+// Shared naive resolution core (strict reader + lenient dep-info cross-check).
+// ---------------------------------------------------------------------------
+
+/// Directory part of a repo-relative path (`""` for a top-level file).
+pub fn parent_dir(rel: &str) -> String {
+    rel.rsplit_once('/')
+        .map_or_else(String::new, |(dir, _)| dir.to_string())
+}
+
+/// True for `tests/<name>.rs` integration-test roots (exactly one level).
+pub fn is_top_level_tests_file(rel: &str) -> bool {
+    rel.strip_prefix("tests/")
+        .is_some_and(|rest| !rest.contains('/'))
+}
+
+/// Join a repo-relative directory and one safe path segment (a module
+/// name, stem, or `mod.rs`: never empty, `.`, `..`, or absolute).
+pub fn join_segment(dir: &str, part: &str) -> String {
+    debug_assert!(!part.is_empty() && part != "." && part != ".." && !part.starts_with('/'));
+    if dir.is_empty() {
+        part.to_string()
+    } else {
+        format!("{dir}/{part}")
+    }
+}
+
+/// Naive plain candidates for `mod name;` in `rel`: `mod.rs`/`main.rs`/
+/// `lib.rs` and top-level `tests/*.rs` resolve beside the file, anything
+/// else under `<stem>/`. `<name>.rs` is tried before `<name>/mod.rs`.
+///
+/// NOTE: the `main.rs`/`lib.rs` filename rule is naive by design: rustc
+/// grants directory ownership only to the actual crate root, so a
+/// non-root `lib.rs` resolves its children differently than this rule
+/// predicts. The strict reader keeps the rule (it cannot know the crate
+/// root); the dep-info cross-check detects any resulting mismatch.
+pub fn candidates_naive(rel: &str, name: &str) -> Vec<String> {
+    let file_name = rel.rsplit('/').next().unwrap_or(rel);
+    let dir = parent_dir(rel);
+    let base = if file_name == "mod.rs"
+        || file_name == "main.rs"
+        || file_name == "lib.rs"
+        || is_top_level_tests_file(rel)
+    {
+        dir
+    } else {
+        let stem = file_name.strip_suffix(".rs").unwrap_or(file_name);
+        join_segment(&dir, stem)
+    };
+    vec![
+        join_segment(&base, &format!("{name}.rs")),
+        join_segment(&join_segment(&base, name), "mod.rs"),
+    ]
+}
+
+/// Explicit-path join WITHOUT a root bound (lenient/depcheck use):
+/// `..` past the starting directory is preserved (never clamped) and
+/// absolute paths pass through verbatim, so the dep-info comparison
+/// sees the true target spelling.
+pub fn join_unbounded(dir: &str, path: &str) -> String {
+    if path.starts_with('/') {
+        return path.to_string();
+    }
+    let mut parts: Vec<&str> = if dir.is_empty() {
+        Vec::new()
+    } else {
+        dir.split('/').collect()
+    };
+    for part in path.split('/') {
+        if part.is_empty() || part == "." {
+            continue;
+        } else if part == ".." {
+            if parts.pop().is_none() {
+                parts.push("..");
+            }
+        } else {
+            parts.push(part);
+        }
+    }
+    parts.join("/")
+}
+
+// ---------------------------------------------------------------------------
+// Lenient discovery for the dep-info cross-check.
+// ---------------------------------------------------------------------------
+
+/// Lenient discovery output: naive declarations plus literal include
+/// targets (`include!`/`include_str!`/`include_bytes!`). Returned
+/// without error: anything undecidable is skipped, and the dep-info
+/// SET COMPARISON backstops every skip (a missed or wrongly-mapped
+/// file always surfaces as a diff refusal, never a silent gap).
+#[derive(Default, Debug)]
+pub struct LenientOut {
+    pub decls: Vec<LenientDecl>,
+    pub includes: Vec<String>,
+}
+
+/// A naively discovered declaration: name, optional explicit path,
+/// declaration line, and enclosing inline-module path (for logical
+/// directory computation).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LenientDecl {
+    pub name: String,
+    pub path: Option<String>,
+    pub line: u32,
+    pub inline_path: Vec<String>,
+}
+
+/// Naive `mod` + include discovery over source text. Reports every
+/// file-backed declaration anywhere (top level, blocks, inline
+/// modules) with its inline-module path, prunes only items gated by
+/// provably-inactive `#[cfg]`, and records literal include targets
+/// without walking their content. Unparseable input yields empty
+/// output; path-form failures skip the declaration.
+pub fn mods_of_source_lenient(text: &str, is_active: &dyn Fn(&str) -> bool) -> LenientOut {
+    let mut out = LenientOut::default();
+    let Ok(file) = syn::parse_file(text) else {
+        return out;
+    };
+    let mut collector = LenientCollector {
+        out: &mut out,
+        is_active,
+        inline_stack: Vec::new(),
+    };
+    collector.visit_file(&file);
+    out
+}
+
+struct LenientCollector<'a> {
+    out: &'a mut LenientOut,
+    is_active: &'a dyn Fn(&str) -> bool,
+    inline_stack: Vec<String>,
+}
+
+impl LenientCollector<'_> {
+    /// True unless the item carries a `#[cfg]` evaluating to false.
+    /// Unknown predicate shapes are conservative-true (kept; a real
+    /// mismatch then surfaces as a dep-info diff refusal).
+    fn attrs_active(&self, attrs: &[syn::Attribute]) -> bool {
+        attrs
+            .iter()
+            .filter(|attr| attr.path().is_ident("cfg"))
+            .all(|attr| {
+                let syn::Meta::List(list) = &attr.meta else {
+                    return true;
+                };
+                cfg_tokens_active(&list.tokens, self.is_active)
+            })
+    }
+
+    /// Record a literal include target (`include!`/`include_str!`/
+    /// `include_bytes!`), file-relative like rustc. Non-literal
+    /// arguments are skipped (diff-backstopped).
+    fn record_include(&mut self, node: &syn::Macro) {
+        let Some(last) = node.path.segments.last() else {
+            return;
+        };
+        if last.ident != "include" && last.ident != "include_str" && last.ident != "include_bytes" {
+            return;
+        }
+        let mut tokens = node.tokens.clone().into_iter();
+        let Some(proc_macro2::TokenTree::Literal(literal)) = tokens.next() else {
+            return;
+        };
+        if let Ok(target) = syn::parse_str::<syn::LitStr>(&literal.to_string()) {
+            self.out.includes.push(target.value());
+        }
+    }
+}
+
+impl<'ast> syn::visit::Visit<'ast> for LenientCollector<'_> {
+    fn visit_item_mod(&mut self, node: &'ast syn::ItemMod) {
+        // File-backed declarations are reported wherever they appear
+        // with their inline-module path (the dep-info diff judges
+        // position mistakes). Unresolvable path forms are skipped.
+        if node.content.is_none() {
+            if self.attrs_active(&node.attrs)
+                && let Ok(path) = mod_path_of(node)
+            {
+                self.out.decls.push(LenientDecl {
+                    name: node.ident.to_string(),
+                    path,
+                    line: node.mod_token.span.start().line as u32,
+                    inline_path: self.inline_stack.clone(),
+                });
+            }
+            return;
+        }
+        self.inline_stack.push(node.ident.to_string());
+        syn::visit::visit_item_mod(self, node);
+        self.inline_stack.pop();
+    }
+
+    fn visit_item_macro(&mut self, node: &'ast syn::ItemMacro) {
+        // Item-position invocation: record include targets (cfg-gated),
+        // ignore everything else (expansion gaps surface as diffs).
+        // Macro tokens are opaque: no recursion into them.
+        if self.attrs_active(&node.attrs) {
+            self.record_include(&node.mac);
+        }
+    }
+
+    fn visit_macro(&mut self, node: &'ast syn::Macro) {
+        // Statement/expression-position invocation: record include
+        // targets; ignore the rest. Macro tokens are opaque.
+        // (Attributes on the enclosing statement are not tracked: an
+        // inactive-gated include would surface as a diff refusal.)
+        self.record_include(node);
+    }
+}
+
+// ---------------------------------------------------------------------------
+// `#[cfg]` predicate evaluation (depcheck pruning).
+// ---------------------------------------------------------------------------
+
+/// Evaluate `#[cfg(...)]` predicate tokens against active flags.
+/// Grammar: `flag | not(p) | all(p,...) | any(p,...)` with optional
+/// trailing commas. ANYTHING else (unknown operators, target
+/// predicates, malformed shapes) is conservative-true: the item is
+/// kept, and a real mismatch surfaces as a dep-info diff refusal.
+pub fn cfg_tokens_active(
+    tokens: &proc_macro2::TokenStream,
+    is_active: &dyn Fn(&str) -> bool,
+) -> bool {
+    let trees: Vec<proc_macro2::TokenTree> = tokens.clone().into_iter().collect();
+    let mut pos = 0;
+    match cfg_predicate(&trees, &mut pos, is_active) {
+        Some(value) if pos == trees.len() => value,
+        _ => true,
+    }
+}
+
+fn cfg_predicate(
+    trees: &[proc_macro2::TokenTree],
+    pos: &mut usize,
+    is_active: &dyn Fn(&str) -> bool,
+) -> Option<bool> {
+    let proc_macro2::TokenTree::Ident(name) = trees.get(*pos)? else {
+        return None;
+    };
+    *pos += 1;
+    if name == "not" {
+        let list = cfg_predicate_list(trees, pos, is_active)?;
+        if list.len() != 1 {
+            return None;
+        }
+        return Some(!list[0]);
+    }
+    if name == "all" {
+        let list = cfg_predicate_list(trees, pos, is_active)?;
+        return Some(list.into_iter().all(|value| value));
+    }
+    if name == "any" {
+        let list = cfg_predicate_list(trees, pos, is_active)?;
+        return Some(list.into_iter().any(|value| value));
+    }
+    Some(is_active(&name.to_string()))
+}
+
+fn cfg_predicate_list(
+    trees: &[proc_macro2::TokenTree],
+    pos: &mut usize,
+    is_active: &dyn Fn(&str) -> bool,
+) -> Option<Vec<bool>> {
+    let proc_macro2::TokenTree::Group(group) = trees.get(*pos)? else {
+        return None;
+    };
+    if !matches!(group.delimiter(), proc_macro2::Delimiter::Parenthesis) {
+        return None;
+    }
+    *pos += 1;
+    let inner: Vec<proc_macro2::TokenTree> = group.stream().into_iter().collect();
+    let mut values = Vec::new();
+    let mut index = 0;
+    loop {
+        if index == inner.len() {
+            break;
+        }
+        let mut sub = index;
+        values.push(cfg_predicate(&inner, &mut sub, is_active)?);
+        index = sub;
+        // After a predicate: a comma or the end (trailing comma allowed;
+        // leading, doubled, or missing commas are malformed).
+        if index < inner.len() {
+            if !is_comma(&inner[index]) {
+                return None;
+            }
+            index += 1;
+        }
+    }
+    Some(values)
+}
+
+fn is_comma(tree: &proc_macro2::TokenTree) -> bool {
+    matches!(tree, proc_macro2::TokenTree::Punct(mark) if mark.as_char() == ',')
+}
+
+// ---------------------------------------------------------------------------
+// dep-info parsing + set comparison (`depcheck`).
+// ---------------------------------------------------------------------------
+
+/// Parse dep-info (`.d`) prerequisite paths (all rules unioned).
+/// Handles backslash-newline continuations, `\`-escapes, empty rules
+/// and full-line `#` comments. Anything else malformed is a typed
+/// refusal: ground truth must never be guessed.
+pub fn parse_depinfo(text: &str) -> Result<Vec<String>, String> {
+    let normalized = text.replace("\r\n", "\n").replace('\r', "\n");
+    // Join continuations first (a trailing lone backslash is malformed).
+    let mut logical = Vec::new();
+    let mut current = String::new();
+    let mut continued = false;
+    for line in normalized.split('\n') {
+        // An escaped backslash at end of line is content, not a
+        // continuation: `\\` + newline joins only when the backslash
+        // count before the newline is odd.
+        let backslashes = line.len() - line.trim_end_matches('\\').len();
+        if backslashes % 2 == 1 {
+            current.push_str(&line[..line.len() - 1]);
+            continued = true;
+        } else {
+            current.push_str(line);
+            continued = false;
+        }
+        if !continued {
+            logical.push(std::mem::take(&mut current));
+        }
+    }
+    if continued {
+        return Err("depcheck: malformed dep-info: trailing continuation".to_string());
+    }
+    let mut prereqs = Vec::new();
+    for line in logical {
+        let trimmed = line.trim();
+        if trimmed.is_empty() || trimmed.starts_with('#') {
+            continue;
+        }
+        let Some(colon) = split_rule_colon(trimmed) else {
+            return Err(format!("depcheck: malformed dep-info line: {trimmed:?}"));
+        };
+        for path in split_unescaped(&trimmed[colon..]) {
+            prereqs.push(unescape_depinfo(&path));
+        }
+    }
+    Ok(prereqs)
+}
+
+/// Split a dep-info rule at the first colon followed by whitespace or
+/// end-of-line (a colon inside a filename has no space after it).
+/// Returns the byte index just past the colon.
+fn split_rule_colon(line: &str) -> Option<usize> {
+    let bytes = line.as_bytes();
+    let mut index = 0;
+    while index < bytes.len() {
+        if bytes[index] == b':' {
+            let next = index + 1;
+            if next == bytes.len() || bytes[next] == b' ' || bytes[next] == b'\t' {
+                return Some(next);
+            }
+        }
+        index += 1;
+    }
+    None
+}
+
+/// Split on unescaped whitespace, keeping escape sequences for later.
+fn split_unescaped(text: &str) -> Vec<String> {
+    let mut parts = Vec::new();
+    let mut current = String::new();
+    let mut chars = text.chars().peekable();
+    let mut in_word = false;
+    while let Some(char) = chars.next() {
+        if char == '\\'
+            && let Some(next) = chars.next()
+        {
+            current.push('\\');
+            current.push(next);
+            in_word = true;
+            continue;
+        }
+        if char == ' ' || char == '\t' {
+            if in_word {
+                parts.push(std::mem::take(&mut current));
+                in_word = false;
+            }
+            continue;
+        }
+        current.push(char);
+        in_word = true;
+    }
+    if in_word {
+        parts.push(current);
+    }
+    parts
+}
+
+/// Resolve `\X` escapes to `X`.
+fn unescape_depinfo(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut chars = text.chars();
+    while let Some(char) = chars.next() {
+        if char == '\\' {
+            if let Some(next) = chars.next() {
+                out.push(next);
+            }
+            continue;
+        }
+        out.push(char);
+    }
+    out
+}
+
+/// Lenient closure file set from `rel`: filename-naive ownership
+/// plus exact inline-path and path-loaded base tracking, first-visit
+/// wins, first-existing pick, cfg-pruned, include targets mapped,
+/// everything undecidable skipped (the dep-info comparison backstops
+/// every skip).
+pub fn closure_files_lenient(
+    source_root: &Path,
+    rel: &str,
+    is_active: &dyn Fn(&str) -> bool,
+) -> Result<HashSet<String>, String> {
+    if !source_root.join(rel).is_file() {
+        return Err(format!("depcheck {rel}: crate root is not a readable file"));
+    }
+    let mut walked = HashSet::new();
+    let mut files = HashSet::new();
+    collect_lenient(source_root, rel, false, is_active, &mut walked, &mut files);
+    Ok(files)
+}
+
+/// Logical directory for declarations nested inside the inline
+/// modules of `rel`: the file's own base (mod-rs-like for `mod.rs`/
+/// `main.rs`/`lib.rs` names, top-level test roots, and `#[path]`-loaded
+/// files; `<stem>/` otherwise) plus the inline segments. The
+/// `main.rs`/`lib.rs` filename rule stays naive by design (only the
+/// dep-info diff can tell a non-root `lib.rs` apart); everything else
+/// here matches rustc exactly.
+fn lenient_inline_base(rel: &str, via_path: bool, inline_path: &[String]) -> String {
+    let file_name = rel.rsplit('/').next().unwrap_or(rel);
+    let mut base = if via_path
+        || file_name == "mod.rs"
+        || file_name == "main.rs"
+        || file_name == "lib.rs"
+        || is_top_level_tests_file(rel)
+    {
+        parent_dir(rel)
+    } else {
+        let stem = file_name.strip_suffix(".rs").unwrap_or(file_name);
+        join_segment(&parent_dir(rel), stem)
+    };
+    for segment in inline_path {
+        base = join_segment(&base, segment);
+    }
+    base
+}
+
+/// Base directory for one naive declaration. Plain mods resolve
+/// from the logical directory always. Explicit `#[path]` joins the
+/// file's own directory at top level (probed: a top-level path
+/// ignores the stem rule) but the logical directory when
+/// inline-nested (probed: `m.rs` + `mod outer` + `#[path]` lands under
+/// `m/outer/`).
+fn lenient_decl_base(rel: &str, via_path: bool, decl: &LenientDecl) -> String {
+    if decl.path.is_some() && decl.inline_path.is_empty() {
+        parent_dir(rel)
+    } else {
+        lenient_inline_base(rel, via_path, &decl.inline_path)
+    }
+}
+
+fn collect_lenient(
+    root: &Path,
+    rel: &str,
+    via_path: bool,
+    is_active: &dyn Fn(&str) -> bool,
+    walked: &mut HashSet<String>,
+    files: &mut HashSet<String>,
+) {
+    // First visit wins (naive aliasing included: a `#[path]` alias of
+    // an already-walked file walks nothing new, and any ownership
+    // divergence surfaces as a dep-info diff).
+    if !walked.insert(rel.to_string()) {
+        return;
+    }
+    let Ok(text) = std::fs::read_to_string(root.join(rel)) else {
+        return;
+    };
+    files.insert(rel.to_string());
+    let found = mods_of_source_lenient(&text, is_active);
+    for decl in found.decls {
+        let base = lenient_decl_base(rel, via_path, &decl);
+        let candidates = match &decl.path {
+            Some(path) => vec![join_unbounded(&base, path)],
+            None => vec![
+                join_segment(&base, &format!("{}.rs", decl.name)),
+                join_segment(&join_segment(&base, &decl.name), "mod.rs"),
+            ],
+        };
+        if let Some(child) = candidates
+            .into_iter()
+            .find(|candidate| root.join(candidate).is_file())
+        {
+            collect_lenient(root, &child, decl.path.is_some(), is_active, walked, files);
+        }
+    }
+    // Include targets join the set WITHOUT marking walked: finding a
+    // file through `include!` must never block its later module walk
+    // (and vice versa). Content is never walked: modules hiding in
+    // included content surface as dep-info diffs.
+    for target in found.includes {
+        let joined = join_unbounded(&parent_dir(rel), &target);
+        if root.join(&joined).is_file() {
+            files.insert(joined);
+        }
+    }
+}
+
+/// Canonicalize one compared path against the source root.
+fn canon_path(source_root: &Path, path: &str) -> Result<PathBuf, String> {
+    let joined = if path.starts_with('/') {
+        PathBuf::from(path)
+    } else {
+        source_root.join(path)
+    };
+    joined.canonicalize().map_err(|error| {
+        format!(
+            "depcheck: cannot resolve '{path}' against '{}': {error} (stale dep-info?)",
+            source_root.display()
+        )
+    })
+}
+
+/// Render a canonical path for diff output (repo-relative when inside
+/// the source root, absolute otherwise).
+fn display_path(source_root: &Path, path: &Path) -> String {
+    let Ok(root) = source_root.canonicalize() else {
+        return path.display().to_string();
+    };
+    path.strip_prefix(&root)
+        .map(|rel| rel.display().to_string())
+        .unwrap_or_else(|_| path.display().to_string())
+}
+
+/// Compare a resolver file set against dep-info prereqs EXACTLY over
+/// Rust sources. Either difference is a typed refusal listing both
+/// diffs. Non-`.rs` entries are out of the module-closure domain on
+/// both sides (byte artifacts cannot declare modules; a `.rs` file
+/// hiding behind a non-Rust include still surfaces, because only its
+/// own bytes are unscanned, never its compiled children).
+pub fn compare_sets(
+    source_root: &Path,
+    crate_rel: &str,
+    resolver: &HashSet<String>,
+    depinfo: &[String],
+) -> Result<(), String> {
+    let mut resolver_set = HashSet::new();
+    for rel in resolver {
+        if rel.ends_with(".rs") {
+            resolver_set.insert(canon_path(source_root, rel)?);
+        }
+    }
+    let mut depinfo_set = HashSet::new();
+    for entry in depinfo.iter().filter(|entry| entry.ends_with(".rs")) {
+        depinfo_set.insert(canon_path(source_root, entry)?);
+    }
+    let mut only_resolver: Vec<String> = resolver_set
+        .difference(&depinfo_set)
+        .map(|path| display_path(source_root, path))
+        .collect();
+    let mut only_depinfo: Vec<String> = depinfo_set
+        .difference(&resolver_set)
+        .map(|path| display_path(source_root, path))
+        .collect();
+    only_resolver.sort();
+    only_depinfo.sort();
+    if !only_resolver.is_empty() || !only_depinfo.is_empty() {
+        return Err(format!(
+            "depcheck {crate_rel}: resolver-only: [{}]; dep-info-only: [{}]",
+            only_resolver.join(", "),
+            only_depinfo.join(", ")
+        ));
+    }
+    Ok(())
+}
+
+/// Cross-check the naive resolver file set for the crate rooted at
+/// `crate_rel` against rustc dep-info text EXACTLY. Returns the mapped
+/// file count on success. Refuses when the dep-info does not even list
+/// the crate root (wrong or stale unit selected).
+pub fn depcheck(
+    source_root: &Path,
+    crate_rel: &str,
+    depinfo_text: &str,
+    is_active: &dyn Fn(&str) -> bool,
+) -> Result<usize, String> {
+    let prereqs = parse_depinfo(depinfo_text)?;
+    let mapped = closure_files_lenient(source_root, crate_rel, is_active)?;
+    let root_canon = canon_path(source_root, crate_rel)?;
+    let mut listed = false;
+    for entry in &prereqs {
+        if canon_path(source_root, entry).is_ok_and(|path| path == root_canon) {
+            listed = true;
+            break;
+        }
+    }
+    if !listed {
+        return Err(format!(
+            "depcheck {crate_rel}: dep-info does not list the crate root (wrong unit?)"
+        ));
+    }
+    let count = mapped.len();
+    compare_sets(source_root, crate_rel, &mapped, &prereqs)?;
+    Ok(count)
 }

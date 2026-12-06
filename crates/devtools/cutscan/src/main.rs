@@ -39,7 +39,12 @@ fn main() -> ExitCode {
                     .and_then(|decls| to_json(&serde_json::json!({ "mods": decls }))),
             }
         }
-        _ => Err("usage: cutscan items <file> | members <file> <start> <end> | widen <file> <pub-super-to> <start:end>... | check <file> <start:end>... | mods <file>".to_string()),
+        Some("depcheck") if args.len() >= 5 => parse_cfgs(&args[5..]).and_then(|cfgs| {
+            cutscan::depcheck(&args[2], &args[3], &args[4], &cfgs).and_then(|count| {
+                to_json(&serde_json::json!({ "ok": true, "files": count }))
+            })
+        }),
+        _ => Err("usage: cutscan items <file> | members <file> <start> <end> | widen <file> <pub-super-to> <start:end>... | check <file> <start:end>... | mods <file> | depcheck <source-root> <crate-root> <depinfo> [--cfg NAME]...".to_string()),
     };
     match result {
         Ok(json) => {
@@ -55,6 +60,27 @@ fn main() -> ExitCode {
 
 fn to_json(value: &serde_json::Value) -> Result<String, String> {
     serde_json::to_string_pretty(value).map_err(|error| error.to_string())
+}
+
+/// Parse repeatable `--cfg NAME` flags (the dep-info unit's cfg universe).
+fn parse_cfgs(args: &[String]) -> Result<Vec<String>, String> {
+    let mut cfgs = Vec::new();
+    let mut index = 0;
+    while index < args.len() {
+        if args[index] != "--cfg" {
+            return Err(format!(
+                "depcheck takes only --cfg NAME flags, got {:?}",
+                args[index]
+            ));
+        }
+        index += 1;
+        let Some(name) = args.get(index) else {
+            return Err("depcheck --cfg needs a NAME".to_string());
+        };
+        cfgs.push(name.clone());
+        index += 1;
+    }
+    Ok(cfgs)
 }
 
 fn parse_spans(args: &[String]) -> Result<Vec<Span>, String> {

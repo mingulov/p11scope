@@ -15,6 +15,11 @@
 //!   starting at `<start>` (`impl`, `trait` or inline `mod`).
 //! - `cutscan widen <file> <pub-super-to> <span...>`: R7 visibility
 //!   edits for moved spans (`start:end`, 1-based, inclusive).
+//! - `cutscan check <file> <span...>`: span-boundary validation only.
+//! - `cutscan mods <file>`: file-backed `mod` declarations.
+//! - `cutscan depcheck <source-root> <crate-root> <depinfo> [--cfg NAME]...`:
+//!   cross-check the naive resolver file set for a crate against rustc
+//!   dep-info EXACTLY (typed refusal with both diffs on any mismatch).
 //!
 //! Spans include leading trivia (doc comments, attributes, `//` and
 //! `/* */` comment lines directly above, blank separators excluded).
@@ -27,6 +32,8 @@
 //! unknown member container, a multi-line visibility qualifier.
 
 pub mod mods;
+
+use std::path::Path;
 
 use quote::ToTokens;
 use serde::Serialize;
@@ -124,6 +131,24 @@ fn is_trivia_line(line: &str) -> bool {
         return rest.trim().is_empty();
     }
     trimmed == "*/"
+}
+
+/// Cross-check the naive resolver file set for the crate rooted at
+/// `crate_root` (relative to `source_root`) against the dep-info file
+/// at `depinfo_path` EXACTLY. `active_cfgs` states the dep-info unit's
+/// cfg universe for pruning (e.g. `test` for a lib-test unit).
+/// Returns the mapped file count; any set difference in either
+/// direction is a typed refusal listing both diffs.
+pub fn depcheck(
+    source_root: &str,
+    crate_root: &str,
+    depinfo_path: &str,
+    active_cfgs: &[String],
+) -> Result<usize, String> {
+    let text = std::fs::read_to_string(depinfo_path)
+        .map_err(|error| format!("cannot read {depinfo_path}: {error}"))?;
+    let is_active = |flag: &str| active_cfgs.iter().any(|active| active == flag);
+    mods::depcheck(Path::new(source_root), crate_root, &text, &is_active)
 }
 
 /// Every top-level item of a file with its span.

@@ -797,8 +797,8 @@ fn arming_verdict_rejects_a_call_without_its_switch() {
             SPLIT_HEADER,
         )],
     );
-    let chunks = split_sources::production_chunks_at(dir.path(), "src/run.rs")
-        .expect("fixture validates");
+    let chunks =
+        split_sources::production_chunks_at(dir.path(), "src/run.rs").expect("fixture validates");
     assert!(verify_run_arming_call(&chunks).is_err());
 }
 
@@ -820,8 +820,8 @@ fn arming_verdict_rejects_a_second_call() {
             ),
         ],
     );
-    let chunks = split_sources::production_chunks_at(dir.path(), "src/run.rs")
-        .expect("fixture validates");
+    let chunks =
+        split_sources::production_chunks_at(dir.path(), "src/run.rs").expect("fixture validates");
     assert!(verify_run_arming_call(&chunks).is_err());
 }
 
@@ -836,8 +836,8 @@ fn arming_verdict_rejects_a_call_outside_the_pinned_function() {
             SPLIT_HEADER,
         )],
     );
-    let chunks = split_sources::production_chunks_at(dir.path(), "src/run.rs")
-        .expect("fixture validates");
+    let chunks =
+        split_sources::production_chunks_at(dir.path(), "src/run.rs").expect("fixture validates");
     assert!(verify_run_arming_call(&chunks).is_err());
 }
 

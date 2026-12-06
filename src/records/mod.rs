@@ -1027,6 +1027,56 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// Suppression spans wrapped imports: rustc reports E0432 at the
+    /// failing segment, which may sit lines below the `use` keyword.
+    #[test]
+    fn probe_parse_tolerates_multiline_suppressed_imports() {
+        let dir = std::env::temp_dir().join(format!(
+            "records-probe-fixture-usescope-multiline-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        write_mini_fixture(
+            &dir,
+            &[
+                ("src/lib.rs", "pub mod owner;\npub mod user;\n"),
+                ("src/owner.rs", "pub const LIMIT: u32 = 7;\n"),
+                (
+                    "src/user.rs",
+                    "use crate::owner::{\n    LIMIT,\n};\n",
+                ),
+            ],
+            "[[mirrors]]\nold_file = \"src/owner.rs\"\nitem = \"LIMIT\"\nlive = true\n",
+            "| site | notes | disposition |\n|---|---|---|\n| `src/owner.rs:1` `LIMIT` | limit | PORTED (`records::x::L`) |\n",
+        );
+        let errors = dir.join("errors.json");
+        std::fs::write(
+            &errors,
+            r##"{"methods_only": false, "errors": [
+  ["E0432", "unresolved import `crate::owner::LIMIT`", "", [["src/user.rs", 2, 2]]]
+]}"##,
+        )
+        .expect("write errors");
+        let output = probe_output(
+            &dir,
+            &[
+                "parse",
+                "--errors",
+                errors.to_str().unwrap(),
+                "--suppress",
+                "src/user.rs:1-3:LIMIT",
+            ],
+        );
+        assert!(
+            output.status.success(),
+            "probe parse failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let got = String::from_utf8(output.stdout).expect("probe output is UTF-8");
+        assert_eq!(got, "", "fixture dir: {}", dir.display());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// Macro-opaque twin filtering keeps rows it cannot prove are
     /// twins: an unscoped same-named import blocks the twin-drop.
     #[test]

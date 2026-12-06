@@ -107,6 +107,19 @@ pub fn check_include_shapes(
     cutscan_mods::check_include_shapes(&closure, crate_rel, allow)
 }
 
+/// Non-circular scanner census over the walked closure (round 10):
+/// every include-family invocation in each walked file's independently
+/// lexed tokens must be a recorded site (see
+/// `cutscan_mods::check_scanner_census`).
+pub fn check_scanner_census(
+    source_root: &Path,
+    crate_rel: &str,
+    is_active: &dyn Fn(&str) -> bool,
+) -> Result<(), String> {
+    let closure = cutscan_mods::closure_files_lenient(source_root, crate_rel, is_active)?;
+    cutscan_mods::check_scanner_census(source_root, &closure, crate_rel)
+}
+
 /// Marker for an inline or file-backed `mod tests` (plain name). Kept as a
 /// substring cut (not a syn search) so pre-split bytes stay identical to
 /// the legacy cut expressions the twins pin.

@@ -238,7 +238,60 @@ def _blank_strings(content: str) -> str:
     return "".join(out)
 
 
-def _binding_units(content: str, end: int) -> int:
+def _fn_end_lineno(content: str, lineno: int, lang: str) -> int:
+    """1-based end line of the function enclosing `lineno`
+    (inclusive): brace matching for Rust, dedent for Python,
+    innermost range for shell. Top-level code ends at EOF."""
+    lines = content.split("\n")
+    if lang == "sh":
+        best = None
+        for _name, start, end in _sh_func_ranges(content):
+            if start <= lineno <= end and (best is None or start > best):
+                best = start
+                best_end = end
+        return best_end if best is not None else len(lines)
+    if lang == "py":
+        start = lineno
+        while start > 1 and not re.match(r"\s*def\s+\w+", lines[start - 1]):
+            start -= 1
+        indent = len(lines[start - 1]) - len(lines[start - 1].lstrip())
+        end = len(lines)
+        for number in range(start + 1, len(lines) + 1):
+            stripped = lines[number - 1].strip()
+            if stripped == "" or stripped.startswith("#"):
+                continue
+            here = len(lines[number - 1]) - len(lines[number - 1].lstrip())
+            if here <= indent:
+                end = number - 1
+                break
+        return end
+    try:
+        cleaned = _blank_comments(_blank_strings(content)).split("\n")
+    except AssertionError:
+        return lineno
+    start = lineno
+    while start > 1 and not re.match(
+        r"^\s*(?:pub(?:\([^)]*\))?\s+)?fn\s+\w+", cleaned[start - 1]
+    ):
+        start -= 1
+    if not re.match(r"^\s*(?:pub(?:\([^)]*\))?\s+)?fn\s+\w+", cleaned[start - 1]):
+        return len(lines)
+    depth, started = 0, False
+    for number, line in enumerate(cleaned, start=1):
+        if number < start:
+            continue
+        for ch in line:
+            if ch == "{":
+                started = True
+                depth += 1
+            elif ch == "}" and started:
+                depth -= 1
+                if depth == 0:
+                    return number
+    return lineno
+
+
+def _binding_units(content: str, end: int, lang: str) -> int:
     """Satisfaction units of one helper call: 1 plus extra uses of
     its bound variable. A shared binding (`let capture = ...` used
     twice) satisfies two same-target rows; a dead or unbound call
@@ -246,8 +299,9 @@ def _binding_units(content: str, end: int) -> int:
     the call's opening-paren offset; the binding must precede it on
     its line (a Rust `let` anywhere before it, else a Python
     line-start assignment, so keyword arguments never count). Uses
-    are counted after the binding line on comment- and
-    string-blanked text, so prose never credits a use.
+    are counted after the binding line within the enclosing
+    function on comment- and string-blanked text, so prose and
+    same-named variables in later functions never credit a use.
     """
     line_start = content.rfind("\n", 0, end) + 1
     head = content[line_start:end]
@@ -264,9 +318,10 @@ def _binding_units(content: str, end: int) -> int:
         blanked = _blank_comments(_blank_strings(content)).split("\n")
     except AssertionError:
         return 1
+    end_lineno = _fn_end_lineno(content, lineno, lang)
     uses = sum(
         len(re.findall(r"\b" + re.escape(name) + r"\b", line))
-        for line in blanked[lineno:]
+        for line in blanked[lineno:end_lineno]
     )
     return max(1, uses)
 
@@ -1633,7 +1688,7 @@ def _validate_file_calls(path, content, rows, stay_targets, swap_targets, split_
         if fam == "read"
     ]
     units = {
-        ln: _binding_units(content, end)
+        ln: _binding_units(content, end, lang)
         for ln, fam, val, end in directs
         if fam == "read"
     }
@@ -1917,7 +1972,7 @@ def _pending_unclaimed(path, contents, rows, root):
                     continue
                 if fam == "read":
                     reads.append((lineno, root))
-                    units[lineno] = _binding_units(content, end)
+                    units[lineno] = _binding_units(content, end, file_lang)
                 elif fam == "production":
                     productions.append((lineno, root))
                 elif fam == "item_body":

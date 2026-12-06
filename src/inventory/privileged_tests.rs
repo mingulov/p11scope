@@ -5073,9 +5073,11 @@ fn refuse_linked_without_journal(
     ensure!(
         matches!(
             refused,
-            Err(crate::inventory_semantics::SemanticRefusal::Attachment(_))
+            Err(crate::inventory_semantics::SemanticRefusal::Attachment(
+                crate::inventory_semantics::AttachmentSite::SessionJournalPrepare
+            ))
         ),
-        "a linked start refuses attachment without the journal pair: {refused:?}"
+        "a linked start refuses at journal preparation without the journal pair: {refused:?}"
     );
     eprintln!("{report} journal=inapplicable");
     Ok(())

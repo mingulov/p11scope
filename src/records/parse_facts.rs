@@ -1805,8 +1805,8 @@ impl<'ast, 'a> syn::visit::Visit<'ast> for Collector<'a> {
             end_line,
             is_pub: is_pub(&node.vis),
             entries,
-            modules: Vec::new(),
-            anon: None,
+            modules: self.modules.clone(),
+            anon: self.anon_stack.last().copied(),
         });
     }
 

@@ -1309,11 +1309,20 @@ fn ra_relative_glob_resolves_from_importing_module() {
 fn ra_self_glob_expands_importing_module() {
     // `use self::*` resolves from the importing module: root names
     // stay out, and the declaration shadows the glob row.
+    // `use self::inner::*` resolves its prefix from the importing
+    // module too (`inner` lives in `mid`, not at the root).
     let root = stage_fixture("ra_self_glob");
     let items = api::public_items(&root).unwrap();
     assert_eq!(
         paths(&items),
-        vec!["mid", "mid::local", "top"],
+        vec![
+            "mid",
+            "mid::deep",
+            "mid::inner",
+            "mid::inner::deep",
+            "mid::local",
+            "top",
+        ],
         "unexpected API inventory: {items:?}"
     );
 }

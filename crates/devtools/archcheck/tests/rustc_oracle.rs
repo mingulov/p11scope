@@ -566,6 +566,33 @@ api_case!(
 );
 
 api_case!(
+    oracle_block_mod,
+    "ox_block_mod",
+    true,
+    None,
+    [
+        "good" "fn" true,
+        "wrapper" "fn" true,
+        "m" "mod" false,
+        "m::g" "fn" false,
+        "inner" "fn" false,
+        "alias" "use" false,
+    ]
+);
+
+api_case!(
+    oracle_raw_use_name,
+    "ox_raw_use_name",
+    true,
+    None,
+    [
+        "r#match" "fn" true,
+        "m" "mod" true,
+        "m::r#match" "use" true,
+    ]
+);
+
+api_case!(
     oracle_dead_twin_use,
     "ox_dead_twin_use",
     true,

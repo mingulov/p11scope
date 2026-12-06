@@ -185,8 +185,6 @@ pub struct ModuleInfo {
     /// True when the module is a whole file (out-of-line module or
     /// crate root), as opposed to an inline or block module.
     pub is_file_module: bool,
-    /// True for modules declared inside a block (`fn` body).
-    pub is_block: bool,
     /// True when the module and every ancestor carry unrestricted `pub`.
     pub public_chain: bool,
 }
@@ -824,7 +822,6 @@ impl RaInventory {
             file,
             line,
             is_file_module,
-            is_block: module.nearest_non_block_module(db) != module,
             public_chain: self.public_chain(module),
         }
     }

@@ -82,7 +82,7 @@ pub(super) fn scan_dir_at(root: &std::path::Path, dir: &str) -> Vec<(String, Str
         let mut entries: Vec<_> = entries
             .map(|entry| entry.expect("split_sources: scan entry"))
             .collect();
-        entries.sort_by(|a, b| a.file_name().cmp(&b.file_name()));
+        entries.sort_by_key(|entry| entry.file_name());
         for entry in entries {
             let kind = entry.file_type().expect("split_sources: scan file type");
             let name = entry.file_name().to_string_lossy().into_owned();
@@ -96,10 +96,11 @@ pub(super) fn scan_dir_at(root: &std::path::Path, dir: &str) -> Vec<(String, Str
             };
             if kind.is_dir() {
                 stack.push(rel);
-            } else if kind.is_file() && rel.ends_with(".rs") {
-                if let Some(parent) = header_parent_at(root, &rel) {
-                    out.push((rel, parent));
-                }
+            } else if kind.is_file()
+                && rel.ends_with(".rs")
+                && let Some(parent) = header_parent_at(root, &rel)
+            {
+                out.push((rel, parent));
             }
         }
     }

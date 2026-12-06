@@ -620,7 +620,7 @@ fn items_in_ast(rel: &str, ast: &syn::File, text: &str, starts: &[usize]) -> Vec
     for item in &ast.items {
         match item {
             syn::Item::Fn(func) if is_addressable(&func.sig.ident) => {
-                let (inner_from, inner_upto) = free_inner_range(rel, text, &starts, item);
+                let (inner_from, inner_upto) = free_inner_range(rel, text, starts, item);
                 out.push(RawItem {
                     name: func.sig.ident.to_string(),
                     kind: "fn",
@@ -631,7 +631,7 @@ fn items_in_ast(rel: &str, ast: &syn::File, text: &str, starts: &[usize]) -> Vec
                 });
             }
             syn::Item::Struct(st) if is_addressable(&st.ident) => {
-                let (inner_from, inner_upto) = free_inner_range(rel, text, &starts, item);
+                let (inner_from, inner_upto) = free_inner_range(rel, text, starts, item);
                 out.push(RawItem {
                     name: st.ident.to_string(),
                     kind: "struct",
@@ -642,7 +642,7 @@ fn items_in_ast(rel: &str, ast: &syn::File, text: &str, starts: &[usize]) -> Vec
                 });
             }
             syn::Item::Enum(en) if is_addressable(&en.ident) => {
-                let (inner_from, inner_upto) = free_inner_range(rel, text, &starts, item);
+                let (inner_from, inner_upto) = free_inner_range(rel, text, starts, item);
                 out.push(RawItem {
                     name: en.ident.to_string(),
                     kind: "enum",
@@ -653,7 +653,7 @@ fn items_in_ast(rel: &str, ast: &syn::File, text: &str, starts: &[usize]) -> Vec
                 });
             }
             syn::Item::Union(un) if is_addressable(&un.ident) => {
-                let (inner_from, inner_upto) = free_inner_range(rel, text, &starts, item);
+                let (inner_from, inner_upto) = free_inner_range(rel, text, starts, item);
                 out.push(RawItem {
                     name: un.ident.to_string(),
                     kind: "union",
@@ -664,7 +664,7 @@ fn items_in_ast(rel: &str, ast: &syn::File, text: &str, starts: &[usize]) -> Vec
                 });
             }
             syn::Item::Trait(tr) if is_addressable(&tr.ident) => {
-                let (inner_from, inner_upto) = free_inner_range(rel, text, &starts, item);
+                let (inner_from, inner_upto) = free_inner_range(rel, text, starts, item);
                 out.push(RawItem {
                     name: tr.ident.to_string(),
                     kind: "trait",
@@ -675,7 +675,7 @@ fn items_in_ast(rel: &str, ast: &syn::File, text: &str, starts: &[usize]) -> Vec
                 });
             }
             syn::Item::Const(co) if is_addressable(&co.ident) => {
-                let (inner_from, inner_upto) = free_inner_range(rel, text, &starts, item);
+                let (inner_from, inner_upto) = free_inner_range(rel, text, starts, item);
                 out.push(RawItem {
                     name: co.ident.to_string(),
                     kind: "const",
@@ -686,7 +686,7 @@ fn items_in_ast(rel: &str, ast: &syn::File, text: &str, starts: &[usize]) -> Vec
                 });
             }
             syn::Item::Static(sta) if is_addressable(&sta.ident) => {
-                let (inner_from, inner_upto) = free_inner_range(rel, text, &starts, item);
+                let (inner_from, inner_upto) = free_inner_range(rel, text, starts, item);
                 out.push(RawItem {
                     name: sta.ident.to_string(),
                     kind: "static",
@@ -697,7 +697,7 @@ fn items_in_ast(rel: &str, ast: &syn::File, text: &str, starts: &[usize]) -> Vec
                 });
             }
             syn::Item::Type(ty) if is_addressable(&ty.ident) => {
-                let (inner_from, inner_upto) = free_inner_range(rel, text, &starts, item);
+                let (inner_from, inner_upto) = free_inner_range(rel, text, starts, item);
                 out.push(RawItem {
                     name: ty.ident.to_string(),
                     kind: "type",
@@ -711,7 +711,7 @@ fn items_in_ast(rel: &str, ast: &syn::File, text: &str, starts: &[usize]) -> Vec
                 if mo.content.is_none() {
                     continue;
                 }
-                let (inner_from, inner_upto) = free_inner_range(rel, text, &starts, item);
+                let (inner_from, inner_upto) = free_inner_range(rel, text, starts, item);
                 out.push(RawItem {
                     name: mo.ident.to_string(),
                     kind: "mod",
@@ -729,7 +729,7 @@ fn items_in_ast(rel: &str, ast: &syn::File, text: &str, starts: &[usize]) -> Vec
                     continue;
                 }
                 let (inner_from, inner_upto) =
-                    brace_inner(rel, text, &starts, block.brace_token.span.join());
+                    brace_inner(rel, text, starts, block.brace_token.span.join());
                 out.push(RawItem {
                     name: ty.clone(),
                     kind: "impl",
@@ -745,7 +745,7 @@ fn items_in_ast(rel: &str, ast: &syn::File, text: &str, starts: &[usize]) -> Vec
                     if !is_addressable(&func.sig.ident) {
                         continue;
                     }
-                    let (inner_from, inner_upto) = method_inner_range(rel, text, &starts, func);
+                    let (inner_from, inner_upto) = method_inner_range(rel, text, starts, func);
                     out.push(RawItem {
                         name: func.sig.ident.to_string(),
                         kind: "fn",

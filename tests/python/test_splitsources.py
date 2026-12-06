@@ -519,6 +519,48 @@ class SplitsourcesTests(unittest.TestCase):
             splitsources.production("src/no_such_file.rs")
         self.assertIn("src/no_such_file.rs", str(ctx.exception))
 
+    def test_read_with_undeclared_header_child_is_a_typed_error(self):
+        root = self._make_root()
+        self._write(root, "src/foo.rs", "fn root() {}\n")
+        self._write(
+            root, "src/foo/orphan.rs", self._child("src/foo.rs", "fn orphan() {}\n")
+        )
+        splitsources._reset_for_tests()
+        with self.assertRaises(splitsources.ChildGraphError) as ctx:
+            splitsources.read("src/foo.rs")
+        self.assertEqual(ctx.exception.kind, "undeclared_child")
+        self.assertIn("src/foo/orphan.rs", ctx.exception.detail)
+
+    def test_read_with_a_declared_but_missing_child_is_a_typed_error(self):
+        root = self._make_root()
+        self._write(root, "src/foo.rs", "mod missing;\nfn root() {}\n")
+        splitsources._reset_for_tests()
+        with self.assertRaises(splitsources.ChildGraphError) as ctx:
+            splitsources.read("src/foo.rs")
+        self.assertEqual(ctx.exception.kind, "missing_child")
+        self.assertIn("missing", ctx.exception.detail)
+
+    def test_read_with_an_unresolvable_path_is_a_typed_error(self):
+        root = self._make_root()
+        self._write(
+            root,
+            "src/foo.rs",
+            '#[path = "foo/nowhere.rs"]\nmod lost;\nfn root() {}\n',
+        )
+        splitsources._reset_for_tests()
+        with self.assertRaises(splitsources.ChildGraphError) as ctx:
+            splitsources.read("src/foo.rs")
+        self.assertEqual(ctx.exception.kind, "unresolvable_path")
+        self.assertIn("nowhere", ctx.exception.detail)
+
+    def test_production_with_a_declared_but_missing_child_is_a_typed_error(self):
+        root = self._make_root()
+        self._write(root, "src/foo.rs", "mod missing;\nfn root() {}\n")
+        splitsources._reset_for_tests()
+        with self.assertRaises(splitsources.ChildGraphError) as ctx:
+            splitsources.production("src/foo.rs")
+        self.assertEqual(ctx.exception.kind, "missing_child")
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

@@ -21594,6 +21594,7 @@ fn evidence_verdict(
         attach_mechanisms: vec![],
         attach_backend: Default::default(),
         object_capture: render::ObjectCaptureEvidence::for_build(false),
+        exit_rescans: Default::default(),
         pid_descendant_gaps: 0,
         pid_descendant_gaps_admitted: 0,
         member_stop_attached: 0,
@@ -51541,6 +51542,7 @@ fn an_unpinned_entry_skip_is_bounded_in_every_capture_output() {
         attach_mechanisms: vec![],
         attach_backend: Default::default(),
         object_capture: render::ObjectCaptureEvidence::for_build(false),
+        exit_rescans: Default::default(),
         pid_descendant_gaps: 0,
         pid_descendant_gaps_admitted: 0,
         member_stop_attached: 0,
@@ -105583,7 +105585,7 @@ const CUSTODY_RECEIVING_CTORS: [(&str, &str, usize, &str); 2] = [
     (
         "SystemScopeChildGuard::new",
         "src/discovery/engine_tests.rs",
-        54860,
+        54862,
         "fn new(child: std::process::Child)",
     ),
     (
@@ -105885,7 +105887,7 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
         ),
         (
             "src/discovery/engine_tests.rs",
-            46576,
+            46577,
             17,
             "std::process::Command::new(sleep)",
             "parked_sleep_has_a_stable_full_census",
@@ -105893,7 +105895,7 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
         ),
         (
             "src/discovery/engine_tests.rs",
-            112471,
+            112473,
             22,
             "std::process::Command::new(sh)",
             "owned_tree_watch_exec_restarts_the_backoff_streak",
@@ -105933,7 +105935,7 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
         ),
         (
             "src/discovery/engine_tests.rs",
-            31388,
+            31389,
             17,
             "std::process::Command::new(&runner)",
             "exit_loader_subject",
@@ -105941,7 +105943,7 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
         ),
         (
             "src/discovery/engine_tests.rs",
-            27173,
+            27174,
             21,
             "std::process::Command::new(self.dir.path().join(\"tabled-runner\"))",
             "spawn_peer_library",
@@ -105949,7 +105951,7 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
         ),
         (
             "src/discovery/engine_tests.rs",
-            27245,
+            27246,
             17,
             "std::process::Command::new(&runner)",
             "loaded_tabled_provider",
@@ -106093,7 +106095,7 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
         ),
         (
             "src/discovery/engine_tests.rs",
-            67741,
+            67743,
             9,
             "std::process::Command::new(sleep)",
             "peer_census_alignment_respawns_a_mismatched_peer",
@@ -106101,7 +106103,7 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
         ),
         (
             "src/discovery/engine_tests.rs",
-            33513,
+            33514,
             17,
             "std::process::Command::new(sleep)",
             "newcomer_dead_and_live_arrive_together_dead_silent_live_admitted",
@@ -106116,7 +106118,7 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
     const TRANSFER: [(&str, usize, usize, &str, &str, &str); 7] = [
         (
             "src/discovery/engine_tests.rs",
-            23934,
+            23935,
             19,
             "forget:self",
             "into_inner",
@@ -106124,7 +106126,7 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
         ),
         (
             "src/discovery/engine_tests.rs",
-            35732,
+            35733,
             19,
             "forget:child",
             "fd_inheritor_dies_with_spawning_thread",
@@ -106132,7 +106134,7 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
         ),
         (
             "src/discovery/engine_tests.rs",
-            40557,
+            40558,
             27,
             "replace:&mut engine.pinned",
             "an_ended_pid_retirement_keeping_a_grouped_slot_deactivates_it",
@@ -106140,7 +106142,7 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
         ),
         (
             "src/discovery/engine_tests.rs",
-            40662,
+            40663,
             27,
             "replace:&mut engine.pinned",
             "an_ended_pid_retirement_closes_over_the_disturbed_group_only",
@@ -106148,7 +106150,7 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
         ),
         (
             "src/discovery/engine_tests.rs",
-            40751,
+            40752,
             27,
             "replace:&mut engine.pinned",
             "an_ended_pid_retirement_retiring_nothing_keeps_every_grouped_slot",
@@ -106156,7 +106158,7 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
         ),
         (
             "src/discovery/engine_tests.rs",
-            47679,
+            47680,
             19,
             "swap:&mut survivor",
             "a_foreign_exit_during_arming_requests_the_newcomer_it_left_unarmed",
@@ -106164,7 +106166,7 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
         ),
         (
             "src/discovery/engine_tests.rs",
-            58200,
+            58202,
             23,
             "manuallydrop:first",
             "review_metadata_unmap_releases_omitted_provider_pins_after_memory_rescan",
@@ -106250,41 +106252,41 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
     // instead of passing green-to-green. Update deliberately with each
     // conversion (bare→guarded moves one unit from the exemption list
     // to the guarded count).
-    assert_eq!(guarded_total, 218, "guarded constructor occurrences");
+    assert_eq!(guarded_total, 220, "guarded constructor occurrences");
     assert_eq!(other, 53, "Other (allowlisted literal) occurrences");
     assert_eq!(waited, 4, "inline-waited occurrences");
     assert_eq!(
         received,
         [
-            ("src/discovery/engine_tests.rs".to_string(), 24077),
-            ("src/discovery/engine_tests.rs".to_string(), 35144),
-            ("src/discovery/engine_tests.rs".to_string(), 35162),
-            ("src/discovery/engine_tests.rs".to_string(), 80176),
-            ("src/discovery/engine_tests.rs".to_string(), 80649),
-            ("src/discovery/engine_tests.rs".to_string(), 80740),
-            ("src/discovery/engine_tests.rs".to_string(), 80920),
-            ("src/discovery/engine_tests.rs".to_string(), 81243),
-            ("src/discovery/engine_tests.rs".to_string(), 81277),
-            ("src/discovery/engine_tests.rs".to_string(), 81632),
-            ("src/discovery/engine_tests.rs".to_string(), 81944),
-            ("src/discovery/engine_tests.rs".to_string(), 82030),
-            ("src/discovery/engine_tests.rs".to_string(), 82104),
-            ("src/discovery/engine_tests.rs".to_string(), 82138),
-            ("src/discovery/engine_tests.rs".to_string(), 82269),
-            ("src/discovery/engine_tests.rs".to_string(), 82963),
-            ("src/discovery/engine_tests.rs".to_string(), 83317),
-            ("src/discovery/engine_tests.rs".to_string(), 83910),
-            ("src/discovery/engine_tests.rs".to_string(), 84166),
-            ("src/discovery/engine_tests.rs".to_string(), 84718),
-            ("src/discovery/engine_tests.rs".to_string(), 85409),
-            ("src/discovery/engine_tests.rs".to_string(), 86563),
+            ("src/discovery/engine_tests.rs".to_string(), 24078),
+            ("src/discovery/engine_tests.rs".to_string(), 35145),
+            ("src/discovery/engine_tests.rs".to_string(), 35163),
+            ("src/discovery/engine_tests.rs".to_string(), 80178),
+            ("src/discovery/engine_tests.rs".to_string(), 80651),
+            ("src/discovery/engine_tests.rs".to_string(), 80742),
+            ("src/discovery/engine_tests.rs".to_string(), 80922),
+            ("src/discovery/engine_tests.rs".to_string(), 81245),
+            ("src/discovery/engine_tests.rs".to_string(), 81279),
+            ("src/discovery/engine_tests.rs".to_string(), 81634),
+            ("src/discovery/engine_tests.rs".to_string(), 81946),
+            ("src/discovery/engine_tests.rs".to_string(), 82032),
+            ("src/discovery/engine_tests.rs".to_string(), 82106),
+            ("src/discovery/engine_tests.rs".to_string(), 82140),
+            ("src/discovery/engine_tests.rs".to_string(), 82271),
+            ("src/discovery/engine_tests.rs".to_string(), 82965),
+            ("src/discovery/engine_tests.rs".to_string(), 83319),
+            ("src/discovery/engine_tests.rs".to_string(), 83912),
+            ("src/discovery/engine_tests.rs".to_string(), 84168),
+            ("src/discovery/engine_tests.rs".to_string(), 84720),
+            ("src/discovery/engine_tests.rs".to_string(), 85411),
+            ("src/discovery/engine_tests.rs".to_string(), 86565),
         ],
         "unexpected received-transfer set: {received:?}"
     );
     // Exactly one release definition exists, at its pinned site.
     assert_eq!(
         transfer_defs,
-        [("src/discovery/engine_tests.rs".to_string(), 23929)],
+        [("src/discovery/engine_tests.rs".to_string(), 23930)],
         "unexpected release-definition set: {transfer_defs:?}"
     );
     // Each allowlisted constructor is defined where its entry says.
@@ -106308,9 +106310,9 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
     assert_eq!(
         splits,
         [
-            ("src/discovery/engine_tests.rs".to_string(), 23548),
-            ("src/discovery/engine_tests.rs".to_string(), 23559),
-            ("src/discovery/engine_tests.rs".to_string(), 23909),
+            ("src/discovery/engine_tests.rs".to_string(), 23549),
+            ("src/discovery/engine_tests.rs".to_string(), 23560),
+            ("src/discovery/engine_tests.rs".to_string(), 23910),
             ("src/discovery/trace_system_seed_tests.rs".to_string(), 104),
             ("src/discovery/trace_system_seed_tests.rs".to_string(), 378),
             ("src/discovery/trace_system_seed_tests.rs".to_string(), 878),
@@ -106333,14 +106335,14 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
     const SPLIT_GUARDS: [(&str, usize, &str, usize, &[&str]); 5] = [
         (
             "src/discovery/engine_tests.rs",
-            23559,
+            23560,
             "child: Some(child),",
             12,
             &[],
         ),
         (
             "src/discovery/engine_tests.rs",
-            23909,
+            23910,
             "child: Some(child),",
             6,
             &[],
@@ -114480,11 +114482,12 @@ fn teardown_mem_gone_holds_latch_until_proven() {
     // the zombie may legitimately land between any two reads.
     let _hit_window = teardown_wait_window_or_zombie(pid);
     let mut counters = DiscoveryCounters::default();
+    let mut budget = CaptureWorkBudget::default();
     let result = scan_and_pin_with(
         &view,
         &[],
         &HookRegistry::builtin(),
-        &mut CaptureWorkBudget::default(),
+        &mut budget,
         &mut counters,
         false,
         &mut crate::timing::StageTimings::default(),
@@ -114525,6 +114528,184 @@ fn teardown_mem_gone_holds_latch_until_proven() {
         "a teardown gone files no record: {:?}",
         counters.object_skips
     );
+    // The process is held for its account instead, decided as exited.
+    let ledger = budget.exit_rescans();
+    assert_eq!(ledger.records().len(), 1, "{:?}", ledger.records());
+    assert_eq!(ledger.records()[0].pid, pid);
+    assert_eq!(
+        ledger.records()[0].proof,
+        crate::discovery::exit_rescan::ExitProof::Proven
+    );
+    assert!(!ledger.latches(), "a proven exit holds no latch");
+}
+
+/// The real scan's churn classification composed with the engine latch:
+/// a `/proc/<pid>/mem` open fails with known exit churn while the leader
+/// has not read dead yet, and the whole group is proven exited by the
+/// time the engine decides. That is the ordinary end of a browser helper
+/// at the end of a run: no capture-wide memory loss and no mem record.
+/// As `unreadable` the same race latched `scan_unavailable` (the
+/// FF-NOMOD / CR-RUN-SIGN release-CI reds).
+#[test]
+fn churn_mem_failure_on_a_group_that_then_exits_latches_nothing() {
+    exit_finding_mem_failure_then_exit_latches_nothing(
+        ProcessViewId(9191),
+        "cold process filesystem requires the original leader at Z",
+    );
+}
+
+/// The released-namespace twin (seen with the v0.7.2 binary on fedora:
+/// the deferral even proved the exit, but `unreadable` ignored it).
+#[test]
+fn released_namespace_mem_failure_on_a_group_that_then_exits_latches_nothing() {
+    exit_finding_mem_failure_then_exit_latches_nothing(
+        ProcessViewId(9193),
+        "cannot identify process mount namespace: No such file or directory (os error 2)",
+    );
+}
+
+/// The vanished-member twin (seen live with the fix's first cut:
+/// Chromium helper teardown, a member's `/proc` entry gone at the open).
+#[test]
+fn vanished_member_mem_failure_on_a_group_that_then_exits_latches_nothing() {
+    exit_finding_mem_failure_then_exit_latches_nothing(
+        ProcessViewId(9194),
+        "opening retained proc member: No such file or directory (os error 2)",
+    );
+}
+
+fn exit_finding_mem_failure_then_exit_latches_nothing(id: ProcessViewId, message: &str) {
+    let mut child = ParkedSleep::spawn_parked(std::process::Command::new("sleep").arg("600"));
+    let pid = child.pid();
+    let view = ProcessView::open(id, pid).unwrap();
+    let mut counters = DiscoveryCounters::default();
+    let mut budget = CaptureWorkBudget::default();
+    let result = scan_and_pin_with(
+        &view,
+        &[],
+        &HookRegistry::builtin(),
+        &mut budget,
+        &mut counters,
+        false,
+        &mut crate::timing::StageTimings::default(),
+        &mut TeardownDeferralBudget::new(),
+        None,
+        |request, view, budget| {
+            let outcome = crate::discovery::scan::scan_with_wrapped_mem_failure_for_test(
+                request, view, budget, message,
+            );
+            // The exit lands after the open's leader read and before the
+            // engine's decision; the reap makes the whole-group proof final.
+            let inner = child.inner_mut();
+            inner.kill().unwrap();
+            inner.wait().unwrap();
+            outcome
+        },
+        None,
+        crate::discovery::handle_table::Filing::Untracked,
+    );
+    if let Err(error) = &result {
+        assert!(
+            error.to_string().contains("process generation exited")
+                || error.to_string().contains("pinning process view"),
+            "the pin fails only on the proven exit: {error:?}"
+        );
+    }
+    assert!(
+        crate::process::process_proven_exited(pid),
+        "the reaped pid names no process"
+    );
+    assert_eq!(
+        counters.scan_unavailable, None,
+        "an exit proven after the open latches no memory loss"
+    );
+    assert!(
+        !counters
+            .object_skips
+            .iter()
+            .any(|skip| skip.subject == format!("/proc/{pid}/mem")),
+        "an exit files no mem record: {:?}",
+        counters.object_skips
+    );
+    // It is held as a proven exit, owed its account until its call
+    // count settles (never silently dropped).
+    let ledger = budget.exit_rescans();
+    assert_eq!(ledger.records().len(), 1, "{:?}", ledger.records());
+    assert_eq!(ledger.records()[0].view, id);
+    assert_eq!(
+        ledger.records()[0].proof,
+        crate::discovery::exit_rescan::ExitProof::Proven
+    );
+    assert!(!ledger.latches());
+    assert_eq!(
+        ledger.owed(),
+        vec![Skipped {
+            subject: format!("/proc/{pid}/mem"),
+            reason: "memory re-scan failed while it exited; captured call count unknown; a provider mapping it held was not scanned".into(),
+        }],
+        "unsettled: owed with an unknown count"
+    );
+    // Reaped above; the guard's drop finds the status and signals nothing.
+    drop(child);
+}
+
+/// Loud twin: the same churn on a group that stays alive is held pending
+/// its exit proof, and the pending record keeps the capture-wide `gone`
+/// latch (the group still runs user code) until a retirement decides it.
+#[test]
+fn churn_mem_failure_on_a_live_group_still_latches_gone() {
+    let child = ParkedSleep::spawn_parked(std::process::Command::new("sleep").arg("600"));
+    let pid = child.pid();
+    let view = ProcessView::open(ProcessViewId(9192), pid).unwrap();
+    let mut counters = DiscoveryCounters::default();
+    let mut budget = CaptureWorkBudget::default();
+    let mut stage = crate::timing::StageTimings::default();
+    let result = scan_and_pin_with(
+        &view,
+        &[],
+        &HookRegistry::builtin(),
+        &mut budget,
+        &mut counters,
+        false,
+        &mut stage,
+        &mut TeardownDeferralBudget::new(),
+        None,
+        |request, view, budget| {
+            crate::discovery::scan::scan_with_wrapped_mem_failure_for_test(
+                request,
+                view,
+                budget,
+                "cold process task census contains an unproven or exiting member",
+            )
+        },
+        None,
+        crate::discovery::handle_table::Filing::Untracked,
+    );
+    assert!(result.is_ok(), "the live scan runs: {result:?}");
+    let ledger = budget.exit_rescans();
+    assert!(ledger.latches(), "a live group keeps its memory-loss latch");
+    assert_eq!(
+        ledger.records()[0].proof,
+        crate::discovery::exit_rescan::ExitProof::Pending
+    );
+    assert_eq!(
+        ledger.owed(),
+        vec![Skipped {
+            subject: format!("/proc/{pid}/mem"),
+            reason: "memory re-scan failed and the process was not proven exited".into(),
+        }],
+        "a live group keeps its mem record"
+    );
+    // A retirement without an exit proof keeps the latch.
+    let mut decided = std::mem::take(budget.exit_rescans_mut());
+    decided.settle_retired(ProcessViewId(9192), pid, false);
+    assert!(decided.latches(), "an unproven retirement keeps the latch");
+    assert_eq!(
+        teardown_wait_span_count(&stage),
+        0,
+        "a live leader never enters the teardown wait: {stage:?}"
+    );
+    child.close();
 }
 
 /// Loud twin: a zombie leader with a live member never takes the teardown
@@ -114565,12 +114746,13 @@ fn teardown_deferral_keeps_zombie_leader_with_live_member_loud() {
         "the twin refusal is one the ending excuse covers"
     );
     let mut counters = DiscoveryCounters::default();
+    let mut budget = CaptureWorkBudget::default();
     let mut stage = crate::timing::StageTimings::default();
     let result = scan_and_pin_with(
         &view,
         &[],
         &HookRegistry::builtin(),
-        &mut CaptureWorkBudget::default(),
+        &mut budget,
         &mut counters,
         false,
         &mut stage,
@@ -114587,10 +114769,13 @@ fn teardown_deferral_keeps_zombie_leader_with_live_member_loud() {
         crate::discovery::handle_table::Filing::Untracked,
     );
     assert!(result.is_ok(), "the scripted loud scan runs: {result:?}");
-    assert_eq!(
-        counters.scan_unavailable,
-        Some("gone"),
+    assert!(
+        budget.exit_rescans().latches(),
         "a live member keeps its gone latch loud"
+    );
+    assert_eq!(
+        budget.exit_rescans().records()[0].proof,
+        crate::discovery::exit_rescan::ExitProof::Pending
     );
     assert!(
         counters.object_skips.iter().any(|skip| skip == &refusal),
@@ -125483,4 +125668,185 @@ fn stamp_pass_past_stride_without_queue_entry_files_instead_of_deferring() {
         engine.counters.object_skips
     );
     child.close();
+}
+
+fn exit_rescan_provider_key(inode: u64) -> ObjectKey {
+    ObjectKey {
+        device: p11scope_manifest::maps::Device { major: 8, minor: 1 },
+        inode,
+    }
+}
+
+fn exit_rescan_plan_with_table(inode: u64) -> plan::AttachPlan {
+    let mut plan = plan::build_from_reconciled_modules(&[]);
+    plan.modules = vec![plan::ModuleSummary {
+        id: plan::ModuleId(0),
+        object: PinnedObjectId(inode as u32),
+        key: exit_rescan_provider_key(inode),
+        path: "/opt/p11.so".into(),
+        tables: vec![plan::TableSummary {
+            version: (2, 40),
+            entries: 68,
+            source: "scan",
+            file_offset: None,
+            linkage: "heuristic",
+            exports_agreeing: Some(0),
+        }],
+        interfaces: 0,
+        source: "scan",
+        corroborated: false,
+        skipped: vec![],
+        admission_class: None,
+    }];
+    plan
+}
+
+fn exit_rescan_tally(
+    pid: u32,
+    hook_ts_ns: u64,
+    calls: Option<u64>,
+) -> crate::history::ExitCallTally {
+    crate::history::ExitCallTally {
+        pid,
+        hook_ts_ns,
+        calls,
+        late: false,
+    }
+}
+
+/// The engine seam of the exit-rescan account (owner requirement): a
+/// helper that signed and exited during a failed re-scan is counted
+/// exactly and named; its zero-call, fully attached twin is silent; a
+/// zero-call twin that held an unattached provider mapping is still
+/// named; a pending process keeps the capture-wide latch until it is
+/// decided.
+#[test]
+fn exit_rescan_records_count_name_and_latch_at_the_engine_seam() {
+    use crate::discovery::exit_rescan::ExitRescan;
+    let mut engine = Engine::empty();
+    engine.plan = exit_rescan_plan_with_table(42);
+    let attached = exit_rescan_provider_key(42);
+    let unattached = exit_rescan_provider_key(43);
+    let ledger = engine.budget.exit_rescans_mut();
+    // The signer: open session + sign = 2 calls, proven exited.
+    ledger.hold(ExitRescan::new(
+        ProcessViewId(1),
+        700,
+        100,
+        Some(5),
+        true,
+        Some(vec![attached]),
+    ));
+    // Zero-call twin, every provider file attached: silent.
+    ledger.hold(ExitRescan::new(
+        ProcessViewId(2),
+        701,
+        100,
+        Some(6),
+        true,
+        Some(vec![attached]),
+    ));
+    // Zero-call twin with a provider file nothing attached: named.
+    ledger.hold(ExitRescan::new(
+        ProcessViewId(3),
+        702,
+        100,
+        None,
+        true,
+        Some(vec![attached, unattached]),
+    ));
+    engine.settle_exit_rescans(vec![
+        exit_rescan_tally(700, 200, Some(2)),
+        exit_rescan_tally(701, 200, Some(0)),
+        exit_rescan_tally(702, 200, Some(0)),
+    ]);
+    assert_eq!(engine.capture_facts().discovery.scan_unavailable, None);
+    assert_eq!(engine.scan_unavailable_now(), None);
+    let evidence = engine.exit_rescan_evidence();
+    assert_eq!(evidence.processes, 2);
+    assert_eq!(evidence.calls, Some(2));
+    assert_eq!(evidence.list_dropped, 0);
+    assert_eq!(
+        evidence.list,
+        vec![
+            render::ExitRescanEntry {
+                pid: 700,
+                start_time: Some(5),
+                executable: None,
+                executable_unknown: Some(render::EXIT_RESCAN_EXECUTABLE_NOT_RETAINED),
+                calls: Some(2),
+                unscanned_mapping: false,
+            },
+            render::ExitRescanEntry {
+                pid: 702,
+                start_time: None,
+                executable: None,
+                executable_unknown: Some(render::EXIT_RESCAN_EXECUTABLE_NOT_RETAINED),
+                calls: Some(0),
+                unscanned_mapping: true,
+            },
+        ]
+    );
+    let skips = engine.exit_rescan_skips();
+    assert_eq!(skips.len(), 2, "{skips:?}");
+    assert!(
+        skips
+            .iter()
+            .all(|skip| render::capture_skipped_out(skip).reason
+                == render::EXIT_RESCAN_PUBLIC_REASON),
+        "{skips:?}"
+    );
+
+    // A process not yet proven exited latches until its view retires.
+    engine.budget.exit_rescans_mut().hold(ExitRescan::new(
+        ProcessViewId(4),
+        703,
+        100,
+        Some(7),
+        false,
+        Some(Vec::new()),
+    ));
+    assert_eq!(
+        engine.capture_facts().discovery.scan_unavailable.as_deref(),
+        Some("gone")
+    );
+    assert_eq!(engine.scan_unavailable_now(), Some("gone"));
+    assert_eq!(
+        engine.exit_rescan_evidence().processes,
+        2,
+        "pending is not counted"
+    );
+    engine
+        .budget
+        .exit_rescans_mut()
+        .settle_retired(ProcessViewId(4), 703, true);
+    assert_eq!(engine.capture_facts().discovery.scan_unavailable, None);
+    engine.settle_exit_rescans(vec![exit_rescan_tally(703, 300, Some(0))]);
+    assert_eq!(
+        engine.exit_rescan_evidence().processes,
+        2,
+        "the decided zero-call exit is silent"
+    );
+}
+
+/// Mutant guard: a K > 0 exit whose every provider file was attached is
+/// still named (silencing it whenever coverage holds must fail).
+#[test]
+fn exit_rescan_with_calls_is_named_even_when_fully_attached() {
+    use crate::discovery::exit_rescan::ExitRescan;
+    let mut engine = Engine::empty();
+    engine.plan = exit_rescan_plan_with_table(42);
+    engine.budget.exit_rescans_mut().hold(ExitRescan::new(
+        ProcessViewId(1),
+        700,
+        100,
+        Some(5),
+        true,
+        Some(vec![exit_rescan_provider_key(42)]),
+    ));
+    engine.settle_exit_rescans(vec![exit_rescan_tally(700, 200, Some(1))]);
+    let evidence = engine.exit_rescan_evidence();
+    assert_eq!((evidence.processes, evidence.calls), (1, Some(1)));
+    assert!(!evidence.list[0].unscanned_mapping);
+    assert_eq!(engine.exit_rescan_skips().len(), 1);
 }

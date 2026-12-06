@@ -3708,3 +3708,87 @@ fn trace_open_event_skips_retired_label() {
     assert!(lines.contains("sess#2 C_OpenSession"), "{lines}");
     assert!(!lines.contains("sess#1"), "{lines}");
 }
+
+fn exit_tally(
+    pid: u32,
+    hook_ts_ns: u64,
+    calls: Option<u64>,
+    late: bool,
+) -> crate::history::ExitCallTally {
+    crate::history::ExitCallTally {
+        pid,
+        hook_ts_ns,
+        calls,
+        late,
+    }
+}
+
+fn tap_exit(t: &mut process::Tracker, pid: u32, hook_ts_ns: u64, final_drain: bool) {
+    t.note_exit_taps(vec![crate::history::ExitTap { pid, hook_ts_ns }], 1000);
+    t.retire_exits_due(1000, 1000, EXIT_RETIRE_PER_DRAIN_BUDGET, final_drain);
+}
+
+/// The exit call tally: a matched exit sums its process's reduced CALLs
+/// exactly; a late CALL on the retired exit files one more; a tie makes
+/// the count unknown; an unadmitted CALL of that pid makes it unknown;
+/// an exit that owns no task and no tie is a final zero.
+#[test]
+fn exit_call_tallies_are_exact_or_unknown() {
+    let (mut s, mut t, _) = setup(64);
+    let mut open = ev(100, 90, 0, 0);
+    open.ts_ns = 100;
+    let mut sign = ev(100, 90, 0, 2);
+    sign.ts_ns = 110;
+    feed(&mut s, &mut t, [open, sign]);
+    tap_exit(&mut t, 100, 200, false);
+    assert_eq!(
+        t.take_exit_call_tallies(),
+        vec![exit_tally(100, 200, Some(2), false)]
+    );
+    assert!(t.take_exit_call_tallies().is_empty(), "taken once");
+    // A surviving thread's late call adds one to that exit.
+    let mut late = ev(100, 90, 0, 2);
+    late.ts_ns = 300;
+    feed(&mut s, &mut t, [late]);
+    assert_eq!(
+        t.take_exit_call_tallies(),
+        vec![exit_tally(100, 200, Some(1), true)]
+    );
+
+    // A tie: the count cannot be exact.
+    let (mut s, mut t, _) = setup(64);
+    let mut tied = ev(100, 90, 0, 0);
+    tied.ts_ns = 200;
+    feed(&mut s, &mut t, [tied]);
+    tap_exit(&mut t, 100, 200, false);
+    assert_eq!(
+        t.take_exit_call_tallies(),
+        vec![exit_tally(100, 200, None, false)]
+    );
+
+    // An unadmitted CALL of the pid (no task cookie): unknown.
+    let (mut s, mut t, _) = setup(64);
+    let mut admitted = ev(100, 90, 0, 0);
+    admitted.ts_ns = 100;
+    let mut unadmitted = ev(100, 0, 0, 2);
+    unadmitted.ts_ns = 120;
+    feed(&mut s, &mut t, [admitted, unadmitted]);
+    tap_exit(&mut t, 100, 200, false);
+    assert_eq!(
+        t.take_exit_call_tallies(),
+        vec![exit_tally(100, 200, None, false)]
+    );
+
+    // No task and no tie: a final zero once the exit drops.
+    let (_, mut t, _) = setup(64);
+    tap_exit(&mut t, 200, 500, false);
+    assert!(
+        t.take_exit_call_tallies().is_empty(),
+        "not final before the drop"
+    );
+    t.retire_exits_due(1000, 1000, EXIT_RETIRE_PER_DRAIN_BUDGET, true);
+    assert_eq!(
+        t.take_exit_call_tallies(),
+        vec![exit_tally(200, 500, Some(0), false)]
+    );
+}

@@ -57,6 +57,13 @@ struct Task {
     /// would reuse a retired session's label). An exec bump clears it:
     /// the new image restarts numbering at #1. Zero means never stashed.
     next_pseudonym: u64,
+    /// CALL events reduced on this task, across exec generations (one
+    /// process): the exit call tally sums it for an exit-rescan record.
+    calls: u64,
+    /// The leader-exit hook whose call tally already counted this task:
+    /// every later CALL on it (a late event, or a surviving thread after
+    /// a reopen) files one more for that exit. Never cleared.
+    tallied_exit_ns: Option<u64>,
     /// Exit hook time recorded by exit-retire, never the `closed`
     /// flag (a closed task would refuse the reopened generation's
     /// next event). Cleared only by a reopen: a later event on this
@@ -87,6 +94,25 @@ struct PendingExit {
     passes: u8,
     synthetic: bool,
 }
+
+/// The captured PKCS#11 call count of one exited process, emitted once
+/// the EVENTS drain read past its leader exit (every pre-exit CALL
+/// reduced). `calls` is `None` when it cannot be exact: a tie on the
+/// exit, or a CALL of that pid the registry could not admit. A late CALL
+/// (timestamped at or before an already-retired exit) emits one more
+/// tally for the same `(pid, hook_ts_ns)` with `late: true`: it adds
+/// `calls` to the count already taken.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct ExitCallTally {
+    pub pid: u32,
+    pub hook_ts_ns: u64,
+    pub calls: Option<u64>,
+    pub late: bool,
+}
+
+/// Most pids remembered with an unadmitted CALL; past it every tally
+/// reads unknown.
+const UNADMITTED_CALL_PIDS_LIMIT: usize = 4096;
 
 /// Bound on tapped exits held anywhere: the engine tap queue and the
 /// tracker's pending queue each hold at most this many. Transfer
@@ -151,6 +177,13 @@ pub(crate) struct Registry {
     /// Events on a retired cookie timestamped at or before the exit:
     /// admitted (data-always), the exit timestamp stays.
     exit_retire_late: u64,
+    /// Exit call tallies not yet taken by the engine, oldest first;
+    /// bounded by [`EXIT_TAP_QUEUE_LIMIT`] (the oldest drops).
+    exit_call_tallies: VecDeque<ExitCallTally>,
+    /// Pids with a CALL the registry refused (no task to count it on):
+    /// their tallies read unknown. Past the bound every tally does.
+    unadmitted_call_pids: BTreeSet<u32>,
+    unadmitted_call_overflow: bool,
 }
 impl Registry {
     // Legacy-ladder support only (SYSPLAN residual F-44): the production
@@ -169,6 +202,9 @@ impl Registry {
             exit_retire_unmatched: 0,
             exit_retire_reopened: 0,
             exit_retire_late: 0,
+            exit_call_tallies: VecDeque::new(),
+            unadmitted_call_pids: BTreeSet::new(),
+            unadmitted_call_overflow: false,
         }
     }
     pub(crate) fn new(domain: crate::events::EventsDomain, limit: usize) -> Self {
@@ -184,6 +220,9 @@ impl Registry {
             exit_retire_unmatched: 0,
             exit_retire_reopened: 0,
             exit_retire_late: 0,
+            exit_call_tallies: VecDeque::new(),
+            unadmitted_call_pids: BTreeSet::new(),
+            unadmitted_call_overflow: false,
         }
     }
     pub(crate) fn domain(&self) -> u64 {
@@ -311,6 +350,8 @@ impl Registry {
                 first_ts_ns: event_ts_ns,
                 birth_unknown_from_exec: false,
                 next_pseudonym: 0,
+                calls: 0,
+                tallied_exit_ns: None,
                 exit_ts_ns: None,
             },
         );
@@ -343,12 +384,66 @@ impl Registry {
     /// Exact-key like every other mutator: a retired generation's CALL must
     /// never mark the successor generation as called.
     pub(crate) fn mark_call(&mut self, key: ProcessKey) {
+        let mut late_exit = None;
         if let Some(task) = self.tasks.get_mut(&key.generation)
             && task.key == key
             && !task.closed
         {
             task.called = true;
+            task.calls = task.calls.saturating_add(1);
+            late_exit = task.tallied_exit_ns;
         }
+        // A late CALL on an already-retired exit: one more call for that
+        // exit's tally, so a count taken before it stays exact.
+        if let Some(hook_ts_ns) = late_exit {
+            self.push_exit_call_tally(ExitCallTally {
+                pid: key.pid,
+                hook_ts_ns,
+                calls: Some(1),
+                late: true,
+            });
+        }
+    }
+
+    /// A CALL of `pid` the registry could not admit: its exit tally can
+    /// no longer be exact.
+    pub(crate) fn note_unadmitted_call(&mut self, pid: u32) {
+        if self.unadmitted_call_pids.contains(&pid) {
+            return;
+        }
+        if self.unadmitted_call_pids.len() >= UNADMITTED_CALL_PIDS_LIMIT {
+            self.unadmitted_call_overflow = true;
+        } else {
+            self.unadmitted_call_pids.insert(pid);
+        }
+    }
+
+    /// Takes every exit call tally emitted since the last take.
+    pub(crate) fn take_exit_call_tallies(&mut self) -> Vec<ExitCallTally> {
+        self.exit_call_tallies.drain(..).collect()
+    }
+
+    /// Sum of reduced CALLs over the tasks one exit matched, or `None`
+    /// when a CALL of that pid went unadmitted.
+    fn exit_calls(&self, pid: u32, matched: &[ProcessKey]) -> Option<u64> {
+        if self.unadmitted_call_overflow || self.unadmitted_call_pids.contains(&pid) {
+            return None;
+        }
+        Some(matched.iter().fold(0u64, |sum, key| {
+            sum.saturating_add(
+                self.tasks
+                    .get(&key.generation)
+                    .filter(|task| task.key == *key)
+                    .map_or(0, |task| task.calls),
+            )
+        }))
+    }
+
+    fn push_exit_call_tally(&mut self, tally: ExitCallTally) {
+        if self.exit_call_tallies.len() >= EXIT_TAP_QUEUE_LIMIT {
+            self.exit_call_tallies.pop_front();
+        }
+        self.exit_call_tallies.push_back(tally);
     }
     pub(crate) fn mark_root(&mut self, key: ProcessKey, affiliation: u64) {
         if affiliation == 1
@@ -502,6 +597,35 @@ impl Registry {
             }
             examined += 1;
             let (matched, tie_seen) = self.match_exit_tap(&pending.tap, pending.synthetic);
+            // The exit's call tally, once it is final: matched tasks sum
+            // their calls (unknown past a tie); an unmatched exit with no
+            // tie owns no task, so it made no admitted CALL — final when
+            // it drops (retries exhausted or the final drain).
+            let final_unmatched = matched.is_empty()
+                && !tie_seen
+                && (final_drain || pending.passes >= EXIT_UNMATCHED_RETRIES);
+            if !pending.synthetic && (!matched.is_empty() || tie_seen || final_unmatched) {
+                let calls = if tie_seen {
+                    None
+                } else {
+                    self.exit_calls(pending.tap.pid, &matched)
+                };
+                self.push_exit_call_tally(ExitCallTally {
+                    pid: pending.tap.pid,
+                    hook_ts_ns: pending.tap.hook_ts_ns,
+                    calls,
+                    late: false,
+                });
+                // Calls these tasks reduce from now on add to this exit.
+                for key in &matched {
+                    if let Some(task) = self.tasks.get_mut(&key.generation)
+                        && task.key == *key
+                        && task.tallied_exit_ns.is_none()
+                    {
+                        task.tallied_exit_ns = Some(pending.tap.hook_ts_ns);
+                    }
+                }
+            }
             if !matched.is_empty() {
                 due.extend(matched);
             } else if pending.synthetic {

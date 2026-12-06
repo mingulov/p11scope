@@ -8,6 +8,7 @@ pub(crate) mod confirm_shards;
 pub(crate) mod coverage_retire;
 pub(crate) mod elf_needed;
 pub mod engine;
+pub(crate) mod exit_rescan;
 pub(crate) mod handle_table;
 pub mod hooks;
 pub mod identity;

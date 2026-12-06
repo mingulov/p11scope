@@ -7592,7 +7592,7 @@ fn cgroup_empty_proof(scope: &ScopeArg, engine: &Engine) -> bool {
     if !engine.plan().modules.is_empty() {
         return false;
     }
-    if engine.discovery().scan_unavailable.is_some() {
+    if engine.scan_unavailable_now().is_some() {
         return false;
     }
     empty_plan_is_clean(engine.plan())
@@ -7646,10 +7646,7 @@ fn refuse_nested_empty_capture_for_scope(
     if cgroup_empty_proof(scope, engine) {
         return Ok(());
     }
-    let gap = nested_empty_gap(
-        engine.discovery().scan_unavailable.as_deref(),
-        engine.plan(),
-    );
+    let gap = nested_empty_gap(engine.scan_unavailable_now(), engine.plan());
     crate::pidns::refuse_nested_empty_capture(
         numbering,
         what,
@@ -7812,6 +7809,9 @@ fn identify_tracked(
     ev: &p11scope_ebpf_common::Event,
 ) -> Option<semantics::ProcessKey> {
     if !state.accepts_domain(domain) || ev.event_type != p11scope_ebpf_common::event_type::CALL {
+        if ev.event_type == p11scope_ebpf_common::event_type::CALL {
+            tracker.note_unadmitted_call((ev.pid_tgid >> 32) as u32);
+        }
         state.reject_history(ev);
         return None;
     }
@@ -7833,6 +7833,7 @@ fn identify_tracked(
             reseed_reopened_pseudonym(tracker, state, key);
         }
     } else {
+        tracker.note_unadmitted_call((ev.pid_tgid >> 32) as u32);
         state.reject_unadmitted(ev);
     }
     key
@@ -14382,6 +14383,9 @@ const EXIT_RETIRE_PER_DRAIN_BUDGET: usize = 1024;
 fn transfer_exit_taps(engine: &mut Engine, tracker: &mut process::Tracker, events_producer: usize) {
     let taps = engine.take_exit_taps(tracker.exit_tap_space());
     tracker.note_exit_taps(taps, events_producer);
+    // The exits retired since the last transfer hand their call counts
+    // to the engine's exit-rescan records.
+    engine.settle_exit_rescans(tracker.take_exit_call_tallies());
 }
 
 /// Retires transferred exits due at the drain's current EVENTS ring
@@ -14478,6 +14482,8 @@ fn terminal_exit_reap(
             break;
         }
     }
+    // The final retire's tallies reach the exit-rescan records.
+    engine.settle_exit_rescans(tracker.take_exit_call_tallies());
 }
 
 fn drain_profile_events<S: crate::events::BoundedRecordSource>(
@@ -15174,6 +15180,7 @@ pub(crate) fn evidence_for(
         },
         attach_backend,
         object_capture,
+        exit_rescans: engine.exit_rescan_evidence(),
         pid_descendant_gaps,
         pid_descendant_gaps_admitted,
         member_stop_attached,
@@ -15244,6 +15251,15 @@ pub(crate) fn evidence_for(
     // through the gap cause (pre-admission life is unobserved)
     // but files no scope row. Filed before the verdict so the
     // `skipped` cause carries it like every other named gap.
+    // Processes whose memory re-scan failed while they exited: one
+    // public record per distinct public form (the counts ride in
+    // `exit_rescans`), filed before the verdict like every named gap.
+    for skipped in engine.exit_rescan_skips() {
+        let out = render::capture_skipped_out(&skipped);
+        if !ev.skipped.contains(&out) {
+            ev.skipped.push(out);
+        }
+    }
     if !include_selection
         && pid_descendant_gaps > pid_descendant_gaps_admitted
         && !engine.is_owned_run()

@@ -31790,6 +31790,7 @@ fn the_real_renderer_output_satisfies_the_extended_checker_contract() {
         attach_mechanisms: vec!["per-offset"],
         attach_backend: Default::default(),
         object_capture: p11scope::render::ObjectCaptureEvidence::for_build(false),
+        exit_rescans: Default::default(),
         pid_descendant_gaps: 0,
         pid_descendant_gaps_admitted: 0,
         member_stop_attached: 0,

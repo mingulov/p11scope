@@ -1371,6 +1371,121 @@ impl RingAccountingEvidence {
     }
 }
 
+/// Counts behind the "process exited during its memory re-scan" skip:
+/// proven-exited processes whose failed re-scan owes a record, their
+/// captured PKCS#11 calls (`None` when any one count is unknown), and a
+/// bounded per-process list (pid order) with its overflow count.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExitRescanEvidence {
+    pub processes: u64,
+    pub calls: Option<u64>,
+    pub list: Vec<ExitRescanEntry>,
+    pub list_dropped: u64,
+}
+
+impl Default for ExitRescanEvidence {
+    fn default() -> Self {
+        Self {
+            processes: 0,
+            calls: Some(0),
+            list: Vec::new(),
+            list_dropped: 0,
+        }
+    }
+}
+
+/// One process of [`ExitRescanEvidence::list`]: identity retained at
+/// view admission only (pid and `/proc` start time from the pin; an
+/// executable path only when one was retained then — never re-read from
+/// the exiting process, and never `comm` or a command line).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ExitRescanEntry {
+    pub pid: u32,
+    /// Clock ticks since boot, `null` when unreadable at admission.
+    pub start_time: Option<u64>,
+    /// The executable path retained at admission, or `null`.
+    pub executable: Option<String>,
+    /// Why `executable` is `null`; absent when it is known.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub executable_unknown: Option<&'static str>,
+    /// Captured PKCS#11 calls, `null` when the count is unknown.
+    pub calls: Option<u64>,
+    /// A provider mapping the process held had no attached table: calls
+    /// through it could not be captured, so `calls` may undercount.
+    pub unscanned_mapping: bool,
+}
+
+/// Most entries `exit_rescan_list` publishes; the rest are counted in
+/// `exit_rescan_list_dropped`.
+pub(crate) const EXIT_RESCAN_LIST_LIMIT: usize = 16;
+/// Default-text entries before "+N more" (`-v` shows every entry).
+const EXIT_RESCAN_CONCISE_LIMIT: usize = 3;
+/// `executable_unknown`: no executable identity was retained at the
+/// view's admission (profile and run captures retain none).
+pub(crate) const EXIT_RESCAN_EXECUTABLE_NOT_RETAINED: &str = "not_retained";
+
+/// The public reason of an exit-rescan record.
+pub(crate) const EXIT_RESCAN_PUBLIC_REASON: &str = "process exited during its memory re-scan";
+
+/// Inserts the exit-rescan counts into an evidence object, only when a
+/// record is owed (absent otherwise, so documents without one keep their
+/// exact key set).
+fn insert_exit_rescan_counts(
+    object: &mut serde_json::Map<String, serde_json::Value>,
+    ev: &Evidence,
+) {
+    if ev.exit_rescans.processes == 0 {
+        return;
+    }
+    object.insert(
+        "exit_rescan_processes".into(),
+        ev.exit_rescans.processes.into(),
+    );
+    object.insert(
+        "exit_rescan_calls".into(),
+        ev.exit_rescans
+            .calls
+            .map_or(serde_json::Value::Null, Into::into),
+    );
+    object.insert(
+        "exit_rescan_list".into(),
+        serde_json::to_value(&ev.exit_rescans.list).expect("exit-rescan list serializes"),
+    );
+    object.insert(
+        "exit_rescan_list_dropped".into(),
+        ev.exit_rescans.list_dropped.into(),
+    );
+}
+
+/// One text line per listed process: `pid N (executable): K captured
+/// calls`, the executable as its basename when known.
+fn exit_rescan_entry_line(entry: &ExitRescanEntry) -> String {
+    let executable = entry
+        .executable
+        .as_deref()
+        .map(|path| {
+            std::path::Path::new(path).file_name().map_or_else(
+                || path.to_string(),
+                |name| name.to_string_lossy().into_owned(),
+            )
+        })
+        .unwrap_or_else(|| "executable unknown".to_string());
+    let calls = entry.calls.map_or_else(
+        || "captured calls unknown".to_string(),
+        |calls| format!("{calls} captured call{}", if calls == 1 { "" } else { "s" }),
+    );
+    let unscanned = if entry.unscanned_mapping {
+        "; a provider mapping was not scanned"
+    } else {
+        ""
+    };
+    format!(
+        "pid {} ({}): {calls}{unscanned}",
+        entry.pid,
+        escape_controls(&executable)
+    )
+}
+
 #[derive(Debug, Clone, Serialize, PartialEq)]
 pub struct Evidence {
     /// Function records discovery decoded across every walked surface, whether
@@ -1602,6 +1717,12 @@ pub struct Evidence {
     /// Object-attribute capture availability in this build (P0-only ship
     /// vehicle): always present, queryable, never inferred from absence.
     pub object_capture: ObjectCaptureEvidence,
+    /// Processes that exited during their memory re-scan and are owed a
+    /// record (see `crate::discovery::exit_rescan`). Manually serialized
+    /// as `exit_rescan_processes`/`exit_rescan_calls`, only when nonzero;
+    /// no pid, comm or other per-process value is published.
+    #[serde(skip)]
+    pub exit_rescans: ExitRescanEvidence,
     #[serde(skip)]
     pub pid_descendant_gaps: u64,
     /// Fresh mid-run admissions inside `pid_descendant_gaps`: members the
@@ -2306,6 +2427,16 @@ fn limit_skip_reason(subject: &str, reason: &str) -> Option<&'static str> {
 /// mid-read (candidate, preflight, stale report, terminal record, or
 /// an unreadable member). Exact subject and reason, never prefix or
 /// substring: near misses stay generic.
+/// A proven-exit exit-rescan record: the mem-open subject of one pid and
+/// the engine's own reason. Neither text is published.
+fn is_exit_rescan_pair(subject: &str, reason: &str) -> bool {
+    subject
+        .strip_prefix("/proc/")
+        .and_then(|rest| rest.strip_suffix("/mem"))
+        .is_some_and(|pid| !pid.is_empty() && pid.bytes().all(|b| b.is_ascii_digit()))
+        && reason.starts_with(crate::discovery::exit_rescan::EXIT_RESCAN_REASON)
+}
+
 fn is_mid_flight_pair(subject: &str, reason: &str) -> bool {
     matches!(
         (subject, reason),
@@ -2477,6 +2608,8 @@ pub fn capture_skipped_out(s: &Skipped) -> SkippedOut {
     // text can leak through the fold.
     } else if is_mid_flight_pair(&s.subject, &s.reason) {
         MID_FLIGHT_REASON
+    } else if is_exit_rescan_pair(&s.subject, &s.reason) {
+        EXIT_RESCAN_PUBLIC_REASON
     } else if s
         .reason
         .contains(crate::discovery::scan::WORK_CEILING_REASON)
@@ -2790,6 +2923,27 @@ fn schema_skip_reason_enums() -> Vec<Vec<String>> {
     let mut out = Vec::new();
     walk(&schema, &mut out);
     out
+}
+
+/// The exit-rescan record projects to a reason every schema skip-reason
+/// enum names (contract pin for the new finite reason).
+#[cfg(test)]
+#[test]
+fn exit_rescan_reason_is_a_schema_reason() {
+    let enums = schema_skip_reason_enums();
+    assert!(!enums.is_empty(), "the schema names its skip reasons");
+    let projected = capture_skipped_out(&Skipped {
+        subject: crate::discovery::scan::mem_open_subject(4242),
+        reason: format!(
+            "{}; 3 captured calls",
+            crate::discovery::exit_rescan::EXIT_RESCAN_REASON
+        ),
+    });
+    assert_eq!(projected.name, DISCOVERY_SUBJECT);
+    assert_eq!(projected.reason, EXIT_RESCAN_PUBLIC_REASON);
+    for allowed in &enums {
+        assert!(allowed.contains(&projected.reason), "{allowed:?}");
+    }
 }
 
 /// Dropped inventory passes project to a reason the published schema
@@ -5120,6 +5274,7 @@ fn cause_fragments(ev: &Evidence, causes: &[&'static str], verbose: bool) -> Vec
                         if skip.reason != MID_FLIGHT_REASON
                             && skip.reason != SCAN_BUDGET_REASON
                             && skip.reason != LOADER_CONTEXT_REASON
+                            && skip.reason != EXIT_RESCAN_PUBLIC_REASON
                         {
                             subjects += 1;
                         }
@@ -5186,6 +5341,37 @@ fn cause_fragments(ev: &Evidence, causes: &[&'static str], verbose: bool) -> Vec
                         .count() as u64;
                     if hits > 0 {
                         fragments.push(tag(format!("{reason}: {hits}")));
+                    }
+                }
+                // One coverage line for processes that exited under
+                // their memory re-scan: the counts only, never a pid.
+                if ev.exit_rescans.processes > 0 {
+                    let calls = ev.exit_rescans.calls.map_or_else(
+                        || "captured calls unknown".to_string(),
+                        |calls| count(calls, "captured call", "captured calls"),
+                    );
+                    fragments.push(tag(format!(
+                        "{} ({calls})",
+                        count(
+                            ev.exit_rescans.processes,
+                            "process exited during its memory re-scan",
+                            "processes exited during their memory re-scan",
+                        )
+                    )));
+                    let shown = if verbose {
+                        ev.exit_rescans.list.len()
+                    } else {
+                        EXIT_RESCAN_CONCISE_LIMIT
+                    };
+                    for entry in ev.exit_rescans.list.iter().take(shown) {
+                        fragments.push(exit_rescan_entry_line(entry));
+                    }
+                    let more = ev
+                        .exit_rescans
+                        .processes
+                        .saturating_sub(ev.exit_rescans.list.len().min(shown) as u64);
+                    if more > 0 {
+                        fragments.push(format!("+{more} more"));
                     }
                 }
                 // One retry total in the default text, the per-class
@@ -6136,6 +6322,7 @@ pub(crate) fn versioned_evidence(ev: &Evidence) -> serde_json::Value {
         "pid_descendant_gaps_admitted".into(),
         ev.pid_descendant_gaps_admitted.into(),
     );
+    insert_exit_rescan_counts(object, ev);
     object.insert(
         "member_stop_attached".into(),
         ev.member_stop_attached.into(),
@@ -6777,6 +6964,7 @@ pub(crate) fn metrics_evidence_base_value(ev: &Evidence) -> serde_json::Value {
         "pid_descendant_gaps_admitted".into(),
         ev.pid_descendant_gaps_admitted.into(),
     );
+    insert_exit_rescan_counts(object, ev);
     object.insert(
         "member_stop_attached".into(),
         ev.member_stop_attached.into(),
@@ -7782,6 +7970,7 @@ pub(crate) mod tests {
             attach_mechanisms: vec![],
             attach_backend: Default::default(),
             object_capture: ObjectCaptureEvidence::for_build(false),
+            exit_rescans: Default::default(),
             pid_descendant_gaps: 0,
             pid_descendant_gaps_admitted: 0,
             member_stop_attached: 0,
@@ -7834,6 +8023,186 @@ pub(crate) mod tests {
             authority,
             count: 1,
         }
+    }
+
+    fn exit_rescan_evidence(processes: u32, dropped: u64) -> ExitRescanEvidence {
+        let list: Vec<ExitRescanEntry> = (0..processes)
+            .map(|index| ExitRescanEntry {
+                pid: 4000 + index,
+                start_time: Some(77),
+                executable: (index == 1).then(|| "/usr/lib/firefox/firefox-bin".to_string()),
+                executable_unknown: (index != 1).then_some(EXIT_RESCAN_EXECUTABLE_NOT_RETAINED),
+                calls: Some(u64::from(index) * 2),
+                unscanned_mapping: index == 2,
+            })
+            .collect();
+        ExitRescanEvidence {
+            processes: u64::from(processes) + dropped,
+            calls: (dropped == 0).then(|| list.iter().filter_map(|entry| entry.calls).sum()),
+            list,
+            list_dropped: dropped,
+        }
+    }
+
+    fn with_exit_rescans(rescans: ExitRescanEvidence) -> Evidence {
+        let mut ev = evidence();
+        ev.skipped = vec![capture_skipped_out(&Skipped {
+            subject: "/proc/4000/mem".into(),
+            reason: "memory re-scan failed while it exited; 0 captured calls".into(),
+        })];
+        ev.exit_rescans = rescans;
+        ev.verdict();
+        ev
+    }
+
+    /// The exit-rescan disclosure: the finite skip row, the four keys
+    /// only when owed, pid-ordered entries with a typed unknown
+    /// executable, and never a comm or command line anywhere.
+    #[test]
+    fn exit_rescan_keys_are_exact_and_publish_no_comm() {
+        assert_eq!(
+            with_exit_rescans(ExitRescanEvidence::default()).skipped,
+            vec![SkippedOut {
+                name: DISCOVERY_SUBJECT.into(),
+                reason: EXIT_RESCAN_PUBLIC_REASON.into(),
+            }]
+        );
+        // Near misses never take the public reason.
+        for (subject, reason) in [
+            (
+                "/proc/x/mem",
+                "memory re-scan failed while it exited; 1 captured calls",
+            ),
+            ("/proc//mem", "memory re-scan failed while it exited"),
+            ("/proc/1/maps", "memory re-scan failed while it exited"),
+            (
+                "/proc/1/mem",
+                "memory re-scan failed and the process was not proven exited",
+            ),
+        ] {
+            assert_eq!(
+                capture_skipped_out(&Skipped {
+                    subject: subject.into(),
+                    reason: reason.into(),
+                })
+                .reason,
+                DISCOVERY_UNAVAILABLE,
+                "{subject} {reason}"
+            );
+        }
+        let quiet = evidence();
+        let profile = profile_json(
+            &reports_fixture(),
+            VersionedEvidence::wrap(&quiet),
+            &state_fixture(),
+            &capture_fixture(),
+        );
+        for key in [
+            "exit_rescan_processes",
+            "exit_rescan_calls",
+            "exit_rescan_list",
+            "exit_rescan_list_dropped",
+        ] {
+            assert!(profile["evidence"].get(key).is_none(), "{key}");
+        }
+        let ev = with_exit_rescans(exit_rescan_evidence(3, 0));
+        let profile = profile_json(
+            &reports_fixture(),
+            VersionedEvidence::wrap(&ev),
+            &state_fixture(),
+            &capture_fixture(),
+        );
+        let metrics = json(&reports_fixture(), &ev, &capture_fixture());
+        for document in [&profile, &metrics] {
+            let evidence = &document["evidence"];
+            assert_eq!(evidence["exit_rescan_processes"], 3);
+            assert_eq!(evidence["exit_rescan_calls"], 6);
+            assert_eq!(evidence["exit_rescan_list_dropped"], 0);
+            assert_eq!(
+                evidence["exit_rescan_list"],
+                serde_json::json!([
+                    {"pid": 4000, "start_time": 77, "executable": null,
+                     "executable_unknown": "not_retained", "calls": 0,
+                     "unscanned_mapping": false},
+                    {"pid": 4001, "start_time": 77,
+                     "executable": "/usr/lib/firefox/firefox-bin", "calls": 2,
+                     "unscanned_mapping": false},
+                    {"pid": 4002, "start_time": 77, "executable": null,
+                     "executable_unknown": "not_retained", "calls": 4,
+                     "unscanned_mapping": true},
+                ])
+            );
+            let text = document.to_string();
+            for forbidden in ["\"comm\"", "cmdline", "\"argv\"", "environ"] {
+                assert!(!text.contains(forbidden), "{forbidden} in {text}");
+            }
+            // The pid appears only inside the bounded list.
+            let mut without_list = evidence.clone();
+            without_list
+                .as_object_mut()
+                .unwrap()
+                .remove("exit_rescan_list");
+            assert!(!without_list.to_string().contains("4001"), "{without_list}");
+        }
+        let unknown = with_exit_rescans(exit_rescan_evidence(16, 2));
+        let metrics = json(&reports_fixture(), &unknown, &capture_fixture());
+        assert_eq!(
+            metrics["evidence"]["exit_rescan_calls"],
+            serde_json::Value::Null
+        );
+        assert_eq!(metrics["evidence"]["exit_rescan_list_dropped"], 2);
+        assert_eq!(metrics["evidence"]["exit_rescan_processes"], 18);
+    }
+
+    /// Default text: the totals and up to three `pid N (basename)`
+    /// fragments then `+N more`; `-v` shows every listed entry, and the
+    /// dropped remainder.
+    #[test]
+    fn exit_rescan_coverage_line_names_processes_with_a_cap() {
+        let ev = with_exit_rescans(exit_rescan_evidence(5, 0));
+        assert_eq!(ev.completeness, "PARTIAL");
+        let concise = coverage_line(&ev, false);
+        assert!(
+            concise.contains("5 processes exited during their memory re-scan (20 captured calls)"),
+            "{concise}"
+        );
+        assert!(
+            concise.contains("pid 4000 (executable unknown): 0 captured calls"),
+            "{concise}"
+        );
+        assert!(
+            concise.contains("pid 4001 (firefox-bin): 2 captured calls"),
+            "{concise}"
+        );
+        assert!(
+            concise.contains("pid 4002 (executable unknown): 4 captured calls; a provider mapping was not scanned"),
+            "{concise}"
+        );
+        assert!(!concise.contains("pid 4003"), "{concise}");
+        assert!(concise.contains("+2 more"), "{concise}");
+        assert!(!concise.contains("discovery step"), "{concise}");
+        let verbose = coverage_line(&ev, true);
+        assert!(
+            verbose.contains("pid 4003 (executable unknown): 6 captured calls"),
+            "{verbose}"
+        );
+        assert!(
+            verbose.contains("pid 4004 (executable unknown): 8 captured calls"),
+            "{verbose}"
+        );
+        assert!(!verbose.contains("more"), "{verbose}");
+        let one = with_exit_rescans(exit_rescan_evidence(1, 0));
+        let line = coverage_line(&one, false);
+        assert!(
+            line.contains("1 process exited during its memory re-scan (0 captured calls)"),
+            "{line}"
+        );
+        assert!(!line.contains("more"), "{line}");
+        let dropped = with_exit_rescans(exit_rescan_evidence(16, 4));
+        let verbose = coverage_line(&dropped, true);
+        assert!(verbose.contains("(captured calls unknown)"), "{verbose}");
+        assert!(verbose.contains("+4 more"), "{verbose}");
+        assert!(coverage_line(&dropped, false).contains("+17 more"));
     }
 
     #[test]

@@ -222,6 +222,16 @@ impl Tracker {
     pub(crate) fn history_call(&mut self, key: ProcessKey) {
         self.history.mark_call(key);
     }
+    /// A CALL of `pid` the history registry refused: that pid's exit
+    /// call tally reads unknown.
+    pub(crate) fn note_unadmitted_call(&mut self, pid: u32) {
+        self.history.note_unadmitted_call(pid);
+    }
+    /// Exit call tallies emitted since the last take (see
+    /// [`crate::history::ExitCallTally`]).
+    pub(crate) fn take_exit_call_tallies(&mut self) -> Vec<crate::history::ExitCallTally> {
+        self.history.take_exit_call_tallies()
+    }
     pub(crate) fn history_root(&mut self, key: ProcessKey, affiliation: u64) {
         self.history.mark_root(key, affiliation);
     }

@@ -8979,19 +8979,34 @@ fn scan_and_pin_with_proof(
             .skipped()
             .iter()
             .any(|skip| scan_skip_truncates(&skip.reason));
-    // The mem-`gone` latch takes the same lazy post-scan proof as the
-    // mid-scan exit races: a `gone` that proves post-scan (zombie or
-    // reaped by now, or the teardown wait just proved it) is the ordinary
-    // end of the process, not capture-wide loss. Only a `gone` pays for
-    // the proof read; any other unavailable reason stays latched either
-    // way, and a live group (unproven, no teardown wait) stays loud.
-    let gone_silenced = outcome.unavailable_reason() == Some("gone")
-        && if deferral_ran {
+    // A mem `gone` is a process exiting under its re-scan, not a
+    // capture-wide loss: it becomes one held exit-rescan record instead
+    // of the latch (see `crate::discovery::exit_rescan`). The record
+    // takes the same lazy post-scan proof as the mid-scan exit races
+    // (zombie or reaped by now, or the teardown wait just proved it);
+    // unproven, it waits for the view's retirement and keeps the
+    // capture-wide latch if it never proves. Only a `gone` pays for the
+    // proof read; any other unavailable reason latches as before, and so
+    // does a `gone` the full ledger refuses.
+    let gone = outcome.unavailable_reason() == Some("gone");
+    let gone_held = gone && {
+        let proven = if deferral_ran {
             deferred_proven
         } else {
             process::whole_group_proven_exited(view)
         };
-    if !gone_silenced {
+        budget
+            .exit_rescans_mut()
+            .hold(crate::discovery::exit_rescan::ExitRescan::new(
+                view.id(),
+                view.pid(),
+                view.admitted_ns(),
+                view.start_time(),
+                proven,
+                outcome.listed_provider_files(),
+            ))
+    };
+    if !gone_held {
         counters.scan_unavailable = counters.scan_unavailable.or(outcome.unavailable_reason());
     }
     // Retain acquisition losses before pinning can fail on an exited
@@ -9007,7 +9022,16 @@ fn scan_and_pin_with_proof(
     // proof read. When the teardown wait already ran, its verdict is
     // reused — the same proof, moments old — instead of a second read.
     let mut mid_scan_exit: Option<bool> = deferral_ran.then_some(deferred_proven);
+    let mem_subject = crate::discovery::scan::mem_open_subject(view.pid());
     for skipped in outcome.skipped() {
+        // The mem-open record of a held `gone` is replaced by the
+        // exit-rescan record: counted like any exit race here. A `gone`
+        // the ledger refused keeps its record and its latch.
+        if gone_held && skipped.subject == mem_subject {
+            counters.noise.note_skip(&skipped.subject, &skipped.reason);
+            attribution::note(skipped);
+            continue;
+        }
         if (ending_at_start || deferred_proven) && skip_is_ending_refusal(skipped) {
             held.push(skipped.clone());
             continue;
@@ -11447,6 +11471,17 @@ fn uncorroborated_count(
         })
         .count();
     (uncorroborated + identity_mismatches + manifest_fallbacks) as u64
+}
+
+/// Whether the plan attaches `key`'s provider file: a module of that file
+/// with a table, or a slot in its object. An exited process whose every
+/// listed provider file passes left nothing unscanned.
+fn plan_covers_file(plan: &plan::AttachPlan, key: &ObjectKey) -> bool {
+    plan.modules.iter().any(|module| {
+        module.key == *key
+            && (!module.tables.is_empty()
+                || plan.slots.iter().any(|slot| slot.object == module.object))
+    })
 }
 
 /// Exact `(subject, reason)` identity of a scan gap. `record_object_skips`
@@ -17502,6 +17537,76 @@ impl Engine {
             .collect()
     }
 
+    /// Feeds the tracker's exit call tallies to the held exit-rescan
+    /// records and settles each new record's coverage against what is
+    /// attached now (a provider file with an attached table or slot).
+    /// Called by the run loop after each exit-tap transfer and at the
+    /// terminal reap.
+    pub(crate) fn settle_exit_rescans(&mut self, tallies: Vec<crate::history::ExitCallTally>) {
+        let plan = &self.plan;
+        let ledger = self.budget.exit_rescans_mut();
+        ledger.note_tallies(tallies);
+        ledger.settle_coverage(|key| plan_covers_file(plan, key));
+    }
+
+    /// The memory-scan latch as `capture_facts` publishes it: the
+    /// discovery history's, or `gone` while a held exit-rescan record
+    /// still latches.
+    pub(crate) fn scan_unavailable_now(&self) -> Option<&str> {
+        self.discovery.scan_unavailable.as_deref().or(self
+            .budget
+            .exit_rescans()
+            .latches()
+            .then_some("gone"))
+    }
+
+    /// The owed exit-rescan records, as internal skips (pid order).
+    pub(crate) fn exit_rescan_skips(&self) -> Vec<Skipped> {
+        self.budget.exit_rescans().owed()
+    }
+
+    /// The public exit-rescan counts: proven-exited processes owed a
+    /// record, and their captured calls (`None` when any count is unknown).
+    pub(crate) fn exit_rescan_evidence(&self) -> render::ExitRescanEvidence {
+        use crate::discovery::exit_rescan::{ExitCalls, ExitProof};
+        let mut evidence = render::ExitRescanEvidence::default();
+        let mut owed: Vec<_> = self
+            .budget
+            .exit_rescans()
+            .records()
+            .iter()
+            .filter(|record| !record.silent() && record.proof == ExitProof::Proven)
+            .collect();
+        owed.sort_by_key(|record| (record.pid, record.admitted_ns));
+        for record in owed {
+            let calls = match record.calls {
+                ExitCalls::Known(calls) => Some(calls),
+                ExitCalls::Awaiting | ExitCalls::Unknown => None,
+            };
+            evidence.processes = evidence.processes.saturating_add(1);
+            evidence.calls = evidence
+                .calls
+                .zip(calls)
+                .map(|(sum, calls)| sum.saturating_add(calls));
+            if evidence.list.len() < render::EXIT_RESCAN_LIST_LIMIT {
+                // Profile and run captures retain no executable identity
+                // at view admission, and an exiting process is never
+                // re-read for one: the path stays unknown, typed.
+                evidence.list.push(render::ExitRescanEntry {
+                    pid: record.pid,
+                    start_time: record.start_time,
+                    executable: None,
+                    executable_unknown: Some(render::EXIT_RESCAN_EXECUTABLE_NOT_RETAINED),
+                    calls,
+                    unscanned_mapping: record.covered != Some(true),
+                });
+            } else {
+                evidence.list_dropped = evidence.list_dropped.saturating_add(1);
+            }
+        }
+        evidence
+    }
+
     pub fn capture_facts(&self) -> render::CaptureFacts {
         // One accumulator, each source feeding it once (design §9.1).
         let discovery_truncated = self
@@ -17523,6 +17628,15 @@ impl Engine {
         // engine state on every read, so the projection is always
         // current without depending on projection timing.
         let mut discovery = self.discovery.clone();
+        // A process held for its failed memory re-scan and never proven
+        // exited (or a record the full ledger refused) keeps the
+        // capture-wide latch, judged at every read: it clears once the
+        // view's retirement proves the exit.
+        if self.budget.exit_rescans().latches() {
+            discovery
+                .scan_unavailable
+                .get_or_insert_with(|| "gone".to_string());
+        }
         discovery.gap_exit_mappings = self.gap_exit_mappings();
         // The host-sized ceiling rides every read the same way: present
         // only when the budget trimmed the compiled ceiling, absent
@@ -36542,6 +36656,13 @@ impl Engine {
                     self.settle_leader_exits_at_removal([view]);
                     if let Some(index) = self.views.iter().position(|owner| owner.id() == view) {
                         let owner = self.views.remove(index);
+                        // A process held for its failed memory re-scan is
+                        // decided here: exited (proven now) or left the
+                        // scope alive (the latch stays).
+                        let proven = process::whole_group_proven_exited(&owner);
+                        self.budget
+                            .exit_rescans_mut()
+                            .settle_retired(view, owner.pid(), proven);
                         // Ready ExpectedRemoval: every scanned mapper
                         // exited or provably left the scope — the pin
                         // proved the exit, or a complete walk proved the

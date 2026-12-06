@@ -2416,6 +2416,11 @@ pub struct CaptureWorkBudget {
     /// gap per thread.
     kernel_thread_absences: u64,
     retained_cache_bytes: u64,
+    /// Processes whose memory re-scan failed while exiting (see
+    /// [`crate::discovery::exit_rescan`]): capture-lifetime, read by the
+    /// engine. It rides this budget because every production scan
+    /// threads the capture's one budget.
+    exit_rescans: crate::discovery::exit_rescan::ExitRescanLedger,
     /// `--exclude-module` inputs for this capture (set once before scanning,
     /// read by every member scan). Empty means "exclude nothing".
     excludes: Vec<PathBuf>,
@@ -2686,6 +2691,7 @@ impl CaptureWorkBudget {
             interface_exhaustion_reported: false,
             kernel_thread_absences: 0,
             retained_cache_bytes: 0,
+            exit_rescans: Default::default(),
             excludes: Vec::new(),
             excluded: Vec::new(),
             forwarding: Vec::new(),
@@ -2693,6 +2699,16 @@ impl CaptureWorkBudget {
             explicit_userspace: false,
             scan_view_held: false,
         }
+    }
+
+    pub(crate) fn exit_rescans(&self) -> &crate::discovery::exit_rescan::ExitRescanLedger {
+        &self.exit_rescans
+    }
+
+    pub(crate) fn exit_rescans_mut(
+        &mut self,
+    ) -> &mut crate::discovery::exit_rescan::ExitRescanLedger {
+        &mut self.exit_rescans
     }
 
     /// Mark this budget explicit-userspace: the deep-scan witness stays
@@ -4116,6 +4132,30 @@ impl ScanOutcome {
             .iter()
             .any(|reason| skip.reason.starts_with(reason))
         })
+    }
+
+    /// The provider files this scan listed from the target's maps, or
+    /// `None` when that listing may be partial (the initial maps read or
+    /// the generation proof refused it, or a work stop truncated the scan).
+    pub(crate) fn listed_provider_files(&self) -> Option<Vec<ObjectKey>> {
+        let skipped = match self {
+            Self::Scanned { skipped, .. } | Self::Unavailable { skipped, .. } => skipped,
+        };
+        let partial = skipped.iter().any(|skip| {
+            skip.reason.starts_with(INITIAL_MAPS_UNAVAILABLE_REASON)
+                || skip.reason.starts_with(SCAN_GENERATION_CHANGED_REASON)
+                || names_capture_budget_stop(&skip.reason)
+        });
+        if partial {
+            return None;
+        }
+        let mut keys: Vec<ObjectKey> = Vec::new();
+        for module in self.modules() {
+            if !keys.contains(&module.key) {
+                keys.push(module.key);
+            }
+        }
+        Some(keys)
     }
 
     pub fn modules(&self) -> &[ScannedModule] {
@@ -8175,12 +8215,51 @@ fn offer_examined_file(
 /// for an unproven group: no published skip (see
 /// `only_a_refusal_to_read_target_memory_is_a_published_loss`), but the
 /// reason still latches `scan_unavailable`.
+///
+/// A wrapped failure that names an exit in progress
+/// ([`wrapped_mem_failure_names_exit`]) whose leader did not yet read
+/// dead at the open takes the same `gone` class, still published with
+/// its own reason: the engine holds the process in its exit-rescan
+/// ledger (`crate::discovery::exit_rescan`) instead of latching, decides
+/// it by the whole-group exit proof (at the scan or at the view's
+/// retirement), and names it with its captured call count unless it is
+/// a proven, call-free, fully attached exit. As `unreadable`
+/// it skipped both, so a group that finished exiting a moment after
+/// the open latched a capture-wide memory loss (Firefox and Chromium
+/// helper teardown at the end of a run).
 fn mem_unavailable(error: &std::io::Error) -> (&'static str, bool) {
     match error.raw_os_error() {
         Some(libc::EACCES | libc::EPERM) => ("ptrace", true),
         Some(libc::ESRCH) => ("gone", false),
+        None if wrapped_mem_failure_names_exit(&error.to_string()) => ("gone", true),
         _ => ("unreadable", true),
     }
+}
+
+/// The subject of the record a failed `/proc/<pid>/mem` open files.
+pub(crate) fn mem_open_subject(pid: u32) -> String {
+    format!("/proc/{pid}/mem")
+}
+
+/// Whether a wrapped (no-errno) mem-open failure is an exit finding.
+/// Only the target's own `/proc` custody wraps into the mem open
+/// (`ProcessView::with_filesystem`: the warm or cold filesystem, its
+/// task census, members, stat, namespaces and roots), so a wrapped
+/// `ENOENT` or `ESRCH` there means a task or its `/proc` entry went
+/// away under the scan — the same evidence a bare `ENOENT`/`ESRCH` mem
+/// open gives — as does known cold exit churn. Neither proves the whole
+/// group ended; the engine's whole-group proof decides. Every other
+/// wrapped failure — capture budget or deadline stops, other I/O
+/// errors, an access-denied read, ambiguity — is not an exit finding
+/// and stays `unreadable`.
+fn wrapped_mem_failure_names_exit(text: &str) -> bool {
+    if names_capture_budget_stop(text) {
+        return false;
+    }
+    cold_exit_churn_message(text)
+        || [libc::ENOENT, libc::ESRCH]
+            .into_iter()
+            .any(|errno| text.ends_with(&format!(": {}", std::io::Error::from_raw_os_error(errno))))
 }
 
 /// The fallback exit primitive behind `mem_open_exited_for_view`.
@@ -9903,6 +9982,53 @@ fn scan_process_view_with_io(
     scan_process_view_with_io_mode(request, view, budget, io, true)
 }
 
+/// The real scan over `view` with one scripted maps line and a
+/// `/proc/<pid>/mem` open that fails with the no-errno `message` (as
+/// `ProcScanIo::open_mem` wraps `with_filesystem` failures), for engine
+/// tests that compose the scan's mem classification with the engine's
+/// latch decision.
+#[cfg(test)]
+pub(crate) fn scan_with_wrapped_mem_failure_for_test(
+    request: &ScanRequest<'_>,
+    view: &ProcessView,
+    budget: &mut CaptureWorkBudget,
+    message: &str,
+) -> Result<ScanOutcome, String> {
+    struct WrappedMemFailure(String);
+    impl ScanIo for WrappedMemFailure {
+        type Memory = File;
+        fn open_maps(
+            &mut self,
+            _: &ProcessView,
+            _: &mut CaptureWorkBudget,
+        ) -> std::io::Result<Box<dyn Read>> {
+            Ok(Box::new(std::io::Cursor::new(
+                b"00400000-00401000 r--p 00000000 08:01 1234 /bin/true\n".to_vec(),
+            )))
+        }
+        fn open_mem(
+            &mut self,
+            _: &ProcessView,
+            _: &mut CaptureWorkBudget,
+        ) -> std::io::Result<File> {
+            Err(std::io::Error::other(self.0.clone()))
+        }
+        fn final_generation(
+            &mut self,
+            view: &ProcessView,
+            _: &mut CaptureWorkBudget,
+        ) -> Result<(), String> {
+            view.run_while_same(|| ())
+        }
+    }
+    scan_process_view_with_io(
+        request,
+        view,
+        budget,
+        &mut WrappedMemFailure(message.into()),
+    )
+}
+
 /// [`scan_process_view`] plus the objects this scan examined: opened,
 /// identified, and found to export nothing wanted, read from this scan's
 /// own maps snapshot (never an earlier sweep's). Empty when the scan's
@@ -10218,7 +10344,7 @@ fn scan_view_examined_mode(
             }
             if publishes {
                 skipped.push(Skipped {
-                    subject: format!("/proc/{pid}/mem"),
+                    subject: mem_open_subject(pid),
                     reason: error.to_string(),
                 });
             }
@@ -14867,6 +14993,103 @@ mod tests {
         );
     }
 
+    /// Known exit churn and wrapped `ENOENT`/`ESRCH` from the target's
+    /// own `/proc` custody are the exit-in-progress `gone` class, still
+    /// published, so the engine's teardown wait and post-scan
+    /// whole-group proof decide the latch and the record; every other
+    /// wrapped failure stays `unreadable` and published.
+    #[test]
+    fn unproven_exit_findings_are_the_gone_class_and_other_wrapped_failures_stay_unreadable() {
+        use std::io::Error;
+        for message in COLD_EXIT_CHURN_MESSAGES {
+            assert_eq!(
+                mem_unavailable(&Error::other(message)),
+                ("gone", true),
+                "{message}"
+            );
+        }
+        // The producers' own text where it is cheap to get: a released
+        // namespace reads exactly like a missing pid's.
+        let released =
+            crate::process::mount_namespace_id(u32::MAX).expect_err("no task has pid u32::MAX");
+        assert_eq!(
+            released,
+            "cannot identify process mount namespace: No such file or directory (os error 2)"
+        );
+        for message in [
+            released.as_str(),
+            // Seen live (Chromium helper teardown, CR-RUN-SIGN on fedora).
+            "opening retained proc member: No such file or directory (os error 2)",
+            "cold process task census unavailable: No such file or directory (os error 2)",
+            "cold member root unavailable: No such file or directory (os error 2)",
+            "reading retained proc stat: No such process (os error 3)",
+            "cannot identify process mount namespace: No such process (os error 3)",
+        ] {
+            assert_eq!(
+                mem_unavailable(&Error::other(message)),
+                ("gone", true),
+                "{message}"
+            );
+        }
+        let ceiling = format!("{WORK_CEILING_REASON}: No such file or directory (os error 2)");
+        for message in [
+            "cold process filesystem proof deadline exhausted",
+            "cold process task census unavailable: Input/output error (os error 5)",
+            "cannot identify process mount namespace: Permission denied (os error 13)",
+            "a retained view crossed leader exit and requires fresh member custody",
+            "cold process filesystem requires the original leader at Z (and more)",
+            "No such file or directory (os error 2)",
+            "opening retained proc member: No such file or directory (os error 2) later",
+            ceiling.as_str(),
+        ] {
+            assert_eq!(
+                mem_unavailable(&Error::other(message)),
+                ("unreadable", true),
+                "{message}"
+            );
+        }
+        assert_eq!(
+            mem_unavailable(&Error::from_raw_os_error(libc::ENOENT)),
+            ("unreadable", true)
+        );
+    }
+
+    /// The scan over a live leader (it has not read dead yet) files every
+    /// exit finding as `gone`, published with its own reason, never
+    /// `unreadable`: the race where the group finishes exiting just
+    /// after the open.
+    #[test]
+    fn exit_findings_before_the_leader_reads_dead_scan_as_gone() {
+        let pid = std::process::id();
+        let view = ProcessView::open(ProcessViewId(184), pid).expect("own view opens");
+        let vanished = [
+            "cannot identify process mount namespace: No such file or directory (os error 2)",
+            "opening retained proc member: No such file or directory (os error 2)",
+        ];
+        for message in COLD_EXIT_CHURN_MESSAGES.into_iter().chain(vanished) {
+            let outcome = scan_with_wrapped_mem_failure_for_test(
+                &ScanRequest {
+                    pid,
+                    hints: &[],
+                    hooks: &HookRegistry::builtin(),
+                },
+                &view,
+                &mut CaptureWorkBudget::default(),
+                message,
+            )
+            .unwrap_or_else(|error| panic!("{message}: a live leader stays loud: {error}"));
+            assert_eq!(outcome.unavailable_reason(), Some("gone"), "{message}");
+            assert!(
+                outcome
+                    .skipped()
+                    .iter()
+                    .any(|skip| skip.subject == mem_open_subject(pid) && skip.reason == message),
+                "{message}: the exit finding stays published with its reason: {:?}",
+                outcome.skipped()
+            );
+        }
+    }
+
     /// Scripted maps plus one scripted `/proc/<pid>/mem` errno, for the
     /// mid-scan mem-failure tests below.
     struct MemErrnoFixture {
@@ -15256,7 +15479,7 @@ mod tests {
             ),
             (
                 "census io",
-                "cold process task census unavailable: No such file or directory (os error 2)",
+                "cold process task census unavailable: Input/output error (os error 5)",
             ),
             (
                 "namespace",

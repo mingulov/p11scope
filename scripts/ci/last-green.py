@@ -24,7 +24,7 @@ from dataclasses import dataclass
 RUNS_URL = ("repos/{repo}/actions/workflows/{workflow}/runs"
             "?branch={branch}&status=completed&per_page=100")
 JOBS_URL = "repos/{repo}/actions/runs/{run_id}/jobs?per_page=100"
-RUNS_JQ = '.workflow_runs[] | "\\(.id) \\(.head_sha) \\(.conclusion)"'
+RUNS_JQ = '.workflow_runs[] | "\\(.id) \\(.head_sha) \\(.conclusion) \\(.event)"'
 JOBS_JQ = '.jobs[] | "\\(.name) \\(.conclusion)"'
 GH_TIMEOUT = 60
 
@@ -92,12 +92,16 @@ def gh_api(url, jq):
 
 
 def list_runs(fetch, repo, branch, workflow):
-    """[(run id, head sha, conclusion)], newest first; malformed lines fail."""
+    """[(run id, head sha, conclusion, event)], newest first.
+
+    Malformed lines fail the row. pull_request runs are excluded by the
+    caller: they gate a merge result for review, they are not evidence
+    about the branch itself."""
     runs = []
     for line in fetch(RUNS_URL.format(repo=repo, branch=branch,
                                       workflow=workflow), RUNS_JQ):
         fields = line.split()
-        if len(fields) != 3:
+        if len(fields) != 4:
             raise ApiError(f"unexpected runs line: {line[:120]!r}")
         runs.append(tuple(fields))
     return runs
@@ -134,8 +138,9 @@ def part_row(part, branch, exclude, repo, fetch):
         runs = list_runs(fetch, repo, branch, part.workflow)
     except ApiError as exc:
         return Row(part.label, "failed", reason=str(exc))
-    for run_id, sha, conclusion in runs:
-        if run_id == exclude or conclusion != "success":
+    for run_id, sha, conclusion, event in runs:
+        if (run_id == exclude or conclusion != "success"
+                or event == "pull_request"):
             continue
         try:
             jobs = list_jobs(fetch, repo, run_id)

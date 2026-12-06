@@ -129,6 +129,56 @@ pub(super) enum ItemPath {
     Method { ty: String, method: String },
 }
 
+/// Typed item-lookup failure: the item is absent or not unique. The
+/// `Display` form keeps the legacy `matched N times` wording after
+/// the kind token so existing pins keep matching.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum ItemLookupError {
+    NotFound {
+        path: String,
+        item: String,
+    },
+    Ambiguous {
+        path: String,
+        item: String,
+        locations: Vec<String>,
+    },
+}
+
+impl ItemLookupError {
+    /// Stable kind token shared with the Python mirror.
+    pub(super) fn code(&self) -> &'static str {
+        match self {
+            ItemLookupError::NotFound { .. } => "not_found",
+            ItemLookupError::Ambiguous { .. } => "ambiguous",
+        }
+    }
+
+    /// Human detail after the kind token.
+    pub(super) fn detail(&self) -> String {
+        match self {
+            ItemLookupError::NotFound { path, item } => {
+                format!("item_body({path:?}, {item:?}) matched 0 times (none), want exactly once")
+            }
+            ItemLookupError::Ambiguous {
+                path,
+                item,
+                locations,
+            } => format!(
+                "item_body({path:?}, {item:?}) matched {} times ({}), want exactly once",
+                locations.len(),
+                locations.join(", ")
+            ),
+        }
+    }
+}
+
+impl std::fmt::Display for ItemLookupError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}: {}", self.code(), self.detail())
+    }
+}
+
 const ITEM_KINDS: &[&str] = &[
     "fn", "struct", "enum", "mod", "const", "static", "type", "trait", "union",
 ];
@@ -519,6 +569,220 @@ mod tests {
             item_body_at(dir.path(), "src/foo.rs", "combo"),
             "pub(crate) async unsafe fn combo() {}"
         );
+    }
+
+    #[test]
+    fn item_inner_returns_block_statements_only() {
+        let dir = tempfile::tempdir().expect("fake root");
+        write(
+            &dir,
+            "src/foo.rs",
+            "/// Doc for target.\nfn target(x: u8) -> u8 {\n    x\n}\n",
+        );
+        assert_eq!(
+            item_inner_at(dir.path(), "src/foo.rs", "target"),
+            "\n    x\n"
+        );
+    }
+
+    #[test]
+    fn item_inner_struct_gives_fields() {
+        let dir = tempfile::tempdir().expect("fake root");
+        write(
+            &dir,
+            "src/foo.rs",
+            "struct Target {\n    kept: u8,\n}\n",
+        );
+        assert_eq!(
+            item_inner_at(dir.path(), "src/foo.rs", "struct Target"),
+            "\n    kept: u8,\n"
+        );
+    }
+
+    #[test]
+    fn item_inner_const_gives_initializer() {
+        let dir = tempfile::tempdir().expect("fake root");
+        write(&dir, "src/foo.rs", "const LIMIT: u8 = 7;\n");
+        assert_eq!(
+            item_inner_at(dir.path(), "src/foo.rs", "const LIMIT"),
+            "7"
+        );
+    }
+
+    #[test]
+    fn item_inner_impl_gives_members() {
+        let dir = tempfile::tempdir().expect("fake root");
+        write(
+            &dir,
+            "src/foo.rs",
+            "struct Foo;\n\nimpl Foo {\n    fn kept(&self) {}\n}\n",
+        );
+        let inner = item_inner_at(dir.path(), "src/foo.rs", "impl Foo");
+        assert!(inner.contains("fn kept(&self) {}"), "{inner:?}");
+        assert!(!inner.contains("struct Foo;"), "{inner:?}");
+    }
+
+    #[test]
+    fn item_inner_in_child_is_found() {
+        let dir = tempfile::tempdir().expect("fake root");
+        write(&dir, "src/foo.rs", "mod part;\n");
+        write(
+            &dir,
+            "src/foo/part.rs",
+            &child("src/foo.rs", "fn moved() {\n    7\n}\n"),
+        );
+        assert_eq!(
+            item_inner_at(dir.path(), "src/foo.rs", "moved"),
+            "\n    7\n"
+        );
+    }
+
+    #[test]
+    #[should_panic(expected = "item lookup invalid: not_found:")]
+    fn item_inner_zero_matches_is_typed_not_found() {
+        let dir = tempfile::tempdir().expect("fake root");
+        write(&dir, "src/foo.rs", "fn kept() {}\n");
+        let _ = item_inner_at(dir.path(), "src/foo.rs", "missing_item_xyz");
+    }
+
+    #[test]
+    #[should_panic(expected = "item lookup invalid: ambiguous:")]
+    fn item_inner_two_matches_is_typed_ambiguous() {
+        let dir = tempfile::tempdir().expect("fake root");
+        write(&dir, "src/foo.rs", "mod a;\nmod b;\n");
+        write(&dir, "src/foo/a.rs", &child("src/foo.rs", "fn dup() {}\n"));
+        write(&dir, "src/foo/b.rs", &child("src/foo.rs", "fn dup() {}\n"));
+        let _ = item_inner_at(dir.path(), "src/foo.rs", "dup");
+    }
+
+    #[test]
+    #[should_panic(expected = "item lookup invalid: not_found:")]
+    fn item_body_zero_matches_is_typed() {
+        let dir = tempfile::tempdir().expect("fake root");
+        write(&dir, "src/foo.rs", "fn kept() {}\n");
+        let _ = item_body_at(dir.path(), "src/foo.rs", "missing_item_xyz");
+    }
+
+    #[test]
+    #[should_panic(expected = "item lookup invalid: ambiguous:")]
+    fn item_body_two_matches_is_typed() {
+        let dir = tempfile::tempdir().expect("fake root");
+        write(&dir, "src/foo.rs", "mod a;\nmod b;\n");
+        write(&dir, "src/foo/a.rs", &child("src/foo.rs", "fn dup() {}\n"));
+        write(&dir, "src/foo/b.rs", &child("src/foo.rs", "fn dup() {}\n"));
+        let _ = item_body_at(dir.path(), "src/foo.rs", "dup");
+    }
+
+    #[test]
+    fn item_index_follows_declaration_order() {
+        let dir = tempfile::tempdir().expect("fake root");
+        write(&dir, "src/foo.rs", "mod b_part;\nmod a_part;\nfn root() {}\n");
+        write(
+            &dir,
+            "src/foo/b_part.rs",
+            &child("src/foo.rs", "fn bee() {}\n"),
+        );
+        write(&dir, "src/foo/a_part.rs", &child("src/foo.rs", "fn aye() {}\n"));
+        assert_eq!(item_index_at(dir.path(), "src/foo.rs", "root"), 0);
+        assert_eq!(item_index_at(dir.path(), "src/foo.rs", "bee"), 1);
+        assert_eq!(item_index_at(dir.path(), "src/foo.rs", "aye"), 2);
+    }
+
+    #[test]
+    #[should_panic(expected = "item lookup invalid: ambiguous:")]
+    fn item_index_ambiguous_is_typed() {
+        let dir = tempfile::tempdir().expect("fake root");
+        write(&dir, "src/foo.rs", "mod a;\nmod b;\n");
+        write(&dir, "src/foo/a.rs", &child("src/foo.rs", "fn dup() {}\n"));
+        write(&dir, "src/foo/b.rs", &child("src/foo.rs", "fn dup() {}\n"));
+        let _ = item_index_at(dir.path(), "src/foo.rs", "dup");
+    }
+
+    #[test]
+    fn items_in_lists_every_item_in_declaration_order() {
+        let dir = tempfile::tempdir().expect("fake root");
+        write(
+            &dir,
+            "src/foo.rs",
+            "mod b_part;\nmod a_part;\nfn root() {}\n",
+        );
+        write(
+            &dir,
+            "src/foo/b_part.rs",
+            &child("src/foo.rs", "fn bee() {\n    1\n}\n"),
+        );
+        write(&dir, "src/foo/a_part.rs", &child("src/foo.rs", "fn aye() {}\n"));
+        let items = items_in_at(dir.path(), "src/foo.rs");
+        let names: Vec<&str> = items.iter().map(|item| item.name.as_str()).collect();
+        assert_eq!(names, vec!["root", "bee", "aye"]);
+        assert_eq!(items[0].kind, "fn");
+        assert_eq!(items[0].file, "src/foo.rs");
+        assert_eq!(items[0].line, 3);
+        assert_eq!(items[1].file, "src/foo/b_part.rs");
+        assert_eq!(items[1].body, "\n    1\n");
+    }
+
+    #[test]
+    fn items_in_method_carries_its_type() {
+        let dir = tempfile::tempdir().expect("fake root");
+        write(
+            &dir,
+            "src/foo.rs",
+            "struct Foo;\n\nimpl Foo {\n    fn kept(&self) {}\n}\n",
+        );
+        let items = items_in_at(dir.path(), "src/foo.rs");
+        let names: Vec<&str> = items.iter().map(|item| item.name.as_str()).collect();
+        assert_eq!(names, vec!["Foo", "Foo", "kept"]);
+        assert_eq!(items[2].kind, "fn");
+        assert_eq!(items[2].ty.as_deref(), Some("Foo"));
+        assert_eq!(items[0].ty, None);
+    }
+
+    #[test]
+    fn production_items_in_excludes_test_subtree() {
+        let dir = tempfile::tempdir().expect("fake root");
+        write(
+            &dir,
+            "src/foo.rs",
+            "mod part;\nfn root() {}\n#[cfg(test)]\n#[path = \"foo/tests.rs\"]\nmod tests;\n",
+        );
+        write(
+            &dir,
+            "src/foo/part.rs",
+            &child("src/foo.rs", "fn kept() {}\n"),
+        );
+        write(
+            &dir,
+            "src/foo/tests.rs",
+            &child(
+                "src/foo.rs",
+                "mod helper;\n#[test]\nfn gated() {}\n",
+            ),
+        );
+        write(
+            &dir,
+            "src/foo/tests/helper.rs",
+            &child("src/foo/tests.rs", "fn deep() {}\n"),
+        );
+        let items = production_items_in_at(dir.path(), "src/foo.rs");
+        let names: Vec<&str> = items.iter().map(|item| item.name.as_str()).collect();
+        assert_eq!(names, vec!["root", "kept"]);
+    }
+
+    #[test]
+    fn production_items_in_keeps_inline_test_items() {
+        // Inline `#[test]` fns live in production text (only file-backed
+        // test modules are stripped), so per-item iteration sees them
+        // exactly like the text search it replaces.
+        let dir = tempfile::tempdir().expect("fake root");
+        write(
+            &dir,
+            "src/foo.rs",
+            "fn root() {}\n\n#[test]\nfn inline_probe() {}\n",
+        );
+        let items = production_items_in_at(dir.path(), "src/foo.rs");
+        let names: Vec<&str> = items.iter().map(|item| item.name.as_str()).collect();
+        assert_eq!(names, vec!["root", "inline_probe"]);
     }
 
     #[test]

@@ -303,6 +303,51 @@ impl Chunk {
     }
 }
 
+/// One parser-located item: free items, impl blocks and impl methods.
+/// File-backed `mod x;` declarations are structural (no matchable
+/// content) and never enumerated; inline modules are (their span
+/// covers their contents). `ty` is set for impl blocks (the type)
+/// and methods (their type). `body` is the item's inner text (block
+/// statements, fields, members, or initializer); `line` is the
+/// physical 1-based line of the item's start in `file`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Item {
+    pub(crate) name: String,
+    pub(crate) kind: String,
+    pub(crate) ty: Option<String>,
+    pub(crate) file: String,
+    pub(crate) line: usize,
+    pub(crate) body: String,
+}
+
+/// Inner text of one item: block statements for functions, fields
+/// for structs, members for impls, the value for consts/statics.
+/// Like `item_body` but without attributes, signature or outer
+/// delimiters: the search domain for positional guards. Zero or
+/// several matches panic with a typed item-lookup error.
+pub(crate) fn item_inner(_path: &str, _item: &str) -> &'static str {
+    unimplemented!("split_sources: item_inner is not implemented yet")
+}
+
+/// Declaration-order index of one item among `items_in(path)`.
+/// Unique-or-typed-error like `item_inner`.
+pub(crate) fn item_index(_path: &str, _item: &str) -> usize {
+    unimplemented!("split_sources: item_index is not implemented yet")
+}
+
+/// Every matchable item of `path` in declaration order (root first,
+/// depth-first through the header chain).
+pub(crate) fn items_in(_path: &str) -> Vec<Item> {
+    unimplemented!("split_sources: items_in is not implemented yet")
+}
+
+/// Every matchable item of the production view of `path`: test-gated
+/// children and their descendants contribute nothing; each kept file
+/// contributes the items of its production-stripped text.
+pub(crate) fn production_items_in(_path: &str) -> Vec<Item> {
+    unimplemented!("split_sources: production_items_in is not implemented yet")
+}
+
 /// Join chunk texts with the same rule as `read` (a newline between
 /// chunks that neither end nor start with one), preserving chunk
 /// order.
@@ -738,6 +783,43 @@ mod testkit {
             .to_string()
     }
 
+    pub(super) fn item_inner_at(
+        _root: &std::path::Path,
+        _path: &str,
+        _item: &str,
+    ) -> String {
+        unimplemented!("split_sources: item_inner_at is not implemented yet")
+    }
+
+    pub(super) fn item_index_at(
+        _root: &std::path::Path,
+        _path: &str,
+        _item: &str,
+    ) -> usize {
+        unimplemented!("split_sources: item_index_at is not implemented yet")
+    }
+
+    pub(super) fn items_in_at(
+        _root: &std::path::Path,
+        _path: &str,
+    ) -> Vec<super::Item> {
+        unimplemented!("split_sources: items_in_at is not implemented yet")
+    }
+
+    pub(super) fn production_items_in_at(
+        _root: &std::path::Path,
+        _path: &str,
+    ) -> Vec<super::Item> {
+        unimplemented!("split_sources: production_items_in_at is not implemented yet")
+    }
+
+    pub(super) fn production_ordered_at(root: &std::path::Path, path: &str) -> String {
+        super::join_chunk_texts(
+            &super::production_chunks_at(root, path)
+                .unwrap_or_else(|error| panic!("split_sources: child graph invalid: {error}")),
+        )
+    }
+
     pub(super) fn write(dir: &tempfile::TempDir, rel: &str, text: &str) {
         let path = dir.path().join(rel);
         if let Some(parent) = path.parent() {
@@ -1111,5 +1193,125 @@ mod tests {
             vec!["src/foo.rs", "src/foo/part.rs"]
         );
         assert!(!join_chunk_texts(&chunks).contains("fn t()"));
+    }
+
+    /// A test-gated child with a production-looking grandchild: the
+    /// grandchild's own declaration is not `#[cfg(test)]`, so only an
+    /// ancestor walk excludes it.
+    fn grandchild_fixture(dir: &tempfile::TempDir) {
+        write(
+            dir,
+            "src/foo.rs",
+            "mod part;\nfn root() {}\n#[cfg(test)]\n#[path = \"foo/tests.rs\"]\nmod tests;\n",
+        );
+        write(
+            dir,
+            "src/foo/part.rs",
+            &child("src/foo.rs", "fn part() {}\n"),
+        );
+        write(
+            dir,
+            "src/foo/tests.rs",
+            &child("src/foo.rs", "mod helper;\n#[test]\nfn t() {}\n"),
+        );
+        write(
+            dir,
+            "src/foo/tests/helper.rs",
+            &child("src/foo/tests.rs", "fn deep() {}\n"),
+        );
+    }
+
+    #[test]
+    fn production_chunks_at_excludes_test_grandchild() {
+        let dir = tempfile::tempdir().expect("fake root");
+        grandchild_fixture(&dir);
+        let chunks = production_chunks_at(dir.path(), "src/foo.rs").expect("valid graph");
+        assert_eq!(
+            chunks.iter().map(|c| c.file.as_str()).collect::<Vec<_>>(),
+            vec!["src/foo.rs", "src/foo/part.rs"]
+        );
+        let joined = join_chunk_texts(&chunks);
+        assert!(!joined.contains("fn t()"), "{joined:?}");
+        assert!(!joined.contains("fn deep()"), "{joined:?}");
+    }
+
+    #[test]
+    fn production_ordered_at_excludes_test_grandchild() {
+        let dir = tempfile::tempdir().expect("fake root");
+        grandchild_fixture(&dir);
+        let ordered = production_ordered_at(dir.path(), "src/foo.rs");
+        assert!(!ordered.contains("fn t()"), "{ordered:?}");
+        assert!(!ordered.contains("fn deep()"), "{ordered:?}");
+        assert!(ordered.contains("fn part()"), "{ordered:?}");
+    }
+
+    #[test]
+    #[should_panic(expected = "child graph invalid: undeclared_child:")]
+    fn production_at_undeclared_child_is_typed() {
+        let dir = tempfile::tempdir().expect("fake root");
+        write(&dir, "src/foo.rs", "fn root() {}\n");
+        write(
+            &dir,
+            "src/foo/orphan.rs",
+            &child("src/foo.rs", "fn orphan() {}\n"),
+        );
+        let _ = production_at(dir.path(), "src/foo.rs");
+    }
+
+    #[test]
+    #[should_panic(expected = "child graph invalid: unresolvable_path:")]
+    fn production_at_unresolvable_path_is_typed() {
+        let dir = tempfile::tempdir().expect("fake root");
+        write(
+            &dir,
+            "src/foo.rs",
+            "#[path = \"foo/nowhere.rs\"]\nmod lost;\nfn root() {}\n",
+        );
+        let _ = production_at(dir.path(), "src/foo.rs");
+    }
+
+    #[test]
+    #[should_panic(expected = "child graph invalid: undeclared_child:")]
+    fn read_at_validates_the_child_graph() {
+        let dir = tempfile::tempdir().expect("fake root");
+        write(&dir, "src/foo.rs", "fn root() {}\n");
+        write(
+            &dir,
+            "src/foo/orphan.rs",
+            &child("src/foo.rs", "fn orphan() {}\n"),
+        );
+        let _ = read_at(dir.path(), "src/foo.rs");
+    }
+
+    #[test]
+    #[should_panic(expected = "child graph invalid: undeclared_child:")]
+    fn item_body_at_validates_the_child_graph() {
+        let dir = tempfile::tempdir().expect("fake root");
+        write(&dir, "src/foo.rs", "fn root() {}\n");
+        write(
+            &dir,
+            "src/foo/orphan.rs",
+            &child("src/foo.rs", "fn orphan() {}\n"),
+        );
+        let _ = item_body_at(dir.path(), "src/foo.rs", "root");
+    }
+
+    #[test]
+    fn explicit_root_mirrors_agree_with_cached_wrappers() {
+        // The test-only explicit-root mirrors share the reader core
+        // with the cached public wrappers: same root, same text.
+        let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+        assert_eq!(
+            read_at(&root, "src/doctor.rs"),
+            read("src/doctor.rs").to_string()
+        );
+        assert_eq!(
+            production_at(&root, "src/doctor.rs"),
+            production("src/doctor.rs").to_string()
+        );
+        assert_eq!(
+            item_body_at(&root, "src/doctor.rs", "capability_tier"),
+            item_body("src/doctor.rs", "capability_tier").to_string()
+        );
     }
 }

@@ -563,6 +563,31 @@ class SplitsourcesTests(unittest.TestCase):
             splitsources.production("src/foo.rs")
         self.assertEqual(ctx.exception.kind, "missing_child")
 
+    def test_production_with_an_undeclared_header_child_is_a_typed_error(self):
+        root = self._make_root()
+        self._write(root, "src/foo.rs", "fn root() {}\n")
+        self._write(
+            root, "src/foo/orphan.rs", self._child("src/foo.rs", "fn orphan() {}\n")
+        )
+        splitsources._reset_for_tests()
+        with self.assertRaises(splitsources.ChildGraphError) as ctx:
+            splitsources.production("src/foo.rs")
+        self.assertEqual(ctx.exception.kind, "undeclared_child")
+        self.assertIn("src/foo/orphan.rs", ctx.exception.detail)
+
+    def test_production_with_an_unresolvable_path_is_a_typed_error(self):
+        root = self._make_root()
+        self._write(
+            root,
+            "src/foo.rs",
+            '#[path = "foo/nowhere.rs"]\nmod lost;\nfn root() {}\n',
+        )
+        splitsources._reset_for_tests()
+        with self.assertRaises(splitsources.ChildGraphError) as ctx:
+            splitsources.production("src/foo.rs")
+        self.assertEqual(ctx.exception.kind, "unresolvable_path")
+        self.assertIn("nowhere", ctx.exception.detail)
+
     def test_validate_child_graph_lists_files_or_typed_errors(self):
         root = self._make_root()
         self._write(root, "src/foo.rs", "mod part;\nfn root() {}\n")

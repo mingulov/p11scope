@@ -64,33 +64,47 @@ mod spans;
 #[path = "../../crates/devtools/cutscan/src/mods.rs"]
 mod cutscan_mods;
 
+pub(crate) use cutscan_mods::{AllowRow, Allowlist};
+
 /// Cross-check the walked file set for the crate rooted at `crate_rel`
 /// against rustc dep-info text EXACTLY. `is_active` decides `#[cfg]`
 /// flags for pruning (the caller states the dep-info unit's cfg
 /// universe); `out_dirs` are the unit's supplied OUT_DIR candidates
-/// for `concat!(env!("OUT_DIR"), ...)` targets. Returns the mapped
-/// file count; any unexplained entry (either side, any extension) is
-/// a typed refusal naming the file.
+/// for `concat!(env!("OUT_DIR"), ...)` targets (typed provenance;
+/// empty when the walk records no such suffix); `allow` authorizes
+/// data-only mappings by site. Returns the mapped file count; any
+/// unexplained entry (either side, any extension) is a typed refusal
+/// naming the file.
 pub fn depcheck(
     source_root: &Path,
     crate_rel: &str,
     depinfo_text: &str,
     is_active: &dyn Fn(&str) -> bool,
     out_dirs: &[PathBuf],
+    allow: &cutscan_mods::Allowlist,
 ) -> Result<usize, String> {
-    cutscan_mods::depcheck(source_root, crate_rel, depinfo_text, is_active, out_dirs)
+    cutscan_mods::depcheck(
+        source_root,
+        crate_rel,
+        depinfo_text,
+        is_active,
+        out_dirs,
+        allow,
+    )
 }
 
 /// Prove every include-adjacent invocation in the walked closure
-/// (pruned by `is_active`, like depcheck) is a modeled form (see
+/// (pruned by `is_active`, like depcheck) is a modeled form or an
+/// allowlisted R1/R2/R3 site (see
 /// `cutscan_mods::check_include_shapes`).
 pub fn check_include_shapes(
     source_root: &Path,
     crate_rel: &str,
     is_active: &dyn Fn(&str) -> bool,
+    allow: &cutscan_mods::Allowlist,
 ) -> Result<(), String> {
     let closure = cutscan_mods::closure_files_lenient(source_root, crate_rel, is_active)?;
-    cutscan_mods::check_include_shapes(source_root, &closure, crate_rel)
+    cutscan_mods::check_include_shapes(&closure, crate_rel, allow)
 }
 
 /// Marker for an inline or file-backed `mod tests` (plain name). Kept as a

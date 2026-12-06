@@ -23,6 +23,7 @@ import importlib.util
 import io
 import json
 import os
+import re
 import shlex
 import shutil
 import subprocess
@@ -6247,6 +6248,64 @@ class UpgradeSweepControlTests(unittest.TestCase):
         self.assertIn("absent needle", message)
         self.assertIn("ambiguous needle", message)
         self.assertIn("dangling killer", message)
+
+
+class UpgradeWorkflowVersionPinTests(unittest.TestCase):
+    """The upgrade-cells workflow new side tracks the Cargo release version.
+
+    Gate 5/6 build the new side from this tree, so every new-side
+    artifact name and the installed-version assertion must name the
+    version package-release.py derives from the two Cargo manifests.
+    The v0.7.1 old side is the intentional upgrade baseline and stays.
+    """
+
+    @staticmethod
+    def tree_version():
+        versions = []
+        for name in ("Cargo.toml", "crates/discover/Cargo.toml"):
+            text = (ROOT / name).read_text(encoding="utf-8")
+            package = text.split("[package]", 1)[1].split("\n[", 1)[0]
+            found = re.search(
+                r'^version\s*=\s*"([0-9]+\.[0-9]+\.[0-9]+)"\s*$',
+                package, re.M)
+            assert found, f"invalid release version in {name}"
+            versions.append(found[1])
+        assert versions[0] == versions[1], \
+            "observer and helper versions differ"
+        return versions[0]
+
+    def test_new_side_artifacts_match_cargo_version(self):
+        version = self.tree_version()
+        workflow = (ROOT / ".github/workflows/upgrade-cells.yml").read_text(
+            encoding="utf-8")
+        expected = [
+            f"p11scope_{version}_amd64.deb",
+            f"p11scope-{version}-1.x86_64.rpm",
+            f"p11scope-{version}-x86_64-linux-musl.tar.gz",
+            f"p11scope-discover-{version}-x86_64-linux-gnu.tar.gz",
+            f"grep -F '{version}'",
+        ]
+        for needle in expected:
+            with self.subTest(needle=needle):
+                self.assertIn(needle, workflow)
+
+    def test_old_side_baseline_stays_v071(self):
+        workflow = (ROOT / ".github/workflows/upgrade-cells.yml").read_text(
+            encoding="utf-8")
+        self.assertIn("gh release download v0.7.1", workflow)
+        for needle in ("p11scope_0.7.1_amd64.deb",
+                       "p11scope-0.7.1-1.x86_64.rpm",
+                       "p11scope-0.7.1-x86_64-linux-musl.tar.gz",
+                       "grep -F '0.7.1'"):
+            with self.subTest(needle=needle):
+                self.assertIn(needle, workflow)
+
+    def test_no_stale_new_side_minor_version(self):
+        version = self.tree_version()
+        workflow = (ROOT / ".github/workflows/upgrade-cells.yml").read_text(
+            encoding="utf-8")
+        seen = set(re.findall(r"0\.7\.\d+", workflow))
+        self.assertEqual(seen, {"0.7.1", version})
 
 
 if __name__ == "__main__":

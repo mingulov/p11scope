@@ -765,6 +765,141 @@ class SwapSetEndToEndTests(unittest.TestCase):
         self.assertEqual(code, 0, out + err)
         self.assertEqual(out, "")
 
+    def test_ordered_read_satisfies_its_row(self):
+        base = 'fn a() { let x = read("src/a.rs"); }\n'
+        head = 'fn a() { let x = split_sources::read_ordered("src/a.rs"); }\n'
+        rows = [["tests/o.rs", "1", "rs_literal", "src/a.rs", "swap", "r"]]
+        root = self._make_repo({"tests/o.rs": base}, {"tests/o.rs": head}, rows)
+        code, out = self._check(root)
+        self.assertEqual(code, 0, out)
+
+    def test_ordered_production_satisfies_its_pair(self):
+        base = (
+            'fn a() { let x = read("src/a.rs"); }\n'
+            'fn b() { let cut = x.split_once("#[cfg(test)]\\nmod tests"); }\n'
+        )
+        head = 'fn a() { let x = split_sources::production_ordered("src/a.rs"); }\n'
+        rows = [
+            ["tests/o.rs", "1", "rs_literal", "src/a.rs", "swap", "r"],
+            ["tests/o.rs", "2", "mod_tests_cut", "", "swap", "r"],
+        ]
+        root = self._make_repo({"tests/o.rs": base}, {"tests/o.rs": head}, rows)
+        code, out = self._check(root)
+        self.assertEqual(code, 0, out)
+
+    def test_chunks_read_satisfies_its_row(self):
+        base = 'fn a() { let x = read("src/a.rs"); }\n'
+        head = 'fn a() { let x = split_sources::read_chunks("src/a.rs"); }\n'
+        rows = [["tests/o.rs", "1", "rs_literal", "src/a.rs", "swap", "r"]]
+        root = self._make_repo({"tests/o.rs": base}, {"tests/o.rs": head}, rows)
+        code, out = self._check(root)
+        self.assertEqual(code, 0, out)
+
+    def test_chunks_production_claims_its_read_row_without_mods(self):
+        base = 'fn a() { let x = read("src/a.rs"); }\n'
+        head = 'fn a() { let x = split_sources::production_chunks("src/a.rs"); }\n'
+        rows = [["tests/o.rs", "1", "rs_literal", "src/a.rs", "swap", "r"]]
+        root = self._make_repo({"tests/o.rs": base}, {"tests/o.rs": head}, rows)
+        code, out = self._check(root)
+        self.assertEqual(code, 0, out)
+
+    def test_ordered_removed_is_red(self):
+        # Killing fixture: the ordered call is gone while its swap row
+        # stands, so the reader is unswapped again.
+        base = 'fn a() { let x = read("src/a.rs"); }\n'
+        head = 'fn a() { let x = 1; }\n'
+        rows = [["tests/o.rs", "1", "rs_literal", "src/a.rs", "swap", "r"]]
+        root = self._make_repo({"tests/o.rs": base}, {"tests/o.rs": head}, rows)
+        code, out = self._check(root)
+        self.assertNotEqual(code, 0)
+        self.assertIn("unswapped reader", out)
+
+    def test_at_calls_are_invisible(self):
+        # Explicit-root fixture calls are ignored: green comes from
+        # the ordered call, and the fixture call neither claims nor
+        # violates.
+        base = 'fn a() { let x = read("src/a.rs"); }\n'
+        head = (
+            'fn a() { let x = split_sources::read_ordered("src/a.rs"); }\n'
+            'fn t() { let c = split_sources::read_chunks_at(dir, "src/fx.rs"); }\n'
+        )
+        rows = [["tests/o.rs", "1", "rs_literal", "src/a.rs", "swap", "r"]]
+        root = self._make_repo({"tests/o.rs": base}, {"tests/o.rs": head}, rows)
+        code, out = self._check(root)
+        self.assertEqual(code, 0, out)
+
+    def test_at_call_alone_satisfies_nothing(self):
+        base = 'fn a() { let x = read("src/a.rs"); }\n'
+        head = 'fn t() { let c = split_sources::read_chunks_at(dir, "src/a.rs"); }\n'
+        rows = [["tests/o.rs", "1", "rs_literal", "src/a.rs", "swap", "r"]]
+        root = self._make_repo({"tests/o.rs": base}, {"tests/o.rs": head}, rows)
+        code, out = self._check(root)
+        self.assertNotEqual(code, 0)
+        self.assertIn("unswapped reader", out)
+
+    def test_structural_item_inner_covers_its_row(self):
+        base = 'fn a() { let x = read("src/a.rs"); }\n'
+        head = 'fn a() { let x = split_sources::item_inner("src/a.rs", "fn target"); }\n'
+        rows = [["tests/o.rs", "1", "rs_literal", "src/a.rs", "swap", "r"]]
+        root = self._make_repo({"tests/o.rs": base}, {"tests/o.rs": head}, rows)
+        code, out = self._check(root)
+        self.assertEqual(code, 0, out)
+
+    def test_structural_items_cover_their_rows(self):
+        base = 'fn a() { let x = read("src/a.rs"); }\n'
+        head = (
+            'fn a() { let x = split_sources::items_in("src/a.rs"); }\n'
+            'fn b() { let y = split_sources::item_index("src/a.rs", "fn target"); }\n'
+        )
+        rows = [["tests/o.rs", "1", "rs_literal", "src/a.rs", "swap", "r"]]
+        root = self._make_repo({"tests/o.rs": base}, {"tests/o.rs": head}, rows)
+        code, out = self._check(root)
+        self.assertEqual(code, 0, out)
+
+    def test_structural_production_items_cover_their_rows(self):
+        base = 'fn a() { let x = read("src/a.rs"); }\n'
+        head = 'fn a() { let x = split_sources::production_items_in("src/a.rs"); }\n'
+        rows = [["tests/o.rs", "1", "rs_literal", "src/a.rs", "swap", "r"]]
+        root = self._make_repo({"tests/o.rs": base}, {"tests/o.rs": head}, rows)
+        code, out = self._check(root)
+        self.assertEqual(code, 0, out)
+
+    def test_structural_out_of_scope_is_red(self):
+        base = 'fn a() { let x = read("src/a.rs"); }\n'
+        head = (
+            'fn a() { let x = split_sources::read_ordered("src/a.rs"); }\n'
+            'fn b() { let y = split_sources::item_inner("src/elsewhere.rs", "fn t"); }\n'
+        )
+        rows = [["tests/o.rs", "1", "rs_literal", "src/a.rs", "swap", "r"]]
+        root = self._make_repo({"tests/o.rs": base}, {"tests/o.rs": head}, rows)
+        code, out = self._check(root)
+        self.assertNotEqual(code, 0)
+        self.assertIn("matches no swap row", out)
+
+    def test_pending_shell_wrapper_use_undercount_matches_check(self):
+        # Pending/check parity: one wrapper use for two same-target
+        # rows is short in both modes (pending must not count the
+        # bound call and its use as two satisfactions).
+        base = "#!/bin/sh\ngrep -q 'alpha' src/a.rs || exit 1\ngrep -q 'beta' src/a.rs || exit 1\n"
+        head = (
+            "#!/bin/sh\n"
+            "_src() {\n"
+            "    python3 -c 'import sys; sys.path.insert(0, \"scripts/lib\"); "
+            "import splitsources; "
+            "sys.stdout.write(splitsources.read(\"src/a.rs\"))'\n"
+            "}\n"
+            "_src | grep -q 'alpha' || exit 1\n"
+        )
+        rows = [
+            ["scripts/job.sh", "2", "rs_literal", "src/a.rs", "swap", "r"],
+            ["scripts/job.sh", "3", "rs_literal", "src/a.rs", "swap", "r"],
+        ]
+        root = self._make_repo({"scripts/job.sh": base}, {"scripts/job.sh": head}, rows)
+        code, out = self._check(root)
+        self.assertNotEqual(code, 0)
+        code, out, err = self._pending(root, "src/a.rs")
+        self.assertNotEqual(out, "")
+
 
 class LanguageProbeTests(unittest.TestCase):
     def test_classify_by_content_not_extension(self):

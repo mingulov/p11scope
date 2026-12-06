@@ -6274,31 +6274,51 @@ class UpgradeWorkflowVersionPinTests(unittest.TestCase):
             "observer and helper versions differ"
         return versions[0]
 
+    # Each functional new-side site as its exact complete workflow line,
+    # with the Cargo version interpolated. One entry per site so no two
+    # sites can mask each other with a shared substring.
+    NEW_SIDE_LINES = (
+        ("gate5 deb --new",
+         '            --new "$RUNNER_TEMP/new-pkgs/p11scope_{v}_amd64.deb" \\'),
+        ("gate5 rpm --new",
+         '                --new /new-pkgs/p11scope-{v}-1.x86_64.rpm \\'),
+        ("report-compat musl tarball",
+         '          tar xzf "$RUNNER_TEMP/new-pkgs/p11scope-{v}-x86_64-linux-musl.tar.gz" \\'),
+        ("report-compat discover tarball",
+         '          tar xzf "$RUNNER_TEMP/new-pkgs/p11scope-discover-{v}-x86_64-linux-gnu.tar.gz" \\'),
+        ("shadow deb install",
+         '          sudo apt-get install -y "$RUNNER_TEMP/new-pkgs/p11scope_{v}_amd64.deb"'),
+        ("installed version grep",
+         "          /usr/bin/p11scope --version | grep -F '{v}'"),
+    )
+
+    # Old-side baseline needles with exact occurrence counts: removing or
+    # duplicating any baseline use fails, not just deleting every trace.
+    OLD_SIDE_COUNTS = (
+        ("gh release download v0.7.1", 4),
+        ("p11scope_0.7.1_amd64.deb", 2),
+        ("p11scope-0.7.1-1.x86_64.rpm", 2),
+        ("p11scope-0.7.1-x86_64-linux-musl.tar.gz", 4),
+        ("grep -F '0.7.1'", 1),
+    )
+
     def test_new_side_artifacts_match_cargo_version(self):
         version = self.tree_version()
-        workflow = (ROOT / ".github/workflows/upgrade-cells.yml").read_text(
-            encoding="utf-8")
-        expected = [
-            f"p11scope_{version}_amd64.deb",
-            f"p11scope-{version}-1.x86_64.rpm",
-            f"p11scope-{version}-x86_64-linux-musl.tar.gz",
-            f"p11scope-discover-{version}-x86_64-linux-gnu.tar.gz",
-            f"grep -F '{version}'",
-        ]
-        for needle in expected:
-            with self.subTest(needle=needle):
-                self.assertIn(needle, workflow)
+        lines = (ROOT / ".github/workflows/upgrade-cells.yml").read_text(
+            encoding="utf-8").splitlines()
+        for site, template in self.NEW_SIDE_LINES:
+            with self.subTest(site=site):
+                expected = template.format(v=version)
+                self.assertEqual(
+                    lines.count(expected), 1,
+                    f"exact new-side line missing or duplicated: {expected!r}")
 
     def test_old_side_baseline_stays_v071(self):
         workflow = (ROOT / ".github/workflows/upgrade-cells.yml").read_text(
             encoding="utf-8")
-        self.assertIn("gh release download v0.7.1", workflow)
-        for needle in ("p11scope_0.7.1_amd64.deb",
-                       "p11scope-0.7.1-1.x86_64.rpm",
-                       "p11scope-0.7.1-x86_64-linux-musl.tar.gz",
-                       "grep -F '0.7.1'"):
+        for needle, count in self.OLD_SIDE_COUNTS:
             with self.subTest(needle=needle):
-                self.assertIn(needle, workflow)
+                self.assertEqual(workflow.count(needle), count)
 
     def test_no_stale_new_side_minor_version(self):
         version = self.tree_version()

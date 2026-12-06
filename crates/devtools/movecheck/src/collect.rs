@@ -656,6 +656,7 @@ pub fn collect_file(rel: &str, text: &str) -> Result<CollectedFile, MoveError> {
         collected: &mut collected,
         file: rel.to_owned(),
         chain: Vec::new(),
+        headers: Vec::new(),
     };
     collector.inner_attrs(&file.attrs);
     collector.items(&file.items)?;
@@ -667,6 +668,13 @@ struct Collector<'a> {
     file: String,
     /// Enclosing containers, outer first.
     chain: Vec<EnvelopeFrame>,
+    /// Enclosing impl/trait/extern header streams, outer first. A
+    /// non-empty header has no NormItem of its own, so every member
+    /// scans the headers plus its own tokens as one stream: header
+    /// paths, generics, where-clauses and attributes are part of the
+    /// member's full token stream. (Inline mod headers need no entry:
+    /// the mod item itself always exists and carries them.)
+    headers: Vec<proc_macro2::TokenStream>,
 }
 
 impl Collector<'_> {
@@ -686,10 +694,20 @@ impl Collector<'_> {
         tokens: &proc_macro2::TokenStream,
     ) {
         let is_test = attrs.iter().any(|attr| attr.path().is_ident("test"));
-        let pin = pin_of(tokens, &self.file);
+        // One scan input per item: enclosing header streams plus the
+        // item's own tokens. Norms stay leaf-only (matching semantics
+        // unchanged); only the fail-closed scans see the full stream.
+        // `super_uses` stays leaf-only unlike the scans: header paths
+        // refuse before any helper proof is consulted.
+        let mut scan_tokens = proc_macro2::TokenStream::new();
+        for header in &self.headers {
+            scan_tokens.extend(header.clone());
+        }
+        scan_tokens.extend(tokens.clone());
+        let pin = pin_of(&scan_tokens, &self.file);
         let super_uses = super_uses_of(tokens);
-        let has_super_path = crate::scan::item_has_super_path(tokens);
-        let has_encoded_path = crate::scan::item_has_encoded_path(tokens);
+        let has_super_path = crate::scan::item_has_super_path(&scan_tokens);
+        let has_encoded_path = crate::scan::item_has_encoded_path(&scan_tokens);
         self.collected.items.push(NormItem {
             kind,
             name,
@@ -1097,6 +1115,7 @@ impl Collector<'_> {
             canon: header,
             vis: VisDetail::Private,
         });
+        self.headers.push(header_stream);
         for associated in &item.items {
             match associated {
                 syn::ImplItem::Fn(method) => {
@@ -1171,6 +1190,7 @@ impl Collector<'_> {
             }
         }
         self.chain.pop();
+        self.headers.pop();
         Ok(())
     }
 
@@ -1205,6 +1225,7 @@ impl Collector<'_> {
             canon: header,
             vis: vis_detail(&item.vis),
         });
+        self.headers.push(header_stream);
         for member in &item.items {
             match member {
                 syn::TraitItem::Fn(method) => {
@@ -1290,6 +1311,7 @@ impl Collector<'_> {
             }
         }
         self.chain.pop();
+        self.headers.pop();
         Ok(())
     }
 
@@ -1324,6 +1346,7 @@ impl Collector<'_> {
             canon: header,
             vis: VisDetail::Private,
         });
+        self.headers.push(header_stream);
         for foreign in &item.items {
             match foreign {
                 syn::ForeignItem::Fn(foreign) => {
@@ -1397,6 +1420,7 @@ impl Collector<'_> {
             }
         }
         self.chain.pop();
+        self.headers.pop();
         Ok(())
     }
 }
@@ -2155,6 +2179,42 @@ mod tests {
     }
 
     #[test]
+    fn member_scans_include_header_stream() {
+        // A method's scan input is its enclosing header plus its own
+        // tokens: header paths, encoded strings and doctests all land
+        // on the member.
+        let collected = collect_file(
+            "a.rs",
+            "impl super::Row {\n    fn f() -> u32 {\n        1\n    }\n}\n",
+        )
+        .unwrap();
+        assert_eq!(collected.items.len(), 1);
+        assert!(collected.items[0].has_super_path);
+        assert!(!collected.items[0].has_encoded_path);
+        let collected = collect_file(
+            "a.rs",
+            "#[serde(with = \"super::as_str\")]\nimpl Row {\n    fn f() -> u32 {\n        1\n    }\n}\n",
+        )
+        .unwrap();
+        assert!(collected.items[0].has_encoded_path);
+        let collected = collect_file(
+            "a.rs",
+            "/// ```\n/// let x = 1;\n/// ```\nimpl Row {\n    fn f() -> u32 {\n        1\n    }\n}\n",
+        )
+        .unwrap();
+        assert!(collected.items[0].pin.is_some());
+        // A plain header contributes nothing.
+        let collected = collect_file(
+            "a.rs",
+            "impl Row {\n    fn f() -> u32 {\n        1\n    }\n}\n",
+        )
+        .unwrap();
+        assert!(!collected.items[0].has_super_path);
+        assert!(!collected.items[0].has_encoded_path);
+        assert!(collected.items[0].pin.is_none());
+    }
+
+    #[test]
     fn doc_desugar_reaches_macro_streams() {
         // The tokenizer desugars every doc comment into `#[doc]`
         // tokens, even inside macro token streams — so the token
@@ -2535,6 +2595,7 @@ mod tests {
             collected: &mut collected,
             file: "a.rs".to_owned(),
             chain: Vec::new(),
+            headers: Vec::new(),
         };
         let error = collector
             .items(&[syn::Item::Verbatim(tokens.clone())])

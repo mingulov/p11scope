@@ -1744,7 +1744,7 @@ mod tests {
         let got = String::from_utf8(output.stdout).expect("probe output is UTF-8");
         assert_eq!(
             got,
-            "src/user.rs:5:R:LIMIT:use-scope-unmodeled\nsrc/user2.rs:5:U:LIMIT\n",
+            "src/user2.rs:5:U:LIMIT\nsrc/user.rs:5:R:LIMIT:use-scope-unmodeled\n",
             "fixture dir: {}",
             dir.display()
         );

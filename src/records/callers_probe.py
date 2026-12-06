@@ -1520,7 +1520,8 @@ def resolve_bare_at(graph, lib_crate, dep_edges, path, pos, ident, markers, unsc
     opaque macro idents): same-module declarations shadow
     everything (lexical: blocks nest, siblings do not); explicit
     imports shadow globs (each resolved exactly); globs resolve
-    through their target module's declarations. File-level
+    through their target module's declarations unless the base
+    crosses inline modules (refused). File-level
     over-approximation across cfg-alternatives (any-marker
     wins): sound for recall, with each row reviewed for
     precision. Shared-file disagreement refuses. Non-top-level
@@ -1584,6 +1585,9 @@ def resolve_bare_at(graph, lib_crate, dep_edges, path, pos, ident, markers, unsc
                 if located is None:
                     continue
                 target, target_crate, target_segs = located
+                if inline_traversed(graph, target_crate, target_segs):
+                    unscoped_hits.add((path, ident))
+                    continue
                 decls = graph.decl_candidates(
                     target, ident, target_crate, target_segs
                 )

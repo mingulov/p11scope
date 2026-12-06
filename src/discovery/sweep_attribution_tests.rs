@@ -3765,13 +3765,10 @@ fn d4_kernel_attribution_for_pid(
         index.map_files_keys().contains(&key),
         "Btrfs collision must require actual per-range proof"
     );
-    let owner = ReservationOwner::for_examined(
-        SegmentPolicy::try_snapshot(0, 0).expect("actual FD census"),
-        0,
-    );
+    let owner = ReservationOwner::for_examined(SegmentPolicy::from_headroom(10, 0, 0), 0);
     let mut custody = ExaminedCustody::new(owner, BTreeMap::new());
     custody
-        .reconcile(SegmentPolicy::try_snapshot(1, 1).expect("actual confirmation FD census"))
+        .reconcile(SegmentPolicy::from_headroom(6, 1, 1))
         .expect("shared physical reservation owner");
     let pass = AnchorPass::prepare(pins, [(key, object)], custody);
     assert!(pass.fallback.is_empty(), "{:?}", pass.fallback);
@@ -4377,13 +4374,10 @@ fn privileged_d4_btrfs_deleted_mapping_backend_parity() {
     let probe_dir = tempfile::tempdir().unwrap();
     let mut session = IdentitySession::probe_and_load(&btf, probe_dir.path())
         .expect("actual strict-loaded kernel session; no refused/fallback positive");
-    let owner = ReservationOwner::for_examined(
-        SegmentPolicy::try_snapshot(0, 0).expect("actual FD census"),
-        0,
-    );
+    let owner = ReservationOwner::for_examined(SegmentPolicy::from_headroom(10, 0, 0), 0);
     let mut custody = ExaminedCustody::new(owner, BTreeMap::new());
     custody
-        .reconcile(SegmentPolicy::try_snapshot(1, 1).expect("actual confirmation FD census"))
+        .reconcile(SegmentPolicy::from_headroom(6, 1, 1))
         .expect("shared physical reservation owner");
     let pass = AnchorPass::prepare(&pins, [(key, object)], custody);
     assert!(pass.fallback.is_empty(), "{:?}", pass.fallback);

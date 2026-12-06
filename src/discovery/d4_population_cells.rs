@@ -219,10 +219,7 @@ fn privileged_d4_kernel_positive_population_excludes_anchors() {
             &pins,
         );
         assert!(refused.is_empty(), "{refused:?}");
-        let owner = ReservationOwner::for_examined(
-            SegmentPolicy::try_snapshot(0, 0).expect("actual FD census"),
-            1,
-        );
+        let owner = ReservationOwner::for_examined(SegmentPolicy::from_headroom(10, 0, 0), 1);
         let mut custody = ExaminedCustody::new(owner, BTreeMap::new());
         let unrelated_path = parent.join("libunrelated.so");
         std::fs::write(&unrelated_path, vec![0x3cu8; 8192]).unwrap();
@@ -251,7 +248,7 @@ fn privileged_d4_kernel_positive_population_excludes_anchors() {
             "unrelated examined anchor offers"
         );
         custody
-            .reconcile(SegmentPolicy::try_snapshot(1, 1).expect("actual confirmation FD census"))
+            .reconcile(SegmentPolicy::from_headroom(6, 1, 1))
             .expect("shared physical reservation owner");
         let pass =
             AnchorPass::prepare_excluding(&pins, [(watched_key, watched_id)], custody, &exclusions);
@@ -368,13 +365,10 @@ fn privileged_d4_kernel_positive_population_excludes_anchors() {
             &pins,
         );
         assert!(refused.is_empty(), "{refused:?}");
-        let owner = ReservationOwner::for_examined(
-            SegmentPolicy::try_snapshot(0, 0).expect("actual FD census"),
-            0,
-        );
+        let owner = ReservationOwner::for_examined(SegmentPolicy::from_headroom(10, 0, 0), 0);
         let mut custody = ExaminedCustody::new(owner, BTreeMap::new());
         custody
-            .reconcile(SegmentPolicy::try_snapshot(1, 1).expect("actual confirmation FD census"))
+            .reconcile(SegmentPolicy::from_headroom(6, 1, 1))
             .expect("shared physical reservation owner");
         let pass =
             AnchorPass::prepare_excluding(&pins, [(plain_key, plain_id)], custody, &exclusions);

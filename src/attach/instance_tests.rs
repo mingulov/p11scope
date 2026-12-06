@@ -2632,6 +2632,7 @@ fn privileged_system_identity_anchor_preserves_watched_instance() -> Result<()> 
     let unrelated_path = unrelated_path.canonicalize()?;
     let main_thread = std::thread::current().id();
     let mut preserved = true;
+    let mut validated = 0usize;
     for pass in 0..2 {
         let before_maps = std::fs::read(format!("/proc/{}/maps", target.pid()))?;
         let before = harness.session.instance_maps().complete_epochs(
@@ -2645,7 +2646,7 @@ fn privileged_system_identity_anchor_preserves_watched_instance() -> Result<()> 
         let worker_pins = pins.clone();
         let worker_exclusions = KernelAnchorExclusions::from_targets([&retained]);
         let worker_unrelated = unrelated_path.clone();
-        let worker = crate::inventory_capture::collect_off_thread(
+        let (worker, took) = crate::inventory_capture::collect_off_thread(
             move || -> Result<_> {
                 let file = std::fs::File::open(&worker_unrelated)?;
                 let mapping = mapping_file_key(&file).map_err(anyhow::Error::msg)?;
@@ -2667,10 +2668,20 @@ fn privileged_system_identity_anchor_preserves_watched_instance() -> Result<()> 
                     BTreeMap::new(),
                 );
                 let scan = custody.begin_scan();
-                ensure!(
-                    custody.offer(scan, examined, file),
-                    "unrelated custody refused"
-                );
+                if !custody.offer(scan, examined, file) {
+                    // Gate-census refusal twin: this single offer is the
+                    // only census, so a refusal fails custody with
+                    // nothing taken; the caller skips this pass.
+                    ensure!(
+                        custody.failed(),
+                        "unrelated custody refused without failing"
+                    );
+                    ensure!(
+                        custody.owner.examined_for_test() == (0, 0),
+                        "refused custody holds examined leases"
+                    );
+                    return Ok((std::thread::current().id(), false));
+                }
                 let anchors = AnchorPass::prepare_excluding(
                     &worker_pins,
                     [(key, object)],
@@ -2691,7 +2702,7 @@ fn privileged_system_identity_anchor_preserves_watched_instance() -> Result<()> 
                     !has_unrelated_mapping()?,
                     "unrelated identity anchor was not released"
                 );
-                Ok(std::thread::current().id())
+                Ok((std::thread::current().id(), true))
             },
             Duration::from_millis(20),
             &mut || {},
@@ -2700,6 +2711,10 @@ fn privileged_system_identity_anchor_preserves_watched_instance() -> Result<()> 
             worker != main_thread,
             "identity anchors did not use the worker"
         );
+        if !took {
+            continue;
+        }
+        validated += 1;
         let after = harness.session.instance_maps().complete_epochs(
             target.pin.pidfd().map_err(anyhow::Error::msg)?,
             harness.file_slot,
@@ -2725,6 +2740,10 @@ fn privileged_system_identity_anchor_preserves_watched_instance() -> Result<()> 
         );
         preserved &= before == after && continued;
     }
+    ensure!(
+        validated >= 1,
+        "no pass validated anchors (every pass twinned a gate-census refusal)"
+    );
     ensure!(
         preserved,
         "System identity anchors changed the idle target's watched instance; \

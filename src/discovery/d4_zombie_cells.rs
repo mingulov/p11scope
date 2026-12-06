@@ -1005,7 +1005,7 @@ fn member_confirm_leaves_shared_census_quiescent() {
     let group = ZombieLeaderGroup::spawn();
     wait_leader_zombie(group.tgid);
     assert_lone_survivor(&group);
-    let policy = SegmentPolicy::try_snapshot(1, 1).expect("actual FD census");
+    let policy = SegmentPolicy::from_headroom(6, 1, 1);
     let owner = ReservationOwner::new(policy);
     let resources = owner.batch();
     let mut io = OsConfirmIo::default();
@@ -1226,13 +1226,10 @@ fn d4_zombie_kernel_attribution_for_pid(
         index.map_files_keys().contains(&key),
         "Btrfs collision must require actual per-range proof"
     );
-    let owner = ReservationOwner::for_examined(
-        SegmentPolicy::try_snapshot(0, 0).expect("actual FD census"),
-        0,
-    );
+    let owner = ReservationOwner::for_examined(SegmentPolicy::from_headroom(10, 0, 0), 0);
     let mut custody = ExaminedCustody::new(owner, BTreeMap::new());
     custody
-        .reconcile(SegmentPolicy::try_snapshot(1, 1).expect("actual confirmation FD census"))
+        .reconcile(SegmentPolicy::from_headroom(6, 1, 1))
         .expect("shared physical reservation owner");
     let pass = AnchorPass::prepare(pins, [(key, object)], custody);
     assert!(pass.fallback.is_empty(), "{:?}", pass.fallback);

@@ -159,14 +159,16 @@ struct PathHit {
 }
 
 /// Every load of a parsed file: literal `#[path]` values on declarations
-/// (any nesting or block position), literal `path =` values inside
-/// `cfg_attr` (any cfg may be active), and `#[… path = "…"]` shapes inside
-/// macro token streams (a macro expanding to a loader is opaque, so the
-/// shape over-marks rather than missing it).
+/// outside inline modules, plus literal `path =` values inside `cfg_attr`
+/// (any cfg may be active). A loader inside an inline module owns a
+/// subdirectory the lookup does not model, and a loader shape inside
+/// macro tokens may expand anywhere: both refuse rather than resolve
+/// against the wrong directory.
 fn mod_path_hits(parsed: &syn::File, file: &str, rev: &str) -> Result<Vec<PathHit>, MoveError> {
     let mut collector = PathCollector {
         hits: Vec::new(),
         error: None,
+        inline_depth: 0,
     };
     collector.visit_file(parsed);
     match collector.error {
@@ -182,6 +184,11 @@ fn mod_path_hits(parsed: &syn::File, file: &str, rev: &str) -> Result<Vec<PathHi
 struct PathCollector {
     hits: Vec<PathHit>,
     error: Option<(usize, String)>,
+    /// Enclosing inline modules. Blocks are transparent to module paths,
+    /// so only inline modules count: a loader at depth 0 resolves against
+    /// the declaring file's directory, while a loader deeper in owns a
+    /// subdirectory the lookup does not model and refuses.
+    inline_depth: usize,
 }
 
 impl<'ast> Visit<'ast> for PathCollector {
@@ -192,6 +199,14 @@ impl<'ast> Visit<'ast> for PathCollector {
         if node.content.is_none() {
             match mod_decl_paths(node) {
                 Ok(values) => {
+                    if !values.is_empty() && self.inline_depth > 0 {
+                        self.error = Some((
+                            node.mod_token.span.start().line,
+                            "`#[path]` loader inside an inline module; target directory unprovable"
+                                .to_owned(),
+                        ));
+                        return;
+                    }
                     for value in values {
                         self.hits.push(PathHit { value });
                     }
@@ -201,16 +216,26 @@ impl<'ast> Visit<'ast> for PathCollector {
                     return;
                 }
             }
+            return;
         }
+        self.inline_depth += 1;
         syn::visit::visit_item_mod(self, node);
+        self.inline_depth -= 1;
     }
 
     fn visit_macro(&mut self, node: &'ast syn::Macro) {
         if self.error.is_some() {
             return;
         }
-        for value in macro_attr_path_values(&node.tokens) {
-            self.hits.push(PathHit { value });
+        // A loader shape inside macro tokens may expand at any module
+        // position, so its directory is unprovable: refuse rather than
+        // resolve it against the wrong one.
+        if !macro_attr_path_values(&node.tokens).is_empty() {
+            self.error = Some((
+                node.bang_token.span.start().line,
+                "loader shape inside macro tokens; expansion position unprovable".to_owned(),
+            ));
+            return;
         }
         syn::visit::visit_macro(self, node);
     }
@@ -534,8 +559,10 @@ mod tests {
 
     #[test]
     fn mod_path_hits_visit_every_position() {
+        // Top-level and block positions resolve against the file's
+        // directory (blocks are transparent to module paths).
         let parsed: syn::File = syn::parse_file(
-            "#[path = \"top.rs\"]\nmod top;\nmod outer {\n    #[path = \"nested.rs\"]\n    mod nested;\n}\nfn f() {\n    #[path = \"blocked.rs\"]\n    mod blocked;\n}\n",
+            "#[path = \"top.rs\"]\nmod top;\nfn f() {\n    #[path = \"blocked.rs\"]\n    mod blocked;\n}\n",
         )
         .unwrap();
         let mut values: Vec<String> = mod_path_hits(&parsed, "lib.rs", "HEAD")
@@ -544,13 +571,49 @@ mod tests {
             .map(|hit| hit.value)
             .collect();
         values.sort();
-        assert_eq!(values, vec!["blocked.rs", "nested.rs", "top.rs"]);
+        assert_eq!(values, vec!["blocked.rs", "top.rs"]);
         // A broken declaration refuses with its line.
         let parsed: syn::File =
             syn::parse_file("#[path = \"a\"] #[path = \"b\"]\nmod m;\n").unwrap();
         let error = mod_path_hits(&parsed, "lib.rs", "HEAD").unwrap_err();
         assert!(error.to_string().contains("two #[path]"), "{error}");
         assert!(error.to_string().contains("HEAD:lib.rs:2"), "{error}");
+    }
+
+    #[test]
+    fn mod_path_hits_refuse_inline_and_macro_loaders() {
+        // A loader inside an inline module owns a subdirectory the lookup
+        // does not model.
+        let parsed: syn::File =
+            syn::parse_file("mod outer {\n    #[path = \"nested.rs\"]\n    mod nested;\n}\n")
+                .unwrap();
+        let error = mod_path_hits(&parsed, "lib.rs", "HEAD").unwrap_err();
+        assert!(
+            error.to_string().contains("inside an inline module"),
+            "{error}"
+        );
+        // So does a `cfg_attr` loader there.
+        let parsed: syn::File = syn::parse_file(
+            "mod outer {\n    #[cfg_attr(unix, path = \"nested.rs\")]\n    mod nested;\n}\n",
+        )
+        .unwrap();
+        let error = mod_path_hits(&parsed, "lib.rs", "HEAD").unwrap_err();
+        assert!(
+            error.to_string().contains("inside an inline module"),
+            "{error}"
+        );
+        // A loader shape inside macro tokens may expand anywhere.
+        let parsed: syn::File =
+            syn::parse_file("macro_rules! loader {\n    () => { #[path = \"m.rs\"] mod m; };\n}\n")
+                .unwrap();
+        let error = mod_path_hits(&parsed, "lib.rs", "HEAD").unwrap_err();
+        assert!(
+            error.to_string().contains("expansion position unprovable"),
+            "{error}"
+        );
+        // A bare declaration inside an inline module loads nothing.
+        let parsed: syn::File = syn::parse_file("mod outer {\n    mod plain;\n}\n").unwrap();
+        assert!(mod_path_hits(&parsed, "lib.rs", "HEAD").unwrap().is_empty());
     }
 
     #[test]

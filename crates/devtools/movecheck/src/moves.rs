@@ -21,7 +21,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::MoveError;
 use crate::collect::{
-    ItemKind, MacroEvent, ModDecl, NormItem, VisDetail, chain_key, collect_file, show_chain,
+    Container, ItemKind, ModDecl, NormItem, VisDetail, chain_key, collect_file, show_chain,
 };
 
 /// Schema id of the JSON report.
@@ -290,10 +290,9 @@ fn verify_inner(
             .unwrap_or("");
         state.validate_new_file(file, text, base);
     }
-    // Textual macro scope cannot be proven across a move: refuse before
-    // any matching trusts the multisets.
-    state.check_macro_defs(&base_files, &head_files)?;
-    check_macro_order(&base_files, &head_files)?;
+    // Textual macro scope cannot be proven by multiset comparison: refuse
+    // before any matching trusts the multisets.
+    check_macro_defs(&base_files, &head_files)?;
     // Declarations in head roots: recipe, tests-out, or a violation.
     state.validate_decls(&base_files, &head_files)?;
     // Every child must be named by its root.
@@ -321,7 +320,6 @@ struct Collected {
     items: Vec<NormItem>,
     comments: Vec<crate::collect::Comment>,
     mod_decls: Vec<ModDecl>,
-    macro_events: Vec<MacroEvent>,
 }
 
 impl Collected {
@@ -332,7 +330,6 @@ impl Collected {
             items: collected.items,
             comments: collected.comments,
             mod_decls: collected.mod_decls,
-            macro_events: collected.macro_events,
         })
     }
 }
@@ -369,6 +366,8 @@ struct State<'o> {
     facade_child: HashSet<String>,
     /// (root, child) facade re-exports (at most one each).
     facade_root: HashSet<(String, String)>,
+    /// (root, child) pairs with any glob-shaped line, allowed or not.
+    facade_seen: HashSet<(String, String)>,
     /// Roots holding a `use super::{…}` helper (at most one each).
     helper_super: HashSet<String>,
     /// (root, child, name) named helpers (at most one each).
@@ -416,6 +415,7 @@ impl<'o> State<'o> {
             new_files: HashSet::new(),
             facade_child: HashSet::new(),
             facade_root: HashSet::new(),
+            facade_seen: HashSet::new(),
             helper_super: HashSet::new(),
             helper_named: HashSet::new(),
             recipe_pairs: HashSet::new(),
@@ -511,35 +511,6 @@ impl<'o> State<'o> {
                 problem.clone(),
             );
         }
-    }
-
-    /// Refuse when a split root (a file with tied children) or a tied child
-    /// defines `macro_rules!` on either side: an invocation moving across a
-    /// definition point can rebind to a shadowing definition while its
-    /// tokens stay identical.
-    fn check_macro_defs(
-        &self,
-        base_files: &[Collected],
-        head_files: &[Collected],
-    ) -> Result<(), MoveError> {
-        for file in base_files.iter().chain(head_files) {
-            let is_root = self.children.values().any(|root| root == &file.rel);
-            let is_child = self.children.contains_key(&file.rel);
-            if !is_root && !is_child {
-                continue;
-            }
-            if let Some(item) = file.items.iter().find(|item| item.is_macro_def) {
-                return Err(MoveError::Unsupported {
-                    file: file.rel.clone(),
-                    line: item.line,
-                    kind: format!(
-                        "macro textual scope: macro_rules! {} in a split root or child",
-                        item.name
-                    ),
-                });
-            }
-        }
-        Ok(())
     }
 
     /// Validate every declaration of every head root: recipe declarations,
@@ -1014,20 +985,19 @@ impl<'o> State<'o> {
     /// Stage 3: classify every unmatched base item into its typed
     /// violation, pairing with an unmatched head twin of the same kind
     /// and name when one exists.
-    fn classify(&mut self) {
+    fn classify(&mut self) -> Result<(), MoveError> {
         // `super::name` segments used by items that moved out of each
-        // root: the need-proof behind a root helper import. Only stage 1
-        // and 2 matches count (`match_kind` is `Recipe` or `TestsOut`);
-        // twins paired below for violations prove nothing.
+        // root: the need-proof behind a root helper import. Only recipe
+        // matches count: R8 applies when an item descends one module
+        // level, while a tests-out extraction preserves the module path,
+        // so its `super::` uses prove nothing. Twins paired below for
+        // violations prove nothing either.
         let mut moved_super: HashMap<String, HashSet<String>> = HashMap::new();
         for (base_index, item) in self.base_items.iter().enumerate() {
             let Some(head_index) = self.base_twin[base_index] else {
                 continue;
             };
-            if matches!(
-                self.match_kind[head_index],
-                MatchKind::Recipe | MatchKind::TestsOut
-            ) {
+            if matches!(self.match_kind[head_index], MatchKind::Recipe) {
                 moved_super
                     .entry(item.file.clone())
                     .or_default()
@@ -1069,9 +1039,11 @@ impl<'o> State<'o> {
             self.head_twin[head_index] = Some(base_index);
             self.classify_pair(&base_item, &head_item);
         }
-        self.classify_head_leftovers(&moved_super);
-        self.check_child_uses(&moved_super);
+        self.classify_head_leftovers(&moved_super)?;
+        self.check_child_uses(&moved_super)?;
+        self.check_facades_present();
         self.check_pub_in_paths();
+        Ok(())
     }
 
     /// Classify one same-kind-and-name pair.
@@ -1163,7 +1135,10 @@ impl<'o> State<'o> {
 
     /// Classify unmatched head items: allowed `use` forms, new impl
     /// headers, or `Added` / `ModChanged`.
-    fn classify_head_leftovers(&mut self, moved_super: &HashMap<String, HashSet<String>>) {
+    fn classify_head_leftovers(
+        &mut self,
+        moved_super: &HashMap<String, HashSet<String>>,
+    ) -> Result<(), MoveError> {
         let base_headers = base_header_canons(&self.base_items);
         for head_index in 0..self.head_items.len() {
             if self.head_consumed[head_index] || self.head_matched[head_index] {
@@ -1171,7 +1146,7 @@ impl<'o> State<'o> {
             }
             let head_item = self.head_items[head_index].clone();
             match head_item.kind {
-                ItemKind::Use => self.classify_new_use(&head_item, moved_super),
+                ItemKind::Use => self.classify_new_use(&head_item, moved_super)?,
                 ItemKind::Mod => {
                     self.violate(
                         ViolationKind::ModChanged,
@@ -1193,6 +1168,7 @@ impl<'o> State<'o> {
                 }
             }
         }
+        Ok(())
     }
 
     /// Classify one added `use`: facade and helper forms are allowed,
@@ -1201,11 +1177,12 @@ impl<'o> State<'o> {
         &mut self,
         head_item: &NormItem,
         moved_super: &HashMap<String, HashSet<String>>,
-    ) {
+    ) -> Result<(), MoveError> {
         let site = format!("use @ {}:{}", head_item.file, head_item.line);
         let detail = format!("`{}`", head_item.extra);
         let is_child = self.children.contains_key(&head_item.file);
-        match self.classify_use(&head_item.extra, &head_item.file, is_child, moved_super) {
+        let class = self.classify_use(&head_item.extra, &head_item.file, is_child, moved_super)?;
+        match class {
             UseClass::FacadeChild => {
                 self.allow(AllowedKind::Facade, site, detail);
             }
@@ -1238,6 +1215,7 @@ impl<'o> State<'o> {
                 );
             }
         }
+        Ok(())
     }
 
     /// Every `use` in a child must be exactly the facade line, even when
@@ -1247,7 +1225,10 @@ impl<'o> State<'o> {
     /// identically (R6 allows every moved `use`; only new lines must be
     /// the facade). A recipe move changes the module path, so moved
     /// imports there still fail.
-    fn check_child_uses(&mut self, moved_super: &HashMap<String, HashSet<String>>) {
+    fn check_child_uses(
+        &mut self,
+        moved_super: &HashMap<String, HashSet<String>>,
+    ) -> Result<(), MoveError> {
         for head_index in 0..self.head_items.len() {
             if self.head_consumed[head_index] || !self.head_matched[head_index] {
                 continue;
@@ -1259,14 +1240,59 @@ impl<'o> State<'o> {
             if head_item.kind != ItemKind::Use || !self.children.contains_key(&head_item.file) {
                 continue;
             }
-            if !matches!(
-                self.classify_use(&head_item.extra, &head_item.file, true, moved_super),
-                UseClass::FacadeChild
-            ) {
+            let class = self.classify_use(&head_item.extra, &head_item.file, true, moved_super)?;
+            if !matches!(class, UseClass::FacadeChild) {
                 self.violate(
                     ViolationKind::UseChanged,
                     format!("use @ {}:{}", head_item.file, head_item.line),
                     format!("non-facade use `{}` in a child", head_item.extra),
+                );
+            }
+        }
+        Ok(())
+    }
+
+    /// Every recipe child with externally visible content needs a root glob
+    /// or an exact named import for each such entry; otherwise root paths
+    /// narrow silently (E0603 downstream). Tests-out children preserve
+    /// their module path, so omission there is always fine.
+    fn check_facades_present(&mut self) {
+        let mut pairs: Vec<(String, String)> = self
+            .recipe_pairs
+            .iter()
+            .map(|(root, child)| (root.clone(), child.clone()))
+            .collect();
+        pairs.sort();
+        for (root, child) in pairs {
+            let stem = file_stem(&child).to_owned();
+            if self.facade_seen.contains(&(root.clone(), stem.clone())) {
+                continue;
+            }
+            let mut uncovered: Vec<String> = Vec::new();
+            for entry in coverage_entries(&self.head_items, &child) {
+                if !matches!(
+                    entry.vis,
+                    VisDetail::Pub | VisDetail::Crate | VisDetail::InPath(_)
+                ) {
+                    continue;
+                }
+                if !self
+                    .helper_named
+                    .contains(&(root.clone(), stem.clone(), entry.name.clone()))
+                    && !uncovered.contains(&entry.name)
+                {
+                    uncovered.push(entry.name);
+                }
+            }
+            if !uncovered.is_empty() {
+                uncovered.sort();
+                self.violate(
+                    ViolationKind::UseChanged,
+                    child,
+                    format!(
+                        "root facade missing for externally visible items: {}",
+                        uncovered.join(", "),
+                    ),
                 );
             }
         }
@@ -1306,7 +1332,7 @@ impl<'o> State<'o> {
     ) -> Result<MoveReport, MoveError> {
         self.match_exact();
         self.match_visibility()?;
-        self.classify();
+        self.classify()?;
         self.compare_comments(base_files, head_files);
         let inner_dropped = self
             .head_items
@@ -1573,6 +1599,85 @@ fn normalize_in_path(path: &str) -> String {
     path.chars().filter(|cell| !cell.is_whitespace()).collect()
 }
 
+/// The rel of the tied child of `root` with stem `name`, if one exists.
+/// Exact placement makes it unique.
+fn tied_child_rel<'a>(
+    children: &'a HashMap<String, String>,
+    root: &str,
+    name: &str,
+) -> Option<&'a String> {
+    children
+        .iter()
+        .find(|(child, tied)| tied == &root && file_stem(child) == name)
+        .map(|(child, _)| child)
+}
+
+/// True when a facade glob visibility exactly matches the requirement.
+fn facade_vis_matches(actual: &VisDetail, required: &RequiredVis) -> bool {
+    match (actual, required) {
+        (VisDetail::Private, RequiredVis::Private) => true,
+        (VisDetail::Crate, RequiredVis::Crate) => true,
+        (VisDetail::Pub, RequiredVis::Pub) => true,
+        (VisDetail::InPath(path), RequiredVis::InPath(expected)) => {
+            normalize_in_path(path) == *expected
+        }
+        _ => false,
+    }
+}
+
+/// The required visibility spelled for violation details.
+fn required_vis_word(required: &RequiredVis) -> String {
+    match required {
+        RequiredVis::Private => "private".to_owned(),
+        RequiredVis::Crate => "pub(crate)".to_owned(),
+        RequiredVis::Pub => "pub".to_owned(),
+        RequiredVis::InPath(path) => format!("pub(in {path})"),
+    }
+}
+
+/// The narrowing/over-wide direction for airtight pairs, if any.
+fn facade_direction(actual: &VisDetail, required: &RequiredVis) -> &'static str {
+    let level = |detail: &VisDetail| match detail {
+        VisDetail::Private => Some(0),
+        VisDetail::Crate => Some(1),
+        VisDetail::Pub => Some(2),
+        _ => None,
+    };
+    let want = match required {
+        RequiredVis::Private => 0,
+        RequiredVis::Crate => 1,
+        RequiredVis::Pub => 2,
+        RequiredVis::InPath(_) => return "",
+    };
+    match level(actual) {
+        Some(got) if got < want => " (narrows moved items)",
+        Some(got) if got > want => " (over-wide for moved items)",
+        _ => "",
+    }
+}
+
+/// The import visibility an item requires in a named re-export: exact, so
+/// the root path keeps its visibility. `pub(super)` and private items
+/// need only a private import into root scope.
+fn required_import_vis(item_vis: &VisDetail) -> VisDetail {
+    match item_vis {
+        VisDetail::Pub => VisDetail::Pub,
+        VisDetail::Crate => VisDetail::Crate,
+        VisDetail::InPath(path) => VisDetail::InPath(normalize_in_path(path)),
+        VisDetail::Private | VisDetail::Super => VisDetail::Private,
+    }
+}
+
+/// True when two visibilities match with `pub(in …)` normalized.
+fn vis_equal_normalized(first: &VisDetail, second: &VisDetail) -> bool {
+    match (first, second) {
+        (VisDetail::InPath(one), VisDetail::InPath(two)) => {
+            normalize_in_path(one) == normalize_in_path(two)
+        }
+        _ => first == second,
+    }
+}
+
 /// Describe an item-plus-fields visibility transition for reports.
 fn vis_transition_detail(base: &NormItem, head: &NormItem) -> String {
     let mut parts = Vec::new();
@@ -1640,24 +1745,27 @@ impl State<'_> {
     /// `file` is the head file holding it, `is_child` whether that file is
     /// a new split child, and `moved_super` maps each root to the
     /// `super::name` segments used by items that moved out of it. The
-    /// allowlist is scoped to the recipe with exact cardinality: at most
-    /// one facade line per child, one re-export per (root, child), one
+    /// allowlist is scoped to the recipe with exact cardinality and exact
+    /// visibility: at most one facade line per child, one re-export per
+    /// (root, child) at exactly the child's widest visibility, one
     /// `use super::{…}` line per root (every name proven used by a moved
-    /// body), and one import per (root, child, name). Anything else is
-    /// `UseChanged`.
+    /// body), and one import per (root, child, name) at exactly the named
+    /// item's visibility. Anything else is `UseChanged`; a child with no
+    /// unique widest visibility refuses.
     fn classify_use(
         &mut self,
         text: &str,
         file: &str,
         is_child: bool,
         moved_super: &HashMap<String, HashSet<String>>,
-    ) -> UseClass {
+    ) -> Result<UseClass, MoveError> {
+        let ok = |class: UseClass| -> Result<UseClass, MoveError> { Ok(class) };
         let parsed: Result<syn::ItemUse, _> = syn::parse_str(text);
         let Ok(item) = parsed else {
-            return UseClass::Other("unparseable use".to_owned());
+            return ok(UseClass::Other("unparseable use".to_owned()));
         };
         if !item.attrs.is_empty() {
-            return UseClass::Other("attributed use".to_owned());
+            return ok(UseClass::Other("attributed use".to_owned()));
         }
         let is_private = matches!(item.vis, syn::Visibility::Inherited);
         if is_child {
@@ -1671,12 +1779,14 @@ impl State<'_> {
                 _ => false,
             };
             if !facade {
-                return UseClass::Other("not the facade line".to_owned());
+                return ok(UseClass::Other("not the facade line".to_owned()));
             }
             if self.facade_child.insert(file.to_owned()) {
-                return UseClass::FacadeChild;
+                return ok(UseClass::FacadeChild);
             }
-            return UseClass::Other("duplicate facade line in the child".to_owned());
+            return ok(UseClass::Other(
+                "duplicate facade line in the child".to_owned(),
+            ));
         }
         // A root's added uses: facade re-exports and the two helper forms.
         match &item.tree {
@@ -1684,37 +1794,72 @@ impl State<'_> {
                 syn::UseTree::Path(child) => match child.tree.as_ref() {
                     syn::UseTree::Glob(_) => {
                         let name = child.ident.to_string();
-                        if !child_of(&self.children, file, &name) {
-                            return UseClass::Other("re-export of an unknown child".to_owned());
+                        let Some(child_rel) = tied_child_rel(&self.children, file, &name).cloned()
+                        else {
+                            return ok(UseClass::Other("re-export of an unknown child".to_owned()));
+                        };
+                        self.facade_seen.insert((file.to_owned(), name.clone()));
+                        if !self.facade_root.insert((file.to_owned(), name.clone())) {
+                            return ok(UseClass::Other("duplicate facade re-export".to_owned()));
                         }
-                        if self.facade_root.insert((file.to_owned(), name.clone())) {
-                            UseClass::FacadeRoot { child: name }
+                        let entries = coverage_entries(&self.head_items, &child_rel);
+                        let required = required_facade_vis(&child_rel, &entries)?;
+                        let actual = crate::collect::vis_detail(&item.vis);
+                        if facade_vis_matches(&actual, &required) {
+                            ok(UseClass::FacadeRoot { child: name })
                         } else {
-                            UseClass::Other("duplicate facade re-export".to_owned())
+                            ok(UseClass::Other(format!(
+                                "facade visibility {}, required {} for child {name}{}",
+                                vis_word(&actual),
+                                required_vis_word(&required),
+                                facade_direction(&actual, &required),
+                            )))
                         }
                     }
-                    syn::UseTree::Name(named) if is_private => {
+                    syn::UseTree::Name(named) => {
                         let name = child.ident.to_string();
-                        if !child_of(&self.children, file, &name) {
-                            return UseClass::Other("import from an unknown child".to_owned());
-                        }
+                        let Some(child_rel) = tied_child_rel(&self.children, file, &name).cloned()
+                        else {
+                            return ok(UseClass::Other("import from an unknown child".to_owned()));
+                        };
                         let imported = named.ident.to_string();
+                        let matches: Vec<VisDetail> = self
+                            .head_items
+                            .iter()
+                            .filter(|item| item.file == child_rel && item.name == imported)
+                            .map(|item| item.vis.clone())
+                            .collect();
+                        if matches.is_empty() {
+                            return ok(UseClass::Other(format!(
+                                "import of unknown name {imported} in child {name}"
+                            )));
+                        }
+                        let actual = crate::collect::vis_detail(&item.vis);
+                        let exact = matches.iter().all(|item_vis| {
+                            vis_equal_normalized(&actual, &required_import_vis(item_vis))
+                        });
+                        if !exact {
+                            return ok(UseClass::Other(format!(
+                                "helper import visibility {} does not match {imported} in child {name}",
+                                vis_word(&actual),
+                            )));
+                        }
                         if self.helper_named.insert((
                             file.to_owned(),
                             name.clone(),
                             imported.clone(),
                         )) {
-                            UseClass::HelperNamed {
+                            ok(UseClass::HelperNamed {
                                 child: name,
                                 name: imported,
-                            }
+                            })
                         } else {
-                            UseClass::Other("duplicate helper import".to_owned())
+                            ok(UseClass::Other("duplicate helper import".to_owned()))
                         }
                     }
-                    _ => UseClass::Other("unexpected use shape".to_owned()),
+                    _ => ok(UseClass::Other("unexpected use shape".to_owned())),
                 },
-                _ => UseClass::Other("unexpected use shape".to_owned()),
+                _ => ok(UseClass::Other("unexpected use shape".to_owned())),
             },
             syn::UseTree::Path(path) if path.ident == "super" => match path.tree.as_ref() {
                 syn::UseTree::Group(group) if is_private => {
@@ -1723,103 +1868,191 @@ impl State<'_> {
                         match member {
                             syn::UseTree::Name(named) => names.push(named.ident.to_string()),
                             _ => {
-                                return UseClass::Other(
+                                return ok(UseClass::Other(
                                     "non-name member in super group".to_owned(),
-                                );
+                                ));
                             }
                         }
                     }
                     if names.is_empty() {
-                        return UseClass::Other("empty use group".to_owned());
+                        return ok(UseClass::Other("empty use group".to_owned()));
                     }
                     if !self.children.values().any(|root| root == file) {
-                        return UseClass::Other("helper import outside a split root".to_owned());
+                        return ok(UseClass::Other(
+                            "helper import outside a split root".to_owned(),
+                        ));
                     }
                     if let Some(unproven) = names.iter().find(|name| {
                         !moved_super
                             .get(file)
                             .is_some_and(|proven| proven.contains(*name))
                     }) {
-                        return UseClass::Other(format!(
+                        return ok(UseClass::Other(format!(
                             "helper name {unproven} unused by moved bodies"
-                        ));
+                        )));
                     }
                     if self.helper_super.insert(file.to_owned()) {
-                        UseClass::HelperSuper { names }
+                        ok(UseClass::HelperSuper { names })
                     } else {
-                        UseClass::Other("duplicate helper import in the root".to_owned())
+                        ok(UseClass::Other(
+                            "duplicate helper import in the root".to_owned(),
+                        ))
                     }
                 }
-                _ => UseClass::Other("not the helper form".to_owned()),
+                _ => ok(UseClass::Other("not the helper form".to_owned())),
             },
-            _ => UseClass::Other("not a facade or helper use".to_owned()),
+            _ => ok(UseClass::Other("not a facade or helper use".to_owned())),
         }
     }
 }
 
-/// True when `name` is a child of root `file`.
-fn child_of(children: &HashMap<String, String>, file: &str, name: &str) -> bool {
-    children
-        .iter()
-        .any(|(child, root)| root == file && file_stem(child) == name)
+/// The exact R6 facade visibility a child requires: the widest visibility
+/// of its coverable entries.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum RequiredVis {
+    /// Private or `pub(super)` content (or nothing): a private glob, or
+    /// omission when rustc reports the line unused.
+    Private,
+    /// At least one `pub(crate)` entry, nothing wider.
+    Crate,
+    /// At least one `pub` entry.
+    Pub,
+    /// A single `pub(in …)` path (normalized), nothing wider.
+    InPath(String),
 }
 
-/// Refuse a pure macro-order change: in any same-path base/head pair, for
-/// each macro name with a file-local definition on either side, the
-/// definition/invocation event sequence must match when the multiset
-/// matches. A reordered invocation can rebind across a definition point.
-/// Added or removed events still report `Added` / `Missing` / `MacroMoved`;
-/// names without a file-local definition are outside textual scope here.
-fn check_macro_order(base_files: &[Collected], head_files: &[Collected]) -> Result<(), MoveError> {
-    for base in base_files {
-        let Some(head) = head_files.iter().find(|file| file.rel == base.rel) else {
-            continue;
-        };
-        let mut names: HashSet<&str> = HashSet::new();
-        for event in base.macro_events.iter().chain(&head.macro_events) {
-            if event.is_def {
-                names.insert(event.name.as_str());
+/// One facade-coverable entry: a top-level path of a child.
+struct CoverEntry {
+    name: String,
+    vis: VisDetail,
+    line: usize,
+}
+
+/// True when an item is itself a top-level path: a chain-empty free item,
+/// or a member of a top-level `extern` block (top-level paths despite
+/// their frame).
+fn is_coverable_item(item: &NormItem) -> bool {
+    if item.chain.is_empty()
+        && matches!(
+            item.kind,
+            ItemKind::Fn
+                | ItemKind::Struct
+                | ItemKind::Enum
+                | ItemKind::Union
+                | ItemKind::Const
+                | ItemKind::Static
+                | ItemKind::Type
+                | ItemKind::Trait
+                | ItemKind::TraitAlias
+                | ItemKind::Mod
+                | ItemKind::ExternCrate
+        )
+    {
+        return true;
+    }
+    matches!(
+        item.kind,
+        ItemKind::ExternFn | ItemKind::ExternStatic | ItemKind::ExternType
+    ) && item.chain.len() == 1
+        && item
+            .chain
+            .first()
+            .is_some_and(|frame| frame.container == Container::Extern)
+}
+
+/// Coverable entries of a child: coverable items plus top-level trait
+/// headers (read from member chains, since non-empty traits have no item).
+/// Methods, associated and trait members ride their type or trait and need
+/// no coverage.
+fn coverage_entries(head_items: &[NormItem], child: &str) -> Vec<CoverEntry> {
+    let mut entries = Vec::new();
+    let mut traits: Vec<(String, String, VisDetail, usize)> = Vec::new();
+    for item in head_items.iter().filter(|item| item.file == child) {
+        if is_coverable_item(item) {
+            entries.push(CoverEntry {
+                name: item.name.clone(),
+                vis: item.vis.clone(),
+                line: item.line,
+            });
+        } else if let Some(frame) = item.chain.last()
+            && frame.container == Container::Trait
+            && item.chain.len() == 1
+            && !traits
+                .iter()
+                .any(|held| held.0 == frame.name && held.1 == frame.canon)
+        {
+            traits.push((
+                frame.name.clone(),
+                frame.canon.clone(),
+                frame.vis.clone(),
+                item.line,
+            ));
+        }
+    }
+    for (name, _, vis, line) in traits {
+        entries.push(CoverEntry { name, vis, line });
+    }
+    entries
+}
+
+/// The exact required facade visibility for a child's entries, or a
+/// refusal when no unique widest exists (mixed `pub(in …)` paths cannot
+/// share one exact glob).
+fn required_facade_vis(child: &str, entries: &[CoverEntry]) -> Result<RequiredVis, MoveError> {
+    if entries.iter().any(|entry| entry.vis == VisDetail::Pub) {
+        return Ok(RequiredVis::Pub);
+    }
+    if entries.iter().any(|entry| entry.vis == VisDetail::Crate) {
+        return Ok(RequiredVis::Crate);
+    }
+    let mut paths: Vec<String> = Vec::new();
+    for entry in entries {
+        if let VisDetail::InPath(path) = &entry.vis {
+            let normalized = normalize_in_path(path);
+            if !paths.contains(&normalized) {
+                paths.push(normalized);
             }
         }
-        for name in names {
-            let before: Vec<bool> = base
-                .macro_events
-                .iter()
-                .filter(|event| event.name == name)
-                .map(|event| event.is_def)
-                .collect();
-            let after: Vec<bool> = head
-                .macro_events
-                .iter()
-                .filter(|event| event.name == name)
-                .map(|event| event.is_def)
-                .collect();
-            if before.len() == after.len()
-                && before.iter().filter(|flag| **flag).count()
-                    == after.iter().filter(|flag| **flag).count()
-                && before != after
-            {
-                return Err(MoveError::Unsupported {
-                    file: base.rel.clone(),
-                    line: macro_item_line(base, name),
-                    kind: format!("macro textual scope: {name} invocation order changed"),
-                });
-            }
+    }
+    if paths.len() > 1 {
+        let line = entries
+            .iter()
+            .find(|entry| matches!(entry.vis, VisDetail::InPath(_)))
+            .map(|entry| entry.line)
+            .unwrap_or(0);
+        return Err(MoveError::Unsupported {
+            file: child.to_owned(),
+            line,
+            kind: format!(
+                "cannot prove a unique facade visibility for child {child}: mixed pub(in …) items"
+            ),
+        });
+    }
+    if let Some(path) = paths.into_iter().next() {
+        return Ok(RequiredVis::InPath(path));
+    }
+    Ok(RequiredVis::Private)
+}
+
+/// Refuse when any compared file defines `macro_rules!` on either side.
+/// Textual macro scope depends on definition order AND definition identity
+/// at each position, neither of which a multiset comparison proves; an
+/// invocation (or a swapped definition) can rebind while its tokens stay
+/// identical. Expansions are never compared.
+fn check_macro_defs(base_files: &[Collected], head_files: &[Collected]) -> Result<(), MoveError> {
+    for file in base_files.iter().chain(head_files) {
+        if let Some(item) = file.items.iter().find(|item| item.is_macro_def) {
+            return Err(MoveError::Unsupported {
+                file: file.rel.clone(),
+                line: item.line,
+                kind: format!(
+                    "macro textual scope: macro_rules! {} definition (scope unprovable)",
+                    item.name
+                ),
+            });
         }
     }
     Ok(())
-}
-
-/// The line of the first macro definition or invocation of `name` in the
-/// file (0 when the span is unavailable).
-fn macro_item_line(file: &Collected, name: &str) -> usize {
-    file.items
-        .iter()
-        .find(|item| {
-            item.kind == ItemKind::Macro && (item.name == name || item.name == format!("{name}!"))
-        })
-        .map(|item| item.line)
-        .unwrap_or(0)
 }
 
 /// Header canons that exist on the base side: norms of empty-container
@@ -2406,56 +2639,6 @@ mod tests {
         let base = vis_item("src/a.rs", VisDetail::Private, vec![]);
         let head = vis_item("src/a/child.rs", VisDetail::Super, vec![VisDetail::Private]);
         assert_eq!(vis_transition(&base, &head, &empty), VisVerdict::No);
-    }
-
-    /// A minimal macro-bearing item for order-line tests.
-    fn named_item(kind: ItemKind, name: &str, line: usize) -> NormItem {
-        NormItem {
-            kind,
-            name: name.to_owned(),
-            norm: String::new(),
-            bare: String::new(),
-            vis: VisDetail::Private,
-            field_vis: Vec::new(),
-            chain: Vec::new(),
-            file: "a.rs".to_owned(),
-            line,
-            end_line: line,
-            attrs_cfg: Vec::new(),
-            vis_text: String::new(),
-            is_macro_def: false,
-            is_test: false,
-            pin: None,
-            super_uses: Vec::new(),
-            extra: String::new(),
-        }
-    }
-
-    #[test]
-    fn macro_item_line_prefers_first_macro() {
-        let file_of = |items: Vec<NormItem>| Collected {
-            rel: "a.rs".to_owned(),
-            items,
-            comments: Vec::new(),
-            mod_decls: Vec::new(),
-            macro_events: Vec::new(),
-        };
-        // A same-named function never wins over a macro item.
-        let file = file_of(vec![
-            named_item(ItemKind::Fn, "value", 1),
-            named_item(ItemKind::Macro, "value", 5),
-            named_item(ItemKind::Macro, "value!", 9),
-        ]);
-        assert_eq!(macro_item_line(&file, "value"), 5);
-        // A leading invocation (with the `!` name) reports its own line.
-        let file = file_of(vec![
-            named_item(ItemKind::Macro, "value!", 2),
-            named_item(ItemKind::Macro, "value", 6),
-        ]);
-        assert_eq!(macro_item_line(&file, "value"), 2);
-        // No macro item, no line.
-        let file = file_of(vec![named_item(ItemKind::Fn, "other", 1)]);
-        assert_eq!(macro_item_line(&file, "value"), 0);
     }
 
     #[test]

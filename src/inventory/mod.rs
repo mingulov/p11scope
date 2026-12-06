@@ -8128,11 +8128,9 @@ fn scan_seal_peek_sets(
                 .collect()
         });
     }
-    // A completed scan that found no provider is an empty set (every
-    // streak restarts), never a failed mint and never an older scan.
-    if coordinator.scan_mint_scan_is_empty() {
-        return Some(std::collections::BTreeMap::new());
-    }
+    // A completed scan that found no provider mints an empty subset:
+    // an empty set (every streak restarts), never a failed mint and
+    // never an older scan.
     coordinator
         .peek_scan_semantic_subset()
         .subset

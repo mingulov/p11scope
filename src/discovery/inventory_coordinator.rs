@@ -10580,9 +10580,9 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         }
     }
 
-    /// Whether the latest completed scan found no provider module: the
-    /// settle peek then sees an empty provider set, never the stash of
-    /// an older scan.
+    /// Whether the latest completed scan found no provider module (test
+    /// witness: the settle peek then mints an empty subset).
+    #[cfg(test)]
     pub(crate) fn scan_mint_scan_is_empty(&self) -> bool {
         matches!(&self.scan_mint_sources, Some((modules, _)) if modules.is_empty())
     }

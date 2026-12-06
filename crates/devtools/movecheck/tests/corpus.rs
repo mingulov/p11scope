@@ -228,6 +228,17 @@ edit_kinds! {
     TildeDoctestStays,
     DoctestFenceKindChanged,
     RefusalMovedFacadeUse,
+    NestedFieldDoctest,
+    NestedVariantDoctest,
+    NestedUnionDoctest,
+    NestedDocsStay,
+    MacroDocsEdited,
+    InnerAttrsChanged,
+    EncodedSuperSerde,
+    EncodedCrateRaw,
+    EncodedSelfBody,
+    PlainStringMoves,
+    EncodedTestsOut,
     // Refused constructs and errors.
     RefusalInlineInnerAttr,
     RefusalMalformedPath,
@@ -440,6 +451,17 @@ fn edit_kind_name(kind: EditKind) -> &'static str {
         EditKind::TildeDoctestStays => "TildeDoctestStays",
         EditKind::DoctestFenceKindChanged => "DoctestFenceKindChanged",
         EditKind::RefusalMovedFacadeUse => "RefusalMovedFacadeUse",
+        EditKind::NestedFieldDoctest => "NestedFieldDoctest",
+        EditKind::NestedVariantDoctest => "NestedVariantDoctest",
+        EditKind::NestedUnionDoctest => "NestedUnionDoctest",
+        EditKind::NestedDocsStay => "NestedDocsStay",
+        EditKind::MacroDocsEdited => "MacroDocsEdited",
+        EditKind::InnerAttrsChanged => "InnerAttrsChanged",
+        EditKind::EncodedSuperSerde => "EncodedSuperSerde",
+        EditKind::EncodedCrateRaw => "EncodedCrateRaw",
+        EditKind::EncodedSelfBody => "EncodedSelfBody",
+        EditKind::PlainStringMoves => "PlainStringMoves",
+        EditKind::EncodedTestsOut => "EncodedTestsOut",
         EditKind::RefusalInlineInnerAttr => "RefusalInlineInnerAttr",
         EditKind::RefusalMalformedPath => "RefusalMalformedPath",
         EditKind::RefusalEmptyPath => "RefusalEmptyPath",
@@ -6687,6 +6709,444 @@ fn helper() -> u32 {
         allowed: &[],
         must_mention: None,
     },
+    // Round 4: Devin's field-doctest probe — a moved struct whose
+    // public field carries a fenced doctest pins like an item doctest.
+    Case {
+        kind: EditKind::NestedFieldDoctest, name: "nested-field-doctest",
+        base: &[("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+pub struct Row {
+    /// Value.
+    ///
+    /// ```
+    /// let v = 1;
+    /// ```
+    pub value: u32,
+}
+
+pub fn top() -> u32 {
+    2
+}
+"#)],
+        head: &[
+            ("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+mod child;
+
+pub use self::child::*;
+
+pub fn top() -> u32 {
+    2
+}
+"#),
+            ("src/parent/child.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/parent.rs
+pub struct Row {
+    /// Value.
+    ///
+    /// ```
+    /// let v = 1;
+    /// ```
+    pub value: u32,
+}
+"#),
+        ],
+        path_loaded: &[], expect: Expect::Violations(&[ViolationKind::PinnedMoved]),
+        allowed: &[AllowedKind::RecipeModule, AllowedKind::NewFileHeader, AllowedKind::Facade],
+        must_mention: Some("doctest"),
+    },
+    // Round 4: enum-variant doctest, tilde spelling, pins on move.
+    Case {
+        kind: EditKind::NestedVariantDoctest, name: "nested-variant-doctest",
+        base: &[("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+pub enum Kind {
+    /// One.
+    ///
+    /// ~~~
+    /// let k = 1;
+    /// ~~~
+    One,
+    Two,
+}
+
+pub fn top() -> u32 {
+    2
+}
+"#)],
+        head: &[
+            ("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+mod child;
+
+pub use self::child::*;
+
+pub fn top() -> u32 {
+    2
+}
+"#),
+            ("src/parent/child.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/parent.rs
+pub enum Kind {
+    /// One.
+    ///
+    /// ~~~
+    /// let k = 1;
+    /// ~~~
+    One,
+    Two,
+}
+"#),
+        ],
+        path_loaded: &[], expect: Expect::Violations(&[ViolationKind::PinnedMoved]),
+        allowed: &[AllowedKind::RecipeModule, AllowedKind::NewFileHeader, AllowedKind::Facade],
+        must_mention: Some("doctest"),
+    },
+    // Round 4: union-field doctest in explicit `#[doc]` form pins.
+    Case {
+        kind: EditKind::NestedUnionDoctest, name: "nested-union-doctest",
+        base: &[("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+pub union Bits {
+    #[doc = "Word.\n```\nlet w = 1;\n```"]
+    pub word: u32,
+}
+
+pub fn top() -> u32 {
+    2
+}
+"#)],
+        head: &[
+            ("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+mod child;
+
+pub use self::child::*;
+
+pub fn top() -> u32 {
+    2
+}
+"#),
+            ("src/parent/child.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/parent.rs
+pub union Bits {
+    #[doc = "Word.\n```\nlet w = 1;\n```"]
+    pub word: u32,
+}
+"#),
+        ],
+        path_loaded: &[], expect: Expect::Violations(&[ViolationKind::PinnedMoved]),
+        allowed: &[AllowedKind::RecipeModule, AllowedKind::NewFileHeader, AllowedKind::Facade],
+        must_mention: Some("doctest"),
+    },
+    // Round 4 twin: staying nested docs plus an ordinary move.
+    Case {
+        kind: EditKind::NestedDocsStay, name: "nested-docs-stay",
+        base: &[("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+fn helper() -> u32 {
+    1
+}
+
+pub struct Row {
+    /// Value.
+    ///
+    /// ```
+    /// let v = 1;
+    /// ```
+    pub value: u32,
+}
+
+pub fn top() -> u32 {
+    2
+}
+"#)],
+        head: &[
+            ("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+mod child;
+
+pub struct Row {
+    /// Value.
+    ///
+    /// ```
+    /// let v = 1;
+    /// ```
+    pub value: u32,
+}
+
+pub fn top() -> u32 {
+    2
+}
+"#),
+            ("src/parent/child.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/parent.rs
+fn helper() -> u32 {
+    1
+}
+"#),
+        ],
+        path_loaded: &[], expect: Expect::MoveOnly,
+        allowed: &[AllowedKind::RecipeModule, AllowedKind::NewFileHeader],
+        must_mention: None,
+    },
+    // Round 4: doc comments are tokens (the lexer desugars them into
+    // `#[doc]`), so an edited doc line inside a moved macro call is a
+    // visible token change, never a silent green.
+    Case {
+        kind: EditKind::MacroDocsEdited, name: "macro-docs-edited",
+        base: &[("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+foo! {
+    /// hello
+    bar
+}
+
+pub fn top() -> u32 {
+    2
+}
+"#)],
+        head: &[
+            ("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+mod child;
+
+pub fn top() -> u32 {
+    2
+}
+"#),
+            ("src/parent/child.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/parent.rs
+foo! {
+    /// HELLO
+    bar
+}
+"#),
+        ],
+        path_loaded: &[], expect: Expect::Violations(&[ViolationKind::ChangedTokens]),
+        allowed: &[AllowedKind::RecipeModule, AllowedKind::NewFileHeader],
+        must_mention: Some("foo"),
+    },
+    // Round 4: file-level inner attributes (module docs live here)
+    // belong to no item, so any change refuses byte-exact.
+    Case {
+        kind: EditKind::InnerAttrsChanged, name: "inner-attrs-changed",
+        base: &[("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! Module docs.
+fn helper() -> u32 {
+    1
+}
+
+pub fn top() -> u32 {
+    2
+}
+"#)],
+        head: &[
+            ("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! Changed docs.
+mod child;
+
+pub fn top() -> u32 {
+    2
+}
+"#),
+            ("src/parent/child.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/parent.rs
+fn helper() -> u32 {
+    1
+}
+"#),
+        ],
+        path_loaded: &[], expect: Expect::Refusal("inner attributes"),
+        allowed: &[],
+        must_mention: None,
+    },
+    // Round 4: Devin's serde probe — a `super::` path encoded in an
+    // attribute string refuses like a direct path.
+    Case {
+        kind: EditKind::EncodedSuperSerde, name: "encoded-super-serde",
+        base: &[("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+#[serde(with = "super::as_str")]
+struct Row;
+
+pub fn top() -> u32 {
+    2
+}
+"#)],
+        head: &[
+            ("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+mod child;
+
+pub fn top() -> u32 {
+    2
+}
+"#),
+            ("src/parent/child.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/parent.rs
+#[serde(with = "super::as_str")]
+struct Row;
+"#),
+        ],
+        path_loaded: &[], expect: Expect::Refusal("encoded module path"),
+        allowed: &[],
+        must_mention: None,
+    },
+    // Round 4: raw strings encode paths too.
+    Case {
+        kind: EditKind::EncodedCrateRaw, name: "encoded-crate-raw",
+        base: &[("src/parent.rs", r##"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+fn helper() -> &'static str {
+    r#"crate::x"#
+}
+
+pub fn top() -> u32 {
+    2
+}
+"##)],
+        head: &[
+            ("src/parent.rs", r##"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+mod child;
+
+pub fn top() -> u32 {
+    2
+}
+"##),
+            ("src/parent/child.rs", r##"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/parent.rs
+fn helper() -> &'static str {
+    r#"crate::x"#
+}
+"##),
+        ],
+        path_loaded: &[], expect: Expect::Refusal("encoded module path"),
+        allowed: &[],
+        must_mention: None,
+    },
+    // Round 4: `self::` in a body string refuses.
+    Case {
+        kind: EditKind::EncodedSelfBody, name: "encoded-self-body",
+        base: &[("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+fn helper() -> u32 {
+    let _p = "self::x";
+    1
+}
+
+pub fn top() -> u32 {
+    2
+}
+"#)],
+        head: &[
+            ("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+mod child;
+
+pub fn top() -> u32 {
+    2
+}
+"#),
+            ("src/parent/child.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/parent.rs
+fn helper() -> u32 {
+    let _p = "self::x";
+    1
+}
+"#),
+        ],
+        path_loaded: &[], expect: Expect::Refusal("encoded module path"),
+        allowed: &[],
+        must_mention: None,
+    },
+    // Round 4 twin: a moved item with a non-path string stays green.
+    Case {
+        kind: EditKind::PlainStringMoves, name: "plain-string-moves",
+        base: &[("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+fn helper() -> &'static str {
+    "hello"
+}
+
+pub fn top() -> u32 {
+    2
+}
+"#)],
+        head: &[
+            ("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+mod child;
+
+pub fn top() -> u32 {
+    2
+}
+"#),
+            ("src/parent/child.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/parent.rs
+fn helper() -> &'static str {
+    "hello"
+}
+"#),
+        ],
+        path_loaded: &[], expect: Expect::MoveOnly,
+        allowed: &[AllowedKind::RecipeModule, AllowedKind::NewFileHeader],
+        must_mention: None,
+    },
+    // Round 4 twin: tests-out preserves the module path, so encoded
+    // paths there resolve identically and stay exempt.
+    Case {
+        kind: EditKind::EncodedTestsOut, name: "encoded-tests-out",
+        base: &[("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+pub fn top() -> u32 {
+    2
+}
+
+mod tests {
+    #[test]
+    fn it_adds() {
+        let _p = "super::x";
+        assert_eq!(1 + 1, 2);
+    }
+}
+"#)],
+        head: &[
+            ("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+pub fn top() -> u32 {
+    2
+}
+
+mod tests;
+"#),
+            ("src/parent/tests.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/parent.rs
+#[test]
+fn it_adds() {
+    let _p = "super::x";
+    assert_eq!(1 + 1, 2);
+}
+"#),
+        ],
+        path_loaded: &[], expect: Expect::MoveOnly,
+        allowed: &[AllowedKind::TestsOut, AllowedKind::NewFileHeader],
+        must_mention: None,
+    },
 ];
 
 fn case_inputs(case: &Case) -> (Vec<FileContent>, Vec<FileContent>, VerifyOptions) {
@@ -6734,7 +7194,7 @@ fn kind_words<T: std::fmt::Debug>(kinds: &[T]) -> Vec<String> {
 fn corpus_covers_every_edit_kind() {
     // The macro keeps the enum and the list in lockstep; the length pin
     // documents the size and the per-kind loop below requires a case.
-    assert_eq!(ALL_KINDS.len(), 205, "update ALL_KINDS with the enum");
+    assert_eq!(ALL_KINDS.len(), 216, "update ALL_KINDS with the enum");
     let kinds: HashSet<EditKind> = ALL_KINDS.iter().copied().collect();
     assert_eq!(kinds.len(), ALL_KINDS.len(), "duplicate kind in ALL_KINDS");
     let names: HashSet<&str> = ALL_KINDS.iter().map(|kind| edit_kind_name(*kind)).collect();

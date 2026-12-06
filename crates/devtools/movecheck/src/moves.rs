@@ -295,6 +295,9 @@ fn verify_inner(
     // trusts the multisets. The macro scan subsumes item-level detection
     // (it also sees function bodies and macro token streams).
     scan_compared_files(base, head)?;
+    // File-level inner attributes pin byte-exact: they belong to no
+    // item, so no item comparison sees them.
+    check_inner_attrs(&base_files, &head_files)?;
     // Declarations in head roots: recipe, tests-out, or a violation.
     state.validate_decls(&base_files, &head_files)?;
     // A `use super::*;` line already present in a recipe split root
@@ -328,6 +331,7 @@ struct Collected {
     items: Vec<NormItem>,
     comments: Vec<crate::collect::Comment>,
     mod_decls: Vec<ModDecl>,
+    inner_attrs: Vec<(usize, String)>,
 }
 
 impl Collected {
@@ -338,8 +342,48 @@ impl Collected {
             items: collected.items,
             comments: collected.comments,
             mod_decls: collected.mod_decls,
+            inner_attrs: collected.inner_attrs,
         })
     }
+}
+
+/// Refuse when a file present on both sides changed its file-level
+/// inner attributes: module docs and `#![…]` settings belong to no
+/// item, so no item comparison sees them. The lists pin byte-exact
+/// (canonically: literals byte-for-byte, order significant); the
+/// refusal names the first differing attribute's line.
+fn check_inner_attrs(base_files: &[Collected], head_files: &[Collected]) -> Result<(), MoveError> {
+    for base in base_files {
+        let Some(head) = head_files.iter().find(|held| held.rel == base.rel) else {
+            continue;
+        };
+        if base.inner_attrs == head.inner_attrs {
+            continue;
+        }
+        let line = first_inner_diff(&base.inner_attrs, &head.inner_attrs);
+        return Err(MoveError::Unsupported {
+            file: base.rel.clone(),
+            line,
+            kind: "file-level inner attributes changed (module docs and inner attrs are pinned byte-exact)"
+                .to_owned(),
+        });
+    }
+    Ok(())
+}
+
+/// The line of the first differing inner attribute: the base side's
+/// line when the base list covers the position, else the head side's.
+fn first_inner_diff(base: &[(usize, String)], head: &[(usize, String)]) -> usize {
+    let shared = base.len().min(head.len());
+    for index in 0..shared {
+        if base[index].1 != head[index].1 {
+            return base[index].0;
+        }
+    }
+    if base.len() > head.len() {
+        return base.get(shared).map(|(line, _)| *line).unwrap_or(1);
+    }
+    head.get(shared).map(|(line, _)| *line).unwrap_or(1)
 }
 
 /// How a matched pair corresponds.
@@ -990,6 +1034,36 @@ impl<'o> State<'o> {
         Ok(())
     }
 
+    /// Refuse when a recipe-moved item holds a string literal that may
+    /// encode a module path: derives and other macros can interpret
+    /// such strings as paths, which re-resolve after the move. Same
+    /// Recipe-only scope as [`State::check_moved_super`]: tests-out
+    /// moves preserve the module path, so encoded paths there resolve
+    /// identically and stay exempt.
+    fn check_moved_encoded(&self) -> Result<(), MoveError> {
+        for (base_index, base_item) in self.base_items.iter().enumerate() {
+            let Some(head_index) = self.base_twin[base_index] else {
+                continue;
+            };
+            if self.match_kind[head_index] != MatchKind::Recipe {
+                continue;
+            }
+            let head_item = &self.head_items[head_index];
+            if base_item.has_encoded_path || head_item.has_encoded_path {
+                return Err(MoveError::Unsupported {
+                    file: head_item.file.clone(),
+                    line: head_item.line,
+                    kind: format!(
+                        "encoded module path in a string literal of moved {} {} (macro interpretation unprovable)",
+                        head_item.kind.word(),
+                        head_item.name,
+                    ),
+                });
+            }
+        }
+        Ok(())
+    }
+
     /// Refuse when a recipe-moved item holds a parent-denoting `super`:
     /// the path rebases to a different scope and no helper proof is
     /// attempted. Tests-out moves preserve the module path, so their
@@ -1369,6 +1443,7 @@ impl<'o> State<'o> {
         self.match_exact();
         self.match_visibility()?;
         self.check_moved_super()?;
+        self.check_moved_encoded()?;
         self.classify()?;
         self.compare_comments(base_files, head_files);
         let inner_dropped = self
@@ -2667,6 +2742,7 @@ mod tests {
             pin: None,
             super_uses: Vec::new(),
             has_super_path: false,
+            has_encoded_path: false,
             extra: String::new(),
         }
     }

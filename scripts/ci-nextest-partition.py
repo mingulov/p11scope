@@ -469,8 +469,18 @@ def supplement_archive(archive):
         if step.returncode != 0:
             raise NextestPartitionError(f"cannot decompress {archive} with zstd")
         members = [str(path.relative_to(ROOT)) for path in out_dirs]
+        # Nested cargo target trees (build scratch) carry hardlinks and
+        # other entries nextest's reader refuses; tests read only the
+        # plain files beside them. Exclude by the CACHEDIR.TAG marker,
+        # dereference any straggler links into plain content.
+        excludes = []
+        for out in out_dirs:
+            for tag in out.rglob("CACHEDIR.TAG"):
+                nested = tag.parent.relative_to(ROOT)
+                excludes += ["--exclude", f"{nested}/*"]
         step = subprocess.run(
-            ["tar", "-rf", str(plain), "-C", str(ROOT), *members,
+            ["tar", "-rf", str(plain), "-h", "--hard-dereference",
+             *excludes, "-C", str(ROOT), *members,
              "-C", str(tmpdir / "staging"), "target/prepared-sources"],
             stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         if step.returncode != 0:

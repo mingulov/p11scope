@@ -3194,6 +3194,39 @@ pub fn f(x: u32, o: Option<u32>) -> u32 {
         assert_eq!(inner[0].consts.len(), 1);
     }
 
+    const CFGIMPL_SRC: &str = r#"macro_rules! maker {
+    () => {
+        #[cfg(test)]
+        impl Handle {
+        }
+    };
+}
+"#;
+
+    #[test]
+    fn cfg_bearing_impl_macros_flag_both_signals() {
+        // The audit's refusal trigger: a macro definition holding
+        // an `impl` behind `#[cfg(...)]` flags both the item
+        // keyword and the cfg tokens.
+        let seen = mirrored(&["Handle"], &[]);
+        let facts = facts_for_source(CFGIMPL_SRC, &seen);
+        assert!(facts.parsed);
+        let def = facts
+            .macros
+            .iter()
+            .find(|mac| mac.kind == "def")
+            .expect("def fact");
+        assert!(def.item_keywords.contains(&"impl".to_string()));
+        assert!(def.has_cfg_tokens);
+        let idents: Vec<&str> = facts
+            .macro_idents
+            .iter()
+            .filter(|hit| hit.context == "def-body")
+            .map(|hit| hit.ident.as_str())
+            .collect();
+        assert!(idents.contains(&"Handle"), "{idents:?}");
+    }
+
     #[test]
     fn use_facts_record_lexical_owners() {
         // Every `use` carries its lexical owner (inline-module path

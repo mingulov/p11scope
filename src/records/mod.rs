@@ -1108,6 +1108,150 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// An invoked macro definition holding an `impl` behind
+    /// `#[cfg(...)]` refuses: cfg-gating never excuses the audit.
+    #[test]
+    fn probe_scan_refuses_cfg_impl_in_macro_defs() {
+        let dir = std::env::temp_dir().join(format!(
+            "records-probe-fixture-cfgimpldef-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        write_mini_fixture(
+            &dir,
+            &[
+                ("src/lib.rs", "pub mod owner;\npub mod user;\n"),
+                ("src/owner.rs", "pub struct Handle;\n"),
+                (
+                    "src/user.rs",
+                    "macro_rules! maker {\n    () => {\n        #[cfg(test)]\n        impl Handle {\n        }\n    };\n}\nfn f() {\n    maker!();\n}\n",
+                ),
+            ],
+            "[[mirrors]]\nold_file = \"src/owner.rs\"\nitem = \"Handle\"\nlive = true\n",
+            "| site | notes | disposition |\n|---|---|---|\n| `src/owner.rs:1` `Handle` | handle | PORTED (`records::x::H`) |\n",
+        );
+        let output = probe_output(&dir, &["scan"]);
+        assert_eq!(
+            output.status.code(),
+            Some(2),
+            "expected refusal, got {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert!(
+            String::from_utf8_lossy(&output.stderr).contains("probe-macro-impl-candidate"),
+            "missing cfg macro-def refusal"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A compiled macro call holding an `impl` behind `#[cfg(...)]`
+    /// refuses: cfg-gating never excuses the audit.
+    #[test]
+    fn probe_scan_refuses_cfg_impl_in_macro_calls() {
+        let dir = std::env::temp_dir().join(format!(
+            "records-probe-fixture-cfgimplcall-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        write_mini_fixture(
+            &dir,
+            &[
+                ("src/lib.rs", "pub mod owner;\npub mod user;\n"),
+                ("src/owner.rs", "pub struct Handle;\n"),
+                (
+                    "src/user.rs",
+                    "fn f() {\n    maker!(#[cfg(test)] impl Handle {});\n}\n",
+                ),
+            ],
+            "[[mirrors]]\nold_file = \"src/owner.rs\"\nitem = \"Handle\"\nlive = true\n",
+            "| site | notes | disposition |\n|---|---|---|\n| `src/owner.rs:1` `Handle` | handle | PORTED (`records::x::H`) |\n",
+        );
+        let output = probe_output(&dir, &["scan"]);
+        assert_eq!(
+            output.status.code(),
+            Some(2),
+            "expected refusal, got {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert!(
+            String::from_utf8_lossy(&output.stderr).contains("probe-macro-arg-impl"),
+            "missing cfg macro-arg refusal"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A macro call that never compiles (cfg-off) stays silent:
+    /// dead invocations cannot smuggle impls into any build, and
+    /// their mentions row as ordinary cfg-off refusals.
+    #[test]
+    fn probe_scan_skips_cfg_off_macro_calls() {
+        let dir = std::env::temp_dir().join(format!(
+            "records-probe-fixture-cfgimploff-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        write_mini_fixture(
+            &dir,
+            &[
+                ("src/lib.rs", "pub mod owner;\npub mod user;\n"),
+                ("src/owner.rs", "pub struct Handle;\n"),
+                (
+                    "src/user.rs",
+                    "#[cfg(target_os = \"none\")]\nfn f() {\n    maker!(impl Handle {});\n}\n",
+                ),
+            ],
+            "[[mirrors]]\nold_file = \"src/owner.rs\"\nitem = \"Handle\"\nlive = true\n",
+            "| site | notes | disposition |\n|---|---|---|\n| `src/owner.rs:1` `Handle` | handle | PORTED (`records::x::H`) |\n",
+        );
+        let output = probe_output(&dir, &["scan"]);
+        assert!(
+            output.status.success(),
+            "probe scan failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let got = String::from_utf8(output.stdout).expect("probe output is UTF-8");
+        assert_eq!(
+            got,
+            "src/user.rs:3:R:Handle:cfg-off:target_os = \"none\"\n",
+            "fixture dir: {}",
+            dir.display()
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// An `impl` naming nothing mirrored is rename-inert: cfg-bearing
+    /// or not, it never refuses and rows nothing.
+    #[test]
+    fn probe_scan_ignores_nonmirror_cfg_impl_macros() {
+        let dir = std::env::temp_dir().join(format!(
+            "records-probe-fixture-cfgimpltwin-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        write_mini_fixture(
+            &dir,
+            &[
+                ("src/lib.rs", "pub mod owner;\npub mod user;\n"),
+                ("src/owner.rs", "pub struct Handle;\n"),
+                (
+                    "src/user.rs",
+                    "macro_rules! maker {\n    () => {\n        #[cfg(test)]\n        impl Foreign {\n        }\n    };\n}\nfn f() {\n    maker!();\n}\n",
+                ),
+            ],
+            "[[mirrors]]\nold_file = \"src/owner.rs\"\nitem = \"Handle\"\nlive = true\n",
+            "| site | notes | disposition |\n|---|---|---|\n| `src/owner.rs:1` `Handle` | handle | PORTED (`records::x::H`) |\n",
+        );
+        let output = probe_output(&dir, &["scan"]);
+        assert!(
+            output.status.success(),
+            "probe scan failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let got = String::from_utf8(output.stdout).expect("probe output is UTF-8");
+        assert_eq!(got, "", "fixture dir: {}", dir.display());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// A `#[path]` module pointing nowhere refuses loudly.
     #[test]
     fn probe_scan_refuses_missing_path_targets() {

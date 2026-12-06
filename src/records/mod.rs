@@ -1602,8 +1602,9 @@ mod tests {
 
     /// Absolute and bare-first paths through inline modules refuse
     /// instead of resolving or vanishing: the tail crosses an
-    /// unmodeled namespace, and a file-top re-export must never
-    /// answer for an empty inline child.
+    /// unmodeled namespace, a file-top re-export must never answer
+    /// for an empty inline child, and neither may a bound module
+    /// extended through one.
     #[test]
     fn probe_resolve_refuses_inline_module_paths() {
         let dir = std::env::temp_dir().join(format!(
@@ -1616,7 +1617,7 @@ mod tests {
             &[
                 (
                     "src/lib.rs",
-                    "pub mod mid;\npub mod mid2;\npub mod owner;\n",
+                    "pub mod mid;\npub mod mid2;\npub mod owner;\npub mod t;\n",
                 ),
                 ("src/owner.rs", "pub const LIMIT: u32 = 7;\n"),
                 (
@@ -1627,6 +1628,7 @@ mod tests {
                     "src/mid2.rs",
                     "pub use crate::owner::LIMIT;\npub mod b {\n}\n",
                 ),
+                ("src/t.rs", "use crate::mid2;\n"),
             ],
             "[[mirrors]]\nold_file = \"src/owner.rs\"\nitem = \"LIMIT\"\nlive = true\n",
             "| site | notes | disposition |\n|---|---|---|\n| `src/owner.rs:1` `LIMIT` | limit | PORTED (`records::x::L`) |\n",
@@ -1637,7 +1639,8 @@ mod tests {
             r##"[
   {"file": "src/lib.rs", "line": 1, "segments": ["p11scope", "mid", "b", "LIMIT"]},
   {"file": "src/lib.rs", "line": 1, "segments": ["mid2", "b", "LIMIT"]},
-  {"file": "src/lib.rs", "line": 1, "segments": ["crate", "mid2", "b", "LIMIT"]}
+  {"file": "src/lib.rs", "line": 1, "segments": ["crate", "mid2", "b", "LIMIT"]},
+  {"file": "src/t.rs", "line": 1, "segments": ["mid2", "b", "LIMIT"]}
 ]"##,
         )
         .expect("write queries");
@@ -1650,7 +1653,7 @@ mod tests {
         let got = String::from_utf8(output.stdout).expect("probe output is UTF-8");
         assert_eq!(
             got,
-            "src/lib.rs p11scope::mid::b::LIMIT -> REFUSED\nsrc/lib.rs mid2::b::LIMIT -> REFUSED\nsrc/lib.rs crate::mid2::b::LIMIT -> REFUSED\n",
+            "src/lib.rs p11scope::mid::b::LIMIT -> REFUSED\nsrc/lib.rs mid2::b::LIMIT -> REFUSED\nsrc/lib.rs crate::mid2::b::LIMIT -> REFUSED\nsrc/t.rs mid2::b::LIMIT -> REFUSED\n",
             "fixture dir: {}",
             dir.display()
         );

@@ -240,6 +240,16 @@ edit_kinds! {
     PlainStringMoves,
     EncodedTestsOut,
     PlainDocMoves,
+    RefusalImplSuperSelf,
+    RefusalImplSuperTrait,
+    RefusalImplWhereSuper,
+    RefusalImplEncodedAttr,
+    ImplPlainMoves,
+    PinnedImplDoctest,
+    ImplDoctestStays,
+    RefusalTraitSuperBound,
+    EncodedSpacedPath,
+    PlainSpacedString,
     // Refused constructs and errors.
     RefusalInlineInnerAttr,
     RefusalMalformedPath,
@@ -464,6 +474,16 @@ fn edit_kind_name(kind: EditKind) -> &'static str {
         EditKind::PlainStringMoves => "PlainStringMoves",
         EditKind::EncodedTestsOut => "EncodedTestsOut",
         EditKind::PlainDocMoves => "PlainDocMoves",
+        EditKind::RefusalImplSuperSelf => "RefusalImplSuperSelf",
+        EditKind::RefusalImplSuperTrait => "RefusalImplSuperTrait",
+        EditKind::RefusalImplWhereSuper => "RefusalImplWhereSuper",
+        EditKind::RefusalImplEncodedAttr => "RefusalImplEncodedAttr",
+        EditKind::ImplPlainMoves => "ImplPlainMoves",
+        EditKind::PinnedImplDoctest => "PinnedImplDoctest",
+        EditKind::ImplDoctestStays => "ImplDoctestStays",
+        EditKind::RefusalTraitSuperBound => "RefusalTraitSuperBound",
+        EditKind::EncodedSpacedPath => "EncodedSpacedPath",
+        EditKind::PlainSpacedString => "PlainSpacedString",
         EditKind::RefusalInlineInnerAttr => "RefusalInlineInnerAttr",
         EditKind::RefusalMalformedPath => "RefusalMalformedPath",
         EditKind::RefusalEmptyPath => "RefusalEmptyPath",
@@ -7198,6 +7218,471 @@ pub fn helper(x: u32) -> u32 {
         allowed: &[AllowedKind::RecipeModule, AllowedKind::NewFileHeader, AllowedKind::Facade],
         must_mention: None,
     },
+    // Round 5: Devin's inherent-impl probe — the moved method's own
+    // tokens are clean, but its impl header names `super::Row`, which
+    // rebases under the move.
+    Case {
+        kind: EditKind::RefusalImplSuperSelf, name: "impl-super-self-refused",
+        base: &[("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+impl super::Row {
+    fn helper() -> u32 {
+        1
+    }
+
+    fn stay() -> u32 {
+        3
+    }
+}
+
+pub fn top() -> u32 {
+    2
+}
+"#)],
+        head: &[
+            ("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+mod child;
+
+impl super::Row {
+    fn stay() -> u32 {
+        3
+    }
+}
+
+pub fn top() -> u32 {
+    2
+}
+"#),
+            ("src/parent/child.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/parent.rs
+impl super::Row {
+    fn helper() -> u32 {
+        1
+    }
+}
+"#),
+        ],
+        path_loaded: &[], expect: Expect::Refusal("super path"),
+        allowed: &[],
+        must_mention: None,
+    },
+    // Round 5: a `super::` trait path in the impl header refuses too.
+    Case {
+        kind: EditKind::RefusalImplSuperTrait, name: "impl-super-trait-refused",
+        base: &[("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+impl super::Marker for Row {
+    fn helper() -> u32 {
+        1
+    }
+
+    fn stay() -> u32 {
+        3
+    }
+}
+
+pub fn top() -> u32 {
+    2
+}
+"#)],
+        head: &[
+            ("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+mod child;
+
+impl super::Marker for Row {
+    fn stay() -> u32 {
+        3
+    }
+}
+
+pub fn top() -> u32 {
+    2
+}
+"#),
+            ("src/parent/child.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/parent.rs
+impl super::Marker for Row {
+    fn helper() -> u32 {
+        1
+    }
+}
+"#),
+        ],
+        path_loaded: &[], expect: Expect::Refusal("super path"),
+        allowed: &[],
+        must_mention: None,
+    },
+    // Round 5: a `super::` bound in the where-clause refuses.
+    Case {
+        kind: EditKind::RefusalImplWhereSuper, name: "impl-where-super-refused",
+        base: &[("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+impl<T> Holder<T>
+where
+    T: super::Bound,
+{
+    fn helper() -> u32 {
+        1
+    }
+
+    fn stay() -> u32 {
+        3
+    }
+}
+
+pub fn top() -> u32 {
+    2
+}
+"#)],
+        head: &[
+            ("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+mod child;
+
+impl<T> Holder<T>
+where
+    T: super::Bound,
+{
+    fn stay() -> u32 {
+        3
+    }
+}
+
+pub fn top() -> u32 {
+    2
+}
+"#),
+            ("src/parent/child.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/parent.rs
+impl<T> Holder<T>
+where
+    T: super::Bound,
+{
+    fn helper() -> u32 {
+        1
+    }
+}
+"#),
+        ],
+        path_loaded: &[], expect: Expect::Refusal("super path"),
+        allowed: &[],
+        must_mention: None,
+    },
+    // Round 5: an encoded path in an impl-header attribute refuses.
+    Case {
+        kind: EditKind::RefusalImplEncodedAttr, name: "impl-encoded-attr-refused",
+        base: &[("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+#[serde(with = "super::as_str")]
+impl RowOps {
+    fn helper() -> u32 {
+        1
+    }
+
+    fn stay() -> u32 {
+        3
+    }
+}
+
+pub fn top() -> u32 {
+    2
+}
+"#)],
+        head: &[
+            ("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+mod child;
+
+#[serde(with = "super::as_str")]
+impl RowOps {
+    fn stay() -> u32 {
+        3
+    }
+}
+
+pub fn top() -> u32 {
+    2
+}
+"#),
+            ("src/parent/child.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/parent.rs
+#[serde(with = "super::as_str")]
+impl RowOps {
+    fn helper() -> u32 {
+        1
+    }
+}
+"#),
+        ],
+        path_loaded: &[], expect: Expect::Refusal("encoded module path"),
+        allowed: &[],
+        must_mention: None,
+    },
+    // Round 5 twin: a method under a plain impl header moves green —
+    // headers feed the scans but never refuse by themselves.
+    Case {
+        kind: EditKind::ImplPlainMoves, name: "impl-plain-moves",
+        base: &[("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+impl Row {
+    fn helper() -> u32 {
+        1
+    }
+}
+
+pub fn top() -> u32 {
+    2
+}
+"#)],
+        head: &[
+            ("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+mod child;
+
+pub fn top() -> u32 {
+    2
+}
+"#),
+            ("src/parent/child.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/parent.rs
+impl Row {
+    fn helper() -> u32 {
+        1
+    }
+}
+"#),
+        ],
+        path_loaded: &[], expect: Expect::MoveOnly,
+        allowed: &[AllowedKind::RecipeModule, AllowedKind::NewFileHeader],
+        must_mention: None,
+    },
+    // Round 5: a fenced doctest on a non-empty impl header pins the
+    // members moving under it.
+    Case {
+        kind: EditKind::PinnedImplDoctest, name: "pinned-impl-doctest",
+        base: &[("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+/// Row operations.
+///
+/// ```
+/// let x = 1;
+/// ```
+impl Row {
+    fn helper() -> u32 {
+        1
+    }
+}
+
+pub fn top() -> u32 {
+    2
+}
+"#)],
+        head: &[
+            ("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+mod child;
+
+pub fn top() -> u32 {
+    2
+}
+"#),
+            ("src/parent/child.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/parent.rs
+/// Row operations.
+///
+/// ```
+/// let x = 1;
+/// ```
+impl Row {
+    fn helper() -> u32 {
+        1
+    }
+}
+"#),
+        ],
+        path_loaded: &[], expect: Expect::Violations(&[ViolationKind::PinnedMoved]),
+        allowed: &[AllowedKind::RecipeModule, AllowedKind::NewFileHeader],
+        must_mention: Some("doctest"),
+    },
+    // Round 5 twin: a doctest-impl that stays plus an ordinary move.
+    Case {
+        kind: EditKind::ImplDoctestStays, name: "impl-doctest-stays",
+        base: &[("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+fn helper() -> u32 {
+    1
+}
+
+/// Row operations.
+///
+/// ```
+/// let x = 1;
+/// ```
+impl Row {
+    fn staying() -> u32 {
+        1
+    }
+}
+
+pub fn top() -> u32 {
+    2
+}
+"#)],
+        head: &[
+            ("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+mod child;
+
+/// Row operations.
+///
+/// ```
+/// let x = 1;
+/// ```
+impl Row {
+    fn staying() -> u32 {
+        1
+    }
+}
+
+pub fn top() -> u32 {
+    2
+}
+"#),
+            ("src/parent/child.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/parent.rs
+fn helper() -> u32 {
+    1
+}
+"#),
+        ],
+        path_loaded: &[], expect: Expect::MoveOnly,
+        allowed: &[AllowedKind::RecipeModule, AllowedKind::NewFileHeader],
+        must_mention: None,
+    },
+    // Round 5: a `super::` supertrait bound refuses like an impl path.
+    Case {
+        kind: EditKind::RefusalTraitSuperBound, name: "trait-super-bound-refused",
+        base: &[("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+trait Ops: super::Marker {
+    fn helper() -> u32 {
+        1
+    }
+
+    fn stay() -> u32 {
+        3
+    }
+}
+
+pub fn top() -> u32 {
+    2
+}
+"#)],
+        head: &[
+            ("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+mod child;
+
+trait Ops: super::Marker {
+    fn stay() -> u32 {
+        3
+    }
+}
+
+pub fn top() -> u32 {
+    2
+}
+"#),
+            ("src/parent/child.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/parent.rs
+trait Ops: super::Marker {
+    fn helper() -> u32 {
+        1
+    }
+}
+"#),
+        ],
+        path_loaded: &[], expect: Expect::Refusal("super path"),
+        allowed: &[],
+        must_mention: None,
+    },
+    // Round 5: whitespace inside an encoded path is ignored like a
+    // path parser ignores it.
+    Case {
+        kind: EditKind::EncodedSpacedPath, name: "encoded-spaced-path",
+        base: &[("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+#[serde(with = "super :: as_str")]
+struct Row;
+
+pub fn top() -> u32 {
+    2
+}
+"#)],
+        head: &[
+            ("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+mod child;
+
+pub fn top() -> u32 {
+    2
+}
+"#),
+            ("src/parent/child.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/parent.rs
+#[serde(with = "super :: as_str")]
+struct Row;
+"#),
+        ],
+        path_loaded: &[], expect: Expect::Refusal("encoded module path"),
+        allowed: &[],
+        must_mention: None,
+    },
+    // Round 5 twin: whitespace without a path stays green.
+    Case {
+        kind: EditKind::PlainSpacedString, name: "plain-spaced-string",
+        base: &[("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+fn helper() -> &'static str {
+    "hello world"
+}
+
+pub fn top() -> u32 {
+    2
+}
+"#)],
+        head: &[
+            ("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+mod child;
+
+pub fn top() -> u32 {
+    2
+}
+"#),
+            ("src/parent/child.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/parent.rs
+fn helper() -> &'static str {
+    "hello world"
+}
+"#),
+        ],
+        path_loaded: &[], expect: Expect::MoveOnly,
+        allowed: &[AllowedKind::RecipeModule, AllowedKind::NewFileHeader],
+        must_mention: None,
+    },
 ];
 
 fn case_inputs(case: &Case) -> (Vec<FileContent>, Vec<FileContent>, VerifyOptions) {
@@ -7245,7 +7730,7 @@ fn kind_words<T: std::fmt::Debug>(kinds: &[T]) -> Vec<String> {
 fn corpus_covers_every_edit_kind() {
     // The macro keeps the enum and the list in lockstep; the length pin
     // documents the size and the per-kind loop below requires a case.
-    assert_eq!(ALL_KINDS.len(), 217, "update ALL_KINDS with the enum");
+    assert_eq!(ALL_KINDS.len(), 227, "update ALL_KINDS with the enum");
     let kinds: HashSet<EditKind> = ALL_KINDS.iter().copied().collect();
     assert_eq!(kinds.len(), ALL_KINDS.len(), "duplicate kind in ALL_KINDS");
     let names: HashSet<&str> = ALL_KINDS.iter().map(|kind| edit_kind_name(*kind)).collect();

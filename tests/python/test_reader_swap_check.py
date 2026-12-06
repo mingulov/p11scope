@@ -649,7 +649,10 @@ class SwapSetEndToEndTests(unittest.TestCase):
         code, out = self._check(root)
         self.assertEqual(code, 0, out)
 
-    def test_shell_wrapper_without_uses_is_red(self):
+    def test_shell_dead_wrapper_pairs_textually(self):
+        # A binding with no invocations is dead code, and dead code
+        # pairs textually (the same rule as an uncalled Rust/Python
+        # helper): the row is satisfied, liveness is out of scope.
         base = (
             "#!/bin/sh\n"
             "grep -q 'alpha' src/a.rs || exit 1\n"
@@ -665,8 +668,7 @@ class SwapSetEndToEndTests(unittest.TestCase):
         rows = [["scripts/job.sh", "2", "rs_literal", "src/a.rs", "swap", "r"]]
         root = self._make_repo({"scripts/job.sh": base}, {"scripts/job.sh": head}, rows)
         code, out = self._check(root)
-        self.assertNotEqual(code, 0)
-        self.assertIn("unswapped reader", out)
+        self.assertEqual(code, 0, out)
 
     def test_workflow_run_unswapped_is_red(self):
         base = (
@@ -767,10 +769,10 @@ class LanguageProbeTests(unittest.TestCase):
         )
         bodies = rsc._run_block_bodies(content)
         self.assertEqual(
-            [(line, body.strip()) for line, body in bodies],
+            [(line, [part.strip() for part in body.split("\n")]) for line, body in bodies],
             [
-                (4, "grep -q 'x' src/a.rs"),
-                (7, "grep -q 'y' src/b.rs\necho done"),
+                (4, ["grep -q 'x' src/a.rs"]),
+                (7, ["grep -q 'y' src/b.rs", "echo done"]),
             ],
         )
 

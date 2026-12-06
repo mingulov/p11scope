@@ -126620,3 +126620,38 @@ fn capture_end_proves_an_unreaped_single_task_zombie() {
     let my_start = crate::process::process_start_time(me).unwrap();
     assert!(!crate::process::pid_generation_ended(me, my_start));
 }
+
+/// Capture end, dropped view: a zombie leader of the retained generation
+/// whose member thread still runs is no proof (the group can still run
+/// user code), so the record stays unproven and keeps the latch.
+#[test]
+fn capture_end_keeps_a_zombie_leader_with_a_live_member_unproven() {
+    use crate::discovery::exit_rescan::{ExitProof, ExitRescan};
+    use crate::process::cold_view_tests::ColdLeaderSubject;
+    let mut group = ColdLeaderSubject::spawn(1);
+    group.leave_leader();
+    let pid = group.pid();
+    assert!(
+        crate::process::process_is_zombie(pid),
+        "a real zombie leader"
+    );
+    assert!(proc_task_is_live(pid, group.tids[0]), "a live member");
+    let start_time = crate::process::process_start_time(pid).unwrap();
+    assert!(!crate::process::leader_is_sole_task(pid));
+    let mut engine = Engine::empty();
+    engine.budget.exit_rescans_mut().hold(ExitRescan::new(
+        ProcessViewId(9902),
+        pid,
+        1,
+        Some(start_time),
+        false,
+        Some(Vec::new()),
+    ));
+    engine.finalize_exit_rescans(Vec::new());
+    assert_eq!(
+        engine.budget.exit_rescans().records()[0].proof,
+        ExitProof::Unproven
+    );
+    assert_eq!(engine.scan_unavailable_now(), Some("gone"));
+    drop(group);
+}

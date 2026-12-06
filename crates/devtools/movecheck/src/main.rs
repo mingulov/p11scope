@@ -55,7 +55,7 @@ fn print_help() {
 
 fn usage() -> i32 {
     eprintln!(
-        "usage: movecheck --base REV --head REV [--json] | items <file> | kind <file> | where --base REV --head REV <file>"
+        "usage: movecheck --base REV --head REV [--json] | items <file> | kind <file> | where --base REV --head REV <file>\n       run from anywhere inside the worktree; git queries always anchor at its top level"
     );
     2
 }
@@ -113,8 +113,16 @@ fn report_error(error: MoveError) -> i32 {
     2
 }
 
+/// The repository top level, resolved once per git-backed command so
+/// every query below runs there. Outside a worktree this is the clear
+/// refusal (rev-parse names the problem).
+fn toplevel() -> Result<std::path::PathBuf, MoveError> {
+    git::repo_toplevel()
+}
+
 /// The `#[path]`-loaded subset of the modified files at `head`.
 fn loaded_roots(
+    top: &std::path::Path,
     revisions: &git::RevisionFiles,
     head: &str,
 ) -> Result<std::collections::HashSet<String>, MoveError> {
@@ -124,7 +132,7 @@ fn loaded_roots(
         .filter(|file| revisions.head.iter().any(|held| held.rel == file.rel))
         .map(|file| file.rel.clone())
         .collect();
-    git::path_loaded_map(head, &roots)
+    git::path_loaded_map(top, head, &roots)
 }
 
 fn cmd_verify(args: &[String]) -> i32 {
@@ -143,11 +151,15 @@ fn cmd_verify(args: &[String]) -> i32 {
         eprintln!("movecheck: verify takes no file arguments");
         return usage();
     }
-    let revisions = match git::read_revision_files(&base, &head) {
+    let top = match toplevel() {
+        Ok(top) => top,
+        Err(error) => return report_error(error),
+    };
+    let revisions = match git::read_revision_files(&top, &base, &head) {
         Ok(revisions) => revisions,
         Err(error) => return report_error(error),
     };
-    let path_loaded = match loaded_roots(&revisions, &head) {
+    let path_loaded = match loaded_roots(&top, &revisions, &head) {
         Ok(loaded) => loaded,
         Err(error) => return report_error(error),
     };
@@ -279,11 +291,15 @@ fn cmd_kind(args: &[String]) -> i32 {
         return 2;
     }
     let rev = opts.rev.unwrap_or_else(|| "HEAD".to_owned());
-    let rel = match repo_relative(&opts.positional[0]) {
+    let top = match toplevel() {
+        Ok(top) => top,
+        Err(error) => return report_error(error),
+    };
+    let rel = match repo_relative(&top, &opts.positional[0]) {
         Ok(rel) => rel,
         Err(error) => return report_error(error),
     };
-    let row = match kind::kind_of(&rel, &rev) {
+    let row = match kind::kind_of(&top, &rel, &rev) {
         Ok(row) => row,
         Err(error) => return report_error(error),
     };
@@ -308,9 +324,10 @@ fn cmd_kind(args: &[String]) -> i32 {
     0
 }
 
-/// Resolve a worktree path to a repo-relative path.
-fn repo_relative(path: &str) -> Result<String, MoveError> {
-    let toplevel = git::repo_toplevel()?;
+/// Resolve a worktree path to a repo-relative path. Relative inputs
+/// resolve against the caller's cwd (so subdirectories work) and are
+/// then relativized to the already-resolved top level.
+fn repo_relative(top: &std::path::Path, path: &str) -> Result<String, MoveError> {
     let absolute = PathBuf::from(path);
     let absolute = if absolute.is_absolute() {
         absolute
@@ -321,9 +338,12 @@ fn repo_relative(path: &str) -> Result<String, MoveError> {
             })?
             .join(path)
     };
-    let relative = absolute
-        .strip_prefix(&toplevel)
-        .map_err(|_| MoveError::Usage(format!("{path} is outside the repository at {toplevel}")))?;
+    let relative = absolute.strip_prefix(top).map_err(|_| {
+        MoveError::Usage(format!(
+            "{path} is outside the repository at {}",
+            top.display()
+        ))
+    })?;
     Ok(relative.to_string_lossy().replace('\\', "/"))
 }
 
@@ -343,11 +363,15 @@ fn cmd_where(args: &[String]) -> i32 {
         eprintln!("movecheck where: usage: movecheck where --base REV --head REV <file> [--json]");
         return 2;
     }
-    let revisions = match git::read_revision_files(&base, &head) {
+    let top = match toplevel() {
+        Ok(top) => top,
+        Err(error) => return report_error(error),
+    };
+    let revisions = match git::read_revision_files(&top, &base, &head) {
         Ok(revisions) => revisions,
         Err(error) => return report_error(error),
     };
-    let path_loaded = match loaded_roots(&revisions, &head) {
+    let path_loaded = match loaded_roots(&top, &revisions, &head) {
         Ok(loaded) => loaded,
         Err(error) => return report_error(error),
     };
@@ -356,12 +380,11 @@ fn cmd_where(args: &[String]) -> i32 {
         head_rev: head,
         path_loaded,
     };
-    let rows = match moves::where_moved(
-        &opts.positional[0],
-        &revisions.base,
-        &revisions.head,
-        &options,
-    ) {
+    let rel = match repo_relative(&top, &opts.positional[0]) {
+        Ok(rel) => rel,
+        Err(error) => return report_error(error),
+    };
+    let rows = match moves::where_moved(&rel, &revisions.base, &revisions.head, &options) {
         Ok(rows) => rows,
         Err(error) => return report_error(error),
     };

@@ -26,13 +26,13 @@ pub struct KindRow {
 }
 
 /// Compute the R4 row for repo-relative `rel` at `rev`.
-pub fn kind_of(rel: &str, rev: &str) -> Result<KindRow, MoveError> {
-    if !exists_at(rev, rel)? {
+pub fn kind_of(top: &std::path::Path, rel: &str, rev: &str) -> Result<KindRow, MoveError> {
+    if !exists_at(top, rev, rel)? {
         return Err(MoveError::Usage(format!(
             "movecheck kind: {rel} does not exist at {rev}"
         )));
     }
-    let loaded = path_loaded_map(rev, &[rel.to_owned()])?;
+    let loaded = path_loaded_map(top, rev, &[rel.to_owned()])?;
     let path_loaded = loaded.contains(rel);
     let row = if is_tests_root(rel) {
         "test-root"

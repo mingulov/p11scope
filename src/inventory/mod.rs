@@ -36213,6 +36213,9 @@ mod seal_readiness_tests {
         for _ in 1..super::SCAN_SEAL_STABLE_PEEKS {
             assert!(matches!(settle.observe(set(&[0])), SettleStep::Wait(_)));
         }
+        // Provider 0 stays; the newcomer 1 is waited for.
+        assert!(matches!(settle.observe(set(&[0, 1])), SettleStep::Wait(_)));
+        assert_eq!(settle.settling, set(&[1]));
         assert_eq!(
             settle.observe(None),
             SettleStep::Start(ScanSealAdmission::All),

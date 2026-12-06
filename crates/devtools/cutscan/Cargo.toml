@@ -19,12 +19,16 @@ publish = false
 # lockfile.
 [workspace]
 
+[lib]
+name = "p11scope_cutscan"
+path = "src/lib.rs"
+
 [[bin]]
 name = "cutscan"
 path = "src/main.rs"
 
 [dependencies]
-syn = { version = "=2.0.119", features = ["full"] }
+syn = { version = "=2.0.119", features = ["full", "visit"] }
 proc-macro2 = { version = "=1.0.107", features = ["span-locations"] }
 quote = "=1.0.47"
 serde = { version = "=1.0.229", features = ["derive"] }

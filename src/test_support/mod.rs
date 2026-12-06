@@ -80,16 +80,23 @@ mod depcheck_twin_tests {
                 || flag == "p11scope_journal_roots" && journal_roots_active()
                 || flag == "p11scope_image_bank_proof" && image_bank_proof_active()
         };
-        let count =
-            super::split_sources::depcheck(&manifest, "src/lib.rs", &depinfo, &active, &out_dirs)
-                .expect("real tree passes depcheck");
+        let allow = read_committed_allowlist(&manifest);
+        let count = super::split_sources::depcheck(
+            &manifest,
+            "src/lib.rs",
+            &depinfo,
+            &active,
+            &out_dirs,
+            &allow,
+        )
+        .expect("real tree passes depcheck");
         assert!(count > 0, "non-vacuous file set");
     }
 
-    /// Shape gate (round 7): every include-adjacent invocation in the
-    /// walked real-tree closure is a modeled form (literals,
-    /// `OUT_DIR`-concat, or manifest-concat onto a walked module).
-    /// New shapes fail here loudly instead of widening a skip.
+    /// Shape gate (round 7, allowlisted in round 8): every
+    /// include-adjacent invocation in the walked real-tree closure
+    /// is a modeled form or an explicitly rowed R1/R2/R3 site. New
+    /// shapes fail here loudly instead of widening a skip.
     #[test]
     fn real_tree_include_shapes_modeled() {
         let manifest = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
@@ -98,7 +105,19 @@ mod depcheck_twin_tests {
                 || flag == "p11scope_journal_roots" && journal_roots_active()
                 || flag == "p11scope_image_bank_proof" && image_bank_proof_active()
         };
-        super::split_sources::check_include_shapes(&manifest, "src/lib.rs", &active)
+        let allow = read_committed_allowlist(&manifest);
+        super::split_sources::check_include_shapes(&manifest, "src/lib.rs", &active, &allow)
             .expect("real-tree include shapes modeled");
+    }
+
+    /// Read the committed depcheck allowlist (round 8): every
+    /// data-only mapping and R1/R2/R3 site in the real tree carries
+    /// one explicit row (file:line plus reason), staleness-checked
+    /// on every run.
+    fn read_committed_allowlist(manifest: &std::path::Path) -> super::split_sources::Allowlist {
+        let path = manifest.join("crates/devtools/cutscan/depcheck-allowlist.json");
+        let text = std::fs::read_to_string(&path)
+            .unwrap_or_else(|_| panic!("allowlist missing at {}", path.display()));
+        super::split_sources::Allowlist::parse(&text).expect("allowlist parses")
     }
 }

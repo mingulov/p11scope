@@ -380,7 +380,7 @@ def _v073_sites(changelog, notes, kilimits):
     return sites
 
 
-# The docs lane's 0.7.3 notes shape: three fixes, three upgrade notes.
+# The 0.7.3 notes shape: three fixes, four upgrade notes.
 SYNTHETIC_NOTES73 = """# p11scope v0.7.3
 
 What's fixed:
@@ -399,6 +399,7 @@ Upgrade notes:
 - One.
 - Two.
 - Three.
+- Four.
 
 Install:
 """
@@ -516,7 +517,7 @@ class ClaimAttributionV073(unittest.TestCase):
         self.assertEqual(errors, [])
         self.assertEqual(sorted(u for u in with_notes if u.startswith("notes:")), [
             "notes:fixed:0", "notes:fixed:1", "notes:fixed:2",
-            "notes:upgrade:0", "notes:upgrade:1", "notes:upgrade:2"])
+            "notes:upgrade:0", "notes:upgrade:1", "notes:upgrade:2", "notes:upgrade:3"])
         head, sep, rest = changelog.partition("## [0.7.2]")
         self.assertEqual(sep, "## [0.7.2]")
         broken = [
@@ -530,7 +531,7 @@ class ClaimAttributionV073(unittest.TestCase):
             ("no-fixed-marker", (changelog, SYNTHETIC_NOTES73.replace("What's fixed:", "Fixed:"),
                                  kilimits)),
             ("empty-upgrade", (changelog, SYNTHETIC_NOTES73.replace(
-                "Upgrade notes:\n\n- One.\n- Two.\n- Three.\n", "Upgrade notes:\n\n"),
+                "Upgrade notes:\n\n- One.\n- Two.\n- Three.\n- Four.\n", "Upgrade notes:\n\n"),
                 kilimits)),
         ]
         for name, texts in broken:

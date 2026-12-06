@@ -286,6 +286,29 @@
    "limits": [],
    "measurement": null,
    "guard": "waived:notes text owned by the docs lane; no contract rows for docs/releases/v0.7.3.md (controller pre-tag round, tmp/controller/v080-tasks.md 2026-12-06 02:31)"
+  },
+  {
+   "id": "N73-upgrade-suffix",
+   "unit": "notes:upgrade:3",
+   "site": "docs/releases/v0.7.3.md:45",
+   "claim": "gap and event reasons may carry a :<site> suffix; compare before the first colon",
+   "commits": [
+    {
+     "sha": "bbd8a15be",
+     "symbols": [
+      "AttachmentSite"
+     ]
+    },
+    {
+     "sha": "3c17292d8",
+     "symbols": [
+      "UnprovenSite"
+     ]
+    }
+   ],
+   "limits": [],
+   "measurement": null,
+   "guard": "waived:notes bullets carry no contract rows for docs/releases/v0.7.3.md (controller pre-tag round, tmp/controller/v080-tasks.md 2026-12-06 02:31)"
   }
  ]
 }

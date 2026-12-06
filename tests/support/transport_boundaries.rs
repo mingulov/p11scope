@@ -923,6 +923,18 @@ mod tests {
         assert!(!uses_private_record_fields(JOURNAL, &journal()));
     }
 
+    /// Source text for one guard path: the split closure for INPUT (a
+    /// split root since C2), the file itself otherwise. INPUT must stay
+    /// routed: a root-only read would miss violations hiding in split
+    /// children while the absence scan stays green.
+    fn transport_source(path: &str) -> String {
+        if path == INPUT {
+            split_sources::read(INPUT).to_owned()
+        } else {
+            std::fs::read_to_string(path).expect("read real transport source")
+        }
+    }
+
     #[test]
     fn real_transport_has_only_borrowed_joint_callback_parameters() {
         for path in [
@@ -931,9 +943,39 @@ mod tests {
             INPUT,
             "src/discovery/inventory_coordinator/semantics.rs",
         ] {
-            let source = std::fs::read_to_string(path).expect("read real transport source");
+            let source = transport_source(path);
             assert_eq!(model_marker(path, &source), None, "{path}");
         }
+    }
+
+    /// Routing pin: the guard's INPUT text covers moved code, not just
+    /// the residual root. `apply_instance` lives in a split child; if
+    /// the read ever reverts to the root alone, this fails instead of
+    /// the absence scan passing on a partial scan.
+    #[test]
+    fn joint_callback_guard_reads_split_children() {
+        assert!(transport_source(INPUT).contains("fn apply_instance"));
+    }
+
+    /// Killing test (F2): a model marker planted in a split child file
+    /// must be detected through the closure read the guard uses.
+    #[test]
+    fn joint_callback_guard_catches_marker_in_split_child_fixture() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        std::fs::write(dir.path().join("root.rs"), "// ROOT\nmod joint_delivery;\n")
+            .expect("write");
+        std::fs::create_dir_all(dir.path().join("root")).expect("mkdir");
+        std::fs::write(
+            dir.path().join("root/joint_delivery.rs"),
+            "fn deliver() {}\n\nenum ObjectDomain { InjectedInChild }\n",
+        )
+        .expect("write");
+        let closure = split_sources::read_with_root(dir.path(), "root.rs");
+        assert!(
+            closure.contains("InjectedInChild"),
+            "closure carries the child bytes"
+        );
+        assert_eq!(model_marker(INPUT, &closure), Some("ObjectDomain"));
     }
 
     #[test]

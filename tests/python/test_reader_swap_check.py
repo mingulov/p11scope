@@ -1193,6 +1193,17 @@ class SwapSetEndToEndTests(unittest.TestCase):
         code, out = self._check(root)
         self.assertEqual(code, 0, out)
 
+    def test_python_syntax_error_refuses(self):
+        # Round-4: an unparseable Python file cannot be proven; the
+        # checker refuses instead of guessing or crashing.
+        base = 'x = (ROOT / "src" / "a.rs").read_text()\n'
+        head = 'x = (ROOT / "src" / "a.rs").read_text(\n'
+        rows = [["scripts/o.py", "1", "rs_literal", "src/a.rs", "swap", "r"]]
+        root = self._make_repo({"scripts/o.py": base}, {"scripts/o.py": head}, rows)
+        code, out = self._check(root)
+        self.assertNotEqual(code, 0)
+        self.assertIn("refusal (syntax-error)", out)
+
     def test_stale_allowlist_row_fails(self):
         # Round-4: an allowlist row with no matching refusal is stale
         # and fails the check.

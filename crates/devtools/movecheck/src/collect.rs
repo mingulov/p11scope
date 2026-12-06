@@ -281,6 +281,11 @@ pub struct NormItem {
     /// exact `pub(super)` visibility shape. Recipe moves of such items
     /// refuse: the name rebases to a different scope.
     pub has_super_path: bool,
+    /// True when a string literal in the item's tokens may encode a
+    /// module path (`super::`, `crate::` or `self::` in its spelling or
+    /// value). Macros can interpret such strings as paths, so recipe
+    /// moves of such items refuse like direct paths.
+    pub has_encoded_path: bool,
     /// Readable one-line form, filled for `use` items only.
     pub extra: String,
 }
@@ -618,6 +623,10 @@ pub struct CollectedFile {
     pub comments: Vec<Comment>,
     /// Every module declaration, in file order.
     pub mod_decls: Vec<ModDecl>,
+    /// File-level inner attributes as (1-based line, canonical tokens),
+    /// in file order: module docs and `#![…]` settings belong to no
+    /// item, so they pin separately.
+    pub inner_attrs: Vec<(usize, String)>,
 }
 
 /// Collect one file's items, comments and declarations.
@@ -631,11 +640,17 @@ pub fn collect_file(rel: &str, text: &str) -> Result<CollectedFile, MoveError> {
         message: error.to_string(),
     })?;
     check_doc_attrs(&file, rel)?;
+    let inner_attrs = file
+        .attrs
+        .iter()
+        .map(|attr| (attr.span().start().line, crate::canon_item(attr)))
+        .collect();
     let mut collected = CollectedFile {
         rel: rel.to_owned(),
         items: Vec::new(),
         comments: collect_comments(text, rel)?,
         mod_decls: Vec::new(),
+        inner_attrs,
     };
     let mut collector = Collector {
         collected: &mut collected,
@@ -671,9 +686,10 @@ impl Collector<'_> {
         tokens: &proc_macro2::TokenStream,
     ) {
         let is_test = attrs.iter().any(|attr| attr.path().is_ident("test"));
-        let pin = pin_of(tokens, attrs, &self.file);
+        let pin = pin_of(tokens, &self.file);
         let super_uses = super_uses_of(tokens);
         let has_super_path = crate::scan::item_has_super_path(tokens);
+        let has_encoded_path = crate::scan::item_has_encoded_path(tokens);
         self.collected.items.push(NormItem {
             kind,
             name,
@@ -692,6 +708,7 @@ impl Collector<'_> {
             pin,
             super_uses,
             has_super_path,
+            has_encoded_path,
             extra: String::new(),
         });
     }
@@ -1550,15 +1567,15 @@ fn vis_text(vis: &syn::Visibility) -> String {
 /// `include_str!` / `include_bytes!` call, or a fenced doctest. Every
 /// include invocation is resolved on its own argument shape: an unrelated
 /// `CARGO_MANIFEST_DIR` elsewhere in the item exempts nothing.
-fn pin_of(
-    tokens: &proc_macro2::TokenStream,
-    attrs: &[syn::Attribute],
-    file: &str,
-) -> Option<PinReason> {
+fn pin_of(tokens: &proc_macro2::TokenStream, file: &str) -> Option<PinReason> {
     if let Some(reason) = macro_pin_of(tokens, file) {
         return Some(reason);
     }
-    if has_doctest_fence(attrs) {
+    // The tokenizer desugars every doc comment into `#[doc]` tokens —
+    // including comments inside macro streams — so one token scan
+    // covers outer attributes and all nested positions (fields,
+    // variants, union fields, everything).
+    if crate::scan::has_doc_fence_anywhere(tokens) {
         return Some(PinReason::Doctest);
     }
     None
@@ -1802,32 +1819,6 @@ fn stream_mentions_include(tokens: &proc_macro2::TokenStream) -> bool {
         index += 1;
     }
     false
-}
-
-/// True when a `#[doc = "…"]` value holds a fence line (trimmed start
-/// ` ``` ` or `~~~`, the two CommonMark fence spellings rustdoc executes).
-/// Doc comments are attributes from the parse; nothing else can carry a
-/// doctest. Fence lines compare byte-exact through the item tokens: no
-/// normalization is applied anywhere on this path.
-fn has_doctest_fence(attrs: &[syn::Attribute]) -> bool {
-    attrs.iter().any(|attr| {
-        if !attr.path().is_ident("doc") {
-            return false;
-        }
-        let syn::Meta::NameValue(named) = &attr.meta else {
-            return false;
-        };
-        let syn::Expr::Lit(expr) = &named.value else {
-            return false;
-        };
-        let syn::Lit::Str(text) = &expr.lit else {
-            return false;
-        };
-        text.value().lines().any(|line| {
-            let trimmed = line.trim_start();
-            trimmed.starts_with("```") || trimmed.starts_with("~~~")
-        })
-    })
 }
 
 /// First segments of `super::name` paths in token order, deduped: the
@@ -2161,6 +2152,16 @@ mod tests {
         assert!(is_block_doc("/*!*/"));
         assert!(is_block_doc("/*!/ x */"));
         assert!(!is_block_doc("/*// */"));
+    }
+
+    #[test]
+    fn doc_desugar_reaches_macro_streams() {
+        // The tokenizer desugars every doc comment into `#[doc]`
+        // tokens, even inside macro token streams — so the token
+        // fence scan (and item norms) see doc text everywhere.
+        let stream: proc_macro2::TokenStream = "foo! {\n    /// ```\n    bar\n}\n".parse().unwrap();
+        assert!(stream.to_string().contains("doc"));
+        assert!(crate::scan::has_doc_fence_anywhere(&stream));
     }
 
     #[test]
@@ -2528,6 +2529,7 @@ mod tests {
             items: Vec::new(),
             comments: Vec::new(),
             mod_decls: Vec::new(),
+            inner_attrs: Vec::new(),
         };
         let mut collector = Collector {
             collected: &mut collected,

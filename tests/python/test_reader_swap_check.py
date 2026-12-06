@@ -312,7 +312,6 @@ class SwapSetEndToEndTests(unittest.TestCase):
             "}\n"
         )
         head_rs = (
-            "fn read(path: &str) -> String { std::fs::read_to_string(path).unwrap() }\n"
             '#[path = "../src/test_support/split_sources.rs"]\n'
             "mod split_sources;\n"
             "fn main() {\n"
@@ -1634,6 +1633,251 @@ class SwapSetEndToEndTests(unittest.TestCase):
         self.assertNotEqual(code, 0)
         code, out, err = self._pending(root, "src/a.rs")
         self.assertNotEqual(out, "")
+
+    def test_f1a_variable_two_step_leftover_refuses(self):
+        # F1a: `p = ROOT / "src/a.rs"; p.read_text()` beside a
+        # helper is an unswapped read through a variable: red.
+        base = 't = (ROOT / "src/a.rs").read_text()\n'
+        head = (
+            "import splitsources\n"
+            's = splitsources.read("src/a.rs")\n'
+            'p = ROOT / "src/a.rs"\n'
+            "t = p.read_text()\n"
+        )
+        rows = [["scripts/o.py", "1", "rs_literal", "src/a.rs", "swap", "r"]]
+        root = self._make_repo({"scripts/o.py": base}, {"scripts/o.py": head}, rows)
+        code, out = self._check(root)
+        self.assertNotEqual(code, 0)
+        self.assertIn("refusal (variable-read)", out)
+
+    def test_f1b_multiline_path_literal_leftover_is_red(self):
+        # F1b: a direct Path("src/a.rs") literal split across lines
+        # beside a helper is still a legacy read: red.
+        base = 't = (ROOT / "src/a.rs").read_text()\n'
+        head = (
+            "import splitsources\n"
+            's = splitsources.read("src/a.rs")\n'
+            "t = Path(\n"
+            '    "src/a.rs"\n'
+            ").read_text()\n"
+        )
+        rows = [["scripts/o.py", "1", "rs_literal", "src/a.rs", "swap", "r"]]
+        root = self._make_repo({"scripts/o.py": base}, {"scripts/o.py": head}, rows)
+        code, out = self._check(root)
+        self.assertNotEqual(code, 0)
+        self.assertIn("unswapped", out)
+
+    def test_f1b2_multiline_open_literal_is_red(self):
+        # F1b twin: open("src/a.rs") split across lines is red.
+        base = 't = open("src/a.rs").read()\n'
+        head = (
+            "import splitsources\n"
+            's = splitsources.read("src/a.rs")\n'
+            "t = open(\n"
+            '    "src/a.rs"\n'
+            ").read()\n"
+        )
+        rows = [["scripts/o.py", "1", "rs_literal", "src/a.rs", "swap", "r"]]
+        root = self._make_repo({"scripts/o.py": base}, {"scripts/o.py": head}, rows)
+        code, out = self._check(root)
+        self.assertNotEqual(code, 0)
+        self.assertIn("unswapped", out)
+
+    def test_f1c_rust_path_new_variable_twin_refuses(self):
+        # F1c: `Path::new("src/a.rs")` bound and read through a
+        # variable beside a helper: red.
+        base = 'fn a() { let x = read("src/a.rs"); }\n'
+        head = (
+            "fn a() {\n"
+            '    let s = split_sources::read("src/a.rs");\n'
+            '    let p = std::path::Path::new("src/a.rs");\n'
+            "    let t = std::fs::read_to_string(&p);\n"
+            "}\n"
+        )
+        rows = [["tests/o.rs", "1", "rs_literal", "src/a.rs", "swap", "r"]]
+        root = self._make_repo({"tests/o.rs": base}, {"tests/o.rs": head}, rows)
+        code, out = self._check(root)
+        self.assertNotEqual(code, 0)
+        self.assertIn("refusal (variable-read)", out)
+
+    def test_f1c2_rust_multiline_literal_is_red(self):
+        # F1c twin: a direct literal split across lines is red.
+        base = 'fn a() { let x = read("src/a.rs"); }\n'
+        head = (
+            "fn a() {\n"
+            '    let s = split_sources::read("src/a.rs");\n'
+            "    let t = std::fs::read_to_string(\n"
+            '        "src/a.rs",\n'
+            "    );\n"
+            "}\n"
+        )
+        rows = [["tests/o.rs", "1", "rs_literal", "src/a.rs", "swap", "r"]]
+        root = self._make_repo({"tests/o.rs": base}, {"tests/o.rs": head}, rows)
+        code, out = self._check(root)
+        self.assertNotEqual(code, 0)
+        self.assertIn("unswapped", out)
+
+    def test_f2_rust_comment_helper_refuses(self):
+        # F2: a helper-shaped line comment never satisfies a row.
+        base = 'fn a() { let x = read("src/a.rs"); }\n'
+        head = 'fn a() {}\n// split_sources::read("src/a.rs")\n'
+        rows = [["tests/o.rs", "1", "rs_literal", "src/a.rs", "swap", "r"]]
+        root = self._make_repo({"tests/o.rs": base}, {"tests/o.rs": head}, rows)
+        code, out = self._check(root)
+        self.assertNotEqual(code, 0)
+        self.assertIn("refusal (comment-helper)", out)
+
+    def test_f2_rust_raw_string_helper_refuses(self):
+        # F2: helper-shaped text in a raw string never pairs.
+        base = 'fn a() { let x = read("src/a.rs"); }\n'
+        head = (
+            "fn a() {\n"
+            '    let s = r#"split_sources::read("src/a.rs")"#;\n'
+            "}\n"
+        )
+        rows = [["tests/o.rs", "1", "rs_literal", "src/a.rs", "swap", "r"]]
+        root = self._make_repo({"tests/o.rs": base}, {"tests/o.rs": head}, rows)
+        code, out = self._check(root)
+        self.assertNotEqual(code, 0)
+        self.assertIn("refusal (comment-helper)", out)
+
+    def test_f2_python_comment_and_docstring_helper_refuse(self):
+        # F2: helper-shaped text in a comment or a triple-quoted
+        # string never satisfies a row.
+        base = 't = (ROOT / "src/a.rs").read_text()\n'
+        head = (
+            '"""splitsources.read("src/a.rs")"""\n'
+            '# splitsources.read("src/a.rs")\n'
+        )
+        rows = [["scripts/o.py", "1", "rs_literal", "src/a.rs", "swap", "r"]]
+        root = self._make_repo({"scripts/o.py": base}, {"scripts/o.py": head}, rows)
+        code, out = self._check(root)
+        self.assertNotEqual(code, 0)
+        self.assertIn("refusal (comment-helper)", out)
+
+    def test_f2_shell_comment_helper_refuses(self):
+        # F2: a helper-shaped shell comment never pairs.
+        base = "#!/bin/sh\ngrep -q 'alpha' src/a.rs || exit 1\n"
+        head = '#!/bin/sh\n# splitsources.read("src/a.rs")\n'
+        rows = [["scripts/job.sh", "2", "rs_literal", "src/a.rs", "swap", "r"]]
+        root = self._make_repo({"scripts/job.sh": base}, {"scripts/job.sh": head}, rows)
+        code, out = self._check(root)
+        self.assertNotEqual(code, 0)
+        self.assertIn("refusal (comment-helper)", out)
+
+    def test_f2_embedded_driver_pairs(self):
+        # F2 positive control: a python3 -c embedded driver call is
+        # proven executable and satisfies its row.
+        base = "#!/bin/sh\ngrep -q 'alpha' src/a.rs || exit 1\n"
+        head = (
+            "#!/bin/sh\n"
+            "_src() {\n"
+            "    python3 -c 'import sys; sys.path.insert(0, \"scripts/lib\"); "
+            "import splitsources; "
+            "sys.stdout.write(splitsources.read(\"src/a.rs\"))'\n"
+            "}\n"
+            "_src | grep -q 'alpha' || exit 1\n"
+        )
+        rows = [["scripts/job.sh", "2", "rs_literal", "src/a.rs", "swap", "r"]]
+        root = self._make_repo({"scripts/job.sh": base}, {"scripts/job.sh": head}, rows)
+        code, out = self._check(root)
+        self.assertEqual(code, 0, out)
+
+    def test_f3_one_production_call_two_rows_is_red(self):
+        # F3: one production call claims at most one row; the
+        # second row stays an unswapped reader.
+        base = 'fn a() { let x = read("src/a.rs"); }\nfn b() { let y = read("src/a.rs"); }\n'
+        head = 'fn a() { let x = split_sources::production_chunks("src/a.rs"); }\n'
+        rows = [
+            ["tests/o.rs", "1", "rs_literal", "src/a.rs", "swap", "r"],
+            ["tests/o.rs", "2", "rs_literal", "src/a.rs", "swap", "r"],
+        ]
+        root = self._make_repo({"tests/o.rs": base}, {"tests/o.rs": head}, rows)
+        code, out = self._check(root)
+        self.assertNotEqual(code, 0)
+        self.assertIn("unswapped reader", out)
+
+    def test_f3_two_production_calls_two_rows_is_green(self):
+        # F3 healthy twin: two calls satisfy two rows.
+        base = 'fn a() { let x = read("src/a.rs"); }\nfn b() { let y = read("src/a.rs"); }\n'
+        head = (
+            'fn a() { let x = split_sources::production_chunks("src/a.rs"); }\n'
+            'fn b() { let y = split_sources::production_chunks("src/a.rs"); }\n'
+        )
+        rows = [
+            ["tests/o.rs", "1", "rs_literal", "src/a.rs", "swap", "r"],
+            ["tests/o.rs", "2", "rs_literal", "src/a.rs", "swap", "r"],
+        ]
+        root = self._make_repo({"tests/o.rs": base}, {"tests/o.rs": head}, rows)
+        code, out = self._check(root)
+        self.assertEqual(code, 0, out)
+
+    def test_f3_shared_production_binding_refuses(self):
+        # F3 sharing twin: one production call used twice covers
+        # two rows but still refuses (read-family parity).
+        base = 'fn a() { let x = read("src/a.rs"); }\nfn b() { let y = read("src/a.rs"); }\n'
+        head = (
+            "fn a() {\n"
+            '    let capture = split_sources::production_chunks("src/a.rs");\n'
+            "    use_it(&capture);\n"
+            "    use_it(&capture);\n"
+            "}\n"
+            "fn use_it(c: &str) {}\n"
+        )
+        rows = [
+            ["tests/o.rs", "1", "rs_literal", "src/a.rs", "swap", "r"],
+            ["tests/o.rs", "2", "rs_literal", "src/a.rs", "swap", "r"],
+        ]
+        root = self._make_repo({"tests/o.rs": base}, {"tests/o.rs": head}, rows)
+        code, out = self._check(root)
+        self.assertNotEqual(code, 0)
+        self.assertIn("refusal (shared-binding)", out)
+        self.assertNotIn("unswapped reader", out)
+
+    def test_indirect_helper_call_refuses(self):
+        # A helper verb with a non-literal target is not provably
+        # the swap target: it refuses instead of pairing.
+        base = 't = (ROOT / "src/a.rs").read_text()\n'
+        head = (
+            "import splitsources\n"
+            "def load(target):\n"
+            "    return splitsources.read(target)\n"
+        )
+        rows = [["scripts/o.py", "1", "rs_literal", "src/a.rs", "swap", "r"]]
+        root = self._make_repo({"scripts/o.py": base}, {"scripts/o.py": head}, rows)
+        code, out = self._check(root)
+        self.assertNotEqual(code, 0)
+        self.assertIn("refusal (indirect-helper)", out)
+
+    def test_proven_suffix_read_stays_silent(self):
+        # A read whose path provably ends in a non-.rs suffix is
+        # not a swap read even beside unproven construction.
+        base = 't = (ROOT / "src/a.rs").read_text()\n'
+        head = (
+            "import splitsources\n"
+            "def load(sub):\n"
+            '    s = splitsources.read("src/a.rs")\n'
+            '    cfg = json.loads((ROOT / sub / "cfg.json").read_text())\n'
+            "    return s, cfg\n"
+        )
+        rows = [["scripts/o.py", "1", "rs_literal", "src/a.rs", "swap", "r"]]
+        root = self._make_repo({"scripts/o.py": base}, {"scripts/o.py": head}, rows)
+        code, out = self._check(root)
+        self.assertEqual(code, 0, out)
+
+    def test_proc_literal_read_stays_silent(self):
+        # Path("/proc/self/maps") is a literal non-swap path
+        # through a transparent wrapper: silent, not a refusal.
+        base = 't = (ROOT / "src/a.rs").read_text()\n'
+        head = (
+            "import splitsources\n"
+            's = splitsources.read("src/a.rs")\n'
+            'maps = Path("/proc/self/maps").read_text()\n'
+        )
+        rows = [["scripts/o.py", "1", "rs_literal", "src/a.rs", "swap", "r"]]
+        root = self._make_repo({"scripts/o.py": base}, {"scripts/o.py": head}, rows)
+        code, out = self._check(root)
+        self.assertEqual(code, 0, out)
 
 
 class LanguageProbeTests(unittest.TestCase):

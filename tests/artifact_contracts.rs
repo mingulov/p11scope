@@ -319,100 +319,663 @@ fn require_before(source: &str, first: &str, second: &str, contract: &str) -> Re
 // concatenated sections. Implemented with the guard rework; the
 // killing fixtures below fail until then.
 fn check_pause_route(
-    _selected_body: &str,
-    _backend_body: &str,
-    _selected_idx: usize,
-    _backend_idx: usize,
+    selected_body: &str,
+    backend_body: &str,
+    selected_idx: usize,
+    backend_idx: usize,
 ) -> Result<(), String> {
-    unimplemented!("check_pause_route is not implemented yet")
+    require_contract_marker(
+        selected_body,
+        "let pause_key = pause_key_for(",
+        "owned capability validation",
+    )?;
+    require_contract_marker(backend_body, "Self::start_inner(", "session load")?;
+    if selected_idx < backend_idx {
+        Ok(())
+    } else {
+        Err("owned capability validation before load".into())
+    }
 }
 
-fn check_preparation_order(_body: &str) -> Result<(), String> {
-    unimplemented!("check_preparation_order is not implemented yet")
+fn check_preparation_order(body: &str) -> Result<(), String> {
+    let ordered_steps = [
+        "ValidatePolicy,",
+        "ValidateRuntime,",
+        "ValidatePrograms,",
+        "PublishScope,",
+        "PrepareIdentity,",
+        "PublishDescriptors,",
+        "PublishAsync,",
+        "PublishShapes,",
+        "PublishAttributes,",
+        "FreezePublished,",
+        "SelectScope,",
+        "operation(LoadProgram(name))?;",
+        "operation(FreezeDeferred(name))?;",
+        "operation(PublishTailCalls)?;",
+        "operation(PrepareEventsDomain)?;",
+    ];
+    for pair in ordered_steps.windows(2) {
+        require_before(body, pair[0], pair[1], "session preparation sequence")?;
+    }
+    Ok(())
 }
 
-fn check_scheduling_absence(_body: &str) -> Result<(), String> {
-    unimplemented!("check_scheduling_absence is not implemented yet")
+fn check_scheduling_absence(body: &str) -> Result<(), String> {
+    if body.contains("attach(\"interface_list_worker\",") {
+        return Err("interface-list worker must be loaded but never attached".into());
+    }
+    Ok(())
 }
 
-fn check_start_inner_arms(_body: &str) -> Result<(), String> {
-    unimplemented!("check_start_inner_arms is not implemented yet")
+fn check_start_inner_arms(body: &str) -> Result<(), String> {
+    for (step, next, operation) in [
+        (
+            "SessionPreparation::ValidatePolicy",
+            "SessionPreparation::ValidateRuntime",
+            "validate_policy_maps(&ebpf",
+        ),
+        (
+            "SessionPreparation::ValidateRuntime",
+            "SessionPreparation::ValidatePrograms",
+            "validate_runtime_maps(&ebpf",
+        ),
+        (
+            "SessionPreparation::ValidatePrograms",
+            "SessionPreparation::PublishScope",
+            "validate_program_inventory(&ebpf",
+        ),
+        (
+            "SessionPreparation::PublishScope",
+            "SessionPreparation::PrepareIdentity",
+            "crate::scope::publish(",
+        ),
+        (
+            "SessionPreparation::PrepareIdentity",
+            "SessionPreparation::PublishDescriptors",
+            "prepare_identity(&mut ebpf",
+        ),
+        (
+            "SessionPreparation::PublishDescriptors",
+            "SessionPreparation::PublishAsync",
+            "publish_descriptors(",
+        ),
+        (
+            "SessionPreparation::PublishAsync",
+            "SessionPreparation::PublishShapes",
+            "publish_async_catalog(&mut ebpf)",
+        ),
+        (
+            "SessionPreparation::PublishShapes",
+            "SessionPreparation::PublishAttributes",
+            "crate::shapes::publish(&mut ebpf",
+        ),
+        (
+            "SessionPreparation::PublishAttributes",
+            "SessionPreparation::FreezePublished",
+            "publish_attribute_catalog(&mut ebpf",
+        ),
+        (
+            "SessionPreparation::FreezePublished",
+            "SessionPreparation::SelectScope",
+            "freeze_published_maps(&ebpf)",
+        ),
+        (
+            "SessionPreparation::SelectScope",
+            "SessionPreparation::LoadProgram",
+            "uprobe_scope = if let Some(pin) = selected",
+        ),
+        (
+            "SessionPreparation::LoadProgram(prog_name)",
+            "SessionPreparation::FreezeDeferred(name)",
+            "prog.load()",
+        ),
+        (
+            "SessionPreparation::FreezeDeferred(name)",
+            "SessionPreparation::PublishTailCalls",
+            "freeze_map(name",
+        ),
+        (
+            "SessionPreparation::PublishTailCalls",
+            "SessionPreparation::PrepareEventsDomain",
+            "publish_and_freeze_tail_calls(&mut ebpf",
+        ),
+        (
+            "SessionPreparation::PrepareEventsDomain",
+            "                }\n                Ok(())",
+            "events::EventsDomain::from_events(&ebpf)",
+        ),
+    ] {
+        let arm = contract_section(body, step, next)?;
+        require_contract_marker(arm, operation, "session preparation operation")?;
+    }
+    // The PrepareIdentity arm derives the gate from the object (counter
+    // sessions load the gate-free counter object even in gate-1 builds);
+    // a build-wide LOADER_GATE_BUILD here refused every counter mode.
+    let prepare_identity = contract_section(
+        body,
+        "SessionPreparation::PrepareIdentity",
+        "SessionPreparation::PublishDescriptors",
+    )?;
+    require_contract_marker(
+        prepare_identity,
+        "identity_gate_required(counter.is_some())",
+        "per-object gate requirement",
+    )?;
+    // A closed selected session pins the probe scope to its owned process;
+    // without a selection the scope match below stays the fallback.
+    let select_scope = contract_section(
+        body,
+        "SessionPreparation::SelectScope",
+        "SessionPreparation::LoadProgram",
+    )?;
+    for (marker, contract) in [
+        ("NonZeroU32::new(pin.pid())", "selected-process scope pin"),
+        ("match scope", "unselected scope fallback"),
+        (
+            "Scope::Pid(pid) => UProbeScope::OneProcess",
+            "pid scope fallback",
+        ),
+        (
+            "Scope::Cgroup { .. } | Scope::System => UProbeScope::AllProcesses",
+            "cgroup/system scope fallback",
+        ),
+    ] {
+        require_contract_marker(select_scope, marker, contract)?;
+    }
+    Ok(())
 }
 
-fn check_dynamic_attachment(_sites: &[&str]) -> Result<(), String> {
-    unimplemented!("check_dynamic_attachment is not implemented yet")
+fn check_dynamic_attachment(sites: &[&str]) -> Result<(), String> {
+    for attach_site in sites {
+        if attach_site.contains("interface_list_worker") && attach_site.contains(".attach") {
+            return Err("interface-list worker must never be attached".into());
+        }
+    }
+    Ok(())
 }
 
-fn check_tail_helpers(_tail: &str, _pair: &str, _publication: &str) -> Result<(), String> {
-    unimplemented!("check_tail_helpers is not implemented yet")
+fn check_tail_helpers(tail: &str, pair: &str, publication: &str) -> Result<(), String> {
+    for marker in [
+        "if actual_worker != Some(worker_id)",
+        "if actual_retired.is_some()",
+    ] {
+        require_contract_marker(tail, marker, "TAIL_CALLS exact readback")?;
+    }
+    for pair in [
+        (
+            "write(state, TAIL_CALLS_INTERFACE_WORKER_SLOT)?;",
+            "read(state, TAIL_CALLS_INTERFACE_WORKER_SLOT)?;",
+        ),
+        (
+            "read(state, TAIL_CALLS_INTERFACE_WORKER_SLOT)?;",
+            "read(state, TAIL_CALLS_TEMPLATE_SECOND_SLOT)?;",
+        ),
+        (
+            "read(state, TAIL_CALLS_TEMPLATE_SECOND_SLOT)?;",
+            "freeze(state)",
+        ),
+    ] {
+        require_before(tail, pair.0, pair.1, "TAIL_CALLS helper sequence")?;
+    }
+    require_contract_marker(
+        pair,
+        "if actual_second != Some(second_id)",
+        "PAIR_CALLS exact readback",
+    )?;
+    for step in [
+        (
+            "write(state, PAIR_CALLS_SECOND_SLOT)?;",
+            "read(state, PAIR_CALLS_SECOND_SLOT)?;",
+        ),
+        ("read(state, PAIR_CALLS_SECOND_SLOT)?;", "freeze(state)"),
+    ] {
+        require_before(pair, step.0, step.1, "PAIR_CALLS helper sequence")?;
+    }
+    for marker in [
+        ".program(\"interface_list_worker\")",
+        ".program(\"p11_entry_template_second\")",
+        "tails.set(slot, &worker_fd, 0)?;",
+        "pairs.set(slot, &second_fd, 0)?;",
+        "program_array_id(TAIL_POLICY_MAP, map, slot)",
+        "program_array_id(PAIR_POLICY_MAP, map, slot)",
+        "require_empty_pair_calls(map)?;",
+        "freeze_map(TAIL_POLICY_MAP, map)",
+        "freeze_map(PAIR_POLICY_MAP, map)",
+    ] {
+        require_contract_marker(publication, marker, "tail-call publication")?;
+    }
+    // The default and Inventory objects have no PAIR_CALLS: only the unsafe
+    // object publishes the pair continuation, after the worker array.
+    require_before(
+        publication,
+        "publish_tail_calls_with(",
+        "if !enabled {",
+        "worker array before the pair gate",
+    )?;
+    require_before(
+        publication,
+        "if !enabled {",
+        "publish_pair_calls_with(",
+        "pair array only for the unsafe object",
+    )
 }
 
 #[allow(clippy::too_many_arguments)]
 fn check_policy_maps(
-    _base: &str,
-    _feature: &str,
-    _freeze: &str,
-    _defers: &str,
-    _validator: &str,
-    _prepare_inner: &str,
+    base: &str,
+    feature: &str,
+    freeze: &str,
+    defers: &str,
+    validator: &str,
+    prepare_inner: &str,
 ) -> Result<(), String> {
-    unimplemented!("check_policy_maps is not implemented yet")
+    let compact: String = base
+        .chars()
+        .filter(|character| !character.is_whitespace())
+        .collect::<String>()
+        .replace(",)", ")");
+    for expected in [
+        "(\"CONFIG\",map_metadata(MapType::Array,4,8,2,BPF_F_RDONLY_PROG))",
+        "(\"PID_FILTER\",map_metadata(MapType::Hash,4,8,1_024,BPF_F_RDONLY_PROG))",
+        "(\"CGROUP_FILTER\",map_metadata(MapType::CgroupArray,4,4,1,0))",
+        "(\"DESCRIPTORS\",map_metadata(MapType::Array,4,18,MAX_DESCRIPTORS,BPF_F_RDONLY_PROG))",
+        "(\"ASYNC_FUNCTIONS\",map_metadata(MapType::Hash,32,4,128,BPF_F_RDONLY_PROG))",
+        "(\"MECH_SHAPE\",map_metadata(MapType::Hash,8,4,p11scope_ebpf_common::MAX_MECH_SHAPES,BPF_F_RDONLY_PROG))",
+        "(\"TAIL_CALLS\",map_metadata(MapType::ProgramArray,4,4,2,0))",
+        "(\"STACK_GUARD\",map_metadata(MapType::ProgramArray,4,4,1,0))",
+    ] {
+        if !compact.contains(expected) {
+            return Err(format!("exact policy-map metadata missing {expected}"));
+        }
+    }
+    let compact_features: String = feature
+        .chars()
+        .filter(|character| !character.is_whitespace())
+        .collect::<String>()
+        .replace(",)", ")");
+    for expected in [
+        "(\"ATTR_BOOL_BITS\",map_metadata(MapType::Hash,4,4,16,BPF_F_RDONLY_PROG))",
+        "(\"PAIR_CALLS\",map_metadata(MapType::ProgramArray,4,4,1,0))",
+    ] {
+        if compact_features.matches(expected).count() != 1 {
+            return Err(format!("feature policy-map metadata missing {expected}"));
+        }
+    }
+    if compact_features.contains("TAIL_CALLS") {
+        return Err("FEATURE_POLICY_MAPS must not contain TAIL_CALLS".into());
+    }
+    require_contract_marker(
+        freeze,
+        "if defers_freeze_until_loaded(name, &meta)",
+        "deferred freeze for read-only arrays and TAIL_CALLS",
+    )?;
+    // STACK_GUARD is frozen with the other published maps, before any
+    // program loads, and only after its one slot reads back empty.
+    require_before(
+        freeze,
+        "require_empty_stack_guard(map)?;",
+        "freeze_map(name, map)?;",
+        "STACK_GUARD emptiness before its freeze",
+    )?;
+    // The rule itself, not the two names it happened to cover: freezing a
+    // multi-entry BPF_F_RDONLY_PROG array before its readers load makes
+    // BPF_PROG_LOAD fail with the kernel's internal ENOTSUPP.
+    for marker in [
+        "name == TAIL_POLICY_MAP",
+        "name == PAIR_POLICY_MAP",
+        "matches!(meta.map_type, MapType::Array)",
+        "meta.flags & BPF_F_RDONLY_PROG != 0",
+        "meta.max_entries != 1",
+    ] {
+        require_contract_marker(defers, marker, "deferred-freeze rule")?;
+    }
+    for marker in [
+        "map_type: info.map_type()?",
+        "key_size: info.key_size()",
+        "value_size: info.value_size()",
+        "max_entries: info.max_entries()",
+        "flags: info.map_flags()",
+        "if actual != expected",
+        "for (name, expected) in BASE_POLICY_MAPS",
+        "for (name, expected) in FEATURE_POLICY_MAPS",
+        "{name} must be absent from the default eBPF object",
+    ] {
+        require_contract_marker(validator, marker, "exact policy-map metadata validator")?;
+    }
+    require_before(
+        prepare_inner,
+        "validate_policy_maps(&ebpf, object_has_unsafe)",
+        "crate::scope::publish(",
+        "exact policy-map metadata before publication",
+    )
 }
 
-fn check_timed_dequeue(_body: &str) -> Result<(), String> {
-    unimplemented!("check_timed_dequeue is not implemented yet")
+fn check_timed_dequeue(body: &str) -> Result<(), String> {
+    require_before(
+        body,
+        "let before_ns = io.now_ns().map_err(TimedDequeueError::Failure)?;",
+        "let item = io.dequeue().map_err(TimedDequeueError::Failure)?;",
+        "clock before each discovery dequeue",
+    )?;
+    require_before(
+        body,
+        "let item = io.dequeue().map_err(TimedDequeueError::Failure)?;",
+        "let after_ns = io.now_ns().map_err(TimedDequeueError::Failure)?;",
+        "clock after each discovery dequeue",
+    )
 }
 
-fn check_scheduling_contract(_body: &str) -> Result<(), String> {
-    unimplemented!("check_scheduling_contract is not implemented yet")
+fn check_scheduling_contract(ordinary: &str, journal: &str) -> Result<(), String> {
+    require_contract_marker(
+        ordinary,
+        "attach_targets_observed_with_roots(",
+        "ordinary attachment delegates to common root scheduler",
+    )?;
+    require_contract_marker(
+        ordinary,
+        "StaticRoots::Detailed,",
+        "ordinary attachment selects Detailed roots",
+    )?;
+    let return_attach = "attach(slot_return, slot, slot_attach_point(slot))";
+    require_before(
+        journal,
+        "collect::<Result<Vec<_>>>()?",
+        return_attach,
+        "ABI resolution before helper-mediated return attachment",
+    )?;
+    require_contract_marker(
+        journal,
+        "let return_program = if roots == StaticRoots::CounterBanks {\n        \n         \"p11_counter_bank_return\"\n    } else {\n        \"p11_return\"\n    };",
+        "selected return root",
+    )?;
+    require_before(
+        journal,
+        return_attach,
+        "for program in entry_programs {",
+        "return-before-entry attachment",
+    )?;
+    require_before(
+        journal,
+        "for program in entry_programs {",
+        "attach(program, slot, slot_attach_point(slot))",
+        "selected-entry shared slot attach point",
+    )?;
+    require_contract_marker(
+        journal,
+        "!return_attached.contains(&slot.index)",
+        "return failure entry suppression",
+    )
 }
 
-fn check_cookie_sections(_constructor: &str, _attach_targets: &str) -> Result<(), String> {
-    unimplemented!("check_cookie_sections is not implemented yet")
+fn check_cookie_sections(constructor: &str, attach_targets: &str) -> Result<(), String> {
+    const COOKIE: &str = "cookie: Some(attach_cookie(slot.index, slot.descriptor_index)),";
+    if constructor.matches(COOKIE).count() != 1 {
+        return Err("slot attach point must construct exactly one shared descriptor cookie".into());
+    }
+    // Multi-point call shape since the vendored Aya p2 backport
+    // (`UProbe::attach(points, ..)`); the guarded property — the Aya
+    // uprobe attachment lives in `attach_targets` — is unchanged.
+    require_contract_marker(
+        attach_targets,
+        "prog.attach([point]",
+        "Aya uprobe attachment",
+    )
 }
 
-fn check_abi_wrapper(_body: &str) -> Result<(), String> {
-    unimplemented!("check_abi_wrapper is not implemented yet")
+fn check_abi_wrapper(block: &str) -> Result<(), String> {
+    // The block alone is verbatim: the `#[doc(hidden)]` attribute line
+    // stays pinned by a contains check on the file, and the signature
+    // argument names and types stay pinned by the body's own uses plus
+    // the example-row callers (any rename breaks the verbatim block or
+    // fails to compile).
+    let direct =
+        "\n    prepare_identity(ebpf, &Scope::Pid(pid.get()), None, LOADER_GATE_BUILD)\n";
+    if block != direct {
+        return Err(
+            "qualification identity wrapper must directly return unowned PID-scoped preparation"
+                .into(),
+        );
+    }
+    Ok(())
 }
 
-fn check_profile_run(_body: &str) -> Result<(), String> {
-    unimplemented!("check_profile_run is not implemented yet")
+fn check_profile_run(profile: &str) -> Result<(), String> {
+    require_contract_marker(
+        profile,
+        "let mut collection = metrics::CaptureCollection::new(counter_inputs);",
+        "profile collection owner",
+    )?;
+    let tick = contract_section(profile, "let tick = ", "let mut finish_context =")?;
+    require_before(
+        tick,
+        "profile_tick_snapshot(tick_frame, snapshot_cache, || {",
+        "collection.fresh(",
+        "profile live collection under cache gate",
+    )?;
+    require_contract_marker(
+        tick,
+        "context.1, context.0.plan(), context.0.pinned(), profile,",
+        "profile live collection uses actual Session and retained plan",
+    )?;
+    let terminal = profile
+        .split_once("fn run_terminal(")
+        .ok_or("missing profile terminal callback")?
+        .1;
+    require_contract_marker(
+        terminal,
+        "context\n            .6\n            .terminal(context.1, context.0.plan(), context.0.pinned(), profile)",
+        "profile terminal collection owner",
+    )
 }
 
 #[allow(clippy::too_many_arguments)]
 fn check_projection_bodies(
-    _fresh: &str,
-    _terminal: &str,
-    _acquire: &str,
-    _fresh_with: &str,
-    _terminal_with: &str,
-    _from_counter: &str,
+    fresh: &str,
+    terminal: &str,
+    acquire: &str,
+    fresh_with: &str,
+    terminal_with: &str,
+    from_counter: &str,
 ) -> Result<(), String> {
-    unimplemented!("check_projection_bodies is not implemented yet")
+    require_contract_marker(
+        fresh,
+        "self.acquire(session, plan, pins, profile, false)",
+        "live collection dispatch",
+    )?;
+    require_contract_marker(
+        terminal,
+        "self.acquire(session, plan, pins, profile, true)",
+        "terminal collection dispatch",
+    )?;
+    require_contract_marker(
+        acquire,
+        "let binding = session.counter_reader_binding();",
+        "actual Session reader binding",
+    )?;
+    require_before(
+        acquire,
+        "if terminal {",
+        "self.terminal_with(",
+        "terminal dispatch",
+    )?;
+    require_contract_marker(acquire, "self.fresh_with(", "live collection dispatch")?;
+    if acquire
+        .matches(
+            "binding,\n                super::counter_reader::read_bound,\n                legacy,",
+        )
+        .count()
+        != 2
+    {
+        return Err("live and terminal must pass the actual binding and shared reader".into());
+    }
+    let legacy = contract_section(
+        acquire,
+        "let legacy = ||",
+        "        };\n        if terminal {",
+    )?;
+    let (terminal_reads, live_reads) = legacy
+        .split_once("} else {")
+        .ok_or("missing legacy live reads")?;
+    require_before(
+        terminal_reads,
+        "super::read_with_gaps(session, plan).map_err(LegacyReadFailure::slots)?",
+        "super::kernel_evidence_with_gaps(session).map_err(LegacyReadFailure::kernel)?",
+        "legacy terminal read order",
+    )?;
+    require_before(
+        live_reads,
+        "super::kernel_evidence_with_gaps(session).map_err(LegacyReadFailure::kernel)?",
+        "super::read_with_gaps(session, plan).map_err(LegacyReadFailure::slots)?",
+        "legacy live read order",
+    )?;
+    let ordinary = contract_section(
+        fresh_with,
+        "            Ok(None) => {",
+        "            binding => {",
+    )?;
+    for marker in [
+        "if self.counter.is_some()",
+        "legacy()?",
+        "if !profile {\n                    kernel.ring_loss = 0;",
+    ] {
+        require_contract_marker(
+            ordinary,
+            marker,
+            "ordinary collection preserves legacy mode",
+        )?;
+    }
+    if fresh_with.matches("legacy()?").count() != 1 {
+        return Err("only an absent actual binding may invoke the legacy reader".into());
+    }
+    for marker in [
+        "Ok(Some(binding)) => acquire(binding, plan, pins, limits, reserve)",
+        "Err(ReadStage::BankQuarantined)",
+        "Err(_) => Err(ReadStage::BankRouting)",
+    ] {
+        require_contract_marker(fresh_with, marker, "present counter binding stays closed")?;
+    }
+    require_contract_marker(
+        terminal_with,
+        "self.fresh_with(",
+        "terminal acquires a fresh observation",
+    )?;
+    if terminal_with.contains('?') {
+        return Err(
+            "terminal must return the fresh observation directly instead of propagating it".into(),
+        );
+    }
+    if terminal_with.contains("require_terminal") {
+        return Err("terminal must publish stale, not reject it via require_terminal".into());
+    }
+    require_contract_marker(
+        from_counter,
+        "!snapshot.has_data()",
+        "terminal fails only without an acquired snapshot",
+    )?;
+    require_contract_marker(
+        from_counter,
+        "counter collection unavailable",
+        "unavailable terminal without data",
+    )
 }
 
-fn check_export_planning(_body: &str) -> Result<(), String> {
-    unimplemented!("check_export_planning is not implemented yet")
+fn check_export_planning(body: &str) -> Result<(), String> {
+    for marker in [
+        "export_attach_cookie(object.0, context_case_id, hook_id)",
+        "collected.required_seed_complete = false",
+        "self.mark_partial(",
+    ] {
+        require_contract_marker(body, marker, "export planning")?;
+    }
+    if body.contains("unwrap_or(u64::from(hook_id))") {
+        return Err("export planning must not fall back to the hook id".into());
+    }
+    Ok(())
 }
 
-fn check_prearm_plan(_body: &str) -> Result<(), String> {
-    unimplemented!("check_prearm_plan is not implemented yet")
+fn check_prearm_plan(plan: &str) -> Result<(), String> {
+    require_before(
+        plan,
+        "prearm_witness::start(",
+        "set_scope_start_ns(",
+        "discover_plan",
+    )
 }
 
-fn check_prearm_session(_body: &str) -> Result<(), String> {
-    unimplemented!("check_prearm_session is not implemented yet")
+fn check_prearm_session(session: &str) -> Result<(), String> {
+    require_before(
+        session,
+        "finish_start_capture_attempt(",
+        "finalize_prearm_witness(",
+        "start_session_with",
+    )?;
+    let finalize = session
+        .find("finalize_prearm_witness(")
+        .ok_or("start_session_with finalizes the witness")?;
+    let ret = session
+        .rfind("Ok(session)")
+        .ok_or("start_session_with returns the session")?;
+    if finalize < ret {
+        Ok(())
+    } else {
+        Err("finalize must precede the return in start_session_with".into())
+    }
 }
 
-fn check_run_order(_caller_body: &str, _caller_idx: usize, _def_idx: usize) -> Result<(), String> {
-    unimplemented!("check_run_order is not implemented yet")
+fn check_run_order(caller_body: &str, caller_idx: usize, def_idx: usize) -> Result<(), String> {
+    require_contract_marker(caller_body, ".start_session(", "run session start call")?;
+    if caller_idx < def_idx {
+        Ok(())
+    } else {
+        Err("run.rs".into())
+    }
 }
 
-fn check_consumer_map(_body: &str) -> Result<(), String> {
-    unimplemented!("check_consumer_map is not implemented yet")
+fn check_consumer_map(evidence: &str) -> Result<(), String> {
+    for marker in [
+        "facts: render::CaptureFacts,",
+        "table_entries: facts.table_entries()",
+        "slots: facts.slots()",
+        "active_slots: facts.active_slots()",
+        "attach_gap_ms: facts.attach_gap_ms()",
+        "loader_discovery: facts.loader_discovery()",
+        "discovery: facts.discovery().clone()",
+        "facts.discovery_losses()",
+    ] {
+        if !evidence.contains(marker) {
+            return Err(format!("consumer map lost {marker:?}"));
+        }
+    }
+    for forbidden in [
+        "plan.entries_seen",
+        "plan.slots.len()",
+        "plan.is_active",
+        "active_slot_count",
+    ] {
+        if evidence.contains(forbidden) {
+            return Err(format!(
+                "published history was taken from active topology: {forbidden}"
+            ));
+        }
+    }
+    Ok(())
 }
 
-fn check_canonical_per_chunk(_chunks: &[split_sources::Chunk]) -> bool {
-    unimplemented!("check_canonical_per_chunk is not implemented yet")
+fn check_production_attach_order(_body: &str) -> Result<(), String> {
+    unimplemented!("check_production_attach_order is not implemented yet")
+}
+
+fn check_retain_window(_items: &[split_sources::Item]) -> Result<(), String> {
+    unimplemented!("check_retain_window is not implemented yet")
+}
+
+fn check_canonical_per_chunk(chunks: &[split_sources::Chunk]) -> bool {
+    // Quote-split per chunk: an unmatched quote in one chunk must not
+    // swallow the next chunk's text the way a joined split would.
+    chunks
+        .iter()
+        .all(|chunk| semantic_capture_private_test_child_references_are_canonical(&chunk.file, &chunk.text))
 }
 
 fn write_fixture_file(dir: &tempfile::TempDir, rel: &str, text: &str) {
@@ -585,21 +1148,26 @@ fn timed_check_rejects_dequeue_outside_timed() {
 }
 
 /// Killing fixture: the return attachment sits in a later item while
-/// the scheduling body only resolves.
+/// the scheduling body only resolves; the ordinary body is complete.
 #[test]
 fn scheduling_contract_check_rejects_attach_outside() {
     let dir = tempfile::tempdir().expect("fixture tempdir");
     write_fixture_file(
         &dir,
         "src/fx.rs",
-        "fn attach_targets_observed_with_roots_journal() {\n    targets.collect::<Result<Vec<_>>>()?;\n}\n\nfn innocent_later_item() {\n    attach(slot_return, slot, slot_attach_point(slot));\n}\n",
+        "fn attach_targets_observed_with() {\n    attach_targets_observed_with_roots(slots, StaticRoots::Detailed, x);\n}\n\nfn attach_targets_observed_with_roots_journal() {\n    targets.collect::<Result<Vec<_>>>()?;\n}\n\nfn innocent_later_item() {\n    attach(slot_return, slot, slot_attach_point(slot));\n}\n",
     );
-    let body = split_sources::item_inner_at(
+    let ordinary = split_sources::item_inner_at(
+        dir.path(),
+        "src/fx.rs",
+        "fn attach_targets_observed_with",
+    );
+    let journal = split_sources::item_inner_at(
         dir.path(),
         "src/fx.rs",
         "fn attach_targets_observed_with_roots_journal",
     );
-    assert!(check_scheduling_contract(&body).is_err());
+    assert!(check_scheduling_contract(&ordinary, &journal).is_err());
 }
 
 /// Killing fixture: the constructor body is empty while the cookie
@@ -756,6 +1324,34 @@ fn consumer_check_rejects_markers_outside_evidence() {
     );
     let body = split_sources::item_inner_at(dir.path(), "src/fx.rs", "fn evidence_for");
     assert!(check_consumer_map(&body).is_err());
+}
+
+/// Killing fixture: the observed call sits in a later item while
+/// the attach body only resolves.
+#[test]
+fn production_attach_check_rejects_call_outside_attach() {
+    let dir = tempfile::tempdir().expect("fixture tempdir");
+    write_fixture_file(
+        &dir,
+        "src/fx.rs",
+        "struct Session;\n\nimpl Session {\n    fn attach_targets(&self) {\n        let path = attach_path_for(slot.object);\n        let abi = abi_for(slot.object);\n        targets.collect::<Result<_>>()?;\n    }\n\n    fn innocent_later_item(&self) {\n        attach_targets_observed_with_roots(slots);\n    }\n}\n",
+    );
+    let body = split_sources::item_inner_at(dir.path(), "src/fx.rs", "Session::attach_targets");
+    assert!(check_production_attach_order(&body).is_err());
+}
+
+/// Killing fixture: a retirement without a preceding settle in its
+/// own item fails the per-item window check.
+#[test]
+fn retain_check_rejects_unsettled_retirement() {
+    let dir = tempfile::tempdir().expect("fixture tempdir");
+    write_fixture_file(
+        &dir,
+        "src/fx.rs",
+        "struct Engine;\n\nimpl Engine {\n    fn settled_first(&mut self) {\n        self.settle_leader_exits_at_removal(x);\n        self.views.retain(|view| keep(view));\n        self.settle_leader_exits_at_removal(y);\n        self.views.retain(|view| keep(view));\n    }\n\n    fn innocent_later_item(&mut self) {\n        self.settle_leader_exits_at_removal(x);\n    }\n\n    fn settled_second(&mut self) {\n        self.settle_leader_exits_at_removal(x);\n        self.views.retain(|view| keep(view));\n    }\n\n    fn unsettled_site(&mut self) {\n        self.views.retain(|view| keep(view));\n    }\n}\n",
+    );
+    let items = split_sources::production_items_in_at(dir.path(), "src/fx.rs");
+    assert!(check_retain_window(&items).is_err());
 }
 
 /// Killing fixture: a non-canonical tests.rs reference in a chunk
@@ -1474,58 +2070,79 @@ fn assert_release_preview_image_consumes_full_prebuild(
     Ok(())
 }
 
-fn assert_exact_policy_map_metadata_contract(attach: &str) -> Result<(), String> {
-    let declarations = contract_section(
-        attach,
-        "const BASE_POLICY_MAPS:",
-        "const FEATURE_POLICY_MAPS:",
-    )?;
-    let compact: String = declarations
-        .chars()
-        .filter(|character| !character.is_whitespace())
-        .collect::<String>()
-        .replace(",)", ")");
-    for expected in [
-        "(\"CONFIG\",map_metadata(MapType::Array,4,8,2,BPF_F_RDONLY_PROG))",
-        "(\"PID_FILTER\",map_metadata(MapType::Hash,4,8,1_024,BPF_F_RDONLY_PROG))",
-        "(\"CGROUP_FILTER\",map_metadata(MapType::CgroupArray,4,4,1,0))",
-        "(\"DESCRIPTORS\",map_metadata(MapType::Array,4,18,MAX_DESCRIPTORS,BPF_F_RDONLY_PROG))",
-        "(\"ASYNC_FUNCTIONS\",map_metadata(MapType::Hash,32,4,128,BPF_F_RDONLY_PROG))",
-        "(\"MECH_SHAPE\",map_metadata(MapType::Hash,8,4,p11scope_ebpf_common::MAX_MECH_SHAPES,BPF_F_RDONLY_PROG))",
-        "(\"TAIL_CALLS\",map_metadata(MapType::ProgramArray,4,4,2,0))",
-        "(\"STACK_GUARD\",map_metadata(MapType::ProgramArray,4,4,1,0))",
-    ] {
-        if !compact.contains(expected) {
-            return Err(format!("exact policy-map metadata missing {expected}"));
+/// Parser-located attach bodies for the live-discovery contract,
+/// plus the production attach text for the file-wide worker-absence
+/// check. Mutants clone this and replace one field.
+#[derive(Clone)]
+struct LiveDiscoveryBodies {
+    selected: String,
+    backend: String,
+    prep: String,
+    start_inner: String,
+    dynamic_loader: String,
+    dynamic_export: String,
+    static_targets: String,
+    tail: String,
+    pair: String,
+    tail_pub: String,
+    base: String,
+    feature: String,
+    freeze: String,
+    defers: String,
+    validator: String,
+    prepare_inner: String,
+    production: String,
+}
+
+impl LiveDiscoveryBodies {
+    fn real() -> Self {
+        let body = |item| split_sources::item_inner("src/attach.rs", item).to_owned();
+        Self {
+            selected: body("Session::start_with_selected"),
+            backend: body("Session::start_on_backend"),
+            prep: body("fn prepare_session_with"),
+            start_inner: body("Session::start_inner"),
+            dynamic_loader: body("Session::attach_dynamic_loader"),
+            dynamic_export: body("Session::attach_dynamic_export"),
+            static_targets: body("Session::attach_targets"),
+            tail: body("fn publish_tail_calls_with"),
+            pair: body("fn publish_pair_calls_with"),
+            tail_pub: body("fn publish_and_freeze_tail_calls"),
+            base: body("const BASE_POLICY_MAPS"),
+            feature: body("const FEATURE_POLICY_MAPS"),
+            freeze: body("fn freeze_published_maps"),
+            defers: body("fn defers_freeze_until_loaded"),
+            validator: body("fn validate_map_metadata"),
+            prepare_inner: body("Session::prepare_inner_unlinked_with_object"),
+            production: split_sources::production("src/attach.rs").to_owned(),
         }
     }
+}
 
-    let features = contract_section(
-        attach,
-        "const FEATURE_POLICY_MAPS:",
-        "const TAIL_POLICY_MAP:",
+#[allow(clippy::too_many_arguments)]
+fn assert_live_discovery_host_contract(
+    bodies: &LiveDiscoveryBodies,
+    attach: &str,
+    scope: &str,
+    events: &str,
+    hooks: &str,
+    engine: &str,
+    main: &str,
+    run: &str,
+) -> Result<(), String> {
+    check_policy_maps(
+        &bodies.base,
+        &bodies.feature,
+        &bodies.freeze,
+        &bodies.defers,
+        &bodies.validator,
+        &bodies.prepare_inner,
     )?;
     require_contract_marker(
         attach,
         "const FEATURE_POLICY_MAPS: [(&str, ExactMapMetadata); 2]",
         "two feature policy maps",
     )?;
-    let compact_features: String = features
-        .chars()
-        .filter(|character| !character.is_whitespace())
-        .collect::<String>()
-        .replace(",)", ")");
-    for expected in [
-        "(\"ATTR_BOOL_BITS\",map_metadata(MapType::Hash,4,4,16,BPF_F_RDONLY_PROG))",
-        "(\"PAIR_CALLS\",map_metadata(MapType::ProgramArray,4,4,1,0))",
-    ] {
-        if compact_features.matches(expected).count() != 1 {
-            return Err(format!("feature policy-map metadata missing {expected}"));
-        }
-    }
-    if compact_features.contains("TAIL_CALLS") {
-        return Err("FEATURE_POLICY_MAPS must not contain TAIL_CALLS".into());
-    }
     require_contract_marker(
         attach,
         "const TAIL_POLICY_MAP: &str = \"TAIL_CALLS\";",
@@ -1536,74 +2153,6 @@ fn assert_exact_policy_map_metadata_contract(attach: &str) -> Result<(), String>
         "const PAIR_POLICY_MAP: &str = \"PAIR_CALLS\";",
         "PAIR_CALLS policy-map alias",
     )?;
-    let freeze = contract_section(
-        attach,
-        "fn freeze_published_maps(",
-        "fn validate_runtime_map(",
-    )?;
-    require_contract_marker(
-        freeze,
-        "if defers_freeze_until_loaded(name, &meta)",
-        "deferred freeze for read-only arrays and TAIL_CALLS",
-    )?;
-    // STACK_GUARD is frozen with the other published maps, before any
-    // program loads, and only after its one slot reads back empty.
-    require_before(
-        freeze,
-        "require_empty_stack_guard(map)?;",
-        "freeze_map(name, map)?;",
-        "STACK_GUARD emptiness before its freeze",
-    )?;
-    // The rule itself, not the two names it happened to cover: freezing a
-    // multi-entry BPF_F_RDONLY_PROG array before its readers load makes
-    // BPF_PROG_LOAD fail with the kernel's internal ENOTSUPP.
-    let defers = contract_section(
-        attach,
-        "fn defers_freeze_until_loaded(",
-        "fn freeze_published_maps(",
-    )?;
-    for marker in [
-        "name == TAIL_POLICY_MAP",
-        "name == PAIR_POLICY_MAP",
-        "matches!(meta.map_type, MapType::Array)",
-        "meta.flags & BPF_F_RDONLY_PROG != 0",
-        "meta.max_entries != 1",
-    ] {
-        require_contract_marker(defers, marker, "deferred-freeze rule")?;
-    }
-
-    let validator = contract_section(attach, "fn validate_map_metadata(", "fn freeze_map(")?;
-    for marker in [
-        "map_type: info.map_type()?",
-        "key_size: info.key_size()",
-        "value_size: info.value_size()",
-        "max_entries: info.max_entries()",
-        "flags: info.map_flags()",
-        "if actual != expected",
-        "for (name, expected) in BASE_POLICY_MAPS",
-        "for (name, expected) in FEATURE_POLICY_MAPS",
-        "{name} must be absent from the default eBPF object",
-    ] {
-        require_contract_marker(validator, marker, "exact policy-map metadata validator")?;
-    }
-    require_before(
-        attach,
-        "validate_policy_maps(&ebpf, object_has_unsafe)",
-        "crate::scope::publish(",
-        "exact policy-map metadata before publication",
-    )
-}
-
-fn assert_live_discovery_host_contract(
-    attach: &str,
-    scope: &str,
-    events: &str,
-    hooks: &str,
-    engine: &str,
-    main: &str,
-    run: &str,
-) -> Result<(), String> {
-    assert_exact_policy_map_metadata_contract(attach)?;
     for (marker, contract) in [
         (
             "pub(crate) struct OwnedPauseGeneration {\n    tgid: u32,\n    generation: NonZeroU64,\n}",
@@ -1665,42 +2214,13 @@ fn assert_live_discovery_host_contract(
             return Err(format!("opaque pause capability exposes {banned:?}"));
         }
     }
-    require_before(
-        attach,
-        "let pause_key = pause_key_for(",
-        "Self::start_inner(",
-        "owned capability validation before load",
+    check_pause_route(
+        &bodies.selected,
+        &bodies.backend,
+        split_sources::item_index("src/attach.rs", "Session::start_with_selected"),
+        split_sources::item_index("src/attach.rs", "Session::start_on_backend"),
     )?;
-    let preparation = contract_section(
-        attach,
-        "fn prepare_session_with(",
-        "fn publish_tail_calls_with",
-    )?;
-    let ordered_steps = [
-        "ValidatePolicy,",
-        "ValidateRuntime,",
-        "ValidatePrograms,",
-        "PublishScope,",
-        "PrepareIdentity,",
-        "PublishDescriptors,",
-        "PublishAsync,",
-        "PublishShapes,",
-        "PublishAttributes,",
-        "FreezePublished,",
-        "SelectScope,",
-        "operation(LoadProgram(name))?;",
-        "operation(FreezeDeferred(name))?;",
-        "operation(PublishTailCalls)?;",
-        "operation(PrepareEventsDomain)?;",
-    ];
-    for pair in ordered_steps.windows(2) {
-        require_before(
-            preparation,
-            pair[0],
-            pair[1],
-            "session preparation sequence",
-        )?;
-    }
+    check_preparation_order(&bodies.prep)?;
 
     for (marker, contract) in [
         (
@@ -1803,232 +2323,20 @@ fn assert_live_discovery_host_contract(
     ] {
         require_contract_marker(attach, marker, contract)?;
     }
-    let scheduling = contract_section(
-        attach,
-        "fn attach_targets_with(",
-        "fn standard_async_catalog",
-    )?;
-    if scheduling.contains("attach(\"interface_list_worker\",") {
-        return Err("interface-list worker must be loaded but never attached".into());
-    }
-    let start_inner =
-        contract_section(attach, "fn start_inner(", "pub(crate) fn counter_snapshot(")?;
-    for (step, next, operation) in [
-        (
-            "SessionPreparation::ValidatePolicy",
-            "SessionPreparation::ValidateRuntime",
-            "validate_policy_maps(&ebpf",
-        ),
-        (
-            "SessionPreparation::ValidateRuntime",
-            "SessionPreparation::ValidatePrograms",
-            "validate_runtime_maps(&ebpf",
-        ),
-        (
-            "SessionPreparation::ValidatePrograms",
-            "SessionPreparation::PublishScope",
-            "validate_program_inventory(&ebpf",
-        ),
-        (
-            "SessionPreparation::PublishScope",
-            "SessionPreparation::PrepareIdentity",
-            "crate::scope::publish(",
-        ),
-        (
-            "SessionPreparation::PrepareIdentity",
-            "SessionPreparation::PublishDescriptors",
-            "prepare_identity(&mut ebpf",
-        ),
-        (
-            "SessionPreparation::PublishDescriptors",
-            "SessionPreparation::PublishAsync",
-            "publish_descriptors(",
-        ),
-        (
-            "SessionPreparation::PublishAsync",
-            "SessionPreparation::PublishShapes",
-            "publish_async_catalog(&mut ebpf)",
-        ),
-        (
-            "SessionPreparation::PublishShapes",
-            "SessionPreparation::PublishAttributes",
-            "crate::shapes::publish(&mut ebpf",
-        ),
-        (
-            "SessionPreparation::PublishAttributes",
-            "SessionPreparation::FreezePublished",
-            "publish_attribute_catalog(&mut ebpf",
-        ),
-        (
-            "SessionPreparation::FreezePublished",
-            "SessionPreparation::SelectScope",
-            "freeze_published_maps(&ebpf)",
-        ),
-        (
-            "SessionPreparation::SelectScope",
-            "SessionPreparation::LoadProgram",
-            "uprobe_scope = if let Some(pin) = selected",
-        ),
-        (
-            "SessionPreparation::LoadProgram(prog_name)",
-            "SessionPreparation::FreezeDeferred(name)",
-            "prog.load()",
-        ),
-        (
-            "SessionPreparation::FreezeDeferred(name)",
-            "SessionPreparation::PublishTailCalls",
-            "freeze_map(name",
-        ),
-        (
-            "SessionPreparation::PublishTailCalls",
-            "SessionPreparation::PrepareEventsDomain",
-            "publish_and_freeze_tail_calls(&mut ebpf",
-        ),
-        (
-            "SessionPreparation::PrepareEventsDomain",
-            "                }\n                Ok(())",
-            "events::EventsDomain::from_events(&ebpf)",
-        ),
-    ] {
-        let arm = contract_section(start_inner, step, next)?;
-        require_contract_marker(arm, operation, "session preparation operation")?;
-    }
-    // The PrepareIdentity arm derives the gate from the object (counter
-    // sessions load the gate-free counter object even in gate-1 builds);
-    // a build-wide LOADER_GATE_BUILD here refused every counter mode.
-    let prepare_identity = contract_section(
-        start_inner,
-        "SessionPreparation::PrepareIdentity",
-        "SessionPreparation::PublishDescriptors",
-    )?;
-    require_contract_marker(
-        prepare_identity,
-        "identity_gate_required(counter.is_some())",
-        "per-object gate requirement",
-    )?;
-    // A closed selected session pins the probe scope to its owned process;
-    // without a selection the scope match below stays the fallback.
-    let select_scope = contract_section(
-        start_inner,
-        "SessionPreparation::SelectScope",
-        "SessionPreparation::LoadProgram",
-    )?;
-    for (marker, contract) in [
-        ("NonZeroU32::new(pin.pid())", "selected-process scope pin"),
-        ("match scope", "unselected scope fallback"),
-        (
-            "Scope::Pid(pid) => UProbeScope::OneProcess",
-            "pid scope fallback",
-        ),
-        (
-            "Scope::Cgroup { .. } | Scope::System => UProbeScope::AllProcesses",
-            "cgroup/system scope fallback",
-        ),
-    ] {
-        require_contract_marker(select_scope, marker, contract)?;
-    }
-    let dynamic_loader = contract_section(
-        attach,
-        "pub(crate) fn attach_dynamic_loader(",
-        "pub(crate) fn attach_dynamic_export(",
-    )?;
-    let dynamic_export = contract_section(
-        attach,
-        "pub(crate) fn attach_dynamic_export(",
-        "pub(crate) fn has_dynamic_export(",
-    )?;
-    let static_targets = contract_section(
-        attach,
-        "pub(crate) fn attach_targets(",
-        "pub fn replace_targets(",
-    )?;
-    for attach_site in [start_inner, dynamic_loader, dynamic_export, static_targets] {
-        if attach_site.contains("interface_list_worker") && attach_site.contains(".attach") {
-            return Err("interface-list worker must never be attached".into());
-        }
-    }
-    let tail_helper = contract_section(
-        attach,
-        "fn publish_tail_calls_with",
-        "fn publish_pair_calls_with",
-    )?;
-    for marker in [
-        "if actual_worker != Some(worker_id)",
-        "if actual_retired.is_some()",
-    ] {
-        require_contract_marker(tail_helper, marker, "TAIL_CALLS exact readback")?;
-    }
-    for pair in [
-        (
-            "write(state, TAIL_CALLS_INTERFACE_WORKER_SLOT)?;",
-            "read(state, TAIL_CALLS_INTERFACE_WORKER_SLOT)?;",
-        ),
-        (
-            "read(state, TAIL_CALLS_INTERFACE_WORKER_SLOT)?;",
-            "read(state, TAIL_CALLS_TEMPLATE_SECOND_SLOT)?;",
-        ),
-        (
-            "read(state, TAIL_CALLS_TEMPLATE_SECOND_SLOT)?;",
-            "freeze(state)",
-        ),
-    ] {
-        require_before(tail_helper, pair.0, pair.1, "TAIL_CALLS helper sequence")?;
-    }
-    let pair_helper = contract_section(
-        attach,
-        "fn publish_pair_calls_with",
-        "fn publish_and_freeze_tail_calls",
-    )?;
-    require_contract_marker(
-        pair_helper,
-        "if actual_second != Some(second_id)",
-        "PAIR_CALLS exact readback",
-    )?;
-    for pair in [
-        (
-            "write(state, PAIR_CALLS_SECOND_SLOT)?;",
-            "read(state, PAIR_CALLS_SECOND_SLOT)?;",
-        ),
-        ("read(state, PAIR_CALLS_SECOND_SLOT)?;", "freeze(state)"),
-    ] {
-        require_before(pair_helper, pair.0, pair.1, "PAIR_CALLS helper sequence")?;
-    }
-    let tail_publication = contract_section(
-        attach,
-        "fn publish_and_freeze_tail_calls(",
-        "/// A kernel/environment",
-    )?;
-    for marker in [
-        ".program(\"interface_list_worker\")",
-        ".program(\"p11_entry_template_second\")",
-        "tails.set(slot, &worker_fd, 0)?;",
-        "pairs.set(slot, &second_fd, 0)?;",
-        "program_array_id(TAIL_POLICY_MAP, map, slot)",
-        "program_array_id(PAIR_POLICY_MAP, map, slot)",
-        "require_empty_pair_calls(map)?;",
-        "freeze_map(TAIL_POLICY_MAP, map)",
-        "freeze_map(PAIR_POLICY_MAP, map)",
-    ] {
-        require_contract_marker(tail_publication, marker, "tail-call publication")?;
-    }
-    // The default and Inventory objects have no PAIR_CALLS: only the unsafe
-    // object publishes the pair continuation, after the worker array.
-    require_before(
-        tail_publication,
-        "publish_tail_calls_with(",
-        "if !enabled {",
-        "worker array before the pair gate",
-    )?;
-    require_before(
-        tail_publication,
-        "if !enabled {",
-        "publish_pair_calls_with(",
-        "pair array only for the unsafe object",
-    )?;
-    Ok(())
+    check_scheduling_absence(&bodies.production)?;
+    check_start_inner_arms(&bodies.start_inner)?;
+    check_dynamic_attachment(&[
+        &bodies.start_inner,
+        &bodies.dynamic_loader,
+        &bodies.dynamic_export,
+        &bodies.static_targets,
+    ])?;
+    check_tail_helpers(&bodies.tail, &bodies.pair, &bodies.tail_pub)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn assert_owned_run_pause_internal_contract(
+    timed_body: &str,
     attach: &str,
     events: &str,
     engine: &str,
@@ -2093,101 +2401,24 @@ fn assert_owned_run_pause_internal_contract(
     {
         return Err("Task 7 machinery must remain internal and owned-child-only".into());
     }
-    let timed_dequeue = contract_section(pause, "fn timed_dequeue(", "fn fail_cycle(")?;
-    require_before(
-        timed_dequeue,
-        "let before_ns = io.now_ns().map_err(TimedDequeueError::Failure)?;",
-        "let item = io.dequeue().map_err(TimedDequeueError::Failure)?;",
-        "clock before each discovery dequeue",
-    )?;
-    require_before(
-        timed_dequeue,
-        "let item = io.dequeue().map_err(TimedDequeueError::Failure)?;",
-        "let after_ns = io.now_ns().map_err(TimedDequeueError::Failure)?;",
-        "clock after each discovery dequeue",
-    )
+    check_timed_dequeue(timed_body)
 }
 
-fn assert_static_attach_scheduling_contract(attach: &str) -> Result<(), String> {
-    let ordinary = contract_section(
-        attach,
-        "fn attach_targets_observed_with(",
-        "fn attach_targets_observed_with_roots(",
-    )?;
-    require_contract_marker(
-        ordinary,
-        "attach_targets_observed_with_roots(",
-        "ordinary attachment delegates to common root scheduler",
-    )?;
-    require_contract_marker(
-        ordinary,
-        "StaticRoots::Detailed,",
-        "ordinary attachment selects Detailed roots",
-    )?;
-    let scheduling = contract_section(
-        attach,
-        "fn attach_targets_observed_with_roots(",
-        "fn standard_async_catalog",
-    )?;
-    let return_attach = "attach(slot_return, slot, slot_attach_point(slot))";
-    require_before(
-        scheduling,
-        "collect::<Result<Vec<_>>>()?",
-        return_attach,
-        "ABI resolution before helper-mediated return attachment",
-    )?;
-    require_contract_marker(
-        scheduling,
-        "let return_program = if roots == StaticRoots::CounterBanks {\n        \
-         \"p11_counter_bank_return\"\n    } else {\n        \"p11_return\"\n    };",
-        "selected return root",
-    )?;
-    require_before(
-        scheduling,
-        return_attach,
-        "for program in entry_programs {",
-        "return-before-entry attachment",
-    )?;
-    require_before(
-        scheduling,
-        "for program in entry_programs {",
-        "attach(program, slot, slot_attach_point(slot))",
-        "selected-entry shared slot attach point",
-    )?;
-    require_contract_marker(
-        scheduling,
-        "!return_attached.contains(&slot.index)",
-        "return failure entry suppression",
-    )?;
-    Ok(())
+fn assert_static_attach_scheduling_contract(ordinary: &str, journal: &str) -> Result<(), String> {
+    check_scheduling_contract(ordinary, journal)
 }
 
 fn assert_static_descriptor_cookie_contract(
-    attach: &str,
+    ordinary: &str,
+    journal: &str,
+    constructor: &str,
+    attach_targets: &str,
     ebpf: &str,
     owner: &str,
     flow: &str,
 ) -> Result<(), String> {
-    const COOKIE: &str = "cookie: Some(attach_cookie(slot.index, slot.descriptor_index)),";
-
-    assert_static_attach_scheduling_contract(attach)?;
-    let constructor = contract_section(attach, "fn slot_attach_point(", "fn attach_targets_with(")?;
-    if constructor.matches(COOKIE).count() != 1 {
-        return Err("slot attach point must construct exactly one shared descriptor cookie".into());
-    }
-    let attach_targets = contract_section(
-        attach,
-        "pub(crate) fn attach_targets(",
-        "pub fn replace_targets",
-    )?;
-    // Multi-point call shape since the vendored Aya p2 backport
-    // (`UProbe::attach(points, ..)`); the guarded property — the Aya
-    // uprobe attachment lives in `attach_targets` — is unchanged.
-    require_contract_marker(
-        attach_targets,
-        "prog.attach([point]",
-        "Aya uprobe attachment",
-    )?;
+    assert_static_attach_scheduling_contract(ordinary, journal)?;
+    check_cookie_sections(constructor, attach_targets)?;
 
     assert_start_owner_seam(ebpf, owner)?;
 
@@ -7284,7 +7515,7 @@ fn compiled_birth_and_interface_name_contracts() {
 #[test]
 fn live_discovery_host_contract_is_opaque_fixed_purpose_and_owned_child_only() {
     let attach = split_sources::read_ordered("src/attach.rs");
-    let scope = read("src/scope.rs");
+    let scope = split_sources::read("src/scope.rs").to_owned();
     let events = split_sources::read("src/events.rs").to_owned();
     let hooks = read("src/discovery/hooks.rs");
     let engine = split_sources::read("src/discovery/engine.rs").to_owned();
@@ -7292,68 +7523,88 @@ fn live_discovery_host_contract_is_opaque_fixed_purpose_and_owned_child_only() {
     let main = read("src/main.rs");
     let pause = split_sources::read("src/discovery/pause.rs").to_owned();
     let run = split_sources::read("src/run.rs").to_owned();
+    let bodies = LiveDiscoveryBodies::real();
+    let timed = split_sources::item_inner("src/discovery/pause.rs", "PauseCoordinator::timed_dequeue");
 
-    assert_live_discovery_host_contract(&attach, &scope, &events, &hooks, &engine, &main, &run)
-        .unwrap();
+    assert_live_discovery_host_contract(
+        &bodies,
+        &attach,
+        &scope,
+        &events,
+        &hooks,
+        &engine,
+        &main,
+        &run,
+    )
+    .unwrap();
     assert_owned_run_pause_internal_contract(
-        &attach, &events, &engine, &library, &main, &pause, &run,
+        timed, &attach, &events, &engine, &library, &main, &pause, &run,
     )
     .unwrap();
 
-    let assert_rejects_attach_mutation = |source: &str, message: &str| {
+    let assert_rejects_bodies_mutation = |mutant: &LiveDiscoveryBodies, message: &str| {
         assert!(
             assert_live_discovery_host_contract(
-                source, &scope, &events, &hooks, &engine, &main, &run,
+                mutant, &attach, &scope, &events, &hooks, &engine, &main, &run,
             )
             .is_err(),
             "{message}"
         );
     };
-    let missing_pair_slot_set = attach.replacen(
+    let mut missing_pair_slot_set = bodies.clone();
+    missing_pair_slot_set.pair = bodies.pair.replacen(
         "write(state, PAIR_CALLS_SECOND_SLOT)?;",
         "write(state, TAIL_CALLS_INTERFACE_WORKER_SLOT)?;",
         1,
     );
-    assert_rejects_attach_mutation(
+    assert_rejects_bodies_mutation(
         &missing_pair_slot_set,
         "PAIR_CALLS slot 0 publication must be required",
     );
-    let missing_retired_slot_read = attach.replacen(
+    let mut missing_retired_slot_read = bodies.clone();
+    missing_retired_slot_read.tail = bodies.tail.replacen(
         "read(state, TAIL_CALLS_TEMPLATE_SECOND_SLOT)?;",
         "read(state, TAIL_CALLS_INTERFACE_WORKER_SLOT)?;",
         1,
     );
-    assert_rejects_attach_mutation(
+    assert_rejects_bodies_mutation(
         &missing_retired_slot_read,
         "TAIL_CALLS retired slot readback must be required",
     );
-    let missing_worker_readback = attach.replacen(
+    let mut missing_worker_readback = bodies.clone();
+    missing_worker_readback.tail = bodies.tail.replacen(
         "if actual_worker != Some(worker_id)",
         "if actual_second != Some(worker_id)",
         1,
     );
-    assert_rejects_attach_mutation(
+    assert_rejects_bodies_mutation(
         &missing_worker_readback,
         "TAIL_CALLS worker readback must be required",
     );
-    let unpinned_selected_scope =
-        attach.replacen("NonZeroU32::new(pin.pid())", "NonZeroU32::new(0)", 1);
-    assert_rejects_attach_mutation(
+    let mut unpinned_selected_scope = bodies.clone();
+    unpinned_selected_scope.start_inner = bodies.start_inner.replacen(
+        "NonZeroU32::new(pin.pid())",
+        "NonZeroU32::new(0)",
+        1,
+    );
+    assert_rejects_bodies_mutation(
         &unpinned_selected_scope,
         "selected scope must come from the owned-process pin",
     );
-    let worker_attach = attach.replacen(
+    let mut worker_attach = bodies.clone();
+    worker_attach.production = bodies.production.replacen(
         "attach(program, slot, slot_attach_point(slot))",
         "attach(\"interface_list_worker\", slot, slot_attach_point(slot))",
         1,
     );
     assert_ne!(
-        attach, worker_attach,
+        bodies.production, worker_attach.production,
         "worker attach-site mutation must apply"
     );
     assert_eq!(
         assert_live_discovery_host_contract(
             &worker_attach,
+            &attach,
             &scope,
             &events,
             &hooks,
@@ -7364,7 +7615,8 @@ fn live_discovery_host_contract_is_opaque_fixed_purpose_and_owned_child_only() {
         .unwrap_err(),
         "interface-list worker must be loaded but never attached"
     );
-    let benign_worker_comment = attach.replacen(
+    let mut benign_worker_comment = bodies.clone();
+    benign_worker_comment.production = bodies.production.replacen(
         "fn attach_targets_with(",
         "fn attach_targets_with(/* interface_list_worker remains unattached */",
         1,
@@ -7372,6 +7624,7 @@ fn live_discovery_host_contract_is_opaque_fixed_purpose_and_owned_child_only() {
     assert!(
         assert_live_discovery_host_contract(
             &benign_worker_comment,
+            &attach,
             &scope,
             &events,
             &hooks,
@@ -7382,29 +7635,31 @@ fn live_discovery_host_contract_is_opaque_fixed_purpose_and_owned_child_only() {
         .is_ok(),
         "a benign worker comment must not count as an attachment"
     );
-    let swapped_worker_fd = attach.replacen(
+    let mut swapped_worker_fd = bodies.clone();
+    swapped_worker_fd.tail_pub = bodies.tail_pub.replacen(
         "tails.set(slot, &worker_fd, 0)?;",
         "tails.set(slot, &second_fd, 0)?;",
         1,
     );
     assert_ne!(
-        attach, swapped_worker_fd,
+        bodies.tail_pub, swapped_worker_fd.tail_pub,
         "worker FD swap mutation must apply"
     );
-    assert_rejects_attach_mutation(
+    assert_rejects_bodies_mutation(
         &swapped_worker_fd,
         "TAIL_CALLS slot 0 must retain the loaded worker FD",
     );
-    let swapped_second_fd = attach.replacen(
+    let mut swapped_second_fd = bodies.clone();
+    swapped_second_fd.tail_pub = bodies.tail_pub.replacen(
         "pairs.set(slot, &second_fd, 0)?;",
         "pairs.set(slot, &worker_fd, 0)?;",
         1,
     );
     assert_ne!(
-        attach, swapped_second_fd,
+        bodies.tail_pub, swapped_second_fd.tail_pub,
         "second FD swap mutation must apply"
     );
-    assert_rejects_attach_mutation(
+    assert_rejects_bodies_mutation(
         &swapped_second_fd,
         "PAIR_CALLS slot 0 must retain the loaded template-second FD",
     );
@@ -7412,6 +7667,7 @@ fn live_discovery_host_contract_is_opaque_fixed_purpose_and_owned_child_only() {
     let public_run = library.replacen("pub(crate) mod run;", "pub mod run;", 1);
     assert!(
         assert_owned_run_pause_internal_contract(
+            timed,
             &attach,
             &events,
             &engine,
@@ -7427,6 +7683,7 @@ fn live_discovery_host_contract_is_opaque_fixed_purpose_and_owned_child_only() {
     let public_ebpf = attach.replacen("pub(crate) ebpf: Ebpf,", "pub ebpf: Ebpf,", 1);
     assert!(
         assert_live_discovery_host_contract(
+            &bodies,
             &public_ebpf,
             &scope,
             &events,
@@ -7441,6 +7698,7 @@ fn live_discovery_host_contract_is_opaque_fixed_purpose_and_owned_child_only() {
     let fabricated = attach.replacen("    tgid: u32,", "    pub tgid: u32,", 1);
     assert!(
         assert_live_discovery_host_contract(
+            &bodies,
             &fabricated,
             &scope,
             &events,
@@ -7459,6 +7717,7 @@ fn live_discovery_host_contract_is_opaque_fixed_purpose_and_owned_child_only() {
     );
     assert!(
         assert_live_discovery_host_contract(
+            &bodies,
             &attach,
             &scope,
             &events,
@@ -7477,6 +7736,7 @@ fn live_discovery_host_contract_is_opaque_fixed_purpose_and_owned_child_only() {
     );
     assert!(
         assert_live_discovery_host_contract(
+            &bodies,
             &attach,
             &scope,
             &shared_malformed,
@@ -7488,7 +7748,8 @@ fn live_discovery_host_contract_is_opaque_fixed_purpose_and_owned_child_only() {
         .is_err(),
         "DISCOVERY must keep its own retained fixed-purpose drain owner"
     );
-    let drifted_cgroup_metadata = attach.replacen(
+    let mut drifted_cgroup_metadata = bodies.clone();
+    drifted_cgroup_metadata.base = bodies.base.replacen(
         "map_metadata(MapType::CgroupArray, 4, 4, 1, 0)",
         "map_metadata(MapType::CgroupArray, 4, 8, 1, 0)",
         1,
@@ -7496,6 +7757,7 @@ fn live_discovery_host_contract_is_opaque_fixed_purpose_and_owned_child_only() {
     assert!(
         assert_live_discovery_host_contract(
             &drifted_cgroup_metadata,
+            &attach,
             &scope,
             &events,
             &hooks,
@@ -7506,14 +7768,16 @@ fn live_discovery_host_contract_is_opaque_fixed_purpose_and_owned_child_only() {
         .is_err(),
         "CGROUP_FILTER value-width drift must fail the exact metadata contract"
     );
-    let skipped_policy_barrier = attach.replacen(
-        "        validate_policy_maps(&ebpf, object_has_unsafe)",
-        "        skip_policy_validation(&ebpf, object_has_unsafe)",
+    let mut skipped_policy_barrier = bodies.clone();
+    skipped_policy_barrier.prepare_inner = bodies.prepare_inner.replacen(
+        "validate_policy_maps(&ebpf, object_has_unsafe)",
+        "skip_policy_validation(&ebpf, object_has_unsafe)",
         1,
     );
     assert!(
         assert_live_discovery_host_contract(
             &skipped_policy_barrier,
+            &attach,
             &scope,
             &events,
             &hooks,
@@ -7524,16 +7788,17 @@ fn live_discovery_host_contract_is_opaque_fixed_purpose_and_owned_child_only() {
         .is_err(),
         "policy-map metadata must be validated before publication"
     );
-    let build_wide_gate = attach.replacen(
+    let mut build_wide_gate = bodies.clone();
+    build_wide_gate.start_inner = bodies.start_inner.replacen(
         "identity_gate_required(counter.is_some())",
         "LOADER_GATE_BUILD",
         1,
     );
     assert_ne!(
-        attach, build_wide_gate,
+        bodies.start_inner, build_wide_gate.start_inner,
         "build-wide gate mutation must apply"
     );
-    assert_rejects_attach_mutation(
+    assert_rejects_bodies_mutation(
         &build_wide_gate,
         "the PrepareIdentity arm must derive the gate per object",
     );
@@ -7548,6 +7813,7 @@ fn live_discovery_host_contract_is_opaque_fixed_purpose_and_owned_child_only() {
     );
     assert_eq!(
         assert_live_discovery_host_contract(
+            &bodies,
             &attach,
             &scope,
             &events,
@@ -7570,6 +7836,7 @@ fn live_discovery_host_contract_is_opaque_fixed_purpose_and_owned_child_only() {
     );
     assert_eq!(
         assert_live_discovery_host_contract(
+            &bodies,
             &attach,
             &scope,
             &events,

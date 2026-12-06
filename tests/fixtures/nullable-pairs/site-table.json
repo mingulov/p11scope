@@ -5362,6 +5362,98 @@
       "schema": "observed-profile-v3.schema.json"
     },
     {
+      "id": "observed-profile-v3.schema.json::/properties/evidence::require:exit_rescan_processes",
+      "killers": [
+        "metrics-k0-latency.json",
+        "metrics-k0-refused.json",
+        "metrics-legacy.json",
+        "metrics-none.json",
+        "metrics-some.json",
+        "metrics-stale.json",
+        "profile-legacy.json",
+        "profile-none.json",
+        "profile-some.json",
+        "tests/fixtures/upgrade/v071-observed-metrics.json",
+        "tests/fixtures/upgrade/v071-observed-profile-signer.json",
+        "tests/fixtures/upgrade/v071-observed-profile.json",
+        "tests/fixtures/upgrade/v072-observed-metrics.json",
+        "tests/fixtures/upgrade/v072-observed-profile.json"
+      ],
+      "op": "require:exit_rescan_processes",
+      "outcome": "kill",
+      "pointer": "/properties/evidence",
+      "schema": "observed-profile-v3.schema.json"
+    },
+    {
+      "id": "observed-profile-v3.schema.json::/properties/evidence::require:exit_rescan_calls",
+      "killers": [
+        "metrics-k0-latency.json",
+        "metrics-k0-refused.json",
+        "metrics-legacy.json",
+        "metrics-none.json",
+        "metrics-some.json",
+        "metrics-stale.json",
+        "profile-legacy.json",
+        "profile-none.json",
+        "profile-some.json",
+        "tests/fixtures/upgrade/v071-observed-metrics.json",
+        "tests/fixtures/upgrade/v071-observed-profile-signer.json",
+        "tests/fixtures/upgrade/v071-observed-profile.json",
+        "tests/fixtures/upgrade/v072-observed-metrics.json",
+        "tests/fixtures/upgrade/v072-observed-profile.json"
+      ],
+      "op": "require:exit_rescan_calls",
+      "outcome": "kill",
+      "pointer": "/properties/evidence",
+      "schema": "observed-profile-v3.schema.json"
+    },
+    {
+      "id": "observed-profile-v3.schema.json::/properties/evidence::require:exit_rescan_list",
+      "killers": [
+        "metrics-k0-latency.json",
+        "metrics-k0-refused.json",
+        "metrics-legacy.json",
+        "metrics-none.json",
+        "metrics-some.json",
+        "metrics-stale.json",
+        "profile-legacy.json",
+        "profile-none.json",
+        "profile-some.json",
+        "tests/fixtures/upgrade/v071-observed-metrics.json",
+        "tests/fixtures/upgrade/v071-observed-profile-signer.json",
+        "tests/fixtures/upgrade/v071-observed-profile.json",
+        "tests/fixtures/upgrade/v072-observed-metrics.json",
+        "tests/fixtures/upgrade/v072-observed-profile.json"
+      ],
+      "op": "require:exit_rescan_list",
+      "outcome": "kill",
+      "pointer": "/properties/evidence",
+      "schema": "observed-profile-v3.schema.json"
+    },
+    {
+      "id": "observed-profile-v3.schema.json::/properties/evidence::require:exit_rescan_list_dropped",
+      "killers": [
+        "metrics-k0-latency.json",
+        "metrics-k0-refused.json",
+        "metrics-legacy.json",
+        "metrics-none.json",
+        "metrics-some.json",
+        "metrics-stale.json",
+        "profile-legacy.json",
+        "profile-none.json",
+        "profile-some.json",
+        "tests/fixtures/upgrade/v071-observed-metrics.json",
+        "tests/fixtures/upgrade/v071-observed-profile-signer.json",
+        "tests/fixtures/upgrade/v071-observed-profile.json",
+        "tests/fixtures/upgrade/v072-observed-metrics.json",
+        "tests/fixtures/upgrade/v072-observed-profile.json"
+      ],
+      "op": "require:exit_rescan_list_dropped",
+      "outcome": "kill",
+      "pointer": "/properties/evidence",
+      "schema": "observed-profile-v3.schema.json"
+    },
+    {
       "id": "observed-profile-v3.schema.json::/properties/evidence::require:discovery_retry_classes",
       "killers": [
         "metrics-k0-latency.json",
@@ -5916,6 +6008,51 @@
       "outcome": "survive",
       "pointer": "/properties/evidence/properties/counter_collection/allOf/1/else/then",
       "reason": "fresh collections without bank gaps always carry health (object); conditional exercised by the fresh K0 arms.",
+      "schema": "observed-profile-v3.schema.json"
+    },
+    {
+      "id": "observed-profile-v3.schema.json::/properties/evidence/properties/exit_rescan_calls::drop-null-type",
+      "killers": [],
+      "op": "drop-null-type",
+      "outcome": "survive",
+      "pointer": "/properties/evidence/properties/exit_rescan_calls",
+      "reason": "no fixture files an exit-rescan record at all; null arms defensive.",
+      "schema": "observed-profile-v3.schema.json"
+    },
+    {
+      "id": "observed-profile-v3.schema.json::/properties/evidence/properties/exit_rescan_list/items::require:executable_unknown",
+      "killers": [],
+      "op": "require:executable_unknown",
+      "outcome": "survive",
+      "pointer": "/properties/evidence/properties/exit_rescan_list/items",
+      "reason": "no fixture files an exit_rescan_list entry; the requirement is vacuous.",
+      "schema": "observed-profile-v3.schema.json"
+    },
+    {
+      "id": "observed-profile-v3.schema.json::/properties/evidence/properties/exit_rescan_list/items/properties/start_time::drop-null-type",
+      "killers": [],
+      "op": "drop-null-type",
+      "outcome": "survive",
+      "pointer": "/properties/evidence/properties/exit_rescan_list/items/properties/start_time",
+      "reason": "no fixture files an exit-rescan record at all; null arms defensive.",
+      "schema": "observed-profile-v3.schema.json"
+    },
+    {
+      "id": "observed-profile-v3.schema.json::/properties/evidence/properties/exit_rescan_list/items/properties/executable::drop-null-type",
+      "killers": [],
+      "op": "drop-null-type",
+      "outcome": "survive",
+      "pointer": "/properties/evidence/properties/exit_rescan_list/items/properties/executable",
+      "reason": "no fixture files an exit-rescan record at all; null arms defensive.",
+      "schema": "observed-profile-v3.schema.json"
+    },
+    {
+      "id": "observed-profile-v3.schema.json::/properties/evidence/properties/exit_rescan_list/items/properties/calls::drop-null-type",
+      "killers": [],
+      "op": "drop-null-type",
+      "outcome": "survive",
+      "pointer": "/properties/evidence/properties/exit_rescan_list/items/properties/calls",
+      "reason": "no fixture files an exit-rescan record at all; null arms defensive.",
       "schema": "observed-profile-v3.schema.json"
     },
     {

@@ -606,6 +606,119 @@ class SwapSetEndToEndTests(unittest.TestCase):
         self.assertEqual(out, "")
         self.assertIn("no swap or pending rows", err)
 
+    def test_shell_unswapped_is_red(self):
+        base = (
+            "#!/bin/sh\n"
+            "grep -q 'alpha' src/a.rs || exit 1\n"
+            "grep -q 'beta' src/a.rs || exit 1\n"
+        )
+        rows = [
+            ["scripts/job.sh", "2", "rs_literal", "src/a.rs", "swap", "r"],
+            ["scripts/job.sh", "3", "rs_literal", "src/a.rs", "swap", "r"],
+        ]
+        root = self._make_repo(
+            {"scripts/job.sh": base},
+            {"scripts/job.sh": base + "# unrelated comment\n"},
+            rows,
+        )
+        code, out = self._check(root)
+        self.assertNotEqual(code, 0)
+        self.assertIn("unswapped reader", out)
+
+    def test_shell_wrapper_swap_is_green(self):
+        base = (
+            "#!/bin/sh\n"
+            "grep -q 'alpha' src/a.rs || exit 1\n"
+            "grep -q 'beta' src/a.rs || exit 1\n"
+        )
+        head = (
+            "#!/bin/sh\n"
+            "_src() {\n"
+            "    python3 -c 'import sys; sys.path.insert(0, \"scripts/lib\"); "
+            "import splitsources; "
+            "sys.stdout.write(splitsources.read(\"src/a.rs\"))'\n"
+            "}\n"
+            "_src | grep -q 'alpha' || exit 1\n"
+            "_src | grep -q 'beta' || exit 1\n"
+        )
+        rows = [
+            ["scripts/job.sh", "2", "rs_literal", "src/a.rs", "swap", "r"],
+            ["scripts/job.sh", "3", "rs_literal", "src/a.rs", "swap", "r"],
+        ]
+        root = self._make_repo({"scripts/job.sh": base}, {"scripts/job.sh": head}, rows)
+        code, out = self._check(root)
+        self.assertEqual(code, 0, out)
+
+    def test_shell_wrapper_without_uses_is_red(self):
+        base = (
+            "#!/bin/sh\n"
+            "grep -q 'alpha' src/a.rs || exit 1\n"
+        )
+        head = (
+            "#!/bin/sh\n"
+            "_src() {\n"
+            "    python3 -c 'import splitsources; "
+            "print(splitsources.read(\"src/a.rs\"))'\n"
+            "}\n"
+            "echo done\n"
+        )
+        rows = [["scripts/job.sh", "2", "rs_literal", "src/a.rs", "swap", "r"]]
+        root = self._make_repo({"scripts/job.sh": base}, {"scripts/job.sh": head}, rows)
+        code, out = self._check(root)
+        self.assertNotEqual(code, 0)
+        self.assertIn("unswapped reader", out)
+
+    def test_workflow_run_unswapped_is_red(self):
+        base = (
+            "name: x\n"
+            "on: push\n"
+            "jobs:\n"
+            "  a:\n"
+            "    runs-on: ubuntu-latest\n"
+            "    steps:\n"
+            "      - run: grep -q 'alpha' src/a.rs\n"
+        )
+        rows = [
+            [".github/workflows/x.yml", "7", "rs_literal", "src/a.rs", "swap", "r"]
+        ]
+        root = self._make_repo(
+            {".github/workflows/x.yml": base},
+            {".github/workflows/x.yml": base + "# unrelated\n"},
+            rows,
+        )
+        code, out = self._check(root)
+        self.assertNotEqual(code, 0)
+        self.assertIn("unswapped reader", out)
+
+    def test_workflow_run_swap_is_green(self):
+        base = (
+            "name: x\n"
+            "on: push\n"
+            "jobs:\n"
+            "  a:\n"
+            "    runs-on: ubuntu-latest\n"
+            "    steps:\n"
+            "      - run: grep -q 'alpha' src/a.rs\n"
+        )
+        head = (
+            "name: x\n"
+            "on: push\n"
+            "jobs:\n"
+            "  a:\n"
+            "    runs-on: ubuntu-latest\n"
+            "    steps:\n"
+            "      - run: python3 -c 'import splitsources; "
+            "print(splitsources.read(\"src/a.rs\"))' | grep -q 'alpha'\n"
+        )
+        rows = [
+            [".github/workflows/x.yml", "7", "rs_literal", "src/a.rs", "swap", "r"]
+        ]
+        root = self._make_repo(
+            {".github/workflows/x.yml": base}, {".github/workflows/x.yml": head}, rows
+        )
+        code, out = self._check(root)
+        self.assertEqual(code, 0, out)
+
     def test_pending_base_defaults_to_tsv_header(self):
         base = 'x = (ROOT / "src" / "a.rs").read_text()\n'
         head = 'x = splitsources.read("src/a.rs")\n'
@@ -625,6 +738,60 @@ class SwapSetEndToEndTests(unittest.TestCase):
         code, out, err = self._pending(root, "src/a.rs", base=None)
         self.assertEqual(code, 0, out + err)
         self.assertEqual(out, "")
+
+
+class LanguageProbeTests(unittest.TestCase):
+    def test_classify_by_content_not_extension(self):
+        rs = 'fn main() {\n    let a = read("src/a.rs");\n}\n'
+        self.assertIn("rs", rsc._classify_langs(rs))
+        py = 'import sys\ndef f():\n    return 1\n'
+        self.assertIn("py", rsc._classify_langs(py))
+        sh = '#!/bin/sh\ngrep -q x src/a.rs\n'
+        self.assertIn("sh", rsc._classify_langs(sh))
+        sh_func = 'job() {\n    grep -q x src/a.rs\n}\n'
+        self.assertIn("sh", rsc._classify_langs(sh_func))
+        self.assertEqual(rsc._classify_langs('{"file": "src/a.rs"}\n'), set())
+        self.assertEqual(rsc._classify_langs('# prose about src/a.rs\n'), set())
+
+    def test_run_block_bodies_map_lines(self):
+        content = (
+            "jobs:\n"
+            "  a:\n"
+            "    steps:\n"
+            "      - run: grep -q 'x' src/a.rs\n"
+            "      - name: block\n"
+            "        run: |\n"
+            "          grep -q 'y' src/b.rs\n"
+            "          echo done\n"
+            "      - uses: actions/x\n"
+        )
+        bodies = rsc._run_block_bodies(content)
+        self.assertEqual(
+            [(line, body.strip()) for line, body in bodies],
+            [
+                (4, "grep -q 'x' src/a.rs"),
+                (7, "grep -q 'y' src/b.rs\necho done"),
+            ],
+        )
+
+    def test_shell_enclosing_and_invocations(self):
+        content = (
+            "#!/bin/sh\n"
+            "_src() {\n"
+            "    python3 -c 'print(1)'\n"
+            "}\n"
+            "_src | grep -q x\n"
+            "other() {\n"
+            "    _src\n"
+            "}\n"
+        )
+        self.assertEqual(rsc._enclosing_function(content, 3, "sh"), "_src")
+        self.assertIsNone(rsc._enclosing_function(content, 5, "sh"))
+        self.assertEqual(rsc._enclosing_function(content, 7, "sh"), "other")
+        self.assertEqual(
+            [ln for ln, _ in rsc._sh_invocations(content, "_src")], [5, 7]
+        )
+        self.assertEqual(rsc._sh_invocations(content, "missing"), [])
 
 
 if __name__ == "__main__":

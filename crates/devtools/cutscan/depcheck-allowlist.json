@@ -1,0 +1,419 @@
+{
+  "version": 1,
+  "rows": [
+    {
+      "site": "src/attach.rs:24808",
+      "kind": "data-literal",
+      "detail": "../tests/fixtures/detailed-thread-exit.c",
+      "reason": "test fixture data asserted by tests"
+    },
+    {
+      "site": "src/attach.rs:25405",
+      "kind": "data-literal",
+      "detail": "../tests/fixtures/downgrade-tight-loop.c",
+      "reason": "test fixture data asserted by tests"
+    },
+    {
+      "site": "src/attach/async_value_flags_tests.rs:33",
+      "kind": "data-literal",
+      "detail": "../../tests/fixtures/async-32/async-provider.c",
+      "reason": "test fixture data asserted by tests"
+    },
+    {
+      "site": "src/attach/async_value_flags_tests.rs:34",
+      "kind": "data-literal",
+      "detail": "../../tests/fixtures/async-32/async-driver.c",
+      "reason": "test fixture data asserted by tests"
+    },
+    {
+      "site": "src/attach/async_value_flags_tests.rs:35",
+      "kind": "data-literal",
+      "detail": "../../tests/fixtures/async-32/async-32.h",
+      "reason": "test fixture data asserted by tests"
+    },
+    {
+      "site": "src/attach/identity_iter.rs:1246",
+      "kind": "data-concat",
+      "detail": "/p11scope-ebpf-identity",
+      "reason": "OUT_DIR eBPF artifact embedded at compile time"
+    },
+    {
+      "site": "src/attach/instance_tests.rs:36",
+      "kind": "data-literal",
+      "detail": "../../tests/fixtures/instance-continuity.c",
+      "reason": "test fixture data asserted by tests"
+    },
+    {
+      "site": "src/attach/inventory/tests.rs:818",
+      "kind": "data-literal",
+      "detail": "../../../scripts/check-bpf-map-defs.py",
+      "reason": "script text asserted by tests"
+    },
+    {
+      "site": "src/attach/lifecycle_tests.rs:50",
+      "kind": "data-literal",
+      "detail": "../../tests/fixtures/detailed-thread-exit.c",
+      "reason": "test fixture data asserted by tests"
+    },
+    {
+      "site": "src/attach/lifecycle_tests/exec_tests.rs:95",
+      "kind": "data-literal",
+      "detail": "../../../tests/fixtures/detailed-nonleader-exec.c",
+      "reason": "test fixture data asserted by tests"
+    },
+    {
+      "site": "src/attach/member_stop.rs:27",
+      "kind": "data-concat",
+      "detail": "/p11scope-ebpf-member-stop",
+      "reason": "OUT_DIR eBPF artifact embedded at compile time"
+    },
+    {
+      "site": "src/attach/object_stop.rs:797",
+      "kind": "data-literal",
+      "detail": "../../crates/ebpf/native/image_identity_fork.c",
+      "reason": "native eBPF support sources asserted by tests"
+    },
+    {
+      "site": "src/attach/object_stop.rs:801",
+      "kind": "data-literal",
+      "detail": "../../crates/ebpf/native/image_identity_query.c",
+      "reason": "native eBPF support sources asserted by tests"
+    },
+    {
+      "site": "src/attach/object_stop.rs:805",
+      "kind": "data-literal",
+      "detail": "../../crates/ebpf/native/instance_epoch.c",
+      "reason": "native eBPF support sources asserted by tests"
+    },
+    {
+      "site": "src/attach/object_stop.rs:809",
+      "kind": "data-literal",
+      "detail": "../../crates/ebpf/native/selected_detailed.c",
+      "reason": "native eBPF support sources asserted by tests"
+    },
+    {
+      "site": "src/attach/object_stop.rs:813",
+      "kind": "data-literal",
+      "detail": "../../crates/ebpf/native/selected_detailed_baseline.c",
+      "reason": "native eBPF support sources asserted by tests"
+    },
+    {
+      "site": "src/attach/prearm_witness.rs:8",
+      "kind": "data-concat",
+      "detail": "/p11scope-ebpf-prearm-witness",
+      "reason": "OUT_DIR eBPF artifact embedded at compile time"
+    },
+    {
+      "site": "src/cli.rs:6977",
+      "kind": "data-literal",
+      "detail": "../docs/usage.md",
+      "reason": "documentation text asserted by tests"
+    },
+    {
+      "site": "src/cli.rs:7065",
+      "kind": "data-literal",
+      "detail": "../docs/usage.md",
+      "reason": "documentation text asserted by tests"
+    },
+    {
+      "site": "src/cli.rs:7075",
+      "kind": "data-literal",
+      "detail": "../docs/usage.md",
+      "reason": "documentation text asserted by tests"
+    },
+    {
+      "site": "src/cli.rs:7415",
+      "kind": "data-literal",
+      "detail": "../tests/fixtures/upgrade/v071-manifest-softhsm.json",
+      "reason": "test fixture data asserted by tests"
+    },
+    {
+      "site": "src/cli.rs:7864",
+      "kind": "data-literal",
+      "detail": "../README.md",
+      "reason": "documentation text asserted by tests"
+    },
+    {
+      "site": "src/cli.rs:7865",
+      "kind": "data-literal",
+      "detail": "../docs/usage.md",
+      "reason": "documentation text asserted by tests"
+    },
+    {
+      "site": "src/cli.rs:7866",
+      "kind": "data-literal",
+      "detail": "../docs/overview.md",
+      "reason": "documentation text asserted by tests"
+    },
+    {
+      "site": "src/compat_v071_tests.rs:10",
+      "kind": "data-literal",
+      "detail": "../tests/fixtures/upgrade/v071-observed-profile-v3.schema.json",
+      "reason": "test fixture data asserted by tests"
+    },
+    {
+      "site": "src/compat_v071_tests.rs:12",
+      "kind": "data-literal",
+      "detail": "../tests/fixtures/upgrade/v071-observed-profile-signer.json",
+      "reason": "test fixture data asserted by tests"
+    },
+    {
+      "site": "src/compat_v071_tests.rs:13",
+      "kind": "data-literal",
+      "detail": "../tests/fixtures/upgrade/v071-observed-metrics.json",
+      "reason": "test fixture data asserted by tests"
+    },
+    {
+      "site": "src/compat_v071_tests.rs:14",
+      "kind": "data-literal",
+      "detail": "../tests/fixtures/upgrade/v072-observed-profile.json",
+      "reason": "test fixture data asserted by tests"
+    },
+    {
+      "site": "src/compat_v071_tests.rs:15",
+      "kind": "data-literal",
+      "detail": "../tests/fixtures/upgrade/v072-observed-metrics.json",
+      "reason": "test fixture data asserted by tests"
+    },
+    {
+      "site": "src/discovery/caller_registry/instance_input/journal_unavailable_tests/jut_linkage.rs:519",
+      "kind": "nonliteral-include",
+      "detail": "include_str ManifestConcat(\"/src/discovery/caller_registry/instance_input.rs\")",
+      "reason": "manifest-concat onto the walked instance_input module (target module-explained)"
+    },
+    {
+      "site": "src/discovery/identity.rs:28752",
+      "kind": "data-literal",
+      "detail": "../../docs/known-limitations.md",
+      "reason": "documentation text asserted by tests"
+    },
+    {
+      "site": "src/inventory/cbom/cbom_tests.rs:600",
+      "kind": "data-literal",
+      "detail": "../../../tests/fixtures/upgrade/v071-inventory-keyops.json",
+      "reason": "test fixture data asserted by tests"
+    },
+    {
+      "site": "src/inventory/cbom/cbom_tests.rs:601",
+      "kind": "data-literal",
+      "detail": "../../../tests/fixtures/upgrade/v071-inventory-scan.json",
+      "reason": "test fixture data asserted by tests"
+    },
+    {
+      "site": "src/inventory/cbom/cbom_tests.rs:603",
+      "kind": "data-literal",
+      "detail": "../../../tests/fixtures/upgrade/v071-inventory-native.json",
+      "reason": "test fixture data asserted by tests"
+    },
+    {
+      "site": "src/inventory/cbom/cbom_tests.rs:604",
+      "kind": "data-literal",
+      "detail": "../../../tests/fixtures/upgrade/v071-inventory-churn.json",
+      "reason": "test fixture data asserted by tests"
+    },
+    {
+      "site": "src/inventory/cbom/cbom_tests.rs:606",
+      "kind": "data-literal",
+      "detail": "../../../tests/fixtures/upgrade/v071-observed-profile-signer.json",
+      "reason": "test fixture data asserted by tests"
+    },
+    {
+      "site": "src/inventory/cbom/cbom_tests.rs:608",
+      "kind": "data-literal",
+      "detail": "../../../tests/fixtures/upgrade/v071-observed-metrics.json",
+      "reason": "test fixture data asserted by tests"
+    },
+    {
+      "site": "src/inventory/diff/compare_tests.rs:2274",
+      "kind": "data-literal",
+      "detail": "../../../tests/fixtures/upgrade/v071-inventory-scan.json",
+      "reason": "test fixture data asserted by tests"
+    },
+    {
+      "site": "src/inventory/diff/compare_tests.rs:2276",
+      "kind": "data-literal",
+      "detail": "../../../tests/fixtures/upgrade/v071-inventory-native.json",
+      "reason": "test fixture data asserted by tests"
+    },
+    {
+      "site": "src/inventory/diff/compare_tests.rs:2278",
+      "kind": "data-literal",
+      "detail": "../../../tests/fixtures/upgrade/v071-inventory-churn.json",
+      "reason": "test fixture data asserted by tests"
+    },
+    {
+      "site": "src/inventory/diff/compare_tests.rs:2280",
+      "kind": "data-literal",
+      "detail": "../../../tests/fixtures/upgrade/v071-inventory-keyops.json",
+      "reason": "test fixture data asserted by tests"
+    },
+    {
+      "site": "src/inventory/diff/compare_tests.rs:2282",
+      "kind": "data-literal",
+      "detail": "../../../tests/fixtures/upgrade/v072-inventory-churn.json",
+      "reason": "test fixture data asserted by tests"
+    },
+    {
+      "site": "src/inventory/diff/compare_tests.rs:25",
+      "kind": "data-literal",
+      "detail": "../../../tests/fixtures/inventory-diff/scan-current.json",
+      "reason": "test fixture data asserted by tests"
+    },
+    {
+      "site": "src/inventory/diff/input_tests.rs:10",
+      "kind": "data-literal",
+      "detail": "../../../tests/fixtures/inventory-diff/scan-current.json",
+      "reason": "test fixture data asserted by tests"
+    },
+    {
+      "site": "src/inventory/diff/input_tests.rs:735",
+      "kind": "data-literal",
+      "detail": "../../../tests/fixtures/upgrade/v071-observed-profile-signer.json",
+      "reason": "test fixture data asserted by tests"
+    },
+    {
+      "site": "src/inventory/diff/input_tests.rs:737",
+      "kind": "data-literal",
+      "detail": "../../../tests/fixtures/upgrade/v071-observed-metrics.json",
+      "reason": "test fixture data asserted by tests"
+    },
+    {
+      "site": "src/inventory/diff/nullable_pairs_tests.rs:229",
+      "kind": "data-literal",
+      "detail": "../../../tests/fixtures/upgrade/v072-inventory-churn.json",
+      "reason": "test fixture data asserted by tests"
+    },
+    {
+      "site": "src/inventory/diff/render_tests.rs:10",
+      "kind": "data-literal",
+      "detail": "../../../tests/fixtures/inventory-diff/scan-current.json",
+      "reason": "test fixture data asserted by tests"
+    },
+    {
+      "site": "src/inventory/joint_stop_races_privileged_tests.rs:3313",
+      "kind": "data-literal",
+      "detail": "../../tests/fixtures/joint-stop-verdict-qualified.json",
+      "reason": "test fixture data asserted by tests"
+    },
+    {
+      "site": "src/inventory/present_key_ops_tests.rs:3201",
+      "kind": "data-literal",
+      "detail": "../../docs/schema/inventory-v1.md",
+      "reason": "documentation text asserted by tests"
+    },
+    {
+      "site": "src/inventory/present_key_ops_tests.rs:3429",
+      "kind": "data-literal",
+      "detail": "../../docs/schema/inventory-v1.md",
+      "reason": "documentation text asserted by tests"
+    },
+    {
+      "site": "src/inventory/present_key_ops_tests.rs:3446",
+      "kind": "data-literal",
+      "detail": "../../docs/schema/inventory-v1.md",
+      "reason": "documentation text asserted by tests"
+    },
+    {
+      "site": "src/inventory/present_tests.rs:3039",
+      "kind": "data-literal",
+      "detail": "../../docs/schema/inventory-events-v1.md",
+      "reason": "documentation text asserted by tests"
+    },
+    {
+      "site": "src/inventory/present_tests.rs:3081",
+      "kind": "data-literal",
+      "detail": "../../docs/schema/inventory-events-v1.md",
+      "reason": "documentation text asserted by tests"
+    },
+    {
+      "site": "src/inventory/present_tests.rs:3111",
+      "kind": "data-literal",
+      "detail": "../../docs/usage.md",
+      "reason": "documentation text asserted by tests"
+    },
+    {
+      "site": "src/inventory/provider_info.rs:2636",
+      "kind": "data-literal",
+      "detail": "../../docs/schema/inventory-v1.md",
+      "reason": "documentation text asserted by tests"
+    },
+    {
+      "site": "src/inventory/provider_info.rs:2661",
+      "kind": "data-literal",
+      "detail": "../../docs/schema/inventory-v1-object-observations-v8.schema.json",
+      "reason": "documentation text asserted by tests"
+    },
+    {
+      "site": "src/lib.rs:189",
+      "kind": "data-concat",
+      "detail": "/p11scope-ebpf",
+      "reason": "OUT_DIR eBPF artifact embedded at compile time"
+    },
+    {
+      "site": "src/lib.rs:194",
+      "kind": "data-concat",
+      "detail": "/p11scope-ebpf-inventory",
+      "reason": "OUT_DIR eBPF artifact embedded at compile time"
+    },
+    {
+      "site": "src/lib.rs:199",
+      "kind": "data-concat",
+      "detail": "/p11scope-ebpf-inventory-callers",
+      "reason": "OUT_DIR eBPF artifact embedded at compile time"
+    },
+    {
+      "site": "src/lib.rs:207",
+      "kind": "data-concat",
+      "detail": "/counter-bank-growth-v2/p11scope-ebpf-counts-bank-growth-v2",
+      "reason": "OUT_DIR eBPF artifact embedded at compile time"
+    },
+    {
+      "site": "src/lib.rs:212",
+      "kind": "data-concat",
+      "detail": "/counter-bank-growth-v2/p11scope-ebpf-timestamps-bank-growth-v2",
+      "reason": "OUT_DIR eBPF artifact embedded at compile time"
+    },
+    {
+      "site": "src/lib.rs:217",
+      "kind": "data-concat",
+      "detail": "/counter-bank-growth-v2/p11scope-ebpf-latency-bank-growth-v2",
+      "reason": "OUT_DIR eBPF artifact embedded at compile time"
+    },
+    {
+      "site": "src/lib.rs:238",
+      "kind": "data-concat",
+      "detail": "/journal-v1/p11scope-ebpf-journal-v1",
+      "reason": "OUT_DIR eBPF artifact embedded at compile time"
+    },
+    {
+      "site": "src/metrics.rs:1217",
+      "kind": "data-literal",
+      "detail": "../crates/ebpf/native/task_owner.h",
+      "reason": "native eBPF support sources asserted by tests"
+    },
+    {
+      "site": "src/process_access.rs:543",
+      "kind": "data-literal",
+      "detail": "../docs/demo/README.md",
+      "reason": "documentation text asserted by tests"
+    },
+    {
+      "site": "src/render_lossless_tests.rs:542",
+      "kind": "data-literal",
+      "detail": "../tests/fixtures/inventory-diff/scan-current.json",
+      "reason": "test fixture data asserted by tests"
+    },
+    {
+      "site": "src/semantic_capture/tests/custody_chain_tests/joint_audit_fanout.rs:22278",
+      "kind": "data-literal",
+      "detail": "../../../../docs/known-limitations.md",
+      "reason": "documentation text asserted by tests"
+    },
+    {
+      "site": "src/semantics_objects.rs:65",
+      "kind": "macro-def",
+      "detail": "redacted_debug",
+      "reason": "generates a redacting Debug impl only (reviewed: no include/mod expansion)"
+    }
+  ]
+}

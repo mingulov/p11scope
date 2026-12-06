@@ -377,26 +377,53 @@ pub struct LenientOut {
     pub includes: Vec<LenientInclude>,
     pub out_dir_suffixes: Vec<String>,
     pub raw: Vec<LenientRawInclude>,
+    pub use_aliases: Vec<LenientUseAlias>,
+    pub macro_defs: Vec<LenientMacroDef>,
 }
 
-/// A literal include target: the file-relative path plus whether the
+/// A literal include target: the file-relative path, whether the
 /// macro treats it as inert data (`include_str!`/`include_bytes!`)
-/// or compiles it (`include!`). Either way the target joins the file
-/// set without its content being walked.
+/// or compiles it (`include!`), and the 1-based invocation line.
+/// Either way the target joins the file set without its content
+/// being walked.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LenientInclude {
     pub target: String,
     pub data_only: bool,
+    pub line: u32,
 }
 
 /// One include-adjacent invocation, exactly as scanned: the full
-/// macro path plus the classified argument shape. The shape gate
-/// (`check_include_shapes`) proves every recorded form is modeled;
-/// depcheck itself consumes only `includes`/`out_dir_suffixes`.
+/// macro path, the classified argument shape, and the 1-based
+/// invocation line. The shape gate (`check_include_shapes`) proves
+/// every recorded form is modeled or allowlisted; depcheck itself
+/// consumes only `includes`/`out_dir_suffixes` plus data-row
+/// authorization.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LenientRawInclude {
     pub path: String,
     pub shape: LenientArgShape,
+    pub line: u32,
+}
+
+/// A `use` item naming the include family (round-8 R2): the 1-based
+/// line plus the rendered use-tree. Any spelling (plain, renamed,
+/// grouped, re-exported) refuses unless allowlisted: an alias makes
+/// macro identity unprovable from syntax.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LenientUseAlias {
+    pub line: u32,
+    pub path: String,
+}
+
+/// A `macro_rules!` definition whose body mentions the include
+/// family or `concat!` (round-8 R3): the 1-based line plus the macro
+/// name. Expansion is unknowable, so the definition refuses unless
+/// allowlisted.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LenientMacroDef {
+    pub line: u32,
+    pub name: String,
 }
 
 /// Classified include-macro argument shape.
@@ -493,6 +520,7 @@ impl LenientCollector<'_> {
             self.out.raw.push(LenientRawInclude {
                 path: macro_path(node),
                 shape: LenientArgShape::Other,
+                line: macro_line(node),
             });
             return;
         } else {
@@ -502,11 +530,14 @@ impl LenientCollector<'_> {
         self.out.raw.push(LenientRawInclude {
             path: macro_path(node),
             shape: shape.clone(),
+            line: macro_line(node),
         });
         match shape {
-            LenientArgShape::Literal(target) => {
-                self.out.includes.push(LenientInclude { target, data_only });
-            }
+            LenientArgShape::Literal(target) => self.out.includes.push(LenientInclude {
+                target,
+                data_only,
+                line: macro_line(node),
+            }),
             // `concat!(env!("OUT_DIR"), ...)` under a data macro:
             // depcheck evaluates it against the unit's supplied
             // OUT_DIR candidates. Under `include!`, or any other
@@ -632,6 +663,9 @@ impl<'ast> syn::visit::Visit<'ast> for LenientCollector<'_> {
         // File-backed declarations are reported wherever they appear
         // with their inline-module path (the dep-info diff judges
         // position mistakes). Unresolvable path forms are skipped.
+        // Attributes are visited explicitly (both branches skip
+        // syn's default traversal): attribute-position includes
+        // (`#[doc = include_str!(...)]`) map like any other.
         if node.content.is_none() {
             if self.attrs_active(&node.attrs)
                 && let Ok(path) = mod_path_of(node)
@@ -643,7 +677,15 @@ impl<'ast> syn::visit::Visit<'ast> for LenientCollector<'_> {
                     inline_path: self.inline_stack.clone(),
                 });
             }
+            if self.attrs_active(&node.attrs) {
+                for attr in &node.attrs {
+                    self.visit_attribute(attr);
+                }
+            }
             return;
+        }
+        for attr in &node.attrs {
+            self.visit_attribute(attr);
         }
         self.inline_stack.push(node.ident.to_string());
         syn::visit::visit_item_mod(self, node);
@@ -651,9 +693,22 @@ impl<'ast> syn::visit::Visit<'ast> for LenientCollector<'_> {
     }
 
     fn visit_item_macro(&mut self, node: &'ast syn::ItemMacro) {
-        // Item-position invocation: record include targets (cfg-gated),
-        // ignore everything else (expansion gaps surface as diffs).
-        // Macro tokens are opaque: no recursion into them.
+        // `macro_rules!` definitions whose body mentions the include
+        // family or `concat!` are R3 hits (expansion unknowable);
+        // anything else item-position records include targets
+        // (cfg-gated) and ignores the rest (expansion gaps surface
+        // as diffs). Macro tokens are otherwise opaque.
+        if node.mac.path.is_ident("macro_rules") {
+            if let Some(ident) = node.ident.as_ref()
+                && macro_body_mentions_include(&node.mac.tokens)
+            {
+                self.out.macro_defs.push(LenientMacroDef {
+                    line: node.span().start().line as u32,
+                    name: ident.to_string(),
+                });
+            }
+            return;
+        }
         if self.attrs_active(&node.attrs) {
             self.record_include(&node.mac);
         }
@@ -665,6 +720,89 @@ impl<'ast> syn::visit::Visit<'ast> for LenientCollector<'_> {
         // (Attributes on the enclosing statement are not tracked: an
         // inactive-gated include would surface as a diff refusal.)
         self.record_include(node);
+    }
+
+    fn visit_item_use(&mut self, node: &'ast syn::ItemUse) {
+        // R2: any `use` naming the include family (plain, renamed,
+        // grouped, re-exported) is recorded; aliases make macro
+        // identity unprovable from syntax, so the gate refuses them.
+        if let Some(rendered) = use_tree_include_path(&node.tree) {
+            self.out.use_aliases.push(LenientUseAlias {
+                line: node.span().start().line as u32,
+                path: rendered,
+            });
+        }
+    }
+
+    fn visit_attribute(&mut self, node: &'ast syn::Attribute) {
+        // Attribute-position include (`#[doc = include_str!(...)]`):
+        // mapped like any other invocation. Sibling `#[cfg]` gating
+        // is visible only where the caller evaluates it (item-mods
+        // above); elsewhere an inactive-gated include surfaces as a
+        // diff refusal, like statement-position includes.
+        if let syn::Meta::NameValue(value) = &node.meta
+            && let syn::Expr::Macro(expr) = &value.value
+        {
+            self.record_include(&expr.mac);
+        }
+        // No default recursion: attributes contain no items, uses or
+        // mod declarations, and recursing would record the same
+        // macro a second time through `visit_macro`.
+    }
+}
+
+/// 1-based line of a macro invocation.
+fn macro_line(node: &syn::Macro) -> u32 {
+    node.span().start().line as u32
+}
+
+/// True when any identifier in `tokens` (recursing into groups)
+/// contains `include` or `concat` (round-8 R3 token net).
+fn macro_body_mentions_include(tokens: &proc_macro2::TokenStream) -> bool {
+    fn walk(stream: &proc_macro2::TokenStream) -> bool {
+        stream.clone().into_iter().any(|tree| match tree {
+            proc_macro2::TokenTree::Ident(ident) => {
+                let name = ident.to_string();
+                name.contains("include") || name.contains("concat")
+            }
+            proc_macro2::TokenTree::Group(group) => walk(&group.stream()),
+            _ => false,
+        })
+    }
+    walk(tokens)
+}
+
+/// Render the include-naming part of a `use` tree, if any ident in
+/// it (segments and renames, through groups) contains `include`
+/// (round-8 R2 token net). Globs name nothing and never match.
+fn use_tree_include_path(tree: &syn::UseTree) -> Option<String> {
+    fn idents(tree: &syn::UseTree, out: &mut Vec<String>) {
+        match tree {
+            syn::UseTree::Path(path) => {
+                out.push(path.ident.to_string());
+                idents(&path.tree, out);
+            }
+            syn::UseTree::Name(name) => {
+                out.push(name.ident.to_string());
+            }
+            syn::UseTree::Rename(rename) => {
+                out.push(rename.ident.to_string());
+                out.push(rename.rename.to_string());
+            }
+            syn::UseTree::Glob(_) => {}
+            syn::UseTree::Group(group) => {
+                for item in &group.items {
+                    idents(item, out);
+                }
+            }
+        }
+    }
+    let mut found = Vec::new();
+    idents(tree, &mut found);
+    if found.iter().any(|ident| ident.contains("include")) {
+        Some(found.join("::"))
+    } else {
+        None
     }
 }
 
@@ -888,13 +1026,16 @@ pub enum FileProvenance {
 
 /// Lenient closure from `rel`: the file map with per-file
 /// provenance, the `OUT_DIR`-concat suffixes to evaluate against the
-/// unit's supplied candidates, and every include-adjacent invocation
-/// by file (for the shape gate).
+/// unit's supplied candidates, every include-adjacent invocation by
+/// file, and every R2/R3 token hit by file (for the shape gate and
+/// the allowlist).
 #[derive(Debug)]
 pub struct LenientClosure {
     pub files: HashMap<String, FileProvenance>,
     pub out_dir_suffixes: Vec<String>,
     pub raw: Vec<(String, LenientRawInclude)>,
+    pub use_aliases: Vec<(String, LenientUseAlias)>,
+    pub macro_defs: Vec<(String, LenientMacroDef)>,
 }
 
 /// Lenient closure file set from `rel` with per-file provenance:
@@ -918,6 +1059,8 @@ pub fn closure_files_lenient(
         files: HashMap::new(),
         out_dir_suffixes: Vec::new(),
         raw: Vec::new(),
+        use_aliases: Vec::new(),
+        macro_defs: Vec::new(),
     };
     collect_lenient(
         source_root,
@@ -1061,6 +1204,18 @@ fn collect_lenient(
     closure
         .raw
         .extend(found.raw.into_iter().map(|raw| (rel.to_string(), raw)));
+    closure.use_aliases.extend(
+        found
+            .use_aliases
+            .into_iter()
+            .map(|hit| (rel.to_string(), hit)),
+    );
+    closure.macro_defs.extend(
+        found
+            .macro_defs
+            .into_iter()
+            .map(|hit| (rel.to_string(), hit)),
+    );
 }
 
 /// Canonicalize one compared path against the source root.
@@ -1092,17 +1247,15 @@ fn display_path(source_root: &Path, path: &Path) -> String {
 /// Compare a resolver file set against dep-info prereqs EXACTLY
 /// over EVERY entry: filename extension never proves an entry is
 /// not Rust input (rustc accepts a `#[path]` module file with any
-/// extension). Each dep-info entry passes only by provenance: mapped
-/// by the resolver (module, `include!`, or `include_str!`/
-/// `include_bytes!` target, or evaluated `OUT_DIR`-concat target —
-/// any extension). No content sniffing: file bytes never justify
-/// passage; they only feed the ambiguity veto below (refusal
-/// direction). Anything else is a typed refusal naming the file:
-/// resolver-only entries, dep-info-only `.rs` files (unmapped
-/// sources), dep-info-only non-`.rs` files with unknown provenance
-/// (unmapped, whatever their bytes), and data-only mappings whose
-/// bytes parse as Rust (ambiguous: a data include launders a hidden
-/// module, since dep-info is a set without edge provenance).
+/// extension). Each dep-info entry passes ONLY by scanner
+/// provenance: mapped by the resolver (module, `include!`, literal
+/// `include_str!`/`include_bytes!` target, or evaluated
+/// `OUT_DIR`-concat target — any extension). Data-only mappings
+/// additionally need an allowlist row each (checked before this
+/// comparison); anything here unexplained is a typed refusal naming
+/// the file: resolver-only entries, dep-info-only `.rs` files
+/// (unmapped sources), and dep-info-only non-`.rs` files with
+/// unknown provenance (unmapped, whatever their bytes).
 pub fn compare_sets(
     source_root: &Path,
     crate_rel: &str,
@@ -1110,11 +1263,8 @@ pub fn compare_sets(
     depinfo: &[String],
 ) -> Result<(), String> {
     let mut resolver_set = HashSet::new();
-    let mut provenance_of: HashMap<PathBuf, FileProvenance> = HashMap::new();
-    for (rel, prov) in resolver {
-        let canon = canon_path(source_root, rel)?;
-        resolver_set.insert(canon.clone());
-        provenance_of.insert(canon, *prov);
+    for rel in resolver.keys() {
+        resolver_set.insert(canon_path(source_root, rel)?);
     }
     let mut depinfo_set = HashSet::new();
     for entry in depinfo {
@@ -1136,58 +1286,18 @@ pub fn compare_sets(
             unknown_provenance.push(shown);
         }
     }
-    // Ambiguity veto (round-7 F1): a file the resolver knows ONLY as
-    // included data, whose bytes parse as Rust, could equally be a
-    // macro-generated module the scanner cannot see (dep-info cannot
-    // prove single use). Module-walked and `include!`-compiled files
-    // are exempt by precedence: a compile-declared role explains
-    // their Rust shape. Non-UTF-8 bytes cannot be Rust (probed round
-    // 6: rustc refuses them as modules), so they never veto — the
-    // mapping (scanner provenance) is the passage basis either way;
-    // bytes only veto, never pass. Unreadable data-only mappings
-    // veto (data-ness unestablished; reachable only through a race).
-    let mut ambiguous: Vec<String> = Vec::new();
-    for (canon, prov) in &provenance_of {
-        if *prov != FileProvenance::IncludeData {
-            continue;
-        }
-        let veto = match std::fs::read(canon) {
-            Err(_) => true,
-            Ok(bytes) => match std::str::from_utf8(&bytes) {
-                Err(_) => false,
-                Ok(text) => syn::parse_file(text).is_ok(),
-            },
-        };
-        if veto {
-            ambiguous.push(display_path(source_root, canon));
-        }
-    }
     only_resolver.sort();
     only_source.sort();
     unknown_provenance.sort();
-    ambiguous.sort();
-    if !only_resolver.is_empty()
-        || !only_source.is_empty()
-        || !unknown_provenance.is_empty()
-        || !ambiguous.is_empty()
-    {
+    if !only_resolver.is_empty() || !only_source.is_empty() || !unknown_provenance.is_empty() {
         return Err(format!(
             "depcheck {crate_rel}: resolver-only: [{}]; dep-info-only: [{}]{}",
             only_resolver.join(", "),
             only_source.join(", "),
-            match (unknown_provenance.is_empty(), ambiguous.is_empty()) {
-                (true, true) => String::new(),
-                (false, true) => {
-                    format!("; unknown-provenance: [{}]", unknown_provenance.join(", "))
-                }
-                (true, false) => {
-                    format!("; ambiguous-provenance: [{}]", ambiguous.join(", "))
-                }
-                (false, false) => format!(
-                    "; unknown-provenance: [{}]; ambiguous-provenance: [{}]",
-                    unknown_provenance.join(", "),
-                    ambiguous.join(", ")
-                ),
+            if unknown_provenance.is_empty() {
+                String::new()
+            } else {
+                format!("; unknown-provenance: [{}]", unknown_provenance.join(", "))
             }
         ));
     }
@@ -1200,7 +1310,9 @@ pub fn compare_sets(
 /// the walk recorded `concat!(env!("OUT_DIR"), ...)` suffixes, the
 /// unique candidate whose evaluated paths all appear in dep-info is
 /// selected and its paths map as data; zero or several consistent
-/// candidates refuse. Returns the mapped file count on success.
+/// candidates refuse. `allow` authorizes data-only mappings by site:
+/// every data-only-mapped site needs a row, and every data row must
+/// fire (staleness). Returns the mapped file count on success.
 /// Refuses when the dep-info does not even list the crate root
 /// (wrong or stale unit selected); any other unexplained entry
 /// (either side, any extension) is a typed refusal naming the file
@@ -1211,6 +1323,7 @@ pub fn depcheck(
     depinfo_text: &str,
     is_active: &dyn Fn(&str) -> bool,
     out_dirs: &[PathBuf],
+    allow: &Allowlist,
 ) -> Result<usize, String> {
     let prereqs = parse_depinfo(depinfo_text)?;
     let mut closure = closure_files_lenient(source_root, crate_rel, is_active)?;
@@ -1227,31 +1340,128 @@ pub fn depcheck(
             "depcheck {crate_rel}: dep-info does not list the crate root (wrong unit?)"
         ));
     }
-    map_out_dir_targets(source_root, crate_rel, &mut closure, &prereqs, out_dirs)?;
+    let selected = map_out_dir_targets(source_root, crate_rel, &mut closure, &prereqs, out_dirs)?;
+    let mut used: std::collections::HashSet<usize> = std::collections::HashSet::new();
+    check_data_rows(
+        source_root,
+        crate_rel,
+        &closure,
+        &prereqs,
+        allow,
+        selected.as_ref(),
+        &mut used,
+    )?;
     let count = closure.files.len();
     compare_sets(source_root, crate_rel, &closure.files, &prereqs)?;
+    allow.check_stale(&used, &["data-literal", "data-concat"], crate_rel)?;
     Ok(count)
+}
+
+/// Data-only mappings need an allowlist row per site (round 8:
+/// data-only provenance is accepted only by explicit row — bytes
+/// can always be a fragment in some `include!` position, so no
+/// content check can prove data-ness). Module-walked and
+/// `include!`-compiled files are exempt by precedence (no row
+/// needed). A rowed site whose mapped target is absent from dep-info
+/// is a stale-row error, not a diff. Consumed row indices go into
+/// `used` for the staleness check.
+fn check_data_rows(
+    source_root: &Path,
+    crate_rel: &str,
+    closure: &LenientClosure,
+    prereqs: &[String],
+    allow: &Allowlist,
+    selected_out_dir: Option<&PathBuf>,
+    used: &mut std::collections::HashSet<usize>,
+) -> Result<(), String> {
+    let mut depinfo_set = HashSet::new();
+    for entry in prereqs {
+        if let Ok(canon) = canon_path(source_root, entry) {
+            depinfo_set.insert(canon);
+        }
+    }
+    let mut province: HashMap<PathBuf, FileProvenance> = HashMap::new();
+    for (rel, prov) in &closure.files {
+        if let Ok(canon) = canon_path(source_root, rel) {
+            province.insert(canon, *prov);
+        }
+    }
+    let mut unrowed: Vec<String> = Vec::new();
+    for (rel, raw) in &closure.raw {
+        let last = raw.path.rsplit("::").next().unwrap_or(&raw.path);
+        let is_data_macro =
+            last == "include_str" || last == "include_bytes" || last == "include_bytes_aligned";
+        if !is_data_macro {
+            continue;
+        }
+        let (kind, detail, target) = match &raw.shape {
+            LenientArgShape::Literal(target) => (
+                "data-literal",
+                target.clone(),
+                join_unbounded(&parent_dir(rel), target),
+            ),
+            LenientArgShape::OutDirConcat(suffix) => {
+                let Some(selected) = selected_out_dir else {
+                    continue;
+                };
+                let target = format!("{}{suffix}", selected.display());
+                ("data-concat", suffix.clone(), target)
+            }
+            _ => continue,
+        };
+        // A data site needs a row only when its target mapped
+        // data-only (dual-visible Module/Include wins uniformly).
+        let mapped_data_only = canon_path(source_root, &target)
+            .ok()
+            .is_some_and(|canon| province.get(&canon) == Some(&FileProvenance::IncludeData));
+        if !mapped_data_only {
+            continue;
+        }
+        let site = format!("{rel}:{}", raw.line);
+        if !allow.consume(used, &site, kind, &detail) {
+            unrowed.push(format!("{site} -> {detail}"));
+            continue;
+        }
+        if canon_path(source_root, &target)
+            .ok()
+            .is_none_or(|canon| !depinfo_set.contains(&canon))
+        {
+            return Err(format!(
+                "depcheck {crate_rel}: stale allowlist row: {site} ({kind}) target absent from dep-info"
+            ));
+        }
+    }
+    unrowed.sort();
+    unrowed.dedup();
+    if !unrowed.is_empty() {
+        return Err(format!(
+            "depcheck {crate_rel}: ambiguous-provenance: [{}]",
+            unrowed.join(", ")
+        ));
+    }
+    Ok(())
 }
 
 /// Evaluate recorded `OUT_DIR`-concat suffixes against the supplied
 /// candidates. A candidate is consistent when every evaluated path
 /// resolves into the dep-info set; exactly one consistent candidate
-/// maps its paths as data (the ambiguity veto still applies to
-/// them). Vacuous when no suffix was recorded. Refusals name the
-/// suffixes and the candidate count: the caller must supply the
-/// unit's OUT_DIR (twin: build-layout discovery; CLI: --out-dir).
+/// maps its paths as data (data rows still authorize each site).
+/// Vacuous (returns `None`) when no suffix was recorded. Refusals
+/// name the suffixes and the candidate count: the caller must supply
+/// the unit's OUT_DIR (twin: build-layout discovery; CLI: --out-dir).
+/// Returns the selected candidate for per-site target resolution.
 fn map_out_dir_targets(
     source_root: &Path,
     crate_rel: &str,
     closure: &mut LenientClosure,
     prereqs: &[String],
     out_dirs: &[PathBuf],
-) -> Result<(), String> {
+) -> Result<Option<PathBuf>, String> {
     let mut suffixes = closure.out_dir_suffixes.clone();
     suffixes.sort();
     suffixes.dedup();
     if suffixes.is_empty() {
-        return Ok(());
+        return Ok(None);
     }
     let mut depinfo_set = HashSet::new();
     for entry in prereqs {
@@ -1296,74 +1506,194 @@ fn map_out_dir_targets(
             FileProvenance::IncludeData,
         );
     }
-    Ok(())
+    Ok(Some(consistent[0].clone()))
+}
+
+/// One explicit allowlist row: a site plus its kind, detail, and
+/// human reason. Data rows authorize a data-only mapping (the
+/// mapping itself still has to match dep-info exactly); shape rows
+/// authorize one R1/R2/R3 token hit. Every row must be consumed by
+/// exactly its site every run — an unconsumed row is a stale-row
+/// error, never silently kept.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct AllowRow {
+    /// `rel/path.rs:LINE` of the invocation, `use`, or definition.
+    pub site: String,
+    /// `data-literal`, `data-concat`, `nonliteral-include`,
+    /// `use-alias`, or `macro-def`.
+    pub kind: String,
+    /// Recorded target, suffix, shape, use rendering, or macro name.
+    pub detail: String,
+    /// Human reason, reviewed per row.
+    pub reason: String,
+}
+
+/// Parsed allowlist with consumption tracking.
+#[derive(Clone, Debug, Default)]
+pub struct Allowlist {
+    pub rows: Vec<AllowRow>,
+}
+
+impl Allowlist {
+    /// Parse the committed JSON allowlist (`{"version": 1, ...}`).
+    /// Anything malformed (bad JSON, wrong version, bad site shape,
+    /// unknown kind, empty detail/reason) is a typed refusal: the
+    /// authorization basis must never be guessed.
+    pub fn parse(text: &str) -> Result<Self, String> {
+        let value: serde_json::Value =
+            serde_json::from_str(text).map_err(|error| format!("allowlist: bad JSON: {error}"))?;
+        if value.get("version") != Some(&serde_json::Value::from(1)) {
+            return Err("allowlist: want {\"version\": 1}".to_string());
+        }
+        let Some(list) = value.get("rows").and_then(serde_json::Value::as_array) else {
+            return Err("allowlist: missing \"rows\" array".to_string());
+        };
+        let mut rows = Vec::new();
+        for (index, entry) in list.iter().enumerate() {
+            let row: AllowRow = serde_json::from_value(entry.clone())
+                .map_err(|error| format!("allowlist row {index}: bad shape: {error}"))?;
+            let bad_site = match row.site.rsplit_once(':') {
+                Some((_, line)) => line.parse::<u32>().map_or(true, |line| line < 1),
+                None => true,
+            };
+            let bad_kind = !matches!(
+                row.kind.as_str(),
+                "data-literal" | "data-concat" | "nonliteral-include" | "use-alias" | "macro-def"
+            );
+            if bad_site || bad_kind || row.detail.is_empty() || row.reason.is_empty() {
+                return Err(format!(
+                    "allowlist row {index}: bad site/kind/detail/reason"
+                ));
+            }
+            rows.push(row);
+        }
+        Ok(Allowlist { rows })
+    }
+
+    /// Consume the row exactly matching `site`/`kind`/`detail`,
+    /// recording its index in `used`. Returns false when no row
+    /// matches (the caller refuses the site).
+    pub fn consume(
+        &self,
+        used: &mut std::collections::HashSet<usize>,
+        site: &str,
+        kind: &str,
+        detail: &str,
+    ) -> bool {
+        for (index, row) in self.rows.iter().enumerate() {
+            if row.site == site && row.kind == kind && row.detail == detail {
+                used.insert(index);
+                return true;
+            }
+        }
+        false
+    }
+
+    /// Staleness error for allowlist rows of `kinds` never consumed
+    /// this run, or `Ok` when every such row fired.
+    pub fn check_stale(
+        &self,
+        used: &std::collections::HashSet<usize>,
+        kinds: &[&str],
+        crate_rel: &str,
+    ) -> Result<(), String> {
+        let mut stale: Vec<String> = Vec::new();
+        for (index, row) in self.rows.iter().enumerate() {
+            if kinds.contains(&row.kind.as_str()) && !used.contains(&index) {
+                stale.push(format!("{} ({})", row.site, row.kind));
+            }
+        }
+        stale.sort();
+        if stale.is_empty() {
+            Ok(())
+        } else {
+            Err(format!(
+                "depcheck {crate_rel}: stale allowlist row(s): {}",
+                stale.join(", ")
+            ))
+        }
+    }
 }
 
 /// Committed shape gate over a walked closure: prove every recorded
 /// include-adjacent invocation is a modeled form, so future shape
 /// drift fails loudly here instead of silently widening a skip.
 /// Literal targets of any known name pass (depcheck covers them);
-/// `OUT_DIR`-concat passes (depcheck evaluates it);
-/// `CARGO_MANIFEST_DIR`-concat passes only onto a walked module
-/// target (depcheck skips it, so the walk must already explain the
-/// file); anything else — another variable, another shape, or an
-/// adjacent-but-unknown macro name — is a typed refusal naming the
-/// includer. Unrecognized macro names (no `include` substring) are
-/// invisible to both scanner and gate and stay diff-backstopped.
+/// `OUT_DIR`-concat under a data macro passes (depcheck evaluates
+/// it); `include!`/`include_str!` in any other shape refuses (R1);
+/// `use`/aliases and `macro_rules!` bodies refuse (R2/R3); an
+/// adjacent-but-unknown macro name refuses absolutely. Refusals
+/// name the site and take an allowlist row, except unknown macro
+/// names (remove the code). Unrecognized macro names (no `include`
+/// substring) are invisible to both scanner and gate and stay
+/// diff-backstopped.
 pub fn check_include_shapes(
-    source_root: &Path,
     closure: &LenientClosure,
     crate_rel: &str,
+    allow: &Allowlist,
 ) -> Result<(), String> {
-    let mut module_set = HashSet::new();
-    for (rel, prov) in &closure.files {
-        if *prov == FileProvenance::Module
-            && let Ok(canon) = canon_path(source_root, rel)
-        {
-            module_set.insert(canon);
-        }
-    }
+    let mut used: std::collections::HashSet<usize> = std::collections::HashSet::new();
     let mut violations: Vec<String> = Vec::new();
     for (rel, raw) in &closure.raw {
+        let site = format!("{rel}:{}", raw.line);
         let last = raw.path.rsplit("::").next().unwrap_or(&raw.path);
         let known = last == "include"
             || last == "include_str"
             || last == "include_bytes"
             || last == "include_bytes_aligned";
         if !known {
+            // Adjacent-but-unknown macro names refuse absolutely:
+            // no row can authorize an unknowable expansion.
             violations.push(format!(
-                "{rel}: unmodeled include-adjacent macro {}",
+                "{site}: unmodeled include-adjacent macro {}",
                 raw.path
             ));
             continue;
         }
+        let is_data_macro = last != "include";
         match &raw.shape {
             LenientArgShape::Literal(_) => {}
-            LenientArgShape::OutDirConcat(_) if last != "include" => {}
-            LenientArgShape::ManifestConcat(suffix) if last != "include" => {
-                let base = source_root.display().to_string();
-                let evaluated = format!("{base}{suffix}");
-                match canon_path(source_root, &evaluated) {
-                    Ok(canon) if module_set.contains(&canon) => {}
-                    _ => violations.push(format!(
-                        "{rel}: manifest-concat target outside the walked modules: {evaluated}"
-                    )),
+            LenientArgShape::OutDirConcat(_) if is_data_macro => {}
+            _ => {
+                // R1: `include!`/`include_str!` in any non-literal
+                // shape, including manifest-concat (round-7 modeled
+                // it; round-8 refuses it into the allowlist).
+                let detail = format!("{} {:?}", raw.path, raw.shape);
+                if !allow.consume(&mut used, &site, "nonliteral-include", &detail) {
+                    violations.push(format!("{site}: non-literal {} refuses", raw.path));
                 }
             }
-            _ => violations.push(format!(
-                "{rel}: unmodeled {} argument shape ({:?})",
-                raw.path, raw.shape
-            )),
+        }
+    }
+    for (rel, hit) in &closure.use_aliases {
+        // R2: aliases make macro identity unprovable from syntax.
+        let site = format!("{rel}:{}", hit.line);
+        if !allow.consume(&mut used, &site, "use-alias", &hit.path) {
+            violations.push(format!("{site}: use of the include family refuses"));
+        }
+    }
+    for (rel, hit) in &closure.macro_defs {
+        // R3: macro bodies mentioning include/concat expand
+        // unknowably.
+        let site = format!("{rel}:{}", hit.line);
+        if !allow.consume(&mut used, &site, "macro-def", &hit.name) {
+            violations.push(format!(
+                "{site}: macro_rules! {} mentions include/concat and refuses",
+                hit.name
+            ));
         }
     }
     violations.sort();
     violations.dedup();
-    if violations.is_empty() {
-        Ok(())
-    } else {
-        Err(format!(
-            "depcheck {crate_rel}: unmodeled include shape(s): {}",
+    if !violations.is_empty() {
+        return Err(format!(
+            "depcheck {crate_rel}: refused include shape(s): {}",
             violations.join("; ")
-        ))
+        ));
     }
+    allow.check_stale(
+        &used,
+        &["nonliteral-include", "use-alias", "macro-def"],
+        crate_rel,
+    )
 }

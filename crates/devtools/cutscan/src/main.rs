@@ -41,13 +41,16 @@ fn main() -> ExitCode {
             }
         }
         Some("depcheck") if args.len() >= 5 => parse_depcheck_rest(&args[5..]).and_then(
-            |(cfgs, out_dirs)| {
-                cutscan::depcheck(&args[2], &args[3], &args[4], &cfgs, &out_dirs).and_then(
-                    |count| to_json(&serde_json::json!({ "ok": true, "files": count })),
-                )
+            |(cfgs, out_dirs, allowlist)| {
+                read_allowlist(allowlist.as_deref()).and_then(|allow| {
+                    cutscan::depcheck(&args[2], &args[3], &args[4], &cfgs, &out_dirs, &allow)
+                        .and_then(|count| {
+                            to_json(&serde_json::json!({ "ok": true, "files": count }))
+                        })
+                })
             },
         ),
-        _ => Err("usage: cutscan items <file> | members <file> <start> <end> | widen <file> <pub-super-to> <start:end>... | check <file> <start:end>... | mods <file> | depcheck <source-root> <crate-root> <depinfo> [--cfg NAME]... [--out-dir PATH]...".to_string()),
+        _ => Err("usage: cutscan items <file> | members <file> <start> <end> | widen <file> <pub-super-to> <start:end>... | check <file> <start:end>... | mods <file> | depcheck <source-root> <crate-root> <depinfo> [--cfg NAME]... [--out-dir PATH]... [--allowlist PATH]".to_string()),
     };
     match result {
         Ok(json) => {
@@ -66,16 +69,20 @@ fn to_json(value: &serde_json::Value) -> Result<String, String> {
 }
 
 /// Parse repeatable `--cfg NAME` flags (the dep-info unit's cfg
-/// universe) and `--out-dir PATH` flags (its OUT_DIR candidates).
-fn parse_depcheck_rest(args: &[String]) -> Result<(Vec<String>, Vec<PathBuf>), String> {
+/// universe), `--out-dir PATH` flags (its OUT_DIR candidates), and
+/// one `--allowlist PATH` flag (its data-row authorizations).
+fn parse_depcheck_rest(
+    args: &[String],
+) -> Result<(Vec<String>, Vec<PathBuf>, Option<String>), String> {
     let mut cfgs = Vec::new();
     let mut out_dirs = Vec::new();
+    let mut allowlist = None;
     let mut index = 0;
     while index < args.len() {
         let flag = &args[index];
-        if flag != "--cfg" && flag != "--out-dir" {
+        if flag != "--cfg" && flag != "--out-dir" && flag != "--allowlist" {
             return Err(format!(
-                "depcheck takes only --cfg NAME and --out-dir PATH flags, got {flag:?}"
+                "depcheck takes only --cfg NAME, --out-dir PATH and --allowlist PATH flags, got {flag:?}"
             ));
         }
         index += 1;
@@ -84,12 +91,25 @@ fn parse_depcheck_rest(args: &[String]) -> Result<(Vec<String>, Vec<PathBuf>), S
         };
         if flag == "--cfg" {
             cfgs.push(value.clone());
-        } else {
+        } else if flag == "--out-dir" {
             out_dirs.push(PathBuf::from(value));
+        } else if allowlist.replace(value.clone()).is_some() {
+            return Err("depcheck takes only one --allowlist".to_string());
         }
         index += 1;
     }
-    Ok((cfgs, out_dirs))
+    Ok((cfgs, out_dirs, allowlist))
+}
+
+/// Read and parse the JSON allowlist, or an empty one when no path
+/// is given (every data site then refuses).
+fn read_allowlist(path: Option<&str>) -> Result<cutscan::mods::Allowlist, String> {
+    let Some(path) = path else {
+        return Ok(cutscan::mods::Allowlist::default());
+    };
+    let text =
+        std::fs::read_to_string(path).map_err(|error| format!("cannot read {path}: {error}"))?;
+    cutscan::mods::Allowlist::parse(&text)
 }
 
 fn parse_spans(args: &[String]) -> Result<Vec<Span>, String> {

@@ -138,15 +138,17 @@ fn is_trivia_line(line: &str) -> bool {
 /// at `depinfo_path` EXACTLY. `active_cfgs` states the dep-info unit's
 /// cfg universe for pruning (e.g. `test` for a lib-test unit);
 /// `out_dirs` are the unit's supplied OUT_DIR candidates for
-/// `concat!(env!("OUT_DIR"), ...)` targets (typed provenance).
-/// Returns the mapped file count; any unexplained entry (either
-/// side, any extension) is a typed refusal naming the file.
+/// `concat!(env!("OUT_DIR"), ...)` targets (typed provenance);
+/// `allow` authorizes data-only mappings by site (every data row
+/// must fire). Returns the mapped file count; any unexplained entry
+/// (either side, any extension) is a typed refusal naming the file.
 pub fn depcheck(
     source_root: &str,
     crate_root: &str,
     depinfo_path: &str,
     active_cfgs: &[String],
     out_dirs: &[std::path::PathBuf],
+    allow: &mods::Allowlist,
 ) -> Result<usize, String> {
     let text = std::fs::read_to_string(depinfo_path)
         .map_err(|error| format!("cannot read {depinfo_path}: {error}"))?;
@@ -157,6 +159,7 @@ pub fn depcheck(
         &text,
         &is_active,
         out_dirs,
+        allow,
     )
 }
 

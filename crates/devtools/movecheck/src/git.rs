@@ -1,5 +1,5 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
-// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! SPDX-License-Identifier: GPL-3.0-or-later
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
 //! Revision reads: the file set from `git diff --name-status`, contents
 //! from `git show`, and the `#[path]`-loaded question from a full parse of
 //! every `.rs` file at the revision.

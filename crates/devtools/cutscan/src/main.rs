@@ -4,6 +4,7 @@
 //! cutscan command line: thin JSON wrapper over the library queries
 //! used by `scripts/dev/cut-items.py`.
 
+use std::path::PathBuf;
 use std::process::ExitCode;
 
 use p11scope_cutscan::{self as cutscan, Span};
@@ -39,12 +40,14 @@ fn main() -> ExitCode {
                     .and_then(|decls| to_json(&serde_json::json!({ "mods": decls }))),
             }
         }
-        Some("depcheck") if args.len() >= 5 => parse_cfgs(&args[5..]).and_then(|cfgs| {
-            cutscan::depcheck(&args[2], &args[3], &args[4], &cfgs).and_then(|count| {
-                to_json(&serde_json::json!({ "ok": true, "files": count }))
-            })
-        }),
-        _ => Err("usage: cutscan items <file> | members <file> <start> <end> | widen <file> <pub-super-to> <start:end>... | check <file> <start:end>... | mods <file> | depcheck <source-root> <crate-root> <depinfo> [--cfg NAME]...".to_string()),
+        Some("depcheck") if args.len() >= 5 => parse_depcheck_rest(&args[5..]).and_then(
+            |(cfgs, out_dirs)| {
+                cutscan::depcheck(&args[2], &args[3], &args[4], &cfgs, &out_dirs).and_then(
+                    |count| to_json(&serde_json::json!({ "ok": true, "files": count })),
+                )
+            },
+        ),
+        _ => Err("usage: cutscan items <file> | members <file> <start> <end> | widen <file> <pub-super-to> <start:end>... | check <file> <start:end>... | mods <file> | depcheck <source-root> <crate-root> <depinfo> [--cfg NAME]... [--out-dir PATH]...".to_string()),
     };
     match result {
         Ok(json) => {
@@ -62,25 +65,31 @@ fn to_json(value: &serde_json::Value) -> Result<String, String> {
     serde_json::to_string_pretty(value).map_err(|error| error.to_string())
 }
 
-/// Parse repeatable `--cfg NAME` flags (the dep-info unit's cfg universe).
-fn parse_cfgs(args: &[String]) -> Result<Vec<String>, String> {
+/// Parse repeatable `--cfg NAME` flags (the dep-info unit's cfg
+/// universe) and `--out-dir PATH` flags (its OUT_DIR candidates).
+fn parse_depcheck_rest(args: &[String]) -> Result<(Vec<String>, Vec<PathBuf>), String> {
     let mut cfgs = Vec::new();
+    let mut out_dirs = Vec::new();
     let mut index = 0;
     while index < args.len() {
-        if args[index] != "--cfg" {
+        let flag = &args[index];
+        if flag != "--cfg" && flag != "--out-dir" {
             return Err(format!(
-                "depcheck takes only --cfg NAME flags, got {:?}",
-                args[index]
+                "depcheck takes only --cfg NAME and --out-dir PATH flags, got {flag:?}"
             ));
         }
         index += 1;
-        let Some(name) = args.get(index) else {
-            return Err("depcheck --cfg needs a NAME".to_string());
+        let Some(value) = args.get(index) else {
+            return Err(format!("depcheck {flag} needs a value"));
         };
-        cfgs.push(name.clone());
+        if flag == "--cfg" {
+            cfgs.push(value.clone());
+        } else {
+            out_dirs.push(PathBuf::from(value));
+        }
         index += 1;
     }
-    Ok(cfgs)
+    Ok((cfgs, out_dirs))
 }
 
 fn parse_spans(args: &[String]) -> Result<Vec<Span>, String> {

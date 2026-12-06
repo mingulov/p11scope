@@ -721,6 +721,30 @@ class SwapSetEndToEndTests(unittest.TestCase):
         code, out = self._check(root)
         self.assertEqual(code, 0, out)
 
+    def test_pending_shell_wrapper_use_satisfies(self):
+        base = (
+            "#!/bin/sh\n"
+            "grep -q 'alpha' src/a.rs || exit 1\n"
+            "grep -q 'beta' src/a.rs || exit 1\n"
+        )
+        head = (
+            "#!/bin/sh\n"
+            "_src() {\n"
+            "    python3 -c 'import splitsources; "
+            "print(splitsources.read(\"src/a.rs\"))'\n"
+            "}\n"
+            "_src | grep -q 'alpha' || exit 1\n"
+            "_src | grep -q 'beta' || exit 1\n"
+        )
+        rows = [
+            ["scripts/job.sh", "2", "rs_literal", "src/a.rs", "swap", "r"],
+            ["scripts/job.sh", "3", "rs_literal", "src/a.rs", "swap", "r"],
+        ]
+        root = self._make_repo({"scripts/job.sh": base}, {"scripts/job.sh": head}, rows)
+        code, out, err = self._pending(root, "src/a.rs")
+        self.assertEqual(code, 0, out + err)
+        self.assertEqual(out, "")
+
     def test_pending_base_defaults_to_tsv_header(self):
         base = 'x = (ROOT / "src" / "a.rs").read_text()\n'
         head = 'x = splitsources.read("src/a.rs")\n'

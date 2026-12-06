@@ -958,6 +958,45 @@ def _sh_invocations(content: str, name: str) -> list:
     return out
 
 
+def _shell_linkage(content: str, directs: list) -> tuple:
+    """Shell wrapper structure: `(bound, uses)`.
+
+    `directs` are `(lineno, family, value, end)` literal helper
+    calls. `bound` maps binding-call lines to `(func, family,
+    value)` for direct calls inside an invoked wrapper function;
+    `uses` holds `(site, family, value, item)` per invocation
+    (`item` is the `item_body` second argument for that family,
+    else None). Shared by exact-check pairing and pending
+    satisfaction so both agree on what a use satisfies.
+    """
+    ranges = _sh_func_ranges(content)
+    enclosing = {}
+    for lineno, _fam, _val, _end in directs:
+        best = None
+        for name, start, stop in ranges:
+            if start <= lineno <= stop and (best is None or start > best[1]):
+                best = (name, start)
+        if best is not None:
+            enclosing[lineno] = best[0]
+    invoked = {}
+    for name, _start, _stop in ranges:
+        sites = _sh_invocations(content, name)
+        if sites:
+            invoked[name] = sites
+    bound, uses = {}, []
+    for lineno, fam, val, end in directs:
+        func = enclosing.get(lineno)
+        if func is None or func not in invoked:
+            continue
+        bound[lineno] = (func, fam, val)
+        item = None
+        if fam == "item_body":
+            item = _item_second_arg(content, end)
+        for site, _rest in invoked[func]:
+            uses.append((site, fam, val, item))
+    return bound, uses
+
+
 def _detect_lang(content: str) -> str:
     """Check-mode language for `content` (enclosing/indirect flavor).
 
@@ -1287,32 +1326,14 @@ def _validate_file_calls(path, content, rows, stay_targets, swap_targets, split_
     # direct call (same dead-code semantics as Rust/Python).
     use_item_calls: list = []
     use_allowed: list = []
+    bound_calls = 0
     if lang == "sh":
-        ranges = _sh_func_ranges(content)
-        by_line = {}
-        for lineno, _fam, _val, _end in all_directs:
-            enclosing = None
-            for name, start, stop in ranges:
-                if start <= lineno <= stop and (
-                    enclosing is None or start > enclosing[1]
-                ):
-                    enclosing = (name, start)
-            if enclosing is not None:
-                by_line[lineno] = enclosing[0]
-        invoked = {}
-        for name, _start, _stop in ranges:
-            sites = _sh_invocations(content, name)
-            if sites:
-                invoked[name] = sites
-        bound_lines = set()
-        bound_calls = 0
-        use_directs = []
-        for lineno, fam, val, end in all_directs:
-            func = by_line.get(lineno)
-            if func is None or func not in invoked:
-                continue
-            bound_lines.add(lineno)
-            bound_calls += 1
+        bound, uses = _shell_linkage(
+            content,
+            [(ln, fam, val, end) for ln, fam, val, end in all_directs],
+        )
+        bound_calls = len(bound)
+        for lineno, (func, fam, val) in bound.items():
             norm = _normalize_target(path, val)
             if norm in stay_targets:
                 violations.append(
@@ -1326,26 +1347,22 @@ def _validate_file_calls(path, content, rows, stay_targets, swap_targets, split_
                 violations.append(
                     f"{path}:{lineno}: shell wrapper {func}({norm}) not an in-scope target"
                 )
-            item = None
+        use_directs = []
+        for site, fam, val, item in uses:
+            norm = _normalize_target(path, val)
             if fam == "item_body":
-                item = _item_second_arg(content, end)
                 if item is None:
                     violations.append(
-                        f"{path}:{lineno}: item_body call without a readable item path"
+                        f"{path}:{site}: item_body call without a readable item path"
                     )
                     continue
-                item = _bare_item_name(item)
-            for site, _rest in invoked[func]:
-                if fam == "item_body":
-                    if norm in split_targets and not has_item_rows:
-                        use_allowed.append((site, fam, norm))
-                    else:
-                        use_item_calls.append((site, item))
+                if norm in split_targets and not has_item_rows:
+                    use_allowed.append((site, fam, norm))
                 else:
-                    use_directs.append((site, fam, norm, -1))
-        all_directs = [
-            c for c in all_directs if c[0] not in bound_lines
-        ] + use_directs
+                    use_item_calls.append((site, _bare_item_name(item)))
+            else:
+                use_directs.append((site, fam, norm, -1))
+        all_directs = [c for c in all_directs if c[0] not in bound] + use_directs
     allowed, directs = [], []
     allowed.extend(use_allowed)
     for lineno, fam, val, end in all_directs:
@@ -1634,6 +1651,24 @@ def _pending_unclaimed(path, contents, rows, root):
     for name, content in contents.items():
         file_lang = _detect_lang(content)
         calls = _extract_calls(content)
+        if file_lang == "sh":
+            _bound, uses = _shell_linkage(
+                content,
+                [
+                    (ln, fam, val, end)
+                    for ln, fam, kind, val, end in calls
+                    if kind == "literal"
+                ],
+            )
+            for site, fam, val, item in uses:
+                if _normalize_target(name, val) != root:
+                    continue
+                if fam == "read":
+                    reads.append((site + offset, root))
+                elif fam == "production":
+                    productions.append((site + offset, root))
+                elif fam == "item_body" and item is not None:
+                    item_calls.append((site + offset, _bare_item_name(item)))
         for lineno, fam, kind, val, end in calls:
             lineno += offset
             if kind == "literal":

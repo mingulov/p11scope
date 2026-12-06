@@ -309,7 +309,7 @@ MUTANTS = [
          replace="",
          note="the seam inserts exactly the requested atoms"),
     dict(id="G13", file="src/ra_cfg.rs", target="rustc_oracle",
-         selector="oracle_cfg_dead_malformed",
+         selector="oracle_dead_twin_use",
          find="""            if !cfg.check(&predicate).ok_or(line)? {
                 return Ok(false);
             }""",

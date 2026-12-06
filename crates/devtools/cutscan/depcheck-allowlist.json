@@ -75,7 +75,7 @@
     },
     {
       "site": "src/attach/identity_iter.rs",
-      "kind": "include_bytes",
+      "kind": "include_bytes_aligned",
       "detail": "/p11scope-ebpf-identity",
       "reason": "OUT_DIR eBPF artifact embedded at compile time"
     },
@@ -117,7 +117,7 @@
     },
     {
       "site": "src/attach/member_stop.rs",
-      "kind": "include_bytes",
+      "kind": "include_bytes_aligned",
       "detail": "/p11scope-ebpf-member-stop",
       "reason": "OUT_DIR eBPF artifact embedded at compile time"
     },
@@ -153,7 +153,7 @@
     },
     {
       "site": "src/attach/prearm_witness.rs",
-      "kind": "include_bytes",
+      "kind": "include_bytes_aligned",
       "detail": "/p11scope-ebpf-prearm-witness",
       "reason": "OUT_DIR eBPF artifact embedded at compile time"
     },
@@ -281,6 +281,12 @@
       "site": "src/discovery/engine_tests.rs",
       "kind": "include_str",
       "detail": "inventory_workload_tests.rs",
+      "reason": "dual-visible: target module-walked; row authorizes the use"
+    },
+    {
+      "site": "src/discovery/engine_tests.rs",
+      "kind": "include_str",
+      "detail": "loader_outcome.rs",
       "reason": "dual-visible: target module-walked; row authorizes the use"
     },
     {
@@ -461,7 +467,7 @@
       "site": "src/inventory/mod.rs",
       "kind": "include",
       "detail": "joint_cells_tests.rs",
-      "reason": "compiled test body, walked clean (no mods/includes/macros inside)"
+      "reason": "compiled test body; walked clean of mods, includes, and R3 macro hits (its one macro_rules! has no nested invocations)"
     },
     {
       "site": "src/inventory/mod.rs",
@@ -549,63 +555,63 @@
     },
     {
       "site": "src/lib.rs",
-      "kind": "include_bytes",
+      "kind": "include_bytes_aligned",
       "detail": "/counter-bank-growth-v2/p11scope-ebpf-counts-bank-growth-v2",
       "reason": "OUT_DIR eBPF artifact embedded at compile time"
     },
     {
       "site": "src/lib.rs",
-      "kind": "include_bytes",
+      "kind": "include_bytes_aligned",
       "detail": "/counter-bank-growth-v2/p11scope-ebpf-latency-bank-growth-v2",
       "reason": "OUT_DIR eBPF artifact embedded at compile time"
     },
     {
       "site": "src/lib.rs",
-      "kind": "include_bytes",
+      "kind": "include_bytes_aligned",
       "detail": "/counter-bank-growth-v2/p11scope-ebpf-timestamps-bank-growth-v2",
       "reason": "OUT_DIR eBPF artifact embedded at compile time"
     },
     {
       "site": "src/lib.rs",
-      "kind": "include_bytes",
+      "kind": "include_bytes_aligned",
       "detail": "/journal-v1/p11scope-ebpf-journal-v1",
       "reason": "OUT_DIR eBPF artifact embedded at compile time"
     },
     {
       "site": "src/lib.rs",
-      "kind": "include_bytes",
+      "kind": "include_bytes_aligned",
       "detail": "/p11scope-ebpf",
       "reason": "OUT_DIR eBPF artifact embedded at compile time"
     },
     {
       "site": "src/lib.rs",
-      "kind": "include_bytes",
+      "kind": "include_bytes_aligned",
       "detail": "/p11scope-ebpf-inventory",
       "reason": "OUT_DIR eBPF artifact embedded at compile time"
     },
     {
       "site": "src/lib.rs",
-      "kind": "include_bytes",
+      "kind": "include_bytes_aligned",
       "detail": "/p11scope-ebpf-inventory-callers",
       "reason": "OUT_DIR eBPF artifact embedded at compile time"
     },
     {
-      "site": "src/lib.rs:29",
+      "site": "src/lib.rs:21",
+      "kind": "macro-def",
+      "detail": "eprintln",
+      "reason": "generates a stderr-line expr via format! only (reviewed: no include/mod expansion)"
+    },
+    {
+      "site": "src/lib.rs:31",
       "kind": "macro-def",
       "detail": "eprint",
       "reason": "generates a stderr-text expr via format! only (reviewed: no include/mod expansion)"
     },
     {
-      "site": "src/lib.rs:39",
+      "site": "src/lib.rs:45",
       "kind": "macro-def",
       "detail": "progress",
       "reason": "generates a progress-line expr via format! only (reviewed: no include/mod expansion)"
-    },
-    {
-      "site": "src/lib.rs:5",
-      "kind": "macro-def",
-      "detail": "eprintln",
-      "reason": "generates a stderr-line expr via format! only (reviewed: no include/mod expansion)"
     },
     {
       "site": "src/metrics.rs",

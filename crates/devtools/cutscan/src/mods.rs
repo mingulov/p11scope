@@ -201,6 +201,17 @@ impl<'ast> syn::visit::Visit<'ast> for ModCollector {
                 "line {line}: invoke-mod: `mod` inside a macro invocation is outside the pilot reader subset"
             ));
         }
+        // Any include-family token inside the invocation (an unseen
+        // nested `include!` would load modules we cannot see). The
+        // invocation's own path is not scanned: direct data includes
+        // with token-clean arguments stay readable.
+        if self.error.is_none()
+            && let Some(line) = include_token_line(&node.tokens)
+        {
+            self.error = Some(format!(
+                "line {line}: invoke-include: `include` inside a macro invocation is outside the pilot reader subset"
+            ));
+        }
     }
 }
 
@@ -216,6 +227,27 @@ fn mod_token_line(tokens: &proc_macro2::TokenStream) -> Option<usize> {
                 }
             }
             proc_macro2::TokenTree::Ident(ident) if ident == "mod" => {
+                return Some(ident.span().start().line);
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+/// First line of any identifier containing `include` in macro
+/// invocation tokens (round 10: nested includes could load unseen
+/// modules). Substring on purpose: the family has many spellings,
+/// and a miss hides compilation. Literals never match.
+fn include_token_line(tokens: &proc_macro2::TokenStream) -> Option<usize> {
+    for token in tokens.clone() {
+        match token {
+            proc_macro2::TokenTree::Group(group) => {
+                if let Some(line) = include_token_line(&group.stream()) {
+                    return Some(line);
+                }
+            }
+            proc_macro2::TokenTree::Ident(ident) if ident.to_string().contains("include") => {
                 return Some(ident.span().start().line);
             }
             _ => {}
@@ -394,15 +426,18 @@ pub struct LenientInclude {
 }
 
 /// Where an include-family use sits: item, expression/statement,
-/// attribute (`#[doc = ...]` and modeled `cfg_attr`), or inside a
-/// `macro_rules!` body. Attribute position forces the
-/// `attribute-doc` triple kind however the inner macro is spelled.
+/// attribute (`#[doc = ...]` and modeled `cfg_attr`), inside a
+/// `macro_rules!` body, or nested inside another macro invocation's
+/// tokens. Attribute position forces the `attribute-doc` triple
+/// kind however the inner macro is spelled; every other position
+/// takes the kind from the macro name.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MacroPos {
     Item,
     Expr,
     Attr,
     Body,
+    Nested,
 }
 
 /// One include-adjacent invocation, exactly as scanned: the full
@@ -514,48 +549,70 @@ impl LenientCollector<'_> {
     /// lands in `raw` for the shape gate; anything unrecognized is
     /// skipped (diff-backstopped).
     fn record_include(&mut self, node: &syn::Macro, pos: MacroPos) {
-        let Some(last) = node.path.segments.last() else {
-            return;
+        self.record_include_at(&macro_path(node), &node.tokens, macro_line(node), pos, true);
+        // Nested sites (round 10): token-walk every invocation's
+        // tokens — an include hidden inside `assert!`/`vec!`/`format!`
+        // reads at compile time exactly like a direct one.
+        let nested = if pos == MacroPos::Attr {
+            MacroPos::Attr
+        } else {
+            MacroPos::Nested
         };
-        let name = last.ident.to_string();
-        let data_only = if name == "include" {
+        self.record_nested_uses(&node.tokens, nested);
+    }
+
+    /// Record one include-family invocation by parts: classify,
+    /// raw-record, and (unless `map` is false) map literal targets
+    /// and OUT_DIR suffixes exactly like a direct site.
+    fn record_include_at(
+        &mut self,
+        path: &str,
+        tokens: &proc_macro2::TokenStream,
+        line: u32,
+        pos: MacroPos,
+        map: bool,
+    ) {
+        let last = path.rsplit("::").next().unwrap_or(path);
+        let data_only = if last == "include" {
             false
-        } else if name == "include_str"
-            || name == "include_bytes"
-            || name == "include_bytes_aligned"
+        } else if last == "include_str"
+            || last == "include_bytes"
+            || last == "include_bytes_aligned"
         {
             true
-        } else if name.contains("include") {
+        } else if last.contains("include") {
             // Adjacent but unmodeled (a future `include_flate!`
             // spelling): raw-recorded so the shape gate fires loudly.
             self.out.raw.push(LenientRawInclude {
-                path: macro_path(node),
+                path: path.to_string(),
                 shape: LenientArgShape::Other,
-                line: macro_line(node),
+                line,
                 pos,
             });
             return;
         } else {
             return;
         };
-        let shape = classify_include_args(&node.tokens);
+        let shape = classify_include_args(tokens);
         self.out.raw.push(LenientRawInclude {
-            path: macro_path(node),
+            path: path.to_string(),
             shape: shape.clone(),
-            line: macro_line(node),
+            line,
             pos,
         });
+        if !map {
+            return;
+        }
         match shape {
             LenientArgShape::Literal(target) => self.out.includes.push(LenientInclude {
                 target,
                 data_only,
-                line: macro_line(node),
+                line,
             }),
             // `concat!(env!("OUT_DIR"), ...)` under a data macro:
             // depcheck evaluates it against the unit's supplied
             // OUT_DIR candidates. Under `include!`, or any other
-            // environment, it stays unmapped (diff-backstopped; the
-            // shape gate covers the walked-target case).
+            // environment, it stays unmapped (diff-backstopped).
             LenientArgShape::OutDirConcat(suffix) if data_only => {
                 self.out.out_dir_suffixes.push(suffix);
             }
@@ -565,50 +622,64 @@ impl LenientCollector<'_> {
         }
     }
 
-    /// Record include-family invocations inside a `macro_rules!`
-    /// body as Body-position sites (triple-rowed like any use; never
-    /// mapped, since unexpanded bodies read nothing).
-    fn record_body_uses(&mut self, tokens: &proc_macro2::TokenStream) {
-        fn walk(out: &mut LenientOut, stream: &proc_macro2::TokenStream) {
-            let trees: Vec<proc_macro2::TokenTree> = stream.clone().into_iter().collect();
-            let mut index = 0;
-            while index < trees.len() {
-                if let Some(proc_macro2::TokenTree::Group(group)) = trees.get(index) {
-                    walk(out, &group.stream());
-                    index += 1;
-                    continue;
-                }
-                if let (
-                    Some(proc_macro2::TokenTree::Ident(name)),
-                    Some(proc_macro2::TokenTree::Punct(bang)),
-                    Some(proc_macro2::TokenTree::Group(args)),
-                ) = (trees.get(index), trees.get(index + 1), trees.get(index + 2))
-                    && bang.as_char() == '!'
-                    && bang.spacing() == proc_macro2::Spacing::Alone
-                    && (name == "include"
-                        || name == "include_str"
-                        || name == "include_bytes"
-                        || name == "include_bytes_aligned")
-                {
-                    out.raw.push(LenientRawInclude {
-                        path: name.to_string(),
-                        shape: classify_include_args(&args.stream()),
-                        line: name.span().start().line as u32,
-                        pos: MacroPos::Body,
-                    });
-                    index += 3;
-                    continue;
-                }
+    /// Record include-family invocations inside a token stream
+    /// (macro invocation arguments or a `macro_rules!` body) as
+    /// sites at `pos`. Bodies never map (unexpanded bodies read
+    /// nothing); invocation arguments map exactly like direct sites.
+    fn record_nested_uses(&mut self, tokens: &proc_macro2::TokenStream, pos: MacroPos) {
+        self.record_body_uses(tokens, pos, pos != MacroPos::Body);
+    }
+
+    /// Record include-family invocations inside a token stream
+    /// (macro invocation arguments at `pos`, or a `macro_rules!`
+    /// body at Body). Bodies never map (unexpanded bodies read
+    /// nothing); invocation arguments map exactly like direct sites.
+    /// Nested sites recurse: an include hidden two macros deep is
+    /// still recorded.
+    fn record_body_uses(&mut self, tokens: &proc_macro2::TokenStream, pos: MacroPos, map: bool) {
+        let trees: Vec<proc_macro2::TokenTree> = tokens.clone().into_iter().collect();
+        let mut index = 0;
+        while index < trees.len() {
+            if let Some(proc_macro2::TokenTree::Group(group)) = trees.get(index) {
+                self.record_body_uses(&group.stream(), pos, map);
                 index += 1;
+                continue;
             }
+            if let (
+                Some(proc_macro2::TokenTree::Ident(name)),
+                Some(proc_macro2::TokenTree::Punct(bang)),
+                Some(proc_macro2::TokenTree::Group(args)),
+            ) = (trees.get(index), trees.get(index + 1), trees.get(index + 2))
+                && bang.as_char() == '!'
+                && bang.spacing() == proc_macro2::Spacing::Alone
+                && (name == "include"
+                    || name == "include_str"
+                    || name == "include_bytes"
+                    || name == "include_bytes_aligned")
+            {
+                self.record_include_at(
+                    &name.to_string(),
+                    &args.stream(),
+                    name.span().start().line as u32,
+                    pos,
+                    map,
+                );
+                // Recurse into the arguments as well: deeper nesting
+                // (`foo!(bar!(include!(...)))`) must also record.
+                self.record_body_uses(&args.stream(), pos, map);
+                index += 3;
+                continue;
+            }
+            index += 1;
         }
-        walk(self.out, tokens);
     }
 
     /// Expand a simple active `cfg_attr(pred, metas...)`: evaluate
     /// the predicate against the unit flags; when active, record
-    /// `doc = macro!(...)` metas as attribute-position uses.
-    /// Anything unparseable is skipped (diff-backstopped).
+    /// `doc = macro!(...)` metas as attribute-position uses and mark
+    /// any other meta carrying include-family invocations absolutely
+    /// (round-10 Devin 1). Anything unparseable is skipped
+    /// (diff-backstopped).
     fn record_cfg_attr(&mut self, node: &syn::Attribute) {
         let syn::Meta::List(list) = &node.meta else {
             return;
@@ -634,7 +705,7 @@ impl LenientCollector<'_> {
         }
         for meta in metas {
             let stream: proc_macro2::TokenStream = meta.iter().cloned().collect();
-            let Ok(parsed) = syn::parse2::<syn::Meta>(stream) else {
+            let Ok(parsed) = syn::parse2::<syn::Meta>(stream.clone()) else {
                 continue;
             };
             if let syn::Meta::NameValue(value) = parsed
@@ -642,7 +713,29 @@ impl LenientCollector<'_> {
                 && let syn::Expr::Macro(expr) = &value.value
             {
                 self.record_include(&expr.mac, MacroPos::Attr);
+            } else {
+                self.record_attr_marker(node, &stream);
             }
+        }
+    }
+
+    /// Record an absolute marker per include-family invocation found
+    /// in non-`doc` attribute tokens (round-10 Devin 1): list forms
+    /// and non-doc names are unmodelable, so the gate refuses them
+    /// without rows.
+    fn record_attr_marker(&mut self, node: &syn::Attribute, tokens: &proc_macro2::TokenStream) {
+        let name = node
+            .path()
+            .segments
+            .last()
+            .map_or_else(|| "?".to_string(), |segment| segment.ident.to_string());
+        for line in attr_include_lines(tokens) {
+            self.out.raw.push(LenientRawInclude {
+                path: format!("attr:{name}"),
+                shape: LenientArgShape::Other,
+                line,
+                pos: MacroPos::Attr,
+            });
         }
     }
 }
@@ -807,11 +900,11 @@ impl<'ast> syn::visit::Visit<'ast> for LenientCollector<'_> {
                 let tokens = &node.mac.tokens;
                 if macro_body_mentions_include(tokens) || macro_body_has_invocation(tokens) {
                     self.out.macro_defs.push(LenientMacroDef {
-                        line: node.span().start().line as u32,
+                        line: node.mac.path.span().start().line as u32,
                         name: ident.to_string(),
                     });
                 }
-                self.record_body_uses(tokens);
+                self.record_body_uses(tokens, MacroPos::Body, false);
             }
             return;
         }
@@ -840,7 +933,7 @@ impl<'ast> syn::visit::Visit<'ast> for LenientCollector<'_> {
         }
         if let Some(rendered) = use_tree_include_path(&node.tree) {
             self.out.use_aliases.push(LenientUseAlias {
-                line: node.span().start().line as u32,
+                line: node.use_token.span.start().line as u32,
                 path: rendered,
             });
         }
@@ -852,35 +945,147 @@ impl<'ast> syn::visit::Visit<'ast> for LenientCollector<'_> {
         // Sibling `#[cfg]` gating is visible only where the caller
         // evaluates it; elsewhere an inactive-gated include surfaces
         // as a diff refusal, like statement-position includes.
+        // Every other attribute form is token-scanned for
+        // include-family invocations (round-10 Devin 1): list forms
+        // like `#[foo(include_str!(...))]` mark absolutely.
         if let syn::Meta::NameValue(value) = &node.meta
             && let syn::Expr::Macro(expr) = &value.value
         {
             if node.path().is_ident("doc") {
                 self.record_include(&expr.mac, MacroPos::Attr);
-            } else {
-                // Non-doc attribute macros are unmodelable: record
-                // an absolute marker the gate refuses without rows.
-                self.out.raw.push(LenientRawInclude {
-                    path: format!(
-                        "attr:{}",
-                        node.path()
-                            .segments
-                            .last()
-                            .map_or_else(|| "?".to_string(), |segment| segment.ident.to_string(),)
-                    ),
-                    shape: LenientArgShape::Other,
-                    line: node.span().start().line as u32,
-                    pos: MacroPos::Attr,
-                });
+                return;
             }
+            // A non-doc attribute macro is itself unmodelable
+            // (absolute marker), and its arguments may nest more.
+            let name = node
+                .path()
+                .segments
+                .last()
+                .map_or_else(|| "?".to_string(), |segment| segment.ident.to_string());
+            self.out.raw.push(LenientRawInclude {
+                path: format!("attr:{name}"),
+                shape: LenientArgShape::Other,
+                line: macro_line(&expr.mac),
+                pos: MacroPos::Attr,
+            });
+            self.record_attr_marker(node, &expr.mac.tokens);
+            return;
         }
         if node.path().is_ident("cfg_attr") {
             self.record_cfg_attr(node);
+            return;
+        }
+        // Every other list-form attribute is token-scanned for
+        // include-family invocations (round-10 Devin 1):
+        // `#[foo(include_str!(...))]` marks absolutely. Paths and
+        // non-macro name-values carry no invocations.
+        if let syn::Meta::List(list) = &node.meta {
+            self.record_attr_marker(node, &list.tokens);
         }
         // No default recursion: attributes contain no items, uses or
         // mod declarations, and recursing would record the same
         // macro a second time through `visit_macro`.
     }
+}
+
+/// Non-circular scanner census (round 10 B1 item 5): lex every
+/// walked file independently and require every include-family
+/// invocation-shaped token triple (`Ident` containing `include`,
+/// lone `!`, argument group) to be a recorded site at the same
+/// file and line. Independent of the collector traversal (fresh
+/// lex, own walk); the only shared input is the source bytes.
+/// Comments and string contents can never match (the lexer does not
+/// produce idents for them); `!=` never matches (joint bang).
+pub fn check_scanner_census(
+    source_root: &Path,
+    closure: &LenientClosure,
+    crate_rel: &str,
+) -> Result<(), String> {
+    let mut recorded: HashSet<(String, u32)> = HashSet::new();
+    for (rel, raw) in &closure.raw {
+        recorded.insert((rel.clone(), raw.line));
+    }
+    let mut missing: Vec<String> = Vec::new();
+    for (rel, prov) in &closure.files {
+        if *prov != FileProvenance::Module && *prov != FileProvenance::Include {
+            continue;
+        }
+        let Ok(text) = std::fs::read_to_string(source_root.join(rel)) else {
+            continue;
+        };
+        let tokens: proc_macro2::TokenStream = text
+            .parse()
+            .map_err(|error| format!("depcheck {crate_rel}: census cannot lex {rel}: {error}"))?;
+        for line in census_include_lines(&tokens) {
+            if !recorded.contains(&(rel.clone(), line)) {
+                missing.push(format!("{rel}:{line}"));
+            }
+        }
+    }
+    missing.sort();
+    missing.dedup();
+    if missing.is_empty() {
+        Ok(())
+    } else {
+        Err(format!(
+            "depcheck {crate_rel}: census gap(s), include use without a recorded site: {}",
+            missing.join(", ")
+        ))
+    }
+}
+
+/// Lines of include-family invocation shapes in lexed `tokens`.
+fn census_include_lines(tokens: &proc_macro2::TokenStream) -> Vec<u32> {
+    fn walk(stream: &proc_macro2::TokenStream, out: &mut Vec<u32>) {
+        let trees: Vec<proc_macro2::TokenTree> = stream.clone().into_iter().collect();
+        for (index, tree) in trees.iter().enumerate() {
+            if let proc_macro2::TokenTree::Group(group) = tree {
+                walk(&group.stream(), out);
+                continue;
+            }
+            if let (
+                Some(proc_macro2::TokenTree::Ident(name)),
+                Some(proc_macro2::TokenTree::Punct(bang)),
+                Some(proc_macro2::TokenTree::Group(_)),
+            ) = (trees.get(index), trees.get(index + 1), trees.get(index + 2))
+                && bang.as_char() == '!'
+                && bang.spacing() == proc_macro2::Spacing::Alone
+                && name.to_string().contains("include")
+            {
+                out.push(name.span().start().line as u32);
+            }
+        }
+    }
+    let mut out = Vec::new();
+    walk(tokens, &mut out);
+    out
+}
+
+/// Lines of include-family `ident!` invocations in `tokens`
+/// (recursing into groups; round-10 Devin 1).
+fn attr_include_lines(tokens: &proc_macro2::TokenStream) -> Vec<u32> {
+    fn walk(stream: &proc_macro2::TokenStream, out: &mut Vec<u32>) {
+        let trees: Vec<proc_macro2::TokenTree> = stream.clone().into_iter().collect();
+        for (index, tree) in trees.iter().enumerate() {
+            if let proc_macro2::TokenTree::Group(group) = tree {
+                walk(&group.stream(), out);
+                continue;
+            }
+            if let (
+                Some(proc_macro2::TokenTree::Ident(name)),
+                Some(proc_macro2::TokenTree::Punct(bang)),
+            ) = (trees.get(index), trees.get(index + 1))
+                && bang.as_char() == '!'
+                && bang.spacing() == proc_macro2::Spacing::Alone
+                && name.to_string().contains("include")
+            {
+                out.push(name.span().start().line as u32);
+            }
+        }
+    }
+    let mut out = Vec::new();
+    walk(tokens, &mut out);
+    out
 }
 
 /// 1-based line of a macro invocation.
@@ -1548,7 +1753,13 @@ pub fn depcheck(
     compare_sets(source_root, crate_rel, &closure.files, &prereqs)?;
     allow.check_stale(
         &used,
-        &["include", "include_str", "include_bytes", "attribute-doc"],
+        &[
+            "include",
+            "include_str",
+            "include_bytes",
+            "include_bytes_aligned",
+            "attribute-doc",
+        ],
         crate_rel,
     )?;
     Ok(count)
@@ -1582,8 +1793,6 @@ fn check_triple_rows(
         }
         let kind = if raw.pos == MacroPos::Attr {
             "attribute-doc"
-        } else if last == "include_bytes_aligned" {
-            "include_bytes"
         } else {
             last
         };
@@ -1688,8 +1897,9 @@ pub struct AllowRow {
     /// Including file (bare, for triple kinds) or `rel/path.rs:LINE`
     /// (for `use-alias`/`macro-def` shape rows).
     pub site: String,
-    /// `include`, `include_str`, `include_bytes`, `attribute-doc`,
-    /// `use-alias`, or `macro-def`.
+    /// `include`, `include_str`, `include_bytes`,
+    /// `include_bytes_aligned`, `attribute-doc`, `use-alias`, or
+    /// `macro-def`.
     pub kind: String,
     /// Recorded target-or-suffix, use rendering, or macro name.
     pub detail: String,
@@ -1724,7 +1934,11 @@ impl Allowlist {
                 .map_err(|error| format!("allowlist row {index}: bad shape: {error}"))?;
             let triple = matches!(
                 row.kind.as_str(),
-                "include" | "include_str" | "include_bytes" | "attribute-doc"
+                "include"
+                    | "include_str"
+                    | "include_bytes"
+                    | "include_bytes_aligned"
+                    | "attribute-doc"
             );
             let shaped = row.kind.as_str() == "use-alias" || row.kind.as_str() == "macro-def";
             let bad_site = if triple {

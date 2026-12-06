@@ -371,13 +371,18 @@ fn async32_fixture_ledger_runs_the_full_flow() -> Result<()> {
 /// pins the `else` arm in BPF source instead of a live RED cell.
 #[test]
 fn join_entry_marks_value_unreadable_when_id_read_fails() {
-    const BPF_MAIN: &str = include_str!("../../crates/ebpf/src/main.rs");
+    // Runtime read, not `include_str!` (round-7 depcheck rule:
+    // data-includes of Rust-shaped files refuse as ambiguous).
+    let bpf_main = std::fs::read_to_string(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("crates/ebpf/src/main.rs"),
+    )
+    .expect("read eBPF main source");
     let join_anchor = "lifecycle::ASYNC_JOIN => {";
     let getid_anchor = "lifecycle::ASYNC_GET_ID => {";
-    let join_start = BPF_MAIN
+    let join_start = bpf_main
         .find(join_anchor)
         .expect("Join entry anchor in BPF main");
-    let after_join = &BPF_MAIN[join_start + join_anchor.len()..];
+    let after_join = &bpf_main[join_start + join_anchor.len()..];
     let getid_offset = after_join
         .find(getid_anchor)
         .expect("GetID entry anchor follows the Join block");

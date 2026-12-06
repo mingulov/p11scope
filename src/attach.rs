@@ -14049,21 +14049,27 @@ mod tests {
                 && !continuation.contains("slot_count_only")
         }
         let attach = include_str!("attach.rs");
-        let bpf = include_str!("../crates/ebpf/src/main.rs");
+        // Runtime read, not `include_str!`: depcheck forbids
+        // data-includes of Rust-shaped files a hidden module could
+        // launder through (round 7); the bytes are identical.
+        let bpf_text = std::fs::read_to_string(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("crates/ebpf/src/main.rs"),
+        )
+        .expect("read eBPF main source");
         assert!(
-            contract(attach, bpf),
+            contract(attach, &bpf_text),
             "the template continuation resolves the stored bit with no re-read"
         );
         let start = attach.find("    pub fn downgrade_in_place(").unwrap();
         let tail =
             attach[start..].replacen("unsafe-decoder build takes today's path", "REMOVED", 1);
         assert!(
-            !contract(&format!("{}{}", &attach[..start], tail), bpf),
+            !contract(&format!("{}{}", &attach[..start], tail), &bpf_text),
             "removed the unsafe refusal"
         );
-        let start = bpf.find("fn p11_entry_template_second_impl(").unwrap();
-        let head = &bpf[..start];
-        let rest = &bpf[start..];
+        let start = bpf_text.find("fn p11_entry_template_second_impl(").unwrap();
+        let head = &bpf_text[..start];
+        let rest = &bpf_text[start..];
         // A continuation-side re-read must fail: the bit threads
         // through START instead.
         let first_nl = rest.find('\n').unwrap();
@@ -18573,14 +18579,19 @@ mod tests {
         // literals because the binary entry point is not callable from a
         // unit test; this pin fails if production or the mirror drifts. The
         // mutants prove the pin itself is non-vacuous.
-        let main = include_str!("main.rs");
+        // Runtime read, not `include_str!` (round-7 depcheck rule:
+        // data-includes of Rust-shaped files refuse as ambiguous).
+        let main_text = std::fs::read_to_string(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/main.rs"),
+        )
+        .expect("read bin main source");
         let run = include_str!("run.rs");
         assert!(
-            production_wrappers_match(main, run),
+            production_wrappers_match(&main_text, run),
             "the mirror must track the production wrappers"
         );
-        let main_mutant = main.replacen("p11scope: {e:#}", "p11scope!", 1);
-        assert_ne!(main_mutant, main);
+        let main_mutant = main_text.replacen("p11scope: {e:#}", "p11scope!", 1);
+        assert_ne!(main_mutant, main_text);
         assert!(
             !production_wrappers_match(&main_mutant, run),
             "a changed main wrapper must fail the pin"
@@ -18588,7 +18599,7 @@ mod tests {
         let run_mutant = run.replace("starting attach session", "beginning");
         assert_ne!(run_mutant, run);
         assert!(
-            !production_wrappers_match(main, &run_mutant),
+            !production_wrappers_match(&main_text, &run_mutant),
             "a changed run context must fail the pin"
         );
     }

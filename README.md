@@ -10,7 +10,7 @@ provider or changing each application's configuration**.
 mechanisms, how fast, what errors": eBPF uprobes observe the providers already
 mapped by running processes, so there is no shim to install and no restart.
 
-> **Status: v0.7.2** answers "which application used which key, and how", with opt-in
+> **Status: v0.7.3** answers "which application used which key, and how", with opt-in
 > live key operations (`inventory --key-operations`) now carrying inferred key families,
 > opt-in sizes (`--key-sizes`) and creation-template curves, streaming inventory events
 > (`--event-log -` with `--event-interval`), and a published observer image
@@ -91,11 +91,11 @@ and attached so later runs are counted. The first use itself stays a
 named miss. Pass `--prearm-module PATH` for a known provider file when
 first-run coverage matters.
 
-`doctor` reports host readiness (real captured output from the v0.7.2 candidate binary; rows and paths vary by host):
+`doctor` reports host readiness (real captured output from the v0.7.3 candidate binary; rows and paths vary by host):
 
 ```
 Doctor: requested-lane checks passed.
-Binary: /tmp/p11scope (p11scope 0.7.2).
+Binary: /tmp/p11scope (p11scope 0.7.3).
 verdict: capture available
 Next: choose --pid <PID> or --cgroup <PATH> to assess a target scope.
 run with -v for details

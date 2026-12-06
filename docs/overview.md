@@ -14,7 +14,7 @@ available function-table or export evidence, including stripped providers
 when their tables can be acquired; probes attach by file offset. Saved inventory
 snapshots support offline comparison; detailed profiles support investigation.
 
-> **Status: v0.7.2** names more of the keys behind observed calls:
+> **Status: v0.7.3** names more of the keys behind observed calls:
 > per-key rows carry inferred families, opt-in size evidence and
 > creation-template metadata, including post-quantum use. Exited callers
 > fold into per-module `departed_use` aggregates, reports survive more
@@ -59,7 +59,7 @@ available and never calls `C_Initialize`; live observation remains passive.
 
 After installing, check host readiness, then start with a whole-machine
 inventory and inspect a process you found there. Below is real output
-from the v0.7.2 release candidate binary
+from the v0.7.3 release candidate binary
 staged at /tmp/p11scope on Ubuntu 26.04 (kernel 7.0.0-44-generic,
 `perf_event_paranoid=4`, lockdown `integrity`); the `--system` window
 is shortened to 15 s here and the `--pid` target is a long-lived
@@ -71,7 +71,7 @@ sudo p11scope doctor
 
 ```
 Doctor: requested-lane checks passed.
-Binary: /tmp/p11scope (p11scope 0.7.2).
+Binary: /tmp/p11scope (p11scope 0.7.3).
 verdict: capture available
 Next: choose --pid <PID> or --cgroup <PATH> to assess a target scope.
 run with -v for details

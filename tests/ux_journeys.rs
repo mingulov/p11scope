@@ -230,7 +230,7 @@ fn b4_version_prints_plain_version_exit_0() {
     assert_eq!(
         version.stdout,
         format!(
-            "p11scope 0.7.2 ({flavor})\nCopyright (C) 2026 Denis Mingulov\nLicense GPL-3.0-or-later <https://gnu.org/licenses/gpl.html>. This is free software: you are free to change and redistribute it. There is NO WARRANTY, to the extent permitted by law.\n"
+            "p11scope 0.7.3 ({flavor})\nCopyright (C) 2026 Denis Mingulov\nLicense GPL-3.0-or-later <https://gnu.org/licenses/gpl.html>. This is free software: you are free to change and redistribute it. There is NO WARRANTY, to the extent permitted by law.\n"
         )
     );
     assert!(version.stderr.is_empty());

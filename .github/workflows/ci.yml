@@ -1418,9 +1418,9 @@ jobs:
   # suffice (passwordless sudo covers the receipt steps); no special labels
   # needed.
   release-preview:
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.delivery_task == 'checks' && inputs.release_preview && (github.ref != 'refs/heads/dev/v0.7.3' || inputs.full == true) }}
     # ci-speed B: a default dev dispatch is a fast-lane run and skips
     # packaging; full=true (or any other ref) still builds it.
-    if: ${{ github.event_name == 'workflow_dispatch' && inputs.delivery_task == 'checks' && inputs.release_preview && (github.ref != 'refs/heads/dev/v0.7.3' || inputs.full == true) }}
     runs-on: ubuntu-26.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

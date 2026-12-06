@@ -368,7 +368,7 @@ fn check_scheduling_absence(body: &str) -> Result<(), String> {
     Ok(())
 }
 
-fn check_start_inner_arms(body: &str) -> Result<(), String> {
+fn check_preparation_arms(body: &str) -> Result<(), String> {
     for (step, next, operation) in [
         (
             "SessionPreparation::ValidatePolicy",
@@ -567,7 +567,9 @@ fn check_policy_maps(
     feature: &str,
     freeze: &str,
     defers: &str,
-    validator: &str,
+    read_meta: &str,
+    compare_meta: &str,
+    policy_maps: &str,
     prepare_inner: &str,
 ) -> Result<(), String> {
     let compact: String = base
@@ -636,12 +638,20 @@ fn check_policy_maps(
         "value_size: info.value_size()",
         "max_entries: info.max_entries()",
         "flags: info.map_flags()",
+    ] {
+        require_contract_marker(read_meta, marker, "exact policy-map metadata reader")?;
+    }
+    require_contract_marker(
+        compare_meta,
         "if actual != expected",
+        "exact policy-map metadata comparison",
+    )?;
+    for marker in [
         "for (name, expected) in BASE_POLICY_MAPS",
         "for (name, expected) in FEATURE_POLICY_MAPS",
         "{name} must be absent from the default eBPF object",
     ] {
-        require_contract_marker(validator, marker, "exact policy-map metadata validator")?;
+        require_contract_marker(policy_maps, marker, "exact policy-map metadata validator")?;
     }
     require_before(
         prepare_inner,
@@ -686,7 +696,7 @@ fn check_scheduling_contract(ordinary: &str, journal: &str) -> Result<(), String
     )?;
     require_contract_marker(
         journal,
-        "let return_program = if roots == StaticRoots::CounterBanks {\n        \n         \"p11_counter_bank_return\"\n    } else {\n        \"p11_return\"\n    };",
+        "let return_program = if roots == StaticRoots::CounterBanks {\n        \"p11_counter_bank_return\"\n    } else {\n        \"p11_return\"\n    };",
         "selected return root",
     )?;
     require_before(
@@ -729,8 +739,7 @@ fn check_abi_wrapper(block: &str) -> Result<(), String> {
     // argument names and types stay pinned by the body's own uses plus
     // the example-row callers (any rename breaks the verbatim block or
     // fails to compile).
-    let direct =
-        "\n    prepare_identity(ebpf, &Scope::Pid(pid.get()), None, LOADER_GATE_BUILD)\n";
+    let direct = "\n    prepare_identity(ebpf, &Scope::Pid(pid.get()), None, LOADER_GATE_BUILD)\n";
     if block != direct {
         return Err(
             "qualification identity wrapper must directly return unowned PID-scoped preparation"
@@ -932,9 +941,13 @@ fn check_run_order(caller_body: &str, caller_idx: usize, def_idx: usize) -> Resu
     }
 }
 
-fn check_consumer_map(evidence: &str) -> Result<(), String> {
-    for marker in [
+fn check_consumer_map(sig: &str, evidence: &str) -> Result<(), String> {
+    require_contract_marker(
+        sig,
         "facts: render::CaptureFacts,",
+        "evidence takes sanitized capture facts",
+    )?;
+    for marker in [
         "table_entries: facts.table_entries()",
         "slots: facts.slots()",
         "active_slots: facts.active_slots()",
@@ -959,23 +972,334 @@ fn check_consumer_map(evidence: &str) -> Result<(), String> {
             ));
         }
     }
+    // Metrics and function attribution: the capture aggregate owners the
+    // `SlotReport` rows already carry.
+    require_contract_marker(
+        evidence,
+        ".filter(|report| report.module_unresolved)",
+        "ownership must come from the aggregate owner rows",
+    )?;
+    require_contract_marker(
+        sig,
+        "pause: crate::discovery::pause::PauseCounters,",
+        "evidence takes pause counters",
+    )?;
+    // Coordinator fields: only its own finite aggregate, never its identity.
+    for marker in [
+        "pause_attempts: pause.attempts",
+        "pause_confirmed: pause.confirmed",
+        "pause_partial: pause.partial",
+        "pause_unavailable: pause.unavailable",
+        "pause_engine_incomplete_retirements,",
+        "pause_refused: pause_refusal.map(PauseRefusal::name),",
+    ] {
+        if !evidence.contains(marker) {
+            return Err(format!("consumer map lost {marker:?}"));
+        }
+    }
+    for forbidden in ["child.pid()", "coordinator.generation()", "child.pin()"] {
+        if evidence.contains(forbidden) {
+            return Err(format!(
+                "a loader/pause identity reached a render type: {forbidden}"
+            ));
+        }
+    }
     Ok(())
 }
 
-fn check_production_attach_order(_body: &str) -> Result<(), String> {
-    unimplemented!("check_production_attach_order is not implemented yet")
+fn check_evidence_callers(profile: &str, trace: &str) -> Result<(), String> {
+    // Each real caller must supply the owned coordinator projection; the
+    // projection's argument type alone would also accept fabricated defaults.
+    for (mode, body, expected_calls) in [("profile", profile, 2), ("trace", trace, 1)] {
+        let calls: Vec<_> = body.split("evidence_for(").skip(1).collect();
+        if calls.len() != expected_calls {
+            return Err(format!("{mode} evidence callers"));
+        }
+        for call in calls {
+            let args = call
+                .split_once("capture_tracking_degraded,")
+                .ok_or("bounded evidence arguments")?
+                .0;
+            for (marker, role) in [
+                (
+                    ".map_or_else(Default::default, |owned| owned.coordinator.counters())",
+                    "counter source",
+                ),
+                (
+                    "owned.coordinator.engine_incomplete_retirements()",
+                    "retirement source",
+                ),
+                ("owned.coordinator.refusal()", "refusal source"),
+            ] {
+                if !args.contains(marker) {
+                    return Err(format!("{mode} coordinator {role}"));
+                }
+            }
+            // Live frames read the owned disposition directly; the sealed
+            // terminal evidence withholds it while settlement is unknown.
+            let compact: String = args.split_whitespace().collect();
+            if !(compact.contains(".as_deref().map(|owned|owned.still_running)")
+                || compact.contains(
+                    ".as_deref().and_then(|owned|{ifowned.settlement_unknown{None}else{Some(owned.still_running)}})",
+                ))
+            {
+                return Err(format!("{mode} owned disposition source"));
+            }
+        }
+    }
+    Ok(())
 }
 
-fn check_retain_window(_items: &[split_sources::Item]) -> Result<(), String> {
-    unimplemented!("check_retain_window is not implemented yet")
+fn check_production_attach_order(body: &str) -> Result<(), String> {
+    require_contract_marker(body, "attach_path_for(slot.object)", "retained attach path")?;
+    require_contract_marker(body, "abi_for(slot.object)", "retained ABI lookup")?;
+    require_before(
+        body,
+        "collect::<Result<_>>()?",
+        "attach_targets_observed_with_roots(",
+        "retained ABI resolution before observed attachment",
+    )
+}
+
+fn check_retain_window(items: &[split_sources::Item]) -> Result<(), String> {
+    let mut sites = 0;
+    for item in items {
+        for form in ["self.views.retain(", "discovered.views.retain("] {
+            for (at, _) in item.body.match_indices(form) {
+                sites += 1;
+                let window_start = item.body.floor_char_boundary(at.saturating_sub(400));
+                if !item.body[window_start..at].contains("settle_leader_exits_at_removal") {
+                    return Err(format!(
+                        "a process-view retirement in {}:{} drops the view without first settling its pending leader-exit assessment",
+                        item.file, item.line
+                    ));
+                }
+            }
+        }
+    }
+    if sites < 4 {
+        return Err(format!(
+            "expected every process-view retirement to be found; got {sites}"
+        ));
+    }
+    Ok(())
+}
+
+fn check_capture_loop_tick(
+    body: &str,
+    name: &str,
+    consumer: &str,
+    drain: &str,
+    snapshot: &str,
+) -> Result<(), String> {
+    let tick = contract_section(body, "let tick = ", "let mut finish_context =")?;
+    for marker in [
+        "capture_tick_with(",
+        "drain_discovery_tick(",
+        "Ok((plan_changed, paused, context.0.plan()))",
+        "capture_end(",
+        consumer,
+        drain,
+        snapshot,
+        ".check_unchanged()",
+    ] {
+        if !tick.contains(marker) {
+            return Err(format!("{name} live callback missing {marker}"));
+        }
+    }
+    if tick.matches("capture_tick_with(").count() != 1 {
+        return Err(format!("{name} live callback must tick exactly once"));
+    }
+    require_before(
+        tick,
+        drain,
+        snapshot,
+        &format!("{name} live drain before snapshot"),
+    )?;
+    require_before(
+        tick,
+        snapshot,
+        ".check_unchanged()",
+        &format!("{name} live snapshot before retained check"),
+    )?;
+    let terminal = body
+        .split_once("drain_capture_terminal_with(")
+        .ok_or(format!("{name} terminal drain missing"))?
+        .1;
+    if !terminal.contains(drain) {
+        return Err(format!("{name} terminal event consumer missing"));
+    }
+    require_contract_marker(
+        terminal,
+        "context.0.capture_facts()",
+        &format!("{name} terminal capture facts"),
+    )?;
+    require_contract_marker(
+        terminal,
+        "context.0.settle_terminal_drain();",
+        &format!("{name} terminal drain settle"),
+    )
+}
+
+fn check_profile_terminal_extras(body: &str) -> Result<(), String> {
+    // Metrics must not consume EVENTS; both live and terminal profile paths gate it.
+    let (profile_tick, profile_after_loop) = body
+        .split_once("let mut finish_context =")
+        .ok_or("profile live/terminal boundary")?;
+    for (region, source) in [("live", profile_tick), ("terminal", profile_after_loop)] {
+        if source
+            .matches(
+                "if profile {\n                        *consumers.malformed_records += drain_events(",
+            )
+            .count()
+            != 1
+        {
+            return Err(format!("profile {region} gated EVENTS consumer"));
+        }
+    }
+    require_contract_marker(
+        body,
+        "if profile {\n                        (\n                            drain_original_root_events(",
+        "profile original-root EVENTS drain",
+    )?;
+    let profile_terminal = body
+        .split_once("drain_capture_terminal_with(")
+        .ok_or("profile terminal drain missing")?
+        .1;
+    for (first, second) in [
+        (
+            ".terminal(context.1, context.0.plan(), context.0.pinned(), profile)",
+            "let reports = snapshot.reports();",
+        ),
+        (
+            "let reports = snapshot.reports();",
+            "let kernel_evidence = snapshot.kernel_evidence();",
+        ),
+        (
+            "let kernel_evidence = snapshot.kernel_evidence();",
+            "context.0.pinned().check_unchanged()",
+        ),
+        (
+            "context.0.pinned().check_unchanged()",
+            "context.0.settle_terminal_drain();",
+        ),
+        (
+            "context.0.settle_terminal_drain();",
+            "let mut ev = evidence_for(",
+        ),
+        // SG-T7B: the stop-gate outcome is applied, then the terminal
+        // verdict sealed from it, before anything is rendered.
+        (
+            "let mut ev = evidence_for(",
+            "ev.apply_stop_quiescence(consumers.stop_quiescence);",
+        ),
+        (
+            "ev.apply_stop_quiescence(consumers.stop_quiescence);",
+            "ev.settle_terminal(profile);",
+        ),
+        (
+            "ev.settle_terminal(profile);",
+            "let mut frame = render::live_snapshot_scoped(",
+        ),
+        (
+            "let mut frame = render::live_snapshot_scoped(",
+            "write_stdout(",
+        ),
+    ] {
+        require_before(
+            profile_terminal,
+            first,
+            second,
+            "profile terminal publication",
+        )?;
+    }
+    Ok(())
+}
+
+fn check_trace_terminal_extras(body: &str) -> Result<(), String> {
+    let trace_terminal = body
+        .split_once("drain_capture_terminal_with(")
+        .ok_or("trace terminal drain missing")?
+        .1;
+    let checks: Vec<_> = trace_terminal
+        .match_indices("context.0.pinned().check_unchanged()")
+        .map(|(i, _)| i)
+        .collect();
+    if checks.len() != 2 {
+        return Err("trace retains both terminal provider checks".into());
+    }
+    let loss = trace_terminal
+        .find("report_trace_loss(")
+        .ok_or("trace terminal loss report")?;
+    // The terminal reads seal through `seal_terminal_or_last_good` (a failed
+    // read publishes unknown counts with a named gap), so the pins name the
+    // read calls themselves rather than a `?`-propagating binding.
+    let reports = trace_terminal
+        .find("metrics::read(context.1, context.0.plan())")
+        .ok_or("trace terminal metrics read")?;
+    let settle = trace_terminal
+        .find("context.0.settle_terminal_drain();")
+        .ok_or("trace terminal drain settle")?;
+    let late_kernel = trace_terminal
+        .find("metrics::kernel_evidence(context.1)")
+        .ok_or("trace terminal kernel evidence")?;
+    let drain = trace_terminal
+        .find("drain_trace_events(")
+        .ok_or("trace terminal event drain")?;
+    if !(drain < checks[0]) {
+        return Err("trace terminal drain before provider checks".into());
+    }
+    if !(checks[0] < loss && loss < reports && reports < checks[1]) {
+        return Err("trace terminal loss and read order".into());
+    }
+    if !(checks[1] < settle && settle < late_kernel) {
+        return Err("trace terminal settle and evidence order".into());
+    }
+    require_before(
+        trace_terminal,
+        "evidence.apply_stop_quiescence(consumers.stop_quiescence);",
+        "evidence.settle_terminal(true);",
+        "trace terminal seal from the stop-gate outcome",
+    )
+}
+
+fn check_trace_emit_order(
+    trace_idx: usize,
+    emit_body: &str,
+    emit_idx: usize,
+    accounted_body: &str,
+    accounted_idx: usize,
+) -> Result<(), String> {
+    require_contract_marker(emit_body, "emit_trace_line(", "trace truncation output")?;
+    if !(trace_idx < emit_idx) {
+        return Err("trace truncation output honesty".into());
+    }
+    require_contract_marker(
+        accounted_body,
+        "emit_trace_terminal(",
+        "trace terminal output",
+    )?;
+    if !(trace_idx < accounted_idx) {
+        return Err("trace terminal output honesty".into());
+    }
+    Ok(())
+}
+
+fn check_handoff_seal(seal: &str) -> Result<(), String> {
+    if !(seal.contains("let facts = context.engine.capture_facts();")
+        && seal.matches(".heading()").count() == 1)
+    {
+        return Err("the handoff seal's one heading comes from capture facts".into());
+    }
+    Ok(())
 }
 
 fn check_canonical_per_chunk(chunks: &[split_sources::Chunk]) -> bool {
     // Quote-split per chunk: an unmatched quote in one chunk must not
     // swallow the next chunk's text the way a joined split would.
-    chunks
-        .iter()
-        .all(|chunk| semantic_capture_private_test_child_references_are_canonical(&chunk.file, &chunk.text))
+    chunks.iter().all(|chunk| {
+        semantic_capture_private_test_child_references_are_canonical(&chunk.file, &chunk.text)
+    })
 }
 
 fn write_fixture_file(dir: &tempfile::TempDir, rel: &str, text: &str) {
@@ -1036,8 +1360,7 @@ fn preparation_check_rejects_steps_outside_preparation() {
         "src/fx.rs",
         "fn prepare_session_with() {\n}\n\nfn innocent_later_item() {\n    let steps = [ValidatePolicy, ValidateRuntime, ValidatePrograms, PublishScope, PrepareIdentity, PublishDescriptors, PublishAsync, PublishShapes, PublishAttributes, FreezePublished, SelectScope];\n    operation(LoadProgram(name))?;\n    operation(FreezeDeferred(name))?;\n    operation(PublishTailCalls)?;\n    operation(PrepareEventsDomain)?;\n}\n",
     );
-    let body =
-        split_sources::item_inner_at(dir.path(), "src/fx.rs", "fn prepare_session_with");
+    let body = split_sources::item_inner_at(dir.path(), "src/fx.rs", "fn prepare_session_with");
     assert!(check_preparation_order(&body).is_err());
 }
 
@@ -1066,7 +1389,7 @@ fn arms_check_rejects_operation_outside_start() {
         "struct Session;\n\nimpl Session {\n    fn start_inner(&self) {\n        match step {\n            SessionPreparation::ValidatePolicy => {}\n            SessionPreparation::ValidateRuntime => {}\n        }\n    }\n\n    fn innocent_later_item(&self) {\n        validate_policy_maps(&ebpf, flag);\n    }\n}\n",
     );
     let body = split_sources::item_inner_at(dir.path(), "src/fx.rs", "Session::start_inner");
-    assert!(check_start_inner_arms(&body).is_err());
+    assert!(check_preparation_arms(&body).is_err());
 }
 
 /// Killing fixture: one attach site both names the worker and
@@ -1093,43 +1416,53 @@ fn tail_check_rejects_readback_outside_helper() {
         "src/fx.rs",
         "fn publish_tail_calls_with() {\n    write(state, TAIL_CALLS_INTERFACE_WORKER_SLOT)?;\n    if actual_worker != Some(worker_id) {}\n    if actual_retired.is_some() {}\n}\n\nfn innocent_later_item() {\n    read(state, TAIL_CALLS_INTERFACE_WORKER_SLOT)?;\n    read(state, TAIL_CALLS_TEMPLATE_SECOND_SLOT)?;\n    freeze(state);\n}\n\nfn publish_pair_calls_with() {\n    write(state, PAIR_CALLS_SECOND_SLOT)?;\n    read(state, PAIR_CALLS_SECOND_SLOT)?;\n    if actual_second != Some(second_id) {}\n    freeze(state);\n}\n\nfn publish_and_freeze_tail_calls() {\n    publish_tail_calls_with();\n    if !enabled {}\n    publish_pair_calls_with();\n}\n",
     );
-    let tail =
-        split_sources::item_inner_at(dir.path(), "src/fx.rs", "fn publish_tail_calls_with");
-    let pair =
-        split_sources::item_inner_at(dir.path(), "src/fx.rs", "fn publish_pair_calls_with");
-    let publication = split_sources::item_inner_at(
-        dir.path(),
-        "src/fx.rs",
-        "fn publish_and_freeze_tail_calls",
-    );
+    let tail = split_sources::item_inner_at(dir.path(), "src/fx.rs", "fn publish_tail_calls_with");
+    let pair = split_sources::item_inner_at(dir.path(), "src/fx.rs", "fn publish_pair_calls_with");
+    let publication =
+        split_sources::item_inner_at(dir.path(), "src/fx.rs", "fn publish_and_freeze_tail_calls");
     assert!(check_tail_helpers(&tail, &pair, &publication).is_err());
 }
 
-/// Killing fixture: one validator marker sits in a later item while
-/// the validator body is empty; every other body is complete.
+/// Killing fixture: one reader marker sits in a later item while
+/// the reader body is empty; every other body is complete.
 #[test]
 fn policy_check_rejects_marker_outside_validator() {
     let dir = tempfile::tempdir().expect("fixture tempdir");
     write_fixture_file(
         &dir,
         "src/fx.rs",
-        "const BASE_POLICY_MAPS: u8 = [\n    (\"CONFIG\", map_metadata(MapType::Array, 4, 8, 2, BPF_F_RDONLY_PROG)),\n    (\"PID_FILTER\", map_metadata(MapType::Hash, 4, 8, 1_024, BPF_F_RDONLY_PROG)),\n    (\"CGROUP_FILTER\", map_metadata(MapType::CgroupArray, 4, 4, 1, 0)),\n    (\"DESCRIPTORS\", map_metadata(MapType::Array, 4, 18, MAX_DESCRIPTORS, BPF_F_RDONLY_PROG)),\n    (\"ASYNC_FUNCTIONS\", map_metadata(MapType::Hash, 32, 4, 128, BPF_F_RDONLY_PROG)),\n    (\"MECH_SHAPE\", map_metadata(MapType::Hash, 8, 4, p11scope_ebpf_common::MAX_MECH_SHAPES, BPF_F_RDONLY_PROG)),\n    (\"TAIL_CALLS\", map_metadata(MapType::ProgramArray, 4, 4, 2, 0)),\n    (\"STACK_GUARD\", map_metadata(MapType::ProgramArray, 4, 4, 1, 0)),\n];\n\nconst FEATURE_POLICY_MAPS: u8 = [\n    (\"ATTR_BOOL_BITS\", map_metadata(MapType::Hash, 4, 4, 16, BPF_F_RDONLY_PROG)),\n    (\"PAIR_CALLS\", map_metadata(MapType::ProgramArray, 4, 4, 1, 0)),\n];\n\nfn freeze_published_maps() {\n    if defers_freeze_until_loaded(name, &meta) {}\n    require_empty_stack_guard(map)?;\n    freeze_map(name, map)?;\n}\n\nfn defers_freeze_until_loaded() {\n    name == TAIL_POLICY_MAP;\n    name == PAIR_POLICY_MAP;\n    matches!(meta.map_type, MapType::Array);\n    meta.flags & BPF_F_RDONLY_PROG != 0;\n    meta.max_entries != 1;\n}\n\nfn validate_map_metadata() {\n}\n\nfn prepare_inner_unlinked_with_object() {\n    validate_policy_maps(&ebpf, object_has_unsafe);\n    crate::scope::publish(x);\n}\n\nfn innocent_later_item() {\n    let _ = Meta { map_type: info.map_type()? };\n}\n",
+        "const BASE_POLICY_MAPS: u8 = [\n    (\"CONFIG\", map_metadata(MapType::Array, 4, 8, 2, BPF_F_RDONLY_PROG)),\n    (\"PID_FILTER\", map_metadata(MapType::Hash, 4, 8, 1_024, BPF_F_RDONLY_PROG)),\n    (\"CGROUP_FILTER\", map_metadata(MapType::CgroupArray, 4, 4, 1, 0)),\n    (\"DESCRIPTORS\", map_metadata(MapType::Array, 4, 18, MAX_DESCRIPTORS, BPF_F_RDONLY_PROG)),\n    (\"ASYNC_FUNCTIONS\", map_metadata(MapType::Hash, 32, 4, 128, BPF_F_RDONLY_PROG)),\n    (\"MECH_SHAPE\", map_metadata(MapType::Hash, 8, 4, p11scope_ebpf_common::MAX_MECH_SHAPES, BPF_F_RDONLY_PROG)),\n    (\"TAIL_CALLS\", map_metadata(MapType::ProgramArray, 4, 4, 2, 0)),\n    (\"STACK_GUARD\", map_metadata(MapType::ProgramArray, 4, 4, 1, 0)),\n];\n\nconst FEATURE_POLICY_MAPS: u8 = [\n    (\"ATTR_BOOL_BITS\", map_metadata(MapType::Hash, 4, 4, 16, BPF_F_RDONLY_PROG)),\n    (\"PAIR_CALLS\", map_metadata(MapType::ProgramArray, 4, 4, 1, 0)),\n];\n\nfn freeze_published_maps() {\n    if defers_freeze_until_loaded(name, &meta) {}\n    require_empty_stack_guard(map)?;\n    freeze_map(name, map)?;\n}\n\nfn defers_freeze_until_loaded() {\n    name == TAIL_POLICY_MAP;\n    name == PAIR_POLICY_MAP;\n    matches!(meta.map_type, MapType::Array);\n    meta.flags & BPF_F_RDONLY_PROG != 0;\n    meta.max_entries != 1;\n}\n\nfn read_map_metadata() {\n}\n\nfn compare_map_metadata() {\n    if actual != expected {}\n}\n\nfn validate_policy_maps() {\n    for (name, expected) in BASE_POLICY_MAPS {}\n    for (name, expected) in FEATURE_POLICY_MAPS {}\n    let _ = \"{name} must be absent from the default eBPF object\";\n}\n\nfn prepare_inner_unlinked_with_object() {\n    validate_policy_maps(&ebpf, object_has_unsafe);\n    crate::scope::publish(x);\n}\n\nfn innocent_later_item() {\n    let _ = Meta { map_type: info.map_type()? };\n}\n",
     );
     let base = split_sources::item_inner_at(dir.path(), "src/fx.rs", "const BASE_POLICY_MAPS");
     let feature =
         split_sources::item_inner_at(dir.path(), "src/fx.rs", "const FEATURE_POLICY_MAPS");
-    let freeze =
-        split_sources::item_inner_at(dir.path(), "src/fx.rs", "fn freeze_published_maps");
+    let freeze = split_sources::item_inner_at(dir.path(), "src/fx.rs", "fn freeze_published_maps");
     let defers =
         split_sources::item_inner_at(dir.path(), "src/fx.rs", "fn defers_freeze_until_loaded");
-    let validator =
-        split_sources::item_inner_at(dir.path(), "src/fx.rs", "fn validate_map_metadata");
+    let read_meta =
+        split_sources::item_inner_at(dir.path(), "src/fx.rs", "fn read_map_metadata");
+    let compare_meta =
+        split_sources::item_inner_at(dir.path(), "src/fx.rs", "fn compare_map_metadata");
+    let policy_maps =
+        split_sources::item_inner_at(dir.path(), "src/fx.rs", "fn validate_policy_maps");
     let prepare_inner = split_sources::item_inner_at(
         dir.path(),
         "src/fx.rs",
         "fn prepare_inner_unlinked_with_object",
     );
-    assert!(check_policy_maps(&base, &feature, &freeze, &defers, &validator, &prepare_inner).is_err());
+    assert!(
+        check_policy_maps(
+            &base,
+            &feature,
+            &freeze,
+            &defers,
+            &read_meta,
+            &compare_meta,
+            &policy_maps,
+            &prepare_inner,
+        )
+        .is_err()
+    );
 }
 
 /// Killing fixture: the dequeue sits in a later item while the timed
@@ -1157,11 +1490,8 @@ fn scheduling_contract_check_rejects_attach_outside() {
         "src/fx.rs",
         "fn attach_targets_observed_with() {\n    attach_targets_observed_with_roots(slots, StaticRoots::Detailed, x);\n}\n\nfn attach_targets_observed_with_roots_journal() {\n    targets.collect::<Result<Vec<_>>>()?;\n}\n\nfn innocent_later_item() {\n    attach(slot_return, slot, slot_attach_point(slot));\n}\n",
     );
-    let ordinary = split_sources::item_inner_at(
-        dir.path(),
-        "src/fx.rs",
-        "fn attach_targets_observed_with",
-    );
+    let ordinary =
+        split_sources::item_inner_at(dir.path(), "src/fx.rs", "fn attach_targets_observed_with");
     let journal = split_sources::item_inner_at(
         dir.path(),
         "src/fx.rs",
@@ -1180,8 +1510,7 @@ fn cookie_check_rejects_cookie_outside_constructor() {
         "src/fx.rs",
         "fn slot_attach_point() {\n}\n\nfn innocent_later_item() {\n    let _ = Point { cookie: Some(attach_cookie(slot.index, slot.descriptor_index)), };\n}\n\nstruct Session;\n\nimpl Session {\n    fn attach_targets(&self) {\n        prog.attach([point], 0);\n    }\n}\n",
     );
-    let constructor =
-        split_sources::item_inner_at(dir.path(), "src/fx.rs", "fn slot_attach_point");
+    let constructor = split_sources::item_inner_at(dir.path(), "src/fx.rs", "fn slot_attach_point");
     let attach_targets =
         split_sources::item_inner_at(dir.path(), "src/fx.rs", "Session::attach_targets");
     assert!(check_cookie_sections(&constructor, &attach_targets).is_err());
@@ -1197,11 +1526,8 @@ fn abi_check_rejects_wrapper_body_moved_out() {
         "src/fx.rs",
         "fn prepare_qualification_identity() {\n    something_else();\n}\n\nfn innocent_later_item() {\n    prepare_identity(ebpf, &Scope::Pid(pid.get()), None, LOADER_GATE_BUILD);\n}\n",
     );
-    let body = split_sources::item_inner_at(
-        dir.path(),
-        "src/fx.rs",
-        "fn prepare_qualification_identity",
-    );
+    let body =
+        split_sources::item_inner_at(dir.path(), "src/fx.rs", "fn prepare_qualification_identity");
     assert!(check_abi_wrapper(&body).is_err());
 }
 
@@ -1236,19 +1562,20 @@ fn projection_check_rejects_dispatch_outside_acquire() {
         split_sources::item_inner_at(dir.path(), "src/fx.rs", "CaptureCollection::acquire");
     let fresh_with =
         split_sources::item_inner_at(dir.path(), "src/fx.rs", "CaptureCollection::fresh_with");
-    let terminal_with = split_sources::item_inner_at(
-        dir.path(),
-        "src/fx.rs",
-        "CaptureCollection::terminal_with",
-    );
-    let from_counter = split_sources::item_inner_at(
-        dir.path(),
-        "src/fx.rs",
-        "CaptureCollection::from_counter",
-    );
+    let terminal_with =
+        split_sources::item_inner_at(dir.path(), "src/fx.rs", "CaptureCollection::terminal_with");
+    let from_counter =
+        split_sources::item_inner_at(dir.path(), "src/fx.rs", "CaptureCollection::from_counter");
     assert!(
-        check_projection_bodies(&fresh, &terminal, &acquire, &fresh_with, &terminal_with, &from_counter)
-            .is_err()
+        check_projection_bodies(
+            &fresh,
+            &terminal,
+            &acquire,
+            &fresh_with,
+            &terminal_with,
+            &from_counter
+        )
+        .is_err()
     );
 }
 
@@ -1291,8 +1618,7 @@ fn prearm_session_check_rejects_finalizer_outside_session() {
         "src/fx.rs",
         "struct Engine;\n\nimpl Engine {\n    fn start_session_with(&self) {\n        finish_start_capture_attempt(x);\n        Ok(session)\n    }\n\n    fn innocent_later_item(&self) {\n        finalize_prearm_witness(x);\n    }\n}\n",
     );
-    let body =
-        split_sources::item_inner_at(dir.path(), "src/fx.rs", "Engine::start_session_with");
+    let body = split_sources::item_inner_at(dir.path(), "src/fx.rs", "Engine::start_session_with");
     assert!(check_prearm_session(&body).is_err());
 }
 
@@ -1313,7 +1639,7 @@ fn run_order_check_rejects_call_outside_caller() {
 }
 
 /// Killing fixture: the consumer markers sit in a later item while
-/// the evidence body is empty.
+/// the evidence signature and body are empty.
 #[test]
 fn consumer_check_rejects_markers_outside_evidence() {
     let dir = tempfile::tempdir().expect("fixture tempdir");
@@ -1322,8 +1648,9 @@ fn consumer_check_rejects_markers_outside_evidence() {
         "src/fx.rs",
         "fn evidence_for() {\n}\n\nfn innocent_later_item() {\n    let _ = Map {\n        facts: render::CaptureFacts,\n        table_entries: facts.table_entries(),\n        slots: facts.slots(),\n        active_slots: facts.active_slots(),\n        attach_gap_ms: facts.attach_gap_ms(),\n        loader_discovery: facts.loader_discovery(),\n        discovery: facts.discovery().clone(),\n        losses: facts.discovery_losses(),\n    };\n}\n",
     );
+    let sig = split_sources::item_sig_at(dir.path(), "src/fx.rs", "fn evidence_for");
     let body = split_sources::item_inner_at(dir.path(), "src/fx.rs", "fn evidence_for");
-    assert!(check_consumer_map(&body).is_err());
+    assert!(check_consumer_map(&sig, &body).is_err());
 }
 
 /// Killing fixture: the observed call sits in a later item while
@@ -1354,6 +1681,113 @@ fn retain_check_rejects_unsettled_retirement() {
     assert!(check_retain_window(&items).is_err());
 }
 
+/// Killing fixture: the tick dispatch sits in a later item while
+/// the loop body only ticks.
+#[test]
+fn loop_tick_check_rejects_dispatch_outside_loop() {
+    let dir = tempfile::tempdir().expect("fixture tempdir");
+    write_fixture_file(
+        &dir,
+        "src/fx.rs",
+        "fn capture_profile() {\n    let tick = 1;\n    let mut finish_context = 2;\n    drain_capture_terminal_with(x);\n}\n\nfn innocent_later_item() {\n    capture_tick_with(x);\n}\n",
+    );
+    let body = split_sources::item_inner_at(dir.path(), "src/fx.rs", "fn capture_profile");
+    assert!(
+        check_capture_loop_tick(
+            &body,
+            "profile",
+            "tracer: None,",
+            "drain_events(",
+            "collection.fresh("
+        )
+        .is_err()
+    );
+}
+
+/// Killing fixture: the terminal publication sits in a later item
+/// while the profile body ends early.
+#[test]
+fn profile_extras_check_rejects_publication_outside_profile() {
+    let dir = tempfile::tempdir().expect("fixture tempdir");
+    write_fixture_file(
+        &dir,
+        "src/fx.rs",
+        "fn capture_profile() {\n    let tick = 1;\n    let mut finish_context = 2;\n    drain_capture_terminal_with(x);\n}\n\nfn innocent_later_item() {\n    let reports = snapshot.reports();\n}\n",
+    );
+    let body = split_sources::item_inner_at(dir.path(), "src/fx.rs", "fn capture_profile");
+    assert!(check_profile_terminal_extras(&body).is_err());
+}
+
+/// Killing fixture: the trace seal sits in a later item while the
+/// trace body ends early.
+#[test]
+fn trace_extras_check_rejects_seal_outside_trace() {
+    let dir = tempfile::tempdir().expect("fixture tempdir");
+    write_fixture_file(
+        &dir,
+        "src/fx.rs",
+        "fn capture_trace() {\n    let tick = 1;\n    drain_capture_terminal_with(x);\n}\n\nfn innocent_later_item() {\n    evidence.settle_terminal(true);\n}\n",
+    );
+    let body = split_sources::item_inner_at(dir.path(), "src/fx.rs", "fn capture_trace");
+    assert!(check_trace_terminal_extras(&body).is_err());
+}
+
+/// Killing fixture: the truncation emit sits in a later item while
+/// the emit body is empty.
+#[test]
+fn trace_emit_check_rejects_emit_outside_emit() {
+    let dir = tempfile::tempdir().expect("fixture tempdir");
+    write_fixture_file(
+        &dir,
+        "src/fx.rs",
+        "fn capture_trace() {\n}\n\nfn emit_trace_terminal() {\n}\n\nfn emit_trace_terminal_accounted() {\n    emit_trace_terminal(x);\n}\n\nfn innocent_later_item() {\n    emit_trace_line(x);\n}\n",
+    );
+    let trace_idx = split_sources::item_index_at(dir.path(), "src/fx.rs", "fn capture_trace");
+    let emit = split_sources::item_inner_at(dir.path(), "src/fx.rs", "fn emit_trace_terminal");
+    let emit_idx = split_sources::item_index_at(dir.path(), "src/fx.rs", "fn emit_trace_terminal");
+    let accounted = split_sources::item_inner_at(
+        dir.path(),
+        "src/fx.rs",
+        "fn emit_trace_terminal_accounted",
+    );
+    let accounted_idx = split_sources::item_index_at(
+        dir.path(),
+        "src/fx.rs",
+        "fn emit_trace_terminal_accounted",
+    );
+    assert!(check_trace_emit_order(trace_idx, &emit, emit_idx, &accounted, accounted_idx).is_err());
+}
+
+/// Killing fixture: evidence calls without the owned coordinator
+/// projection fail the callers check.
+#[test]
+fn evidence_callers_check_rejects_unprojected_call() {
+    let dir = tempfile::tempdir().expect("fixture tempdir");
+    write_fixture_file(
+        &dir,
+        "src/fx.rs",
+        "fn capture_profile() {\n    evidence_for(a, capture_tracking_degraded, b);\n    evidence_for(c, capture_tracking_degraded, d);\n}\n\nfn capture_trace() {\n    evidence_for(e, capture_tracking_degraded, f);\n}\n",
+    );
+    let profile = split_sources::item_inner_at(dir.path(), "src/fx.rs", "fn capture_profile");
+    let trace = split_sources::item_inner_at(dir.path(), "src/fx.rs", "fn capture_trace");
+    assert!(check_evidence_callers(&profile, &trace).is_err());
+}
+
+/// Killing fixture: the seal facts sit in a later item while the
+/// seal body only heads.
+#[test]
+fn handoff_check_rejects_facts_outside_seal() {
+    let dir = tempfile::tempdir().expect("fixture tempdir");
+    write_fixture_file(
+        &dir,
+        "src/fx.rs",
+        "fn seal_owned_handoff_profile() {\n    frame.heading();\n}\n\nfn innocent_later_item() {\n    let facts = context.engine.capture_facts();\n}\n",
+    );
+    let body =
+        split_sources::item_inner_at(dir.path(), "src/fx.rs", "fn seal_owned_handoff_profile");
+    assert!(check_handoff_seal(&body).is_err());
+}
+
 /// Killing fixture: a non-canonical tests.rs reference in a chunk
 /// fails the per-chunk canonical check.
 #[test]
@@ -1365,19 +1799,17 @@ fn canonical_check_rejects_reference_per_chunk() {
     assert!(!check_canonical_per_chunk(&chunks));
 }
 
-fn assert_abi_routing_identity_contract(attach: &str, example: &str) -> Result<(), String> {
-    let wrapper = contract_section(
+fn assert_abi_routing_identity_contract(
+    wrapper_body: &str,
+    attach: &str,
+    example: &str,
+) -> Result<(), String> {
+    require_contract_marker(
         attach,
         "#[doc(hidden)]\npub fn prepare_qualification_identity(",
-        "\n}\n\nfn validate_policy_map",
+        "hidden qualification identity wrapper",
     )?;
-    let direct = "ebpf: &mut Ebpf, pid: NonZeroU32) -> Result<()> {\n    prepare_identity(ebpf, &Scope::Pid(pid.get()), None, LOADER_GATE_BUILD)";
-    if wrapper != direct {
-        return Err(
-            "qualification identity wrapper must directly return unowned PID-scoped preparation"
-                .into(),
-        );
-    }
+    check_abi_wrapper(wrapper_body)?;
 
     let row = contract_section(
         example,
@@ -2089,7 +2521,9 @@ struct LiveDiscoveryBodies {
     feature: String,
     freeze: String,
     defers: String,
-    validator: String,
+    read_meta: String,
+    compare_meta: String,
+    policy_maps: String,
     prepare_inner: String,
     production: String,
 }
@@ -2112,7 +2546,9 @@ impl LiveDiscoveryBodies {
             feature: body("const FEATURE_POLICY_MAPS"),
             freeze: body("fn freeze_published_maps"),
             defers: body("fn defers_freeze_until_loaded"),
-            validator: body("fn validate_map_metadata"),
+            read_meta: body("fn read_map_metadata"),
+            compare_meta: body("fn compare_map_metadata"),
+            policy_maps: body("fn validate_policy_maps"),
             prepare_inner: body("Session::prepare_inner_unlinked_with_object"),
             production: split_sources::production("src/attach.rs").to_owned(),
         }
@@ -2135,7 +2571,9 @@ fn assert_live_discovery_host_contract(
         &bodies.feature,
         &bodies.freeze,
         &bodies.defers,
-        &bodies.validator,
+        &bodies.read_meta,
+        &bodies.compare_meta,
+        &bodies.policy_maps,
         &bodies.prepare_inner,
     )?;
     require_contract_marker(
@@ -2324,7 +2762,7 @@ fn assert_live_discovery_host_contract(
         require_contract_marker(attach, marker, contract)?;
     }
     check_scheduling_absence(&bodies.production)?;
-    check_start_inner_arms(&bodies.start_inner)?;
+    check_preparation_arms(&bodies.prepare_inner)?;
     check_dynamic_attachment(&[
         &bodies.start_inner,
         &bodies.dynamic_loader,
@@ -2665,23 +3103,23 @@ fn ordinary_entry_width_specialization_refuses_before_observation() {
     assert!(entry.contains("LinuxLayout::Lp64"));
     assert!(entry.contains("LinuxLayout::Ilp32"));
 
-    let attach = split_sources::read_ordered("src/attach.rs");
-    let scheduling = between(
-        &attach,
-        "fn attach_targets_observed_with_roots(",
-        "fn standard_async_catalog",
+    let ordinary = split_sources::item_inner("src/attach.rs", "fn attach_targets_observed_with");
+    let journal = split_sources::item_inner(
+        "src/attach.rs",
+        "fn attach_targets_observed_with_roots_journal",
     );
-    assert_static_attach_scheduling_contract(&attach).unwrap();
+    let attach_targets_body = split_sources::item_inner("src/attach.rs", "Session::attach_targets");
+    assert_static_attach_scheduling_contract(ordinary, journal).unwrap();
     let return_attach = "attach(slot_return, slot, slot_attach_point(slot))";
     require_before(
-        scheduling,
+        journal,
         "collect::<Result<Vec<_>>>()?",
         return_attach,
         "ABI resolution before helper-mediated return attachment",
     )
     .unwrap();
     let direct_return_attach =
-        scheduling.replacen(return_attach, "attach(return_program, slot, point)", 1);
+        journal.replacen(return_attach, "attach(return_program, slot, point)", 1);
     assert!(
         require_before(
             &direct_return_attach,
@@ -2692,14 +3130,14 @@ fn ordinary_entry_width_specialization_refuses_before_observation() {
         .is_err(),
         "the return attachment must retain the shared slot attach point"
     );
-    let late_resolution = scheduling
+    let late_resolution = journal
         .replacen("collect::<Result<Vec<_>>>()?", "unresolved_targets()", 1)
         .replacen(
             return_attach,
             &format!("{return_attach}; collect::<Result<Vec<_>>>()?"),
             1,
         );
-    assert_ne!(late_resolution, scheduling);
+    assert_ne!(late_resolution, journal);
     assert!(
         require_before(
             &late_resolution,
@@ -2711,28 +3149,17 @@ fn ordinary_entry_width_specialization_refuses_before_observation() {
         .contains("out of order"),
         "the common scheduler must resolve every ABI before its first return attachment"
     );
-    assert!(scheduling.contains("entry_program(&slot.semantics, policy, object_has_unsafe, *abi)"));
-    let production = between(
-        &attach,
-        "pub(crate) fn attach_targets(",
-        "pub fn replace_targets",
-    );
-    assert!(production.contains("attach_path_for(slot.object)"));
-    assert!(production.contains("abi_for(slot.object)"));
+    assert!(journal.contains("entry_program(&slot.semantics, policy, object_has_unsafe, *abi)"));
+    check_production_attach_order(attach_targets_body).unwrap();
     let abi_resolution = "collect::<Result<_>>()?";
     let observed_attachment = "attach_targets_observed_with_roots(";
-    require_before(
-        production,
-        abi_resolution,
-        observed_attachment,
-        "retained ABI resolution before observed attachment",
-    )
-    .unwrap();
-    let late_abi = production.replacen(abi_resolution, "", 1).replacen(
-        observed_attachment,
-        &format!("{observed_attachment}{abi_resolution}"),
-        1,
-    );
+    let late_abi = attach_targets_body
+        .replacen(abi_resolution, "", 1)
+        .replacen(
+            observed_attachment,
+            &format!("{observed_attachment}{abi_resolution}"),
+            1,
+        );
     assert!(
         require_before(
             &late_abi,
@@ -4555,16 +4982,17 @@ fn native_helper_suite_abi_routing_driver_preserves_runtime_ownership_and_failur
 fn abi_routing_example_prepares_unowned_identity_before_either_attach() {
     let attach = split_sources::read_ordered("src/attach.rs");
     let example = read("examples/abi-routing.rs");
-    assert_abi_routing_identity_contract(&attach, &example).unwrap();
+    let wrapper = split_sources::item_inner("src/attach.rs", "fn prepare_qualification_identity");
+    assert_abi_routing_identity_contract(wrapper, &attach, &example).unwrap();
 
-    let swallowed = attach.replacen(
+    let swallowed = wrapper.replacen(
         "    prepare_identity(ebpf, &Scope::Pid(pid.get()), None, LOADER_GATE_BUILD)\n",
         "    let _ = prepare_identity(ebpf, &Scope::Pid(pid.get()), None, LOADER_GATE_BUILD);\n    Ok(())\n",
         1,
     );
-    assert_ne!(attach, swallowed, "swallowed-error mutation must apply");
+    assert_ne!(wrapper, swallowed, "swallowed-error mutation must apply");
     assert!(
-        assert_abi_routing_identity_contract(&swallowed, &example).is_err(),
+        assert_abi_routing_identity_contract(&swallowed, &attach, &example).is_err(),
         "qualification identity wrapper must return preparation failures"
     );
 
@@ -4572,7 +5000,7 @@ fn abi_routing_example_prepares_unowned_identity_before_either_attach() {
     let omitted = example.replacen(preparation, "", 1);
     assert_ne!(example, omitted, "omitted-preparation mutation must apply");
     assert!(
-        assert_abi_routing_identity_contract(&attach, &omitted).is_err(),
+        assert_abi_routing_identity_contract(wrapper, &attach, &omitted).is_err(),
         "ABI-routing must prepare identity maps"
     );
 
@@ -4583,7 +5011,7 @@ fn abi_routing_example_prepares_unowned_identity_before_either_attach() {
     );
     assert_ne!(omitted, late, "late-preparation mutation must apply");
     assert!(
-        assert_abi_routing_identity_contract(&attach, &late).is_err(),
+        assert_abi_routing_identity_contract(wrapper, &attach, &late).is_err(),
         "ABI-routing identity preparation must precede both attachments"
     );
 }
@@ -7264,40 +7692,54 @@ fn diagnostic_helpers_require_global_linkage() {
 
 #[test]
 fn descriptor_cookie_and_consumers_source_guard_rejects_contract_regressions() {
-    let attach = split_sources::read_ordered("src/attach.rs");
+    let ordinary = split_sources::item_inner("src/attach.rs", "fn attach_targets_observed_with");
+    let journal = split_sources::item_inner(
+        "src/attach.rs",
+        "fn attach_targets_observed_with_roots_journal",
+    );
+    let constructor = split_sources::item_inner("src/attach.rs", "fn slot_attach_point");
+    let attach_targets_body = split_sources::item_inner("src/attach.rs", "Session::attach_targets");
     let ebpf = read("crates/ebpf/src/main.rs");
     let owner = read("crates/ebpf/native/task_owner.c");
     let flow = read("crates/ebpf-common/src/object_flow.rs");
 
-    assert_static_descriptor_cookie_contract(&attach, &ebpf, &owner, &flow).unwrap();
-    let scheduling = between(
-        &attach,
-        "fn attach_targets_observed_with_roots(",
-        "fn standard_async_catalog",
-    );
+    assert_static_descriptor_cookie_contract(
+        ordinary,
+        journal,
+        constructor,
+        attach_targets_body,
+        &ebpf,
+        &owner,
+        &flow,
+    )
+    .unwrap();
     let return_attach = "attach(slot_return, slot, slot_attach_point(slot))";
     let entry_attach = "attach(program, slot, slot_attach_point(slot))";
-    let late_return = scheduling
+    let late_return = journal
         .replacen(return_attach, "missing_return()", 1)
         .replacen(entry_attach, &format!("{entry_attach}; {return_attach}"), 1);
     for (mutant, reason) in [
         (late_return, "return-before-entry attachment"),
         (
-            scheduling.replacen("\"p11_return\"", "\"p11_entry\"", 1),
+            journal.replacen("\"p11_return\"", "\"p11_entry\"", 1),
             "selected return root",
         ),
         (
-            scheduling.replacen("!return_attached.contains(&slot.index)", "false", 1),
+            journal.replacen("!return_attached.contains(&slot.index)", "false", 1),
             "return failure entry suppression",
         ),
     ] {
-        assert_ne!(
-            mutant, scheduling,
-            "{reason} mutation changes the scheduler"
-        );
-        let changed = attach.replacen(scheduling, &mutant, 1);
-        let error = assert_static_descriptor_cookie_contract(&changed, &ebpf, &owner, &flow)
-            .expect_err("the actual scheduler mutation must violate its contract");
+        assert_ne!(mutant, journal, "{reason} mutation changes the scheduler");
+        let error = assert_static_descriptor_cookie_contract(
+            ordinary,
+            &mutant,
+            constructor,
+            attach_targets_body,
+            &ebpf,
+            &owner,
+            &flow,
+        )
+        .expect_err("the actual scheduler mutation must violate its contract");
         assert!(error.contains(reason), "{reason}: {error}");
     }
     let remove_start = between(
@@ -7347,8 +7789,16 @@ fn descriptor_cookie_and_consumers_source_guard_rejects_contract_regressions() {
         let changed_owner = owner.replacen(remove_start, &changed_remove, 1);
         assert_ne!(changed_owner, owner, "{reason} must change the real source");
         assert!(
-            assert_static_descriptor_cookie_contract(&attach, &ebpf, &changed_owner, &flow)
-                .is_err(),
+            assert_static_descriptor_cookie_contract(
+                ordinary,
+                journal,
+                constructor,
+                attach_targets_body,
+                &ebpf,
+                &changed_owner,
+                &flow,
+            )
+            .is_err(),
             "native START remover must reject {reason}"
         );
     }
@@ -7379,20 +7829,35 @@ fn descriptor_cookie_and_consumers_source_guard_rejects_contract_regressions() {
                 changed_owner, owner,
                 "{contract} mutation changes real code"
             );
-            let error =
-                assert_static_descriptor_cookie_contract(&attach, &ebpf, &changed_owner, &flow)
-                    .expect_err("bypassed or swapped START forwarding must fail");
+            let error = assert_static_descriptor_cookie_contract(
+                ordinary,
+                journal,
+                constructor,
+                attach_targets_body,
+                &ebpf,
+                &changed_owner,
+                &flow,
+            )
+            .expect_err("bypassed or swapped START forwarding must fail");
             assert!(error.contains(contract), "{contract}: {error}");
         }
     }
-    let dropped_return_descriptor = attach.replacen(
+    let dropped_return_descriptor = constructor.replacen(
         "cookie: Some(attach_cookie(slot.index, slot.descriptor_index)),",
         "cookie: Some(attach_cookie(slot.index, 0)),",
         1,
     );
     assert!(
-        assert_static_descriptor_cookie_contract(&dropped_return_descriptor, &ebpf, &owner, &flow)
-            .is_err(),
+        assert_static_descriptor_cookie_contract(
+            ordinary,
+            journal,
+            &dropped_return_descriptor,
+            attach_targets_body,
+            &ebpf,
+            &owner,
+            &flow,
+        )
+        .is_err(),
         "the return attach site must carry the descriptor word"
     );
 
@@ -7406,7 +7871,16 @@ fn descriptor_cookie_and_consumers_source_guard_rejects_contract_regressions() {
         "RV_COUNTS overwrite mutation must change the source"
     );
     assert!(
-        assert_static_descriptor_cookie_contract(&attach, &overwrite, &owner, &flow).is_err(),
+        assert_static_descriptor_cookie_contract(
+            ordinary,
+            journal,
+            constructor,
+            attach_targets_body,
+            &overwrite,
+            &owner,
+            &flow,
+        )
+        .is_err(),
         "an RV_COUNTS create that may overwrite a concurrent row must be rejected"
     );
     let high_word_stats = ebpf.replacen(
@@ -7415,15 +7889,32 @@ fn descriptor_cookie_and_consumers_source_guard_rejects_contract_regressions() {
         1,
     );
     assert!(
-        assert_static_descriptor_cookie_contract(&attach, &high_word_stats, &owner, &flow).is_err(),
+        assert_static_descriptor_cookie_contract(
+            ordinary,
+            journal,
+            constructor,
+            attach_targets_body,
+            &high_word_stats,
+            &owner,
+            &flow,
+        )
+        .is_err(),
         "a slot consumer must not use the descriptor word"
     );
 
     let no_count_only_fallback =
         ebpf.replacen(".unwrap_or(SlotSemantics::COUNT_ONLY)", ".unwrap()", 1);
     assert!(
-        assert_static_descriptor_cookie_contract(&attach, &no_count_only_fallback, &owner, &flow)
-            .is_err(),
+        assert_static_descriptor_cookie_contract(
+            ordinary,
+            journal,
+            constructor,
+            attach_targets_body,
+            &no_count_only_fallback,
+            &owner,
+            &flow,
+        )
+        .is_err(),
         "a missing descriptor must remain count-only"
     );
 
@@ -7464,14 +7955,20 @@ fn descriptor_cookie_and_consumers_source_guard_rejects_contract_regressions() {
     assert_eq!(
         [
             assert_static_descriptor_cookie_contract(
-                &attach,
+                ordinary,
+                journal,
+                constructor,
+                attach_targets_body,
                 &template_second_high_word_slot,
                 &owner,
                 &flow,
             )
             .is_err(),
             assert_static_descriptor_cookie_contract(
-                &attach,
+                ordinary,
+                journal,
+                constructor,
+                attach_targets_body,
                 &bypassed_primary_semantics,
                 &owner,
                 &flow,
@@ -7524,17 +8021,11 @@ fn live_discovery_host_contract_is_opaque_fixed_purpose_and_owned_child_only() {
     let pause = split_sources::read("src/discovery/pause.rs").to_owned();
     let run = split_sources::read("src/run.rs").to_owned();
     let bodies = LiveDiscoveryBodies::real();
-    let timed = split_sources::item_inner("src/discovery/pause.rs", "PauseCoordinator::timed_dequeue");
+    let timed =
+        split_sources::item_inner("src/discovery/pause.rs", "PauseCoordinator::timed_dequeue");
 
     assert_live_discovery_host_contract(
-        &bodies,
-        &attach,
-        &scope,
-        &events,
-        &hooks,
-        &engine,
-        &main,
-        &run,
+        &bodies, &attach, &scope, &events, &hooks, &engine, &main, &run,
     )
     .unwrap();
     assert_owned_run_pause_internal_contract(
@@ -7582,11 +8073,10 @@ fn live_discovery_host_contract_is_opaque_fixed_purpose_and_owned_child_only() {
         "TAIL_CALLS worker readback must be required",
     );
     let mut unpinned_selected_scope = bodies.clone();
-    unpinned_selected_scope.start_inner = bodies.start_inner.replacen(
-        "NonZeroU32::new(pin.pid())",
-        "NonZeroU32::new(0)",
-        1,
-    );
+    unpinned_selected_scope.prepare_inner =
+        bodies
+            .prepare_inner
+            .replacen("NonZeroU32::new(pin.pid())", "NonZeroU32::new(0)", 1);
     assert_rejects_bodies_mutation(
         &unpinned_selected_scope,
         "selected scope must come from the owned-process pin",
@@ -7789,13 +8279,13 @@ fn live_discovery_host_contract_is_opaque_fixed_purpose_and_owned_child_only() {
         "policy-map metadata must be validated before publication"
     );
     let mut build_wide_gate = bodies.clone();
-    build_wide_gate.start_inner = bodies.start_inner.replacen(
+    build_wide_gate.prepare_inner = bodies.prepare_inner.replacen(
         "identity_gate_required(counter.is_some())",
         "LOADER_GATE_BUILD",
         1,
     );
     assert_ne!(
-        bodies.start_inner, build_wide_gate.start_inner,
+        bodies.prepare_inner, build_wide_gate.prepare_inner,
         "build-wide gate mutation must apply"
     );
     assert_rejects_bodies_mutation(
@@ -7854,7 +8344,6 @@ fn live_discovery_host_contract_is_opaque_fixed_purpose_and_owned_child_only() {
 fn live_discovery_bpf_classification_is_exact_and_output_only() {
     let source = read("crates/ebpf/src/main.rs");
     let owner = read("crates/ebpf/native/task_owner.c");
-    let engine = split_sources::read("src/discovery/engine.rs").to_owned();
     assert_discovery_owner_seam(&source, &owner).unwrap();
     let classifier = between(
         &source,
@@ -7881,15 +8370,9 @@ fn live_discovery_bpf_classification_is_exact_and_output_only() {
     assert_eq!(export_key.matches("bpf_get_attach_cookie").count(), 1);
     assert!(export_key.contains("export_symbol_id(attach_cookie)?"));
     assert!(export_key.contains("attach_cookie,"));
-    let export_planning = between(
-        &engine,
-        "let cookie = if let Some(binding) = selection_binding",
-        "collected.dynamic.push(DynamicExportWork",
-    );
-    assert!(export_planning.contains("export_attach_cookie(object.0, context_case_id, hook_id)"));
-    assert!(export_planning.contains("collected.required_seed_complete = false"));
-    assert!(export_planning.contains("self.mark_partial("));
-    assert!(!export_planning.contains("unwrap_or(u64::from(hook_id))"));
+    let export_planning =
+        split_sources::item_inner("src/discovery/engine.rs", "Engine::push_export_site_work");
+    check_export_planning(export_planning).unwrap();
 
     let function_return = between(
         &source,
@@ -8883,41 +9366,15 @@ fn prearm_witness_native_harness_covers_every_path() {
 fn prearm_witness_engine_wiring_source_order() {
     // Spec P2-6 source-order contract (precedent: run.rs source-scan test).
     // All reorder failure modes are fail-closed; this pins the order.
-    let engine = split_sources::read_ordered("src/discovery/engine.rs");
-    let run = split_sources::read_ordered("src/run.rs");
-    let plan = between(&engine, "fn discover_plan(", "fn resolve_prearm_pieces(");
-    require_before(
-        plan,
-        "prearm_witness::start(",
-        "set_scope_start_ns(",
-        "discover_plan",
-    )
-    .unwrap();
-    let session = between(&engine, "fn start_session_with(", "mod session_fixture");
-    require_before(
-        session,
-        "finish_start_capture_attempt(",
-        "finalize_prearm_witness(",
-        "start_session_with",
-    )
-    .unwrap();
-    let finalize = session
-        .find("finalize_prearm_witness(")
-        .expect("start_session_with finalizes the witness");
-    let ret = session
-        .rfind("Ok(session)")
-        .expect("start_session_with returns the session");
-    assert!(
-        finalize < ret,
-        "finalize must precede the return in start_session_with"
-    );
-    require_before(
-        run.as_str(),
-        "start_session(",
-        "capture_ready_line(",
-        "run.rs",
-    )
-    .unwrap();
+    let plan = split_sources::item_inner("src/discovery/engine.rs", "fn discover_plan");
+    let session =
+        split_sources::item_inner("src/discovery/engine.rs", "Engine::start_session_with");
+    let caller = split_sources::item_inner("src/run.rs", "fn capture_with_host");
+    let caller_idx = split_sources::item_index("src/run.rs", "fn capture_with_host");
+    let def_idx = split_sources::item_index("src/run.rs", "fn capture_ready_line");
+    check_prearm_plan(plan).unwrap();
+    check_prearm_session(session).unwrap();
+    check_run_order(caller, caller_idx, def_idx).unwrap();
     // Inverted mutants must fail: each swapped order is out of order.
     assert!(
         require_before(
@@ -8940,15 +9397,11 @@ fn prearm_witness_engine_wiring_source_order() {
         "swapped start_session_with order must fail"
     );
     assert!(
-        require_before(
-            run.as_str(),
-            "capture_ready_line(",
-            "start_session(",
-            "mutant",
-        )
-        .is_err(),
+        check_run_order(caller, def_idx, caller_idx).is_err(),
         "swapped run.rs order must fail"
     );
+    let finalize = session.find("finalize_prearm_witness(").unwrap();
+    let ret = session.rfind("Ok(session)").unwrap();
     assert!(!(ret < finalize), "swapped finalize/return order must fail");
 }
 
@@ -32088,156 +32541,24 @@ fn hosted_pipeline_runs_one_full_matrix_per_commit() {
 /// Bind the behavioral capture helpers to production mode-specific callbacks.
 /// Completed-root retirement is covered by terminal behavioral tests; capture
 /// facts and terminal publication retain their separate provenance checks.
-fn assert_profile_collection_wiring(run: &str, projection: &str) -> Result<(), String> {
-    let profile = contract_section(run, "fn capture_profile(", "fn write_json_report(")?;
-    require_contract_marker(
-        profile,
-        "let mut collection = metrics::CaptureCollection::new(counter_inputs);",
-        "profile collection owner",
-    )?;
-    let tick = contract_section(profile, "let tick = ", "let mut finish_context =")?;
-    require_before(
-        tick,
-        "profile_tick_snapshot(tick_frame, snapshot_cache, || {",
-        "collection.fresh(",
-        "profile live collection under cache gate",
-    )?;
-    require_contract_marker(
-        tick,
-        "context.1, context.0.plan(), context.0.pinned(), profile,",
-        "profile live collection uses actual Session and retained plan",
-    )?;
-    let terminal = profile
-        .split_once("fn run_terminal(")
-        .ok_or("missing profile terminal callback")?
-        .1;
-    require_contract_marker(
-        terminal,
-        "context\n            .6\n            .terminal(context.1, context.0.plan(), context.0.pinned(), profile)",
-        "profile terminal collection owner",
-    )?;
-
-    let live = contract_section(
-        projection,
-        "pub(crate) fn fresh(",
-        "pub(crate) fn terminal(",
-    )?;
-    require_contract_marker(
-        live,
-        "self.acquire(session, plan, pins, profile, false)",
-        "live collection dispatch",
-    )?;
-    let terminal = contract_section(projection, "pub(crate) fn terminal(", "    fn acquire(")?;
-    require_contract_marker(
-        terminal,
-        "self.acquire(session, plan, pins, profile, true)",
-        "terminal collection dispatch",
-    )?;
-    let acquire = contract_section(projection, "    fn acquire(", "    fn fresh_with<B>(")?;
-    require_contract_marker(
-        acquire,
-        "let binding = session.counter_reader_binding();",
-        "actual Session reader binding",
-    )?;
-    require_before(
-        acquire,
-        "if terminal {",
-        "self.terminal_with(",
-        "terminal dispatch",
-    )?;
-    require_contract_marker(acquire, "self.fresh_with(", "live collection dispatch")?;
-    if acquire
-        .matches(
-            "binding,\n                super::counter_reader::read_bound,\n                legacy,",
-        )
-        .count()
-        != 2
-    {
-        return Err("live and terminal must pass the actual binding and shared reader".into());
-    }
-    let legacy = contract_section(
-        acquire,
-        "let legacy = ||",
-        "        };\n        if terminal {",
-    )?;
-    let (terminal, live) = legacy
-        .split_once("} else {")
-        .ok_or("missing legacy live reads")?;
-    require_before(
-        terminal,
-        "super::read_with_gaps(session, plan).map_err(LegacyReadFailure::slots)?",
-        "super::kernel_evidence_with_gaps(session).map_err(LegacyReadFailure::kernel)?",
-        "legacy terminal read order",
-    )?;
-    require_before(
-        live,
-        "super::kernel_evidence_with_gaps(session).map_err(LegacyReadFailure::kernel)?",
-        "super::read_with_gaps(session, plan).map_err(LegacyReadFailure::slots)?",
-        "legacy live read order",
-    )?;
-    let fresh = contract_section(
-        projection,
-        "    fn fresh_with<B>(",
-        "    fn terminal_with<B>(",
-    )?;
-    let ordinary = contract_section(
+#[allow(clippy::too_many_arguments)]
+fn assert_profile_collection_wiring(
+    profile: &str,
+    fresh: &str,
+    terminal: &str,
+    acquire: &str,
+    fresh_with: &str,
+    terminal_with: &str,
+    from_counter: &str,
+) -> Result<(), String> {
+    check_profile_run(profile)?;
+    check_projection_bodies(
         fresh,
-        "            Ok(None) => {",
-        "            binding => {",
-    )?;
-    for marker in [
-        "if self.counter.is_some()",
-        "legacy()?",
-        "if !profile {\n                    kernel.ring_loss = 0;",
-    ] {
-        require_contract_marker(
-            ordinary,
-            marker,
-            "ordinary collection preserves legacy mode",
-        )?;
-    }
-    if fresh.matches("legacy()?").count() != 1 {
-        return Err("only an absent actual binding may invoke the legacy reader".into());
-    }
-    for marker in [
-        "Ok(Some(binding)) => acquire(binding, plan, pins, limits, reserve)",
-        "Err(ReadStage::BankQuarantined)",
-        "Err(_) => Err(ReadStage::BankRouting)",
-    ] {
-        require_contract_marker(fresh, marker, "present counter binding stays closed")?;
-    }
-    let terminal = contract_section(
-        projection,
-        "    fn terminal_with<B>(",
-        "/// One collector per capture.",
-    )?;
-    require_contract_marker(
         terminal,
-        "self.fresh_with(",
-        "terminal acquires a fresh observation",
-    )?;
-    if terminal.contains('?') {
-        return Err(
-            "terminal must return the fresh observation directly instead of propagating it".into(),
-        );
-    }
-    if terminal.contains("require_terminal") {
-        return Err("terminal must publish stale, not reject it via require_terminal".into());
-    }
-    let from_counter = contract_section(
-        projection,
-        "    fn from_counter(snapshot: CounterSnapshot)",
-        "    pub(crate) fn reports(",
-    )?;
-    require_contract_marker(
+        acquire,
+        fresh_with,
+        terminal_with,
         from_counter,
-        "!snapshot.has_data()",
-        "terminal fails only without an acquired snapshot",
-    )?;
-    require_contract_marker(
-        from_counter,
-        "counter collection unavailable",
-        "unavailable terminal without data",
     )
 }
 
@@ -32246,9 +32567,42 @@ fn both_capture_loops_wire_behavioral_helpers_and_terminal_publication() {
     // Ordering inside the helpers is exercised by capture_loop_tests, including
     // compiled mutation controls. This guard binds their real production callers
     // and the mode-specific publication callbacks that those tests do not invoke.
-    let run = split_sources::read_ordered("src/run.rs");
-    let projection = read("src/metrics/counter_projection.rs");
-    assert_profile_collection_wiring(&run, &projection).unwrap();
+    let profile = split_sources::item_inner("src/run.rs", "fn capture_profile");
+    let trace = split_sources::item_inner("src/run.rs", "fn capture_trace");
+    let fresh = split_sources::item_inner(
+        "src/metrics/counter_projection.rs",
+        "CaptureCollection::fresh",
+    );
+    let terminal = split_sources::item_inner(
+        "src/metrics/counter_projection.rs",
+        "CaptureCollection::terminal",
+    );
+    let acquire = split_sources::item_inner(
+        "src/metrics/counter_projection.rs",
+        "CaptureCollection::acquire",
+    );
+    let fresh_with = split_sources::item_inner(
+        "src/metrics/counter_projection.rs",
+        "CaptureCollection::fresh_with",
+    );
+    let terminal_with = split_sources::item_inner(
+        "src/metrics/counter_projection.rs",
+        "CaptureCollection::terminal_with",
+    );
+    let from_counter = split_sources::item_inner(
+        "src/metrics/counter_projection.rs",
+        "CaptureSnapshot::from_counter",
+    );
+    assert_profile_collection_wiring(
+        profile,
+        fresh,
+        terminal,
+        acquire,
+        fresh_with,
+        terminal_with,
+        from_counter,
+    )
+    .unwrap();
     for (original, replacement, role) in [
         (
             "collection.fresh(",
@@ -32261,43 +32615,70 @@ fn both_capture_loops_wire_behavioral_helpers_and_terminal_publication() {
             "profile terminal collection owner",
         ),
     ] {
-        let mutant = run.replacen(original, replacement, 1);
-        assert_ne!(mutant, run, "{role} mutation changes production source");
-        let error = assert_profile_collection_wiring(&mutant, &projection).unwrap_err();
+        let mutant = profile.replacen(original, replacement, 1);
+        assert_ne!(mutant, profile, "{role} mutation changes production source");
+        let error = assert_profile_collection_wiring(
+            &mutant,
+            fresh,
+            terminal,
+            acquire,
+            fresh_with,
+            terminal_with,
+            from_counter,
+        )
+        .unwrap_err();
         assert!(error.contains(role), "{role}: {error}");
     }
-    for (original, replacement, reason) in [
+    for (original, replacement, reason, fresh_with_mutant) in [
         (
             "            Ok(None) => {",
             "            Ok(_) => {",
             "Ok(None)",
+            true,
         ),
         (
             "            plan, pins, profile, binding, acquire, legacy, generation, kernel,\n        )",
             "            plan, pins, profile, binding, acquire, legacy, generation, kernel,\n        )?",
             "terminal must return the fresh observation directly",
+            false,
         ),
         (
             "kernel.ring_loss = 0;",
             "kernel.ring_loss = 1;",
             "ordinary collection preserves legacy mode",
+            true,
         ),
         (
             "Err(_) => Err(ReadStage::BankRouting)",
             "Err(_) => legacy()",
             "present counter binding stays closed",
+            true,
         ),
     ] {
-        let mutant = projection.replacen(original, replacement, 1);
-        assert_ne!(
-            mutant, projection,
-            "{reason} mutation changes production source"
-        );
-        let error = assert_profile_collection_wiring(&run, &mutant).unwrap_err();
+        let field = if fresh_with_mutant {
+            fresh_with
+        } else {
+            terminal_with
+        };
+        let mutant = field.replacen(original, replacement, 1);
+        assert_ne!(mutant, field, "{reason} mutation changes production source");
+        let (fresh_with_arg, terminal_with_arg) = if fresh_with_mutant {
+            (mutant.as_str(), terminal_with)
+        } else {
+            (fresh_with, mutant.as_str())
+        };
+        let error = assert_profile_collection_wiring(
+            profile,
+            fresh,
+            terminal,
+            acquire,
+            fresh_with_arg,
+            terminal_with_arg,
+            from_counter,
+        )
+        .unwrap_err();
         assert!(error.contains(reason), "{reason}: {error}");
     }
-    let profile = between(&run, "fn capture_profile(", "fn write_json_report(");
-    let trace = between(&run, "fn capture_trace(", "\n/// Prints (and, if given,");
     for (name, source, consumer, drain, snapshot) in [
         (
             "profile",
@@ -32314,163 +32695,18 @@ fn both_capture_loops_wire_behavioral_helpers_and_terminal_publication() {
             "report_trace_loss(",
         ),
     ] {
-        let tick = between(source, "let tick = ", "let mut finish_context =");
-        for marker in [
-            "capture_tick_with(",
-            "drain_discovery_tick(",
-            "Ok((plan_changed, paused, context.0.plan()))",
-            "capture_end(",
-            consumer,
-            drain,
-            snapshot,
-            ".check_unchanged()",
-        ] {
-            assert!(
-                tick.contains(marker),
-                "{name} live callback missing {marker}"
-            );
-        }
-        assert_eq!(tick.matches("capture_tick_with(").count(), 1);
-        require_before(
-            tick,
-            drain,
-            snapshot,
-            &format!("{name} live drain before snapshot"),
-        )
-        .unwrap();
-        require_before(
-            tick,
-            snapshot,
-            ".check_unchanged()",
-            &format!("{name} live snapshot before retained check"),
-        )
-        .unwrap();
-        let terminal = source.split_once("drain_capture_terminal_with(").unwrap().1;
-        assert!(
-            terminal.contains(drain),
-            "{name} terminal event consumer missing"
-        );
-        assert!(terminal.contains("context.0.capture_facts()"));
-        assert!(terminal.contains("context.0.settle_terminal_drain();"));
+        check_capture_loop_tick(source, name, consumer, drain, snapshot).unwrap();
     }
-    // Metrics must not consume EVENTS; both live and terminal profile paths gate it.
-    // The live and terminal call shapes are identical since the readiness
-    // drain, so each region is checked separately: one gated consumer in
-    // the live tick, one in the terminal drain.
-    let (profile_tick, profile_after_loop) = profile
-        .split_once("let mut finish_context =")
-        .expect("profile live/terminal boundary");
-    for (region, source) in [("live", profile_tick), ("terminal", profile_after_loop)] {
-        assert_eq!(
-            source
-                .matches(
-                    "if profile {\n                        *consumers.malformed_records += drain_events(",
-                )
-                .count(),
-            1,
-            "profile {region} gated EVENTS consumer"
-        );
-    }
-    assert!(profile.contains("if profile {\n                        (\n                            drain_original_root_events("));
-    let profile_terminal = profile
-        .split_once("drain_capture_terminal_with(")
-        .unwrap()
-        .1;
-    for (first, second) in [
-        (
-            ".terminal(context.1, context.0.plan(), context.0.pinned(), profile)",
-            "let reports = snapshot.reports();",
-        ),
-        (
-            "let reports = snapshot.reports();",
-            "let kernel_evidence = snapshot.kernel_evidence();",
-        ),
-        (
-            "let kernel_evidence = snapshot.kernel_evidence();",
-            "context.0.pinned().check_unchanged()",
-        ),
-        (
-            "context.0.pinned().check_unchanged()",
-            "context.0.settle_terminal_drain();",
-        ),
-        (
-            "context.0.settle_terminal_drain();",
-            "let mut ev = evidence_for(",
-        ),
-        // SG-T7B: the stop-gate outcome is applied, then the terminal
-        // verdict sealed from it, before anything is rendered.
-        (
-            "let mut ev = evidence_for(",
-            "ev.apply_stop_quiescence(consumers.stop_quiescence);",
-        ),
-        (
-            "ev.apply_stop_quiescence(consumers.stop_quiescence);",
-            "ev.settle_terminal(profile);",
-        ),
-        (
-            "ev.settle_terminal(profile);",
-            "let mut frame = render::live_snapshot_scoped(",
-        ),
-        (
-            "let mut frame = render::live_snapshot_scoped(",
-            "write_stdout(",
-        ),
-    ] {
-        require_before(
-            profile_terminal,
-            first,
-            second,
-            "profile terminal publication",
-        )
-        .unwrap();
-    }
-    let trace_terminal = trace.split_once("drain_capture_terminal_with(").unwrap().1;
-    let checks: Vec<_> = trace_terminal
-        .match_indices("context.0.pinned().check_unchanged()")
-        .map(|(i, _)| i)
-        .collect();
-    assert_eq!(
-        checks.len(),
-        2,
-        "trace retains both terminal provider checks"
-    );
-    let loss = trace_terminal.find("report_trace_loss(").unwrap();
-    // The terminal reads seal through `seal_terminal_or_last_good` (a failed
-    // read publishes unknown counts with a named gap), so the pins name the
-    // read calls themselves rather than a `?`-propagating binding.
-    let reports = trace_terminal
-        .find("metrics::read(context.1, context.0.plan())")
-        .unwrap();
-    let settle = trace_terminal
-        .find("context.0.settle_terminal_drain();")
-        .unwrap();
-    let late_kernel = trace_terminal
-        .find("metrics::kernel_evidence(context.1)")
-        .unwrap();
-    assert!(trace_terminal.find("drain_trace_events(").unwrap() < checks[0]);
-    assert!(checks[0] < loss && loss < reports && reports < checks[1]);
-    assert!(checks[1] < settle && settle < late_kernel);
-    require_before(
-        trace_terminal,
-        "evidence.apply_stop_quiescence(consumers.stop_quiescence);",
-        "evidence.settle_terminal(true);",
-        "trace terminal seal from the stop-gate outcome",
-    )
-    .unwrap();
-    require_before(
-        trace_terminal,
-        "evidence.settle_terminal(true);",
-        "emit_trace_line(",
-        "trace truncation output honesty",
-    )
-    .unwrap();
-    require_before(
-        trace_terminal,
-        "evidence.settle_terminal(true);",
-        "emit_trace_terminal(",
-        "trace terminal output honesty",
-    )
-    .unwrap();
+    check_profile_terminal_extras(profile).unwrap();
+    check_trace_terminal_extras(trace).unwrap();
+    let trace_idx = split_sources::item_index("src/run.rs", "fn capture_trace");
+    let emit = split_sources::item_inner("src/run.rs", "fn emit_trace_terminal");
+    let emit_idx = split_sources::item_index("src/run.rs", "fn emit_trace_terminal");
+    let accounted =
+        split_sources::item_inner("src/run.rs", "fn emit_trace_terminal_accounted");
+    let accounted_idx =
+        split_sources::item_index("src/run.rs", "fn emit_trace_terminal_accounted");
+    check_trace_emit_order(trace_idx, emit, emit_idx, accounted, accounted_idx).unwrap();
 }
 
 /// CI viability (8.1 review, Important 1): after Task 8 Step 2 the extended
@@ -33281,12 +33517,8 @@ print(json.dumps(sorted(checker.DISCOVERY_RETRY_CLASSES)))
 /// capture facts; coordinator fields use only its own finite aggregate.
 #[test]
 fn the_capture_loop_consumer_map_is_frozen() {
-    let run = split_sources::read_ordered("src/run.rs");
-    let evidence = between(
-        &run,
-        "fn evidence_for(",
-        "\n/// `SystemTime` \u{2192} an RFC3339",
-    );
+    let sig = split_sources::item_sig("src/run.rs", "fn evidence_for");
+    let evidence = split_sources::item_inner("src/run.rs", "fn evidence_for");
 
     // Final evidence and discovery: sanitized capture facts, never the live
     // plan's own counts. `active_slots` is the deliberate exception to
@@ -33295,108 +33527,11 @@ fn the_capture_loop_consumer_map_is_frozen() {
     // `Engine::capture_facts` — is `capture_facts()` itself; `evidence_for`
     // below must still only ever consume the already-read
     // `facts.active_slots()` value, exactly like every other field here.
-    for marker in [
-        "facts: render::CaptureFacts,",
-        "table_entries: facts.table_entries()",
-        "slots: facts.slots()",
-        "active_slots: facts.active_slots()",
-        "attach_gap_ms: facts.attach_gap_ms()",
-        "loader_discovery: facts.loader_discovery()",
-        "discovery: facts.discovery().clone()",
-        "facts.discovery_losses()",
-    ] {
-        assert!(evidence.contains(marker), "consumer map lost {marker:?}");
-    }
-    // `plan.is_active`/`active_slot_count` are forbidden here for the
-    // same reason as the other two live-plan reads: none of them may be
-    // re-derived a second time from the active topology inside this
-    // render-lane function, current-state or not.
-    for forbidden in [
-        "plan.entries_seen",
-        "plan.slots.len()",
-        "plan.is_active",
-        "active_slot_count",
-    ] {
-        assert!(
-            !evidence.contains(forbidden),
-            "published history was taken from active topology: {forbidden}"
-        );
-    }
-
-    // Metrics and function attribution: the capture aggregate owners the
-    // `SlotReport` rows already carry.
-    assert!(
-        evidence.contains(".filter(|report| report.module_unresolved)"),
-        "ownership must come from the aggregate owner rows"
-    );
-
-    // Coordinator fields: only its own finite aggregate, never its identity.
-    for marker in [
-        "pause: crate::discovery::pause::PauseCounters,",
-        "pause_attempts: pause.attempts",
-        "pause_confirmed: pause.confirmed",
-        "pause_partial: pause.partial",
-        "pause_unavailable: pause.unavailable",
-        "pause_engine_incomplete_retirements,",
-        "pause_refused: pause_refusal.map(PauseRefusal::name),",
-    ] {
-        assert!(evidence.contains(marker), "consumer map lost {marker:?}");
-    }
-    for forbidden in ["child.pid()", "coordinator.generation()", "child.pin()"] {
-        assert!(
-            !evidence.contains(forbidden),
-            "a loader/pause identity reached a render type: {forbidden}"
-        );
-    }
-
-    // Each real caller must supply the owned coordinator projection; the
-    // projection's argument type alone would also accept fabricated defaults.
-    for (mode, body, expected_calls) in [
-        (
-            "profile",
-            between(&run, "fn capture_profile(", "fn write_json_report("),
-            2,
-        ),
-        (
-            "trace",
-            between(&run, "fn capture_trace(", "\n/// Prints (and, if given,"),
-            1,
-        ),
-    ] {
-        let calls: Vec<_> = body.split("evidence_for(").skip(1).collect();
-        assert_eq!(calls.len(), expected_calls, "{mode} evidence callers");
-        for call in calls {
-            let args = call
-                .split_once("capture_tracking_degraded,")
-                .expect("bounded evidence arguments")
-                .0;
-            assert!(
-                args.contains(
-                    ".map_or_else(Default::default, |owned| owned.coordinator.counters())"
-                ),
-                "{mode} coordinator counter source"
-            );
-            assert!(
-                args.contains("owned.coordinator.engine_incomplete_retirements()"),
-                "{mode} coordinator retirement source"
-            );
-            assert!(
-                args.contains("owned.coordinator.refusal()"),
-                "{mode} coordinator refusal source"
-            );
-            // Live frames read the owned disposition directly; the sealed
-            // terminal evidence withholds it while settlement is unknown.
-            let compact: String = args.split_whitespace().collect();
-            assert!(
-                compact.contains(".as_deref().map(|owned|owned.still_running)")
-                    || compact.contains(
-                        ".as_deref().and_then(|owned|{ifowned.settlement_unknown{None}else{Some(owned.still_running)}})"
-                    ),
-                "{mode} owned disposition source"
-            );
-        }
-    }
-
+    check_consumer_map(sig, evidence).unwrap();
+    let profile = split_sources::item_inner("src/run.rs", "fn capture_profile");
+    let trace = split_sources::item_inner("src/run.rs", "fn capture_trace");
+    check_evidence_callers(profile, trace).unwrap();
+    let run = split_sources::read_ordered("src/run.rs");
     // Module labels: capture-lifetime facts only. The old active-topology
     // label is gone, and every heading goes through the one policy.
     assert!(
@@ -33412,12 +33547,8 @@ fn the_capture_loop_consumer_map_is_frozen() {
         3,
         "every live and terminal heading must come from capture facts"
     );
-    let handoff_seal = between(&run, "fn seal_owned_handoff_profile(", "\nfn ");
-    assert!(
-        handoff_seal.contains("let facts = context.engine.capture_facts();")
-            && handoff_seal.matches(".heading()").count() == 1,
-        "the handoff seal's one heading comes from capture facts"
-    );
+    let handoff_seal = split_sources::item_inner("src/run.rs", "fn seal_owned_handoff_profile");
+    check_handoff_seal(handoff_seal).unwrap();
 
     // Semantic attachment decisions still read the active topology.
     for marker in [
@@ -34445,24 +34576,8 @@ fn every_view_retirement_settles_its_leader_exit_assessment_first() {
     // published capture gap that never happened. This reads every retirement
     // site rather than the two that were wrong, because the next one added is
     // the one that will forget.
-    let production = split_sources::production_ordered("src/discovery/engine.rs");
-    let sites: Vec<usize> = ["self.views.retain(", "discovered.views.retain("]
-        .iter()
-        .flat_map(|form| production.match_indices(form).map(|(at, _)| at))
-        .collect();
-    assert!(
-        sites.len() >= 4,
-        "expected every process-view retirement to be found; got {}",
-        sites.len()
-    );
-    for at in sites {
-        let window = &production[at.saturating_sub(400)..at];
-        assert!(
-            window.contains("settle_leader_exits_at_removal"),
-            "a process-view retirement at byte {at} drops the view without first \
-             settling its pending leader-exit assessment"
-        );
-    }
+    let items = split_sources::production_items_in("src/discovery/engine.rs");
+    check_retain_window(&items).unwrap();
 }
 
 /// The uretprobe hazard must never be decided by a version comparison.
@@ -37319,16 +37434,9 @@ fn prearm_wiring_order_survives_adversarial_split() {
         "fn discover_plan() {\n    prearm_witness::start();\n    set_scope_start_ns();\n}\n",
         "fn resolve_prearm_pieces() {}\n",
     );
+    let plan = split_sources::item_inner_at(dir.path(), "src/fx.rs", "fn discover_plan");
+    check_prearm_plan(&plan).unwrap();
     let chunks = split_sources::read_chunks_at(dir.path(), "src/fx.rs").expect("fixture validates");
-    let ordered = split_sources::join_chunk_texts(&chunks);
-    let plan = between(&ordered, "fn discover_plan(", "fn resolve_prearm_pieces(");
-    require_before(
-        plan,
-        "prearm_witness::start(",
-        "set_scope_start_ns(",
-        "fixture",
-    )
-    .unwrap();
     let legacy = legacy_path_join(&chunks);
     let after = legacy
         .split_once("fn discover_plan(")
@@ -37348,14 +37456,13 @@ fn attach_scheduling_order_survives_adversarial_split() {
         "fn attach_targets_observed_with_roots() {\n    collect::<Result<Vec<_>>>()?;\n}\n",
         "fn standard_async_catalog() {}\n",
     );
-    let chunks = split_sources::read_chunks_at(dir.path(), "src/fx.rs").expect("fixture validates");
-    let ordered = split_sources::join_chunk_texts(&chunks);
-    let scheduling = between(
-        &ordered,
-        "fn attach_targets_observed_with_roots(",
-        "fn standard_async_catalog",
+    let scheduling = split_sources::item_inner_at(
+        dir.path(),
+        "src/fx.rs",
+        "fn attach_targets_observed_with_roots",
     );
     assert!(scheduling.contains("collect::<Result<Vec<_>>>()?"));
+    let chunks = split_sources::read_chunks_at(dir.path(), "src/fx.rs").expect("fixture validates");
     let legacy = legacy_path_join(&chunks);
     let after = legacy
         .split_once("fn attach_targets_observed_with_roots(")
@@ -37375,15 +37482,9 @@ fn abi_routing_section_survives_adversarial_split() {
         "fn prepare_session_with() {\n    let marker = 1;\n}\n",
         "fn publish_tail_calls_with() {}\n",
     );
-    let chunks = split_sources::read_chunks_at(dir.path(), "src/fx.rs").expect("fixture validates");
-    let ordered = split_sources::join_chunk_texts(&chunks);
-    let section = contract_section(
-        &ordered,
-        "fn prepare_session_with(",
-        "fn publish_tail_calls_with",
-    )
-    .unwrap();
+    let section = split_sources::item_inner_at(dir.path(), "src/fx.rs", "fn prepare_session_with");
     assert!(section.contains("let marker = 1;"));
+    let chunks = split_sources::read_chunks_at(dir.path(), "src/fx.rs").expect("fixture validates");
     let legacy = legacy_path_join(&chunks);
     assert!(
         contract_section(
@@ -37405,10 +37506,9 @@ fn descriptor_cookie_section_survives_adversarial_split() {
         "fn cookie_first() {\n    let cookie = 1;\n}\n",
         "fn cookie_last() {}\n",
     );
-    let chunks = split_sources::read_chunks_at(dir.path(), "src/fx.rs").expect("fixture validates");
-    let ordered = split_sources::join_chunk_texts(&chunks);
-    let section = between(&ordered, "fn cookie_first(", "fn cookie_last(");
+    let section = split_sources::item_inner_at(dir.path(), "src/fx.rs", "fn cookie_first");
     assert!(section.contains("let cookie = 1;"));
+    let chunks = split_sources::read_chunks_at(dir.path(), "src/fx.rs").expect("fixture validates");
     let legacy = legacy_path_join(&chunks);
     let after = legacy.split_once("fn cookie_first(").expect("start exists");
     assert!(
@@ -37426,15 +37526,14 @@ fn host_contract_order_survives_adversarial_split() {
         "fn early_step() {\n    let pause_key = pause_key_for();\n}\n",
         "fn late_step() {\n    Self::start_inner();\n}\n",
     );
+    let early = split_sources::item_inner_at(dir.path(), "src/fx.rs", "fn early_step");
+    let late = split_sources::item_inner_at(dir.path(), "src/fx.rs", "fn late_step");
+    let early_idx = split_sources::item_index_at(dir.path(), "src/fx.rs", "fn early_step");
+    let late_idx = split_sources::item_index_at(dir.path(), "src/fx.rs", "fn late_step");
+    assert!(early.contains("let pause_key = pause_key_for("));
+    assert!(late.contains("Self::start_inner("));
+    assert!(early_idx < late_idx);
     let chunks = split_sources::read_chunks_at(dir.path(), "src/fx.rs").expect("fixture validates");
-    let ordered = split_sources::join_chunk_texts(&chunks);
-    require_before(
-        &ordered,
-        "let pause_key = pause_key_for(",
-        "Self::start_inner(",
-        "fixture",
-    )
-    .unwrap();
     let legacy = legacy_path_join(&chunks);
     assert!(
         require_before(
@@ -37457,11 +37556,9 @@ fn profile_wiring_section_survives_adversarial_split() {
         "fn capture_profile() {\n    let collection = 1;\n}\n",
         "fn write_json_report() {}\n",
     );
-    let chunks = split_sources::read_chunks_at(dir.path(), "src/fx.rs").expect("fixture validates");
-    let ordered = split_sources::join_chunk_texts(&chunks);
-    let profile =
-        contract_section(&ordered, "fn capture_profile(", "fn write_json_report(").unwrap();
+    let profile = split_sources::item_inner_at(dir.path(), "src/fx.rs", "fn capture_profile");
     assert!(profile.contains("let collection = 1;"));
+    let chunks = split_sources::read_chunks_at(dir.path(), "src/fx.rs").expect("fixture validates");
     let legacy = legacy_path_join(&chunks);
     assert!(
         contract_section(&legacy, "fn capture_profile(", "fn write_json_report(").is_err(),
@@ -37478,10 +37575,9 @@ fn evidence_section_survives_adversarial_split() {
         "fn evidence_for() {\n    let redacted = 1;\n}\n",
         "/// doc tail\nfn next_item() {}\n",
     );
-    let chunks = split_sources::read_chunks_at(dir.path(), "src/fx.rs").expect("fixture validates");
-    let ordered = split_sources::join_chunk_texts(&chunks);
-    let evidence = between(&ordered, "fn evidence_for(", "\n/// doc tail");
+    let evidence = split_sources::item_inner_at(dir.path(), "src/fx.rs", "fn evidence_for");
     assert!(evidence.contains("let redacted = 1;"));
+    let chunks = split_sources::read_chunks_at(dir.path(), "src/fx.rs").expect("fixture validates");
     let legacy = legacy_path_join(&chunks);
     let after = legacy.split_once("fn evidence_for(").expect("start exists");
     assert!(
@@ -37492,27 +37588,27 @@ fn evidence_section_survives_adversarial_split() {
 
 #[test]
 fn retain_window_survives_adversarial_split() {
+    // Same-item pairs (the real retirement shape): the window is
+    // order-independent, so no legacy contrast applies.
     let dir = tempfile::tempdir().expect("fixture tempdir creates");
-    let b_body = "fn setup() {\n    settle_leader_exits_at_removal();\n}\n";
-    let a_body = "fn use_it() {\n    let _ = self.views.retain(x);\n}\n";
-    adversarial_split_fixture(&dir, "fn root() {}\n", &b_body, a_body);
-    let chunks =
-        split_sources::production_chunks_at(dir.path(), "src/fx.rs").expect("fixture validates");
-    let ordered = split_sources::join_chunk_texts(&chunks);
-    let at = ordered
+    adversarial_split_fixture(
+        &dir,
+        "fn root() {}\n",
+        "fn settled() {\n    settle_leader_exits_at_removal(x);\n    self.views.retain(|view| keep(view));\n}\n",
+        "fn other() {}\n",
+    );
+    let items = split_sources::production_items_in_at(dir.path(), "src/fx.rs");
+    let settled = items
+        .iter()
+        .find(|item| item.name == "settled")
+        .expect("settled item");
+    let at = settled
+        .body
         .find("self.views.retain(")
         .expect("retain exists in order");
     assert!(
-        ordered[at.saturating_sub(400)..at].contains("settle_leader_exits_at_removal"),
-        "the settle call precedes the retain in declaration order"
-    );
-    let legacy = legacy_path_join(&chunks);
-    let at = legacy
-        .find("self.views.retain(")
-        .expect("retain exists in legacy order");
-    assert!(
-        !legacy[at.saturating_sub(400)..at].contains("settle_leader_exits_at_removal"),
-        "path order moves the settle call out of the window"
+        settled.body[at.saturating_sub(400)..at].contains("settle_leader_exits_at_removal"),
+        "the settle call precedes the retain in its own item"
     );
 }
 
@@ -37526,17 +37622,16 @@ fn semantic_capture_private_test_children_are_isolated_in(
     validation: &str,
     owner_admission_present: bool,
 ) -> bool {
-    let full = split_sources::join_chunk_texts(capture);
-    if !semantic_capture_private_test_child_references_are_canonical(
-        "src/semantic_capture.rs",
-        &full,
-    ) || !semantic_capture_private_test_child_references_are_canonical(
-        SEMANTIC_CAPTURE_TESTS,
-        tests,
-    ) || !semantic_capture_private_test_child_references_are_canonical(
-        SEMANTIC_VALIDATION_TEST_CHILD,
-        validation,
-    ) {
+    if !check_canonical_per_chunk(capture)
+        || !semantic_capture_private_test_child_references_are_canonical(
+            SEMANTIC_CAPTURE_TESTS,
+            tests,
+        )
+        || !semantic_capture_private_test_child_references_are_canonical(
+            SEMANTIC_VALIDATION_TEST_CHILD,
+            validation,
+        )
+    {
         return false;
     }
     let holders: Vec<&split_sources::Chunk> = capture

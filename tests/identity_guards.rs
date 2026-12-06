@@ -550,43 +550,12 @@ fn production_hits(needle: &str) -> Vec<Hit> {
     hits
 }
 
-/// Every `fn name` definition of `name` in one scanned file's
-/// production code: `(line, stripped body)` pairs in line order.
-fn fn_definitions_in_file(file: &ScanFile, name: &str) -> Vec<(usize, String)> {
-    let ranges = test_ranges(file);
-    let mut out = Vec::new();
-    for (idx, stripped) in file.stripped_lines.iter().enumerate() {
-        if fn_defined_on(stripped).as_deref() != Some(name) {
-            continue;
-        }
-        let offset = file.line_starts[idx];
-        if ranges.iter().any(|(s, e)| *s <= offset && offset < *e) {
-            continue;
-        }
-        let base = file.line_starts[idx];
-        let Some((_, end)) = brace_range_from(&file, idx) else {
-            continue;
-        };
-        out.push((idx + 1, file.stripped[base..end].to_string()));
-    }
-    out
-}
-
-/// The single production definition body of `fn name` in one file; fails
-/// otherwise. The file is read through the split-sources helper, so the
-/// definition is found wherever a split moved it. Same-named methods on
-/// other types (e.g. the membership check also called `key_is_identity`)
-/// live in other files and never collide here.
-fn single_fn_body_in_file(rel: &str, name: &str) -> (usize, String) {
-    let file = scan_text(rel, split_sources::read(rel));
-    let defs = fn_definitions_in_file(&file, name);
-    assert_eq!(
-        defs.len(),
-        1,
-        "expected exactly one production `fn {name}` in {rel}: {:?}",
-        defs.iter().map(|(line, _)| line).collect::<Vec<_>>(),
-    );
-    defs.into_iter().next().expect("checked above")
+/// The single production definition body of one item in one file,
+/// parser-located through the split-sources helper (found wherever a
+/// split moved it; zero or several matches fail typed), comment
+/// stripped like the line scan it replaces.
+fn single_item_inner_in_file(rel: &str, item: &str) -> String {
+    strip_code(split_sources::item_inner(rel, item))
 }
 
 /// Verify the single production arming call over split-aware chunks:
@@ -649,8 +618,7 @@ fn bridge_gate_check_rejects_gate_outside_bridge() {
         "src/fx.rs",
         "struct MappedFile;\n\nimpl MappedFile {\n    fn key_is_identity(&self) {\n    }\n\n    fn innocent_later_item(&self) {\n        let _ = KEY_IS_IDENTITY_FILESYSTEMS;\n    }\n}\n",
     );
-    let body =
-        split_sources::item_inner_at(dir.path(), "src/fx.rs", "MappedFile::key_is_identity");
+    let body = split_sources::item_inner_at(dir.path(), "src/fx.rs", "MappedFile::key_is_identity");
     assert!(!body.contains("KEY_IS_IDENTITY_FILESYSTEMS"));
 }
 
@@ -664,8 +632,7 @@ fn learner_gate_check_rejects_gate_outside_learner() {
         "src/fx.rs",
         "struct Engine;\n\nimpl Engine {\n    fn start_file_learning(&mut self) {\n    }\n\n    fn innocent_later_item(&mut self) {\n        if !matches!(self.scope, Scope::System) {\n            return;\n        }\n        FileLearner::start();\n    }\n}\n",
     );
-    let body =
-        split_sources::item_inner_at(dir.path(), "src/fx.rs", "Engine::start_file_learning");
+    let body = split_sources::item_inner_at(dir.path(), "src/fx.rs", "Engine::start_file_learning");
     assert!(!gate_returns_before_arm(&body));
 }
 
@@ -709,7 +676,8 @@ fn no_new_production_makedev_bridge() {
             .map(|hit| format!("{}:{}", hit.rel, hit.func))
             .collect::<Vec<_>>(),
     );
-    let (_, body) = single_fn_body_in_file("src/discovery/identity.rs", "key_is_identity");
+    let body =
+        single_item_inner_in_file("src/discovery/identity.rs", "MappedFile::key_is_identity");
     assert!(
         body.contains("KEY_IS_IDENTITY_FILESYSTEMS"),
         "the reviewed bridge lost its filesystem gate; without it the `makedev` comparison \
@@ -728,7 +696,7 @@ fn no_new_production_makedev_bridge() {
 /// call in `capture_with_host` (`src/run.rs`).
 #[test]
 fn non_system_scopes_never_arm_file_learning() {
-    let (_, body) = single_fn_body_in_file("src/discovery/engine.rs", "start_file_learning");
+    let body = single_item_inner_in_file("src/discovery/engine.rs", "Engine::start_file_learning");
     assert!(
         gate_returns_before_arm(&body),
         "`Engine::start_file_learning` must return for non-System scopes before any arming \

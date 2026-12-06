@@ -43,6 +43,7 @@
   "docs/releases/v0.7.0.md",
   "docs/releases/v0.7.1.md",
   "docs/releases/v0.7.2.md",
+  "docs/releases/v0.7.3.md",
   "docs/schema/inspect-v1.md",
   "docs/schema/inventory-diagnostics-v1.md",
   "docs/schema/inventory-diff-v1.md",
@@ -2271,25 +2272,25 @@
    "file": "deploy/Dockerfile.observer-release",
    "line": 1,
    "triggers": [
-    "--pid",
-    "run"
-   ],
-   "sentence": "The image runs the # observer by default, so one-host use is plain `docker run` with p11scope # arguments: # docker run --rm --pid=host --cap-add SYS_ADMIN --cap-add SYS_PTRACE \\ # --cap-add DAC_READ_SEARCH -v /sys/fs/cgroup:/sys/fs/cgroup:ro \\ # ghcr.io/mingulov/p11scope:0.7.2 inventory --system # (see deploy/README.md for the measured DaemonSet set and what each grant is # for).",
-   "sha256": "56abd9651750f7965d34a84af7872fdbb062683e53467bc73a766298f8223f0e",
-   "category": "describes-a-mode",
-   "reason": "descriptive run-with phrasing (historical note, failure behavior, docker usage), not scope advice",
-   "count": 1
-  },
-  {
-   "file": "deploy/Dockerfile.observer-release",
-   "line": 1,
-   "triggers": [
     "idle"
    ],
    "sentence": "The in-cluster entry script stays available by explicit name for # `kubectl exec` into the DaemonSet pod; the DaemonSet overrides the # container command with its idle agent anyway.",
    "sha256": "612115264648f52c23071b89dfb8cfa326219b505e4fbfe7de1897d01ac33ab6",
    "category": "not-advice",
    "reason": "wording unrelated to scope/host guidance (verbosity, UI labels, measurements, code mechanics, k8s fields)",
+   "count": 1
+  },
+  {
+   "file": "deploy/Dockerfile.observer-release",
+   "line": 1,
+   "triggers": [
+    "--pid",
+    "run"
+   ],
+   "sentence": "The image runs the # observer by default, so one-host use is plain `docker run` with p11scope # arguments: # docker run --rm --pid=host --cap-add SYS_ADMIN --cap-add SYS_PTRACE \\ # --cap-add DAC_READ_SEARCH -v /sys/fs/cgroup:/sys/fs/cgroup:ro \\ # ghcr.io/mingulov/p11scope:0.7.3 inventory --system # (see deploy/README.md for the measured DaemonSet set and what each grant is # for).",
+   "sha256": "8786647748b6b5bc663d2f84cdf8de8e172fdab2653d8326c7a32a175bd5a9ba",
+   "category": "describes-a-mode",
+   "reason": "descriptive run-with phrasing (historical note, failure behavior, docker usage), not scope advice",
    "count": 1
   },
   {
@@ -2860,8 +2861,8 @@
    "triggers": [
     "run"
    ],
-   "sentence": "Install v0.7.1 and use `sudo p11scope` in place of the `docker run ...` lines (each demo shows the swap).",
-   "sha256": "3d287341f6896cb76f5f436231d8b2b4c6071244c6b48d664a4fab7b6ca61d9d",
+   "sentence": "Install v0.7.3 and use `sudo p11scope` in place of the `docker run ...` lines (each demo shows the swap).",
+   "sha256": "89ccf6888c7b9372daab79326276f70b85cffa2ba4d17adcf070a607b928e9fe",
    "category": "describes-a-mode",
    "reason": "documents mode/command/behavior",
    "count": 1
@@ -2911,8 +2912,8 @@
     "--pid",
     "run"
    ],
-   "sentence": "Install v0.7.1 as on the [front page](README.md), then run `sudo p11scope profile --pid \"$CRPID\" --duration 70s` instead of the `docker run` line.",
-   "sha256": "70e82679c8d477f20aeada0aa5217798fe6af66a8c75ab62a5f23f026179b47d",
+   "sentence": "Install v0.7.3 as on the [front page](README.md), then run `sudo p11scope profile --pid \"$CRPID\" --duration 70s` instead of the `docker run` line.",
+   "sha256": "f5cfeadc0c7ad9d6017ac950b4ae3e1c20752896526ee496b8e3950307615222",
    "category": "describes-a-mode",
    "reason": "documents scope/mode/command behavior, syntax, errors, examples, or measurements",
    "count": 1
@@ -2973,8 +2974,57 @@
     "--pid",
     "run"
    ],
-   "sentence": "Install v0.7.1 as on the [front page](README.md), then run `sudo p11scope profile --pid \"$FFPID\" --duration 60s` instead of the `docker run` line.",
-   "sha256": "25a6738c5c8d4cc3a1e89acd250b3f53eb592b0adb0f44911f82d4e664fc5b7d",
+   "sentence": "Install v0.7.3 as on the [front page](README.md), then run `sudo p11scope profile --pid \"$FFPID\" --duration 60s` instead of the `docker run` line.",
+   "sha256": "e30f43035cd608edaa3bf9e51d307ffdfb6e38b01fd081db9adc6c9e71f5f1c1",
+   "category": "describes-a-mode",
+   "reason": "documents scope/mode/command behavior, syntax, errors, examples, or measurements",
+   "count": 1
+  },
+  {
+   "file": "docs/demo/firefox.md",
+   "line": 120,
+   "triggers": [
+    "run"
+   ],
+   "sentence": "To see the keys behind them — which signatures were checked with which key sizes, and which key-exchange keys Firefox created — run a system capture with key tracking:",
+   "sha256": "d9693b192a7051494cc83e07ebb69c976e6bea9761049c1b9add4c6ee846b3f0",
+   "category": "describes-a-mode",
+   "reason": "documents mode/command/behavior",
+   "count": 1
+  },
+  {
+   "file": "docs/demo/firefox.md",
+   "line": 124,
+   "triggers": [
+    "--pid",
+    "run"
+   ],
+   "sentence": "```sh docker run --rm --pid=host --cap-drop ALL --cap-add BPF --cap-add PERFMON --cap-add CHECKPOINT_RESTORE --cap-add SYS_PTRACE --cap-add DAC_READ_SEARCH -v /sys/fs/cgroup:/sys/fs/cgroup:ro --security-opt apparmor=unconfined ghcr.io/mingulov/p11scope:latest inventory --system --key-operations --key-sizes --duration 5m -v ```",
+   "sha256": "cbe3da2e523e80f4cc80ba1514524092abf58d005b88e7353050b127d23eafd2",
+   "category": "describes-a-mode",
+   "reason": "documents scope/mode/command behavior, syntax, errors, examples, or measurements",
+   "count": 1
+  },
+  {
+   "file": "docs/demo/firefox.md",
+   "line": 128,
+   "triggers": [
+    "--module"
+   ],
+   "sentence": "No `--module`, no `/boot` mount: v0.7.3 starts key tracking over an already-running Firefox by itself, reading the host kernel config through the container.",
+   "sha256": "9791aa9dce43bdbf333dc0cd9e07063b6bccd13d579f4e463a0c10768bd9985c",
+   "category": "describes-a-mode",
+   "reason": "documents mode/command/behavior",
+   "count": 1
+  },
+  {
+   "file": "docs/demo/firefox.md",
+   "line": 164,
+   "triggers": [
+    "run"
+   ],
+   "sentence": "The `decapsulate 84 (probably ML-KEM-768: 84)` line is a separate operation-row fact about ML-KEM use: no key-operation row in this run references a created object, so it must not be read as 84 of the generated pairs being used.",
+   "sha256": "8c038a0e27365e6d6a0ced6870793f1fe265714f6c8aafe71e07508b2b25cbf5",
    "category": "describes-a-mode",
    "reason": "documents scope/mode/command behavior, syntax, errors, examples, or measurements",
    "count": 1
@@ -3022,8 +3072,8 @@
    "triggers": [
     "run"
    ],
-   "sentence": "Install v0.7.1 as on the [front page](README.md), then run `sudo p11scope profile --system --duration 90s` instead of the `docker run` line (keep the step 2 keeper line: it makes one-shot tools count reliably).",
-   "sha256": "a33cf813cacf26e64eb58612bd854512700a1efecfd5b588d7bf5c06dd511901",
+   "sentence": "Install v0.7.3 as on the [front page](README.md), then run `sudo p11scope profile --system --duration 90s` instead of the `docker run` line (keep the step 2 keeper line: it makes one-shot tools count reliably).",
+   "sha256": "fd3dbc2d54d78182268e050490ef3c2280674c2d574ffb3af689b68040c49f21",
    "category": "describes-a-mode",
    "reason": "documents mode/command/behavior",
    "count": 1
@@ -5592,8 +5642,8 @@
    "triggers": [
     "--pid"
    ],
-   "sentence": "Below is real output from the v0.7.2 release candidate binary staged at /tmp/p11scope on Ubuntu 26.04 (kernel 7.0.0-44-generic, `perf_event_paranoid=4`, lockdown `integrity`); the `--system` window is shortened to 15 s here and the `--pid` target is a long-lived SoftHSM caller:",
-   "sha256": "c4c302ad1035def4314ec3e011c83b89f8796b8da3c9cc05c8660adfbdb3bb56",
+   "sentence": "Below is real output recorded with the v0.7.2 release candidate binary staged at /tmp/p11scope on Ubuntu 26.04 (kernel 7.0.0-44-generic, `perf_event_paranoid=4`, lockdown `integrity`); the `--system` window is shortened to 15 s here and the `--pid` target is a long-lived SoftHSM caller.",
+   "sha256": "43aa5e3d722f6f5fd03f7439ceb17e3cf7c45b655b0c0ef3b14539608a72f1e7",
    "category": "describes-a-mode",
    "reason": "documents scope/mode/command behavior, syntax, errors, examples, or measurements",
    "count": 1
@@ -7549,6 +7599,42 @@
    "count": 1
   },
   {
+   "file": "docs/releases/v0.7.3.md",
+   "line": 7,
+   "triggers": [
+    "--module"
+   ],
+   "sentence": "v0.7.3 is a fix release: `inventory --system --key-operations` on an already-running Firefox now starts per-key tracking without `--module`, inside the documented Docker command.",
+   "sha256": "3d08ab0859b48620385bf71765d2074decb426ca82d0830e9dcd8327cf623e3b",
+   "category": "describes-a-mode",
+   "reason": "documents mode/command/behavior",
+   "count": 1
+  },
+  {
+   "file": "docs/releases/v0.7.3.md",
+   "line": 18,
+   "triggers": [
+    "--module"
+   ],
+   "sentence": "- Per-key tracking starts without `--module` on a busy machine: one provider that stayed for 8 scans starts tracking while unrelated providers come and go, over only the providers that stayed.",
+   "sha256": "88eaadb90c5f5ee35356052552a0d6a5cba563ce1b58f6a8fca7168be94d837b",
+   "category": "describes-a-mode",
+   "reason": "documents mode/command/behavior",
+   "count": 1
+  },
+  {
+   "file": "docs/releases/v0.7.3.md",
+   "line": 37,
+   "triggers": [
+    "--module"
+   ],
+   "sentence": "- The documented Docker command needs no `/boot` mount for key tracking; `--module` is no longer needed for the already-running Firefox case.",
+   "sha256": "1dc92af0ed882e51377872ea15f4b57792c327ce9d3cf4fad980848918738c7b",
+   "category": "describes-a-mode",
+   "reason": "documents mode/command/behavior",
+   "count": 1
+  },
+  {
    "file": "docs/schema/inspect-v1.md",
    "line": 5,
    "triggers": [
@@ -8807,8 +8893,8 @@
    "triggers": [
     "run"
    ],
-   "sentence": "> **Status: v0.7.2.** This source provides `doctor`, > `inspect`, `profile` (including `--mode metrics`), > `trace`, `run` and `inventory` (with PID, cgroup and system scopes, offline `diff` > comparison and diagnostics, streaming `--event-log -` output, and opt-in live key > operations with inferred families, opt-in sizes and creation-template curves), with > memory-scan discovery, > `C_GetInterface`, multi-module capture, owned-child live discovery, > per-edge entry counts, FULL object-attribute capture in release builds > (P0 stays an explicit option), repeatable `--exclude-module`, and schema v3; its > [known limitations](../CHANGELOG.md#known-limitations) apply throughout, > [Install](install.md#install) describes the release bundles and > building from source, and > [CHANGELOG.md](../CHANGELOG.md#qualification-of-this-release) records what > this release was qualified on.",
-   "sha256": "7f2974a5e2f968621d5ea26f71d786f45b32e6158550f8bb7efc7bbb481e9ef6",
+   "sentence": "> **Status: v0.7.3.** This source provides `doctor`, > `inspect`, `profile` (including `--mode metrics`), > `trace`, `run` and `inventory` (with PID, cgroup and system scopes, offline `diff` > comparison and diagnostics, streaming `--event-log -` output, and opt-in live key > operations with inferred families, opt-in sizes and creation-template curves), with > memory-scan discovery, > `C_GetInterface`, multi-module capture, owned-child live discovery, > per-edge entry counts, FULL object-attribute capture in release builds > (P0 stays an explicit option), repeatable `--exclude-module`, and schema v3; its > [known limitations](../CHANGELOG.md#known-limitations) apply throughout, > [Install](install.md#install) describes the release bundles and > building from source, and > [CHANGELOG.md](../CHANGELOG.md#qualification-of-this-release) records what > this release was qualified on.",
+   "sha256": "ae01e458d10113ffda22b08d93effc4a9c90681e8ef222ca799bfc47120aae70",
    "category": "describes-a-mode",
    "reason": "documents scope/mode/command behavior, syntax, errors, examples, or measurements",
    "count": 1

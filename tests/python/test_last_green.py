@@ -31,7 +31,12 @@ CURRENT = "999"
 
 
 def runs(*triples):
-    return [" ".join(triple) for triple in triples]
+    out = []
+    for triple in triples:
+        if len(triple) == 3:
+            triple = (*triple, "push")
+        out.append(" ".join(triple))
+    return out
 
 
 def jobs(*pairs):
@@ -136,6 +141,20 @@ class LastGreenTests(unittest.TestCase):
     def test_failed_run_conclusion_is_not_green(self):
         mapping = {"ci.yml/runs": runs(("41", "f" * 40, "failure")),
                    "runs/41/jobs": FULL_CI_JOBS}
+        row = row_for(0, mapping)
+        self.assertEqual(row.outcome, "none")
+
+    def test_pull_request_run_is_not_branch_evidence(self):
+        mapping = {"ci.yml/runs": runs(("42", "ab" * 20, "success", "pull_request"),
+                                       ("43", "cd" * 20, "success", "push")),
+                   "runs/42/jobs": FULL_CI_JOBS,
+                   "runs/43/jobs": FULL_CI_JOBS}
+        row = row_for(0, mapping)
+        self.assertEqual((row.outcome, row.sha), ("green", "cd" * 20))
+
+    def test_pull_request_only_is_none_yet(self):
+        mapping = {"ci.yml/runs": runs(("44", "ef" * 20, "success", "pull_request")),
+                   "runs/44/jobs": FULL_CI_JOBS}
         row = row_for(0, mapping)
         self.assertEqual(row.outcome, "none")
 

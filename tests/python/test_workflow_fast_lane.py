@@ -458,26 +458,30 @@ def run_dispatcher_body(scenario):
 
 class DispatcherBehaviorTests(unittest.TestCase):
     def test_ref_probe_404_skips_green(self):
-        rc, out, _, summary, _ = run_dispatcher_body("404")
+        rc, out, _, summary, calls = run_dispatcher_body("404")
         self.assertEqual(rc, 0)
         self.assertIn("SKIP", out)
         self.assertIn("SKIP", summary)
+        self.assertNotIn("workflow run", calls)
 
     def test_ref_probe_403_fails_red(self):
-        rc, out, err, summary, _ = run_dispatcher_body("403")
+        rc, out, err, summary, calls = run_dispatcher_body("403")
         self.assertNotEqual(rc, 0)
         self.assertNotIn("SKIP", out + summary)
         self.assertIn("ref probe failed", out + err)
+        self.assertNotIn("workflow run", calls)
 
     def test_ref_probe_500_fails_red(self):
-        rc, _, _, summary, _ = run_dispatcher_body("500")
+        rc, _, _, summary, calls = run_dispatcher_body("500")
         self.assertNotEqual(rc, 0)
         self.assertNotIn("SKIP", summary)
+        self.assertNotIn("workflow run", calls)
 
     def test_ref_probe_network_error_fails_red(self):
-        rc, _, _, summary, _ = run_dispatcher_body("network")
+        rc, _, _, summary, calls = run_dispatcher_body("network")
         self.assertNotEqual(rc, 0)
         self.assertNotIn("SKIP", summary)
+        self.assertNotIn("workflow run", calls)
 
     def test_dispatch_failure_fails_red(self):
         rc, _, _, _, _ = run_dispatcher_body("dispatch-fail")

@@ -272,7 +272,7 @@ fn doc_triple_fence_at(flat: &[TokenTree], index: usize) -> bool {
 /// value contains a path spelling.
 fn literal_encodes_path(literal: &proc_macro2::Literal) -> bool {
     let spelling = literal.to_string();
-    if ENCODED_PATHS.iter().any(|path| spelling.contains(path)) {
+    if contains_path(&spelling) {
         return true;
     }
     let parsed: Result<syn::Lit, _> = syn::parse_str(&spelling);
@@ -287,9 +287,12 @@ fn literal_encodes_path(literal: &proc_macro2::Literal) -> bool {
     }
 }
 
-/// True when `value` contains a path spelling.
+/// True when `value` contains a path spelling after whitespace is
+/// removed: a macro parsing a string as a path ignores whitespace, so
+/// `super :: as_str` encodes the same path as `super::as_str`.
 fn contains_path(value: &str) -> bool {
-    ENCODED_PATHS.iter().any(|path| value.contains(path))
+    let dense: String = value.chars().filter(|c| !c.is_whitespace()).collect();
+    ENCODED_PATHS.iter().any(|path| dense.contains(path))
 }
 
 /// True when the group at `index` is the `(super)` of a `pub(super)`
@@ -497,6 +500,13 @@ mod tests {
         )));
         assert!(item_has_encoded_path(&stream(
             "fn f() { let p = c\"super\\x3a\\x3ay\"; }"
+        )));
+        // Whitespace inside the spelling is ignored like a path parser.
+        assert!(item_has_encoded_path(&stream(
+            "#[serde(with = \"super :: as_str\")] struct Row;"
+        )));
+        assert!(item_has_encoded_path(&stream(
+            "fn f() { let p = \"crate\\t::\\nx\"; }"
         )));
         // Plain strings, bare idents, numbers and prose never match.
         assert!(!item_has_encoded_path(&stream(

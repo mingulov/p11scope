@@ -8,6 +8,6 @@
 # name their single item unless legacy-not-split.
 schema = "p11scope-size-exception/2"
 path = "src/inventory/joint_cells_tests.rs"
-max_lines = 2504
+max_lines = 2506
 reason = "An include! body, not a module; cannot be split by module rules."
 planned_fix = "Convert and split in v0.7.4."

@@ -11,11 +11,6 @@ repository = "https://github.com/mingulov/p11scope"
 description = "Development-only field regroup tool for the v0.7.3 modularization (move struct fields into components, rewrite paths, verify regroup-only)"
 publish = false
 
-# Detached workspace: this tool crate lands on its own branch and must
-# not touch the root Cargo.toml / Cargo.lock (new files only).
-# The integrator joins it to the main workspace at integration time.
-[workspace]
-
 [[bin]]
 name = "regroup"
 path = "src/main.rs"

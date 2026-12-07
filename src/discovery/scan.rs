@@ -15217,14 +15217,86 @@ mod tests {
         }
     }
 
-    /// Scans this process's view under `fixture` with `hints`, returning
-    /// the outcome and the stashed first-read listing.
+    /// A parked sleeper fixture child with panic-safe cleanup (mirrors
+    /// `engine_tests` ParkedSleep): proves the child parked before
+    /// returning and kills/reaps on drop, so a test's maps reads see
+    /// a live, unchanging process instead of this shared libtest
+    /// process (concurrent tests map and drop fixture objects there).
+    struct ParkedFixtureChild {
+        pid: u32,
+        child: Option<std::process::Child>,
+    }
+
+    impl ParkedFixtureChild {
+        fn spawn() -> Self {
+            use crate::fixture_guard::DieWithParent as _;
+            let child = std::process::Command::new("sleep")
+                .arg("600")
+                .stdin(std::process::Stdio::null())
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .die_with_parent()
+                .spawn()
+                .expect("spawn fixture sleeper");
+            let pid = child.id();
+            let this = Self {
+                pid,
+                child: Some(child),
+            };
+            this.prove_parked();
+            this
+        }
+
+        /// Prove the child parked: its image is sleep's (exec
+        /// completed, so the loader is done) and its wait channel is
+        /// nanosleep. Bounded spins, loud on timeout: readiness is
+        /// observed, never slept for.
+        fn prove_parked(&self) {
+            let this_image = std::env::current_exe().unwrap();
+            let pid = self.pid;
+            let mut spins: u32 = 0;
+            loop {
+                if let Ok(image) = std::fs::read_link(format!("/proc/{pid}/exe"))
+                    && image != this_image
+                    && std::fs::read_to_string(format!("/proc/{pid}/wchan"))
+                        .is_ok_and(|wchan| wchan.contains("nanosleep"))
+                {
+                    return;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(1));
+                spins += 1;
+                assert!(
+                    spins < 10_000,
+                    "sleeper {} never parked (no nanosleep observed)",
+                    self.pid
+                );
+            }
+        }
+
+        fn pid(&self) -> u32 {
+            self.pid
+        }
+    }
+
+    impl Drop for ParkedFixtureChild {
+        fn drop(&mut self) {
+            if let Some(child) = self.child.as_mut() {
+                let _ = child.kill();
+            }
+            if let Some(mut child) = self.child.take() {
+                let _ = child.wait();
+            }
+        }
+    }
+
+    /// Scans the fixture child's view under `fixture` with `hints`,
+    /// returning the outcome and the stashed first-read listing.
     fn exit_listing_scan(
+        pid: u32,
         mut fixture: ExitListingFixture,
         hints: &[PathBuf],
     ) -> (ScanOutcome, Option<Vec<ObjectKey>>) {
-        let pid = std::process::id();
-        let view = ProcessView::open(ProcessViewId(185), pid).expect("own view opens");
+        let view = ProcessView::open(ProcessViewId(185), pid).expect("child view opens");
         let mut budget = CaptureWorkBudget::default();
         let outcome = scan_process_view_with_io(
             &ScanRequest {
@@ -15249,7 +15321,14 @@ mod tests {
     /// could not open makes the listing unknown, never a shorter one.
     #[test]
     fn the_exit_listing_is_the_first_reads_and_unknown_when_it_lost_an_object() {
-        let own = std::fs::read_to_string("/proc/self/maps").unwrap();
+        // The victim file comes from a private parked child, never from
+        // this shared libtest process: concurrent tests map and drop
+        // short-lived fixture objects there, so a self-maps pick races
+        // their TempDir cleanup. The guard holds the child parked
+        // through every read below; the assertions are unchanged.
+        let _child = ParkedFixtureChild::spawn();
+        let pid = _child.pid();
+        let own = std::fs::read_to_string(format!("/proc/{pid}/maps")).unwrap();
         let so = own
             .lines()
             .filter(|line| {
@@ -15274,13 +15353,16 @@ mod tests {
             reads: 0,
         };
         // Healthy bracket: the module stays and is the listing.
-        let (outcome, listing) =
-            exit_listing_scan(fixture(Some(lines.clone().into_bytes()), Ok(())), &hints);
+        let (outcome, listing) = exit_listing_scan(
+            pid,
+            fixture(Some(lines.clone().into_bytes()), Ok(())),
+            &hints,
+        );
         let keys: Vec<ObjectKey> = outcome.modules().iter().map(|module| module.key).collect();
         assert_eq!(keys.len(), 1, "{:?}", outcome.skipped());
         assert_eq!(listing, Some(keys.clone()));
         // Final maps re-read refused alone: the bracket clears the module.
-        let (outcome, listing) = exit_listing_scan(fixture(None, Ok(())), &hints);
+        let (outcome, listing) = exit_listing_scan(pid, fixture(None, Ok(())), &hints);
         assert!(outcome.modules().is_empty());
         assert!(
             outcome
@@ -15306,7 +15388,7 @@ mod tests {
             .take(1)
             .collect();
         let (outcome, listing) =
-            exit_listing_scan(fixture(Some(moved.into_bytes()), Ok(())), &hints);
+            exit_listing_scan(pid, fixture(Some(moved.into_bytes()), Ok(())), &hints);
         assert!(outcome.modules().is_empty());
         assert!(
             outcome
@@ -15320,6 +15402,7 @@ mod tests {
         // A mapped object the first read cannot open: unknown.
         let gone = b"7f0000000000-7f0000001000 r-xp 00000000 08:01 4242 /nonexistent-p11scope/libgone.so\n";
         let (outcome, listing) = exit_listing_scan(
+            pid,
             ExitListingFixture {
                 first: gone.to_vec(),
                 again: Some(gone.to_vec()),

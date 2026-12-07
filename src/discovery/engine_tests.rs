@@ -126046,7 +126046,14 @@ fn exe_path_of_test_binary_child() -> String {
 /// record's listing (a listing from the outcome would be empty).
 #[test]
 fn the_record_lists_the_first_read_not_the_cleared_outcome() {
-    let own = std::fs::read_to_string("/proc/self/maps").unwrap();
+    // The victim file comes from a private parked child, never from
+    // this shared libtest process: concurrent tests map and drop
+    // short-lived fixture objects there, so a self-maps pick races
+    // their TempDir cleanup. The guard holds the child parked
+    // through the read; the assertions below are unchanged.
+    let _child = ParkedSleep::spawn_parked(std::process::Command::new("sleep").arg("600"));
+    let pid = _child.pid();
+    let own = std::fs::read_to_string(format!("/proc/{pid}/maps")).unwrap();
     let so = own
         .lines()
         .filter(|line| {
@@ -126068,7 +126075,7 @@ fn the_record_lists_the_first_read_not_the_cleared_outcome() {
         device: entry.device,
         inode: entry.inode,
     };
-    let view = ProcessView::open(ProcessViewId(9303), std::process::id()).unwrap();
+    let view = ProcessView::open(ProcessViewId(9303), pid).unwrap();
     let mut engine = Engine::empty();
     let _ = scan_and_pin_with(
         &view,

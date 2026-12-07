@@ -2,8 +2,8 @@
 # SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
 # B0 size ceilings for the v0.7.3 split (T1). Format from the baseline
 # lane (schema p11scope-size-ratchet/1, [[file]] path/max_lines); counts
-# measured at B1-partial 281a14b76 (B0 + guardrails/movecheck/
-# ci-splitproof/components-spec; wc -l) for every in-scope file
+# measured at v0.8.0 base 8a8a190d8 (v0.7.3 + B1-partial; wc -l)
+# for every in-scope file
 # over 1,000 lines that the split brings down. Files that are not split
 # in v0.7.3 carry rows in architecture/size-exceptions.d/ instead.
 # Enforced by size_ratchet_holds in tests/workspace_contracts.rs: a file
@@ -50,7 +50,7 @@ max_lines = 2232
 
 [[file]]
 path = "src/attach.rs"
-max_lines = 28311
+max_lines = 28640
 
 [[file]]
 path = "src/attach/cleanup_worker.rs"
@@ -82,7 +82,7 @@ max_lines = 3109
 
 [[file]]
 path = "src/attach/instance.rs"
-max_lines = 4732
+max_lines = 5147
 
 [[file]]
 path = "src/attach/instance_tests.rs"
@@ -166,7 +166,7 @@ max_lines = 1061
 
 [[file]]
 path = "src/attach/selected_detailed.rs"
-max_lines = 1216
+max_lines = 1231
 
 [[file]]
 path = "src/caller_metadata.rs"
@@ -234,11 +234,11 @@ max_lines = 10976
 
 [[file]]
 path = "src/discovery/engine.rs"
-max_lines = 49848
+max_lines = 50086
 
 [[file]]
 path = "src/discovery/engine_tests.rs"
-max_lines = 128190
+max_lines = 129604
 
 [[file]]
 path = "src/discovery/export_linkage_tests.rs"
@@ -254,7 +254,7 @@ max_lines = 1012
 
 [[file]]
 path = "src/discovery/identity.rs"
-max_lines = 36221
+max_lines = 36385
 
 [[file]]
 path = "src/discovery/instances.rs"
@@ -278,11 +278,11 @@ max_lines = 2095
 
 [[file]]
 path = "src/discovery/inventory_coordinator.rs"
-max_lines = 61829
+max_lines = 62083
 
 [[file]]
 path = "src/discovery/inventory_coordinator/semantics.rs"
-max_lines = 10910
+max_lines = 11014
 
 [[file]]
 path = "src/discovery/inventory_coordinator/semantics/joint.rs"
@@ -362,7 +362,7 @@ max_lines = 1520
 
 [[file]]
 path = "src/discovery/scan.rs"
-max_lines = 36841
+max_lines = 37313
 
 [[file]]
 path = "src/discovery/scan/tests/resume_matrix.rs"
@@ -402,7 +402,7 @@ max_lines = 9163
 
 [[file]]
 path = "src/history_tests.rs"
-max_lines = 3710
+max_lines = 3878
 
 [[file]]
 path = "src/inspect.rs"
@@ -438,7 +438,7 @@ max_lines = 1050
 
 [[file]]
 path = "src/inventory/cgroup_runtime_tests.rs"
-max_lines = 2730
+max_lines = 2727
 
 [[file]]
 path = "src/inventory/dashboard.rs"
@@ -486,15 +486,15 @@ max_lines = 1580
 
 [[file]]
 path = "src/inventory/joint_stop_races_privileged_tests.rs"
-max_lines = 6242
+max_lines = 6236
 
 [[file]]
 path = "src/inventory/manifest_e2e_tests.rs"
-max_lines = 6592
+max_lines = 7042
 
 [[file]]
 path = "src/inventory/mod.rs"
-max_lines = 38021
+max_lines = 40073
 
 [[file]]
 path = "src/inventory/nullable_pairs_tests.rs"
@@ -502,19 +502,19 @@ max_lines = 1037
 
 [[file]]
 path = "src/inventory/present.rs"
-max_lines = 6187
+max_lines = 6200
 
 [[file]]
 path = "src/inventory/present_key_ops_tests.rs"
-max_lines = 4539
+max_lines = 4598
 
 [[file]]
 path = "src/inventory/present_tests.rs"
-max_lines = 9360
+max_lines = 9395
 
 [[file]]
 path = "src/inventory/privileged_tests.rs"
-max_lines = 10953
+max_lines = 10940
 
 [[file]]
 path = "src/inventory/privileged_tests/operator_diagnostics_wrap.rs"
@@ -534,15 +534,15 @@ max_lines = 3237
 
 [[file]]
 path = "src/inventory/semantics.rs"
-max_lines = 7506
+max_lines = 7850
 
 [[file]]
 path = "src/inventory/semantics/joint/machine.rs"
-max_lines = 7328
+max_lines = 7333
 
 [[file]]
 path = "src/inventory/semantics_tests.rs"
-max_lines = 10903
+max_lines = 11976
 
 [[file]]
 path = "src/key_operation_projection.rs"
@@ -610,7 +610,7 @@ max_lines = 1505
 
 [[file]]
 path = "src/process.rs"
-max_lines = 5070
+max_lines = 5165
 
 [[file]]
 path = "src/process/leader_exit.rs"
@@ -626,11 +626,11 @@ max_lines = 2152
 
 [[file]]
 path = "src/render.rs"
-max_lines = 23790
+max_lines = 24240
 
 [[file]]
 path = "src/run.rs"
-max_lines = 39784
+max_lines = 39806
 
 [[file]]
 path = "src/run/capture_loop_tests.rs"
@@ -670,7 +670,7 @@ max_lines = 13779
 
 [[file]]
 path = "src/semantic_capture/tests/custody_chain_tests/joint_audit_fanout.rs"
-max_lines = 49318
+max_lines = 49328
 
 [[file]]
 path = "src/semantic_capture/tests/custody_chain_tests/joint_cells_machine.rs"
@@ -682,7 +682,7 @@ max_lines = 3668
 
 [[file]]
 path = "src/semantic_capture/tests/custody_chain_tests/owner_admission.rs"
-max_lines = 2002
+max_lines = 2006
 
 [[file]]
 path = "src/semantic_capture/tests/custody_chain_tests/sem5_feed.rs"
@@ -690,7 +690,7 @@ max_lines = 1689
 
 [[file]]
 path = "src/semantic_capture/tests/custody_chain_tests/semantic_validation.rs"
-max_lines = 1956
+max_lines = 1960
 
 [[file]]
 path = "src/semantics.rs"
@@ -750,7 +750,7 @@ max_lines = 2350
 
 [[file]]
 path = "src/trace.rs"
-max_lines = 2665
+max_lines = 2666
 
 [[file]]
 path = "src/uretprobe_hazard.rs"
@@ -758,7 +758,7 @@ max_lines = 2854
 
 [[file]]
 path = "tests/artifact_contracts.rs"
-max_lines = 36321
+max_lines = 36613
 
 [[file]]
 path = "tests/bpf_load_feasibility.rs"

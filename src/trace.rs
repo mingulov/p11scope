@@ -1378,6 +1378,26 @@ mod tests {
         assert!(!line.contains("CKR_OK"));
     }
 
+    #[test]
+    fn failed_init_with_present_mechanism_prints_its_name() {
+        // The render path names any mechanism id the event carries,
+        // whatever the return code: a failed init whose id is present
+        // (unsafe diagnostic builds capture failing-call args; the
+        // allowlisted kernel gate only reads after OK/PENDING) prints
+        // the name beside the failure, never a nameless line.
+        let mut ev = base_event();
+        ev.mechanism = 0x0000_0132; // CKM_DES3_ECB
+        ev.capture = capture::MECHANISM_VALUE;
+        ev.shape = shape::NONE;
+        ev.rv = 0x07; // CKR_ARGUMENTS_BAD
+        let line = format_line(&ev, 0, "C_EncryptInit", None);
+        assert_eq!(
+            line,
+            "00:00:00.000000 Unknown executable (PID 12345, TID 12401) C_EncryptInit \
+             CKM_DES3_ECB -> CKR_ARGUMENTS_BAD 18.0us"
+        );
+    }
+
     /// v070-ckr-reasons: a vendor return code keeps its current trace
     /// rendering while the name lookup moves to the shared helper.
     #[test]

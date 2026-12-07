@@ -2234,21 +2234,20 @@ fn unknown_keys_tallies(
         .collect()
 }
 
-/// One per-category tally segment: what happened to the call, not an
-/// observer failure (JSON keeps `failed`).
-/// The operation-key noun a wrap-family tally segment names, or
-/// `None` outside the wrap family. The inferred family on a
+/// The operation-key noun a wrap/derive-family tally segment names,
+/// or `None` outside those families. The inferred family on a
 /// wrap/unwrap row types the wrapping or unwrapping key — from the
-/// wrapping mechanism — never the wrapped key, so the segment says
-/// the operation was done WITH that key (`probably with DES3
-/// wrapping key: 23`, never a bare `probably DES3`, which reads as
-/// if DES3 keys were wrapped). Every other category's family types
-/// the key the operation acted on, so those segments keep the bare
-/// label.
-fn wrap_operation_key_noun(category: &str) -> Option<&'static str> {
+/// wrapping mechanism — and on a derive row the base key, never the
+/// wrapped or derived key, so the segment says the operation was
+/// done WITH that key (`probably with DES3 wrapping key: 23`, never
+/// a bare `probably DES3`, which reads as if DES3 keys were wrapped).
+/// Every other category's family types the key the operation acted
+/// on, so those segments keep the bare label.
+fn operation_key_noun(category: &str) -> Option<&'static str> {
     match category {
         "wrap" | "wrap_authenticated" => Some("wrapping key"),
         "unwrap" | "unwrap_authenticated" => Some("unwrapping key"),
+        "derive" => Some("base key"),
         _ => None,
     }
 }
@@ -2260,6 +2259,8 @@ fn is_wrapped_material(detail: &crate::keymeta::SizeDetail) -> bool {
     matches!(detail, crate::keymeta::SizeDetail::WrappedMaterial { .. })
 }
 
+/// One per-category tally segment: what happened to the call, not an
+/// observer failure (JSON keeps `failed`).
 /// Partition one unknown-metadata row's completions by combined
 /// inference state: valued rows by their combined label, conflicting
 /// rows together, everything else into the unknown residual.
@@ -2290,7 +2291,7 @@ fn partition_inferred(
     let size = (inferred.size.status == InferredStatus::Inferred)
         .then_some(inferred.size.detail.as_ref().map(|(detail, _)| detail))
         .flatten();
-    let noun = wrap_operation_key_noun(row.category);
+    let noun = operation_key_noun(row.category);
     // A wrapped-material size already says what it is about, so it
     // keeps its label: beside a wrap-family it joins after a comma
     // (`with AES wrapping key, wrapped material 24 bytes`), alone it

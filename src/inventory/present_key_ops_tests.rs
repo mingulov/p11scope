@@ -4367,6 +4367,66 @@ fn key_ops_wrap_tally_family_and_wrapped_material_split() {
     );
 }
 
+/// A lone non-wrapped size on a wrap tally still names the
+/// operation key: the length types the wrapping key's size, never
+/// the wrapped material (KW lengths are `WrappedMaterial` and take
+/// the bare label instead).
+#[test]
+fn key_ops_wrap_tally_size_only_names_the_wrapping_key() {
+    let mut observations = populated(9);
+    let mut inference = inferred_rsa_2048(10);
+    inference.family = FamilyState::default();
+    observations.key_operations.push(key_row_inferred(
+        11,
+        "wrap",
+        "wrapping_key",
+        10,
+        "unknown",
+        inference,
+    ));
+    let presentation = key_ops_presentation(observations);
+    let snapshot =
+        render_snapshot_with_verbosity(&presentation, crate::cli::TextVerbosity::Concise);
+    let block = key_ops_block(&snapshot);
+    assert!(
+        block
+            .iter()
+            .any(|line| line.contains("(probably with RSA 2048 wrapping key: 10)")),
+        "size-only wrap tally names the wrapping key:\n{snapshot}"
+    );
+}
+
+/// A derive tally names the base key the same way wrap does: the
+/// family comes from the derivation mechanism typing the base key,
+/// never the derived key.
+#[test]
+fn key_ops_derive_tally_names_the_base_key() {
+    let mut observations = populated(9);
+    observations.key_operations.push(key_row_inferred(
+        11,
+        "derive",
+        "base_key",
+        7,
+        "unknown",
+        inferred_family_only(KeyFamily::Ec, 7),
+    ));
+    let presentation = key_ops_presentation(observations);
+    let snapshot =
+        render_snapshot_with_verbosity(&presentation, crate::cli::TextVerbosity::Concise);
+    let block = key_ops_block(&snapshot);
+    assert!(
+        block.iter().any(|line| line.contains(
+            "derive 7 completed, 0 returned errors, 0 active operations \
+             (probably with EC base key: 7)"
+        )),
+        "derive tally names the base key:\n{snapshot}"
+    );
+    assert!(
+        block.iter().all(|line| !line.contains("(probably EC:")),
+        "no bare family segment on a derive tally:\n{snapshot}"
+    );
+}
+
 /// The `-v` wrap row needs no rewording: its prefix already names the
 /// role the inference attaches to, so `probably DES3 (from
 /// mechanism)` reads as the unwrapping key's family. This pins that

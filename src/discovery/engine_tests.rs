@@ -23879,7 +23879,7 @@ fn sh_wrapped_sleep_failed_proof_leaves_no_process() {
 /// repeats best-effort so a mid-test panic (including a loud readiness
 /// panic before any manual cleanup) cannot strand a 600 s sleep visible
 /// to system-wide enumerations.
-struct ParkedSleep {
+pub(crate) struct ParkedSleep {
     pid: u32,
     child: Option<std::process::Child>,
 }
@@ -23889,7 +23889,7 @@ impl ParkedSleep {
     /// parent-death, and prove the child parked before returning.
     /// Readiness and cleanup custody arrive together: no scan can run
     /// on an unproven child, and no panic path can leak it.
-    fn spawn_parked(command: &mut std::process::Command) -> Self {
+    pub(crate) fn spawn_parked(command: &mut std::process::Command) -> Self {
         // Custody first: prove on the constructed guard so a park panic
         // unwinds through `Drop`.
         let this = Self::spawn_unparked(command);
@@ -23936,7 +23936,7 @@ impl ParkedSleep {
         child
     }
 
-    fn pid(&self) -> u32 {
+    pub(crate) fn pid(&self) -> u32 {
         self.pid
     }
 
@@ -108955,7 +108955,7 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
     // instead of passing green-to-green. Update deliberately with each
     // conversion (bare→guarded moves one unit from the exemption list
     // to the guarded count).
-    assert_eq!(guarded_total, 256, "guarded constructor occurrences");
+    assert_eq!(guarded_total, 257, "guarded constructor occurrences");
     assert_eq!(other, 53, "Other (allowlisted literal) occurrences");
     assert_eq!(waited, 4, "inline-waited occurrences");
     assert_eq!(

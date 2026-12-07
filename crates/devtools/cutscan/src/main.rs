@@ -68,12 +68,14 @@ fn to_json(value: &serde_json::Value) -> Result<String, String> {
     serde_json::to_string_pretty(value).map_err(|error| error.to_string())
 }
 
+/// Parsed `depcheck` tail flags: cfg universe, OUT_DIR candidates,
+/// and the optional allowlist path.
+type DepcheckRest = (Vec<String>, Vec<PathBuf>, Option<String>);
+
 /// Parse repeatable `--cfg NAME` flags (the dep-info unit's cfg
 /// universe), `--out-dir PATH` flags (its OUT_DIR candidates), and
 /// one `--allowlist PATH` flag (its data-row authorizations).
-fn parse_depcheck_rest(
-    args: &[String],
-) -> Result<(Vec<String>, Vec<PathBuf>, Option<String>), String> {
+fn parse_depcheck_rest(args: &[String]) -> Result<DepcheckRest, String> {
     let mut cfgs = Vec::new();
     let mut out_dirs = Vec::new();
     let mut allowlist = None;

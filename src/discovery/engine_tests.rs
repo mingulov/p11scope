@@ -51053,6 +51053,41 @@ fn legacy_manifest_schemas_are_rejected_with_rediscovery_instruction() {
     }
 }
 
+#[test]
+fn manifest_deep_nesting_is_a_typed_refusal() {
+    // A --manifest is operator input parsed into a Value: deeply
+    // nested bytes must be refused with a typed error, never crash.
+    // Plain brackets hit serde_json's recursion limit, which pins
+    // the limit active on this path. The RUSTSEC-2026-0650
+    // proof-of-concept shape (inert without serde's `raw_value`
+    // feature, which this workspace does not enable) parses as an
+    // ordinary object and is refused by the schema gate instead; a
+    // future serde hardening could refuse it at parse time, and
+    // either typed refusal is correct. Both are well under the
+    // 16 MiB manifest bound, so the refusals come from the parser
+    // and the schema check, not the byte limit.
+    let dir = tempfile::tempdir().unwrap();
+    let brackets = dir.path().join("brackets.json");
+    std::fs::write(
+        &brackets,
+        format!("{}1{}", "[".repeat(10_000), "]".repeat(10_000)),
+    )
+    .unwrap();
+    let err = read_manifest_file(&brackets).unwrap_err().to_string();
+    assert!(err.contains("parsing manifest"), "{err}");
+    let probe = dir.path().join("probe.json");
+    std::fs::write(
+        &probe,
+        crate::inventory_diff::input::rustsec_2026_0650_probe(400),
+    )
+    .unwrap();
+    let err = read_manifest_file(&probe).unwrap_err().to_string();
+    assert!(
+        err.contains("parsing manifest") || err.contains("schema mismatch"),
+        "typed manifest refusal, got {err:?}"
+    );
+}
+
 /// A small owned fixture, represented by empty scan facts and pinned the way
 /// a capture pins a provider: one real `PinnedObjects` key, with no
 /// privileges. Historically the test binary itself; instrumented builds
@@ -108288,7 +108323,7 @@ const CUSTODY_RECEIVING_CTORS: [(&str, &str, usize, &str); 2] = [
     (
         "SystemScopeChildGuard::new",
         "src/discovery/engine_tests.rs",
-        54862,
+        54897,
         "fn new(child: std::process::Child)",
     ),
     (
@@ -108598,7 +108633,7 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
         ),
         (
             "src/discovery/engine_tests.rs",
-            115177,
+            115212,
             22,
             "std::process::Command::new(sh)",
             "owned_tree_watch_exec_restarts_the_backoff_streak",
@@ -108798,7 +108833,7 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
         ),
         (
             "src/discovery/engine_tests.rs",
-            69632,
+            69667,
             9,
             "std::process::Command::new(sleep)",
             "peer_census_alignment_respawns_a_mismatched_peer",
@@ -108869,7 +108904,7 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
         ),
         (
             "src/discovery/engine_tests.rs",
-            58202,
+            58237,
             23,
             "manuallydrop:first",
             "review_metadata_unmap_releases_omitted_provider_pins_after_memory_rescan",
@@ -108964,25 +108999,25 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
             ("src/discovery/engine_tests.rs".to_string(), 24078),
             ("src/discovery/engine_tests.rs".to_string(), 35145),
             ("src/discovery/engine_tests.rs".to_string(), 35163),
-            ("src/discovery/engine_tests.rs".to_string(), 82563),
-            ("src/discovery/engine_tests.rs".to_string(), 83036),
-            ("src/discovery/engine_tests.rs".to_string(), 83127),
-            ("src/discovery/engine_tests.rs".to_string(), 83307),
-            ("src/discovery/engine_tests.rs".to_string(), 83630),
-            ("src/discovery/engine_tests.rs".to_string(), 83664),
-            ("src/discovery/engine_tests.rs".to_string(), 84019),
-            ("src/discovery/engine_tests.rs".to_string(), 84331),
-            ("src/discovery/engine_tests.rs".to_string(), 84417),
-            ("src/discovery/engine_tests.rs".to_string(), 84491),
-            ("src/discovery/engine_tests.rs".to_string(), 84525),
-            ("src/discovery/engine_tests.rs".to_string(), 84656),
-            ("src/discovery/engine_tests.rs".to_string(), 85350),
-            ("src/discovery/engine_tests.rs".to_string(), 85704),
-            ("src/discovery/engine_tests.rs".to_string(), 86297),
-            ("src/discovery/engine_tests.rs".to_string(), 86553),
-            ("src/discovery/engine_tests.rs".to_string(), 87105),
-            ("src/discovery/engine_tests.rs".to_string(), 87796),
-            ("src/discovery/engine_tests.rs".to_string(), 88950),
+            ("src/discovery/engine_tests.rs".to_string(), 82598),
+            ("src/discovery/engine_tests.rs".to_string(), 83071),
+            ("src/discovery/engine_tests.rs".to_string(), 83162),
+            ("src/discovery/engine_tests.rs".to_string(), 83342),
+            ("src/discovery/engine_tests.rs".to_string(), 83665),
+            ("src/discovery/engine_tests.rs".to_string(), 83699),
+            ("src/discovery/engine_tests.rs".to_string(), 84054),
+            ("src/discovery/engine_tests.rs".to_string(), 84366),
+            ("src/discovery/engine_tests.rs".to_string(), 84452),
+            ("src/discovery/engine_tests.rs".to_string(), 84526),
+            ("src/discovery/engine_tests.rs".to_string(), 84560),
+            ("src/discovery/engine_tests.rs".to_string(), 84691),
+            ("src/discovery/engine_tests.rs".to_string(), 85385),
+            ("src/discovery/engine_tests.rs".to_string(), 85739),
+            ("src/discovery/engine_tests.rs".to_string(), 86332),
+            ("src/discovery/engine_tests.rs".to_string(), 86588),
+            ("src/discovery/engine_tests.rs".to_string(), 87140),
+            ("src/discovery/engine_tests.rs".to_string(), 87831),
+            ("src/discovery/engine_tests.rs".to_string(), 88985),
         ],
         "unexpected received-transfer set: {received:?}"
     );

@@ -1005,6 +1005,22 @@ fn depth_is_bounded_for_unknown_arrays_and_objects() {
 }
 
 #[test]
+fn rustsec_2026_0650_probe_is_a_typed_refusal() {
+    // The advisory's nested-RawValue shape must not crash the offline
+    // reader: the shared bounds refuse it before any deep tree exists.
+    let probe = rustsec_2026_0650_probe(400);
+    let error = parse_snapshot(probe.as_bytes()).unwrap_err().to_string();
+    assert!(
+        error.contains("inventory") && error.contains("limit"),
+        "typed inventory refusal, got {error:?}"
+    );
+    // Plain deep brackets hit the default depth bound the same way.
+    let brackets = format!("{}1{}", "[".repeat(10_000), "]".repeat(10_000));
+    let error = parse_snapshot(brackets.as_bytes()).unwrap_err().to_string();
+    assert!(error.contains("depth limit"), "{error:?}");
+}
+
+#[test]
 fn regular_symlink_preserves_open_descriptor() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("input");

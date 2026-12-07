@@ -7932,6 +7932,33 @@ mod tests {
         assert!(paths.is_empty(), "a FIFO attests no paths: {paths:?}");
     }
 
+    #[test]
+    fn manifest_attested_paths_deep_nesting_yields_no_candidates() {
+        // The startup conflict check parses the operator's manifest
+        // into a Value with no size bound: deeply nested input must
+        // fail closed with no candidates, never crash. Plain brackets
+        // hit serde_json's recursion limit; the RUSTSEC-2026-0650
+        // proof-of-concept shape (inert without serde's `raw_value`
+        // feature, which this workspace does not enable) parses but
+        // names no module path.
+        let dir = tempfile::tempdir().unwrap();
+        let brackets = dir.path().join("brackets.json");
+        std::fs::write(
+            &brackets,
+            format!("{}1{}", "[".repeat(10_000), "]".repeat(10_000)),
+        )
+        .unwrap();
+        assert!(manifest_attested_paths(&brackets).is_empty());
+        let probe = dir.path().join("probe.json");
+        std::fs::write(
+            &probe,
+            crate::inventory_diff::input::rustsec_2026_0650_probe(400),
+        )
+        .unwrap();
+        let paths = manifest_attested_paths(&probe);
+        assert!(paths.is_empty(), "deep nesting attests no paths: {paths:?}");
+    }
+
     // ------------------------------------------------------------------
     // --key-sizes opt-in (v0.8.0 keymeta, spec §10.5).
     // ------------------------------------------------------------------

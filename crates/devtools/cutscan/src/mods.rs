@@ -1111,11 +1111,6 @@ fn attr_include_lines(tokens: &proc_macro2::TokenStream) -> Vec<(u32, u32)> {
     out
 }
 
-/// 1-based line of a macro invocation.
-fn macro_line(node: &syn::Macro) -> u32 {
-    node.span().start().line as u32
-}
-
 /// (Line, column) of a macro invocation's final path ident (round
 /// 11: the census matches per occurrence, so multi-segment paths
 /// key by the invocation ident both sides can see identically).

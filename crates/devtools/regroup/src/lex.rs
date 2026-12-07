@@ -192,9 +192,7 @@ impl Lexed {
     /// Byte range of 1-based `line` including its terminator.
     pub fn line_range(&self, line: usize) -> Option<(usize, usize)> {
         let start = self.line_start(line)?;
-        let end = self
-            .line_start(line + 1)
-            .unwrap_or(self.classes.len());
+        let end = self.line_start(line + 1).unwrap_or(self.classes.len());
         Some((start, end))
     }
 
@@ -282,7 +280,9 @@ impl Lexed {
         let mut significant = self.tokens_on_line(line).into_iter().filter_map(|at| {
             let token = &self.tokens[at];
             match token.kind {
-                TokenKind::Whitespace | TokenKind::LineComment | TokenKind::BlockComment { .. } => None,
+                TokenKind::Whitespace | TokenKind::LineComment | TokenKind::BlockComment { .. } => {
+                    None
+                }
                 _ => Some(token),
             }
         });

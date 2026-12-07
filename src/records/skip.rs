@@ -68,6 +68,12 @@ pub(crate) const COLLECTION_STOP_REASON: &str =
 /// Port of `scan::NO_TABLE_FOUND_MARKER`.
 pub(crate) const NO_TABLE_FOUND_MARKER: &str =
     "no function table was found in its file-backed data";
+/// Port of `exit_rescan::EXIT_RESCAN_REASON` (prefix: the engine
+/// appends call counts).
+pub(crate) const EXIT_RESCAN_ENGINE_REASON: &str = "memory re-scan failed while it exited";
+/// Port of `exit_rescan::EXIT_RESCAN_UNPROVEN_REASON`.
+pub(crate) const EXIT_RESCAN_ENGINE_UNPROVEN_REASON: &str =
+    "memory re-scan failed and the process was not proven exited";
 /// Port of `scan::HINT_NOT_MAPPED_REASON`.
 pub(crate) const HINT_NOT_MAPPED_REASON: &str = "not mapped in the target";
 /// Port of `scan::NO_ABSOLUTE_PATHNAME_REASON`.
@@ -332,6 +338,10 @@ pub(crate) const METRICS_SHORT_LIVED_REASON: &str = "providers loaded only by sh
 pub(crate) const DISCOVERY_UNAVAILABLE: &str = "discovery unavailable";
 /// Port of the private `MID_FLIGHT_REASON` in `render.rs`.
 pub(crate) const MID_FLIGHT_REASON: &str = "process exited mid-flight";
+/// Port of `render::EXIT_RESCAN_PUBLIC_REASON`.
+pub(crate) const EXIT_RESCAN_PUBLIC_REASON: &str = "process exited during its memory re-scan";
+/// Port of `render::EXIT_RESCAN_UNPROVEN_PUBLIC_REASON`.
+pub(crate) const EXIT_RESCAN_UNPROVEN_PUBLIC_REASON: &str = "exit not proven at capture end";
 /// Port of the private `SCAN_BUDGET_REASON` in `render.rs`.
 pub(crate) const SCAN_BUDGET_REASON: &str = "scan budget exhausted";
 /// Port of the private `LOADER_CONTEXT_REASON` in `render.rs`.
@@ -529,6 +539,27 @@ fn is_mid_flight_pair(subject: &str, reason: &str) -> bool {
             "a process in scope could not be retained or scanned before it changed; a provider only that generation mapped was never discovered",
         )
     )
+}
+
+/// Whether a subject names one pid's `/proc/<pid>/mem`. Port of the
+/// private `is_mem_open_subject` in `render.rs`.
+fn is_mem_open_subject(subject: &str) -> bool {
+    subject
+        .strip_prefix("/proc/")
+        .and_then(|rest| rest.strip_suffix("/mem"))
+        .is_some_and(|pid| !pid.is_empty() && pid.bytes().all(|b| b.is_ascii_digit()))
+}
+
+/// Whether an internal skip is a proven-exit exit-rescan record. Port
+/// of the private `is_exit_rescan_pair` in `render.rs`.
+fn is_exit_rescan_pair(subject: &str, reason: &str) -> bool {
+    is_mem_open_subject(subject) && reason.starts_with(EXIT_RESCAN_ENGINE_REASON)
+}
+
+/// Whether an internal skip is a never-proven exit-rescan record. Port
+/// of the private `is_exit_rescan_unproven_pair` in `render.rs`.
+fn is_exit_rescan_unproven_pair(subject: &str, reason: &str) -> bool {
+    is_mem_open_subject(subject) && reason == EXIT_RESCAN_ENGINE_UNPROVEN_REASON
 }
 
 /// Whether an internal skip is one of the two no-unique-loader-context
@@ -796,6 +827,8 @@ pub(crate) enum SkipKind {
     FunctionEntry,
     GatedNull,
     MidFlight,
+    ExitRescan,
+    ExitRescanUnproven,
     ScanBudget,
     LoaderContextMissing,
     StaticGapIncomplete,
@@ -875,6 +908,12 @@ impl SkipKind {
         }
         if is_mid_flight_pair(subject, reason) {
             return Self::MidFlight;
+        }
+        if is_exit_rescan_pair(subject, reason) {
+            return Self::ExitRescan;
+        }
+        if is_exit_rescan_unproven_pair(subject, reason) {
+            return Self::ExitRescanUnproven;
         }
         if reason.contains(WORK_CEILING_REASON) {
             return Self::ScanBudget;
@@ -983,6 +1022,8 @@ impl SkipKind {
             },
             Self::DroppedPass
             | Self::MidFlight
+            | Self::ExitRescan
+            | Self::ExitRescanUnproven
             | Self::ScanBudget
             | Self::LoaderContextMissing
             | Self::StaticGapIncomplete
@@ -998,6 +1039,8 @@ impl SkipKind {
                 let reason = match self {
                     Self::DroppedPass | Self::GenericDiscovery => DISCOVERY_UNAVAILABLE,
                     Self::MidFlight => MID_FLIGHT_REASON,
+                    Self::ExitRescan => EXIT_RESCAN_PUBLIC_REASON,
+                    Self::ExitRescanUnproven => EXIT_RESCAN_UNPROVEN_PUBLIC_REASON,
                     Self::ScanBudget => SCAN_BUDGET_REASON,
                     Self::LoaderContextMissing => LOADER_CONTEXT_REASON,
                     Self::StaticGapIncomplete => STATIC_GAP_INCOMPLETE,
@@ -1276,6 +1319,17 @@ mod tests {
         );
     }
 
+    /// Restated exit-rescan engine sentences equal the old consts.
+    #[test]
+    fn restated_exit_rescan_consts_equal_old() {
+        use crate::discovery::exit_rescan as old_rescan;
+        assert_eq!(EXIT_RESCAN_ENGINE_REASON, old_rescan::EXIT_RESCAN_REASON);
+        assert_eq!(
+            EXIT_RESCAN_ENGINE_UNPROVEN_REASON,
+            old_rescan::EXIT_RESCAN_UNPROVEN_REASON
+        );
+    }
+
     /// The three private mapping sentences are verified through the old
     /// stop matcher: it accepts exactly these prefixes, and rejects
     /// near misses built from them.
@@ -1500,6 +1554,11 @@ mod tests {
     fn restated_render_consts_equal_old() {
         use crate::render as old;
         assert_eq!(NULL_POINTER_REASON, old::NULL_POINTER_REASON);
+        assert_eq!(EXIT_RESCAN_PUBLIC_REASON, old::EXIT_RESCAN_PUBLIC_REASON);
+        assert_eq!(
+            EXIT_RESCAN_UNPROVEN_PUBLIC_REASON,
+            old::EXIT_RESCAN_UNPROVEN_PUBLIC_REASON
+        );
         assert_eq!(COVERAGE_RETIRED_SUBJECT, old::COVERAGE_RETIRED_SUBJECT);
         assert_eq!(COVERAGE_RETIRED_REASON, old::COVERAGE_RETIRED_REASON);
         assert_eq!(RUN_TREE_SUBJECT, old::RUN_TREE_SUBJECT);
@@ -1635,6 +1694,14 @@ mod tests {
             (
                 "live discovery generation".to_string(),
                 "candidate generation changed before mutation; canonical identity, plan, and links were unchanged".to_string(),
+            ),
+            (
+                "/proc/4242/mem".to_string(),
+                "memory re-scan failed while it exited; 3 calls, 1 unscanned".to_string(),
+            ),
+            (
+                "/proc/4242/mem".to_string(),
+                "memory re-scan failed and the process was not proven exited".to_string(),
             ),
             (
                 "live inventory generation".to_string(),
@@ -1978,6 +2045,22 @@ mod tests {
             K::MidFlight
         );
         assert_eq!(
+            SkipKind::classify(
+                "/proc/4242/mem",
+                "memory re-scan failed while it exited; 3 calls, 1 unscanned",
+                false
+            ),
+            K::ExitRescan
+        );
+        assert_eq!(
+            SkipKind::classify(
+                "/proc/4242/mem",
+                "memory re-scan failed and the process was not proven exited",
+                false
+            ),
+            K::ExitRescanUnproven
+        );
+        assert_eq!(
             SkipKind::classify("scope", WORK_CEILING_REASON, false),
             K::ScanBudget
         );
@@ -2114,6 +2197,11 @@ mod tests {
             (SkipKind::DeepScanCapped, DEEP_SCAN_SELECTION_CAPPED),
             (SkipKind::DroppedPass, DISCOVERY_UNAVAILABLE),
             (SkipKind::MidFlight, MID_FLIGHT_REASON),
+            (SkipKind::ExitRescan, EXIT_RESCAN_PUBLIC_REASON),
+            (
+                SkipKind::ExitRescanUnproven,
+                EXIT_RESCAN_UNPROVEN_PUBLIC_REASON,
+            ),
             (SkipKind::ScanBudget, SCAN_BUDGET_REASON),
             (SkipKind::LoaderContextMissing, LOADER_CONTEXT_REASON),
             (SkipKind::StaticGapIncomplete, STATIC_GAP_INCOMPLETE),
@@ -2188,6 +2276,8 @@ mod tests {
             (K::DeepScanCapped, C::Discovery),
             (K::DroppedPass, C::Discovery),
             (K::MidFlight, C::Discovery),
+            (K::ExitRescan, C::Discovery),
+            (K::ExitRescanUnproven, C::Discovery),
             (K::ScanBudget, C::Discovery),
             (K::LoaderContextMissing, C::Discovery),
             (K::OverlayUncertainty, C::Discovery),

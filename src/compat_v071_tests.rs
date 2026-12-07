@@ -5,30 +5,48 @@
 //! schema. See `tests/fixtures/upgrade/README.md` for provenance.
 
 use serde_json::{Value, json};
+use std::sync::LazyLock;
 
-const SCHEMA071: &[u8] = include_bytes!(concat!(
-    env!("CARGO_MANIFEST_DIR"),
-    "/tests/fixtures/upgrade/v071-observed-profile-v3.schema.json"
-));
-const PROFILE071: &[u8] = include_bytes!(concat!(
-    env!("CARGO_MANIFEST_DIR"),
-    "/tests/fixtures/upgrade/v071-observed-profile-signer.json"
-));
-const METRICS071: &[u8] = include_bytes!(concat!(
-    env!("CARGO_MANIFEST_DIR"),
-    "/tests/fixtures/upgrade/v071-observed-metrics.json"
-));
-const PROFILE072: &[u8] = include_bytes!(concat!(
-    env!("CARGO_MANIFEST_DIR"),
-    "/tests/fixtures/upgrade/v072-observed-profile.json"
-));
-const METRICS072: &[u8] = include_bytes!(concat!(
-    env!("CARGO_MANIFEST_DIR"),
-    "/tests/fixtures/upgrade/v072-observed-metrics.json"
-));
+// Runtime reads, not `include_bytes!` (depcheck cannot map manifest-concat
+// data includes; same bytes, read once).
+static SCHEMA071: LazyLock<Vec<u8>> = LazyLock::new(|| {
+    read_fixture(
+        "tests/fixtures/upgrade/v071-observed-profile-v3.schema.json",
+        "v071-observed-profile-v3.schema.json",
+    )
+});
+static PROFILE071: LazyLock<Vec<u8>> = LazyLock::new(|| {
+    read_fixture(
+        "tests/fixtures/upgrade/v071-observed-profile-signer.json",
+        "v071-observed-profile-signer.json",
+    )
+});
+static METRICS071: LazyLock<Vec<u8>> = LazyLock::new(|| {
+    read_fixture(
+        "tests/fixtures/upgrade/v071-observed-metrics.json",
+        "v071-observed-metrics.json",
+    )
+});
+static PROFILE072: LazyLock<Vec<u8>> = LazyLock::new(|| {
+    read_fixture(
+        "tests/fixtures/upgrade/v072-observed-profile.json",
+        "v072-observed-profile.json",
+    )
+});
+static METRICS072: LazyLock<Vec<u8>> = LazyLock::new(|| {
+    read_fixture(
+        "tests/fixtures/upgrade/v072-observed-metrics.json",
+        "v072-observed-metrics.json",
+    )
+});
+
+fn read_fixture(rel: &str, what: &str) -> Vec<u8> {
+    std::fs::read(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(rel))
+        .unwrap_or_else(|error| panic!("read {what} fixture: {error}"))
+}
 
 fn schema_071() -> Value {
-    serde_json::from_slice(SCHEMA071).unwrap()
+    serde_json::from_slice(&SCHEMA071).unwrap()
 }
 
 fn schema_head() -> Value {
@@ -56,7 +74,10 @@ fn document(bytes: &[u8]) -> Value {
 fn v071_documents_validate_against_both_schemas() {
     let old = schema_071();
     let new = schema_head();
-    for (name, bytes) in [("profile", PROFILE071), ("metrics", METRICS071)] {
+    for (name, bytes) in [
+        ("profile", PROFILE071.as_slice()),
+        ("metrics", METRICS071.as_slice()),
+    ] {
         let document = document(bytes);
         assert!(
             valid(&old, &document),
@@ -89,7 +110,7 @@ fn v072_documents_fail_the_old_schema() {
     for (name, bytes, unexpected, extra_not) in [
         (
             "profile",
-            PROFILE072,
+            PROFILE072.as_slice(),
             BTreeSet::from([
                 "coverage_retired_slots",
                 "member_stop_attached",
@@ -100,7 +121,7 @@ fn v072_documents_fail_the_old_schema() {
         ),
         (
             "metrics",
-            METRICS072,
+            METRICS072.as_slice(),
             BTreeSet::from([
                 "coverage_retired_slots",
                 "member_stop_attached",
@@ -147,7 +168,7 @@ fn v072_documents_fail_the_old_schema() {
     // counts the disclosure shares with the profile lane: the old
     // `not` branch above fires on them (it cannot name which), so
     // their presence is pinned here instead.
-    let metrics = document(METRICS072);
+    let metrics = document(&METRICS072);
     for key in [
         "learned_cap_skipped",
         "learned_event_loss",
@@ -178,14 +199,14 @@ fn profile_version_tolerant_fields_are_all_or_none() {
     ];
     let new = schema_head();
     for held in 0..FIELDS.len() {
-        let mut singleton = document(PROFILE071);
+        let mut singleton = document(&PROFILE071);
         singleton["evidence"][FIELDS[held]] = json!(0);
         assert!(
             !valid(&new, &singleton),
             "a lone {} is malformed",
             FIELDS[held]
         );
-        let mut all_but_one = document(PROFILE071);
+        let mut all_but_one = document(&PROFILE071);
         for (index, field) in FIELDS.iter().enumerate() {
             if index != held {
                 all_but_one["evidence"][field] = json!(0);
@@ -197,7 +218,7 @@ fn profile_version_tolerant_fields_are_all_or_none() {
             FIELDS[held]
         );
     }
-    let mut full = document(PROFILE071);
+    let mut full = document(&PROFILE071);
     for field in FIELDS {
         full["evidence"][field] = json!(0);
     }
@@ -213,7 +234,7 @@ fn profile_version_tolerant_fields_are_all_or_none() {
 fn schema_matrix_rejects_a_broken_document() {
     let old = schema_071();
     let new = schema_head();
-    let mut document = document(PROFILE071);
+    let mut document = document(&PROFILE071);
     document["evidence"]
         .as_object_mut()
         .unwrap()

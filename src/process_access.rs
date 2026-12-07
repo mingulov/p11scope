@@ -539,9 +539,12 @@ mod tests {
         unconfined_first(&stderr_line(&block), "stderr line");
         unconfined_first(&gap_reason(&block, None), "gap");
         unconfined_first(&gap_reason(&block, Some(164)), "gap with count");
-        unconfined_first(
-            include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/docs/demo/README.md")),
-            "docs/demo/README.md",
-        );
+        // Runtime read, not `include_str!` (depcheck cannot map
+        // manifest-concat data includes; same bytes).
+        let demo_readme = std::fs::read_to_string(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("docs/demo/README.md"),
+        )
+        .expect("read docs/demo/README.md fixture");
+        unconfined_first(&demo_readme, "docs/demo/README.md");
     }
 }

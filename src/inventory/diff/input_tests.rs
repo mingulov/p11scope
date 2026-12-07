@@ -5,15 +5,25 @@
 use super::input::*;
 use crate::fixture_guard::DieWithParent as _;
 use serde_json::{Value, json};
+use std::sync::LazyLock;
 use std::{fs, os::unix::fs::MetadataExt};
 
-const FIXTURE: &[u8] = include_bytes!(concat!(
-    env!("CARGO_MANIFEST_DIR"),
-    "/tests/fixtures/inventory-diff/scan-current.json"
-));
+// Runtime reads, not `include_bytes!` (depcheck cannot map manifest-concat
+// data includes; same bytes, read once).
+static FIXTURE: LazyLock<Vec<u8>> = LazyLock::new(|| {
+    read_fixture(
+        "tests/fixtures/inventory-diff/scan-current.json",
+        "scan-current.json",
+    )
+});
+
+fn read_fixture(rel: &str, what: &str) -> Vec<u8> {
+    std::fs::read(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(rel))
+        .unwrap_or_else(|error| panic!("read {what} fixture: {error}"))
+}
 
 fn fixture() -> Value {
-    serde_json::from_slice(FIXTURE).unwrap()
+    serde_json::from_slice(&FIXTURE).unwrap()
 }
 fn bytes(value: &Value) -> Vec<u8> {
     serde_json::to_vec(value).unwrap()
@@ -25,7 +35,7 @@ fn rejected(value: &Value, field: &str) {
 
 #[test]
 fn current_fixture_resolves_nonempty_evidence() {
-    let snapshot = parse_snapshot(FIXTURE).unwrap();
+    let snapshot = parse_snapshot(&FIXTURE).unwrap();
     assert_eq!(snapshot.scope, "pid:4242");
     assert_eq!(
         (
@@ -567,7 +577,7 @@ fn unbound_use_executables_default_for_old_captures() {
 
 #[test]
 fn native_witness_images_default_for_old_captures() {
-    let snapshot = parse_snapshot(FIXTURE).unwrap();
+    let snapshot = parse_snapshot(&FIXTURE).unwrap();
     let witnesses = snapshot.observation.native_witnesses.as_ref().unwrap();
     assert_eq!(
         (
@@ -734,14 +744,18 @@ fn current_era(value: &mut Value) {
 
 /// Real v0.7.1 captures (official release binary). See
 /// `tests/fixtures/upgrade/README.md` for provenance.
-const PROFILE071: &[u8] = include_bytes!(concat!(
-    env!("CARGO_MANIFEST_DIR"),
-    "/tests/fixtures/upgrade/v071-observed-profile-signer.json"
-));
-const METRICS071: &[u8] = include_bytes!(concat!(
-    env!("CARGO_MANIFEST_DIR"),
-    "/tests/fixtures/upgrade/v071-observed-metrics.json"
-));
+static PROFILE071: LazyLock<Vec<u8>> = LazyLock::new(|| {
+    read_fixture(
+        "tests/fixtures/upgrade/v071-observed-profile-signer.json",
+        "v071-observed-profile-signer.json",
+    )
+});
+static METRICS071: LazyLock<Vec<u8>> = LazyLock::new(|| {
+    read_fixture(
+        "tests/fixtures/upgrade/v071-observed-metrics.json",
+        "v071-observed-metrics.json",
+    )
+});
 
 #[test]
 fn real_v071_profile_and_metrics_refuse_before_section_parsing() {
@@ -749,9 +763,13 @@ fn real_v071_profile_and_metrics_refuse_before_section_parsing() {
     // all, so a named-schema refusal proves the schema check fires
     // before section parsing (a schema-swapped inventory cannot).
     for (bytes, schema, name) in [
-        (PROFILE071, "p11scope/observed-profile/v3", "profile"),
         (
-            METRICS071,
+            PROFILE071.as_slice(),
+            "p11scope/observed-profile/v3",
+            "profile",
+        ),
+        (
+            METRICS071.as_slice(),
             "p11scope/observed-profile/v3-metrics",
             "metrics",
         ),
@@ -763,10 +781,10 @@ fn real_v071_profile_and_metrics_refuse_before_section_parsing() {
         assert!(error.contains("unsupported schema"), "{name}: {error}");
         assert!(error.contains(schema), "{name}: {error}");
     }
-    let error = parse_snapshot(PROFILE071).unwrap_err().to_string();
+    let error = parse_snapshot(&PROFILE071).unwrap_err().to_string();
     assert!(error.contains("inventory cbom"), "{error}");
     // Metrics output converts nowhere: the remedy names captures, not cbom.
-    let error = parse_snapshot(METRICS071).unwrap_err().to_string();
+    let error = parse_snapshot(&METRICS071).unwrap_err().to_string();
     assert!(
         error.contains("capture an inventory for each side instead"),
         "{error}"
@@ -990,7 +1008,7 @@ fn depth_is_bounded_for_unknown_arrays_and_objects() {
 fn regular_symlink_preserves_open_descriptor() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("input");
-    fs::write(&path, FIXTURE).unwrap();
+    fs::write(&path, FIXTURE.as_slice()).unwrap();
     let alias = dir.path().join("alias");
     std::os::unix::fs::symlink(&path, &alias).unwrap();
     let loaded = read_snapshot(&alias).unwrap();
@@ -1080,7 +1098,7 @@ fn bytes_read_bound_ignores_a_readers_original_size() {
 fn oversized_regular_file_and_directory_are_errors() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("large");
-    fs::write(&path, FIXTURE).unwrap();
+    fs::write(&path, FIXTURE.as_slice()).unwrap();
     let limits = InputLimits {
         bytes: FIXTURE.len() - 1,
         ..InputLimits::default()
@@ -1326,7 +1344,7 @@ fn hostile_truncation_at_every_byte_boundary_is_refused_or_consistent() {
             Err(_) => refused += 1,
         }
     }
-    assert_snapshot_consistent(&parse_snapshot(FIXTURE).unwrap(), "full fixture");
+    assert_snapshot_consistent(&parse_snapshot(&FIXTURE).unwrap(), "full fixture");
     assert!(refused > 0, "truncations must usually refuse");
     assert_eq!(refused + accepted, FIXTURE.len());
 }
@@ -1342,7 +1360,7 @@ fn hostile_seeded_mutations_are_refused_or_consistent() {
         nodes: 50_000,
     };
     assert_snapshot_consistent(
-        &parse_with_limits(FIXTURE, limits).expect("fixture must fit the small limits"),
+        &parse_with_limits(&FIXTURE, limits).expect("fixture must fit the small limits"),
         "small-limit fixture",
     );
     let mut rng = HOSTILE_MUTATION_SEED;

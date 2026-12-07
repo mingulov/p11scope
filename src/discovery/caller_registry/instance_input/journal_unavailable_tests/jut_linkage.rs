@@ -516,16 +516,20 @@ pub(super) fn reason_is_journal_unavailable_without_linked_journal() {
 /// the branch condition ever moves.
 #[test]
 pub(super) fn joint_observations_commit_derives_linkage_without_literals() {
-    let production = include_str!(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/src/discovery/caller_registry/instance_input.rs"
-    ))
-    .split_once("fn joint_observations(")
-    .unwrap()
-    .1
-    .split_once("\n    }\n")
-    .unwrap()
-    .0;
+    // Runtime read, not `include_str!` (depcheck cannot map manifest-concat
+    // data includes; same bytes).
+    let production_text = std::fs::read_to_string(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("src/discovery/caller_registry/instance_input.rs"),
+    )
+    .expect("read instance_input.rs fixture");
+    let production = production_text
+        .split_once("fn joint_observations(")
+        .unwrap()
+        .1
+        .split_once("\n    }\n")
+        .unwrap()
+        .0;
     assert!(
         production.contains("commit_with_journal_linked("),
         "the commit entry is pinned: {production}"

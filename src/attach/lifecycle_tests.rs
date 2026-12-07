@@ -45,13 +45,14 @@ impl Fixture {
     fn build_variant(sibling: bool) -> Result<Self> {
         let directory = tempfile::tempdir()?;
         let source = directory.path().join("thread-exit.c");
-        std::fs::write(
-            &source,
-            include_str!(concat!(
-                env!("CARGO_MANIFEST_DIR"),
-                "/tests/fixtures/detailed-thread-exit.c"
-            )),
-        )?;
+        // Runtime read, not `include_str!` (depcheck cannot map
+        // manifest-concat data includes; same bytes).
+        let fixture = std::fs::read_to_string(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("tests/fixtures/detailed-thread-exit.c"),
+        )
+        .expect("read detailed-thread-exit.c fixture");
+        std::fs::write(&source, fixture)?;
         let provider = directory.path().join("provider.so");
         let driver = directory.path().join("driver");
         for is_provider in [true, false] {

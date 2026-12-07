@@ -79,7 +79,7 @@ sys.stdout.write(answer.stdout)
 
     def test_dispatch_defaults_preserve_checks_and_legacy_manual_options(self):
         data = workflow()
-        self.assertEqual(set(data["on"]), {"push", "pull_request", "workflow_dispatch"})
+        self.assertEqual(set(data["on"]), {"push", "pull_request", "schedule", "workflow_dispatch"})
         inputs = data["on"]["workflow_dispatch"]["inputs"]
         self.assertIn("delivery_task", inputs)
         self.assertEqual(inputs["delivery_task"]["options"], ["checks", "packages", "docker", "kubernetes"])
@@ -168,9 +168,12 @@ sys.stdout.write(answer.stdout)
 
     def test_legacy_manual_jobs_cannot_run_alongside_delivery(self):
         jobs = workflow()["jobs"]
-        for identifier, flag in (("release-preview", "release_preview"), ("privileged-e2e", "privileged_e2e")):
+        # ci-speed B narrows release-preview further (off on dev fast-lane
+        # runs); the delivery-exclusion shape stays exact for both jobs.
+        fast_lane = " && (github.ref != 'refs/heads/dev/v0.7.3' || inputs.full == true)"
+        for identifier, flag, extra in (("release-preview", "release_preview", fast_lane), ("privileged-e2e", "privileged_e2e", "")):
             with self.subTest(identifier=identifier):
-                self.assertEqual(jobs[identifier]["if"], "${{ github.event_name == 'workflow_dispatch' && inputs.delivery_task == 'checks' && inputs." + flag + " }}")
+                self.assertEqual(jobs[identifier]["if"], "${{ github.event_name == 'workflow_dispatch' && inputs.delivery_task == 'checks' && inputs." + flag + extra + " }}")
 
     def test_invalid_manual_delivery_choice_fails_without_side_effects(self):
         result, output, _, calls = self.dedupe(task="other")

@@ -147,6 +147,29 @@ fn quote_executable(value: &str) -> String {
         .replace('\u{2029}', "\\u2029")
 }
 
+/// The tail every trace line builder appends after its caller
+/// label: ` sess#N FUNCTION[ MECHANISM] -> RV DURATION`. One
+/// implementation shared by both builders, so the mechanism guard —
+/// print the name whenever the event carries the id, whatever the
+/// return code — lives in exactly one place.
+fn push_line_tail(line: &mut String, ev: &Event, function: &str, session: Option<u64>) {
+    if let Some(n) = session {
+        line.push_str(&format!(" sess#{n}"));
+    }
+    // The function label comes from the target's own tables, so this
+    // terminal boundary escapes controls the way inspect already does.
+    line.push_str(&format!(" {}", render::escape_controls(function)));
+    if ev.capture & capture::MECHANISM_MASK == capture::MECHANISM_VALUE {
+        line.push(' ');
+        line.push_str(&render_mechanism(ev));
+    }
+    line.push_str(&format!(
+        " -> {} {}",
+        rv_name(ev.rv),
+        render::fmt_ns(Some(ev.duration_ns))
+    ));
+}
+
 pub(crate) fn format_line_with_executable(
     ev: &Event,
     wall_ns: u128,
@@ -172,21 +195,7 @@ pub(crate) fn format_line_with_executable(
             fmt_wall_time(wall_ns)
         )
     };
-    if let Some(n) = session {
-        line.push_str(&format!(" sess#{n}"));
-    }
-    // The function label comes from the target's own tables, so this
-    // terminal boundary escapes controls the way inspect already does.
-    line.push_str(&format!(" {}", render::escape_controls(function)));
-    if ev.capture & capture::MECHANISM_MASK == capture::MECHANISM_VALUE {
-        line.push(' ');
-        line.push_str(&render_mechanism(ev));
-    }
-    line.push_str(&format!(
-        " -> {} {}",
-        rv_name(ev.rv),
-        render::fmt_ns(Some(ev.duration_ns))
-    ));
+    push_line_tail(&mut line, ev, function, session);
     line
 }
 
@@ -212,19 +221,7 @@ fn format_line_with_owned(
         quote_executable(basename),
         quote_executable(path),
     );
-    if let Some(n) = session {
-        line.push_str(&format!(" sess#{n}"));
-    }
-    line.push_str(&format!(" {}", render::escape_controls(function)));
-    if ev.capture & capture::MECHANISM_MASK == capture::MECHANISM_VALUE {
-        line.push(' ');
-        line.push_str(&render_mechanism(ev));
-    }
-    line.push_str(&format!(
-        " -> {} {}",
-        rv_name(ev.rv),
-        render::fmt_ns(Some(ev.duration_ns))
-    ));
+    push_line_tail(&mut line, ev, function, session);
     line
 }
 
@@ -1394,6 +1391,25 @@ mod tests {
         assert_eq!(
             line,
             "00:00:00.000000 Unknown executable (PID 12345, TID 12401) C_EncryptInit \
+             CKM_DES3_ECB -> CKR_ARGUMENTS_BAD 18.0us"
+        );
+    }
+
+    #[test]
+    fn owned_failed_init_with_present_mechanism_prints_its_name() {
+        // The owned-command builder shares the one line tail: a failed
+        // init whose id is present prints the name here too, never a
+        // nameless line. Twin of the executable-path pin above — one
+        // pin per builder call site.
+        let mut ev = base_event();
+        ev.mechanism = 0x0000_0132; // CKM_DES3_ECB
+        ev.capture = capture::MECHANISM_VALUE;
+        ev.shape = shape::NONE;
+        ev.rv = 0x07; // CKR_ARGUMENTS_BAD
+        let line = format_line_with_owned(&ev, 0, "C_EncryptInit", None, "/owned/cmd");
+        assert_eq!(
+            line,
+            "00:00:00.000000 \"cmd\" (PID 12345, TID 12401) exe=\"/owned/cmd\" C_EncryptInit \
              CKM_DES3_ECB -> CKR_ARGUMENTS_BAD 18.0us"
         );
     }

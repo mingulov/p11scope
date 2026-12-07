@@ -311,11 +311,17 @@ def read(path: str) -> str:
     """Read `path` plus every file whose header chain leads to it, in
     path order. Answered by the Rust `syn` tool (`read` op), which
     validates the child graph first: anything unresolved raises a
-    typed `ChildGraphError` instead of returning partial text."""
+    typed `ChildGraphError` instead of returning partial text. Files
+    with no split children are returned literally without invoking
+    cargo (byte-identical to the tool output; keeps `--self-test`
+    fast paths cargo-free)."""
     key = _key("read", path)
     if key in _CACHE:
         return _CACHE[key]
-    _load_file(path)
+    text = _load_file(path)
+    if _files_for(path) == [path]:
+        _CACHE[key] = text
+        return text
     result = _run_rust_tool("read", path, None)
     _CACHE[key] = result
     return result

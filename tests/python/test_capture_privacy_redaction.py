@@ -127,7 +127,9 @@ def run_qualify_verify_cli(artifacts, directory, tag):
 # is always staged; a missing sibling fails the mutant proof loudly (no
 # leak without the plant reaching the raise), never silently.
 _MUTANT_CLOSURE = {
-    "scripts/check-capture-evidence.py": [],
+    "scripts/check-capture-evidence.py": [
+        "scripts/lib/splitsources.py",
+    ],
     "scripts/dump-owned-bpf-maps.py": [],
     "scripts/check-canary-evidence.py": [
         "scripts/check-bpf-map-defs.py",
@@ -139,6 +141,7 @@ _MUTANT_CLOSURE = {
         "scripts/system-scope-receipt.py",
         "scripts/system-scope-measure.py",
         "scripts/check-capture-evidence.py",
+        "scripts/lib/splitsources.py",
     ],
 }
 _GUARD_LINE = "raise SystemExit(guarded_main(main))"
@@ -167,6 +170,9 @@ def run_mutant_cli(rel, argv, directory, tag):
         if extra.startswith("scripts/fixtures/"):
             (stage / "fixtures").mkdir(exist_ok=True)
             target = stage / "fixtures" / Path(extra).name
+        if extra.startswith("scripts/lib/"):
+            (stage / "lib").mkdir(exist_ok=True)
+            target = stage / "lib" / Path(extra).name
         shutil.copy(ROOT / extra, target)
     stdout_log = directory / f"{tag}.mutant.stdout.log"
     stderr_log = directory / f"{tag}.mutant.stderr.log"

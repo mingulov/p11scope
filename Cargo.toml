@@ -51,12 +51,11 @@ unicode-width = { version = "=0.2.2", default-features = false }
 [dev-dependencies]
 jsonschema = { version = "0.60", default-features = false }
 p11scope-discover = { version = "0.7.3", path = "crates/discover" }
-proc-macro2 = { version = "1", features = ["span-locations"] }
-sha2 = "=0.11.0"
 # Test-only parse facts for the v0.7.3 caller inventory (records lane):
 # real Rust parses replace the textual scans. No product dependency.
 # proc-macro2 names syn's spans (`span-locations` for line data).
 proc-macro2 = { version = "1", features = ["span-locations"] }
+sha2 = "=0.11.0"
 syn = { version = "2", features = ["full", "parsing", "visit", "extra-traits"] }
 tempfile = "3"
 toml = { version = "1", default-features = false, features = ["parse", "std"] }

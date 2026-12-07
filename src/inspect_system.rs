@@ -6176,6 +6176,54 @@ mod tests {
         );
     }
 
+    /// `inventory --manifest` reads operator manifests through its own
+    /// budgeted reader: deeply nested bytes are a typed refusal, never
+    /// a crash. Plain brackets hit serde_json's recursion limit; the
+    /// RUSTSEC-2026-0650 proof-of-concept shape (inert without serde's
+    /// `raw_value` feature, which this workspace does not enable)
+    /// parses and is refused by the schema gate. The valid doc reads
+    /// back its single object (positive control).
+    #[test]
+    fn count_manifest_read_deep_nesting_is_a_typed_refusal() {
+        let (_dir, doc) = count_manifest_doc();
+        let back = super::read_count_manifest_file(
+            &doc,
+            &mut crate::discovery::scan::CaptureWorkBudget::default(),
+        )
+        .unwrap();
+        assert_eq!(back.objects.len(), 1);
+        let dir = tempfile::tempdir().unwrap();
+        let brackets = dir.path().join("brackets.json");
+        std::fs::write(
+            &brackets,
+            format!("{}1{}", "[".repeat(10_000), "]".repeat(10_000)),
+        )
+        .unwrap();
+        let err = super::read_count_manifest_file(
+            &brackets,
+            &mut crate::discovery::scan::CaptureWorkBudget::default(),
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(err.contains("parsing manifest"), "{err}");
+        let probe = dir.path().join("probe.json");
+        std::fs::write(
+            &probe,
+            crate::inventory_diff::input::rustsec_2026_0650_probe(400),
+        )
+        .unwrap();
+        let err = super::read_count_manifest_file(
+            &probe,
+            &mut crate::discovery::scan::CaptureWorkBudget::default(),
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(
+            err.contains("parsing manifest") || err.contains("schema mismatch"),
+            "typed manifest refusal, got {err:?}"
+        );
+    }
+
     #[test]
     fn progress_gate_tracks_the_dashboard_switch() {
         // The `progress!` gate (and the census lines routed through
@@ -6569,6 +6617,40 @@ mod tests {
         let got = got.expect("the count must not block on a writerless FIFO");
         probe.join().unwrap();
         assert_eq!(got, 0, "a FIFO reserves nothing");
+    }
+
+    /// Advisory-only reservation: unreadable or invalid manifests
+    /// count zero. Deeply nested bytes count zero, never crash; the
+    /// valid doc counts its single object (positive control).
+    #[test]
+    fn count_manifest_reservation_deep_nesting_counts_zero() {
+        let (_dir, doc) = count_manifest_doc();
+        let budget = crate::discovery::scan::CaptureWorkBudget::default();
+        assert_eq!(
+            super::count_manifest_objects_for_reservation(&doc, &budget),
+            1
+        );
+        let dir = tempfile::tempdir().unwrap();
+        let brackets = dir.path().join("brackets.json");
+        std::fs::write(
+            &brackets,
+            format!("{}1{}", "[".repeat(10_000), "]".repeat(10_000)),
+        )
+        .unwrap();
+        assert_eq!(
+            super::count_manifest_objects_for_reservation(&brackets, &budget),
+            0
+        );
+        let probe = dir.path().join("probe.json");
+        std::fs::write(
+            &probe,
+            crate::inventory_diff::input::rustsec_2026_0650_probe(400),
+        )
+        .unwrap();
+        assert_eq!(
+            super::count_manifest_objects_for_reservation(&probe, &budget),
+            0
+        );
     }
 
     #[test]

@@ -64,6 +64,11 @@ mod spans;
 #[path = "../../crates/devtools/cutscan/src/mods.rs"]
 mod cutscan_mods;
 
+/// Re-exported for the depcheck twins (`Allowlist`) and for parity with
+/// the pilot-lane surface (`AllowRow`, currently unused here: the
+/// pilot's fixture unit tests that built rows directly were superseded
+/// by the readers-r1 suite at integration).
+#[allow(unused_imports)]
 pub(crate) use cutscan_mods::{AllowRow, Allowlist};
 
 /// Cross-check the walked file set for the crate rooted at `crate_rel`
@@ -118,6 +123,159 @@ pub fn check_scanner_census(
 ) -> Result<(), String> {
     let closure = cutscan_mods::closure_files_lenient(source_root, crate_rel, is_active)?;
     cutscan_mods::check_scanner_census(source_root, &closure, crate_rel)
+}
+
+/// Read `rel` plus its whole split closure under an explicit root.
+/// Split-pilot `mod`-driven traversal (verbatim from the pilot lane),
+/// for fixture trees in unit tests; the readers-r1 `read` above stays
+/// the real-tree resolver.
+pub fn read_with_root(root: &Path, rel: &str) -> String {
+    let mut seen = HashMap::new();
+    let mut files: Vec<(String, String)> = Vec::new();
+    collect(root, rel, false, &mut seen, &mut files);
+    let (head, tail) = files.split_first().expect("root is always read");
+    assert_eq!(head.0, rel, "root reads first");
+    let mut rest: Vec<&(String, String)> = tail.iter().collect();
+    rest.sort_by(|a, b| a.0.cmp(&b.0));
+    let mut out = String::with_capacity(head.1.len() + 1);
+    out.push_str(&head.1);
+    if !out.ends_with('\n') {
+        out.push('\n');
+    }
+    for (_, text) in rest {
+        out.push('\n');
+        out.push_str(text);
+        if !text.ends_with('\n') {
+            out.push('\n');
+        }
+    }
+    out
+}
+
+/// Depth-first `mod` walk, deduplicated by path. `via_path` marks files
+/// loaded through an explicit `#[path]`: rustc treats those as mod-rs
+/// files for their children, which needs ownership state this pilot
+/// reader lacks, so any child declared there is refused outright. A file
+/// reached under MIXED contexts (plain once, `#[path]` once) is refused
+/// when it declares children: the two copies would own different child
+/// directories, which one merged read cannot represent. Childless files
+/// merge safely (nothing to diverge on).
+fn collect(
+    root: &Path,
+    rel: &str,
+    via_path: bool,
+    seen: &mut HashMap<String, (bool, bool)>,
+    files: &mut Vec<(String, String)>,
+) {
+    if let Some((prev_via_path, prev_has_children)) = seen.get(rel) {
+        if *prev_via_path != via_path && *prev_has_children {
+            panic!(
+                "split_sources: {rel}: mixed-context aliasing: reached both directly and through `#[path]`, with different child ownership"
+            );
+        }
+        return;
+    }
+    let text = read_one(root, rel);
+    let decls = cutscan_mods::mods_of_source(&text)
+        .unwrap_or_else(|error| panic!("split_sources: {rel}: {error}"));
+    seen.insert(rel.to_string(), (via_path, !decls.is_empty()));
+    if via_path && !decls.is_empty() {
+        panic!(
+            "split_sources: {rel}:{}: path-loaded file declares child modules, which the pilot reader refuses to resolve",
+            decls[0].line
+        );
+    }
+    files.push((rel.to_string(), text));
+    for decl in decls {
+        let found: Vec<String> = resolve_candidates(rel, &decl)
+            .into_iter()
+            .filter(|candidate| root.join(candidate).is_file())
+            .collect();
+        let [child] = found.as_slice() else {
+            if found.is_empty() {
+                panic!(
+                    "split_sources: {rel}:{}: `mod {}` resolves to no readable file",
+                    decl.line, decl.name
+                );
+            }
+            panic!(
+                "split_sources: {rel}:{}: `mod {}` is ambiguous: {}",
+                decl.line,
+                decl.name,
+                found.join(" and ")
+            );
+        };
+        collect(root, child, decl.path.is_some(), seen, files);
+    }
+}
+
+/// Read one file or panic naming it.
+fn read_one(root: &Path, rel: &str) -> String {
+    std::fs::read_to_string(root.join(rel))
+        .unwrap_or_else(|error| panic!("split_sources: cannot read {rel}: {error}"))
+}
+
+/// Resolve a child declaration to candidate repo-relative paths, Rust
+/// path rules: an explicit `#[path]` wins, else `mod.rs`/`main.rs`/
+/// `lib.rs` and top-level `tests/*.rs` resolve beside the file,
+/// anything else under `<stem>/`. `<name>.rs` is tried before
+/// `<name>/mod.rs`. An absolute `#[path]`, or one whose `..` climbs
+/// above the source root, is refused: rustc reads outside the tree
+/// there, which this repo-confined reader cannot reproduce.
+fn resolve_candidates(rel: &str, decl: &cutscan_mods::ModDecl) -> Vec<String> {
+    if let Some(path) = &decl.path {
+        return vec![join_explicit(rel, decl, path)];
+    }
+    cutscan_mods::candidates_naive(rel, &decl.name)
+}
+
+/// Join an explicit `#[path]` onto its file's directory, refusing
+/// absolute paths and root escapes instead of transforming them into
+/// plausible in-tree paths.
+fn join_explicit(rel: &str, decl: &cutscan_mods::ModDecl, path: &str) -> String {
+    if path.starts_with('/') {
+        panic!(
+            "split_sources: {rel}:{}: absolute #[path] \"{path}\" on `mod {}` is outside the pilot reader subset",
+            decl.line, decl.name
+        );
+    }
+    join_parts(rel, decl, path)
+}
+
+/// Lexical join with a root bound: a `..` that would climb above the
+/// starting directory refuses instead of clamping to the root.
+fn join_parts(rel: &str, decl: &cutscan_mods::ModDecl, path: &str) -> String {
+    let dir = cutscan_mods::parent_dir(rel);
+    let mut parts: Vec<&str> = if dir.is_empty() {
+        Vec::new()
+    } else {
+        dir.split('/').collect()
+    };
+    let mut depth = parts.len();
+    for part in path.split('/') {
+        if part.is_empty() || part == "." {
+            continue;
+        } else if part == ".." {
+            if depth == 0 {
+                panic!(
+                    "split_sources: {rel}:{}: #[path] \"{path}\" on `mod {}` escapes the source root",
+                    decl.line, decl.name
+                );
+            }
+            parts.pop();
+            depth -= 1;
+        } else {
+            parts.push(part);
+            depth += 1;
+        }
+    }
+    parts.join("/")
+}
+
+/// True for `tests/<name>.rs` integration-test roots (exactly one level).
+fn is_top_level_tests_file(rel: &str) -> bool {
+    rel.strip_prefix("tests/")
+        .is_some_and(|rest| !rest.contains('/'))
 }
 
 /// Marker for an inline or file-backed `mod tests` (plain name). Kept as a

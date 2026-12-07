@@ -1166,8 +1166,11 @@ def expand_glob_binding(graph, module_file, use, entry, ident, markers):
         key = (target_file, ident)
         if key not in markers or markers[key] != decls[0]["line"]:
             continue
+        # Return the glob's own prefix spelling: downstream resolution
+        # interprets self-/super-/crate-rooted paths against the
+        # defining scope, exactly like explicit bindings.
         pos = starts[use["line"] - 1]
-        out.append((abs_path + [ident], use.get("is_pub", False), pos))
+        out.append((prefix + [ident], use.get("is_pub", False), pos))
     return out
 
 

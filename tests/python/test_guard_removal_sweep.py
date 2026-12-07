@@ -507,6 +507,13 @@ def stage_layout(checker_text, base):
     scripts.mkdir(parents=True)
     fixture_dir.mkdir(parents=True)
     (scripts / "check-capture-evidence.py").write_text(checker_text, encoding="utf-8")
+    # The checker resolves its sibling _canary_emit via its own directory
+    # (sys.path.insert(0, parent-of-__file__)), so the staged subprocess
+    # copy needs it beside it — the same mutant closure
+    # test_capture_privacy_redaction stages. A missing sibling fails the
+    # baseline loudly (ModuleNotFoundError), never silently.
+    shutil.copy(ROOT / "scripts" / "_canary_emit.py",
+                scripts / "_canary_emit.py")
     shutil.copy(FIXTURE, fixture_dir / FIXTURE.name)
     return work
 

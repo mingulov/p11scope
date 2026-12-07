@@ -1125,20 +1125,80 @@ def entry_is_top_level(entry):
     return is_top_scope(entry.get("_modules", []), entry.get("_anon"))
 
 
-def find_module_imports(graph, module_file, ident, unscoped_hits):
+def expand_glob_binding(graph, module_file, use, entry, ident, markers):
+    """Candidate paths when a top-level glob re-exports `ident`.
+
+    Split-layout shape (`pub use self::child::*`): the glob binds
+    `ident` only when the target module declares it at its marker
+    line — same exactness as explicit bindings, so ambiguity still
+    refuses downstream. Only self-/super-/crate-rooted prefixes
+    (module paths); bare prefixes stay skipped, methods never bind
+    through imports.
+    """
+    if "::" in ident:
+        return []
+    prefix = list(entry.get("segments", []))
+    if not prefix or prefix[0] not in ("self", "super", "crate"):
+        return []
+    starts = graph.starts[module_file]
+    out = []
+    for mod_crate, mod_scope in graph.modules_of(module_file):
+        defining = list(mod_scope) + graph.inline_scope_at(
+            module_file, use["line"]
+        )
+        if prefix[0] == "crate":
+            abs_path = prefix[1:]
+        elif prefix[0] == "self":
+            abs_path = defining + prefix[1:]
+        else:
+            depth = 0
+            while depth < len(prefix) and prefix[depth] == "super":
+                depth += 1
+            if depth > len(defining):
+                continue
+            abs_path = defining[: len(defining) - depth] + prefix[depth:]
+        target_file = graph.resolve_module(mod_crate, abs_path)
+        if target_file is None:
+            continue
+        decls = graph.decl_candidates(target_file, ident, mod_crate, abs_path)
+        if len(decls) != 1:
+            continue
+        key = (target_file, ident)
+        if key not in markers or markers[key] != decls[0]["line"]:
+            continue
+        pos = starts[use["line"] - 1]
+        out.append((abs_path + [ident], use.get("is_pub", False), pos))
+    return out
+
+
+def find_module_imports(graph, module_file, ident, unscoped_hits, markers=None):
     """[(segments, is_pub, pos)] binding `ident` in a module file.
 
     Non-top-level imports are never followed (their scope is not
     resolved): each is skipped and recorded in `unscoped_hits` as
     (file, ident), `pub` or not — a `pub use` inside an inline
     module must never answer for a sibling namespace. Only
-    top-level imports are module-namespace facts.
+    top-level imports are module-namespace facts. Top-level globs
+    expand through their marker-verified target declaration (see
+    `expand_glob_binding`); without markers they stay skipped.
     """
     starts = graph.starts[module_file]
     found = []
     for use in graph.uses_of(module_file):
         for entry in use.get("entries", []):
-            if entry.get("glob") or entry.get("leading_colon"):
+            if entry.get("leading_colon"):
+                continue
+            if entry.get("glob"):
+                if markers is None:
+                    continue
+                if not use_is_top_level(use):
+                    unscoped_hits.add((module_file, ident))
+                    continue
+                found.extend(
+                    expand_glob_binding(
+                        graph, module_file, use, entry, ident, markers
+                    )
+                )
                 continue
             if entry.get("bound") != ident:
                 continue
@@ -1472,7 +1532,7 @@ def resolve_in_module(graph, lib_crate, dep_edges, module_file, ident, markers, 
         if key in markers and markers[key] == decls[0]["line"]:
             return key
         return None
-    bindings = find_module_imports(graph, module_file, ident, unscoped_hits)
+    bindings = find_module_imports(graph, module_file, ident, unscoped_hits, markers)
     if not bindings:
         return None
     mappings = graph.modules_of(module_file)

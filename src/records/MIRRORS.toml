@@ -684,7 +684,7 @@ state = "mirrored"
 
 # caller registry: the coverage kinds and their renders.
 [[mirrors]]
-old_file = "src/discovery/caller_registry.rs"
+old_file = "src/discovery/caller_registry/module_records.rs"
 item = "CoverageNote"
 live = true
 state = "mirrored"
@@ -714,19 +714,19 @@ live = true
 state = "mirrored"
 
 [[mirrors]]
-old_file = "src/discovery/caller_registry.rs"
+old_file = "src/discovery/caller_registry/module_records.rs"
 item = "UseCoverage"
 live = true
 state = "mirrored"
 
 [[mirrors]]
-old_file = "src/discovery/caller_registry.rs"
+old_file = "src/discovery/caller_registry/module_records.rs"
 item = "UseCoverage::state"
 live = true
 state = "mirrored"
 
 [[mirrors]]
-old_file = "src/discovery/caller_registry.rs"
+old_file = "src/discovery/caller_registry/module_records.rs"
 item = "UseCoverage::is_witnessed"
 live = true
 state = "mirrored"

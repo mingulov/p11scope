@@ -261,6 +261,18 @@
       "template": "process exited mid-flight"
     },
     {
+      "id": "skip.exit_rescan",
+      "kind": "skip",
+      "subject_class": "discovery",
+      "template": "process exited during its memory re-scan"
+    },
+    {
+      "id": "skip.exit_rescan_unproven",
+      "kind": "skip",
+      "subject_class": "discovery",
+      "template": "exit not proven at capture end"
+    },
+    {
       "id": "skip.scan_budget",
       "kind": "skip",
       "subject_class": "discovery",

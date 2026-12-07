@@ -299,6 +299,18 @@ pub(crate) fn catalogue() -> Vec<CatalogueRow> {
             s::MID_FLIGHT_REASON,
         ),
         row(
+            "skip.exit_rescan",
+            K::Skip,
+            C::Discovery,
+            s::EXIT_RESCAN_PUBLIC_REASON,
+        ),
+        row(
+            "skip.exit_rescan_unproven",
+            K::Skip,
+            C::Discovery,
+            s::EXIT_RESCAN_UNPROVEN_PUBLIC_REASON,
+        ),
+        row(
             "skip.scan_budget",
             K::Skip,
             C::Discovery,
@@ -760,7 +772,7 @@ mod tests {
             ids.iter().filter(|id| id.starts_with("refusal.")).count(),
             10
         );
-        assert_eq!(ids.iter().filter(|id| id.starts_with("skip.")).count(), 45);
+        assert_eq!(ids.iter().filter(|id| id.starts_with("skip.")).count(), 47);
         assert_eq!(ids.iter().filter(|id| id.starts_with("scan.")).count(), 22);
         assert_eq!(
             ids.iter().filter(|id| id.starts_with("deferral.")).count(),
@@ -884,6 +896,8 @@ mod tests {
             (S::FunctionEntry, &["skip.function_entry"]),
             (S::GatedNull, &["skip.gated_null"]),
             (S::MidFlight, &["skip.mid_flight"]),
+            (S::ExitRescan, &["skip.exit_rescan"]),
+            (S::ExitRescanUnproven, &["skip.exit_rescan_unproven"]),
             (S::ScanBudget, &["skip.scan_budget"]),
             (S::LoaderContextMissing, &["skip.loader_context_missing"]),
             (S::StaticGapIncomplete, &["skip.static_incomplete"]),
@@ -897,7 +911,7 @@ mod tests {
             (S::TransportUnavailable, &["skip.transport_unavailable"]),
             (S::GenericDiscovery, &["skip.generic_discovery"]),
         ];
-        assert_eq!(skip.len(), 30);
+        assert_eq!(skip.len(), 32);
         // Hints agree with the rows' subject classes.
         for (probe, ids) in skip {
             for id in *ids {

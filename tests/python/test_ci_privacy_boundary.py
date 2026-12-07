@@ -233,7 +233,7 @@ def _parse_workflow(name):
 _PINNED_RUN_COUNTS = {
     ("upgrade-cells.yml", "package-v072"): 13,
     ("package-preview.yml", "package"): 13,
-    ("ci.yml", "scripts"): 100,
+    ("ci.yml", "scripts"): 101,
     ("ci.yml", "privileged-e2e"): 13,
     ("ci.yml", "release-preview"): 23,
 }

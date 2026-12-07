@@ -30,7 +30,7 @@ PREPARED = ("P11SCOPE_PREPARED_STABLE_CARGO", "P11SCOPE_PREPARED_STABLE_RUSTC",
 # test_staged_scripts_cover_the_contract_import_closure.
 STAGED_REPO_SCRIPTS = ("product-build.sh", "cargo.sh", "lib.sh", "cleanup-traps.sh",
                        "release-matrix-contract.py", "runner_inputs.py")
-STAGED_CONTRACT_CLOSURE = ("scripts/ci/result_row.py",)
+STAGED_CONTRACT_CLOSURE = ("scripts/ci/result_row.py", "scripts/lib/splitsources.py")
 # The one shared fake-sudo decision, rendered as shell for the
 # acquisition shim below: this flow issues hundreds of sudo calls
 # under a tight timeout, and a Python shim's startup cost alone

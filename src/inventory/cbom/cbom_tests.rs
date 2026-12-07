@@ -7,6 +7,7 @@ use serde_json::{Value, json};
 
 use super::classify::classify;
 use super::input::{parse_input, parse_input_with_limits};
+use crate::inventory_diff::input::rustsec_2026_0650_probe;
 
 fn classified(name: &str, operations: &[&str]) -> super::classify::AlgorithmProperties {
     let operations: Vec<String> = operations.iter().map(|op| (*op).to_string()).collect();
@@ -512,6 +513,22 @@ fn projection_enforces_the_shared_row_bound() {
     assert!(error.contains("inventory row limit exceeded"), "{error}");
     // The same document passes under the default bound.
     assert!(parse_input(&bytes).is_ok());
+}
+
+#[test]
+fn rustsec_2026_0650_probe_is_a_typed_refusal() {
+    // The CBOM reader shares the offline bounds: the advisory's
+    // nested-RawValue shape is refused, never parsed into a tree.
+    let probe = rustsec_2026_0650_probe(400);
+    let error = parse_input(probe.as_bytes()).unwrap_err().to_string();
+    assert!(
+        error.contains("inventory") && error.contains("limit"),
+        "typed inventory refusal, got {error:?}"
+    );
+    // Plain deep brackets hit the shared depth bound the same way.
+    let brackets = format!("{}1{}", "[".repeat(10_000), "]".repeat(10_000));
+    let error = parse_input(brackets.as_bytes()).unwrap_err().to_string();
+    assert!(error.contains("depth limit"), "{error:?}");
 }
 
 #[test]

@@ -598,6 +598,28 @@ pub(crate) fn parse_bounded_value(bytes: &[u8], limits: InputLimits) -> Result<V
     Ok(value)
 }
 
+/// RUSTSEC-2026-0650 probe: nested `$serde_json::private::RawValue`
+/// wrappers shaped like the advisory's proof of concept (about
+/// 1.7 MiB at 400 layers). The advisory's stack overflow needs
+/// serde_json's `raw_value` feature — the marker arm re-parses the
+/// string content with a fresh depth budget — and this workspace
+/// does not enable it, so here the marker is an inert object key
+/// and the payload parses as an ordinary object on the raw-`Value`
+/// readers. Every offline reader must still refuse it with a typed
+/// error instead of crashing: the bounded readers via their own
+/// limits, the manifest readers via the schema gate.
+#[cfg(test)]
+pub(crate) fn rustsec_2026_0650_probe(layers: usize) -> String {
+    let mut nested = String::from("1");
+    for _ in 0..layers {
+        let text = format!("{}{nested}{}", "[".repeat(120), "]".repeat(120))
+            .replace('\\', "\\u005c")
+            .replace('"', "\\u0022");
+        nested = format!(r#"{{"$serde_json::private::RawValue":"{text}"}}"#);
+    }
+    nested
+}
+
 struct ParseBudget {
     limits: InputLimits,
     nodes: usize,

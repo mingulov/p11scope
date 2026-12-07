@@ -66,12 +66,16 @@ on:
         default: false
 permissions:
   contents: read
-# Per ref, so a branch that moves sequences its queued runs. Several refs at
-# one commit (a release branch and main) each start a run; tag pushes trigger
-# nothing. The dedupe job below lets only the first run the check matrix.
+# One group per commit: push and pull_request runs on the same head SHA
+# share it, so the second cancels the first instead of doubling the check
+# matrix (a PR tests a merge commit, but its head SHA is the push SHA).
+# Manual dispatches run in their own group (run id), so a push never
+# cancels a running delivery or release-preview dispatch. Tag pushes
+# trigger nothing. The dedupe job below still skips a same-SHA re-push
+# whose matrix already passed in a completed earlier run.
 concurrency:
-  group: ci-${{ github.ref }}
-  cancel-in-progress: false
+  group: ci-${{ github.event_name == 'workflow_dispatch' && github.run_id || github.event.pull_request.head.sha || github.sha }}
+  cancel-in-progress: true
 # The cargo-installed CI tools. Each version is read by both the install step
 # and its cache key, so a version bump can never be served an older binary.
 env:

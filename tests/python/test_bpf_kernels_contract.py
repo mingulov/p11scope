@@ -485,8 +485,19 @@ class BpfKernelsContractTests(unittest.TestCase):
         self.assertEqual(branches, [("v5.15.221", "denied")])
         self.assertIn("--denial \"${{ matrix.denial_branch }}\"", self.bpf)
 
-    def test_kernel_workflow_preserves_existing_concurrency_policy(self):
-        self.assertIn("cancel-in-progress: true", self.bpf)
+    def test_kernel_workflow_dedupes_push_and_pr_per_sha(self):
+        # One group per commit: push and pull_request runs on the same
+        # head SHA cancel each other instead of doubling the kernel
+        # matrix. No dispatch trigger, so no dispatch split. Pinned as
+        # exact text, not a live run.
+        expected = (
+            "concurrency:\n"
+            "  group: bpf-kernels-${{ "
+            "github.event.pull_request.head.sha || github.sha }}\n"
+            "  cancel-in-progress: true\n"
+        )
+        self.assertEqual(self.bpf.count(expected), 1)
+        self.assertEqual(self.bpf.count("concurrency:"), 1)
 
     def test_positive_load_commands_request_multi(self):
         driver = (ROOT / "scripts/check-bpf-load-kernels.sh").read_text()

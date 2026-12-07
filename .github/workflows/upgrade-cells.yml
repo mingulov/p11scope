@@ -28,8 +28,12 @@ on:
         default: false
 permissions:
   contents: read
+# One group per commit: push and pull_request runs on the same head SHA
+# share it, so the second cancels the first instead of doubling the
+# package build. Manual dispatches run in their own group (run id), so
+# a push never cancels a running dispatch.
 concurrency:
-  group: upgrade-cells-${{ github.ref }}
+  group: upgrade-cells-${{ github.event_name == 'workflow_dispatch' && github.run_id || github.event.pull_request.head.sha || github.sha }}
   cancel-in-progress: true
 env:
   CI_TOOL_BPF_LINKER: 0.10.4

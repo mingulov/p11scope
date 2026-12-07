@@ -530,10 +530,10 @@ class DispatcherBehaviorTests(unittest.TestCase):
 
     def test_concurrency_groups(self):
         for name, group, cancel in (
-                ("ci.yml", "ci-${{ github.ref }}", False),
-                ("privileged-tests.yml", "privileged-tests-${{ github.ref }}", True),
-                ("bpf-kernels.yml", "bpf-kernels-${{ github.ref }}", True),
-                ("upgrade-cells.yml", "upgrade-cells-${{ github.ref }}", True),
+                ("ci.yml", "ci-${{ github.event_name == 'workflow_dispatch' && github.run_id || github.event.pull_request.head.sha || github.sha }}", True),
+                ("privileged-tests.yml", "privileged-tests-${{ github.event_name == 'workflow_dispatch' && github.run_id || github.event.pull_request.head.sha || github.sha }}", True),
+                ("bpf-kernels.yml", "bpf-kernels-${{ github.event.pull_request.head.sha || github.sha }}", True),
+                ("upgrade-cells.yml", "upgrade-cells-${{ github.event_name == 'workflow_dispatch' && github.run_id || github.event.pull_request.head.sha || github.sha }}", True),
                 ("package-preview.yml", "package-preview-${{ github.ref }}", True),
                 ("split-proof.yml", "split-proof-${{ github.ref }}", True)):
             with self.subTest(workflow=name):

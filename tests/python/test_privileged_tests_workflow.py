@@ -1083,7 +1083,20 @@ class PrivilegedTestsWorkflowTests(unittest.TestCase):
         self.assertIn("sha256sum --check", self.yml)
 
     def test_workflow_cancels_superseded_runs(self):
-        self.assertIn("cancel-in-progress: true", self.yml)
+        # One group per commit: push and pull_request runs on the same
+        # head SHA cancel each other instead of doubling the campaign.
+        # Manual dispatches (campaigns, FULL pkcs11-check) run in their
+        # own run-id group, so a push to the same branch never cancels
+        # a running FULL dispatch. Pinned as exact text, not a live run.
+        expected = (
+            "concurrency:\n"
+            "  group: privileged-tests-${{ github.event_name == "
+            "'workflow_dispatch' && github.run_id || "
+            "github.event.pull_request.head.sha || github.sha }}\n"
+            "  cancel-in-progress: true\n"
+        )
+        self.assertEqual(self.yml.count(expected), 1)
+        self.assertEqual(self.yml.count("concurrency:"), 1)
 
     def test_filesystem_jobs_run_their_curated_groups(self):
         for job, flag, package, section in (

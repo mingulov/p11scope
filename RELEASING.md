@@ -121,16 +121,21 @@ the seven `coverage` partitions and `coverage-report`; and `archive-log`.
 `quarantine` runs only when a check job failed (`if: failure()`), so a green
 run skips it.
 
-`ci` runs the full matrix once per commit. When the same commit is pushed
-again under another ref (the release branch, then `main`, then the tag),
-the later push run's `dedupe` job finds the earlier push or dispatch run that
-already passed `lint`, `coverage-report` and `bpf-noninterference` on that SHA, skips its own check
+`ci` runs the full matrix once per commit. Push and pull-request runs on
+one head SHA share a cancelling concurrency group, so the second cancels
+the first instead of doubling the matrix; keep the release branch free of
+open pull requests so the surviving run is the push run on the exact SHA.
+When the same commit is pushed again under another ref (the release
+branch, then `main`, then the tag), the later push run's `dedupe` job
+finds the earlier push or dispatch run that already passed `lint`,
+`coverage-report` and `bpf-noninterference` on that SHA, skips its own check
 and coverage jobs, and names the covering run in its summary. If the earlier
 run is still going, `dedupe` waits for it, and runs the full matrix itself
 when that run fails, is cancelled or is still unfinished after 75 minutes.
 Record the URL of the run that executed the matrix, not of a deduplicated
 one; a deduplicated run on the tag is green only because that covering run
-passed. A manual dispatch always runs the full matrix.
+passed. A manual dispatch always runs the full matrix, in its own run-id
+concurrency group that a push never cancels.
 
 `bpf-noninterference` follows `tests`, including when tests fail. It first
 runs the repeat-baseline control on reviewed baseline
@@ -202,8 +207,10 @@ tags: dispatch `privileged-tests` on the candidate with the
 `pkcs11_check_full` input and require `pkcs11-check-full` green before
 tagging. The scheduled FULL run covers `main` only, never a release
 branch, so a candidate staged off `main` always needs this dispatch.
-`package-preview` validates the covering run
-(`accepted_pkcs11_full_run_id`).
+The dispatch runs in its own run-id concurrency group: a later push to
+the same branch cancels only the push/pull-request duplicate on its SHA,
+never the running FULL dispatch. `package-preview` validates the
+covering run (`accepted_pkcs11_full_run_id`).
 
 Each selected package mode gets its own ordinary `ubuntu-26.04` runner,
 official `build-release.sh --capture-mode MODE --jobs N`, successful receipt,

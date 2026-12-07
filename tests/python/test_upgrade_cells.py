@@ -6328,5 +6328,28 @@ class UpgradeWorkflowVersionPinTests(unittest.TestCase):
         self.assertEqual(seen, {"0.7.1", version})
 
 
+class UpgradeWorkflowConcurrencyTests(unittest.TestCase):
+    """The upgrade-cells workflow dedupes push and PR runs per commit.
+
+    One group per head SHA, so the second of a push/pull_request pair
+    cancels the first instead of doubling the package build. Manual
+    dispatches run in their own run-id group, so a push never cancels
+    a running dispatch. Pinned as exact text, not a live run.
+    """
+
+    def test_concurrency_dedupes_push_and_pr_per_sha(self):
+        workflow = (ROOT / ".github/workflows/upgrade-cells.yml").read_text(
+            encoding="utf-8")
+        expected = (
+            "concurrency:\n"
+            "  group: upgrade-cells-${{ github.event_name == "
+            "'workflow_dispatch' && github.run_id || "
+            "github.event.pull_request.head.sha || github.sha }}\n"
+            "  cancel-in-progress: true\n"
+        )
+        self.assertEqual(workflow.count(expected), 1)
+        self.assertEqual(workflow.count("concurrency:"), 1)
+
+
 if __name__ == "__main__":
     unittest.main()

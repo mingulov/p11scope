@@ -108,8 +108,13 @@ on:
         default: false
 permissions:
   contents: read
+# One group per commit: push and pull_request runs on the same head SHA
+# share it, so the second cancels the first instead of doubling the
+# campaign. Manual dispatches (campaigns, FULL pkcs11-check) run in their
+# own group (run id), so a push to the same branch never cancels a
+# running FULL dispatch.
 concurrency:
-  group: privileged-tests-${{ github.ref }}
+  group: privileged-tests-${{ github.event_name == 'workflow_dispatch' && github.run_id || github.event.pull_request.head.sha || github.sha }}
   cancel-in-progress: true
 env:
   CI_TOOL_BPF_LINKER: 0.10.4

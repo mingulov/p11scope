@@ -59,8 +59,12 @@ on:
         default: false
 permissions:
   contents: read
+# One group per commit: push and pull_request runs on the same head SHA
+# share it, so the second cancels the first instead of doubling the
+# kernel matrix. This workflow has no dispatch trigger, so the group
+# needs no dispatch split.
 concurrency:
-  group: bpf-kernels-${{ github.ref }}
+  group: bpf-kernels-${{ github.event.pull_request.head.sha || github.sha }}
   cancel-in-progress: true
 # Tool versions, read by both the install step and the cache key (as in
 # ci.yml), so a version bump can never be served an older binary.

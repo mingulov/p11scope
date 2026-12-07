@@ -6,14 +6,20 @@ use super::{compare::compare, input, model, render::render_text};
 use crate::cli::InventoryDiffArgs;
 use serde_json::{Value, json};
 use std::io::{self, Write};
+use std::sync::LazyLock;
 
-const FIXTURE: &[u8] = include_bytes!(concat!(
-    env!("CARGO_MANIFEST_DIR"),
-    "/tests/fixtures/inventory-diff/scan-current.json"
-));
+// Runtime read, not `include_bytes!` (depcheck cannot map manifest-concat
+// data includes; same bytes, read once).
+static FIXTURE: LazyLock<Vec<u8>> = LazyLock::new(|| {
+    std::fs::read(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/inventory-diff/scan-current.json"),
+    )
+    .expect("read scan-current.json fixture")
+});
 
 fn document() -> Value {
-    serde_json::from_slice(FIXTURE).unwrap()
+    serde_json::from_slice(&FIXTURE).unwrap()
 }
 
 fn snapshot(value: &Value) -> input::Snapshot {
@@ -706,8 +712,8 @@ fn args() -> (tempfile::TempDir, InventoryDiffArgs) {
     .unwrap();
     let before = dir.path().join("before.json");
     let after = dir.path().join("after.json");
-    std::fs::write(&before, FIXTURE).unwrap();
-    std::fs::write(&after, FIXTURE).unwrap();
+    std::fs::write(&before, FIXTURE.as_slice()).unwrap();
+    std::fs::write(&after, FIXTURE.as_slice()).unwrap();
     (
         dir,
         InventoryDiffArgs {
@@ -794,9 +800,9 @@ fn destination_replaced_by_an_input_hardlink_at_precommit_is_refused() {
     .unwrap_err();
     assert!(format!("{error:#}").contains("input alias"), "{error:#}");
     assert!(output.is_empty());
-    assert_eq!(std::fs::read(&args.before).unwrap(), FIXTURE);
-    assert_eq!(std::fs::read(&args.after).unwrap(), FIXTURE);
-    assert_eq!(std::fs::read(&path).unwrap(), FIXTURE);
+    assert_eq!(std::fs::read(&args.before).unwrap(), FIXTURE.as_slice());
+    assert_eq!(std::fs::read(&args.after).unwrap(), FIXTURE.as_slice());
+    assert_eq!(std::fs::read(&path).unwrap(), FIXTURE.as_slice());
 }
 
 #[test]
@@ -816,9 +822,9 @@ fn retained_input_descriptor_detects_alias_after_the_original_path_is_replaced()
     .unwrap_err();
     assert!(format!("{error:#}").contains("input alias"), "{error:#}");
     assert!(output.is_empty());
-    assert_eq!(std::fs::read(&retained).unwrap(), FIXTURE);
+    assert_eq!(std::fs::read(&retained).unwrap(), FIXTURE.as_slice());
     assert_eq!(std::fs::read(&args.before).unwrap(), b"replacement input");
-    assert_eq!(std::fs::read(&args.after).unwrap(), FIXTURE);
+    assert_eq!(std::fs::read(&args.after).unwrap(), FIXTURE.as_slice());
 }
 
 /// Item 20: concise diff is counts plus top changed applications, without

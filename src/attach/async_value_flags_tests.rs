@@ -27,21 +27,27 @@ use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::Arc;
+use std::sync::LazyLock;
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
-const PROVIDER_SOURCE: &str = include_str!(concat!(
-    env!("CARGO_MANIFEST_DIR"),
-    "/tests/fixtures/async-32/async-provider.c"
-));
-const DRIVER_SOURCE: &str = include_str!(concat!(
-    env!("CARGO_MANIFEST_DIR"),
-    "/tests/fixtures/async-32/async-driver.c"
-));
-const HEADER_SOURCE: &str = include_str!(concat!(
-    env!("CARGO_MANIFEST_DIR"),
-    "/tests/fixtures/async-32/async-32.h"
-));
+// Runtime reads, not `include_str!` (depcheck cannot map manifest-concat
+// data includes; same bytes, read once).
+static PROVIDER_SOURCE: LazyLock<String> = LazyLock::new(|| {
+    read_fixture(
+        "tests/fixtures/async-32/async-provider.c",
+        "async-provider.c",
+    )
+});
+static DRIVER_SOURCE: LazyLock<String> =
+    LazyLock::new(|| read_fixture("tests/fixtures/async-32/async-driver.c", "async-driver.c"));
+static HEADER_SOURCE: LazyLock<String> =
+    LazyLock::new(|| read_fixture("tests/fixtures/async-32/async-32.h", "async-32.h"));
+
+fn read_fixture(rel: &str, what: &str) -> String {
+    std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(rel))
+        .unwrap_or_else(|error| panic!("read {what} fixture: {error}"))
+}
 
 /// One owned driver process with a line-oriented ledger.
 struct Target {
@@ -134,11 +140,11 @@ fn strict_cc(abi: ElfAbi) -> Command {
 
 /// Compile the provider and driver for `abi` into `directory`.
 fn compile(directory: &Path, abi: ElfAbi) -> Result<(PathBuf, PathBuf)> {
-    std::fs::write(directory.join("async-32.h"), HEADER_SOURCE)?;
+    std::fs::write(directory.join("async-32.h"), HEADER_SOURCE.as_bytes())?;
     let provider_source = directory.join("async-provider.c");
     let driver_source = directory.join("async-driver.c");
-    std::fs::write(&provider_source, PROVIDER_SOURCE)?;
-    std::fs::write(&driver_source, DRIVER_SOURCE)?;
+    std::fs::write(&provider_source, PROVIDER_SOURCE.as_bytes())?;
+    std::fs::write(&driver_source, DRIVER_SOURCE.as_bytes())?;
     let provider = directory.join("async-provider.so");
     let driver = directory.join("async-driver");
     let result = strict_cc(abi)

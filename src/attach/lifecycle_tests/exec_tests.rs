@@ -90,13 +90,14 @@ impl ExecFixture {
     fn build() -> Result<Self> {
         let directory = tempfile::tempdir()?;
         let source = directory.path().join("nonleader-exec.c");
-        std::fs::write(
-            &source,
-            include_str!(concat!(
-                env!("CARGO_MANIFEST_DIR"),
-                "/tests/fixtures/detailed-nonleader-exec.c"
-            )),
-        )?;
+        // Runtime read, not `include_str!` (depcheck cannot map
+        // manifest-concat data includes; same bytes).
+        let fixture = std::fs::read_to_string(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("tests/fixtures/detailed-nonleader-exec.c"),
+        )
+        .expect("read detailed-nonleader-exec.c fixture");
+        std::fs::write(&source, fixture)?;
         let provider = directory.path().join("provider.so");
         let before = directory.path().join("before");
         let after = directory.path().join("after");

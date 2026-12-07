@@ -120,6 +120,7 @@ mod tests {
     use aya::maps::{Array, MapData};
     use p11scope_ebpf_common::STOP_GATE_STOP;
     use std::os::fd::{AsFd as _, AsRawFd as _};
+    use std::sync::LazyLock;
 
     fn create_map(name: &str, max_entries: u32) -> Result<MapData> {
         // Use the actual emitted definition, not a hand-built lookalike map.
@@ -791,43 +792,28 @@ mod tests {
         Ok(())
     }
 
-    const NATIVE_C_SOURCES: &[(&str, &str)] = &[
-        (
+    // Runtime reads, not `include_str!` (depcheck cannot map manifest-concat
+    // data includes; same bytes, read once). Names stay `&'static str`.
+    static NATIVE_C_SOURCES: LazyLock<Vec<(&'static str, String)>> = LazyLock::new(|| {
+        [
             "image_identity_fork.c",
-            include_str!(concat!(
-                env!("CARGO_MANIFEST_DIR"),
-                "/crates/ebpf/native/image_identity_fork.c"
-            )),
-        ),
-        (
             "image_identity_query.c",
-            include_str!(concat!(
-                env!("CARGO_MANIFEST_DIR"),
-                "/crates/ebpf/native/image_identity_query.c"
-            )),
-        ),
-        (
             "instance_epoch.c",
-            include_str!(concat!(
-                env!("CARGO_MANIFEST_DIR"),
-                "/crates/ebpf/native/instance_epoch.c"
-            )),
-        ),
-        (
             "selected_detailed.c",
-            include_str!(concat!(
-                env!("CARGO_MANIFEST_DIR"),
-                "/crates/ebpf/native/selected_detailed.c"
-            )),
-        ),
-        (
             "selected_detailed_baseline.c",
-            include_str!(concat!(
-                env!("CARGO_MANIFEST_DIR"),
-                "/crates/ebpf/native/selected_detailed_baseline.c"
-            )),
-        ),
-    ];
+        ]
+        .into_iter()
+        .map(|name| {
+            let text = std::fs::read_to_string(
+                std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                    .join("crates/ebpf/native")
+                    .join(name),
+            )
+            .unwrap_or_else(|error| panic!("read native C fixture {name}: {error}"));
+            (name, text)
+        })
+        .collect()
+    });
 
     #[test]
     fn capture_objects_programs_are_scanned() -> Result<()> {
@@ -969,7 +955,7 @@ mod tests {
         // The 11 C rows: scan every classified C source, then compare
         // (name, file, section) triples against the pinned table exactly.
         let mut found = Vec::new();
-        for (file, source) in NATIVE_C_SOURCES {
+        for (file, source) in NATIVE_C_SOURCES.iter() {
             for program in scan_c_programs(file, source) {
                 found.push((program.name, program.file, program.section, program.body));
             }
@@ -999,13 +985,13 @@ mod tests {
         let fork = NATIVE_C_SOURCES
             .iter()
             .find(|(file, _)| *file == "image_identity_fork.c")
-            .map(|(_, source)| *source)
+            .map(|(_, source)| source.as_str())
             .expect("the fork source is scanned");
         assert!(
             fork.contains("#include \"stop_gate.h\""),
             "the gated row includes stop_gate.h"
         );
-        for (file, source) in NATIVE_C_SOURCES {
+        for (file, source) in NATIVE_C_SOURCES.iter() {
             if *file == "image_identity_fork.c" {
                 continue;
             }
@@ -1171,7 +1157,7 @@ mod tests {
         let fork = NATIVE_C_SOURCES
             .iter()
             .find(|(file, _)| *file == "image_identity_fork.c")
-            .map(|(_, source)| *source)
+            .map(|(_, source)| source.as_str())
             .expect("the fork source is scanned");
         let body = scan_c_programs("image_identity_fork.c", fork)
             .into_iter()
@@ -1230,7 +1216,7 @@ mod tests {
         let query = NATIVE_C_SOURCES
             .iter()
             .find(|(file, _)| *file == "image_identity_query.c")
-            .map(|(_, source)| *source)
+            .map(|(_, source)| source.as_str())
             .expect("the query source is scanned");
         let body = scan_c_programs("image_identity_query.c", query)
             .into_iter()

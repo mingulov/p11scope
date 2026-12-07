@@ -37,6 +37,7 @@ use p11scope_ebpf_common::{
 };
 use std::io::{Read as _, Seek as _, SeekFrom};
 use std::sync::Arc;
+use std::sync::LazyLock;
 
 /// Assert a JSON number carries `expected` losslessly: the typed value
 /// round-trips AND the serialized bytes spell the exact digits. A float
@@ -539,18 +540,23 @@ fn diagnostics_header_schema() -> String {
     value["schema"].as_str().expect("header schema").into()
 }
 
-const DIFF_FIXTURE: &[u8] = include_bytes!(concat!(
-    env!("CARGO_MANIFEST_DIR"),
-    "/tests/fixtures/inventory-diff/scan-current.json"
-));
+// Runtime read, not `include_bytes!` (depcheck cannot map manifest-concat
+// data includes; same bytes, read once).
+static DIFF_FIXTURE: LazyLock<Vec<u8>> = LazyLock::new(|| {
+    std::fs::read(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/inventory-diff/scan-current.json"),
+    )
+    .expect("read scan-current.json fixture")
+});
 
 /// The `schema` of a real offline diff report over owned fixture bytes.
 fn diff_report_schema() -> String {
     let dir = tempfile::tempdir().unwrap();
     let before = dir.path().join("before.json");
     let after = dir.path().join("after.json");
-    std::fs::write(&before, DIFF_FIXTURE).unwrap();
-    std::fs::write(&after, DIFF_FIXTURE).unwrap();
+    std::fs::write(&before, DIFF_FIXTURE.as_slice()).unwrap();
+    std::fs::write(&after, DIFF_FIXTURE.as_slice()).unwrap();
     let args = InventoryDiffArgs {
         before,
         after,

@@ -12157,11 +12157,11 @@ pub(crate) fn final_maps_refusal_for_test(
 mod tests {
     mod resume_matrix;
 
+    use super::super::engine::tests::ParkedSleep;
     use super::super::scan_pass::{
         SCAN_IN_PROGRESS_SUBJECT, decode_cursor_bytes, scan_in_progress_reason,
     };
     use super::*;
-
     /// The scheduling latch match is exact membership, never a substring
     /// search: every budget-stop constant matches, while a composed
     /// reason (a pin-wait detail prefixed with a module pathname, a
@@ -15217,78 +15217,6 @@ mod tests {
         }
     }
 
-    /// A parked sleeper fixture child with panic-safe cleanup (mirrors
-    /// `engine_tests` ParkedSleep): proves the child parked before
-    /// returning and kills/reaps on drop, so a test's maps reads see
-    /// a live, unchanging process instead of this shared libtest
-    /// process (concurrent tests map and drop fixture objects there).
-    struct ParkedFixtureChild {
-        pid: u32,
-        child: Option<std::process::Child>,
-    }
-
-    impl ParkedFixtureChild {
-        fn spawn() -> Self {
-            use crate::fixture_guard::DieWithParent as _;
-            let child = std::process::Command::new("sleep")
-                .arg("600")
-                .stdin(std::process::Stdio::null())
-                .stdout(std::process::Stdio::null())
-                .stderr(std::process::Stdio::null())
-                .die_with_parent()
-                .spawn()
-                .expect("spawn fixture sleeper");
-            let pid = child.id();
-            let this = Self {
-                pid,
-                child: Some(child),
-            };
-            this.prove_parked();
-            this
-        }
-
-        /// Prove the child parked: its image is sleep's (exec
-        /// completed, so the loader is done) and its wait channel is
-        /// nanosleep. Bounded spins, loud on timeout: readiness is
-        /// observed, never slept for.
-        fn prove_parked(&self) {
-            let this_image = std::env::current_exe().unwrap();
-            let pid = self.pid;
-            let mut spins: u32 = 0;
-            loop {
-                if let Ok(image) = std::fs::read_link(format!("/proc/{pid}/exe"))
-                    && image != this_image
-                    && std::fs::read_to_string(format!("/proc/{pid}/wchan"))
-                        .is_ok_and(|wchan| wchan.contains("nanosleep"))
-                {
-                    return;
-                }
-                std::thread::sleep(std::time::Duration::from_millis(1));
-                spins += 1;
-                assert!(
-                    spins < 10_000,
-                    "sleeper {} never parked (no nanosleep observed)",
-                    self.pid
-                );
-            }
-        }
-
-        fn pid(&self) -> u32 {
-            self.pid
-        }
-    }
-
-    impl Drop for ParkedFixtureChild {
-        fn drop(&mut self) {
-            if let Some(child) = self.child.as_mut() {
-                let _ = child.kill();
-            }
-            if let Some(mut child) = self.child.take() {
-                let _ = child.wait();
-            }
-        }
-    }
-
     /// Scans the fixture child's view under `fixture` with `hints`,
     /// returning the outcome and the stashed first-read listing.
     fn exit_listing_scan(
@@ -15326,7 +15254,7 @@ mod tests {
         // short-lived fixture objects there, so a self-maps pick races
         // their TempDir cleanup. The guard holds the child parked
         // through every read below; the assertions are unchanged.
-        let _child = ParkedFixtureChild::spawn();
+        let _child = ParkedSleep::spawn_parked(std::process::Command::new("sleep").arg("600"));
         let pid = _child.pid();
         let own = std::fs::read_to_string(format!("/proc/{pid}/maps")).unwrap();
         let so = own

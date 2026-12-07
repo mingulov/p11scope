@@ -35,29 +35,14 @@ fn function_name(slots: &[Option<TraceSlot>], slot: u32) -> String {
         .unwrap_or_else(|| format!("slot#{slot}"))
 }
 
-/// A small, honest name table for the two mechanism ids this capture
-/// also decodes parameters for (`render::param_combo_json`'s
-/// `rsa_pkcs_pss`/`gcm` shapes) — sourced from the same
-/// `pkcs11-types` crate the rest of this codebase already
-/// depends on, not a re-derived literal. No general CKM_* id -> name
-/// registry exists anywhere in this codebase or its dependencies to
-/// reuse (verified: `pkcs11_types::mechanism_registry` maps ids
-/// to *shape* names like `"gcm"`, never to `CKM_*` display names).
-/// Every other mechanism, known or vendor, renders verbatim as `0x…`,
-/// same as the "unknown mechanism" case — honest rather than guessed.
-/// ponytail: bounded to the two decoded shapes; add a full CKM_* name
-/// table if trace readability for non-decoded, non-PSS/GCM mechanisms
-/// ever becomes a real ask.
-fn mechanism_name(id: u64) -> Option<&'static str> {
-    match id {
-        _ if id == pkcs11_types::CkMechanismType::RSA_PKCS_PSS.0 => Some("CKM_RSA_PKCS_PSS"),
-        _ if id == pkcs11_types::CkMechanismType::AES_GCM.0 => Some("CKM_AES_GCM"),
-        _ => None,
-    }
-}
-
+/// Table label for any observed mechanism id: the shared
+/// [`crate::mechanism_names::mechanism_name`] registry (the same
+/// single table profile text and JSON resolve through — one owner,
+/// never a second copy here), else the bare hex id (`0x{id:x}`).
+/// Unknown values stay hex, never guessed; the allowlist row for
+/// trace text pins that spelling.
 fn mechanism_label(id: u64) -> String {
-    mechanism_name(id)
+    crate::mechanism_names::mechanism_name(id)
         .map(str::to_string)
         .unwrap_or_else(|| format!("0x{id:x}"))
 }
@@ -1301,6 +1286,87 @@ mod tests {
             !line.contains("CKM_AES_GCM("),
             "no parameters rendered without a decoded shape: {line}"
         );
+    }
+
+    #[test]
+    fn des3_mechanism_renders_by_shared_table_name_not_hex() {
+        // v081-trace-names: trace resolves through the shared
+        // `mechanism_names` registry, so a standard id outside the
+        // old two-name copy (DES3 = 0x132) renders by name.
+        let mut ev = base_event();
+        ev.mechanism = 0x0000_0132; // CKM_DES3_ECB
+        ev.capture = capture::MECHANISM_VALUE;
+        ev.shape = shape::NONE;
+
+        let line = format_line(&ev, 0, "C_EncryptInit", None);
+        assert_eq!(
+            line,
+            "00:00:00.000000 Unknown executable (PID 12345, TID 12401) C_EncryptInit \
+             CKM_DES3_ECB -> CKR_OK 18.0us"
+        );
+    }
+
+    #[test]
+    fn unregistered_standard_mechanism_stays_bare_hex() {
+        // Unknown values stay hex: no `unknown 0x…` profile prefix,
+        // no guessed name.
+        let mut ev = base_event();
+        ev.mechanism = 0x0000_FFFF;
+        ev.capture = capture::MECHANISM_VALUE;
+        ev.shape = shape::NONE;
+
+        let line = format_line(&ev, 0, "C_EncryptInit", None);
+        assert_eq!(
+            line,
+            "00:00:00.000000 Unknown executable (PID 12345, TID 12401) C_EncryptInit \
+             0xffff -> CKR_OK 18.0us"
+        );
+    }
+
+    #[test]
+    fn listed_vendor_mechanism_renders_by_shared_table_name() {
+        // The shared registry's display-only vendor fallthrough
+        // applies to trace too: a listed NSS id renders by name,
+        // exactly as profile text renders it.
+        let mut ev = base_event();
+        ev.mechanism = 0xCE53_4351; // CKM_NSS_AES_KEY_WRAP
+        ev.capture = capture::MECHANISM_VALUE;
+        ev.shape = shape::NONE;
+
+        let line = format_line(&ev, 0, "C_WrapKey", None);
+        assert!(
+            line.contains(" C_WrapKey CKM_NSS_AES_KEY_WRAP -> CKR_OK"),
+            "line: {line}"
+        );
+    }
+
+    #[test]
+    fn trace_labels_match_the_shared_registry_or_bare_hex() {
+        // No-copy parity: every sampled id renders the shared
+        // registry's exact name (standard and listed-vendor alike)
+        // or the bare hex fallback — a second table here, or a
+        // renamed copy, fails this test.
+        for (id, want) in [
+            (0x0000_000D, "CKM_RSA_PKCS_PSS"),
+            (0x0000_1087, "CKM_AES_GCM"),
+            (0x0000_0132, "CKM_DES3_ECB"),
+            (0x0000_1041, "CKM_ECDSA"),
+            (0xCE53_4351, "CKM_NSS_AES_KEY_WRAP"),
+            (0x0000_FFFF, "0xffff"),
+            (0x8000_1042, "0x80001042"),
+            (u64::MAX, "0xffffffffffffffff"),
+        ] {
+            assert_eq!(
+                crate::mechanism_names::mechanism_name(id),
+                if want.starts_with("0x") {
+                    None
+                } else {
+                    Some(want)
+                },
+                "shared registry spelling for 0x{id:x}"
+            );
+            assert_eq!(mechanism_label(id), want, "id 0x{id:x}");
+        }
     }
 
     #[test]

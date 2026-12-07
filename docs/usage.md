@@ -1841,7 +1841,12 @@ Limits that matter in pods:
   key names the inference (`  key row test-instance object 11 sign
   key (unknown): probably RSA (from mechanism); RSA 2048 (from
   signature length)`), conflicting sides pin the first two and count
-  the rest, and every unknown names its reason. Without the flag,
+  the rest, and every unknown names its reason. On wrap and unwrap
+  tallies the segment names the operation key the family types, so
+  the operation reads as done with that key (for example `(probably
+  with DES3 wrapping key: 23)` on wrap, `unwrapping key` on unwrap);
+  a wrapped-material size keeps its own label beside the family.
+  Without the flag,
   `-v` prints one hint line instead of size rows: `  sizes from
   operation lengths need --key-sizes (families, creation and
   token-reported sizes still shown)`. Wrapped-key sizes from plain

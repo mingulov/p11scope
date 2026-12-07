@@ -2236,6 +2236,30 @@ fn unknown_keys_tallies(
 
 /// One per-category tally segment: what happened to the call, not an
 /// observer failure (JSON keeps `failed`).
+/// The operation-key noun a wrap-family tally segment names, or
+/// `None` outside the wrap family. The inferred family on a
+/// wrap/unwrap row types the wrapping or unwrapping key — from the
+/// wrapping mechanism — never the wrapped key, so the segment says
+/// the operation was done WITH that key (`probably with DES3
+/// wrapping key: 23`, never a bare `probably DES3`, which reads as
+/// if DES3 keys were wrapped). Every other category's family types
+/// the key the operation acted on, so those segments keep the bare
+/// label.
+fn wrap_operation_key_noun(category: &str) -> Option<&'static str> {
+    match category {
+        "wrap" | "wrap_authenticated" => Some("wrapping key"),
+        "unwrap" | "unwrap_authenticated" => Some("unwrapping key"),
+        _ => None,
+    }
+}
+
+/// Whether one inferred size is about the wrapped key material
+/// rather than the operation key: parked AES-KW evidence the row's
+/// object carried from its unwrap birth.
+fn is_wrapped_material(detail: &crate::keymeta::SizeDetail) -> bool {
+    matches!(detail, crate::keymeta::SizeDetail::WrappedMaterial { .. })
+}
+
 /// Partition one unknown-metadata row's completions by combined
 /// inference state: valued rows by their combined label, conflicting
 /// rows together, everything else into the unknown residual.
@@ -2266,21 +2290,39 @@ fn partition_inferred(
     let size = (inferred.size.status == InferredStatus::Inferred)
         .then_some(inferred.size.detail.as_ref().map(|(detail, _)| detail))
         .flatten();
+    let noun = wrap_operation_key_noun(row.category);
+    // A wrapped-material size already says what it is about, so it
+    // keeps its label: beside a wrap-family it joins after a comma
+    // (`with AES wrapping key, wrapped material 24 bytes`), alone it
+    // stands (`wrapped material 24 bytes`).
     match (family, size) {
         (Some(family), Some(detail)) => {
-            *partition
-                .valued
-                .entry(concise_label(family, detail))
-                .or_default() += row.completed;
+            let label = match noun {
+                Some(noun) if is_wrapped_material(detail) => format!(
+                    "with {} {noun}, {}",
+                    family_display(family),
+                    size_concise(detail)
+                ),
+                Some(noun) => format!("with {} {noun}", concise_label(family, detail)),
+                None => concise_label(family, detail),
+            };
+            *partition.valued.entry(label).or_default() += row.completed;
         }
         (Some(family), None) => {
-            *partition
-                .valued
-                .entry(family_display(family).to_string())
-                .or_default() += row.completed;
+            let label = match noun {
+                Some(noun) => format!("with {} {noun}", family_display(family)),
+                None => family_display(family).to_string(),
+            };
+            *partition.valued.entry(label).or_default() += row.completed;
         }
         (None, Some(detail)) => {
-            *partition.valued.entry(size_concise(detail)).or_default() += row.completed;
+            let label = match noun {
+                Some(noun) if !is_wrapped_material(detail) => {
+                    format!("with {} {noun}", size_concise(detail))
+                }
+                _ => size_concise(detail),
+            };
+            *partition.valued.entry(label).or_default() += row.completed;
         }
         (None, None) => {
             partition.unknown = partition.unknown.saturating_add(row.completed);

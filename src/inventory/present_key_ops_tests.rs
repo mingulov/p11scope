@@ -14,7 +14,8 @@ use crate::discovery::inventory_workload::{Harness, ScaleSpec};
 use crate::inventory_dashboard::{DashboardState, DisplayFrame, LogTail, Viewport, render_frame};
 use crate::key_operation_projection::{
     KeyAggRow, MetadataBlock, MetadataField, ObjectObservations, ObjectRow, ObsStatus,
-    QueriesBlock, SECONDARY_ROLE, SessionRow, UnknownAggRow, object_observations_json,
+    QueriesBlock, SECONDARY_ROLE, SessionRow, UnknownAggRow, key_row_json,
+    object_observations_json,
 };
 use crate::keymeta::{EvidenceTag, KeyFamily, SizeDetail};
 use crate::semantics_key_use::{FamilyState, InferredStatus, RowInference, SizeState};
@@ -4187,6 +4188,264 @@ fn key_ops_concise_wrapped_material() {
             .any(|line| line.contains("(probably AES wrapped material 24 bytes: 2)")),
         "wrapped tally:\n{snapshot}"
     );
+}
+
+/// A wrap tally names the operation the family was inferred from:
+/// the family types the wrapping key (from the wrapping mechanism),
+/// never the wrapped key.
+#[test]
+fn key_ops_wrap_tally_names_the_wrapping_key() {
+    let mut observations = populated(9);
+    observations.key_operations.push(key_row_inferred(
+        11,
+        "wrap",
+        "wrapping_key",
+        23,
+        "unknown",
+        inferred_family_only(KeyFamily::Des3, 23),
+    ));
+    let presentation = key_ops_presentation(observations);
+    let snapshot =
+        render_snapshot_with_verbosity(&presentation, crate::cli::TextVerbosity::Concise);
+    let block = key_ops_block(&snapshot);
+    assert!(
+        block.iter().any(|line| line.contains(
+            "wrap 23 completed, 0 returned errors, 0 active operations \
+             (probably with DES3 wrapping key: 23)"
+        )),
+        "wrap tally names the wrapping key:\n{snapshot}"
+    );
+    assert!(
+        block.iter().all(|line| !line.contains("(probably DES3:")),
+        "no bare family segment on a wrap tally:\n{snapshot}"
+    );
+}
+
+/// An unwrap tally names the unwrapping key for the same reason:
+/// `probably DES3` alone reads as if DES3 keys were unwrapped.
+#[test]
+fn key_ops_unwrap_tally_names_the_unwrapping_key() {
+    let mut observations = populated(9);
+    observations.key_operations.push(key_row_inferred(
+        11,
+        "unwrap",
+        "unwrapping_key",
+        23,
+        "unknown",
+        inferred_family_only(KeyFamily::Des3, 23),
+    ));
+    let presentation = key_ops_presentation(observations);
+    let snapshot =
+        render_snapshot_with_verbosity(&presentation, crate::cli::TextVerbosity::Concise);
+    let block = key_ops_block(&snapshot);
+    assert!(
+        block.iter().any(|line| line.contains(
+            "unwrap 23 completed, 0 returned errors, 0 active operations \
+             (probably with DES3 unwrapping key: 23)"
+        )),
+        "unwrap tally names the unwrapping key:\n{snapshot}"
+    );
+    assert!(
+        block.iter().all(|line| !line.contains("(probably DES3:")),
+        "no bare family segment on an unwrap tally:\n{snapshot}"
+    );
+}
+
+/// The authenticated wrap categories carry the same nouns: the
+/// mechanism still types the wrapping or unwrapping key.
+#[test]
+fn key_ops_authenticated_wrap_tallies_name_the_operation_key() {
+    let mut observations = populated(9);
+    observations.key_operations.push(key_row_inferred(
+        11,
+        "wrap_authenticated",
+        "wrapping_key",
+        4,
+        "unknown",
+        inferred_family_only(KeyFamily::Aes, 4),
+    ));
+    observations.key_operations.push(key_row_inferred(
+        12,
+        "unwrap_authenticated",
+        "unwrapping_key",
+        5,
+        "unknown",
+        inferred_family_only(KeyFamily::Aes, 5),
+    ));
+    let presentation = key_ops_presentation(observations);
+    let snapshot =
+        render_snapshot_with_verbosity(&presentation, crate::cli::TextVerbosity::Concise);
+    let block = key_ops_block(&snapshot);
+    for want in [
+        "(probably with AES wrapping key: 4)",
+        "(probably with AES unwrapping key: 5)",
+    ] {
+        assert!(
+            block.iter().any(|line| line.contains(want)),
+            "authenticated tally carries {want}:\n{snapshot}"
+        );
+    }
+}
+
+/// A combined family+size label on a wrap tally qualifies the
+/// wrapping key, not the wrapped one.
+#[test]
+fn key_ops_wrap_tally_combined_size_names_the_wrapping_key() {
+    let mut observations = populated(9);
+    observations.key_operations.push(key_row_inferred(
+        11,
+        "wrap",
+        "wrapping_key",
+        10,
+        "unknown",
+        inferred_rsa_2048(10),
+    ));
+    let presentation = key_ops_presentation(observations);
+    let snapshot =
+        render_snapshot_with_verbosity(&presentation, crate::cli::TextVerbosity::Concise);
+    let block = key_ops_block(&snapshot);
+    assert!(
+        block
+            .iter()
+            .any(|line| line.contains("(probably with RSA 2048 wrapping key: 10)")),
+        "wrap tally qualifies the wrapping key:\n{snapshot}"
+    );
+}
+
+/// A lone wrapped-material size on a wrap tally keeps its own label:
+/// it is about the wrapped material, not the wrapping key, so no
+/// operation-key noun joins it.
+#[test]
+fn key_ops_wrap_tally_wrapped_material_keeps_its_label() {
+    let mut observations = populated(9);
+    observations.key_operations.push(key_row_inferred(
+        11,
+        "wrap",
+        "wrapping_key",
+        2,
+        "unknown",
+        inferred_wrapped_material_only(24, 32, 2),
+    ));
+    let presentation = key_ops_presentation(observations);
+    let snapshot =
+        render_snapshot_with_verbosity(&presentation, crate::cli::TextVerbosity::Concise);
+    let block = key_ops_block(&snapshot);
+    assert!(
+        block
+            .iter()
+            .any(|line| line.contains("(probably wrapped material 24 bytes: 2)")),
+        "wrapped-material size keeps its label on a wrap tally:\n{snapshot}"
+    );
+}
+
+/// Family plus wrapped-material size on a wrap tally: the family
+/// names the wrapping key, the size keeps its wrapped-material
+/// label, joined after a comma.
+#[test]
+fn key_ops_wrap_tally_family_and_wrapped_material_split() {
+    let mut observations = populated(9);
+    let mut inference = inferred_family_only(KeyFamily::Aes, 2);
+    inference.size = wrapped_material_size(24, 32, 2);
+    observations.key_operations.push(key_row_inferred(
+        11,
+        "wrap",
+        "wrapping_key",
+        2,
+        "unknown",
+        inference,
+    ));
+    let presentation = key_ops_presentation(observations);
+    let snapshot =
+        render_snapshot_with_verbosity(&presentation, crate::cli::TextVerbosity::Concise);
+    let block = key_ops_block(&snapshot);
+    assert!(
+        block
+            .iter()
+            .any(|line| line
+                .contains("(probably with AES wrapping key, wrapped material 24 bytes: 2)")),
+        "wrap tally splits family and wrapped size:\n{snapshot}"
+    );
+}
+
+/// The `-v` wrap row needs no rewording: its prefix already names the
+/// role the inference attaches to, so `probably DES3 (from
+/// mechanism)` reads as the unwrapping key's family. This pins that
+/// explicit-role shape.
+#[test]
+fn key_ops_unwrap_verbose_row_keeps_role_explicit() {
+    let mut observations = populated(9);
+    observations.key_operations.push(key_row_inferred(
+        11,
+        "unwrap",
+        "unwrapping_key",
+        23,
+        "unknown",
+        inferred_family_only(KeyFamily::Des3, 23),
+    ));
+    let mut presentation = key_ops_presentation(observations);
+    presentation.key_sizes_requested = true;
+    let verbose = render_snapshot_with_verbosity(&presentation, crate::cli::TextVerbosity::Verbose);
+    let block = key_ops_block(&verbose);
+    assert!(
+        block.iter().any(|line| line.contains(
+            "key row test-instance object 11 unwrap unwrapping_key (unknown): \
+             probably DES3 (from mechanism)"
+        )),
+        "verbose unwrap row names its role beside the inference:\n{verbose}"
+    );
+}
+
+/// JSON needs no rewording either: the unwrap row carries its
+/// explicit category and role beside the structured inferred
+/// family, so no `probably` prose can misattach. This pins that
+/// explicit shape.
+#[test]
+fn key_ops_unwrap_row_json_keeps_role_beside_inference() {
+    let row = key_row_inferred(
+        11,
+        "unwrap",
+        "unwrapping_key",
+        23,
+        "unknown",
+        inferred_family_only(KeyFamily::Des3, 23),
+    );
+    let rendered = key_row_json(&row);
+    assert_eq!(rendered["category"], "unwrap");
+    assert_eq!(rendered["role"], "unwrapping_key");
+    assert_eq!(rendered["inferred_family"]["status"], "inferred");
+    assert_eq!(rendered["inferred_family"]["value"], "des3");
+    assert_eq!(rendered["inferred_family"]["completions"], 23);
+}
+
+fn inferred_wrapped_material_only(
+    material_octets: u64,
+    octets: u64,
+    completions: u64,
+) -> RowInference {
+    RowInference {
+        family: FamilyState::default(),
+        size: wrapped_material_size(material_octets, octets, completions),
+    }
+}
+
+fn wrapped_material_size(material_octets: u64, octets: u64, completions: u64) -> SizeState {
+    SizeState {
+        status: InferredStatus::Inferred,
+        detail: Some((
+            SizeDetail::WrappedMaterial {
+                material_octets,
+                octets,
+            },
+            EvidenceTag::UnwrapInput,
+        )),
+        completions,
+        conflict_detail: None,
+        further: 0,
+        reason: None,
+        further_seen: Vec::new(),
+        rsa_further_seen: [0; 32],
+        wrapped_further_seen: None,
+    }
 }
 
 /// An above-bound refusal renders `size unsupported (outside admission

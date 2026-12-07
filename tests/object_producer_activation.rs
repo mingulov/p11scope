@@ -16,8 +16,6 @@ use std::process::Command;
 
 #[path = "support/object_adapter.rs"]
 mod adapter;
-#[path = "../src/test_support/split_sources.rs"]
-mod split_sources;
 #[path = "support/transport_boundaries.rs"]
 mod transport_boundaries;
 

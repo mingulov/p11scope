@@ -10,9 +10,6 @@ use std::process::Command;
 use std::sync::Mutex;
 use support::DieWithParent as _;
 
-#[path = "../src/test_support/split_sources.rs"]
-mod split_sources;
-
 #[path = "support/transport_boundaries.rs"]
 mod transport_boundaries;
 

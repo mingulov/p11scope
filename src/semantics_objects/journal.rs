@@ -6027,9 +6027,11 @@ impl JournalAdapter {
     /// re-offers mint a fresh live incarnation past the dead latest
     /// instead of wedging forever. Gated: a latest key must exist
     /// for the binding (genesis binds healthy without this), none
-    /// may be live, the image must be untainted (taints quarantine
-    /// first), and some void must have fenced history (post-void
-    /// eras only). The mint is a re-entry (continuity seals run;
+    /// may be productively live (live-flagged but fallback-fenced
+    /// counts as dead: the doom gate refuses its births), the image
+    /// must be untainted (taints quarantine first), and some void
+    /// must have fenced history (post-void eras only). The mint is
+    /// a re-entry (continuity seals run;
     /// objects stay uncertified until establishing proof arrives).
     /// Returns the minted key.
     pub(crate) fn mint_uses_successor(&mut self, image: (u64, u64), router: u64) -> bool {
@@ -6045,10 +6047,21 @@ impl JournalAdapter {
         else {
             return false;
         };
+        // Productively live: live-flagged AND unfenced. Fallback-fenced
+        // keys (segment destroyed: doom-gate refuses their births) are
+        // live-flagged but unproductive — mint past them like dead
+        // ones (r5-s1: quorum minted 43× but the fenced-doomed live
+        // key blocked further mints while refusing every birth).
+        // E3-pending (served backoff + establishing proof) races are
+        // safe: the keys.contains guard below lets exactly one mint win.
         if self.image_keys.get(&image).is_some_and(|keys| {
-            keys.iter()
-                .filter(|key| key.router == router)
-                .any(|key| self.key_is_live(*key))
+            keys.iter().filter(|key| key.router == router).any(|key| {
+                self.key_is_live(*key)
+                    && !self
+                        .death_marks
+                        .get(key)
+                        .is_some_and(|marks| marks.fallback.is_some())
+            })
         }) {
             return false;
         }
@@ -33733,6 +33746,32 @@ pub(crate) mod tests {
         let (live, latest) = scene.adapter.binding_incarnations(base);
         assert_eq!(live, Some(minted));
         assert_eq!(latest, Some(minted));
+        assert_eq!(
+            scene.adapter.joint_reentry_counts().uses_quorums,
+            1,
+            "the mint counts"
+        );
+    }
+
+    /// Twin (r5-s1): a fallback-fenced live key is unproductive
+    /// (the doom gate refuses its births), so the quorum mints past
+    /// it like a dead key instead of wedging behind it.
+    #[test]
+    fn object_journal_uses_quorum_mints_past_fenced_doomed_live() {
+        let mut scene = Scene::new(image_default());
+        let proof = scene.attest();
+        let key_a = proof.key;
+        *scene.adapter.voided_through.edit() = 7;
+        scene
+            .adapter
+            .fence_destroyed_proof(&proof, 7)
+            .expect("fallback fence lands");
+        assert!(scene.adapter.key_is_live(key_a), "still live-flagged");
+        let router = proof.key.router;
+        assert!(
+            scene.adapter.mint_uses_successor((COOKIE, EXEC), router),
+            "quorum mints past fenced-doomed live"
+        );
         assert_eq!(
             scene.adapter.joint_reentry_counts().uses_quorums,
             1,

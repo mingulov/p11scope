@@ -2369,14 +2369,19 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             budget: None,
             units: None,
         });
-        let Some(router) = routers.first() else {
-            return;
-        };
-        let minted = self.joint_capture.adapter_mut().mint_uses_successor(
-            (reoffer.image.task_cookie, reoffer.image.exec_id),
-            router.get(),
-        );
-        if minted {
+        // Mint for every currently observed router of the key (r6-f3:
+        // first-router-only minted 69× on churn bindings while the
+        // signer's own binding starved). Gates skip healthy bindings,
+        // so only dead ones mint; one row per mint (router ordinal
+        // keeps same-pass mints distinct) keeps each visible.
+        for router in routers {
+            let minted = self.joint_capture.adapter_mut().mint_uses_successor(
+                (reoffer.image.task_cookie, reoffer.image.exec_id),
+                router.get(),
+            );
+            if !minted {
+                continue;
+            }
             let pass = self.joint_capture.adapter().fallback_pass_clock();
             self.registry.record_gap(RegistryGap {
                 caller: reoffer.caller,
@@ -2384,8 +2389,9 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                 pid: None,
                 subject: crate::inventory_present::JOINT_USES_QUORUM_SUBJECT.into(),
                 reason: format!(
-                    "{} uses_quorum pass={pass}",
-                    crate::inventory_present::JOINT_REENTRY_COMPLETED_REASON
+                    "{} uses_quorum pass={pass} router={}",
+                    crate::inventory_present::JOINT_REENTRY_COMPLETED_REASON,
+                    router.get()
                 ),
                 budget: None,
                 units: None,

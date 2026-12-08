@@ -3,6 +3,8 @@
  "surface": [
   "CHANGELOG.md",
   "README.md",
+  "crates/devtools/regroup/tests/fixtures/corpus/thirdparty_tracked_no/base/third-party/README.md",
+  "crates/devtools/regroup/tests/fixtures/corpus/thirdparty_tracked_no/head/third-party/README.md",
   "deploy/Dockerfile.holder",
   "deploy/Dockerfile.knative-holder",
   "deploy/Dockerfile.observer",
@@ -14373,7 +14375,7 @@
   },
   {
    "file": "src/inventory/mod.rs",
-   "line": 27027,
+   "line": 27032,
    "triggers": [
     "quiet"
    ],
@@ -14385,7 +14387,7 @@
   },
   {
    "file": "src/inventory/mod.rs",
-   "line": 27229,
+   "line": 27234,
    "triggers": [
     "quiet"
    ],
@@ -14397,7 +14399,7 @@
   },
   {
    "file": "src/inventory/mod.rs",
-   "line": 27972,
+   "line": 27977,
    "triggers": [
     "quiet"
    ],
@@ -14409,7 +14411,7 @@
   },
   {
    "file": "src/inventory/mod.rs",
-   "line": 28451,
+   "line": 28456,
    "triggers": [
     "run"
    ],
@@ -14421,7 +14423,7 @@
   },
   {
    "file": "src/inventory/mod.rs",
-   "line": 28562,
+   "line": 28567,
    "triggers": [
     "at-a-time"
    ],
@@ -14433,7 +14435,7 @@
   },
   {
    "file": "src/inventory/mod.rs",
-   "line": 28797,
+   "line": 28802,
    "triggers": [
     "quiet"
    ],
@@ -14445,7 +14447,7 @@
   },
   {
    "file": "src/inventory/mod.rs",
-   "line": 33137,
+   "line": 33142,
    "triggers": [
     "quiet"
    ],
@@ -14457,7 +14459,7 @@
   },
   {
    "file": "src/inventory/mod.rs",
-   "line": 33262,
+   "line": 33267,
    "triggers": [
     "quiet"
    ],
@@ -14469,7 +14471,7 @@
   },
   {
    "file": "src/inventory/mod.rs",
-   "line": 33270,
+   "line": 33275,
    "triggers": [
     "quiet"
    ],
@@ -14481,7 +14483,7 @@
   },
   {
    "file": "src/inventory/mod.rs",
-   "line": 35068,
+   "line": 35073,
    "triggers": [
     "quiet"
    ],
@@ -14493,7 +14495,7 @@
   },
   {
    "file": "src/inventory/mod.rs",
-   "line": 35944,
+   "line": 35949,
    "triggers": [
     "narrow"
    ],
@@ -14505,7 +14507,7 @@
   },
   {
    "file": "src/inventory/mod.rs",
-   "line": 36706,
+   "line": 36711,
    "triggers": [
     "run"
    ],
@@ -14517,7 +14519,7 @@
   },
   {
    "file": "src/inventory/mod.rs",
-   "line": 36706,
+   "line": 36711,
    "triggers": [
     "run",
     "fewer"
@@ -14530,7 +14532,7 @@
   },
   {
    "file": "src/inventory/mod.rs",
-   "line": 36795,
+   "line": 36800,
    "triggers": [
     "--cgroup",
     "run"
@@ -14543,7 +14545,7 @@
   },
   {
    "file": "src/inventory/mod.rs",
-   "line": 36874,
+   "line": 36879,
    "triggers": [
     "run"
    ],
@@ -14555,7 +14557,7 @@
   },
   {
    "file": "src/inventory/mod.rs",
-   "line": 37442,
+   "line": 37447,
    "triggers": [
     "--cgroup",
     "run"
@@ -14568,7 +14570,7 @@
   },
   {
    "file": "src/inventory/mod.rs",
-   "line": 38280,
+   "line": 38285,
    "triggers": [
     "run"
    ],
@@ -14580,7 +14582,7 @@
   },
   {
    "file": "src/inventory/mod.rs",
-   "line": 38334,
+   "line": 38339,
    "triggers": [
     "run"
    ],
@@ -14592,7 +14594,7 @@
   },
   {
    "file": "src/inventory/mod.rs",
-   "line": 38405,
+   "line": 38410,
    "triggers": [
     "quiet"
    ],
@@ -14604,7 +14606,7 @@
   },
   {
    "file": "src/inventory/mod.rs",
-   "line": 38853,
+   "line": 38858,
    "triggers": [
     "run"
    ],
@@ -14616,7 +14618,7 @@
   },
   {
    "file": "src/inventory/mod.rs",
-   "line": 38853,
+   "line": 38858,
    "triggers": [
     "run"
    ],
@@ -14628,7 +14630,7 @@
   },
   {
    "file": "src/inventory/mod.rs",
-   "line": 38914,
+   "line": 38919,
    "triggers": [
     "run"
    ],
@@ -14640,7 +14642,7 @@
   },
   {
    "file": "src/inventory/mod.rs",
-   "line": 39125,
+   "line": 39130,
    "triggers": [
     "run"
    ],
@@ -14652,7 +14654,7 @@
   },
   {
    "file": "src/inventory/mod.rs",
-   "line": 39232,
+   "line": 39237,
    "triggers": [
     "run"
    ],
@@ -14664,7 +14666,7 @@
   },
   {
    "file": "src/inventory/mod.rs",
-   "line": 39525,
+   "line": 39530,
    "triggers": [
     "--pid"
    ],
@@ -14676,7 +14678,7 @@
   },
   {
    "file": "src/inventory/mod.rs",
-   "line": 39747,
+   "line": 39752,
    "triggers": [
     "quiet"
    ],
@@ -14688,7 +14690,7 @@
   },
   {
    "file": "src/inventory/mod.rs",
-   "line": 39985,
+   "line": 39990,
    "triggers": [
     "quiet"
    ],

@@ -128,6 +128,28 @@ CANARY_TEST_CLASSES = (
     "PinOmissionNotesCanaryTests",
 )
 
+# TestCase classes in test_canary_evidence.py that never touch the
+# capture checker (subject/dumper bytes only), each with its reason.
+# The corpus gate (test_guard_sweep_corpus.py) fails closed on any
+# discovered class in neither this list nor CANARY_TEST_CLASSES, so a
+# new checker-touching class cannot land unlisted again.
+NOT_CHECKER_CLASSES = {
+    "ImportSafetyTests": "subject .so import/CLI safety via subprocess only",
+    "TargetWidthPathTests": "subject --self-test target-width plumbing only",
+    "OwnedMapWrapperTests": "owned-map wrapper reads via subject/dumper only",
+    "TaskStorageInventoryTests": "task-storage inventory via subject/dumper only",
+    "TaskStorageReaderTests": "task-storage reader bytes via subject/dumper only",
+    "StoppedPopulationTests": "stopped-owner accounting via subject/dumper only",
+    "FinalScannerSurfaceTests": "final-scanner surface bytes via subject only",
+    "StartRingSurfaceIntegrationTests": "start-ring surface bytes via subject only",
+    "HostileStartTests": "hostile start-record bytes via subject only",
+    "FaultStartTests": "fault start-record bytes via subject only",
+    "RingLayoutTests": "ring layout bytes via subject only",
+    "EventLayoutTests": "event layout bytes via subject only",
+    "RawSafeEventTests": "raw safe-event bytes via subject only",
+    "RawDiagnosticEventTests": "raw diagnostic-event bytes via subject only",
+}
+
 SUITE_TIMEOUT = 600
 
 

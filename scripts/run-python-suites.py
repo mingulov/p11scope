@@ -106,6 +106,7 @@ RUN = [
     ("test_pkcs11_check_cell.py", []),
     ("test_e16_oracle.py", []),
     ("test_event_stdout_judge.py", []),
+    ("test_exact_equal.py", []),
     ("test_fake_sudo.py", []),
     ("test_fetch_placement_lint.py", []),
     ("test_fetch_retry.py", []),

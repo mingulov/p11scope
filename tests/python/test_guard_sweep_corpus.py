@@ -1,31 +1,39 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
 # SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
-"""Behavioral sweep-corpus completeness gate (no source-text matching).
+"""Sweep-corpus completeness gate: reachability pin plus inventory pin.
 
 The sweep (test_guard_removal_sweep.py) runs each guard-removal mutant
 against the checker self-test plus CANARY_TEST_CLASSES. A class that
 belongs in that list but is missing — behind a helper refactor, a
 direct load_path(CAPTURE_CHECKER), or any other shape no lexical scan
 can enumerate — leaves its guards' mutants falsely green behind
-disposition rows. This suite closes that class behaviorally: it
-instruments a checker copy (a hit call before every enumerated guard,
-the same enumerate_guards source the sweep uses), runs the sweep's
-own corpus legs, and requires the measured unreached-guard set to
-EQUAL the committed baseline in guard_reachability_registry.py. Any
-drift in either direction fails loudly:
+disposition rows. This suite closes that class two ways:
 
-- newly unreached: coverage was silently lost (typically a corpus
-  class dropped out). Restore the coverage — never just re-pin.
-- newly reached: coverage grew. Review the delta, then re-pin.
+- Reachability pin (behavioral): it instruments a checker copy (a hit
+  call before every enumerated guard, the same enumerate_guards source
+  the sweep uses), runs the sweep's own corpus legs, and requires the
+  measured unreached-guard set to EQUAL the committed baseline in
+  guard_reachability_registry.py. Any drift in either direction fails
+  loudly: newly unreached means coverage was silently lost (typically
+  a corpus class dropped out — restore it, never just re-pin); newly
+  reached means coverage grew (review the delta, then re-pin).
+- Inventory pin (membership): it derives the TestCase inventory of
+  the canary file itself with a unittest loader and fails closed on
+  any discovered class in neither CANARY_TEST_CLASSES nor the
+  committed NOT_CHECKER_CLASSES reasons. Reachability cannot see an
+  added class (unlisted classes never execute), so only the inventory
+  pin catches additions.
 
-Positive control: the same measurement with the control class removed
-from both widths must miss guards (the pin set) — proving the gate
-fires on a missing class. Negative control: the real corpus matches
-the registry exactly.
+Positive controls: the reachability measurement with the control
+class removed from both widths must miss guards (the pin set), and an
+appended unlisted class must fail the inventory. Negative controls:
+the real corpus matches the registry exactly and lists every
+checker-touching class.
 """
 
 import ast
+import importlib.util
 import os
 import shutil
 import subprocess
@@ -107,12 +115,63 @@ def run(cmd, cwd, env, timeout):
     return proc.returncode
 
 
+def discover_canary_classes(path):
+    """TestCase class names the unittest loader finds in a canary file.
+
+    Exactly the classes a corpus leg could execute (a TestCase with no
+    test methods contributes nothing and is invisible here, as it is to
+    the legs). Import by path under a private module name; the canary
+    file's __main__ guard keeps collection side-effect free.
+    """
+    name = f"_canary_inventory_{abs(hash(str(path)))}"
+    spec = importlib.util.spec_from_file_location(name, path)
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[name] = module
+    try:
+        spec.loader.exec_module(module)
+    finally:
+        del sys.modules[name]
+    suite = unittest.TestLoader().loadTestsFromModule(module)
+    found = set()
+
+    def walk(node):
+        for item in node:
+            if isinstance(item, unittest.TestSuite):
+                walk(item)
+            else:
+                found.add(type(item).__name__)
+
+    walk(suite)
+    return found
+
+
+def check_inventory(discovered, listed, excluded):
+    """Typed inventory records; empty means the inventory is pinned.
+
+    Fails closed in both directions: a discovered class in neither
+    list is UNLISTED (a new checker-touching class cannot land
+    silently), and an exclusion naming no discovered class is
+    STALE-NOT-CHECKER (a removed class cannot leave a stale reason).
+    """
+    records = [f"UNLISTED {name}" for name in sorted(discovered)
+               if name not in listed and name not in excluded]
+    records += [f"STALE-NOT-CHECKER {name}" for name in sorted(excluded)
+                if name not in discovered]
+    return records
+
+
+def diff_reachability(measured, baseline):
+    """(newly_unreached, newly_reached) id lists, both sorted."""
+    return sorted(measured - baseline), sorted(baseline - measured)
+
+
 def measure(base):
     """Run the corpus legs against an instrumented checker.
 
-    Returns (returncodes, hit_sets): rc per leg name (None on timeout)
-    and guard-id hit set per leg. Legs: selftest, canary64, canary32,
-    plus reduced64/reduced32 (control class dropped, positive control).
+    Returns (returncodes, hit_sets, all_ids): rc per leg name (None on
+    timeout), guard-id hit set per leg, and the enumerated id set.
+    Legs: selftest, canary64, canary32, plus reduced64/reduced32
+    (control class dropped, positive control).
     """
     source = sweep.CHECKER.read_text(encoding="utf-8")
     guards, _ = sweep.enumerate_guards(source)
@@ -157,18 +216,29 @@ def measure(base):
     return rcs, hits, all_ids
 
 
+def measure_in(base):
+    """measure() in a fresh scratch dir under base, cleaned on failure.
+
+    Any exception from the measurement (CorpusError or a setup error
+    like OSError) removes the scratch dir and re-raises; the caller
+    owns cleanup on success.
+    """
+    work_base = Path(tempfile.mkdtemp(prefix="corpus-gate-", dir=str(base)))
+    try:
+        result = measure(work_base)
+    except Exception:
+        shutil.rmtree(work_base, ignore_errors=True)
+        raise
+    return work_base, result
+
+
 class GuardSweepCorpusTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         base = Path(os.environ.get("TMPDIR", "/tmp"))
         base.mkdir(parents=True, exist_ok=True)
-        cls.work_base = Path(tempfile.mkdtemp(prefix="corpus-gate-",
-                                              dir=str(base)))
-        try:
-            cls.rcs, cls.hits, cls.all_ids = measure(cls.work_base)
-        except CorpusError:
-            shutil.rmtree(cls.work_base, ignore_errors=True)
-            raise
+        cls.work_base, measured = measure_in(base)
+        cls.rcs, cls.hits, cls.all_ids = measured
         cls.addClassCleanup(shutil.rmtree, cls.work_base,
                             ignore_errors=True)
         cls.full = (cls.hits["selftest"] | cls.hits["canary64"]
@@ -185,11 +255,23 @@ class GuardSweepCorpusTests(unittest.TestCase):
             f"fix the corpus before reading reachability: {bad}",
         )
 
+    def test_class_inventory_pinned(self):
+        """Membership pin: every discovered class is listed or excused."""
+        discovered = discover_canary_classes(sweep.TESTFILE)
+        records = check_inventory(discovered, sweep.CANARY_TEST_CLASSES,
+                                  sweep.NOT_CHECKER_CLASSES)
+        self.assertEqual(
+            records, [],
+            "canary class inventory drifted: list a new checker-touching "
+            "class in CANARY_TEST_CLASSES, or excuse a non-touching one "
+            "in NOT_CHECKER_CLASSES with its reason — never silently:\n"
+            + "\n".join(f"  {record}" for record in records),
+        )
+
     def test_unreached_matches_registry(self):
         """Negative control: the real corpus reproduces the baseline."""
         measured = self.all_ids - self.full
-        newly_unreached = sorted(measured - UNREACHED)
-        newly_reached = sorted(UNREACHED - measured)
+        newly_unreached, newly_reached = diff_reachability(measured, UNREACHED)
         if newly_unreached or newly_reached:
             by_func = {}
             for gid in newly_unreached:
@@ -234,6 +316,122 @@ class GuardSweepCorpusTests(unittest.TestCase):
             f"dropping {CONTROL_CLASS} unreached guards outside its "
             f"known set {sorted(CONTROL_FUNCS)}; review the control: "
             f"{outside}")
+
+
+class CorpusVerdictTests(unittest.TestCase):
+    """Fast verdict units: both directions of both pins must fire."""
+
+    def stub_registry_case(self, all_ids, full):
+        case = GuardSweepCorpusTests("test_unreached_matches_registry")
+        case.all_ids = all_ids
+        case.full = full
+        return case
+
+    def test_newly_reached_fires(self):
+        """A registry id the corpus now reaches fails naming REACHED."""
+        sample = min(UNREACHED)
+        measured = set(UNREACHED) - {sample}
+        newly_unreached, newly_reached = diff_reachability(measured, UNREACHED)
+        self.assertEqual((newly_unreached, newly_reached), ([], [sample]))
+        case = self.stub_registry_case(set(UNREACHED), {sample})
+        with self.assertRaises(AssertionError) as caught:
+            case.test_unreached_matches_registry()
+        self.assertIn(f"REACHED {sample}", str(caught.exception))
+        self.assertNotIn("UNREACHED ", str(caught.exception))
+
+    def test_newly_unreached_fires(self):
+        """A measured id missing from the registry fails naming UNREACHED."""
+        extra = "zz_control_probe:call:require:000000000000:0"
+        self.assertNotIn(extra, UNREACHED)
+        measured = set(UNREACHED) | {extra}
+        newly_unreached, newly_reached = diff_reachability(measured, UNREACHED)
+        self.assertEqual((newly_unreached, newly_reached), ([extra], []))
+        case = self.stub_registry_case(measured, set())
+        with self.assertRaises(AssertionError) as caught:
+            case.test_unreached_matches_registry()
+        self.assertIn(f"UNREACHED {extra}", str(caught.exception))
+
+    def test_inventory_unlisted_fails(self):
+        """A discovered but unlisted class fails naming UNLISTED."""
+        discovered = (set(sweep.CANARY_TEST_CLASSES)
+                      | set(sweep.NOT_CHECKER_CLASSES)
+                      | {"FutureCanaryTests"})
+        records = check_inventory(discovered, sweep.CANARY_TEST_CLASSES,
+                                  sweep.NOT_CHECKER_CLASSES)
+        self.assertEqual(records, ["UNLISTED FutureCanaryTests"])
+
+    def test_inventory_listed_passes(self):
+        """The same class, once listed, passes."""
+        discovered = (set(sweep.CANARY_TEST_CLASSES)
+                      | set(sweep.NOT_CHECKER_CLASSES)
+                      | {"FutureCanaryTests"})
+        records = check_inventory(discovered,
+                                  (*sweep.CANARY_TEST_CLASSES,
+                                   "FutureCanaryTests"),
+                                  sweep.NOT_CHECKER_CLASSES)
+        self.assertEqual(records, [])
+
+    def test_inventory_stale_exclusion_fails(self):
+        """An exclusion naming no discovered class fails loudly."""
+        discovered = (set(sweep.CANARY_TEST_CLASSES)
+                      | set(sweep.NOT_CHECKER_CLASSES))
+        excluded = dict(sweep.NOT_CHECKER_CLASSES)
+        excluded["RemovedCanaryTests"] = "stale reason"
+        records = check_inventory(discovered, sweep.CANARY_TEST_CLASSES,
+                                  excluded)
+        self.assertEqual(records, ["STALE-NOT-CHECKER RemovedCanaryTests"])
+
+    def test_appended_class_end_to_end(self):
+        """A class appended to a canary-file copy is discovered, then red."""
+        with tempfile.TemporaryDirectory(prefix="inventory-e2e-") as directory:
+            # Mirror the tree layout: the file derives ROOT from its own
+            # parents[2] and imports _loader from ROOT/scripts.
+            sibdir = Path(directory) / "wt" / "tests" / "python"
+            sibdir.mkdir(parents=True)
+            (Path(directory) / "wt" / "scripts").symlink_to(
+                ROOT / "scripts", target_is_directory=True)
+            (sibdir / "json_signal_lifetime_probe.py").symlink_to(
+                ROOT / "tests" / "python" / "json_signal_lifetime_probe.py")
+            copy = sibdir / "test_canary_evidence.py"
+            copy.write_text(
+                sweep.TESTFILE.read_text(encoding="utf-8")
+                + "\n\nclass FutureCanaryTests(unittest.TestCase):\n"
+                "    def test_future_shape(self):\n"
+                "        pass\n",
+                encoding="utf-8",
+            )
+            discovered = discover_canary_classes(copy)
+        self.assertIn("FutureCanaryTests", discovered)
+        records = check_inventory(discovered, sweep.CANARY_TEST_CLASSES,
+                                  sweep.NOT_CHECKER_CLASSES)
+        self.assertEqual(records, ["UNLISTED FutureCanaryTests"])
+        listed = check_inventory(
+            discovered, (*sweep.CANARY_TEST_CLASSES, "FutureCanaryTests"),
+            sweep.NOT_CHECKER_CLASSES)
+        self.assertEqual(listed, [])
+
+    def test_measure_cleanup_on_setup_error(self):
+        """measure_in removes its scratch dir when measure raises."""
+        for error in (FileNotFoundError("no fixture"),
+                      CorpusError("broken leg")):
+            with self.subTest(error=type(error).__name__):
+                real_measure = globals()["measure"]
+                created = []
+
+                def fake_measure(work_base):
+                    created.append(work_base)
+                    raise error
+
+                globals()["measure"] = fake_measure
+                try:
+                    with tempfile.TemporaryDirectory(
+                            prefix="inventory-cleanup-") as directory:
+                        with self.assertRaises(type(error)):
+                            measure_in(Path(directory))
+                        self.assertEqual(len(created), 1)
+                        self.assertFalse(created[0].exists())
+                finally:
+                    globals()["measure"] = real_measure
 
 
 if __name__ == "__main__":

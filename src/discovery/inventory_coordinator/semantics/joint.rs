@@ -722,7 +722,7 @@ impl JointLossWindow {
             return row;
         }
         self.accumulate(refused, causes);
-        if self.passes % LOSS_WINDOW_ROW_EVERY == 0 {
+        if self.passes.is_multiple_of(LOSS_WINDOW_ROW_EVERY) {
             let row = self.flush_row();
             self.reset();
             return row;
@@ -3217,7 +3217,7 @@ mod tests {
         assert!(row.reason.contains("w=1"), "first window: {}", row.reason);
         assert!(row.reason.contains("n=120"), "flow count: {}", row.reason);
         assert!(
-            window.observe(0, 1, &[pred.clone()]).is_none(),
+            window.observe(0, 1, std::slice::from_ref(&pred)).is_none(),
             "fresh window accumulates again"
         );
     }
@@ -3229,8 +3229,8 @@ mod tests {
     fn loss_window_flushes_short_outages_on_end() {
         let mut window = JointLossWindow::default();
         let taint = "joint_birth_claim_ImageTainted".to_string();
-        assert!(window.observe(0, 1, &[taint.clone()]).is_none());
-        assert!(window.observe(0, 1, &[taint.clone()]).is_none());
+        assert!(window.observe(0, 1, std::slice::from_ref(&taint)).is_none());
+        assert!(window.observe(0, 1, std::slice::from_ref(&taint)).is_none());
         let row = window.observe(1, 0, &[]).expect("install flushes");
         assert!(row.reason.contains("Tainted"), "cause kept: {}", row.reason);
         assert!(row.reason.contains("w=1"), "{}", row.reason);
@@ -3239,7 +3239,7 @@ mod tests {
             window.observe(1, 0, &[]).is_none(),
             "nothing pending rows nothing"
         );
-        assert!(window.observe(0, 1, &[taint.clone()]).is_none());
+        assert!(window.observe(0, 1, std::slice::from_ref(&taint)).is_none());
         let row = window.observe(0, 0, &[]).expect("clean pass flushes");
         assert!(
             row.reason.contains("n=1"),
@@ -3255,10 +3255,10 @@ mod tests {
         let mut window = JointLossWindow::default();
         let pred = "joint_birth_predecessor_first".to_string();
         let cap = "joint_birth_registration_Capacity".to_string();
-        assert!(window.observe(0, 1, &[pred.clone()]).is_none());
-        assert!(window.observe(0, 1, &[pred.clone()]).is_none());
+        assert!(window.observe(0, 1, std::slice::from_ref(&pred)).is_none());
+        assert!(window.observe(0, 1, std::slice::from_ref(&pred)).is_none());
         let row = window
-            .observe(1, 1, &[cap.clone()])
+            .observe(1, 1, std::slice::from_ref(&cap))
             .expect("mixed pass flushes pending");
         assert!(row.reason.contains("predecessor"), "{}", row.reason);
         assert!(!row.reason.contains("Capacity"), "{}", row.reason);
@@ -3276,7 +3276,7 @@ mod tests {
     fn loss_window_other_causes_still_row() {
         let mut window = JointLossWindow::default();
         let nadm = "joint_birth_no_admission".to_string();
-        assert!(window.observe(0, 1, &[nadm.clone()]).is_none());
+        assert!(window.observe(0, 1, std::slice::from_ref(&nadm)).is_none());
         let row = window.observe(0, 0, &[]).expect("flush rows");
         assert!(row.reason.contains("other"), "{}", row.reason);
         assert!(row.reason.contains("n=1"), "{}", row.reason);

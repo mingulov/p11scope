@@ -8,6 +8,7 @@ use super::*;
 mod finalizer;
 #[path = "semantics/joint.rs"]
 mod joint;
+#[cfg(test)]
 pub(crate) use joint::BirthReoffer;
 pub(crate) use joint::CompletedJointFinish;
 pub(crate) use joint::JointLossWindow;

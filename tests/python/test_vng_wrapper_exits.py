@@ -92,10 +92,16 @@ class VngWrapperExitTests(unittest.TestCase):
         # The 5.14 vendor kernel has no virtio-mmio, and microvm is
         # MMIO-only, so a rocky guest boots blind and dies silent
         # under it (bpf-kernels run 48137385035). The rocky leg must
-        # disable microvm; mainline legs keep it. Two occurrences:
-        # the rocky branches with and without --append.
+        # disable microvm and run vng verbose (kernel console to the
+        # log, not /dev/null); mainline legs keep microvm and quiet.
+        # Two occurrences each: the rocky branches with and without
+        # --append. The rocky leg also refuses by name without
+        # virtiofsd (no 9p in 5.14: without the daemon the guest dies
+        # in the same silent exit 255).
         text = CLI_WRAPPER.read_text(encoding="utf-8")
         self.assertEqual(text.count("--disable-microvm"), 2)
+        self.assertEqual(text.count("--disable-microvm -v"), 2)
+        self.assertIn("rocky legs need virtiofsd on the host", text)
 
     def setUp(self):
         self.assertTrue(CLI_WRAPPER.is_file(), "public-cli vng wrapper is missing")

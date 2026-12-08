@@ -849,10 +849,16 @@ class ReportTests(unittest.TestCase):
         # MMIO-only (no PCI, no 8250), so a rocky guest boots blind
         # and dies silent under it (empty vng log, fast nonzero exit;
         # bpf-kernels run 48137385035). Rocky legs must disable
-        # microvm; mainline legs keep it. Two occurrences: the rocky
-        # branches with and without --append.
+        # microvm and run vng verbose (kernel console to the log, not
+        # /dev/null); mainline legs keep microvm and quiet. Two
+        # occurrences each: the rocky branches with and without
+        # --append. Rocky legs also refuse by name without virtiofsd:
+        # without the daemon vng falls back to 9p, which this kernel
+        # cannot mount (same silent exit 255).
         text = DRIVER.read_text(encoding="ascii")
         self.assertEqual(text.count("--disable-microvm"), 2)
+        self.assertEqual(text.count("--disable-microvm -v"), 2)
+        self.assertIn("rocky legs need virtiofsd on the host", text)
 
     def test_driver_runs_one_counter_command_per_mode(self):
         # Per-mode guests: probe rows key programs by root name only while

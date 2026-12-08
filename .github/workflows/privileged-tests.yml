@@ -1150,9 +1150,10 @@ jobs:
         run: |
           set -euo pipefail
           test -c /dev/kvm
-          # cpio/kmod/rpm extract the Rocky RPMs on the rocky leg;
-          # harmless elsewhere.
-          sudo apt-get install -y --no-install-recommends -o Acquire::Retries=5 busybox-static cpio kmod qemu-system-x86 qemu-utils rpm seabios ipxe-qemu
+          # cpio/kmod/rpm extract the Rocky RPMs on the rocky leg, and
+          # virtiofsd serves its guest rootfs (no 9p in 5.14); harmless
+          # elsewhere.
+          sudo apt-get install -y --no-install-recommends -o Acquire::Retries=5 busybox-static cpio kmod qemu-system-x86 qemu-utils rpm seabios ipxe-qemu virtiofsd
           # The qemu install re-applies its udev rule/service state, which
           # resets /dev/kvm to 0660 root:kvm - so KVM is enabled only after
           # it, with a udev rule that survives udev reprocessing.

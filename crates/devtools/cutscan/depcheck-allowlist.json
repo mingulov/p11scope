@@ -56,12 +56,6 @@
       "reason": "OUT_DIR eBPF artifact embedded at compile time"
     },
     {
-      "site": "src/attach/identity_iter.rs",
-      "kind": "include_str",
-      "detail": "identity_iter.rs",
-      "reason": "dual-visible: target module-walked; row authorizes the use"
-    },
-    {
       "site": "src/attach/instance_tests.rs",
       "kind": "include_str",
       "detail": "../../tests/fixtures/instance-continuity.c",
@@ -194,21 +188,9 @@
       "reason": "documentation text asserted by tests"
     },
     {
-      "site": "src/discovery/inventory_coordinator/semantics/joint.rs",
-      "kind": "include_str",
-      "detail": "joint.rs",
-      "reason": "dual-visible: target module-walked; row authorizes the use"
-    },
-    {
       "site": "src/discovery/overlay_witness.rs",
       "kind": "include_str",
       "detail": "overlay_witness.rs",
-      "reason": "dual-visible: target module-walked; row authorizes the use"
-    },
-    {
-      "site": "src/discovery/pause.rs",
-      "kind": "include_str",
-      "detail": "../run.rs",
       "reason": "dual-visible: target module-walked; row authorizes the use"
     },
     {
@@ -321,18 +303,6 @@
     },
     {
       "site": "src/inventory/mod.rs",
-      "kind": "include",
-      "detail": "joint_cells_tests.rs",
-      "reason": "compiled test body; walked clean of mods, includes, and R3 macro hits (its one macro_rules! has no nested invocations)"
-    },
-    {
-      "site": "src/inventory/mod.rs",
-      "kind": "include_str",
-      "detail": "../discovery/caller_registry.rs",
-      "reason": "dual-visible: target module-walked; row authorizes the use"
-    },
-    {
-      "site": "src/inventory/mod.rs",
       "kind": "include_str",
       "detail": "../discovery/inventory_coordinator.rs",
       "reason": "dual-visible: target module-walked; row authorizes the use"
@@ -389,12 +359,6 @@
       "site": "src/inventory/semantics.rs",
       "kind": "include_str",
       "detail": "semantics.rs",
-      "reason": "dual-visible: target module-walked; row authorizes the use"
-    },
-    {
-      "site": "src/inventory/semantics_tests.rs",
-      "kind": "include_str",
-      "detail": "../attach.rs",
       "reason": "dual-visible: target module-walked; row authorizes the use"
     },
     {
@@ -506,12 +470,6 @@
       "reason": "dual-visible: target module-walked; row authorizes the use"
     },
     {
-      "site": "src/metrics/selected_detail_driver.rs",
-      "kind": "include_str",
-      "detail": "selected_detail_driver.rs",
-      "reason": "dual-visible: target module-walked; row authorizes the use"
-    },
-    {
       "site": "src/output.rs",
       "kind": "include_str",
       "detail": "output.rs",
@@ -599,12 +557,6 @@
       "site": "src/semantics_objects/journal/reservations.rs",
       "kind": "include_str",
       "detail": "reservations.rs",
-      "reason": "dual-visible: target module-walked; row authorizes the use"
-    },
-    {
-      "site": "src/semantics_objects/state.rs",
-      "kind": "include_str",
-      "detail": "state.rs",
       "reason": "dual-visible: target module-walked; row authorizes the use"
     },
     {

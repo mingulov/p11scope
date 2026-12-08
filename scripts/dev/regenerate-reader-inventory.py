@@ -63,7 +63,6 @@ EXCEPTIONS = {
     "build.rs",
     "crates/bpf-multi/src/lib.rs",
     "src/discovery/elf_needed.rs",
-    "src/inventory/joint_cells_tests.rs",
 }
 
 

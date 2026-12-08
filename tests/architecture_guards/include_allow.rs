@@ -125,7 +125,7 @@ const SPLIT_SOURCES_ALLOW: &[(&str, usize, &str)] = &[
     (
         "src/inventory/semantics/joint_cells.rs",
         3,
-        "reads will-split machine files plus joint_cells_tests.rs, which never splits; the count falls as swaps land",
+        "reads will-split machine files; the Driver home is inline in inventory/mod.rs",
     ),
     ("src/keymeta.rs", 1, "reads only files that never split"),
     (

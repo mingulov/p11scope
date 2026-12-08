@@ -35182,14 +35182,11 @@ fn aggregate_policy_returns_before_both_events_reserves() {
 // boundary (the comment cannot annotate the enclosing module).
 // Each listed file must carry the `//` form on line 1 instead,
 // and each entry pins its exact `include!` site, checked below,
-// so the exemption cannot silently rot or spread.
+// so the exemption cannot silently rot or spread. The list is
+// currently empty: the joint_cells Driver home is inlined in
+// inventory/mod.rs (see joint_cells_driver_tests_are_inline).
 const LICENSE_RUST_INCLUDE_FILES: &[(&str, &str, &str)] = &[
     // (exempt file, include-site file, exact `include!` snippet).
-    (
-        "src/inventory/joint_cells_tests.rs",
-        "src/inventory/mod.rs",
-        "include!(\"joint_cells_tests.rs\")",
-    ),
 ];
 
 // Pre-relicense markers. Spelled via concat! so this very file (which the
@@ -35743,9 +35740,9 @@ fn license_header_checker_rejects_bad_fixtures() {
 #[test]
 fn license_rust_include_exemption_is_exact_path() {
     // The `//`-header allowance for `include!`d Rust files covers
-    // only the pinned exact paths: an unrelated Rust file with the
-    // `//` form still fails, while the pinned include target
-    // accepts it (rustc E0753 rejects `//!` across `include!`).
+    // only the pinned exact paths: with the list empty, every Rust
+    // file requires the `//!` header (rustc E0753 rejects `//!`
+    // across `include!`, so a future entry re-allows its target).
     let unlisted = license_header_error(
         "src/not_an_include_target.rs",
         b"// SPDX-License-Identifier: GPL-3.0-or-later\nfn f() {}\n",
@@ -35754,13 +35751,38 @@ fn license_rust_include_exemption_is_exact_path() {
         unlisted.is_some(),
         "an unlisted Rust file must still require the `//!` header"
     );
-    let pinned = license_header_error(
+    let former = license_header_error(
         "src/inventory/joint_cells_tests.rs",
         b"// SPDX-License-Identifier: GPL-3.0-or-later\nfn f() {}\n",
     );
     assert!(
-        pinned.is_none(),
-        "the pinned include target must accept the `//` header"
+        former.is_some(),
+        "the inlined file is no longer exempt; it requires the `//!` header"
+    );
+}
+
+/// The joint_cells Driver tests live inline in inventory/mod.rs (the
+/// old `include!` file is gone): the path stays absent, no include of
+/// it remains, and the home module still carries Driver cells.
+#[test]
+fn joint_cells_driver_tests_are_inline() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    assert!(
+        !root.join("src/inventory/joint_cells_tests.rs").exists(),
+        "the Driver home file stays inlined (no resurrection)"
+    );
+    let text = std::fs::read_to_string(root.join("src/inventory/mod.rs")).expect("read mod.rs");
+    assert!(
+        !text.contains("joint_cells_tests.rs"),
+        "no include of the old file remains"
+    );
+    assert!(
+        text.contains("mod joint_cells {"),
+        "the joint_cells home module stays"
+    );
+    assert!(
+        text.contains("Driver home of the Joint state"),
+        "Driver cells stay in the home module"
     );
 }
 

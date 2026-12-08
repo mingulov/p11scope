@@ -358,7 +358,6 @@ src/inventory/semantics.rs	7107	item_cut	mod joint_terminal_tests	stay	cut over 
 src/inventory/semantics.rs	7111	item_cut	fn service_linked_live_discovery(	stay	cut over helper-read text; stays (split-transparent or fails loud)
 src/inventory/semantics/joint_cells.rs	252	include_str_rs	../../semantic_capture/tests/custody_chain_tests/joint_cells_machine.rs	swap	swapped to the helper in the reader rework
 src/inventory/semantics/joint_cells.rs	253	include_str_rs	../../attach/joint_cells_native_tests.rs	swap	swapped to the helper in the reader rework
-src/inventory/semantics/joint_cells.rs	254	include_str_rs	../joint_cells_tests.rs	stay	target src/inventory/joint_cells_tests.rs is a named never-split exception
 src/keymeta.rs	2246	include_str_rs	mechanism_names.rs	stay	target src/mechanism_names.rs is not split in v0.7.3
 src/metrics.rs	1070	include_str_rs	metrics.rs	pending	pending: swap before src/metrics.rs splits
 src/metrics.rs	1071	mod_tests_cut		stay	src/crate cut; owned by later lanes or stays

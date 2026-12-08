@@ -32,10 +32,7 @@ const SIZE_LIMIT: usize = 2000;
 /// (plan r1 section 3.2, named exceptions). Their exception rows need no
 /// single item. Extend only by integrator/controller ruling: chain lanes
 /// cannot self-exempt here.
-const LEGACY_NOT_SPLIT: &[&str] = &[
-    "src/discovery/elf_needed.rs",
-    "src/inventory/joint_cells_tests.rs",
-];
+const LEGACY_NOT_SPLIT: &[&str] = &["src/discovery/elf_needed.rs"];
 
 /// Lexical scope membership, from the same roots as the walk.
 fn in_scope(path: &str) -> bool {

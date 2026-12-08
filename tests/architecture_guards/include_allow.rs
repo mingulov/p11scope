@@ -65,8 +65,8 @@ const SPLIT_SOURCES_ALLOW: &[(&str, usize, &str)] = &[
     ),
     (
         "src/discovery/engine_tests.rs",
-        37,
-        "reads small test files plus will-split files; the count falls as swaps land",
+        5,
+        "five exact root-text pins (counts, negatives, custody lines) stay; the rest are swapped",
     ),
     (
         "src/discovery/inventory_coordinator/semantics/joint.rs",

@@ -333,7 +333,7 @@ fn every_rejected_discovery_record_fails_the_pause_closure() {
 
 #[test]
 fn loader_retirement_never_owns_an_untimed_session_dequeue() {
-    let source = include_str!("engine.rs");
+    let source = crate::test_support::split_sources::read("src/discovery/engine.rs");
     let retirement = source
         .split_once("    fn retire_loader_contexts(")
         .unwrap()
@@ -806,7 +806,7 @@ fn a_drained_quantum_polls_the_batch_deadline_and_publishes_its_own_stop() {
 
 #[test]
 fn owned_session_prearms_while_exclusively_borrowing_the_unreleased_child() {
-    let source = include_str!("engine.rs");
+    let source = crate::test_support::split_sources::read("src/discovery/engine.rs");
     let owned_entry = source
         .split_once("    pub(crate) fn start_owned_session(")
         .unwrap()
@@ -832,7 +832,7 @@ fn owned_session_prearms_while_exclusively_borrowing_the_unreleased_child() {
     assert!(prearm < exports && exports < coverage && coverage < ready);
     assert!(route.contains("if owned_prearmed && let Some(generation)"));
 
-    let run = include_str!("../run.rs");
+    let run = crate::test_support::split_sources::read("src/run.rs");
     let owned_run = run
         .split_once("fn run_owned_inner(")
         .unwrap()
@@ -866,7 +866,7 @@ fn owned_session_prearms_while_exclusively_borrowing_the_unreleased_child() {
 /// the new boundary.
 #[test]
 fn initial_provider_exports_are_attached_after_ready_before_first_tick() {
-    let source = include_str!("engine.rs");
+    let source = crate::test_support::split_sources::read("src/discovery/engine.rs");
     let completion = source
         .split_once("fn complete_initial_arming(")
         .expect("complete_initial_arming exists")
@@ -7726,7 +7726,7 @@ fn folded_pairs_publish_and_project_with_every_record_kept() {
 /// `capture_skipped_out` projection.
 #[test]
 fn folded_gap_noise_pairs_match_their_filing_sites() {
-    let source = include_str!("engine.rs");
+    let source = crate::test_support::split_sources::read("src/discovery/engine.rs");
     // (subject, reason, public reason): the seven pairs filed as
     // quoted literals in `engine.rs` source.
     let pairs: &[(&str, &str, &str)] = &[
@@ -18117,7 +18117,7 @@ fn id_exhaustion_publishes_skip_instead_of_failing() {
 /// capture.
 #[test]
 fn discover_plan_has_no_fatal_allocation() {
-    let source = include_str!("engine.rs");
+    let source = crate::test_support::split_sources::read("src/discovery/engine.rs");
     let plan = source
         .split_once("fn discover_plan(")
         .unwrap()
@@ -20661,7 +20661,7 @@ fn cgroup_departure_is_journaled_before_fallible_retirement() {
         "an unconsumed drain retry keeps the selected exact view"
     );
 
-    let source = include_str!("engine.rs");
+    let source = crate::test_support::split_sources::read("src/discovery/engine.rs");
     let refresh = source
         .split_once("    fn refresh_inventory(")
         .unwrap()
@@ -20677,7 +20677,7 @@ fn cgroup_departure_is_journaled_before_fallible_retirement() {
 
 #[test]
 fn cgroup_walk_does_not_silently_drop_directory_entry_errors() {
-    let source = include_str!("engine.rs");
+    let source = crate::test_support::split_sources::read("src/discovery/engine.rs");
     let walk = source
         .split_once("fn scope_pids(")
         .unwrap()
@@ -32169,8 +32169,8 @@ fn fallback_scan_failure_without_exit_proof_stays_loss() {
 /// (the settlement arm, fed only by lifted typed outcomes).
 #[test]
 fn typed_per_process_boundary_is_mechanical() {
-    let engine = include_str!("engine.rs");
-    let run = include_str!("../run.rs");
+    let engine = crate::test_support::split_sources::read("src/discovery/engine.rs");
+    let run = crate::test_support::split_sources::read("src/run.rs");
 
     // (A) per-process roots return typed errors only.
     for name in [
@@ -32461,7 +32461,7 @@ fn typed_per_process_boundary_is_mechanical() {
             "no fatal unwrap in batch/per-process code: {name}"
         );
         assert!(
-            !include_str!("loader_outcome.rs").contains(name),
+            !crate::test_support::split_sources::read("src/discovery/loader_outcome.rs").contains(name),
             "no fatal unwrap in the classifier: {name}"
         );
     }
@@ -32793,7 +32793,7 @@ fn exit_ended_loader_scan_counts_exit_only_on_rt_add_settle_after_exit() {
 /// record failure (never fatal).
 #[test]
 fn rt_add_settle_consults_the_exit_predicate_in_order() {
-    let source = include_str!("engine.rs");
+    let source = crate::test_support::split_sources::read("src/discovery/engine.rs");
     let route = source
         .split_once("    fn process_loader_record(")
         .unwrap()
@@ -33359,7 +33359,7 @@ fn zero_state_settlement_without_exit_proof_stays_loss() {
 /// the record failure (never fatal).
 #[test]
 fn zero_state_settlement_consults_the_exit_predicate() {
-    let source = include_str!("engine.rs");
+    let source = crate::test_support::split_sources::read("src/discovery/engine.rs");
     let route = source
         .split_once("    fn process_loader_record(")
         .unwrap()
@@ -96515,7 +96515,7 @@ fn startup_arming_line_names_counts_and_zero_views() {
 /// (failures degrade to PARTIAL), so its marker is the bare call.
 #[test]
 fn startup_split_brackets_every_segment_with_a_marker() {
-    let source = include_str!("engine.rs");
+    let source = crate::test_support::split_sources::read("src/discovery/engine.rs");
     let start = source
         .split_once("    fn start_session_with(")
         .expect("start_session_with exists")
@@ -96574,7 +96574,7 @@ fn startup_split_brackets_every_segment_with_a_marker() {
 /// `longest_op` on every run.
 #[test]
 fn session_start_is_a_marker_not_a_stage_span() {
-    let source = include_str!("engine.rs");
+    let source = crate::test_support::split_sources::read("src/discovery/engine.rs");
     let start = source
         .split_once("    fn start_session_with(")
         .expect("start_session_with exists")
@@ -96610,7 +96610,7 @@ fn session_start_is_a_marker_not_a_stage_span() {
 /// acceptance proves the behavior end to end (zero arms at ready time).
 #[test]
 fn non_owned_start_defers_loader_arming_past_session_return() {
-    let source = include_str!("engine.rs");
+    let source = crate::test_support::split_sources::read("src/discovery/engine.rs");
     let route = source
         .split_once("    fn start_session_with(")
         .expect("start_session_with exists")
@@ -96643,7 +96643,7 @@ fn non_owned_start_defers_loader_arming_past_session_return() {
 /// prearm order test) keep their signatures and stay green untouched.
 #[test]
 fn owned_start_never_pends_initial_arming() {
-    let source = include_str!("engine.rs");
+    let source = crate::test_support::split_sources::read("src/discovery/engine.rs");
     let route = source
         .split_once("    fn start_session_with(")
         .expect("start_session_with exists")
@@ -97495,7 +97495,7 @@ fn complete_initial_arming_closed_universe_admits_no_foreign_slot() {
 /// could have raced.
 #[test]
 fn completion_window_end_excludes_discovery_staging() {
-    let source = include_str!("engine.rs");
+    let source = crate::test_support::split_sources::read("src/discovery/engine.rs");
     let completion = source
         .split_once("fn complete_initial_arming(")
         .expect("complete_initial_arming exists")
@@ -108910,23 +108910,23 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
         ),
         (
             "src/discovery/async_global_tests.rs",
-            include_str!("async_global_tests.rs"),
+            crate::test_support::split_sources::read("src/discovery/async_global_tests.rs"),
         ),
         (
             "src/inventory/cgroup_runtime_tests.rs",
-            include_str!("../inventory/cgroup_runtime_tests.rs"),
+            crate::test_support::split_sources::read("src/inventory/cgroup_runtime_tests.rs"),
         ),
         (
             "src/discovery/test_subject.rs",
-            include_str!("test_subject.rs"),
+            crate::test_support::split_sources::read("src/discovery/test_subject.rs"),
         ),
         (
             "src/discovery/trace_system_seed_tests.rs",
-            include_str!("trace_system_seed_tests.rs"),
+            crate::test_support::split_sources::read("src/discovery/trace_system_seed_tests.rs"),
         ),
         (
             "src/discovery/inventory_workload_tests.rs",
-            include_str!("inventory_workload_tests.rs"),
+            crate::test_support::split_sources::read("src/discovery/inventory_workload_tests.rs"),
         ),
     ];
     assert_eq!(files.len(), 6, "the lane touches 6 test files");
@@ -109250,7 +109250,7 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
 /// exe polls.
 #[test]
 fn stop_then_read_sites_settle_before_sigstop() {
-    let source = include_str!("engine_tests.rs");
+    let source = crate::test_support::split_sources::read("src/discovery/engine_tests.rs");
     let exec_row_sites = [
         "member_stop_clears_non_provider_files_and_resumes_at_once",
         "member_stop_clears_the_kernel_key_when_maps_show_another_device",
@@ -111647,7 +111647,7 @@ fn stop_then_read_sites_settle_before_sigstop() {
 #[test]
 fn teardown_cancel_guard_needles() {
     // (a) Test side: the stop is latched before the scan starts.
-    let tests = include_str!("engine_tests.rs");
+    let tests = crate::test_support::split_sources::read("src/discovery/engine_tests.rs");
     let body = needle_fn_body(tests, "teardown_pre_latched_stop_skips_wait_and_stays_loud");
     let latch = needle_stmt_line(body, "let cancel = AtomicBool::new(true);")
         .expect("teardown test latches cancel");
@@ -111660,7 +111660,7 @@ fn teardown_cancel_guard_needles() {
     // Anchored on the cancel condition itself: the budget-zero branch
     // above returns the same proof text, so matching the return alone
     // would pin the wrong early return.
-    let engine = include_str!("engine.rs");
+    let engine = crate::test_support::split_sources::read("src/discovery/engine.rs");
     let wait = engine
         .split_once("fn teardown_wait_and_reprove(")
         .expect("wait fn")
@@ -117824,7 +117824,7 @@ fn teardown_pre_latched_stop_skips_wait_and_stays_loud() {
 /// so a real scan never reaches the wait on demand.
 #[test]
 fn discover_plan_shares_one_teardown_budget_across_its_scans() {
-    let source = include_str!("engine.rs");
+    let source = crate::test_support::split_sources::read("src/discovery/engine.rs");
     let plan = source
         .split_once("fn discover_plan(")
         .unwrap()
@@ -117862,7 +117862,7 @@ fn discover_plan_shares_one_teardown_budget_across_its_scans() {
 /// need a real scan to reach the wait on demand (see above).
 #[test]
 fn discover_with_cancel_threads_the_stop_flag_to_the_teardown_wait() {
-    let source = include_str!("engine.rs");
+    let source = crate::test_support::split_sources::read("src/discovery/engine.rs");
     let with_cancel = source
         .split_once("fn discover_with_cancel(")
         .unwrap()
@@ -118065,14 +118065,14 @@ fn teardown_budget_writes_stay_with_the_single_owner() {
         "the constructor init stays: {inits:?}"
     );
     for (name, source) in [
-        ("inventory.rs", include_str!("inventory.rs")),
+        ("inventory.rs", crate::test_support::split_sources::read("src/discovery/inventory.rs")),
         (
             "inventory_coordinator.rs",
-            include_str!("inventory_coordinator.rs"),
+            crate::test_support::split_sources::read("src/discovery/inventory_coordinator.rs"),
         ),
         (
             "cgroup_native_owner_tests.rs",
-            include_str!("cgroup_native_owner_tests.rs"),
+            crate::test_support::split_sources::read("src/discovery/cgroup_native_owner_tests.rs"),
         ),
     ] {
         // Test twins spend the budget through the `#[cfg(test)]` helper,

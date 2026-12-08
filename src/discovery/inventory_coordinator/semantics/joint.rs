@@ -2372,16 +2372,21 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         let Some(router) = routers.first() else {
             return;
         };
-        if self.joint_capture.adapter_mut().mint_uses_successor(
+        let minted = self.joint_capture.adapter_mut().mint_uses_successor(
             (reoffer.image.task_cookie, reoffer.image.exec_id),
             router.get(),
-        ) {
+        );
+        if minted {
+            let pass = self.joint_capture.adapter().fallback_pass_clock();
             self.registry.record_gap(RegistryGap {
                 caller: reoffer.caller,
                 module: None,
                 pid: None,
                 subject: crate::inventory_present::JOINT_USES_QUORUM_SUBJECT.into(),
-                reason: crate::inventory_present::JOINT_REENTRY_COMPLETED_REASON.into(),
+                reason: format!(
+                    "{} uses_quorum pass={pass}",
+                    crate::inventory_present::JOINT_REENTRY_COMPLETED_REASON
+                ),
                 budget: None,
                 units: None,
             });

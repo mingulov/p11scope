@@ -1227,9 +1227,9 @@ fn joint_wedge_ttl_final_mints_quorum_successor() {
         "ttl row present"
     );
     assert!(
-        gaps.iter()
-            .any(|gap| gap.reason == "joint_reentry_completed"),
-        "quorum recovery row present: {:?}",
+        gaps.iter().any(|gap| gap.reason.contains("joint_reentry_completed")
+            && gap.reason.contains("uses_quorum pass=")),
+        "quorum recovery row present with ordinal: {:?}",
         gaps.iter().map(|gap| &gap.reason).collect::<Vec<_>>()
     );
     assert_eq!(

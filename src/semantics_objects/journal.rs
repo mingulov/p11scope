@@ -5396,6 +5396,11 @@ impl JournalAdapter {
     /// Diagnostic-only Joint re-entry counts: the run-global
     /// re-entry events. Counts only; instrumentation only, never
     /// authority.
+    /// Current fallback pass clock (diagnostic row ordinals).
+    pub(crate) fn fallback_pass_clock(&self) -> u64 {
+        self.fallback_pass
+    }
+
     pub(crate) fn joint_reentry_counts(&self) -> JointReentryCounts {
         JointReentryCounts {
             sibling_binds: self.reentry_sibling_binds,
@@ -5941,8 +5946,13 @@ impl JournalAdapter {
     /// overflow images always block, as does every taint when no void
     /// ever fenced anything.
     /// Whether one retained taint's pass quarantine expired (r17):
-    /// missing stamp fails closed (blocks).
+    /// missing stamp fails closed (blocks). Shed-only taints never
+    /// expire (JK-19b: shed ⟺ unrouted, so nothing routable resumes;
+    /// timely binding still lifts via the shed grace).
     fn taint_expired(&self, image: (u64, u64)) -> bool {
+        if self.shed_only_taints.contains(&image) {
+            return false;
+        }
         self.taint_passes
             .get(&image)
             .is_some_and(|at| self.fallback_pass.saturating_sub(*at) >= TAINT_TTL_PASSES)
@@ -33662,6 +33672,28 @@ pub(crate) mod tests {
             !scene.adapter.image_taint_blocks((COOKIE, EXEC), 0),
             "quarantine expires after refresh + TTL"
         );
+    }
+
+    /// Twin (JK-19b): shed-only taints never expire — shed ⟺
+    /// unrouted, so nothing routable would resume; timely binding
+    /// still lifts via the shed grace (pinned by the refused-binding
+    /// fanout cells). Only non-shed taints quarantine.
+    #[test]
+    fn object_journal_shed_only_taint_never_expires() {
+        let mut scene = Scene::new(image_default());
+        scene.attest();
+        scene
+            .adapter
+            .taint_image((COOKIE, EXEC), TaintCause::OtherCallerRefused);
+        assert!(scene.adapter.shed_only_taints.contains(&(COOKIE, EXEC)));
+        for _ in 0..TAINT_TTL_PASSES + 4 {
+            scene.adapter.tick_fallback_backoff();
+        }
+        assert!(
+            scene.adapter.image_taint_blocks((COOKIE, EXEC), 0),
+            "shed-only taint still blocks past TTL"
+        );
+        assert!(scene.adapter.sweep_expired_taints().is_empty());
     }
 
     /// r2-s1: a uses-only binding whose genesis key died can never

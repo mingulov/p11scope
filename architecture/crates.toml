@@ -43,6 +43,18 @@ path = "crates/bpf-multi"
 license = "GPL-3.0-or-later"
 publish = false
 
+[[crate]]
+name = "scopekit-hostenv"
+path = "crates/shared/scopekit-hostenv"
+license = "GPL-3.0-or-later"
+publish = false
+
+[[crate]]
+name = "p11scope-regroup"
+path = "crates/devtools/regroup"
+license = "GPL-3.0-or-later"
+publish = false
+
 [[edge]]
 from = "p11scope"
 to = "p11scope-bpf-multi"

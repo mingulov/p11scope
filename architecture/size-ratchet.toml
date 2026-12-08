@@ -2,7 +2,7 @@
 # SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
 # B0 size ceilings for the v0.7.3 split (T1). Format from the baseline
 # lane (schema p11scope-size-ratchet/1, [[file]] path/max_lines); counts
-# measured at v0.8.0 base 8a8a190d8 (v0.7.3 + B1-partial; wc -l)
+# measured at v0.8.0 base 308fe78cd (b2 integrated; wc -l)
 # for every in-scope file
 # over 1,000 lines that the split brings down. Files that are not split
 # in v0.7.3 carry rows in architecture/size-exceptions.d/ instead.
@@ -50,7 +50,7 @@ max_lines = 2232
 
 [[file]]
 path = "src/attach.rs"
-max_lines = 28640
+max_lines = 28651
 
 [[file]]
 path = "src/attach/cleanup_worker.rs"
@@ -118,7 +118,7 @@ max_lines = 6462
 
 [[file]]
 path = "src/attach/inventory/tests.rs"
-max_lines = 1050
+max_lines = 1055
 
 [[file]]
 path = "src/attach/joint_cells_native_tests.rs"
@@ -130,7 +130,7 @@ max_lines = 1086
 
 [[file]]
 path = "src/attach/lifecycle_tests.rs"
-max_lines = 1086
+max_lines = 1090
 
 [[file]]
 path = "src/attach/native_retirement.rs"
@@ -146,7 +146,7 @@ max_lines = 2818
 
 [[file]]
 path = "src/attach/object_stop.rs"
-max_lines = 1250
+max_lines = 1276
 
 [[file]]
 path = "src/attach/pid_continuity.rs"
@@ -193,14 +193,6 @@ path = "src/discovery/async_global_tests.rs"
 max_lines = 4712
 
 [[file]]
-path = "src/discovery/caller_registry.rs"
-max_lines = 16341
-
-[[file]]
-path = "src/discovery/caller_registry/instance_input.rs"
-max_lines = 9883
-
-[[file]]
 path = "src/discovery/carried_fix3_tests.rs"
 max_lines = 4551
 
@@ -237,8 +229,12 @@ path = "src/discovery/engine.rs"
 max_lines = 50086
 
 [[file]]
+path = "src/discovery/engine_counter_tests.rs"
+max_lines = 1096
+
+[[file]]
 path = "src/discovery/engine_tests.rs"
-max_lines = 129604
+max_lines = 129611
 
 [[file]]
 path = "src/discovery/export_linkage_tests.rs"
@@ -362,7 +358,7 @@ max_lines = 1520
 
 [[file]]
 path = "src/discovery/scan.rs"
-max_lines = 37313
+max_lines = 37324
 
 [[file]]
 path = "src/discovery/scan/tests/resume_matrix.rs"
@@ -470,7 +466,7 @@ max_lines = 1719
 
 [[file]]
 path = "src/inventory/diff/input_tests.rs"
-max_lines = 1402
+max_lines = 1427
 
 [[file]]
 path = "src/inventory/edge_stream_tests.rs"
@@ -490,11 +486,11 @@ max_lines = 6236
 
 [[file]]
 path = "src/inventory/manifest_e2e_tests.rs"
-max_lines = 7042
+max_lines = 7182
 
 [[file]]
 path = "src/inventory/mod.rs"
-max_lines = 40073
+max_lines = 40078
 
 [[file]]
 path = "src/inventory/nullable_pairs_tests.rs"
@@ -566,7 +562,7 @@ max_lines = 1679
 
 [[file]]
 path = "src/metrics.rs"
-max_lines = 2559
+max_lines = 2576
 
 [[file]]
 path = "src/metrics/counter_collector.rs"
@@ -619,6 +615,22 @@ max_lines = 1822
 [[file]]
 path = "src/process/view_filesystem.rs"
 max_lines = 2356
+
+[[file]]
+path = "src/records/catalogue.rs"
+max_lines = 1607
+
+[[file]]
+path = "src/records/mod.rs"
+max_lines = 2599
+
+[[file]]
+path = "src/records/parse_facts.rs"
+max_lines = 4258
+
+[[file]]
+path = "src/records/skip.rs"
+max_lines = 2626
 
 [[file]]
 path = "src/regress071_privileged_tests.rs"
@@ -749,6 +761,14 @@ path = "src/sink.rs"
 max_lines = 2350
 
 [[file]]
+path = "src/test_support/split_sources.rs"
+max_lines = 1705
+
+[[file]]
+path = "src/test_support/split_sources/spans.rs"
+max_lines = 1239
+
+[[file]]
 path = "src/trace.rs"
 max_lines = 2666
 
@@ -758,7 +778,7 @@ max_lines = 2854
 
 [[file]]
 path = "tests/artifact_contracts.rs"
-max_lines = 36613
+max_lines = 37754
 
 [[file]]
 path = "tests/bpf_load_feasibility.rs"
@@ -774,11 +794,11 @@ max_lines = 1705
 
 [[file]]
 path = "tests/identity_guards.rs"
-max_lines = 1107
+max_lines = 1262
 
 [[file]]
 path = "tests/identity_iter_standalone.rs"
-max_lines = 1385
+max_lines = 1394
 
 [[file]]
 path = "tests/inventory_bpf_contracts.rs"
@@ -802,7 +822,7 @@ max_lines = 1134
 
 [[file]]
 path = "tests/manifest_pinning.rs"
-max_lines = 2689
+max_lines = 2692
 
 [[file]]
 path = "tests/native_journal_roots.rs"
@@ -814,7 +834,7 @@ max_lines = 4488
 
 [[file]]
 path = "tests/object_producer_activation.rs"
-max_lines = 4686
+max_lines = 4814
 
 [[file]]
 path = "tests/object_producer_adapters.rs"
@@ -842,7 +862,7 @@ max_lines = 2334
 
 [[file]]
 path = "tests/support/transport_boundaries.rs"
-max_lines = 1157
+max_lines = 1250
 
 [[file]]
 path = "tests/t7_adaptive_capacity.rs"

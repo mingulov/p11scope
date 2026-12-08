@@ -12,11 +12,7 @@ use super::rust_sources;
 /// a new file fails. R16 manifest-relative forms never name `.rs` and
 /// are ignored (a `.rs` one fails loudly instead).
 const SPLIT_SOURCES_ALLOW: &[(&str, usize, &str)] = &[
-    (
-        "src/attach.rs",
-        33,
-        "reads src/main plus will-split files; the count falls as swaps land",
-    ),
+    ("src/attach.rs", 0, "fully swapped to the helper read"),
     (
         "src/attach/continuation_guard_tests.rs",
         1,

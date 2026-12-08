@@ -35,81 +35,81 @@ scripts/run-flake-quarantine.sh	38	rs_literal	src/lib.rs	stay	target src/lib.rs 
 scripts/run-flake-quarantine.sh	39	rs_literal	tests/artifact_contracts.rs	stay	artifact-to-file correspondence for build records, not a content read
 scripts/run-privileged-lib-tests.sh	1339	rs_literal	tests/prearm_witness_cli.rs	stay	privileged cell selector, not a source read
 src/attach.rs	13305	item_cut	    pub fn downgrade_in_place(	stay	cut over helper-read text; stays (split-transparent or fails loud)
-src/attach.rs	13335	include_str_rs	attach.rs	pending	pending: swap before src/attach.rs splits
+src/attach.rs	13335	include_str_rs	attach.rs	swap	swapped to split_sources::read
 src/attach.rs	13341	item_cut	    pub fn downgrade_in_place(	stay	cut over helper-read text; stays (split-transparent or fails loud)
 src/attach.rs	13361	item_cut	    pub fn downgrade_in_place(	stay	cut over helper-read text; stays (split-transparent or fails loud)
-src/attach.rs	13374	include_str_rs	attach.rs	pending	pending: swap before src/attach.rs splits
+src/attach.rs	13374	include_str_rs	attach.rs	swap	swapped to split_sources::read
 src/attach.rs	13379	item_cut	    pub fn downgrade_in_place(	stay	cut over helper-read text; stays (split-transparent or fails loud)
-src/attach.rs	13417	include_str_rs	attach.rs	pending	pending: swap before src/attach.rs splits
+src/attach.rs	13417	include_str_rs	attach.rs	swap	swapped to split_sources::read
 src/attach.rs	13496	item_cut	    pub(crate) fn attach_targets(	stay	cut over helper-read text; stays (split-transparent or fails loud)
-src/attach.rs	13508	include_str_rs	attach.rs	pending	pending: swap before src/attach.rs splits
+src/attach.rs	13508	include_str_rs	attach.rs	swap	swapped to split_sources::read
 src/attach.rs	13513	item_cut	    pub(crate) fn attach_targets(	stay	cut over helper-read text; stays (split-transparent or fails loud)
-src/attach.rs	13554	include_str_rs	attach.rs	pending	pending: swap before src/attach.rs splits
+src/attach.rs	13554	include_str_rs	attach.rs	swap	swapped to split_sources::read
 src/attach.rs	13784	item_cut	    pub fn downgrade_in_place(	stay	cut over helper-read text; stays (split-transparent or fails loud)
-src/attach.rs	13794	include_str_rs	attach.rs	pending	pending: swap before src/attach.rs splits
+src/attach.rs	13794	include_str_rs	attach.rs	swap	swapped to split_sources::read
 src/attach.rs	13799	item_cut	    pub fn downgrade_in_place(	stay	cut over helper-read text; stays (split-transparent or fails loud)
-src/attach.rs	13818	include_str_rs	attach.rs	pending	pending: swap before src/attach.rs splits
+src/attach.rs	13818	include_str_rs	attach.rs	swap	swapped to split_sources::read
 src/attach.rs	13844	item_cut	    fn validate_with(	stay	cut over helper-read text; stays (split-transparent or fails loud)
-src/attach.rs	13856	include_str_rs	attach.rs	pending	pending: swap before src/attach.rs splits
+src/attach.rs	13856	include_str_rs	attach.rs	swap	swapped to split_sources::read
 src/attach.rs	13864	item_cut	    fn validate_with(	stay	cut over helper-read text; stays (split-transparent or fails loud)
-src/attach.rs	13903	include_str_rs	attach.rs	pending	pending: swap before src/attach.rs splits
+src/attach.rs	13903	include_str_rs	attach.rs	swap	swapped to split_sources::read
 src/attach.rs	13904	include_str_rs	../crates/ebpf/src/main.rs	stay	target crates/ebpf/src/main.rs is frozen and never splits
 src/attach.rs	13909	item_cut	    pub fn downgrade_in_place(	stay	cut over helper-read text; stays (split-transparent or fails loud)
 src/attach.rs	13916	item_cut	fn p11_entry_template_second_impl(	stay	cut over helper-read text; stays (split-transparent or fails loud)
 src/attach.rs	13946	item_cut	fn load_capture_object_bytes_with_images(	stay	cut over helper-read text; stays (split-transparent or fails loud)
-src/attach.rs	13962	include_str_rs	attach.rs	pending	pending: swap before src/attach.rs splits
+src/attach.rs	13962	include_str_rs	attach.rs	swap	swapped to split_sources::read
 src/attach.rs	13968	item_cut	fn load_capture_object_bytes_with_images(	stay	cut over helper-read text; stays (split-transparent or fails loud)
-src/attach.rs	14086	include_str_rs	attach.rs	pending	pending: swap before src/attach.rs splits
-src/attach.rs	14104	include_str_rs	attach/inventory/activation.rs	pending	pending: swap before src/attach/inventory/activation.rs splits
-src/attach.rs	14112	include_str_rs	attach/inventory/capture.rs	pending	pending: swap before src/attach/inventory/capture.rs splits
+src/attach.rs	14086	include_str_rs	attach.rs	swap	swapped to split_sources::read
+src/attach.rs	14104	include_str_rs	attach/inventory/activation.rs	swap	swapped to split_sources::read
+src/attach.rs	14112	include_str_rs	attach/inventory/capture.rs	swap	swapped to split_sources::read
 src/attach.rs	14130	item_cut	fn extend_entries_with<	stay	cut over helper-read text; stays (split-transparent or fails loud)
-src/attach.rs	14198	include_str_rs	attach.rs	pending	pending: swap before src/attach.rs splits
-src/attach.rs	14240	include_str_rs	attach.rs	pending	pending: swap before src/attach.rs splits
-src/attach.rs	15297	include_str_rs	attach.rs	pending	pending: swap before src/attach.rs splits
+src/attach.rs	14198	include_str_rs	attach.rs	swap	swapped to split_sources::read
+src/attach.rs	14240	include_str_rs	attach.rs	swap	swapped to split_sources::read
+src/attach.rs	15297	include_str_rs	attach.rs	swap	swapped to split_sources::read
 src/attach.rs	15298	mod_tests_cut		stay	src/crate cut; owned by later lanes or stays
 src/attach.rs	18319	include_str_rs	main.rs	stay	target src/main.rs is not split in v0.7.3
-src/attach.rs	18320	include_str_rs	run.rs	pending	pending: swap before src/run.rs splits
-src/attach.rs	23552	include_str_rs	attach.rs	pending	pending: swap before src/attach.rs splits
-src/attach.rs	23570	include_str_rs	attach.rs	pending	pending: swap before src/attach.rs splits
+src/attach.rs	18320	include_str_rs	run.rs	swap	swapped to split_sources::read
+src/attach.rs	23552	include_str_rs	attach.rs	swap	swapped to split_sources::read
+src/attach.rs	23570	include_str_rs	attach.rs	swap	swapped to split_sources::read
 src/attach.rs	23572	item_cut	    fn start_with_selected(	stay	cut over helper-read text; stays (split-transparent or fails loud)
-src/attach.rs	23609	include_str_rs	attach.rs	pending	pending: swap before src/attach.rs splits
+src/attach.rs	23609	include_str_rs	attach.rs	swap	swapped to split_sources::read
 src/attach.rs	23610	mod_tests_cut		stay	src/crate cut; owned by later lanes or stays
 src/attach.rs	23612	item_cut	    fn start_on_backend(	stay	cut over helper-read text; stays (split-transparent or fails loud)
 src/attach.rs	23615	item_cut	pub(crate) fn preflight(	stay	cut over helper-read text; stays (split-transparent or fails loud)
-src/attach.rs	24407	include_str_rs	attach.rs	pending	pending: swap before src/attach.rs splits
-src/attach.rs	24459	include_str_rs	attach.rs	pending	pending: swap before src/attach.rs splits
-src/attach.rs	24528	include_str_rs	attach.rs	pending	pending: swap before src/attach.rs splits
-src/attach.rs	26959	include_str_rs	attach.rs	pending	pending: swap before src/attach.rs splits
+src/attach.rs	24407	include_str_rs	attach.rs	swap	swapped to split_sources::read
+src/attach.rs	24459	include_str_rs	attach.rs	swap	swapped to split_sources::read
+src/attach.rs	24528	include_str_rs	attach.rs	swap	swapped to split_sources::read
+src/attach.rs	26959	include_str_rs	attach.rs	swap	swapped to split_sources::read
 src/attach.rs	26960	mod_tests_cut		stay	src/crate cut; owned by later lanes or stays
 src/attach.rs	26962	item_cut	pub(crate) fn seal_attached_subset_native(	stay	cut over helper-read text; stays (split-transparent or fails loud)
 src/attach.rs	26965	item_cut	pub(crate) fn seal_attached_subset_with(	stay	cut over helper-read text; stays (split-transparent or fails loud)
 src/attach.rs	26995	item_cut	#[cfg(test)]\npub(crate) fn seal_attached_subset_with(	stay	cut over helper-read text; stays (split-transparent or fails loud)
-src/attach.rs	27052	include_str_rs	attach.rs	pending	pending: swap before src/attach.rs splits
+src/attach.rs	27052	include_str_rs	attach.rs	swap	swapped to split_sources::read
 src/attach.rs	27053	mod_tests_cut		stay	src/crate cut; owned by later lanes or stays
 src/attach.rs	27055	item_cut	pub(crate) fn drain_producers(	stay	cut over helper-read text; stays (split-transparent or fails loud)
 src/attach.rs	27058	item_cut	pub fn event_drain(	stay	cut over helper-read text; stays (split-transparent or fails loud)
 src/attach.rs	27099	item_cut	impl SessionDrainProducers {	stay	cut over helper-read text; stays (split-transparent or fails loud)
-src/attach.rs	27591	include_str_rs	attach.rs	pending	pending: swap before src/attach.rs splits
+src/attach.rs	27591	include_str_rs	attach.rs	swap	swapped to split_sources::read
 src/attach.rs	27592	mod_tests_cut		stay	src/crate cut; owned by later lanes or stays
-src/attach.rs	27613	include_str_rs	attach.rs	pending	pending: swap before src/attach.rs splits
+src/attach.rs	27613	include_str_rs	attach.rs	swap	swapped to split_sources::read
 src/attach.rs	27614	mod_tests_cut		stay	src/crate cut; owned by later lanes or stays
 src/attach.rs	27618	item_cut	fn seal_attached_subset_native(	stay	cut over helper-read text; stays (split-transparent or fails loud)
 src/attach.rs	27621	item_cut	fn seal_attached_subset_from_programs(	stay	cut over helper-read text; stays (split-transparent or fails loud)
-src/attach.rs	27644	include_str_rs	attach.rs	pending	pending: swap before src/attach.rs splits
+src/attach.rs	27644	include_str_rs	attach.rs	swap	swapped to split_sources::read
 src/attach.rs	27645	mod_tests_cut		stay	src/crate cut; owned by later lanes or stays
-src/attach.rs	27782	include_str_rs	attach.rs	pending	pending: swap before src/attach.rs splits
+src/attach.rs	27782	include_str_rs	attach.rs	swap	swapped to split_sources::read
 src/attach.rs	27783	mod_tests_cut		stay	src/crate cut; owned by later lanes or stays
 src/attach.rs	27785	item_cut	pub(crate) fn seal_attached_subset_native(	stay	cut over helper-read text; stays (split-transparent or fails loud)
 src/attach.rs	27788	item_cut	fn seal_attached_subset_from_programs(	stay	cut over helper-read text; stays (split-transparent or fails loud)
-src/attach.rs	27815	include_str_rs	attach.rs	pending	pending: swap before src/attach.rs splits
+src/attach.rs	27815	include_str_rs	attach.rs	swap	swapped to split_sources::read
 src/attach.rs	27816	mod_tests_cut		stay	src/crate cut; owned by later lanes or stays
 src/attach.rs	27818	item_cut	pub(crate) fn start_attested(	stay	cut over helper-read text; stays (split-transparent or fails loud)
 src/attach.rs	27821	item_cut	fn semantic_descriptors(	stay	cut over helper-read text; stays (split-transparent or fails loud)
-src/attach.rs	27850	include_str_rs	attach.rs	pending	pending: swap before src/attach.rs splits
+src/attach.rs	27850	include_str_rs	attach.rs	swap	swapped to split_sources::read
 src/attach.rs	27851	mod_tests_cut		stay	src/crate cut; owned by later lanes or stays
 src/attach.rs	27853	item_cut	pub(crate) fn drain_producers(	stay	cut over helper-read text; stays (split-transparent or fails loud)
 src/attach.rs	27856	item_cut	pub fn event_drain(	stay	cut over helper-read text; stays (split-transparent or fails loud)
-src/attach.rs	28042	include_str_rs	attach.rs	pending	pending: swap before src/attach.rs splits
+src/attach.rs	28042	include_str_rs	attach.rs	swap	swapped to split_sources::read
 src/attach.rs	28043	mod_tests_cut		stay	src/crate cut; owned by later lanes or stays
 src/attach.rs	28045	item_cut	pub(crate) fn reseal_test_attachment(	stay	cut over helper-read text; stays (split-transparent or fails loud)
 src/attach/async_value_flags_tests.rs	365	include_str_rs	../../crates/ebpf/src/main.rs	stay	target crates/ebpf/src/main.rs is frozen and never splits
@@ -358,6 +358,7 @@ src/inventory/semantics.rs	7107	item_cut	mod joint_terminal_tests	stay	cut over 
 src/inventory/semantics.rs	7111	item_cut	fn service_linked_live_discovery(	stay	cut over helper-read text; stays (split-transparent or fails loud)
 src/inventory/semantics/joint_cells.rs	252	include_str_rs	../../semantic_capture/tests/custody_chain_tests/joint_cells_machine.rs	swap	swapped to the helper in the reader rework
 src/inventory/semantics/joint_cells.rs	253	include_str_rs	../../attach/joint_cells_native_tests.rs	swap	swapped to the helper in the reader rework
+src/inventory/semantics/joint_cells.rs	254	include_str_rs	../joint_cells_tests.rs	stay	target src/inventory/joint_cells_tests.rs is a named never-split exception
 src/keymeta.rs	2246	include_str_rs	mechanism_names.rs	stay	target src/mechanism_names.rs is not split in v0.7.3
 src/metrics.rs	1070	include_str_rs	metrics.rs	pending	pending: swap before src/metrics.rs splits
 src/metrics.rs	1071	mod_tests_cut		stay	src/crate cut; owned by later lanes or stays

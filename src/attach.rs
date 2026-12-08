@@ -13480,7 +13480,7 @@ mod tests {
             REQUIRED.iter().all(|marker| text.contains(marker))
                 && FORBIDDEN.iter().all(|marker| !text.contains(marker))
         }
-        let source = include_str!("attach.rs");
+        let source = crate::test_support::split_sources::read("src/attach.rs");
         assert!(
             contract(source),
             "downgrade_in_place must carry every precondition with no link mutation"
@@ -13519,7 +13519,7 @@ mod tests {
                 _ => false,
             }
         }
-        let source = include_str!("attach.rs");
+        let source = crate::test_support::split_sources::read("src/attach.rs");
         assert!(
             contract(source),
             "downgrade_in_place must read the switch before its narrowing write"
@@ -13562,7 +13562,7 @@ mod tests {
                 && downgrade.contains("count_only_disputed")
                 && switched.contains("count_only_disputed")
         }
-        let source = include_str!("attach.rs");
+        let source = crate::test_support::split_sources::read("src/attach.rs");
         assert!(
             contract(source),
             "a refused downgrade commit must dispute attested revalidation"
@@ -13653,7 +13653,7 @@ mod tests {
                 && text.contains("count-only switch is set")
                 && text.contains(".and_then(|map| Array::try_from(map).ok())")
         }
-        let source = include_str!("attach.rs");
+        let source = crate::test_support::split_sources::read("src/attach.rs");
         assert!(
             contract(source),
             "attach_targets must refuse a set switch for a semantic slot"
@@ -13699,7 +13699,7 @@ mod tests {
                 && helper
                     .contains("entry_program(semantics, policy, object_has_unsafe, target_abi)")
         }
-        let source = include_str!("attach.rs");
+        let source = crate::test_support::split_sources::read("src/attach.rs");
         assert!(
             contract(source),
             "downgrade_in_place must resolve the narrowed entry program journal-aware"
@@ -13939,7 +13939,7 @@ mod tests {
             };
             text.contains("SlotSemantics::COUNT_ONLY")
         }
-        let source = include_str!("attach.rs");
+        let source = crate::test_support::split_sources::read("src/attach.rs");
         assert!(
             contract(source),
             "downgrade_in_place must require COUNT_ONLY semantics on the new slot"
@@ -13963,7 +13963,7 @@ mod tests {
                 && source.contains("pub refused: Vec<(u32, InPlaceDowngradeRefusal)>")
                 && source.contains("pub enum InPlaceDowngradeRefusal")
         }
-        let source = include_str!("attach.rs");
+        let source = crate::test_support::split_sources::read("src/attach.rs");
         assert!(
             contract(source),
             "InPlaceDowngradeOutcome must be must_use with a refusal-reason enum"
@@ -14001,7 +14001,7 @@ mod tests {
                 && text.contains("SlotSemantics::COUNT_ONLY")
                 && text.contains("AttachKey::of")
         }
-        let source = include_str!("attach.rs");
+        let source = crate::test_support::split_sources::read("src/attach.rs");
         assert!(
             contract(source),
             "validate_with must accept a switched count-only retained slot"
@@ -14048,7 +14048,7 @@ mod tests {
                 && continuation.contains("switched_at_entry(start.capture)")
                 && !continuation.contains("slot_count_only")
         }
-        let attach = include_str!("attach.rs");
+        let attach = crate::test_support::split_sources::read("src/attach.rs");
         // Runtime read, not `include_str!`: depcheck forbids
         // data-includes of Rust-shaped files a hidden module could
         // launder through (round 7); the bytes are identical.
@@ -14113,7 +14113,7 @@ mod tests {
                 _ => false,
             }
         }
-        let source = include_str!("attach.rs");
+        let source = crate::test_support::split_sources::read("src/attach.rs");
         assert!(
             contract(source),
             "the capture loader must resize SLOT_COUNT_ONLY beside STATS"
@@ -14237,7 +14237,7 @@ mod tests {
             ) && !body(source, "    pub(crate) fn attach_diagnostic_probe(").contains(guard)
                 && !body(source, "    pub(crate) fn attach_dynamic_loader(").contains(guard)
         }
-        let source = include_str!("attach.rs");
+        let source = crate::test_support::split_sources::read("src/attach.rs");
         assert!(contract(source));
         for signature in [
             "    pub(crate) fn attach_targets(",
@@ -14255,7 +14255,8 @@ mod tests {
                 "removed {signature}"
             );
         }
-        let inventory = include_str!("attach/inventory/activation.rs");
+        let inventory =
+            crate::test_support::split_sources::read("src/attach/inventory/activation.rs");
         assert!(!inventory.contains("require_return_probe_admission"));
         // Keymeta Task 7 (spec §17.4): the inventory info returns
         // take the same admission through the capture choke point
@@ -14263,7 +14264,7 @@ mod tests {
         // verdict before any return attaches, fresh endpoints
         // downgrade, and pending retries honor it. The verdict comes
         // from the shared backstop, never a local reimplementation.
-        let capture = include_str!("attach/inventory/capture.rs");
+        let capture = crate::test_support::split_sources::read("src/attach/inventory/capture.rs");
         fn top_body<'a>(source: &'a str, signature: &str) -> &'a str {
             source
                 .split_once(signature)
@@ -14349,7 +14350,7 @@ mod tests {
                 .iter()
                 .all(|signature| !body(source, signature).contains(STAMP))
         }
-        let source = include_str!("attach.rs");
+        let source = crate::test_support::split_sources::read("src/attach.rs");
         assert!(contract(source));
         for (signature, _) in PROVIDER_ATTACHES {
             let start = source.find(signature).unwrap();
@@ -14391,7 +14392,7 @@ mod tests {
                 .unwrap()
                 .0
         }
-        let source = include_str!("attach.rs");
+        let source = crate::test_support::split_sources::read("src/attach.rs");
         let text = body(source, "    pub(crate) fn attach_diagnostic_probe(");
         assert!(
             text.contains("AttachBackend::Multi"),
@@ -18348,7 +18349,7 @@ mod tests {
     /// hint wrapper on the scan-seal and selected starts.
     #[test]
     fn changed_pin_raise_sites_are_typed() {
-        let source = include_str!("attach.rs");
+        let source = crate::test_support::split_sources::read("src/attach.rs");
         let start = pin_body(source, "    fn start_on_backend(", "\n    }\n").unwrap();
         let plan = pin_body(source, "    pub(crate) fn attach_plan(", "\n    }\n").unwrap();
         for (label, body) in [("start_on_backend", start), ("attach_plan", plan)] {
@@ -18584,7 +18585,7 @@ mod tests {
             std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/main.rs"),
         )
         .expect("read bin main source");
-        let run = include_str!("run.rs");
+        let run = crate::test_support::split_sources::read("src/run.rs");
         assert!(
             production_wrappers_match(&main_text, run),
             "the mirror must track the production wrappers"
@@ -23816,7 +23817,7 @@ mod tests {
         // Both production seams use the shared helpers: staging subtracts
         // the engine hold for its share, readiness polls through the
         // predicate. (Real-sessions seams; the behavior above pins them.)
-        let source = include_str!("attach.rs");
+        let source = crate::test_support::split_sources::read("src/attach.rs");
         assert!(
             source.contains("DiscoveryStage::CAPACITY.saturating_sub(engine_held)"),
             "staging sizes its share from the engine hold"
@@ -23834,7 +23835,7 @@ mod tests {
         // direct-preparation bypass), so the 1,026-FD first 512-endpoint
         // stage is covered. The soft-1024 privileged twin proves the raise
         // behaviorally; this pins the order in source.
-        let source = include_str!("attach.rs");
+        let source = crate::test_support::split_sources::read("src/attach.rs");
         let chain = source
             .split_once("    fn start_with_selected(")
             .expect("start chain entry")
@@ -24670,7 +24671,7 @@ mod tests {
             Ok(())
         }
 
-        let source = include_str!("attach.rs");
+        let source = crate::test_support::split_sources::read("src/attach.rs");
         contract(source).unwrap();
         let mutant = source.replacen(
             ".get_or_init(|| embedded_flavor_from_bytes(crate::EBPF_OBJECT))",
@@ -24722,7 +24723,7 @@ mod tests {
             Ok(())
         }
 
-        let source = include_str!("attach.rs");
+        let source = crate::test_support::split_sources::read("src/attach.rs");
         contract(source).unwrap();
         let mutant = source.replacen(
             "self.embedded_flavor.unsafe_present",
@@ -24791,7 +24792,7 @@ mod tests {
             Ok(())
         }
 
-        let source = include_str!("attach.rs");
+        let source = crate::test_support::split_sources::read("src/attach.rs");
         contract(source).unwrap();
         let mutant = source.replacen(
             "probed_capture_is_stubbed(parsed)",

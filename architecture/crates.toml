@@ -79,3 +79,8 @@ kind = "dev"
 from = "p11scope-discover"
 to = "p11scope-manifest"
 kind = "normal"
+
+[[edge]]
+from = "scopekit-hostenv"
+to = "p11scope"
+kind = "dev"

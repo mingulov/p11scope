@@ -493,6 +493,8 @@ class BpfKernelsContractTests(unittest.TestCase):
             self.bpf)
         self.assertIn("budgets_args=(--budgets none --counter-budgets none)",
                       self.bpf)
+        # virtiofsd serves the rocky guest rootfs (no 9p in 5.14).
+        self.assertIn("cpio kmod rpm virtiofsd", self.bpf)
 
     def test_gate1_matrix_pins_the_newest_mainline_cell(self):
         expected = ["v6.6.157", "v6.12.111", "v6.18.58", "v7.3.1",

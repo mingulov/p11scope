@@ -264,15 +264,18 @@ trap vng_disk_cleanup EXIT
 # attached, and always disable microvm: the 5.14 vendor kernel has no
 # virtio-mmio, and microvm is MMIO-only (no PCI, no 8250), so the
 # guest boots blind and dies silent under it; qemu + virtiofs is the
-# proven shape there. --append rides only when VNG_APPEND is non-empty.
+# proven shape there. Rocky legs also run vng verbose, so the kernel
+# console lands in the vng log instead of /dev/null: a young entry
+# must never fail silent again. --append rides only when VNG_APPEND
+# is non-empty.
 run_vng() {
     if [ "$ROCKY_DISK" -eq 1 ]; then
         if [ -n "$VNG_APPEND" ]; then
             timeout -k 30 300 vng --run "$VNG_RUN" --user root --cpus 4 --memory 4G \
-                "$VNG_SHARE_FLAG" "$VNG_SHARE_PATH" --disable-microvm --append "$VNG_APPEND" --exec "$2" < /dev/null >"$1" 2>&1
+                "$VNG_SHARE_FLAG" "$VNG_SHARE_PATH" --disable-microvm -v --append "$VNG_APPEND" --exec "$2" < /dev/null >"$1" 2>&1
         else
             timeout -k 30 300 vng --run "$VNG_RUN" --user root --cpus 4 --memory 4G \
-                "$VNG_SHARE_FLAG" "$VNG_SHARE_PATH" --disable-microvm --exec "$2" < /dev/null >"$1" 2>&1
+                "$VNG_SHARE_FLAG" "$VNG_SHARE_PATH" --disable-microvm -v --exec "$2" < /dev/null >"$1" 2>&1
         fi
     elif [ -n "$VNG_APPEND" ]; then
         timeout -k 30 300 vng --run "$VNG_RUN" --user root --cpus 4 --memory 4G \
@@ -380,6 +383,17 @@ for KERNEL in "$@"; do
                 continue
             fi
             rm -f "$OUTDIR/vng-rocky-$KERNEL.err"
+            # The guest rootfs rides virtiofs (no 9p in 5.14); without
+            # the daemon vng falls back to 9p and the guest dies in a
+            # silent root-mount panic (exit 255, empty vng log). Refuse
+            # by name instead of debugging silence.
+            if ! command -v virtiofsd >/dev/null 2>&1 \
+                && [ ! -x /usr/libexec/virtiofsd ] \
+                && [ ! -x /usr/lib/qemu/virtiofsd ]; then
+                echo "# error: rocky legs need virtiofsd on the host (this kernel has no 9p)"
+                FAILED=1
+                continue
+            fi
             if [ -z "$DISKIMG" ]; then
                 DISKIMG="$OUTDIR/results-disk.qcow2"
                 if [ -e "$DISKIMG" ] || [ -L "$DISKIMG" ]; then

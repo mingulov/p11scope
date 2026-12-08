@@ -73,15 +73,17 @@ ROCKY_DISK=0
 # SHARE_PATH GUEST_SHELL INNER_SCRIPT. Mainline legs keep their exact
 # argv; Rocky legs always disable microvm (no virtio-mmio in 5.14;
 # microvm is MMIO-only, so the guest would boot blind and die
-# silent). --append rides only when VNG_APPEND is non-empty.
+# silent) and run vng verbose, so the kernel console lands in the
+# console log instead of /dev/null: a young entry must never fail
+# silent again. --append rides only when VNG_APPEND is non-empty.
 run_qual_vng() {
     if [ "$ROCKY_DISK" -eq 1 ]; then
         if [ -n "$VNG_APPEND" ]; then
             "$WATCH" --marker "$OUT/uname.txt" --console "$OUT/vng-console.log" --diag "$OUT/vng-boot-diag.log" -- \
-                vng --run "$VNG_RUN" --user root --cpus 4 --memory 4G "$1" "$2" --disable-microvm --append "$VNG_APPEND" --exec "$3 $4"
+                vng --run "$VNG_RUN" --user root --cpus 4 --memory 4G "$1" "$2" --disable-microvm -v --append "$VNG_APPEND" --exec "$3 $4"
         else
             "$WATCH" --marker "$OUT/uname.txt" --console "$OUT/vng-console.log" --diag "$OUT/vng-boot-diag.log" -- \
-                vng --run "$VNG_RUN" --user root --cpus 4 --memory 4G "$1" "$2" --disable-microvm --exec "$3 $4"
+                vng --run "$VNG_RUN" --user root --cpus 4 --memory 4G "$1" "$2" --disable-microvm -v --exec "$3 $4"
         fi
     elif [ -n "$VNG_APPEND" ]; then
         "$WATCH" --marker "$OUT/uname.txt" --console "$OUT/vng-console.log" --diag "$OUT/vng-boot-diag.log" -- \
@@ -104,6 +106,16 @@ case "$K" in
             exit 1
         fi
         rm -f "$OUT/vng-rocky.err"
+        # The guest rootfs rides virtiofs (no 9p in 5.14); without the
+        # daemon vng falls back to 9p and the guest dies in a silent
+        # root-mount panic (exit 255, empty console log). Refuse by
+        # name instead of debugging silence.
+        if ! command -v virtiofsd >/dev/null 2>&1 \
+            && [ ! -x /usr/libexec/virtiofsd ] \
+            && [ ! -x /usr/lib/qemu/virtiofsd ]; then
+            echo "qualify-public-cli-vng.sh: rocky legs need virtiofsd on the host (this kernel has no 9p)" >&2
+            exit 1
+        fi
         echo "rocky kimg $VNG_RUN"
         ;;
 esac

@@ -1107,6 +1107,8 @@ class PrivilegedTestsWorkflowTests(unittest.TestCase):
         self.assertIn("0|1|2) ;;", job)
         self.assertIn(
             'python3 -I scripts/ci/judge-rocky-public-cli.py "$out/cells"', job)
+        # virtiofsd serves the rocky guest rootfs (no 9p in 5.14).
+        self.assertIn("ipxe-qemu virtiofsd", job)
 
     def test_workflow_cancels_superseded_runs(self):
         # One group per commit: push and pull_request runs on the same

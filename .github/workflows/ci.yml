@@ -547,6 +547,7 @@ jobs:
       # tree exceeds its quota (EDQUOT); later steps inherit this via the env.
       - run: mkdir -m 700 "$RUNNER_TEMP/private-tmp" && echo "TMPDIR=$RUNNER_TEMP/private-tmp" >>"$GITHUB_ENV"
       - run: rustup toolchain install "$(cat .release-rust-version)" --profile minimal --component rustfmt,clippy
+      - run: rustup toolchain install nightly-2026-05-20 --profile minimal --component rust-src
       - run: sudo apt-get update && sudo apt-get install -y clang-18 gcc gcc-multilib jq libseccomp-dev llvm python3 shellcheck softhsm2
       # Cache keys (see the header): the runner image, and the apt C toolchain
       # that build scripts invoke.
@@ -572,6 +573,7 @@ jobs:
         run: python3 -I scripts/prepare-dependencies.py
       # Network acquisition is explicit and precedes every offline validation.
       - run: cargo +"$(cat .release-rust-version)" fetch --locked --manifest-path Cargo.toml
+      - run: cargo +nightly-2026-05-20 fetch --locked --manifest-path crates/ebpf/Cargo.toml
       # Build products only (see the header), restored after the sources are
       # reconstructed and fetched and saved only when this job succeeds.
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -581,7 +583,7 @@ jobs:
             target/debug/build
             target/debug/deps
             target/debug/incremental
-          key: target-records-inventory-${{ steps.keys.outputs.image }}-cc-${{ steps.keys.outputs.cc }}-${{ hashFiles('.release-rust-version', 'Cargo.lock') }}
+          key: target-records-inventory-${{ steps.keys.outputs.image }}-cc-${{ steps.keys.outputs.cc }}-${{ hashFiles('.release-rust-version', 'crates/ebpf/rust-toolchain.toml', 'Cargo.lock', 'crates/ebpf/Cargo.lock') }}
       # The ignored inventory test by exact selector. The summary
       # pin proves a nonzero selection: a zero-match selector or a
       # failure cannot pass.

@@ -994,11 +994,17 @@ impl JointStaging {
         let Some(old) = self.selected_receipt.as_ref() else {
             return Some(ReselectRefusal::NoSegment);
         };
+        let same_domain = receipt.domain() == old.domain();
+        let superseding = !same_domain && receipt.proof().reseed_supersedes(&old.proof());
+        // The stuck bar names itself before any staging gate: a barred
+        // feed waits for its void/health lift, and staging (present or
+        // not) is not the blocker.
+        if superseding && self.fresh_reseed_barred {
+            return Some(ReselectRefusal::StuckBarred);
+        }
         if !self.reseed_eligible() && !self.reseed_doomed_awaiting() {
             return Some(ReselectRefusal::NoSegment);
         }
-        let same_domain = receipt.domain() == old.domain();
-        let superseding = !same_domain && receipt.proof().reseed_supersedes(&old.proof());
         if !same_domain && !superseding {
             return Some(ReselectRefusal::ForeignReceipt);
         }
@@ -1016,9 +1022,6 @@ impl JointStaging {
             .is_some_and(|fence| receipt.birth_cut() < fence)
         {
             return Some(ReselectRefusal::BelowFence);
-        }
-        if superseding && self.fresh_reseed_barred {
-            return Some(ReselectRefusal::StuckBarred);
         }
         None
     }
@@ -1229,6 +1232,12 @@ impl JointStaging {
     #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn staged_len(&self) -> usize {
         self.staged.len()
+    }
+
+    /// Ledger releases pended for the next ledger contact.
+    #[cfg(test)]
+    pub(crate) fn pending_releases_for_test(&self) -> usize {
+        self.pending_releases.len()
     }
 
     /// Test-only bump of the staged-queue read counter: one per

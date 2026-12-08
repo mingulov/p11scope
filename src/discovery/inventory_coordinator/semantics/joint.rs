@@ -2103,7 +2103,10 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                     .is_some()
                 && capture.reoffer_birth_for(reoffer.image, reoffer.file)
             {
-                self.birth_decline_streak.remove(&key);
+                // No reset here: only an install clears the streak, so
+                // a wedge that survives its evict fails fast to final
+                // exhausted (still named) instead of re-earning grace
+                // it never uses. The eviction budget still caps splits.
                 self.note_birth_reoffer_armed();
                 return true;
             }

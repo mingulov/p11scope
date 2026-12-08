@@ -19321,6 +19321,73 @@ pub(crate) mod tests {
         );
     }
 
+    /// v080 joint-wedge (c) twin: both floor-exhaustion taints (the
+    /// thread-floor map and the physical-return-floor map) evidence
+    /// their pressure window too — the second fires when a thread ID
+    /// recycles under a new process (same TID, new PID). Each lifts
+    /// on the next void past its trip. RED before the fix alongside
+    /// the overflow cell above.
+    #[test]
+    fn object_journal_floor_exhausted_taints_lift_after_void() {
+        let mut scene = Scene::new_with_limits(
+            image_default(),
+            JournalLimits {
+                open_calls: 8,
+                thread_floors: 2,
+                refused_begins: 8,
+                domain_keys: 4,
+                image_sightings: 8,
+            },
+        );
+        let create = function_id("C_CreateObject");
+        let image = (COOKIE, EXEC);
+        for (thread, sequence) in [(1u64, 1u64), (2, 1)] {
+            let begin = begin_bytes(thread, sequence, create, 0);
+            assert_eq!(scene.ingest(&begin), JournalDisposition::BeginAdmitted);
+        }
+        // A third thread ID exhausts the thread-floor map (site one).
+        let begin = begin_bytes(3, 1, create, 0);
+        assert_eq!(
+            scene.ingest(&begin),
+            JournalDisposition::Contradiction(JournalContradiction::FloorExhausted)
+        );
+        assert!(scene.adapter.is_tainted(image), "the trip taints");
+        assert!(
+            matches!(scene.adapter.taint_evidence_for_test(image), Some(Some(_))),
+            "the thread-floor trip evidences its window"
+        );
+        let frontier = scene.adapter.consumed_through;
+        *scene.adapter.voided_through.edit() = frontier.saturating_add(1_000);
+        assert!(
+            scene.adapter.lift_fenced_image_taint(image),
+            "the void past the trip lifts the taint"
+        );
+        assert!(!scene.adapter.is_tainted(image));
+        // The same TID under a new PID misses only the physical map
+        // (site two): patch the pid word, keep the thread word.
+        let mut recycled = begin_bytes(1, 9, create, 0);
+        put_u64(&mut recycled, 24, 0x0BAD_F00D_0000_0001);
+        assert_eq!(
+            scene.ingest(&recycled),
+            JournalDisposition::Contradiction(JournalContradiction::FloorExhausted)
+        );
+        assert!(
+            scene.adapter.is_tainted(image),
+            "the physical-floor trip taints"
+        );
+        assert!(
+            matches!(scene.adapter.taint_evidence_for_test(image), Some(Some(_))),
+            "the physical-floor trip evidences its window"
+        );
+        let frontier = scene.adapter.consumed_through;
+        *scene.adapter.voided_through.edit() = frontier.saturating_add(1_000);
+        assert!(
+            scene.adapter.lift_fenced_image_taint(image),
+            "the void past the second trip lifts again"
+        );
+        assert!(!scene.adapter.is_tainted(image));
+    }
+
     #[test]
     fn object_journal_neutral_s1_calls_close_prefix() {
         use p11scope_ebpf_common::object_wire::OBJECT_ACTION_CREATE;

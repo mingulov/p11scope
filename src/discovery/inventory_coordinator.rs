@@ -841,10 +841,11 @@ pub(crate) struct InventoryCoordinator<Source: ProcessSource> {
     /// birth module) never recovers on re-arm retries (the joint
     /// wedge), so the lane evicts it like a stranded row when
     /// eviction is structurally safe. Cleared when the key installs
-    /// or evicts. Only registered keys decline (protection needs a
-    /// record), so entries accrue only for declining registered
-    /// keys — bounded by the records limit, tiny in practice (wedge
-    /// callers).
+    /// (an evict that never installs fails fast to final exhausted
+    /// instead of re-earning grace). Only registered keys decline
+    /// (protection needs a record), so entries accrue only for
+    /// declining registered keys — bounded by the records limit,
+    /// tiny in practice (wedge callers).
     birth_decline_streak: HashMap<(u64, u64, u32), u8>,
     #[cfg(test)]
     refuse_joint_finish_publication_once: bool,

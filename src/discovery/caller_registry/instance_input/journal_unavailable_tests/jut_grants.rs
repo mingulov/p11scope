@@ -326,3 +326,76 @@ pub(super) fn late_grant_exempted_original_refused_at_drain_counts_once() {
         later.unattributed
     );
 }
+
+/// v080 joint-wedge (a) guard: a decline-capped row with a birth
+/// mid-flight (staged unapplied grant) never evicts — evicting would
+/// orphan the grant. The evict_safe structural check fails closed;
+/// the refusal lands final exhausted instead of evicting. Twin: the
+/// stranded predicate's own mid-flight case (behavior preserved by
+/// the shared extraction).
+#[test]
+pub(super) fn jut_decline_capped_row_with_midflight_grant_never_evicts() {
+    let mut scene = UnlinkedScene::new();
+    let (key, _id) = scene.register(3);
+    let routers = vec![crate::discovery::instances::InstanceId::from_raw(3)];
+    let image = p11scope_ebpf_common::ImageIdentity {
+        task_cookie: 103,
+        exec_id: 1,
+    };
+    assert_eq!(key.image.task_cookie, 103);
+    assert!(
+        scene
+            .registry
+            .joint_image_router_evict_safe(image, &routers)
+            .is_some(),
+        "a lone applied row is structurally safe to evict"
+    );
+    assert!(
+        scene
+            .registry
+            .install_joint_receipt(key.clone(), birth_receipt()),
+        "the grant stages mid-flight"
+    );
+    assert!(
+        scene
+            .registry
+            .joint_image_router_evict_safe(image, &routers)
+            .is_none(),
+        "a mid-flight grant blocks eviction"
+    );
+    assert!(
+        !scene
+            .registry
+            .joint_image_router_birth_stranded(image, &routers),
+        "and the stranded predicate agrees"
+    );
+}
+
+/// v080 joint-wedge (a) guard twin: eviction needs lattice viability
+/// for the fresh replacement — a spent id space refuses, so even a
+/// lone row never evicts into identifier exhaustion.
+#[test]
+pub(super) fn jut_decline_capped_row_without_lattice_viability_never_evicts() {
+    let mut scene = UnlinkedScene::new();
+    let (key, _id) = scene.register(3);
+    scene.registry.instance_state.next_id = u32::MAX;
+    let routers = vec![crate::discovery::instances::InstanceId::from_raw(3)];
+    let image = p11scope_ebpf_common::ImageIdentity {
+        task_cookie: 103,
+        exec_id: 1,
+    };
+    assert_eq!(key.image.task_cookie, 103);
+    assert!(
+        scene
+            .registry
+            .joint_image_router_evict_safe(image, &routers)
+            .is_none(),
+        "a refused lattice blocks eviction"
+    );
+    assert!(
+        !scene
+            .registry
+            .joint_image_router_birth_stranded(image, &routers),
+        "and the stranded predicate agrees"
+    );
+}

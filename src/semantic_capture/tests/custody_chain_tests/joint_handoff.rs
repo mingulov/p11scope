@@ -869,6 +869,7 @@ fn joint_wedge_predecessor_declines_evict_then_install() {
         .capture
         .mark_admitted_for(image, 0);
     fixture.push(pid, 0, "C_SignInit", sequence);
+    sequence += 1;
     let raw5 = fixture.prepare(1);
     let (mut ingested5, _) = fixture.ingest(raw5);
     claim_all(&mut fixture, &ingested5);
@@ -898,6 +899,7 @@ fn joint_wedge_predecessor_declines_evict_then_install() {
         [(image, 0)],
         "the install lands where the re-offer pointed"
     );
+    let proof5 = latest_claim_proof(&fixture);
     stage_all(&mut fixture, &mut ingested5);
     finish_and_commit(&mut fixture);
     let registry = fixture.real.scene.coordinator.registry();
@@ -907,6 +909,112 @@ fn joint_wedge_predecessor_declines_evict_then_install() {
     assert!(
         edges.iter().any(|edge| edge.api_returns.unwrap_or(0) > 0),
         "the retired row keeps its S1 count: {edges:?}"
+    );
+    // The install cleared the streak: a second episode gets a fresh
+    // bounded grace (two declines, then evict) instead of evicting
+    // immediately. Re-doom q5's live key first.
+    assert!(
+        fixture
+            .real
+            .scene
+            .coordinator
+            .joint_capture_mut()
+            .adapter_mut()
+            .pose_capable_doom_for_test(proof5),
+        "q5's key re-dooms"
+    );
+    for batch in 6..=8u64 {
+        fixture.push(pid, 0, "C_SignInit", sequence);
+        fixture.push_object(pid, 0, "C_GenerateKey", sequence + 1);
+        sequence += 2;
+        let raw = fixture.prepare(2);
+        let (mut ingested, _) = fixture.ingest(raw);
+        claim_all(&mut fixture, &ingested);
+        // The re-minted router binds a fresh binding: incarnations
+        // restart at zero for the second episode.
+        let lower = batch as u32 - 6;
+        assert_eq!(
+            claim_incarnations(&fixture),
+            [lower, lower + 1],
+            "batch {batch}: the use binds dead, the proof mints"
+        );
+        let quantum = fixture
+            .real
+            .scene
+            .coordinator
+            .prepared_semantic_batch()
+            .unwrap()
+            .admission_at(0)
+            .expect("the use stages first")
+            .collected_origin()
+            .expect("the use has an origin")
+            .quantum_for_test();
+        fixture
+            .real
+            .scene
+            .coordinator
+            .inject_current_birth_for_test(0, (first_offer.0, first_offer.1.clone(), quantum));
+        let (births, installed) = prepare_births!(fixture, &ingested, &attached);
+        assert_eq!(
+            births.installed, 0,
+            "batch {batch}: the deferral installs nothing"
+        );
+        assert!(installed.is_empty(), "batch {batch}: nothing installed");
+        assert_eq!(
+            births.reoffers.len(),
+            1,
+            "batch {batch}: the deferral re-offers"
+        );
+        let mut reoffers = births.reoffers;
+        let reoffer = reoffers.pop().expect("batch re-offered");
+        assert_eq!(reoffer.caller, Some(caller));
+        assert_eq!(reoffer.image, image);
+        assert_eq!(reoffer.file, 0);
+        let evicted = {
+            let coordinator = &mut fixture.real.scene.coordinator;
+            let mut h0 = fixture.real.h0.0.borrow_mut();
+            coordinator.execute_birth_reoffer(&mut h0.capture, &reoffer)
+        };
+        if batch < 8 {
+            assert!(!evicted, "batch {batch}: the fresh streak declines first");
+        } else {
+            assert!(evicted, "batch {batch}: the capped streak evicts again");
+        }
+        stage_all(&mut fixture, &mut ingested);
+        if batch < 8 {
+            let latest = latest_claim_proof(&fixture);
+            assert!(
+                fixture
+                    .real
+                    .scene
+                    .coordinator
+                    .joint_capture_mut()
+                    .adapter_mut()
+                    .pose_capable_doom_for_test(latest),
+                "batch {batch}: the mint re-dooms"
+            );
+        }
+        finish_and_commit(&mut fixture);
+    }
+    assert_eq!(
+        fixture
+            .real
+            .scene
+            .coordinator
+            .joint_birth_funnel()
+            .reoffer_declined,
+        4,
+        "two declines per episode across two episodes"
+    );
+    assert_eq!(
+        fixture
+            .real
+            .scene
+            .coordinator
+            .joint_birth_funnel()
+            .reoffer_armed,
+        2,
+        "one evicting re-offer per episode"
     );
 }
 

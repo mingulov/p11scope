@@ -6026,14 +6026,14 @@ impl JournalAdapter {
     /// rules once their genesis key dies, so repeated futile
     /// re-offers mint a fresh live incarnation past the dead latest
     /// instead of wedging forever. Gated: a latest key must exist
-    /// for the binding (genesis binds healthy without this), none
-    /// may be productively live (live-flagged but fallback-fenced
-    /// counts as dead: the doom gate refuses its births), the image
-    /// must be untainted (taints quarantine first), and some void
-    /// must have fenced history (post-void eras only). The mint is
-    /// a re-entry (continuity seals run;
+    /// for the binding (genesis binds healthy without this); the
+    /// image must be untainted (taints quarantine first); some void
+    /// must have fenced history (post-void eras only). Live binding
+    /// keys era-end first (euthanasia: the M2-final caller proves
+    /// futility, so stuck keys retire instead of blocking). The mint
+    /// is a re-entry (continuity seals run;
     /// objects stay uncertified until establishing proof arrives).
-    /// Returns the minted key.
+    /// Returns whether it minted.
     pub(crate) fn mint_uses_successor(&mut self, image: (u64, u64), router: u64) -> bool {
         let Some(latest) = self
             .image_keys
@@ -6047,24 +6047,14 @@ impl JournalAdapter {
         else {
             return false;
         };
-        // Productively live: live-flagged AND unfenced. Fallback-fenced
-        // keys (segment destroyed: doom-gate refuses their births) are
-        // live-flagged but unproductive — mint past them like dead
-        // ones (r5-s1: quorum minted 43× but the fenced-doomed live
-        // key blocked further mints while refusing every birth).
-        // E3-pending (served backoff + establishing proof) races are
-        // safe: the keys.contains guard below lets exactly one mint win.
-        if self.image_keys.get(&image).is_some_and(|keys| {
-            keys.iter().filter(|key| key.router == router).any(|key| {
-                self.key_is_live(*key)
-                    && !self
-                        .death_marks
-                        .get(key)
-                        .is_some_and(|marks| marks.fallback.is_some())
-            })
-        }) {
-            return false;
-        }
+        // NO liveness gate (r7-s2): the caller fires only after a
+        // futile triple (M2-final), which proves the binding stuck —
+        // live-flagged but unproductive keys (fenced-doomed, or
+        // refusing every birth) must not block the mint. Live binding
+        // keys era-end below (euthanasia keeps one live incarnation,
+        // like quarantine_mint; their claims transfer/prune via the
+        // dead-old paths). E3/QE races stay safe: the keys.contains
+        // guard lets exactly one mint win.
         if self.image_taint_blocks(image, *self.voided_through) {
             return false;
         }
@@ -6077,6 +6067,19 @@ impl JournalAdapter {
         };
         if self.keys.contains_key(&key) {
             return false;
+        }
+        if let Some(keys) = self.image_keys.get(&image) {
+            let live: Vec<JournalDomainKey> = keys
+                .iter()
+                .filter(|key| key.router == router && self.key_is_live(**key))
+                .copied()
+                .collect();
+            for old in live {
+                if let Some(state) = self.keys.edit().get_mut(&old) {
+                    state.era_ended = true;
+                }
+                self.note_ended_mark(old);
+            }
         }
         self.keys.edit().insert(key, JournalDomainState::default());
         self.image_keys
@@ -33779,20 +33782,30 @@ pub(crate) mod tests {
         );
     }
 
-    /// Twins: the quorum mint is gated — live key exists, tainted
-    /// image, voidless history, or genesis (no latest) all refuse
-    /// (None), leaving indexes untouched.
+    /// Twins: the quorum mint is gated — tainted image, voidless
+    /// history, or genesis (no latest) all refuse, leaving indexes
+    /// untouched; live keys era-end first (euthanasia).
     #[test]
     fn object_journal_uses_quorum_gates_hold() {
-        // Live exists: healthy bindings never quorum-mint.
+        // Live exists: euthanize and mint past it (the M2-final
+        // caller proves futility; stuck keys retire).
         let mut scene = Scene::new(image_default());
         let proof = scene.attest();
         *scene.adapter.voided_through.edit() = 7;
         let router = proof.key.router;
         assert!(
-            !scene.adapter.mint_uses_successor((COOKIE, EXEC), router),
-            "live key refuses the mint"
+            scene.adapter.mint_uses_successor((COOKIE, EXEC), router),
+            "live stuck key euthanizes and mints"
         );
+        assert!(
+            !scene.adapter.key_is_live(proof.key),
+            "the stuck key era-ended"
+        );
+        let fresh = JournalDomainKey {
+            incarnation: proof.key.incarnation + 1,
+            ..proof.key
+        };
+        assert!(scene.adapter.key_is_live(fresh));
         // Tainted: the TTL quarantine goes first.
         scene
             .adapter

@@ -531,6 +531,71 @@ jobs:
       - run: cargo +"$(cat .release-rust-version)" test --locked --offline --manifest-path third-party/src/aya-obj-0.3.0-p2/Cargo.toml --target-dir target/aya-obj-tests --lib
       - name: Prove the prepared dependency trees are unchanged
         run: python3 -I scripts/prepare-dependencies.py --check
+  # The records caller-counts inventory: the ignored
+  # records::tests::caller_counts_are_exact lib test by exact
+  # selector. One probe tree and one check per valid feature
+  # config; the test asserts the per-item use counts byte for
+  # byte. Runs in the full tier (dev pushes, PRs, nightly);
+  # lane pushes run the path-gated twin in split-proof.yml.
+  records-inventory:
+    needs: dedupe
+    if: needs.dedupe.outputs.run == 'true'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 360
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # Offline/source custody tests require a self-contained commit graph.
+          fetch-depth: 0
+      # Private TMPDIR on the runner disk: /tmp is a small tmpfs and the probe
+      # tree exceeds its quota (EDQUOT); later steps inherit this via the env.
+      - run: mkdir -m 700 "$RUNNER_TEMP/private-tmp" && echo "TMPDIR=$RUNNER_TEMP/private-tmp" >>"$GITHUB_ENV"
+      - run: rustup toolchain install "$(cat .release-rust-version)" --profile minimal --component rustfmt,clippy
+      - run: sudo apt-get update && sudo apt-get install -y clang-18 gcc gcc-multilib jq libseccomp-dev llvm python3 shellcheck softhsm2
+      # Cache keys (see the header): the runner image, and the apt C toolchain
+      # that build scripts invoke.
+      - name: Cache keys
+        id: keys
+        shell: bash
+        run: |
+          test -n "${ImageOS:-}"
+          test -n "${ImageVersion:-}"
+          echo "image=$ImageOS-$ImageVersion" >>"$GITHUB_OUTPUT"
+          cc=$(dpkg-query -W -f='${Package}=${Version}\n' clang-18 gcc gcc-multilib libseccomp-dev llvm | sha256sum | cut -c1-16)
+          echo "cc=$cc" >>"$GITHUB_OUTPUT"
+      # bpf-linker (default feature rust-llvm-22) proxies to the LLVM bundled with the
+      # toolchain that runs it (nightly); clang-18 compiles native CO-RE bitcode.
+      - id: bpf-linker
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cargo/bin/bpf-linker
+          key: bpf-linker-${{ env.CI_TOOL_BPF_LINKER }}-${{ steps.keys.outputs.image }}-rust-${{ hashFiles('.release-rust-version') }}
+      - if: steps.bpf-linker.outputs.cache-hit != 'true'
+        run: cargo +"$(cat .release-rust-version)" install bpf-linker --version "$CI_TOOL_BPF_LINKER" --locked
+      - name: Reconstruct pinned dependency sources
+        run: python3 -I scripts/prepare-dependencies.py
+      # Network acquisition is explicit and precedes every offline validation.
+      - run: cargo +"$(cat .release-rust-version)" fetch --locked --manifest-path Cargo.toml
+      # Build products only (see the header), restored after the sources are
+      # reconstructed and fetched and saved only when this job succeeds.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            target/debug/.fingerprint
+            target/debug/build
+            target/debug/deps
+            target/debug/incremental
+          key: target-records-inventory-${{ steps.keys.outputs.image }}-cc-${{ steps.keys.outputs.cc }}-${{ hashFiles('.release-rust-version', 'Cargo.lock') }}
+      # The ignored inventory test by exact selector. The summary
+      # pin proves a nonzero selection: a zero-match selector or a
+      # failure cannot pass.
+      - name: Run the caller-counts inventory
+        shell: bash
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/records-inventory.log"
+          cargo +"$(cat .release-rust-version)" test --locked --offline -p p11scope --lib -- --exact records::tests::caller_counts_are_exact --ignored 2>&1 | tee "$out"
+          grep -q 'test result: ok\. 1 passed; 0 failed;' "$out"
   # Reuse the tests runner slot. Failure of tests still permits this independent
   # diagnostic, while cancellation and a deduplicated run suppress it.
   bpf-noninterference:

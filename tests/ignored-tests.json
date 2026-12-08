@@ -1926,6 +1926,17 @@
       "owner": "counter-artifacts build"
     },
     {
+      "file": "src/records/mod.rs",
+      "path": "records::tests::caller_counts_are_exact",
+      "reason": "compiler inventory over three feature configs takes minutes; run by the records-inventory CI cell (exact selector --ignored), never the default suite",
+      "cell": "feature",
+      "owner": "records-inventory cell",
+      "until": {
+        "item": "permanent: run by the records-inventory CI cell, not a campaign cell",
+        "owner": "maintainer"
+      }
+    },
+    {
       "file": "tests/object_producer_activation.rs",
       "path": "counter_bank_btf_maps_and_programs_load",
       "reason": "requires the default build with embedded counter objects and an authorized BTF/map/program-load lane",

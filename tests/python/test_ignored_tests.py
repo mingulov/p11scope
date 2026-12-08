@@ -335,11 +335,21 @@ DISCOVER_BTRFS_SUBVOL_EXPECTED = [
 
 DISCOVER_BTRFS_SUBVOL_OWNER = "discover-btrfs-subvol cell"
 
+# The records caller-counts inventory: ignored (minutes-long
+# compiler run) and curated for its CI cell. Pinned literally so
+# a dropped or renamed curation fails here, not silently.
+RECORDS_INVENTORY_EXPECTED = [
+    "records::tests::caller_counts_are_exact",
+]
+
+RECORDS_INVENTORY_OWNER = "records-inventory cell"
+
 
 def write_fixture(root, sources, entries, registered, wide_registered=(),
                   integration_registered=(), counter_proof_registered=(),
                   counter_artifacts_registered=(),
-                  discover_btrfs_subvol_registered=(), skip_registered=(),
+                  discover_btrfs_subvol_registered=(),
+                  records_registered=(), skip_registered=(),
                   manifest_version="0.5.0"):
     """A minimal checkable tree: sources {rel: text}, inventory, runner."""
     for rel, text in sources.items():
@@ -386,6 +396,7 @@ def write_fixture(root, sources, entries, registered, wide_registered=(),
             ("COUNTER_ARTIFACTS_TESTS", counter_artifacts_registered),
             ("DISCOVER_BTRFS_SUBVOL_TESTS",
              discover_btrfs_subvol_registered),
+            ("RECORDS_INVENTORY_TESTS", records_registered),
         )
     )
     runner.write_text(body, encoding="utf-8")
@@ -1203,6 +1214,34 @@ class IgnoredTestsTests(unittest.TestCase):
                      "EXPECTED_FAILURE_TESTS", "SKIP_TESTS"):
             self.assertNotIn(
                 "isolation_btrfs_subvolume_outside_the_output_is_denied",
+                lists[name], name)
+
+    def test_records_inventory_cell_is_curated(self):
+        # The ignored caller-counts lib test stays tracked: the
+        # owner list holds exactly the pinned selector, the
+        # inventory files it under the cell's feature owner with a
+        # permanent standing skip, and the runner's SKIP list
+        # covers it for the lib binary's exact-cover check (never
+        # any campaign list, whose runners must not execute it).
+        lists = CHECKER_MOD["runner_lists"](str(RUNNER))
+        self.assertEqual(set(lists["RECORDS_INVENTORY_TESTS"]),
+                         set(RECORDS_INVENTORY_EXPECTED))
+        entries = {entry["path"]: entry
+                   for entry in json.loads(INVENTORY.read_text())["sites"]}
+        entry = entries["records::tests::caller_counts_are_exact"]
+        self.assertEqual(entry["file"], "src/records/mod.rs")
+        self.assertEqual(entry["cell"], "feature")
+        self.assertEqual(entry["owner"], RECORDS_INVENTORY_OWNER)
+        self.assertIn("records-inventory", entry["reason"])
+        self.assertIn("until", entry)
+        self.assertTrue(entry["until"]["item"].startswith("permanent:"))
+        self.assertIn("records::tests::caller_counts_are_exact",
+                      lists["SKIP_TESTS"])
+        for name in ("DEFAULT_TESTS", "ALTERNATIVE_TESTS", "LONG_TESTS",
+                     "BTRFS_TESTS", "OVERLAY_TESTS",
+                     "EXPECTED_FAILURE_TESTS"):
+            self.assertNotIn(
+                "records::tests::caller_counts_are_exact",
                 lists[name], name)
 
     def test_skip_reasons_align_with_skip_tests(self):
@@ -2077,7 +2116,7 @@ class IgnoredTestsTests(unittest.TestCase):
         self.assertIn(BTRFS_EXPECTED[0], result.stdout)
         self.assertIn(OVERLAY_EXPECTED[0], result.stdout)
         self.assertIn(XFAIL_EXPECTED[0] + " :: ", result.stdout)
-        self.assertIn("verify: curation matches the binary (373 tests)",
+        self.assertIn("verify: curation matches the binary (374 tests)",
                       result.stdout)
 
     def test_real_tree_skip_entries_carry_until(self):
@@ -2389,6 +2428,7 @@ class IgnoredTestsTests(unittest.TestCase):
             "WIDE_DETAILED_2112_TESTS=1 "
             "COUNTER_BANK_PROOF_TESTS=0 COUNTER_ARTIFACTS_TESTS=0 "
             "DISCOVER_BTRFS_SUBVOL_TESTS=0 "
+            "RECORDS_INVENTORY_TESTS=0 "
             "INTEGRATION_TESTS=0",
             result.stdout,
         )
@@ -2403,7 +2443,7 @@ class IgnoredTestsTests(unittest.TestCase):
             "BTRFS_TESTS=18",
             "OVERLAY_TESTS=14",
             "EXPECTED_FAILURE_TESTS=3",
-            "SKIP_TESTS=35",
+            "SKIP_TESTS=36",
             "COUNTER_FIXTURE_TESTS=27",
             "WRAP_FIXTURE_TESTS=7",
             "BTRFS_TMPDIR_XFAIL_TESTS=2",
@@ -2412,6 +2452,7 @@ class IgnoredTestsTests(unittest.TestCase):
             "COUNTER_BANK_PROOF_TESTS=0",
             "COUNTER_ARTIFACTS_TESTS=2",
             "DISCOVER_BTRFS_SUBVOL_TESTS=1",
+            "RECORDS_INVENTORY_TESTS=1",
             "INTEGRATION_TESTS=31",
         ):
             with self.subTest(pin=pin):

@@ -324,3 +324,89 @@ jobs:
         with:
           fetch-depth: 0
       - run: python3 -I scripts/run-python-suites.py --check
+  # Records-inventory gate: lane pushes run the caller-counts
+  # cell only when the push touches src/records/ or any
+  # MIRRORS.toml. New branches and rewritten history fail open
+  # (the base is unknown, so the cell runs).
+  records-inventory-gate:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    outputs:
+      run: ${{ steps.gate.outputs.run }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - id: gate
+        shell: bash
+        run: |
+          set -euo pipefail
+          before='${{ github.event.before }}'
+          sha='${{ github.sha }}'
+          zeros=0000000000000000000000000000000000000000
+          if [ "$before" = "$zeros" ] || ! git cat-file -e "$before" 2>/dev/null; then
+            echo "run=true" >>"$GITHUB_OUTPUT"
+            echo "records-inventory gate: base $before unknown; RUN (fail open)"
+            exit 0
+          fi
+          touched=$(git diff --name-only "$before" "$sha" -- src/records/ || true)
+          mirrors=$(git diff --name-only "$before" "$sha" | grep 'MIRRORS\.toml$' || true)
+          if [ -n "$touched" ] || [ -n "$mirrors" ]; then
+            echo "run=true" >>"$GITHUB_OUTPUT"
+            echo "records-inventory gate: records paths changed; RUN"
+            printf '%s\n' "$touched" "$mirrors" | grep . | sort -u
+          else
+            echo "run=false" >>"$GITHUB_OUTPUT"
+            echo "records-inventory gate: no records-path change; SKIP"
+          fi
+  # The records caller-counts inventory, path-gated twin of the
+  # ci.yml cell: the ignored
+  # records::tests::caller_counts_are_exact lib test by exact
+  # selector. Skipped (not failed) when the gate says the push
+  # touches no records paths.
+  records-inventory:
+    needs: records-inventory-gate
+    if: needs.records-inventory-gate.outputs.run == 'true'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 360
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - run: mkdir -m 700 "$RUNNER_TEMP/private-tmp" && echo "TMPDIR=$RUNNER_TEMP/private-tmp" >>"$GITHUB_ENV"
+      - run: rustup toolchain install "$(cat .release-rust-version)" --profile minimal --component rustfmt,clippy
+      - run: sudo apt-get update && sudo apt-get install -y clang-18 gcc gcc-multilib jq libseccomp-dev llvm python3 shellcheck softhsm2
+      - name: Cache keys
+        id: keys
+        shell: bash
+        run: |
+          test -n "${ImageOS:-}"
+          test -n "${ImageVersion:-}"
+          echo "image=$ImageOS-$ImageVersion" >>"$GITHUB_OUTPUT"
+          cc=$(dpkg-query -W -f='${Package}=${Version}\n' clang-18 gcc gcc-multilib libseccomp-dev llvm | sha256sum | cut -c1-16)
+          echo "cc=$cc" >>"$GITHUB_OUTPUT"
+      - id: bpf-linker
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cargo/bin/bpf-linker
+          key: bpf-linker-${{ env.CI_TOOL_BPF_LINKER }}-${{ steps.keys.outputs.image }}-rust-${{ hashFiles('.release-rust-version') }}
+      - if: steps.bpf-linker.outputs.cache-hit != 'true'
+        run: cargo +"$(cat .release-rust-version)" install bpf-linker --version "$CI_TOOL_BPF_LINKER" --locked
+      - name: Reconstruct pinned dependency sources
+        run: python3 -I scripts/prepare-dependencies.py
+      - run: cargo +"$(cat .release-rust-version)" fetch --locked --manifest-path Cargo.toml
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            target/debug/.fingerprint
+            target/debug/build
+            target/debug/deps
+            target/debug/incremental
+          key: target-split-records-${{ steps.keys.outputs.image }}-cc-${{ steps.keys.outputs.cc }}-${{ hashFiles('.release-rust-version', 'Cargo.lock') }}
+      - name: Run the caller-counts inventory
+        shell: bash
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/records-inventory.log"
+          cargo +"$(cat .release-rust-version)" test --locked --offline -p p11scope --lib -- --exact records::tests::caller_counts_are_exact --ignored 2>&1 | tee "$out"
+          grep -q 'test result: ok\. 1 passed; 0 failed;' "$out"

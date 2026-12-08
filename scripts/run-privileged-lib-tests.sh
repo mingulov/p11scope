@@ -1095,6 +1095,10 @@ metrics::counter_reader::tests::counter_bank_session_verifier_complexity_refuses
 # Unprivileged system-population graph sizing: memory, drain and release
 # are hard gates, the stop time is measured and disclosed (R-40).
 discovery::engine::tests::collected_graph_peak_fits_pool_at_system_scale
+# Records caller-counts inventory: a quarter-hour compiler run, not a
+# campaign cell. The records-inventory CI job runs it by exact
+# selector --ignored; never executed by this script.
+records::tests::caller_counts_are_exact
 )
 SKIP_REASONS=(
 "needs default FULL libtest built with P11SCOPE_IMAGE_BANK_PROOF=1 and a Multi-capable host; run this --exact selector --ignored as root in an authorized BPF lane"
@@ -1132,6 +1136,7 @@ SKIP_REASONS=(
 "pre-5.17 kernel lane: proves preparation refuses cleanly without the bpf_loop helper (passes vacuously on newer hosts); run exact --ignored as root on that kernel lane"
 "6.1 E2BIG lane: proves the verifier-budget refusal maps before lifecycle without activating; run exact --ignored as root on the 6.1 verifier-budget host"
 "unprivileged system-population graph sizing (4096 pin files plus 16384 native links; memory, drain and release asserts gate, the stop time is measured, not gated); not a campaign cell: run by hand with --exact <path> --ignored --test-threads=1 --nocapture on a host whose hard RLIMIT_NOFILE fits the population"
+"records caller-counts inventory (one probe tree, one check per feature config); not a campaign cell: the records-inventory CI job runs --exact <path> --ignored"
 )
 
 # Btrfs campaign cells: run only with --include-btrfs. Each needs
@@ -1325,6 +1330,15 @@ tests/object_producer_activation.rs:counter_artifact_mutations_are_causally_reje
 # shellcheck disable=SC2034  # read by scripts/check-ignored-tests.py, by design
 DISCOVER_BTRFS_SUBVOL_TESTS=(
 crates/discover/tests/cli.rs:isolation_btrfs_subvolume_outside_the_output_is_denied
+)
+
+# Records-inventory curation (checker-enforced, never executed
+# by this script): the ignored caller-counts lib test. The
+# records-inventory CI job (ci.yml, full tier; split-proof.yml,
+# path-gated) runs it by exact selector --ignored.
+# shellcheck disable=SC2034  # read by scripts/check-ignored-tests.py, by design
+RECORDS_INVENTORY_TESTS=(
+records::tests::caller_counts_are_exact
 )
 
 # Integration-test curation: `tests/<target>.rs:<exact test path>` entries

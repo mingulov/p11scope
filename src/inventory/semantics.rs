@@ -2271,11 +2271,12 @@ pub(crate) fn joint_reentry_line(
     incarnations: u64,
     taint_lifts: u64,
     quarantine_ends: u64,
+    uses_quorums: u64,
 ) -> String {
     format!(
         "p11scope: joint re-entry: sibling_binds={sibling_binds} \
          incarnations={incarnations} taint_lifts={taint_lifts} \
-         quarantine_ends={quarantine_ends}"
+         quarantine_ends={quarantine_ends} uses_quorums={uses_quorums}"
     )
 }
 

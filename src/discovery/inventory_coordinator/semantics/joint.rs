@@ -2289,7 +2289,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             .saturating_add(1);
         self.birth_decline_streak.insert(retry_key, retry_count);
         if retry_count > MAX_BIRTH_DECLINES_PER_KEY {
-            self.disclose_birth_reoffer_ttl_exhausted(reoffer, retry_count);
+            self.disclose_birth_reoffer_ttl_exhausted(reoffer, retry_count, &routers);
             return false;
         }
         if (!protected || stranded) && capture.reoffer_birth_for(reoffer.image, reoffer.file) {
@@ -2345,12 +2345,16 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
     /// stale proof or persistent pressure, never installing. Lands
     /// final with a FRESH typed row (the original cause plus
     /// `ttl_exhausted` plus the strikes ordinal, never coalesced)
-    /// and stops: no remint, no evict. Only the Joint machine calls
-    /// this, once per capped re-offer.
+    /// and stops: no remint, no evict. Then, when the binding is
+    /// successorless (uses-only, genesis dead: r2-s1), mints a
+    /// uses-quorum successor so the NEXT pass binds live and
+    /// attribution resumes — with its own recovery row. Only the
+    /// Joint machine calls this, once per capped re-offer.
     pub(crate) fn disclose_birth_reoffer_ttl_exhausted(
         &mut self,
         reoffer: &BirthReoffer,
         strikes: u8,
+        routers: &[crate::discovery::instances::InstanceId],
     ) {
         self.joint_birth_funnel.reoffer_ttl_exhausted = self
             .joint_birth_funnel
@@ -2365,6 +2369,23 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             budget: None,
             units: None,
         });
+        let Some(router) = routers.first() else {
+            return;
+        };
+        if self.joint_capture.adapter_mut().mint_uses_successor(
+            (reoffer.image.task_cookie, reoffer.image.exec_id),
+            router.get(),
+        ) {
+            self.registry.record_gap(RegistryGap {
+                caller: reoffer.caller,
+                module: None,
+                pid: None,
+                subject: crate::inventory_present::JOINT_USES_QUORUM_SUBJECT.into(),
+                reason: crate::inventory_present::JOINT_REENTRY_COMPLETED_REASON.into(),
+                budget: None,
+                units: None,
+            });
+        }
     }
 
     /// Diagnostic-only birth funnel for the stop disclosure.

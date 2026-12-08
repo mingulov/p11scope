@@ -1509,6 +1509,9 @@ pub(crate) struct JointReentryCounts {
     /// alone would refuse (a capable-grounded doom, a permanent
     /// taint) or could not reach past an image taint.
     pub(crate) quarantine_ends: u64,
+    /// Successors minted on uses quorum (no establishing proof):
+    /// uses-only bindings whose keys all died.
+    pub(crate) uses_quorums: u64,
 }
 
 /// Diagnostic-only Joint void telemetry (Task 0): where stream breaks
@@ -3037,6 +3040,7 @@ pub(crate) struct JournalAdapter {
     reentry_incarnations: u64,
     reentry_taint_lifts: u64,
     reentry_quarantine_ends: u64,
+    reentry_uses_quorums: u64,
     /// Diagnostic-only seal bootstrap refusal arms: which
     /// bootstrap check refused a seal, by arm. Saturating;
     /// instrumentation only, never authority.
@@ -3317,6 +3321,7 @@ impl JournalAdapter {
             reentry_incarnations: 0,
             reentry_taint_lifts: 0,
             reentry_quarantine_ends: 0,
+            reentry_uses_quorums: 0,
             seal_bootstrap: SealBootstrapCounts::default(),
             seal_stages: SealStageCounts::default(),
             open: OpenTable::default(),
@@ -5397,6 +5402,7 @@ impl JournalAdapter {
             incarnations: self.reentry_incarnations,
             taint_lifts: self.reentry_taint_lifts,
             quarantine_ends: self.reentry_quarantine_ends,
+            uses_quorums: self.reentry_uses_quorums,
         }
     }
 
@@ -5405,6 +5411,7 @@ impl JournalAdapter {
         self.reentry_incarnations = carried.incarnations;
         self.reentry_taint_lifts = carried.taint_lifts;
         self.reentry_quarantine_ends = carried.quarantine_ends;
+        self.reentry_uses_quorums = carried.uses_quorums;
     }
 
     pub(crate) fn carry_joint_void_counts(&mut self, carried: &JointVoidCounts) {
@@ -6001,6 +6008,69 @@ impl JournalAdapter {
     /// Whether taint-overflow key marks are still owed.
     pub(crate) fn has_taint_overflow_pending(&self) -> bool {
         !self.taint_overflow_pending.is_empty()
+    }
+
+    /// Mint a uses-quorum successor for a binding whose keys all died
+    /// (r2-s1): uses-only bindings (pre-existing objects, never
+    /// established in-run) can never satisfy the establishing-proof
+    /// rules once their genesis key dies, so repeated futile
+    /// re-offers mint a fresh live incarnation past the dead latest
+    /// instead of wedging forever. Gated: a latest key must exist
+    /// for the binding (genesis binds healthy without this), none
+    /// may be live, the image must be untainted (taints quarantine
+    /// first), and some void must have fenced history (post-void
+    /// eras only). The mint is a re-entry (continuity seals run;
+    /// objects stay uncertified until establishing proof arrives).
+    /// Returns the minted key.
+    pub(crate) fn mint_uses_successor(&mut self, image: (u64, u64), router: u64) -> bool {
+        let Some(latest) = self
+            .image_keys
+            .get(&image)
+            .and_then(|keys| {
+                keys.iter()
+                    .filter(|key| key.router == router)
+                    .max_by_key(|key| key.incarnation)
+            })
+            .copied()
+        else {
+            return false;
+        };
+        if self.image_keys.get(&image).is_some_and(|keys| {
+            keys.iter()
+                .filter(|key| key.router == router)
+                .any(|key| self.key_is_live(*key))
+        }) {
+            return false;
+        }
+        if self.image_taint_blocks(image, *self.voided_through) {
+            return false;
+        }
+        if *self.voided_through == 0 {
+            return false;
+        }
+        let key = JournalDomainKey {
+            incarnation: latest.incarnation.saturating_add(1),
+            ..latest
+        };
+        if self.keys.contains_key(&key) {
+            return false;
+        }
+        self.keys.edit().insert(key, JournalDomainState::default());
+        self.image_keys
+            .edit()
+            .entry((key.cookie, key.exec))
+            .or_default()
+            .push(key);
+        let base = JournalDomainKey {
+            incarnation: 0,
+            ..key
+        };
+        let slot = self.binding_latest.entry(base).or_insert(key);
+        if key.incarnation >= slot.incarnation {
+            *slot = key;
+        }
+        self.reentry_uses_quorums = self.reentry_uses_quorums.saturating_add(1);
+        true
     }
 
     /// Drop every retained taint whose pass quarantine expired (r17),
@@ -33591,6 +33661,114 @@ pub(crate) mod tests {
         assert!(
             !scene.adapter.image_taint_blocks((COOKIE, EXEC), 0),
             "quarantine expires after refresh + TTL"
+        );
+    }
+
+    /// r2-s1: a uses-only binding whose genesis key died can never
+    /// satisfy the establishing-proof rules, so repeated futile
+    /// re-offers mint a uses-quorum successor past the dead latest
+    /// (live immediately; indexes follow) instead of wedging
+    /// forever. RED pre-fix: no mint path exists (successorless
+    /// forever).
+    #[test]
+    fn object_journal_uses_quorum_mints_past_dead_latest() {
+        let mut scene = Scene::new(image_default());
+        let proof = scene.attest();
+        let key_a = proof.key;
+        *scene.adapter.voided_through.edit() = 7;
+        scene
+            .adapter
+            .keys
+            .edit()
+            .get_mut(&key_a)
+            .expect("genesis key")
+            .refused = true;
+        assert!(!scene.adapter.key_is_live(key_a));
+        let router = proof.key.router;
+        assert!(
+            scene.adapter.mint_uses_successor((COOKIE, EXEC), router),
+            "quorum mints past the dead latest"
+        );
+        let minted = JournalDomainKey {
+            incarnation: key_a.incarnation + 1,
+            ..key_a
+        };
+        assert!(scene.adapter.key_is_live(minted));
+        let base = JournalDomainKey {
+            incarnation: 0,
+            ..minted
+        };
+        let (live, latest) = scene.adapter.binding_incarnations(base);
+        assert_eq!(live, Some(minted));
+        assert_eq!(latest, Some(minted));
+        assert_eq!(
+            scene.adapter.joint_reentry_counts().uses_quorums,
+            1,
+            "the mint counts"
+        );
+    }
+
+    /// Twins: the quorum mint is gated — live key exists, tainted
+    /// image, voidless history, or genesis (no latest) all refuse
+    /// (None), leaving indexes untouched.
+    #[test]
+    fn object_journal_uses_quorum_gates_hold() {
+        // Live exists: healthy bindings never quorum-mint.
+        let mut scene = Scene::new(image_default());
+        let proof = scene.attest();
+        *scene.adapter.voided_through.edit() = 7;
+        let router = proof.key.router;
+        assert!(
+            !scene
+                .adapter
+                .mint_uses_successor((COOKIE, EXEC), router),
+            "live key refuses the mint"
+        );
+        // Tainted: the TTL quarantine goes first.
+        scene
+            .adapter
+            .keys
+            .edit()
+            .get_mut(&proof.key)
+            .expect("key")
+            .refused = true;
+        scene
+            .adapter
+            .taint_image((COOKIE, EXEC), TaintCause::SightingFailure);
+        assert!(
+            !scene
+                .adapter
+                .mint_uses_successor((COOKIE, EXEC), router),
+            "tainted image refuses the mint"
+        );
+        // Voidless: pre-void eras never quorum-mint.
+        let mut scene = Scene::new(image_default());
+        let proof = scene.attest();
+        let router = proof.key.router;
+        scene
+            .adapter
+            .keys
+            .edit()
+            .get_mut(&proof.key)
+            .expect("key")
+            .refused = true;
+        assert_eq!(*scene.adapter.voided_through, 0);
+        assert!(
+            !scene
+                .adapter
+                .mint_uses_successor((COOKIE, EXEC), router),
+            "voidless history refuses the mint"
+        );
+        // Genesis: no latest key needs no successor.
+        let mut scene = Scene::new(image_default());
+        let proof = scene.attest();
+        *scene.adapter.voided_through.edit() = 7;
+        let router = proof.key.router;
+        assert!(
+            !scene
+                .adapter
+                .mint_uses_successor((999, 999), router),
+            "unknown image refuses the mint"
         );
     }
 

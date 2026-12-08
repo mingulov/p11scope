@@ -33133,6 +33133,78 @@ pub(crate) mod tests {
         assert_eq!(success.prefix.domain(), k3.domain());
     }
 
+    /// v080 joint-wedge (b) twin: the same fenced-live chain with its
+    /// backoff STANDING refuses to mint even on establishing proof —
+    /// the wait paces unproductive successors (the doom names it at
+    /// birth), and no quarantine-end applies early (the predecessor
+    /// stays live, never prematurely retired). Guards the served
+    /// check the resume cell relies on.
+    #[test]
+    fn object_journal_fenced_live_key_holds_while_backoff_stands() {
+        use crate::semantics_key_use::RESEED_COOLDOWN_PASSES;
+        use p11scope_ebpf_common::object_wire::OBJECT_ACTION_CREATE;
+
+        // Chain-0 close on a dead frame, Death mint, then a chain-1
+        // close fencing the successor live (never sealed, no marks).
+        let (mut scene, proof, _) = fallback_fence_doomed_scene();
+        let fence = scene.adapter.consumed_through;
+        scene
+            .adapter
+            .fence_destroyed_proof(&proof, fence)
+            .expect("first close");
+        let first = scene.attest_function("C_CreateObject");
+        assert_eq!(first.key.incarnation, proof.key.incarnation + 1);
+        assert!(scene.adapter.key_is_live(first.key));
+        let fence2 = scene.adapter.consumed_through;
+        let decision = scene
+            .adapter
+            .fence_destroyed_proof(&first, fence2)
+            .expect("the successor's close");
+        assert_eq!(
+            (decision.chain, decision.backoff_passes),
+            (1, RESEED_COOLDOWN_PASSES)
+        );
+        // Production prelude had early voids (direct cut, mirroring
+        // the taint cells); serve nothing: the backoff stands.
+        *scene.adapter.voided_through.edit() = fence2;
+        assert_eq!(
+            scene.adapter.successor_backoff_for(&first),
+            Some(RESEED_COOLDOWN_PASSES),
+            "the backoff stands"
+        );
+        // The next establishing call carries post-fence proof, but
+        // the standing wait withholds the mint anyway.
+        let create = function_id("C_CreateObject");
+        let second = begin_bytes(1, 3, create, 0);
+        scene.ingest(&second);
+        scene.ingest(&end_bytes(&second, OBJECT_ACTION_CREATE, 0, ENTRY_NS + 70));
+        let staged_event = scene
+            .adapter
+            .open
+            .values()
+            .find(|entry| entry.begin_ordinal > fence2 && entry.function == create)
+            .expect("post-fence staged creation")
+            .end
+            .expect("staged END")
+            .end
+            .payload_base()
+            .event;
+        let admitted = scene
+            .fixture
+            .admit_original_event("C_CreateObject", staged_event);
+        let bound = scene.adapter.attest_key(&admitted).expect("binds");
+        assert_eq!(bound.key, first.key, "no mint while the backoff stands");
+        assert!(
+            scene.adapter.key_is_live(first.key),
+            "no quarantine applies early: the predecessor stays live"
+        );
+        assert_eq!(
+            scene.adapter.joint_reentry_counts().quarantine_ends,
+            0,
+            "no quarantine ended"
+        );
+    }
+
     /// Serving a Births pass is one clock step however many fallback
     /// fences are retained (INV-2: one Births credit pays one unit,
     /// never a walk of the marks). 100 retained fences, past the

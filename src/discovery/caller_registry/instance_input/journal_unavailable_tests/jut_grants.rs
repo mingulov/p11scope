@@ -371,6 +371,56 @@ pub(super) fn jut_decline_capped_row_with_midflight_grant_never_evicts() {
     );
 }
 
+/// v080 joint-wedge (a) guard twin: eviction retires every matching
+/// row but proves one replacement, so a multi-row observation never
+/// evicts — it keeps its rows instead of displacing them.
+#[test]
+pub(super) fn jut_decline_capped_multi_row_observation_never_evicts() {
+    let mut scene = UnlinkedScene::new();
+    let (key, _id) = scene.register(3);
+    let module2 = ModuleKey::Physical {
+        dev_major: 9,
+        dev_minor: 9,
+        ino: 9,
+        sha256: None,
+    };
+    scene
+        .registry
+        .scripted_module_edge(module2.clone(), scene.caller);
+    let key2 = InstanceKey::scripted(
+        scene.domain,
+        p11scope_ebpf_common::ImageIdentity {
+            task_cookie: 103,
+            exec_id: 1,
+        },
+        crate::discovery::instances::InstanceId::from_raw(3),
+        module2,
+    );
+    scene
+        .registry
+        .note_instance(AdmittedInstance::scripted(key2, scene.caller));
+    scene.registry.publish();
+    let routers = vec![crate::discovery::instances::InstanceId::from_raw(3)];
+    let image = p11scope_ebpf_common::ImageIdentity {
+        task_cookie: 103,
+        exec_id: 1,
+    };
+    assert_eq!(key.image.task_cookie, 103);
+    assert!(
+        scene
+            .registry
+            .joint_image_router_evict_safe(image, &routers)
+            .is_none(),
+        "two matching rows block eviction"
+    );
+    assert!(
+        !scene
+            .registry
+            .joint_image_router_birth_stranded(image, &routers),
+        "and the stranded predicate agrees"
+    );
+}
+
 /// v080 joint-wedge (a) guard twin: eviction needs lattice viability
 /// for the fresh replacement — a spent id space refuses, so even a
 /// lone row never evicts into identifier exhaustion.

@@ -14698,7 +14698,7 @@ mod tests {
     /// path never drops.
     #[test]
     fn inventory_native_lane_sheds_transient_sys_admin_after_attach() {
-        let body = pin_body(include_str!("mod.rs"), "fn open_native_lane_with(", "\n}\n")
+        let body = pin_body(crate::test_support::split_sources::read("src/inventory/mod.rs"), "fn open_native_lane_with(", "\n}\n")
             .expect("open_native_lane_with body");
         assert!(
             body.contains("post_setup_keep"),
@@ -14719,7 +14719,7 @@ mod tests {
     /// fire post-shed hooks for a capture that never shed.
     #[test]
     fn inventory_native_lane_skips_the_drop_when_sets_are_already_at_keep() {
-        let body = pin_body(include_str!("mod.rs"), "fn open_native_lane_with(", "\n}\n")
+        let body = pin_body(crate::test_support::split_sources::read("src/inventory/mod.rs"), "fn open_native_lane_with(", "\n}\n")
             .expect("open_native_lane_with body");
         assert!(
             body.contains("post_setup_shed_needed"),
@@ -14964,7 +14964,7 @@ mod tests {
         assert!(reason.contains("FULL"), "{reason}");
         assert!(reason.contains("P0"), "{reason}");
         assert!(!reason.contains("semantic_attachment_refused"), "{reason}");
-        let startup = pin_body(include_str!("mod.rs"), "fn start_semantic_lane(", "\n}\n").unwrap();
+        let startup = pin_body(crate::test_support::split_sources::read("src/inventory/mod.rs"), "fn start_semantic_lane(", "\n}\n").unwrap();
         assert!(
             startup.contains("checked_embedded_flavor"),
             "the flavor check runs up front in start_semantic_lane"
@@ -26785,7 +26785,7 @@ mod tests {
         );
         // B4: every staging call in the semantics file sits inside
         // a test-gated module range.
-        let semantics = include_str!("../discovery/inventory_coordinator/semantics.rs");
+        let semantics = crate::test_support::split_sources::read("src/discovery/inventory_coordinator/semantics.rs");
         let semantics_lines: Vec<&str> = semantics.lines().collect();
         let mut ranges: Vec<(usize, usize)> = Vec::new();
         for (offset, line) in semantics_lines.iter().enumerate() {

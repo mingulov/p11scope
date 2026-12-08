@@ -105,8 +105,8 @@ const SPLIT_SOURCES_ALLOW: &[(&str, usize, &str)] = &[
     ),
     (
         "src/inventory/mod.rs",
-        7,
-        "readers of will-split files; the count falls as swaps land",
+        2,
+        "two empty-tail scans stay on the root text; the pin slices are swapped",
     ),
     (
         "src/inventory/present_key_ops_tests.rs",

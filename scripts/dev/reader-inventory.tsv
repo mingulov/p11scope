@@ -341,16 +341,16 @@ src/inventory/joint_stop_races_privileged_tests.rs	3517	item_cut	fn privileged_j
 src/inventory/joint_stop_races_privileged_tests.rs	3797	include_str_rs	joint_stop_races_privileged_tests.rs	pending	pending: swap before src/inventory/joint_stop_races_privileged_tests.rs splits
 src/inventory/joint_stop_races_privileged_tests.rs	3799	item_cut	fn stop_join_drives_a_discovery_pass_when_due(	stay	cut over helper-read text; stays (split-transparent or fails loud)
 src/inventory/joint_stop_races_privileged_tests.rs	3803	item_cut	fn run_stop_offset(	stay	cut over helper-read text; stays (split-transparent or fails loud)
-src/inventory/mod.rs	14053	include_str_rs	mod.rs	pending	pending: swap before src/inventory/mod.rs splits
-src/inventory/mod.rs	14074	include_str_rs	mod.rs	pending	pending: swap before src/inventory/mod.rs splits
-src/inventory/mod.rs	14319	include_str_rs	mod.rs	pending	pending: swap before src/inventory/mod.rs splits
+src/inventory/mod.rs	14053	include_str_rs	mod.rs	swap	swapped to split_sources::read
+src/inventory/mod.rs	14074	include_str_rs	mod.rs	swap	swapped to split_sources::read
+src/inventory/mod.rs	14319	include_str_rs	mod.rs	swap	swapped to split_sources::read
 src/inventory/mod.rs	25939	include_str_rs	mod.rs	pending	pending: swap before src/inventory/mod.rs splits
 src/inventory/mod.rs	25943	mod_tests_cut		stay	src/crate cut; owned by later lanes or stays
 src/inventory/mod.rs	26038	include_str_rs	../discovery/inventory_coordinator.rs	pending	pending: swap before src/discovery/inventory_coordinator.rs splits
 src/inventory/mod.rs	26042	mod_tests_cut		stay	src/crate cut; owned by later lanes or stays
 src/inventory/mod.rs	26088	include_str_rs	../discovery/caller_registry.rs	pending	pending: swap before src/discovery/caller_registry.rs splits
 src/inventory/mod.rs	26092	mod_tests_cut		stay	src/crate cut; owned by later lanes or stays
-src/inventory/mod.rs	26119	include_str_rs	../discovery/inventory_coordinator/semantics.rs	pending	pending: swap before src/discovery/inventory_coordinator/semantics.rs splits
+src/inventory/mod.rs	26119	include_str_rs	../discovery/inventory_coordinator/semantics.rs	swap	swapped to split_sources::read
 src/inventory/present_key_ops_tests.rs	3308	include_str_rs	present.rs	pending	pending: swap before src/inventory/present.rs splits
 src/inventory/present_key_ops_tests.rs	3334	rs_literal	build.rs	stay	target build.rs is a named never-split exception
 src/inventory/semantics.rs	7106	include_str_rs	semantics.rs	swap	swapped to split_sources::read

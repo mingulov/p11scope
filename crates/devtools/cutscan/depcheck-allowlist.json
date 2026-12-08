@@ -208,12 +208,6 @@
     {
       "site": "src/inventory/mod.rs",
       "kind": "include_str",
-      "detail": "../discovery/inventory_coordinator/semantics.rs",
-      "reason": "dual-visible: target module-walked; row authorizes the use"
-    },
-    {
-      "site": "src/inventory/mod.rs",
-      "kind": "include_str",
       "detail": "mod.rs",
       "reason": "dual-visible: target module-walked; row authorizes the use"
     },

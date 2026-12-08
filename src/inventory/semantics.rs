@@ -6161,7 +6161,7 @@ mod start_refused_line_tests {
     /// straight to stderr (the driver prints it once, via the display).
     #[test]
     fn start_live_emits_its_refusal_line_through_the_collector() {
-        let source = include_str!("semantics.rs");
+        let source = crate::test_support::split_sources::read("src/inventory/semantics.rs");
         let start = source
             .find("    pub(crate) fn start_live(")
             .expect("start_live is defined");
@@ -7447,7 +7447,7 @@ mod joint_terminal_tests {
         // session, maps a transport fault to Unavailable, and never
         // assigns the machine (a fault must not latch). Kills the
         // neutered-live mutant, which drops the capture call.
-        let production = include_str!("semantics.rs")
+        let production = crate::test_support::split_sources::read("src/inventory/semantics.rs")
             .split_once("mod joint_terminal_tests")
             .unwrap()
             .0;

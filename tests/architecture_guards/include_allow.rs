@@ -119,8 +119,13 @@ const SPLIT_SOURCES_ALLOW: &[(&str, usize, &str)] = &[
     ),
     (
         "src/inventory/semantics.rs",
-        1,
-        "readers of will-split files; the count falls as swaps land",
+        0,
+        "fully swapped to the helper read",
+    ),
+    (
+        "src/inventory/semantics_tests.rs",
+        0,
+        "fully swapped to the helper read",
     ),
     (
         "src/inventory/semantics/joint_cells.rs",

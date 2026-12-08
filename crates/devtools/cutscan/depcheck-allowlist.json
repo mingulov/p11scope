@@ -350,42 +350,6 @@
       "reason": "documentation text asserted by tests"
     },
     {
-      "site": "src/inventory/semantics.rs",
-      "kind": "include_str",
-      "detail": "semantics.rs",
-      "reason": "dual-visible: target module-walked; row authorizes the use"
-    },
-    {
-      "site": "src/inventory/semantics_tests.rs",
-      "kind": "include_str",
-      "detail": "../attach/selected_detailed/failure.rs",
-      "reason": "dual-visible: target module-walked; row authorizes the use"
-    },
-    {
-      "site": "src/inventory/semantics_tests.rs",
-      "kind": "include_str",
-      "detail": "semantics.rs",
-      "reason": "dual-visible: target module-walked; row authorizes the use"
-    },
-    {
-      "site": "src/inventory/semantics_tests.rs",
-      "kind": "include_str",
-      "detail": "semantics/joint.rs",
-      "reason": "dual-visible: target module-walked; row authorizes the use"
-    },
-    {
-      "site": "src/inventory/semantics_tests.rs",
-      "kind": "include_str",
-      "detail": "semantics/joint/machine.rs",
-      "reason": "dual-visible: target module-walked; row authorizes the use"
-    },
-    {
-      "site": "src/inventory/semantics_tests.rs",
-      "kind": "include_str",
-      "detail": "semantics/selected.rs",
-      "reason": "dual-visible: target module-walked; row authorizes the use"
-    },
-    {
       "site": "src/keymeta.rs",
       "kind": "include_str",
       "detail": "mechanism_names.rs",

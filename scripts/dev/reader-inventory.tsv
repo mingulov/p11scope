@@ -353,7 +353,7 @@ src/inventory/mod.rs	26092	mod_tests_cut		stay	src/crate cut; owned by later lan
 src/inventory/mod.rs	26119	include_str_rs	../discovery/inventory_coordinator/semantics.rs	pending	pending: swap before src/discovery/inventory_coordinator/semantics.rs splits
 src/inventory/present_key_ops_tests.rs	3308	include_str_rs	present.rs	pending	pending: swap before src/inventory/present.rs splits
 src/inventory/present_key_ops_tests.rs	3334	rs_literal	build.rs	stay	target build.rs is a named never-split exception
-src/inventory/semantics.rs	7106	include_str_rs	semantics.rs	pending	pending: swap before src/inventory/semantics.rs splits
+src/inventory/semantics.rs	7106	include_str_rs	semantics.rs	swap	swapped to split_sources::read
 src/inventory/semantics.rs	7107	item_cut	mod joint_terminal_tests	stay	cut over helper-read text; stays (split-transparent or fails loud)
 src/inventory/semantics.rs	7111	item_cut	fn service_linked_live_discovery(	stay	cut over helper-read text; stays (split-transparent or fails loud)
 src/inventory/semantics/joint_cells.rs	252	include_str_rs	../../semantic_capture/tests/custody_chain_tests/joint_cells_machine.rs	swap	swapped to the helper in the reader rework

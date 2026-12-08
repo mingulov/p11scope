@@ -11738,7 +11738,7 @@ fn attachment_site_binding_refusal_renders_the_site() {
 /// marker in each check's body, so a swapped site fails the pin.
 #[test]
 fn attachment_site_session_gated_checks_pin_their_sites() {
-    let semantics = include_str!("semantics.rs");
+    let semantics = crate::test_support::split_sources::read("src/inventory/semantics.rs");
     let from_live_owner = semantics
         .split_once("fn from_live_owner(")
         .unwrap()
@@ -11764,7 +11764,7 @@ fn attachment_site_session_gated_checks_pin_their_sites() {
         2,
         "both revalidation legs name the admission site: {subject}"
     );
-    let joint = include_str!("semantics/joint.rs");
+    let joint = crate::test_support::split_sources::read("src/inventory/semantics/joint.rs");
     let with_native = joint.split_once("fn with_native").unwrap().1;
     let with_native = with_native
         .split_once("impl AttestedSemanticLane")
@@ -11774,12 +11774,13 @@ fn attachment_site_session_gated_checks_pin_their_sites() {
         with_native.contains("AttachmentSite::JointDomain"),
         "the joint domain check names its site"
     );
-    let machine = include_str!("semantics/joint/machine.rs");
+    let machine =
+        crate::test_support::split_sources::read("src/inventory/semantics/joint/machine.rs");
     assert!(
         machine.contains("AttachmentSite::JointAbsenceSlot"),
         "the joint absence check names its site"
     );
-    let selected = include_str!("semantics/selected.rs");
+    let selected = crate::test_support::split_sources::read("src/inventory/semantics/selected.rs");
     let conversion = selected
         .split_once("fn from_closed_native(")
         .unwrap()
@@ -11791,7 +11792,8 @@ fn attachment_site_session_gated_checks_pin_their_sites() {
         conversion.contains("AttachmentSite::SelectedConversion"),
         "the selected conversion check names its site: {conversion}"
     );
-    let failure = include_str!("../attach/selected_detailed/failure.rs");
+    let failure =
+        crate::test_support::split_sources::read("src/attach/selected_detailed/failure.rs");
     let retaining = failure.split_once("fn retaining(").unwrap().1;
     let retaining = retaining
         .split_once("fn from_factory_rejection(")
@@ -11936,7 +11938,7 @@ fn unproven_site_seal_target_mismatch_names_the_site() {
 /// The admission-path unproven checks pin their sites in their bodies.
 #[test]
 fn unproven_site_admission_checks_pin_their_sites() {
-    let semantics = include_str!("semantics.rs");
+    let semantics = crate::test_support::split_sources::read("src/inventory/semantics.rs");
     let admission = semantics
         .split_once("fn prepare_refreshed_caller_admission(")
         .unwrap()

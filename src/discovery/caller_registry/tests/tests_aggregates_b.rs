@@ -131,10 +131,12 @@ fn gap_lint_catches_mutation_planted_in_a_child() {
     std::fs::create_dir(dir.path().join("root")).expect("mkdir");
     std::fs::write(
         dir.path().join("root/child.rs"),
-        format!("fn evil() {{\n    let _ = self{probe};\n}}\n"),
+        format!("//! split-from: root.rs\nfn evil() {{\n    let _ = self{probe};\n}}\n"),
     )
     .expect("write");
-    let closure = crate::test_support::split_sources::read_with_root(dir.path(), "root.rs");
+    let chunks = crate::test_support::split_sources::read_chunks_at(dir.path(), "root.rs")
+        .expect("fixture graph validates");
+    let closure = crate::test_support::split_sources::join_chunk_texts(&chunks);
     assert!(closure.contains(&probe), "closure carries the child bytes");
     let error = check_published_gap_rows(&closure).expect_err("probe must fail the lint");
     assert!(

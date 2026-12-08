@@ -477,10 +477,12 @@ mod tests {
         std::fs::create_dir_all(dir.path().join("root")).expect("mkdir");
         std::fs::write(
             dir.path().join("root/child.rs"),
-            "fn evil() {\n    let _ = crate::semantics_objects::ObjectSemantics::default();\n}\n",
+            "//! split-from: root.rs\nfn evil() {\n    let _ = crate::semantics_objects::ObjectSemantics::default();\n}\n",
         )
         .expect("write");
-        let closure = split_sources::read_with_root(dir.path(), "root.rs");
+        let chunks =
+            split_sources::read_chunks_at(dir.path(), "root.rs").expect("fixture validates");
+        let closure = split_sources::join_chunk_texts(&chunks);
         assert!(model_marker(INPUT, &closure).is_some());
     }
 
@@ -493,10 +495,12 @@ mod tests {
         std::fs::create_dir_all(dir.path().join("root")).expect("mkdir");
         std::fs::write(
             dir.path().join("root/child.rs"),
-            "fn evil() {}\n#[derive(Serialize)]\nstruct Leaky;\n",
+            "//! split-from: root.rs\nfn evil() {}\n#[derive(Serialize)]\nstruct Leaky;\n",
         )
         .expect("write");
-        let closure = split_sources::read_with_root(dir.path(), "root.rs");
+        let chunks =
+            split_sources::read_chunks_at(dir.path(), "root.rs").expect("fixture validates");
+        let closure = split_sources::join_chunk_texts(&chunks);
         assert!(!transport_has_no_serialize(&closure));
     }
 
@@ -967,10 +971,12 @@ mod tests {
         std::fs::create_dir_all(dir.path().join("root")).expect("mkdir");
         std::fs::write(
             dir.path().join("root/joint_delivery.rs"),
-            "fn deliver() {}\n\nenum ObjectDomain { InjectedInChild }\n",
+            "//! split-from: root.rs\nfn deliver() {}\n\nenum ObjectDomain { InjectedInChild }\n",
         )
         .expect("write");
-        let closure = split_sources::read_with_root(dir.path(), "root.rs");
+        let chunks =
+            split_sources::read_chunks_at(dir.path(), "root.rs").expect("fixture validates");
+        let closure = split_sources::join_chunk_texts(&chunks);
         assert!(
             closure.contains("InjectedInChild"),
             "closure carries the child bytes"

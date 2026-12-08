@@ -1039,9 +1039,10 @@ fn joint_wedge_predecessor_declines_evict_then_install() {
 
 /// r17 s4: the wedge survives its evict (stale proof or persistent
 /// pressure refuses the re-mint too). Attempts past the cap land
-/// final with a FRESH typed row (never coalesced) and stop: no
-/// remint, no evict, no waste. Drives `execute_birth_reoffer`
-/// directly on q1's installed row: decline, decline, evict, final.
+/// final with a FRESH typed row (never coalesced) while still
+/// reminting (stopping would block the M1 transfer). Drives
+/// `execute_birth_reoffer` directly on q1's installed row:
+/// decline, decline, evict, remint+row.
 #[test]
 fn joint_wedge_surviving_evict_lands_final_ttl_exhausted() {
     use crate::discovery::engine::inventory_coordinator::semantics::BirthReoffer;
@@ -1092,7 +1093,7 @@ fn joint_wedge_surviving_evict_lands_final_ttl_exhausted() {
     assert_eq!(
         outcomes,
         [false, false, true, false],
-        "decline, decline, evict, then final stop"
+        "decline, decline, evict, then row (nothing left to remint: converges)"
     );
     assert_eq!(
         fixture
@@ -1141,6 +1142,109 @@ fn joint_wedge_surviving_evict_lands_final_ttl_exhausted() {
         ttl_rows[0].reason
     );
     assert_eq!(ttl_rows[0].caller, Some(caller));
+}
+
+/// r2-s1: the ttl-exhausted disclosure mints a uses-quorum successor
+/// when the binding is successorless (genesis dead, no live), so the
+/// next pass binds live and attribution resumes — with a recovery
+/// row. q1 installs, the key dooms (dead + voided); the direct
+/// disclosure call mints and rows both records.
+#[test]
+fn joint_wedge_ttl_final_mints_quorum_successor() {
+    use crate::discovery::engine::inventory_coordinator::semantics::BirthReoffer;
+    use crate::semantics_objects::journal::SessionClosureGrant;
+    use p11scope_ebpf_common::ImageIdentity;
+    let image = ImageIdentity {
+        task_cookie: 7,
+        exec_id: 0,
+    };
+    let (held, attached) = HeldProviders::with_attachment(1, &["C_SignInit", "C_GenerateKey"]);
+    let mut fixture = JointScene::from_held(held, Some(attached));
+    let pid = std::process::id();
+    let caller = fixture.bind(pid, image, &[0]);
+    let attached = audit_handoff::attachment(&mut fixture);
+    assert!(
+        fixture
+            .real
+            .scene
+            .coordinator
+            .joint_capture_mut()
+            .adapter_mut()
+            .install_closure_grant(&SessionClosureGrant::observe(&attached))
+    );
+    fixture.push(pid, 0, "C_SignInit", 1);
+    let raw1 = fixture.prepare(1);
+    let (mut ingested1, proof0) = fixture.ingest(raw1);
+    claim_all(&mut fixture, &ingested1);
+    let (births1, _) = prepare_births!(fixture, &ingested1, &attached);
+    assert_eq!(births1.installed, 1, "q1 installs on the fresh key");
+    stage_all(&mut fixture, &mut ingested1);
+    finish_and_commit(&mut fixture);
+    fixture.real.scene.coordinator.registry_mut().publish();
+    assert!(
+        fixture
+            .real
+            .scene
+            .coordinator
+            .joint_capture_mut()
+            .adapter_mut()
+            .pose_capable_doom_for_test(proof0),
+        "the tracked key dooms (dead + voided)"
+    );
+    let reoffer = BirthReoffer {
+        caller: Some(caller),
+        image,
+        file: 0,
+        reason: "joint_birth_predecessor_first".to_string(),
+    };
+    let routers = fixture
+        .real
+        .h0
+        .0
+        .borrow()
+        .capture
+        .current_routers_for(image, 0);
+    assert!(!routers.is_empty(), "the observation persists");
+    fixture
+        .real
+        .scene
+        .coordinator
+        .disclose_birth_reoffer_ttl_exhausted(&reoffer, 4, &routers);
+    fixture.real.scene.coordinator.registry_mut().publish();
+    assert_eq!(
+        fixture
+            .real
+            .scene
+            .coordinator
+            .joint_birth_funnel()
+            .reoffer_ttl_exhausted,
+        1,
+        "one ttl row"
+    );
+    let gaps = fixture.real.scene.coordinator.registry().gaps();
+    assert!(
+        gaps
+            .iter()
+            .any(|gap| gap.reason.contains("ttl_exhausted")),
+        "ttl row present"
+    );
+    assert!(
+        gaps.iter().any(|gap| gap.reason == "joint_reentry_completed"),
+        "quorum recovery row present: {:?}",
+        gaps.iter().map(|gap| &gap.reason).collect::<Vec<_>>()
+    );
+    assert_eq!(
+        fixture
+            .real
+            .scene
+            .coordinator
+            .joint_capture_mut()
+            .adapter_mut()
+            .joint_reentry_counts()
+            .uses_quorums,
+        1,
+        "one quorum mint fired"
+    );
 }
 
 /// A stranded eviction recovers on the next batch: q1 registers the

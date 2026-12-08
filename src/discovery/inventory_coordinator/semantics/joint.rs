@@ -2269,13 +2269,13 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             && self
                 .registry
                 .joint_image_router_birth_stranded(reoffer.image, &routers);
-        // r17 s4: every attempt counts (declines AND remints): a key
-        // whose re-offers never install burns passes forever on stale
-        // proof or persistent pressure. Past the cap the re-offer
-        // lands final with a FRESH typed row (strikes-ordinal reason,
-        // never coalesced) and stops: no remint, no evict, no waste.
-        // An install still resets (fresh cycle); fresh proofs that
-        // install never reach here.
+        // r17 s4: every attempt counts (declines AND remints). Past
+        // the cap the re-offer rows a FRESH typed ttl_exhausted row
+        // (strikes-ordinal reason, never coalesced) and keeps trying:
+        // stopping remints would block the M1 transfer (no (X,B)
+        // filing, heads stuck forever). Remints transfer stale heads
+        // and converge; declines past cap just row. An install still
+        // resets (fresh cycle).
         let retry_key = (
             reoffer.image.task_cookie,
             reoffer.image.exec_id,
@@ -2290,7 +2290,6 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         self.birth_decline_streak.insert(retry_key, retry_count);
         if retry_count > MAX_BIRTH_DECLINES_PER_KEY {
             self.disclose_birth_reoffer_ttl_exhausted(reoffer, retry_count, &routers);
-            return false;
         }
         if (!protected || stranded) && capture.reoffer_birth_for(reoffer.image, reoffer.file) {
             self.note_birth_reoffer_armed();
@@ -2342,14 +2341,15 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
     }
 
     /// A deferred birth re-offered past the attempt cap (r17 s4):
-    /// stale proof or persistent pressure, never installing. Lands
-    /// final with a FRESH typed row (the original cause plus
-    /// `ttl_exhausted` plus the strikes ordinal, never coalesced)
-    /// and stops: no remint, no evict. Then, when the binding is
-    /// successorless (uses-only, genesis dead: r2-s1), mints a
-    /// uses-quorum successor so the NEXT pass binds live and
-    /// attribution resumes — with its own recovery row. Only the
-    /// Joint machine calls this, once per capped re-offer.
+    /// stale proof or persistent pressure, never installing. Rows a
+    /// FRESH typed `ttl_exhausted` row (original cause plus strikes
+    /// ordinal, never coalesced) but keeps trying (r3-s1: stopping
+    /// remints blocks the M1 transfer and wedges heads forever).
+    /// When the binding is successorless (uses-only, genesis dead:
+    /// r2-s1), also mints a uses-quorum successor so the NEXT pass
+    /// binds live and attribution resumes — with its own recovery
+    /// row. Only the Joint machine calls this, once per capped
+    /// re-offer.
     pub(crate) fn disclose_birth_reoffer_ttl_exhausted(
         &mut self,
         reoffer: &BirthReoffer,

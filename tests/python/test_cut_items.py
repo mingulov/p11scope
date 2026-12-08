@@ -998,5 +998,75 @@ class WholeInlineModuleTest(unittest.TestCase):
             self.assertEqual(whole.read_text(), EXPECTED_WHOLE)
 
 
+EOF_ROOT = """\
+//! SPDX-License-Identifier: GPL-3.0-or-later
+//! SPDX-FileCopyrightText: 2026 Test <t@t.t>
+fn production() {}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn moved() {}
+}
+"""
+
+EOF_RECIPE = """\
+schema = "p11scope-cut-items/1"
+root = "src/eofroot.rs"
+
+[decl]
+form = "plain"
+after = "<EOF>"
+
+[[child]]
+name = "tests"
+spans = [[5, 9]]
+strip_last = 1
+replace = [["#[cfg(test)]\\nmod tests {\\n", ""]]
+no_facade = true
+use_super = false
+attrs = ["#[cfg(test)]"]
+"""
+
+EXPECTED_EOF_ROOT = """\
+//! SPDX-License-Identifier: GPL-3.0-or-later
+//! SPDX-FileCopyrightText: 2026 Test <t@t.t>
+fn production() {}
+
+#[cfg(test)]
+mod tests;
+"""
+
+EXPECTED_EOF_CHILD = """\
+//! SPDX-License-Identifier: GPL-3.0-or-later
+//! SPDX-FileCopyrightText: 2026 Test <t@t.t>
+//! split-from: src/eofroot.rs
+
+    #[test]
+    fn moved() {}
+"""
+
+
+class EofDeclTest(unittest.TestCase):
+    def test_tests_out_decl_appends_at_end(self):
+        # M1.1b shape: the whole test module moves (body-only spans
+        # cannot take the closing brace without its header), the
+        # opener strips via exactly-once replace, and the declaration
+        # appends after all production code so first-occurrence
+        # production cuts keep working.
+        with tempfile.TemporaryDirectory() as tmp:
+            tree = Path(tmp)
+            (tree / "src").mkdir()
+            (tree / "src" / "eofroot.rs").write_text(EOF_ROOT)
+            (tree / "recipe.toml").write_text(EOF_RECIPE)
+            done = run_cut("cut", "recipe.toml", cwd=tree)
+            self.assertEqual(done.returncode, 0, done.stderr)
+            root = tree / "src" / "eofroot.rs"
+            self.assertEqual(root.read_text(), EXPECTED_EOF_ROOT)
+            child = tree / "src" / "eofroot" / "tests.rs"
+            self.assertTrue(child.exists())
+            self.assertEqual(child.read_text(), EXPECTED_EOF_CHILD)
+
+
 if __name__ == "__main__":
     unittest.main()

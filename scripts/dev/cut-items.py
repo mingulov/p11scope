@@ -30,7 +30,9 @@ Recipe (TOML, schema "p11scope-cut-items/1"):
   root = "src/discovery/caller_registry.rs"
   [decl]                      # mod lines; form is plain (default) or path
   form = "plain"
-  after = "pub(crate) mod metadata;"
+  after = "pub(crate) mod metadata;"   # or "<EOF>" to append at the end
+                              # (tests-out: the decl must follow all
+                              # production code, never precede it)
   [facade]                    # re-export lines plus R6/R8 extras
   after = "use std::time::{Duration, Instant};"
   extra = ["use super::{x};"]
@@ -474,7 +476,12 @@ def cmd_cut(recipe_path, dry_run):
         facade_lines.append(f"{prefix}use self::{child['name']}::*;")
     facade_lines.extend(recipe.get("facade", {}).get("extra", []))
     if mod_lines and decl.get("after"):
-        kept = insert_after(kept, decl["after"], mod_lines, root, "decl.after")
+        if decl["after"] == "<EOF>":
+            if kept and kept[-1].strip() != "":
+                kept.append("")
+            kept.extend(mod_lines)
+        else:
+            kept = insert_after(kept, decl["after"], mod_lines, root, "decl.after")
     elif mod_lines:
         raise SystemExit(f"{root}: children without unwrap need decl.after")
     if facade_lines:

@@ -88,6 +88,15 @@ esac
 
 
 class VngWrapperExitTests(unittest.TestCase):
+    def test_rocky_leg_disables_microvm(self):
+        # The 5.14 vendor kernel has no virtio-mmio, and microvm is
+        # MMIO-only, so a rocky guest boots blind and dies silent
+        # under it (bpf-kernels run 48137385035). The rocky leg must
+        # disable microvm; mainline legs keep it. Two occurrences:
+        # the rocky branches with and without --append.
+        text = CLI_WRAPPER.read_text(encoding="utf-8")
+        self.assertEqual(text.count("--disable-microvm"), 2)
+
     def setUp(self):
         self.assertTrue(CLI_WRAPPER.is_file(), "public-cli vng wrapper is missing")
         self.assertTrue(C1B_WRAPPER.is_file(), "c1b vng wrapper is missing")

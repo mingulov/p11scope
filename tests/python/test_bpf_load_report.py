@@ -844,6 +844,16 @@ class ReportTests(unittest.TestCase):
         self.assertEqual(match.group(1), f"{value:016x}")
         self.assertEqual(match.group(1), EXPECTED_BPF_LOOP_PROBE_FNV)
 
+    def test_rocky_legs_disable_microvm(self):
+        # The 5.14 vendor kernel has no virtio-mmio, and microvm is
+        # MMIO-only (no PCI, no 8250), so a rocky guest boots blind
+        # and dies silent under it (empty vng log, fast nonzero exit;
+        # bpf-kernels run 48137385035). Rocky legs must disable
+        # microvm; mainline legs keep it. Two occurrences: the rocky
+        # branches with and without --append.
+        text = DRIVER.read_text(encoding="ascii")
+        self.assertEqual(text.count("--disable-microvm"), 2)
+
     def test_driver_runs_one_counter_command_per_mode(self):
         # Per-mode guests: probe rows key programs by root name only while
         # all three bank objects export the same two roots, so one combined

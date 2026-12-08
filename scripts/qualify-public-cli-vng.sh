@@ -11,9 +11,11 @@
 # resolved by scripts/ci/vng-rocky-kernel.sh and report over the
 # attached-disk transport (scripts/ci/vng-disk-transport.sh) because
 # these kernels have no 9p: the guest mounts /dev/vda on /mnt and the
-# host syncs the disk back after the guest exits. --append TEXT appends
-# kernel command-line arguments to the guest boot (e.g. --append fips=1
-# for a FIPS-mode run); empty by default.
+# host syncs the disk back after the guest exits. Rocky legs also always
+# disable microvm (no virtio-mmio in 5.14; microvm is MMIO-only, so the
+# guest would boot blind and die silent). --append TEXT appends kernel
+# command-line arguments to the guest boot (e.g. --append fips=1 for a
+# FIPS-mode run); empty by default.
 # The vng invocation runs under scripts/ci/vng-boot-watch.sh (console to
 # OUTDIR/vng-console.log, diagnostics to OUTDIR/vng-boot-diag.log): host
 # KVM is probed (advisory: a denied open only selects TCG) before
@@ -69,9 +71,19 @@ VNG_RUN=$K
 ROCKY_DISK=0
 # One vng guest boot for the resolved transport: run_qual_vng SHARE_FLAG
 # SHARE_PATH GUEST_SHELL INNER_SCRIPT. Mainline legs keep their exact
-# argv; --append rides only when VNG_APPEND is non-empty.
+# argv; Rocky legs always disable microvm (no virtio-mmio in 5.14;
+# microvm is MMIO-only, so the guest would boot blind and die
+# silent). --append rides only when VNG_APPEND is non-empty.
 run_qual_vng() {
-    if [ -n "$VNG_APPEND" ]; then
+    if [ "$ROCKY_DISK" -eq 1 ]; then
+        if [ -n "$VNG_APPEND" ]; then
+            "$WATCH" --marker "$OUT/uname.txt" --console "$OUT/vng-console.log" --diag "$OUT/vng-boot-diag.log" -- \
+                vng --run "$VNG_RUN" --user root --cpus 4 --memory 4G "$1" "$2" --disable-microvm --append "$VNG_APPEND" --exec "$3 $4"
+        else
+            "$WATCH" --marker "$OUT/uname.txt" --console "$OUT/vng-console.log" --diag "$OUT/vng-boot-diag.log" -- \
+                vng --run "$VNG_RUN" --user root --cpus 4 --memory 4G "$1" "$2" --disable-microvm --exec "$3 $4"
+        fi
+    elif [ -n "$VNG_APPEND" ]; then
         "$WATCH" --marker "$OUT/uname.txt" --console "$OUT/vng-console.log" --diag "$OUT/vng-boot-diag.log" -- \
             vng --run "$VNG_RUN" --user root --cpus 4 --memory 4G "$1" "$2" --append "$VNG_APPEND" --exec "$3 $4"
     else

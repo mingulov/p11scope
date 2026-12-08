@@ -2041,6 +2041,7 @@ src/discovery/sweep_shards_tests.rs:419:U:MAPS_CEILING_REASON
 src/discovery/sweep_shards_tests.rs:434:U:MAPS_ENTRY_CEILING_REASON
 src/discovery/sweep_shards_tests.rs:463:U:SCAN_DEADLINE_REASON
 src/discovery/sweep_shards_tests.rs:488:U:SCAN_CLOCK_REASON
+src/discovery/view_ids.rs:854:R:UnknownReason::text:not-compiled:unreachable
 src/fd_budget.rs:636:U:DeferredReason
 src/inspect.rs:11:U:DeferredReason
 src/inspect.rs:15:U:Skipped

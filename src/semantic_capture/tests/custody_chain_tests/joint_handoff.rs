@@ -739,6 +739,25 @@ fn joint_wedge_predecessor_declines_evict_then_install() {
     stage_all(&mut fixture, &mut ingested1);
     finish_and_commit(&mut fixture);
     fixture.real.scene.coordinator.registry_mut().publish();
+    // Contract pin: a receipt selects Joint already, never stranded.
+    assert!(
+        !fixture
+            .real
+            .scene
+            .coordinator
+            .registry()
+            .joint_image_router_birth_stranded(
+                image,
+                &fixture
+                    .real
+                    .h0
+                    .0
+                    .borrow()
+                    .capture
+                    .current_routers_for(image, 0)
+            ),
+        "an installed row is never stranded"
+    );
     // Doom the installed key: every later batch defers predecessor-first.
     assert!(
         fixture
@@ -1372,6 +1391,25 @@ fn stranded_decline_keeps_counting(
     );
     let mut reoffers = births2.reoffers;
     let reoffer = reoffers.pop().expect("q2 re-offered");
+    // Contract pin: exhaustion names a hopeless row, never stranded.
+    assert!(
+        !fixture
+            .real
+            .scene
+            .coordinator
+            .registry()
+            .joint_image_router_birth_stranded(
+                image,
+                &fixture
+                    .real
+                    .h0
+                    .0
+                    .borrow()
+                    .capture
+                    .current_routers_for(image, 0)
+            ),
+        "an exhausted row is never stranded"
+    );
     let evicted = {
         let coordinator = &mut fixture.real.scene.coordinator;
         let mut h0 = fixture.real.h0.0.borrow_mut();

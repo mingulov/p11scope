@@ -26711,12 +26711,17 @@ mod tests {
         }
         // B3: every staging call in the registry sits past the test
         // module open (the module runs to the end of the file, so
-        // nothing production follows it).
+        // nothing production follows it). The open takes the inline
+        // or the split file-module form; the split tests subtree is
+        // test-gated at its root declaration.
         let registry = include_str!("../discovery/caller_registry.rs");
         let registry_lines: Vec<&str> = registry.lines().collect();
         let registry_tests = registry_lines
             .iter()
-            .position(|line| line.trim() == "pub(crate) mod tests {")
+            .position(|line| {
+                line.trim() == "pub(crate) mod tests {"
+                    || line.trim() == "pub(crate) mod tests;"
+            })
             .expect("the registry test module opens");
         for (offset, line) in registry_lines.iter().enumerate() {
             if line.starts_with("fn ")

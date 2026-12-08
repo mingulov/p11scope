@@ -26541,6 +26541,76 @@ mod tests {
         panic!("unbalanced module opened at line {}", open + 1);
     }
 
+    /// B3 helper: `stage_settled_aggregates` definition and call
+    /// sites over production chunks of the caller-registry split
+    /// closure. The definition check fails closed against a reader
+    /// that silently drops the defining file (zero calls would
+    /// otherwise pass without checking anything).
+    fn registry_staging_sites(
+        chunks: &[crate::test_support::split_sources::Chunk],
+    ) -> (Vec<String>, Vec<String>) {
+        let mut defs = Vec::new();
+        let mut calls = Vec::new();
+        for chunk in chunks {
+            for (index, line) in chunk.text.lines().enumerate() {
+                let code = line.split("//").next().unwrap_or("");
+                if !code.contains("stage_settled_aggregates(") {
+                    continue;
+                }
+                let site = format!("{}:{}", chunk.file, index + 1);
+                if crate::test_support::fn_prefix::fn_def_name(code)
+                    .is_some_and(|name| name == "stage_settled_aggregates")
+                {
+                    defs.push(site);
+                } else {
+                    calls.push(format!("{site}: {}", code.trim()));
+                }
+            }
+        }
+        (defs, calls)
+    }
+
+    /// Killing fixture for B3: a staging call planted in a split
+    /// child must be found. The old root-only read never scanned
+    /// children, so it passed whatever they contained.
+    #[test]
+    fn registry_staging_funnel_catches_a_planted_child_call() {
+        let dir = tempfile::tempdir().expect("fixture tempdir creates");
+        let root = dir.path().join("src/discovery/caller_registry.rs");
+        std::fs::create_dir_all(root.parent().expect("src dir")).expect("src creates");
+        let root_text = "pub(crate) fn stage_settled_aggregates(&mut self) -> bool {\n    true\n}\nmod planted;\n";
+        std::fs::write(&root, root_text).expect("root writes");
+        let child = dir.path().join("src/discovery/caller_registry/planted.rs");
+        std::fs::create_dir_all(child.parent().expect("child dir")).expect("child dir creates");
+        std::fs::write(
+            &child,
+            "//! split-from: src/discovery/caller_registry.rs\nfn publish(&mut self) {\n    self.stage_settled_aggregates();\n}\n",
+        )
+        .expect("child writes");
+        let chunks = crate::test_support::split_sources::production_chunks_at(
+            dir.path(),
+            "src/discovery/caller_registry.rs",
+        )
+        .expect("fixture graph validates");
+        let (defs, calls) = registry_staging_sites(&chunks);
+        assert_eq!(defs.len(), 1, "one staging definition: {defs:?}");
+        assert_eq!(calls.len(), 1, "the planted child call is found: {calls:?}");
+        assert!(calls[0].contains("planted.rs"), "call site: {calls:?}");
+        // The old defect, demonstrated: the root file alone holds no
+        // call, so a root-only read passes while the closure flags it.
+        let root_calls: Vec<&str> = root_text
+            .lines()
+            .filter(|line| {
+                line.contains("stage_settled_aggregates(")
+                    && !line.contains("fn stage_settled_aggregates")
+            })
+            .collect();
+        assert!(
+            root_calls.is_empty(),
+            "root-only read must miss the planted child call"
+        );
+    }
+
     /// MECHANICAL (the fix4 terminal-path sweep): settled
     /// aggregates reach the event stream through exactly one
     /// funnel — every terminal tail calls the one shared finish
@@ -26685,39 +26755,19 @@ mod tests {
                 assert!(gated, "the tail module is test-gated: {line}");
             }
         }
-        // B3: every staging call in the registry sits past the test
-        // module open (the module runs to the end of the file, so
-        // nothing production follows it). The open takes the inline
-        // or the split file-module form; the split tests subtree is
-        // test-gated at its root declaration.
-        let registry = include_str!("../discovery/caller_registry.rs");
-        let registry_lines: Vec<&str> = registry.lines().collect();
-        let registry_tests = registry_lines
-            .iter()
-            .position(|line| {
-                line.trim() == "pub(crate) mod tests {"
-                    || line.trim() == "pub(crate) mod tests;"
-            })
-            .expect("the registry test module opens");
-        for (offset, line) in registry_lines.iter().enumerate() {
-            if crate::test_support::fn_prefix::fn_def_name_col0(line).is_some()
-                || crate::test_support::fn_prefix::mod_def_name_col0(line).is_some()
-            {
-                assert!(
-                    offset <= registry_tests,
-                    "no top-level item follows the registry test module: {line}"
-                );
-            }
-            if sweep_code(line).contains("stage_settled_aggregates(")
-                && !line.contains("fn stage_settled_aggregates")
-            {
-                assert!(
-                    offset > registry_tests,
-                    "a production staging call in the registry at line {}",
-                    offset + 1
-                );
-            }
-        }
+        // B3: staging reaches the registry only through the one
+        // definition. The 654-line root holds declarations only, so
+        // the check scans the whole split closure's production
+        // chunks (test-gated children excluded by the reader).
+        let chunks = crate::test_support::split_sources::production_chunks(
+            "src/discovery/caller_registry.rs",
+        );
+        let (defs, calls) = registry_staging_sites(&chunks);
+        assert_eq!(defs.len(), 1, "one staging definition: {defs:?}");
+        assert!(
+            calls.is_empty(),
+            "production staging calls outside the definition: {calls:?}"
+        );
         // B4: every staging call in the semantics file sits inside
         // a test-gated module range.
         let semantics = include_str!("../discovery/inventory_coordinator/semantics.rs");

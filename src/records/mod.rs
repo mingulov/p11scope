@@ -1200,11 +1200,11 @@ fxbridge = { path = "../bridge" }
                  \ncalls = []\
                  \norig = d.subprocess.run\
                  \ndef fake(cmd, **kw):\n calls.append(cmd)\n return type('P', (), {{'returncode': 0, 'stdout': '{{\"packages\": [], \"workspace_members\": [], \"resolve\": {{\"nodes\": []}}}}'}})()\
-                 \n d.subprocess.run = fake\
-                 \n try:\n  d.cargo_metadata('/nowhere')\
-                 \n finally:\n  d.subprocess.run = orig\
-                 \n assert len(calls) == 1, len(calls)\
-                 \n assert '--all-features' in calls[0], calls[0]\
+                 \nd.subprocess.run = fake\
+                 \ntry:\n  d.cargo_metadata('/nowhere')\
+                 \nfinally:\n  d.subprocess.run = orig\
+                 \nassert len(calls) == 1, len(calls)\
+                 \nassert '--all-features' in calls[0], calls[0]\
                  \nsys.__stdout__.write('ARGV-OK\\n')\n",
                 proberoot = format!("{root}/src/records"),
             ))

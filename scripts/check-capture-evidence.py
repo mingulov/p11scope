@@ -7071,6 +7071,38 @@ def exit_rescan_self_test(base):
             {"name": "discovery subject", "reason": EXIT_RESCAN_REASON}
         ),
         lambda d: [d["evidence"].pop(key) for key in sorted(EXIT_RESCAN_KEYS)],
+        # Bool/uint confusion holes (True == 1 passes the sibling ==/<=
+        # guards; only the uint type check refuses) plus a coherent
+        # over-limit list (only the bound refuses).
+        lambda d: d["evidence"].update(
+            exit_rescan_processes=True,
+            exit_rescan_list=[d["evidence"]["exit_rescan_list"][0]],
+            exit_rescan_list_dropped=0,
+        ),
+        lambda d: (first(d).update(calls=1),
+                   d["evidence"].update(exit_rescan_calls=True)),
+        lambda d: d["evidence"].update(
+            exit_rescan_processes=EXIT_RESCAN_LIST_LIMIT + 1,
+            exit_rescan_list=[
+                dict(d["evidence"]["exit_rescan_list"][0], pid=100 + index,
+                     calls=1)
+                for index in range(EXIT_RESCAN_LIST_LIMIT)
+            ],
+            exit_rescan_list_dropped=True,
+            exit_rescan_calls=None,
+        ),
+        lambda d: d["evidence"].update(
+            exit_rescan_processes=EXIT_RESCAN_LIST_LIMIT + 1,
+            exit_rescan_list=[
+                dict(d["evidence"]["exit_rescan_list"][0], pid=100 + index,
+                     calls=1)
+                for index in range(EXIT_RESCAN_LIST_LIMIT + 1)
+            ],
+            exit_rescan_list_dropped=0,
+            exit_rescan_calls=EXIT_RESCAN_LIST_LIMIT + 1,
+        ),
+        lambda d: (first(d).update(calls=True),
+                   d["evidence"].update(exit_rescan_calls=1)),
     ):
         bad = exit_rescan_doc(base)
         mutate(bad)
@@ -11124,6 +11156,9 @@ def self_test():
         lambda d: d["capture"]["modules"][0].update(ino=0),
         lambda d: d["capture"]["modules"][0].update(path="/opt/other.so"),
         lambda d: d["evidence"]["discovery"].append(copy.deepcopy(MODULE_FIXTURE)),
+        # Bool/uint confusion hole (True == 1 passes the agreement
+        # check; only the identity call refuses).
+        lambda d: d["capture"]["modules"][0].update(dev=[8, True]),
     ):
         bad = copy.deepcopy(clean)
         mutate(bad)

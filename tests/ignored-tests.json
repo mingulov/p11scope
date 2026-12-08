@@ -79,37 +79,37 @@
       "until": "0.8.0"
     },
     {
-      "file": "src/attach/identity_iter.rs",
+      "file": "src/attach/identity_iter/tests.rs",
       "path": "attach::identity_iter::tests::anchor_maps_validate_real_handles",
       "reason": "privileged: creates real BPF maps for handle validation",
       "cell": "privileged"
     },
     {
-      "file": "src/attach/identity_iter.rs",
+      "file": "src/attach/identity_iter/tests.rs",
       "path": "attach::identity_iter::tests::functional_probe_proves_hardlink_match_and_copy_none",
       "reason": "privileged: functional probe proves hardlink-match vs copy-NONE",
       "cell": "privileged"
     },
     {
-      "file": "src/attach/identity_iter.rs",
+      "file": "src/attach/identity_iter/tests.rs",
       "path": "attach::identity_iter::tests::whole_system_run_covers_all_children",
       "reason": "privileged: small-scale whole-system run shape",
       "cell": "privileged"
     },
     {
-      "file": "src/attach/identity_iter.rs",
+      "file": "src/attach/identity_iter/tests.rs",
       "path": "attach::identity_iter::tests::wronly_anchor_fds_refuse_reads_with_eperm",
       "reason": "privileged: WRONLY anchor fds refuse all syscall reads with EPERM",
       "cell": "privileged"
     },
     {
-      "file": "src/attach/identity_iter.rs",
+      "file": "src/attach/identity_iter/tests.rs",
       "path": "attach::identity_iter::tests::privileged_identity_nonleader_anchor_installs_nothing",
       "reason": "privileged: nonleader anchor run installs nothing live (root strict BPF load; live kernel lane)",
       "cell": "live-kernel"
     },
     {
-      "file": "src/attach/identity_iter.rs",
+      "file": "src/attach/identity_iter/tests.rs",
       "path": "attach::identity_iter::tests::functional_probe_passes_in_nested_pid_namespace",
       "reason": "privileged: functional probe passes in a nested pid namespace",
       "cell": "privileged"

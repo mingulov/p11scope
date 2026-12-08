@@ -2,7 +2,7 @@
 <!-- SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com> -->
 # Caller inventory for `scopekit-hostenv`
 
-Base: `34b649a47` (integrated 0.8 line, STEP 0.5). Line numbers are at that revision.
+Base: `d41a22f9b` (M1.1b batch parent; markers re-recorded at HEAD). Line numbers are at that revision.
 
 ## Method
 
@@ -391,3 +391,4 @@ by area; each bare path is a TEST blanket row for the checker's layer 5.
 | `src/semantic_capture/tests.rs` `src/semantic_capture/tests/custody_chain_tests/joint_audit_fanout.rs` `src/semantic_capture/tests/custody_chain_tests/joint_handoff.rs` `src/semantic_capture/tests/custody_chain_tests/owner_admission.rs` `src/semantic_capture/tests/custody_chain_tests/owner_admission/provider_bindings.rs` `src/semantics_objects/journal/root_proof_tests.rs` `src/semantics_objects/tests/raw_disposition_tests.rs` | semantics test cells touching fd/cap vocabulary | TEST (blanket) |
 | `crates/discover/tests/cli.rs` `crates/ebpf-common/src/inventory_callers/entry/tests.rs` `crates/ebpf-common/src/object_capture/tests.rs` `crates/ebpf-common/src/object_wire/tests.rs` `crates/manifest/tests/elf.rs` | helper-crate test cells touching fd/cap vocabulary | TEST (blanket) |
 | `crates/devtools/regroup/tests/common/mod.rs` `crates/devtools/regroup/tests/roundtrip.rs` | fixture-dir `read_dir` walks (generic directory verb, no fd semantics) | TEST (blanket) |
+| `src/attach/identity_iter/tests.rs` | M1.1b tests-out child: probe-fd fixtures | TEST (blanket) |

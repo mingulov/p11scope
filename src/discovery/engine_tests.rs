@@ -108315,7 +108315,7 @@ const CUSTODY_RECEIVING_CTORS: [(&str, &str, usize, &str); 2] = [
     (
         "SystemScopeChildGuard::new",
         "src/discovery/engine_tests.rs",
-        54897,
+        54889,
         "fn new(child: std::process::Child)",
     ),
     (
@@ -108609,7 +108609,7 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
     const EXEMPT: [(&str, usize, usize, &str, &str, &str); 29] = [
         (
             "src/discovery/engine_tests.rs",
-            13454,
+            13453,
             25,
             "std::process::Command::new(sh)",
             "spawn",
@@ -108617,7 +108617,7 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
         ),
         (
             "src/discovery/engine_tests.rs",
-            46577,
+            46569,
             17,
             "std::process::Command::new(sleep)",
             "parked_sleep_has_a_stable_full_census",
@@ -108625,7 +108625,7 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
         ),
         (
             "src/discovery/engine_tests.rs",
-            115212,
+            115204,
             22,
             "std::process::Command::new(sh)",
             "owned_tree_watch_exec_restarts_the_backoff_streak",
@@ -108649,7 +108649,7 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
         ),
         (
             "src/discovery/engine_tests.rs",
-            20894,
+            20893,
             21,
             "std::process::Command::new(&runner)",
             "spawn_peer",
@@ -108657,7 +108657,7 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
         ),
         (
             "src/discovery/engine_tests.rs",
-            21185,
+            21184,
             17,
             "std::process::Command::new(&runner)",
             "loaded_seed_provider_with_seed_table",
@@ -108665,7 +108665,7 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
         ),
         (
             "src/discovery/engine_tests.rs",
-            31389,
+            31388,
             17,
             "std::process::Command::new(&runner)",
             "exit_loader_subject",
@@ -108673,7 +108673,7 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
         ),
         (
             "src/discovery/engine_tests.rs",
-            27174,
+            27173,
             21,
             "std::process::Command::new(self.dir.path().join(\"tabled-runner\"))",
             "spawn_peer_library",
@@ -108681,7 +108681,7 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
         ),
         (
             "src/discovery/engine_tests.rs",
-            27246,
+            27245,
             17,
             "std::process::Command::new(&runner)",
             "loaded_tabled_provider",
@@ -108689,7 +108689,7 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
         ),
         (
             "src/discovery/engine_tests.rs",
-            11332,
+            11331,
             28,
             "std::process::Command::new(&fixtures.mapper)",
             "run_capture",
@@ -108697,7 +108697,7 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
         ),
         (
             "src/discovery/engine_tests.rs",
-            11339,
+            11338,
             27,
             "std::process::Command::new(&fixtures.plain)",
             "run_capture",
@@ -108705,7 +108705,7 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
         ),
         (
             "src/discovery/engine_tests.rs",
-            11345,
+            11344,
             30,
             "std::process::Command::new(&fixtures.threaded)",
             "run_capture",
@@ -108737,7 +108737,7 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
         ),
         (
             "src/discovery/engine_tests.rs",
-            10539,
+            10538,
             21,
             "std::process::Command::new(sleep)",
             "exit_mapping_spawn_guards_reap_dropped_children",
@@ -108745,7 +108745,7 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
         ),
         (
             "src/discovery/engine_tests.rs",
-            10601,
+            10600,
             21,
             "std::process::Command::new(sleep)",
             "exit_mapping_children_guard_reaps_remainder_after_mid_reap_panic",
@@ -108753,7 +108753,7 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
         ),
         (
             "src/discovery/engine_tests.rs",
-            16080,
+            16079,
             17,
             "std::process::Command::new(sleep)",
             "initial_scan_zombie_member_is_silent_like_a_reaped_exit",
@@ -108761,7 +108761,7 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
         ),
         (
             "src/discovery/engine_tests.rs",
-            16178,
+            16177,
             17,
             "std::process::Command::new(sleep)",
             "max_scan_pids_bounds_initial_scan_and_refresh",
@@ -108769,7 +108769,7 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
         ),
         (
             "src/discovery/engine_tests.rs",
-            16423,
+            16422,
             17,
             "std::process::Command::new(sleep)",
             "zero_cap_refresh_short_circuits_the_sweep_to_empty",
@@ -108777,7 +108777,7 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
         ),
         (
             "src/discovery/engine_tests.rs",
-            16524,
+            16523,
             17,
             "std::process::Command::new(sleep)",
             "ordinary_over_cap_refresh_performs_no_maps_sweep",
@@ -108785,7 +108785,7 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
         ),
         (
             "src/discovery/engine_tests.rs",
-            17206,
+            17205,
             17,
             "std::process::Command::new(sleep)",
             "reconcile_pass_rereads_maps_rarity_selects_and_advances_cursor",
@@ -108793,7 +108793,7 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
         ),
         (
             "src/discovery/engine_tests.rs",
-            17596,
+            17595,
             17,
             "std::process::Command::new(sleep)",
             "reconcile_waiter_outside_slice_settles_within_one_sweep",
@@ -108801,7 +108801,7 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
         ),
         (
             "src/discovery/engine_tests.rs",
-            17708,
+            17707,
             17,
             "std::process::Command::new(sleep)",
             "reconcile_quantum_zero_defers_the_whole_slice",
@@ -108809,7 +108809,7 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
         ),
         (
             "src/discovery/engine_tests.rs",
-            17841,
+            17840,
             17,
             "std::process::Command::new(sleep)",
             "refresh_newcomer_zombie_is_silent_like_a_reaped_exit",
@@ -108817,7 +108817,7 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
         ),
         (
             "src/discovery/engine_tests.rs",
-            17935,
+            17934,
             17,
             "std::process::Command::new(sleep)",
             "refresh_requests_survive_allocation_exhaustion",
@@ -108825,7 +108825,7 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
         ),
         (
             "src/discovery/engine_tests.rs",
-            69667,
+            69659,
             9,
             "std::process::Command::new(sleep)",
             "peer_census_alignment_respawns_a_mismatched_peer",
@@ -108833,7 +108833,7 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
         ),
         (
             "src/discovery/engine_tests.rs",
-            33514,
+            33506,
             17,
             "std::process::Command::new(sleep)",
             "newcomer_dead_and_live_arrive_together_dead_silent_live_admitted",
@@ -108848,7 +108848,7 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
     const TRANSFER: [(&str, usize, usize, &str, &str, &str); 7] = [
         (
             "src/discovery/engine_tests.rs",
-            23935,
+            23934,
             19,
             "forget:self",
             "into_inner",
@@ -108856,7 +108856,7 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
         ),
         (
             "src/discovery/engine_tests.rs",
-            35733,
+            35725,
             19,
             "forget:child",
             "fd_inheritor_dies_with_spawning_thread",
@@ -108864,7 +108864,7 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
         ),
         (
             "src/discovery/engine_tests.rs",
-            40558,
+            40550,
             27,
             "replace:&mut engine.pinned",
             "an_ended_pid_retirement_keeping_a_grouped_slot_deactivates_it",
@@ -108872,7 +108872,7 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
         ),
         (
             "src/discovery/engine_tests.rs",
-            40663,
+            40655,
             27,
             "replace:&mut engine.pinned",
             "an_ended_pid_retirement_closes_over_the_disturbed_group_only",
@@ -108880,7 +108880,7 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
         ),
         (
             "src/discovery/engine_tests.rs",
-            40752,
+            40744,
             27,
             "replace:&mut engine.pinned",
             "an_ended_pid_retirement_retiring_nothing_keeps_every_grouped_slot",
@@ -108888,7 +108888,7 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
         ),
         (
             "src/discovery/engine_tests.rs",
-            47680,
+            47672,
             19,
             "swap:&mut survivor",
             "a_foreign_exit_during_arming_requests_the_newcomer_it_left_unarmed",
@@ -108896,7 +108896,7 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
         ),
         (
             "src/discovery/engine_tests.rs",
-            58237,
+            58229,
             23,
             "manuallydrop:first",
             "review_metadata_unmap_releases_omitted_provider_pins_after_memory_rescan",
@@ -108988,35 +108988,35 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
     assert_eq!(
         received,
         [
-            ("src/discovery/engine_tests.rs".to_string(), 24078),
-            ("src/discovery/engine_tests.rs".to_string(), 35145),
-            ("src/discovery/engine_tests.rs".to_string(), 35163),
-            ("src/discovery/engine_tests.rs".to_string(), 82598),
-            ("src/discovery/engine_tests.rs".to_string(), 83071),
-            ("src/discovery/engine_tests.rs".to_string(), 83162),
-            ("src/discovery/engine_tests.rs".to_string(), 83342),
-            ("src/discovery/engine_tests.rs".to_string(), 83665),
-            ("src/discovery/engine_tests.rs".to_string(), 83699),
-            ("src/discovery/engine_tests.rs".to_string(), 84054),
-            ("src/discovery/engine_tests.rs".to_string(), 84366),
-            ("src/discovery/engine_tests.rs".to_string(), 84452),
-            ("src/discovery/engine_tests.rs".to_string(), 84526),
-            ("src/discovery/engine_tests.rs".to_string(), 84560),
-            ("src/discovery/engine_tests.rs".to_string(), 84691),
-            ("src/discovery/engine_tests.rs".to_string(), 85385),
-            ("src/discovery/engine_tests.rs".to_string(), 85739),
-            ("src/discovery/engine_tests.rs".to_string(), 86332),
-            ("src/discovery/engine_tests.rs".to_string(), 86588),
-            ("src/discovery/engine_tests.rs".to_string(), 87140),
-            ("src/discovery/engine_tests.rs".to_string(), 87831),
-            ("src/discovery/engine_tests.rs".to_string(), 88985),
+            ("src/discovery/engine_tests.rs".to_string(), 24077),
+            ("src/discovery/engine_tests.rs".to_string(), 35137),
+            ("src/discovery/engine_tests.rs".to_string(), 35155),
+            ("src/discovery/engine_tests.rs".to_string(), 82590),
+            ("src/discovery/engine_tests.rs".to_string(), 83063),
+            ("src/discovery/engine_tests.rs".to_string(), 83154),
+            ("src/discovery/engine_tests.rs".to_string(), 83334),
+            ("src/discovery/engine_tests.rs".to_string(), 83657),
+            ("src/discovery/engine_tests.rs".to_string(), 83691),
+            ("src/discovery/engine_tests.rs".to_string(), 84046),
+            ("src/discovery/engine_tests.rs".to_string(), 84358),
+            ("src/discovery/engine_tests.rs".to_string(), 84444),
+            ("src/discovery/engine_tests.rs".to_string(), 84518),
+            ("src/discovery/engine_tests.rs".to_string(), 84552),
+            ("src/discovery/engine_tests.rs".to_string(), 84683),
+            ("src/discovery/engine_tests.rs".to_string(), 85377),
+            ("src/discovery/engine_tests.rs".to_string(), 85731),
+            ("src/discovery/engine_tests.rs".to_string(), 86324),
+            ("src/discovery/engine_tests.rs".to_string(), 86580),
+            ("src/discovery/engine_tests.rs".to_string(), 87132),
+            ("src/discovery/engine_tests.rs".to_string(), 87823),
+            ("src/discovery/engine_tests.rs".to_string(), 88977),
         ],
         "unexpected received-transfer set: {received:?}"
     );
     // Exactly one release definition exists, at its pinned site.
     assert_eq!(
         transfer_defs,
-        [("src/discovery/engine_tests.rs".to_string(), 23930)],
+        [("src/discovery/engine_tests.rs".to_string(), 23929)],
         "unexpected release-definition set: {transfer_defs:?}"
     );
     // Each allowlisted constructor is defined where its entry says.
@@ -109040,10 +109040,10 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
     assert_eq!(
         splits,
         [
-            ("src/discovery/engine_tests.rs".to_string(), 23549),
-            ("src/discovery/engine_tests.rs".to_string(), 23560),
-            ("src/discovery/engine_tests.rs".to_string(), 23910),
-            ("src/discovery/engine_tests.rs".to_string(), 61540),
+            ("src/discovery/engine_tests.rs".to_string(), 23548),
+            ("src/discovery/engine_tests.rs".to_string(), 23559),
+            ("src/discovery/engine_tests.rs".to_string(), 23909),
+            ("src/discovery/engine_tests.rs".to_string(), 61532),
             ("src/discovery/trace_system_seed_tests.rs".to_string(), 104),
             ("src/discovery/trace_system_seed_tests.rs".to_string(), 378),
             ("src/discovery/trace_system_seed_tests.rs".to_string(), 878),
@@ -109066,14 +109066,14 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
     const SPLIT_GUARDS: [(&str, usize, &str, usize, &[&str]); 5] = [
         (
             "src/discovery/engine_tests.rs",
-            23560,
+            23559,
             "child: Some(child),",
             12,
             &[],
         ),
         (
             "src/discovery/engine_tests.rs",
-            23910,
+            23909,
             "child: Some(child),",
             6,
             &[],

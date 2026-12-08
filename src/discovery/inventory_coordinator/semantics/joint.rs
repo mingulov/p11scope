@@ -1997,6 +1997,38 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             installed += 1;
         }
         drop(registrations);
+        // r17: sweep TTL-expired taints every Births pass (f3's shape:
+        // permanent taint + voidless run = eternal final refusals with
+        // oracle-invisible coalesced repeats). Each expiry is a fresh
+        // typed row (pass-ordinal reason, never coalesced): the fix
+        // firing, visible.
+        for expired in self.joint_capture.adapter_mut().sweep_expired_taints() {
+            let caller = self
+                .semantic_bindings
+                .find_by_image(
+                    batch.domain,
+                    p11scope_ebpf_common::ImageIdentity {
+                        task_cookie: expired.image.0,
+                        exec_id: expired.image.1,
+                    },
+                )
+                .map(|binding| binding.caller());
+            self.registry.record_gap(RegistryGap {
+                caller,
+                module: None,
+                pid: None,
+                subject: crate::inventory_present::JOINT_TAINT_EXPIRED_SUBJECT.into(),
+                reason: format!(
+                    "{} cause={} pruned={} pass={}",
+                    crate::inventory_present::JOINT_TAINT_EXPIRED_REASON,
+                    expired.cause.map_or("unknown", |cause| cause.label()),
+                    expired.pruned_claims,
+                    expired.pass,
+                ),
+                budget: None,
+                units: None,
+            });
+        }
         let mut reoffers = Vec::new();
         for link in &association {
             if let Some((caller, refusal)) = link.refusal {

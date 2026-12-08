@@ -2570,6 +2570,18 @@ pub(crate) const JOINT_REENTRY_SUBJECT: &str = "Joint key operations recovered a
 /// that reseeds onto a fresh birth after a void.
 pub(crate) const JOINT_REENTRY_COMPLETED_REASON: &str = "joint_reentry_completed";
 
+/// The subject one Joint taint-quarantine expiry discloses under:
+/// the taint lifted after its bounded pass quarantine, its tainted
+/// era's unconsumed claims pruned (named count), and fresh proof
+/// binds again (resume).
+pub(crate) const JOINT_TAINT_EXPIRED_SUBJECT: &str = "Joint taint quarantine expired; retained S1";
+
+/// The reason prefix one Joint taint-quarantine expiry discloses
+/// (the full reason appends `cause={label} pruned={n} pass={p}`;
+/// the pass keeps every expiry a fresh row, never coalesced).
+/// Contains `Tainted` so the loss vocabulary recognizes it.
+pub(crate) const JOINT_TAINT_EXPIRED_REASON: &str = "joint_taint_expired_Tainted";
+
 /// The reason only the presentation-synthesized bootstrap row carries
 /// ([`silent_bootstrap_gap`]): no retained registry recording uses it.
 /// Shared with [`is_synthetic_bootstrap_gap`] so the producer and the

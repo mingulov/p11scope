@@ -1101,6 +1101,27 @@ impl FallbackFenceDecision {
 /// successors: zero for none, else [`RESEED_COOLDOWN_PASSES`] doubled
 /// per further one, never beyond its square (finite: a backoff always
 /// ends, so the binding stays recoverable).
+/// Passes a taint blocks its image before expiring (r17): a taint is
+/// evidence of confusion, but eternal memory of a transient storm
+/// (or a resolved ambiguity) wedges the image with
+/// oracle-invisible coalesced repeats. One H0 horizon of
+/// quarantine, then expiry drops the taint, prunes the tainted
+/// era's unconsumed claims (named count), and fresh identities
+/// attest again. Fresh contradictions restamp (continuous
+/// corruption never expires into attribution).
+pub(crate) const TAINT_TTL_PASSES: u64 = 16;
+
+/// One taint whose pass quarantine expired: the image, its last
+/// cause (for the typed expiry row), and how many tainted-era
+/// claims the expiry pruned.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct ExpiredImageTaint {
+    pub(crate) image: (u64, u64),
+    pub(crate) cause: Option<TaintCause>,
+    pub(crate) pruned_claims: usize,
+    pub(crate) pass: u64,
+}
+
 fn fallback_backoff_passes(chain: u32) -> u32 {
     use crate::semantics_key_use::RESEED_COOLDOWN_PASSES as UNIT;
     if chain == 0 {
@@ -3113,6 +3134,14 @@ pub(crate) struct JournalAdapter {
     /// sighting bound; past it the taint lands but never lifts (fail
     /// closed).
     shed_only_taints: BTreeSet<(u64, u64)>,
+    /// Pass (`fallback_pass`) of each retained tainted image's last
+    /// taint: the TTL quarantine clock. Restamped on every taint
+    /// (even an already-tainted image's: fresh contradictions
+    /// refresh the quarantine). Entries leave with their taint.
+    taint_passes: BTreeMap<(u64, u64), u64>,
+    /// Last taint cause per retained tainted image, for the typed
+    /// expiry row. Entries leave with their taint.
+    taint_causes: BTreeMap<(u64, u64), TaintCause>,
     /// Terminals expected-absent because the journal deliberately
     /// released their BEGIN (JK-19b): (image, native key) pairs whose
     /// BEGIN was refused-due-to-taint, dropped by a taint, disposed
@@ -3309,6 +3338,8 @@ impl JournalAdapter {
             taint_overflow_pending: BTreeMap::new(),
             taint_overflow_after: None,
             shed_only_taints: BTreeSet::new(),
+            taint_passes: BTreeMap::new(),
+            taint_causes: BTreeMap::new(),
             derived_absent: BTreeMap::new(),
             lifted_images: BTreeSet::new(),
             contradictions: JournalContradictionDiagnosis::default(),
@@ -5630,7 +5661,7 @@ impl JournalAdapter {
             // not gain eligibility. Past the provenance cap the taint
             // lands but never lifts (fail closed).
             if self.is_tainted(image) {
-                self.note_image_taint_at(image, evidence);
+                self.note_image_taint_at(image, evidence, Some(cause));
                 return false;
             }
             if self.shed_only_taints.len() < self.limits.image_sightings {
@@ -5641,11 +5672,11 @@ impl JournalAdapter {
             // re-taint of a shed-tainted image still inside its grace.
             self.shed_only_taints.remove(&image);
             if self.is_tainted(image) {
-                self.note_image_taint_at(image, evidence);
+                self.note_image_taint_at(image, evidence, Some(cause));
                 return false;
             }
         }
-        self.note_image_taint_at(image, evidence);
+        self.note_image_taint_at(image, evidence, Some(cause));
         true
     }
 
@@ -5839,7 +5870,7 @@ impl JournalAdapter {
     /// subjects are unknown effects: the taint never lifts.
     fn promote_image_taint(&mut self, image: (u64, u64)) {
         self.shed_only_taints.remove(&image);
-        self.note_image_taint_at(image, None);
+        self.note_image_taint_at(image, None, None);
     }
 
     /// Record only the irreversible image evidence. A raw batch marks
@@ -5849,7 +5880,12 @@ impl JournalAdapter {
     /// and enqueues the image's key marks for the bounded drain: no
     /// per-key scan runs here. Re-taints combine: permanent sticks,
     /// wiped ordinals take the maximum.
-    fn note_image_taint_at(&mut self, image: (u64, u64), evidence: Option<u64>) {
+    fn note_image_taint_at(
+        &mut self,
+        image: (u64, u64),
+        evidence: Option<u64>,
+        cause: Option<TaintCause>,
+    ) {
         if !self.tainted_images.contains(&image)
             && self.tainted_images.len() >= self.limits.image_sightings
         {
@@ -5864,6 +5900,15 @@ impl JournalAdapter {
                 self.taint_overflow_pending.entry(image).or_insert(0);
             }
             return;
+        }
+        // TTL choke (r17): every retained taint stamps its pass (and
+        // cause when named), so the quarantine expiry covers all mint
+        // paths uniformly, restamping on every re-taint. Overflowed
+        // (unretained) images skip: no entry exists to expire (fail
+        // closed, documented residual).
+        self.taint_passes.insert(image, self.fallback_pass);
+        if let Some(cause) = cause {
+            self.taint_causes.insert(image, cause);
         }
         if self.tainted_images.edit().insert(image) {
             self.claims_prune_dirty = true;
@@ -5888,9 +5933,23 @@ impl JournalAdapter {
     /// at/above the fence proves independent history. Untracked
     /// overflow images always block, as does every taint when no void
     /// ever fenced anything.
+    /// Whether one retained taint's pass quarantine expired (r17):
+    /// missing stamp fails closed (blocks).
+    fn taint_expired(&self, image: (u64, u64)) -> bool {
+        self.taint_passes
+            .get(&image)
+            .is_some_and(|at| self.fallback_pass.saturating_sub(*at) >= TAINT_TTL_PASSES)
+    }
+
     fn image_taint_blocks(&self, image: (u64, u64), fence: u64) -> bool {
         if !self.tainted_images.contains(&image) {
             return *self.taint_overflow && !self.sightings.contains_key(&image);
+        }
+        // Expiry unblocks voidlessly: the quarantine served, so fresh
+        // proof binds again (the sweep prunes the tainted era's
+        // claims beside this read).
+        if self.taint_expired(image) {
+            return false;
         }
         if fence == 0 {
             return true;
@@ -5942,6 +6001,48 @@ impl JournalAdapter {
     /// Whether taint-overflow key marks are still owed.
     pub(crate) fn has_taint_overflow_pending(&self) -> bool {
         !self.taint_overflow_pending.is_empty()
+    }
+
+    /// Drop every retained taint whose pass quarantine expired (r17),
+    /// pruning its tainted era's unconsumed claims (they confused the
+    /// window; their calls stay S1-counted, never double-converted)
+    /// and returning one typed record per expiry for the gap row.
+    /// Runs after conversions each Births pass (claims pruned here
+    /// are post-conversion leftovers, never mid-flight): the next
+    /// pass files fresh singletons. Idempotent per pass.
+    pub(crate) fn sweep_expired_taints(&mut self) -> Vec<ExpiredImageTaint> {
+        let expired: Vec<(u64, u64)> = self
+            .tainted_images
+            .iter()
+            .copied()
+            .filter(|image| self.taint_expired(*image))
+            .collect();
+        let mut out = Vec::with_capacity(expired.len());
+        for image in expired {
+            let cause = self.taint_causes.remove(&image);
+            self.tainted_images.edit().remove(&image);
+            self.taint_evidence.edit().remove(&image);
+            self.taint_passes.remove(&image);
+            self.shed_only_taints.remove(&image);
+            self.purge_state_changing_absences(image);
+            self.reentry_taint_lifts = self.reentry_taint_lifts.saturating_add(1);
+            let mut pruned = 0usize;
+            self.claims.edit().retain(|identity, claimants| {
+                if identity.image != image {
+                    return true;
+                }
+                pruned += claimants.values().map(VecDeque::len).sum::<usize>();
+                false
+            });
+            self.claim_counts = self.claim_counts.saturating_sub(pruned);
+            out.push(ExpiredImageTaint {
+                image,
+                cause,
+                pruned_claims: pruned,
+                pass: self.fallback_pass,
+            });
+        }
+        out
     }
 
     /// Mark one slice of owed taint-overflow keys past the adapter
@@ -6052,7 +6153,7 @@ impl JournalAdapter {
     ) -> SealFailure {
         for &(image, key, function) in open {
             self.note_derived_absence(image, key, function);
-            self.note_image_taint_at(image, Some(evidence));
+            self.note_image_taint_at(image, Some(evidence), None);
         }
         let ticket = self.issue_rejection(RecoveryMode::LocalRaw, true, None);
         let mut failure = SealFailure {
@@ -10262,6 +10363,32 @@ impl JournalAdapter {
         // Keyed by the entry-invariant identity: two admissions for one
         // physical invocation (same thread, same entry time) are an
         // ambiguity even when their returned words differ.
+        //
+        // r17: a dead key's claim is garbage (its seals refuse
+        // anyway, so it can never convert): a filing that collides
+        // with one transfers it instead of tainting. This is the
+        // eager scoped form of prune_dead_claims (which runs only
+        // under claim-store pressure, far too late for a re-mint).
+        // Same-key double-filing still taints (genuine double-ingest,
+        // pinned by the identical-begins cells): only dead olds move.
+        let dead_olds: Vec<JournalDomainKey> = self
+            .claims
+            .get(&identity)
+            .map(|claimants| {
+                claimants
+                    .keys()
+                    .filter(|old| *old != &key && !self.key_is_live(**old))
+                    .copied()
+                    .collect()
+            })
+            .unwrap_or_default();
+        for old in &dead_olds {
+            if let Some(claimants) = self.claims.edit().get_mut(&identity)
+                && let Some(removed) = claimants.remove(old)
+            {
+                self.claim_counts = self.claim_counts.saturating_sub(removed.len());
+            }
+        }
         self.claims
             .edit()
             .entry(identity)
@@ -30022,7 +30149,7 @@ pub(crate) mod tests {
         harness
             .owner
             .adapter_mut()
-            .note_image_taint_at(image, Some(3));
+            .note_image_taint_at(image, Some(3), None);
         assert_eq!(
             harness.owner.adapter().taint_evidence_for_test(image),
             Some(Some(3))
@@ -33200,6 +33327,270 @@ pub(crate) mod tests {
             scene.adapter.joint_reentry_counts().quarantine_ends,
             0,
             "no quarantine ended"
+        );
+    }
+
+    /// r17 f3/s2/s3: a re-mint re-admits the same physical call (same
+    /// identity, new admission) while the old key's claim is
+    /// unconsumed; filing the second claim taints ClaimAmbiguity
+    /// (permanent, void-resistant) and every later birth refuses
+    /// ImageTainted final with oracle-invisible coalesced repeats:
+    /// eternal silence. A dead key's claim is garbage (its seals
+    /// refuse anyway): filing transfers it instead of tainting.
+    #[test]
+    fn object_journal_remint_transfers_dead_key_claim_without_taint() {
+        use p11scope_ebpf_common::object_wire::OBJECT_ACTION_CREATE;
+
+        let mut scene = Scene::new(image_default());
+        let proof_a = scene.attest();
+        let key_a = proof_a.key;
+        let create = function_id("C_CreateObject");
+        let call = begin_bytes(1, 1, create, 0);
+        scene.ingest(&call);
+        scene.ingest(&end_bytes(&call, OBJECT_ACTION_CREATE, 0, ENTRY_NS + 50));
+        let staged_event = scene
+            .adapter
+            .open
+            .values()
+            .find(|entry| entry.function == create)
+            .expect("staged creation")
+            .end
+            .expect("staged END")
+            .end
+            .payload_base()
+            .event;
+        let a1 = scene
+            .fixture
+            .admit_original_event("C_CreateObject", staged_event);
+        let p1 = scene.adapter.attest_key(&a1).expect("first attests");
+        assert_eq!(p1.key, key_a);
+        // The old key dies with its claim unconsumed (fence disposed
+        // empty / S1-parked, never converted, never pruned: no pressure).
+        scene
+            .adapter
+            .keys
+            .edit()
+            .get_mut(&key_a)
+            .expect("old key")
+            .refused = true;
+        assert!(!scene.adapter.key_is_live(key_a));
+        // A live successor exists (posed state the QE path mints; the
+        // transfer rule reads key state, not history).
+        let key_b = JournalDomainKey {
+            incarnation: key_a.incarnation + 1,
+            ..key_a
+        };
+        scene
+            .adapter
+            .keys
+            .edit()
+            .insert(key_b, JournalDomainState::default());
+        scene
+            .adapter
+            .image_keys
+            .edit()
+            .entry((key_b.cookie, key_b.exec))
+            .or_default()
+            .push(key_b);
+        let base = JournalDomainKey {
+            incarnation: 0,
+            ..key_b
+        };
+        let latest = scene.adapter.binding_latest.entry(base).or_insert(key_b);
+        if key_b.incarnation >= latest.incarnation {
+            *latest = key_b;
+        }
+        assert!(scene.adapter.key_is_live(key_b));
+        // The re-mint re-admits the same physical call: same identity,
+        // new admission. The dead key's claim transfers; nothing taints.
+        let a2 = scene
+            .fixture
+            .admit_original_event("C_CreateObject", staged_event);
+        assert_ne!(a1.h0_ordinal(), a2.h0_ordinal(), "a re-mint re-admits");
+        let p2 = scene.adapter.attest_key(&a2).expect("re-mint attests");
+        assert_eq!(p2.key, key_b, "the re-mint binds the live successor");
+        assert!(
+            !scene.adapter.is_tainted((key_b.cookie, key_b.exec)),
+            "transfer, not taint"
+        );
+        // Fresh identities still attest afterwards: the lane resumes
+        // instead of wedging on ImageTainted.
+        let fresh = begin_bytes(2, 1, create, 0);
+        scene.ingest(&fresh);
+        scene.ingest(&end_bytes(&fresh, OBJECT_ACTION_CREATE, 0, ENTRY_NS + 60));
+        let staged_fresh = scene
+            .adapter
+            .open
+            .values()
+            .filter(|entry| entry.function == create)
+            .max_by_key(|entry| entry.begin_ordinal)
+            .expect("staged fresh creation")
+            .end
+            .expect("staged END")
+            .end
+            .payload_base()
+            .event;
+        let a3 = scene
+            .fixture
+            .admit_original_event("C_CreateObject", staged_fresh);
+        scene
+            .adapter
+            .attest_key(&a3)
+            .expect("fresh identities resume");
+    }
+
+    /// Twin: same-key double-ingest genuinely taints (two
+    /// admissions, one identity, one live key: no ordering selects,
+    /// pinned by the identical-begins cells). Only dead-old
+    /// collisions transfer; same-key re-filings keep tainting, and
+    /// the TTL quarantine (not the filing rule) bounds them.
+    #[test]
+    fn object_journal_same_key_double_ingest_still_taints() {
+        use p11scope_ebpf_common::object_wire::OBJECT_ACTION_CREATE;
+
+        let mut scene = Scene::new(image_default());
+        let proof_a = scene.attest();
+        let key_a = proof_a.key;
+        let create = function_id("C_CreateObject");
+        let call = begin_bytes(1, 1, create, 0);
+        scene.ingest(&call);
+        scene.ingest(&end_bytes(&call, OBJECT_ACTION_CREATE, 0, ENTRY_NS + 50));
+        let staged_event = scene
+            .adapter
+            .open
+            .values()
+            .find(|entry| entry.function == create)
+            .expect("staged creation")
+            .end
+            .expect("staged END")
+            .end
+            .payload_base()
+            .event;
+        let a1 = scene
+            .fixture
+            .admit_original_event("C_CreateObject", staged_event);
+        scene.adapter.attest_key(&a1).expect("first attests");
+        assert!(scene.adapter.key_is_live(key_a), "only key stays live");
+        let a2 = scene
+            .fixture
+            .admit_original_event("C_CreateObject", staged_event);
+        assert_ne!(a1.h0_ordinal(), a2.h0_ordinal(), "a re-mint re-admits");
+        let p2 = scene.adapter.attest_key(&a2).expect("re-mint attests");
+        assert_eq!(p2.key, key_a, "no successor: same key rebinds");
+        assert!(
+            scene.adapter.is_tainted((key_a.cookie, key_a.exec)),
+            "genuine same-key double-ingest still taints"
+        );
+    }
+
+    /// r17 f3/s2/s3 + jw3: a taint (claim-ambiguity or physical
+    /// storm) blocks its image eternally (permanent, void-resistant;
+    /// voidless runs never lift): every pass refuses final with
+    /// oracle-invisible coalesced repeats. Taints expire after a
+    /// bounded pass quarantine: expiry drops the taint, prunes the
+    /// tainted era's unconsumed claims (named count), and fresh
+    /// identities attest again (resume).
+    #[test]
+    fn object_journal_taint_expires_after_pass_quarantine() {
+        use p11scope_ebpf_common::object_wire::OBJECT_ACTION_CREATE;
+
+        let mut scene = Scene::new(image_default());
+        let proof = scene.attest();
+        let key = proof.key;
+        let create = function_id("C_CreateObject");
+        let call = begin_bytes(1, 1, create, 0);
+        scene.ingest(&call);
+        scene.ingest(&end_bytes(&call, OBJECT_ACTION_CREATE, 0, ENTRY_NS + 50));
+        let staged_event = scene
+            .adapter
+            .open
+            .values()
+            .find(|entry| entry.function == create)
+            .expect("staged creation")
+            .end
+            .expect("staged END")
+            .end
+            .payload_base()
+            .event;
+        let a1 = scene
+            .fixture
+            .admit_original_event("C_CreateObject", staged_event);
+        scene.adapter.attest_key(&a1).expect("first attests");
+        scene
+            .adapter
+            .taint_image((COOKIE, EXEC), TaintCause::ClaimAmbiguity);
+        assert!(
+            scene.adapter.image_taint_blocks((COOKIE, EXEC), 0),
+            "tainted images block"
+        );
+        for _ in 0..TAINT_TTL_PASSES {
+            scene.adapter.tick_fallback_backoff();
+        }
+        let expired = scene.adapter.sweep_expired_taints();
+        assert_eq!(expired.len(), 1, "one taint expires");
+        assert_eq!(expired[0].pruned_claims, 1, "tainted-era claim pruned");
+        assert_eq!(expired[0].cause, Some(TaintCause::ClaimAmbiguity));
+        assert!(
+            !scene
+                .adapter
+                .image_taint_blocks((COOKIE, EXEC), *scene.adapter.voided_through),
+            "expiry unblocks without any void"
+        );
+        assert!(scene.adapter.key_is_live(key), "the key resumes live");
+        let fresh = begin_bytes(2, 1, create, 0);
+        scene.ingest(&fresh);
+        scene.ingest(&end_bytes(&fresh, OBJECT_ACTION_CREATE, 0, ENTRY_NS + 60));
+        let staged_fresh = scene
+            .adapter
+            .open
+            .values()
+            .filter(|entry| entry.function == create)
+            .max_by_key(|entry| entry.begin_ordinal)
+            .expect("staged fresh creation")
+            .end
+            .expect("staged END")
+            .end
+            .payload_base()
+            .event;
+        let a2 = scene
+            .fixture
+            .admit_original_event("C_CreateObject", staged_fresh);
+        scene
+            .adapter
+            .attest_key(&a2)
+            .expect("fresh identities resume");
+    }
+
+    /// Twin: a fresh contradiction during quarantine refreshes it
+    /// (re-taint restamps): continuous corruption never expires into
+    /// attribution. 15 passes + re-taint + 15 passes still blocks;
+    /// one more pass expires.
+    #[test]
+    fn object_journal_taint_retaint_refreshes_quarantine() {
+        let mut scene = Scene::new(image_default());
+        scene.attest();
+        scene
+            .adapter
+            .taint_image((COOKIE, EXEC), TaintCause::ClaimAmbiguity);
+        for _ in 0..TAINT_TTL_PASSES - 1 {
+            scene.adapter.tick_fallback_backoff();
+        }
+        scene
+            .adapter
+            .taint_image((COOKIE, EXEC), TaintCause::ClaimAmbiguity);
+        for _ in 0..TAINT_TTL_PASSES - 1 {
+            scene.adapter.tick_fallback_backoff();
+        }
+        assert!(
+            scene.adapter.image_taint_blocks((COOKIE, EXEC), 0),
+            "refreshed quarantine still blocks"
+        );
+        assert!(scene.adapter.sweep_expired_taints().is_empty());
+        scene.adapter.tick_fallback_backoff();
+        assert_eq!(scene.adapter.sweep_expired_taints().len(), 1);
+        assert!(
+            !scene.adapter.image_taint_blocks((COOKIE, EXEC), 0),
+            "quarantine expires after refresh + TTL"
         );
     }
 
@@ -41104,7 +41495,9 @@ pub(crate) mod tests {
         let frontier = scene.adapter.consumed_through;
         // A fenced quarantine (the pre-grant shape) already covers the
         // image: the unowned subject must still make it permanent.
-        scene.adapter.note_image_taint_at(image, Some(frontier));
+        scene
+            .adapter
+            .note_image_taint_at(image, Some(frontier), None);
         assert_eq!(
             scene.adapter.taint_evidence_for_test(image),
             Some(Some(frontier))

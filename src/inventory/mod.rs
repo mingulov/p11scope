@@ -26592,6 +26592,33 @@ mod tests {
         out
     }
 
+    /// Restored B3 tail clauses (the a523a943a conversion kept the
+    /// staging checks but dropped these): the registry root keeps its
+    /// test-module declaration, and no top-level item follows it. The
+    /// production-chunks check cannot see past the marker, so B3 scans
+    /// the raw root chunk through this helper. Gated or not, a col0
+    /// `fn`/`mod` after the declaration reports, exactly as before.
+    fn registry_tail_violations(lines: &[&str]) -> Vec<String> {
+        let mut out = Vec::new();
+        let open = lines.iter().position(|line| {
+            line.trim() == "pub(crate) mod tests {" || line.trim() == "pub(crate) mod tests;"
+        });
+        let Some(decl) = open else {
+            out.push("the registry test module declaration is missing".to_string());
+            return out;
+        };
+        for line in lines.iter().skip(decl + 1) {
+            if crate::test_support::fn_prefix::fn_def_name_col0(line).is_some()
+                || crate::test_support::fn_prefix::mod_def_name_col0(line).is_some()
+            {
+                out.push(format!(
+                    "no top-level item follows the registry test module: {line}"
+                ));
+            }
+        }
+        out
+    }
+
     /// Killing fixture for B3: a staging call planted in a split
     /// child must be found. The old root-only read never scanned
     /// children, so it passed whatever they contained.
@@ -26783,6 +26810,21 @@ mod tests {
             calls.is_empty(),
             "production staging calls outside the definition: {calls:?}"
         );
+        // B3-tail: the restored clauses. The chunks above truncate at
+        // the test-module marker, so the declaration check and the
+        // nothing-follows check scan the raw root chunk instead.
+        let registry_root = crate::test_support::split_sources::read_chunks(
+            "src/discovery/caller_registry.rs",
+        )
+        .into_iter()
+        .find(|chunk| chunk.file == "src/discovery/caller_registry.rs")
+        .expect("registry root chunk")
+        .text;
+        let registry_lines: Vec<&str> = registry_root.lines().collect();
+        let registry_tail = registry_tail_violations(&registry_lines);
+        if let Some(first) = registry_tail.first() {
+            panic!("{first}");
+        }
         // B4: every staging call in the semantics file sits inside
         // a test-gated module range.
         let semantics = crate::test_support::split_sources::read("src/discovery/inventory_coordinator/semantics.rs");
@@ -26827,6 +26869,56 @@ mod tests {
             .expect("the planted opener");
         let violations = tail_violations(&lines, opener, "the test module");
         assert_eq!(violations.len(), 2, "both planted tails report");
+    }
+
+    /// Killing fixture for the restored B3 tail clauses: a production
+    /// `fn` past the tests declaration reports (the truncated reader
+    /// passed it before the restore).
+    #[test]
+    fn registry_tail_rejects_a_production_fn_after_the_tests_declaration() {
+        let text = "pub(crate) mod other {}\npub(crate) mod tests;\nfn production_after_tests() {}\n";
+        let lines: Vec<&str> = text.lines().collect();
+        let tail = registry_tail_violations(&lines);
+        assert_eq!(tail.len(), 1, "the planted fn reports: {tail:?}");
+        assert!(
+            tail[0].contains("production_after_tests"),
+            "violation names the line: {tail:?}"
+        );
+    }
+
+    /// Killing fixture for the restored B3 tail clauses, second
+    /// top-level form: a `mod` past the declaration reports too.
+    #[test]
+    fn registry_tail_rejects_a_top_level_mod_after_the_tests_declaration() {
+        let text = "pub(crate) mod tests;\nmod late_ungated {\n}\n";
+        let lines: Vec<&str> = text.lines().collect();
+        let tail = registry_tail_violations(&lines);
+        assert_eq!(tail.len(), 1, "the planted mod reports: {tail:?}");
+    }
+
+    /// Killing fixture for the restored declaration clause: without
+    /// the tests declaration the helper reports instead of passing.
+    #[test]
+    fn registry_tail_requires_the_tests_declaration() {
+        let text = "fn only_production() {}\n";
+        let lines: Vec<&str> = text.lines().collect();
+        let tail = registry_tail_violations(&lines);
+        assert_eq!(tail.len(), 1, "the missing declaration reports: {tail:?}");
+        assert!(
+            tail[0].contains("declaration is missing"),
+            "violation names the clause: {tail:?}"
+        );
+    }
+
+    /// Positive control for the restored clauses: indented test
+    /// bodies and comments past the declaration stay silent, so the
+    /// helper cannot pass by reporting everything.
+    #[test]
+    fn registry_tail_accepts_a_clean_test_tail() {
+        let text = "pub(crate) mod tests {\n    fn clean() {}\n    // trailing comment\n}\n";
+        let lines: Vec<&str> = text.lines().collect();
+        let tail = registry_tail_violations(&lines);
+        assert!(tail.is_empty(), "a clean tail stays silent: {tail:?}");
     }
 
     #[test]

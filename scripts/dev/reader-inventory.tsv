@@ -311,16 +311,16 @@ src/discovery/pause.rs	10904	mod_tests_cut		stay	src/crate cut; owned by later l
 src/discovery/pause.rs	10909	item_cut	    fn finish(\n	stay	cut over helper-read text; stays (split-transparent or fails loud)
 src/discovery/pause.rs	10965	item_cut	fn run_owned_inner_with_host(	stay	cut over helper-read text; stays (split-transparent or fails loud)
 src/discovery/pause.rs	10968	item_cut	\nfn 	stay	cut over helper-read text; stays (split-transparent or fails loud)
-src/discovery/scan.rs	14671	include_str_rs	engine.rs	pending	pending: swap before src/discovery/engine.rs splits
-src/discovery/scan.rs	14680	include_str_rs	scan.rs	pending	pending: swap before src/discovery/scan.rs splits
-src/discovery/scan.rs	19900	include_str_rs	scan.rs	pending	pending: swap before src/discovery/scan.rs splits
+src/discovery/scan.rs	14671	include_str_rs	engine.rs	swap	swapped to split_sources::read
+src/discovery/scan.rs	14680	include_str_rs	scan.rs	swap	swapped to split_sources::read
+src/discovery/scan.rs	19900	include_str_rs	scan.rs	swap	swapped to split_sources::read
 src/discovery/scan.rs	19901	item_cut	pub fn scan_process_view(	stay	cut over helper-read text; stays (split-transparent or fails loud)
-src/discovery/scan.rs	19944	include_str_rs	scan.rs	pending	pending: swap before src/discovery/scan.rs splits
-src/discovery/scan.rs	19977	include_str_rs	scan.rs	pending	pending: swap before src/discovery/scan.rs splits
-src/discovery/scan.rs	19993	include_str_rs	scan.rs	pending	pending: swap before src/discovery/scan.rs splits
-src/discovery/scan.rs	20012	include_str_rs	scan.rs	pending	pending: swap before src/discovery/scan.rs splits
+src/discovery/scan.rs	19944	include_str_rs	scan.rs	swap	swapped to split_sources::read
+src/discovery/scan.rs	19977	include_str_rs	scan.rs	swap	swapped to split_sources::read
+src/discovery/scan.rs	19993	include_str_rs	scan.rs	swap	swapped to split_sources::read
+src/discovery/scan.rs	20012	include_str_rs	scan.rs	swap	swapped to split_sources::read
 src/discovery/scan.rs	20013	item_cut	fn opened_file_identity_guard(	stay	cut over helper-read text; stays (split-transparent or fails loud)
-src/discovery/scan.rs	20130	include_str_rs	scan.rs	pending	pending: swap before src/discovery/scan.rs splits
+src/discovery/scan.rs	20130	include_str_rs	scan.rs	swap	swapped to split_sources::read
 src/discovery/scan.rs	29112	mod_tests_cut		stay	src/crate cut; owned by later lanes or stays
 src/discovery/scan.rs	29367	item_cut	impl ScanIo for ProcScanIo	stay	cut over helper-read text; stays (split-transparent or fails loud)
 src/discovery/scan.rs	29449	item_cut	impl ScanMemory for File	stay	cut over helper-read text; stays (split-transparent or fails loud)

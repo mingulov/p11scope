@@ -188,18 +188,6 @@
       "reason": "dual-visible: target module-walked; row authorizes the use"
     },
     {
-      "site": "src/discovery/scan.rs",
-      "kind": "include_str",
-      "detail": "engine.rs",
-      "reason": "dual-visible: target module-walked; row authorizes the use"
-    },
-    {
-      "site": "src/discovery/scan.rs",
-      "kind": "include_str",
-      "detail": "scan.rs",
-      "reason": "dual-visible: target module-walked; row authorizes the use"
-    },
-    {
       "site": "src/doctor.rs",
       "kind": "include_str",
       "detail": "doctor.rs",

@@ -14878,7 +14878,7 @@ mod tests {
         }
 
         let usable_path = production_body(
-            include_str!("engine.rs"),
+            crate::test_support::split_sources::read("src/discovery/engine.rs"),
             "fn usable_path(",
             "\n}\n\n#[cfg(test)]\nfn exact_executable_mapping",
         );
@@ -14887,7 +14887,7 @@ mod tests {
         assert!(!usable_path.contains("resolve(&"));
 
         let index_maps_or_refuse = production_body(
-            include_str!("scan.rs"),
+            crate::test_support::split_sources::read("src/discovery/scan.rs"),
             "pub(crate) fn index_maps_or_refuse<'a>(",
             "\n}\n\npub fn scan_pid(",
         );
@@ -20380,9 +20380,10 @@ int main(int argc, char **argv) {
             "a same-size replacement inode must be refused before hint matching"
         );
 
-        let scan_body = &include_str!("scan.rs")[include_str!("scan.rs")
-            .find("pub fn scan_process_view(")
-            .expect("scan entry")..];
+        let scan_body = &crate::test_support::split_sources::read("src/discovery/scan.rs")
+            [crate::test_support::split_sources::read("src/discovery/scan.rs")
+                .find("pub fn scan_process_view(")
+                .expect("scan entry")..];
         let scan_lines = scan_body.lines().map(str::trim).collect::<Vec<_>>();
         let guard = scan_lines
             .iter()
@@ -20424,7 +20425,7 @@ int main(int argc, char **argv) {
             "guard_exempt: mountinfo_empty,",
             "Ok(((), text)) if text.is_empty()",
         ] {
-            include_str!("scan.rs")
+            crate::test_support::split_sources::read("src/discovery/scan.rs")
                 .lines()
                 .map(str::trim)
                 .position(|line| line == exemption_line)
@@ -20457,7 +20458,7 @@ int main(int argc, char **argv) {
         );
         // The alias gate lives in the attribution helper now; it still
         // compares both opened files.
-        include_str!("scan.rs")
+        crate::test_support::split_sources::read("src/discovery/scan.rs")
             .lines()
             .map(str::trim)
             .position(|line| line == "match hint_gate(*kind, &hints[*index], actual) {")
@@ -20473,7 +20474,7 @@ int main(int argc, char **argv) {
             "identity: mapped.identity,",
             "key_is_identity: mapped.key_is_identity(key),",
         ] {
-            include_str!("scan.rs")
+            crate::test_support::split_sources::read("src/discovery/scan.rs")
                 .lines()
                 .map(str::trim)
                 .position(|line| line == helper_line)
@@ -20492,9 +20493,10 @@ int main(int argc, char **argv) {
             guard < attribution && attribution < elf_pin,
             "alias rejection must happen after maps identity and before ELF/table work"
         );
-        let guard_body = &include_str!("scan.rs")[include_str!("scan.rs")
-            .find("fn opened_file_identity_guard(")
-            .expect("identity guard")..];
+        let guard_body = &crate::test_support::split_sources::read("src/discovery/scan.rs")
+            [crate::test_support::split_sources::read("src/discovery/scan.rs")
+                .find("fn opened_file_identity_guard(")
+                .expect("identity guard")..];
         assert!(guard_body.contains(
             "crate::discovery::identity::retained_object_key_cached(view, file, mounts, budget)"
         ));
@@ -20610,7 +20612,10 @@ int main(int argc, char **argv) {
         // maps key with the lower fd (the pin carries no device, so
         // that key collides across lower files). Line-pinned like
         // the ELF inspection pin above.
-        let lines: Vec<&str> = include_str!("scan.rs").lines().map(str::trim).collect();
+        let lines: Vec<&str> = crate::test_support::split_sources::read("src/discovery/scan.rs")
+            .lines()
+            .map(str::trim)
+            .collect();
         assert!(
             lines.contains(&"match provider_facts_for(&proof.file, lower_key, &wanted, budget) {"),
             "lower facts keyed by the lower file's mapping key"

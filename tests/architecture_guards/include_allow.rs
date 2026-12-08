@@ -89,8 +89,8 @@ const SPLIT_SOURCES_ALLOW: &[(&str, usize, &str)] = &[
     ),
     (
         "src/discovery/scan.rs",
-        10,
-        "readers of will-split files; the count falls as swaps land",
+        0,
+        "fully swapped to the helper read",
     ),
     (
         "src/doctor.rs",

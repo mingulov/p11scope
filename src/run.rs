@@ -19864,8 +19864,7 @@ mod tests {
     /// for a child that already exited.
     #[test]
     fn both_terminal_seals_reap_an_exited_handoff_before_evidence() {
-        let source = include_str!("run.rs");
-        let production = source.split_once("#[cfg(test)]\nmod tests").unwrap().0;
+        let production = crate::test_support::split_sources::production("src/run.rs");
         let hook = "reap_exited_staged_handoff_before_seal(";
         for (mode, start, end) in [
             ("profile", "    fn run_terminal(", "fn write_json_report("),
@@ -19903,8 +19902,7 @@ mod tests {
     /// outside the scope fails here.
     #[test]
     fn every_report_write_routes_through_recovery() {
-        let source = include_str!("run.rs");
-        let production = source.split_once("#[cfg(test)]\nmod tests").unwrap().0;
+        let production = crate::test_support::split_sources::production("src/run.rs");
         // The one streamed routine has exactly its four call sites;
         // each window ends at the next site, so a removed call cannot
         // hide behind its neighbor's.
@@ -20418,8 +20416,7 @@ mod tests {
     /// back.
     #[test]
     fn terminal_handoff_prints_the_settlement_stored_note() {
-        let source = include_str!("run.rs");
-        let production = source.split_once("#[cfg(test)]\nmod tests").unwrap().0;
+        let production = crate::test_support::split_sources::production("src/run.rs");
         let terminal = production
             .split_once("// Still exit 0 — a deliberate handoff is observer success.")
             .expect("terminal handoff block moved")
@@ -20640,8 +20637,7 @@ mod tests {
                 }
             }
         }
-        let source = include_str!("run.rs");
-        let production = source.split_once("#[cfg(test)]\nmod tests").unwrap().0;
+        let production = crate::test_support::split_sources::production("src/run.rs");
         assert_eq!(
             production
                 .matches("self.error_handoff = end == CaptureEnd::Error && note.is_some();")
@@ -20703,8 +20699,7 @@ mod tests {
     /// off is named when the run's state is dropped on an error return.
     #[test]
     fn error_returns_name_every_handed_back_child() {
-        let source = include_str!("run.rs");
-        let production = source.split_once("#[cfg(test)]\nmod tests").unwrap().0;
+        let production = crate::test_support::split_sources::production("src/run.rs");
         let after_loop = production
             .split_once("let evidence = run_loop(")
             .expect("run_owned's capture loop")
@@ -20750,8 +20745,7 @@ mod tests {
     /// note directly, so none can drop or repeat it.
     #[test]
     fn every_handoff_settlement_prints_the_stored_note_once() {
-        let source = include_str!("run.rs");
-        let production = source.split_once("#[cfg(test)]\nmod tests").unwrap().0;
+        let production = crate::test_support::split_sources::production("src/run.rs");
         assert_eq!(
             production.matches("handoff_note.take()").count(),
             1,
@@ -22018,8 +22012,7 @@ int main(int argc, char **argv) {
     /// this test; the schema-membership pin above cannot see that swap.
     #[test]
     fn owned_handoff_step_reason_matches_its_seal() {
-        let source = include_str!("run.rs");
-        let production = source.split_once("#[cfg(test)]\nmod tests").unwrap().0;
+        let production = crate::test_support::split_sources::production("src/run.rs");
         let profile = production
             .split_once("fn seal_owned_handoff_profile(")
             .expect("profile handoff seal")
@@ -22060,8 +22053,7 @@ int main(int argc, char **argv) {
     /// reddens this test.
     #[test]
     fn owned_handoff_trace_seal_drains_the_original_root_tail() {
-        let source = include_str!("run.rs");
-        let production = source.split_once("#[cfg(test)]\nmod tests").unwrap().0;
+        let production = crate::test_support::split_sources::production("src/run.rs");
         let seal = production
             .split_once("fn seal_owned_handoff_trace(")
             .expect("trace handoff seal")
@@ -22110,8 +22102,7 @@ int main(int argc, char **argv) {
     /// reason in it, fails here.
     #[test]
     fn owned_handoff_seals_file_the_tail_deadline_in_its_own_arm() {
-        let source = include_str!("run.rs");
-        let production = source.split_once("#[cfg(test)]\nmod tests").unwrap().0;
+        let production = crate::test_support::split_sources::production("src/run.rs");
         let window = |start: &str, end: &str| -> &'static str {
             production
                 .split_once(start)
@@ -22175,8 +22166,7 @@ int main(int argc, char **argv) {
     /// names the failed handoff step — never the capture loop.
     #[test]
     fn owned_handoff_gap_names_the_step_not_the_loop() {
-        let source = include_str!("run.rs");
-        let production = source.split_once("#[cfg(test)]\nmod tests").unwrap().0;
+        let production = crate::test_support::split_sources::production("src/run.rs");
         let seal = production
             .split_once("fn finish_owned_handoff_error(")
             .expect("handoff error seal")
@@ -22200,8 +22190,7 @@ int main(int argc, char **argv) {
     /// arms reddens this test.
     #[test]
     fn owned_handoff_failure_passes_its_kind_sentence() {
-        let source = include_str!("run.rs");
-        let production = source.split_once("#[cfg(test)]\nmod tests").unwrap().0;
+        let production = crate::test_support::split_sources::production("src/run.rs");
         let seal = production
             .split_once("fn finish_owned_handoff_error(")
             .expect("handoff error seal")
@@ -22275,8 +22264,7 @@ int main(int argc, char **argv) {
     /// reverting any one arm to the bare settlement reddens this test.
     #[test]
     fn owned_handoff_failures_seal_a_partial_report() {
-        let source = include_str!("run.rs");
-        let production = source.split_once("#[cfg(test)]\nmod tests").unwrap().0;
+        let production = crate::test_support::split_sources::production("src/run.rs");
         let handoff = production
             .split_once("fn run_owned_inner_with_host(")
             .expect("owned startup")
@@ -26862,8 +26850,7 @@ int main(int argc, char **argv) {
     /// variable and share the format helper.
     #[test]
     fn k0_debug_line_prints_on_the_terminal_failure_path() {
-        let source = include_str!("run.rs");
-        let production = source.split_once("#[cfg(test)]\nmod tests").unwrap().0;
+        let production = crate::test_support::split_sources::production("src/run.rs");
         let terminal_fn = production.split_once("fn run_terminal(").unwrap().1;
         assert_eq!(
             terminal_fn.matches("var_os(\"P11SCOPE_K0_DEBUG\")").count(),
@@ -27895,8 +27882,7 @@ int main(int argc, char **argv) {
     /// `read_peak_rss_kb()`, never `None` or a cached value.
     #[test]
     fn scheduling_snapshot_reads_the_kernel_peak_rss() {
-        let source = include_str!("run.rs");
-        let production = source.split_once("#[cfg(test)]\nmod tests").unwrap().0;
+        let production = crate::test_support::split_sources::production("src/run.rs");
         assert_eq!(
             production.matches("resource_evidence_of(").count(),
             2,
@@ -30439,8 +30425,7 @@ int main(int argc, char **argv) {
     /// is pinned statically.
     #[test]
     fn both_capture_loops_bracket_the_hook_recount_with_a_marker() {
-        let source = include_str!("run.rs");
-        let production = source.split_once("#[cfg(test)]\nmod tests").unwrap().0;
+        let production = crate::test_support::split_sources::production("src/run.rs");
         assert_eq!(
             production
                 .matches("engine.active_loader_hook_count(session)")
@@ -30522,8 +30507,7 @@ int main(int argc, char **argv) {
     /// flushing wording.
     #[test]
     fn seal_writer_names_the_inner_flush_as_a_write() {
-        let source = include_str!("run.rs");
-        let production = source.split_once("#[cfg(test)]\nmod tests").unwrap().0;
+        let production = crate::test_support::split_sources::production("src/run.rs");
         let writer = production
             .split_once("fn write_json_report(")
             .expect("seal writer")
@@ -30546,8 +30530,7 @@ int main(int argc, char **argv) {
     /// the order is pinned statically.
     #[test]
     fn both_capture_loops_emit_readiness_after_the_ready_line() {
-        let source = include_str!("run.rs");
-        let production = source.split_once("#[cfg(test)]\nmod tests").unwrap().0;
+        let production = crate::test_support::split_sources::production("src/run.rs");
         let profile = production
             .split_once("fn capture_profile(")
             .expect("profile loop")
@@ -30594,8 +30577,7 @@ int main(int argc, char **argv) {
     /// is pinned statically; the acceptance transcripts prove it runs.
     #[test]
     fn capture_loops_arm_before_ready_for_pid_and_owned_run_and_after_for_wide_scopes() {
-        let source = include_str!("run.rs");
-        let production = source.split_once("#[cfg(test)]\nmod tests").unwrap().0;
+        let production = crate::test_support::split_sources::production("src/run.rs");
         assert_eq!(
             production.matches("complete_initial_arming(").count(),
             2,
@@ -30697,8 +30679,7 @@ int main(int argc, char **argv) {
     /// discovery hint.
     #[test]
     fn capture_loops_never_promote_frames_for_kernel_found_work() {
-        let source = include_str!("run.rs");
-        let production = source.split_once("#[cfg(test)]\nmod tests").unwrap().0;
+        let production = crate::test_support::split_sources::production("src/run.rs");
         assert_eq!(
             production.matches("take_fast_discovery_frame(").count(),
             0,
@@ -32420,8 +32401,7 @@ int main(int argc, char **argv) {
     /// loops writes the clear-screen escape.
     #[test]
     fn every_profile_frame_goes_through_the_live_display() {
-        let source = include_str!("run.rs");
-        let production = source.split_once("#[cfg(test)]\nmod tests").unwrap().0;
+        let production = crate::test_support::split_sources::production("src/run.rs");
         assert_eq!(production.matches("\\x1b[2J").count(), 1);
         assert_eq!(production.matches("live_display.frame_bytes(").count(), 3);
     }
@@ -32437,8 +32417,7 @@ int main(int argc, char **argv) {
     /// cannot pin it) is pinned here too.
     #[test]
     fn capture_diagnostics_never_use_blocking_stderr_writes() {
-        let source = include_str!("run.rs");
-        let production = source.split_once("#[cfg(test)]\nmod tests").unwrap().0;
+        let production = crate::test_support::split_sources::production("src/run.rs");
         assert!(
             !production.contains("eprintln!"),
             "production run.rs still has blocking stderr writes"
@@ -32734,8 +32713,8 @@ int main(int argc, char **argv) {
     /// being added ahead of the install.
     #[test]
     fn run_owns_stop_signals_before_fork() {
-        let source = include_str!("run.rs");
-        let body = source
+        let production = crate::test_support::split_sources::production("src/run.rs");
+        let body = production
             .split_once("pub fn run_owned(args: &RunArgs) -> Result<OwnedRunOutcome> {")
             .unwrap()
             .1
@@ -32754,7 +32733,6 @@ int main(int argc, char **argv) {
         // Install-before-inner is by construction: the only production
         // caller passes the installed flag in, so no caller can reach
         // the fork without it.
-        let production = source.split_once("#[cfg(test)]\nmod tests").unwrap().0;
         assert_eq!(
             production.matches("run_owned_inner(").count(),
             2,
@@ -32973,8 +32951,7 @@ int main(int argc, char **argv) {
     /// guards, so commenting out a call fails instead of passing.
     #[test]
     fn capture_stdout_construction_stays_watched_and_counted() {
-        let source = include_str!("run.rs");
-        let production = source.split_once("#[cfg(test)]\nmod tests").unwrap().0;
+        let production = crate::test_support::split_sources::production("src/run.rs");
         let code: Vec<&str> = production
             .lines()
             .filter(|line| !line.trim_start().starts_with("//"))
@@ -35638,8 +35615,8 @@ int main(int argc, char **argv) {
     /// install both production callers share).
     #[test]
     fn the_stop_handler_stamps_each_delivery_with_the_monotonic_clock() {
-        let source = include_str!("run.rs");
-        let install = source
+        let production = crate::test_support::split_sources::production("src/run.rs");
+        let install = production
             .split_once("fn install_stop_flag_for(signals: &[libc::c_int])")
             .unwrap()
             .1
@@ -35650,7 +35627,6 @@ int main(int argc, char **argv) {
             install.contains("observed.observe_delivery(recorded, crate::attach::monotonic_ns())"),
             "{install}"
         );
-        let production = source.split_once("#[cfg(test)]\nmod tests").unwrap().0;
         assert!(
             !production.contains(".observe(recorded)"),
             "unstamped handler"

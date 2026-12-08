@@ -1259,6 +1259,35 @@ mod tests {
         assert!(full.contains("test_only"), "{full:?}");
     }
 
+    /// The M1.1b subdir form: a plain `#[cfg(test)] mod tests;`
+    /// declaration with the body in the stem subdirectory. Production
+    /// keeps the root's own markers and drops the moved child bytes;
+    /// the full read keeps both. Converted guards rely on this shape.
+    #[test]
+    fn production_excludes_plain_subdir_tests_child() {
+        let dir = tempfile::tempdir().expect("fake root");
+        write(
+            &dir,
+            "src/foo.rs",
+            "fn production_target() {}\n\n#[cfg(test)]\nmod tests;\n",
+        );
+        write(
+            &dir,
+            "src/foo/tests.rs",
+            &child(
+                "src/foo.rs",
+                "use super::*;\n\n#[test]\nfn moved_decoy() {}\n",
+            ),
+        );
+        let prod = production_at(dir.path(), "src/foo.rs");
+        assert!(prod.contains("fn production_target() {}"), "{prod:?}");
+        assert!(!prod.contains("moved_decoy"), "{prod:?}");
+        assert!(!prod.contains("mod tests;"), "{prod:?}");
+        let full = read_at(dir.path(), "src/foo.rs");
+        assert!(full.contains("fn production_target() {}"), "{full:?}");
+        assert!(full.contains("moved_decoy"), "{full:?}");
+    }
+
     #[test]
     #[should_panic(expected = "has no module declaration")]
     fn production_undeclared_child_panics() {

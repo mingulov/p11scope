@@ -304,6 +304,45 @@ mod tests {
         assert_eq!(enclosing_fn(&lines, 2), (String::new(), 0));
     }
 
+    /// Tail sweeps locate the tests module in inline or split form:
+    /// `mod tests` opens with `{` before the move and declares with
+    /// `;` after it, at any visibility. Both spellings must match so
+    /// a moved tail is still found (and still gated by its caller).
+    #[test]
+    fn tests_opener_found_in_inline_and_split_form() {
+        fn is_tests_opener(line: &str) -> bool {
+            mod_def_name(line).is_some_and(|name| name == "tests")
+        }
+        for line in [
+            "mod tests {",
+            "pub(crate) mod tests {",
+            "mod tests;",
+            "pub(crate) mod tests;",
+            "pub(super) mod tests;",
+        ] {
+            assert!(is_tests_opener(line), "opener {line:?}");
+            assert!(is_tests_opener(&format!("    {line}")), "indented {line:?}");
+        }
+        // A bare `mod tests` with no terminator still counts: tails
+        // fail closed on partial declarations.
+        assert!(is_tests_opener("mod tests"), "bare opener");
+        for line in ["mod other;", "fn tests(", ""] {
+            assert!(!is_tests_opener(line), "non-opener {line:?}");
+        }
+        // End to end over a split root: the first tests decl is found.
+        let root = [
+            "fn production() {}",
+            "#[cfg(test)]",
+            "pub(crate) mod tests;",
+            "fn unreachable() {}",
+        ];
+        let open = root
+            .iter()
+            .position(|line| is_tests_opener(line.trim()))
+            .expect("split opener found");
+        assert_eq!(open, 2);
+    }
+
     /// Tail sweeps anchor at column zero: an indented definition sits
     /// inside a test module and must not match, while every visibility
     /// form at column zero must (a `pub(super) fn` tail would otherwise

@@ -26625,9 +26625,12 @@ mod tests {
         let lines: Vec<&str> = source.lines().collect();
         let tests_open = lines
             .iter()
-            .position(|line| line.trim() == "mod tests {")
+            .position(|line| line.trim() == "mod tests {" || line.trim() == "mod tests;")
             .expect("the test module opens");
-        let production = &lines[..tests_open];
+        let production_text =
+            crate::test_support::split_sources::production("src/inventory/mod.rs");
+        let production_lines: Vec<&str> = production_text.lines().collect();
+        let production: &[&str] = &production_lines;
         // A1: exactly two shared-finish call sites in production:
         // the dispatcher leg and the failed-startup guard.
         let settle: Vec<usize> = production
@@ -26718,9 +26721,15 @@ mod tests {
         let coord_lines: Vec<&str> = coord.lines().collect();
         let coord_tests = coord_lines
             .iter()
-            .position(|line| line.trim() == "pub(crate) mod tests {")
+            .position(|line| {
+                line.trim() == "pub(crate) mod tests {" || line.trim() == "pub(crate) mod tests;"
+            })
             .expect("the coordinator test module opens");
-        let coord_production = &coord_lines[..coord_tests];
+        let coord_production_text = crate::test_support::split_sources::production(
+            "src/discovery/inventory_coordinator.rs",
+        );
+        let coord_production_lines: Vec<&str> = coord_production_text.lines().collect();
+        let coord_production: &[&str] = &coord_production_lines;
         let staged: Vec<usize> = coord_production
             .iter()
             .enumerate()

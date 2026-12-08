@@ -15448,8 +15448,7 @@ mod tests {
         // journal return fd on journal sessions; the two reexec-diagnostic
         // phase maps classify the journal return as a return. All three
         // sites need live Sessions, so this pins them in source.
-        let source = include_str!("attach.rs");
-        let production = source.split_once("#[cfg(test)]\nmod tests").unwrap().0;
+        let production = crate::test_support::split_sources::production("src/attach.rs");
         fn body<'a>(production: &'a str, open: &str, close: &str) -> &'a str {
             let start = production
                 .find(open)
@@ -23874,8 +23873,7 @@ mod tests {
     /// bracketing is pinned statically.
     #[test]
     fn start_on_backend_brackets_load_and_static_attach_with_a_marker() {
-        let source = include_str!("attach.rs");
-        let production = source.split_once("#[cfg(test)]\nmod tests").unwrap().0;
+        let production = crate::test_support::split_sources::production("src/attach.rs");
         let body = production
             .split_once("    fn start_on_backend(")
             .expect("start_on_backend exists")
@@ -27224,8 +27222,7 @@ mod tests {
     /// the construction counts and fences) in the production sealer instead.
     #[test]
     fn production_seal_derives_journal_linkage() {
-        let source = include_str!("attach.rs");
-        let production = source.split_once("#[cfg(test)]\nmod tests").unwrap().0;
+        let production = crate::test_support::split_sources::production("src/attach.rs");
         let start = production
             .find("pub(crate) fn seal_attached_subset_native(")
             .expect("production sealer present");
@@ -27317,8 +27314,7 @@ mod tests {
     /// constructor counts and fences) in the production drain instead.
     #[test]
     fn production_drain_derives_journal_linkage() {
-        let source = include_str!("attach.rs");
-        let production = source.split_once("#[cfg(test)]\nmod tests").unwrap().0;
+        let production = crate::test_support::split_sources::production("src/attach.rs");
         let start = production
             .find("pub(crate) fn drain_producers(")
             .expect("production drain present");
@@ -27861,10 +27857,7 @@ mod tests {
     /// call would silently drop the request.
     #[test]
     fn attested_start_threads_journal_into_shared_factory() {
-        let production = include_str!("attach.rs")
-            .split_once("#[cfg(test)]\nmod tests")
-            .unwrap()
-            .0;
+        let production = crate::test_support::split_sources::production("src/attach.rs");
         let start = pin_body(production, "pub(crate) fn start_attested(", "\n    }\n").unwrap();
         assert!(
             start.contains("start_with_selected("),
@@ -27934,10 +27927,7 @@ mod tests {
     /// a live session needs BPF).
     #[test]
     fn start_attested_maps_seal_refusals_through_the_instance_cause() {
-        let production = include_str!("attach.rs")
-            .split_once("#[cfg(test)]\nmod tests")
-            .unwrap()
-            .0;
+        let production = crate::test_support::split_sources::production("src/attach.rs");
         let start = pin_body(production, "pub(crate) fn start_attested(", "\n    }\n").unwrap();
         assert!(
             start.contains("seal_refusal_with_instance_cause(")
@@ -27953,10 +27943,7 @@ mod tests {
     /// stop at the gated read.
     #[test]
     fn native_seal_publishes_generation_only_with_journal_pair() {
-        let production = include_str!("attach.rs")
-            .split_once("#[cfg(test)]\nmod tests")
-            .unwrap()
-            .0;
+        let production = crate::test_support::split_sources::production("src/attach.rs");
         let native = production
             .split_once("fn seal_attached_subset_native(")
             .unwrap()
@@ -27984,10 +27971,7 @@ mod tests {
     /// this pins the wiring into the preparation step.
     #[test]
     fn journal_sessions_read_back_and_freeze_marker_control() {
-        let production = include_str!("attach.rs")
-            .split_once("#[cfg(test)]\nmod tests")
-            .unwrap()
-            .0;
+        let production = crate::test_support::split_sources::production("src/attach.rs");
         let runtime = production
             .split_once("SessionPreparation::ValidateRuntime =>")
             .unwrap()
@@ -28122,8 +28106,7 @@ mod tests {
     /// and seals through the one production core.
     #[test]
     fn native_seal_delegates_to_the_inventory_core() {
-        let source = include_str!("attach.rs");
-        let production = source.split_once("#[cfg(test)]\nmod tests").unwrap().0;
+        let production = crate::test_support::split_sources::production("src/attach.rs");
         let start = production
             .find("pub(crate) fn seal_attached_subset_native(")
             .expect("production sealer present");
@@ -28155,8 +28138,7 @@ mod tests {
     /// refused seal (`?`) never reaches it.
     #[test]
     fn attested_start_retains_through_the_seam() {
-        let source = include_str!("attach.rs");
-        let production = source.split_once("#[cfg(test)]\nmod tests").unwrap().0;
+        let production = crate::test_support::split_sources::production("src/attach.rs");
         let start = production
             .find("pub(crate) fn start_attested(")
             .expect("attested start present");
@@ -28190,8 +28172,7 @@ mod tests {
     /// the Session's retained sealed fact.
     #[test]
     fn production_drain_uses_the_linkage_seam() {
-        let source = include_str!("attach.rs");
-        let production = source.split_once("#[cfg(test)]\nmod tests").unwrap().0;
+        let production = crate::test_support::split_sources::production("src/attach.rs");
         let start = production
             .find("pub(crate) fn drain_producers(")
             .expect("production drain present");
@@ -28379,8 +28360,7 @@ mod tests {
     /// resealed attachment keeps the test seal's linkage.
     #[test]
     fn reseal_routes_through_the_test_sealer() {
-        let source = include_str!("attach.rs");
-        let production = source.split_once("#[cfg(test)]\nmod tests").unwrap().0;
+        let production = crate::test_support::split_sources::production("src/attach.rs");
         let start = production
             .find("pub(crate) fn reseal_test_attachment(")
             .expect("test resealer present");

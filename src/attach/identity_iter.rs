@@ -8673,14 +8673,12 @@ mod tests {
     /// nested probe cell runs the reordered lines live.
     #[test]
     fn nested_probe_closes_the_observer_pidfd_before_the_child_pidfd() {
-        let source = include_str!("identity_iter.rs");
-        let body = source
+        let production =
+            crate::test_support::split_sources::production("src/attach/identity_iter.rs");
+        let body = production
             .split_once("pub fn run_functional_probe(")
             .expect("probe fn exists")
-            .1
-            .split_once("#[cfg(test)]\nmod tests {")
-            .expect("test module follows")
-            .0;
+            .1;
         let close = body.find("drop(pidfd)").expect("observer pidfd closes");
         let open = body
             .find("open_pidfd(child.pid())")

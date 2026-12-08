@@ -1037,6 +1037,112 @@ fn joint_wedge_predecessor_declines_evict_then_install() {
     );
 }
 
+/// r17 s4: the wedge survives its evict (stale proof or persistent
+/// pressure refuses the re-mint too). Attempts past the cap land
+/// final with a FRESH typed row (never coalesced) and stop: no
+/// remint, no evict, no waste. Drives `execute_birth_reoffer`
+/// directly on q1's installed row: decline, decline, evict, final.
+#[test]
+fn joint_wedge_surviving_evict_lands_final_ttl_exhausted() {
+    use crate::discovery::engine::inventory_coordinator::semantics::BirthReoffer;
+    use crate::semantics_objects::journal::SessionClosureGrant;
+    use p11scope_ebpf_common::ImageIdentity;
+    let image = ImageIdentity {
+        task_cookie: 7,
+        exec_id: 0,
+    };
+    let (held, attached) = HeldProviders::with_attachment(1, &["C_SignInit", "C_GenerateKey"]);
+    let mut fixture = JointScene::from_held(held, Some(attached));
+    let pid = std::process::id();
+    let caller = fixture.bind(pid, image, &[0]);
+    let attached = audit_handoff::attachment(&mut fixture);
+    assert!(
+        fixture
+            .real
+            .scene
+            .coordinator
+            .joint_capture_mut()
+            .adapter_mut()
+            .install_closure_grant(&SessionClosureGrant::observe(&attached))
+    );
+    fixture.push(pid, 0, "C_SignInit", 1);
+    let raw1 = fixture.prepare(1);
+    let (mut ingested1, _) = fixture.ingest(raw1);
+    claim_all(&mut fixture, &ingested1);
+    let (births1, _) = prepare_births!(fixture, &ingested1, &attached);
+    assert_eq!(births1.installed, 1, "q1 installs on the fresh key");
+    stage_all(&mut fixture, &mut ingested1);
+    finish_and_commit(&mut fixture);
+    fixture.real.scene.coordinator.registry_mut().publish();
+    let reoffer = BirthReoffer {
+        caller: Some(caller),
+        image,
+        file: 0,
+        reason: "joint_birth_predecessor_first".to_string(),
+    };
+    let mut outcomes = Vec::new();
+    for _ in 0..4 {
+        let evicted = {
+            let coordinator = &mut fixture.real.scene.coordinator;
+            let mut h0 = fixture.real.h0.0.borrow_mut();
+            coordinator.execute_birth_reoffer(&mut h0.capture, &reoffer)
+        };
+        outcomes.push(evicted);
+    }
+    assert_eq!(
+        outcomes,
+        [false, false, true, false],
+        "decline, decline, evict, then final stop"
+    );
+    assert_eq!(
+        fixture
+            .real
+            .scene
+            .coordinator
+            .joint_birth_funnel()
+            .reoffer_declined,
+        2,
+        "two declines"
+    );
+    assert_eq!(
+        fixture
+            .real
+            .scene
+            .coordinator
+            .joint_birth_funnel()
+            .reoffer_armed,
+        1,
+        "the evicting re-offer arms"
+    );
+    assert_eq!(
+        fixture
+            .real
+            .scene
+            .coordinator
+            .joint_birth_funnel()
+            .reoffer_ttl_exhausted,
+        1,
+        "the surviving wedge lands final exactly once"
+    );
+    fixture.real.scene.coordinator.registry_mut().publish();
+    let ttl_rows: Vec<_> = fixture
+        .real
+        .scene
+        .coordinator
+        .registry()
+        .gaps()
+        .iter()
+        .filter(|gap| gap.reason.contains("ttl_exhausted"))
+        .collect();
+    assert_eq!(ttl_rows.len(), 1, "one fresh final row: {ttl_rows:?}");
+    assert!(
+        ttl_rows[0].reason.contains("predecessor_first"),
+        "the row keeps its original cause: {}",
+        ttl_rows[0].reason
+    );
+    assert_eq!(ttl_rows[0].caller, Some(caller));
+}
+
 /// A stranded eviction recovers on the next batch: q1 registers the
 /// key and reduces a real S1 call before any birth installs (the
 /// touched never-Joint row); q2's birth refuses per-key

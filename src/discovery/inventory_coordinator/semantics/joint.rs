@@ -652,7 +652,7 @@ pub(crate) struct BirthReoffer {
     pub(crate) caller: Option<CallerId>,
     pub(crate) image: p11scope_ebpf_common::ImageIdentity,
     pub(crate) file: u32,
-    reason: String,
+    pub(crate) reason: String,
 }
 
 /// Declined deferred-birth re-offers per (image, file) key before the
@@ -663,6 +663,147 @@ pub(crate) struct BirthReoffer {
 /// budget still caps the splits; transient pressure (a blip or two)
 /// drains long before the cap.
 pub(crate) const MAX_BIRTH_DECLINES_PER_KEY: u8 = 3;
+
+/// Loss-passes per window row (r17): while Births passes refuse
+/// offers without installing, a fresh typed row lands every this
+/// many passes (plus a flush row when the outage ends), so every
+/// unattributed stretch is covered by timestamped KEY-vocabulary
+/// rows inside the oracle's ±45 s window — never coalesced repeats
+/// alone. 60: half the 120 s a sign may wait.
+pub(crate) const LOSS_WINDOW_ROW_EVERY: u32 = 60;
+
+/// One emitted loss-window row: sequence, covered passes, refused
+/// offers, and the frozen reason (cause tokens + window ordinal +
+/// flow count, never coalesced).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct JointLossWindowRow {
+    pub(crate) reason: String,
+}
+
+/// Consecutive-pass loss-window tracker (r17): accumulates a Births
+/// outage (passes refusing offers with zero installs) and emits a
+/// fresh typed row every [`LOSS_WINDOW_ROW_EVERY`] loss-passes plus
+/// a flush row when the outage ends (an install or a clean pass).
+/// Cause tokens reuse the oracle's loss vocabulary honestly (only
+/// causes that actually blocked); windows with none read `untyped`.
+#[derive(Debug, Default)]
+pub(crate) struct JointLossWindow {
+    passes: u32,
+    refused: u64,
+    predecessor: bool,
+    capacity: bool,
+    tainted: bool,
+    fenced: bool,
+    unresumable: bool,
+    backoff: bool,
+    other: bool,
+    seq: u64,
+}
+
+impl JointLossWindow {
+    /// Observe one Births pass: `installed` installs, `refused`
+    /// refused offers with their reason strings. Returns a row when
+    /// the cadence fires or an outage flushes, else `None`.
+    pub(crate) fn observe(
+        &mut self,
+        installed: usize,
+        refused: usize,
+        causes: &[String],
+    ) -> Option<JointLossWindowRow> {
+        if refused == 0 {
+            let row = self.flush_row();
+            self.reset();
+            return row;
+        }
+        if installed > 0 {
+            let row = self.flush_row();
+            self.reset();
+            self.accumulate(refused, causes);
+            return row;
+        }
+        self.accumulate(refused, causes);
+        if self.passes % LOSS_WINDOW_ROW_EVERY == 0 {
+            let row = self.flush_row();
+            self.reset();
+            return row;
+        }
+        None
+    }
+
+    fn accumulate(&mut self, refused: usize, causes: &[String]) {
+        self.passes = self.passes.saturating_add(1);
+        self.refused = self.refused.saturating_add(refused as u64);
+        for cause in causes {
+            if cause.contains("predecessor") {
+                self.predecessor = true;
+            } else if cause.contains("Capacity") {
+                self.capacity = true;
+            } else if cause.contains("Tainted") {
+                self.tainted = true;
+            } else if cause.contains("fallback_fenced") {
+                self.fenced = true;
+            } else if cause.contains("unresumable") {
+                self.unresumable = true;
+            } else if cause.contains("backoff") {
+                self.backoff = true;
+            } else {
+                self.other = true;
+            }
+        }
+    }
+
+    fn flush_row(&mut self) -> Option<JointLossWindowRow> {
+        if self.passes == 0 {
+            return None;
+        }
+        let mut tokens = Vec::new();
+        if self.predecessor {
+            tokens.push("predecessor");
+        }
+        if self.capacity {
+            tokens.push("Capacity");
+        }
+        if self.tainted {
+            tokens.push("Tainted");
+        }
+        if self.fenced {
+            tokens.push("fallback_fenced");
+        }
+        if self.unresumable {
+            tokens.push("unresumable");
+        }
+        if self.backoff {
+            tokens.push("backoff");
+        }
+        if self.other {
+            tokens.push("other");
+        }
+        if tokens.is_empty() {
+            tokens.push("untyped");
+        }
+        self.seq = self.seq.saturating_add(1);
+        Some(JointLossWindowRow {
+            reason: format!(
+                "joint_window_loss_{} w={} n={}",
+                tokens.join("_"),
+                self.seq,
+                self.refused
+            ),
+        })
+    }
+
+    fn reset(&mut self) {
+        self.passes = 0;
+        self.refused = 0;
+        self.predecessor = false;
+        self.capacity = false;
+        self.tainted = false;
+        self.fenced = false;
+        self.unresumable = false;
+        self.backoff = false;
+        self.other = false;
+    }
+}
 
 struct BirthAssociation {
     image: (u64, u64),
@@ -717,6 +858,9 @@ pub(crate) struct JointBirthFunnel {
     pub(crate) reoffer_armed: u64,
     pub(crate) reoffer_exhausted: u64,
     pub(crate) reoffer_declined: u64,
+    /// Re-offers past the attempt cap (TTL-exhausted): stale proof or
+    /// persistent pressure, stopped with a fresh typed row each.
+    pub(crate) reoffer_ttl_exhausted: u64,
 }
 
 impl JointBirthFunnel {
@@ -2029,6 +2173,27 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                 units: None,
             });
         }
+        // r17: loss-window row for this pass's refused offers (the
+        // outage tracker emits on cadence + flush, so every
+        // unattributed stretch lands timestamped typed rows).
+        let refused_causes: Vec<String> = association
+            .iter()
+            .filter_map(|link| link.refusal.map(|(_, refusal)| refusal.reason()))
+            .collect();
+        if let Some(row) =
+            self.joint_loss_window
+                .observe(installed, refused_causes.len(), &refused_causes)
+        {
+            self.registry.record_gap(RegistryGap {
+                caller: None,
+                module: None,
+                pid: None,
+                subject: crate::inventory_present::JOINT_BIRTH_UNAVAILABLE_SUBJECT.into(),
+                reason: row.reason,
+                budget: None,
+                units: None,
+            });
+        }
         let mut reoffers = Vec::new();
         for link in &association {
             if let Some((caller, refusal)) = link.refusal {
@@ -2104,6 +2269,29 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             && self
                 .registry
                 .joint_image_router_birth_stranded(reoffer.image, &routers);
+        // r17 s4: every attempt counts (declines AND remints): a key
+        // whose re-offers never install burns passes forever on stale
+        // proof or persistent pressure. Past the cap the re-offer
+        // lands final with a FRESH typed row (strikes-ordinal reason,
+        // never coalesced) and stops: no remint, no evict, no waste.
+        // An install still resets (fresh cycle); fresh proofs that
+        // install never reach here.
+        let retry_key = (
+            reoffer.image.task_cookie,
+            reoffer.image.exec_id,
+            reoffer.file,
+        );
+        let retry_count = self
+            .birth_decline_streak
+            .get(&retry_key)
+            .copied()
+            .unwrap_or(0)
+            .saturating_add(1);
+        self.birth_decline_streak.insert(retry_key, retry_count);
+        if retry_count > MAX_BIRTH_DECLINES_PER_KEY {
+            self.disclose_birth_reoffer_ttl_exhausted(reoffer, retry_count);
+            return false;
+        }
         if (!protected || stranded) && capture.reoffer_birth_for(reoffer.image, reoffer.file) {
             self.note_birth_reoffer_armed();
             return true;
@@ -2116,18 +2304,8 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             // pristine and carries the birth. Each decline stays a
             // named gap; the eviction budget still caps the splits,
             // and an unevictable row lands final exhausted.
-            let key = (
-                reoffer.image.task_cookie,
-                reoffer.image.exec_id,
-                reoffer.file,
-            );
-            let count = self
-                .birth_decline_streak
-                .get(&key)
-                .copied()
-                .unwrap_or(0)
-                .saturating_add(1);
-            self.birth_decline_streak.insert(key, count);
+            // Counted above (all attempts share one streak per key).
+            let count = retry_count;
             if count >= MAX_BIRTH_DECLINES_PER_KEY
                 && self
                     .registry
@@ -2161,6 +2339,32 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         self.joint_birth_funnel.reoffer_declined =
             self.joint_birth_funnel.reoffer_declined.saturating_add(1);
         disclose_s1_birth_refusal(&mut self.registry, reoffer.caller, reoffer.reason.clone());
+    }
+
+    /// A deferred birth re-offered past the attempt cap (r17 s4):
+    /// stale proof or persistent pressure, never installing. Lands
+    /// final with a FRESH typed row (the original cause plus
+    /// `ttl_exhausted` plus the strikes ordinal, never coalesced)
+    /// and stops: no remint, no evict. Only the Joint machine calls
+    /// this, once per capped re-offer.
+    pub(crate) fn disclose_birth_reoffer_ttl_exhausted(
+        &mut self,
+        reoffer: &BirthReoffer,
+        strikes: u8,
+    ) {
+        self.joint_birth_funnel.reoffer_ttl_exhausted = self
+            .joint_birth_funnel
+            .reoffer_ttl_exhausted
+            .saturating_add(1);
+        self.registry.record_gap(RegistryGap {
+            caller: reoffer.caller,
+            module: None,
+            pid: None,
+            subject: crate::inventory_present::JOINT_BIRTH_UNAVAILABLE_SUBJECT.into(),
+            reason: format!("{} ttl_exhausted strikes={strikes}", reoffer.reason),
+            budget: None,
+            units: None,
+        });
     }
 
     /// Diagnostic-only birth funnel for the stop disclosure.
@@ -2987,6 +3191,95 @@ mod tests {
             defer < named && named < reoffered && reoffered < binding,
             "a predecessor's call defers the birth before any binding work"
         );
+    }
+
+    /// r17: 60 consecutive loss-passes emit a cadence row naming the
+    /// window's real causes; the 61st starts a fresh window.
+    #[test]
+    fn loss_window_rows_every_sixty_loss_passes() {
+        let mut window = JointLossWindow::default();
+        let pred = "joint_birth_predecessor_first".to_string();
+        let cap = "joint_birth_registration_Capacity".to_string();
+        for pass in 1..LOSS_WINDOW_ROW_EVERY {
+            assert!(
+                window.observe(0, 2, &[pred.clone(), cap.clone()]).is_none(),
+                "pass {pass}: silent accumulation"
+            );
+        }
+        let row = window
+            .observe(0, 2, &[pred.clone(), cap.clone()])
+            .expect("pass 60 rows");
+        assert!(
+            row.reason.contains("predecessor_Capacity"),
+            "honest cause tokens: {}",
+            row.reason
+        );
+        assert!(row.reason.contains("w=1"), "first window: {}", row.reason);
+        assert!(row.reason.contains("n=120"), "flow count: {}", row.reason);
+        assert!(
+            window.observe(0, 1, &[pred.clone()]).is_none(),
+            "fresh window accumulates again"
+        );
+    }
+
+    /// r17: a short outage flushes one row when it ends (install or
+    /// clean pass), so sparse loss is named too — never only the
+    /// 60-cadence.
+    #[test]
+    fn loss_window_flushes_short_outages_on_end() {
+        let mut window = JointLossWindow::default();
+        let taint = "joint_birth_claim_ImageTainted".to_string();
+        assert!(window.observe(0, 1, &[taint.clone()]).is_none());
+        assert!(window.observe(0, 1, &[taint.clone()]).is_none());
+        let row = window.observe(1, 0, &[]).expect("install flushes");
+        assert!(row.reason.contains("Tainted"), "cause kept: {}", row.reason);
+        assert!(row.reason.contains("w=1"), "{}", row.reason);
+        assert!(row.reason.contains("n=2"), "{}", row.reason);
+        assert!(
+            window.observe(1, 0, &[]).is_none(),
+            "nothing pending rows nothing"
+        );
+        assert!(window.observe(0, 1, &[taint.clone()]).is_none());
+        let row = window.observe(0, 0, &[]).expect("clean pass flushes");
+        assert!(
+            row.reason.contains("n=1"),
+            "singleton named: {}",
+            row.reason
+        );
+    }
+
+    /// r17: mixed passes (installs AND refusals) flush the pending
+    /// outage, then start a fresh one with the current refusals.
+    #[test]
+    fn loss_window_mixed_pass_flushes_then_restarts() {
+        let mut window = JointLossWindow::default();
+        let pred = "joint_birth_predecessor_first".to_string();
+        let cap = "joint_birth_registration_Capacity".to_string();
+        assert!(window.observe(0, 1, &[pred.clone()]).is_none());
+        assert!(window.observe(0, 1, &[pred.clone()]).is_none());
+        let row = window
+            .observe(1, 1, &[cap.clone()])
+            .expect("mixed pass flushes pending");
+        assert!(row.reason.contains("predecessor"), "{}", row.reason);
+        assert!(!row.reason.contains("Capacity"), "{}", row.reason);
+        assert!(row.reason.contains("n=2"), "{}", row.reason);
+        let row = window.observe(0, 0, &[]).expect("fresh outage flushes");
+        assert!(row.reason.contains("Capacity"), "{}", row.reason);
+        assert!(!row.reason.contains("predecessor"), "{}", row.reason);
+        assert!(row.reason.contains("w=2"), "second window: {}", row.reason);
+    }
+
+    /// r17: windows whose causes lack oracle vocabulary still row
+    /// (typed `other`), so the stretch is timestamped even when
+    /// its causes need the extended vocabulary.
+    #[test]
+    fn loss_window_other_causes_still_row() {
+        let mut window = JointLossWindow::default();
+        let nadm = "joint_birth_no_admission".to_string();
+        assert!(window.observe(0, 1, &[nadm.clone()]).is_none());
+        let row = window.observe(0, 0, &[]).expect("flush rows");
+        assert!(row.reason.contains("other"), "{}", row.reason);
+        assert!(row.reason.contains("n=1"), "{}", row.reason);
     }
 
     /// Marks-counter pin: the staging disposition's diagnostic

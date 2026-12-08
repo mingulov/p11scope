@@ -2304,7 +2304,7 @@ pub(crate) fn joint_birth_funnel_line(
          storage_refused={} s1_finalize={} dropped_ended_domain={} \
          dropped_foreign_session={} dropped_backpressure={} dropped_no_lane={} \
          dropped_abandoned={} undecided_at_finish={} resource_ledger={} resource_table={} \
-         reoffer_armed={} reoffer_exhausted={} reoffer_declined={} oversized={oversized} \
+         reoffer_armed={} reoffer_exhausted={} reoffer_declined={} reoffer_ttl_exhausted={} oversized={oversized} \
          stash_shed={stashed} merge_refused={merge_refused}",
         funnel.unlinked,
         funnel.prepare_owner,
@@ -2329,6 +2329,7 @@ pub(crate) fn joint_birth_funnel_line(
         funnel.reoffer_armed,
         funnel.reoffer_exhausted,
         funnel.reoffer_declined,
+        funnel.reoffer_ttl_exhausted,
     )
 }
 

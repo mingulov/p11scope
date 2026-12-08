@@ -51,3 +51,5 @@ pub(crate) mod unbound_exe;
 
 #[cfg(test)]
 mod test_subject;
+#[cfg(test)]
+mod view_ids;

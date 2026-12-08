@@ -63,7 +63,7 @@ fn row(view: u32) -> ReconciledModule {
             pre_copy_up: None,
             path: format!("differential-row-{view}"),
             tables_scan_finished: false,
-            tables_decode_finished: false,
+            tables_decode_stopped: false,
             table_decode_attempted: false,
             decoder_abi: None,
             exports: Vec::new(),

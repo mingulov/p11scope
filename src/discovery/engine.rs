@@ -49592,6 +49592,10 @@ impl Engine {
 pub(crate) mod tests;
 
 #[cfg(test)]
+#[path = "view_ids/differential.rs"]
+mod view_ids_differential;
+
+#[cfg(test)]
 #[path = "prearm_witness_tests.rs"]
 mod prearm_witness_tests;
 

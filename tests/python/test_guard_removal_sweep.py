@@ -14,9 +14,9 @@ of validate_induced. Each collected guard is removed in turn in a
 temp copy (replaced by `pass`, so the mutant is exactly "this guard
 is gone") and run against the committed canary suite: the checker
 self-test plus the checker-touching test classes at both widths
-(CANARY_TEST_CLASSES below, completeness-pinned by
-test_guard_sweep_corpus.py: every TestCase in test_canary_evidence.py
-that touches the capture checker must be listed). There is no
+(CANARY_TEST_CLASSES below, completeness-pinned behaviorally by
+test_guard_sweep_corpus.py: every swept guard must be reached by the
+corpus or pinned in the reachability registry). There is no
 hand-named function list and no silent
 exemption: a validator the entries can reach is collected, whatever
 its name.
@@ -506,19 +506,26 @@ def run(cmd, cwd, env, timeout):
 
 def stage_layout(checker_text, base):
     work = Path(tempfile.mkdtemp(prefix="guard-sweep-", dir=str(base)))
-    scripts = work / "scripts"
-    fixture_dir = work / "crates" / "discover" / "tests" / "fixture"
-    scripts.mkdir(parents=True)
-    fixture_dir.mkdir(parents=True)
-    (scripts / "check-capture-evidence.py").write_text(checker_text, encoding="utf-8")
-    # The checker resolves its sibling _canary_emit via its own directory
-    # (sys.path.insert(0, parent-of-__file__)), so the staged subprocess
-    # copy needs it beside it — the same mutant closure
-    # test_capture_privacy_redaction stages. A missing sibling fails the
-    # baseline loudly (ModuleNotFoundError), never silently.
-    shutil.copy(ROOT / "scripts" / "_canary_emit.py",
-                scripts / "_canary_emit.py")
-    shutil.copy(FIXTURE, fixture_dir / FIXTURE.name)
+    try:
+        scripts = work / "scripts"
+        fixture_dir = work / "crates" / "discover" / "tests" / "fixture"
+        scripts.mkdir(parents=True)
+        fixture_dir.mkdir(parents=True)
+        (scripts / "check-capture-evidence.py").write_text(
+            checker_text, encoding="utf-8")
+        # The checker resolves its sibling _canary_emit via its own directory
+        # (sys.path.insert(0, parent-of-__file__)), so the staged subprocess
+        # copy needs it beside it — the same mutant closure
+        # test_capture_privacy_redaction stages. A missing sibling fails the
+        # baseline loudly (ModuleNotFoundError), never silently.
+        shutil.copy(ROOT / "scripts" / "_canary_emit.py",
+                    scripts / "_canary_emit.py")
+        shutil.copy(FIXTURE, fixture_dir / FIXTURE.name)
+    except Exception:
+        # Setup happens before run_suites owns the directory: a failure
+        # here must still not leak scratch, and stays loud (re-raised).
+        shutil.rmtree(work, ignore_errors=True)
+        raise
     return work
 
 
@@ -722,6 +729,23 @@ def main(argv):
 class GuardRemovalSweepTests(unittest.TestCase):
     def test_all_guards_killed(self):
         self.assertEqual(main([]), 0)
+
+
+class StageLayoutCleanupTests(unittest.TestCase):
+    def test_setup_failure_removes_workdir_and_reraises(self):
+        tmpdir = Path(os.environ.get("TMPDIR", "/tmp"))
+        tmpdir.mkdir(parents=True, exist_ok=True)
+        base = Path(tempfile.mkdtemp(prefix="stage-cleanup-", dir=str(tmpdir)))
+        self.addCleanup(shutil.rmtree, base, ignore_errors=True)
+        before = set(base.iterdir())
+        global FIXTURE
+        saved, FIXTURE = FIXTURE, base / "no-such-fixture.c"
+        try:
+            with self.assertRaises(FileNotFoundError):
+                stage_layout("pass\n", base)
+        finally:
+            FIXTURE = saved
+        self.assertEqual(set(base.iterdir()), before)
 
 
 # Sweep flags keep the direct CLI; anything else (bare, -v, unittest

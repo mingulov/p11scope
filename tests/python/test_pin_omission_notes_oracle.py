@@ -141,8 +141,9 @@ class PinOmissionNotesOracleTests(unittest.TestCase):
         # present-but-empty list, a non-list, a wrong kind, a malformed
         # identity, a backward or miscounted window, a moved pair, an
         # unknown or missing key, an out-of-range stamp inside an
-        # otherwise consistent window, an unbounded stamp, or an
-        # equality-colliding non-bool flag — fails closed in every lane.
+        # otherwise consistent window, an unbounded stamp, an
+        # equality-colliding non-bool flag, or a bool where a u64 is
+        # required — fails closed in every lane.
         bad_note_values = [
             {"kind": "settled"},
             {"kind": None},
@@ -175,6 +176,18 @@ class PinOmissionNotesOracleTests(unittest.TestCase):
             {"settled_ns": 1 << 70},
             {"module_refused_at_omission": 0},
             {"module_refused_at_settle": 0},
+            # Below: bool/uint confusion holes (True == 1 passes the
+            # sibling ==/<= guards; only the uint type check refuses).
+            {"omitted_ns": 0, "rejoined_ns": True, "duration_ns": 1},
+            {"rejoined_ns": 101, "duration_ns": True},
+            {"module_entries_skipped_at_omission": True,
+             "module_entries_skipped_at_settle": 1},
+            {"module_entries_skipped_at_omission": 1,
+             "module_entries_skipped_at_settle": True},
+            {"module_history_skips_at_omission": True,
+             "module_history_skips_at_settle": 1},
+            {"module_history_skips_at_omission": 1,
+             "module_history_skips_at_settle": True},
             {"bogus": 1},
             {"kind": ABSENT},
             {"duration_ns": ABSENT},

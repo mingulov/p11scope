@@ -33719,9 +33719,7 @@ pub(crate) mod tests {
         *scene.adapter.voided_through.edit() = 7;
         let router = proof.key.router;
         assert!(
-            !scene
-                .adapter
-                .mint_uses_successor((COOKIE, EXEC), router),
+            !scene.adapter.mint_uses_successor((COOKIE, EXEC), router),
             "live key refuses the mint"
         );
         // Tainted: the TTL quarantine goes first.
@@ -33736,9 +33734,7 @@ pub(crate) mod tests {
             .adapter
             .taint_image((COOKIE, EXEC), TaintCause::SightingFailure);
         assert!(
-            !scene
-                .adapter
-                .mint_uses_successor((COOKIE, EXEC), router),
+            !scene.adapter.mint_uses_successor((COOKIE, EXEC), router),
             "tainted image refuses the mint"
         );
         // Voidless: pre-void eras never quorum-mint.
@@ -33754,9 +33750,7 @@ pub(crate) mod tests {
             .refused = true;
         assert_eq!(*scene.adapter.voided_through, 0);
         assert!(
-            !scene
-                .adapter
-                .mint_uses_successor((COOKIE, EXEC), router),
+            !scene.adapter.mint_uses_successor((COOKIE, EXEC), router),
             "voidless history refuses the mint"
         );
         // Genesis: no latest key needs no successor.
@@ -33765,9 +33759,7 @@ pub(crate) mod tests {
         *scene.adapter.voided_through.edit() = 7;
         let router = proof.key.router;
         assert!(
-            !scene
-                .adapter
-                .mint_uses_successor((999, 999), router),
+            !scene.adapter.mint_uses_successor((999, 999), router),
             "unknown image refuses the mint"
         );
     }

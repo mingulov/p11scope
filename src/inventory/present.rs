@@ -2585,8 +2585,7 @@ pub(crate) const JOINT_TAINT_EXPIRED_REASON: &str = "joint_taint_expired_Tainted
 /// The subject one Joint uses-quorum mint discloses under: a
 /// successorless uses-only binding minted a fresh live incarnation
 /// after repeated futile re-offers, so attribution resumes.
-pub(crate) const JOINT_USES_QUORUM_SUBJECT: &str =
-    "Joint key operations recovered on uses quorum";
+pub(crate) const JOINT_USES_QUORUM_SUBJECT: &str = "Joint key operations recovered on uses quorum";
 
 /// The reason only the presentation-synthesized bootstrap row carries
 /// ([`silent_bootstrap_gap`]): no retained registry recording uses it.

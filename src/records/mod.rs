@@ -436,4 +436,191 @@ mod m {
         let got = String::from_utf8(output.stdout).expect("pins output is UTF-8");
         assert_eq!(got, "SPANS-OK\n");
     }
+
+    const FIXTURE_ROOT_TOML: &str = r##"[package]
+name = "fxroot"
+version = "0.0.0"
+edition = "2021"
+
+[lib]
+name = "fxroot"
+path = "src/lib.rs"
+
+[workspace]
+members = ["consumer"]
+"##;
+
+    const FIXTURE_LIB_RS: &str = "pub const OLD_ITEM: u32 = 7;\n";
+
+    const FIXTURE_MIRRORS_TOML: &str = r##"schema = 1
+crate = "fxrecords"
+
+[[mirrors]]
+old_file = "src/lib.rs"
+item = "OLD_ITEM"
+live = true
+"##;
+
+    const FIXTURE_CALLERS_MD: &str = r##"# Fixture callers
+
+| site | notes | disposition |
+|---|---|---|
+| `src/lib.rs:1` `OLD_ITEM` | fixture | PORTED (x) |
+"##;
+
+    const FIXTURE_CONSUMER_TOML: &str = r##"[package]
+name = "fxconsumer"
+version = "0.0.0"
+edition = "2021"
+
+[dev-dependencies]
+fxroot = { path = ".." }
+"##;
+
+    const FIXTURE_CONSUMER_LIB_RS: &str = "// fixture consumer lib\n";
+
+    const FIXTURE_CONSUMER_TEST_RS: &str = r##"#[test]
+fn uses_old() {
+    let value = fxroot::OLD_ITEM;
+    assert_eq!(value, 7);
+}
+"##;
+
+    const FIXTURE_CARGO_SH: &str = "#!/bin/sh\nexec cargo \"$@\"\n";
+
+    /// Reverse-dependency coverage (default suite): a use in a
+    /// workspace member that dev-depends on the root is counted.
+    /// Runs the real inventory (`--only default`) over a tiny
+    /// two-crate fixture workspace and pins the exact row and
+    /// count. Narrowing the check plan to the root package
+    /// drops the row and fails this test.
+    #[test]
+    fn inventory_counts_reverse_dependent_uses() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir =
+            std::env::temp_dir().join(format!("records-probe-fixture-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let root = dir.join("fx");
+        for (name, content) in [
+            ("Cargo.toml", FIXTURE_ROOT_TOML),
+            ("src/lib.rs", FIXTURE_LIB_RS),
+            ("MIRRORS.toml", FIXTURE_MIRRORS_TOML),
+            ("CALLERS.md", FIXTURE_CALLERS_MD),
+            ("consumer/Cargo.toml", FIXTURE_CONSUMER_TOML),
+            ("consumer/src/lib.rs", FIXTURE_CONSUMER_LIB_RS),
+            ("consumer/tests/t.rs", FIXTURE_CONSUMER_TEST_RS),
+            ("scripts/cargo.sh", FIXTURE_CARGO_SH),
+        ] {
+            let path = root.join(name);
+            std::fs::create_dir_all(path.parent().expect("parent")).expect("fixture dir");
+            std::fs::write(&path, content).expect("write fixture");
+        }
+        std::fs::set_permissions(
+            root.join("scripts/cargo.sh"),
+            std::fs::Permissions::from_mode(0o755),
+        )
+        .expect("chmod stub");
+        let status = Command::new("cargo")
+            .arg("generate-lockfile")
+            .arg("--offline")
+            .current_dir(&root)
+            .status()
+            .expect("generate lockfile");
+        assert!(status.success(), "fixture lockfile failed");
+        for args in [&["init", "-q"][..], &["add", "-A"][..]] {
+            let status = Command::new("git")
+                .args(args)
+                .current_dir(&root)
+                .status()
+                .expect("git fixture");
+            assert!(status.success(), "git {args:?} failed");
+        }
+        let work = dir.join("work");
+        let sites = dir.join("sites.tsv");
+        let output = Command::new("python3")
+            .arg("-I")
+            .arg(format!(
+                "{}/src/records/deprecated_probe.py",
+                env!("CARGO_MANIFEST_DIR")
+            ))
+            .arg("--root")
+            .arg(&root)
+            .arg("--mirrors")
+            .arg("MIRRORS.toml")
+            .arg("--callers")
+            .arg("CALLERS.md")
+            .arg("--work")
+            .arg(&work)
+            .arg("inventory")
+            .arg("--only")
+            .arg("default")
+            .arg("--sites-out")
+            .arg(&sites)
+            .current_dir(env!("CARGO_MANIFEST_DIR"))
+            .output()
+            .expect("run fixture inventory");
+        assert!(
+            output.status.success(),
+            "fixture inventory failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let got = String::from_utf8(output.stdout).expect("counts are UTF-8");
+        assert_eq!(got, "OLD_ITEM:1\n", "fixture counts wrong");
+        let sites_text = std::fs::read_to_string(&sites).expect("read sites");
+        assert_eq!(
+            sites_text, "consumer/tests/t.rs:3:U:OLD_ITEM\n",
+            "fixture sites wrong"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Reverse-dependency guard pins (default suite, no cargo):
+    /// the real tree checks exactly root plus scopekit; a
+    /// detached, featured, or re-exporting dependent refuses
+    /// with its typed reason.
+    #[test]
+    fn inventory_reverse_dependent_guard_pins_shapes() {
+        let root = env!("CARGO_MANIFEST_DIR");
+        let output = Command::new("python3")
+            .arg("-I")
+            .arg("-c")
+            .arg(format!(
+                "import sys, tempfile, os\nsys.path.insert(0, {proberoot:?})\
+                 \nimport deprecated_probe as d\
+                 \nchecked = d.check_reverse_dependents({root:?})\
+                 \nassert checked == {{'p11scope': True, 'scopekit-hostenv': False}}, checked\
+                 \ndef mkrepo(files):\
+                 \n tmp = tempfile.mkdtemp(prefix='depguard-')\
+                 \n for rel, text in files.items():\
+                 \n  full = os.path.join(tmp, rel)\
+                 \n  os.makedirs(os.path.dirname(full), exist_ok=True)\
+                 \n  open(full, 'w').write(text)\
+                 \n return tmp\
+                 \nROOT_TOML = '[package]\\nname = \"r\"\\nversion = \"0.0.0\"\\n[workspace]\\nmembers = [\"a\"]\\n'\
+                 \nROOT_TOML_EMPTY = '[package]\\nname = \"r\"\\nversion = \"0.0.0\"\\n[workspace]\\nmembers = []\\n'\
+                 \nimport shutil\
+                 \nfor name, files, reason in [\
+                 \n ('detached', {{'Cargo.toml': ROOT_TOML_EMPTY, 'src/lib.rs': '// root\\n', 'x/Cargo.toml': '[package]\\nname = \"x\"\\nversion = \"0.0.0\"\\n[dependencies]\\nr = {{ path = \"..\" }}\\n'}}, 'probe-detached-dependent'),\
+                 \n ('featured', {{'Cargo.toml': ROOT_TOML, 'src/lib.rs': '// root\\n', 'a/Cargo.toml': '[package]\\nname = \"a\"\\nversion = \"0.0.0\"\\n[features]\\nbig = []\\n[dev-dependencies]\\nr = {{ path = \"..\" }}\\n', 'a/src/lib.rs': '// member\\n'}}, 'probe-featured-dependent'),\
+                 \n ('reexport', {{'Cargo.toml': ROOT_TOML, 'src/lib.rs': '// root\\n', 'a/Cargo.toml': '[package]\\nname = \"a\"\\nversion = \"0.0.0\"\\n', 'a/src/lib.rs': 'pub use r::thing;\\n'}}, 'probe-root-reexport'),\
+                 \n]:\
+                 \n tmp = mkrepo(files)\
+                 \n try:\n  d.check_reverse_dependents(tmp)\
+                 \n except d.Refusal as refusal:\n  assert refusal.reason == reason, (name, refusal.reason)\
+                 \n else:\n  raise SystemExit(f'MISS={{name}}')\
+                 \n finally:\n  shutil.rmtree(tmp, ignore_errors=True)\
+                 \nsys.__stdout__.write('GUARD-OK\\n')\n",
+                proberoot = format!("{root}/src/records"),
+            ))
+            .current_dir(root)
+            .output()
+            .expect("run guard pins");
+        assert!(
+            output.status.success(),
+            "guard pins failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let got = String::from_utf8(output.stdout).expect("pins output is UTF-8");
+        assert_eq!(got, "GUARD-OK\n");
+    }
 }

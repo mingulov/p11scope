@@ -499,25 +499,168 @@ def own_spans(root, mirrors, markers):
     return spans
 
 
-def check_configs():
-    """[(name, cargo_flags)] for the valid feature configs.
+def cargo_metadata(root):
+    """Parsed `cargo metadata --no-deps` (offline, git-free).
 
-    Nothing is renamed, so every target compiles and every
-    config's warnings are collected (a use compiled only under
-    one config still warns there). ``-p p11scope`` covers every
-    crate that can name a deprecated item: only p11scope's own
-    targets depend on its code (scopekit, the sole reverse
-    dependent, names no mirrored module). The manifest-only
-    config is dropped: insertions land under src/ (asserted),
-    and the manifest package neither holds deprecated items
-    nor depends on p11scope, so it cannot warn.
+    The guard runs on hosts without a git checkout (remote
+    build trees), so workspace shape comes from cargo, and
+    detached-manifest discovery walks the filesystem (build
+    and VCS directories excluded).
+    """
+    try:
+        proc = subprocess.run(
+            [
+                "cargo", "metadata", "--offline",
+                "--format-version", "1", "--no-deps",
+                "--manifest-path", os.path.join(root, "Cargo.toml"),
+            ],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            check=False,
+            text=True,
+        )
+    except OSError:
+        raise Refusal("probe-metadata-unavailable", root)
+    if proc.returncode != 0:
+        raise Refusal("probe-metadata-failed", f"exit {proc.returncode}")
+    try:
+        return json.loads(proc.stdout)
+    except ValueError:
+        raise Refusal("probe-metadata-unparseable", root)
+
+
+def walk_files(root, suffix):
+    """Git-free file walk (skips VCS/build output dirs)."""
+    found = []
+    for directory, dirnames, filenames in os.walk(root):
+        dirnames[:] = sorted(
+            name for name in dirnames if name not in (".git", "target")
+        )
+        for name in sorted(filenames):
+            if name.endswith(suffix):
+                found.append(os.path.relpath(os.path.join(directory, name), root))
+    return sorted(found)
+
+
+DEP_SECTION_RE = re.compile(
+    r"\[\s*(?:target\.[^\]]+\.)?(?:dev-|build-)?dependencies(?:\..*)?\s*\]"
+)
+
+
+def manifest_depends_on(text, root_pkg):
+    """True when dependency sections name the root package."""
+    section = None
+    for line in text.splitlines():
+        stripped = line.strip()
+        if stripped.startswith("["):
+            header = re.match(r"\[(.+)\]$", stripped)
+            section = header.group(1) if header else None
+            continue
+        if section is None or DEP_SECTION_RE.match(f"[{section}]") is None:
+            continue
+        if re.match(re.escape(root_pkg) + r"\s*=", stripped):
+            return True
+        if re.search(r'package\s*=\s*"' + re.escape(root_pkg) + r'"', stripped):
+            return True
+    return False
+
+
+def check_reverse_dependents(root):
+    """{pkg: is_root} checked set; fail closed on coverage gaps.
+
+    Every direct dependent of the root package must be a
+    workspace member (a detached path-dependent is not
+    compiled by any check and refuses), featureless (a
+    featured dependent needs per-config design, it refuses),
+    and no member may re-export the root (`pub use
+    <root>::` would let non-dependents name root items
+    through it). The returned set drives the check plan, so
+    a new dependent is covered the run it appears (and the
+    counts pin goes loud if it adds a use). Git-free: members
+    come from cargo metadata, detached discovery and the
+    re-export scan walk the tree.
+    """
+    metadata = cargo_metadata(root)
+    by_dir = {}
+    for package in metadata.get("packages", []):
+        manifest = package.get("manifest_path", "")
+        rel = os.path.relpath(os.path.dirname(manifest), root)
+        by_dir[os.path.normpath(rel)] = package["name"]
+    if "." not in by_dir and "" not in by_dir:
+        raise Refusal("probe-no-root-package", root)
+    root_pkg = by_dir.get(".", by_dir.get(""))
+    members = set(by_dir)
+    dependents = set()
+    for path in walk_files(root, "Cargo.toml"):
+        full = os.path.join(root, path)
+        try:
+            with open(full, encoding="utf-8") as handle:
+                text = handle.read()
+        except OSError:
+            raise Refusal("probe-manifest-unreadable", path)
+        if manifest_depends_on(text, root_pkg):
+            dependents.add(os.path.dirname(path))
+    dependents.discard("")
+    dependents.discard(".")
+    for dep in sorted(dependents):
+        if dep not in members:
+            raise Refusal("probe-detached-dependent", dep)
+    checked = {root_pkg: True}
+    for dep in sorted(dependents):
+        with open(
+            os.path.join(root, dep, "Cargo.toml"), encoding="utf-8"
+        ) as handle:
+            text = handle.read()
+        section = None
+        for line in text.splitlines():
+            stripped = line.strip()
+            header = re.match(r"\[(.+)\]$", stripped)
+            if header:
+                section = header.group(1)
+                if section == "features":
+                    raise Refusal("probe-featured-dependent", dep)
+        checked[by_dir[dep]] = False
+    reexport = re.compile(
+        r"pub\s+use\s+" + re.escape(root_pkg) + r"(?![A-Za-z0-9_])"
+    )
+    # Only non-root members can bridge root items outward; the
+    # root's own files cannot self-import, and detached trees
+    # are refused at the dependency edge when they matter.
+    prefixes = sorted(
+        member + "/" for member in members if member not in (".", "")
+    )
+    for path in walk_files(root, ".rs"):
+        if not any(path.startswith(prefix) for prefix in prefixes):
+            continue
+        with open(
+            os.path.join(root, path), encoding="utf-8", errors="replace"
+        ) as handle:
+            for lineno, line in enumerate(handle, 1):
+                stripped = line.strip()
+                if stripped.startswith(("//", "/*", "*")):
+                    continue
+                if reexport.search(line):
+                    raise Refusal(
+                        "probe-root-reexport",
+                        f"{path}:{lineno}",
+                    )
+    return checked
+
+
+def check_configs():
+    """[(name, cargo_flags)] for the valid root-package configs.
+
+    The root package is checked under every config with its
+    own true feature polarity (`-p`, never `--workspace`: a
+    workspace-wide stub would pull defaults back in through
+    reverse-dependency edges and lose `not(feature)` rows).
     """
     return [
-        ("default", ["-p", "p11scope", "--all-targets"]),
+        ("default", ["--all-targets"]),
         (
             "stub",
             [
-                "-p", "p11scope", "--all-targets",
+                "--all-targets",
                 "--no-default-features", "--features",
                 "stub-object-attributes",
             ],
@@ -525,7 +668,7 @@ def check_configs():
         (
             "combo-root",
             [
-                "-p", "p11scope", "--all-targets", "--features",
+                "--all-targets", "--features",
                 ",".join(
                     [
                         "h6-reexec-diagnostic",
@@ -536,6 +679,27 @@ def check_configs():
             ],
         ),
     ]
+
+
+def check_plan(checked):
+    """[(name, package, cargo_flags)] derived from the checked set.
+
+    The root package runs every config. Reverse dependents are
+    featureless (guarded by `check_reverse_dependents`), so one
+    default-resolve check each covers them completely: their
+    code cannot branch on features, and the p11scope APIs they
+    use are ungated, so any feature set warns identically.
+    """
+    roots = sorted(pkg for pkg, is_root in checked.items() if is_root)
+    dependents = sorted(pkg for pkg, is_root in checked.items() if not is_root)
+    if len(roots) != 1:
+        raise Refusal("probe-no-root", f"{len(roots)} roots")
+    plan = []
+    for name, flags in check_configs():
+        plan.append((name, roots[0], ["-p", roots[0]] + flags))
+    for package in dependents:
+        plan.append(("default", package, ["-p", package, "--all-targets"]))
+    return plan
 
 
 def cargo_prefix():
@@ -716,6 +880,8 @@ def cmd_inventory(args):
         f"{len(items - bare)} methods)",
         file=sys.stderr,
     )
+    checked = check_reverse_dependents(root)
+    print(f"probe: checked packages {sorted(checked)}", file=sys.stderr)
     tracked = set(tracked_rs_files(root))
     work = args.work or tempfile.mkdtemp(prefix="records-probe-")
     os.makedirs(work, exist_ok=True)
@@ -735,20 +901,21 @@ def cmd_inventory(args):
             print("probe: dry run clean", file=sys.stderr)
             return 0
         only = getattr(args, "only", None)
-        configs = [
-            (name, flags)
-            for name, flags in check_configs()
+        plan = [
+            (name, package, flags)
+            for name, package, flags in check_plan(checked)
             if only is None or name == only
         ]
-        if only is not None and not configs:
+        if only is not None and not plan:
             raise Refusal("probe-unknown-config", only)
         rows = set()
-        for name, flags in configs:
-            diagnostics = run_check(probe, name, flags, work)
+        for name, package, flags in plan:
+            label = f"{name} {package}"
+            diagnostics = run_check(probe, label, flags, work)
             rows |= collect_rows(
                 probe, diagnostics, items, bare, tracked, spans, markers
             )
-            print(f"probe: {name} {len(rows)} rows so far", file=sys.stderr)
+            print(f"probe: {label} {len(rows)} rows so far", file=sys.stderr)
         counts = {item: 0 for _, item in mirrors}
         for _path, _line, item in rows:
             counts[item] += 1

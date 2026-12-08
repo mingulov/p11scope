@@ -133,6 +133,21 @@ Each guard refuses loudly (exit 2) instead of guessing:
 | message attribution | every diagnostic names exactly a mirrored item (methods by `Scope::method`, variants by enum; fields excluded) |
 | foreign-span refusal | every row lands on a tracked in-tree file (broken pipe exits 1 by convention, defensive) |
 | own-span exclusion | declaration/impl self-uses are not callers (brace-matched; nested twins/impls refuse) |
+| reverse-dependency guard | every direct dependent is a checked member, featureless, and re-export-free (detached/featured/re-exporting shapes refuse) |
+
+## Compile-coverage sites
+
+Each feature config is a site: the packages it compiles, and
+the test that fails if coverage narrows. The check plan is
+derived from the guard's checked set every run
+(`p11scope` plus every reverse dependent), never hardcoded.
+
+| site | packages compiled | killing test |
+|---|---|---|
+| default | `p11scope` (all targets, default features) + every checked reverse dependent (`-p <pkg> --all-targets`, default resolve) | `inventory_counts_reverse_dependent_uses` (a use in the consumer counts; dropping the consumer from the plan yields 0 rows) |
+| stub | `p11scope` with true no-default polarity (`-p`, so reverse-dependency edges cannot pull defaults back in; a workspace-wide stub would lose the `21243`/`21304` `not(wide)` rows) | the committed counts (those rows vanish if polarity breaks) |
+| combo-root | `p11scope` with the three diagnostic features (dependents ride the default-resolve check: featureless, guarded, their p11scope APIs ungated) | same fixture test |
+| guard shapes | detached / featured / re-exporting dependents refuse instead of being silently uncovered | `inventory_reverse_dependent_guard_pins_shapes` (real-tree set pin + three refusal fixtures) |
 
 ## Ported items
 

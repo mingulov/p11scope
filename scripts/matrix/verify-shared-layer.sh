@@ -90,6 +90,7 @@ receipt_finalize() {
         git diff --quiet && git diff --cached --quiet || t4_result=1
         [ "$(receipt_digest scripts/matrix/verify-shared-layer.sh 2>/dev/null)" = "$RECEIPT_DRIVER_HASH" ] || t4_result=1
         [ "$(receipt_digest scripts/check-capture-evidence.py 2>/dev/null)" = "$RECEIPT_CHECKER_HASH" ] || t4_result=1
+        [ "$(receipt_digest scripts/lib/splitsources.py 2>/dev/null)" = "$RECEIPT_SPLITSOURCES_HASH" ] || t4_result=1
         if [ "${RECEIPT_PREPARED_ADMITTED-0}" -eq 1 ]; then
             if "$P11SCOPE_PREPARED_PYTHON" -I scripts/prepared-dependency-evidence.py \
                 recheck --prefix "$RECEIPT_PREPARED_PREFIX"; then
@@ -139,7 +140,7 @@ receipt_receipt_run() {
     mkdir -m 700 "$RECEIPT_ROOT/artifacts" "$RECEIPT_ROOT/work"
     RECEIPT_ARTIFACTS_ID=$(stat -Lc %d:%i "$RECEIPT_ROOT/artifacts")
     RECEIPT_WORK_ID=$(stat -Lc %d:%i "$RECEIPT_ROOT/work")
-    RECEIPT_HEAD= RECEIPT_TREE= RECEIPT_DRIVER_HASH= RECEIPT_CHECKER_HASH=
+    RECEIPT_HEAD= RECEIPT_TREE= RECEIPT_DRIVER_HASH= RECEIPT_CHECKER_HASH= RECEIPT_SPLITSOURCES_HASH=
     RECEIPT_PREPARED_ADMITTED=0
     RECEIPT_PREPARED_PREFIX=$RECEIPT_ROOT/artifacts/shared.prepared
     trap receipt_finalize EXIT INT TERM HUP
@@ -151,12 +152,12 @@ receipt_receipt_run() {
     RECEIPT_LOCK_ID=$(stat -Lc %d:%i "$RECEIPT_CAMPAIGN/.receipt.lock")
     RECEIPT_HEAD=$(git rev-parse HEAD) || exit 77; RECEIPT_TREE=$(git rev-parse 'HEAD^{tree}') || exit 77
     git diff --quiet && git diff --cached --quiet || exit 77
-    RECEIPT_DRIVER_HASH=$(receipt_digest scripts/matrix/verify-shared-layer.sh); RECEIPT_CHECKER_HASH=$(receipt_digest scripts/check-capture-evidence.py)
+    RECEIPT_DRIVER_HASH=$(receipt_digest scripts/matrix/verify-shared-layer.sh); RECEIPT_CHECKER_HASH=$(receipt_digest scripts/check-capture-evidence.py); RECEIPT_SPLITSOURCES_HASH=$(receipt_digest scripts/lib/splitsources.py)
     receipt_fact started_utc "$(date -u +%Y-%m-%dT%H:%M:%SZ)"; receipt_fact argv "$0 $1"; receipt_fact cwd "$(pwd -P)"
     receipt_fact uid_gid "$(id -u):$(id -g)"; receipt_fact kernel "$(uname -srmo)"; receipt_fact head "$RECEIPT_HEAD"; receipt_fact tree "$RECEIPT_TREE"
     receipt_fact root_identity "$RECEIPT_ROOT_ID"; receipt_fact artifacts_identity "$RECEIPT_ARTIFACTS_ID"; receipt_fact work_identity "$RECEIPT_WORK_ID"
     receipt_fact lock_identity "$RECEIPT_LOCK_ID"; receipt_fact lock_holder "$$:$(process_starttime $$)"
-    receipt_fact driver_sha256 "$RECEIPT_DRIVER_HASH"; receipt_fact checker_sha256 "$RECEIPT_CHECKER_HASH"
+    receipt_fact driver_sha256 "$RECEIPT_DRIVER_HASH"; receipt_fact checker_sha256 "$RECEIPT_CHECKER_HASH"; receipt_fact splitsources_sha256 "$RECEIPT_SPLITSOURCES_HASH"
     for tool in docker gcc python3 rustup sudo sha256sum git sort xargs; do command -v "$tool" >/dev/null || exit 77; done
     . scripts/prepared-dependency-tools.sh
     . scripts/prepared-dependency-snapshot.sh

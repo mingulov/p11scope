@@ -582,6 +582,7 @@ receipt_finalize() {
         fi
         [ "$(receipt_digest scripts/build-release.sh 2>/dev/null)" = "$RECEIPT_DRIVER_HASH" ] || t4_result=1
         [ "$(receipt_digest scripts/check-capture-evidence.py 2>/dev/null)" = "$RECEIPT_CHECKER_HASH" ] || t4_result=1
+        [ "$(receipt_digest scripts/lib/splitsources.py 2>/dev/null)" = "$RECEIPT_SPLITSOURCES_HASH" ] || t4_result=1
         if [ "$RECEIPT_PREPARED_ADMITTED" -eq 1 ] && [ "$t4_recheck_allowed" -eq 1 ]; then
             if "$T4_TOOL_python3" -I scripts/prepared-dependency-evidence.py recheck \
                 --prefix "$RECEIPT_PREPARED_PREFIX"; then
@@ -690,7 +691,7 @@ receipt_receipt_run() {
     mkdir -m 700 "$RECEIPT_ROOT/artifacts" "$RECEIPT_ROOT/work"
     RECEIPT_ARTIFACTS_ID=$(stat -Lc %d:%i "$RECEIPT_ROOT/artifacts")
     RECEIPT_WORK_ID=$(stat -Lc %d:%i "$RECEIPT_ROOT/work")
-    RECEIPT_HEAD= RECEIPT_TREE= RECEIPT_DRIVER_HASH= RECEIPT_CHECKER_HASH=
+    RECEIPT_HEAD= RECEIPT_TREE= RECEIPT_DRIVER_HASH= RECEIPT_CHECKER_HASH= RECEIPT_SPLITSOURCES_HASH=
     RECEIPT_CHILD_FACTS_ID= RECEIPT_CHILD_FACTS_HASH= RECEIPT_TOOLS=
     RECEIPT_PREPARED_ADMITTED=0
     RECEIPT_PREPARED_PREFIX=$RECEIPT_ROOT/artifacts/release.prepared
@@ -716,7 +717,7 @@ receipt_receipt_run() {
         t4_found=$(command -v "$t4_tool") || exit 77
         receipt_pin_tool "$t4_found" "T4_TOOL_$t4_tool" || exit 77
     done
-    RECEIPT_DRIVER_HASH=$(receipt_digest scripts/build-release.sh); RECEIPT_CHECKER_HASH=$(receipt_digest scripts/check-capture-evidence.py)
+    RECEIPT_DRIVER_HASH=$(receipt_digest scripts/build-release.sh); RECEIPT_CHECKER_HASH=$(receipt_digest scripts/check-capture-evidence.py); RECEIPT_SPLITSOURCES_HASH=$(receipt_digest scripts/lib/splitsources.py)
     receipt_fact started_utc "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
     receipt_fact argv "$P11SCOPE_RECEIPT_CALLER_ARGV0 $1"; receipt_fact cwd "$(pwd -P)"
     receipt_fact capture_mode "$RELEASE_CAPTURE_MODE"
@@ -732,7 +733,7 @@ receipt_receipt_run() {
     receipt_fact uid_gid "$(id -u):$(id -g)"; receipt_fact kernel "$(uname -srmo)"; receipt_fact head "$RECEIPT_HEAD"; receipt_fact tree "$RECEIPT_TREE"
     receipt_fact root_identity "$RECEIPT_ROOT_ID"; receipt_fact artifacts_identity "$RECEIPT_ARTIFACTS_ID"; receipt_fact work_identity "$RECEIPT_WORK_ID"
     receipt_fact lock_identity "$RECEIPT_LOCK_ID"; receipt_fact lock_holder "$$:$(process_starttime $$)"
-    receipt_fact driver_sha256 "$RECEIPT_DRIVER_HASH"; receipt_fact checker_sha256 "$RECEIPT_CHECKER_HASH"
+    receipt_fact driver_sha256 "$RECEIPT_DRIVER_HASH"; receipt_fact checker_sha256 "$RECEIPT_CHECKER_HASH"; receipt_fact splitsources_sha256 "$RECEIPT_SPLITSOURCES_HASH"
     RECEIPT_CONFIGS=$(receipt_cargo_config_scan) \
         || { echo "cannot evaluate the effective cargo home" >&2; exit 77; }
     [ -z "$RECEIPT_CONFIGS" ] || { echo "untracked cargo config: $RECEIPT_CONFIGS" >&2; exit 77; }

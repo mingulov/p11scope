@@ -41,6 +41,8 @@ _LEDGER = ("scripts/check-known-failing.py", "scripts/ci/privileged-lib-results.
            "scripts/check-ignored-tests.py")
 _LIB = _CI + _COUNTER + _WRAP + _LEDGER + ("scripts/privileged_verdict.py",)
 _PUBLIC = ("scripts/public-cli-oracle.py", "scripts/check-capture-evidence.py", "scripts/_canary_emit.py",
+           # Import closure of the staged check-capture-evidence.py (top-level `import splitsources`).
+           "scripts/lib/splitsources.py",
            "scripts/system-scope-measure.py",
            "scripts/qualify_records.py", "scripts/release-matrix-contract.py", _PIN,
            "scripts/inventory-mt-oracle.py", "scripts/system-cell-census.py", "scripts/inventory-mt-gate.py",
@@ -68,6 +70,8 @@ CANARY_SOURCE_FILES = ("scripts/verify-canaries.sh", "scripts/product-build.sh",
     "scripts/_canary_emit.py",
     "scripts/capture-stopped-canary.py", "scripts/canary_process_custody.py",
     "scripts/check-canary-evidence.py", "scripts/check-capture-evidence.py", "scripts/check-bpf-map-defs.py",
+    # Import closure of the staged check-capture-evidence.py (top-level `import splitsources`).
+    "scripts/lib/splitsources.py",
     "scripts/dump-owned-bpf-maps.py", "scripts/qualify-task-storage-canary.py", ".release-rust-version",
     "scripts/fixtures/canary_workload.c", "scripts/fixtures/privacy-stack-workload.c")
 CANARY_RUNTIME_SOURCES = ("scripts/fixtures/canary_workload.c", "crates/discover/tests/fixture/version_matrix.c",
@@ -94,7 +98,10 @@ _MATRIX_SELF_TEST = (
     "scripts/dump-owned-bpf-maps.py", "scripts/fixtures/canary_workload.c",
     "scripts/fixtures/privacy-stack-workload.c", "scripts/lane-lib-oracle-1.py", "scripts/lane-lib-oracle-2.py",
     "scripts/lane-lib-oracle-3.py", "scripts/lane-lib-oracle-4.py", "scripts/lane-lib-oracle-5.py",
-    "scripts/lane-lib-oracle-6.py", "scripts/lib.sh", "scripts/native/dump-task-storage.bpf.c",
+    "scripts/lane-lib-oracle-6.py", "scripts/lib.sh",
+    # Import closure of the staged check-capture-evidence.py (top-level `import splitsources`).
+    "scripts/lib/splitsources.py",
+    "scripts/native/dump-task-storage.bpf.c",
     "scripts/native/dump-task-storage.c", "scripts/product-build.sh",
     "scripts/qualify-task-storage-canary.py", "scripts/recorded-process-exec.py", "scripts/verify-canaries.sh",
     # Closure reachability via the matrix-build guard test, which reads the

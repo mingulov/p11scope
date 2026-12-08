@@ -680,9 +680,17 @@ class MatrixContract(unittest.TestCase):
         here = str(Path(owner).parent)
         found.update(here + "/" + name for name in cls.SIBLING.findall(text))
         for from_module, plain_module in cls.SIBLING_IMPORT.findall(text):
-            candidate = "scripts/%s.py" % (from_module or plain_module)
+            module = from_module or plain_module
+            candidate = "scripts/%s.py" % module
             if (ROOT / candidate).is_file():
                 found.add(candidate)
+                continue
+            # Sibling checkers also import from scripts/lib/ (via a
+            # sys.path insert of their parent's lib/ dir); an import
+            # no sibling file satisfies resolves there instead.
+            lib_candidate = "scripts/lib/%s.py" % module
+            if (ROOT / lib_candidate).is_file():
+                found.add(lib_candidate)
         return found | cls.TRANSITIVE.get(owner, set())
 
     def test_every_staged_script_reference_is_staged(self):
@@ -717,6 +725,7 @@ class MatrixContract(unittest.TestCase):
         self.assertIn("scripts/qualify_records.py", self.references("scripts/qualify-public-cli.sh"))
         self.assertIn("tests/fixtures/catalog-driver.c", self.references("scripts/inventory-native-oracle.py"))
         self.assertIn("scripts/_canary_emit.py", self.references("scripts/check-capture-evidence.py"))
+        self.assertIn("scripts/lib/splitsources.py", self.references("scripts/check-capture-evidence.py"))
         self.assertIn("scripts/_canary_emit.py", self.references("scripts/check-canary-evidence.py"))
         self.assertIn("scripts/_canary_emit.py", self.references("scripts/qualify-e16-surfaces.py"))
         # A commented mention is not a reference.
@@ -738,6 +747,10 @@ class MatrixContract(unittest.TestCase):
                 shutil.copy2(ROOT / checker, stage / Path(checker).name)
                 for sibling in siblings:
                     shutil.copy2(ROOT / sibling, stage / Path(sibling).name)
+                # The lib/ import closure rides both halves, so only the
+                # emit helper varies between them.
+                (stage / "lib").mkdir(parents=True, exist_ok=True)
+                shutil.copy2(ROOT / "scripts/lib/splitsources.py", stage / "lib/splitsources.py")
                 missing = subprocess.run(
                     [sys.executable, "-I", str(stage / Path(checker).name), "--self-test"],
                     capture_output=True, text=True, check=False)

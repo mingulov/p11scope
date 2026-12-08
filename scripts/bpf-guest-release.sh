@@ -11,10 +11,18 @@
 # Guest release match: the tag without its leading v must equal uname -r
 # or prefix it, except release candidates, whose tag (v7.4-rc1) boots the
 # dotted triplet (7.4.0-070400rc1-generic): there the triplet prefix plus
-# the same rc marker must match, never another rc number.
+# the same rc marker must match, never another rc number. Rocky vendor
+# tags carry a distro prefix (rocky-<distro>-<kver>); the guest uname is
+# the bare kver, so one rocky-<digits>.<digits>- prefix is stripped
+# before the same match runs.
 release_ok() {
     _release_expected=${1#v}
     _release_guest=$2
+    case "$_release_expected" in
+        rocky-[0-9]*.[0-9]*-[0-9]*)
+            _release_expected=${_release_expected#rocky-[0-9]*.[0-9]*-}
+            ;;
+    esac
     case "$_release_guest" in
         "$_release_expected"|"$_release_expected"-*)
             return 0

@@ -364,6 +364,15 @@ jobs:
           - kernel: v5.15.221
             refusal_control: true
             denial_branch: denied
+          # Rocky 9.9 vendor kernel (a RHEL 5.14 rebuild, GPL): fetched
+          # as RPMs from the Rocky mirror and pinned by sha256
+          # (tests/fixtures/rocky-kernel-sha256sums/), laid out by
+          # scripts/ci/vng-rocky-kernel.sh, booted over the
+          # attached-disk transport (no 9p in this kernel). Budgetless
+          # until verifier rows are recorded for it; the default boot
+          # is the matrix entry (no fips=1 in CI).
+          - kernel: rocky-9.9-5.14.0-741.29.1.el9_9.x86_64
+            rocky: true
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -402,10 +411,11 @@ jobs:
           test -n "${ImageOS:-}"
           test -n "${ImageVersion:-}"
           echo "image=$ImageOS-$ImageVersion" >>"$GITHUB_OUTPUT"
-      # One cache entry per kernel (that kernel's Ubuntu mainline debs
-      # plus vng's extracted boot/lib trees, ~370-590 MB). A miss costs
-      # a download, never a build. Exact key only, no restore-keys (as
-      # in ci.yml).
+      # One cache entry per kernel (that kernel's Ubuntu mainline debs,
+      # or the Rocky RPMs on the rocky leg, plus vng's extracted
+      # boot/lib trees, ~370-590 MB, ~215 MB for the Rocky leg).
+      # A miss costs a download, never a build. Exact key only, no
+      # restore-keys (as in ci.yml).
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/virtme-ng/${{ matrix.kernel }}
@@ -416,6 +426,7 @@ jobs:
       # then verify the exact deb set before the first boot. A mismatch
       # fails the job naming the kernel.
       - name: Verify the kernel download
+        if: matrix.rocky != true
         shell: bash
         run: |
           vng --dry-run --run "${{ matrix.kernel }}" >/dev/null
@@ -423,6 +434,16 @@ jobs:
           SUMS="$GITHUB_WORKSPACE/tests/fixtures/vng-kernel-sha256sums/${{ matrix.kernel }}.sums"
           (cd "$VNGD" && sha256sum --check "$SUMS") || { echo "kernel integrity check failed: ${{ matrix.kernel }}" >&2; exit 1; }
           test "$(cd "$VNGD" && ls -1q *.deb | wc -l)" -eq "$(wc -l < "$SUMS")" || { echo "kernel deb set changed: ${{ matrix.kernel }} (re-record the sums)" >&2; exit 1; }
+      # The Rocky leg fetches its RPMs from the Rocky mirror instead
+      # (pinned by sha256, verified on every run, cache hit or not)
+      # and lays out the vng cache entry from the payloads. cpio/rpm
+      # extract the payloads, kmod's depmod generates modules.dep.
+      - name: Fetch and verify the Rocky kernel
+        if: matrix.rocky == true
+        shell: bash
+        run: |
+          sudo apt-get install -y --no-install-recommends -o Acquire::Retries=5 cpio kmod rpm
+          scripts/ci/vng-rocky-kernel.sh fetch "${{ matrix.kernel }}"
       - name: Download the observer, probe and lib tests
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
         with:
@@ -440,8 +461,16 @@ jobs:
           # Artifacts do not keep the executable bit.
           chmod +x "$GITHUB_WORKSPACE/bpf-load-inputs/p11scope"
           mkdir -p "$GITHUB_WORKSPACE/bpf-load-out"
+          # The Rocky leg has no recorded verifier rows yet, so it runs
+          # the explicit budgetless load gate; every other leg gates on
+          # the checked-in budgets.
+          budgets_args=()
+          if [ "${{ matrix.rocky }}" = true ]; then
+            budgets_args=(--budgets none --counter-budgets none)
+          fi
           scripts/check-bpf-load-kernels.sh \
             --expect-counter-objects "$BPF_EXPECT_COUNTER_OBJECTS" \
+            "${budgets_args[@]}" \
             "$GITHUB_WORKSPACE/bpf-load-inputs/p11scope" \
             "$GITHUB_WORKSPACE/bpf-load-inputs/verifier-stats-probe.so" \
             "$GITHUB_WORKSPACE/bpf-load-out" "${{ matrix.kernel }}" 2>&1 | tee "$GITHUB_WORKSPACE/bpf-load-out/table-${{ matrix.kernel }}.txt"

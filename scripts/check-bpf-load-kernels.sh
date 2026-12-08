@@ -4,7 +4,7 @@
 # Load the real observer's BPF programs inside throwaway vng guests and
 # report every program's verifier cost per kernel.
 #
-# Usage: check-bpf-load-kernels.sh [--budgets FILE] [--counter-budgets FILE] [--expect-counter-objects 0|1] OBSERVER PROBE OUTDIR [KERNEL...]
+# Usage: check-bpf-load-kernels.sh [--budgets FILE|none] [--counter-budgets FILE|none] [--expect-counter-objects 0|1] [--append TEXT] OBSERVER PROBE OUTDIR [KERNEL...]
 #
 # OBSERVER is the prebuilt observer under test, PROBE the verifier-stats
 # probe built by `measure-verifier-headroom.py build`, OUTDIR a directory
@@ -15,7 +15,11 @@
 # --budgets defaults to the checked-in tests/bpf-verifier-budgets.json
 # when that file exists, so a budgeted program with no probe row FAILs
 # without any flag. --counter-budgets defaults to the checked-in
-# tests/counter-bpf-verifier-budgets.json the same way.
+# tests/counter-bpf-verifier-budgets.json the same way. --budgets none
+# (and --counter-budgets none) selects the budgetless load gate
+# explicitly, for kernels with no recorded rows yet; without the
+# sentinel the checked-in files still gate, so an unrecorded kernel
+# FAILs on missing rows instead of silently skipping its budgets.
 # --expect-counter-objects defaults to 1 (each counter leg is a load
 # proof); 0 turns each counter leg into an exact-refusal control for a
 # build that omits the counter objects (a SMALL build): the same
@@ -24,6 +28,16 @@
 # outcome or a crash is FAIL, never a skip. Exits 0 only when every
 # kernel passes; a timeout, a missing count or a nonzero report
 # is FAIL.
+#
+# Rocky vendor kernels (rocky-<distro>-<kver>, e.g.
+# rocky-9.9-5.14.0-741.29.1.el9_9.x86_64) join as explicit KERNEL
+# arguments, never the defaults: vng boots the cached vmlinuz
+# resolved by scripts/ci/vng-rocky-kernel.sh, the guest release check
+# strips the distro prefix (bpf-guest-release.sh), and results travel
+# on the attached-disk transport (scripts/ci/vng-disk-transport.sh)
+# because these kernels have no 9p. --append TEXT appends kernel
+# command-line arguments to every guest boot (e.g. --append fips=1
+# for a FIPS-mode run); empty by default.
 #
 # Per kernel six throwaway guests run one command each under the probe:
 # `doctor -v` (Detailed plus Inventory objects in one file, probe-K.jsonl,
@@ -97,6 +111,7 @@ set -eu
 BUDGETS=""
 COUNTER_BUDGETS=""
 EXPECT_COUNTER_OBJECTS=1
+VNG_APPEND=""
 while [ $# -gt 0 ]; do
     case "$1" in
         --budgets)
@@ -126,6 +141,15 @@ while [ $# -gt 0 ]; do
             EXPECT_COUNTER_OBJECTS="${1#--expect-counter-objects=}"
             shift
             ;;
+        --append)
+            [ $# -ge 2 ] || { echo "missing value for --append" >&2; exit 2; }
+            VNG_APPEND="$2"
+            shift 2
+            ;;
+        --append=*)
+            VNG_APPEND="${1#--append=}"
+            shift
+            ;;
         --)
             shift
             break
@@ -144,7 +168,7 @@ case "$EXPECT_COUNTER_OBJECTS" in
     *) echo "check-bpf-load-kernels.sh: --expect-counter-objects must be 0 or 1" >&2; exit 2 ;;
 esac
 if [ $# -lt 3 ]; then
-    echo "usage: check-bpf-load-kernels.sh [--budgets FILE] [--counter-budgets FILE] [--expect-counter-objects 0|1] OBSERVER PROBE OUTDIR [KERNEL...]" >&2
+    echo "usage: check-bpf-load-kernels.sh [--budgets FILE|none] [--counter-budgets FILE|none] [--expect-counter-objects 0|1] [--append TEXT] OBSERVER PROBE OUTDIR [KERNEL...]" >&2
     exit 2
 fi
 OBSERVER=$1
@@ -156,10 +180,25 @@ if [ $# -eq 0 ]; then
 fi
 SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
 REPORT="$SCRIPT_DIR/bpf-load-report.py"
-if [ -z "$BUDGETS" ] && [ -f "$SCRIPT_DIR/../tests/bpf-verifier-budgets.json" ]; then
+# The none sentinel opts out of budget gating explicitly (kernels with
+# no recorded rows yet); an empty value still auto-defaults, so a
+# missing --budgets never silently drops the gate.
+if [ "$BUDGETS" = none ]; then
+    BUDGETS=""
+    BUDGETS_NONE=1
+else
+    BUDGETS_NONE=0
+fi
+if [ "$COUNTER_BUDGETS" = none ]; then
+    COUNTER_BUDGETS=""
+    COUNTER_BUDGETS_NONE=1
+else
+    COUNTER_BUDGETS_NONE=0
+fi
+if [ "$BUDGETS_NONE" -eq 0 ] && [ -z "$BUDGETS" ] && [ -f "$SCRIPT_DIR/../tests/bpf-verifier-budgets.json" ]; then
     BUDGETS="$SCRIPT_DIR/../tests/bpf-verifier-budgets.json"
 fi
-if [ -z "$COUNTER_BUDGETS" ] && [ -f "$SCRIPT_DIR/../tests/counter-bpf-verifier-budgets.json" ]; then
+if [ "$COUNTER_BUDGETS_NONE" -eq 0 ] && [ -z "$COUNTER_BUDGETS" ] && [ -f "$SCRIPT_DIR/../tests/counter-bpf-verifier-budgets.json" ]; then
     COUNTER_BUDGETS="$SCRIPT_DIR/../tests/counter-bpf-verifier-budgets.json"
 fi
 
@@ -211,11 +250,33 @@ counter_reason() {
 # one file, never copied per driver.
 [ -f "$SCRIPT_DIR/bpf-guest-release.sh" ] || { echo "release match not found: $SCRIPT_DIR/bpf-guest-release.sh" >&2; exit 2; }
 . "$SCRIPT_DIR/bpf-guest-release.sh"
+# Attached-disk result transport for kernels without 9p (the Rocky
+# vendor legs): sourced from one file, never copied per driver.
+[ -f "$SCRIPT_DIR/ci/vng-disk-transport.sh" ] || { echo "disk transport not found: $SCRIPT_DIR/ci/vng-disk-transport.sh" >&2; exit 2; }
+. "$SCRIPT_DIR/ci/vng-disk-transport.sh"
+trap vng_disk_cleanup EXIT
+
+# One vng guest boot for the resolved transport (VNG_RUN, VNG_SHARE_*
+# per kernel below): run_vng LOGFILE EXEC. Mainline legs keep their
+# exact argv; Rocky legs boot the cached vmlinuz with the results disk
+# attached. --append rides only when VNG_APPEND is non-empty.
+run_vng() {
+    if [ -n "$VNG_APPEND" ]; then
+        timeout -k 30 300 vng --run "$VNG_RUN" --user root --cpus 4 --memory 4G \
+            "$VNG_SHARE_FLAG" "$VNG_SHARE_PATH" --append "$VNG_APPEND" --exec "$2" < /dev/null >"$1" 2>&1
+    else
+        timeout -k 30 300 vng --run "$VNG_RUN" --user root --cpus 4 --memory 4G \
+            "$VNG_SHARE_FLAG" "$VNG_SHARE_PATH" --exec "$2" < /dev/null >"$1" 2>&1
+    fi
+}
 
 FAILED=0
 VNG_CACHE="${XDG_CACHE_HOME:-$HOME/.cache}/virtme-ng"
 GUEST_ENV="$OUTDIR/guest-env.sh"
 WORK_IMAGE="$OUTDIR/guest-work.img"
+# Results disk for Rocky legs, created lazily on the first one (a
+# mainline-only run must never require qemu-nbd or sudo).
+DISKIMG=""
 if [ -e "$GUEST_ENV" ] || [ -L "$GUEST_ENV" ] || [ -e "$WORK_IMAGE" ] || [ -L "$WORK_IMAGE" ]; then
     echo "# error: guest helper/work image already exists; use a fresh output directory" >&2
     exit 2
@@ -281,6 +342,48 @@ GUEST_ENV_EOF
 STAGE="{ BPF_GUEST_READY=0; . $(q "$GUEST_ENV") && [ x\$BPF_GUEST_READY = x1 ]; } || exit 2"
 for KERNEL in "$@"; do
     echo "## kernel $KERNEL"
+    # Transport resolution. Mainline legs boot the tag over --rwdir;
+    # Rocky legs boot the cached vmlinuz over the results disk (no
+    # 9p), with outputs synced back after each guest below.
+    VNG_RUN=$KERNEL
+    VNG_SHARE_FLAG=--rwdir
+    VNG_SHARE_PATH=$OUTDIR
+    GUEST_ENTER="cd $(q "$OUTDIR")"
+    ROCKY_DISK=0
+    case "$KERNEL" in
+        rocky-*)
+            ROCKY_DISK=1
+            ROCKY_KIMG_OUTPUT=$("$SCRIPT_DIR/ci/vng-rocky-kernel.sh" kimg "$KERNEL" --cache "$VNG_CACHE" 2>"$OUTDIR/vng-rocky-$KERNEL.err") || {
+                echo "# error: Rocky kernel not laid out: $KERNEL (run vng-rocky-kernel.sh fetch first; see $OUTDIR/vng-rocky-$KERNEL.err)"
+                FAILED=1
+                continue
+            }
+            VNG_RUN=${ROCKY_KIMG_OUTPUT#kimg=}
+            if [ -z "$VNG_RUN" ] || [ ! -f "$VNG_RUN" ]; then
+                echo "# error: Rocky kernel resolve failed: $KERNEL"
+                FAILED=1
+                continue
+            fi
+            rm -f "$OUTDIR/vng-rocky-$KERNEL.err"
+            if [ -z "$DISKIMG" ]; then
+                DISKIMG="$OUTDIR/results-disk.qcow2"
+                if [ -e "$DISKIMG" ] || [ -L "$DISKIMG" ]; then
+                    echo "# error: results disk already exists; use a fresh output directory" >&2
+                    FAILED=1
+                    continue
+                fi
+                vng_disk_create "$DISKIMG" 1024 || {
+                    echo "# error: results disk create failed on $KERNEL"
+                    FAILED=1
+                    continue
+                }
+            fi
+            VNG_SHARE_FLAG=--disk
+            VNG_SHARE_PATH=$DISKIMG
+            GUEST_ENTER=$VNG_DISK_GUEST_ENTER
+            echo "# rocky kimg $VNG_RUN"
+            ;;
+    esac
     PROBE_JSON="$OUTDIR/probe-$KERNEL.jsonl"
     DOCTOR_TXT="$OUTDIR/doctor-$KERNEL.txt"
     INV_PROBE_JSON="$OUTDIR/inventory-probe-$KERNEL.jsonl"
@@ -288,8 +391,8 @@ for KERNEL in "$@"; do
     VNG_LOG="$OUTDIR/vng-$KERNEL.log"
     VNG_INV_LOG="$OUTDIR/vng-inv-$KERNEL.log"
     rm -f "$PROBE_JSON" "$DOCTOR_TXT" "$INV_PROBE_JSON" "$INV_TXT" "$VNG_LOG" "$VNG_INV_LOG"
-    EXEC1="cd $(q "$OUTDIR") && $STAGE; LD_PRELOAD=$(q "$PROBE") P11SCOPE_VERIFIER_STATS_FD=9 $(q "$OBSERVER") doctor -v 9>$(q "probe-$KERNEL.jsonl") >$(q "doctor-$KERNEL.txt") 2>&1; echo doctor-rc=\$?; echo guest-release=\$(uname -r)"
-    EXEC2="cd $(q "$OUTDIR") && $STAGE; ulimit -n 65536; timeout -k 10 -s INT 20 env LD_PRELOAD=$(q "$PROBE") P11SCOPE_VERIFIER_STATS_FD=9 $(q "$OBSERVER") inventory --system --capture native --attach-backend multi --identity-backend userspace --provider-info 9>$(q "inventory-probe-$KERNEL.jsonl") >$(q "inventory-$KERNEL.txt") 2>&1; echo inventory-rc=\$?; echo guest-release=\$(uname -r)"
+    EXEC1="$GUEST_ENTER && $STAGE; LD_PRELOAD=$(q "$PROBE") P11SCOPE_VERIFIER_STATS_FD=9 $(q "$OBSERVER") doctor -v 9>$(q "probe-$KERNEL.jsonl") >$(q "doctor-$KERNEL.txt") 2>&1; echo doctor-rc=\$?; echo guest-release=\$(uname -r)"
+    EXEC2="$GUEST_ENTER && $STAGE; ulimit -n 65536; timeout -k 10 -s INT 20 env LD_PRELOAD=$(q "$PROBE") P11SCOPE_VERIFIER_STATS_FD=9 $(q "$OBSERVER") inventory --system --capture native --attach-backend multi --identity-backend userspace --provider-info 9>$(q "inventory-probe-$KERNEL.jsonl") >$(q "inventory-$KERNEL.txt") 2>&1; echo inventory-rc=\$?; echo guest-release=\$(uname -r)"
     # Fail fast past the kernel command line: 950 raw bytes encode to
     # ~1270 base64 bytes, which still fits the 2048 budget beside
     # virtme's own arguments; past it the guest silently never runs.
@@ -298,8 +401,7 @@ for KERNEL in "$@"; do
         FAILED=1
         continue
     fi
-    if ! timeout -k 30 300 vng --run "$KERNEL" --user root --cpus 4 --memory 4G \
-        --rwdir "$OUTDIR" --exec "$EXEC1" < /dev/null >"$VNG_LOG" 2>&1; then
+    if ! run_vng "$VNG_LOG" "$EXEC1"; then
         echo "# error: vng doctor run failed or timed out on $KERNEL (see $VNG_LOG)"
         FAILED=1
         continue
@@ -329,6 +431,13 @@ for KERNEL in "$@"; do
         FAILED=1
         continue
     fi
+    if [ "$ROCKY_DISK" -eq 1 ]; then
+        vng_disk_syncback "$DISKIMG" "$OUTDIR" "probe-$KERNEL.jsonl" "doctor-$KERNEL.txt" || {
+            echo "# error: results syncback failed on $KERNEL"
+            FAILED=1
+            continue
+        }
+    fi
     echo "# doctor rc=$(grep '^doctor-rc=' "$VNG_LOG" | tail -1 | cut -d= -f2)"
     if [ ! -f "$DOCTOR_TXT" ] || ! grep -q 'host program preflight' "$DOCTOR_TXT"; then
         echo "# error: doctor never reached host program preflight on $KERNEL"
@@ -336,8 +445,7 @@ for KERNEL in "$@"; do
         continue
     fi
     grep 'host program preflight' "$DOCTOR_TXT" | head -1
-    if ! timeout -k 30 300 vng --run "$KERNEL" --user root --cpus 4 --memory 4G \
-        --rwdir "$OUTDIR" --exec "$EXEC2" < /dev/null >"$VNG_INV_LOG" 2>&1; then
+    if ! run_vng "$VNG_INV_LOG" "$EXEC2"; then
         echo "# error: vng inventory run failed or timed out on $KERNEL (see $VNG_INV_LOG)"
         FAILED=1
         continue
@@ -360,6 +468,13 @@ for KERNEL in "$@"; do
         echo "# error: inventory guest booted $INV_RELEASE, expected $KERNEL"
         FAILED=1
         continue
+    fi
+    if [ "$ROCKY_DISK" -eq 1 ]; then
+        vng_disk_syncback "$DISKIMG" "$OUTDIR" "inventory-probe-$KERNEL.jsonl" "inventory-$KERNEL.txt" || {
+            echo "# error: results syncback failed on $KERNEL"
+            FAILED=1
+            continue
+        }
     fi
     # A failed inventory command still falls through to the reports: its
     # probe rows name the refused program, and the Detailed rows from the
@@ -407,14 +522,13 @@ for KERNEL in "$@"; do
         C_TXT="$OUTDIR/counter-$MODE-$KERNEL.txt"
         C_VNG_LOG="$OUTDIR/vng-counter-$MODE-$KERNEL.log"
         rm -f "$C_PROBE_JSON" "$C_TXT" "$C_VNG_LOG"
-        EXEC_C="cd $(q "$OUTDIR") && $STAGE; ulimit -n 65536; timeout -k 10 -s INT 60 env LD_PRELOAD=$(q "$PROBE") P11SCOPE_VERIFIER_STATS_FD=9 $(q "$OBSERVER") profile --system --mode metrics --attach-backend multi --counter-mode $MODE --duration 5s 9>$(q "counter-$MODE-probe-$KERNEL.jsonl") >$(q "counter-$MODE-$KERNEL.txt") 2>&1; echo counter-rc=\$?; echo guest-release=\$(uname -r)"
+        EXEC_C="$GUEST_ENTER && $STAGE; ulimit -n 65536; timeout -k 10 -s INT 60 env LD_PRELOAD=$(q "$PROBE") P11SCOPE_VERIFIER_STATS_FD=9 $(q "$OBSERVER") profile --system --mode metrics --attach-backend multi --counter-mode $MODE --duration 5s 9>$(q "counter-$MODE-probe-$KERNEL.jsonl") >$(q "counter-$MODE-$KERNEL.txt") 2>&1; echo counter-rc=\$?; echo guest-release=\$(uname -r)"
         if [ "${#EXEC_C}" -gt 950 ]; then
             echo "# error: counter guest command exceeds the kernel-cmdline budget on $KERNEL"
             FAILED=1
             continue
         fi
-        if ! timeout -k 30 300 vng --run "$KERNEL" --user root --cpus 4 --memory 4G \
-            --rwdir "$OUTDIR" --exec "$EXEC_C" < /dev/null >"$C_VNG_LOG" 2>&1; then
+        if ! run_vng "$C_VNG_LOG" "$EXEC_C"; then
             echo "# error: vng counter-$MODE run failed or timed out on $KERNEL (see $C_VNG_LOG)"
             FAILED=1
             continue
@@ -437,6 +551,13 @@ for KERNEL in "$@"; do
             echo "# error: counter-$MODE guest booted $C_RELEASE, expected $KERNEL"
             FAILED=1
             continue
+        fi
+        if [ "$ROCKY_DISK" -eq 1 ]; then
+            vng_disk_syncback "$DISKIMG" "$OUTDIR" "counter-$MODE-probe-$KERNEL.jsonl" "counter-$MODE-$KERNEL.txt" || {
+                echo "# error: results syncback failed on $KERNEL"
+                FAILED=1
+                continue
+            }
         fi
         C_RC=$(grep '^counter-rc=' "$C_VNG_LOG" | tail -1 | cut -d= -f2)
         if [ "$EXPECT_COUNTER_OBJECTS" = 0 ]; then
@@ -528,14 +649,13 @@ PY
     W_TXT="$OUTDIR/witness-$KERNEL.txt"
     W_VNG_LOG="$OUTDIR/vng-witness-$KERNEL.log"
     rm -f "$W_PROBE_JSON" "$W_TXT" "$W_VNG_LOG"
-    EXEC_W="cd $(q "$OUTDIR") && $STAGE; ulimit -n 65536; timeout -k 10 -s INT 60 env LD_PRELOAD=$(q "$PROBE") P11SCOPE_VERIFIER_STATS_FD=9 $(q "$OBSERVER") profile --cgroup /sys/fs/cgroup --prearm-module /bin/true --attach-backend multi --duration 5s 9>$(q "witness-probe-$KERNEL.jsonl") >$(q "witness-$KERNEL.txt") 2>&1; echo witness-rc=\$?; echo guest-release=\$(uname -r)"
+    EXEC_W="$GUEST_ENTER && $STAGE; ulimit -n 65536; timeout -k 10 -s INT 60 env LD_PRELOAD=$(q "$PROBE") P11SCOPE_VERIFIER_STATS_FD=9 $(q "$OBSERVER") profile --cgroup /sys/fs/cgroup --prearm-module /bin/true --attach-backend multi --duration 5s 9>$(q "witness-probe-$KERNEL.jsonl") >$(q "witness-$KERNEL.txt") 2>&1; echo witness-rc=\$?; echo guest-release=\$(uname -r)"
     if [ "${#EXEC_W}" -gt 950 ]; then
         echo "# error: witness guest command exceeds the kernel-cmdline budget on $KERNEL"
         FAILED=1
         continue
     fi
-    if ! timeout -k 30 300 vng --run "$KERNEL" --user root --cpus 4 --memory 4G \
-        --rwdir "$OUTDIR" --exec "$EXEC_W" < /dev/null >"$W_VNG_LOG" 2>&1; then
+    if ! run_vng "$W_VNG_LOG" "$EXEC_W"; then
         echo "# error: vng witness run failed or timed out on $KERNEL (see $W_VNG_LOG)"
         FAILED=1
         continue
@@ -558,6 +678,13 @@ PY
         echo "# error: witness guest booted $W_RELEASE, expected $KERNEL"
         FAILED=1
         continue
+    fi
+    if [ "$ROCKY_DISK" -eq 1 ]; then
+        vng_disk_syncback "$DISKIMG" "$OUTDIR" "witness-probe-$KERNEL.jsonl" "witness-$KERNEL.txt" || {
+            echo "# error: results syncback failed on $KERNEL"
+            FAILED=1
+            continue
+        }
     fi
     W_RC=$(grep '^witness-rc=' "$W_VNG_LOG" | tail -1 | cut -d= -f2)
     # A failed witness run still falls through to per-program scoring

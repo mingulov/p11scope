@@ -13,8 +13,11 @@ bare calls, raise) in that scope — including other lanes' branches
 of validate_induced. Each collected guard is removed in turn in a
 temp copy (replaced by `pass`, so the mutant is exactly "this guard
 is gone") and run against the committed canary suite: the checker
-self-test plus the three checker-touching test classes at both
-widths. There is no hand-named function list and no silent
+self-test plus the checker-touching test classes at both widths
+(CANARY_TEST_CLASSES below, completeness-pinned by
+test_guard_sweep_corpus.py: every TestCase in test_canary_evidence.py
+that touches the capture checker must be listed). There is no
+hand-named function list and no silent
 exemption: a validator the entries can reach is collected, whatever
 its name.
 
@@ -122,6 +125,7 @@ CANARY_TEST_CLASSES = (
     "MatrixBuildFlagsTests",
     "VersionCanaryPrefixTests",
     "OwnedMetricsOracleTests",
+    "PinOmissionNotesCanaryTests",
 )
 
 SUITE_TIMEOUT = 600

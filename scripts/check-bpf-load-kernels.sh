@@ -35,9 +35,11 @@
 # resolved by scripts/ci/vng-rocky-kernel.sh, the guest release check
 # strips the distro prefix (bpf-guest-release.sh), and results travel
 # on the attached-disk transport (scripts/ci/vng-disk-transport.sh)
-# because these kernels have no 9p. --append TEXT appends kernel
-# command-line arguments to every guest boot (e.g. --append fips=1
-# for a FIPS-mode run); empty by default.
+# because these kernels have no 9p. Rocky legs also always disable
+# microvm (no virtio-mmio in 5.14; microvm is MMIO-only, so the
+# guest would boot blind and die silent). --append TEXT appends
+# kernel command-line arguments to every guest boot (e.g.
+# --append fips=1 for a FIPS-mode run); empty by default.
 #
 # Per kernel six throwaway guests run one command each under the probe:
 # `doctor -v` (Detailed plus Inventory objects in one file, probe-K.jsonl,
@@ -259,9 +261,20 @@ trap vng_disk_cleanup EXIT
 # One vng guest boot for the resolved transport (VNG_RUN, VNG_SHARE_*
 # per kernel below): run_vng LOGFILE EXEC. Mainline legs keep their
 # exact argv; Rocky legs boot the cached vmlinuz with the results disk
-# attached. --append rides only when VNG_APPEND is non-empty.
+# attached, and always disable microvm: the 5.14 vendor kernel has no
+# virtio-mmio, and microvm is MMIO-only (no PCI, no 8250), so the
+# guest boots blind and dies silent under it; qemu + virtiofs is the
+# proven shape there. --append rides only when VNG_APPEND is non-empty.
 run_vng() {
-    if [ -n "$VNG_APPEND" ]; then
+    if [ "$ROCKY_DISK" -eq 1 ]; then
+        if [ -n "$VNG_APPEND" ]; then
+            timeout -k 30 300 vng --run "$VNG_RUN" --user root --cpus 4 --memory 4G \
+                "$VNG_SHARE_FLAG" "$VNG_SHARE_PATH" --disable-microvm --append "$VNG_APPEND" --exec "$2" < /dev/null >"$1" 2>&1
+        else
+            timeout -k 30 300 vng --run "$VNG_RUN" --user root --cpus 4 --memory 4G \
+                "$VNG_SHARE_FLAG" "$VNG_SHARE_PATH" --disable-microvm --exec "$2" < /dev/null >"$1" 2>&1
+        fi
+    elif [ -n "$VNG_APPEND" ]; then
         timeout -k 30 300 vng --run "$VNG_RUN" --user root --cpus 4 --memory 4G \
             "$VNG_SHARE_FLAG" "$VNG_SHARE_PATH" --append "$VNG_APPEND" --exec "$2" < /dev/null >"$1" 2>&1
     else
@@ -277,6 +290,8 @@ WORK_IMAGE="$OUTDIR/guest-work.img"
 # Results disk for Rocky legs, created lazily on the first one (a
 # mainline-only run must never require qemu-nbd or sudo).
 DISKIMG=""
+# Per-kernel transport flag, re-resolved at the top of the loop below.
+ROCKY_DISK=0
 if [ -e "$GUEST_ENV" ] || [ -L "$GUEST_ENV" ] || [ -e "$WORK_IMAGE" ] || [ -L "$WORK_IMAGE" ]; then
     echo "# error: guest helper/work image already exists; use a fresh output directory" >&2
     exit 2

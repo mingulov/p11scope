@@ -2,8 +2,27 @@
 # SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
 # Reverse dependents covered by the caller inventory. Discovery comes
 # from Cargo's resolve graph (transitive); this list must match it
-# exactly. Adding a name is a human review step: it attests the
-# default-resolve member check compiles every use the member can name
-# (scopekit-hostenv: featureless member, dev-edge only, the p11scope
-# APIs it names are ungated).
-dependents = ["scopekit-hostenv"]
+# exactly, and every entry pins the member's whole metadata edge set
+# (name, kind, target, optional, features, defaults, rename) plus
+# featurelessness (no [features] table, no optional dependency, no
+# required-features targets — verified live, not pinned). Adding or
+# changing a pin is a human review step: it attests the default-resolve
+# member check compiles every use the member can name.
+[[dependents]]
+name = "scopekit-hostenv"
+[[dependents.edges]]
+name = "libc"
+kind = "normal"
+target = ""
+optional = false
+features = []
+uses_default_features = true
+rename = ""
+[[dependents.edges]]
+name = "p11scope"
+kind = "dev"
+target = ""
+optional = false
+features = []
+uses_default_features = true
+rename = ""

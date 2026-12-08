@@ -126,18 +126,19 @@ Each guard refuses loudly (exit 2) instead of guessing:
 
 | guard | what it proves |
 |---|---|
-| marker verification | every marker line declares its item (moves fail here, never silently un-instrumented) |
+| marker verification | every marker is the line the item's unique declaration match starts on, in comment/string-blanked text (moves fail here, never silently un-instrumented) |
 | same-line insertion | no line shifts (asserted per file), so spans need no remapping |
 | src-only insertions | the manifest check stays vacuous (no deprecated items outside `src/`) |
-| error-level refusal | the tree is clean, so no warning is suppressed (the check is its own precheck) |
+| error-level refusal | the tree is clean, so no warning is suppressed (the check is its own precheck); a check with no artifact or a nonzero exit refuses too |
 | message attribution | every diagnostic names exactly a mirrored item (methods by `Scope::method`, variants by enum; fields excluded) |
 | foreign-span refusal | every row lands on a tracked in-tree file (broken pipe exits 1 by convention, defensive) |
 | own-span exclusion | declaration/impl self-uses are not callers (brace-matched; nested twins/impls refuse) |
+| alias-bridge refusal | a use enclosed in a transparent `type`/`const`/`static` re-binding of a mirrored item refuses (its downstream uses are silent) |
 | resolve-graph discovery | dependents come only from Cargo's resolve graph, transitively (every edge form covered by construction) |
-| dependent allowlist | `DEPENDENTS.toml` must equal the transitive set (unlisted and stale entries refuse; adding a name is human review) |
+| dependent allowlist | `DEPENDENTS.toml` must equal the transitive set and pin every member's whole edge set plus featurelessness (any change refuses; adding a pin is human review) |
 | twin-declaration refusal | each declaration pattern matches exactly once per file (a cfg twin or commented-out declaration refuses) |
-| allow-lint refusal | no `allow`/`expect` of `deprecated`/`warnings` in compiled code (comments/strings blanked first) and no `[lints]` silencing in built manifests |
-| sanitised environment | probe cargo runs with a pass-through env, empty config rustflags, and reachable `.cargo/config` rustflags refused |
+| allow-lint refusal | no `allow`/`expect` of `deprecated`/`warnings` in the checked packages' target source roots (comments/strings blanked first) and no `[lints]` silencing in built manifests |
+| sanitised environment | probe cargo runs with a pass-through env, CLI-pinned empty build rustflags, and reachable `.cargo/config` rustflags refused |
 
 ## Compile-coverage sites
 
@@ -151,12 +152,18 @@ derived from the guard's checked set every run
 | default | `p11scope` (all targets, default features) + every checked reverse dependent (`-p <pkg> --all-targets`, default resolve) | `inventory_counts_reverse_dependent_uses` (a use in the consumer counts; dropping the consumer from the plan yields 0 rows) |
 | stub | `p11scope` with true no-default polarity (`-p`, so reverse-dependency edges cannot pull defaults back in; a workspace-wide stub would lose the `21243`/`21304` `not(wide)` rows) | the committed counts (those rows vanish if polarity breaks) |
 | combo-root | `p11scope` with the three diagnostic features (dependents ride the default-resolve check: allowlisted, human-reviewed) | same fixture test |
-| resolve-graph discovery | transitive workspace members from `cargo metadata --all-features` (any edge form covered by construction) | `inventory_dependent_allowlist_pins` (`transitive`, `unlisted-renamed-workspace` fixtures; S1 killed) |
-| dependent allowlist | `DEPENDENTS.toml` must equal the transitive set exactly (unlisted/stale refuse) | same test (S1, S2 killed) |
-| lint-through-bridge proof | the lint fires at use sites through `pub use` and `pub extern crate` bridges (proven, no text scans) | `inventory_bridge_uses_count_through_reexports` (exact rows + count; S10 killed) |
-| sanitised env | probe cargo runs with a pass-through env (actually passed: `env=env` is pinned), `--config build.rustflags=[]`, and reachable `.cargo/config` rustflags refused | `inventory_probe_env_sanitised` (S5, S6, S7, S8, S11 killed) |
+| resolve-graph discovery | transitive workspace members from `cargo metadata --all-features` (any edge form covered by construction) | `inventory_dependent_allowlist_pins` (`transitive`, `unlisted-renamed-workspace` fixtures; S1 killed) + `inventory_metadata_pins_all_features` (argv pin; S23 killed) |
+| dependent allowlist | `DEPENDENTS.toml` must equal the transitive set exactly (unlisted/stale refuse) | allowlist test (S1, S2 killed) |
+| guard: nonmember dependent (F1) | a reverse user outside the workspace members (excluded or outside path crate) refuses by name (`probe-nonmember-dependent`); only members compile | allowlist test (`nonmember-excluded` with an allow, `nonmember-outside`; S12 killed) |
+| guard: dependent edge pin (F2) | every allowlist entry pins the member's whole metadata edge set (name, kind, target, optional, features, defaults, rename); any difference refuses (`probe-dependent-edge-changed`) | allowlist test (one fixture per pin key: kind/optional/target/defaults/features/rename/indirect-hop; S13, S29, S30, S31, S32 killed) |
+| guard: dependent features (F2) | a `[features]` table, an optional dependency (implicit feature, direct or one hop out) or a `required-features` target in an allowlisted member refuses (`probe-dependent-featured`): the member compiles at default resolve | allowlist test (`features-table`, `optional-third-party`, `required-features`; S14, S15, S16 killed) |
+| guard: check failure (F3) | a probe check that emits no `compiler-artifact` envelope, or exits nonzero without error output, refuses (`probe-check-failed`, stderr tail attached); error envelopes keep `probe-tree-not-clean` | `inventory_probe_check_failure_refuses` (dangling-path real-cargo case + stubbed empty/non-JSON/101/silent-nonzero/101-with-error; S17 killed) and `inventory_build_script_failure_refuses` (panicking dependent build.rs, exit 2; S18 killed) |
+| lint-through-bridge proof | the lint fires at use sites through `pub use` and `pub extern crate` bridges (proven, no text scans), including glob re-export chains and macro-generated re-exports | `inventory_bridge_uses_count_through_reexports` (exact rows + count: `pub use`, `pub extern crate`, glob and macro-generated re-export all carry; the glob line itself is correctly silent; S10 killed) |
+| sanitised env | probe cargo runs with a pass-through env (actually passed: `env=env` is pinned; wrappers dropped), `--config build.rustflags=[]`, and reachable `.cargo/config` rustflags refused, as is a wrapper-selecting config (`probe-config-rustc-wrapper`) | `inventory_probe_env_sanitised` (S5, S6, S7, S8, S11 killed; wrapper env + config cases, S22, S24 killed) |
 | combo-manifest (retired) | `p11scope-manifest` has no dependency edge to the root, so it cannot name mirrored items; dependents derive per run from the resolve graph | allowlist test (real-tree set pin has no manifest entry; the retired 8 s config compiled no root items) |
-| guard: twin declaration | a second (or commented-out) declaration of a mirrored item refuses (`probe-twin-declaration`) | `inventory_twin_declaration_refuses` (const + method + commented; S9 killed) |
+| guard: twin declaration | a second (or commented-out) declaration of a mirrored item refuses (`probe-twin-declaration`); the marker must be the line the unique declaration match starts on in comment/string-blanked text (`probe-marker-stale`) | `inventory_twin_declaration_refuses` (const + method + commented + comment/string/raw-string markers; S9, S25 killed) |
+| guard: alias bridge (D2) | a use enclosed in a transparent `type`/`const`/`static` re-binding of a mirrored item refuses (`probe-alias-bridge`): downstream uses of the alias emit no diagnostic; composite initializers still count | `inventory_alias_bridge_refuses` (type + const full-inventory exit-2; S19 killed), `inventory_alias_spans_match_syn` (locator agrees with syn; macro bodies python-only), consumer composite-const pin (S20 killed) |
+| guard: allow-scan scope (D3) | the allow/`expect` scan covers each checked package's own target source roots plus the `#[path]`/`include!` closure — no directory exclusion, so nesting either way is handled | allowlist test (`nested-allow`, `path-include-allow`, clean-nested control; S21, S26 killed) |
 | guard: allow-silenced lints | `allow`/`expect` of `deprecated`/`warnings` in compiled code, or `[lints]` silencing in a built manifest, refuses (`probe-allow-deprecated`/`probe-allow-warnings`) | allowlist test (`allow-*`, `lints-*` fixtures + noise-negative; S3, S4 killed) |
 | guard: message shapes | every `deprecated` message shape rustc emits attributes (struct/plain variants included) | `inventory_message_attribution_pins_shapes` (M13, M14 killed — fix2 sweep, code unchanged) |
 

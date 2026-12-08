@@ -1223,13 +1223,12 @@ fn joint_wedge_ttl_final_mints_quorum_successor() {
     );
     let gaps = fixture.real.scene.coordinator.registry().gaps();
     assert!(
-        gaps
-            .iter()
-            .any(|gap| gap.reason.contains("ttl_exhausted")),
+        gaps.iter().any(|gap| gap.reason.contains("ttl_exhausted")),
         "ttl row present"
     );
     assert!(
-        gaps.iter().any(|gap| gap.reason == "joint_reentry_completed"),
+        gaps.iter()
+            .any(|gap| gap.reason == "joint_reentry_completed"),
         "quorum recovery row present: {:?}",
         gaps.iter().map(|gap| &gap.reason).collect::<Vec<_>>()
     );

@@ -655,6 +655,15 @@ pub(crate) struct BirthReoffer {
     reason: String,
 }
 
+/// Declined deferred-birth re-offers per (image, file) key before the
+/// refusal is final-capped: a protected feed that declines this often
+/// never recovers on re-arm retries (the joint wedge), so the lane
+/// evicts it like a stranded row when eviction is structurally safe.
+/// Small: each decline is already a named gap, and the eviction
+/// budget still caps the splits; transient pressure (a blip or two)
+/// drains long before the cap.
+pub(crate) const MAX_BIRTH_DECLINES_PER_KEY: u8 = 3;
+
 struct BirthAssociation {
     image: (u64, u64),
     router: u64,
@@ -1977,6 +1986,14 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                 continue;
             }
             slot.retain(witness);
+            // An install clears the key's decline streak: pressure
+            // cleared for this key, so a later episode gets a fresh
+            // bounded grace instead of inheriting this one's.
+            self.birth_decline_streak.remove(&(
+                reoffer_key.0.task_cookie,
+                reoffer_key.0.exec_id,
+                reoffer_key.1,
+            ));
             installed += 1;
         }
         drop(registrations);
@@ -2060,7 +2077,41 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             return true;
         }
         if protected && !stranded {
-            self.disclose_birth_reoffer_declined(reoffer);
+            // Bounded decline: a protected feed reaching the cap never
+            // recovers on re-arm retries (the joint wedge), so the
+            // lane evicts it like a stranded row when eviction is
+            // structurally safe — a fresh instance re-registers
+            // pristine and carries the birth. Each decline stays a
+            // named gap; the eviction budget still caps the splits,
+            // and an unevictable row lands final exhausted.
+            let key = (
+                reoffer.image.task_cookie,
+                reoffer.image.exec_id,
+                reoffer.file,
+            );
+            let count = self
+                .birth_decline_streak
+                .get(&key)
+                .copied()
+                .unwrap_or(0)
+                .saturating_add(1);
+            self.birth_decline_streak.insert(key, count);
+            if count >= MAX_BIRTH_DECLINES_PER_KEY
+                && self
+                    .registry
+                    .joint_image_router_evict_safe(reoffer.image, &routers)
+                    .is_some()
+                && capture.reoffer_birth_for(reoffer.image, reoffer.file)
+            {
+                self.birth_decline_streak.remove(&key);
+                self.note_birth_reoffer_armed();
+                return true;
+            }
+            if count >= MAX_BIRTH_DECLINES_PER_KEY {
+                self.disclose_birth_reoffer_exhausted(reoffer);
+            } else {
+                self.disclose_birth_reoffer_declined(reoffer);
+            }
         } else {
             self.disclose_birth_reoffer_exhausted(reoffer);
         }

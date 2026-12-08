@@ -835,6 +835,17 @@ pub(crate) struct InventoryCoordinator<Source: ProcessSource> {
     /// Births installed this run (diagnostics): the association's
     /// installed dispositions accumulated. Saturating.
     joint_births_installed: u64,
+    /// Consecutive declined deferred-birth re-offers per observed
+    /// (image, file) key, as `(task_cookie, exec_id, file_slot)`:
+    /// a protected feed reaching MAX_BIRTH_DECLINES_PER_KEY (joint
+    /// birth module) never recovers on re-arm retries (the joint
+    /// wedge), so the lane evicts it like a stranded row when
+    /// eviction is structurally safe. Cleared when the key installs
+    /// or evicts. Only registered keys decline (protection needs a
+    /// record), so entries accrue only for declining registered
+    /// keys — bounded by the records limit, tiny in practice (wedge
+    /// callers).
+    birth_decline_streak: HashMap<(u64, u64, u32), u8>,
     #[cfg(test)]
     refuse_joint_finish_publication_once: bool,
     /// Optional hints retain only their own identity-qualified source state.
@@ -2483,6 +2494,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             joint_first_rearm_seen: false,
             joint_birth_funnel: semantics::JointBirthFunnel::default(),
             joint_births_installed: 0,
+            birth_decline_streak: HashMap::new(),
             #[cfg(test)]
             refuse_joint_finish_publication_once: false,
             caller_metadata: None,

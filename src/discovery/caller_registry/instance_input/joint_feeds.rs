@@ -304,11 +304,19 @@ impl CallerRegistry {
     /// more rows keep the observation (a missing key size there
     /// stays a disclosed gap). Fail closed: any refusal — or an
     /// inconsistent row — keeps the observation.
-    pub(crate) fn joint_image_router_birth_stranded(
+    /// Structural eviction safety for one observed image plus its
+    /// routers, shared by birth-stranded rows and decline-capped
+    /// rows: no mid-flight grant, exactly one matching applied row,
+    /// and lattice viability for the fresh replacement. Row-state
+    /// protections (receipt, exhaustion, upgrade eligibility) stay
+    /// with the stranded predicate: a decline-capped row evicts
+    /// despite them, bounded by the decline cap. Returns the single
+    /// matching key when safe.
+    pub(crate) fn joint_image_router_evict_safe(
         &self,
         image: p11scope_ebpf_common::ImageIdentity,
         routers: &[crate::discovery::instances::InstanceId],
-    ) -> bool {
+    ) -> Option<InstanceKey> {
         // A staged unapplied grant for a matching key is a birth
         // mid-flight there; evicting would orphan it.
         if self.joint_grants.keys().any(|key| {
@@ -316,12 +324,12 @@ impl CallerRegistry {
                 && key.image.exec_id == image.exec_id
                 && routers.contains(&key.router)
         }) {
-            return false;
+            return None;
         }
         // Displaced-row count: the atomic eviction retires every
         // matching row but viability proves one replacement, so
         // only a single-row observation may evict.
-        let mut matching = 0;
+        let mut matching = None;
         for key in self.instance_state.by_key.keys() {
             if key.image.task_cookie != image.task_cookie
                 || key.image.exec_id != image.exec_id
@@ -329,43 +337,58 @@ impl CallerRegistry {
             {
                 continue;
             }
-            matching += 1;
-            let Some((record, semantics)) = self.instance_state.by_key.get(key).and_then(|id| {
-                Some((
-                    self.instance_state.records.get(id)?,
-                    self.instance_state.semantics.get(id)?,
-                ))
-            }) else {
-                return false;
-            };
-            // Row-state protections (not drain refusals): a receipt
-            // selects Joint already, exhaustion names a hopeless
-            // row, and an upgrade-eligible row may still birth.
-            if semantics.feed.selected_receipt().is_some()
-                || semantics.authority_exhausted
-                || self.joint_upgrade_eligible(key)
-            {
-                return false;
+            if matching.is_some() {
+                return None;
             }
-            // Shared drain lattice for the hypothetical fresh key:
-            // evict only if its registration would be accepted.
-            if !matches!(
-                self.registration_decision(
-                    RegistrationKey::Fresh {
-                        domain: key.domain,
-                        image: key.image,
-                    },
-                    &key.module,
-                    record.caller,
-                    None,
-                    None,
-                ),
-                RegistrationOutcome::Accept { .. }
-            ) {
-                return false;
-            }
+            matching = Some(key.clone());
         }
-        matching == 1
+        let key = matching?;
+        let record = self.instance_state.by_key.get(&key).and_then(|id| {
+            self.instance_state.semantics.get(id)?;
+            self.instance_state.records.get(id)
+        })?;
+        // Shared drain lattice for the hypothetical fresh key:
+        // evict only if its registration would be accepted.
+        if !matches!(
+            self.registration_decision(
+                RegistrationKey::Fresh {
+                    domain: key.domain,
+                    image: key.image,
+                },
+                &key.module,
+                record.caller,
+                None,
+                None,
+            ),
+            RegistrationOutcome::Accept { .. }
+        ) {
+            return None;
+        }
+        Some(key)
+    }
+
+    pub(crate) fn joint_image_router_birth_stranded(
+        &self,
+        image: p11scope_ebpf_common::ImageIdentity,
+        routers: &[crate::discovery::instances::InstanceId],
+    ) -> bool {
+        let Some(key) = self.joint_image_router_evict_safe(image, routers) else {
+            return false;
+        };
+        let Some(semantics) = self
+            .instance_state
+            .by_key
+            .get(&key)
+            .and_then(|id| self.instance_state.semantics.get(id))
+        else {
+            return false;
+        };
+        // Row-state protections (not drain refusals): a receipt
+        // selects Joint already, exhaustion names a hopeless
+        // row, and an upgrade-eligible row may still birth.
+        semantics.feed.selected_receipt().is_none()
+            && !semantics.authority_exhausted
+            && !self.joint_upgrade_eligible(&key)
     }
 
     /// Whether the drain would refuse a reseed onto this key's feed

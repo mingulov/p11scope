@@ -667,6 +667,249 @@ fn joint_quarantine_end_deferred_birth_installs_on_next_batch() {
     );
 }
 
+/// The latest attested claim proof by incarnation: the key the next
+/// batch's re-doom targets.
+fn latest_claim_proof(
+    fixture: &JointScene,
+) -> crate::semantics_objects::journal::JournalDomainProof {
+    fixture
+        .real
+        .scene
+        .coordinator
+        .prepared_semantic_batch()
+        .unwrap()
+        .claims()
+        .filter_map(|(_, claim)| claim.as_ref().ok().cloned())
+        .max_by_key(|proof| proof.incarnation_for_test())
+        .expect("at least one attested claim")
+}
+
+/// v080 joint-wedge (a): predecessor-first deferrals on a protected
+/// feed terminate: three consecutive declines evict the row like a
+/// stranded one (structurally safe), the observation re-mints, and
+/// the fresh birth installs — instead of declining forever with
+/// zero installs (B1 soak: predecessor_first x72, predecessor_claim
+/// x1397, no install ever). RED before the fix: nothing installs by
+/// batch 6 and declines never evict. Twin (green): the quarantine
+/// deferred-birth cell above (unprotected evict-and-install) and the
+/// stranded-decline cells (exhausted rows decline without evicting).
+#[test]
+fn joint_wedge_predecessor_declines_evict_then_install() {
+    use crate::semantics_objects::journal::SessionClosureGrant;
+    use p11scope_ebpf_common::ImageIdentity;
+    let image = ImageIdentity {
+        task_cookie: 7,
+        exec_id: 0,
+    };
+    let (held, attached) = HeldProviders::with_attachment(1, &["C_SignInit", "C_GenerateKey"]);
+    let mut fixture = JointScene::from_held(held, Some(attached));
+    let pid = std::process::id();
+    let caller = fixture.bind(pid, image, &[0]);
+    let attached = audit_handoff::attachment(&mut fixture);
+    assert!(
+        fixture
+            .real
+            .scene
+            .coordinator
+            .joint_capture_mut()
+            .adapter_mut()
+            .install_closure_grant(&SessionClosureGrant::observe(&attached))
+    );
+    // q1: the fresh sighting births and installs; commit and publish
+    // register the row (protected from here on).
+    fixture.push(pid, 0, "C_SignInit", 1);
+    let raw1 = fixture.prepare(1);
+    let (mut ingested1, proof0) = fixture.ingest(raw1);
+    let first_offer = fixture
+        .real
+        .scene
+        .coordinator
+        .prepared_semantic_batch()
+        .unwrap()
+        .current_receipts()[0]
+        .birth_for_test()
+        .expect("the fresh sighting offers a birth");
+    claim_all(&mut fixture, &ingested1);
+    let (births1, _) = prepare_births!(fixture, &ingested1, &attached);
+    assert_eq!(births1.installed, 1, "q1 installs on the fresh key");
+    assert!(
+        births1.reoffers.is_empty(),
+        "nothing to re-offer after an install"
+    );
+    stage_all(&mut fixture, &mut ingested1);
+    finish_and_commit(&mut fixture);
+    fixture.real.scene.coordinator.registry_mut().publish();
+    // Doom the installed key: every later batch defers predecessor-first.
+    assert!(
+        fixture
+            .real
+            .scene
+            .coordinator
+            .joint_capture_mut()
+            .adapter_mut()
+            .pose_capable_doom_for_test(proof0),
+        "the tracked key dooms"
+    );
+    // q2..q4: use-first order defers predecessor-first and declines;
+    // the third consecutive decline evicts. Re-doom the latest mint
+    // after each batch so every batch defers deterministically.
+    let mut sequence = 2u64;
+    for batch in 2..=4u64 {
+        fixture.push(pid, 0, "C_SignInit", sequence);
+        fixture.push_object(pid, 0, "C_GenerateKey", sequence + 1);
+        sequence += 2;
+        let raw = fixture.prepare(2);
+        let (mut ingested, _) = fixture.ingest(raw);
+        claim_all(&mut fixture, &ingested);
+        let lower = batch as u32 - 2;
+        assert_eq!(
+            claim_incarnations(&fixture),
+            [lower, lower + 1],
+            "batch {batch}: the use binds dead, the proof mints"
+        );
+        let quantum = fixture
+            .real
+            .scene
+            .coordinator
+            .prepared_semantic_batch()
+            .unwrap()
+            .admission_at(0)
+            .expect("the use stages first")
+            .collected_origin()
+            .expect("the use has an origin")
+            .quantum_for_test();
+        fixture
+            .real
+            .scene
+            .coordinator
+            .inject_current_birth_for_test(0, (first_offer.0, first_offer.1.clone(), quantum));
+        let (births, installed) = prepare_births!(fixture, &ingested, &attached);
+        assert_eq!(
+            births.installed, 0,
+            "batch {batch}: the deferral installs nothing"
+        );
+        assert!(installed.is_empty(), "batch {batch}: nothing installed");
+        assert_eq!(
+            births.reoffers.len(),
+            1,
+            "batch {batch}: the deferral re-offers"
+        );
+        let mut reoffers = births.reoffers;
+        let reoffer = reoffers.pop().expect("batch re-offered");
+        assert_eq!(reoffer.caller, Some(caller));
+        assert_eq!(reoffer.image, image);
+        assert_eq!(reoffer.file, 0);
+        let evicted = {
+            let coordinator = &mut fixture.real.scene.coordinator;
+            let mut h0 = fixture.real.h0.0.borrow_mut();
+            coordinator.execute_birth_reoffer(&mut h0.capture, &reoffer)
+        };
+        if batch < 4 {
+            assert!(!evicted, "batch {batch}: protected rows decline");
+        } else {
+            assert!(evicted, "batch {batch}: the third decline evicts");
+        }
+        stage_all(&mut fixture, &mut ingested);
+        // Re-doom the batch's mint (after staging, like production
+        // doom landing between batches) so the next batch defers too.
+        // No re-doom after the last deferring batch: q5 must install.
+        if batch < 4 {
+            let latest = latest_claim_proof(&fixture);
+            assert!(
+                fixture
+                    .real
+                    .scene
+                    .coordinator
+                    .joint_capture_mut()
+                    .adapter_mut()
+                    .pose_capable_doom_for_test(latest),
+                "batch {batch}: the mint re-dooms"
+            );
+        }
+        finish_and_commit(&mut fixture);
+    }
+    assert_eq!(
+        fixture
+            .real
+            .scene
+            .coordinator
+            .joint_birth_funnel()
+            .reoffer_declined,
+        2,
+        "two declines, then the capped third evicts"
+    );
+    assert_eq!(
+        fixture
+            .real
+            .scene
+            .coordinator
+            .joint_birth_funnel()
+            .reoffer_armed,
+        1,
+        "the evicting re-offer arms"
+    );
+    // q5: the eviction arms a one-observation cooldown; consuming it
+    // stands in for the cooldown-sinking re-observation, so the next
+    // scan re-mints and its birth installs.
+    assert!(
+        fixture
+            .real
+            .h0
+            .0
+            .borrow_mut()
+            .capture
+            .take_birth_reoffer_cooldown_for_test(image, 0),
+        "the cooldown consumes exactly once"
+    );
+    fixture
+        .real
+        .h0
+        .0
+        .borrow_mut()
+        .capture
+        .mark_admitted_for(image, 0);
+    fixture.push(pid, 0, "C_SignInit", sequence);
+    let raw5 = fixture.prepare(1);
+    let (mut ingested5, _) = fixture.ingest(raw5);
+    claim_all(&mut fixture, &ingested5);
+    assert_eq!(
+        fixture
+            .real
+            .scene
+            .coordinator
+            .prepared_semantic_batch()
+            .unwrap()
+            .current_receipts()
+            .iter()
+            .filter(|receipt| receipt.birth_quantum().is_some())
+            .count(),
+        1,
+        "the re-minted birth rides q5's receipt"
+    );
+    let (births5, installed5) = prepare_births!(fixture, &ingested5, &attached);
+    assert_eq!(births5.installed, 1, "the re-minted birth installs");
+    assert!(
+        births5.reoffers.is_empty(),
+        "nothing left to re-offer: {:?}",
+        births5.reoffers.len()
+    );
+    assert_eq!(
+        installed5.as_slice(),
+        [(image, 0)],
+        "the install lands where the re-offer pointed"
+    );
+    stage_all(&mut fixture, &mut ingested5);
+    finish_and_commit(&mut fixture);
+    let registry = fixture.real.scene.coordinator.registry();
+    assert_eq!(registry.joint_feeds(), 1, "exactly the fresh feed is Joint");
+    let edges: Vec<_> = registry.instance_semantic_edges().collect();
+    assert_eq!(edges.len(), 2, "fresh Joint row plus retired S1 row");
+    assert!(
+        edges.iter().any(|edge| edge.api_returns.unwrap_or(0) > 0),
+        "the retired row keeps its S1 count: {edges:?}"
+    );
+}
+
 /// A stranded eviction recovers on the next batch: q1 registers the
 /// key and reduces a real S1 call before any birth installs (the
 /// touched never-Joint row); q2's birth refuses per-key

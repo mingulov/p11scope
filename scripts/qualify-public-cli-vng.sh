@@ -1,18 +1,27 @@
 #!/bin/bash
 # SPDX-License-Identifier: GPL-3.0-or-later
 # SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
-# qualify-public-cli-vng.sh KERNEL P11SCOPE OUTDIR — run scripts/qualify-public-cli.sh as root
+# qualify-public-cli-vng.sh [--append TEXT] KERNEL P11SCOPE OUTDIR — run scripts/qualify-public-cli.sh as root
 # inside a virtme-ng guest booted on KERNEL (a mainline tag such as v6.1.188, or a vmlinuz path),
 # then the least-privilege cell (scripts/ci/minimal-setcap.sh: the observer as the unprivileged
 # `nobody` user with exactly the minimal setcap set, no sudo, no CAP_SYS_ADMIN).
 # The guest shares the host rootfs read-only and hides /tmp and /var/tmp, so the binary and
 # OUTDIR must live under /home. Take the VM lane lock around this script.
+# Rocky vendor kernels (rocky-<distro>-<kver>) boot the cached vmlinuz
+# resolved by scripts/ci/vng-rocky-kernel.sh and report over the
+# attached-disk transport (scripts/ci/vng-disk-transport.sh) because
+# these kernels have no 9p: the guest mounts /dev/vda on /mnt and the
+# host syncs the disk back after the guest exits. --append TEXT appends
+# kernel command-line arguments to the guest boot (e.g. --append fips=1
+# for a FIPS-mode run); empty by default.
 # The vng invocation runs under scripts/ci/vng-boot-watch.sh (console to
 # OUTDIR/vng-console.log, diagnostics to OUTDIR/vng-boot-diag.log): host
 # KVM is probed (advisory: a denied open only selects TCG) before
 # the boot, and a guest that prints nothing and
 # writes no uname.txt within VNG_BOOT_TIMEOUT_S (default 300) trips
-# VNG_BOOT_TIMEOUT instead of hanging to the job timeout.
+# VNG_BOOT_TIMEOUT instead of hanging to the job timeout. Disk legs
+# never produce the host-side marker (results sync back after the
+# guest exits); the guest's console echo is the liveness signal.
 # MODULE, when set, is forwarded to the guest (a provider path under /home or /usr).
 # Exit codes: the guest's qualify exit (0 qualifies, 1 fails, 2 is the
 # documented nonqualifying smoke); 1 when vng itself fails, when the results
@@ -20,13 +29,104 @@
 # dominates even a nonqualifying-smoke qualify exit).
 # P11SCOPE_STARTUP_BOUND_S, when set, is forwarded for the startup-to-capturing cell.
 set -u
+VNG_APPEND=""
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --append)
+            [ $# -ge 2 ] || { echo "qualify-public-cli-vng.sh: --append needs a value" >&2; exit 1; }
+            VNG_APPEND=$2
+            shift 2
+            ;;
+        --append=*)
+            VNG_APPEND=${1#--append=}
+            shift
+            ;;
+        --)
+            shift
+            break
+            ;;
+        -*)
+            echo "qualify-public-cli-vng.sh: unknown option $1" >&2
+            exit 1
+            ;;
+        *)
+            break
+            ;;
+    esac
+done
+[ $# -eq 3 ] || { echo "usage: qualify-public-cli-vng.sh [--append TEXT] KERNEL P11SCOPE OUTDIR" >&2; exit 1; }
 K=$1; BIN=$(realpath -e "$2"); OUT=$3
 REPO=$(cd "$(dirname "$0")/.." && pwd)
 WATCH="$REPO/scripts/ci/vng-boot-watch.sh"
 [ -x "$WATCH" ] || { echo "qualify-public-cli-vng.sh: boot watch missing: $WATCH" >&2; exit 1; }
+[ -f "$REPO/scripts/ci/vng-disk-transport.sh" ] || { echo "qualify-public-cli-vng.sh: disk transport missing: $REPO/scripts/ci/vng-disk-transport.sh" >&2; exit 1; }
+. "$REPO/scripts/ci/vng-disk-transport.sh"
+trap vng_disk_cleanup EXIT
 case "$BIN:$OUT" in /tmp/*|/var/tmp/*|*:/tmp/*|*:/var/tmp/*) echo "binary and OUTDIR must be under /home" >&2; exit 64;; esac
 # p11scope refuses -o directories writable by group/other; keep the tree owner-only.
 umask 022; mkdir -p "$OUT" && chmod 755 "$OUT"; OUT=$(realpath -e "$OUT")
+VNG_RUN=$K
+ROCKY_DISK=0
+# One vng guest boot for the resolved transport: run_qual_vng SHARE_FLAG
+# SHARE_PATH GUEST_SHELL INNER_SCRIPT. Mainline legs keep their exact
+# argv; --append rides only when VNG_APPEND is non-empty.
+run_qual_vng() {
+    if [ -n "$VNG_APPEND" ]; then
+        "$WATCH" --marker "$OUT/uname.txt" --console "$OUT/vng-console.log" --diag "$OUT/vng-boot-diag.log" -- \
+            vng --run "$VNG_RUN" --user root --cpus 4 --memory 4G "$1" "$2" --append "$VNG_APPEND" --exec "$3 $4"
+    else
+        "$WATCH" --marker "$OUT/uname.txt" --console "$OUT/vng-console.log" --diag "$OUT/vng-boot-diag.log" -- \
+            vng --run "$VNG_RUN" --user root --cpus 4 --memory 4G "$1" "$2" --exec "$3 $4"
+    fi
+}
+case "$K" in
+    rocky-*)
+        ROCKY_DISK=1
+        ROCKY_KIMG_OUTPUT=$("$REPO/scripts/ci/vng-rocky-kernel.sh" kimg "$K" 2>"$OUT/vng-rocky.err") || {
+            echo "qualify-public-cli-vng.sh: Rocky kernel not laid out: $K (run vng-rocky-kernel.sh fetch first; see $OUT/vng-rocky.err)" >&2
+            exit 1
+        }
+        VNG_RUN=${ROCKY_KIMG_OUTPUT#kimg=}
+        if [ -z "$VNG_RUN" ] || [ ! -f "$VNG_RUN" ]; then
+            echo "qualify-public-cli-vng.sh: Rocky kernel resolve failed: $K" >&2
+            exit 1
+        fi
+        rm -f "$OUT/vng-rocky.err"
+        echo "rocky kimg $VNG_RUN"
+        ;;
+esac
+if [ "$ROCKY_DISK" -eq 1 ]; then
+cat > "$OUT/inner-disk.sh" <<INNER
+#!/bin/bash
+# The guest root is read-only outside the virtme overlays: mount the
+# results disk on the existing /mnt (mkdir under / fails there).
+mount /dev/vda /mnt || { echo INNER-MOUNT-FAIL; exit 2; }
+MNT=/mnt
+uname -r | tee \$MNT/uname.txt
+# Capture into a guest-local root-owned tmpfs: the results disk holds
+# final evidence only. Evidence is copied out after the guest exits.
+mkdir -p /tmp/qual && chmod 755 /tmp/qual
+${MODULE:+MODULE=$MODULE }${P11SCOPE_STARTUP_BOUND_S:+P11SCOPE_STARTUP_BOUND_S=$P11SCOPE_STARTUP_BOUND_S }THREADS=4 $REPO/scripts/qualify-public-cli.sh $BIN /tmp/qual/cells 2>&1 | tee \$MNT/qual.log
+qual_exit=\${PIPESTATUS[0]}
+echo "qual_exit=\$qual_exit" | tee -a \$MNT/qual.log
+cp -r /tmp/qual/cells \$MNT/cells
+$REPO/scripts/ci/run-cell-script.sh minimal-setcap $BIN /tmp/qual/minimal-cells 2>&1 | tee \$MNT/minimal.log
+minimal_exit=\${PIPESTATUS[0]}
+echo "minimal_exit=\$minimal_exit" | tee -a \$MNT/minimal.log
+cp -r /tmp/qual/minimal-cells \$MNT/minimal-cells
+sync; umount /mnt
+echo INNER-DONE
+INNER
+IMG="$OUT/results.qcow2"
+vng_disk_create "$IMG" 1024 || exit 1
+s=$(date +%s)
+run_qual_vng --disk "$IMG" bash "$OUT/inner-disk.sh"
+vng_exit=$?
+echo "vng_exit=$vng_exit wall=$(( $(date +%s)-s ))s"
+[ "$vng_exit" -eq 0 ] || exit 1
+vng_disk_syncback "$IMG" "$OUT" uname.txt qual.log cells minimal.log minimal-cells || exit 1
+echo "kernel=$(cat "$OUT/uname.txt" 2>/dev/null) $(cat "$OUT/cells/summary.txt" 2>/dev/null)"
+else
 cat > "$OUT/inner.sh" <<INNER
 #!/bin/sh
 uname -r > $OUT/uname.txt
@@ -42,11 +142,11 @@ echo "minimal_exit=\$?" >> $OUT/minimal.log
 cp -r /tmp/qual/minimal-cells $OUT/minimal-cells
 INNER
 s=$(date +%s)
-"$WATCH" --marker "$OUT/uname.txt" --console "$OUT/vng-console.log" --diag "$OUT/vng-boot-diag.log" -- \
-    vng --run "$K" --user root --cpus 4 --memory 4G --rwdir "$OUT" --exec "sh $OUT/inner.sh"
+run_qual_vng --rwdir "$OUT" sh "$OUT/inner.sh"
 vng_exit=$?
 echo "vng_exit=$vng_exit wall=$(( $(date +%s)-s ))s kernel=$(cat "$OUT/uname.txt" 2>/dev/null) $(cat "$OUT/cells/summary.txt" 2>/dev/null)"
 [ "$vng_exit" -eq 0 ] || exit 1
+fi
 [ -s "$OUT/cells/summary.txt" ] || { echo "qualify-public-cli-vng: missing cells/summary.txt" >&2; exit 1; }
 [ -s "$OUT/minimal-cells/results.jsonl" ] || { echo "qualify-public-cli-vng: missing minimal-cells/results.jsonl" >&2; exit 1; }
 minimal_exit=$(sed -n 's/^minimal_exit=//p' "$OUT/minimal.log" 2>/dev/null | tail -n 1)

@@ -1081,6 +1081,32 @@ class PrivilegedTestsWorkflowTests(unittest.TestCase):
         for kernel in guests:
             self.assertTrue((sums / f"{kernel}.sums").is_file(), f"missing sums for {kernel}")
         self.assertIn("sha256sum --check", self.yml)
+        # Rocky vendor legs ride as flagged includes with RPM pins in
+        # the rocky sums directory instead of the deb directory.
+        job = job_body(self.yml, "public-cli")
+        rocky_sums = ROOT / "tests" / "fixtures" / "rocky-kernel-sha256sums"
+        for kernel in re.findall(r"- kernel: (rocky-[^\s]+)\n\s+rocky: true", job):
+            self.assertTrue((rocky_sums / f"{kernel}.sums").is_file(),
+                            f"missing rocky sums for {kernel}")
+
+    def test_rocky_leg_is_fetched_and_carved_out(self):
+        # The Rocky vendor kernel rides as a flagged public-cli
+        # include: fetched as pinned RPMs (never the mainline deb
+        # path), rc 1 admitted to the carve-out judge on that leg
+        # only, and judged there on typed records while the uniform
+        # 0|2 gate keeps every other guest leg.
+        job = job_body(self.yml, "public-cli")
+        includes = re.findall(r"- kernel: (rocky-[^\s]+)\n\s+rocky: true", job)
+        self.assertEqual(includes,
+                         ["rocky-9.9-5.14.0-741.29.1.el9_9.x86_64"])
+        self.assertIn("if: matrix.kernel != 'host' && matrix.rocky != true", job)
+        self.assertIn("if: matrix.rocky == true", job)
+        self.assertIn(
+            'scripts/ci/vng-rocky-kernel.sh fetch "${{ matrix.kernel }}"', job)
+        self.assertIn('elif [ "${{ matrix.rocky }}" = true ]; then', job)
+        self.assertIn("0|1|2) ;;", job)
+        self.assertIn(
+            'python3 -I scripts/ci/judge-rocky-public-cli.py "$out/cells"', job)
 
     def test_workflow_cancels_superseded_runs(self):
         # One group per commit: push and pull_request runs on the same

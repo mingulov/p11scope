@@ -655,6 +655,16 @@ class ReportTests(unittest.TestCase):
             ("v6.1.188", "6.1.1880", False),
             ("v6.1.188", "6.1.1880-generic", False),
             ("v6.1.188", "6.1.18", False),
+            # Rocky vendor tags strip one rocky-<distro>- prefix, then
+            # match the bare kver with the same boundary rule.
+            ("rocky-9.9-5.14.0-741.29.1.el9_9.x86_64",
+             "5.14.0-741.29.1.el9_9.x86_64", True),
+            ("rocky-9.9-5.14.0-741.29.1.el9_9.x86_64",
+             "5.14.0-741.29.1.el9_9.x86_64-extra", True),
+            ("rocky-9.9-5.14.0-741.29.1.el9_9.x86_64",
+             "5.14.0-741.28.1.el9_9.x86_64", False),
+            ("rocky-9.9-5.14.0-741.29.1.el9_9.x86_64",
+             "5.14.0-741.29.1.el9_9", False),
         ]
         for tag, release, expected in cases:
             result = subprocess.run(

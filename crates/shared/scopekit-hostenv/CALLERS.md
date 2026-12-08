@@ -2,7 +2,7 @@
 <!-- SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com> -->
 # Caller inventory for `scopekit-hostenv`
 
-Base: `85a4fb307` (v0.7.2 code). Line numbers are at that revision.
+Base: `34b649a47` (integrated 0.8 line, STEP 0.5). Line numbers are at that revision.
 
 ## Method
 
@@ -76,13 +76,13 @@ code in nine serving shapes only, each pinned by a differential test:
 | `src/fd_budget.rs:96` `src/fd_budget.rs:108` `src/fd_budget.rs:112` `src/fd_budget.rs:123` `src/fd_budget.rs:132` `src/fd_budget.rs:139` `RaiseNofileOutcome` | outcome struct + every construction | PORTED (`fd::RaiseNofileOutcome`, S1) |
 | `src/fd_budget.rs:105` `src/fd_budget.rs:121` `raise_nofile_soft_with` | injected get/set raise + target computation | PORTED (`fd::raise_nofile_soft_with`, S1) |
 | `src/fd_budget.rs:154` `src/fd_budget.rs:160` `src/fd_budget.rs:162` `src/fd_budget.rs:166` `src/fd_budget.rs:176` `raise_nofile_soft_to_hard` | the startup raise: getrlimit, injected compose, setrlimit | PORTED (`fd::raise_nofile_soft_to_hard`) |
-| `src/process.rs:2219` `src/process.rs:2225` `src/process.rs:2234` `raise_nofile` | best-effort raise, `usize` budget, no max guard, ia32 clamp | PORTED (`fd::raise_nofile`, own entry point: the insane-case branch differs) |
+| `src/process.rs:2271` `src/process.rs:2277` `src/process.rs:2286` `raise_nofile` | best-effort raise, `usize` budget, no max guard, ia32 clamp | PORTED (`fd::raise_nofile`, own entry point: the insane-case branch differs) |
 | `src/fd_budget.rs:186` `nofile_startup_line` | the `-v` line over the outcome | STAYS (message text; takes the crate outcome at switch-over) |
 | `src/run.rs:3826` startup raise | `raise_nofile_soft_to_hard()` before the scan | SERVED (path swap) |
 | `src/run.rs:3828` `nofile_startup_line` | the `-v` line over the outcome | STAYS (message text) |
 | `src/process.rs:120` `Tracker::for_producer` | `let _ = raise_nofile()` before links burn fds | SERVED (path swap to `fd::raise_nofile`) |
-| `src/attach.rs:7968` `Session::start` | `let _ = raise_nofile()` before the first link | SERVED (same) |
-| `src/attach/selected_detailed.rs:1074` | `let _ = raise_nofile()` in selected prep | SERVED (same) |
+| `src/attach.rs:8113` `Session::start` | `let _ = raise_nofile()` before the first link | SERVED (same) |
+| `src/attach/selected_detailed.rs:1089` | `let _ = raise_nofile()` in selected prep | SERVED (same) |
 | `src/attach/inventory/capture.rs:3478` | `raise_nofile()` feeds `fd_preflight` | SERVED (same) |
 | `src/process.rs:94` `Tracker::new` | `raise_nofile().unwrap_or(RESERVED_FDS)` | TEST (only `#[cfg(test)]` constructor; same path swap) |
 | `src/process.rs:37` `RESERVED_FDS = 64` | test-only pidfd reserve | TEST (stays with its constructor) |
@@ -91,7 +91,7 @@ code in nine serving shapes only, each pinned by a differential test:
 | `src/test_support/isolation.rs` `src/test_support/isolation.rs:137` `FdLimitGuard` | test-only guarded limit changes | TEST (stays; raw syscalls are fine in test support) |
 | `src/attach/inventory/activation/privileged_tests.rs:1920` `src/attach/inventory/activation/privileged_tests.rs:6065` | privileged cells read limits directly | TEST (stays) |
 | `src/attach/counter_banks.rs:9451` `src/attach/counter_banks.rs:11692` | tests read limits directly | TEST (stays) |
-| `src/process.rs:3459` test `soft_limit()` | test-local getrlimit | TEST (stays) |
+| `src/process.rs:3554` test `soft_limit()` | test-local getrlimit | TEST (stays) |
 | `src/fanotify.rs:9114` test floor read | test-local getrlimit | TEST (stays) |
 
 ## 2. Own-table fd census and headroom
@@ -111,16 +111,16 @@ code in nine serving shapes only, each pinned by a differential test:
 | `src/fd_budget.rs:18` `FD_RESERVE = 128` | the capture reserve | STAYS (reserve constant in the app) |
 | `src/fd_budget.rs:347` `src/fd_budget.rs:357` `src/fd_budget.rs:358` `UNREADABLE_REPORTED` + `note_unreadable_reported` | the process-wide once flag | STAYS (3-line wrapper over the crate claim + app text) |
 | `src/fd_budget.rs:339` `src/fd_budget.rs:343` `UNREADABLE_SUBJECT`, `UNREADABLE_REASON` | the blind-guard report text | STAYS (message text) |
-| `src/discovery/engine.rs:10748` `src/discovery/engine.rs:38551` | sample the tick per pass | SERVED (path swap) |
-| `src/discovery/engine.rs:10749` `src/discovery/engine.rs:38552` | file the unreadable gap once | SERVED (path swap; gap text stays) |
-| `src/discovery/engine.rs:10751` `src/discovery/engine.rs:10752` `src/discovery/engine.rs:38554` `src/discovery/engine.rs:38555` | unreadable-gap subject/reason uses | STAYS (message text) |
-| `src/discovery/engine.rs:10780` `src/discovery/engine.rs:38615` | `reserve_defers` per-tick gate | SHAPE (pass `FD_RESERVE`, S2) |
-| `src/discovery/engine.rs:10889` `src/discovery/engine.rs:10890` `src/discovery/engine.rs:10935` `src/discovery/engine.rs:11072` `src/discovery/engine.rs:11073` `src/discovery/engine.rs:38778` `src/discovery/engine.rs:38779` `src/discovery/engine.rs:38806` `src/discovery/engine.rs:38899` `src/discovery/engine.rs:38900` | `note_opened`/`note_opened_n` debits through the tick borrow | SERVED (path swap) |
-| `src/discovery/engine.rs:9088` | `note_mount_table_park` debit | SERVED (path swap) |
-| `src/discovery/engine.rs:8605` `src/discovery/engine.rs:8905` `src/discovery/engine.rs:19733` | `Option<&mut FdReserveTick>` plumbing | SERVED (type re-point) |
-| `src/discovery/identity.rs:12170` `src/discovery/identity.rs:12195` `src/discovery/identity.rs:12227` | `Option<&FdReserveTick>` params | SERVED (type re-point) |
-| `src/discovery/identity.rs:12144` `src/discovery/identity.rs:12148` `pin_scanned_view_objects_with_reserve` | test-only reserve-plumbed pin wrapper | TEST (explicitly test-only; production files through `_with_table`) |
-| `src/discovery/identity.rs:12324` | `reserve_defers_next_open` per-open stop | SHAPE (pass `FD_RESERVE`, S2) |
+| `src/discovery/engine.rs:10816` `src/discovery/engine.rs:39105` | sample the tick per pass | SERVED (path swap) |
+| `src/discovery/engine.rs:10817` `src/discovery/engine.rs:39106` | file the unreadable gap once | SERVED (path swap; gap text stays) |
+| `src/discovery/engine.rs:10819` `src/discovery/engine.rs:10820` `src/discovery/engine.rs:39108` `src/discovery/engine.rs:39109` | unreadable-gap subject/reason uses | STAYS (message text) |
+| `src/discovery/engine.rs:10848` `src/discovery/engine.rs:39169` | `reserve_defers` per-tick gate | SHAPE (pass `FD_RESERVE`, S2) |
+| `src/discovery/engine.rs:10957` `src/discovery/engine.rs:10958` `src/discovery/engine.rs:11003` `src/discovery/engine.rs:11140` `src/discovery/engine.rs:11141` `src/discovery/engine.rs:39332` `src/discovery/engine.rs:39333` `src/discovery/engine.rs:39360` `src/discovery/engine.rs:39453` `src/discovery/engine.rs:39454` | `note_opened`/`note_opened_n` debits through the tick borrow | SERVED (path swap) |
+| `src/discovery/engine.rs:9151` | `note_mount_table_park` debit | SERVED (path swap) |
+| `src/discovery/engine.rs:8614` `src/discovery/engine.rs:8917` `src/discovery/engine.rs:20030` | `Option<&mut FdReserveTick>` plumbing | SERVED (type re-point) |
+| `src/discovery/identity.rs:12256` `src/discovery/identity.rs:12281` `src/discovery/identity.rs:12313` | `Option<&FdReserveTick>` params | SERVED (type re-point) |
+| `src/discovery/identity.rs:12230` `src/discovery/identity.rs:12234` `pin_scanned_view_objects_with_reserve` | test-only reserve-plumbed pin wrapper | TEST (explicitly test-only; production files through `_with_table`) |
+| `src/discovery/identity.rs:12410` | `reserve_defers_next_open` per-open stop | SHAPE (pass `FD_RESERVE`, S2) |
 | `src/attach/counter_banks.rs:1068` `src/attach/counter_banks.rs:1074` `src/attach/counter_banks.rs:1075` `src/attach/counter_banks.rs:1079` `src/attach/counter_banks.rs:1081` `src/attach/counter_banks.rs:1093` `src/attach/counter_banks.rs:1102` `src/attach/counter_banks.rs:1108` `src/attach/counter_banks.rs:1111` `src/attach/counter_banks.rs:1112` `src/attach/counter_banks.rs:1114` `src/attach/counter_banks.rs:1116` `src/attach/counter_banks.rs:1123` `FdLimit`, `FdSnapshot`, `check_fd_headroom_with`, `read_fd_snapshot` | bank-local snapshot (Finite/Unlimited + observed open) and headroom refusal | SHAPE (shell stays for `BankRefusal`; reads via `read_nofile_limits` + `open_fd_count_in`, S5; the `RLIM_INFINITY` rule stays; overflow→`Budget` vs `None` noted in round-0 report) |
 | `src/attach/counter_banks.rs:3012` `src/attach/counter_banks.rs:3899` `src/attach/counter_banks.rs:3900` `src/attach/counter_banks.rs:3901` `src/attach/counter_banks.rs:4919` `src/attach/counter_banks.rs:5141` | snapshot/headroom consumers | SERVED (through the reshaped reader) |
 | `src/attach/counter_banks.rs:4618` `src/attach/counter_banks.rs:4638` `src/attach/counter_banks.rs:4640` `src/attach/counter_banks.rs:4642` `admit_detail_child_fds` + scripted ctors | child-fd admission against one snapshot | SHAPE (same primitives; `DetailToggleRefusal` mapping stays) |
@@ -151,16 +151,16 @@ code in nine serving shapes only, each pinned by a differential test:
 | `src/discovery/sweep_attribution.rs:1615` `src/discovery/sweep_attribution.rs:1660` `src/discovery/sweep_attribution.rs:1663` `src/discovery/sweep_attribution.rs:1711` `src/discovery/sweep_attribution.rs:1716` `src/discovery/sweep_attribution.rs:1717` `src/discovery/sweep_attribution.rs:1729` `src/discovery/sweep_attribution.rs:1786` `src/discovery/sweep_attribution.rs:1837` `src/discovery/sweep_attribution.rs:1844` `src/discovery/sweep_attribution.rs:1847` `src/discovery/sweep_attribution.rs:1848` `src/discovery/sweep_attribution.rs:1853` `src/discovery/sweep_attribution.rs:1911` `src/discovery/sweep_attribution.rs:1918` `src/discovery/sweep_attribution.rs:1919` `src/discovery/sweep_attribution.rs:1982` `src/discovery/sweep_attribution.rs:2162` `src/discovery/sweep_attribution.rs:2173` `src/discovery/sweep_attribution.rs:2205` `src/discovery/sweep_attribution.rs:2215` `src/discovery/sweep_attribution.rs:2337` `src/discovery/sweep_attribution.rs:2345` `src/discovery/sweep_attribution.rs:2352` `src/discovery/sweep_attribution.rs:2443` `src/discovery/sweep_attribution.rs:2444` `src/discovery/sweep_attribution.rs:2457` | lease-typed params/fields/drops/calls in sweep drivers | SERVED (type re-point; calls unchanged) |
 | `src/discovery/sweep_attribution.rs:2068` `src/discovery/sweep_attribution.rs:2082` member-owner plumbing | `ReservationOwner` field + constructor signature | SERVED (type re-point) |
 | `src/discovery/sweep_attribution.rs:2087` `member_owner` body | constructs the owner over a literal policy | SHAPE (build `LeasePolicy` from the fields + `IMMEDIATE_FDS`) |
-| `src/discovery/caller_registry.rs:866` `src/discovery/overlay_witness.rs:705` `src/inspect_system.rs:733` `src/inspect_system.rs:736` `src/inspect_system.rs:1922` owner constructions over `SegmentPolicy` | cold-mint, witness and inspect owners | SHAPE (build `LeasePolicy` from the policy fields; census derivation + `IMMEDIATE_FDS` stay app-side per S6) |
+| `src/discovery/caller_registry/cold_admission.rs:33` `src/discovery/overlay_witness.rs:705` `src/inspect_system.rs:733` `src/inspect_system.rs:736` `src/inspect_system.rs:1922` owner constructions over `SegmentPolicy` | cold-mint, witness and inspect owners | SHAPE (build `LeasePolicy` from the policy fields; census derivation + `IMMEDIATE_FDS` stay app-side per S6) |
 | `src/discovery/sweep_attribution.rs:2351` `for_lease` call | pool selection by lease flag | STAYS (pool routing) |
 | `src/discovery/confirm_shards.rs:97` `src/discovery/confirm_shards.rs:228` `src/discovery/confirm_shards.rs:257` `src/discovery/confirm_shards.rs:493` `src/discovery/confirm_shards.rs:569` `src/discovery/confirm_shards.rs:590` `src/discovery/confirm_shards.rs:593` `src/discovery/confirm_shards.rs:668` `src/discovery/confirm_shards.rs:713` `src/discovery/confirm_shards.rs:773` `src/discovery/confirm_shards.rs:774` `src/discovery/confirm_shards.rs:998` `src/discovery/confirm_shards.rs:1122` `src/discovery/confirm_shards.rs:1346` `src/discovery/confirm_shards.rs:1347` `src/discovery/confirm_shards.rs:1389` `src/discovery/confirm_shards.rs:1390` `src/discovery/confirm_shards.rs:1437` `src/discovery/confirm_shards.rs:1438` `src/discovery/confirm_shards.rs:1485` `src/discovery/confirm_shards.rs:1486` `src/discovery/confirm_shards.rs:1546` `src/discovery/confirm_shards.rs:1547` `src/discovery/confirm_shards.rs:1581` `src/discovery/confirm_shards.rs:1582` `src/discovery/confirm_shards.rs:1605` `src/discovery/confirm_shards.rs:1606` `src/discovery/confirm_shards.rs:1614` `src/discovery/confirm_shards.rs:1933` | shard confirmation lease/policy plumbing | STAYS (confirmation policy) |
 | `src/discovery/confirm_shards.rs:2413` `src/discovery/confirm_shards.rs:2490` | `from_headroom` uses in promotion test hooks | TEST (test hooks) |
 | `src/discovery/kernel_identity.rs:133` `src/discovery/kernel_identity.rs:150` `src/discovery/kernel_identity.rs:151` `src/discovery/kernel_identity.rs:184` `src/discovery/kernel_identity.rs:236` `src/discovery/kernel_identity.rs:238` `src/discovery/kernel_identity.rs:299` `src/discovery/kernel_identity.rs:357` `src/discovery/kernel_identity.rs:358` `src/discovery/kernel_identity.rs:367` `src/discovery/kernel_identity.rs:373` `src/discovery/kernel_identity.rs:413` `src/discovery/kernel_identity.rs:472` `src/discovery/kernel_identity.rs:473` `src/discovery/kernel_identity.rs:491` `src/discovery/kernel_identity.rs:492` `src/discovery/kernel_identity.rs:860` `src/discovery/kernel_identity.rs:990` `src/discovery/kernel_identity.rs:1132` `src/discovery/kernel_identity.rs:1142` `src/discovery/kernel_identity.rs:1611` `src/discovery/kernel_identity.rs:2477` `src/discovery/kernel_identity.rs:2478` `src/discovery/kernel_identity.rs:2484` `src/discovery/kernel_identity.rs:2485` | kernel-identity confirmation lease/policy plumbing | STAYS (confirmation policy) |
 | `src/discovery/kernel_identity.rs:353` | `from_headroom` use in `offer_for_test` | TEST (test hook) |
-| `src/discovery/caller_registry.rs:865` `cold_member_owner` signature | returns the mint-local owner | SERVED (type re-point) |
+| `src/discovery/caller_registry/cold_admission.rs:32` `cold_member_owner` signature | returns the mint-local owner | SERVED (type re-point) |
 | `src/discovery/overlay_witness.rs:704` `src/discovery/overlay_witness.rs:719` `src/discovery/overlay_witness.rs:720` | witness examined-custody census + reconcile | STAYS (witness confirmation policy) |
 | `src/discovery/retained_member.rs:54` `src/discovery/retained_member.rs:55` `src/discovery/retained_member.rs:116` `src/discovery/retained_member.rs:151` `src/discovery/retained_member.rs:164` `src/discovery/retained_member.rs:177` `src/discovery/retained_member.rs:178` `src/discovery/retained_member.rs:179` `src/discovery/retained_member.rs:272` `src/discovery/retained_member.rs:318` `src/discovery/retained_member.rs:327` `src/discovery/retained_member.rs:347` `src/discovery/retained_member.rs:348` `src/discovery/retained_member.rs:376` | retained-member lease holders + acquire params | STAYS (confirmation-lease holders) |
-| `src/discovery/identity.rs:1517` `HeldExaminedObject._lease` | scanner-opened file holds its physical lease | STAYS (lease holder) |
+| `src/discovery/identity.rs:1532` `HeldExaminedObject._lease` | scanner-opened file holds its physical lease | STAYS (lease holder) |
 | `src/inspect_system.rs:732` `src/inspect_system.rs:1906` `src/inspect_system.rs:1910` `src/inspect_system.rs:1915` `src/inspect_system.rs:1921` `src/inspect_system.rs:1924` `src/inspect_system.rs:1996` `src/inspect_system.rs:1997` `src/inspect_system.rs:2009` `src/inspect_system.rs:2011` `src/inspect_system.rs:2012` `src/inspect_system.rs:2021` `src/inspect_system.rs:2023` `src/inspect_system.rs:2025` `src/inspect_system.rs:2026` `src/inspect_system.rs:4756` `src/inspect_system.rs:5395` `src/inspect_system.rs:5516` `src/inspect_system.rs:5519` `src/inspect_system.rs:5524` `src/inspect_system.rs:5836` `src/inspect_system.rs:5837` `src/inspect_system.rs:5839` `src/inspect_system.rs:6034` `src/inspect_system.rs:6035` | inspect census/policy/lease/pool plumbing | STAYS (inspect confirmation policy) |
 | `src/discovery/proof_stats.rs:29` `src/discovery/proof_stats.rs:42` `src/discovery/proof_stats.rs:46` `src/discovery/proof_stats.rs:47` `src/discovery/proof_stats.rs:63` `src/discovery/proof_stats.rs:87` `src/discovery/proof_stats.rs:108` `src/discovery/proof_stats.rs:111` `src/discovery/proof_stats.rs:118` `src/discovery/proof_stats.rs:122` `src/discovery/proof_stats.rs:126` `src/discovery/proof_stats.rs:129` `src/discovery/proof_stats.rs:140` `src/discovery/proof_stats.rs:182` `src/discovery/proof_stats.rs:183` `src/discovery/proof_stats.rs:184` `src/discovery/proof_stats.rs:186` `src/discovery/proof_stats.rs:208` `ProofStatPool`, `RangeStat`, `StatResult`, `stat_batch` | worker pool for parallel stat batches | OUT (generic worker pool shared by lease-gated stat and inspect; not fd mechanism, no lane owns it yet) |
 | `src/discovery/sweep_attribution.rs:2182` `src/discovery/sweep_attribution.rs:2353` | `RangeStat` impl for `HeldMapFiles`; lease-gated `stat_batch` call | STAYS (lease-gated stat path) |
@@ -188,10 +188,10 @@ code in nine serving shapes only, each pinned by a differential test:
 | `src/fd_budget.rs:28` `MAX_CONCURRENT_LIBRARY_HANDLES = 1000` | the concurrent cap | STAYS (reserve constant) |
 | `src/fd_budget.rs:55` `src/fd_budget.rs:59` `src/fd_budget.rs:60` `src/fd_budget.rs:64` `src/fd_budget.rs:67` `src/fd_budget.rs:71` `src/fd_budget.rs:75` subject + 6 reason strings | deferral gap vocabulary | STAYS (message text) |
 | `src/discovery/handle_table.rs:292` `src/discovery/handle_table.rs:294` `src/discovery/handle_table.rs:452` `src/discovery/handle_table.rs:486` `src/discovery/handle_table.rs:490` | gates on `exhausted(len, limit)` / `defers_next_new` | SERVED (path swap) |
-| `src/discovery/engine.rs:10801` `src/discovery/engine.rs:38634` | admission gates | SERVED (path swap) |
-| `src/discovery/engine.rs:15984` `src/inspect.rs:736` `src/inspect_system/inventory_cgroup.rs:1150` `src/inspect_system.rs:1846` `src/inspect_system.rs:2079` `src/inspect_system.rs:5456` | `HandleTable::new(MAX_…)` cap uses | STAYS (reserve constant) |
-| `src/discovery/engine.rs:10811` `src/discovery/engine.rs:10812` `src/discovery/engine.rs:11009` `src/discovery/engine.rs:11024` `src/discovery/engine.rs:28645` `src/discovery/engine.rs:35851` `src/discovery/engine.rs:35852` `src/discovery/engine.rs:38646` `src/discovery/engine.rs:38647` `src/discovery/engine.rs:38865` `src/discovery/engine.rs:38880` | gap subject/reason uses and matches | STAYS (message text) |
-| `src/discovery/identity.rs:10802` `src/discovery/identity.rs:10803` `src/discovery/identity.rs:10805` `src/discovery/identity.rs:10808` `src/discovery/identity.rs:10815` | deferred-reason mapping | STAYS (message text) |
+| `src/discovery/engine.rs:10869` `src/discovery/engine.rs:39188` | admission gates | SERVED (path swap) |
+| `src/discovery/engine.rs:16072` `src/inspect.rs:736` `src/inspect_system/inventory_cgroup.rs:1150` `src/inspect_system.rs:1846` `src/inspect_system.rs:2079` `src/inspect_system.rs:5456` | `HandleTable::new(MAX_…)` cap uses | STAYS (reserve constant) |
+| `src/discovery/engine.rs:10879` `src/discovery/engine.rs:10880` `src/discovery/engine.rs:11077` `src/discovery/engine.rs:11092` `src/discovery/engine.rs:29083` `src/discovery/engine.rs:36389` `src/discovery/engine.rs:36390` `src/discovery/engine.rs:39200` `src/discovery/engine.rs:39201` `src/discovery/engine.rs:39419` `src/discovery/engine.rs:39434` | gap subject/reason uses and matches | STAYS (message text) |
+| `src/discovery/identity.rs:10888` `src/discovery/identity.rs:10889` `src/discovery/identity.rs:10891` `src/discovery/identity.rs:10894` `src/discovery/identity.rs:10901` | deferred-reason mapping | STAYS (message text) |
 
 ## 4. Handle-exhaustion classifier and remedy text
 
@@ -200,12 +200,12 @@ code in nine serving shapes only, each pinned by a differential test:
 | `src/fd_budget.rs:82` `src/fd_budget.rs:83` `is_handle_exhaustion_errno` | `EMFILE` or `ENFILE` | PORTED (`fd::is_handle_exhaustion_errno`) |
 | `src/sink.rs:673` `src/sink.rs:676` `src/sink.rs:251` `src/sink.rs:418` `src/sink.rs:625` `is_fd_exhaustion(&io::Error)` + 3 use sites | same match over `raw_os_error`; borrow/reopen guards | SERVED (helper body re-points to `fd::is_handle_exhaustion_error`; use sites unchanged) |
 | `crates/bpf-multi/src/lib.rs:297` `crates/bpf-multi/src/lib.rs:299` `crates/bpf-multi/src/lib.rs:444` `is_exhaustion_err(&io::Error)` + use site | same match ("keep the two in sync") | SERVED (use site calls the crate at switch-over; helper deletes, killing the sync comment) |
-| `src/attach.rs:5512` `src/attach.rs:5519` `is_fd_exhaustion(&anyhow::Error)` | anyhow-chain bottom-out test | STAYS (`anyhow` is forbidden in the crate; errno core re-points at switch-over) |
-| `src/attach.rs:5528` `attach_chain_errno` | first io errno in the chain | STAYS (anyhow shape) |
-| `src/attach.rs:5079` `src/attach.rs:5154` `src/attach.rs:5732` `src/attach.rs:5781` `src/attach.rs:5850` | `ENFILE` table-naming splits | STAYS (attach summary policy: which table to name) |
-| `src/attach.rs:3218` `src/attach.rs:4958` `src/attach.rs:4960` `src/attach.rs:4962` `src/attach.rs:4969` `src/attach.rs:4974` `src/attach.rs:4984` `src/attach.rs:5027` `src/attach.rs:5032` `src/attach.rs:5095` `src/attach.rs:5170` `src/attach.rs:5214` `src/attach.rs:5293` `src/attach.rs:5333` `src/attach.rs:5344` `src/attach.rs:5357` `src/attach.rs:5358` `src/attach.rs:5360` `src/attach.rs:5373` `src/attach.rs:5421` `src/attach.rs:5739` `src/attach.rs:5755` `src/attach.rs:5792` `src/attach.rs:5861` `src/attach.rs:5876` `src/attach.rs:10194` `src/attach.rs:11284` `exhaustion_remedy`, `unfinished_after_exhaustion`, `exhausted_enfile` field + plumbing, summaries | EMFILE→ulimit remedy, ENFILE→system-table note, per-slot failures | STAYS (attach message text, byte-pinned) |
-| `src/attach.rs:5780` `src/attach.rs:5849` | `is_fd_exhaustion` use sites | STAYS (through the staying attach classifier) |
-| `src/attach.rs:12734` `src/attach.rs:12735` | `post_setup_keep`/`post_setup_shed_needed` calls in the session shed | STAYS (profile; the read/drop are SERVED per §5) |
+| `src/attach.rs:5563` `src/attach.rs:5570` `is_fd_exhaustion(&anyhow::Error)` | anyhow-chain bottom-out test | STAYS (`anyhow` is forbidden in the crate; errno core re-points at switch-over) |
+| `src/attach.rs:5579` `attach_chain_errno` | first io errno in the chain | STAYS (anyhow shape) |
+| `src/attach.rs:5130` `src/attach.rs:5205` `src/attach.rs:5783` `src/attach.rs:5832` `src/attach.rs:5901` | `ENFILE` table-naming splits | STAYS (attach summary policy: which table to name) |
+| `src/attach.rs:3221` `src/attach.rs:5009` `src/attach.rs:5011` `src/attach.rs:5013` `src/attach.rs:5020` `src/attach.rs:5025` `src/attach.rs:5035` `src/attach.rs:5078` `src/attach.rs:5083` `src/attach.rs:5146` `src/attach.rs:5221` `src/attach.rs:5265` `src/attach.rs:5344` `src/attach.rs:5384` `src/attach.rs:5395` `src/attach.rs:5408` `src/attach.rs:5409` `src/attach.rs:5411` `src/attach.rs:5424` `src/attach.rs:5472` `src/attach.rs:5790` `src/attach.rs:5806` `src/attach.rs:5843` `src/attach.rs:5912` `src/attach.rs:5927` `src/attach.rs:10344` `src/attach.rs:11434` `exhaustion_remedy`, `unfinished_after_exhaustion`, `exhausted_enfile` field + plumbing, summaries | EMFILE→ulimit remedy, ENFILE→system-table note, per-slot failures | STAYS (attach message text, byte-pinned) |
+| `src/attach.rs:5831` `src/attach.rs:5900` | `is_fd_exhaustion` use sites | STAYS (through the staying attach classifier) |
+| `src/attach.rs:12884` `src/attach.rs:12885` | `post_setup_keep`/`post_setup_shed_needed` calls in the session shed | STAYS (profile; the read/drop are SERVED per §5) |
 | `src/attach/inventory/capture.rs:2207` `src/attach/inventory/capture.rs:2763` `src/attach/inventory/capture.rs:2828` | `is_fd_exhaustion` deferral arms | SERVED (through the staying attach classifier) |
 | `src/attach/inventory/capture.rs:825` `src/attach/inventory/capture.rs:2831` `src/attach/inventory/capture.rs:3265` `fd_exhausted` | capture flag plumbing | STAYS (capture policy flag) |
 | `src/inventory/capture.rs:939` `src/inventory/capture.rs:975` `src/inventory/capture.rs:1019` `src/inventory/capture.rs:1094` `src/inventory/capture.rs:1174` `src/inventory/capture.rs:1262` `src/inventory/capture.rs:1389` `src/inventory/capture.rs:1411` `src/inventory/capture.rs:1470` `tick_fd_exhausted` | tick flag plumbing | STAYS (capture policy flag) |
@@ -213,7 +213,7 @@ code in nine serving shapes only, each pinned by a differential test:
 | `src/capacity.rs:2773` `src/capacity.rs:2776` `src/capacity.rs:2777` `t7_is_envelope_exhaustion` | message-text matcher | STAYS (test-cell text matcher) |
 | `src/discovery/loader_outcome.rs:140` `src/discovery/loader_outcome.rs:251` `OBSERVER_RESOURCE_MARKERS` | `(os error 23/24)` + text markers | STAYS (helper-protocol fatal markers) |
 | `src/fanotify.rs:7416` group-read errno table | EMFILE/ENFILE → `Failed` | TEST (row in a test table) |
-| `src/discovery/identity.rs:12639` `src/discovery/identity.rs:12704` `src/discovery/identity.rs:13781` | open-failure exhaustion checks | SERVED (errno core re-points at switch-over) |
+| `src/discovery/identity.rs:12725` `src/discovery/identity.rs:12790` `src/discovery/identity.rs:13867` | open-failure exhaustion checks | SERVED (errno core re-points at switch-over) |
 
 ## 5. Capability bits: read and drop
 
@@ -227,16 +227,16 @@ code in nine serving shapes only, each pinned by a differential test:
 | `src/caps.rs:372` `src/caps.rs:380` `CapHeader`, `CapData` | `linux/capability.h` v3 layout | PORTED (private impl detail) |
 | `src/uretprobe_hazard.rs:649` `src/uretprobe_hazard.rs:652` `parse_cap_eff` | byte-identical duplicate parser | OUT (procfs owns `CapEff` parsing; both duplicates delete at switch-over) |
 | `src/caps.rs:325` `src/caps.rs:328` `parse_cap_eff` | private parse helper of `read_effective` | OUT (procfs owns the grammar; the helper deletes when the caller re-points at wave 3 step 0) |
-| `src/attach.rs:12733` post-setup shed read | `read_sets_via_capget()?` | SERVED (path swap) |
-| `src/attach.rs:12739` post-setup shed drop | `drop_to_keep(keep)?` | SERVED (path swap) |
-| `src/inventory/mod.rs:9336` `src/inventory/mod.rs:9341` native-lane shed | capget read + conditional drop | SERVED (path swap) |
+| `src/attach.rs:12883` post-setup shed read | `read_sets_via_capget()?` | SERVED (path swap) |
+| `src/attach.rs:12889` post-setup shed drop | `drop_to_keep(keep)?` | SERVED (path swap) |
+| `src/inventory/mod.rs:9987` `src/inventory/mod.rs:9992` native-lane shed | capget read + conditional drop | SERVED (path swap) |
 | `src/attach/member_stop/watchdog.rs:373` | `drop_to_keep(watchdog_keep_set(hides))` | SERVED (path swap; keep set stays) |
 | `src/attach/cleanup_worker.rs:733` | `Arc::new(drop_to_keep)` shed hook | SERVED (path swap) |
 | `src/attach/multi_host.rs:215` | `read_effective().unwrap_or(0)` for the denied line | SERVED (path swap) |
 | `src/process_access.rs:83` `src/process_access.rs:84` `src/process_access.rs:85` `ptrace_held` | `CAP_SYS_PTRACE` in the live set | STAYS (3-line glue; re-points to the crate read at switch-over) |
 | `src/main.rs:128` invoking snapshot | `read_effective()` before the startup drop | SERVED (path swap) |
 | `src/doctor.rs:3046` `src/doctor.rs:3047` `src/doctor.rs:3048` denied-line expected detail | `read_effective`, binary, userns reads in the test mirror | TEST (expected-detail helper in doctor tests) |
-| `src/inventory/mod.rs:9292` live-set check | `missing_for_live(read_effective()…)` | SERVED for the read (profile stays) |
+| `src/inventory/mod.rs:9943` live-set check | `missing_for_live(read_effective()…)` | SERVED for the read (profile stays) |
 | `src/doctor.rs:769` `src/doctor.rs:770` `src/doctor.rs:777` `read_cap_eff` | invoking snapshot, else `/proc` with `String` errors | STAYS (snapshot + `String` shell stay; parse core OUT→procfs) |
 | `src/doctor.rs:153` `src/doctor.rs:154` `src/doctor.rs:157` `src/doctor.rs:159` `src/doctor.rs:160` local `CAP_SYS_*_BIT` + `CAP_BITS` table | duplicate bit numbers for `decode_caps` | SHAPE (numbers re-point to the crate consts; the diagnosis table stays) |
 | `src/attach/member_stop/watchdog.rs:45` `src/attach/member_stop/watchdog.rs:48` `src/attach/member_stop/watchdog.rs:313` `src/attach/member_stop/watchdog.rs:315` `src/attach/member_stop/watchdog.rs:319` local `CAP_KILL`, `CAP_SYS_PTRACE` + keep set | duplicate bit numbers for the keep set | SHAPE (numbers re-point to the crate consts; the keep set stays) |
@@ -245,7 +245,7 @@ code in nine serving shapes only, each pinned by a differential test:
 | `src/uretprobe_hazard.rs:133` `src/uretprobe_hazard.rs:142` `AssessmentContext::current` | thread-self status + ns-link composition | STAYS (rekey context policy; CapEff parse via procfs at switch-over) |
 | `src/run.rs:1876` `src/run.rs:1881` `src/run.rs:1882` `src/run.rs:1920` `src/run.rs:1924` `src/run.rs:1929` `src/run.rs:1933` `src/run.rs:1934` `src/run.rs:1945` `src/run.rs:1966` `harden_owned_child` | signal-safe child: no-new-privs, id drop, capset-zero, capget/getresuid verify | STAYS (verified child zeroing is not the keep-set shed; errno returns, no allocation) |
 | `src/run.rs:1557` `src/run.rs:1564` `CapHeader`, `CapData` | second copy of the v3 layout | STAYS (acknowledged: FFI layout local to the signal-safe child path; unifying it buys no logic dedup) |
-| `src/attach.rs:12764` `src/uretprobe_hazard.rs:2515` `src/uretprobe_hazard.rs:2537` `src/uretprobe_hazard.rs:2598` `src/uretprobe_hazard.rs:2623` `src/caps.rs:1110` `src/caps.rs:1116` `src/caps.rs:1180` `src/caps.rs:1187` `src/caps.rs:1196` `src/caps.rs:1206` `src/caps.rs:1326` `src/inventory/mod.rs:14060` `src/inventory/mod.rs:14061` | shed/rekey tests + the source-text guard pinning `drop_to_keep` | TEST (stays; the guard must learn the crate path at switch-over) |
+| `src/attach.rs:12914` `src/uretprobe_hazard.rs:2515` `src/uretprobe_hazard.rs:2537` `src/uretprobe_hazard.rs:2598` `src/uretprobe_hazard.rs:2623` `src/caps.rs:1110` `src/caps.rs:1116` `src/caps.rs:1180` `src/caps.rs:1187` `src/caps.rs:1196` `src/caps.rs:1206` `src/caps.rs:1326` `src/inventory/mod.rs:14708` `src/inventory/mod.rs:14709` | shed/rekey tests + the source-text guard pinning `drop_to_keep` | TEST (stays; the guard must learn the crate path at switch-over) |
 
 ## 6. Capability profiles and refusal text (all stay)
 
@@ -264,7 +264,7 @@ code in nine serving shapes only, each pinned by a differential test:
 | `src/caps.rs:194` `lacking_note` | the stderr note, suppressed in child userns | STAYS (message text + policy) |
 | `src/caps.rs:171` `current_binary` | recipe binary path | STAYS (message text) |
 | `src/caps.rs:210` `src/caps.rs:212` `src/caps.rs:213` `src/caps.rs:217` `src/caps.rs:219` `note_lacking` | once-per-cap stderr note (+ `userns` + stderr glue) | STAYS (app glue) |
-| `src/discovery/identity.rs:1800` `src/discovery/scan.rs:7090` `src/discovery/scan.rs:10215` `src/process.rs:399` `src/process.rs:1093` `src/process/view_filesystem.rs:809` | `note_lacking` call sites | STAYS (app glue) |
+| `src/discovery/identity.rs:1815` `src/discovery/scan.rs:7108` `src/discovery/scan.rs:10398` `src/process.rs:409` `src/process.rs:1145` `src/process/view_filesystem.rs:809` | `note_lacking` call sites | STAYS (app glue) |
 | `src/caps.rs:248` `src/caps.rs:258` `src/caps.rs:260` `post_setup_keep` | shed-profile policy (pure bits; takes the crate `CapSets` at switch-over) | STAYS (profile) |
 | `src/caps.rs:311` `post_setup_shed_needed` | shed-needed policy | STAYS (profile) |
 | `src/caps.rs:458` `src/caps.rs:460` `src/caps.rs:461` `src/caps.rs:464` `src/caps.rs:485` `src/caps.rs:501` `src/caps.rs:512` `keep_mask_for_command` | `cli::Command`-coupled keep profiles | STAYS (profile) |
@@ -284,7 +284,7 @@ code in nine serving shapes only, each pinned by a differential test:
 | `src/doctor.rs:1005` `src/doctor.rs:1007` `src/doctor.rs:1020` `src/doctor.rs:1021` `src/doctor.rs:1025` `src/doctor.rs:1083` `src/doctor.rs:1156` `src/doctor.rs:1174` `src/doctor.rs:1293` `src/doctor.rs:2045` | missing/setcap/recipe/needs consumers | STAYS (doctor rows) |
 | `src/attach/multi_host.rs:173` `src/attach/multi_host.rs:181` `src/attach/multi_host.rs:191` `src/attach/multi_host.rs:197` `src/attach/multi_host.rs:215` `src/attach/multi_host.rs:223` | missing/needs/recipe/binary consumers + denied mask | STAYS (multi-host refusals; the `read_effective` input is SERVED per §5) |
 | `src/uretprobe_hazard.rs:374` `src/uretprobe_hazard.rs:718` `src/uretprobe_hazard.rs:723` | load-refusal blame + recipe | STAYS (refusal text) |
-| `src/inventory/mod.rs:9292` `src/inventory/mod.rs:9297` `src/inventory/mod.rs:9339` `src/inventory/mod.rs:9340` | live-set check + shed keep/needed | STAYS (profile; the reads/drop are SERVED per §5) |
+| `src/inventory/mod.rs:9943` `src/inventory/mod.rs:9948` `src/inventory/mod.rs:9990` `src/inventory/mod.rs:9991` | live-set check + shed keep/needed | STAYS (profile; the reads/drop are SERVED per §5) |
 | `src/main.rs:137` startup drop | `drop_unneeded_for_command(command)` | STAYS (app startup wiring) |
 | `src/main.rs:130` invoking snapshot store | `set_invoking_effective(effective)` | STAYS (app startup wiring) |
 
@@ -304,9 +304,9 @@ code in nine serving shapes only, each pinned by a differential test:
 | `src/uretprobe_hazard.rs:142` `src/uretprobe_hazard.rs:144` | `parse_user_ns_link` on the thread-self link | OUT (procfs serves the parse at switch-over) |
 | `src/uretprobe_hazard.rs:635` | `classify(user_ns).as_bool()` in `PrivilegeFacts` | SHAPE (composes `classify_outcome` + procfs parse at switch-over) |
 | `src/doctor.rs:206` `src/doctor.rs:529` `src/doctor.rs:532` `src/doctor.rs:535` `src/doctor.rs:536` `user_namespace_check` | row over `&ObserverUserNs` | SERVED (type re-point; cause text stays) |
-| `src/doctor.rs:941` `src/doctor.rs:1021` `src/doctor.rs:1114` `src/caps.rs:225` `src/attach/multi_host.rs:224` `src/inventory/mod.rs:9297` | `in_init_user_ns()` consumers | SERVED (through the singleton; singleton moves at wave 3) |
+| `src/doctor.rs:941` `src/doctor.rs:1021` `src/doctor.rs:1114` `src/caps.rs:225` `src/attach/multi_host.rs:224` `src/inventory/mod.rs:9948` | `in_init_user_ns()` consumers | SERVED (through the singleton; singleton moves at wave 3) |
 | `src/doctor.rs:1079` `src/doctor.rs:2153` `src/doctor.rs:2341` `src/attach/multi_host.rs:170` | `CAUSE_*` consumers | STAYS (message text) |
-| `src/doctor.rs:6148` `src/doctor.rs:6201` `src/attach/multi_host.rs:612` `src/attach/multi_host.rs:614` `src/attach/multi_host.rs:638` `src/inventory/mod.rs:13729` | cause-code assertions in tests | TEST (stays) |
+| `src/doctor.rs:6148` `src/doctor.rs:6201` `src/attach/multi_host.rs:612` `src/attach/multi_host.rs:614` `src/attach/multi_host.rs:638` `src/inventory/mod.rs:14377` | cause-code assertions in tests | TEST (stays) |
 
 ## 8. `p11scope-discover` helper
 
@@ -343,12 +343,12 @@ code in nine serving shapes only, each pinned by a differential test:
 | `src/process_access.rs:195` `src/process_access.rs:197` `stderr_line` | the stderr line text | STAYS (message text) |
 | `src/process_access.rs:204` `src/process_access.rs:214` `gap_reason` | the report gap text | STAYS (message text) |
 | `src/process_access.rs:22` `src/process_access.rs:24` `src/process_access.rs:28` `src/process_access.rs:32` `src/process_access.rs:35` `CHECK_NAME`, `SAMPLE_*`, `MIN_ATTEMPTED`, `FIX` | bounds and fix text | STAYS (policy + text) |
-| `src/discovery/engine.rs:10634` `src/discovery/engine.rs:10635` `src/discovery/engine.rs:10637` `src/discovery/engine.rs:10638` | `detect` + `warn_once` + gap consumers | SERVED (through the staying diagnosis) |
+| `src/discovery/engine.rs:10702` `src/discovery/engine.rs:10703` `src/discovery/engine.rs:10705` `src/discovery/engine.rs:10706` | `detect` + `warn_once` + gap consumers | SERVED (through the staying diagnosis) |
 | `src/inspect_system.rs:780` `src/inspect_system.rs:782` | `detect` + `warn_once` | SERVED (through the staying diagnosis) |
 | `src/inspect_system.rs:958` `src/inspect_system.rs:959` | gap subject/reason | STAYS (gap vocabulary) |
 | `src/doctor.rs:989` `src/doctor.rs:1808` `src/doctor.rs:2232` | check/CHECK_NAME/FIX consumers | STAYS (doctor/gap vocabulary) |
 | `src/inspect_system.rs:3250` `src/inspect_system.rs:3608` `src/inspect_system.rs:3613` | gap matchers + FIX use | STAYS (gap vocabulary) |
-| `src/inspect_system.rs:6288` | `CHECK_NAME` use in a gap-collection test fixture | TEST (test fixture) |
+| `src/inspect_system.rs:6336` | `CHECK_NAME` use in a gap-collection test fixture | TEST (test fixture) |
 
 ## 10. Allocator tuning
 
@@ -364,7 +364,7 @@ code in nine serving shapes only, each pinned by a differential test:
 | `src/allocator.rs:133` `src/allocator.rs:134` `apply_allocator_tuning` | real-env entry | PORTED (`allocator::apply_allocator_tuning`) |
 | `src/main.rs:23` | `apply_allocator_tuning()` first in `main` | SERVED (path swap) |
 | `src/inventory/mod.rs:1473` `src/inventory/mod.rs:1476` `src/inventory/mod.rs:1481` `src/inventory/mod.rs:1486` `reclaim_pass_heap`, `trim_pass_heap` | per-pass `malloc_trim` (glibc only) | STAYS (pass-boundary heap release is not the startup arena cap; single site, nothing to dedup) |
-| `src/inventory/mod.rs:2608` `src/inventory/mod.rs:10221` `src/inventory/mod.rs:10264` `src/run.rs:10471` | reclaim/trim call sites | STAYS (same) |
+| `src/inventory/mod.rs:2605` `src/inventory/mod.rs:10872` `src/inventory/mod.rs:10915` `src/run.rs:10472` | reclaim/trim call sites | STAYS (same) |
 
 ## 11. Test files (blanket)
 
@@ -375,7 +375,7 @@ by area; each bare path is a TEST blanket row for the checker's layer 5.
 | Site | Reads/parses | Disposition |
 |------|--------------|-------------|
 | `src/fd_budget.rs` `src/caps.rs` `src/userns.rs` `src/process_access.rs` `src/allocator.rs` | inline unit tests incl. raise/count/tick/predicate twins and 512/512 children | TEST (inline spans; the 512/512 children need app `HandleTable` + fixtures and stay in-tree) |
-| `src/process.rs:3459` `src/fanotify.rs:9114` | test-local getrlimit reads | TEST (inline spans) |
+| `src/process.rs:3554` `src/fanotify.rs:9114` | test-local getrlimit reads | TEST (inline spans) |
 | `src/attach/counter_banks.rs:9451` `src/attach/counter_banks.rs:11692` | tests read limits directly | TEST (inline spans) |
 | `src/metrics/counter_reader.rs:3301` `src/metrics/counter_reader.rs:3308` | test-cell floor + injected raise-if-short | TEST (inline spans) |
 | `src/test_support/isolation.rs` | `FdLimitGuard` + isolation runner | TEST (whole file is `#[cfg(test)]`) |
@@ -390,3 +390,4 @@ by area; each bare path is a TEST blanket row for the checker's layer 5.
 | `src/scope/inventory_tests.rs` `src/caller_metadata/runtime_tests.rs` `src/history_tests.rs` `src/key_operation_tests.rs` `src/s1_tests.rs` `src/s1_tests/resource_probe.rs` `src/run/capture_loop_tests.rs` | misc test cells touching fd/cap vocabulary | TEST (blanket) |
 | `src/semantic_capture/tests.rs` `src/semantic_capture/tests/custody_chain_tests/joint_audit_fanout.rs` `src/semantic_capture/tests/custody_chain_tests/joint_handoff.rs` `src/semantic_capture/tests/custody_chain_tests/owner_admission.rs` `src/semantic_capture/tests/custody_chain_tests/owner_admission/provider_bindings.rs` `src/semantics_objects/journal/root_proof_tests.rs` `src/semantics_objects/tests/raw_disposition_tests.rs` | semantics test cells touching fd/cap vocabulary | TEST (blanket) |
 | `crates/discover/tests/cli.rs` `crates/ebpf-common/src/inventory_callers/entry/tests.rs` `crates/ebpf-common/src/object_capture/tests.rs` `crates/ebpf-common/src/object_wire/tests.rs` `crates/manifest/tests/elf.rs` | helper-crate test cells touching fd/cap vocabulary | TEST (blanket) |
+| `crates/devtools/regroup/tests/common/mod.rs` `crates/devtools/regroup/tests/roundtrip.rs` | fixture-dir `read_dir` walks (generic directory verb, no fd semantics) | TEST (blanket) |

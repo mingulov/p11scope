@@ -29,7 +29,7 @@ cd "$ROOT"
 LANE=crates/shared/scopekit-hostenv
 DATA=$LANE/tests/data
 HARNESS=src/hostenv_parity_record.rs
-BASE=85a4fb307
+BASE=34b649a47
 
 # --- preconditions -------------------------------------------------------
 if ! git merge-base --is-ancestor "$BASE" HEAD >/dev/null 2>&1; then
@@ -44,16 +44,16 @@ if [ -n "$(git status --porcelain -- src crates tests | grep -v " $LANE/" || tru
     git status --porcelain -- src crates tests | grep -v " $LANE/" | head -n 10 >&2
     exit 2
 fi
-# The recorded-from sources must be the exact base blobs (identical at
-# 85a4fb307 and 810cadbdb): a drifted source fails loudly instead of
+# The recorded-from sources must be the exact base blobs (re-recorded on
+# the integrated 0.8 line): a drifted source fails loudly instead of
 # silently recording the wrong implementation.
 for spec in \
     "ea01958c4fef89acc432a6fa6cedb9f965af2e5b src/fd_budget.rs" \
     "ef96710ff6a17d14ec20dd6986e48adcba7fffa7 src/caps.rs" \
-    "83abd444407a2a725561def92466e09e3abc8141 src/process_access.rs" \
+    "2ec0d4c08c18640c75a318bbbf5b59f61142bbe6 src/process_access.rs" \
     "8532679cbc287617cdb77eea2d3e6aaebdd2d59d src/discovery/sweep_attribution.rs" \
     "4aee9d85c456266dd096f1d1b5bedbcd89fd0f8a src/userns.rs" \
-    "b0e181365d0414bd065fab8d3f04773b2c1ef7d9 src/render.rs" \
+    "8b6e16542708349fd5a91b3fdbf199007b86bb22 src/render.rs" \
 ; do
     want=${spec%% *}
     file=${spec#* }

@@ -8760,6 +8760,19 @@ impl JournalAdapter {
         };
         let (live, latest) = self.binding_incarnations(base);
         if let Some(key) = live {
+            // A fallback-fenced live key whose backoff is served mints
+            // past itself on fresh object proof (quarantine-end, decided
+            // by the same mint rule as every other mint): the fence
+            // disposed its unknown history with counts and the wait paced
+            // it, so the halt ends instead of dooming same-proof births
+            // forever. Every other live key binds directly.
+            if self.successor_mint_rule(admitted, key, false) == Some(SuccessorRule::QuarantineEnd)
+            {
+                return JournalDomainKey {
+                    incarnation: key.incarnation.saturating_add(1),
+                    ..key
+                };
+            }
             return key;
         }
         let Some(last) = latest else {
@@ -8828,11 +8841,14 @@ impl JournalAdapter {
 
     /// The one owner of the doom/successor decision: which rule, if
     /// any, mints a fresh incarnation past the binding's latest key
-    /// (no live incarnation exists). The death rule mints for a fenced
-    /// dead key with recorded dead-frame grounding — fenced by a void
+    /// (no live incarnation exists, or the live one is fenced with its
+    /// backoff served). The death rule mints for a fenced dead key with
+    /// recorded dead-frame grounding — fenced by a void
     /// ([`Self::fence_void`]) or by a proof-destroying fallback close
-    /// ([`Self::fence_destroyed_proof`]); quarantine-end mints on new
-    /// post-fence object proof. A key whose fallback close still serves
+    /// ([`Self::fence_destroyed_proof`]); quarantine-end mints for
+    /// anything blocked (image-tainted, dead with recorded grounding,
+    /// or live with a served fallback fence) when the admission carries
+    /// new post-fence object proof. A key whose fallback close still serves
     /// its successor backoff mints under neither rule until the backoff
     /// ends ([`Self::tick_fallback_backoff`]). Every mint in
     /// [`Self::resolve_binding_key`] decides through this function. The
@@ -8857,7 +8873,8 @@ impl JournalAdapter {
             return Some(SuccessorRule::Death);
         }
         let blocked = permanently_dead
-            || self.image_taint_blocks((last.cookie, last.exec), *self.voided_through);
+            || self.image_taint_blocks((last.cookie, last.exec), *self.voided_through)
+            || self.fenced_live_quarantine_served(last);
         (blocked && self.quarantine_end_eligible(admitted, last))
             .then_some(SuccessorRule::QuarantineEnd)
     }
@@ -9104,11 +9121,32 @@ impl JournalAdapter {
         })
     }
 
+    /// Whether a live-flagged key may mint a quarantine-end successor on
+    /// fresh object proof although no death is recorded: its segment ended
+    /// in a proof-destroying fallback close (the close fenced its history
+    /// with counted disposal) and the close's successor backoff is fully
+    /// served. The fence plus the served wait substitute for recorded
+    /// death: the binding's unknown history is disposed and paced, so an
+    /// establishing call re-proves objects past it. Without a fallback
+    /// mark (or while its backoff stands) a live key mints nothing: its
+    /// births bind it directly, and the birth layer names the doom wait.
+    fn fenced_live_quarantine_served(&self, key: JournalDomainKey) -> bool {
+        self.keys
+            .get(&key)
+            .is_some_and(|state| !state.refused && !state.tainted && !state.era_ended)
+            && self
+                .death_marks
+                .get(&key)
+                .and_then(|marks| marks.fallback)
+                .is_some_and(|mark| self.fallback_wait(mark) == 0)
+    }
+
     /// Whether one admission ends its binding's quarantine: some
     /// void fenced history this run (the global fence), the
     /// binding's latest incarnation is blocked (image-tainted with
-    /// live flags, or dead with recorded grounding, capable
-    /// allowed), and this admission carries new object proof
+    /// live flags, dead with recorded grounding, capable allowed, or
+    /// live-flagged with a fallback fence whose successor backoff is
+    /// served), and this admission carries new object proof
     /// entirely after the void fence — an establishing call whose
     /// retained staged original sits above the global fence. The
     /// caller has already established that no live incarnation
@@ -9138,7 +9176,9 @@ impl JournalAdapter {
             if !self.quarantine_death_recorded(latest) {
                 return false;
             }
-        } else if !self.image_taint_blocks(image, *self.voided_through) {
+        } else if !self.image_taint_blocks(image, *self.voided_through)
+            && !self.fenced_live_quarantine_served(latest)
+        {
             return false;
         }
         let Some(fingerprint) = admitted.journal_call_fingerprint() else {
@@ -9184,7 +9224,8 @@ impl JournalAdapter {
     }
 
     /// The latest retained incarnation when this admission ends its
-    /// binding's quarantine (no live incarnation exists and
+    /// binding's quarantine (no live incarnation exists - or the live
+    /// one is fenced with its backoff served - and
     /// [`Self::quarantine_end_eligible`] holds), else `None`. The
     /// single source for resolve/probe/bind agreement: resolve mints
     /// on it, probe bypasses the taint refusal on it, bind ends the
@@ -9200,8 +9241,15 @@ impl JournalAdapter {
             incarnation: 0,
         };
         let (live, latest) = self.binding_incarnations(base);
-        if live.is_some() {
-            return None;
+        if let Some(key) = live {
+            // A fallback-fenced live key whose backoff is served ends its
+            // quarantine on fresh proof like a recorded death (see
+            // `fenced_live_quarantine_served`); every other live key binds
+            // directly and never mints here.
+            if !self.fenced_live_quarantine_served(key) {
+                return None;
+            }
+            return self.quarantine_end_eligible(admitted, key).then_some(key);
         }
         let last = latest?;
         self.quarantine_end_eligible(admitted, last).then_some(last)
@@ -32711,6 +32759,238 @@ pub(crate) mod tests {
         );
         let fourth = scene.attest_function("C_CreateObject");
         assert_eq!(fourth.key.incarnation, third.key.incarnation + 1);
+    }
+
+    /// v080 joint-wedge (b): a chain-1 fence on a LIVE key (the
+    /// production S1-only death records no refused/tainted/ended mark)
+    /// with a served 20-pass backoff must end the halt on the next
+    /// establishing proof: quarantine-end mints past the fenced live
+    /// key and the binding resumes. Production shape (diag-b1): fence
+    /// chain=0, then chain-1/backoff=20, then 91 s of silence although
+    /// the backoff is finite — uses-only traffic kept the doom named,
+    /// but no establishing call could ever mint, so attribution never
+    /// resumed. The backoff twin above pins Death recovery after
+    /// dead-frame doom; this cell pins quarantine-end recovery after
+    /// a live-frame fence. RED before the fix: the establishing bind
+    /// named the dead successor instead of minting.
+    #[test]
+    fn object_journal_fenced_live_key_mints_quarantine_end_after_served_backoff() {
+        use crate::semantics_key_use::RESEED_COOLDOWN_PASSES;
+        use p11scope_ebpf_common::object_journal::{
+            JOURNAL_REASON_EXEC_EXIT, JOURNAL_REASON_SCOPE_LOST,
+        };
+        use p11scope_ebpf_common::object_wire::OBJECT_ACTION_CREATE;
+        use pkcs11_types::CkRv;
+
+        // Prelude: a real void (fault audit) dooms the tracked key
+        // capable and fences history, exactly as in the capable-doom
+        // quarantine-end cell.
+        let mut scene = Scene::new(image_default());
+        let proof = scene.attest();
+        let create = function_id("C_CreateObject");
+        let first = begin_bytes(1, 1, create, 0);
+        scene.ingest(&first);
+        scene.ingest(&end_bytes(&first, OBJECT_ACTION_CREATE, 0, ENTRY_NS + 50));
+        let bootstrap = scene.bootstrap(proof, 0);
+        scene.seal(&bootstrap).expect("sole key seals");
+        let getattr = function_id("C_GetAttributeValue");
+        let outer = begin_bytes(1, 2, getattr, 0);
+        scene.ingest(&outer);
+        assert_eq!(
+            scene.ingest_ordinary(ordinary_for(&outer, CkRv::SESSION_HANDLE_INVALID.0)),
+            JournalDisposition::ReturnObserved
+        );
+        let abandon = abandon_bytes(1, 2, JOURNAL_REASON_SCOPE_LOST, (COOKIE, EXEC));
+        assert_eq!(scene.ingest(&abandon), JournalDisposition::AbandonStaged);
+        let frontier = scene.adapter.consumed_frontier();
+        let faulted = JournalAuditReceipt::scripted(
+            7,
+            8,
+            None,
+            0,
+            H3DispositionEvidence::scripted_clean(scene.adapter.consumed_through),
+            scene.closure_generation(),
+        );
+        scene
+            .seal_explicit(
+                &faulted,
+                &bootstrap,
+                frontier,
+                SessionBirthEvidence::scripted_for_receipt(&bootstrap),
+            )
+            .expect_err("fault audit voids");
+        assert!(
+            scene.adapter.voided_through_for_test() > 0,
+            "the prelude voids"
+        );
+        let fence0 = scene.adapter.consumed_through;
+        // Post-void establishing proof mints K1 (quarantine-end over the
+        // capable doom); K1 births and seals (progress).
+        let v1 = begin_bytes(1, 3, create, 0);
+        scene.ingest(&v1);
+        scene.ingest(&end_bytes(&v1, OBJECT_ACTION_CREATE, 0, ENTRY_NS + 60));
+        let (cut1, event1) = {
+            let staged = scene
+                .adapter
+                .open
+                .values()
+                .find(|entry| entry.begin_ordinal > fence0 && entry.function == create)
+                .expect("post-void staged creation");
+            (
+                staged.begin_ordinal,
+                staged.end.expect("staged END").end.payload_base().event,
+            )
+        };
+        let admitted1 = scene.fixture.admit_original_event("C_CreateObject", event1);
+        let k1 = scene
+            .adapter
+            .attest_key(&admitted1)
+            .expect("post-void proof mints");
+        assert_eq!(k1.key.incarnation, 1);
+        scene.paired_admissions.insert(cut1, admitted1.h0_ordinal());
+        let grant1 = SessionBirthGrant::scripted(
+            k1,
+            BirthKind::AbsenceAppearance,
+            fence0,
+            scene.closure_generation(),
+        );
+        let rebirth1 =
+            BootstrapReceipt::attest(&scene.adapter, &grant1).expect("fence absence attests");
+        scene
+            .seal_at(&rebirth1, 8)
+            .expect("the incarnation tracks past the void");
+        assert!(
+            scene.adapter.keys[&k1.key].sealed_through > 0,
+            "K1 seals: progress"
+        );
+        // K1 dies recorded dead-frame (tab-churn EXEC_EXIT); its close
+        // is chain-0 and K2 mints at once via Death. The doom seals
+        // explicitly (seal_at), like the post-void sibling cell: the
+        // plain seal reports the void itself as a fault change.
+        scene.attest_session_function(SESSION, "C_GetAttributeValue");
+        let doom_getattr = function_id("C_GetAttributeValue");
+        let doom_outer = begin_bytes(20, 1, doom_getattr, 0);
+        scene.ingest(&doom_outer);
+        assert_eq!(
+            scene.ingest_ordinary(ordinary_for(&doom_outer, CkRv::SESSION_HANDLE_INVALID.0)),
+            JournalDisposition::ReturnObserved
+        );
+        let doom_abandon = abandon_bytes(20, 1, JOURNAL_REASON_EXEC_EXIT, (COOKIE, EXEC));
+        assert_eq!(
+            scene.ingest(&doom_abandon),
+            JournalDisposition::AbandonStaged
+        );
+        let doom = scene
+            .seal_at(&rebirth1, 8)
+            .expect_err("seal-time doom refuses");
+        assert_eq!(doom.gap, JournalGap::DomainTainted);
+        assert!(
+            scene.adapter.keys[&k1.key].refused,
+            "the doom records dead-frame grounding"
+        );
+        let fence1 = scene.adapter.consumed_through;
+        scene
+            .adapter
+            .fence_destroyed_proof(&k1, fence1)
+            .expect("chain-0 close");
+        let k2 = scene.attest_function("C_CreateObject");
+        assert_eq!(k2.key.incarnation, 2);
+        // K2 never seals (no validated birth): its own
+        // proof-destroying close fences it LIVE — the production
+        // S1-only death records no mark — with chain 1 and one
+        // cooldown unit of backoff.
+        assert!(
+            scene.adapter.key_is_live(k2.key),
+            "the successor is live-flagged: its S1-only death records nothing"
+        );
+        let fence2 = scene.adapter.consumed_through;
+        let decision = scene
+            .adapter
+            .fence_destroyed_proof(&k2, fence2)
+            .expect("the successor's close");
+        assert_eq!(
+            (decision.chain, decision.backoff_passes),
+            (1, RESEED_COOLDOWN_PASSES),
+            "no progress: the next successor waits one cooldown unit"
+        );
+        assert!(
+            scene.adapter.key_is_live(k2.key),
+            "the close retires no live key"
+        );
+        // Serve the backoff. Uses alone never mint (the named
+        // doom-wait at the birth layer); the binding still names the
+        // dead successor.
+        for _ in 0..RESEED_COOLDOWN_PASSES {
+            scene.adapter.tick_fallback_backoff();
+        }
+        assert_eq!(
+            scene.adapter.successor_backoff_for(&k2),
+            None,
+            "the backoff ends"
+        );
+        // A synthetic use binds live without consulting staged proof.
+        let use_admitted = scene
+            .fixture
+            .admit_session_function(SESSION, "C_DestroyObject");
+        assert_eq!(
+            scene
+                .adapter
+                .bind_admitted_key(&use_admitted)
+                .expect("binds")
+                .key,
+            k2.key,
+            "uses alone never mint: the doom-wait persists, named at birth"
+        );
+        // The next establishing call (per-visit Derive/Create in
+        // production) carries post-fence proof: ingest it completed
+        // above the fence and admit it from its staged event.
+        let v3 = begin_bytes(1, 4, create, 0);
+        scene.ingest(&v3);
+        scene.ingest(&end_bytes(&v3, OBJECT_ACTION_CREATE, 0, ENTRY_NS + 70));
+        let (cut3, event3) = {
+            let staged = scene
+                .adapter
+                .open
+                .values()
+                .find(|entry| entry.begin_ordinal > fence2 && entry.function == create)
+                .expect("post-fence staged creation");
+            (
+                staged.begin_ordinal,
+                staged.end.expect("staged END").end.payload_base().event,
+            )
+        };
+        let admitted3 = scene.fixture.admit_original_event("C_CreateObject", event3);
+        let k3 = scene
+            .adapter
+            .attest_key(&admitted3)
+            .expect("new proof mints past the fenced live key");
+        assert_eq!(
+            k3.key.incarnation, 3,
+            "the served halt resumes: establishing proof mints a fresh incarnation"
+        );
+        scene.paired_admissions.insert(cut3, admitted3.h0_ordinal());
+        assert_eq!(
+            scene.adapter.joint_reentry_counts().quarantine_ends,
+            2,
+            "two quarantines ended on new proof"
+        );
+        assert!(
+            !scene.adapter.key_is_live(k2.key),
+            "the mint retires the fenced predecessor"
+        );
+        let grant3 = SessionBirthGrant::scripted(
+            k3,
+            BirthKind::AbsenceAppearance,
+            fence2,
+            scene.closure_generation(),
+        );
+        let rebirth3 =
+            BootstrapReceipt::attest(&scene.adapter, &grant3).expect("fence absence attests");
+        let success = scene
+            .seal_at(&rebirth3, 8)
+            .expect("the incarnation tracks past the fence");
+        assert_eq!(success.prefix.settled().len(), 1);
+        assert_eq!(success.prefix.domain(), k3.domain());
     }
 
     /// Serving a Births pass is one clock step however many fallback

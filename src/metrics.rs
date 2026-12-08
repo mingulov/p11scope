@@ -1067,10 +1067,8 @@ mod tests {
         // add: outside comments there is no addition operator, sum,
         // wrapping/overflowing/checked add, and no fold except
         // `saturating_add` and the bitmask OR of the control names.
-        let production: String = include_str!("metrics.rs")
-            .split_once("#[cfg(test)]\nmod tests {")
-            .unwrap()
-            .0
+        let production: String = crate::test_support::split_sources::production("src/metrics.rs")
+            .to_owned()
             .lines()
             .filter(|line| !line.trim_start().starts_with("//"))
             .collect::<Vec<_>>()

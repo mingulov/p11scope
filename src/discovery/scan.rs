@@ -29587,14 +29587,17 @@ int main(int argc, char **argv) {
         std::fs::read_to_string(format!("{}/src/{relative}", env!("CARGO_MANIFEST_DIR"))).ok()
     }
 
-    /// Production text of a source file (its `#[cfg(test)] mod tests`
-    /// cut off), code only.
+    /// Production text of a source file through the split-aware reader,
+    /// code only. Missing files still return [`None`].
     fn production_code(relative: &str) -> Option<String> {
-        let source = product_source(relative)?;
-        let cut = source
-            .find("#[cfg(test)]\nmod tests {")
-            .unwrap_or(source.len());
-        Some(code_only(&source[..cut]))
+        let path = format!("src/{relative}");
+        let full = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(&path);
+        if !full.is_file() {
+            return None;
+        }
+        Some(code_only(crate::test_support::split_sources::production(
+            &path,
+        )))
     }
 
     /// Source guard over every syscall reachable from the resume,
@@ -29976,16 +29979,11 @@ int main(int argc, char **argv) {
         let mut walked = 0usize;
         let mut hits = [0usize; 3];
         for relative in ["discovery/scan.rs", "discovery/engine.rs"] {
-            let source =
-                product_source(relative).unwrap_or_else(|| panic!("{relative} must be readable"));
             // Production code only (this guard's own literals live in the
-            // tests mod): scan.rs and engine.rs declare it differently.
-            let cut = ["#[cfg(test)]\nmod tests {", "#[cfg(test)]\n#[path"]
-                .into_iter()
-                .filter_map(|pat| source.find(pat))
-                .min()
-                .unwrap_or(source.len());
-            let lines: Vec<&str> = source[..cut].lines().collect();
+            // tests mod), through the split-aware reader.
+            let production =
+                crate::test_support::split_sources::production(&format!("src/{relative}"));
+            let lines: Vec<&str> = production.lines().collect();
             for (slot, marker) in [
                 "p11scope: decode-scan",
                 "p11scope: decode-staged",

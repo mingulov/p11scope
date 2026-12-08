@@ -5383,7 +5383,8 @@ mod tests {
     /// BEGIN/END); remove this pin when that design lands.
     #[test]
     fn complete_stages_without_redeeming() {
-        let production = include_str!("state.rs").split_once("mod tests").unwrap().0;
+        let production =
+            crate::test_support::split_sources::production("src/semantics_objects/state.rs");
         let complete = production
             .split_once("pub(super) fn complete(")
             .unwrap()

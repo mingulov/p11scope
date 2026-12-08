@@ -3917,8 +3917,22 @@ mod tests {
             "/src/attach/prearm_witness.rs"
         ))
         .expect("read own source");
-        let marker = "#[cfg(test)]\nmod tests {";
-        let tests_at = source.find(marker).expect("tests module marker");
+        // Split-aware production/test boundary: the opener line comes
+        // from the shared reader predicate, and the gate directly above
+        // it marks the same offset the old marker found. Production text
+        // cannot serve here: the reader strips the file-backed test
+        // module above, so its head is not a source prefix.
+        let lines: Vec<&str> = source.lines().collect();
+        let opener = (0..lines.len())
+            .find(|index| crate::test_support::fn_prefix::tests_opener_at(&lines, *index))
+            .expect("tests module opener");
+        let gate = opener.checked_sub(1).expect("gate above opener");
+        assert_eq!(
+            lines[gate].trim(),
+            "#[cfg(test)]",
+            "test module stays fenced"
+        );
+        let tests_at: usize = lines[..gate].iter().map(|line| line.len() + 1).sum();
         let names = [
             ["PW_", "DEPARTED"].concat(),
             ["PW_", "VISITED"].concat(),

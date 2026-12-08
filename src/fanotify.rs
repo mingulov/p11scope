@@ -5724,13 +5724,7 @@ mod tests {
     /// own production source like `resume_io_sites_admit_every_syscall`.)
     #[test]
     fn learn_production_wrappers_select_pinned_leaves() {
-        let manifest = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-        let source = std::fs::read_to_string(manifest.join("src/fanotify.rs"))
-            .expect("own source is readable");
-        let cut = source
-            .find("#[cfg(test)]\nmod tests {")
-            .expect("test module marker");
-        let production = &source[..cut];
+        let production = crate::test_support::split_sources::production("src/fanotify.rs");
         let start_at = production
             .find("pub(crate) fn start()")
             .expect("FileLearner::start exists");

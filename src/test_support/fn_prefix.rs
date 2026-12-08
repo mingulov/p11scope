@@ -52,6 +52,60 @@ pub(crate) fn mod_def_name_col0(line: &str) -> Option<String> {
     mod_def_name(line)
 }
 
+/// True when `lines[index]` opens the `tests` module in inline or split
+/// form: the line's trailing declaration parses via [`mod_def_name`] as
+/// `tests` (any visibility; `{`, `;`, or bare), with `#[cfg(test)]` on the
+/// same line or within 5 lines above. Covers the two-line declaration,
+/// the mover's canonical one-line declaration (`#[cfg(test)] #[path =
+/// "..."] mod tests;`), and the inline opener; a non-gated `mod tests`
+/// never matches.
+pub(crate) fn tests_opener_at(lines: &[&str], index: usize) -> bool {
+    let Some(line) = lines.get(index) else {
+        return false;
+    };
+    if mod_def_name(strip_leading_attrs(line.trim_start())).as_deref() != Some("tests") {
+        return false;
+    }
+    if line.contains("#[cfg(test)]") {
+        return true;
+    }
+    let from = index.saturating_sub(5);
+    lines[from..index]
+        .iter()
+        .any(|above| above.trim() == "#[cfg(test)]")
+}
+
+/// Remove leading `#[…]` attributes from a declaration line, so a
+/// trailing `mod` parses. Brackets inside string literals never close.
+fn strip_leading_attrs(mut decl: &str) -> &str {
+    while let Some(rest) = decl.strip_prefix("#[") {
+        let mut end = None;
+        let mut in_string = false;
+        let mut escaped = false;
+        for (offset, char) in rest.char_indices() {
+            if escaped {
+                escaped = false;
+            } else if in_string {
+                if char == '"' {
+                    in_string = false;
+                } else if char == '\\' {
+                    escaped = true;
+                }
+            } else if char == '"' {
+                in_string = true;
+            } else if char == ']' {
+                end = Some(offset);
+                break;
+            }
+        }
+        let Some(end) = end else {
+            return decl;
+        };
+        decl = rest[end + 1..].trim_start();
+    }
+    decl
+}
+
 /// The nearest enclosing function above `site`: the first `fn`
 /// definition scanning upward, by name, with its line index.
 /// `(String::new(), 0)` when no definition precedes the site.
@@ -306,29 +360,73 @@ mod tests {
 
     /// Tail sweeps locate the tests module in inline or split form:
     /// `mod tests` opens with `{` before the move and declares with
-    /// `;` after it, at any visibility. Both spellings must match so
-    /// a moved tail is still found (and still gated by its caller).
+    /// `;` after it, at any visibility and in either declaration
+    /// spelling (two-line, or the mover's canonical one-line form).
+    /// Every spelling must match so a moved tail is still found; a
+    /// non-gated `mod tests` never matches.
     #[test]
     fn tests_opener_found_in_inline_and_split_form() {
-        fn is_tests_opener(line: &str) -> bool {
-            mod_def_name(line).is_some_and(|name| name == "tests")
-        }
-        for line in [
+        use super::tests_opener_at;
+        // Each spelling with its gate directly above.
+        let gated = ["#[cfg(test)]"];
+        for decl in [
             "mod tests {",
             "pub(crate) mod tests {",
             "mod tests;",
             "pub(crate) mod tests;",
             "pub(super) mod tests;",
+            "    mod tests {",
+            "    pub(crate) mod tests;",
+            // A bare `mod tests` with no terminator still counts: tails
+            // fail closed on partial declarations.
+            "mod tests",
         ] {
-            assert!(is_tests_opener(line), "opener {line:?}");
-            assert!(is_tests_opener(&format!("    {line}")), "indented {line:?}");
+            let lines: Vec<&str> = gated.iter().copied().chain([decl]).collect();
+            assert!(tests_opener_at(&lines, 1), "opener {decl:?}");
         }
-        // A bare `mod tests` with no terminator still counts: tails
-        // fail closed on partial declarations.
-        assert!(is_tests_opener("mod tests"), "bare opener");
-        for line in ["mod other;", "fn tests(", ""] {
-            assert!(!is_tests_opener(line), "non-opener {line:?}");
+        // The mover's canonical one-line declaration, with and without
+        // an explicit path, with and without indentation.
+        for decl in [
+            "#[cfg(test)] mod tests;",
+            "#[cfg(test)] #[path = \"tests.rs\"] mod tests;",
+            "#[cfg(test)] #[path = \"foo/tests.rs\"] mod tests;",
+            "    #[cfg(test)] #[path = \"tests.rs\"] mod tests;",
+            "#[cfg(test)] pub(crate) mod tests;",
+        ] {
+            assert!(tests_opener_at(&[decl], 0), "one-line {decl:?}");
         }
+        // A bracket inside an attribute string never closes it.
+        assert!(tests_opener_at(
+            &["#[doc = \"a]b\"] #[cfg(test)] mod tests;"],
+            0
+        ));
+        // The gate may stand up to 5 lines above the declaration.
+        let far = [
+            "#[cfg(test)]",
+            "",
+            "// split decl",
+            "#[path = \"tests.rs\"]",
+            "",
+            "mod tests;",
+        ];
+        assert!(tests_opener_at(&far, 5));
+        let too_far = ["#[cfg(test)]", "", "", "", "", "", "mod tests;"];
+        assert!(!tests_opener_at(&too_far, 6));
+        // Non-openers: wrong name, wrong shape, missing gate, and the
+        // gate line on its own.
+        for (lines, index) in [
+            (vec!["#[cfg(test)]", "mod other;"], 1),
+            (vec!["#[cfg(test)]", "fn tests("], 1),
+            (vec!["#[cfg(test)]", ""], 1),
+            (vec!["mod tests {", "fn f() {}"], 0),
+            (vec!["mod tests;"], 0),
+            (vec!["#[cfg(test)]"], 0),
+            (vec!["#[cfg(test)] mod other;"], 0),
+        ] {
+            assert!(!tests_opener_at(&lines, index), "non-opener {lines:?}");
+        }
+        // Out of range never matches.
+        assert!(!tests_opener_at(&["mod tests;"], 1));
         // End to end over a split root: the first tests decl is found.
         let root = [
             "fn production() {}",
@@ -336,11 +434,20 @@ mod tests {
             "pub(crate) mod tests;",
             "fn unreachable() {}",
         ];
-        let open = root
-            .iter()
-            .position(|line| is_tests_opener(line.trim()))
+        let open = (0..root.len())
+            .find(|index| tests_opener_at(&root, *index))
             .expect("split opener found");
         assert_eq!(open, 2);
+        // End to end over a one-line root.
+        let root = [
+            "fn production() {}",
+            "#[cfg(test)] #[path = \"tests.rs\"] mod tests;",
+            "fn unreachable() {}",
+        ];
+        let open = (0..root.len())
+            .find(|index| tests_opener_at(&root, *index))
+            .expect("one-line opener found");
+        assert_eq!(open, 1);
     }
 
     /// Tail sweeps anchor at column zero: an indented definition sits

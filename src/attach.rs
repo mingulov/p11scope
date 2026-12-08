@@ -27257,8 +27257,10 @@ mod tests {
             "no second attachment construction may appear"
         );
         let fence = production
-            .find("#[cfg(test)]\npub(crate) fn seal_attached_subset_with(")
-            .expect("test sealer stays fenced");
+            .find("pub(crate) fn seal_attached_subset_with(")
+            .expect("test sealer present");
+        let gate_line = production[..fence].lines().next_back().unwrap_or("");
+        assert_eq!(gate_line, "#[cfg(test)]", "test sealer stays fenced");
         let mut constructions = production.match_indices("= AttachedSemanticSet {");
         let (first, _) = constructions
             .next()

@@ -34600,11 +34600,7 @@ fn every_view_retirement_settles_its_leader_exit_assessment_first() {
 /// Guarding the source keeps a later "quick fix" from reintroducing it.
 #[test]
 fn the_uretprobe_hazard_is_never_decided_by_a_kernel_version() {
-    let source = read("src/uretprobe_hazard.rs");
-    let production = source
-        .split_once("#[cfg(test)]\nmod tests {")
-        .expect("uretprobe_hazard.rs must have a test module")
-        .0;
+    let production = split_sources::production("src/uretprobe_hazard.rs");
     // Code only. The module's own prose says it must not consult `uname`, and a
     // guard that cannot tell an explanation from an implementation would fire on
     // the sentence forbidding the thing it is forbidding.
@@ -37666,9 +37662,27 @@ fn semantic_capture_private_test_children_are_isolated_in(
     let [holder] = holders.as_slice() else {
         return false;
     };
-    let Some((production, tail)) = holder.text.split_once("\n#[cfg(test)]\nmod tests;\n") else {
+    // The declaration must be the last thing in the root chunk: locate
+    // its line structurally (no raw cut), then require a clean block end
+    // before it and nothing after it. The match is exact: a column-zero
+    // `mod tests;` with a column-zero gate directly above, first
+    // occurrence, newline-terminated like the file it came from.
+    let holder_lines: Vec<&str> = holder.text.lines().collect();
+    let mut decl_at = None;
+    for (index, line) in holder_lines.iter().enumerate() {
+        if *line == "mod tests;" && index > 0 && holder_lines[index - 1] == "#[cfg(test)]" {
+            decl_at = Some(index);
+            break;
+        }
+    }
+    let Some(decl_at) = decl_at else {
         return false;
     };
+    if decl_at + 1 == holder_lines.len() && !holder.text.ends_with('\n') {
+        return false;
+    }
+    let production = holder_lines[..decl_at - 1].join("\n");
+    let tail = holder_lines[decl_at + 1..].join("\n");
     if !production.trim_end().ends_with('}') || !tail.trim().is_empty() {
         return false;
     }
@@ -37726,9 +37740,15 @@ fn semantic_isolation_tail_survives_adversarial_split() {
     // The old defect: joined text appends the child after the
     // declaration, so a tail check on the concatenation never passes.
     let full = split_sources::join_chunk_texts(&chunks);
-    let (_, tail) = full
-        .split_once("\n#[cfg(test)]\nmod tests;\n")
-        .expect("decl exists");
+    let full_lines: Vec<&str> = full.lines().collect();
+    let mut decl_at = None;
+    for (index, line) in full_lines.iter().enumerate() {
+        if *line == "mod tests;" && index > 0 && full_lines[index - 1] == "#[cfg(test)]" {
+            decl_at = Some(index);
+            break;
+        }
+    }
+    let tail = full_lines[decl_at.expect("decl exists") + 1..].join("\n");
     assert!(
         !tail.trim().is_empty(),
         "joined text keeps children after the declaration"

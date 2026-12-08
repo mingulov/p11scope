@@ -130,31 +130,13 @@ pub(super) fn unrouted_row_reads_settle_or_check_pending_first() {
     for (want_file, want_fn) in SETTLED_READERS {
         let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(want_file);
         let text = std::fs::read_to_string(&path).unwrap();
-        let lines: Vec<&str> = text.lines().collect();
-        let mut found = 0usize;
-        for (index, line) in lines.iter().enumerate() {
-            let is_wanted = crate::test_support::fn_prefix::fn_def_name(line)
-                .is_some_and(|name| name == *want_fn);
-            if !is_wanted {
-                continue;
-            }
-            found += 1;
-            let end = lines
-                .iter()
-                .enumerate()
-                .skip(index + 1)
-                .find_map(|(next, candidate)| {
-                    crate::test_support::fn_prefix::fn_def_name(candidate).map(|_| next)
-                })
-                .unwrap_or(lines.len());
-            let body = lines[index..end].join("\n");
-            if !body.contains("settled_gaps_for_test") {
-                bad.push(format!(
-                    "{want_file}::{want_fn} does not read through settled_gaps_for_test"
-                ));
-            }
+        let (found, bodies) = unsettled_reader_bodies(&text, want_fn);
+        for _ in &bodies {
+            bad.push(format!(
+                "{want_file}::{want_fn} does not read through settled_gaps_for_test"
+            ));
         }
-        if found == 0 {
+        if !found {
             bad.push(format!("{want_file}::{want_fn} not found"));
         }
     }
@@ -217,6 +199,48 @@ pub(super) fn unrouted_row_reads_settle_or_check_pending_first() {
         "unsettled unrouted row scans:\n{}",
         bad.join("\n")
     );
+}
+
+/// Bodies of `want_fn` in `text` that never read through the settled
+/// view, with whether the definition exists at all. Bodies end at the
+/// next `fn` definition (the F2-3 site); the caller formats one
+/// violation per body.
+fn unsettled_reader_bodies(text: &str, want_fn: &str) -> (bool, Vec<String>) {
+    let lines: Vec<&str> = text.lines().collect();
+    let mut found = false;
+    let mut bodies = Vec::new();
+    for (index, line) in lines.iter().enumerate() {
+        let is_wanted =
+            crate::test_support::fn_prefix::fn_def_name(line).is_some_and(|name| name == want_fn);
+        if !is_wanted {
+            continue;
+        }
+        found = true;
+        let end = lines
+            .iter()
+            .enumerate()
+            .skip(index + 1)
+            .find_map(|(next, candidate)| {
+                crate::test_support::fn_prefix::fn_def_name(candidate).map(|_| next)
+            })
+            .unwrap_or(lines.len());
+        let body = lines[index..end].join("\n");
+        if !body.contains("settled_gaps_for_test") {
+            bodies.push(body);
+        }
+    }
+    (found, bodies)
+}
+
+/// Killing fixture for the body-end finder (F2-3): a reader whose body
+/// never touches the settled view flags even when settled text follows
+/// its body; a blind finder extends the body to EOF and misses it.
+#[test]
+pub(super) fn unsettled_reader_body_flags_marker_past_body_end() {
+    let text = "fn unrouted_gap_reasons(&self) -> u32 {\n    0\n}\nfn settled_gaps_for_test() {}\n";
+    let (found, bodies) = unsettled_reader_bodies(text, "unrouted_gap_reasons");
+    assert!(found, "the planted reader is found");
+    assert_eq!(bodies.len(), 1, "the marker-less body flags");
 }
 
 #[test]

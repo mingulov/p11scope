@@ -266,36 +266,32 @@ fn length_return_dispatches_on_the_cookie_descriptor_alone() {
 /// specification; these pins prove the build-time guards exist.
 #[test]
 fn stash_rows_carry_compile_time_layout_asserts() {
-    fn contract(source: &str) -> bool {
-        let Some((head, _)) = source.split_once("#[cfg(test)]") else {
-            return false;
-        };
+    fn contract(production: &str) -> bool {
         for marker in [
             "assert!(core::mem::size_of::<EvidenceStart>() == 32)",
             "assert!(core::mem::offset_of!(EvidenceStart, ev_flags)",
             "assert!(core::mem::size_of::<InfoStart>() == 32)",
             "assert!(core::mem::offset_of!(InfoStart, reserved)",
         ] {
-            if !head.contains(marker) {
+            if !production.contains(marker) {
                 return false;
             }
         }
         true
     }
-    let source =
-        std::fs::read_to_string("crates/ebpf-common/src/object_flow.rs").expect("read flow source");
+    let production = split_sources::production("crates/ebpf-common/src/object_flow.rs");
     assert!(
-        contract(&source),
+        contract(production),
         "EvidenceStart and InfoStart need module-level layout asserts"
     );
     // A build without the EvidenceStart asserts must fail.
-    let tail = source.replacen("size_of::<EvidenceStart>()", "size_of::<REMOVED>()", 1);
+    let tail = production.replacen("size_of::<EvidenceStart>()", "size_of::<REMOVED>()", 1);
     assert!(
         !contract(&tail),
         "a build without the EvidenceStart size assert"
     );
     // A build without the InfoStart asserts must fail.
-    let tail = source.replacen("size_of::<InfoStart>()", "size_of::<REMOVED>()", 1);
+    let tail = production.replacen("size_of::<InfoStart>()", "size_of::<REMOVED>()", 1);
     assert!(
         !contract(&tail),
         "a build without the InfoStart size assert"

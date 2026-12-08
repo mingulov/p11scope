@@ -886,8 +886,7 @@ fn initial_provider_exports_are_attached_after_ready_before_first_tick() {
         pos += at + marker.len();
     }
 
-    let run = include_str!("../run.rs");
-    let production = run.split_once("#[cfg(test)]\nmod tests").unwrap().0;
+    let production = crate::test_support::split_sources::production("src/run.rs");
     let profile = production
         .split_once("fn capture_profile(")
         .expect("profile loop")
@@ -32358,30 +32357,21 @@ fn typed_per_process_boundary_is_mechanical() {
             );
             rest = after;
         }
-        // Test-only constructors occur only in test code: whole test files,
-        // or (for inline test modules) after the `mod tests` split. Each
-        // occurrence is positioned; a first-`#[cfg(test)]` split would miss
-        // production uses after an early gated item.
+        // Test-only constructors occur only in test code: whole test files
+        // are skipped above, and anything else must stay out of the
+        // file's production head. The walk visits every file, so split
+        // children are covered individually; the reader owns the cut, so
+        // an early gated item cannot shift it.
         for marker in ["ObserverFatal::for_test(", "ObserverFatal::lift_test("] {
             let in_test_file = path.contains("tests.rs") || path.contains("test.rs");
             if in_test_file {
                 continue;
             }
-            let tests_at = text.find("#[cfg(test)]\nmod tests");
-            let mut rest = text;
-            let mut base = 0;
-            while let Some(at) = rest.find(marker) {
-                let pos = base + at;
-                match tests_at {
-                    Some(split) => assert!(
-                        pos > split,
-                        "test-only constructor in production code ({path}): {marker}"
-                    ),
-                    None => panic!("test-only constructor outside test code ({path}): {marker}"),
-                }
-                rest = &rest[at + marker.len()..];
-                base = pos + marker.len();
-            }
+            let head = crate::test_support::split_sources::production_of_one(&path, text);
+            assert!(
+                !head.contains(marker),
+                "test-only constructor in production code ({path}): {marker}"
+            );
         }
     }
     assert_eq!(
@@ -32428,26 +32418,28 @@ fn typed_per_process_boundary_is_mechanical() {
     // checks: every run.rs production occurrence sits inside a finish span,
     // and the per-process/batch files never unwrap a fatal-named receiver
     // (a differently-named receiver still needs review).
+    let run_production = crate::test_support::split_sources::production("src/run.rs");
     let mut spans = Vec::new();
     for name in [
         "fn finish_capture_error(",
         "fn finish_capture_with<",
         "fn finish_quiesce_error<",
     ] {
-        let start = run.find(name).unwrap_or_else(|| panic!("{name} exists"));
-        let rest = &run[start..];
+        let start = run_production
+            .find(name)
+            .unwrap_or_else(|| panic!("{name} exists"));
+        let rest = &run_production[start..];
         let end = rest
             .find("\nfn ")
             .map(|end| start + end)
-            .unwrap_or(run.len());
+            .unwrap_or(run_production.len());
         assert_eq!(
-            run[start..end].matches(".into_inner()").count(),
+            run_production[start..end].matches(".into_inner()").count(),
             1,
             "{name} unwraps exactly once"
         );
         spans.push((start, end));
     }
-    let run_production = run.split_once("#[cfg(test)]\nmod tests").unwrap().0;
     let mut rest = run_production;
     let mut base = 0;
     while let Some(at) = rest.find(".into_inner()") {
@@ -32542,7 +32534,7 @@ fn typed_per_process_boundary_is_mechanical() {
         !engine.contains("inflight_scan_counters"),
         "no deferred scan stash in engine.rs"
     );
-    let run_production = run.split_once("#[cfg(test)]\nmod tests").unwrap().0;
+    let run_production = crate::test_support::split_sources::production("src/run.rs");
     assert!(
         !run_production.contains("seal_inflight_scan_counters"),
         "no settlement seal call in run.rs"

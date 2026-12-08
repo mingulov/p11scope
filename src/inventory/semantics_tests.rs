@@ -11680,10 +11680,7 @@ fn attachment_site_start_attested_error_refusal_mapping() {
 /// swapped stage mapping fails this pin.
 #[test]
 fn attachment_site_start_attested_wiring_pins_every_stage() {
-    let production = include_str!("../attach.rs")
-        .split_once("#[cfg(test)]\nmod tests")
-        .unwrap()
-        .0;
+    let production = crate::test_support::split_sources::production("src/attach.rs");
     let start = production
         .split_once("pub(crate) fn start_attested(")
         .unwrap()

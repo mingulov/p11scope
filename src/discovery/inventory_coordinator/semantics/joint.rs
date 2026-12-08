@@ -2606,8 +2606,9 @@ mod tests {
     /// `apply_instance` covers any grant that still arrives.
     #[test]
     fn prepare_joint_births_calls_the_unlinked_guard_first() {
-        let source = include_str!("joint.rs");
-        let production = source.split_once("#[cfg(test)]\nmod tests").unwrap().0;
+        let production = crate::test_support::split_sources::production(
+            "src/discovery/inventory_coordinator/semantics/joint.rs",
+        );
         let start = production
             .find("pub(crate) fn prepare_joint_births(")
             .expect("Births phase present");
@@ -2872,8 +2873,9 @@ mod tests {
     /// is pinned by `joint_quarantine_end_birth_defers_on_a_predecessor_call`.
     #[test]
     fn birth_defers_on_a_predecessor_first_call() {
-        let source = include_str!("joint.rs");
-        let production = source.split_once("#[cfg(test)]\nmod tests").unwrap().0;
+        let production = crate::test_support::split_sources::production(
+            "src/discovery/inventory_coordinator/semantics/joint.rs",
+        );
         let start = production
             .find("pub(crate) fn prepare_joint_births(")
             .expect("the birth step is present");
@@ -2910,8 +2912,9 @@ mod tests {
     /// unchanged — the increment stays gated on the report.
     #[test]
     fn staging_marks_counter_counts_only_reported_marks() {
-        let source = include_str!("joint.rs");
-        let production = source.split_once("#[cfg(test)]\nmod tests").unwrap().0;
+        let production = crate::test_support::split_sources::production(
+            "src/discovery/inventory_coordinator/semantics/joint.rs",
+        );
         let start = production
             .find("pub(crate) fn stage_next_prepared_admission_with_disposition(")
             .expect("the staging disposition step is present");

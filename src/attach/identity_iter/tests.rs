@@ -3890,10 +3890,7 @@ fn anchor_maps_api(block: &str) -> Result<AnchorApiSets, String> {
 /// public set (where the exact-set assertion would then fail).
 #[test]
 fn anchor_api_enumeration_catches_bypass_signatures() {
-    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
-    let rust =
-        std::fs::read_to_string(root.join("src/attach/identity_iter.rs")).expect("read self");
-    let code = rust.split_once("mod tests").expect("test module").0;
+    let code = crate::test_support::split_sources::production("src/attach/identity_iter.rs");
     let api_of = |code: &str| {
         // Re-blank inside: bypass mutations land after any outer
         // blanking, so the enumeration must see through them here.
@@ -4039,13 +4036,10 @@ fn anchor_api_enumeration_catches_bypass_signatures() {
 /// bypass to a copy of the real production code in memory.
 #[test]
 fn anchor_impl_predicates_catch_comment_and_path_bypasses() {
-    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
-    let rust =
-        std::fs::read_to_string(root.join("src/attach/identity_iter.rs")).expect("read self");
-    let blanked = blank_rust_noise(&rust);
-    let code = blanked.split_once("mod tests").expect("test module").0;
+    let production = crate::test_support::split_sources::production("src/attach/identity_iter.rs");
+    let code = blank_rust_noise(production);
     assert_eq!(
-        scan_anchor_impls(code).expect("real code scans"),
+        scan_anchor_impls(&code).expect("real code scans"),
         (1, false),
         "real code: exactly one inherent block, no trait impl"
     );
@@ -4174,11 +4168,8 @@ fn anchor_impl_predicates_catch_comment_and_path_bypasses() {
 /// contains no macros but those two call sites.)
 #[test]
 fn anchor_impl_region_forbids_macros() {
-    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
-    let rust =
-        std::fs::read_to_string(root.join("src/attach/identity_iter.rs")).expect("read self");
-    let blanked = blank_rust_noise(&rust);
-    let code = blanked.split_once("mod tests").expect("test module").0;
+    let production = crate::test_support::split_sources::production("src/attach/identity_iter.rs");
+    let code = blank_rust_noise(production);
     // The blind spot this closes: a macro-generated read method is
     // invisible to text enumeration AND trips no other pin — the
     // enumeration still reports the pinned sets under the mutation.
@@ -4212,7 +4203,7 @@ fn anchor_impl_region_forbids_macros() {
     );
     // The close: real code passes the forbid, every macro mutation
     // fails it.
-    check_handle_region_has_no_macros(code).expect("real code passes the macro forbid");
+    check_handle_region_has_no_macros(&code).expect("real code passes the macro forbid");
     assert!(
         check_handle_region_has_no_macros(&blanked_mut).is_err(),
         "forbid must reject the macro-generated method"
@@ -4310,14 +4301,11 @@ fn anchor_impl_region_forbids_macros() {
 /// test is kept below as well.
 #[test]
 fn anchor_handle_exposes_exact_write_api() {
-    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
-    let rust =
-        std::fs::read_to_string(root.join("src/attach/identity_iter.rs")).expect("read self");
     // Production code only: this test's own needles live in `mod tests`.
     // Noise-blanked throughout, so comments and strings shape neither
     // the predicates nor the enumeration.
-    let blanked = blank_rust_noise(&rust);
-    let code = blanked.split_once("mod tests").expect("test module").0;
+    let production = crate::test_support::split_sources::production("src/attach/identity_iter.rs");
+    let code = blank_rust_noise(production);
     // Exactly one inherent impl, and no trait impl for the handle
     // anywhere in production code (manual `Debug`/`Display`/`AsRawFd`/
     // `Deref` included; `anchor_maps_implements_no_leak_traits`
@@ -4325,13 +4313,13 @@ fn anchor_handle_exposes_exact_write_api() {
     // through comments and paths (`impl /*x*/ AnchorMaps`,
     // `for self::AnchorMaps`).
     assert_eq!(
-        scan_anchor_impls(code).expect("real code scans"),
+        scan_anchor_impls(&code).expect("real code scans"),
         (1, false),
         "exactly one inherent impl AnchorMaps block, no trait impl for it"
     );
     // The block's method names, exactly: any added method — read,
     // write, or otherwise — fails here.
-    let offset = find_inherent_anchor_impl(code).expect("impl block");
+    let offset = find_inherent_anchor_impl(&code).expect("impl block");
     let (public, private, gated) = anchor_maps_api(&code[offset..]).expect("real code api");
     assert_eq!(
         public,
@@ -4360,7 +4348,8 @@ fn anchor_handle_exposes_exact_write_api() {
     // Kept: the literal `Debug`-derive mutation test (M4), on the
     // blanked handle region (a `derive` in a comment cannot trip it).
     let handle = blank_rust_noise(
-        rust.split_once("Write-only anchor handle")
+        production
+            .split_once("Write-only anchor handle")
             .expect("AnchorMaps block")
             .1
             .split_once("// aya loader")

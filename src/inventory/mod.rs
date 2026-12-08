@@ -26570,6 +26570,28 @@ mod tests {
         (defs, calls)
     }
 
+    /// Production items past the test-module opener at `tests_open`: a
+    /// `fn` definition at column zero, or a module not gated
+    /// `#[cfg(test)]` within 5 lines above (the A5/B2 shape). Empty
+    /// when the tail is tests only; callers panic on the first
+    /// violation exactly as the inline loop did.
+    fn tail_violations(lines: &[&str], tests_open: usize, what: &str) -> Vec<String> {
+        let mut out = Vec::new();
+        for (offset, line) in lines.iter().enumerate().skip(tests_open) {
+            if crate::test_support::fn_prefix::fn_def_name_col0(line).is_some() {
+                out.push(format!("a production function follows {what}: {line}"));
+            }
+            if crate::test_support::fn_prefix::mod_def_name_col0(line).is_some() {
+                let gated = (offset.saturating_sub(5)..offset)
+                    .any(|above| lines[above].trim() == "#[cfg(test)]");
+                if !gated {
+                    out.push(format!("the tail module is test-gated: {line}"));
+                }
+            }
+        }
+        out
+    }
+
     /// Killing fixture for B3: a staging call planted in a split
     /// child must be found. The old root-only read never scanned
     /// children, so it passed whatever they contained.
@@ -26623,9 +26645,8 @@ mod tests {
     fn every_terminal_path_funnels_through_the_shared_finish_function() {
         let source = include_str!("mod.rs");
         let lines: Vec<&str> = source.lines().collect();
-        let tests_open = lines
-            .iter()
-            .position(|line| line.trim() == "mod tests {" || line.trim() == "mod tests;")
+        let tests_open = (0..lines.len())
+            .find(|index| crate::test_support::fn_prefix::tests_opener_at(&lines, *index))
             .expect("the test module opens");
         let production_text =
             crate::test_support::split_sources::production("src/inventory/mod.rs");
@@ -26703,15 +26724,9 @@ mod tests {
         assert!(settled < &committed, "the guard settles before it commits");
         // A5: past the test module only test modules follow — no
         // production tail can hide another terminal path.
-        for (offset, line) in lines.iter().enumerate().skip(tests_open) {
-            if crate::test_support::fn_prefix::fn_def_name_col0(line).is_some() {
-                panic!("a production function follows the test module: {line}");
-            }
-            if crate::test_support::fn_prefix::mod_def_name_col0(line).is_some() {
-                let gated = (offset.saturating_sub(5)..offset)
-                    .any(|above| lines[above].trim() == "#[cfg(test)]");
-                assert!(gated, "the tail module is test-gated: {line}");
-            }
+        let tail = tail_violations(&lines, tests_open, "the test module");
+        if let Some(first) = tail.first() {
+            panic!("{first}");
         }
         // B1: staging reaches the registry only through the shared
         // finish function: its body holds the one production call,
@@ -26719,11 +26734,8 @@ mod tests {
         // (no Finish arm stages anything).
         let coord = include_str!("../discovery/inventory_coordinator.rs");
         let coord_lines: Vec<&str> = coord.lines().collect();
-        let coord_tests = coord_lines
-            .iter()
-            .position(|line| {
-                line.trim() == "pub(crate) mod tests {" || line.trim() == "pub(crate) mod tests;"
-            })
+        let coord_tests = (0..coord_lines.len())
+            .find(|index| crate::test_support::fn_prefix::tests_opener_at(&coord_lines, *index))
             .expect("the coordinator test module opens");
         let coord_production_text = crate::test_support::split_sources::production(
             "src/discovery/inventory_coordinator.rs",
@@ -26754,15 +26766,9 @@ mod tests {
             "the one mention is the definition"
         );
         // B2: the coordinator tail past its test module is tests only.
-        for (offset, line) in coord_lines.iter().enumerate().skip(coord_tests) {
-            if crate::test_support::fn_prefix::fn_def_name_col0(line).is_some() {
-                panic!("a production function follows the coordinator tests: {line}");
-            }
-            if crate::test_support::fn_prefix::mod_def_name_col0(line).is_some() {
-                let gated = (offset.saturating_sub(5)..offset)
-                    .any(|above| coord_lines[above].trim() == "#[cfg(test)]");
-                assert!(gated, "the tail module is test-gated: {line}");
-            }
+        let coord_tail = tail_violations(&coord_lines, coord_tests, "the coordinator tests");
+        if let Some(first) = coord_tail.first() {
+            panic!("{first}");
         }
         // B3: staging reaches the registry only through the one
         // definition. The 654-line root holds declarations only, so
@@ -26807,6 +26813,20 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// Killing fixture for the tail tripwires (F2-7..F2-10): a
+    /// production function and an ungated module past the opener both
+    /// report; blind finders report neither.
+    #[test]
+    fn tail_violations_catches_planted_production_tail() {
+        let text = "#[cfg(test)]\nmod tests {\n}\nfn late_production() {}\n// pad\n// pad\n// pad\n// pad\n// pad\n// pad\nmod late_ungated {\n}\n";
+        let lines: Vec<&str> = text.lines().collect();
+        let opener = (0..lines.len())
+            .find(|index| crate::test_support::fn_prefix::tests_opener_at(&lines, *index))
+            .expect("the planted opener");
+        let violations = tail_violations(&lines, opener, "the test module");
+        assert_eq!(violations.len(), 2, "both planted tails report");
     }
 
     #[test]

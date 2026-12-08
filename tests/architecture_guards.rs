@@ -437,26 +437,11 @@ fn census_cap_guard_detects_planted_violations() {
     );
 }
 
-/// Production head of `text`: before the first test-module marker, or the
-/// whole text when no marker is present. The walk finds split children
-/// as files, so each file is read raw; test-only files are skipped by
-/// path, never read.
-fn production_head(text: &str) -> &str {
-    const MOD: &str = "#[cfg(test)]\nmod tests";
-    const PUB: &str = "pub(crate) mod tests";
-    let mut end = text.len();
-    if let Some(at) = text.find(MOD) {
-        end = end.min(at);
-    }
-    if let Some(at) = text.find(PUB) {
-        end = end.min(at);
-    }
-    &text[..end]
-}
-
-/// Lines of `text` covered by `#[cfg(test)]`-gated file-backed module
-/// declarations (wiring only, never logic): the attribute lines plus
-/// the `mod` line. Everything else that names the helper is real use.
+/// Lines of `text` covered by `#[cfg(test)]`-gated module declarations.
+/// File-backed declarations contribute wiring only (the attribute
+/// lines plus the `mod` line); inline modules contribute their whole
+/// span, since the gate covers the body too. Everything else that
+/// names the helper is real use.
 fn gated_mod_lines(text: &str) -> std::collections::BTreeSet<usize> {
     use syn::spanned::Spanned as _;
     let mut lines = std::collections::BTreeSet::new();
@@ -468,17 +453,24 @@ fn gated_mod_lines(text: &str) -> std::collections::BTreeSet<usize> {
     }
     impl<'ast> syn::visit::Visit<'ast> for Find<'_> {
         fn visit_item_mod(&mut self, node: &'ast syn::ItemMod) {
-            if node.content.is_none()
-                && node.attrs.iter().any(|attr| {
-                    attr.path().is_ident("cfg")
-                        && matches!(&attr.meta, syn::Meta::List(list) if list.tokens.to_string().trim() == "test")
-                })
-            {
+            let gated = node.attrs.iter().any(|attr| {
+                attr.path().is_ident("cfg")
+                    && matches!(&attr.meta, syn::Meta::List(list) if list.tokens.to_string().trim() == "test")
+            });
+            if gated {
                 // The item span starts at its attributes; the module
                 // name's own span is the `mod` line.
-                self.lines.insert(node.ident.span().start().line);
                 for attr in &node.attrs {
                     self.lines.insert(attr.span().start().line);
+                }
+                if node.content.is_none() {
+                    self.lines.insert(node.ident.span().start().line);
+                } else {
+                    let start = node.ident.span().start().line;
+                    let end = node.span().end().line;
+                    for line in start..=end {
+                        self.lines.insert(line);
+                    }
                 }
             }
             syn::visit::visit_item_mod(self, node);
@@ -490,13 +482,18 @@ fn gated_mod_lines(text: &str) -> std::collections::BTreeSet<usize> {
 }
 
 /// Offending production lines of one file for rule H8: lines that name
-/// the helper outside gated module declarations.
-fn h8_file_lines(text: &str) -> Vec<usize> {
-    let head = production_head(text);
+/// the helper outside gated module declarations. The head comes from
+/// the reader (the walk finds split children as files; test-only files
+/// are skipped by path, never read), and gating is computed on that
+/// same head, so both sides share production coordinates (the reader
+/// strips gated declarations, which would shift source line numbers).
+/// Reported lines are production lines for the same reason.
+fn h8_file_lines(path: &str, text: &str) -> Vec<usize> {
+    let head = split_sources::production_of_one(path, text);
     if !head.contains("split_sources") {
         return Vec::new();
     }
-    let gated = gated_mod_lines(text);
+    let gated = gated_mod_lines(&head);
     head.lines()
         .enumerate()
         .filter(|(index, line)| line.contains("split_sources") && !gated.contains(&(index + 1)))
@@ -510,7 +507,7 @@ fn h8_violations(sources: &[(String, String)]) -> Vec<String> {
         if test_paths::is_test_path(path) {
             continue;
         }
-        let lines = h8_file_lines(text);
+        let lines = h8_file_lines(path, text);
         if !lines.is_empty() {
             violations.push(format!(
                 "{path}: production names split_sources at {lines:?}"
@@ -576,4 +573,28 @@ fn h8_guard_detects_planted_violations() {
             .to_string(),
     );
     assert!(h8_violations(&[inline_mod]).is_empty());
+    // An inline test module under another name is test code too: its
+    // body never reports (the depcheck-twin shape).
+    let inline_named_test_mod = (
+        "src/wired.rs".to_string(),
+        "fn production() {}\n#[cfg(test)]\nmod twin_tests {\n    use super::split_sources;\n}\n"
+            .to_string(),
+    );
+    assert!(h8_violations(&[inline_named_test_mod]).is_empty());
+    // Gating shares the head's coordinates: stripped declarations
+    // above must not shift the inline body onto production lines
+    // (the shifted mention would otherwise report).
+    let stripped_shifted_mod = (
+        "src/wired.rs".to_string(),
+        "#[cfg(test)]\nmod a;\n#[cfg(test)]\nmod b;\nfn production() {}\nfn more() {}\n#[cfg(test)]\nmod twin {\n    use super::split_sources;\n}\n"
+            .to_string(),
+    );
+    assert!(h8_violations(&[stripped_shifted_mod]).is_empty());
+    // Exotic gated visibility the line strip misses still counts as
+    // wiring via the parsed gate (the strip backstop).
+    let exotic_wiring = (
+        "src/wired.rs".to_string(),
+        "#[cfg(test)]\npub(in crate) mod split_sources;\nfn production() {}\n".to_string(),
+    );
+    assert!(h8_violations(&[exotic_wiring]).is_empty());
 }

@@ -3830,8 +3830,7 @@ mod tests {
                 .unwrap_or_else(|| panic!("{name} end moved"))
                 .0
         }
-        let source = include_str!("output.rs");
-        let production = source.split_once("#[cfg(test)]\nmod tests").unwrap().0;
+        let production = crate::test_support::split_sources::production("src/output.rs");
         let copy = body_of(production, "copy_journal_chunked");
         assert!(
             copy.contains("[0u8; 8 * 1024]"),
@@ -3866,9 +3865,7 @@ mod tests {
             body_of(production, "save_serialized_report").contains("to_writer_pretty"),
             "serialized saves stream through the bounded serializer"
         );
-        let run = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/run.rs");
-        let run = std::fs::read_to_string(&run).unwrap();
-        let run = run.split_once("#[cfg(test)]\nmod tests").unwrap().0;
+        let run = crate::test_support::split_sources::production("src/run.rs");
         let recover = body_of(run, "recover_failed_streamed_write");
         assert!(
             recover.contains("save_serialized_report"),
@@ -3888,8 +3885,7 @@ mod tests {
     /// comments. A new write-only report open fails here.
     #[test]
     fn report_stream_opens_are_read_write_only() {
-        let source = include_str!("output.rs");
-        let production = source.split_once("#[cfg(test)]\nmod tests").unwrap().0;
+        let production = crate::test_support::split_sources::production("src/output.rs");
         let hits: Vec<&str> = production
             .lines()
             .filter(|line| line.contains("O_WRONLY") && !line.trim_start().starts_with('/'))
@@ -3911,8 +3907,7 @@ mod tests {
     fn every_buffered_report_sink_finishes_explicitly() {
         fn assert_finish<T: FinishReportStream>() {}
         assert_finish::<TraceFileWriter>();
-        let source = include_str!("output.rs");
-        let production = source.split_once("#[cfg(test)]\nmod tests").unwrap().0;
+        let production = crate::test_support::split_sources::production("src/output.rs");
         let lines: Vec<&str> = production.lines().collect();
         let mut sinks = Vec::new();
         for (index, line) in lines.iter().enumerate() {
@@ -3949,6 +3944,9 @@ mod tests {
             sinks.contains(&"TraceFileWriter".to_string()),
             "the scan must find the known buffered sink: {sinks:?}"
         );
+        // Full text, not production: the per-sink `assert_finish`
+        // instantiations live in test code.
+        let source = include_str!("output.rs");
         for name in &sinks {
             assert!(
                 source.contains(&format!("assert_finish::<{name}>")),
@@ -3968,8 +3966,7 @@ mod tests {
     /// `new_for_tests`, which this production scan does not see.)
     #[test]
     fn trace_sink_constructor_is_scope_only() {
-        let source = include_str!("output.rs");
-        let production = source.split_once("#[cfg(test)]\nmod tests").unwrap().0;
+        let production = crate::test_support::split_sources::production("src/output.rs");
         let lines: Vec<&str> = production.lines().collect();
         let hits: Vec<usize> = lines
             .iter()
@@ -5384,8 +5381,7 @@ mod tests {
     /// the pinned path executes.
     #[test]
     fn commit_handover_syncs_the_handed_over_file_before_publish() {
-        let source = include_str!("output.rs");
-        let production = source.split_once("mod tests").unwrap().0;
+        let production = crate::test_support::split_sources::production("src/output.rs");
         let handover = production
             .split_once("fn hand_over_at_commit(")
             .unwrap()
@@ -5514,8 +5510,7 @@ mod tests {
     /// over until commit (see `handover_happens_at_commit_not_at_create`).
     #[test]
     fn create_probes_the_handover_on_a_throwaway_before_the_temp_exists() {
-        let source = include_str!("output.rs");
-        let production = source.split_once("mod tests").unwrap().0;
+        let production = crate::test_support::split_sources::production("src/output.rs");
         let create = production
             .split_once("pub fn create(path: &Path) -> Result<AtomicFile, String>")
             .unwrap()
@@ -5641,8 +5636,7 @@ mod tests {
     /// unhanded or unlinked.
     #[test]
     fn hand_over_at_commit_fails_on_chmod_and_sync_failures() {
-        let source = include_str!("output.rs");
-        let production = source.split_once("mod tests").unwrap().0;
+        let production = crate::test_support::split_sources::production("src/output.rs");
         let handover = production
             .split_once("fn hand_over_at_commit(")
             .unwrap()
@@ -5665,8 +5659,7 @@ mod tests {
     /// refusal and success paths name the probe removal.
     #[test]
     fn probe_handover_reports_its_cleanup_failure() {
-        let source = include_str!("output.rs");
-        let production = source.split_once("mod tests").unwrap().0;
+        let production = crate::test_support::split_sources::production("src/output.rs");
         let helper = production
             .split_once("fn probe_handover(")
             .expect("the probe helper exists")
@@ -5691,8 +5684,7 @@ mod tests {
     // path lookup that could follow a symlinked ancestor.
     #[test]
     fn final_name_is_only_stated_through_the_retained_directory() {
-        let source = include_str!("output.rs");
-        let production = source.split_once("mod tests").unwrap().0;
+        let production = crate::test_support::split_sources::production("src/output.rs");
         // The one exemption: `check_link_source` resolves the procfs
         // descriptor link `linkat_unnamed` will use (DR-RETRO-C6-2). That is
         // this process's own fd, never the output name or its directory.
@@ -5738,8 +5730,7 @@ mod tests {
     /// keep their at-create handover: they have no commit point.)
     #[test]
     fn handover_happens_at_commit_not_at_create() {
-        let source = include_str!("output.rs");
-        let production = source.split_once("mod tests").unwrap().0;
+        let production = crate::test_support::split_sources::production("src/output.rs");
         let create = production
             .split_once("pub fn create(path: &Path) -> Result<AtomicFile, String>")
             .unwrap()
@@ -6238,8 +6229,7 @@ mod tests {
     /// (the warning is printed, not returned).
     #[test]
     fn create_warns_when_the_destination_may_not_fit() {
-        let source = include_str!("output.rs");
-        let production = source.split_once("mod tests").unwrap().0;
+        let production = crate::test_support::split_sources::production("src/output.rs");
         let create = production
             .split_once("pub fn create(path: &Path) -> Result<AtomicFile, String>")
             .unwrap()
@@ -6264,8 +6254,7 @@ mod tests {
     /// behavioral twins above.
     #[test]
     fn commit_routes_io_failures_to_the_recovery_dir() {
-        let source = include_str!("output.rs");
-        let production = source.split_once("mod tests").unwrap().0;
+        let production = crate::test_support::split_sources::production("src/output.rs");
         assert!(
             production.contains("p11scope-recovered"),
             "the commit fallback must target the recovery dir"

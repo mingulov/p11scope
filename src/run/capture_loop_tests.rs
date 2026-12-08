@@ -3586,8 +3586,7 @@ fn terminal_snapshot_failure_without_last_good_returns_the_error() {
 /// commit. Deleting the union member or the return must fail this test.
 #[test]
 fn degraded_terminal_publishes_before_failing_with_terminal_error() {
-    let source = include_str!("../run.rs");
-    let production = source.split_once("#[cfg(test)]\nmod tests").unwrap().0;
+    let production = crate::test_support::split_sources::production("src/run.rs");
     let terminal = production
         .split_once("fn run_terminal(")
         .unwrap()
@@ -3641,8 +3640,7 @@ fn degraded_terminal_publishes_before_failing_with_terminal_error() {
 /// resort), so neither site can drift to a bare commit.
 #[test]
 fn both_streamed_sinks_commit_through_the_recovery_aware_helper() {
-    let source = include_str!("../run.rs");
-    let production = source.split_once("#[cfg(test)]\nmod tests").unwrap().0;
+    let production = crate::test_support::split_sources::production("src/run.rs");
     let terminal = production
         .split_once("fn run_terminal(")
         .unwrap()

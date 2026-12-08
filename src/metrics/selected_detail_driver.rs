@@ -7581,8 +7581,8 @@ mod tests {
     /// The production body of `open_k0_production`, for the call-site
     /// pins below.
     fn open_k0_production_body() -> &'static str {
-        let source = include_str!("selected_detail_driver.rs");
-        let production = source.split_once("#[cfg(test)]\nmod tests").unwrap().0;
+        let production =
+            crate::test_support::split_sources::production("src/metrics/selected_detail_driver.rs");
         let open = production
             .find("pub(crate) fn open_k0_production(")
             .expect("K0 open");

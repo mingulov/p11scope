@@ -10891,11 +10891,7 @@ mod tests {
     /// - `OwnedChild::drop` reaps only what that funnel left behind.
     #[test]
     fn owned_reap_follows_pause_cleanup_before_settlement() {
-        let run = include_str!("../run.rs");
-        let production = run
-            .split_once("#[cfg(test)]\nmod tests")
-            .expect("tests mod anchor")
-            .0;
+        let production = crate::test_support::split_sources::production("src/run.rs");
         // The core ordering: cleanup before settlement in the one finish.
         let finish = production
             .split_once("    fn finish(\n")
@@ -11003,9 +10999,10 @@ mod tests {
             ]),
             "a reap moved outside its audited function: {reapers:?}"
         );
-        // The wait_for kill arm stays dead: every call passes false, and
-        // production calls come only from the post-cleanup settle paths.
-        for line in run.split('\n') {
+        // The wait_for kill arm stays dead: every production call passes
+        // false, and production calls come only from the post-cleanup
+        // settle paths.
+        for line in production.split('\n') {
             if line.contains("wait_for(") && !line.contains("fn wait_for(") {
                 assert!(
                     line.contains(", false)"),

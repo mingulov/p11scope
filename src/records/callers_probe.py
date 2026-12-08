@@ -25,6 +25,12 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
+
+
+def _elapsed(start):
+    """Whole seconds since `start` (stderr phase/check timing)."""
+    return f"{time.monotonic() - start:.0f}s"
 
 
 class Refusal(Exception):
@@ -464,6 +470,8 @@ def dump_facts(root, files, mirrors, cargo, work):
     env["P11_FACTS_FILES"] = list_path
     env["P11_FACTS_BARE"] = ",".join(bare)
     env["P11_FACTS_METHODS"] = ",".join(methods)
+    dump_start = time.monotonic()
+    print("probe: facts dump start", file=sys.stderr, flush=True)
     out = subprocess.run(
         cargo
         + [
@@ -476,6 +484,10 @@ def dump_facts(root, files, mirrors, cargo, work):
         check=False,
         text=True,
         env=env,
+    )
+    print(
+        f"probe: facts dump done in {_elapsed(dump_start)}",
+        file=sys.stderr,
     )
     if out.returncode != 0:
         raise Refusal("probe-facts-dump-failed", out.stderr.strip()[-400:])
@@ -2616,12 +2628,20 @@ def run_check(probe, flags, cargo, timeout_s=None):
     return errors
 
 
-def collect_run(probe, cargo, configs):
+def collect_run(probe, cargo, configs, tag="run"):
     """[(config, code, message, rendered, spans)] over configs."""
     errors = []
     for name, flags, _features in configs:
+        start = time.monotonic()
+        print(
+            f"probe: check start {tag}/{name}", file=sys.stderr, flush=True
+        )
         for code, message, rendered, spans in run_check(probe, flags, cargo):
             errors.append((name, code, message, rendered, spans))
+        print(
+            f"probe: check done {tag}/{name} in {_elapsed(start)}",
+            file=sys.stderr,
+        )
     return errors
 
 
@@ -2969,12 +2989,14 @@ def cmd_inventory(args):
     print(f"probe: workdir {work}", file=sys.stderr)
     dry_run = getattr(args, "dry_run", False)
     exclusions_out = getattr(args, "exclusions_out", None)
+    inv_start = time.monotonic()
     try:
         if not dry_run:
             # --- Precheck: the pristine tree must be error-free, so every
             # probe error below is rename-caused (never pre-existing).
+            pre_start = time.monotonic()
             probe_pre = make_probe_tree(root, work, "pre")
-            pre_errors = collect_run(probe_pre, cargo, configs)
+            pre_errors = collect_run(probe_pre, cargo, configs, "pre")
             if pre_errors:
                 for config, code, message, _rendered, spans in pre_errors[:10]:
                     where = (
@@ -2990,6 +3012,10 @@ def cmd_inventory(args):
                     f"{len(pre_errors)} pre-errors (see log)",
                 )
             print("probe: precheck clean", file=sys.stderr)
+            print(
+                f"probe: precheck phase took {_elapsed(pre_start)}",
+                file=sys.stderr,
+            )
             customs |= build_script_cfgs(work, "p11scope")
         else:
             print("probe: dry run (no cargo checks)", file=sys.stderr)
@@ -3011,6 +3037,7 @@ def cmd_inventory(args):
         )
         # Refusal scans first: import rewriting skips R-flagged
         # lines (off/doctest/macro), keeping U and R disjoint.
+        scan_start = time.monotonic()
         r_scan = scan_refusals(files, graph, atoms, prefixes, item_of)
         skip_lines = {(path, number) for path, number, _, _, _ in r_scan}
         r_scan.extend(scan_uncompiled(files, graph, item_of, skip_lines))
@@ -3050,6 +3077,10 @@ def cmd_inventory(args):
             file=sys.stderr,
         )
         audit_macro_impls(graph, files, set(bare), skip_lines)
+        print(
+            f"probe: scans phase took {_elapsed(scan_start)}",
+            file=sys.stderr,
+        )
         probe_of = {
             item: probe_name(item.rsplit("::", 1)[-1], index)
             for index, (_old_file, item) in enumerate(mirrors)
@@ -3085,6 +3116,8 @@ def cmd_inventory(args):
             return 0
         rows = []
         # --- Run A: rename everything, rewrite imports, attribute.
+        run_a_start = time.monotonic()
+        apply_a_start = time.monotonic()
         probe_a = make_probe_tree(root, work, "a")
         applied_a, kinds_a, splices_a = apply_item_renames(
             graph, mirrors, markers
@@ -3124,16 +3157,31 @@ def cmd_inventory(args):
             if len(row) == 5 and row[4] == "use-scope-unmodeled":
                 end = use_end.get((row[0], row[1]), row[1])
                 suppress.update(suppress_span(row[0], row[1], end, row[3]))
-        errors_a = collect_run(probe_a, cargo, configs)
+        print(
+            f"probe: run A apply took {_elapsed(apply_a_start)}",
+            file=sys.stderr,
+        )
+        errors_a = collect_run(probe_a, cargo, configs, "a")
         print(f"probe: run A {len(errors_a)} errors", file=sys.stderr)
+        attr_a_start = time.monotonic()
         u_a, r_a = attribute_errors(
             probe_a, errors_a, mirrors, markers, False, tracked, suppress
+        )
+        print(
+            f"probe: run A attribute took {_elapsed(attr_a_start)}",
+            file=sys.stderr,
         )
         # Import sites are switch entries (they name the item).
         for path, number, item in imports_a:
             u_a.append((path, number, "U", item))
         methods_a = {row for row in u_a if row[2] == "U" and "::" in row[3]}
         # --- Run B: methods only; completes + cross-checks methods.
+        print(
+            f"probe: run A phase took {_elapsed(run_a_start)}",
+            file=sys.stderr,
+        )
+        run_b_start = time.monotonic()
+        apply_b_start = time.monotonic()
         probe_b = make_probe_tree(root, work, "b")
         applied_b, kinds_b, splices_b = apply_item_renames(
             graph, mirrors, markers, methods_only=True
@@ -3147,10 +3195,19 @@ def cmd_inventory(args):
             f"{len(verdicts_b)} impls",
             file=sys.stderr,
         )
-        errors_b = collect_run(probe_b, cargo, configs)
+        print(
+            f"probe: run B apply took {_elapsed(apply_b_start)}",
+            file=sys.stderr,
+        )
+        errors_b = collect_run(probe_b, cargo, configs, "b")
         print(f"probe: run B {len(errors_b)} errors", file=sys.stderr)
+        attr_b_start = time.monotonic()
         u_b, r_b = attribute_errors(
             probe_b, errors_b, mirrors, markers, True, tracked, suppress
+        )
+        print(
+            f"probe: run B attribute took {_elapsed(attr_b_start)}",
+            file=sys.stderr,
         )
         # Cross-checks. Direct run-A methods (intact-type
         # receivers; renamed-type receivers suppress) equal run-B
@@ -3247,6 +3304,14 @@ def cmd_inventory(args):
             f"probe: emitted {len(set(rows))} rows "
             f"({sum(1 for r in rows if r[2] == 'R')} refusals, "
             f"{len(macro_rows)} macro-opaque)",
+            file=sys.stderr,
+        )
+        print(
+            f"probe: run B phase took {_elapsed(run_b_start)}",
+            file=sys.stderr,
+        )
+        print(
+            f"probe: inventory total {_elapsed(inv_start)}",
             file=sys.stderr,
         )
     finally:

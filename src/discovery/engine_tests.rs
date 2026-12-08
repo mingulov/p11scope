@@ -109051,7 +109051,7 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
             ("src/discovery/engine_tests.rs".to_string(), 23549),
             ("src/discovery/engine_tests.rs".to_string(), 23560),
             ("src/discovery/engine_tests.rs".to_string(), 23910),
-            ("src/discovery/engine_tests.rs".to_string(), 61505),
+            ("src/discovery/engine_tests.rs".to_string(), 61540),
             ("src/discovery/trace_system_seed_tests.rs".to_string(), 104),
             ("src/discovery/trace_system_seed_tests.rs".to_string(), 378),
             ("src/discovery/trace_system_seed_tests.rs".to_string(), 878),

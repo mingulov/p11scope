@@ -2017,6 +2017,116 @@ def u64(value, *, positive=False):
     )
 
 
+def exact_equal(first, second):
+    """Type-strict equality for evidence comparisons (no numeric tower).
+
+    Plain ``==`` equates values JSON distinguishes: ``True == 1``,
+    ``1.0 == 1``, ``{True} == {1}``. Every cross-row, agreement, and
+    sibling comparison in this checker uses this helper instead, so a
+    mistyped value can never pass by comparing equal to a valid one:
+
+    - scalars are equal only when both type and value match: bool is
+      never int, float is never int (NaN is unequal to everything,
+      including itself — fail closed);
+    - lists and tuples compare ordered element-wise and never equal
+      each other;
+    - mappings compare by exact key set plus recursive values, except
+      that Counter (either side) keeps its multiset semantics: a missing
+      key means an exact zero, while present keys and counts still
+      compare type-strictly (bool is never int, even as a count);
+    - sets compare by exact membership (quadratic, but evidence sets
+      are small).
+
+    The helper is deliberately guard-free (no require/uint/assert, no
+    bare guard calls) so the guard sweep tracks the comparisons that
+    use it, not the helper itself.
+    """
+    if isinstance(first, bool) or isinstance(second, bool):
+        return type(first) is type(second) and first == second
+    if isinstance(first, list) or isinstance(second, list):
+        return (
+            isinstance(first, list)
+            and isinstance(second, list)
+            and len(first) == len(second)
+            and all(
+                exact_equal(a, b) for a, b in zip(first, second)
+            )
+        )
+    if isinstance(first, tuple) or isinstance(second, tuple):
+        return (
+            isinstance(first, tuple)
+            and isinstance(second, tuple)
+            and len(first) == len(second)
+            and all(
+                exact_equal(a, b) for a, b in zip(first, second)
+            )
+        )
+    if isinstance(first, dict) or isinstance(second, dict):
+        if not (isinstance(first, dict) and isinstance(second, dict)):
+            return False
+        if isinstance(first, Counter) or isinstance(second, Counter):
+            return _counter_equal(first, second)
+        if len(first) != len(second):
+            return False
+        for key in first:
+            match = False
+            for other in second:
+                if exact_equal(key, other):
+                    if not exact_equal(first[key], second[other]):
+                        return False
+                    match = True
+                    break
+            if not match:
+                return False
+        return True
+    if isinstance(first, (set, frozenset)) or isinstance(
+        second, (set, frozenset)
+    ):
+        if not (
+            isinstance(first, (set, frozenset))
+            and isinstance(second, (set, frozenset))
+        ):
+            return False
+        if len(first) != len(second):
+            return False
+        unmatched = list(second)
+        for item in first:
+            for index, other in enumerate(unmatched):
+                if exact_equal(item, other):
+                    del unmatched[index]
+                    break
+            else:
+                return False
+        return True
+    if isinstance(first, float) or isinstance(second, float):
+        return type(first) is type(second) and first == second
+    return type(first) is type(second) and first == second
+
+
+def _counter_equal(first, second):
+    """Counter multiset equality with type-strict keys and counts.
+
+    Missing keys mean exact zero (standard Counter semantics, which
+    valid agreements rely on); present keys pair by exact_equal, and
+    counts compare by exact_equal (a bool count never equals an int).
+    """
+    unmatched = list(second.items())
+    for key, count in first.items():
+        for index, (other, other_count) in enumerate(unmatched):
+            if exact_equal(key, other):
+                if not exact_equal(count, other_count):
+                    return False
+                del unmatched[index]
+                break
+        else:
+            if not exact_equal(count, 0):
+                return False
+    for _other, other_count in unmatched:
+        if not exact_equal(other_count, 0):
+            return False
+    return True
+
+
 def exact_active_slots_bound(evidence):
     """active_slots is the plan's current active set (U-14), not
     capture-lifetime history: it can legitimately be 0 (a scan-only target's
@@ -2100,7 +2210,7 @@ def exact_kernel_control(evidence):
                 and all(isinstance(reason, str) and reason in vocabulary for reason in reasons)
                 and reasons == sorted(set(reasons)),
                 f"invalid kernel_control.{key}")
-    require(control["capture_halted"] == bool(control["owner_poison"]),
+    require(exact_equal(control["capture_halted"], bool(control["owner_poison"])),
             "kernel_control.capture_halted disagrees with owner_poison")
     gap = (control["capture_halted"] or control["owner_admission_failures"]
            or control["identity_unavailable"] or control["root_affiliation_failures"])
@@ -2130,7 +2240,7 @@ def exact_attach_backend(backend, mechanisms, document, *, terminal=False):
             f"a kernel pid filter with a fallback: {backend!r}")
     if not terminal:
         pid_scope = document["capture"]["scope"] == "pid"
-        require((scope_filter is not None) == pid_scope,
+        require(exact_equal(scope_filter is not None, pid_scope),
                 f"scope filter disagrees with the capture scope: {backend!r}")
 
 
@@ -2143,7 +2253,7 @@ def exact_object_capture(status):
             f"invalid object capture availability: {status!r}")
     require(status["reason"] in OBJECT_CAPTURE_REASONS,
             f"invalid object capture reason: {status!r}")
-    require(status["available"] == (status["reason"] is None),
+    require(exact_equal(status["available"], status["reason"] is None),
             f"object capture availability disagrees with its reason: {status!r}")
 
 
@@ -2210,7 +2320,7 @@ def exact_profile_v3_selection(document, *, terminal=False, run=False):
         exact_keys(surface, {"module", "ordinal", "kind"}, "inventory surface")
         module_ref(surface["module"], "inventory surface module")
         uint(surface["ordinal"], U16_MAX, "inventory surface ordinal")
-        require(surface["ordinal"] == expected_ordinal[surface["module"]], surface)
+        require(exact_equal(surface["ordinal"], expected_ordinal[surface["module"]]), surface)
         expected_ordinal[surface["module"]] += 1
         require(surface["kind"] in {"legacy", "interface"}, surface)
     require(
@@ -2240,18 +2350,18 @@ def exact_profile_v3_selection(document, *, terminal=False, run=False):
             exact_keys(match, {"surface", "name_agrees", "version_agrees"}, "selection match")
             uint(match["surface"], U16_MAX, "selection match surface")
             require(match["surface"] < len(surfaces), f"missing selection surface: {match}")
-            require(surfaces[match["surface"]]["module"] == tuple_["module"], match)
+            require(exact_equal(surfaces[match["surface"]]["module"], tuple_["module"]), match)
             require(match["surface"] > previous, "duplicate or unsorted selection matches")
             previous = match["surface"]
             require(isinstance(match["name_agrees"], bool), match)
             require(isinstance(match["version_agrees"], bool), match)
-        require(tuple_["table_match"] == bool(matches), tuple_)
+        require(exact_equal(tuple_["table_match"], bool(matches)), tuple_)
         result = tuple_["result"]
         if result is not None:
             exact_selection_result(result, "selection result")
         if tuple_["rv"] != 0 or result is None:
             require(not matches and not tuple_["table_match"] and tuple_["authority"] == "none", tuple_)
-            require(tuple_["rv"] == 0 or result is None, tuple_)
+            require(exact_equal(tuple_["rv"], 0) or result is None, tuple_)
         elif matches:
             readable = (
                 result["name"] not in {"null", "unreadable"}
@@ -2285,7 +2395,7 @@ def exact_profile_v3_selection(document, *, terminal=False, run=False):
         f"invalid attach mechanisms: {mechanisms!r}",
     )
     require(
-        (not mechanisms) == (evidence["attached_probes"] == 0),
+        (not mechanisms) == (exact_equal(evidence["attached_probes"], 0)),
         f"attach mechanisms disagree with attached probes: {mechanisms!r}",
     )
     exact_attach_backend(evidence["attach_backend"], mechanisms, document, terminal=terminal)
@@ -2307,7 +2417,7 @@ def exact_profile_v3_selection(document, *, terminal=False, run=False):
         or any(item["coverage"] not in {"observed", "absent_covered"} for item in providers)
         or any(item["status"] not in {"present", "legacy_absent", "required_absent"} for item in exports)
         or any(item["authority"] == "selection_count_only" for item in tuples)
-        or any(item["rv"] == 0 and item["authority"] == "none" for item in tuples)
+        or any(exact_equal(item["rv"], 0) and item["authority"] == "none" for item in tuples)
         or evidence["pid_descendant_gaps"] != 0
         or evidence["multi_rebuild_gaps"] != 0
     )
@@ -2317,9 +2427,9 @@ def exact_profile_v3_selection(document, *, terminal=False, run=False):
 
 def exact_role_counts(description):
     exact_keys(description, {"observer_calls", "inspect_calls", "helper_calls"}, "role description")
-    require(description == {
+    require(exact_equal(description, {
         "observer_calls": 0, "inspect_calls": 0, "helper_calls": 10,
-    }, f"observer/helper roles are reversed or widened: {description}")
+    }), f"observer/helper roles are reversed or widened: {description}")
 
 
 def helper_selection_call_count():
@@ -2497,12 +2607,12 @@ def exact_evidence_keys(evidence, *, profile, terminal=False, child=False, histo
         # cleanly). Annotation only: the paired `run process tree` skip
         # carries the verdict.
         wanted.add("run_tree_handed_back")
-    require(actual == wanted, f"unexpected evidence keys: missing={sorted(wanted - actual)}, extra={sorted(actual - wanted)}")
+    require(exact_equal(actual, wanted), f"unexpected evidence keys: missing={sorted(wanted - actual)}, extra={sorted(actual - wanted)}")
     if not historical:
         # Historical v2-metrics documents predate active_slots (see above);
         # every current document's bound lives in one shared helper.
         exact_active_slots_bound(evidence)
-        require(evidence["semantic_key_budget"] == SEMANTIC_KEY_BUDGET,
+        require(exact_equal(evidence["semantic_key_budget"], SEMANTIC_KEY_BUDGET),
                 f"semantic_key_budget drifted: {evidence['semantic_key_budget']!r}")
         require(u64(evidence["unregistered_standard_layout_mechanisms"]),
                 f"invalid unregistered_standard_layout_mechanisms: "
@@ -2610,8 +2720,10 @@ def exact_ring_accounting(accounting):
                 f"{label} carries a half remainder: {account!r}",
             )
             require(
-                account["unexplained"]
-                == max(0, account["produced"] - account["consumed"] - account["still_queued"]),
+                exact_equal(
+                    account["unexplained"],
+                    max(0, account["produced"] - account["consumed"] - account["still_queued"]),
+                ),
                 f"{label} unexplained disagrees with its inputs: {account!r}",
             )
 
@@ -2638,7 +2750,7 @@ def exact_slot_sizing(sizing):
     uint(budget, U64_MAX, "slot_sizing.budget_bytes")
     uint(stats, U64_MAX, "slot_sizing.stats_bytes")
     require(
-        requested == MAX_SLOTS,
+        exact_equal(requested, MAX_SLOTS),
         f"slot_sizing requested is not the compiled ceiling: {sizing!r}",
     )
     require(
@@ -2646,11 +2758,11 @@ def exact_slot_sizing(sizing):
         f"slot_sizing effective is not a trimmed ceiling: {sizing!r}",
     )
     require(
-        budget == max(STATS_BUDGET_FLOOR_BYTES, mem // 100),
+        exact_equal(budget, max(STATS_BUDGET_FLOOR_BYTES, mem // 100)),
         f"slot_sizing budget is not max(64 MiB, 1% of MemTotal): {sizing!r}",
     )
     require(
-        stats == slot_stats_cost_bytes(effective, cpus),
+        exact_equal(stats, slot_stats_cost_bytes(effective, cpus)),
         f"slot_sizing stats cost is not the effective-count cost: {sizing!r}",
     )
     # Exact fit: the next slot up never fits the budget. The fitted cost
@@ -2661,7 +2773,7 @@ def exact_slot_sizing(sizing):
         f"slot_sizing effective is not the largest fitting count: {sizing!r}",
     )
     require(
-        stats <= budget or effective == MIN_SIZED_SLOTS,
+        stats <= budget or exact_equal(effective, MIN_SIZED_SLOTS),
         f"slot_sizing over-budget cost above the floor: {sizing!r}",
     )
 
@@ -2725,11 +2837,11 @@ def exact_exit_rescans(evidence):
         f"invalid exit_rescan_list: {entries!r}",
     )
     require(
-        len(entries) + dropped == processes,
+        exact_equal(len(entries) + dropped, processes),
         f"exit_rescan_list plus dropped must equal processes: {len(entries)}+{dropped} != {processes}",
     )
     require(
-        dropped == 0 or len(entries) == EXIT_RESCAN_LIST_LIMIT,
+        exact_equal(dropped, 0) or len(entries) == EXIT_RESCAN_LIST_LIMIT,
         "exit_rescan_list drops only past its limit",
     )
     pids = []
@@ -2773,7 +2885,7 @@ def exact_exit_rescans(evidence):
             "a known exit_rescan_calls total has known entries",
         )
         require(
-            sum(listed) <= calls and (dropped > 0 or sum(listed) == calls),
+            sum(listed) <= calls and (dropped > 0 or exact_equal(sum(listed), calls)),
             f"exit_rescan_list calls disagree with the total: {listed!r} vs {calls}",
         )
     else:
@@ -2850,14 +2962,14 @@ def exact_pin_omission_notes(notes):
             f"pin_omission_notes[] window runs backward: {note!r}",
         )
         require(
-            note["duration_ns"] == note["rejoined_ns"] - note["omitted_ns"],
+            exact_equal(note["duration_ns"], note["rejoined_ns"] - note["omitted_ns"]),
             f"pin_omission_notes[].duration_ns is not the window: {note!r}",
         )
         for stem in ("module_entries_skipped", "module_history_skips"):
             uint(note[f"{stem}_at_omission"], U64_MAX, f"pin_omission_notes[].{stem}_at_omission")
             uint(note[f"{stem}_at_settle"], U64_MAX, f"pin_omission_notes[].{stem}_at_settle")
             require(
-                note[f"{stem}_at_omission"] == note[f"{stem}_at_settle"],
+                exact_equal(note[f"{stem}_at_omission"], note[f"{stem}_at_settle"]),
                 f"pin_omission_notes[].{stem} moved during the window: {note!r}",
             )
         for stem in ("module_refused", "module_lowered"):
@@ -2870,7 +2982,7 @@ def exact_pin_omission_notes(notes):
                 f"invalid pin_omission_notes[].{stem}_at_settle: {note!r}",
             )
             require(
-                note[f"{stem}_at_omission"] == note[f"{stem}_at_settle"],
+                exact_equal(note[f"{stem}_at_omission"], note[f"{stem}_at_settle"]),
                 f"pin_omission_notes[].{stem} moved during the window: {note!r}",
             )
 
@@ -2964,13 +3076,13 @@ def exact_counter_collection(collection):
                 f"a clean counter rv_lower_bound flag must be omitted: {collection!r}")
     if collection["status"] == "fresh":
         if gaps is None:
-            require(failure is None and health == {"saturated": False, "contended": False},
+            require(failure is None and exact_equal(health, {"saturated": False, "contended": False}),
                     f"fresh counter collection must have accepted healthy rows: {collection!r}")
         elif gaps["health_failed"]:
             require(failure is None and health is None,
                     f"fresh counter collection with a health gap must report unknown health: {collection!r}")
         else:
-            require(failure is None and health == {"saturated": False, "contended": False},
+            require(failure is None and exact_equal(health, {"saturated": False, "contended": False}),
                     f"fresh counter collection with gaps must have accepted healthy rows: {collection!r}")
     else:
         require(failure is not None and health is None,
@@ -3378,7 +3490,7 @@ def exact_metrics_gap_counts(evidence, *, run=False):
     if not run:
         for field in ("learned_staged_files", "learned_event_loss",
                       "learned_cap_skipped"):
-            require(evidence[field] == 0,
+            require(exact_equal(evidence[field], 0),
                     f"non-owned metrics learned count is nonzero: {field}")
     if evidence["pid_descendant_gaps"] != 0:
         require(evidence["completeness"] == "PARTIAL", "descendant gaps cannot be COMPLETE")
@@ -3423,7 +3535,7 @@ def exact_scheduling_evidence(evidence):
     for name in SCHEDULING_U64_KEYS:
         require(u64(scheduling[name]), f"scheduling.{name}: invalid counter {scheduling[name]!r}")
     require(
-        scheduling["terminal_drain_bound"] == SCHEDULING_TERMINAL_DRAIN_BOUND,
+        exact_equal(scheduling["terminal_drain_bound"], SCHEDULING_TERMINAL_DRAIN_BOUND),
         f"scheduling.terminal_drain_bound: want {SCHEDULING_TERMINAL_DRAIN_BOUND}, "
         f"got {scheduling['terminal_drain_bound']}",
     )
@@ -3485,14 +3597,14 @@ def exact_scheduling_evidence(evidence):
     exact_scheduling_resource(scheduling)
     event_split = scheduling["capture_event_loss"] + scheduling["detach_event_loss"]
     require(
-        event_split == evidence["event_loss"],
+        exact_equal(event_split, evidence["event_loss"]),
         f"scheduling event split {event_split} != event_loss {evidence['event_loss']}",
     )
     discovery_split = (
         scheduling["capture_discovery_loss"] + scheduling["detach_discovery_loss"]
     )
     require(
-        discovery_split == evidence["discovery_ring_loss"],
+        exact_equal(discovery_split, evidence["discovery_ring_loss"]),
         f"scheduling discovery split {discovery_split} != discovery_ring_loss "
         f"{evidence['discovery_ring_loss']}",
     )
@@ -3579,7 +3691,7 @@ def exact_scheduling_gap_distribution(scheduling):
         )
     else:
         require(
-            gaps["max_ms"] == scheduling["max_inter_drain_gap_ms"],
+            exact_equal(gaps["max_ms"], scheduling["max_inter_drain_gap_ms"]),
             f"scheduling.inter_drain_gap.max_ms {gaps['max_ms']} != "
             f"max_inter_drain_gap_ms {scheduling['max_inter_drain_gap_ms']}",
         )
@@ -3671,12 +3783,12 @@ def loader_discovery_complete(loader):
 
     benign_hits = loader.get("benign_hits", 0)
     return (
-        loader["strategies"]["dlopen_return"] == 0
-        and loader["strategies"]["unavailable"] == 0
-        and (benign_hits == loader["hits"] or timing_gaps(loader["dlopen_timing"]) == 0)
-        and timing_gaps(loader["initial_set_timing"]) == 0
-        and loader["initial_set_capture"]["none"] == 0
-        and loader["state_read_failures"] == 0
+        exact_equal(loader["strategies"]["dlopen_return"], 0)
+        and exact_equal(loader["strategies"]["unavailable"], 0)
+        and (exact_equal(benign_hits, loader["hits"]) or exact_equal(timing_gaps(loader["dlopen_timing"]), 0))
+        and exact_equal(timing_gaps(loader["initial_set_timing"]), 0)
+        and exact_equal(loader["initial_set_capture"]["none"], 0)
+        and exact_equal(loader["state_read_failures"], 0)
     )
 
 
@@ -3688,7 +3800,7 @@ def selection_observation_complete(selection):
         and all(e["status"] in ("present", "legacy_absent", "required_absent") for e in selection["standard_exports"])
         and all(
             not (
-                t["rv"] == 0
+                exact_equal(t["rv"], 0)
                 and t["result"] is not None
                 and not t["inventory_matches"]
                 and t["authority"] == "none"
@@ -3715,7 +3827,7 @@ def expected_gap_classes(evidence):
     gates = {
         "observation": [
             ("discovery", not evidence["discovery"]),
-            ("slots", evidence["slots"] == 0),
+            ("slots", exact_equal(evidence["slots"], 0)),
             ("scan_unavailable", evidence["scan_unavailable"] is not None),
             ("modules_skipped", bool(evidence["modules_skipped"])),
             ("attach_failures", bool(evidence["attach_failures"])),
@@ -3813,7 +3925,7 @@ def expected_gap_classes(evidence):
     causes = {name: [cause for cause, hit in gate if hit] for name, gate in gates.items()}
     if causes["semantics"]:
         semantics = "degraded"
-    elif evidence["slots"] == 0 or evidence["semantic_unverified_slots"] >= evidence["slots"]:
+    elif exact_equal(evidence["slots"], 0) or evidence["semantic_unverified_slots"] >= evidence["slots"]:
         semantics = "not_applicable"
     else:
         semantics = "complete"
@@ -3850,10 +3962,10 @@ def exact_verdict_classes(evidence):
     require(isinstance(classes, dict), f"invalid gap_classes: {classes!r}")
     exact_keys(classes, GAP_CLASS_KEYS, "gap_classes")
     expected = expected_gap_classes(evidence)
-    require(classes == expected, f"gap_classes disagree with the counters: want {expected}, got {classes}")
+    require(exact_equal(classes, expected), f"gap_classes disagree with the counters: want {expected}, got {classes}")
     detail = expected_verdict_detail(expected)
     require(
-        evidence["verdict_detail"] == detail,
+        exact_equal(evidence["verdict_detail"], detail),
         f"verdict_detail disagrees with the counters: want {detail!r}, got {evidence['verdict_detail']!r}",
     )
     if detail in ("concrete_gap", "attribution_only"):
@@ -3972,7 +4084,7 @@ def exact_terminal_verdict(evidence):
     )
     if "child_still_running" in evidence:
         require(
-            (pid is None) == (evidence["child_still_running"] is not True),
+            exact_equal(pid is None, evidence["child_still_running"] is not True),
             "handoff_child_pid disagrees with child_still_running",
         )
     else:
@@ -4293,7 +4405,7 @@ def scan_table_layout_evidence(table):
         table.get("linkage") in ("exports", "live_return")
         and u64(entries, positive=True)
         and type(agreeing) is int
-        and agreeing == entries
+        and exact_equal(agreeing, entries)
     )
 
 
@@ -4345,7 +4457,7 @@ def exact_discovery_semantics(evidence):
         )
         comparable = bool(outcome_set.intersection(COMPARABLE_CORROBORATION))
         require(
-            module["corroborated"] == comparable,
+            exact_equal(module["corroborated"], comparable),
             f"corroborated disagrees with exact outcomes: {module}",
         )
         conflicts += outcomes.count("conflict")
@@ -4355,7 +4467,7 @@ def exact_discovery_semantics(evidence):
             require(source in module["sources"], f"table source absent from module: {module}")
         exact_prearm_keys(module)
     require(
-        evidence["discovery_conflicts"] == conflicts,
+        exact_equal(evidence["discovery_conflicts"], conflicts),
         f"discovery_conflicts: want {conflicts}, got {evidence['discovery_conflicts']}",
     )
     if any(
@@ -4375,7 +4487,7 @@ def exact_counters(evidence, allowances=None):
     for name in COUNTERS:
         wanted = allowances.get(name, 0)
         require(u64(evidence[name]), f"{name}: invalid counter {evidence[name]!r}")
-        require(evidence[name] == wanted, f"{name}: want {wanted}, got {evidence[name]}")
+        require(exact_equal(evidence[name], wanted), f"{name}: want {wanted}, got {evidence[name]}")
 
 
 def exact_manifest_object_fallbacks(evidence):
@@ -4457,7 +4569,7 @@ def exact_manifest_object_fallbacks(evidence):
         if fallback_outcomes:
             identity = (tuple(module["dev"]), module["ino"], module["sha256"])
             require(
-                fallback_outcomes == 1 and identity in seen_replacements,
+                exact_equal(fallback_outcomes, 1) and identity in seen_replacements,
                 f"object_fallback has no exact replacement evidence: {module}",
             )
 
@@ -4479,7 +4591,7 @@ def exact_manifest_object_fallbacks(evidence):
     )
     expected = standalone + ignored_manifests + len(fallbacks)
     require(
-        evidence["discovery_uncorroborated"] == expected,
+        exact_equal(evidence["discovery_uncorroborated"], expected),
         f"discovery_uncorroborated: want {expected}, got {evidence['discovery_uncorroborated']}",
     )
 
@@ -4527,7 +4639,7 @@ def exact_single_table_sources(evidence):
     ]
     for table in manifest_tables:
         require(
-            table.get("entries") == 68,
+            exact_equal(table.get("entries"), 68),
             f"manifest table is not a 68-entry table: {table!r}",
         )
     wanted = Counter({("legacy_function_list", "full", 68): len(manifest_tables)})
@@ -4541,7 +4653,7 @@ def exact_single_table_sources(evidence):
             f"scan table version is not an admitted SoftHSM table: {table!r}",
         )
         require(
-            table.get("entries") == 68,
+            exact_equal(table.get("entries"), 68),
             f"scan table is not a 68-entry table: {table!r}",
         )
         path = next(
@@ -4554,7 +4666,7 @@ def exact_single_table_sources(evidence):
         (surface["source"], surface["walk"], surface["functions"])
         for surface in evidence["surfaces"]
     )
-    require(actual == wanted, f"unexpected surface sources: {evidence['surfaces']!r}")
+    require(exact_equal(actual, wanted), f"unexpected surface sources: {evidence['surfaces']!r}")
 
 
 def exact_g1_surface_sources(evidence):
@@ -4577,7 +4689,7 @@ def exact_g1_surface_sources(evidence):
         (surface["source"], surface["walk"], surface["functions"])
         for surface in evidence["surfaces"]
     )
-    require(actual == wanted, f"unexpected G1 surface sources: {evidence['surfaces']!r}")
+    require(exact_equal(actual, wanted), f"unexpected G1 surface sources: {evidence['surfaces']!r}")
 
 
 def table_signature(evidence):
@@ -4618,13 +4730,13 @@ def version_canary_scan_shape(evidence, target_bits):
     require(not base_tables - actual, "version fixture lost a required table")
     extra = actual - base_tables
     for (source, version, count), multiplicity in extra.items():
-        allowed = (version == (3, 1) and 0 < count <= 92 if target_bits == 64
+        allowed = (exact_equal(version, (3, 1)) and 0 < count <= 92 if target_bits == 64
                    else (version, count) in {((3, 2), 68), ((4, 0), 68), ((4, 0), 92)})
-        require(source == "scan" and multiplicity == 1 and allowed,
+        require(source == "scan" and exact_equal(multiplicity, 1) and allowed,
                 "unrelated or duplicate version fixture table")
     if target_bits == 64:
         counts = sorted(count for (_, _, count) in extra)
-        require(len(counts) <= 1 or (len(counts) == 2 and counts[0] == 68 and counts[1] >= 70),
+        require(len(counts) <= 1 or (len(counts) == 2 and exact_equal(counts[0], 68) and counts[1] >= 70),
                 "unrelated terminal fixture prefixes")
 
     word = target_bits // 8
@@ -4632,7 +4744,7 @@ def version_canary_scan_shape(evidence, target_bits):
     raw = [table for table in tables if table["source"] == "scan"]
     for table in raw:
         offset, count = table.get("file_offset"), table["entries"]
-        require(u64(offset) and offset % word == 0, "invalid raw table offset")
+        require(u64(offset) and exact_equal(offset % word, 0), "invalid raw table offset")
         end = offset + word * (count + 1)
         require(u64(end), "raw table extent overflows")
         groups.setdefault(offset, []).append(table)
@@ -4642,7 +4754,7 @@ def version_canary_scan_shape(evidence, target_bits):
             tuple(table["version"]), table["entries"])
         require(table.get("linkage") == "heuristic"
                 and type(table.get("exports_agreeing")) is int
-                and table["exports_agreeing"] == wanted,
+                and exact_equal(table["exports_agreeing"], wanted),
                 "recovered fixture prefix lacks its independent export witness")
 
     for views in groups.values():
@@ -4652,8 +4764,8 @@ def version_canary_scan_shape(evidence, target_bits):
         version = [3, 1] if target_bits == 64 else [4, 0]
         # The three fixture exports occupy ordinals3,68,69: a69-word
         # observation cannot witness the third export at ordinal69.
-        require(len(ordered_views) == 2 and all(table["version"] == version for table in views)
-                and ordered_views[0]["entries"] == 68 and 70 <= ordered_views[1]["entries"] <= 92,
+        require(len(ordered_views) == 2 and all(exact_equal(table["version"], version) for table in views)
+                and exact_equal(ordered_views[0]["entries"], 68) and 70 <= ordered_views[1]["entries"] <= 92,
                 "duplicate or conflicting same-base fixture views")
         anchored(ordered_views[0])
         anchored(ordered_views[1])
@@ -4673,18 +4785,18 @@ def version_canary_scan_shape(evidence, target_bits):
         paired = len(groups[offset]) == 2
         walk = "known_prefix" if target_bits == 32 or paired or count < 92 else "full"
         if target_bits == 64:
-            require(offset == ordered[-1][0], "fixture prefix is not the terminal raw table")
-            if count < 92 and not (paired and count == 68):
+            require(exact_equal(offset, ordered[-1][0]), "fixture prefix is not the terminal raw table")
+            if count < 92 and not (paired and exact_equal(count, 68)):
                 page = os.sysconf("SC_PAGE_SIZE")
-                require(word * (count + 1) == page - offset % page,
+                require(exact_equal(word * (count + 1), page - offset % page),
                         "partial fixture prefix does not end at its page boundary")
         else:
             anchored(prefix)
-            if count == 92:
+            if exact_equal(count, 92):
                 require(paired, "recovered extension lacks its same-base common prefix")
         # A complete92 row may cross pages: no VMA-end witness is published.
-        require(sum(surface == {"source": module["path"] + f" table {version[0]}.{version[1]}",
-                                "acquisition": "ok", "walk": walk, "functions": count}
+        require(sum(exact_equal(surface, {"source": module["path"] + f" table {version[0]}.{version[1]}",
+                                "acquisition": "ok", "walk": walk, "functions": count})
                     for surface in evidence["surfaces"]) == 1,
                 "recovered fixture prefix lacks its exact source surface")
         added_surfaces[walk, count] += 1
@@ -4700,10 +4812,16 @@ def exact_shape(evidence, table_entries, slots, probes, surfaces, vendor, interf
         ("vendor_interfaces", vendor),
         ("interface_list", interface_list),
     ):
-        if isinstance(wanted, int):
-            require(u64(evidence[name]), f"{name}: invalid count {evidence[name]!r}")
-        require(evidence[name] == wanted, f"{name}: want {wanted!r}, got {evidence[name]!r}")
-    require(surface_signature(evidence) == surfaces, f"unexpected surfaces: {evidence['surfaces']}")
+        # Fused u64 + strict equality (no dead guard): any u64
+        # violation also fails the strict equality for int wants, so a
+        # split type check would be unkilleable; the conjunction keeps
+        # both refusals with identical verdicts.
+        require(
+            (not isinstance(wanted, int) or u64(evidence[name]))
+            and exact_equal(evidence[name], wanted),
+            f"{name}: want {wanted!r}, got {evidence[name]!r}",
+        )
+    require(exact_equal(surface_signature(evidence), surfaces), f"unexpected surfaces: {evidence['surfaces']}")
 
 
 def exact_matrix_observation(
@@ -4769,10 +4887,10 @@ def exact_canary_surface_records(evidence, manifest_records, scan_records):
         take(
             lambda surface, source=source, walk=walk,
             acquisition=acquisition, functions=functions: (
-                surface["source"] == source
-                and surface["walk"] == walk
-                and surface["acquisition"] == acquisition
-                and surface["functions"] == functions
+                exact_equal(surface["source"], source)
+                and exact_equal(surface["walk"], walk)
+                and exact_equal(surface["acquisition"], acquisition)
+                and exact_equal(surface["functions"], functions)
             ),
             f"manifest surface {source}",
         )
@@ -4781,9 +4899,9 @@ def exact_canary_surface_records(evidence, manifest_records, scan_records):
             lambda surface, major=major, minor=minor, walk=walk,
             functions=functions: (
                 surface["source"] == f"{module_path} table {major}.{minor}"
-                and surface["walk"] == walk
+                and exact_equal(surface["walk"], walk)
                 and surface["acquisition"] == "ok"
-                and surface["functions"] == functions
+                and exact_equal(surface["functions"], functions)
             ),
             f"scan table {major}.{minor}",
         )
@@ -4888,7 +5006,7 @@ def exact_scan_baseline_row(table, key):
         f"matrix scan table has unallowed linkage: {table!r}",
     )
     require(
-        table["exports_agreeing"] == agreeing,
+        exact_equal(table["exports_agreeing"], agreeing),
         f"matrix scan table has wrong export agreement: {table!r}",
     )
 
@@ -4902,8 +5020,9 @@ def exact_scan_extra_row(table):
     )
     version = tuple(table["version"])
     require(
-        table["exports_agreeing"]
-        == expected_scan_agreement(version, table["entries"]),
+        exact_equal(
+            table["exports_agreeing"], expected_scan_agreement(version, table["entries"])
+        ),
         f"matrix scan extra has wrong export agreement: {table!r}",
     )
 
@@ -4923,7 +5042,7 @@ def exact_matrix_table_rows(evidence, wanted, *, scan_baseline, word, extras):
     for table in tables:
         exact_table_row(table)
     require(
-        table_signature(evidence) == wanted,
+        exact_equal(table_signature(evidence), wanted),
         f"unexpected discovery tables: {evidence['discovery']}",
     )
     # No source-vocabulary assert: the signature keys include the source,
@@ -4941,13 +5060,13 @@ def exact_matrix_table_rows(evidence, wanted, *, scan_baseline, word, extras):
         f"matrix tables misordered across sources: {[table['source'] for table in tables]!r}",
     )
     require(
-        manifest == MATRIX_MANIFEST_TABLES,
+        exact_equal(manifest, MATRIX_MANIFEST_TABLES),
         f"matrix manifest tables differ: {manifest!r}",
     )
     scan_keys = [(tuple(table["version"]), table["entries"]) for table in scan]
     if extras is None:
         require(
-            scan_keys == scan_baseline,
+            exact_equal(scan_keys, scan_baseline),
             f"matrix scan tables differ: {scan_keys!r}",
         )
         for table, key in zip(scan, scan_baseline):
@@ -4958,7 +5077,7 @@ def exact_matrix_table_rows(evidence, wanted, *, scan_baseline, word, extras):
             f"matrix scan tables lack file offsets: {scan!r}",
         )
         require(
-            all(offset % word == 0 for offset in offsets),
+            all(exact_equal(offset % word, 0) for offset in offsets),
             f"matrix scan tables misaligned: {offsets!r}",
         )
         require(
@@ -5228,11 +5347,11 @@ def exact_loader_discovery(evidence):
     initial_set = sum(aggregate["initial_set_timing"].values())
     captures = sum(aggregate["initial_set_capture"].values())
     require(
-        strategies == dlopen + initial_set,
+        exact_equal(strategies, dlopen + initial_set),
         f"loader_discovery counts {strategies} strategies for {dlopen + initial_set} timed contexts",
     )
     require(
-        captures == initial_set,
+        exact_equal(captures, initial_set),
         f"loader_discovery states {captures} initial-set captures for {initial_set} contexts",
     )
     # An owned run owns exactly one child, so it arms at most one pre-exec
@@ -5266,7 +5385,7 @@ def exact_live_discovery_evidence(evidence, *, run=False):
         evidence[name] for name in PAUSE_COUNTERS
     )
     require(
-        confirmed + partial + unavailable == attempts,
+        exact_equal(confirmed + partial + unavailable, attempts),
         f"pause counters do not add up: {attempts} != {confirmed} + {partial} + {unavailable}",
     )
     retirements = evidence["pause_engine_incomplete_retirements"]
@@ -5278,12 +5397,12 @@ def exact_live_discovery_evidence(evidence, *, run=False):
     # The published value is exactly the lattice, never an independent label.
     wanted = (
         "none"
-        if attempts == 0
+        if exact_equal(attempts, 0)
         else "partial"
         if (partial or unavailable)
         else "sigstop"
     )
-    require(evidence["pause"] == wanted, f"pause: want {wanted}, got {evidence['pause']}")
+    require(exact_equal(evidence["pause"], wanted), f"pause: want {wanted}, got {evidence['pause']}")
     for counter in DISCOVERY_LOSS_COUNTERS:
         require(u64(evidence[counter]), f"{counter}: {evidence[counter]!r}")
     if run:
@@ -5373,9 +5492,9 @@ def exact_active_to_empty(document):
     # reaches this function still gets the bound.
     exact_active_slots_bound(evidence)
     for counter in DISCOVERY_LOSS_COUNTERS:
-        require(evidence[counter] == 0, f"an ordinary exit is not a {counter}")
+        require(exact_equal(evidence[counter], 0), f"an ordinary exit is not a {counter}")
     require(
-        evidence["state_reconciliations"] == 0,
+        exact_equal(evidence["state_reconciliations"], 0),
         "an ordinary exit is not a state reconciliation",
     )
     exact_module_ownership(document)
@@ -5396,20 +5515,20 @@ def exact_common(
     # caller (which reaches exact_common but never exact_evidence_keys) gets it.
     exact_active_slots_bound(evidence)
     require(evidence["attach_failures"] == [], evidence["attach_failures"])
-    require(evidence["aliased"] == aliases, f"unexpected aliases: {evidence['aliased']}")
+    require(exact_equal(evidence["aliased"], aliases), f"unexpected aliases: {evidence['aliased']}")
     require(
-        entry_skips(evidence) == skipped,
+        exact_equal(entry_skips(evidence), skipped),
         f"unexpected entry skips: {entry_skips(evidence)}",
     )
     require(
-        len(discovery_skips(evidence)) == discovery_skipped,
+        exact_equal(len(discovery_skips(evidence)), discovery_skipped),
         f"discovery skips: want {discovery_skipped}, got {discovery_skips(evidence)}",
     )
     require(
         u64(evidence["in_flight_at_end"]),
         f"invalid in_flight_at_end: {evidence['in_flight_at_end']!r}",
     )
-    require(evidence["in_flight_at_end"] == in_flight, evidence["in_flight_at_end"])
+    require(exact_equal(evidence["in_flight_at_end"], in_flight), evidence["in_flight_at_end"])
     require(evidence["templates_truncated"] is False, "templates were truncated")
     require(evidence["provider_changed"] is False, "a pinned provider object changed during capture")
     # Discovery is the claim the whole document rests on: a lane that attached
@@ -5474,7 +5593,7 @@ def terminal_capture_is_clean(evidence, *, uncorroborated=0):
         if name in INFORMATIONAL_COUNTERS:
             continue
         wanted = uncorroborated if name == "discovery_uncorroborated" else 0
-        require(evidence[name] == wanted, f"{name}: want {wanted}, got {evidence[name]}")
+        require(exact_equal(evidence[name], wanted), f"{name}: want {wanted}, got {evidence[name]}")
 
 
 # The pinned 104-name catalog: every walkable table layout is a prefix of it.
@@ -5569,10 +5688,10 @@ def exact_capture_modules(document):
         rows = document["evidence"]["discovery"]
         exact_module_row_identity(module, rows[index] if index < len(rows) else None)
     require(
-        modules == [
+        exact_equal(modules, [
             {key: module[key] for key in ("path", "dev", "ino", "sha256", "build_id")}
             for module in document["evidence"]["discovery"]
-        ],
+        ]),
         "capture.modules[] and evidence.discovery[] disagree about what was observed",
     )
     # Every count is attributed to a module the document names, or to nobody at
@@ -5589,7 +5708,7 @@ def exact_capture_modules(document):
         names = item["names"]
         require(isinstance(names, list) and names, f"function without names: {item}")
         require(
-            isinstance(item["aliased"], bool) and item["aliased"] == (len(names) > 1),
+            isinstance(item["aliased"], bool) and exact_equal(item["aliased"], len(names) > 1),
             f"function alias flag disagrees with names: {item}",
         )
         exact_unnamed_reasons(item)
@@ -5643,7 +5762,7 @@ def exact_admitted_growth_skips(evidence, growth_path=None):
         require(
             growth_path is not None
             and isinstance(skip, dict)
-            and skip.get("name") == growth_path
+            and exact_equal(skip.get("name"), growth_path)
             and isinstance(skip.get("reason"), str)
             and skip["reason"].startswith(ADMITTED_GROWTH_PREFIX),
             f"modules_skipped allows only an admitted-growth record for {growth_path!r}: {skip!r}",
@@ -5686,7 +5805,7 @@ def exact_prefix_skips(evidence, prefix_path=None):
     skip = skips[0]
     require(
         isinstance(skip, dict)
-        and skip.get("name") == prefix_path
+        and exact_equal(skip.get("name"), prefix_path)
         and isinstance(skip.get("reason"), str),
         f"modules_skipped allows only the prefix record for {prefix_path!r}: {skip!r}",
     )
@@ -5728,7 +5847,7 @@ def validate_proxy_capacity_fallback(document, module_path=None):
     exact_counters(evidence)
     require(evidence["attach_failures"] == [], evidence["attach_failures"])
     require(evidence["aliased"] == [], evidence["aliased"])
-    require(evidence["in_flight_at_end"] == 0, evidence["in_flight_at_end"])
+    require(exact_equal(evidence["in_flight_at_end"], 0), evidence["in_flight_at_end"])
     require(evidence["templates_truncated"] is False, "templates were truncated")
     require(evidence["provider_changed"] is False, "a pinned provider object changed")
     require(evidence["authority"] == "hash-pinned", evidence["authority"])
@@ -5745,7 +5864,7 @@ def validate_proxy_capacity_fallback(document, module_path=None):
     # is manifest-free, so no slot's semantics are attested (every slot
     # stays unverified), and attribution is always withheld.
     require(
-        evidence["semantic_unverified_slots"] == evidence["slots"],
+        exact_equal(evidence["semantic_unverified_slots"], evidence["slots"]),
         f"manifest-free proxy lane attested slot semantics: "
         f"{evidence['semantic_unverified_slots']} of {evidence['slots']} unverified",
     )
@@ -5769,7 +5888,7 @@ def validate_proxy_capacity_fallback(document, module_path=None):
     require("p11-kit" in proxy["path"].lower(), proxy["path"])
     require("p11-kit" not in soft["path"].lower(), soft["path"])
     require(
-        module_path is None or soft["path"] == module_path,
+        module_path is None or exact_equal(soft["path"], module_path),
         f"attached SoftHSM2 module is not the lane's own module: {soft['path']!r}",
     )
     soft_id = {key: soft[key] for key in ("dev", "ino", "sha256")}
@@ -5783,22 +5902,22 @@ def validate_proxy_capacity_fallback(document, module_path=None):
     discovery = evidence["discovery"]
     require(len(discovery) == 2, [module["path"] for module in discovery])
     by_path = {module["path"]: module for module in discovery}
-    require(set(by_path) == {soft["path"], proxy["path"]}, by_path)
+    require(exact_equal(set(by_path), {soft["path"], proxy["path"]}), by_path)
     for record in discovery:
         require(record["sources"] == ["scan"], record)
         require(record["corroborated"] is False, record)
         require(record["corroboration"] == ["single_source"], record)
-        require(record["interfaces"] == 0, record)
+        require(exact_equal(record["interfaces"], 0), record)
         require(record["skipped"] == [], record)
         objects = record["objects"]
         require(len(objects) == 1, objects)
         target = objects[0]
-        identity = soft_id if record["path"] == soft["path"] else proxy_id
+        identity = soft_id if exact_equal(record["path"], soft["path"]) else proxy_id
         require(
-            {key: target[key] for key in identity} == identity,
+            exact_equal({key: target[key] for key in identity}, identity),
             f"attached target is not the module object: {target}",
         )
-        require(target["path"] == record["path"], target)
+        require(exact_equal(target["path"], record["path"]), target)
     # Task 1.3 provenance: every decoded table carries its version-word file
     # offset and linkage kind. Zero interfaces, but SoftHSM2's own `.dynsym`
     # defines every standard name exactly where its table points (GT-2), so
@@ -5810,17 +5929,19 @@ def validate_proxy_capacity_fallback(document, module_path=None):
     require(len(soft_tables) == 1, soft_tables)
     soft_version = soft_tables[0]["version"]
     require(
-        {key: soft_tables[0][key] for key in ("entries", "source")}
-        == {"entries": 68, "source": "scan"}
+        exact_equal(
+            {key: soft_tables[0][key] for key in ("entries", "source")},
+            {"entries": 68, "source": "scan"},
+        )
         and isinstance(soft_version, list)
         and tuple(soft_version) in ADMITTED_SOFTHSM_VERSIONS,
         soft_tables,
     )
     require(soft_tables[0]["linkage"] == "exports", soft_tables)
-    require(soft_tables[0]["exports_agreeing"] == 68, soft_tables)
+    require(exact_equal(soft_tables[0]["exports_agreeing"], 68), soft_tables)
     require(u64(soft_tables[0]["file_offset"]), soft_tables)
     proxy_tables = by_path[proxy["path"]]["tables"]
-    require(len(proxy_tables) == proxy_total, len(proxy_tables))
+    require(exact_equal(len(proxy_tables), proxy_total), len(proxy_tables))
     offsets = set()
     shape = None
     for index, table in enumerate(proxy_tables):
@@ -5835,7 +5956,7 @@ def validate_proxy_capacity_fallback(document, module_path=None):
         require(key in ADMITTED_PROXY_TABLE_SHAPES, table)
         if shape is None:
             shape = key
-        require(key == shape, f"proxy tables mix provider builds: {shape} vs {key}")
+        require(exact_equal(key, shape), f"proxy tables mix provider builds: {shape} vs {key}")
         # The leading N tables short-accept their known prefix (the
         # attached prefix); the spilled rest decode their full layout.
         want_entries = (
@@ -5844,19 +5965,19 @@ def validate_proxy_capacity_fallback(document, module_path=None):
             else ADMITTED_PROXY_TABLE_SHAPES[key]["entries"]
         )
         require(
-            table["entries"] == want_entries and table["source"] == "scan",
+            exact_equal(table["entries"], want_entries) and table["source"] == "scan",
             table,
         )
         require(table["linkage"] == "heuristic", table)
         require(u64(table["exports_agreeing"]), table)
         require(u64(table["file_offset"]), table)
         offsets.add(table["file_offset"])
-    require(len(offsets) == proxy_total, "proxy tables share a file offset")
+    require(exact_equal(len(offsets), proxy_total), "proxy tables share a file offset")
     table_entries = ADMITTED_PROXY_TABLE_SHAPES[shape]["entries"]
     prefix_slots = prefix_tables * (table_entries - 2) + 2
     # Prefix spill: M decoded, N admitted, M-N recorded as candidates.
     require(
-        evidence["discovery_uncorroborated_candidates"] == proxy_total - prefix_tables,
+        exact_equal(evidence["discovery_uncorroborated_candidates"], proxy_total - prefix_tables),
         evidence["discovery_uncorroborated_candidates"],
     )
 
@@ -5902,12 +6023,14 @@ def validate_proxy_capacity_fallback(document, module_path=None):
         f"unexpected SoftHSM2 surfaces: {dict(soft_surfaces)}",
     )
     require(
-        proxy_surfaces
-        == Counter(
-            {
-                ("full", table_entries): proxy_total - prefix_tables,
-                ("known_prefix", SHORT_PREFIX_SLOTS): prefix_tables,
-            }
+        exact_equal(
+            proxy_surfaces,
+            Counter(
+                {
+                    ("full", table_entries): proxy_total - prefix_tables,
+                    ("known_prefix", SHORT_PREFIX_SLOTS): prefix_tables,
+                }
+            ),
         ),
         f"unexpected proxy surfaces: {dict(proxy_surfaces)}",
     )
@@ -5928,7 +6051,7 @@ def validate_proxy_capacity_fallback(document, module_path=None):
         ("vendor_interfaces", 0),
         ("interface_list", "absent"),
     ):
-        require(evidence[name] == wanted, f"{name}: want {wanted!r}, got {evidence[name]!r}")
+        require(exact_equal(evidence[name], wanted), f"{name}: want {wanted!r}, got {evidence[name]!r}")
     # The Detailed ceiling the planner admitted against: the validated
     # host-sized `slot_sizing.effective_slots` when present, else the
     # compiled ceiling. The reserve is a quarter of that ceiling, never
@@ -5951,7 +6074,7 @@ def validate_proxy_capacity_fallback(document, module_path=None):
     )
 
     functions = document["functions"]
-    require(len(functions) == evidence["slots"], len(functions))
+    require(exact_equal(len(functions), evidence["slots"]), len(functions))
     attributed = Counter()
     called_soft = 0
     called_proxy = 0
@@ -5982,7 +6105,7 @@ def validate_proxy_capacity_fallback(document, module_path=None):
         else:
             called_proxy += item["calls"]
     require(
-        dict(attributed) == {"soft": 68, "proxy": prefix_slots},
+        exact_equal(dict(attributed), {"soft": 68, "proxy": prefix_slots}),
         f"per-module function split: {dict(attributed)}",
     )
     require(len(soft_names) == 68, f"SoftHSM2 names are not 68 distinct: {sorted(soft_names)}")
@@ -6069,16 +6192,18 @@ def validate_clean_metrics(
     )
     exact_counters(evidence, allowances)
     sources = [module["sources"] for module in evidence["discovery"]]
-    require(sources == [wanted_sources], f"unexpected discovery sources: {sources}")
+    require(exact_equal(sources, [wanted_sources]), f"unexpected discovery sources: {sources}")
     corroborated = [module["corroborated"] for module in evidence["discovery"]]
     require(
-        corroborated == [discovery == "corroborated"],
+        exact_equal(corroborated, [discovery == "corroborated"]),
         f"unexpected corroboration: {evidence['discovery']}",
     )
     if discovery == "manifest-only":
         require(
-            [object_["sources"] for object_ in evidence["discovery"][0]["objects"]]
-            == [wanted_sources],
+            exact_equal(
+                [object_["sources"] for object_ in evidence["discovery"][0]["objects"]],
+                [wanted_sources],
+            ),
             f"unexpected manifest-only object sources: {evidence['discovery']}",
         )
     exact_capture_modules(document)
@@ -6089,7 +6214,7 @@ def validate_clean_metrics(
                 require(table["exports_agreeing"] is None, f"manifest table compared: {table}")
                 continue
             require(
-                table["exports_agreeing"] == table["entries"] == 68
+                exact_equal(table["exports_agreeing"], table["entries"]) and exact_equal(table["entries"], 68)
                 and table["linkage"] != "heuristic",
                 f"SoftHSM2 scan table is not export-corroborated: {table}",
             )
@@ -6112,7 +6237,7 @@ def validate_clean_metrics(
         require(item["aliased"] is False, f"clean metrics cannot contain aliases: {item}")
         if calls:
             actual.update({name: calls for name in names})
-    require(dict(actual) == wanted, f"positive function counts: want {wanted}, got {dict(actual)}")
+    require(exact_equal(dict(actual), wanted), f"positive function counts: want {wanted}, got {dict(actual)}")
 
 
 def validate_lane02_owned_run_metrics(document, expected, pause):
@@ -6130,10 +6255,12 @@ def validate_lane02_owned_run_metrics(document, expected, pause):
     require(evidence["skipped"] == [], f"unexpected Lane02 skips: {evidence['skipped']}")
     require(evidence["child_still_running"] is False, evidence["child_still_running"])
     loader = evidence["loader_discovery"]
-    require(loader["state_read_failures"] == 0, loader["state_read_failures"])
+    require(exact_equal(loader["state_read_failures"], 0), loader["state_read_failures"])
     require(
-        loader["strategies"]
-        == {"debug_state_every_hit": 2, "dlopen_return": 0, "unavailable": 0},
+        exact_equal(
+            loader["strategies"],
+            {"debug_state_every_hit": 2, "dlopen_return": 0, "unavailable": 0},
+        ),
         f"unexpected Lane02 loader strategies: {loader['strategies']}",
     )
     unproven = {key: 0 for key in LOADER_TIMING_KEYS} | {"unproven": 1}
@@ -6146,18 +6273,18 @@ def validate_lane02_owned_run_metrics(document, expected, pause):
         if loader["initial_set_timing"] == protected
         else {"eligible": 0, "none": 1, "pause_protected": 0}
     )
-    require(loader["initial_set_capture"] == capture, loader["initial_set_capture"])
+    require(exact_equal(loader["initial_set_capture"], capture), loader["initial_set_capture"])
     attempts, confirmed, partial, unavailable = (evidence[name] for name in PAUSE_COUNTERS)
     if pause == "never":
         require(
-            (evidence["pause"], attempts, confirmed, partial, unavailable) == ("none", 0, 0, 0, 0),
+            exact_equal((evidence["pause"], attempts, confirmed, partial, unavailable), ("none", 0, 0, 0, 0)),
             f"Lane02 never pause tuple: {(evidence['pause'], attempts, confirmed, partial, unavailable)}",
         )
     else:
         require(evidence["pause"] == "sigstop", evidence["pause"])
-        require(attempts == confirmed and confirmed >= 1, (attempts, confirmed))
-        require(partial == 0, partial)
-        require(unavailable == 0, unavailable)
+        require(exact_equal(attempts, confirmed) and confirmed >= 1, (attempts, confirmed))
+        require(exact_equal(partial, 0), partial)
+        require(exact_equal(unavailable, 0), unavailable)
 
 
 def validate_shared_layer_metrics(document, expected, multiplier=1, uncertainties=1):
@@ -6311,7 +6438,7 @@ def validate_canary(lane, document, target_bits=64):
         if scanned
         else [["uncorroborated"]]
     )
-    require(outcomes == wanted_outcomes, f"unexpected corroboration: {outcomes}")
+    require(exact_equal(outcomes, wanted_outcomes), f"unexpected corroboration: {outcomes}")
 
     privacy = {
         "safe": "allowlisted",
@@ -6320,20 +6447,20 @@ def validate_canary(lane, document, target_bits=64):
         "object": "allowlisted",
     }[policy]
     if trace:
-        require(evidence["privacy_mode"] == privacy, evidence["privacy_mode"])
+        require(exact_equal(evidence["privacy_mode"], privacy), evidence["privacy_mode"])
         require(evidence["capture_aborted"] is None, evidence["capture_aborted"])
         require(evidence["final_drain"] is evidence["drain_proven"], evidence["final_drain"])
         require(evidence["counters_available"] is True, evidence["counters_available"])
     else:
         # No schema assert: metrics documents passed one above and profile
         # documents passed selection, both before this branch.
-        require(document["capture"]["mode"] == kind, document["capture"])
-        require(document["capture"]["privacy_mode"] == privacy, document["capture"])
+        require(exact_equal(document["capture"]["mode"], kind), document["capture"])
+        require(exact_equal(document["capture"]["privacy_mode"], privacy), document["capture"])
         exact_capture_modules(document)
     if policy == "aggregate":
         calls = sum(item["calls"] for item in document["functions"])
         wanted_calls = 30 if owned_metrics else 28
-        require(calls == wanted_calls,
+        require(exact_equal(calls, wanted_calls),
                 f"aggregate calls: want {wanted_calls}, got {calls}")
         if owned_metrics:
             require(evidence["child_still_running"] is True,
@@ -6348,19 +6475,23 @@ def validate_canary(lane, document, target_bits=64):
             # capture is `none`.
             loader = evidence["loader_discovery"]
             unproven = {key: 0 for key in LOADER_TIMING_KEYS} | {"unproven": 1}
-            require(loader["initial_set_timing"] == unproven,
+            require(exact_equal(loader["initial_set_timing"], unproven),
                     f"owned initial-set timing: {loader['initial_set_timing']}")
             require(
-                loader["initial_set_capture"]
-                == {"eligible": 0, "none": 1, "pause_protected": 0},
+                exact_equal(
+                    loader["initial_set_capture"],
+                    {"eligible": 0, "none": 1, "pause_protected": 0},
+                ),
                 f"owned initial-set capture: {loader['initial_set_capture']}",
             )
             require(
-                (evidence["pause"], evidence["pause_attempts"],
-                 evidence["pause_confirmed"], evidence["pause_partial"],
-                 evidence["pause_unavailable"],
-                 evidence["pause_engine_incomplete_retirements"])
-                == ("none", 0, 0, 0, 0, 0),
+                exact_equal(
+                    (evidence["pause"], evidence["pause_attempts"],
+                     evidence["pause_confirmed"], evidence["pause_partial"],
+                     evidence["pause_unavailable"],
+                     evidence["pause_engine_incomplete_retirements"]),
+                    ("none", 0, 0, 0, 0, 0),
+                ),
                 "owned metrics requires exact never-pause evidence",
             )
     elif policy == "object":
@@ -6410,26 +6541,32 @@ def validate_object_canary_functions(document):
         require(target not in seen_targets, "duplicate object function target")
         seen_targets.add(target)
         calls = row["calls"]
-        require(u64(calls), "object function call count is not u64")
-        require(calls == wanted.get(name, 0), "object function call count differs from workload ledger")
+        # Fused u64 + strict ledger equality (no dead guard): any
+        # u64 violation also fails the strict equality, so a split
+        # type check would be unkilleable; the conjunction keeps both
+        # refusals with identical verdicts.
+        require(
+            u64(calls)
+            and exact_equal(calls, wanted.get(name, 0)),
+            "object function call count differs from workload ledger",
+        )
         if calls:
             actual[name] = calls
-            require(row["ordinals"] and {entry["ordinal"] for entry in row["ordinals"]}
-                    == {OBJECT_CANARY_ORDINALS[name]}, "object function ordinal differs from named call")
+            require(row["ordinals"] and exact_equal({entry["ordinal"] for entry in row["ordinals"]}, {OBJECT_CANARY_ORDINALS[name]}), "object function ordinal differs from named call")
         errors = 5 if name == "C_GetAttributeValue" else 0
-        require(u64(row["errors"]) and row["errors"] == errors, "object function error count differs")
+        require(u64(row["errors"]) and exact_equal(row["errors"], errors), "object function error count differs")
         for field in ("pending_returns", "in_flight"):
-            require(u64(row[field]) and row[field] == 0, f"object function {field} must be zero")
+            require(u64(row[field]) and exact_equal(row[field], 0), f"object function {field} must be zero")
         expected_rvs = ({f"0x{rv:016x}": 1 for rv in (0, 17, 18, 336, 5, 1)}
                         if name == "C_GetAttributeValue" else {"0x0000000000000000": 1} if calls else {})
         rvs = row["rv_counts"]
         require(isinstance(rvs, dict) and all(u64(count, positive=True) for count in rvs.values())
-                and rvs == expected_rvs, "object function full-width RV counts differ from actual ledger")
+                and exact_equal(rvs, expected_rvs), "object function full-width RV counts differ from actual ledger")
         expected_names = ({f"0x{rv:016x}": OBJECT_CANARY_RV_NAMES[rv] for rv in (0, 17, 18, 336, 5, 1)}
                         if name == "C_GetAttributeValue" else {"0x0000000000000000": "CKR_OK"} if calls else {})
         rv_names = row["rv_names"]
         require(isinstance(rv_names, dict) and all(isinstance(label, str) for label in rv_names.values())
-                and rv_names == expected_names, "object function CKR names differ from the registered table")
+                and exact_equal(rv_names, expected_names), "object function CKR names differ from the registered table")
         latency = row["latency_ns"]
         exact_keys(latency, {"approximate", "p50", "p95", "p99", "total", "max"}, "object function latency")
         require(latency["approximate"] is True and u64(latency["total"]) and u64(latency["max"])
@@ -6437,7 +6574,7 @@ def validate_object_canary_functions(document):
         for field in ("p50", "p95", "p99"):
             require(u64(latency[field]) if calls else latency[field] is None,
                     "object function latency lacks its exact call population")
-    require(actual == wanted and sum(actual.values()) == 30, "object canary lacks the complete 30-call ledger")
+    require(exact_equal(actual, wanted) and exact_equal(sum(actual.values()), 30), "object canary lacks the complete 30-call ledger")
 
 
 # Every induced-gap lane holds its workload behind a go-file, so nothing has
@@ -6478,7 +6615,7 @@ def validate_induced(lane, document):
     require(sources == [["scan", "manifest"]], f"unexpected discovery sources: {sources}")
     outcomes = [module["corroboration"] for module in evidence["discovery"]]
     wanted_outcomes = [["conflict"]] if lane in {"G4", "G5"} else [["agreed"]]
-    require(outcomes == wanted_outcomes, f"unexpected corroboration: {outcomes}")
+    require(exact_equal(outcomes, wanted_outcomes), f"unexpected corroboration: {outcomes}")
 
     if lane == "G1":
         aliases = [["C_CancelFunction", "C_WaitForSlotEvent"]]
@@ -6508,7 +6645,7 @@ def validate_induced(lane, document):
         for item in document["functions"]:
             if item["calls"]:
                 actual.update({name: item["calls"] for name in item["names"]})
-        require(dict(actual) == G3_COUNTS, f"G3 function counts: {dict(actual)}")
+        require(exact_equal(dict(actual), G3_COUNTS), f"G3 function counts: {dict(actual)}")
         exact_counters(
             evidence,
             dict(
@@ -6555,7 +6692,7 @@ def validate_induced(lane, document):
                 "async_orphans": 1,
             },
         )
-        require(sum(item["calls"] for item in document["functions"]) == 11, document["functions"])
+        require(exact_equal(sum(item["calls"] for item in document["functions"]), 11), document["functions"])
 
 
 def expected_counts(path):
@@ -7073,9 +7210,12 @@ def exit_rescan_self_test(base):
             {"name": "discovery subject", "reason": EXIT_RESCAN_REASON}
         ),
         lambda d: [d["evidence"].pop(key) for key in sorted(EXIT_RESCAN_KEYS)],
-        # Bool/uint confusion holes (True == 1 passes the sibling ==/<=
-        # guards; only the uint type check refuses) plus a coherent
-        # over-limit list (only the bound refuses).
+        # Bool/uint confusion shapes plus a coherent over-limit list
+        # (only the bound refuses). The processes/calls shapes are
+        # refused by the strict sum siblings when the type check is
+        # removed (vacuous rows); the dropped/entry-calls shapes still
+        # kill only via their type checks (bool arithmetic erases the
+        # type inside the sums: 16 + True == 17).
         lambda d: d["evidence"].update(
             exit_rescan_processes=True,
             exit_rescan_list=[d["evidence"]["exit_rescan_list"][0]],
@@ -11158,9 +11298,15 @@ def self_test():
         lambda d: d["capture"]["modules"][0].update(ino=0),
         lambda d: d["capture"]["modules"][0].update(path="/opt/other.so"),
         lambda d: d["evidence"]["discovery"].append(copy.deepcopy(MODULE_FIXTURE)),
-        # Bool/uint confusion hole (True == 1 passes the agreement
-        # check; only the identity call refuses).
+        # Bool/uint confusion shape: the capture-side identity call
+        # refuses, and so does the type-strict agreement below it.
         lambda d: d["capture"]["modules"][0].update(dev=[8, True]),
+        # Discovery-side confusion shapes: the discovery-side identity
+        # call refuses, and so does the type-strict agreement (the
+        # 4395 mutant refuses here too, so that row is vacuous).
+        lambda d: d["evidence"]["discovery"][0].update(dev=[8, True]),
+        lambda d: d["evidence"]["discovery"][0].update(dev=[8, 1.0]),
+        lambda d: d["evidence"]["discovery"][0].update(ino=4242.0),
     ):
         bad = copy.deepcopy(clean)
         mutate(bad)

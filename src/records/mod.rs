@@ -19,6 +19,12 @@
 //! old items directly. No PKCS#11 name appears here: function-name
 //! recognition stays in `kinds` (taken as a verdict input), and the
 //! manifest selection types appear only in one coverage fixture.
+//!
+//! The caller-inventory pin compares per-item counts: a regen that
+//! loses one call site and gains another nets zero and stays
+//! silent, so a quiet zero-diff deserves the same suspicion as a
+//! loud one — diff the site lists behind the counts (see
+//! `CALLERS.md`).
 
 pub(crate) mod catalogue;
 pub(crate) mod coverage;
@@ -490,29 +496,62 @@ fn uses_old() {
 
     const FIXTURE_CARGO_SH: &str = "#!/bin/sh\nexec cargo \"$@\"\n";
 
-    /// Reverse-dependency coverage (default suite): a use in a
-    /// workspace member that dev-depends on the root is counted.
-    /// Runs the real inventory (`--only default`) over a tiny
-    /// two-crate fixture workspace and pins the exact row and
-    /// count. Narrowing the check plan to the root package
-    /// drops the row and fails this test.
-    #[test]
-    fn inventory_counts_reverse_dependent_uses() {
+    const FIXTURE_DEPENDENTS_TOML: &str = "dependents = [\"fxconsumer\"]\n";
+
+    const FIXTURE_BRIDGE_ROOT_TOML: &str = r##"[package]
+name = "fxroot"
+version = "0.0.0"
+edition = "2021"
+
+[lib]
+name = "fxroot"
+path = "src/lib.rs"
+
+[workspace]
+members = ["bridge", "user"]
+"##;
+
+    const FIXTURE_BRIDGE_DEPENDENTS_TOML: &str = "dependents = [\"fxbridge\", \"fxuser\"]\n";
+
+    const FIXTURE_BRIDGE_TOML: &str = r##"[package]
+name = "fxbridge"
+version = "0.0.0"
+edition = "2021"
+
+[dependencies]
+fxroot = { path = ".." }
+"##;
+
+    const FIXTURE_BRIDGE_LIB_RS: &str =
+        "pub use fxroot::OLD_ITEM;\npub extern crate fxroot as fxa;\n";
+
+    const FIXTURE_BRIDGE_USER_TOML: &str = r##"[package]
+name = "fxuser"
+version = "0.0.0"
+edition = "2021"
+
+[dependencies]
+fxbridge = { path = "../bridge" }
+"##;
+
+    const FIXTURE_BRIDGE_USER_LIB_RS: &str = r##"pub fn use_both() -> u32 {
+    let direct = fxbridge::OLD_ITEM;
+    let aliased = fxbridge::fxa::OLD_ITEM;
+    direct + aliased
+}
+"##;
+
+    /// Build a fixture workspace: files, lockfile, git index.
+    /// Returns the scratch dir (for cleanup) and the root.
+    fn setup_inventory_fixture(
+        tag: &str,
+        files: &[(&str, &str)],
+    ) -> (std::path::PathBuf, std::path::PathBuf) {
         use std::os::unix::fs::PermissionsExt;
-        let dir =
-            std::env::temp_dir().join(format!("records-probe-fixture-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("records-probe-{tag}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let root = dir.join("fx");
-        for (name, content) in [
-            ("Cargo.toml", FIXTURE_ROOT_TOML),
-            ("src/lib.rs", FIXTURE_LIB_RS),
-            ("MIRRORS.toml", FIXTURE_MIRRORS_TOML),
-            ("CALLERS.md", FIXTURE_CALLERS_MD),
-            ("consumer/Cargo.toml", FIXTURE_CONSUMER_TOML),
-            ("consumer/src/lib.rs", FIXTURE_CONSUMER_LIB_RS),
-            ("consumer/tests/t.rs", FIXTURE_CONSUMER_TEST_RS),
-            ("scripts/cargo.sh", FIXTURE_CARGO_SH),
-        ] {
+        for (name, content) in files {
             let path = root.join(name);
             std::fs::create_dir_all(path.parent().expect("parent")).expect("fixture dir");
             std::fs::write(&path, content).expect("write fixture");
@@ -537,8 +576,17 @@ fn uses_old() {
                 .expect("git fixture");
             assert!(status.success(), "git {args:?} failed");
         }
-        let work = dir.join("work");
-        let sites = dir.join("sites.tsv");
+        (dir, root)
+    }
+
+    /// Run the real inventory (`--only default`) over a
+    /// fixture workspace; returns (counts, sites).
+    fn run_fixture_inventory(
+        what: &str,
+        root: &std::path::Path,
+        work: &std::path::Path,
+        sites: &std::path::Path,
+    ) -> (String, String) {
         let output = Command::new("python3")
             .arg("-I")
             .arg(format!(
@@ -546,29 +594,58 @@ fn uses_old() {
                 env!("CARGO_MANIFEST_DIR")
             ))
             .arg("--root")
-            .arg(&root)
+            .arg(root)
             .arg("--mirrors")
             .arg("MIRRORS.toml")
             .arg("--callers")
             .arg("CALLERS.md")
+            .arg("--dependents")
+            .arg("DEPENDENTS.toml")
             .arg("--work")
-            .arg(&work)
+            .arg(work)
             .arg("inventory")
             .arg("--only")
             .arg("default")
             .arg("--sites-out")
-            .arg(&sites)
+            .arg(sites)
             .current_dir(env!("CARGO_MANIFEST_DIR"))
             .output()
             .expect("run fixture inventory");
         assert!(
             output.status.success(),
-            "fixture inventory failed: {}",
+            "{what} inventory failed: {}",
             String::from_utf8_lossy(&output.stderr)
         );
         let got = String::from_utf8(output.stdout).expect("counts are UTF-8");
+        let sites_text = std::fs::read_to_string(sites).expect("read sites");
+        (got, sites_text)
+    }
+
+    /// Reverse-dependency coverage (default suite): a use in a
+    /// workspace member that dev-depends on the root is counted.
+    /// Runs the real inventory (`--only default`) over a tiny
+    /// two-crate fixture workspace and pins the exact row and
+    /// count. Narrowing the check plan to the root package
+    /// drops the row and fails this test.
+    #[test]
+    fn inventory_counts_reverse_dependent_uses() {
+        let (dir, root) = setup_inventory_fixture(
+            "fixture",
+            &[
+                ("Cargo.toml", FIXTURE_ROOT_TOML),
+                ("src/lib.rs", FIXTURE_LIB_RS),
+                ("MIRRORS.toml", FIXTURE_MIRRORS_TOML),
+                ("CALLERS.md", FIXTURE_CALLERS_MD),
+                ("DEPENDENTS.toml", FIXTURE_DEPENDENTS_TOML),
+                ("consumer/Cargo.toml", FIXTURE_CONSUMER_TOML),
+                ("consumer/src/lib.rs", FIXTURE_CONSUMER_LIB_RS),
+                ("consumer/tests/t.rs", FIXTURE_CONSUMER_TEST_RS),
+                ("scripts/cargo.sh", FIXTURE_CARGO_SH),
+            ],
+        );
+        let (got, sites_text) =
+            run_fixture_inventory("fixture", &root, &dir.join("work"), &dir.join("sites.tsv"));
         assert_eq!(got, "OLD_ITEM:1\n", "fixture counts wrong");
-        let sites_text = std::fs::read_to_string(&sites).expect("read sites");
         assert_eq!(
             sites_text, "consumer/tests/t.rs:3:U:OLD_ITEM\n",
             "fixture sites wrong"
@@ -576,18 +653,51 @@ fn uses_old() {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// Reverse-dependency guard pins (default suite, no cargo):
-    /// the real tree checks exactly root plus scopekit-hostenv;
-    /// every non-known-good shape refuses with its typed
-    /// reason (detached, workspace-inherited, optional and
-    /// target-gated edges; featured and required-features
-    /// members; re-exports in any form incl. indirect hops;
-    /// allow-silenced lints via attributes or `[lints]`),
-    /// renamed and dotted-table edges are discovered, and a
-    /// noise-only repo (comments, strings, foreign uses,
-    /// warn-level lints) passes.
+    /// Bridge uses count through re-exports (default suite):
+    /// a member that only names the root through a bridge
+    /// member (`pub use` and `pub extern crate` forms) is
+    /// discovered transitively, and the lint fires at its
+    /// use sites. Runs the real inventory (`--only
+    /// default`) over a three-crate fixture and pins the
+    /// exact rows and count.
     #[test]
-    fn inventory_reverse_dependent_guard_pins_shapes() {
+    fn inventory_bridge_uses_count_through_reexports() {
+        let (dir, root) = setup_inventory_fixture(
+            "bridge",
+            &[
+                ("Cargo.toml", FIXTURE_BRIDGE_ROOT_TOML),
+                ("src/lib.rs", FIXTURE_LIB_RS),
+                ("MIRRORS.toml", FIXTURE_MIRRORS_TOML),
+                ("CALLERS.md", FIXTURE_CALLERS_MD),
+                ("DEPENDENTS.toml", FIXTURE_BRIDGE_DEPENDENTS_TOML),
+                ("bridge/Cargo.toml", FIXTURE_BRIDGE_TOML),
+                ("bridge/src/lib.rs", FIXTURE_BRIDGE_LIB_RS),
+                ("user/Cargo.toml", FIXTURE_BRIDGE_USER_TOML),
+                ("user/src/lib.rs", FIXTURE_BRIDGE_USER_LIB_RS),
+                ("scripts/cargo.sh", FIXTURE_CARGO_SH),
+            ],
+        );
+        let (got, sites_text) =
+            run_fixture_inventory("bridge", &root, &dir.join("work"), &dir.join("sites.tsv"));
+        assert_eq!(got, "OLD_ITEM:3\n", "bridge counts wrong");
+        assert_eq!(
+            sites_text,
+            "bridge/src/lib.rs:1:U:OLD_ITEM\n\
+             user/src/lib.rs:2:U:OLD_ITEM\n\
+             user/src/lib.rs:3:U:OLD_ITEM\n",
+            "bridge sites wrong"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Dependent allowlist pins (default suite, only
+    /// `cargo metadata`): discovery comes from the resolve
+    /// graph (transitive), and the checked-in allowlist must
+    /// match it exactly — an unlisted dependent and a stale
+    /// entry both refuse. Suppression (attributes,
+    /// `[lints]`) still refuses; a noise-only repo passes.
+    #[test]
+    fn inventory_dependent_allowlist_pins() {
         let root = env!("CARGO_MANIFEST_DIR");
         let output = Command::new("python3")
             .arg("-I")
@@ -598,7 +708,7 @@ fn uses_old() {
                  \nchecked = d.check_reverse_dependents({root:?})\
                  \nassert checked == {{'p11scope': True, 'scopekit-hostenv': False}}, checked\
                  \ndef mkrepo(files):\
-                 \n tmp = tempfile.mkdtemp(prefix='depguard-')\
+                 \n tmp = tempfile.mkdtemp(prefix='depallow-')\
                  \n for rel, text in files.items():\
                  \n  full = os.path.join(tmp, rel)\
                  \n  os.makedirs(os.path.dirname(full), exist_ok=True)\
@@ -606,47 +716,35 @@ fn uses_old() {
                  \n return tmp\
                  \nROOT_TOML = '[package]\\nname = \"r\"\\nversion = \"0.0.0\"\\n[workspace]\\nmembers = [\"a\"]\\n'\
                  \nROOT_TOML_EMPTY = '[package]\\nname = \"r\"\\nversion = \"0.0.0\"\\n[workspace]\\nmembers = []\\n'\
-                 \nROOT_TOML_INHERIT = '[package]\\nname = \"r\"\\nversion = \"0.0.0\"\\n[workspace]\\nmembers = [\"a\"]\\n[workspace.dependencies]\\nr = {{ path = \".\" }}\\n'\
                  \nROOT_TOML_LINTS = '[package]\\nname = \"r\"\\nversion = \"0.0.0\"\\n[workspace]\\nmembers = [\"a\"]\\n[workspace.lints.rust]\\ndeprecated = \"allow\"\\n'\
+                 \nROOT_TOML_RW = '[package]\\nname = \"r\"\\nversion = \"0.0.0\"\\n[workspace]\\nmembers = [\"a\"]\\n[workspace.dependencies]\\nrr = {{ package = \"r\", path = \".\" }}\\n'\
+                 \nA_EDGE = '[package]\\nname = \"a\"\\nversion = \"0.0.0\"\\n[dev-dependencies]\\nr = {{ path = \"..\" }}\\n'\
+                 \nBASE = {{'Cargo.toml': ROOT_TOML, 'src/lib.rs': '// root\\n', 'a/Cargo.toml': A_EDGE, 'a/src/lib.rs': '// member\\n'}}\
+                 \ndef repo(extra):\n merged = dict(BASE)\n merged.update(extra)\n return merged\
                  \nimport shutil\
-                 \nfor name, files, reason in [\
-                 \n ('detached', {{'Cargo.toml': ROOT_TOML_EMPTY, 'src/lib.rs': '// root\\n', 'x/Cargo.toml': '[package]\\nname = \"x\"\\nversion = \"0.0.0\"\\n[dependencies]\\nr = {{ path = \"..\" }}\\n'}}, 'probe-detached-dependent'),\
-                 \n ('featured', {{'Cargo.toml': ROOT_TOML, 'src/lib.rs': '// root\\n', 'a/Cargo.toml': '[package]\\nname = \"a\"\\nversion = \"0.0.0\"\\n[features]\\nbig = []\\n[dev-dependencies]\\nr = {{ path = \"..\" }}\\n', 'a/src/lib.rs': '// member\\n'}}, 'probe-featured-dependent'),\
-                 \n ('reexport', {{'Cargo.toml': ROOT_TOML, 'src/lib.rs': '// root\\n', 'a/Cargo.toml': '[package]\\nname = \"a\"\\nversion = \"0.0.0\"\\n', 'a/src/lib.rs': 'pub use r::thing;\\n'}}, 'probe-root-reexport'),\
-                 \n ('inherited', {{'Cargo.toml': ROOT_TOML_INHERIT, 'src/lib.rs': '// root\\n', 'a/Cargo.toml': '[package]\\nname = \"a\"\\nversion = \"0.0.0\"\\n[dev-dependencies]\\nr.workspace = true\\n', 'a/src/lib.rs': '// member\\n'}}, 'probe-workspace-inherited-dependent'),\
-                 \n ('optional', {{'Cargo.toml': ROOT_TOML, 'src/lib.rs': '// root\\n', 'a/Cargo.toml': '[package]\\nname = \"a\"\\nversion = \"0.0.0\"\\n[dependencies]\\nr = {{ path = \"..\", optional = true }}\\n', 'a/src/lib.rs': '// member\\n'}}, 'probe-optional-dependent'),\
-                 \n ('target-gated', {{'Cargo.toml': ROOT_TOML, 'src/lib.rs': '// root\\n', 'a/Cargo.toml': '[package]\\nname = \"a\"\\nversion = \"0.0.0\"\\n[target.\"cfg(unix)\".dev-dependencies]\\nr = {{ path = \"..\" }}\\n', 'a/src/lib.rs': '// member\\n'}}, 'probe-target-gated-dependent'),\
-                 \n ('optional-third-party', {{'Cargo.toml': ROOT_TOML, 'src/lib.rs': '// root\\n', 'a/Cargo.toml': '[package]\\nname = \"a\"\\nversion = \"0.0.0\"\\n[dependencies]\\nlibc = {{ version = \"0.2\", optional = true }}\\n[dev-dependencies]\\nr = {{ path = \"..\" }}\\n', 'a/src/lib.rs': '// member\\n'}}, 'probe-featured-dependent'),\
-                 \n ('required-features', {{'Cargo.toml': ROOT_TOML, 'src/lib.rs': '// root\\n', 'a/Cargo.toml': '[package]\\nname = \"a\"\\nversion = \"0.0.0\"\\n[dev-dependencies]\\nr = {{ path = \"..\" }}\\n[[test]]\\nname = \"t\"\\npath = \"tests/t.rs\"\\nrequired-features = [\"nope\"]\\n', 'a/src/lib.rs': '// member\\n', 'a/tests/t.rs': '#[test]\\nfn t() {{}}\\n'}}, 'probe-required-features-target'),\
-                 \n ('reexport-leading', {{'Cargo.toml': ROOT_TOML, 'src/lib.rs': '// root\\n', 'a/Cargo.toml': '[package]\\nname = \"a\"\\nversion = \"0.0.0\"\\n', 'a/src/lib.rs': 'pub use ::r::thing;\\n'}}, 'probe-root-reexport'),\
-                 \n ('reexport-extern', {{'Cargo.toml': ROOT_TOML, 'src/lib.rs': '// root\\n', 'a/Cargo.toml': '[package]\\nname = \"a\"\\nversion = \"0.0.0\"\\n', 'a/src/lib.rs': 'extern crate r as rr;\\npub use rr::thing;\\n'}}, 'probe-root-reexport'),\
-                 \n ('reexport-continued', {{'Cargo.toml': ROOT_TOML, 'src/lib.rs': '// root\\n', 'a/Cargo.toml': '[package]\\nname = \"a\"\\nversion = \"0.0.0\"\\n', 'a/src/lib.rs': 'pub use\\n::r::thing;\\n'}}, 'probe-root-reexport'),\
-                 \n ('allow-deprecated', {{'Cargo.toml': ROOT_TOML, 'src/lib.rs': '// root\\n', 'a/Cargo.toml': '[package]\\nname = \"a\"\\nversion = \"0.0.0\"\\n[dev-dependencies]\\nr = {{ path = \"..\" }}\\n', 'a/src/lib.rs': '#[allow(deprecated)]\\nfn f() {{}}\\n'}}, 'probe-allow-deprecated'),\
-                 \n ('allow-warnings', {{'Cargo.toml': ROOT_TOML, 'src/lib.rs': '// root\\n', 'a/Cargo.toml': '[package]\\nname = \"a\"\\nversion = \"0.0.0\"\\n[dev-dependencies]\\nr = {{ path = \"..\" }}\\n', 'a/src/lib.rs': '#![allow(warnings)]\\n'}}, 'probe-allow-warnings'),\
-                 \n ('expect-deprecated', {{'Cargo.toml': ROOT_TOML, 'src/lib.rs': '// root\\n', 'a/Cargo.toml': '[package]\\nname = \"a\"\\nversion = \"0.0.0\"\\n[dev-dependencies]\\nr = {{ path = \"..\" }}\\n', 'a/src/lib.rs': '#[expect(deprecated)]\\nfn f() {{}}\\n'}}, 'probe-allow-deprecated'),\
-                 \n ('reexport-multiline', {{'Cargo.toml': ROOT_TOML, 'src/lib.rs': '// root\\n', 'a/Cargo.toml': '[package]\\nname = \"a\"\\nversion = \"0.0.0\"\\n', 'a/src/lib.rs': 'pub use\\n    r::thing;\\n'}}, 'probe-root-reexport'),\
-                 \n ('reexport-indirect-crate', {{'Cargo.toml': ROOT_TOML, 'src/lib.rs': '// root\\n', 'a/Cargo.toml': '[package]\\nname = \"a\"\\nversion = \"0.0.0\"\\n', 'a/src/lib.rs': 'use r::thing;\\npub use crate::thing;\\n'}}, 'probe-root-reexport'),\
-                 \n ('reexport-indirect-self', {{'Cargo.toml': ROOT_TOML, 'src/lib.rs': '// root\\n', 'a/Cargo.toml': '[package]\\nname = \"a\"\\nversion = \"0.0.0\"\\n', 'a/src/lib.rs': 'mod m {{\\nuse r::thing;\\npub use self::thing;\\n}}\\n'}}, 'probe-root-reexport'),\
-                 \n ('reexport-indirect-super', {{'Cargo.toml': ROOT_TOML, 'src/lib.rs': '// root\\n', 'a/Cargo.toml': '[package]\\nname = \"a\"\\nversion = \"0.0.0\"\\n', 'a/src/lib.rs': 'mod m {{\\nuse r::thing;\\nmod n {{\\nuse super::thing;\\npub use super::thing;\\n}}\\n}}\\n'}}, 'probe-root-reexport'),\
-                 \n ('reexport-extern-crossfile', {{'Cargo.toml': ROOT_TOML, 'src/lib.rs': '// root\\n', 'a/Cargo.toml': '[package]\\nname = \"a\"\\nversion = \"0.0.0\"\\n', 'a/src/lib.rs': 'extern crate r as rr;\\nmod m;\\n', 'a/src/m.rs': 'pub use rr::thing;\\n'}}, 'probe-root-reexport'),\
-                 \n ('lints-allow', {{'Cargo.toml': ROOT_TOML, 'src/lib.rs': '// root\\n', 'a/Cargo.toml': '[package]\\nname = \"a\"\\nversion = \"0.0.0\"\\n[dev-dependencies]\\nr = {{ path = \"..\" }}\\n[lints.rust]\\ndeprecated = \"allow\"\\n', 'a/src/lib.rs': '// member\\n'}}, 'probe-allow-deprecated'),\
-                 \n ('lints-warnings-table', {{'Cargo.toml': ROOT_TOML, 'src/lib.rs': '// root\\n', 'a/Cargo.toml': '[package]\\nname = \"a\"\\nversion = \"0.0.0\"\\n[dev-dependencies]\\nr = {{ path = \"..\" }}\\n[lints.rust]\\nwarnings = {{ level = \"allow\", priority = -1 }}\\n', 'a/src/lib.rs': '// member\\n'}}, 'probe-allow-warnings'),\
-                 \n ('lints-workspace-inherit', {{'Cargo.toml': ROOT_TOML_LINTS, 'src/lib.rs': '// root\\n', 'a/Cargo.toml': '[package]\\nname = \"a\"\\nversion = \"0.0.0\"\\n[lints]\\nworkspace = true\\n[dev-dependencies]\\nr = {{ path = \"..\" }}\\n', 'a/src/lib.rs': '// member\\n'}}, 'probe-allow-deprecated'),\
+                 \nfor name, files, deps, reason in [\
+                 \n ('unlisted', repo({{}}), 'dependents = []\\n', 'probe-unlisted-dependent'),\
+                 \n ('unlisted-renamed-workspace', repo({{'Cargo.toml': ROOT_TOML_RW, 'a/Cargo.toml': '[package]\\nname = \"a\"\\nversion = \"0.0.0\"\\n[dev-dependencies]\\nrr.workspace = true\\n'}}), 'dependents = []\\n', 'probe-unlisted-dependent'),\
+                 \n ('stale', {{'Cargo.toml': ROOT_TOML_EMPTY, 'src/lib.rs': '// root\\n'}}, 'dependents = [\"ghost\"]\\n', 'probe-stale-dependent'),\
+                 \n ('allow-deprecated', repo({{'a/src/lib.rs': '#[allow(deprecated)]\\nfn f() {{}}\\n'}}), 'dependents = [\"a\"]\\n', 'probe-allow-deprecated'),\
+                 \n ('allow-warnings', repo({{'a/src/lib.rs': '#![allow(warnings)]\\n'}}), 'dependents = [\"a\"]\\n', 'probe-allow-warnings'),\
+                 \n ('expect-deprecated', repo({{'a/src/lib.rs': '#[expect(deprecated)]\\nfn f() {{}}\\n'}}), 'dependents = [\"a\"]\\n', 'probe-allow-deprecated'),\
+                 \n ('lints-allow', repo({{'a/Cargo.toml': A_EDGE + '[lints.rust]\\ndeprecated = \"allow\"\\n'}}), 'dependents = [\"a\"]\\n', 'probe-allow-deprecated'),\
+                 \n ('lints-warnings-table', repo({{'a/Cargo.toml': A_EDGE + '[lints.rust]\\nwarnings = {{ level = \"allow\", priority = -1 }}\\n'}}), 'dependents = [\"a\"]\\n', 'probe-allow-warnings'),\
+                 \n ('lints-workspace-inherit', repo({{'Cargo.toml': ROOT_TOML_LINTS, 'a/Cargo.toml': '[package]\\nname = \"a\"\\nversion = \"0.0.0\"\\n[lints]\\nworkspace = true\\n[dev-dependencies]\\nr = {{ path = \"..\" }}\\n'}}), 'dependents = [\"a\"]\\n', 'probe-allow-deprecated'),\
                  \n]:\
+                 \n files['DEPENDENTS.toml'] = deps\
                  \n tmp = mkrepo(files)\
-                 \n try:\n  d.check_reverse_dependents(tmp)\
+                 \n try:\n  d.check_reverse_dependents(tmp, os.path.join(tmp, 'DEPENDENTS.toml'))\
                  \n except d.Refusal as refusal:\n  assert refusal.reason == reason, (name, refusal.reason)\
                  \n else:\n  raise SystemExit(f'MISS={{name}}')\
                  \n finally:\n  shutil.rmtree(tmp, ignore_errors=True)\
-                 \nclean = mkrepo({{'Cargo.toml': ROOT_TOML, 'src/lib.rs': '// root\\n', 'a/Cargo.toml': '[package]\\nname = \"a\"\\nversion = \"0.0.0\"\\n[dev-dependencies]\\nr = {{ path = \"..\" }}\\n[lints.rust]\\ndeprecated = \"warn\"\\n', 'a/src/lib.rs': '// allow(deprecated) in comment\\nconst S: &str = \"allow(warnings)\";\\npub use other::thing;\\npub use crate::local;\\nmod local {{}}\\n'}})\
-                 \ntry:\n got = d.check_reverse_dependents(clean)\n assert got == {{'r': True, 'a': False}}, got\
+                 \nclean = mkrepo(repo({{'a/Cargo.toml': A_EDGE + '[lints.rust]\\ndeprecated = \"warn\"\\n', 'a/src/lib.rs': '// allow(deprecated) in comment\\nconst S: &str = \"allow(warnings)\";\\npub use other::thing;\\n', 'DEPENDENTS.toml': 'dependents = [\"a\"]\\n'}}))\
+                 \ntry:\n got = d.check_reverse_dependents(clean, os.path.join(clean, 'DEPENDENTS.toml'))\n assert got == {{'r': True, 'a': False}}, got\
                  \nfinally:\n shutil.rmtree(clean, ignore_errors=True)\
-                 \nrenamed = mkrepo({{'Cargo.toml': ROOT_TOML, 'src/lib.rs': '// root\\n', 'a/Cargo.toml': '[package]\\nname = \"a\"\\nversion = \"0.0.0\"\\n[dev-dependencies]\\nrr = {{ package = \"r\", path = \"..\" }}\\n', 'a/src/lib.rs': '// member\\n'}})\
-                 \ntry:\n got = d.check_reverse_dependents(renamed)\n assert got == {{'r': True, 'a': False}}, got\
-                 \nfinally:\n shutil.rmtree(renamed, ignore_errors=True)\
-                 \ndotted = mkrepo({{'Cargo.toml': ROOT_TOML, 'src/lib.rs': '// root\\n', 'a/Cargo.toml': '[package]\\nname = \"a\"\\nversion = \"0.0.0\"\\n[dev-dependencies.r]\\npath = \"..\"\\n', 'a/src/lib.rs': '// member\\n'}})\
-                 \ntry:\n got = d.check_reverse_dependents(dotted)\n assert got == {{'r': True, 'a': False}}, got\
-                 \nfinally:\n shutil.rmtree(dotted, ignore_errors=True)\
+                 \ntransitive = mkrepo(repo({{'Cargo.toml': '[package]\\nname = \"r\"\\nversion = \"0.0.0\"\\n[workspace]\\nmembers = [\"a\", \"b\"]\\n', 'b/Cargo.toml': '[package]\\nname = \"b\"\\nversion = \"0.0.0\"\\n[dependencies]\\na = {{ path = \"../a\" }}\\n', 'b/src/lib.rs': '// indirect\\n', 'DEPENDENTS.toml': 'dependents = [\"a\", \"b\"]\\n'}}))
+                 \ntry:\n got = d.check_reverse_dependents(transitive, os.path.join(transitive, 'DEPENDENTS.toml'))\n assert got == {{'r': True, 'a': False, 'b': False}}, got\
+                 \nfinally:\n shutil.rmtree(transitive, ignore_errors=True)\
                  \nsys.__stdout__.write('GUARD-OK\\n')\n",
                 proberoot = format!("{root}/src/records"),
             ))
@@ -665,7 +763,9 @@ fn uses_old() {
     /// Twin-declaration refusal (default suite, no cargo): a
     /// second declaration of a mirrored item (e.g. a
     /// cfg-gated twin) refuses instead of staying
-    /// un-instrumented; a unique declaration inserts once.
+    /// un-instrumented; a commented-out declaration (zero
+    /// matches) refuses too; a unique declaration inserts
+    /// once.
     #[test]
     fn inventory_twin_declaration_refuses() {
         let root = env!("CARGO_MANIFEST_DIR");
@@ -680,9 +780,11 @@ fn uses_old() {
                  \n open(os.path.join(tmp, 'src/twin.rs'), 'w').write('pub const OLD_ITEM: u32 = 1;\\n#[cfg(feature = \"alt\")]\\npub const OLD_ITEM: u32 = 2;\\n')\
                  \n open(os.path.join(tmp, 'src/meth.rs'), 'w').write('impl A {{\\nfn code(&self) {{}}\\n}}\\nimpl B {{\\nfn code(&self) {{}}\\n}}\\n')\
                  \n open(os.path.join(tmp, 'src/ok.rs'), 'w').write('pub const SOLO: u32 = 1;\\n')\
+                 \n open(os.path.join(tmp, 'src/gone.rs'), 'w').write('// pub const OLD_ITEM: u32 = 1;\\n')\
                  \n for name, mirrors, markers in [\
                  \n  ('const', [('src/twin.rs', 'OLD_ITEM')], {{('src/twin.rs', 'OLD_ITEM'): 1}}),\
                  \n  ('method', [('src/meth.rs', 'A::code')], {{('src/meth.rs', 'A::code'): 2}}),\
+                 \n  ('commented', [('src/gone.rs', 'OLD_ITEM')], {{('src/gone.rs', 'OLD_ITEM'): 1}}),\
                  \n ]:\
                  \n  try:\n   d.insert_deprecated(tmp, mirrors, markers)\
                  \n  except d.Refusal as refusal:\n   assert refusal.reason == 'probe-twin-declaration', (name, refusal.reason)\
@@ -705,57 +807,69 @@ fn uses_old() {
         assert_eq!(got, "TWIN-OK\n");
     }
 
-    /// Inherited lint-silencing flags refuse (default suite,
-    /// no cargo): `-A`/`--allow`/`--cap-lints` in RUSTFLAGS
-    /// or CARGO_ENCODED_RUSTFLAGS refuse; clean flags and an
-    /// empty environment pass.
+    /// Sanitised probe environment (default suite, no
+    /// cargo): every flag-bearing variable is dropped, only
+    /// the allowlisted pass-through survives, the probe
+    /// sets its own flags, the check command pins an empty
+    /// config rustflags, and a `.cargo/config` that sets
+    /// rustflags refuses (directly and through `run_check`,
+    /// before any spawn).
     #[test]
-    fn inventory_probe_rustflags_refuse_silence() {
+    fn inventory_probe_env_sanitised() {
         let root = env!("CARGO_MANIFEST_DIR");
         let output = Command::new("python3")
             .arg("-I")
             .arg("-c")
             .arg(format!(
-                "import sys, os\nsys.path.insert(0, {proberoot:?})\
+                "import sys, os, tempfile, shutil\nsys.path.insert(0, {proberoot:?})\
                  \nimport deprecated_probe as d\
                  \nsaved = dict(os.environ)\
                  \ntry:\
-                 \n for value in ['-A deprecated', '-Adeprecated', '--allow warnings', '--cap-lints=allow', '--cap-lints warn']:\
-                 \n  os.environ['RUSTFLAGS'] = value\
-                 \n  os.environ.pop('CARGO_ENCODED_RUSTFLAGS', None)\
-                 \n  try:\n   d.check_probe_rustflags()\
-                 \n  except d.Refusal as refusal:\n   assert refusal.reason == 'probe-inherited-lint-silence', (value, refusal.reason)\
-                 \n  else:\n   raise SystemExit(f'MISS={{value}}')\
-                 \n os.environ['RUSTFLAGS'] = '-C debuginfo=2'\
-                 \n os.environ.pop('CARGO_ENCODED_RUSTFLAGS', None)\
-                 \n d.check_probe_rustflags()\
-                 \n os.environ.pop('RUSTFLAGS', None)\
-                 \n os.environ['CARGO_ENCODED_RUSTFLAGS'] = '-A\\x1fwarnings'\
-                 \n try:\n  d.check_probe_rustflags()\
-                 \n except d.Refusal as refusal:\n  assert refusal.reason == 'probe-inherited-lint-silence', refusal.reason\
-                 \n else:\n  raise SystemExit('MISS encoded')\
-                 \n os.environ['CARGO_ENCODED_RUSTFLAGS'] = '-C\\x1fdebuginfo=2'\
-                 \n d.check_probe_rustflags()\
-                 \n os.environ.pop('RUSTFLAGS', None)\
-                 \n os.environ.pop('CARGO_ENCODED_RUSTFLAGS', None)\
-                 \n d.check_probe_rustflags()\
-                 \n os.environ['RUSTFLAGS'] = '-A nope'\
-                 \n try:\n  d.run_check('/nonexistent-probe-wiring-xyz', 'wiring', ['-p', 'nope'], '/nonexistent-work-xyz')\
-                 \n except d.Refusal as refusal:\n  assert refusal.reason == 'probe-inherited-lint-silence', refusal.reason\
-                 \n else:\n  raise SystemExit('MISS wiring')\
+                 \n dirty = {{'RUSTFLAGS': '-A deprecated', 'CARGO_ENCODED_RUSTFLAGS': '-A\\x1fwarnings', 'CARGO_BUILD_RUSTFLAGS': '--cap-lints=allow', 'CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS': '-A warnings', 'SOME_JUNK': '1'}}\
+                 \n keep = {{'PATH': '/x/bin', 'HOME': '/home/t', 'TMPDIR': '/tmp/t', 'CARGO_NET_OFFLINE': 'true'}}\
+                 \n os.environ.update(dirty)\n os.environ.update(keep)\
+                 \n env = d.probe_env('/work')\
+                 \n assert env['RUSTFLAGS'] == '--cap-lints=warn', env.get('RUSTFLAGS')\
+                 \n for var in dirty:\n  assert var not in env or var == 'RUSTFLAGS', var\
+                 \n for var, value in keep.items():\n  assert env[var] == value, (var, env.get(var))\
+                 \n assert env['CARGO_TARGET_DIR'] == '/work/target', env.get('CARGO_TARGET_DIR')\
+                 \n assert env['CARGO_BUILD_JOBS'] == '2', env.get('CARGO_BUILD_JOBS')\
+                 \n cmd = d.check_command(['-p', 'r'])\
+                 \n assert '--config' in cmd and 'build.rustflags=[]' in cmd, cmd\
+                 \n dirty = tempfile.mkdtemp(prefix='cargocfg-')\
+                 \n os.makedirs(os.path.join(dirty, '.cargo'))\
+                 \n open(os.path.join(dirty, '.cargo', 'config.toml'), 'w').write('[build]\\nrustflags = [\"-A\", \"deprecated\"]\\n')\
+                 \n try:\n  d.check_cargo_config_clean(dirty)\
+                 \n except d.Refusal as refusal:\n  assert refusal.reason == 'probe-config-rustflags', refusal.reason\
+                 \n else:\n  raise SystemExit('MISS config-direct')\
+                 \n try:\n  d.run_check(dirty, 'wiring', ['-p', 'nope'], '/nonexistent-work-xyz')\
+                 \n except d.Refusal as refusal:\n  assert refusal.reason == 'probe-config-rustflags', refusal.reason\
+                 \n else:\n  raise SystemExit('MISS config-wiring')\
+                 \n finally:\n  shutil.rmtree(dirty, ignore_errors=True)\
+                 \n os.environ['SOME_JUNK'] = '1'\
+                 \n calls = []\
+                 \n orig = d.subprocess.run\
+                 \n def fake(cmd, **kw):\n  calls.append(kw)\n  return type('P', (), {{'returncode': 0, 'stdout': ''}})()\
+                 \n d.subprocess.run = fake\
+                 \n try:\n  assert d.run_check(tempfile.mkdtemp(prefix='envpass-'), 'w', ['-p', 'x'], '/work') == []\
+                 \n finally:\n  d.subprocess.run = orig\
+                 \n assert len(calls) == 1, len(calls)\
+                 \n child = calls[0].get('env', {{}})\
+                 \n assert child.get('RUSTFLAGS') == '--cap-lints=warn', child.get('RUSTFLAGS')\
+                 \n assert 'SOME_JUNK' not in child, 'junk leaked'\
                  \nfinally:\n os.environ.clear()\n os.environ.update(saved)\
-                 \nsys.__stdout__.write('RUSTFLAGS-OK\\n')\n",
+                 \nsys.__stdout__.write('ENV-OK\\n')\n",
                 proberoot = format!("{root}/src/records"),
             ))
             .current_dir(root)
             .output()
-            .expect("run rustflags pins");
+            .expect("run env pins");
         assert!(
             output.status.success(),
-            "rustflags pins failed: {}",
+            "env pins failed: {}",
             String::from_utf8_lossy(&output.stderr)
         );
         let got = String::from_utf8(output.stdout).expect("pins output is UTF-8");
-        assert_eq!(got, "RUSTFLAGS-OK\n");
+        assert_eq!(got, "ENV-OK\n");
     }
 }

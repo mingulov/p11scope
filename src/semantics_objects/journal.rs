@@ -4890,10 +4890,12 @@ impl JournalAdapter {
             }
             _ => {}
         }
+        // Budget pressure evidences its window (a void past it lifts
+        // the taint): only genuine contradictions taint permanently.
         if !self.floors.contains_key(&begin.thread())
             && self.floors.len() >= self.limits.thread_floors
         {
-            let evidence = self.contradiction_evidence(key);
+            let evidence = self.contradiction_evidence(key).or(Some(ordinal));
             self.taint_image_at(
                 image,
                 TaintCause::Contradiction(JournalContradiction::FloorExhausted),
@@ -4904,7 +4906,7 @@ impl JournalAdapter {
         if !self.physical_return_floors.contains_key(&begin.pid_tgid())
             && self.physical_return_floors.len() >= self.limits.thread_floors
         {
-            let evidence = self.contradiction_evidence(key);
+            let evidence = self.contradiction_evidence(key).or(Some(ordinal));
             self.taint_image_at(
                 image,
                 TaintCause::Contradiction(JournalContradiction::FloorExhausted),
@@ -4984,7 +4986,10 @@ impl JournalAdapter {
     ) -> JournalDisposition {
         if self.refused.len() >= self.limits.refused_begins {
             let key = (begin.thread(), begin.sequence());
-            let evidence = self.contradiction_evidence(key);
+            // Budget pressure evidences its window (a void past it
+            // lifts the taint): only genuine contradictions taint
+            // permanently.
+            let evidence = self.contradiction_evidence(key).or(Some(ordinal));
             self.taint_image_at(
                 image,
                 TaintCause::Contradiction(JournalContradiction::RefusedOverflow),
@@ -5664,7 +5669,10 @@ impl JournalAdapter {
     /// Evidence for a contradiction on one native invocation: the
     /// wiped ordinal when the latest void released it (re-presented
     /// voided history evidences the explicitly voided window),
-    /// `None` (permanent) otherwise.
+    /// `None` (permanent) otherwise. Budget-trip callers
+    /// (FloorExhausted, RefusedOverflow) fall back to the trip
+    /// ordinal, so pressure evidences its window and a void past it
+    /// lifts the taint; genuine contradictions keep `None`.
     fn contradiction_evidence(&self, native: JournalNativeKey) -> Option<u64> {
         self.void_wiped.get(&native).copied()
     }
@@ -19245,6 +19253,71 @@ pub(crate) mod tests {
         assert_eq!(
             scene.adapter.attest_key(&other.admit()),
             Err(AttestationRefusal::KeysExhausted)
+        );
+    }
+
+    /// v080 joint-wedge (c): a refused-overflow taint evidences its
+    /// pressure window (fenced), so the next void past it lifts the
+    /// image and the lane resumes; budgets resume per pass, only
+    /// genuine contradictions are permanent. Production shape
+    /// (probe-pub1): Capacity storm -> taint -> ImageTainted x75 with
+    /// no recovery (4/36 signs). RED before the fix: the taint
+    /// carries no fence (permanent) and no void lifts it. Twins
+    /// (green): disposed-raw and unminted-S1Only-subject taints stay
+    /// permanent (unknown effects, pinned beside the lift cells).
+    #[test]
+    fn object_journal_refused_overflow_taint_lifts_after_void() {
+        use p11scope_ebpf_common::object_wire::OBJECT_ACTION_CREATE;
+
+        // Small injected bounds: two opens, two refusals, then the
+        // third refusal overflows and taints (mirrors the capacity
+        // cell above).
+        let mut scene = Scene::new_with_limits(
+            image_default(),
+            JournalLimits {
+                open_calls: 2,
+                thread_floors: 8,
+                refused_begins: 2,
+                domain_keys: 4,
+                image_sightings: 8,
+            },
+        );
+        let create = function_id("C_CreateObject");
+        for sequence in 1..=2u64 {
+            let begin = begin_bytes(1, sequence, create, 0);
+            assert_eq!(scene.ingest(&begin), JournalDisposition::BeginAdmitted);
+        }
+        for sequence in 3..=4u64 {
+            let begin = begin_bytes(1, sequence, create, 0);
+            assert_eq!(
+                scene.ingest(&begin),
+                JournalDisposition::BeginRefusedCapacity
+            );
+        }
+        let begin = begin_bytes(1, 5, create, 0);
+        assert_eq!(
+            scene.ingest(&begin),
+            JournalDisposition::Contradiction(JournalContradiction::RefusedOverflow)
+        );
+        let image = (COOKIE, EXEC);
+        assert!(scene.adapter.is_tainted(image), "the overflow taints");
+        assert!(
+            matches!(scene.adapter.taint_evidence_for_test(image), Some(Some(_))),
+            "a budget trip evidences its window, never permanent"
+        );
+        // A void past the trip lifts the image; the lane resumes.
+        let frontier = scene.adapter.consumed_through;
+        *scene.adapter.voided_through.edit() = frontier.saturating_add(1_000);
+        assert!(
+            scene.adapter.lift_fenced_image_taint(image),
+            "the next void past the trip lifts the budget taint"
+        );
+        assert!(!scene.adapter.is_tainted(image));
+        let begin = begin_bytes(1, 6, create, 0);
+        assert_eq!(
+            scene.ingest(&begin),
+            JournalDisposition::BeginAdmitted,
+            "the lifted image ingests again"
         );
     }
 

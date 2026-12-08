@@ -50,6 +50,7 @@ if [ "$LANE" = release ]; then
     T4_TOOLCHAIN_RUSTC=$P11SCOPE_PREPARED_STABLE_RUSTC
     RECEIPT_DRIVER_HASH=$(receipt_digest scripts/build-release.sh)
     RECEIPT_CHECKER_HASH=$(receipt_digest scripts/check-capture-evidence.py)
+    RECEIPT_SPLITSOURCES_HASH=$(receipt_digest scripts/lib/splitsources.py)
     exec 8< "$ROOT/artifacts/child.facts"
     RECEIPT_CHILD_FACTS_ID=$(stat -Lc %d:%i /proc/$$/fd/8)
     RECEIPT_CHILD_FACTS_HASH=$(receipt_digest /proc/$$/fd/8)

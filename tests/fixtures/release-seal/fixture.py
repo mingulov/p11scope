@@ -80,6 +80,10 @@ class ReleaseSealFixture:
                      "lane-receipt-lane16-oracle-2.py", "lane-receipt-lane16-oracle-3.py",
                      "merge-checksum-ledgers.py", "prepared-dependency-tools.sh"):
             shutil.copy2(ROOT / "scripts" / name, self.repo / "scripts" / name)
+        # Import closure of the staged checker, hashed by the finalize receipts.
+        (self.repo / "scripts/lib").mkdir(parents=True, exist_ok=True)
+        shutil.copy2(ROOT / "scripts/lib/splitsources.py",
+                     self.repo / "scripts/lib/splitsources.py")
         (self.repo / "scripts/fixtures").mkdir()
         shutil.copy2(ROOT / "scripts/fixtures/hammer.c", self.repo / "scripts/fixtures/hammer.c")
         shutil.copy2(ROOT / ".release-rust-version", self.repo / ".release-rust-version")

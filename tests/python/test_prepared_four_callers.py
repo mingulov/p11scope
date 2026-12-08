@@ -67,7 +67,8 @@ class FinalizerFixture:
         inputs = [
             "scripts/lib.sh", "scripts/prepared-dependency-evidence.py",
             "scripts/prepared-dependency-snapshot.sh", "scripts/merge-checksum-ledgers.py",
-            "scripts/check-capture-evidence.py", relative_caller.as_posix(),
+            "scripts/check-capture-evidence.py", "scripts/lib/splitsources.py",
+            relative_caller.as_posix(),
         ]
         if self.oracle:
             inputs += [
@@ -219,6 +220,7 @@ class FinalizerFixture:
             "RECEIPT_WORK_ID": self.identity(self.work), "RECEIPT_HEAD": head, "RECEIPT_TREE": tree,
             "RECEIPT_DRIVER_HASH": hashlib.sha256((self.root / caller_relative).read_bytes()).hexdigest(),
             "RECEIPT_CHECKER_HASH": hashlib.sha256((self.root / "scripts/check-capture-evidence.py").read_bytes()).hexdigest(),
+            "RECEIPT_SPLITSOURCES_HASH": hashlib.sha256((self.root / "scripts/lib/splitsources.py").read_bytes()).hexdigest(),
             "RECEIPT_PREPARED_ADMITTED": str(admitted), "RECEIPT_PREPARED_PREFIX": str(self.prefix),
             "P11SCOPE_PREPARED_PYTHON": str(self.python),
             "P11SCOPE_FINALIZER_FUNCTIONS": str(self.functions),

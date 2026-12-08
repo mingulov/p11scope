@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+# Reverse dependents covered by the caller inventory. Discovery comes
+# from Cargo's resolve graph (transitive); this list must match it
+# exactly. Adding a name is a human review step: it attests the
+# default-resolve member check compiles every use the member can name
+# (scopekit-hostenv: featureless member, dev-edge only, the p11scope
+# APIs it names are ungated).
+dependents = ["scopekit-hostenv"]

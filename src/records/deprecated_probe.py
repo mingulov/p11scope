@@ -24,10 +24,13 @@ diagnostic must attribute to a mirrored item, error-level output
 refuses (a broken tree suppresses warnings), and foreign spans
 refuse. Discovery comes only from Cargo's resolve graph
 (transitive) matched exactly against a checked-in allowlist;
-re-export bridges count through the lint at the use site
-(proven by fixture, no text scans); probe cargo runs in a
-sanitised environment with config rustflags refused; twin
-declarations and lint silencing refuse. One tree, four checks.
+re-export bridges (`pub use`, `pub extern crate`, glob and
+macro-generated forms) count through the lint at the use
+site (proven by fixture, no text scans for discovery),
+while a transparent alias binding of a mirrored item
+refuses; probe cargo runs in a sanitised environment with
+config rustflags refused; twin declarations and lint
+silencing refuse. One tree, four checks.
 """
 
 import argparse
@@ -181,17 +184,14 @@ def decl_kind(item, line):
     return match.group(1)
 
 
-def marker_declares(item, line):
-    """True when a marker line declares the item (insertion gate)."""
-    return decl_pattern(item).search(line) is not None
-
-
 def insert_deprecated(probe, mirrors, markers):
     """Prepend same-line #[deprecated] to every declaration.
 
     Same-line insertion shifts no lines, so diagnostic spans need
-    no remapping (asserted per file). Every marker line must
-    declare its item or the run refuses: a moved declaration
+    no remapping (asserted per file). Every marker must be
+    the line the item's unique declaration match starts on,
+    in comment/string-blanked text: a moved declaration or
+    a marker that only names the item in a comment or string
     fails loud here, never silently un-instrumented. Each
     item's declaration pattern must match exactly once per
     file (a cfg-gated twin would stay un-instrumented and
@@ -239,7 +239,13 @@ def insert_deprecated(probe, mirrors, markers):
             # Match on a lossy decode (idents are ASCII); splice
             # bytes so non-UTF8 elsewhere on the line survives.
             raw = original.decode("utf-8", "replace")
-            if not marker_declares(item, raw):
+            unique = list(decl_pattern(item).finditer(code))
+            starts = (
+                code.count("\n", 0, unique[0].start()) + 1
+                if len(unique) == 1
+                else None
+            )
+            if starts != lineno:
                 raise Refusal(
                     "probe-marker-stale",
                     f"{old_file}:{lineno} {item}: {raw.strip()[:80]!r}",
@@ -263,12 +269,15 @@ def insert_deprecated(probe, mirrors, markers):
     return count
 
 
-def _strip_to_braces(text):
+def _strip_to_braces(text, keep_strings=False):
     """Text with strings, chars and comments blanked (braces kept).
 
     Covers cooked, raw (any hashes) and byte strings, char
     literals (lifetimes need no blanking: no braces in idents)
-    and line/block comments (nesting).
+    and line/block comments (nesting). With `keep_strings`,
+    only comments blank: string contents (e.g. `#[path]`
+    values) stay readable while comment lookalikes inside
+    strings still lex correctly.
     """
     out = list(text)
     n = len(text)
@@ -310,7 +319,8 @@ def _strip_to_braces(text):
                 closer = '"' + "#" * len(match.group(3))
                 end = text.find(closer, i + match.end())
                 end = n if end < 0 else end + len(closer)
-                blank(i, end)
+                if not keep_strings:
+                    blank(i, end)
                 i = end
             else:
                 j = i + (1 if c == '"' else match.end())
@@ -322,7 +332,8 @@ def _strip_to_braces(text):
                         j += 1
                         break
                     j += 1
-                blank(i, j)
+                if not keep_strings:
+                    blank(i, j)
                 i = j
         elif c == "'":
             j = i + 1
@@ -332,7 +343,8 @@ def _strip_to_braces(text):
                 j += 1
             if j < n and text[j] == "'":
                 j += 1
-                blank(i, j)
+                if not keep_strings:
+                    blank(i, j)
                 i = j
             else:
                 i += 1
@@ -555,19 +567,6 @@ def cargo_metadata(root):
         raise Refusal("probe-metadata-unparseable", root)
 
 
-def walk_files(root, suffix):
-    """Git-free file walk (skips VCS/build output dirs)."""
-    found = []
-    for directory, dirnames, filenames in os.walk(root):
-        dirnames[:] = sorted(
-            name for name in dirnames if name not in (".git", "target")
-        )
-        for name in sorted(filenames):
-            if name.endswith(suffix):
-                found.append(os.path.relpath(os.path.join(directory, name), root))
-    return sorted(found)
-
-
 def load_toml(path, kind):
     """Parsed TOML file (refuses when missing/unparseable).
 
@@ -590,24 +589,132 @@ def load_manifest(path):
     return load_toml(path, "manifest")
 
 
+EDGE_PIN_KEYS = (
+    "name",
+    "kind",
+    "target",
+    "optional",
+    "features",
+    "uses_default_features",
+    "rename",
+)
+
+
 def load_dependents(path):
-    """Allowlisted dependent names from the checked-in list."""
+    """{name: [pinned edges]} from the checked-in allowlist.
+
+    Every entry pins the member's whole metadata edge
+    set (name, kind, target, optional, features,
+    defaults, rename): dependents compile at default
+    resolve, so any edge change (direct or one hop out)
+    refuses for re-review. All keys are required,
+    unknown keys refuse: the pin must be unambiguous.
+    """
     manifest = load_toml(path, "dependents")
     dependents = manifest.get("dependents", [])
-    if not isinstance(dependents, list) or not all(
-        isinstance(name, str) for name in dependents
-    ):
+    if not isinstance(dependents, list):
         raise Refusal("probe-dependents-unparseable", path)
-    return sorted(set(dependents))
+    pinned = {}
+    for entry in dependents:
+        if not isinstance(entry, dict):
+            raise Refusal("probe-dependents-unparseable", path)
+        name = entry.get("name")
+        edges = entry.get("edges")
+        if (
+            not isinstance(name, str)
+            or not isinstance(edges, list)
+            or name in pinned
+        ):
+            raise Refusal("probe-dependents-unparseable", path)
+        norm = []
+        for edge in edges:
+            if not isinstance(edge, dict) or set(edge) != set(EDGE_PIN_KEYS):
+                raise Refusal("probe-dependents-unparseable", f"{path} {name}")
+            dep = edge["name"]
+            kind = edge["kind"]
+            target = edge["target"]
+            optional = edge["optional"]
+            features = edge["features"]
+            defaults = edge["uses_default_features"]
+            rename = edge["rename"]
+            if (
+                not isinstance(dep, str)
+                or not isinstance(kind, str)
+                or not isinstance(target, str)
+                or not isinstance(optional, bool)
+                or not isinstance(features, list)
+                or not all(isinstance(feat, str) for feat in features)
+                or not isinstance(defaults, bool)
+                or not isinstance(rename, str)
+            ):
+                raise Refusal("probe-dependents-unparseable", f"{path} {name}")
+            norm.append(
+                {
+                    "name": dep,
+                    "kind": kind,
+                    "target": target,
+                    "optional": optional,
+                    "features": sorted(features),
+                    "uses_default_features": defaults,
+                    "rename": rename,
+                }
+            )
+        pinned[name] = sorted(norm, key=repr)
+    return pinned
+
+
+def metadata_edges(package):
+    """Edge signatures (same shape as the pin) for every dep."""
+    edges = []
+    for dep in package.get("dependencies", []):
+        edges.append(
+            {
+                "name": dep.get("name", ""),
+                "kind": dep.get("kind") or "normal",
+                "target": dep.get("target") or "",
+                "optional": bool(dep.get("optional")),
+                "features": sorted(dep.get("features", [])),
+                "uses_default_features": dep.get("uses_default_features", True),
+                "rename": dep.get("rename") or "",
+            }
+        )
+    return sorted(edges, key=repr)
+
+
+def check_dependent_unfeatured(name, manifest, package):
+    """Refuse a checked member whose code can branch on features.
+
+    A `[features]` table, an optional dependency (an
+    implicit feature, direct or one hop out) or a target
+    with `required-features` means the default-resolve
+    member check may skip code that names root items.
+    """
+    if "features" in manifest:
+        raise Refusal("probe-dependent-featured", f"{name}: [features] table")
+    for dep in package.get("dependencies", []):
+        if dep.get("optional"):
+            raise Refusal(
+                "probe-dependent-featured",
+                f"{name}: optional dep {dep.get('name')}",
+            )
+    for target in package.get("targets", []):
+        required = target.get("required-features") or []
+        if required:
+            raise Refusal(
+                "probe-dependent-featured",
+                f"{name}: {target.get('name')} needs {','.join(required)}",
+            )
 
 
 def transitive_dependents(metadata, root_id):
-    """Workspace-member ids (transitively) depending on root.
+    """(member_ids, nonmember_ids) (transitively) depending on root.
 
     Reverse reachability over the resolve graph: renames,
     workspace inheritance, optional and target-gated edges
     are already resolved by Cargo, so every declaration
-    form is covered by construction.
+    form is covered by construction. Nonmember reverse
+    users (excluded or outside path crates) are reported
+    separately so the caller can refuse them by name.
     """
     resolve = metadata.get("resolve")
     if resolve is None:
@@ -625,33 +732,129 @@ def transitive_dependents(metadata, root_id):
                 stack.append(user)
     seen.discard(root_id)
     members = set(metadata.get("workspace_members", []))
-    return sorted(seen & members)
+    return sorted(seen & members), sorted(seen - members)
 
 
 ALLOW_RE = re.compile(r"\b(allow|expect)\s*\([^)]*\b(deprecated|warnings)\b")
 
 
-def check_no_allow_lints(root, members, checked_dirs):
+PATH_ATTR_RE = re.compile(r'#\[\s*path\s*=\s*"([^"]+)"\s*\]')
+PATH_CFG_ATTR_RE = re.compile(
+    r"#\[\s*cfg_attr\s*\([^]]*?\bpath\s*=\s*\"([^\"]+)\""
+)
+INCLUDE_RE = re.compile(r"\binclude\s*!\s*\(\s*\"([^\"]+)\"\s*\)")
+
+
+def checked_rs_files(root, metadata, checked):
+    """Sorted .rs paths that compile into checked packages.
+
+    Scoped by each checked package's own target source
+    roots from cargo metadata: a target under a dedicated
+    directory (src/, tests/, ...) contributes that whole
+    tree, while a target rooted at the package directory
+    itself (build.rs, path targets) contributes only its
+    top-level siblings — never descending, so a nested
+    package below a checked directory is not swept in
+    (and a checked package nested below an unchecked one
+    is not skipped either). `#[path]` and `include!`
+    references resolve to a fixpoint, so a module file
+    shared from outside the roots (even from an unchecked
+    member) is still scanned: it compiles into the
+    target. No directory exclusion.
+    """
+    by_id = {
+        package["id"]: package for package in metadata.get("packages", [])
+    }
+    members = set(metadata.get("workspace_members", []))
+    found = set()
+    for pid in sorted(members):
+        package = by_id.get(pid)
+        if package is None or package["name"] not in checked:
+            continue
+        pkgdir = os.path.normpath(
+            os.path.relpath(
+                os.path.dirname(package["manifest_path"]), root
+            )
+        )
+        for target in package.get("targets", []):
+            src = os.path.normpath(
+                os.path.relpath(target["src_path"], root)
+            )
+            if src == ".." or src.startswith(".." + os.sep):
+                # A target outside the tree cannot yield a
+                # tracked row (span normalization refuses),
+                # so there is nothing to scan for allows.
+                continue
+            parent = os.path.normpath(os.path.dirname(src))
+            if parent == pkgdir:
+                try:
+                    names = sorted(os.listdir(os.path.join(root, parent)))
+                except OSError:
+                    continue
+                for name in names:
+                    if name.endswith(".rs"):
+                        found.add(os.path.normpath(os.path.join(parent, name)))
+                continue
+            for directory, dirnames, filenames in os.walk(
+                os.path.join(root, parent)
+            ):
+                dirnames[:] = sorted(dirnames)
+                for name in sorted(filenames):
+                    if name.endswith(".rs"):
+                        found.add(
+                            os.path.normpath(
+                                os.path.relpath(
+                                    os.path.join(directory, name), root
+                                )
+                            )
+                        )
+    # `#[path]`/`include!` closure: an included file
+    # compiles into the target wherever it lives in the
+    # tree. A dangling reference fails the build itself
+    # (error-level refusal); an outside-tree reference
+    # cannot yield a tracked row (span refusal).
+    queue = sorted(found)
+    while queue:
+        path = queue.pop()
+        try:
+            with open(
+                os.path.join(root, path), encoding="utf-8", errors="replace"
+            ) as handle:
+                # Comments blanked, strings kept: the
+                # references live inside string literals.
+                code = _strip_to_braces(handle.read(), keep_strings=True)
+        except OSError:
+            continue
+        refs = PATH_ATTR_RE.findall(code)
+        refs += PATH_CFG_ATTR_RE.findall(code)
+        refs += INCLUDE_RE.findall(code)
+        for ref in refs:
+            if not ref.endswith(".rs"):
+                continue
+            inc = os.path.normpath(
+                os.path.join(os.path.dirname(path), ref)
+            )
+            if inc == ".." or inc.startswith(".." + os.sep):
+                continue
+            if inc in found:
+                continue
+            if not os.path.isfile(os.path.join(root, inc)):
+                continue
+            found.add(inc)
+            queue.append(inc)
+    return sorted(found)
+
+
+def check_no_allow_lints(root, metadata, checked):
     """Refuse allow/expect(deprecated|warnings) in compiled code.
 
     Only checked packages compile (the root plus the guard's
     dependents); an allow there would shrink the counts
-    silently. Comments and strings are blanked first so
-    documentation never trips the scan. Non-checked members
-    and detached manifest trees never compile and are
-    skipped.
+    silently. The scan covers exactly the checked
+    packages' target source roots (comments and strings
+    blanked first so documentation never trips it).
     """
-    cargodirs = set()
-    for path in walk_files(root, "Cargo.toml"):
-        cargodirs.add(os.path.normpath(os.path.dirname(path)))
-    excluded = sorted(
-        directory
-        for directory in set(members) | cargodirs
-        if directory not in checked_dirs and directory != "."
-    )
-    for path in walk_files(root, ".rs"):
-        if any(path.startswith(directory + "/") for directory in excluded):
-            continue
+    for path in checked_rs_files(root, metadata, checked):
         with open(
             os.path.join(root, path), encoding="utf-8", errors="replace"
         ) as handle:
@@ -723,14 +926,16 @@ def check_reverse_dependents(root, dependents_path=None):
     Discovery comes only from Cargo's resolve graph: the
     transitive workspace members depending on the root
     package (any kind, target, rename or inheritance —
-    Cargo resolved them all). The checked-in allowlist must
-    match that set exactly: an unlisted dependent refuses
-    (a human adds it after review), and a stale entry
-    refuses too. Compiled code must carry no
-    `allow`/`expect` of `deprecated`/`warnings`, and no
-    built manifest may silence them via `[lints]`.
-    Detached trees outside the workspace resolve graph are
-    out of scope: nothing compiles them.
+    Cargo resolved them all). A nonmember reverse user
+    (excluded or outside path crate) refuses by name: only
+    members compile. The checked-in allowlist must match
+    the transitive set exactly and pin every member's
+    whole edge set plus featurelessness (no `[features]`
+    table, no optional dependency, no `required-features`
+    targets): any change refuses for re-review. Compiled
+    code must carry no `allow`/`expect` of
+    `deprecated`/`warnings`, and no built manifest may
+    silence them via `[lints]`.
     """
     if dependents_path is None:
         dependents_path = os.path.join(root, "src/records/DEPENDENTS.toml")
@@ -747,6 +952,7 @@ def check_reverse_dependents(root, dependents_path=None):
         raise Refusal("probe-no-root-package", root)
     root_pkg = by_id[root_id]["name"]
     member_dirs = {}
+    member_pkgs = {}
     for pid in metadata.get("workspace_members", []):
         package = by_id.get(pid)
         if package is None:
@@ -755,22 +961,38 @@ def check_reverse_dependents(root, dependents_path=None):
             os.path.dirname(package["manifest_path"]), root
         )
         member_dirs[package["name"]] = os.path.normpath(rel)
-    transitive = {
-        by_id[pid]["name"]
-        for pid in transitive_dependents(metadata, root_id)
-    }
-    allowlist = set(load_dependents(dependents_path))
+        member_pkgs[package["name"]] = package
+    member_ids, nonmember_ids = transitive_dependents(metadata, root_id)
+    if nonmember_ids:
+        package = by_id[nonmember_ids[0]]
+        raise Refusal(
+            "probe-nonmember-dependent",
+            f"{package['name']} {package.get('manifest_path', '')}",
+        )
+    transitive = {by_id[pid]["name"] for pid in member_ids}
+    pinned = load_dependents(dependents_path)
+    allowlist = set(pinned)
     unlisted = sorted(transitive - allowlist)
     if unlisted:
         raise Refusal("probe-unlisted-dependent", unlisted[0])
     stale = sorted(allowlist - transitive)
     if stale:
         raise Refusal("probe-stale-dependent", stale[0])
+    for name in sorted(allowlist):
+        package = member_pkgs[name]
+        if metadata_edges(package) != pinned[name]:
+            raise Refusal(
+                "probe-dependent-edge-changed",
+                f"{name}: edge changed, re-review",
+            )
+        manifest = load_manifest(
+            os.path.join(root, member_dirs[name], "Cargo.toml")
+        )
+        check_dependent_unfeatured(name, manifest, package)
     checked = {root_pkg: True}
     for package in sorted(allowlist):
         checked[package] = False
-    checked_dirs = {"."} | {member_dirs[name] for name in allowlist}
-    check_no_allow_lints(root, set(member_dirs.values()), checked_dirs)
+    check_no_allow_lints(root, metadata, set(checked))
     root_manifest = load_manifest(os.path.join(root, "Cargo.toml"))
     dependent_dirs = sorted(member_dirs[name] for name in allowlist)
     check_manifest_lints(root, root_manifest, dependent_dirs)
@@ -875,8 +1097,10 @@ def probe_env(work):
 
 
 def check_command(flags):
-    """cargo check argv; config rustflags pinned empty (CLI
-    wins over files, so no config can smuggle flags in)."""
+    """cargo check argv; build rustflags pinned empty (CLI
+    wins over files for that one key; target rustflags
+    and wrappers have no CLI neutralization, so the
+    reachable configs that set them refuse instead)."""
     cmd = cargo_prefix() + ["check", "--locked", "--message-format=json"]
     cmd += ["--config", "build.rustflags=[]"]
     cmd.extend(flags)
@@ -907,13 +1131,16 @@ def cargo_config_files(probe):
 
 
 def check_cargo_config_clean(probe):
-    """Refuse config-file rustflags reachable from the probe.
+    """Refuse config-file rustflags and wrappers reachable
+    from the probe.
 
     `target.*.rustflags` has no CLI neutralization, so any
     reachable `.cargo/config*` that sets rustflags (build
-    or target, non-empty) refuses. The probe tree carries
-    the root's `.cargo` copy, so it is covered by the
-    probe chain.
+    or target, non-empty) refuses, as does one that
+    selects a compiler wrapper (which could append its
+    own suppression flags outside rustc's view). The
+    probe tree carries the root's `.cargo` copy, so it is
+    covered by the probe chain.
     """
     for path in cargo_config_files(probe):
         if tomllib is None:
@@ -926,8 +1153,14 @@ def check_cargo_config_clean(probe):
         except tomllib.TOMLDecodeError as error:
             raise Refusal("probe-cargo-config-unparseable", f"{path}: {error}")
         build = config.get("build")
-        if isinstance(build, dict) and build.get("rustflags"):
-            raise Refusal("probe-config-rustflags", f"{path} [build]")
+        if isinstance(build, dict):
+            if build.get("rustflags"):
+                raise Refusal("probe-config-rustflags", f"{path} [build]")
+            for key in ("rustc-wrapper", "rustc-workspace-wrapper"):
+                if build.get(key):
+                    raise Refusal(
+                        "probe-config-rustc-wrapper", f"{path} [build.{key}]"
+                    )
         target = config.get("target")
         if isinstance(target, dict):
             for triple, table in sorted(target.items()):
@@ -937,15 +1170,25 @@ def check_cargo_config_clean(probe):
                     )
 
 
+def _stderr_tail(text):
+    """Last cargo stderr lines for a refusal detail."""
+    lines = [line for line in (text or "").splitlines() if line.strip()]
+    tail = " / ".join(lines[-3:])
+    return tail[:300]
+
+
 def run_check(probe, name, flags, work):
     """Deprecated diagnostics for one config; refuse on errors.
 
     Error-level output refuses (a broken tree suppresses
     warnings, so the list would be silently short): the check
-    is its own precheck. Cargo runs sanitised
-    (`probe_env`, config rustflags refused). Returns
-    [(message, spans)] with spans [(file, start_line)] for
-    primary .rs spans.
+    is its own precheck. A check that emits no artifact, or
+    exits nonzero without error output (a cargo-level
+    failure, e.g. a panicking build script), refuses too:
+    either would otherwise print short counts as success.
+    Cargo runs sanitised (`probe_env`, config rustflags
+    refused). Returns [(message, spans)] with spans
+    [(file, start_line)] for primary .rs spans.
     """
     check_cargo_config_clean(probe)
     cmd = check_command(flags)
@@ -957,7 +1200,7 @@ def run_check(probe, name, flags, work):
             cmd,
             cwd=probe,
             stdout=subprocess.PIPE,
-            stderr=subprocess.DEVNULL,
+            stderr=subprocess.PIPE,
             check=False,
             text=True,
             env=env,
@@ -967,11 +1210,8 @@ def run_check(probe, name, flags, work):
             f"probe: check done {name} in {_elapsed(start)}",
             file=sys.stderr,
         )
-    if proc.returncode not in (0, 101):
-        raise Refusal(
-            "probe-check-infra", f"exit {proc.returncode} (expected 0 or 101)"
-        )
     found = []
+    saw_artifact = False
     for line in proc.stdout.splitlines():
         line = line.strip()
         if not line.startswith("{"):
@@ -979,6 +1219,9 @@ def run_check(probe, name, flags, work):
         try:
             envelope = json.loads(line)
         except ValueError:
+            continue
+        if envelope.get("reason") == "compiler-artifact":
+            saw_artifact = True
             continue
         if envelope.get("reason") != "compiler-message":
             continue
@@ -1005,6 +1248,22 @@ def run_check(probe, name, flags, work):
                 )
             )
         found.append((message.get("message") or "", spans))
+    if not saw_artifact:
+        raise Refusal(
+            "probe-check-failed",
+            f"[{name}] no compiler-artifact envelope: "
+            f"{_stderr_tail(proc.stderr)}",
+        )
+    if proc.returncode != 0:
+        # Error envelopes raise above; any other nonzero
+        # exit is a cargo-level failure with no
+        # diagnostics at all (build-script panic,
+        # resolution failure, bad toolchain directive).
+        raise Refusal(
+            "probe-check-failed",
+            f"[{name}] exit {proc.returncode} without error output: "
+            f"{_stderr_tail(proc.stderr)}",
+        )
     return found
 
 
@@ -1063,6 +1322,131 @@ def normalize_span(probe, file_name, tracked):
     if rel not in tracked:
         raise Refusal("probe-untracked-span", rel[:100])
     return rel
+
+
+ALIAS_ITEM_RE = re.compile(
+    r"(?<![A-Za-z0-9_'])(?:pub(?:\s*\([^)]*\))?\s+)?"
+    r"(type|const|static)\s+([A-Za-z_][A-Za-z0-9_]*)"
+)
+
+
+def transparent_target(rhs):
+    """Dotted path when the RHS is one transparent path, else None.
+
+    A `&`/`&mut` reference to the path is still
+    transparent (a re-export of the value by reference).
+    """
+    text = rhs.strip()
+    if text.startswith("&"):
+        text = text[1:].strip()
+        if text.startswith("mut ") or text == "mut":
+            text = text[3:].strip()
+    if re.fullmatch(
+        r"(::)?[A-Za-z_][A-Za-z0-9_]*(?:::[A-Za-z_][A-Za-z0-9_]*)*", text
+    ):
+        return text
+    return None
+
+
+def alias_spans(text):
+    """[(kind, name, start, end, target)] alias-item spans.
+
+    `text` is comment/string-blanked (braces balanced,
+    newlines kept). A span starts at a `type`/`const`/
+    `static` item with an initializer (`=` at depth 0
+    before `;`/`{`/`}`) and ends at its `;` at depth 0.
+    `target` is the dotted path when the whole
+    initializer is one transparent path, else None.
+    `const fn` (incl. qualifiers), bare declarations
+    (`type A;`, trait `const X: T;`, extern `static`),
+    lifetimes (`&'static`) and idents merely containing
+    the keywords form no span. Macro bodies are covered
+    textually (their expansions are real bridges).
+    """
+    spans = []
+    for match in ALIAS_ITEM_RE.finditer(text):
+        kind = match.group(1)
+        rest = text[match.end():]
+        if kind == "const":
+            qual = re.match(r"\s*(?:unsafe\s+|extern\s+\"[^\"]*\"\s+)*", rest)
+            after = rest[qual.end():]
+            if re.match(r"fn\b", after):
+                continue
+        depth = 0
+        i = match.end()
+        n = len(text)
+        init = None
+        while i < n:
+            c = text[i]
+            if c in "{([":
+                depth += 1
+            elif c in "})]":
+                if depth == 0:
+                    break
+                depth -= 1
+            elif depth == 0:
+                if c == "=":
+                    # `==`, `=>`, `>=`, `<=`, `!=` are not bindings.
+                    nxt = text[i + 1] if i + 1 < n else ""
+                    prv = text[i - 1] if i > 0 else ""
+                    if nxt not in "=>" and prv not in "=<>!":
+                        init = i
+                        break
+                elif c in ";{}":
+                    break
+            i += 1
+        if init is None:
+            continue
+        depth = 0
+        j = init + 1
+        while j < n:
+            c = text[j]
+            if c in "{([":
+                depth += 1
+            elif c in "})]":
+                if depth == 0:
+                    break
+                depth -= 1
+            elif c == ";" and depth == 0:
+                start = text.count("\n", 0, match.start()) + 1
+                end = text.count("\n", 0, j) + 1
+                target = transparent_target(text[init + 1:j])
+                spans.append((kind, match.group(2), start, end, target))
+                break
+            j += 1
+    return spans
+
+
+def check_no_alias_bridges(probe, rows):
+    """Refuse rows enclosed in a transparent alias binding.
+
+    A downstream use of `type A = Old` (or a `const`/
+    `static` bound to one mirrored path) emits no
+    deprecation diagnostic, so the alias definition's own
+    row would silently stand for any number of hidden
+    callers. Composite initializers (arrays, expressions,
+    blocks) are not transparent: their users are not
+    switch-callers of the mentioned item.
+    """
+    by_file = {}
+    for rel, lineno, item in rows:
+        by_file.setdefault(rel, []).append((lineno, item))
+    for rel in sorted(by_file):
+        with open(
+            os.path.join(probe, rel), encoding="utf-8", errors="replace"
+        ) as handle:
+            spans = alias_spans(_strip_to_braces(handle.read()))
+        for lineno, item in sorted(by_file[rel]):
+            for kind, name, start, end, target in spans:
+                if not (start <= lineno <= end):
+                    continue
+                if target is None:
+                    continue
+                if target == item or target.endswith("::" + item):
+                    raise Refusal(
+                        "probe-alias-bridge",
+                        f"{rel}:{lineno} {item} in {kind} {name} = {target}",
+                    )
 
 
 def collect_rows(probe, diagnostics, items, bare, tracked, spans, markers):
@@ -1145,6 +1529,7 @@ def cmd_inventory(args):
                 probe, diagnostics, items, bare, tracked, spans, markers
             )
             print(f"probe: {label} {len(rows)} rows so far", file=sys.stderr)
+        check_no_alias_bridges(probe, rows)
         counts = {item: 0 for _, item in mirrors}
         for _path, _line, item in rows:
             counts[item] += 1

@@ -19267,8 +19267,6 @@ pub(crate) mod tests {
     /// permanent (unknown effects, pinned beside the lift cells).
     #[test]
     fn object_journal_refused_overflow_taint_lifts_after_void() {
-        use p11scope_ebpf_common::object_wire::OBJECT_ACTION_CREATE;
-
         // Small injected bounds: two opens, two refusals, then the
         // third refusal overflows and taints (mirrors the capacity
         // cell above).

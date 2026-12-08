@@ -59,12 +59,14 @@ impl JointReceiptReservation<'_> {
         // The exclusive borrow prevents registration/removal while native I/O
         // runs, but keep these actual state checks at the final mutation too.
         // An untouched registered key still accepts its first call's
-        // grant (the drain selects Joint in place), and a voided key
-        // accepts a fresh grant (the drain reseeds Joint in place);
+        // grant (the drain selects Joint in place), and a voided (or
+        // doomed-awaiting) key accepts a fresh grant (the drain reseeds
+        // Joint in place, disposing a doomed backlog first, counted);
         // every other re-install refuses.
         if self.registry.instance_state.by_key.contains_key(&input.key)
             && !self.registry.joint_upgrade_eligible(&input.key)
             && !self.registry.joint_reseed_eligible(&input.key)
+            && !self.registry.joint_doomed_awaiting(&input.key)
         {
             return Err((self, JointReceiptInstallRefusal::AlreadySelected));
         }

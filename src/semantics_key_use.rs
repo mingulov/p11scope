@@ -731,6 +731,53 @@ impl JointStaging {
             && self.reseeded_cooldown == 0
     }
 
+    /// Whether this fallback-doomed feed awaits a mint although its
+    /// staging never drained: S1Only with its ended receipt, a
+    /// non-resumable fallback window, no watchdog trip, no cooldown,
+    /// no stuck bar — [`Self::reseed_eligible`] minus drained
+    /// staging. Seals never cover a receiptless feed, so its staging
+    /// cannot drain by sealing; without this arm the reseed queue,
+    /// the doom probe and the reserve bypass all strand it once the
+    /// fence backlog refills, and offers stop with no recovery (the
+    /// joint wedge). Barred feeds wait for their void/health lift,
+    /// not offers, so they never qualify here. The reseed that
+    /// follows disposes the staged backlog first, counted under the
+    /// segment's reason (see [`Self::dispose_doomed_staged_for_reseed`]).
+    pub(crate) fn reseed_doomed_awaiting(&self) -> bool {
+        self.mode == FeedMode::S1Only
+            && self.selected_receipt.is_some()
+            && matches!(self.degraded_window, Some(DegradedWindow::Fallback))
+            && !self.segment_resumable
+            && !self.staged.is_empty()
+            && !self.watchdog_tripped
+            && self.reseeded_cooldown == 0
+            && !self.fresh_reseed_barred
+    }
+
+    /// Dispose every staged call of a doomed-awaiting feed as S1-direct
+    /// under its segment's reason, ahead of the reseed about to
+    /// install: the fallback-doomed segment will never seal them (no
+    /// receipt, no coverage), and the reseed must not inherit them.
+    /// Mirrors the watchdog trip's disposal (pop all, release each
+    /// ledger charge, advance the frontier, count each once) but
+    /// counts under the segment's degraded reason (fallback-direct)
+    /// instead of the watchdog, and latches nothing: the feed
+    /// reseeds immediately after. Returns the disposed count.
+    pub(crate) fn dispose_doomed_staged_for_reseed(&mut self) -> u64 {
+        let mut disposed = 0u64;
+        while let Some(head) = self.staged.pop_front() {
+            let bytes = head.charged_bytes();
+            let (position, native) = (head.position, head.resource_native);
+            let function = head.facts.function.clone();
+            drop(head);
+            self.release_or_pend(None, position, bytes, native);
+            self.frontier = self.frontier.max(position);
+            self.note_direct_reduction(&function);
+            disposed = disposed.saturating_add(1);
+        }
+        disposed
+    }
+
     /// Note one stuck pass on a reseeded segment (the commit lane
     /// re-armed with this feed's staged calls unsettled): streaks
     /// within [`RESEED_STUCK_STREAK_GAP_NS`] chain, longer gaps
@@ -832,7 +879,10 @@ impl JointStaging {
     /// incarnations, foreign lineages, loss-closed or resumable
     /// segments, feeds without a selected receipt, and feeds that
     /// are not reseedable yet all proceed to the drain's own
-    /// decision. Read-only: the drain still decides.
+    /// decision — except a doomed-awaiting feed (staged backlog that
+    /// seals never cover): it probes doomed so the birth refuses
+    /// early and named instead of installing a grant no staging can
+    /// ever consume. Read-only: the drain still decides.
     pub(crate) fn reselect_segment_doomed(
         &self,
         new_proof: &crate::semantics_objects::journal::JournalDomainProof,
@@ -840,7 +890,7 @@ impl JointStaging {
         let Some(old) = self.selected_receipt.as_ref() else {
             return false;
         };
-        if !self.reseed_eligible() {
+        if !self.reseed_eligible() && !self.reseed_doomed_awaiting() {
             return false;
         }
         if !matches!(self.degraded_window, Some(DegradedWindow::Fallback)) || self.segment_resumable
@@ -934,7 +984,9 @@ impl JointStaging {
     /// (`None`: it would reseed), without changing the feed. The staging
     /// predicate asks it so an original staged in the reseed's own pass
     /// is never disposed as an S1-only subject of the key the reseed is
-    /// about to seal.
+    /// about to seal. A doomed-awaiting feed answers past its staged
+    /// backlog: the reseed disposes it first (counted under the
+    /// segment's reason), so staging alone never blocks the decision.
     pub(crate) fn reselect_refusal(
         &self,
         receipt: &crate::semantics_objects::journal::BootstrapReceipt,
@@ -942,7 +994,7 @@ impl JointStaging {
         let Some(old) = self.selected_receipt.as_ref() else {
             return Some(ReselectRefusal::NoSegment);
         };
-        if !self.reseed_eligible() {
+        if !self.reseed_eligible() && !self.reseed_doomed_awaiting() {
             return Some(ReselectRefusal::NoSegment);
         }
         let same_domain = receipt.domain() == old.domain();
@@ -977,6 +1029,13 @@ impl JointStaging {
     ) -> Result<(), ReselectRefusal> {
         if let Some(refusal) = self.reselect_refusal(receipt) {
             return Err(refusal);
+        }
+        // A doomed-awaiting reseed inherits no backlog: dispose the
+        // staged calls the dead segment never sealed first, counted
+        // under the segment's reason, so the fresh segment starts
+        // clean and no call is lost silently.
+        if self.reseed_doomed_awaiting() {
+            self.dispose_doomed_staged_for_reseed();
         }
         self.mode = FeedMode::Joint;
         self.selected_receipt = Some(*receipt);

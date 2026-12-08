@@ -224,15 +224,18 @@ impl JointRegistrationPlan<'_> {
         // An untouched registered row holds its slot already: its
         // first call's birth selects Joint in place instead of
         // minting, so the fits gate admits it without new capacity.
-        // Any other row that fits nowhere and can no longer
-        // upgrade refuses Capacity here: an unheld row past the
-        // table limit is genuine capacity pressure, while an
+        // A doomed-awaiting row likewise needs no new slot: the drain
+        // reseeds Joint in place (disposing its backlog first,
+        // counted). Any other row that fits nowhere and can no
+        // longer upgrade refuses Capacity here: an unheld row past
+        // the table limit is genuine capacity pressure, while an
         // S1Only-held drained row that can neither upgrade nor reseed
         // could never consume the grant its late birth would reserve —
         // its birth defers for a bounded re-offer instead.
         if !fits
             && !self.registry.joint_upgrade_eligible(&input.key)
             && !self.registry.joint_reseed_eligible(&input.key)
+            && !self.registry.joint_doomed_awaiting(&input.key)
         {
             // Latch genuine capacity walls only: a held row refuses
             // for drain state (it needs no slot), so it must not

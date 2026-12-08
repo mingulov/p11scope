@@ -228,7 +228,8 @@ impl CallerRegistry {
     /// upgrade, reseed allows calls before the birth: the closed
     /// segment's loss stays counted, and the fresh receipt (same
     /// incarnation, strictly newer cut, at/above the recorded fence)
-    /// starts a new Joint segment.
+    /// starts a new Joint segment. Twin: [`Self::joint_doomed_awaiting`]
+    /// shares these key-level gates; change both together.
     pub(super) fn joint_reseed_eligible(&self, key: &InstanceKey) -> bool {
         let Some(id) = self.instance_state.by_key.get(key).copied() else {
             return false;
@@ -259,6 +260,46 @@ impl CallerRegistry {
         semantics.feed.reseed_eligible()
     }
 
+    /// Whether this key's feed awaits a mint although its staging never
+    /// drained: the same key-level gates as [`Self::joint_reseed_eligible`]
+    /// (Observed, unretired, unexhausted, negatives clear) with the
+    /// feed's doomed-awaiting arm instead of drained staging. Seals
+    /// never cover a receiptless feed, so a fallback-doomed feed's
+    /// backlog cannot drain by sealing; without this arm the reserve
+    /// bypass, the drain reseed and the reseed-acceptance probe all
+    /// strand it once the fence backlog refills (the joint wedge).
+    /// The reseed that follows disposes the backlog first, counted
+    /// under the segment's reason.
+    pub(super) fn joint_doomed_awaiting(&self, key: &InstanceKey) -> bool {
+        let Some(id) = self.instance_state.by_key.get(key).copied() else {
+            return false;
+        };
+        let Some(record) = self.instance_state.records.get(&id) else {
+            return false;
+        };
+        if record.state != InstanceLifecycle::Observed {
+            return false;
+        }
+        if self.retired.contains(record.caller) {
+            return false;
+        }
+        let Some(semantics) = self.instance_state.semantics.get(&id) else {
+            return false;
+        };
+        if semantics.authority_exhausted {
+            return false;
+        }
+        for negative in &self.instance_state.negatives {
+            if !negative.matches(key, semantics.module) {
+                continue;
+            }
+            if negative.authority_exhausted || negative.retirement.is_some() {
+                return false;
+            }
+        }
+        semantics.feed.reseed_doomed_awaiting()
+    }
+
     /// Whether this pass's pending grant for the admitted key would
     /// reseed its voided feed: the same gates, in the same order, as
     /// the reseed arm of the birth application (linked journal,
@@ -271,7 +312,8 @@ impl CallerRegistry {
     ) -> bool {
         self.joint_grants.get(&input.key).is_some_and(|grant| {
             self.journal_linked()
-                && self.joint_reseed_eligible(&input.key)
+                && (self.joint_reseed_eligible(&input.key)
+                    || self.joint_doomed_awaiting(&input.key))
                 && self.reseed_session_healthy()
                 && feed.reselect_refusal(&grant.receipt).is_none()
         })
@@ -298,6 +340,7 @@ impl CallerRegistry {
         if self.instance_state.by_key.contains_key(&input.key)
             && !self.joint_upgrade_eligible(&input.key)
             && !self.joint_reseed_eligible(&input.key)
+            && !self.joint_doomed_awaiting(&input.key)
         {
             return Err(JointReceiptInstallRefusal::AlreadySelected);
         }
@@ -537,7 +580,9 @@ impl CallerRegistry {
     }
 
     /// Queue reseed images for feeds waiting on a rebirth: an ended
-    /// segment with drained staging and no watchdog trip. The machine
+    /// segment with drained staging and no watchdog trip, or a
+    /// fallback-doomed feed awaiting a mint whose staging never
+    /// drained (seals never cover a receiptless feed). The machine
     /// calls this every Births phase before draining: a birth refused
     /// on transient pressure retries instead of stranding the feed
     /// until the next void. Duplicates are skipped; offers stay
@@ -545,7 +590,9 @@ impl CallerRegistry {
     /// Bounded by the queue cap; the scan itself is bounded by the
     /// registry limit. Returns how many images were queued.
     pub(crate) fn queue_reseed_for_awaiting_feeds(&mut self) -> usize {
-        self.queue_reseed_where(|record| record.feed.reseed_eligible())
+        self.queue_reseed_where(|record| {
+            record.feed.reseed_eligible() || record.feed.reseed_doomed_awaiting()
+        })
     }
 
     /// Note one stuck pass on reseeded feeds (the commit lane re-armed

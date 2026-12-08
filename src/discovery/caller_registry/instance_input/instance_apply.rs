@@ -179,7 +179,9 @@ impl CallerRegistry {
                         {
                             self.joint_feeds = self.joint_feeds.saturating_add(1);
                             self.joint_accounting = true;
-                        } else if self.joint_reseed_eligible(&input.key) {
+                        } else if self.joint_reseed_eligible(&input.key)
+                            || self.joint_doomed_awaiting(&input.key)
+                        {
                             // Health gate: a reseed that would arm into a
                             // stuck/unauditable session stays S1Only with
                             // its wait named; the next fresh proof retries
@@ -197,7 +199,10 @@ impl CallerRegistry {
                                     units: None,
                                 });
                             } else {
-                                // A voided feed reseeds onto the fresh receipt.
+                                // A voided (or doomed-awaiting) feed reseeds
+                                // onto the fresh receipt; the reseed
+                                // disposes a doomed backlog first, counted
+                                // under the segment's reason.
                                 let reseed = self
                                     .instance_state
                                     .semantics

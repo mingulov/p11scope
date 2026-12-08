@@ -25259,6 +25259,60 @@ fn key_operation_reseeded_segment_watchdog_trip_unmarks() {
     );
 }
 
+/// v080 joint-wedge (b) reseed: a fallback-doomed feed whose staging never
+/// drained (seals never cover a receiptless feed) reseeds onto a
+/// superseding receipt: the reseed disposes the staged backlog first,
+/// counted under the segment's reason, instead of refusing NoSegment
+/// forever. RED before the fix: `try_reselect_joint` refused NoSegment
+/// and the lane never resumed.
+#[test]
+fn key_operation_doomed_awaiting_reseed_disposes_staged_first() {
+    let mut scene = JointScene::new();
+    let bootstrap = scene.bootstrap();
+    let mut staging = JointStaging::select_joint(Some(&bootstrap));
+    for _ in 0..3 {
+        prepare_call(
+            &mut scene,
+            &mut staging,
+            &ShapedS1::shaped("C_CreateObject", CkRv::OK.0, 0, 0),
+        );
+    }
+    assert_eq!(staging.staged_len(), 3, "three calls staged");
+    let old = BootstrapReceipt::scripted(
+        bootstrap.proof(),
+        BirthKind::AttachObserved,
+        1,
+        bootstrap.closure_generation(),
+    );
+    staging.pose_fallback_segment_for_test(false, old);
+    assert!(
+        !staging.reseed_eligible(),
+        "the staged backlog blocks plain reseed"
+    );
+    assert!(
+        staging.reseed_doomed_awaiting(),
+        "the doomed feed awaits its mint"
+    );
+    let fresh = BootstrapReceipt::scripted(
+        bootstrap.proof().superseding_for_test(),
+        BirthKind::AttachObserved,
+        2,
+        bootstrap.closure_generation(),
+    );
+    assert_eq!(
+        staging.try_reselect_joint(&fresh),
+        Ok(()),
+        "the reseed installs"
+    );
+    assert_eq!(staging.staged_len(), 0, "the backlog disposed");
+    assert_eq!(
+        staging.degraded_fallback_direct(),
+        3,
+        "each disposed call counts under the segment's reason"
+    );
+    assert_eq!(staging.mode(), FeedMode::Joint, "the feed resumes Joint");
+}
+
 /// A fresh proof never reseeds onto a stuck-degraded feed until a
 /// void opens a new era: piling a fresh segment onto stuck audits
 /// re-arms the stuck session and spends the lane's interruption

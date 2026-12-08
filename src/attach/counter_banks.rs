@@ -8281,7 +8281,7 @@ pub(crate) mod tests {
                 .detail_child_ring_bytes(),
             1 << 26
         );
-        let attach = include_str!("../attach.rs");
+        let attach = crate::test_support::split_sources::read("src/attach.rs");
         assert_eq!(
             attach
                 .matches(concat!(".with_detail_child_", "ring_bytes(ring_bytes)"))

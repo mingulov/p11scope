@@ -38,12 +38,6 @@
       "reason": "dual-visible: target module-walked; row authorizes the use"
     },
     {
-      "site": "src/attach/counter_banks.rs",
-      "kind": "include_str",
-      "detail": "../attach.rs",
-      "reason": "dual-visible: target module-walked; row authorizes the use"
-    },
-    {
       "site": "src/attach/host_btf.rs",
       "kind": "include_str",
       "detail": "host_btf.rs",

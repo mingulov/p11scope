@@ -24,8 +24,8 @@ const SPLIT_SOURCES_ALLOW: &[(&str, usize, &str)] = &[
     ),
     (
         "src/attach/counter_banks.rs",
-        1,
-        "readers of will-split files; the count falls as swaps land",
+        0,
+        "fully swapped to the helper read",
     ),
     (
         "src/attach/host_btf.rs",

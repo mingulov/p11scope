@@ -115,7 +115,7 @@ src/attach.rs	28045	item_cut	pub(crate) fn reseal_test_attachment(	stay	cut over
 src/attach/async_value_flags_tests.rs	365	include_str_rs	../../crates/ebpf/src/main.rs	stay	target crates/ebpf/src/main.rs is frozen and never splits
 src/attach/continuation_guard_tests.rs	90	include_str_rs	../attach.rs	swap	swapped to the helper in the reader rework
 src/attach/continuation_guard_tests.rs	92	item_cut	fn publish_and_freeze_tail_calls(	stay	cut over helper-read text; stays (split-transparent or fails loud)
-src/attach/counter_banks.rs	8284	include_str_rs	../attach.rs	pending	pending: swap before src/attach.rs splits
+src/attach/counter_banks.rs	8284	include_str_rs	../attach.rs	swap	swapped to split_sources::read
 src/attach/host_btf.rs	401	include_str_rs	host_btf.rs	stay	target src/attach/host_btf.rs is not split in v0.7.3
 src/attach/host_btf.rs	403	item_cut	pub(crate) fn shared()	stay	cut over helper-read text; stays (split-transparent or fails loud)
 src/attach/identity_iter.rs	5531	item_cut	struct p11_vma_identity_record {	stay	cut over helper-read text; stays (split-transparent or fails loud)

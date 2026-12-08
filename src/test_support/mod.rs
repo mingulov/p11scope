@@ -8,6 +8,8 @@
 //! it records nothing and local behavior is unchanged.
 
 #[cfg(test)]
+pub(crate) mod fn_prefix;
+#[cfg(test)]
 pub(crate) mod isolation;
 #[cfg(test)]
 pub(crate) mod split_sources;

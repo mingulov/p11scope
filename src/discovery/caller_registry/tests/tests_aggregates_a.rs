@@ -38,16 +38,7 @@ pub(super) fn unrouted_row_reads_settle_or_check_pending_first() {
         line.split("//").next().unwrap_or("")
     }
     fn enclosing_fn(lines: &[&str], site: usize) -> (String, usize) {
-        for index in (0..site).rev() {
-            let trimmed = lines[index].trim_start();
-            for prefix in ["pub(crate) fn ", "pub fn ", "fn "] {
-                if let Some(rest) = trimmed.strip_prefix(prefix) {
-                    let name: String = rest.split(['(', '<']).next().unwrap_or_default().into();
-                    return (name, index);
-                }
-            }
-        }
-        (String::new(), 0)
+        crate::test_support::fn_prefix::enclosing_fn(lines, site)
     }
     fn walk(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
         let mut entries: Vec<_> = std::fs::read_dir(dir)
@@ -142,32 +133,25 @@ pub(super) fn unrouted_row_reads_settle_or_check_pending_first() {
         let lines: Vec<&str> = text.lines().collect();
         let mut found = 0usize;
         for (index, line) in lines.iter().enumerate() {
-            let trimmed = line.trim_start();
-            for prefix in ["pub(crate) fn ", "pub(super) fn ", "pub fn ", "fn "] {
-                if let Some(rest) = trimmed.strip_prefix(prefix) {
-                    let name: &str = rest.split(['(', '<']).next().unwrap_or_default();
-                    if name == *want_fn {
-                        found += 1;
-                        let end = lines
-                            .iter()
-                            .enumerate()
-                            .skip(index + 1)
-                            .find_map(|(next, candidate)| {
-                                let head = candidate.trim_start();
-                                ["pub(crate) fn ", "pub(super) fn ", "pub fn ", "fn "]
-                                    .iter()
-                                    .any(|rule| head.starts_with(rule))
-                                    .then_some(next)
-                            })
-                            .unwrap_or(lines.len());
-                        let body = lines[index..end].join("\n");
-                        if !body.contains("settled_gaps_for_test") {
-                            bad.push(format!(
-                                "{want_file}::{want_fn} does not read through settled_gaps_for_test"
-                            ));
-                        }
-                    }
-                }
+            let is_wanted = crate::test_support::fn_prefix::fn_def_name(line)
+                .is_some_and(|name| name == *want_fn);
+            if !is_wanted {
+                continue;
+            }
+            found += 1;
+            let end = lines
+                .iter()
+                .enumerate()
+                .skip(index + 1)
+                .find_map(|(next, candidate)| {
+                    crate::test_support::fn_prefix::fn_def_name(candidate).map(|_| next)
+                })
+                .unwrap_or(lines.len());
+            let body = lines[index..end].join("\n");
+            if !body.contains("settled_gaps_for_test") {
+                bad.push(format!(
+                    "{want_file}::{want_fn} does not read through settled_gaps_for_test"
+                ));
             }
         }
         if found == 0 {

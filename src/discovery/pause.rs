@@ -10849,15 +10849,7 @@ mod tests {
     }
 
     fn item_name(line: &str) -> Option<String> {
-        let mut stripped = line.strip_prefix("    ").unwrap_or(line);
-        stripped = stripped.strip_prefix("pub(crate) ").unwrap_or(stripped);
-        stripped = stripped.strip_prefix("pub ").unwrap_or(stripped);
-        for qualifier in ["const ", "async ", "unsafe "] {
-            stripped = stripped.strip_prefix(qualifier).unwrap_or(stripped);
-        }
-        let rest = stripped.strip_prefix("fn ")?;
-        let name = rest.split(['(', '<']).next()?.trim().to_string();
-        (!name.is_empty()).then_some(name)
+        crate::test_support::fn_prefix::fn_def_name(line)
     }
 
     fn offsets_of(haystack: &str, needle: &str) -> Vec<usize> {

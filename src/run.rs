@@ -15824,33 +15824,7 @@ mod tests {
 
     /// The defined name on a `fn` definition line, if any.
     fn fn_name(code: &str) -> Option<String> {
-        let mut rest = code.trim_start();
-        loop {
-            let next = rest
-                .strip_prefix("pub(crate)")
-                .or_else(|| rest.strip_prefix("pub(super)"))
-                .or_else(|| rest.strip_prefix("pub"))
-                .or_else(|| rest.strip_prefix("async"))
-                .or_else(|| rest.strip_prefix("unsafe"))
-                .or_else(|| rest.strip_prefix("const"));
-            let Some(stripped) = next else {
-                break;
-            };
-            rest = stripped.trim_start();
-        }
-        let body = rest.strip_prefix("fn ")?;
-        let name: String = body
-            .chars()
-            .take_while(|char| char.is_alphanumeric() || *char == '_')
-            .collect();
-        if name.is_empty() {
-            return None;
-        }
-        let after = body[name.len()..].trim_start();
-        if !(after.starts_with('(') || after.starts_with('<')) {
-            return None;
-        }
-        Some(name)
+        crate::test_support::fn_prefix::fn_def_name(code)
     }
 
     /// The nearest enclosing `fn` at or above `line`, with its name

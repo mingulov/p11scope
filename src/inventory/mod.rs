@@ -26513,23 +26513,11 @@ mod tests {
     }
 
     /// The nearest enclosing function above a source line: the
-    /// first `fn` definition scanning upward, by name.
+    /// first `fn` definition scanning upward, by name. Parses every
+    /// visibility form (shared helper); a fixed prefix list would
+    /// misattribute sites inside `pub(super)`/`pub(in …)` functions.
     fn sweep_enclosing_fn(lines: &[&str], site: usize) -> String {
-        (0..site)
-            .rev()
-            .find_map(|index| {
-                let trimmed = lines[index].trim_start();
-                ["pub(crate) fn ", "pub fn ", "fn "]
-                    .iter()
-                    .find_map(|prefix| trimmed.strip_prefix(prefix))
-                    .map(|rest| {
-                        rest.split(['(', '<'])
-                            .next()
-                            .unwrap_or_default()
-                            .to_string()
-                    })
-            })
-            .unwrap_or_default()
+        crate::test_support::fn_prefix::enclosing_fn(lines, site).0
     }
 
     /// The closing line of the module opened at `open`: brace
@@ -26643,16 +26631,10 @@ mod tests {
         // A5: past the test module only test modules follow — no
         // production tail can hide another terminal path.
         for (offset, line) in lines.iter().enumerate().skip(tests_open) {
-            if line.starts_with("fn ")
-                || line.starts_with("pub(crate) fn ")
-                || line.starts_with("pub fn ")
-            {
+            if crate::test_support::fn_prefix::fn_def_name_col0(line).is_some() {
                 panic!("a production function follows the test module: {line}");
             }
-            if line.starts_with("mod ")
-                || line.starts_with("pub(crate) mod ")
-                || line.starts_with("pub mod ")
-            {
+            if crate::test_support::fn_prefix::mod_def_name_col0(line).is_some() {
                 let gated = (offset.saturating_sub(5)..offset)
                     .any(|above| lines[above].trim() == "#[cfg(test)]");
                 assert!(gated, "the tail module is test-gated: {line}");
@@ -26694,16 +26676,10 @@ mod tests {
         );
         // B2: the coordinator tail past its test module is tests only.
         for (offset, line) in coord_lines.iter().enumerate().skip(coord_tests) {
-            if line.starts_with("fn ")
-                || line.starts_with("pub(crate) fn ")
-                || line.starts_with("pub fn ")
-            {
+            if crate::test_support::fn_prefix::fn_def_name_col0(line).is_some() {
                 panic!("a production function follows the coordinator tests: {line}");
             }
-            if line.starts_with("mod ")
-                || line.starts_with("pub(crate) mod ")
-                || line.starts_with("pub mod ")
-            {
+            if crate::test_support::fn_prefix::mod_def_name_col0(line).is_some() {
                 let gated = (offset.saturating_sub(5)..offset)
                     .any(|above| coord_lines[above].trim() == "#[cfg(test)]");
                 assert!(gated, "the tail module is test-gated: {line}");
@@ -26724,12 +26700,8 @@ mod tests {
             })
             .expect("the registry test module opens");
         for (offset, line) in registry_lines.iter().enumerate() {
-            if line.starts_with("fn ")
-                || line.starts_with("pub(crate) fn ")
-                || line.starts_with("pub fn ")
-                || line.starts_with("mod ")
-                || line.starts_with("pub(crate) mod ")
-                || line.starts_with("pub mod ")
+            if crate::test_support::fn_prefix::fn_def_name_col0(line).is_some()
+                || crate::test_support::fn_prefix::mod_def_name_col0(line).is_some()
             {
                 assert!(
                     offset <= registry_tests,
@@ -26752,7 +26724,7 @@ mod tests {
         let semantics_lines: Vec<&str> = semantics.lines().collect();
         let mut ranges: Vec<(usize, usize)> = Vec::new();
         for (offset, line) in semantics_lines.iter().enumerate() {
-            if (line.starts_with("mod ") || line.starts_with("pub(crate) mod "))
+            if crate::test_support::fn_prefix::mod_def_name_col0(line).is_some()
                 && line.ends_with('{')
             {
                 let gated = (offset.saturating_sub(3)..offset)

@@ -21,6 +21,7 @@
 //! reads), [`moves::where_moved`] (item-to-file mapping for ports).
 
 pub mod collect;
+pub mod fmtnorm;
 pub mod git;
 pub mod items;
 pub mod kind;

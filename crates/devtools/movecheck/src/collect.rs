@@ -1921,7 +1921,7 @@ fn push_unique(out: &mut Vec<String>, name: String) {
     }
 }
 
-fn path_text(path: &syn::Path) -> String {
+pub(crate) fn path_text(path: &syn::Path) -> String {
     path.segments
         .iter()
         .map(|segment| segment.ident.to_string())
@@ -1933,7 +1933,7 @@ fn path_text(path: &syn::Path) -> String {
 /// and self type, or the self type for an inherent block. Generic
 /// arguments are dropped here; they still prove out through the header
 /// tokens, so two headers for one name compare as changed, not as a match.
-fn impl_block_name(item: &syn::ItemImpl) -> String {
+pub(crate) fn impl_block_name(item: &syn::ItemImpl) -> String {
     let owner = ty_simple_name(&item.self_ty);
     match &item.trait_ {
         Some((polarity, path, _)) => {
@@ -1947,7 +1947,7 @@ fn impl_block_name(item: &syn::ItemImpl) -> String {
 /// Display name of an empty extern block: the ABI when written, else bare
 /// `extern`. Unsafety and attributes still prove out through the header
 /// tokens.
-fn extern_block_name(item: &syn::ItemForeignMod) -> String {
+pub(crate) fn extern_block_name(item: &syn::ItemForeignMod) -> String {
     match item.abi.name.as_ref() {
         Some(abi) => format!("extern {}", abi.value()),
         None => "extern".to_owned(),

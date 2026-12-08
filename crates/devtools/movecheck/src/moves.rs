@@ -277,7 +277,7 @@ fn verify_inner(
     }
     let base_rels: HashSet<&str> = base_files.iter().map(|file| file.rel.as_str()).collect();
     let head_rels: HashSet<&str> = head_files.iter().map(|file| file.rel.as_str()).collect();
-    let mut state = State::new(opts, &base_files, &head_files);
+    let mut state = State::new(opts, &base_files, &head_files, base);
     // Headers first: they tie children to roots for everything below.
     for file in head_files
         .iter()
@@ -434,6 +434,10 @@ struct State<'o> {
     violations: Vec<Violation>,
     /// Root -> `pub(in …)` paths introduced by widenings.
     pub_in: HashMap<String, HashSet<String>>,
+    /// Base file texts by rel, for rustfmt normalisation spans.
+    base_texts: HashMap<String, String>,
+    /// Normalised canons by (base item, head chain depth).
+    fmt_cache: HashMap<(usize, usize), Option<String>>,
 }
 
 impl<'o> State<'o> {
@@ -441,10 +445,15 @@ impl<'o> State<'o> {
         opts: &'o VerifyOptions,
         base_files: &[Collected],
         head_files: &[Collected],
+        base: &[FileContent],
     ) -> State<'o> {
         let mut base_items = Vec::new();
         for file in base_files {
             base_items.extend(file.items.iter().cloned());
+        }
+        let mut base_texts = HashMap::new();
+        for file in base {
+            base_texts.insert(file.rel.clone(), file.text.clone());
         }
         let mut head_items = Vec::new();
         for file in head_files {
@@ -476,6 +485,8 @@ impl<'o> State<'o> {
             allowed: Vec::new(),
             violations: Vec::new(),
             pub_in: HashMap::new(),
+            base_texts,
+            fmt_cache: HashMap::new(),
         }
     }
 
@@ -1034,6 +1045,86 @@ impl<'o> State<'o> {
         Ok(())
     }
 
+    /// Stage 1b: rustfmt-normalised matches for moved pairs whose raw
+    /// tokens differ only by rustfmt's own reflows at the new nesting
+    /// (joined signatures, braced match arms, dropped trailing commas).
+    /// The base span is formatted at the head chain depth and its canon
+    /// compared with the head norm; an internal failure (rustfmt absent,
+    /// unparseable synthesis, ambiguous re-extraction) leaves the pair to
+    /// stage 3, so this stage only ever turns a [`ViolationKind::ChangedTokens`]
+    /// into a match on exact normalised equality. Same-file pairs stay
+    /// violations (an edit, not a move), pinned items stay pinned, and
+    /// `mod` envelopes keep [`ViolationKind::ModChanged`]. Matches are
+    /// silent (no allowlist row): the moved list carries the evidence.
+    fn match_fmtnorm(&mut self) {
+        let Some(rustfmt) = crate::fmtnorm::resolve_rustfmt() else {
+            return;
+        };
+        let mut base_by_key: HashMap<(String, String), Vec<usize>> = HashMap::new();
+        for (index, item) in self.base_items.iter().enumerate() {
+            if self.base_consumed[index] || self.base_matched[index] {
+                continue;
+            }
+            if item.pin.is_some() {
+                continue;
+            }
+            if matches!(item.kind, ItemKind::Mod | ItemKind::Inner) {
+                continue;
+            }
+            base_by_key
+                .entry((item.kind.word().to_owned(), item.name.clone()))
+                .or_default()
+                .push(index);
+        }
+        for head_index in 0..self.head_items.len() {
+            if self.head_consumed[head_index] || self.head_matched[head_index] {
+                continue;
+            }
+            let head_item = self.head_items[head_index].clone();
+            if matches!(head_item.kind, ItemKind::Mod | ItemKind::Inner) {
+                continue;
+            }
+            let key = (head_item.kind.word().to_owned(), head_item.name.clone());
+            let Some(candidates) = base_by_key.get_mut(&key) else {
+                continue;
+            };
+            let mut found = None;
+            for (position, base_index) in candidates.iter().enumerate() {
+                let base_index = *base_index;
+                if self.base_matched[base_index] {
+                    continue;
+                }
+                let base_item = self.base_items[base_index].clone();
+                let Some(kind) = self.corresponds(&base_item, &head_item) else {
+                    continue;
+                };
+                if matches!(kind, MatchKind::Same) || !self.may_match(&base_item, kind) {
+                    continue;
+                }
+                let cache_key = (base_index, head_item.chain.len());
+                if !self.fmt_cache.contains_key(&cache_key) {
+                    let text = self.base_texts.get(&base_item.file).cloned();
+                    let normalised = text.and_then(|held| {
+                        crate::fmtnorm::normalized_canon(&held, &base_item, &head_item, &rustfmt)
+                    });
+                    self.fmt_cache.insert(cache_key, normalised);
+                }
+                let hit = self
+                    .fmt_cache
+                    .get(&cache_key)
+                    .is_some_and(|normalised| *normalised == Some(head_item.norm.clone()));
+                if hit {
+                    found = Some((position, base_index, kind));
+                    break;
+                }
+            }
+            if let Some((position, base_index, kind)) = found {
+                candidates.swap_remove(position);
+                self.record_match(base_index, head_index, kind);
+            }
+        }
+    }
+
     /// Refuse when a recipe-moved item holds a string literal that may
     /// encode a module path: derives and other macros can interpret
     /// such strings as paths, which re-resolve after the move. Same
@@ -1442,6 +1533,7 @@ impl<'o> State<'o> {
     ) -> Result<MoveReport, MoveError> {
         self.match_exact();
         self.match_visibility()?;
+        self.match_fmtnorm();
         self.check_moved_super()?;
         self.check_moved_encoded()?;
         self.classify()?;
@@ -2914,7 +3006,7 @@ mod tests {
         // is unreachable through matching; it stays as defense-in-depth
         // and is pinned direct.
         let opts = VerifyOptions::default();
-        let mut state = State::new(&opts, &[], &[]);
+        let mut state = State::new(&opts, &[], &[], &[]);
         state.pub_in.insert(
             "r.rs".to_owned(),
             ["a".to_owned(), "b".to_owned()].into_iter().collect(),
@@ -2922,7 +3014,7 @@ mod tests {
         state.check_pub_in_paths();
         assert_eq!(state.violations.len(), 1);
         assert_eq!(state.violations[0].kind, ViolationKind::VisibilityWidened);
-        let mut state = State::new(&opts, &[], &[]);
+        let mut state = State::new(&opts, &[], &[], &[]);
         state
             .pub_in
             .insert("r.rs".to_owned(), ["a".to_owned()].into_iter().collect());

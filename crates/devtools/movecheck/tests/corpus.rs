@@ -123,6 +123,10 @@ edit_kinds! {
     DoubleInlineSameName,
     ForwardMultilinePathDecl,
     TestsOutKeepsMovedUse,
+    FmtReflowTestsOut,
+    FmtReflowMatchArms,
+    FmtReflowMultilineString,
+    FmtReflowMethod,
     // Forbidden edits: `verify_files` must report violations.
     ChangedBody,
     ChangedString,
@@ -131,6 +135,7 @@ edit_kinds! {
     ChangedGenerics,
     ChangedImplAttr,
     ChangedMethodBody,
+    FmtReflowNegativeTwin,
     ShrSpaced,
     ItemDropped,
     ItemDuplicated,
@@ -360,6 +365,10 @@ fn edit_kind_name(kind: EditKind) -> &'static str {
         EditKind::DoubleInlineSameName => "DoubleInlineSameName",
         EditKind::ForwardMultilinePathDecl => "ForwardMultilinePathDecl",
         EditKind::TestsOutKeepsMovedUse => "TestsOutKeepsMovedUse",
+        EditKind::FmtReflowTestsOut => "FmtReflowTestsOut",
+        EditKind::FmtReflowMatchArms => "FmtReflowMatchArms",
+        EditKind::FmtReflowMultilineString => "FmtReflowMultilineString",
+        EditKind::FmtReflowMethod => "FmtReflowMethod",
         EditKind::ChangedBody => "ChangedBody",
         EditKind::ChangedString => "ChangedString",
         EditKind::ChangedDoc => "ChangedDoc",
@@ -367,6 +376,7 @@ fn edit_kind_name(kind: EditKind) -> &'static str {
         EditKind::ChangedGenerics => "ChangedGenerics",
         EditKind::ChangedImplAttr => "ChangedImplAttr",
         EditKind::ChangedMethodBody => "ChangedMethodBody",
+        EditKind::FmtReflowNegativeTwin => "FmtReflowNegativeTwin",
         EditKind::ShrSpaced => "ShrSpaced",
         EditKind::ItemDropped => "ItemDropped",
         EditKind::ItemDuplicated => "ItemDuplicated",
@@ -7723,6 +7733,269 @@ unsafe extern "C" {
         allowed: &[],
         must_mention: None,
     },
+    // Q3: the same tokens up to rustfmt's own reflows at the new nesting.
+    // Every base/head side below is the pinned rustfmt's canonical output
+    // at its own depth (joined lines sit at 97-99 columns, split forms one
+    // level deeper), so the suites also pin the toolchain's reflow shapes.
+    Case {
+        kind: EditKind::FmtReflowTestsOut, name: "fmt-reflow-signature-tests-out",
+        base: &[("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+pub fn production() -> u32 {
+    7
+}
+
+#[cfg(test)]
+mod tests {
+    /// Adds three values (the doc comment rides the move).
+    fn reflowed_signature(
+        first_value: u32,
+        second_value_xxxxx: u32,
+        third_value_xxxxxx: u32,
+    ) -> u32 {
+        first_value + second_value_xxxxx + third_value_xxxxxx
+    }
+}
+"#)],
+        head: &[
+            ("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+pub fn production() -> u32 {
+    7
+}
+
+#[cfg(test)]
+mod tests;
+"#),
+            ("src/parent/tests.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/parent.rs
+/// Adds three values (the doc comment rides the move).
+fn reflowed_signature(first_value: u32, second_value_xxxxx: u32, third_value_xxxxxx: u32) -> u32 {
+    first_value + second_value_xxxxx + third_value_xxxxxx
+}
+"#),
+        ],
+        path_loaded: &[], expect: Expect::MoveOnly,
+        allowed: &[AllowedKind::TestsOut, AllowedKind::NewFileHeader],
+        must_mention: None,
+    },
+    Case {
+        kind: EditKind::FmtReflowMatchArms, name: "fmt-reflow-match-arms",
+        base: &[("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+pub enum Event {
+    Read { offset: usize },
+    Assign { offset: usize },
+    Emit { offset: usize },
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Event;
+
+    fn reflowed_arms(event: &Event) -> usize {
+        let offset = match event {
+            Event::Read { offset, .. }
+            | Event::Assign { offset, .. }
+            | Event::Emit { offset, .. } => *offset,
+        };
+        offset
+    }
+}
+"#)],
+        head: &[
+            ("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+pub enum Event {
+    Read { offset: usize },
+    Assign { offset: usize },
+    Emit { offset: usize },
+}
+
+#[cfg(test)]
+mod tests;
+"#),
+            ("src/parent/tests.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/parent.rs
+use super::Event;
+
+fn reflowed_arms(event: &Event) -> usize {
+    let offset = match event {
+        Event::Read { offset, .. } | Event::Assign { offset, .. } | Event::Emit { offset, .. } => {
+            *offset
+        }
+    };
+    offset
+}
+"#),
+        ],
+        path_loaded: &[], expect: Expect::MoveOnly,
+        allowed: &[AllowedKind::TestsOut, AllowedKind::NewFileHeader],
+        must_mention: None,
+    },
+    Case {
+        kind: EditKind::FmtReflowNegativeTwin, name: "fmt-reflow-negative-twin",
+        base: &[("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+pub enum Event {
+    Read { offset: usize },
+    Assign { offset: usize },
+    Emit { offset: usize },
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Event;
+
+    fn reflowed_arms(event: &Event) -> usize {
+        let offset = match event {
+            Event::Read { offset, .. }
+            | Event::Assign { offset, .. }
+            | Event::Emit { offset, .. } => *offset,
+        };
+        offset
+    }
+}
+"#)],
+        head: &[
+            ("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+pub enum Event {
+    Read { offset: usize },
+    Assign { offset: usize },
+    Emit { offset: usize },
+}
+
+#[cfg(test)]
+mod tests;
+"#),
+            ("src/parent/tests.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/parent.rs
+use super::Event;
+
+fn reflowed_arms(event: &Event) -> usize {
+    let offset = match event {
+        Event::Read { offset, .. } | Event::Assign { offset, .. } | Event::Emit { offset, .. } => {
+            *offset + 1
+        }
+    };
+    offset
+}
+"#),
+        ],
+        path_loaded: &[], expect: Expect::Violations(&[ViolationKind::ChangedTokens]),
+        allowed: &[AllowedKind::TestsOut, AllowedKind::NewFileHeader],
+        must_mention: Some("reflowed_arms"),
+    },
+    Case {
+        kind: EditKind::FmtReflowMultilineString, name: "fmt-reflow-multiline-string",
+        base: &[("src/parent.rs", r##"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+pub fn production() -> u32 {
+    7
+}
+
+#[cfg(test)]
+mod tests {
+    #[cfg(test)]
+    fn golden_output(
+        first_value: u32,
+        second_value_xxxxxxxx: u32,
+        third_value_xxxxxxx: u32,
+    ) -> bool {
+        let expected = r#"line one
+    indented continuation
+line three
+"#;
+        let total = first_value + second_value_xxxxxxxx + third_value_xxxxxxx;
+        total == 0 && expected.len() > 3
+    }
+}
+"##)],
+        head: &[
+            ("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+pub fn production() -> u32 {
+    7
+}
+
+#[cfg(test)]
+mod tests;
+"#),
+            ("src/parent/tests.rs", r##"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/parent.rs
+#[cfg(test)]
+fn golden_output(first_value: u32, second_value_xxxxxxxx: u32, third_value_xxxxxxx: u32) -> bool {
+    let expected = r#"line one
+    indented continuation
+line three
+"#;
+    let total = first_value + second_value_xxxxxxxx + third_value_xxxxxxx;
+    total == 0 && expected.len() > 3
+}
+"##),
+        ],
+        path_loaded: &[], expect: Expect::MoveOnly,
+        allowed: &[AllowedKind::TestsOut, AllowedKind::NewFileHeader],
+        must_mention: None,
+    },
+    Case {
+        kind: EditKind::FmtReflowMethod, name: "fmt-reflow-method",
+        base: &[("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+pub fn production() -> u32 {
+    7
+}
+
+#[cfg(test)]
+mod tests {
+    struct Fixture {
+        first_value: u32,
+    }
+
+    impl Fixture {
+        fn reflowed_method(
+            &self,
+            second_value_xxxxxxxxxxx: u32,
+            third_value_xxxxxxxxxx: u32,
+        ) -> u32 {
+            self.first_value + second_value_xxxxxxxxxxx + third_value_xxxxxxxxxx
+        }
+    }
+}
+"#)],
+        head: &[
+            ("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+pub fn production() -> u32 {
+    7
+}
+
+#[cfg(test)]
+mod tests;
+"#),
+            ("src/parent/tests.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/parent.rs
+struct Fixture {
+    first_value: u32,
+}
+
+impl Fixture {
+    fn reflowed_method(&self, second_value_xxxxxxxxxxx: u32, third_value_xxxxxxxxxx: u32) -> u32 {
+        self.first_value + second_value_xxxxxxxxxxx + third_value_xxxxxxxxxx
+    }
+}
+"#),
+        ],
+        path_loaded: &[], expect: Expect::MoveOnly,
+        allowed: &[AllowedKind::TestsOut, AllowedKind::NewFileHeader],
+        must_mention: None,
+    },
 ];
 
 fn case_inputs(case: &Case) -> (Vec<FileContent>, Vec<FileContent>, VerifyOptions) {
@@ -7770,7 +8043,7 @@ fn kind_words<T: std::fmt::Debug>(kinds: &[T]) -> Vec<String> {
 fn corpus_covers_every_edit_kind() {
     // The macro keeps the enum and the list in lockstep; the length pin
     // documents the size and the per-kind loop below requires a case.
-    assert_eq!(ALL_KINDS.len(), 228, "update ALL_KINDS with the enum");
+    assert_eq!(ALL_KINDS.len(), 233, "update ALL_KINDS with the enum");
     let kinds: HashSet<EditKind> = ALL_KINDS.iter().copied().collect();
     assert_eq!(kinds.len(), ALL_KINDS.len(), "duplicate kind in ALL_KINDS");
     let names: HashSet<&str> = ALL_KINDS.iter().map(|kind| edit_kind_name(*kind)).collect();
@@ -7787,6 +8060,10 @@ fn corpus_covers_every_edit_kind() {
 
 #[test]
 fn corpus_verdicts_match() {
+    assert!(
+        p11scope_movecheck::fmtnorm::resolve_rustfmt().is_some(),
+        "fmt corpus cases need rustfmt on PATH (or $RUSTFMT)"
+    );
     for case in CASES {
         match &case.expect {
             Expect::Refusal(needle) | Expect::Error(needle) => match verify_case(case) {
@@ -7921,6 +8198,51 @@ fn tests_out_moves_are_not_renames() {
     let report = verify_case(case).unwrap();
     assert!(report.move_only, "{report:?}");
     assert!(report.renamed_tests.is_empty(), "{report:?}");
+}
+
+/// The Q3 killing exhibit (`audit_c_chunk`'s reflow shape: split patterns
+/// plus `=> *offset,` against joined patterns plus a braced arm) fails the
+/// raw comparator and passes the normalised one. The raw-norm inequality
+/// below is what makes the verdict load-bearing: a mutation that skips
+/// stage 1b turns the `FmtReflowMatchArms` corpus verdict red.
+#[test]
+fn fmt_reflow_fixture_fails_the_raw_comparator() {
+    let case = CASES
+        .iter()
+        .find(|case| case.kind == EditKind::FmtReflowMatchArms)
+        .expect("FmtReflowMatchArms case");
+    let base_text = case
+        .base
+        .iter()
+        .find(|(rel, _)| *rel == "src/parent.rs")
+        .expect("base root")
+        .1;
+    let head_text = case
+        .head
+        .iter()
+        .find(|(rel, _)| *rel == "src/parent/tests.rs")
+        .expect("head child")
+        .1;
+    let base_items = p11scope_movecheck::collect::collect_file("src/parent.rs", base_text)
+        .expect("base parses")
+        .items;
+    let head_items = p11scope_movecheck::collect::collect_file("src/parent/tests.rs", head_text)
+        .expect("head parses")
+        .items;
+    let base_fn = base_items
+        .iter()
+        .find(|item| item.name == "reflowed_arms")
+        .expect("base fn");
+    let head_fn = head_items
+        .iter()
+        .find(|item| item.name == "reflowed_arms")
+        .expect("head fn");
+    assert_ne!(
+        base_fn.norm, head_fn.norm,
+        "the exhibit must retokenize, or it cannot kill the raw comparator"
+    );
+    let report = verify_case(case).unwrap();
+    assert!(report.move_only, "{report:?}");
 }
 
 #[test]

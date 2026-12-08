@@ -20788,7 +20788,7 @@ mod tests {
     /// the whole test binary is killed.
     #[test]
     fn sigkill_probe_cleans_up_its_orphan_on_every_exit_path() {
-        let source = include_str!("run.rs");
+        let source = crate::test_support::split_sources::read("src/run.rs");
         let probe = source
             .split_once("fn sigkill_of_the_observer_resumes_a_stopped_owned_child() {\n")
             .unwrap()
@@ -24394,7 +24394,7 @@ int main(int argc, char **argv) {
     /// `run_loop` needs a live session, so the order is pinned statically.
     #[test]
     fn run_loop_reports_discovery_noise_before_returning_a_capture_error() {
-        let source = include_str!("run.rs");
+        let source = crate::test_support::split_sources::read("src/run.rs");
         let body = source
             .split_once("\nfn run_loop(")
             .unwrap()
@@ -25568,7 +25568,7 @@ int main(int argc, char **argv) {
     /// `run_loop_reports_discovery_noise_before_returning_a_capture_error`).
     #[test]
     fn prearm_release_wiring_sits_between_release_and_revalidate() {
-        let source = include_str!("run.rs");
+        let source = crate::test_support::split_sources::read("src/run.rs");
         let body = source
             .split_once("fn run_owned_inner_with_host(")
             .unwrap()
@@ -25617,7 +25617,7 @@ int main(int argc, char **argv) {
     /// `prearm_release_wiring_sits_between_release_and_revalidate`).
     #[test]
     fn witness_preload_sits_before_owned_spawn() {
-        let source = include_str!("run.rs");
+        let source = crate::test_support::split_sources::read("src/run.rs");
         let body = source
             .split_once("fn run_owned_inner_with_host(")
             .unwrap()
@@ -26227,7 +26227,7 @@ int main(int argc, char **argv) {
     /// `owned_run_arm_decision_passes_effective_flag_and_direct_child`.
     #[test]
     fn owned_run_arm_site_uses_owned_decision() {
-        let source = include_str!("run.rs");
+        let source = crate::test_support::split_sources::read("src/run.rs");
         let body = source
             .split_once("fn run_owned_inner_with_host(")
             .unwrap()
@@ -26623,7 +26623,7 @@ int main(int argc, char **argv) {
         // out=None collapse or a false literal), where the terminal
         // keeps EVIDENCE on stdout. The emitter twins prove the
         // behavior; this pins the wiring in source.
-        let source = include_str!("run.rs");
+        let source = crate::test_support::split_sources::read("src/run.rs");
         let trace_arm = source
             .split_once("fn run_loop(")
             .expect("run loop")
@@ -26660,7 +26660,7 @@ int main(int argc, char **argv) {
         // The profile loop builds real CounterCaptureInputs from the active
         // policy instead of passing None. The privileged collection cell
         // proves it behaviorally; this pins the wiring in source.
-        let source = include_str!("run.rs");
+        let source = crate::test_support::split_sources::read("src/run.rs");
         let profile_arm = source
             .split_once("fn run_loop(")
             .expect("run loop")
@@ -26696,7 +26696,7 @@ int main(int argc, char **argv) {
         // metrics selection stage resolves it and the composer adds
         // the additive ledger. The stage/composer behavior is proven
         // by the driver twins; this pins the wiring in source.
-        let source = include_str!("run.rs");
+        let source = crate::test_support::split_sources::read("src/run.rs");
         let profile_arm = source
             .split_once("fn run_loop(")
             .expect("run loop")
@@ -28489,7 +28489,7 @@ int main(int argc, char **argv) {
     /// `terminal_capture_modes_wire_shared_finish_and_drain_helpers`.
     #[test]
     fn capture_loops_idle_on_readiness() {
-        let source = include_str!("run.rs");
+        let source = crate::test_support::split_sources::read("src/run.rs");
         let profile = source
             .split_once("fn capture_profile(")
             .unwrap()
@@ -28533,7 +28533,7 @@ int main(int argc, char **argv) {
     /// `capture_loops_idle_on_readiness`.
     #[test]
     fn capture_loops_service_a_pending_stop_between_frames() {
-        let source = include_str!("run.rs");
+        let source = crate::test_support::split_sources::read("src/run.rs");
         let tick_of = |start: &str, end: &str| {
             source
                 .split_once(start)
@@ -28635,7 +28635,7 @@ int main(int argc, char **argv) {
     /// Sliced like `capture_loops_service_a_pending_stop_between_frames`.
     #[test]
     fn capture_loops_request_immediate_round_on_handles_freed() {
-        let source = include_str!("run.rs");
+        let source = crate::test_support::split_sources::read("src/run.rs");
         let tick_of = |start: &str, end: &str| {
             source
                 .split_once(start)
@@ -29316,7 +29316,7 @@ int main(int argc, char **argv) {
     /// `capture_loops_idle_on_readiness`.
     #[test]
     fn the_profile_loop_decides_each_frame_from_one_clock_read() {
-        let source = include_str!("run.rs");
+        let source = crate::test_support::split_sources::read("src/run.rs");
         let profile = source
             .split_once("fn capture_profile(")
             .unwrap()
@@ -29381,7 +29381,7 @@ int main(int argc, char **argv) {
     /// still fails; the `if` count pins the call against an `if false` guard.
     #[test]
     fn rendered_profile_frames_finish_through_the_reclaiming_helper() {
-        let source = include_str!("run.rs");
+        let source = crate::test_support::split_sources::read("src/run.rs");
         let profile = source
             .split_once("fn capture_profile(")
             .unwrap()
@@ -29582,7 +29582,7 @@ int main(int argc, char **argv) {
     /// immediately before their one readiness wait.
     #[test]
     fn capture_loops_stage_discovery_every_tick() {
-        let source = include_str!("run.rs");
+        let source = crate::test_support::split_sources::read("src/run.rs");
         for (start, end) in [
             ("fn capture_profile(", "fn write_json_report"),
             ("fn capture_trace(", "fn terminal_trace_count_line"),
@@ -30476,7 +30476,7 @@ int main(int argc, char **argv) {
     /// the rescue ran. Ledger-style per-lane slice.
     #[test]
     fn sealed_size_is_assigned_before_publication_errors() {
-        let source = include_str!("run.rs");
+        let source = crate::test_support::split_sources::read("src/run.rs");
         let profile = source
             .split_once("fn capture_profile(")
             .expect("profile loop")
@@ -31878,7 +31878,7 @@ int main(int argc, char **argv) {
     /// like the shared finish helpers below.
     #[test]
     fn both_capture_loops_sync_identity_health_from_the_control_read() {
-        let source = include_str!("run.rs");
+        let source = crate::test_support::split_sources::read("src/run.rs");
         let profile = source
             .split_once("fn capture_profile(")
             .unwrap()
@@ -31917,7 +31917,7 @@ int main(int argc, char **argv) {
     /// of reporting clean. Pinned statically like the final sync above.
     #[test]
     fn both_capture_loops_keep_a_last_good_identity_sample_per_tick() {
-        let source = include_str!("run.rs");
+        let source = crate::test_support::split_sources::read("src/run.rs");
         let profile = source
             .split_once("fn capture_profile(")
             .unwrap()
@@ -31954,7 +31954,7 @@ int main(int argc, char **argv) {
 
     #[test]
     fn terminal_capture_modes_wire_shared_finish_and_drain_helpers() {
-        let source = include_str!("run.rs");
+        let source = crate::test_support::split_sources::read("src/run.rs");
         let profile = source
             .split_once("fn capture_profile(")
             .unwrap()
@@ -32137,7 +32137,7 @@ int main(int argc, char **argv) {
     /// failing, so the shape is pinned here.
     #[test]
     fn owned_handoff_defers_terminal_fatal_past_publication() {
-        let source = include_str!("run.rs");
+        let source = crate::test_support::split_sources::read("src/run.rs");
         let body = source
             .split_once("fn seal_owned_handoff_profile(")
             .unwrap()
@@ -32190,7 +32190,7 @@ int main(int argc, char **argv) {
     /// like the shared finish helpers above.
     #[test]
     fn quiesce_blocks_report_unproven_quiescence() {
-        let source = include_str!("run.rs");
+        let source = crate::test_support::split_sources::read("src/run.rs");
         let profile = source
             .split_once("fn capture_profile(")
             .unwrap()
@@ -32223,7 +32223,7 @@ int main(int argc, char **argv) {
     /// by `an_injected_post_q_write_keeps_the_terminal_document_partial`.
     #[test]
     fn terminal_paths_seal_the_verdict_from_the_stop_gate_outcome() {
-        let source = include_str!("run.rs");
+        let source = crate::test_support::split_sources::read("src/run.rs");
         let profile = source
             .split_once("fn capture_profile(")
             .unwrap()
@@ -32302,7 +32302,7 @@ int main(int argc, char **argv) {
     // `trace_truncated` cause and can never seal COMPLETE.
     #[test]
     fn the_trace_terminal_seals_its_truncation_into_the_verdict() {
-        let source = include_str!("run.rs");
+        let source = crate::test_support::split_sources::read("src/run.rs");
         let trace = source
             .split_once("fn capture_trace(")
             .unwrap()
@@ -32476,7 +32476,7 @@ int main(int argc, char **argv) {
                 "{region} lost its bounded diagnostic emission"
             );
         }
-        let inventory = include_str!("inventory/capture.rs");
+        let inventory = crate::test_support::split_sources::read("src/inventory/capture.rs");
         assert!(
             !inventory.contains("eprintln!"),
             "inventory/capture.rs still has a blocking stderr write"
@@ -32485,7 +32485,7 @@ int main(int argc, char **argv) {
         // every other production `eprintln!`/`eprint!` (discovery notes,
         // knob notes, fanotify) routes through the no-wait sink, so a
         // stalled stderr sheds instead of parking the capture thread.
-        let macros = include_str!("lib.rs");
+        let macros = crate::test_support::split_sources::read("src/lib.rs");
         assert!(
             macros.contains("sink::try_stderr_line(&line)"),
             "the eprintln! shadow must stay on the bounded sink"
@@ -32557,7 +32557,7 @@ int main(int argc, char **argv) {
     /// one arrives).
     #[test]
     fn capture_owns_stop_signals_before_output_and_discovery() {
-        let source = include_str!("run.rs");
+        let source = crate::test_support::split_sources::read("src/run.rs");
         let body = source
             .split_once("pub fn capture(a: &CaptureArgs)")
             .unwrap()
@@ -32746,7 +32746,7 @@ int main(int argc, char **argv) {
     /// with the named error, never the default disposition.
     #[test]
     fn capture_checks_each_startup_stage_before_attach() {
-        let source = include_str!("run.rs");
+        let source = crate::test_support::split_sources::read("src/run.rs");
         let body = source
             .split_once("pub fn capture(a: &CaptureArgs)")
             .unwrap()
@@ -33011,7 +33011,7 @@ int main(int argc, char **argv) {
     /// Wiring moved after the dispatch fails here (moved-late mutant).
     #[test]
     fn engine_takes_the_stop_flag_before_the_capture_dispatch() {
-        let source = include_str!("run.rs");
+        let source = crate::test_support::split_sources::read("src/run.rs");
         let body = source
             .split_once("fn run_loop(")
             .unwrap()
@@ -36705,7 +36705,7 @@ int main(int argc, char **argv) {
             Ok(())
         }
 
-        let source = include_str!("run.rs");
+        let source = crate::test_support::split_sources::read("src/run.rs");
         contract(source).unwrap();
         let mutant = source.replacen(
             "object_capture,",
@@ -36737,7 +36737,7 @@ int main(int argc, char **argv) {
 
     #[test]
     fn an_override_exit_warning_does_not_invent_target_or_kernel_facts() {
-        let source = include_str!("run.rs");
+        let source = crate::test_support::split_sources::read("src/run.rs");
         let warning = source
             .split_once("    if accepted_uretprobe_risk && engine.expected_target_exit() {")
             .unwrap()
@@ -37058,7 +37058,7 @@ int main(int argc, char **argv) {
         // quantum, schedule a zero sleep only on progressed remainder, hand
         // the dispatch flag to the existing resync branch, and touch no
         // maps, snapshot, render or frame count.
-        let source = include_str!("run.rs");
+        let source = crate::test_support::split_sources::read("src/run.rs");
         let profile = source
             .split_once("fn capture_profile(")
             .unwrap()
@@ -37340,7 +37340,7 @@ int main(int argc, char **argv) {
         // Both modes stage through the shared helper: exactly one call per
         // loop, the per-poll overflow guard plus the report guard, exactly
         // one failure report, and the shared-allowance cap computation.
-        let source = include_str!("run.rs");
+        let source = crate::test_support::split_sources::read("src/run.rs");
         let profile = source
             .split_once("fn capture_profile(")
             .unwrap()
@@ -37913,7 +37913,7 @@ int main(int argc, char **argv) {
         // abort-on-any-cell read. (A live Session cannot fail one map
         // cell on demand, so behavior below this routing is pinned
         // through the injectable report above.)
-        let source = include_str!("run.rs");
+        let source = crate::test_support::split_sources::read("src/run.rs");
         assert_loss_report_gaps_routing(source).unwrap();
         for (original, replacement, role) in [
             (

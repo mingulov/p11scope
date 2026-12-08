@@ -423,185 +423,185 @@ src/pidns.rs	1108	include_str_rs	pidns.rs	pending	pending: swap before src/pidns
 src/pidns.rs	1110	item_cut	pub fn numbering() -> &'static PidNumbering {	stay	cut over helper-read text; stays (split-transparent or fails loud)
 src/render.rs	8685	include_str_rs	run.rs	swap	swapped to split_sources::read
 src/render.rs	8698	include_str_rs	run/root_fence_runtime.rs	swap	swapped to split_sources::read; the v0.7.3 never-split stay is superseded for .rs reads
-src/run.rs	19871	include_str_rs	run.rs	pending	pending: swap before src/run.rs splits
+src/run.rs	19871	include_str_rs	run.rs	swap	swapped to split_sources::read
 src/run.rs	19872	mod_tests_cut		stay	src/crate cut; owned by later lanes or stays
-src/run.rs	19910	include_str_rs	run.rs	pending	pending: swap before src/run.rs splits
+src/run.rs	19910	include_str_rs	run.rs	swap	swapped to split_sources::read
 src/run.rs	19911	mod_tests_cut		stay	src/crate cut; owned by later lanes or stays
 src/run.rs	19939	item_cut	fn write_streamed_report_with_recovery(	stay	cut over helper-read text; stays (split-transparent or fails loud)
-src/run.rs	20425	include_str_rs	run.rs	pending	pending: swap before src/run.rs splits
+src/run.rs	20425	include_str_rs	run.rs	swap	swapped to split_sources::read
 src/run.rs	20426	mod_tests_cut		stay	src/crate cut; owned by later lanes or stays
-src/run.rs	20647	include_str_rs	run.rs	pending	pending: swap before src/run.rs splits
+src/run.rs	20647	include_str_rs	run.rs	swap	swapped to split_sources::read
 src/run.rs	20648	mod_tests_cut		stay	src/crate cut; owned by later lanes or stays
 src/run.rs	20657	item_cut	fn abort_pending_and_name(owned: &mut Owned) -> Result<()> {	stay	cut over helper-read text; stays (split-transparent or fails loud)
-src/run.rs	20710	include_str_rs	run.rs	pending	pending: swap before src/run.rs splits
+src/run.rs	20710	include_str_rs	run.rs	swap	swapped to split_sources::read
 src/run.rs	20711	mod_tests_cut		stay	src/crate cut; owned by later lanes or stays
 src/run.rs	20733	item_cut	pub fn exit_code(&self) -> i32 {	stay	cut over helper-read text; stays (split-transparent or fails loud)
 src/run.rs	20744	item_cut	impl Drop for Owned {	stay	cut over helper-read text; stays (split-transparent or fails loud)
-src/run.rs	20757	include_str_rs	run.rs	pending	pending: swap before src/run.rs splits
+src/run.rs	20757	include_str_rs	run.rs	swap	swapped to split_sources::read
 src/run.rs	20758	mod_tests_cut		stay	src/crate cut; owned by later lanes or stays
 src/run.rs	20782	item_cut	fn finish_capture_loop(	stay	cut over helper-read text; stays (split-transparent or fails loud)
-src/run.rs	20801	include_str_rs	run.rs	pending	pending: swap before src/run.rs splits
+src/run.rs	20801	include_str_rs	run.rs	swap	swapped to split_sources::read
 src/run.rs	20803	item_cut	fn sigkill_of_the_observer_resumes_a_stopped_owned_child() {\n	stay	cut over helper-read text; stays (split-transparent or fails loud)
 src/run.rs	20806	item_cut	fn capture_end_only_allows_handoff_for_clean_duration_expiry() {\n	stay	cut over helper-read text; stays (split-transparent or fails loud)
-src/run.rs	22025	include_str_rs	run.rs	pending	pending: swap before src/run.rs splits
+src/run.rs	22025	include_str_rs	run.rs	swap	swapped to split_sources::read
 src/run.rs	22026	mod_tests_cut		stay	src/crate cut; owned by later lanes or stays
 src/run.rs	22028	item_cut	fn seal_owned_handoff_profile(	stay	cut over helper-read text; stays (split-transparent or fails loud)
 src/run.rs	22031	item_cut	fn seal_owned_handoff_trace(	stay	cut over helper-read text; stays (split-transparent or fails loud)
 src/run.rs	22035	item_cut	fn seal_owned_handoff_trace(	stay	cut over helper-read text; stays (split-transparent or fails loud)
 src/run.rs	22038	item_cut	fn finish_capture_loop(	stay	cut over helper-read text; stays (split-transparent or fails loud)
-src/run.rs	22067	include_str_rs	run.rs	pending	pending: swap before src/run.rs splits
+src/run.rs	22067	include_str_rs	run.rs	swap	swapped to split_sources::read
 src/run.rs	22068	mod_tests_cut		stay	src/crate cut; owned by later lanes or stays
 src/run.rs	22070	item_cut	fn seal_owned_handoff_trace(	stay	cut over helper-read text; stays (split-transparent or fails loud)
 src/run.rs	22073	item_cut	fn finish_capture_loop(	stay	cut over helper-read text; stays (split-transparent or fails loud)
-src/run.rs	22117	include_str_rs	run.rs	pending	pending: swap before src/run.rs splits
+src/run.rs	22117	include_str_rs	run.rs	swap	swapped to split_sources::read
 src/run.rs	22118	mod_tests_cut		stay	src/crate cut; owned by later lanes or stays
-src/run.rs	22182	include_str_rs	run.rs	pending	pending: swap before src/run.rs splits
+src/run.rs	22182	include_str_rs	run.rs	swap	swapped to split_sources::read
 src/run.rs	22183	mod_tests_cut		stay	src/crate cut; owned by later lanes or stays
 src/run.rs	22185	item_cut	fn finish_owned_handoff_error(	stay	cut over helper-read text; stays (split-transparent or fails loud)
 src/run.rs	22188	item_cut	fn seal_owned_handoff_partial(	stay	cut over helper-read text; stays (split-transparent or fails loud)
-src/run.rs	22207	include_str_rs	run.rs	pending	pending: swap before src/run.rs splits
+src/run.rs	22207	include_str_rs	run.rs	swap	swapped to split_sources::read
 src/run.rs	22208	mod_tests_cut		stay	src/crate cut; owned by later lanes or stays
 src/run.rs	22210	item_cut	fn finish_owned_handoff_error(	stay	cut over helper-read text; stays (split-transparent or fails loud)
 src/run.rs	22213	item_cut	fn seal_owned_handoff_partial(	stay	cut over helper-read text; stays (split-transparent or fails loud)
-src/run.rs	22282	include_str_rs	run.rs	pending	pending: swap before src/run.rs splits
+src/run.rs	22282	include_str_rs	run.rs	swap	swapped to split_sources::read
 src/run.rs	22283	mod_tests_cut		stay	src/crate cut; owned by later lanes or stays
 src/run.rs	22285	item_cut	fn run_owned_inner_with_host(	stay	cut over helper-read text; stays (split-transparent or fails loud)
 src/run.rs	22288	item_cut	fn preflight_uretprobe_hazard(	stay	cut over helper-read text; stays (split-transparent or fails loud)
-src/run.rs	24413	include_str_rs	run.rs	pending	pending: swap before src/run.rs splits
+src/run.rs	24413	include_str_rs	run.rs	swap	swapped to split_sources::read
 src/run.rs	24415	item_cut	\nfn run_loop(	stay	cut over helper-read text; stays (split-transparent or fails loud)
-src/run.rs	25587	include_str_rs	run.rs	pending	pending: swap before src/run.rs splits
+src/run.rs	25587	include_str_rs	run.rs	swap	swapped to split_sources::read
 src/run.rs	25589	item_cut	fn run_owned_inner_with_host(	stay	cut over helper-read text; stays (split-transparent or fails loud)
 src/run.rs	25592	item_cut	fn preflight_uretprobe_hazard(	stay	cut over helper-read text; stays (split-transparent or fails loud)
 src/run.rs	25605	item_cut	fn post_release_pass(	stay	cut over helper-read text; stays (split-transparent or fails loud)
-src/run.rs	25636	include_str_rs	run.rs	pending	pending: swap before src/run.rs splits
+src/run.rs	25636	include_str_rs	run.rs	swap	swapped to split_sources::read
 src/run.rs	25638	item_cut	fn run_owned_inner_with_host(	stay	cut over helper-read text; stays (split-transparent or fails loud)
 src/run.rs	25641	item_cut	fn preflight_uretprobe_hazard(	stay	cut over helper-read text; stays (split-transparent or fails loud)
-src/run.rs	26246	include_str_rs	run.rs	pending	pending: swap before src/run.rs splits
+src/run.rs	26246	include_str_rs	run.rs	swap	swapped to split_sources::read
 src/run.rs	26248	item_cut	fn run_owned_inner_with_host(	stay	cut over helper-read text; stays (split-transparent or fails loud)
 src/run.rs	26251	item_cut	fn preflight_uretprobe_hazard(	stay	cut over helper-read text; stays (split-transparent or fails loud)
-src/run.rs	26642	include_str_rs	run.rs	pending	pending: swap before src/run.rs splits
+src/run.rs	26642	include_str_rs	run.rs	swap	swapped to split_sources::read
 src/run.rs	26644	item_cut	fn run_loop(	stay	cut over helper-read text; stays (split-transparent or fails loud)
-src/run.rs	26679	include_str_rs	run.rs	pending	pending: swap before src/run.rs splits
+src/run.rs	26679	include_str_rs	run.rs	swap	swapped to split_sources::read
 src/run.rs	26681	item_cut	fn run_loop(	stay	cut over helper-read text; stays (split-transparent or fails loud)
-src/run.rs	26715	include_str_rs	run.rs	pending	pending: swap before src/run.rs splits
+src/run.rs	26715	include_str_rs	run.rs	swap	swapped to split_sources::read
 src/run.rs	26717	item_cut	fn run_loop(	stay	cut over helper-read text; stays (split-transparent or fails loud)
 src/run.rs	26739	item_cut	fn capture_profile(	stay	cut over helper-read text; stays (split-transparent or fails loud)
 src/run.rs	26742	item_cut	fn write_json_report	stay	cut over helper-read text; stays (split-transparent or fails loud)
 src/run.rs	26830	item_cut	fn run_terminal(	stay	cut over helper-read text; stays (split-transparent or fails loud)
-src/run.rs	26869	include_str_rs	run.rs	pending	pending: swap before src/run.rs splits
+src/run.rs	26869	include_str_rs	run.rs	swap	swapped to split_sources::read
 src/run.rs	26870	mod_tests_cut		stay	src/crate cut; owned by later lanes or stays
 src/run.rs	26871	item_cut	fn run_terminal(	stay	cut over helper-read text; stays (split-transparent or fails loud)
-src/run.rs	27902	include_str_rs	run.rs	pending	pending: swap before src/run.rs splits
+src/run.rs	27902	include_str_rs	run.rs	swap	swapped to split_sources::read
 src/run.rs	27903	mod_tests_cut		stay	src/crate cut; owned by later lanes or stays
-src/run.rs	28510	include_str_rs	run.rs	pending	pending: swap before src/run.rs splits
+src/run.rs	28510	include_str_rs	run.rs	swap	swapped to split_sources::read
 src/run.rs	28512	item_cut	fn capture_profile(	stay	cut over helper-read text; stays (split-transparent or fails loud)
 src/run.rs	28515	item_cut	fn write_json_report	stay	cut over helper-read text; stays (split-transparent or fails loud)
 src/run.rs	28519	item_cut	fn capture_trace(	stay	cut over helper-read text; stays (split-transparent or fails loud)
 src/run.rs	28522	item_cut	fn terminal_trace_count_line	stay	cut over helper-read text; stays (split-transparent or fails loud)
-src/run.rs	28554	include_str_rs	run.rs	pending	pending: swap before src/run.rs splits
-src/run.rs	28656	include_str_rs	run.rs	pending	pending: swap before src/run.rs splits
-src/run.rs	29337	include_str_rs	run.rs	pending	pending: swap before src/run.rs splits
+src/run.rs	28554	include_str_rs	run.rs	swap	swapped to split_sources::read
+src/run.rs	28656	include_str_rs	run.rs	swap	swapped to split_sources::read
+src/run.rs	29337	include_str_rs	run.rs	swap	swapped to split_sources::read
 src/run.rs	29339	item_cut	fn capture_profile(	stay	cut over helper-read text; stays (split-transparent or fails loud)
 src/run.rs	29342	item_cut	fn write_json_report	stay	cut over helper-read text; stays (split-transparent or fails loud)
 src/run.rs	29374	item_cut	fn profile_tick_snapshot	stay	cut over helper-read text; stays (split-transparent or fails loud)
-src/run.rs	29402	include_str_rs	run.rs	pending	pending: swap before src/run.rs splits
+src/run.rs	29402	include_str_rs	run.rs	swap	swapped to split_sources::read
 src/run.rs	29404	item_cut	fn capture_profile(	stay	cut over helper-read text; stays (split-transparent or fails loud)
 src/run.rs	29407	item_cut	fn write_json_report	stay	cut over helper-read text; stays (split-transparent or fails loud)
-src/run.rs	29603	include_str_rs	run.rs	pending	pending: swap before src/run.rs splits
-src/run.rs	30446	include_str_rs	run.rs	pending	pending: swap before src/run.rs splits
+src/run.rs	29603	include_str_rs	run.rs	swap	swapped to split_sources::read
+src/run.rs	30446	include_str_rs	run.rs	swap	swapped to split_sources::read
 src/run.rs	30447	mod_tests_cut		stay	src/crate cut; owned by later lanes or stays
-src/run.rs	30498	include_str_rs	run.rs	pending	pending: swap before src/run.rs splits
+src/run.rs	30498	include_str_rs	run.rs	swap	swapped to split_sources::read
 src/run.rs	30500	item_cut	fn capture_profile(	stay	cut over helper-read text; stays (split-transparent or fails loud)
 src/run.rs	30503	item_cut	fn write_json_report	stay	cut over helper-read text; stays (split-transparent or fails loud)
-src/run.rs	30529	include_str_rs	run.rs	pending	pending: swap before src/run.rs splits
+src/run.rs	30529	include_str_rs	run.rs	swap	swapped to split_sources::read
 src/run.rs	30530	mod_tests_cut		stay	src/crate cut; owned by later lanes or stays
 src/run.rs	30532	item_cut	fn write_json_report(	stay	cut over helper-read text; stays (split-transparent or fails loud)
 src/run.rs	30535	item_cut	\nfn 	stay	cut over helper-read text; stays (split-transparent or fails loud)
-src/run.rs	30553	include_str_rs	run.rs	pending	pending: swap before src/run.rs splits
+src/run.rs	30553	include_str_rs	run.rs	swap	swapped to split_sources::read
 src/run.rs	30554	mod_tests_cut		stay	src/crate cut; owned by later lanes or stays
 src/run.rs	30556	item_cut	fn capture_profile(	stay	cut over helper-read text; stays (split-transparent or fails loud)
 src/run.rs	30559	item_cut	fn capture_trace(	stay	cut over helper-read text; stays (split-transparent or fails loud)
 src/run.rs	30563	item_cut	fn capture_trace(	stay	cut over helper-read text; stays (split-transparent or fails loud)
 src/run.rs	30566	item_cut	fn terminal_trace_count_line(	stay	cut over helper-read text; stays (split-transparent or fails loud)
-src/run.rs	30601	include_str_rs	run.rs	pending	pending: swap before src/run.rs splits
+src/run.rs	30601	include_str_rs	run.rs	swap	swapped to split_sources::read
 src/run.rs	30602	mod_tests_cut		stay	src/crate cut; owned by later lanes or stays
 src/run.rs	30609	item_cut	fn capture_profile(	stay	cut over helper-read text; stays (split-transparent or fails loud)
 src/run.rs	30612	item_cut	fn capture_trace(	stay	cut over helper-read text; stays (split-transparent or fails loud)
 src/run.rs	30616	item_cut	fn capture_trace(	stay	cut over helper-read text; stays (split-transparent or fails loud)
 src/run.rs	30619	item_cut	fn terminal_trace_count_line(	stay	cut over helper-read text; stays (split-transparent or fails loud)
-src/run.rs	30704	include_str_rs	run.rs	pending	pending: swap before src/run.rs splits
+src/run.rs	30704	include_str_rs	run.rs	swap	swapped to split_sources::read
 src/run.rs	30705	mod_tests_cut		stay	src/crate cut; owned by later lanes or stays
-src/run.rs	31904	include_str_rs	run.rs	pending	pending: swap before src/run.rs splits
+src/run.rs	31904	include_str_rs	run.rs	swap	swapped to split_sources::read
 src/run.rs	31906	item_cut	fn capture_profile(	stay	cut over helper-read text; stays (split-transparent or fails loud)
 src/run.rs	31909	item_cut	fn write_json_report	stay	cut over helper-read text; stays (split-transparent or fails loud)
 src/run.rs	31913	item_cut	fn capture_trace(	stay	cut over helper-read text; stays (split-transparent or fails loud)
 src/run.rs	31916	item_cut	fn terminal_trace_count_line	stay	cut over helper-read text; stays (split-transparent or fails loud)
-src/run.rs	31943	include_str_rs	run.rs	pending	pending: swap before src/run.rs splits
+src/run.rs	31943	include_str_rs	run.rs	swap	swapped to split_sources::read
 src/run.rs	31945	item_cut	fn capture_profile(	stay	cut over helper-read text; stays (split-transparent or fails loud)
 src/run.rs	31948	item_cut	fn write_json_report	stay	cut over helper-read text; stays (split-transparent or fails loud)
 src/run.rs	31952	item_cut	fn capture_trace(	stay	cut over helper-read text; stays (split-transparent or fails loud)
 src/run.rs	31955	item_cut	fn terminal_trace_count_line	stay	cut over helper-read text; stays (split-transparent or fails loud)
-src/run.rs	31980	include_str_rs	run.rs	pending	pending: swap before src/run.rs splits
+src/run.rs	31980	include_str_rs	run.rs	swap	swapped to split_sources::read
 src/run.rs	31982	item_cut	fn capture_profile(	stay	cut over helper-read text; stays (split-transparent or fails loud)
 src/run.rs	31985	item_cut	fn capture_trace(	stay	cut over helper-read text; stays (split-transparent or fails loud)
 src/run.rs	31989	item_cut	fn capture_trace(	stay	cut over helper-read text; stays (split-transparent or fails loud)
 src/run.rs	31992	item_cut	fn terminal_trace_count_line	stay	cut over helper-read text; stays (split-transparent or fails loud)
-src/run.rs	32163	include_str_rs	run.rs	pending	pending: swap before src/run.rs splits
+src/run.rs	32163	include_str_rs	run.rs	swap	swapped to split_sources::read
 src/run.rs	32165	item_cut	fn seal_owned_handoff_profile(	stay	cut over helper-read text; stays (split-transparent or fails loud)
 src/run.rs	32168	item_cut	\nfn 	stay	cut over helper-read text; stays (split-transparent or fails loud)
-src/run.rs	32216	include_str_rs	run.rs	pending	pending: swap before src/run.rs splits
+src/run.rs	32216	include_str_rs	run.rs	swap	swapped to split_sources::read
 src/run.rs	32218	item_cut	fn capture_profile(	stay	cut over helper-read text; stays (split-transparent or fails loud)
 src/run.rs	32221	item_cut	fn capture_trace(	stay	cut over helper-read text; stays (split-transparent or fails loud)
 src/run.rs	32225	item_cut	fn capture_trace(	stay	cut over helper-read text; stays (split-transparent or fails loud)
 src/run.rs	32228	item_cut	fn terminal_trace_count_line	stay	cut over helper-read text; stays (split-transparent or fails loud)
-src/run.rs	32249	include_str_rs	run.rs	pending	pending: swap before src/run.rs splits
+src/run.rs	32249	include_str_rs	run.rs	swap	swapped to split_sources::read
 src/run.rs	32251	item_cut	fn capture_profile(	stay	cut over helper-read text; stays (split-transparent or fails loud)
 src/run.rs	32254	item_cut	fn capture_trace(	stay	cut over helper-read text; stays (split-transparent or fails loud)
 src/run.rs	32258	item_cut	fn capture_trace(	stay	cut over helper-read text; stays (split-transparent or fails loud)
 src/run.rs	32261	item_cut	fn terminal_trace_count_line	stay	cut over helper-read text; stays (split-transparent or fails loud)
-src/run.rs	32328	include_str_rs	run.rs	pending	pending: swap before src/run.rs splits
+src/run.rs	32328	include_str_rs	run.rs	swap	swapped to split_sources::read
 src/run.rs	32330	item_cut	fn capture_trace(	stay	cut over helper-read text; stays (split-transparent or fails loud)
 src/run.rs	32333	item_cut	fn terminal_trace_count_line	stay	cut over helper-read text; stays (split-transparent or fails loud)
-src/run.rs	32427	include_str_rs	run.rs	pending	pending: swap before src/run.rs splits
+src/run.rs	32427	include_str_rs	run.rs	swap	swapped to split_sources::read
 src/run.rs	32428	mod_tests_cut		stay	src/crate cut; owned by later lanes or stays
-src/run.rs	32444	include_str_rs	run.rs	pending	pending: swap before src/run.rs splits
+src/run.rs	32444	include_str_rs	run.rs	swap	swapped to split_sources::read
 src/run.rs	32445	mod_tests_cut		stay	src/crate cut; owned by later lanes or stays
-src/run.rs	32504	include_str_rs	inventory/capture.rs	pending	pending: swap before src/inventory/capture.rs splits
+src/run.rs	32504	include_str_rs	inventory/capture.rs	swap	swapped to split_sources::read
 src/run.rs	32513	include_str_rs	lib.rs	stay	target src/lib.rs is not split in v0.7.3
-src/run.rs	32585	include_str_rs	run.rs	pending	pending: swap before src/run.rs splits
+src/run.rs	32585	include_str_rs	run.rs	swap	swapped to split_sources::read
 src/run.rs	32587	item_cut	pub fn capture(a: &CaptureArgs)	stay	cut over helper-read text; stays (split-transparent or fails loud)
 src/run.rs	32590	item_cut	\nfn no_duration_notice	stay	cut over helper-read text; stays (split-transparent or fails loud)
-src/run.rs	32741	include_str_rs	run.rs	pending	pending: swap before src/run.rs splits
+src/run.rs	32741	include_str_rs	run.rs	swap	swapped to split_sources::read
 src/run.rs	32743	item_cut	pub fn run_owned(args: &RunArgs) -> Result<OwnedRunOutcome> {	stay	cut over helper-read text; stays (split-transparent or fails loud)
 src/run.rs	32746	item_cut	\nfn always_wrap(	stay	cut over helper-read text; stays (split-transparent or fails loud)
 src/run.rs	32761	mod_tests_cut		stay	src/crate cut; owned by later lanes or stays
-src/run.rs	32775	include_str_rs	run.rs	pending	pending: swap before src/run.rs splits
+src/run.rs	32775	include_str_rs	run.rs	swap	swapped to split_sources::read
 src/run.rs	32777	item_cut	pub fn capture(a: &CaptureArgs)	stay	cut over helper-read text; stays (split-transparent or fails loud)
 src/run.rs	32780	item_cut	\nfn no_duration_notice	stay	cut over helper-read text; stays (split-transparent or fails loud)
-src/run.rs	32980	include_str_rs	run.rs	pending	pending: swap before src/run.rs splits
+src/run.rs	32980	include_str_rs	run.rs	swap	swapped to split_sources::read
 src/run.rs	32981	mod_tests_cut		stay	src/crate cut; owned by later lanes or stays
-src/run.rs	33041	include_str_rs	run.rs	pending	pending: swap before src/run.rs splits
+src/run.rs	33041	include_str_rs	run.rs	swap	swapped to split_sources::read
 src/run.rs	33043	item_cut	fn run_loop(	stay	cut over helper-read text; stays (split-transparent or fails loud)
 src/run.rs	33046	item_cut	\nfn pause_failure(	stay	cut over helper-read text; stays (split-transparent or fails loud)
 src/run.rs	34383	include_str_rs	run.rs	pending	pending: swap before src/run.rs splits
 src/run.rs	34399	item_cut	\nfn 	stay	cut over helper-read text; stays (split-transparent or fails loud)
-src/run.rs	35645	include_str_rs	run.rs	pending	pending: swap before src/run.rs splits
+src/run.rs	35645	include_str_rs	run.rs	swap	swapped to split_sources::read
 src/run.rs	35647	item_cut	fn install_stop_flag_for(signals: &[libc::c_int])	stay	cut over helper-read text; stays (split-transparent or fails loud)
 src/run.rs	35657	mod_tests_cut		stay	src/crate cut; owned by later lanes or stays
-src/run.rs	36736	include_str_rs	run.rs	pending	pending: swap before src/run.rs splits
-src/run.rs	36768	include_str_rs	run.rs	pending	pending: swap before src/run.rs splits
-src/run.rs	37089	include_str_rs	run.rs	pending	pending: swap before src/run.rs splits
+src/run.rs	36736	include_str_rs	run.rs	swap	swapped to split_sources::read
+src/run.rs	36768	include_str_rs	run.rs	swap	swapped to split_sources::read
+src/run.rs	37089	include_str_rs	run.rs	swap	swapped to split_sources::read
 src/run.rs	37091	item_cut	fn capture_profile(	stay	cut over helper-read text; stays (split-transparent or fails loud)
 src/run.rs	37094	item_cut	fn write_json_report	stay	cut over helper-read text; stays (split-transparent or fails loud)
 src/run.rs	37098	item_cut	fn capture_trace(	stay	cut over helper-read text; stays (split-transparent or fails loud)
 src/run.rs	37101	item_cut	fn terminal_trace_count_line	stay	cut over helper-read text; stays (split-transparent or fails loud)
-src/run.rs	37371	include_str_rs	run.rs	pending	pending: swap before src/run.rs splits
+src/run.rs	37371	include_str_rs	run.rs	swap	swapped to split_sources::read
 src/run.rs	37373	item_cut	fn capture_profile(	stay	cut over helper-read text; stays (split-transparent or fails loud)
 src/run.rs	37376	item_cut	fn write_json_report	stay	cut over helper-read text; stays (split-transparent or fails loud)
 src/run.rs	37380	item_cut	fn capture_trace(	stay	cut over helper-read text; stays (split-transparent or fails loud)
 src/run.rs	37383	item_cut	fn terminal_trace_count_line	stay	cut over helper-read text; stays (split-transparent or fails loud)
 src/run.rs	37916	item_cut	fn report_trace_loss<W: Write>(	stay	cut over helper-read text; stays (split-transparent or fails loud)
-src/run.rs	37944	include_str_rs	run.rs	pending	pending: swap before src/run.rs splits
+src/run.rs	37944	include_str_rs	run.rs	swap	swapped to split_sources::read
 src/run/capture_loop_tests.rs	10	include_str_rs	../run.rs	pending	pending: swap before src/run.rs splits
 src/run/capture_loop_tests.rs	12	item_cut	fn capture_profile(	stay	cut over helper-read text; stays (split-transparent or fails loud)
 src/run/capture_loop_tests.rs	15	item_cut	fn write_json_report	stay	cut over helper-read text; stays (split-transparent or fails loud)

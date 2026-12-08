@@ -406,18 +406,6 @@
     {
       "site": "src/run.rs",
       "kind": "include_str",
-      "detail": "inventory/capture.rs",
-      "reason": "dual-visible: target module-walked; row authorizes the use"
-    },
-    {
-      "site": "src/run.rs",
-      "kind": "include_str",
-      "detail": "lib.rs",
-      "reason": "dual-visible: target module-walked; row authorizes the use"
-    },
-    {
-      "site": "src/run.rs",
-      "kind": "include_str",
       "detail": "run.rs",
       "reason": "dual-visible: target module-walked; row authorizes the use"
     },

@@ -152,8 +152,8 @@ const SPLIT_SOURCES_ALLOW: &[(&str, usize, &str)] = &[
     ("src/render.rs", 0, "fully swapped to the helper read"),
     (
         "src/run.rs",
-        57,
-        "reads src/lib plus will-split files; the count falls as swaps land",
+        1,
+        "one exact-count root-only pin stays pending for the split; the rest are swapped",
     ),
     (
         "src/run/capture_loop_tests.rs",

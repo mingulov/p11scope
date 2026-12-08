@@ -9132,7 +9132,7 @@ pub(crate) mod tests {
             };
             assert_eq!(document["evidence"]["object_capture"], expected);
         }
-        let source = include_str!("run.rs");
+        let source = crate::test_support::split_sources::read("src/run.rs");
         assert!(
             source.contains("session.object_capture_evidence()"),
             "evidence_for must wire the session status"
@@ -9145,7 +9145,7 @@ pub(crate) mod tests {
             !source.contains("Session::object_capture_evidence()"),
             "output evidence never re-reads the global cache"
         );
-        let fence = include_str!("run/root_fence_runtime.rs");
+        let fence = crate::test_support::split_sources::read("src/run/root_fence_runtime.rs");
         assert!(
             fence.contains("session.object_capture_evidence()"),
             "evidence_for must wire the session status"

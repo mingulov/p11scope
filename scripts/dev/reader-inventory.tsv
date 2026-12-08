@@ -420,8 +420,8 @@ src/output.rs	6282	item_cut	pub fn commit(self)	stay	cut over helper-read text; 
 src/output.rs	6285	item_cut	fn publish(	stay	cut over helper-read text; stays (split-transparent or fails loud)
 src/pidns.rs	1108	include_str_rs	pidns.rs	pending	pending: swap before src/pidns.rs splits
 src/pidns.rs	1110	item_cut	pub fn numbering() -> &'static PidNumbering {	stay	cut over helper-read text; stays (split-transparent or fails loud)
-src/render.rs	8685	include_str_rs	run.rs	pending	pending: swap before src/run.rs splits
-src/render.rs	8698	include_str_rs	run/root_fence_runtime.rs	stay	target src/run/root_fence_runtime.rs is not split in v0.7.3
+src/render.rs	8685	include_str_rs	run.rs	swap	swapped to split_sources::read
+src/render.rs	8698	include_str_rs	run/root_fence_runtime.rs	swap	swapped to split_sources::read; the v0.7.3 never-split stay is superseded for .rs reads
 src/run.rs	19871	include_str_rs	run.rs	pending	pending: swap before src/run.rs splits
 src/run.rs	19872	mod_tests_cut		stay	src/crate cut; owned by later lanes or stays
 src/run.rs	19910	include_str_rs	run.rs	pending	pending: swap before src/run.rs splits

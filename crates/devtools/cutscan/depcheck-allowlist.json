@@ -440,18 +440,6 @@
       "reason": "dual-visible: target module-walked; row authorizes the use"
     },
     {
-      "site": "src/render.rs",
-      "kind": "include_str",
-      "detail": "run.rs",
-      "reason": "dual-visible: target module-walked; row authorizes the use"
-    },
-    {
-      "site": "src/render.rs",
-      "kind": "include_str",
-      "detail": "run/root_fence_runtime.rs",
-      "reason": "dual-visible: target module-walked; row authorizes the use"
-    },
-    {
       "site": "src/run.rs",
       "kind": "include_str",
       "detail": "inventory/capture.rs",

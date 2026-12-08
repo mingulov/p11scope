@@ -153,11 +153,7 @@ const SPLIT_SOURCES_ALLOW: &[(&str, usize, &str)] = &[
         1,
         "readers of will-split files; the count falls as swaps land",
     ),
-    (
-        "src/render.rs",
-        2,
-        "reads run.rs plus a test-only runtime; the count falls as its swap lands",
-    ),
+    ("src/render.rs", 0, "fully swapped to the helper read"),
     (
         "src/run.rs",
         57,

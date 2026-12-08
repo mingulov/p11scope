@@ -22,19 +22,31 @@ the switch; it is generated on demand, never pinned.
 Fail-closed throughout: marker lines must declare their item, every
 diagnostic must attribute to a mirrored item, error-level output
 refuses (a broken tree suppresses warnings), and foreign spans
-refuse. No ``syn`` facts, no import rewriting, no rename/break
-cycles: one tree, three checks.
+refuse. Coverage is an allowlist: reverse dependents must be
+workspace members on a direct, unconditional, non-optional edge,
+in featureless members with no required-features targets and no
+re-export of the root; declarations must be unique per file; no
+``allow``/``expect`` of ``deprecated``/``warnings`` may sit in
+compiled code; inherited lint-silencing flags refuse. No ``syn``
+facts, no import rewriting, no rename/break cycles: one tree,
+four checks.
 """
 
 import argparse
 import json
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
 import tempfile
 import time
+
+try:
+    import tomllib
+except ImportError:
+    tomllib = None  # refused at use: manifests need a TOML parser
 
 ATTR = '#[deprecated(note = "records-inventory-probe")] '
 
@@ -183,9 +195,12 @@ def insert_deprecated(probe, mirrors, markers):
     Same-line insertion shifts no lines, so diagnostic spans need
     no remapping (asserted per file). Every marker line must
     declare its item or the run refuses: a moved declaration
-    fails loud here, never silently un-instrumented. All
-    insertions must land under src/ (the p11scope package); the
-    manifest check is dropped on that proof.
+    fails loud here, never silently un-instrumented. Each
+    item's declaration pattern must match exactly once per
+    file (a cfg-gated twin would stay un-instrumented and
+    silently uncovered). All insertions must land under src/
+    (the p11scope package); the manifest check is dropped on
+    that proof.
     """
     by_file = {}
     for old_file, item in mirrors:
@@ -200,10 +215,23 @@ def insert_deprecated(probe, mirrors, markers):
         full = os.path.join(probe, old_file)
         try:
             with open(full, "rb") as handle:
-                lines = handle.read().splitlines(keepends=True)
+                raw = handle.read()
         except OSError:
             raise Refusal("rename-file-missing", full)
+        lines = raw.splitlines(keepends=True)
         before = len(lines)
+        code = _strip_to_braces(raw.decode("utf-8", "replace"))
+        seen = set()
+        for _lineno, item in by_file[old_file]:
+            if item in seen:
+                continue
+            seen.add(item)
+            matches = decl_pattern(item).findall(code)
+            if len(matches) != 1:
+                raise Refusal(
+                    "probe-twin-declaration",
+                    f"{old_file} {item}: {len(matches)} matches",
+                )
         for lineno, item in sorted(by_file[old_file]):
             if lineno < 1 or lineno > len(lines):
                 raise Refusal(
@@ -542,64 +570,379 @@ def walk_files(root, suffix):
     return sorted(found)
 
 
-DEP_SECTION_RE = re.compile(
-    r"\[\s*(?:target\.[^\]]+\.)?(?:dev-|build-)?dependencies(?:\..*)?\s*\]"
-)
+DEP_TABLE_NAMES = ("dependencies", "dev-dependencies", "build-dependencies")
 
 
-def manifest_depends_on(text, root_pkg):
-    """True when dependency sections name the root package."""
-    section = None
-    for line in text.splitlines():
-        stripped = line.strip()
-        if stripped.startswith("["):
-            header = re.match(r"\[(.+)\]$", stripped)
-            section = header.group(1) if header else None
+def load_manifest(path):
+    """Parsed TOML manifest (refuses when missing/unparseable)."""
+    if tomllib is None:
+        raise Refusal("probe-needs-tomllib", path)
+    try:
+        with open(path, "rb") as handle:
+            return tomllib.load(handle)
+    except OSError:
+        raise Refusal("probe-manifest-unreadable", path)
+    except tomllib.TOMLDecodeError as error:
+        raise Refusal("probe-manifest-unparseable", f"{path}: {error}")
+
+
+def dependency_tables(manifest):
+    """[(table, mapping)] for every dependency table in a manifest."""
+    tables = []
+    for name in DEP_TABLE_NAMES:
+        mapping = manifest.get(name)
+        if isinstance(mapping, dict):
+            tables.append((name, mapping))
+    target = manifest.get("target")
+    if isinstance(target, dict):
+        for cfg, group in sorted(target.items()):
+            if not isinstance(group, dict):
+                continue
+            for name in DEP_TABLE_NAMES:
+                mapping = group.get(name)
+                if isinstance(mapping, dict):
+                    tables.append((f"target.{cfg}.{name}", mapping))
+    return tables
+
+
+def edge_targets_root(key, spec, root_pkg):
+    """True when a manifest edge entry names the root package."""
+    if isinstance(spec, str):
+        return key == root_pkg
+    if not isinstance(spec, dict):
+        return False
+    return key == root_pkg or spec.get("package") == root_pkg
+
+
+def check_dependent_edges(dep, manifest, metadata_deps, root_pkg):
+    """Refuse a root edge outside the known-good shape.
+
+    Known-good: direct (not workspace-inherited),
+    unconditional (no target gate), non-optional. Kinds
+    (normal/dev/build) are all covered: the member check
+    compiles every target including build scripts. Edge
+    kinds come from cargo metadata; workspace inheritance
+    (which metadata resolves away) comes from the manifest
+    text. Anything else refuses with its typed reason.
+    """
+    for entry in metadata_deps:
+        if entry.get("name") != root_pkg:
             continue
-        if section is None or DEP_SECTION_RE.match(f"[{section}]") is None:
+        detail = f"{dep}: kind={entry.get('kind') or 'normal'}"
+        if entry.get("optional"):
+            raise Refusal("probe-optional-dependent", detail)
+        if entry.get("target") is not None:
+            raise Refusal(
+                "probe-target-gated-dependent",
+                f"{detail} target={entry['target']}",
+            )
+    for table, mapping in dependency_tables(manifest):
+        for key, spec in mapping.items():
+            if not edge_targets_root(key, spec, root_pkg):
+                continue
+            if isinstance(spec, dict) and spec.get("workspace") is True:
+                raise Refusal(
+                    "probe-workspace-inherited-dependent",
+                    f"{dep} [{table}] {key}",
+                )
+
+
+def check_dependent_featureless(dep, manifest, metadata_deps, metadata_targets):
+    """Refuse a dependent whose code can branch on features.
+
+    A `[features]` table, any optional edge (an implicit
+    feature even without the table), or a target with
+    `required-features` means the default-resolve member
+    check may skip code that names root items.
+    """
+    if "features" in manifest:
+        raise Refusal("probe-featured-dependent", dep)
+    for entry in metadata_deps:
+        if entry.get("optional"):
+            raise Refusal(
+                "probe-featured-dependent",
+                f"{dep}: optional {entry.get('name')}",
+            )
+    for target in metadata_targets:
+        required = target.get("required-features") or []
+        if required:
+            raise Refusal(
+                "probe-required-features-target",
+                f"{dep}: {target.get('name')} needs {','.join(required)}",
+            )
+
+
+def _brace_idents(text):
+    """Idents bound by a `{a, b as c}` import list."""
+    idents = []
+    for piece in text.split(","):
+        piece = piece.strip()
+        if " as " in f" {piece} ":
+            piece = piece.rsplit(" as ", 1)[1].strip()
+        else:
+            piece = piece.split("::", 1)[0].strip()
+        if re.match(r"^[A-Za-z_][A-Za-z0-9_]*$", piece):
+            idents.append(piece)
+    return idents
+
+
+def root_visible_names(stripped, root_pkg):
+    """Idents that can start a path to root items in one file.
+
+    The crate name itself, `extern crate` renames, `use`
+    renames (`as`), and single-segment imports from the root
+    (`use root::Segment`, brace lists included), closed to a
+    fixpoint so multi-hop renames are covered too. A `pub
+    use` starting with any of them bridges root items
+    outward.
+    """
+    names = {root_pkg}
+    changed = True
+    while changed:
+        changed = False
+        alternatives = "|".join(
+            re.escape(name) for name in sorted(names, key=len, reverse=True)
+        )
+        for match in re.finditer(
+            r"use\s+(?:::)?(?:" + alternatives + r")\b[^;]*?"
+            r"\bas\s+([A-Za-z_][A-Za-z0-9_]*)",
+            stripped,
+        ):
+            if match.group(1) not in names:
+                names.add(match.group(1))
+                changed = True
+        for match in re.finditer(
+            r"extern\s+crate\s+"
+            + re.escape(root_pkg)
+            + r"\s+as\s+([A-Za-z_][A-Za-z0-9_]*)",
+            stripped,
+        ):
+            if match.group(1) not in names:
+                names.add(match.group(1))
+                changed = True
+        for match in re.finditer(
+            r"use\s+(?:::)?(?:" + alternatives + r")::\{([^}]*)\}",
+            stripped,
+        ):
+            for piece in _brace_idents(match.group(1)):
+                if piece not in names:
+                    names.add(piece)
+                    changed = True
+        for match in re.finditer(
+            r"use\s+(?:::)?(?:" + alternatives + r")::"
+            r"([A-Za-z_][A-Za-z0-9_]*)\s*;",
+            stripped,
+        ):
+            if match.group(1) not in names:
+                names.add(match.group(1))
+                changed = True
+    return names
+
+
+PUB_USE_RE = re.compile(r"pub\s+use\s+([^;]*);")
+
+HOP_ROOTS = ("crate", "self", "super")
+
+
+def check_no_root_reexport(root, members, root_pkg):
+    """Refuse any member re-export that could bridge root out.
+
+    Only non-root members are scanned: the root's own files
+    cannot self-import, and detached trees are refused at
+    the dependency edge when they matter. Strings and
+    comments are blanked first; continued lines, leading
+    `::`, and renames are covered via the visible-names
+    closure, `extern crate` aliases are unioned crate-wide
+    (2015 `extern crate` is crate-global), and indirect
+    hops (`pub use crate|self|super::SEG` through a name
+    imported from the root in the same file) resolve their
+    next segment. Every compiled re-export chain bottoms
+    out at a direct or in-file-indirect bridge, so
+    via-member and detached chains always trip this scan
+    at the bridge. Residual: macro-generated paths need
+    name resolution and are not covered.
+    """
+    code_name = root_pkg.replace("-", "_")
+    prefixes = sorted(
+        member + "/" for member in members if member not in (".", "")
+    )
+    files = [
+        path
+        for path in walk_files(root, ".rs")
+        if any(path.startswith(prefix) for prefix in prefixes)
+    ]
+    bodies = {}
+    crate_aliases = set()
+    for path in files:
+        with open(
+            os.path.join(root, path), encoding="utf-8", errors="replace"
+        ) as handle:
+            stripped = _strip_to_braces(handle.read())
+        bodies[path] = stripped
+        for match in re.finditer(
+            r"extern\s+crate\s+"
+            + re.escape(code_name)
+            + r"\s+as\s+([A-Za-z_][A-Za-z0-9_]*)",
+            stripped,
+        ):
+            crate_aliases.add(match.group(1))
+    for path in files:
+        stripped = bodies[path]
+        names = root_visible_names(stripped, code_name) | crate_aliases
+        for match in PUB_USE_RE.finditer(stripped):
+            stmt = match.group(1).strip()
+            if stmt.startswith("::"):
+                stmt = stmt[2:]
+            first = stmt.split("::", 1)[0].split("{", 1)[0].strip()
+            bridged = first in names
+            if not bridged and first in HOP_ROOTS:
+                rest = stmt.split("::", 1)[1] if "::" in stmt else ""
+                head = rest.split("::", 1)[0]
+                if "{" in head:
+                    segs = _brace_idents(
+                        head.split("{", 1)[1].rsplit("}", 1)[0]
+                    )
+                else:
+                    segs = [head.strip()]
+                bridged = any(seg in names for seg in segs)
+            if bridged:
+                lineno = stripped.count("\n", 0, match.start()) + 1
+                raise Refusal("probe-root-reexport", f"{path}:{lineno}")
+
+
+ALLOW_RE = re.compile(r"\b(allow|expect)\s*\([^)]*\b(deprecated|warnings)\b")
+
+
+def check_no_allow_lints(root, members, checked_dirs):
+    """Refuse allow/expect(deprecated|warnings) in compiled code.
+
+    Only checked packages compile (the root plus the guard's
+    dependents); an allow there would shrink the counts
+    silently. Comments and strings are blanked first so
+    documentation never trips the scan. Non-checked members
+    and detached manifest trees never compile and are
+    skipped.
+    """
+    cargodirs = set()
+    for path in walk_files(root, "Cargo.toml"):
+        cargodirs.add(os.path.normpath(os.path.dirname(path)))
+    excluded = sorted(
+        directory
+        for directory in set(members) | cargodirs
+        if directory not in checked_dirs and directory != "."
+    )
+    for path in walk_files(root, ".rs"):
+        if any(path.startswith(directory + "/") for directory in excluded):
             continue
-        if re.match(re.escape(root_pkg) + r"\s*=", stripped):
-            return True
-        if re.search(r'package\s*=\s*"' + re.escape(root_pkg) + r'"', stripped):
-            return True
-    return False
+        with open(
+            os.path.join(root, path), encoding="utf-8", errors="replace"
+        ) as handle:
+            stripped = _strip_to_braces(handle.read())
+        match = ALLOW_RE.search(stripped)
+        if match:
+            lineno = stripped.count("\n", 0, match.start()) + 1
+            lint = match.group(2)
+            reason = (
+                "probe-allow-deprecated"
+                if lint == "deprecated"
+                else "probe-allow-warnings"
+            )
+            raise Refusal(reason, f"{path}:{lineno}")
+
+
+def check_manifest_lints(root, root_manifest, dependents):
+    """Refuse `[lints]` silencing of the signal in built packages.
+
+    The root package and every dependent compile; a
+    `[lints.<tool>] deprecated|warnings = "allow"` entry
+    (bare or `{ level = ... }`, direct or workspace
+    inherited) would mute the signal package-wide as
+    surely as an attribute. Only `allow` refuses: `warn`
+    keeps the diagnostic stream intact.
+    """
+    workspace = root_manifest.get("workspace")
+    workspace_lints = (
+        workspace.get("lints") if isinstance(workspace, dict) else None
+    )
+    if not isinstance(workspace_lints, dict):
+        workspace_lints = {}
+    manifests = [(".", root_manifest)]
+    for dep in dependents:
+        manifests.append(
+            (dep, load_manifest(os.path.join(root, dep, "Cargo.toml")))
+        )
+    for where, manifest in manifests:
+        lints = manifest.get("lints")
+        if not isinstance(lints, dict):
+            continue
+        tables = [lints]
+        if lints.get("workspace") is True:
+            tables.append(workspace_lints)
+        for table in tables:
+            for tool, keys in table.items():
+                if tool == "workspace" or not isinstance(keys, dict):
+                    continue
+                for lint, level in keys.items():
+                    if lint not in ("deprecated", "warnings"):
+                        continue
+                    if isinstance(level, dict):
+                        level = level.get("level")
+                    if level == "allow":
+                        reason = (
+                            "probe-allow-deprecated"
+                            if lint == "deprecated"
+                            else "probe-allow-warnings"
+                        )
+                        raise Refusal(
+                            reason,
+                            f"{where}/Cargo.toml [lints.{tool}] {lint}",
+                        )
 
 
 def check_reverse_dependents(root):
-    """{pkg: is_root} checked set; fail closed on coverage gaps.
+    """{pkg: is_root} checked set; allowlist, fail closed on gaps.
 
     Every direct dependent of the root package must be a
-    workspace member (a detached path-dependent is not
-    compiled by any check and refuses), featureless (a
-    featured dependent needs per-config design, it refuses),
-    and no member may re-export the root (`pub use
-    <root>::` would let non-dependents name root items
-    through it). The returned set drives the check plan, so
-    a new dependent is covered the run it appears (and the
-    counts pin goes loud if it adds a use). Git-free: members
-    come from cargo metadata, detached discovery and the
-    re-export scan walk the tree.
+    workspace member on a known-good edge (direct, not
+    workspace-inherited; unconditional, no target gate;
+    non-optional), in a featureless member (no `[features]`
+    table, no optional edge, no `required-features`
+    target), and no member may re-export the root (a bridge
+    would let non-dependents name root items through it).
+    Compiled code must carry no `allow`/`expect` of
+    `deprecated`/`warnings`, and no built manifest may
+    silence them via `[lints]`. The returned set drives the
+    check plan, so a new dependent is covered the run it
+    appears (and the counts pin goes loud if it adds a
+    use). Git-free: members come from cargo metadata,
+    detached discovery and the source scans walk the tree.
     """
     metadata = cargo_metadata(root)
     by_dir = {}
+    deps_by_dir = {}
+    targets_by_dir = {}
     for package in metadata.get("packages", []):
         manifest = package.get("manifest_path", "")
         rel = os.path.relpath(os.path.dirname(manifest), root)
-        by_dir[os.path.normpath(rel)] = package["name"]
+        key = os.path.normpath(rel)
+        by_dir[key] = package["name"]
+        deps_by_dir[key] = package.get("dependencies", [])
+        targets_by_dir[key] = package.get("targets", [])
     if "." not in by_dir and "" not in by_dir:
         raise Refusal("probe-no-root-package", root)
     root_pkg = by_dir.get(".", by_dir.get(""))
     members = set(by_dir)
     dependents = set()
     for path in walk_files(root, "Cargo.toml"):
-        full = os.path.join(root, path)
-        try:
-            with open(full, encoding="utf-8") as handle:
-                text = handle.read()
-        except OSError:
-            raise Refusal("probe-manifest-unreadable", path)
-        if manifest_depends_on(text, root_pkg):
-            dependents.add(os.path.dirname(path))
+        manifest = load_manifest(os.path.join(root, path))
+        for _table, mapping in dependency_tables(manifest):
+            found = any(
+                edge_targets_root(key, spec, root_pkg)
+                for key, spec in mapping.items()
+            )
+            if found:
+                dependents.add(os.path.dirname(path))
+                break
     dependents.discard("")
     dependents.discard(".")
     for dep in sorted(dependents):
@@ -607,43 +950,17 @@ def check_reverse_dependents(root):
             raise Refusal("probe-detached-dependent", dep)
     checked = {root_pkg: True}
     for dep in sorted(dependents):
-        with open(
-            os.path.join(root, dep, "Cargo.toml"), encoding="utf-8"
-        ) as handle:
-            text = handle.read()
-        section = None
-        for line in text.splitlines():
-            stripped = line.strip()
-            header = re.match(r"\[(.+)\]$", stripped)
-            if header:
-                section = header.group(1)
-                if section == "features":
-                    raise Refusal("probe-featured-dependent", dep)
+        manifest = load_manifest(os.path.join(root, dep, "Cargo.toml"))
+        check_dependent_edges(dep, manifest, deps_by_dir[dep], root_pkg)
+        check_dependent_featureless(
+            dep, manifest, deps_by_dir[dep], targets_by_dir[dep]
+        )
         checked[by_dir[dep]] = False
-    reexport = re.compile(
-        r"pub\s+use\s+" + re.escape(root_pkg) + r"(?![A-Za-z0-9_])"
-    )
-    # Only non-root members can bridge root items outward; the
-    # root's own files cannot self-import, and detached trees
-    # are refused at the dependency edge when they matter.
-    prefixes = sorted(
-        member + "/" for member in members if member not in (".", "")
-    )
-    for path in walk_files(root, ".rs"):
-        if not any(path.startswith(prefix) for prefix in prefixes):
-            continue
-        with open(
-            os.path.join(root, path), encoding="utf-8", errors="replace"
-        ) as handle:
-            for lineno, line in enumerate(handle, 1):
-                stripped = line.strip()
-                if stripped.startswith(("//", "/*", "*")):
-                    continue
-                if reexport.search(line):
-                    raise Refusal(
-                        "probe-root-reexport",
-                        f"{path}:{lineno}",
-                    )
+    check_no_root_reexport(root, members, root_pkg)
+    checked_dirs = {dep for dep in members if by_dir[dep] in checked}
+    check_no_allow_lints(root, members, checked_dirs)
+    root_manifest = load_manifest(os.path.join(root, "Cargo.toml"))
+    check_manifest_lints(root, root_manifest, sorted(dependents))
     return checked
 
 
@@ -685,7 +1002,9 @@ def check_plan(checked):
     """[(name, package, cargo_flags)] derived from the checked set.
 
     The root package runs every config. Reverse dependents are
-    featureless (guarded by `check_reverse_dependents`), so one
+    allowlisted (guarded by `check_reverse_dependents`: direct
+    unconditional non-optional edge, featureless member, no
+    required-features target, no re-export), so one
     default-resolve check each covers them completely: their
     code cannot branch on features, and the p11scope APIs they
     use are ungated, so any feature set warns identically.
@@ -712,6 +1031,36 @@ def cargo_prefix():
     return ["./scripts/cargo.sh", "+1.99.1"]
 
 
+LINT_SILENCE_PREFIXES = ("-A", "--allow", "--cap-lints")
+
+
+def check_probe_rustflags():
+    """Refuse inherited lint-silencing flags for the probe run.
+
+    `-A`/`--allow`/`--cap-lints` in RUSTFLAGS (shell words)
+    or CARGO_ENCODED_RUSTFLAGS (`\\x1f`-joined) would
+    survive the appended `--cap-lints=warn` (it caps
+    downward only) and mute the signal run-wide. Anything
+    else is inherited unchanged.
+    """
+    inherited = {}
+    if "RUSTFLAGS" in os.environ:
+        try:
+            inherited["RUSTFLAGS"] = shlex.split(os.environ["RUSTFLAGS"])
+        except ValueError as error:
+            raise Refusal("probe-rustflags-unparseable", f"RUSTFLAGS: {error}")
+    if "CARGO_ENCODED_RUSTFLAGS" in os.environ:
+        inherited["CARGO_ENCODED_RUSTFLAGS"] = os.environ[
+            "CARGO_ENCODED_RUSTFLAGS"
+        ].split("\x1f")
+    for var, tokens in inherited.items():
+        for token in tokens:
+            if any(
+                token.startswith(prefix) for prefix in LINT_SILENCE_PREFIXES
+            ):
+                raise Refusal("probe-inherited-lint-silence", f"{var}: {token}")
+
+
 def run_check(probe, name, flags, work):
     """Deprecated diagnostics for one config; refuse on errors.
 
@@ -720,6 +1069,7 @@ def run_check(probe, name, flags, work):
     is its own precheck. Returns [(message, spans)] with spans
     [(file, start_line)] for primary .rs spans.
     """
+    check_probe_rustflags()
     cmd = cargo_prefix() + ["check", "--locked", "--message-format=json"]
     cmd.extend(flags)
     env = dict(os.environ)
@@ -787,7 +1137,10 @@ MSG_RE = re.compile(r"use of deprecated (\S+(?: \S+)?) `([^`]+)`")
 # Message kinds attributed to the resolved item. `field` is
 # excluded (a field access names no item: the struct/enum use
 # on a nominal line warns separately, and a bare field access
-# needs no switch edit).
+# needs no switch edit). rustc 1.99.1 reports struct-variant
+# uses as plain `variant` (proven on a scratch crate); the
+# `struct variant` arm is unobserved but kept defensively.
+# Both are pinned.
 VARIANT_KINDS = ("variant", "unit variant", "tuple variant", "struct variant")
 
 

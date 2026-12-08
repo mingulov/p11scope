@@ -139,8 +139,10 @@ class PinOmissionNotesOracleTests(unittest.TestCase):
         # notes with the pinned kind, a well-formed identity, an exact
         # window, and equal loss-count pairs. Anything else — a
         # present-but-empty list, a non-list, a wrong kind, a malformed
-        # identity, a backward or miscounted window, a moved pair, or an
-        # unknown or missing key — fails closed in every lane.
+        # identity, a backward or miscounted window, a moved pair, an
+        # unknown or missing key, an out-of-range stamp inside an
+        # otherwise consistent window, an unbounded stamp, or an
+        # equality-colliding non-bool flag — fails closed in every lane.
         bad_note_values = [
             {"kind": "settled"},
             {"kind": None},
@@ -167,6 +169,12 @@ class PinOmissionNotesOracleTests(unittest.TestCase):
             {"module_refused_at_settle": True},
             {"module_lowered_at_omission": True},
             {"module_refused_at_settle": "false"},
+            # Below: one-guard holes (each violates exactly one bound
+            # while satisfying every sibling equality/ordering guard).
+            {"omitted_ns": -1, "rejoined_ns": 99, "duration_ns": 100},
+            {"settled_ns": 1 << 70},
+            {"module_refused_at_omission": 0},
+            {"module_refused_at_settle": 0},
             {"bogus": 1},
             {"kind": ABSENT},
             {"duration_ns": ABSENT},

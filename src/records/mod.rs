@@ -2049,8 +2049,8 @@ mod tests {
         let list = std::fs::read_to_string(format!("{root}/src/records/callers.tsv"))
             .expect("read caller list");
         for row in [
-            "src/inventory/mod.rs:12527:U:UnknownReason::code\n",
-            "src/inventory/mod.rs:12527:U:UnknownReason::detail\n",
+            "src/inventory/dashboard_run.rs:2206:U:UnknownReason::code\n",
+            "src/inventory/dashboard_run.rs:2206:U:UnknownReason::detail\n",
         ] {
             assert!(list.contains(row), "missing positive twin {row:?}");
         }

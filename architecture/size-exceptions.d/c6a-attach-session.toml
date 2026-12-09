@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+# One size-exception row (plan r1 section 3.2): the file is not
+# split to 1,000 lines in v0.7.3 for the reason below. Enforced by
+# size_ratchet_holds in tests/workspace_contracts.rs: the file must
+# exist, stay over 1,000 lines and at or under max_lines, or the
+# row is stale/over-cap and fails. Files over 2,000 lines also
+# name their single item unless legacy-not-split.
+schema = "p11scope-size-exception/2"
+path = "src/attach/session.rs"
+max_lines = 2896
+reason = "M1.5 plan-mandated Session-core cluster (lane v080-m1-5, chain C6a): the Session type, lifecycle, seal, drain and plan methods the recipe assigns to one child; cohesive but over 2,000 lines."
+planned_fix = "v0.7.4 follow-up splits the Session-core cluster further (no task filed yet; controller to file); then this row is deleted."
+single_item = "NOT a single item: Session type plus lifecycle/seal/drain/plan methods; see planned_fix"

@@ -49,10 +49,6 @@ path = "src/app_hint.rs"
 max_lines = 2232
 
 [[file]]
-path = "src/attach.rs"
-max_lines = 13140
-
-[[file]]
 path = "src/attach/capture_policy.rs"
 max_lines = 151
 
@@ -183,10 +179,6 @@ max_lines = 1061
 [[file]]
 path = "src/attach/selected_detailed.rs"
 max_lines = 1231
-
-[[file]]
-path = "src/attach/tests.rs"
-max_lines = 15174
 
 [[file]]
 path = "src/caller_metadata.rs"

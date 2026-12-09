@@ -156,7 +156,7 @@ fn refused_downgrade_commit_disputes_attested_revalidation() {
     fn contract(source: &str) -> bool {
         let (Some(downgrade), Some(switched)) = (
             body(source, "    pub fn downgrade_in_place("),
-            body(source, "    fn count_only_switched("),
+            body(source, "    pub(super) fn count_only_switched("),
         ) else {
             return false;
         };
@@ -172,7 +172,10 @@ fn refused_downgrade_commit_disputes_attested_revalidation() {
     for (signature, marker) in [
         ("    pub fn downgrade_in_place(", "disputes_attestation"),
         ("    pub fn downgrade_in_place(", "count_only_disputed"),
-        ("    fn count_only_switched(", "count_only_disputed"),
+        (
+            "    pub(super) fn count_only_switched(",
+            "count_only_disputed",
+        ),
     ] {
         let start = source.find(signature).unwrap();
         let tail = source[start..].replacen(marker, "REMOVED", 1);
@@ -589,7 +592,7 @@ fn downgrade_outcome_uses_a_named_refusal_reason() {
 fn validate_with_accepts_a_switched_count_only_retained_slot() {
     fn body(source: &str) -> Option<&str> {
         source
-            .split_once("    fn validate_with(")
+            .split_once("    pub(super) fn validate_with(")
             .map(|(_, tail)| tail)
             .and_then(|tail| tail.split_once("\n    }\n").map(|(text, _)| text))
     }
@@ -609,7 +612,7 @@ fn validate_with_accepts_a_switched_count_only_retained_slot() {
     // Full removal: the markers legitimately recur (both key
     // sides, the parameter and its use); the contract must fail
     // only when a marker is entirely absent.
-    let start = source.find("    fn validate_with(").unwrap();
+    let start = source.find("    pub(super) fn validate_with(").unwrap();
     for marker in [
         "switched.contains(",
         "SlotSemantics::COUNT_ONLY",
@@ -822,7 +825,10 @@ fn return_admission_guards_cover_real_link_mutations_and_preserve_entry_only_pat
                 "    pub(crate) fn attach_dynamic_export(",
                 "let (object, file_offset) = target;",
             ),
-            ("    fn rebuild_affected_groups(", "multi_prog_fd("),
+            (
+                "    pub(super) fn rebuild_affected_groups(",
+                "multi_prog_fd(",
+            ),
         ] {
             let text = body(source, signature);
             if text.matches(guard).count() != 1 || text.find(guard) >= text.find(mutation) {
@@ -831,7 +837,7 @@ fn return_admission_guards_cover_real_link_mutations_and_preserve_entry_only_pat
         }
         body(source, "    pub(crate) fn attach_targets(").contains(
                 "if !targets.is_empty() {\n            self.require_return_probe_admission()?;\n        }"
-            ) && body(source, "    fn rebuild_affected_groups(").contains(
+            ) && body(source, "    pub(super) fn rebuild_affected_groups(").contains(
                 "if !regrouped.is_empty() {\n            self.require_return_probe_admission()?;\n        }"
             ) && !body(source, "    pub(crate) fn attach_diagnostic_probe(").contains(guard)
                 && !body(source, "    pub(crate) fn attach_dynamic_loader(").contains(guard)
@@ -841,7 +847,7 @@ fn return_admission_guards_cover_real_link_mutations_and_preserve_entry_only_pat
     for signature in [
         "    pub(crate) fn attach_targets(",
         "    pub(crate) fn attach_dynamic_export(",
-        "    fn rebuild_affected_groups(",
+        "    pub(super) fn rebuild_affected_groups(",
     ] {
         let start = source.find(signature).unwrap();
         let tail = source[start..].replacen(
@@ -926,7 +932,10 @@ fn hook_attach_stamps_cover_every_provider_attach_and_skip_the_loader_and_diagno
             "    pub(crate) fn attach_dynamic_export(",
             "attach_dynamic_export_with(",
         ),
-        ("    fn rebuild_affected_groups(", "multi_prog_fd("),
+        (
+            "    pub(super) fn rebuild_affected_groups(",
+            "multi_prog_fd(",
+        ),
     ];
     const UNHOOKED: [&str; 2] = [
         "    pub(crate) fn attach_dynamic_loader(",
@@ -2076,13 +2085,17 @@ fn journal_naming_covers_rebuild_and_diagnostic_sites() {
     let attach = body(
         production,
         "pub(crate) fn attach_targets(",
-        "fn attach_targets_multi(",
+        "pub fn downgrade_in_place(",
     );
     assert!(
         attach.contains("p11_return_journal"),
         "the attach diagnostic phase classifies the journal return"
     );
-    let detach = body(production, "fn detach_link(", "pub(crate) fn diagnostic(");
+    let detach = body(
+        production,
+        "fn detach_link(",
+        "pub(crate) fn attachment_revision(",
+    );
     assert!(
         detach.contains("p11_return_journal"),
         "the detach diagnostic phase classifies the journal return"
@@ -4934,7 +4947,7 @@ fn changed_pin_refusal_never_gets_the_unsupported_environment_hint() {
 #[test]
 fn changed_pin_raise_sites_are_typed() {
     let source = crate::test_support::split_sources::read("src/attach.rs");
-    let start = pin_body(source, "    fn start_on_backend(", "\n    }\n").unwrap();
+    let start = pin_body(source, "    pub(super) fn start_on_backend(", "\n    }\n").unwrap();
     let plan = pin_body(source, "    pub(crate) fn attach_plan(", "\n    }\n").unwrap();
     for (label, body) in [("start_on_backend", start), ("attach_plan", plan)] {
         assert_eq!(
@@ -10396,7 +10409,7 @@ fn counter_start_path_raises_nofile_before_first_link() {
     // behaviorally; this pins the order in source.
     let source = crate::test_support::split_sources::read("src/attach.rs");
     let chain = source
-        .split_once("    fn start_with_selected(")
+        .split_once("    pub(super) fn start_with_selected(")
         .expect("start chain entry")
         .1
         .split_once("\n    }\n")
@@ -10435,11 +10448,11 @@ fn startup_session_split_line_names_load_and_static_attach() {
 fn start_on_backend_brackets_load_and_static_attach_with_a_marker() {
     let production = crate::test_support::split_sources::production("src/attach.rs");
     let body = production
-        .split_once("    fn start_on_backend(")
+        .split_once("    pub(super) fn start_on_backend(")
         .expect("start_on_backend exists")
         .1
-        .split_once("pub(crate) fn preflight(")
-        .expect("preflight bounds the start path")
+        .split_once("pub(super) fn start_inner(")
+        .expect("start_inner bounds the start path")
         .0;
     let markers = [
         "start_inner(",
@@ -11250,8 +11263,11 @@ fn session_flavor_feeds_grouping_and_evidence() {
         // Methods close indented, so each window ends at the next
         // method's signature instead of a column-zero brace.
         for (signature, end) in [
-            ("pub(crate) fn attach_targets(", "fn attach_targets_multi("),
-            ("fn attach_targets_multi(", "fn rebuild_affected_groups("),
+            (
+                "pub(crate) fn attach_targets(",
+                "pub fn downgrade_in_place(",
+            ),
+            ("fn attach_targets_multi(", "pub(super) fn admit_dynamic("),
             (
                 "fn rebuild_affected_groups(",
                 "pub(crate) fn begin_owned_producer_detach(",
@@ -13770,8 +13786,8 @@ fn production_seal_derives_journal_linkage() {
         .find("pub(crate) fn seal_attached_subset_native(")
         .expect("production sealer present");
     let end = production[start..]
-        .find("pub(crate) fn seal_attached_subset_with(")
-        .expect("test sealer follows the production sealer");
+        .find("impl AttachedSemanticSet {")
+        .expect("attachment impl follows the production sealer");
     let body = &production[start..start + end];
     assert!(
         body.contains("journal_pair_present("),
@@ -13805,17 +13821,19 @@ fn production_seal_derives_journal_linkage() {
     let gate_line = production[..fence].lines().next_back().unwrap_or("");
     assert_eq!(gate_line, "#[cfg(test)]", "test sealer stays fenced");
     let mut constructions = production.match_indices("= AttachedSemanticSet {");
-    let (first, _) = constructions
-        .next()
-        .expect("production construction present");
-    let (second, _) = constructions.next().expect("test construction present");
+    let (first, _) = constructions.next().expect("first construction present");
+    let (second, _) = constructions.next().expect("second construction present");
     assert!(
-        first >= start && first < start + end,
-        "the first construction is the production seal"
+        (first >= start && first < start + end) || (second >= start && second < start + end),
+        "one construction is the production seal"
     );
+    let with_end = production[fence..]
+        .find("pub(crate) fn seal_test_attachment(")
+        .expect("next root sealer follows the test sealer");
     assert!(
-        second > fence,
-        "the second construction is the fenced test seal"
+        (first >= fence && first < fence + with_end)
+            || (second >= fence && second < fence + with_end),
+        "the other construction is the fenced test seal"
     );
     // Neither attachment impl block builds `Self`: construction
     // happens only in the two sealers above.
@@ -13826,8 +13844,8 @@ fn production_seal_derives_journal_linkage() {
             "fn journal_linked(",
         ),
         (
-            "impl AttachedSemanticSet {\n    fn validate_with(",
-            "/// An object table frozen against one attested receipt",
+            "impl AttachedSemanticSet {\n    pub(super) fn validate_with(",
+            "pub(crate) const SHARED_SCOPE_DISCOVERY_BYTES",
             "fn validate_with(",
         ),
     ] {
@@ -13908,7 +13926,7 @@ fn production_drain_derives_journal_linkage() {
         .find("impl SessionDrainProducers {")
         .expect("producers impl present");
     let impl_end = production[impl_start..]
-        .find("/// Native-owned terminal completion")
+        .find("pub(super) fn journal_pair_present(")
         .expect("next item follows the producers impl");
     let impl_body = &production[impl_start..impl_start + impl_end];
     assert!(

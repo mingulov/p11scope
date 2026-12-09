@@ -81,7 +81,7 @@ code in nine serving shapes only, each pinned by a differential test:
 | `src/run.rs:3826` startup raise | `raise_nofile_soft_to_hard()` before the scan | SERVED (path swap) |
 | `src/run.rs:3828` `nofile_startup_line` | the `-v` line over the outcome | STAYS (message text) |
 | `src/process.rs:120` `Tracker::for_producer` | `let _ = raise_nofile()` before links burn fds | SERVED (path swap to `fd::raise_nofile`) |
-| `src/attach.rs:8113` `Session::start` | `let _ = raise_nofile()` before the first link | SERVED (same) |
+| `src/attach/session.rs:1159` `Session::start` | `let _ = raise_nofile()` before the first link | SERVED (same) |
 | `src/attach/selected_detailed.rs:1089` | `let _ = raise_nofile()` in selected prep | SERVED (same) |
 | `src/attach/inventory/capture.rs:3478` | `raise_nofile()` feeds `fd_preflight` | SERVED (same) |
 | `src/process.rs:94` `Tracker::new` | `raise_nofile().unwrap_or(RESERVED_FDS)` | TEST (only `#[cfg(test)]` constructor; same path swap) |
@@ -200,12 +200,12 @@ code in nine serving shapes only, each pinned by a differential test:
 | `src/fd_budget.rs:82` `src/fd_budget.rs:83` `is_handle_exhaustion_errno` | `EMFILE` or `ENFILE` | PORTED (`fd::is_handle_exhaustion_errno`) |
 | `src/sink.rs:673` `src/sink.rs:676` `src/sink.rs:251` `src/sink.rs:418` `src/sink.rs:625` `is_fd_exhaustion(&io::Error)` + 3 use sites | same match over `raw_os_error`; borrow/reopen guards | SERVED (helper body re-points to `fd::is_handle_exhaustion_error`; use sites unchanged) |
 | `crates/bpf-multi/src/lib.rs:297` `crates/bpf-multi/src/lib.rs:299` `crates/bpf-multi/src/lib.rs:444` `is_exhaustion_err(&io::Error)` + use site | same match ("keep the two in sync") | SERVED (use site calls the crate at switch-over; helper deletes, killing the sync comment) |
-| `src/attach.rs:5563` `src/attach.rs:5570` `is_fd_exhaustion(&anyhow::Error)` | anyhow-chain bottom-out test | STAYS (`anyhow` is forbidden in the crate; errno core re-points at switch-over) |
-| `src/attach.rs:5579` `attach_chain_errno` | first io errno in the chain | STAYS (anyhow shape) |
-| `src/attach.rs:5130` `src/attach.rs:5205` `src/attach.rs:5783` `src/attach.rs:5832` `src/attach.rs:5901` | `ENFILE` table-naming splits | STAYS (attach summary policy: which table to name) |
-| `src/attach.rs:3221` `src/attach.rs:5009` `src/attach.rs:5011` `src/attach.rs:5013` `src/attach.rs:5020` `src/attach.rs:5025` `src/attach.rs:5035` `src/attach.rs:5078` `src/attach.rs:5083` `src/attach.rs:5146` `src/attach.rs:5221` `src/attach.rs:5265` `src/attach.rs:5344` `src/attach.rs:5384` `src/attach.rs:5395` `src/attach.rs:5408` `src/attach.rs:5409` `src/attach.rs:5411` `src/attach.rs:5424` `src/attach.rs:5472` `src/attach.rs:5790` `src/attach.rs:5806` `src/attach.rs:5843` `src/attach.rs:5912` `src/attach.rs:5927` `src/attach.rs:10344` `src/attach.rs:11434` `exhaustion_remedy`, `unfinished_after_exhaustion`, `exhausted_enfile` field + plumbing, summaries | EMFILE→ulimit remedy, ENFILE→system-table note, per-slot failures | STAYS (attach message text, byte-pinned) |
-| `src/attach.rs:5831` `src/attach.rs:5900` | `is_fd_exhaustion` use sites | STAYS (through the staying attach classifier) |
-| `src/attach.rs:12884` `src/attach.rs:12885` | `post_setup_keep`/`post_setup_shed_needed` calls in the session shed | STAYS (profile; the read/drop are SERVED per §5) |
+| `src/attach/links.rs:313` `src/attach/links.rs:320` `is_fd_exhaustion(&anyhow::Error)` | anyhow-chain bottom-out test | STAYS (`anyhow` is forbidden in the crate; errno core re-points at switch-over) |
+| `src/attach/links.rs:329` `attach_chain_errno` | first io errno in the chain | STAYS (anyhow shape) |
+| `src/attach/probes_multi.rs:583` `src/attach/probes_multi.rs:658` `src/attach/probes_single.rs:351` `src/attach/probes_single.rs:400` `src/attach/probes_single.rs:469` | `ENFILE` table-naming splits | STAYS (attach summary policy: which table to name) |
+| `src/attach/probes_multi.rs:232` `src/attach/links.rs:274` `src/attach/links.rs:276` `src/attach/links.rs:278` `src/attach/links.rs:285` `src/attach/links.rs:290` `src/attach/links.rs:305` `src/attach/probes_multi.rs:531` `src/attach/probes_multi.rs:536` `src/attach/probes_multi.rs:599` `src/attach/probes_multi.rs:674` `src/attach/probes_multi.rs:718` `src/attach/probes_multi.rs:769` `src/attach/probes_multi.rs:809` `src/attach/probes_multi.rs:820` `src/attach/probes_multi.rs:833` `src/attach/probes_multi.rs:834` `src/attach/probes_multi.rs:836` `src/attach/probes_multi.rs:849` `src/attach/probes_multi.rs:897` `src/attach/probes_single.rs:358` `src/attach/probes_single.rs:374` `src/attach/probes_single.rs:411` `src/attach/probes_single.rs:480` `src/attach/probes_single.rs:495` `src/attach/probes_single.rs:964` `src/attach/retire.rs:1491` `exhaustion_remedy`, `unfinished_after_exhaustion`, `exhausted_enfile` field + plumbing, summaries | EMFILE→ulimit remedy, ENFILE→system-table note, per-slot failures | STAYS (attach message text, byte-pinned) |
+| `src/attach/probes_single.rs:399` `src/attach/probes_single.rs:468` | `is_fd_exhaustion` use sites | STAYS (through the staying attach classifier) |
+| `src/attach/session.rs:873` `src/attach/session.rs:874` | `post_setup_keep`/`post_setup_shed_needed` calls in the session shed | STAYS (profile; the read/drop are SERVED per §5) |
 | `src/attach/inventory/capture.rs:2207` `src/attach/inventory/capture.rs:2763` `src/attach/inventory/capture.rs:2828` | `is_fd_exhaustion` deferral arms | SERVED (through the staying attach classifier) |
 | `src/attach/inventory/capture.rs:825` `src/attach/inventory/capture.rs:2831` `src/attach/inventory/capture.rs:3265` `fd_exhausted` | capture flag plumbing | STAYS (capture policy flag) |
 | `src/inventory/capture.rs:939` `src/inventory/capture.rs:975` `src/inventory/capture.rs:1019` `src/inventory/capture.rs:1094` `src/inventory/capture.rs:1174` `src/inventory/capture.rs:1262` `src/inventory/capture.rs:1389` `src/inventory/capture.rs:1411` `src/inventory/capture.rs:1470` `tick_fd_exhausted` | tick flag plumbing | STAYS (capture policy flag) |
@@ -227,8 +227,8 @@ code in nine serving shapes only, each pinned by a differential test:
 | `src/caps.rs:372` `src/caps.rs:380` `CapHeader`, `CapData` | `linux/capability.h` v3 layout | PORTED (private impl detail) |
 | `src/uretprobe_hazard.rs:649` `src/uretprobe_hazard.rs:652` `parse_cap_eff` | byte-identical duplicate parser | OUT (procfs owns `CapEff` parsing; both duplicates delete at switch-over) |
 | `src/caps.rs:325` `src/caps.rs:328` `parse_cap_eff` | private parse helper of `read_effective` | OUT (procfs owns the grammar; the helper deletes when the caller re-points at wave 3 step 0) |
-| `src/attach.rs:12883` post-setup shed read | `read_sets_via_capget()?` | SERVED (path swap) |
-| `src/attach.rs:12889` post-setup shed drop | `drop_to_keep(keep)?` | SERVED (path swap) |
+| `src/attach/session.rs:872` post-setup shed read | `read_sets_via_capget()?` | SERVED (path swap) |
+| `src/attach/session.rs:878` post-setup shed drop | `drop_to_keep(keep)?` | SERVED (path swap) |
 | `src/inventory/mod.rs:9987` `src/inventory/mod.rs:9992` native-lane shed | capget read + conditional drop | SERVED (path swap) |
 | `src/attach/member_stop/watchdog.rs:373` | `drop_to_keep(watchdog_keep_set(hides))` | SERVED (path swap; keep set stays) |
 | `src/attach/cleanup_worker.rs:733` | `Arc::new(drop_to_keep)` shed hook | SERVED (path swap) |

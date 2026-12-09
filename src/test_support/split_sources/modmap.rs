@@ -3,9 +3,6 @@
 //! split-from: src/test_support/split_sources.rs
 //! Module-declaration maps for the split-aware reader.
 
-use super::file_text;
-use std::collections::HashMap;
-
 /// Join `dir` and a relative `rel` path, normalizing `.` and `..`.
 /// Absolute `rel` or escaping above the root panics (fail closed).
 fn normalize_join(dir: &str, rel: &str) -> String {
@@ -130,14 +127,49 @@ fn mod_is_test(root: &str, name: &str, attrs: &[syn::Attribute]) -> bool {
     panic!("split_sources: {root}: mod {name}: ambiguous cfg attributes on a module");
 }
 
-/// Map every file-backed child module declared in `root` to whether it
-/// is a test child: resolved path -> is_test. Inline modules are not
-/// children. Conflicting declarations of one path panic.
-pub(super) fn child_mod_map(root: &str) -> HashMap<String, bool> {
-    let text = file_text(root);
-    let ast = syn::parse_file(text)
-        .unwrap_or_else(|error| panic!("split_sources: cannot parse {root}: {error}"));
-    child_map_from_ast(root, &ast)
+/// Classify the one file-backed declaration of `root` that resolves to
+/// `child`: `Some(true)` for `#[cfg(test)]`, `Some(false)` for
+/// production, `None` when nothing declares it. Only the queried
+/// declaration is judged, so a split root keeps exotic gates on
+/// siblings no split child claims (a `#[cfg(all(test, ...))]` opt-in
+/// module): those never enter the split closure and must not break
+/// it. A queried exotic gate still panics, and conflicting
+/// declarations for one child still panic (fail closed, as before).
+pub(super) fn child_test_flag_from_ast(root: &str, ast: &syn::File, child: &str) -> Option<bool> {
+    let mut found = None;
+    for item in &ast.items {
+        let syn::Item::Mod(module) = item else {
+            continue;
+        };
+        if module.content.is_some() {
+            continue;
+        }
+        let name = module.ident.to_string();
+        let mut resolved = Vec::new();
+        if let Some(path) = mod_path_attr(root, &name, &module.attrs) {
+            let dir = match root.rfind('/') {
+                Some(at) => &root[..at],
+                None => "",
+            };
+            resolved.push(normalize_join(dir, &path));
+        } else {
+            resolved.extend(plain_mod_candidates(root, &name));
+        }
+        if !resolved.iter().any(|target| target == child) {
+            continue;
+        }
+        let is_test = mod_is_test(root, &name, &module.attrs);
+        match found {
+            None => {
+                found = Some(is_test);
+            }
+            Some(previous) if previous == is_test => {}
+            Some(_) => {
+                panic!("split_sources: {root}: conflicting declarations for child {child}")
+            }
+        }
+    }
+    found
 }
 
 /// One file-backed module declaration: its name, resolved candidate
@@ -254,44 +286,6 @@ pub(super) fn declared_children_in(
         }
     }
     Ok(decls)
-}
-
-/// Pure core of `child_mod_map`: classify declarations in a given AST.
-/// Test-only callers use this directly with explicit roots (no cache).
-pub(super) fn child_map_from_ast(root: &str, ast: &syn::File) -> HashMap<String, bool> {
-    let mut map = HashMap::new();
-    for item in &ast.items {
-        let syn::Item::Mod(module) = item else {
-            continue;
-        };
-        if module.content.is_some() {
-            continue;
-        }
-        let name = module.ident.to_string();
-        let is_test = mod_is_test(root, &name, &module.attrs);
-        let mut resolved = Vec::new();
-        if let Some(path) = mod_path_attr(root, &name, &module.attrs) {
-            let dir = match root.rfind('/') {
-                Some(at) => &root[..at],
-                None => "",
-            };
-            resolved.push(normalize_join(dir, &path));
-        } else {
-            resolved.extend(plain_mod_candidates(root, &name));
-        }
-        for child in resolved {
-            match map.get(&child) {
-                None => {
-                    map.insert(child, is_test);
-                }
-                Some(previous) if *previous == is_test => {}
-                Some(_) => {
-                    panic!("split_sources: {root}: conflicting declarations for child {child}")
-                }
-            }
-        }
-    }
-    map
 }
 
 #[cfg(test)]

@@ -720,10 +720,10 @@ fn production_excluded(
     path: &str,
     files: &[String],
     parent_of: &HashMap<String, String>,
-    load_modmap: &mut dyn FnMut(&str) -> HashMap<String, bool>,
+    classify: &mut dyn FnMut(&str, &str) -> Option<bool>,
 ) -> HashSet<String> {
     debug_assert_eq!(files.first().map(String::as_str), Some(path));
-    let mut modmaps: HashMap<String, HashMap<String, bool>> = HashMap::new();
+    let mut cache: HashMap<(String, String), Option<bool>> = HashMap::new();
     let mut excluded = HashSet::new();
     for file in files.iter().skip(1) {
         let mut cursor = file.as_str();
@@ -731,10 +731,10 @@ fn production_excluded(
             let parent = parent_of
                 .get(cursor)
                 .expect("split_sources: broken split-from chain");
-            let declared = modmaps
-                .entry(parent.clone())
-                .or_insert_with(|| load_modmap(parent));
-            match declared.get(cursor) {
+            let flag = *cache
+                .entry((parent.clone(), cursor.to_string()))
+                .or_insert_with(|| classify(parent, cursor));
+            match flag {
                 Some(true) => {
                     excluded.insert(file.clone());
                     break;
@@ -771,10 +771,10 @@ pub(crate) fn production_chunks_at(
             .map_err(|_| ChildGraphError::MissingFile { file: file.clone() })?;
         texts.insert(file.clone(), text);
     }
-    let excluded = production_excluded(path, &files, &parent_of, &mut |parent| {
+    let excluded = production_excluded(path, &files, &parent_of, &mut |parent, child| {
         let ast = syn::parse_file(&texts[parent])
             .unwrap_or_else(|error| panic!("split_sources: cannot parse {parent}: {error}"));
-        modmap::child_map_from_ast(parent, &ast)
+        modmap::child_test_flag_from_ast(parent, &ast, child)
     });
     let mut chunks = Vec::new();
     for file in &files {
@@ -1001,7 +1001,11 @@ pub(crate) fn production(path: &str) -> &'static str {
         .unwrap_or_else(|error| panic!("split_sources: child graph invalid: {error}"));
     let (files, parent_of) =
         scan::descendants_of(path, &scan::scan_cached(scan::scan_dir_of(path)));
-    let excluded = production_excluded(path, &files, &parent_of, &mut modmap::child_mod_map);
+    let excluded = production_excluded(path, &files, &parent_of, &mut |parent, child| {
+        let ast = syn::parse_file(file_text(parent))
+            .unwrap_or_else(|error| panic!("split_sources: cannot parse {parent}: {error}"));
+        modmap::child_test_flag_from_ast(parent, &ast, child)
+    });
     let mut texts = vec![production_of_one(path, file_text(path))];
     for file in files.iter().skip(1) {
         if !excluded.contains(file) {
@@ -1151,7 +1155,7 @@ mod testkit {
     //! the source root as a parameter and keep no global state, so
     //! fake-root tests never touch `P11SCOPE_SOURCE_ROOT` and run fully
     //! parallel-safe. They share all pure cores (`descendants_of`,
-    //! `scan_dir_at`, `one_item_span`, `child_map_from_ast`,
+    //! `scan_dir_at`, `one_item_span`, `child_test_flag_from_ast`,
     //! `production_of_one`) with the cached public wrappers.
     use super::{join_texts, modmap, production_of_one, scan, spans};
 
@@ -1172,12 +1176,14 @@ mod testkit {
             .unwrap_or_else(|error| panic!("split_sources: child graph invalid: {error}"));
         let pairs = scan::scan_dir_at(root, scan::scan_dir_of(path));
         let (_paths, parent_of) = scan::descendants_of(path, &pairs);
-        let excluded = super::production_excluded(path, &files, &parent_of, &mut |parent| {
-            let text = read_file_at(root, parent);
-            let ast = syn::parse_file(&text)
-                .unwrap_or_else(|error| panic!("split_sources: cannot parse {parent}: {error}"));
-            modmap::child_map_from_ast(parent, &ast)
-        });
+        let excluded =
+            super::production_excluded(path, &files, &parent_of, &mut |parent, child| {
+                let text = read_file_at(root, parent);
+                let ast = syn::parse_file(&text).unwrap_or_else(|error| {
+                    panic!("split_sources: cannot parse {parent}: {error}")
+                });
+                modmap::child_test_flag_from_ast(parent, &ast, child)
+            });
         let mut texts = vec![production_of_one(path, &read_file_at(root, path))];
         for file in files.iter().skip(1) {
             if !excluded.contains(file) {
@@ -1324,6 +1330,34 @@ mod tests {
     }
 
     #[test]
+    fn production_skips_compound_gated_unclaimed_sibling() {
+        // Only the queried declaration is judged: an exotic gate on a
+        // module no split child claims (the attach.rs image_bank_proof
+        // shape) must not break the split closure.
+        let dir = tempfile::tempdir().expect("fake root");
+        write(
+            &dir,
+            "src/foo.rs",
+            "fn production_one() {}\n\n#[cfg(all(test, feature = \"x\"))]\nmod gated;\n\nmod part;\n\n#[cfg(test)]\nmod tests;\n",
+        );
+        write(&dir, "src/foo/gated.rs", "fn gated() {}\n");
+        write(
+            &dir,
+            "src/foo/part.rs",
+            &child("src/foo.rs", "fn production_two() {}\n"),
+        );
+        write(
+            &dir,
+            "src/foo/tests.rs",
+            &child("src/foo.rs", "#[test]\nfn t() {}\n"),
+        );
+        let text = production_at(dir.path(), "src/foo.rs");
+        assert!(text.contains("production_one"));
+        assert!(text.contains("production_two"));
+        assert!(!text.contains("fn t()"));
+    }
+
+    #[test]
     fn production_excludes_one_line_mover_child() {
         // The mover's canonical one-line tests-out declaration (plan
         // 3.4): attributes and `mod` on a single line.
@@ -1390,9 +1424,8 @@ mod tests {
             let text = read_file_at(&root, &parent);
             let ast = syn::parse_file(&text)
                 .unwrap_or_else(|error| panic!("split_sources: cannot parse {parent}: {error}"));
-            let declared = modmap::child_map_from_ast(&parent, &ast);
             assert!(
-                declared.contains_key(&file),
+                modmap::child_test_flag_from_ast(&parent, &ast, &file).is_some(),
                 "split_sources: {file} claims {parent}, which does not declare it"
             );
         }

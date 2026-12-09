@@ -112,3 +112,42 @@ pub(super) fn doomed_awaiting_backlog_never_expires() {
         scene.registry.gaps()
     );
 }
+
+/// Held-row Capacity names its drain state: a held key whose
+/// feed closes every arm stashes its upgrade-block reason at
+/// the fits refusal (diagnostics only, never authority), the
+/// coordinator takes each distinct value once, and the genuine
+/// first-arm latch stays untouched.
+#[test]
+pub(super) fn held_capacity_row_stashes_its_blocker_once() {
+    let mut scene = UnlinkedScene::new();
+    let (key, _id) = scene.register(0);
+    scene
+        .registry
+        .pose_fallback_feed_for_test(&key, true, birth_receipt());
+    scene.registry.pose_staged_head_for_test(&key, 41);
+    scene
+        .registry
+        .note_instance(AdmittedInstance::scripted(key.clone(), scene.caller));
+    let input = AdmittedInstanceCall::scripted(key, scene.caller, 9, s1_call("C_Sign", 0, 0));
+    assert!(matches!(
+        scene.registry.reserve_admitted_joint_receipt(&input),
+        Err(JointReceiptInstallRefusal::Capacity)
+    ));
+    let blocker = scene
+        .registry
+        .take_held_capacity_blocker_if_new()
+        .expect("the held refusal stashes its blocker");
+    assert!(
+        blocker.contains("feed_selected"),
+        "the S1Only receipt names the hold: {blocker}"
+    );
+    assert!(
+        scene.registry.take_held_capacity_blocker_if_new().is_none(),
+        "each distinct blocker takes once"
+    );
+    assert!(
+        scene.registry.first_birth_capacity().is_none(),
+        "held rows never occupy the genuine first-arm latch"
+    );
+}

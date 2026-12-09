@@ -69,6 +69,14 @@ pub(in crate::discovery::caller_registry) struct InstanceState {
     /// First birth-registration `Capacity` arm plus the table sizes
     /// then (diagnostics only; set once, never authority).
     pub(super) first_birth_capacity: Option<BirthCapacityLatch>,
+    /// Latest held-row `Capacity` blocker (diagnostics only; never
+    /// authority): the upgrade-block reason stashed by the fits arm
+    /// when a held row refuses with every birth arm closed. The
+    /// coordinator rows each distinct value once (see
+    /// [`crate::discovery::caller_registry::CallerRegistry::take_held_capacity_blocker_if_new`]).
+    pub(super) held_capacity_blocker: Option<String>,
+    /// Last held-row blocker already rowed (distinct-value bound).
+    pub(super) held_capacity_blocker_rowed: Option<String>,
 }
 
 impl Default for InstanceState {
@@ -102,6 +110,8 @@ impl Default for InstanceState {
             folded_joint: FoldedJointEvidence::default(),
             registration_refused_callers: BTreeSet::new(),
             first_birth_capacity: None,
+            held_capacity_blocker: None,
+            held_capacity_blocker_rowed: None,
         }
     }
 }

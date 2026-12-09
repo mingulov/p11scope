@@ -240,9 +240,19 @@ impl JointRegistrationPlan<'_> {
             // Latch genuine capacity walls only: a held row refuses
             // for drain state (it needs no slot), so it must not
             // occupy the first-arm diagnostic slot and mask a later
-            // real capacity arm.
+            // real capacity arm. Held rows stash their upgrade-block
+            // reason instead (distinct values rowed once each at the
+            // coordinator): diagnostics only, never authority, and
+            // never a staged mutation mid-plan (the plan validates
+            // staged lengths).
             if !self.registry.instance_state.by_key.contains_key(&input.key) {
                 self.registry.latch_birth_capacity("fits");
+            } else {
+                let blocker = self
+                    .registry
+                    .joint_upgrade_block(&input.key)
+                    .unwrap_or_else(|| "joint_birth_unknown".into());
+                self.registry.instance_state.held_capacity_blocker = Some(blocker);
             }
             return Err(JointReceiptInstallRefusal::Capacity);
         }
@@ -311,6 +321,18 @@ impl crate::discovery::caller_registry::CallerRegistry {
     /// (diagnostics).
     pub(crate) fn first_birth_capacity(&self) -> Option<BirthCapacityLatch> {
         self.instance_state.first_birth_capacity
+    }
+
+    /// Take the latest held-row `Capacity` blocker stashed by the
+    /// fits arm when it differs from the last rowed value
+    /// (distinct-value bound; diagnostics only, never authority).
+    pub(crate) fn take_held_capacity_blocker_if_new(&mut self) -> Option<String> {
+        let latest = self.instance_state.held_capacity_blocker.clone()?;
+        if self.instance_state.held_capacity_blocker_rowed.as_ref() == Some(&latest) {
+            return None;
+        }
+        self.instance_state.held_capacity_blocker_rowed = Some(latest.clone());
+        Some(latest)
     }
 }
 

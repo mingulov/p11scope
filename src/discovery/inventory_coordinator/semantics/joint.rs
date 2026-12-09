@@ -2216,6 +2216,21 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                 units: None,
             });
         }
+        // Held-row Capacity blocker, stashed by the fits arm and
+        // rowed here (never mid-plan: the plan validates staged
+        // lengths): each distinct upgrade-block reason rows once,
+        // naming the drain state that holds refused births.
+        if let Some(blocker) = self.registry.take_held_capacity_blocker_if_new() {
+            self.registry.record_gap(RegistryGap {
+                caller: None,
+                module: None,
+                pid: None,
+                subject: crate::inventory_present::JOINT_BIRTH_UNAVAILABLE_SUBJECT.into(),
+                reason: format!("joint_birth_capacity_held blocker={blocker}"),
+                budget: None,
+                units: None,
+            });
+        }
         // r17: loss-window row for this pass's refused offers (the
         // outage tracker emits on cadence + flush, so every
         // unattributed stretch lands timestamped typed rows).

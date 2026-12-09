@@ -110,8 +110,8 @@ const SPLIT_SOURCES_ALLOW: &[(&str, usize, &str)] = &[
     ),
     (
         "src/inventory/present_key_ops_tests.rs",
-        1,
-        "readers of will-split files; the count falls as swaps land",
+        0,
+        "fully swapped to the helper read",
     ),
     (
         "src/inventory/semantics.rs",

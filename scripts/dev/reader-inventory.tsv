@@ -441,7 +441,7 @@ src/inventory/mod.rs	26879	mod_tests_cut		stay	src/crate cut; owned by later lan
 src/inventory/mod.rs	26894	mod_tests_cut		stay	src/crate cut; owned by later lanes or stays
 src/inventory/mod.rs	26908	mod_tests_cut		stay	cut over helper-read text; stays (split-transparent or fails loud)
 src/inventory/mod.rs	26933	mod_tests_cut		stay	cut over helper-read text; stays (split-transparent or fails loud)
-src/inventory/present_key_ops_tests.rs	3368	include_str_rs	present.rs	pending	pending: swap before src/inventory/present.rs splits
+src/inventory/present_key_ops_tests.rs	3368	include_str_rs	present.rs	swap	swapped to split_sources::read
 src/inventory/present_key_ops_tests.rs	3394	rs_literal	build.rs	stay	target build.rs is a named never-split exception
 src/inventory/semantics.rs	6164	rs_literal	src/inventory/semantics.rs	pending	pending: swap before src/inventory/semantics.rs splits
 src/inventory/semantics.rs	6166	item_cut	    pub(crate) fn start_live(	stay	cut over helper-read text; stays (split-transparent or fails loud)

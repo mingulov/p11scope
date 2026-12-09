@@ -218,12 +218,6 @@
       "reason": "documentation text asserted by tests"
     },
     {
-      "site": "src/inventory/present_key_ops_tests.rs",
-      "kind": "include_str",
-      "detail": "present.rs",
-      "reason": "dual-visible: target module-walked; row authorizes the use"
-    },
-    {
       "site": "src/inventory/present_tests.rs",
       "kind": "include_str",
       "detail": "../../docs/schema/inventory-events-v1.md",

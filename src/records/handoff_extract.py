@@ -2,11 +2,12 @@
 # SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
 """Mechanical extraction of the owned-handoff vocabulary from run.rs.
 
-Finds every `const HANDOFF_<NAME>: &str = "<text>";` in file order
-(`&'static str` spells the same type and matches too) and prints
-`NAME<TAB>TEXT` rows. The records test compares these against the
-live ported consts for exact equality (order included: a
-permutation fails). Anything off-grammar refuses with a typed
+Reads one file, or every top-level `*.rs` of a directory in path
+order, and finds every `const HANDOFF_<NAME>: &str = "<text>";` in
+file order (`&'static str` spells the same type and matches too),
+printing `NAME<TAB>TEXT` rows. The records test compares these
+against the live ported consts for exact equality (order included:
+a permutation fails). Anything off-grammar refuses with a typed
 reason instead of guessing.
 """
 
@@ -129,8 +130,21 @@ def main(argv):
         root = out.stdout.strip() or "."
     path = args.run if os.path.isabs(args.run) else os.path.join(root, args.run)
     try:
-        with open(path) as handle:
-            text = handle.read()
+        if os.path.isdir(path):
+            texts = []
+            for name in sorted(os.listdir(path)):
+                child = os.path.join(path, name)
+                if name.endswith(".rs") and os.path.isfile(child):
+                    with open(child) as handle:
+                        texts.append(handle.read())
+            text = ""
+            for piece in texts:
+                if text and not text.endswith("\n") and not piece.startswith("\n"):
+                    text += "\n"
+                text += piece
+        else:
+            with open(path) as handle:
+                text = handle.read()
     except OSError:
         print(f"REFUSAL handoff-missing {path}", file=sys.stderr)
         return 2

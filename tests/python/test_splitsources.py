@@ -9,9 +9,8 @@ header is not a child; sibling roots' children are excluded; header
 cycles terminate; `item_body` finds an item moved to a child;
 `item_body` on a missing item is an error, never an empty string.
 `read` is pinned by synthetic-root contract tests (header chains,
-cycles, typed child-graph errors) plus the real-file `production()`
-and `item_body()` tests (`test_production_matches_legacy_cut_on_real_engine`,
-`test_item_span_on_real_doctor`).
+cycles, typed child-graph errors) plus the real-file `item_body()`
+test (`test_item_span_on_real_doctor`).
 """
 
 import os
@@ -265,14 +264,6 @@ class SplitsourcesTests(unittest.TestCase):
             )
         )
         self.assertIsNone(splitsources.parse_split_parent("src/foo/a.rs", "fn a() {}\n"))
-
-    # Pre-split only: the legacy cut is root-only while production()
-    # joins children. The integrator deletes this with the twin before
-    # the first tests-out commit.
-    def test_production_matches_legacy_cut_on_real_engine(self):
-        source = (ROOT / "src/discovery/engine.rs").read_text(encoding="utf-8")
-        old = source.split("pub(crate) mod tests", 1)[0]
-        self.assertEqual(splitsources.production("src/discovery/engine.rs"), old)
 
     def test_item_span_on_real_doctor(self):
         # Same exact-span contract as the Rust `real_doctor_span` test.

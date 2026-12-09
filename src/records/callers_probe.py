@@ -214,8 +214,17 @@ def walk_rs_files(root):
 
 
 def cargo_prefix(p11_lock):
-    """Command prefix: p11-lock wrapped when present, else direct."""
-    base = ["mise", "exec", "--", "./scripts/cargo.sh", "+1.99.1"]
+    """Command prefix: p11-lock wrapped when present, else direct.
+
+    mise drives the pinned wrapper on dev hosts; hosted CI has no
+    mise, so fall back to the rustup cargo shim with the release
+    toolchain (the workflow pre-fetches every manifest there, and
+    probe-tree copies carry the prepared third-party sources, so
+    the wrapper's preparation step is redundant)."""
+    if shutil.which("mise") is not None:
+        base = ["mise", "exec", "--", "./scripts/cargo.sh", "+1.99.1"]
+    else:
+        base = ["cargo", "+1.99.1"]
     if p11_lock and os.path.isfile(p11_lock) and os.access(p11_lock, os.X_OK):
         return [p11_lock] + base
     return base
@@ -316,10 +325,18 @@ ARCH_WIDTH = {
 
 
 def rustc_host_target():
-    """(arch, os, env) from `rustc -vV` (host property)."""
+    """(arch, os, env) from `rustc -vV` (host property).
+
+    mise provides rustc on dev hosts; hosted CI has no mise, so
+    fall back to the rustup shim with the release toolchain (the
+    host triple is version-independent, so either answers)."""
+    if shutil.which("mise") is not None:
+        command = ["mise", "exec", "--", "rustc", "-vV"]
+    else:
+        command = ["rustc", "+1.99.1", "-vV"]
     try:
         proc = subprocess.run(
-            ["mise", "exec", "--", "rustc", "-vV"],
+            command,
             stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL,
             check=False,

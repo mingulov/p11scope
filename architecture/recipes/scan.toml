@@ -5,6 +5,7 @@
 # Apply on the C1 tree (mod tests already at scan/tests.rs; production
 # spans below C1 are unchanged). Root keeps: uses, cfg(test) hooks,
 # maps_read_test, the pub shared types (+impls) and entry fns.
+# Applies to tree df66262c5 (the tests-out commit on this branch).
 schema = "p11scope-cut-items/1"
 root = "src/discovery/scan.rs"
 [decl]

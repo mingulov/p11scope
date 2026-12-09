@@ -636,18 +636,14 @@ fn learner_gate_check_rejects_gate_outside_learner() {
     assert!(!gate_returns_before_arm(&body));
 }
 
-/// The no-new-bridge guard: every production `makedev(` site must be the
-/// one reviewed bridge below. `makedev` builds the userspace `st_dev`
-/// layout, so any new production use either compares across device
-/// domains (the btrfs trap in `crates/manifest/src/maps.rs`) or needs a
-/// reviewed same-domain justification in the allowlist. Test fixtures may
-/// build `st_dev` values freely; they are excluded by [`test_ranges`] and
-/// the test-file rules, never by name.
+/// The no-new-bridge guard: every production `makedev(` site must be the one reviewed bridge below.
+/// `makedev` builds the userspace `st_dev` layout, so any new production use either compares across
+/// device domains (the btrfs trap in `crates/manifest/src/maps.rs`) or needs a reviewed same-domain
+/// justification in the allowlist. Test fixtures may build `st_dev` values freely; they are
+/// excluded by [`test_ranges`] and the test-file rules, never by name.
 ///
-/// Pins `MappedFile::key_is_identity`
-/// (`src/discovery/identity/file_proofs_keys.rs`): the
-/// single reviewed bridge, which compares a `makedev`-rebuilt maps pair
-/// with fstat identity only on `KEY_IS_IDENTITY_FILESYSTEMS`.
+/// Pins `MappedFile::key_is_identity` (`src/discovery/identity/file_proofs_keys.rs`),
+/// the single reviewed `makedev` bridge (`KEY_IS_IDENTITY_FILESYSTEMS` only).
 #[test]
 fn no_new_production_makedev_bridge() {
     const ALLOWED: [(&str, &str); 1] = [(

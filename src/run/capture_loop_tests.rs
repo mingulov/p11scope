@@ -7,7 +7,7 @@ use p11scope_ebpf_common::{Event, capture, event_type};
 
 #[test]
 fn profile_counter_consumers_share_collection_at_both_terminal_paths() {
-    let source = include_str!("../run.rs");
+    let source = crate::test_support::split_sources::read("src/run.rs");
     let profile = source
         .split_once("fn capture_profile(")
         .unwrap()
@@ -4115,7 +4115,7 @@ fn trace_quiesce_error_with_degraded_stdout_names_both_failures() {
 /// the deferred failure and exits nonzero.
 #[test]
 fn terminal_drain_and_stdout_degradations_are_wired_at_both_capture_paths() {
-    let source = include_str!("../run.rs");
+    let source = crate::test_support::split_sources::read("src/run.rs");
     let profile = source
         .split_once("fn capture_profile(")
         .unwrap()
@@ -4151,7 +4151,7 @@ fn terminal_drain_and_stdout_degradations_are_wired_at_both_capture_paths() {
 /// bracketing the trace map read — degrades through the shared helper.
 #[test]
 fn terminal_identity_degradation_is_wired_at_every_revalidation_site() {
-    let source = include_str!("../run.rs");
+    let source = crate::test_support::split_sources::read("src/run.rs");
     let profile = source
         .split_once("fn capture_profile(")
         .unwrap()
@@ -4183,7 +4183,7 @@ fn terminal_identity_degradation_is_wired_at_every_revalidation_site() {
 /// early return that discards the sealed report (data-always).
 #[test]
 fn terminal_pinned_check_degrades_to_a_gap_in_profile() {
-    let source = include_str!("../run.rs");
+    let source = crate::test_support::split_sources::read("src/run.rs");
     let profile = source
         .split_once("fn capture_profile(")
         .unwrap()
@@ -4214,7 +4214,7 @@ fn terminal_pinned_check_degrades_to_a_gap_in_profile() {
 /// pin sweep, which fails the tick (sealed with a loop gap), not the seal.
 #[test]
 fn terminal_pinned_and_prearm_checks_degrade_to_gaps_in_trace() {
-    let source = include_str!("../run.rs");
+    let source = crate::test_support::split_sources::read("src/run.rs");
     let trace = source
         .split_once("fn capture_trace(")
         .unwrap()
@@ -4474,7 +4474,7 @@ fn terminal_errors_combine_keeping_every_layer() {
 /// ever acquired, never return early without a report (data-always).
 #[test]
 fn terminal_without_last_good_seals_events_only_in_profile() {
-    let source = include_str!("../run.rs");
+    let source = crate::test_support::split_sources::read("src/run.rs");
     let profile = source
         .split_once("fn capture_profile(")
         .unwrap()
@@ -4499,7 +4499,7 @@ fn terminal_without_last_good_seals_events_only_in_profile() {
 /// pinned/prearm pins.
 #[test]
 fn terminal_trace_loss_degrades_to_a_gap_in_trace() {
-    let source = include_str!("../run.rs");
+    let source = crate::test_support::split_sources::read("src/run.rs");
     let trace = source
         .split_once("fn capture_trace(")
         .unwrap()

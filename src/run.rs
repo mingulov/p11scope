@@ -34353,7 +34353,7 @@ int main(int argc, char **argv) {
     /// `the_self_probe_and_the_capture_share_one_object_loader`.
     #[test]
     fn capture_profile_discloses_the_loader_ring_resolver() {
-        let source = include_str!("run.rs");
+        let source = crate::test_support::split_sources::read("src/run.rs");
         let disclosure = concat!(
             "ring_bytes: resolve_capture_",
             "ring_bytes(policy, false, ring_bytes),"

@@ -1,33 +1,31 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
 # SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
-"""Judge the Rocky public-CLI leg: the uniform 43-cell gate plus the F1 carve-out.
+"""Judge the Rocky public-CLI leg: the uniform gate plus the F1 record carve-out.
 
 Usage: python3 -I scripts/ci/judge-rocky-public-cli.py CELLS_DIR
 
-CELLS_DIR holds results.jsonl plus the per-cell evidence (system.json,
-mt-system.json) that scripts/qualify-public-cli.sh wrote. Every cell
-except `system` and `mt-system` is judged exactly like the uniform
-gate in privileged-tests.yml (closed 43-cell set, smoke pair,
-declared expected-failure quartet, intermittent quartet, everything
-else a qualified pass). `system` and `mt-system` fail on the Rocky
-5.14 vendor kernel because fanotify lacks FAN_REPORT_PIDFD there, so
-file learning is unavailable; the producer discloses exactly one
-skip for it and the oracle fails the cell at the gap gate.
-
-The carve-out pins that failure on typed records, never on prose:
-the row must read pass=false with qualification failed and the
-oracle's exact gap-gate detail, and the cell's own v3 profile report
-must carry exactly one skip — the producer's LEARNED_SKIP_SUBJECT
-with LEARNED_UNAVAILABLE_REASON (src/render.rs,
-src/records/skip.rs) — with zero descendant gaps, no skipped
-modules, a lossy/skipped observation and zeroed loss counters. Any
-other failure — another detail, another skip, an extra gap, a
-missing report — fails naming it. An unexpected pass fails too.
+CELLS_DIR holds results.jsonl plus the per-cell typed failure sidecars
+(<cell>.typed-failure.json) that scripts/qualify-public-cli.sh wrote.
+The judge runs the uniform check-cell-results.py gate over all 43 rows
+with the rocky declaration (the four declared expected failures plus
+the two F1 carved cells, the same smoke pair, intermittent quartet
+and required set the uniform gate uses; no known-failing ledger, which
+cannot express a kernel-scoped row -- the oracle's typed F1 record is
+this leg's known-failing instrument), pins the closed 43-cell set
+itself (the ledger-less uniform run cannot see extra rows), then accepts `system` and
+`mt-system` only from the oracle's typed rocky-f1 record: each carved
+row must read pass=false with qualification expected-failure and its
+run-bound sidecar must equal the exact record the oracle mints for the
+exact F1 shape after every later check passes. Any other failure -- a
+missing or stale sidecar, a wrong record field, another failed cell,
+an unexpected pass -- fails naming it.
 
 Exit 0 when the leg matches; exit 1 with named problems otherwise.
 """
 
+import importlib.util
+import subprocess
 import sys
 from pathlib import Path
 
@@ -62,33 +60,68 @@ INTERMITTENT_CELLS = frozenset({"counter-counts-system",
                                 "counter-timestamps-system",
                                 "counter-latency-system",
                                 "select-endpoint-system"})
-# The F1 carve-out: the only cells that may fail on the Rocky leg,
-# and only with the exact typed signature below.
+# Owning lanes of the intermittent cells (the CELL=LANE declarations
+# of the uniform gate in privileged-tests.yml; pinned there too).
+INTERMITTENT_LANES = {
+    "counter-counts-system": "task/v072-c16",
+    "counter-timestamps-system": "task/v072-c16",
+    "counter-latency-system": "task/v072-c16",
+    "select-endpoint-system": "task/v072-c16",
+}
+# The F1 carve-out: the only cells that may land expected-failure on
+# the Rocky leg beyond the declared quartet, and only with the exact
+# typed F1 record below.
 ROCKY_F1_CELLS = frozenset({"system", "mt-system"})
 
-# The producer's exact F1 skip (src/render.rs LEARNED_SKIP_SUBJECT /
-# LEARNED_UNAVAILABLE_REASON, ported to src/records/skip.rs; the
-# suite pins both against the Rust sources).
-F1_SKIP = {"name": "learned provider file",
-           "reason": "file learning was unavailable; short-lived first "
-                     "loads of new provider files were not learned"}
-# The oracle's exact gap-gate detail for this shape
-# (scripts/public-cli-oracle.py: no burst note attaches when causes
-# are ["skipped"], so the message stands alone).
-F1_DETAIL = "lossy or unknown observation gap class"
-# The oracle's loss counters (scripts/public-cli-oracle.py
-# LOSS_COUNTERS; the suite pins the agreement).
-LOSS_COUNTERS = ("event_loss", "in_flight_at_end", "start_insert_failures",
-                 "unmatched_returns", "rv_update_failures",
-                 "cgroup_scope_failures", "abi_refusals", "malformed_records",
-                 "discovery_ring_loss", "discovery_state_failures",
-                 "discovery_read_failures", "discovery_truncated",
-                 "task_uprobe_link_losses")
+
+def f1_record(cell):
+    """The exact rocky-f1 record for one carved cell.
+
+    scripts/public-cli-oracle.py rocky_f1_gap_signature mints exactly
+    this dict for the exact F1 shape after every later check passes;
+    the suite pins the agreement behaviorally (no literal to drift),
+    so an oracle change fails there until this judge is re-pinned.
+    """
+    return {"cell": cell, "branch": "rocky_f1_known_gap", "lane": "profile",
+            "mode": "profile", "known_gap": "rocky_f1",
+            "all_other_checks": "pass"}
 
 
 def fail(message):
     print("judge-rocky-public-cli: %s" % message, file=sys.stderr)
     return 1
+
+
+def checker_module():
+    """The uniform gate module, for its run-bound sidecar loader.
+
+    The record check reuses check-cell-results.py's own
+    cell_sidecar_signature (strict JSON, exact cell/run_id/signature
+    keys, run binding, typed-signature validation), never a copy.
+    """
+    path = Path(__file__).resolve().parent / "check-cell-results.py"
+    spec = importlib.util.spec_from_file_location("rocky_uniform_checker", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def uniform_gate_argv(cells):
+    """The uniform gate with the rocky declaration: every row judged,
+    the two carved cells declared expected-failure, everything else
+    exactly as the mainline declaration."""
+    checker = str(Path(__file__).resolve().parent / "check-cell-results.py")
+    argv = [sys.executable, "-I", checker, str(cells / "results.jsonl")]
+    for cell in sorted(SMOKE_CELLS):
+        argv += ["--allow-nonqualifying", cell]
+    for cell in sorted(EXPECTED_CELLS | ROCKY_F1_CELLS):
+        argv += ["--expected-failure", cell]
+    for cell in sorted(NEED - EXPECTED_CELLS - INTERMITTENT_CELLS):
+        argv += ["--require", cell]
+    for cell in sorted(INTERMITTENT_CELLS):
+        argv += ["--intermittent-failure",
+                "%s=%s" % (cell, INTERMITTENT_LANES[cell])]
+    return argv
 
 
 def read_rows(cells):
@@ -126,45 +159,33 @@ def read_rows(cells):
     return rows, []
 
 
-def check_f1_evidence(cells, cell):
-    """The typed F1 signature for one carved cell, or problem lines."""
-    path = cells / ("%s.json" % cell)
-    try:
-        text = path.read_text(encoding="utf-8")
-    except FileNotFoundError:
-        return ["missing evidence for %s: %s" % (cell, path)]
-    except (OSError, UnicodeDecodeError) as error:
-        return ["cannot read %s: %s" % (path, error)]
-    try:
-        report = parse_json_strict(text)
-    except ValueError as error:
-        return ["%s is not strict JSON: %s" % (path.name, error)]
-    if not isinstance(report, dict):
-        return ["%s is not an object" % path.name]
+def check_f1_records(cells, by_cell, checker):
+    """Each carved cell needs its exact run-bound oracle record."""
     problems = []
-    if report.get("schema") != "p11scope/observed-profile/v3":
-        problems.append("%s: not a v3 profile report" % cell)
-    capture = report.get("capture")
-    if not isinstance(capture, dict) or capture.get("scope") != "system":
-        problems.append("%s: report capture scope is not system" % cell)
-    evidence = report.get("evidence")
-    if not isinstance(evidence, dict):
-        return problems + ["%s: missing capture evidence" % cell]
-    if evidence.get("skipped") != [F1_SKIP]:
-        problems.append("%s: skipped is not exactly the F1 row" % cell)
-    if evidence.get("modules_skipped") != []:
-        problems.append("%s: modules_skipped is not empty" % cell)
-    if evidence.get("pid_descendant_gaps") != 0:
-        problems.append("%s: pid_descendant_gaps is not 0" % cell)
-    gap_classes = evidence.get("gap_classes")
-    observation = gap_classes.get("observation") if isinstance(gap_classes, dict) else None
-    observation = observation if isinstance(observation, dict) else {}
-    if observation.get("status") != "lossy" or observation.get("causes") != ["skipped"]:
-        problems.append("%s: observation is not lossy/skipped" % cell)
-    for key in LOSS_COUNTERS:
-        value = evidence.get(key)
-        if type(value) is not int or value != 0:
-            problems.append("%s: loss counter %s is not zero" % (cell, key))
+    for cell in sorted(ROCKY_F1_CELLS):
+        row = by_cell.get(cell)
+        if row is None:
+            problems.append("missing carved cell " + cell)
+            continue
+        detail = row["detail"][:200] if isinstance(row.get("detail"), str) else ""
+        if row.get("pass") is not False or row.get("qualification") != "expected-failure":
+            problems.append("carved cell %s is not a failed expected-failure row" % cell)
+            print("UNEXPECTED-PASS %s %s" % (cell, detail))
+            continue
+        if not (cells / ("%s.typed-failure.json" % cell)).is_file():
+            problems.append("missing F1 sidecar for %s" % cell)
+            print("FAIL %s %s" % (cell, detail))
+            continue
+        signature, error = checker.cell_sidecar_signature(cells, cell, row.get("run_id"))
+        if error is not None:
+            problems.append(error)
+            print("FAIL %s %s" % (cell, detail))
+            continue
+        if signature != f1_record(cell):
+            problems.append("wrong F1 record for %s" % cell)
+            print("FAIL %s %s" % (cell, detail))
+            continue
+        print("ROCKY-F1 %s %s" % (cell, detail))
     return problems
 
 
@@ -182,64 +203,22 @@ def main(argv):
     by_cell = {}
     for row in rows:
         by_cell.setdefault(row.get("cell"), row)
+    # The closed 43-cell set: the ledger-less uniform run cannot see
+    # extra rows, so the judge pins the set itself.
     for name in sorted(NEED - set(by_cell)):
         problems.append("missing cell " + name)
     for name in sorted(set(by_cell) - NEED):
         problems.append("extra cell " + name)
-    actual_expected = set()
-    actual_smoke = set()
-    for row in rows:
-        cell, passed, qual = row["cell"], row["pass"], row["qualification"]
-        detail = row["detail"][:200] if isinstance(row.get("detail"), str) else ""
-        if cell in ROCKY_F1_CELLS:
-            if passed or qual != "failed":
-                problems.append("unexpected pass " + cell)
-                print("UNEXPECTED-PASS %s %s" % (cell, detail))
-            elif row.get("detail") != F1_DETAIL:
-                problems.append("wrong detail for %s" % cell)
-                print("FAIL %s %s" % (cell, detail))
-            else:
-                evidence_problems = check_f1_evidence(cells, cell)
-                if evidence_problems:
-                    problems.extend(evidence_problems)
-                    print("FAIL %s %s" % (cell, detail))
-                else:
-                    print("ROCKY-F1 %s %s" % (cell, detail))
-        elif qual == "expected-failure":
-            actual_expected.add(cell)
-            if passed:
-                problems.append("unexpected pass " + cell)
-                print("UNEXPECTED PASS %s %s" % (cell, detail))
-            elif cell in EXPECTED_CELLS:
-                print("EXPECTED %s %s" % (cell, detail))
-            elif cell in INTERMITTENT_CELLS:
-                print("INTERMITTENT %s %s" % (cell, detail))
-            else:
-                problems.append("undeclared expected " + cell)
-                print("UNDECLARED EXPECTED %s %s" % (cell, detail))
-        elif qual == "nonqualifying":
-            if cell in SMOKE_CELLS:
-                actual_smoke.add(cell)
-                print("SMOKE %s %s" % (cell, detail))
-            else:
-                problems.append("non-smoke nonqualifying " + cell)
-                print("FAIL %s %s" % (cell, detail))
-        elif passed and qual == "failed":
-            problems.append("inconsistent row " + cell)
-            print("INCONSISTENT %s %s" % (cell, detail))
-        elif not passed:
-            problems.append("failed cell " + cell)
-            print("FAIL %s %s" % (cell, detail))
-        else:
-            print("PASS %s %s" % (cell, detail))
-    for name in sorted(EXPECTED_CELLS - actual_expected):
-        problems.append("missing expected " + name)
-    for name in sorted(actual_expected - EXPECTED_CELLS - INTERMITTENT_CELLS):
-        problems.append("extra expected " + name)
-    for name in sorted(SMOKE_CELLS - actual_smoke):
-        problems.append("missing smoke " + name)
-    for name in sorted(actual_smoke - SMOKE_CELLS):
-        problems.append("extra smoke " + name)
+    # The uniform gate first: every row judged, the carved cells
+    # declared, the closed set enforced. Its own voice passes through.
+    uniform = subprocess.run(uniform_gate_argv(cells), capture_output=True,
+                             text=True, timeout=300)
+    sys.stdout.write(uniform.stdout)
+    sys.stderr.write(uniform.stderr)
+    if uniform.returncode != 0:
+        problems.append("uniform check-cell-results gate failed (rc=%d)"
+                        % uniform.returncode)
+    problems.extend(check_f1_records(cells, by_cell, checker_module()))
     if problems:
         for problem in problems:
             print("judge-rocky-public-cli: %s" % problem, file=sys.stderr)
@@ -253,7 +232,7 @@ def entry(argv):
     try:
         return main(argv)
     except (OSError, RecursionError, TypeError, ValueError, KeyError,
-            UnicodeError) as exc:
+            UnicodeError, subprocess.TimeoutExpired) as exc:
         print("judge-rocky-public-cli: internal refusal: %s: %s"
               % (type(exc).__name__, exc), file=sys.stderr)
         return 1

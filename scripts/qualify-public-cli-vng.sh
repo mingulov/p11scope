@@ -25,6 +25,8 @@
 # never produce the host-side marker (results sync back after the
 # guest exits); the guest's console echo is the liveness signal.
 # MODULE, when set, is forwarded to the guest (a provider path under /home or /usr).
+# Rocky legs set P11SCOPE_ALLOW_ROCKY_F1_GAP=1 for the guest qualify run
+# (the F1 carve-out allowance); mainline legs never set it.
 # Exit codes: the guest's qualify exit (0 qualifies, 1 fails, 2 is the
 # documented nonqualifying smoke); 1 when vng itself fails, when the results
 # are missing, or when the minimal-setcap leg fails (a minimal failure
@@ -130,7 +132,10 @@ uname -r | tee \$MNT/uname.txt
 # Capture into a guest-local root-owned tmpfs: the results disk holds
 # final evidence only. Evidence is copied out after the guest exits.
 mkdir -p /tmp/qual && chmod 755 /tmp/qual
-${MODULE:+MODULE=$MODULE }${P11SCOPE_STARTUP_BOUND_S:+P11SCOPE_STARTUP_BOUND_S=$P11SCOPE_STARTUP_BOUND_S }THREADS=4 $REPO/scripts/qualify-public-cli.sh $BIN /tmp/qual/cells 2>&1 | tee \$MNT/qual.log
+# Rocky F1 carve-out (controller ruling fix1): the rocky leg alone
+# files the typed rocky-f1 record for the exact F1 fanotify shape on
+# system/mt-system. Mainline legs (inner.sh below) never set this.
+P11SCOPE_ALLOW_ROCKY_F1_GAP=1 ${MODULE:+MODULE=$MODULE }${P11SCOPE_STARTUP_BOUND_S:+P11SCOPE_STARTUP_BOUND_S=$P11SCOPE_STARTUP_BOUND_S }THREADS=4 $REPO/scripts/qualify-public-cli.sh $BIN /tmp/qual/cells 2>&1 | tee \$MNT/qual.log
 qual_exit=\${PIPESTATUS[0]}
 echo "qual_exit=\$qual_exit" | tee -a \$MNT/qual.log
 cp -r /tmp/qual/cells \$MNT/cells

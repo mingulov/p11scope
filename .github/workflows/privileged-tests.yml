@@ -1343,17 +1343,22 @@ jobs:
             --require daemonset-doctor --require daemonset-profile \
             --require daemonset-inventory \
             --require-file "$out/minimal-cells/dynamic-selection.txt"
-          # The Rocky leg carries the F1 carve-out (system/mt-system fail
-          # on the exact typed fanotify signature there), which the
-          # uniform closed set cannot express: the rocky judge decides
-          # this leg on typed records, and the uniform gates below are
-          # mainline-only. A failing judge fails the step (set -e).
+          # The Rocky leg carries the F1 carve-out (system/mt-system land
+          # expected-failure on the oracle's typed F1 record there): the
+          # rocky judge runs the uniform check-cell-results gate with the
+          # rocky declaration and decides the two carved cells on their
+          # records, while the shared mainline declaration below cannot
+          # express the carve-out and stays mainline-only. The inline
+          # public-CLI gate runs on every leg with the rocky expected
+          # set extended. A failing judge fails the step (set -e).
           if [ "${{ matrix.rocky }}" = true ]; then
             python3 -I scripts/ci/judge-rocky-public-cli.py "$out/cells"
-            exit 0
           fi
           # Closed-set qualification and proof check uniformly over every
           # host and guest public CLI run before the full 43-cell gate.
+          # Mainline-only declaration (the rocky leg ran the same gate
+          # with its declaration inside the rocky judge above).
+          if [ "${{ matrix.rocky }}" != true ]; then
           python3 -I scripts/ci/check-cell-results.py "$out/cells/results.jsonl" \
             --allow-nonqualifying trace-pid --allow-nonqualifying mt-trace \
             --expected-failure profile-cgroup --expected-failure trace-cgroup \
@@ -1381,6 +1386,7 @@ jobs:
             --known-failing-results "$out/cells/known-failing-results.json" \
             --known-failing-runner cell:scripts/qualify-public-cli.sh \
             --known-failing-host "$kf_host"
+          fi
           # The wrapper translates the documented nonqualifying-smoke exit 2
           # to 0 when results exist; the per-cell checks below still decide.
           python3 -I - "$out/cells/results.jsonl" <<'PY'
@@ -1416,6 +1422,12 @@ jobs:
           # refusal would record expected-failure, undeclared here).
           expected_cells = {"profile-cgroup", "trace-cgroup",
                             "profile-pid-ia32", "run-ia32"}
+          if "${{ matrix.rocky }}" == "true":
+              # The Rocky leg carves system/mt-system on the oracle's
+              # typed F1 record (judge-rocky-public-cli.py above
+              # decides those cells); the uniform gate admits their
+              # expected-failure rows here.
+              expected_cells = expected_cells | {"system", "mt-system"}
           # KI-47: the four --system counter/select cells are intermittent:
           # PASS with the single gap, KNOWN-FAILING on an ambient burst.
           intermittent_cells = {"counter-counts-system",

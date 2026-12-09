@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+# One size-exception row (plan r1 section 3.2): M1.3 splits
+# src/discovery/inventory_coordinator.rs into ten topic children;
+# this child holds one topic's methods whole (R1) and stays over
+# 1,000 lines. Enforced by size_ratchet_holds: the file must stay
+# over 1,000 lines and at or under max_lines.
+schema = "p11scope-size-exception/2"
+path = "src/discovery/inventory_coordinator/counts.rs"
+max_lines = 1883
+reason = "M1.3 topic child (one cohesive method family); methods move whole and the topic exceeds 1,000 lines."
+planned_fix = "M2.12 groups this topic with its state; then this row is deleted."

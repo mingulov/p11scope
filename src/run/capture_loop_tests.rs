@@ -7,14 +7,7 @@ use p11scope_ebpf_common::{Event, capture, event_type};
 
 #[test]
 fn profile_counter_consumers_share_collection_at_both_terminal_paths() {
-    let source = crate::test_support::split_sources::read("src/run.rs");
-    let profile = source
-        .split_once("fn capture_profile(")
-        .unwrap()
-        .1
-        .split_once("fn write_json_report")
-        .unwrap()
-        .0;
+    let profile = crate::test_support::split_sources::item_body("src/run.rs", "fn capture_profile");
     assert_eq!(
         profile
             .matches("metrics::CaptureCollection::new(counter_inputs)")
@@ -4106,13 +4099,7 @@ fn terminal_drain_and_stdout_degradations_are_wired_at_both_capture_paths() {
         .split_once("fn capture_trace(")
         .unwrap()
         .0;
-    let trace = source
-        .split_once("fn capture_trace(")
-        .unwrap()
-        .1
-        .split_once("fn terminal_trace_count_line")
-        .unwrap()
-        .0;
+    let trace = crate::test_support::split_sources::item_body("src/run.rs", "fn capture_trace");
     for (function, body, deferred) in [("capture_profile", profile, 2), ("capture_trace", trace, 2)]
     {
         for site in [
@@ -4448,14 +4435,7 @@ fn terminal_without_last_good_seals_events_only_in_profile() {
 /// pinned/prearm pins.
 #[test]
 fn terminal_trace_loss_degrades_to_a_gap_in_trace() {
-    let source = crate::test_support::split_sources::read("src/run.rs");
-    let trace = source
-        .split_once("fn capture_trace(")
-        .unwrap()
-        .1
-        .split_once("fn terminal_trace_count_line")
-        .unwrap()
-        .0;
+    let trace = crate::test_support::split_sources::item_body("src/run.rs", "fn capture_trace");
     let terminal = trace.split_once("drain_capture_terminal_with(").unwrap().1;
     assert!(
         terminal.contains("loss_error"),

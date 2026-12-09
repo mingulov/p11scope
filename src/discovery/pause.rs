@@ -10943,11 +10943,10 @@ mod tests {
         );
         // Order, not just count: the one call sits in the owned run after
         // `run_loop` returns (cleanup and settlement already ran there).
-        let owned_run = production
-            .split_once("fn run_owned_inner_with_host(")
-            .expect("owned run")
-            .1;
-        let owned_run = &owned_run[..owned_run.find("\nfn ").unwrap_or(owned_run.len())];
+        let owned_run = crate::test_support::split_sources::item_body(
+            "src/run.rs",
+            "fn run_owned_inner_with_host",
+        );
         let loop_call = owned_run
             .find("let evidence = run_loop(")
             .expect("owned run calls run_loop");

@@ -6729,14 +6729,10 @@ fn owned_handoff_seals_file_the_tail_deadline_in_its_own_arm() {
 /// names the failed handoff step — never the capture loop.
 #[test]
 fn owned_handoff_gap_names_the_step_not_the_loop() {
-    let production = crate::test_support::split_sources::production("src/run.rs");
-    let seal = production
-        .split_once("fn finish_owned_handoff_error(")
-        .expect("handoff error seal")
-        .1
-        .split_once("fn seal_owned_handoff_partial(")
-        .expect("handoff error seal end")
-        .0;
+    let seal = crate::test_support::split_sources::item_body(
+        "src/run.rs",
+        "fn finish_owned_handoff_error",
+    );
     assert!(
         seal.contains("note_handoff_failure("),
         "the handoff gap must name the failed step"
@@ -6753,14 +6749,10 @@ fn owned_handoff_gap_names_the_step_not_the_loop() {
 /// arms reddens this test.
 #[test]
 fn owned_handoff_failure_passes_its_kind_sentence() {
-    let production = crate::test_support::split_sources::production("src/run.rs");
-    let seal = production
-        .split_once("fn finish_owned_handoff_error(")
-        .expect("handoff error seal")
-        .1
-        .split_once("fn seal_owned_handoff_partial(")
-        .expect("handoff error seal end")
-        .0;
+    let seal = crate::test_support::split_sources::item_body(
+        "src/run.rs",
+        "fn finish_owned_handoff_error",
+    );
     assert!(
         seal.contains("Kind::Profile => HANDOFF_REASON_STEP_PROFILE"),
         "a profile handoff must record the report sentence"
@@ -13040,15 +13032,8 @@ fn capture_loops_idle_on_readiness() {
 /// `capture_loops_idle_on_readiness`.
 #[test]
 fn capture_loops_service_a_pending_stop_between_frames() {
-    let source = crate::test_support::split_sources::read("src/run.rs");
-    let tick_of = |start: &str, end: &str| {
-        source
-            .split_once(start)
-            .unwrap()
-            .1
-            .split_once(end)
-            .unwrap()
-            .0
+    let tick_of = |body: &'static str| -> &'static str {
+        body
             .split_once("    loop {")
             .unwrap()
             .1
@@ -13056,8 +13041,14 @@ fn capture_loops_service_a_pending_stop_between_frames() {
             .unwrap()
             .0
     };
-    let profile = tick_of("fn capture_profile(", "fn write_json_report");
-    let trace = tick_of("fn capture_trace(", "fn terminal_trace_count_line");
+    let profile = tick_of(crate::test_support::split_sources::item_body(
+        "src/run.rs",
+        "fn capture_profile",
+    ));
+    let trace = tick_of(crate::test_support::split_sources::item_body(
+        "src/run.rs",
+        "fn capture_trace",
+    ));
     for (function, tick) in [("capture_profile", profile), ("capture_trace", trace)] {
         assert_eq!(
             tick.matches("discovery_due(").count(),
@@ -13142,15 +13133,8 @@ fn capture_loops_service_a_pending_stop_between_frames() {
 /// Sliced like `capture_loops_service_a_pending_stop_between_frames`.
 #[test]
 fn capture_loops_request_immediate_round_on_handles_freed() {
-    let source = crate::test_support::split_sources::read("src/run.rs");
-    let tick_of = |start: &str, end: &str| {
-        source
-            .split_once(start)
-            .unwrap()
-            .1
-            .split_once(end)
-            .unwrap()
-            .0
+    let tick_of = |body: &'static str| -> &'static str {
+        body
             .split_once("    loop {")
             .unwrap()
             .1
@@ -13158,8 +13142,14 @@ fn capture_loops_request_immediate_round_on_handles_freed() {
             .unwrap()
             .0
     };
-    let profile = tick_of("fn capture_profile(", "fn write_json_report");
-    let trace = tick_of("fn capture_trace(", "fn terminal_trace_count_line");
+    let profile = tick_of(crate::test_support::split_sources::item_body(
+        "src/run.rs",
+        "fn capture_profile",
+    ));
+    let trace = tick_of(crate::test_support::split_sources::item_body(
+        "src/run.rs",
+        "fn capture_trace",
+    ));
     for (function, tick) in [("capture_profile", profile), ("capture_trace", trace)] {
         assert_eq!(
             tick.matches("take_handles_freed_frame()").count(),
@@ -16349,21 +16339,8 @@ fn both_capture_loops_sync_identity_health_from_the_control_read() {
 /// of reporting clean. Pinned statically like the final sync above.
 #[test]
 fn both_capture_loops_keep_a_last_good_identity_sample_per_tick() {
-    let source = crate::test_support::split_sources::read("src/run.rs");
-    let profile = source
-        .split_once("fn capture_profile(")
-        .unwrap()
-        .1
-        .split_once("fn write_json_report")
-        .unwrap()
-        .0;
-    let trace = source
-        .split_once("fn capture_trace(")
-        .unwrap()
-        .1
-        .split_once("fn terminal_trace_count_line")
-        .unwrap()
-        .0;
+    let profile = crate::test_support::split_sources::item_body("src/run.rs", "fn capture_profile");
+    let trace = crate::test_support::split_sources::item_body("src/run.rs", "fn capture_trace");
     assert_eq!(
         profile
             .matches("scheduling.sync_identity_evidence(&kernel_evidence)")
@@ -16556,14 +16533,10 @@ fn terminal_capture_modes_wire_shared_finish_and_drain_helpers() {
 /// failing, so the shape is pinned here.
 #[test]
 fn owned_handoff_defers_terminal_fatal_past_publication() {
-    let source = crate::test_support::split_sources::read("src/run.rs");
-    let body = source
-        .split_once("fn seal_owned_handoff_profile(")
-        .unwrap()
-        .1
-        .split_once("\nfn ")
-        .unwrap()
-        .0;
+    let body = crate::test_support::split_sources::item_body(
+        "src/run.rs",
+        "fn seal_owned_handoff_profile",
+    );
     let stored = body
         .find("deferred_fatal = Some(")
         .expect("the seal captures the fatal for deferral");
@@ -16617,13 +16590,7 @@ fn quiesce_blocks_report_unproven_quiescence() {
         .split_once("fn capture_trace(")
         .unwrap()
         .0;
-    let trace = source
-        .split_once("fn capture_trace(")
-        .unwrap()
-        .1
-        .split_once("fn terminal_trace_count_line")
-        .unwrap()
-        .0;
+    let trace = crate::test_support::split_sources::item_body("src/run.rs", "fn capture_trace");
     for (function, body) in [("capture_profile", profile), ("capture_trace", trace)] {
         assert_eq!(
             body.matches("report_quiescence_unproven(waited, session.stop_gate().in_flight())")
@@ -16650,13 +16617,7 @@ fn terminal_paths_seal_the_verdict_from_the_stop_gate_outcome() {
         .split_once("fn capture_trace(")
         .unwrap()
         .0;
-    let trace = source
-        .split_once("fn capture_trace(")
-        .unwrap()
-        .1
-        .split_once("fn terminal_trace_count_line")
-        .unwrap()
-        .0;
+    let trace = crate::test_support::split_sources::item_body("src/run.rs", "fn capture_trace");
     for (function, body) in [("capture_profile", profile), ("capture_trace", trace)] {
         // Indentation is the formatter's domain (the trace body
         // sits one scope deeper than the profile body): compare
@@ -16719,14 +16680,7 @@ fn terminal_paths_seal_the_verdict_from_the_stop_gate_outcome() {
 // `trace_truncated` cause and can never seal COMPLETE.
 #[test]
 fn the_trace_terminal_seals_its_truncation_into_the_verdict() {
-    let source = crate::test_support::split_sources::read("src/run.rs");
-    let trace = source
-        .split_once("fn capture_trace(")
-        .unwrap()
-        .1
-        .split_once("fn terminal_trace_count_line")
-        .unwrap()
-        .0;
+    let trace = crate::test_support::split_sources::item_body("src/run.rs", "fn capture_trace");
     // Wrapping is the formatter's domain (the overlong
     // derivation wraps since the scope reindent): compare token
     // order, not line breaks.
@@ -18720,13 +18674,9 @@ fn capture_profile_discloses_the_loader_ring_resolver() {
         0,
         "no disclosure through the per-call default"
     );
-    let start = source
-        .find(concat!("fn capture_", "profile("))
-        .expect("capture_profile");
-    let end = start + 1 + source[start + 1..].find("\nfn ").expect("next item");
-    let at = source.find(disclosure).unwrap();
+    let profile = crate::test_support::split_sources::item_body("src/run.rs", "fn capture_profile");
     assert!(
-        (start..end).contains(&at),
+        profile.contains(disclosure),
         "the disclosure sits in capture_profile"
     );
 }

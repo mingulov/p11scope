@@ -16795,7 +16795,7 @@ fn capture_diagnostics_never_use_blocking_stderr_writes() {
     );
     for (region, item) in [
         ("capture", "fn capture_with_host"),
-        ("run_owned_inner", "fn run_tree_scope_or_exact"),
+        ("run_tree_scope_or_exact", "fn run_tree_scope_or_exact"),
         (
             "preflight_uretprobe_hazard",
             "fn preflight_uretprobe_hazard",

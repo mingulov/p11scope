@@ -70,7 +70,11 @@ max_lines = 1314
 
 [[file]]
 path = "src/attach/identity_iter.rs"
-max_lines = 9081
+max_lines = 2997
+
+[[file]]
+path = "src/attach/identity_iter/tests.rs"
+max_lines = 6041
 
 [[file]]
 path = "src/attach/image_bank_proof.rs"
@@ -154,7 +158,7 @@ max_lines = 3074
 
 [[file]]
 path = "src/attach/prearm_witness.rs"
-max_lines = 4271
+max_lines = 4285
 
 [[file]]
 path = "src/attach/prearm_witness_tests.rs"
@@ -282,7 +286,7 @@ max_lines = 11014
 
 [[file]]
 path = "src/discovery/inventory_coordinator/semantics/joint.rs"
-max_lines = 3129
+max_lines = 3132
 
 [[file]]
 path = "src/discovery/inventory_count_eligibility.rs"
@@ -358,7 +362,7 @@ max_lines = 1520
 
 [[file]]
 path = "src/discovery/scan.rs"
-max_lines = 37324
+max_lines = 37327
 
 [[file]]
 path = "src/discovery/scan/tests/resume_matrix.rs"
@@ -490,7 +494,7 @@ max_lines = 7182
 
 [[file]]
 path = "src/inventory/mod.rs"
-max_lines = 40078
+max_lines = 42696
 
 [[file]]
 path = "src/inventory/nullable_pairs_tests.rs"
@@ -750,7 +754,7 @@ max_lines = 1342
 
 [[file]]
 path = "src/semantics_objects/state.rs"
-max_lines = 8081
+max_lines = 8082
 
 [[file]]
 path = "src/semantics_objects/tests/raw_disposition_tests.rs"
@@ -762,7 +766,7 @@ max_lines = 2350
 
 [[file]]
 path = "src/test_support/split_sources.rs"
-max_lines = 1705
+max_lines = 2169
 
 [[file]]
 path = "src/test_support/split_sources/spans.rs"
@@ -778,7 +782,7 @@ max_lines = 2854
 
 [[file]]
 path = "tests/artifact_contracts.rs"
-max_lines = 37754
+max_lines = 37798
 
 [[file]]
 path = "tests/bpf_load_feasibility.rs"

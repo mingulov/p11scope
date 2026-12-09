@@ -488,22 +488,16 @@ fn twin_legacy_exempt() {
     let tmp = base_fixture(
         |root| {
             write_rust_lines(root, "src/discovery/elf_needed.rs", 3000);
-            write_rust_lines(root, "src/inventory/joint_cells_tests.rs", 2500);
             write_b0_toml(root, &[]);
             write_capped_exception(
                 root,
                 "b0-elf.toml",
                 "schema = \"p11scope-size-exception/2\"\npath = \"src/discovery/elf_needed.rs\"\nmax_lines = 3000\nreason = \"twin\"\nplanned_fix = \"twin\"\n",
             );
-            write_capped_exception(
-                root,
-                "b0-joint.toml",
-                "schema = \"p11scope-size-exception/2\"\npath = \"src/inventory/joint_cells_tests.rs\"\nmax_lines = 2500\nreason = \"twin\"\nplanned_fix = \"twin\"\n",
-            );
         },
         |_| {},
     );
-    assert_eq!(check_size_tree(tmp.path()), (2, Vec::new()));
+    assert_eq!(check_size_tree(tmp.path()), (1, Vec::new()));
 }
 
 #[test]

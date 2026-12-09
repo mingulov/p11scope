@@ -137,6 +137,28 @@ _SELF_INPUTS = frozenset(
     }
 )
 
+# Tracked files skipped by the Rust scan only (other scans still
+# run): content that classifies as Rust but is not lexable Rust
+# source, with no Rust readers in it. record-parity.sh is shell
+# around a Rust heredoc (shell globs/quoting desync the whole-file
+# Rust lex; the isolated heredoc scans to zero rows). The swap
+# allowlist is data whose prose `include_str!` quotes
+# misclassify it; any Rust rows from it would be spurious prose
+# matches. The checker scans itself (regexes and docstrings about
+# Rust are not Rust) and its test file scans quoted Rust fixtures
+# (escaped text the Rust lexer cannot parse); both hold zero
+# inventoried rows. Every entry postdates the ae32af4b1 inventory
+# base. If an entry gains a real source reader, extend the scan
+# to cover it instead of silently widening this set.
+_RS_SCAN_EXCLUDE = frozenset(
+    {
+        "crates/shared/scopekit-hostenv/scripts/record-parity.sh",
+        "scripts/dev/reader-swap-allowlist.tsv",
+        "scripts/dev/reader-swap-check.py",
+        "tests/python/test_reader_swap_check.py",
+    }
+)
+
 
 def _tracked_text_files(ref: str) -> list:
     """`(path, content)` for every tracked text file at `ref`.
@@ -768,16 +790,27 @@ def _blanked_code(content: str, spans: list) -> str:
     return "".join(chars)
 
 
-def _scan_rust_file(content: str, verbs=("read", "read_to_string", "open", "join", "from", "new", "push")) -> list:
+def _scan_rust_file(content: str, verbs=("read", "read_to_string", "open", "join", "from", "new", "push"), _embedded=False) -> list:
     """Rows for one Rust file: (line, form, target). Multi-line aware.
 
     All patterns run on comment-blanked code (comments can quote fake
-    markers; strings stay intact), so commented-out readers never count
-    — exactly like the `syn` generator, which never sees comments.
+    markers), so commented-out readers never count — exactly like the
+    `syn` generator, which never sees comments. Code patterns
+    (`include_str!`, read verbs, cut verbs) additionally match only
+    outside string literals (fixture code quoted in strings is not a
+    reader — the `syn` generator sees a literal, never a call); the
+    `mod tests` rule intentionally still reads literal contents, like
+    `syn`'s literal scan.
 
-    - `include_str!("...rs")` incl. whitespace/newlines inside parens; a
-      bare `include_str!` without a string literal yields target `""`
-      (unparseable marker, fail closed via equality).
+    - `include_str!`/`include_bytes!` with a literal target (whitespace
+      and newlines tolerated inside parens); canonical
+      `concat!(env!(VAR), "/...")` forms mirror the `syn` side
+      (`OUT_DIR` and non-`.rs` R16 ignored, R16 `.rs` panics); any
+      other argument panics like `syn` (fail closed, never a
+      placeholder row the generator cannot reproduce). Inside
+      embedded drivers (`_embedded`, no `syn` counterpart) the
+      unresolvable cases instead yield review rows: R16 `.rs` rows
+      its resolved target, anything else rows target `""`.
     - read-verb calls with `.rs` literals (multi-line aware); `verbs`
       selects them (the default covers path builders for two-step
       reads, the legacy head scan passes direct read verbs only).
@@ -787,6 +820,15 @@ def _scan_rust_file(content: str, verbs=("read", "read_to_string", "open", "join
     """
     rows: list = []
     code = _blank_comments(content)
+    _comments, _strings, _chars = _lex_rust_spans(content)
+    _str_starts = [span[0] for span in _strings]
+
+    def _in_string(pos: int) -> bool:
+        idx = bisect.bisect_right(_str_starts, pos) - 1
+        return (
+            idx >= 0
+            and _strings[idx][0] <= pos < _strings[idx][1]
+        )
     # Blank char literals containing `"` (`'"'`, `'\"'`) so their quotes
     # never open string matches (offsets preserved: same-length spaces).
     chars = list(code)
@@ -807,20 +849,53 @@ def _scan_rust_file(content: str, verbs=("read", "read_to_string", "open", "join
     # invocation without a string literal yields target "" (unparseable
     # marker, fail closed via equality); non-Rust literals are out of
     # scope and yield no row.
-    for match in re.finditer(r"include_str!\s*\(", code):
+    for match in re.finditer(r"include_(str|bytes)!\s*\(", code):
+        if _in_string(match.start()):
+            continue
+        macro = f"include_{match.group(1)}"
         rest = code[match.end():]
         lit = re.match(r"\s*\"((?:[^\"\\\n]|\\.)*)\"", rest)
-        if lit is None:
+        if lit is not None:
+            target = _unescape_rust(lit.group(1))
+            if target.endswith(".rs"):
+                line = _line_of(code, match.end() + lit.start(1))
+                rows.append((line, "include_str_rs", target))
+            continue
+        # Canonical concat!(env!(VAR), "/...") forms (mirror the syn
+        # side exactly): OUT_DIR ignored, R16 non-.rs ignored, R16
+        # .rs panics. Anything else panics like syn (fail closed).
+        r16 = re.match(
+            r"\s*concat!\s*\(\s*env!\s*\(\s*\"([^\"]*)\"\s*\)\s*,\s*\"([^\"]*)\"\s*\)",
+            rest,
+        )
+        if r16 is not None:
+            var, target = r16.group(1), r16.group(2)
+            if var == "OUT_DIR":
+                continue
+            if var == "CARGO_MANIFEST_DIR":
+                if target.endswith(".rs"):
+                    if _embedded:
+                        rows.append(
+                            (_line_of(code, match.start()), "include_str_rs", target)
+                        )
+                        continue
+                    raise AssertionError(
+                        f"{_line_of(code, match.start())}: R16 manifest-relative "
+                        "include of .rs (swap it instead)"
+                    )
+                continue
+        if _embedded:
             rows.append((_line_of(code, match.start()), "include_str_rs", ""))
             continue
-        target = _unescape_rust(lit.group(1))
-        if target.endswith(".rs"):
-            line = _line_of(code, match.end() + lit.start(1))
-            rows.append((line, "include_str_rs", target))
+        raise AssertionError(
+            f"{_line_of(code, match.start())}: unparseable {macro}! invocation"
+        )
     # Read verbs (plus path builders for two-step reads) with source
     # `.rs` literals (multi-line aware). Bare fixture names never match.
     for verb in verbs:
         for match in re.finditer(rf"(?<![\w#]){verb}\s*\(\s*\"([^\"]*\.rs)\"", code):
+            if _in_string(match.start()):
+                continue
             target = match.group(1)
             if target == "build.rs" or target.startswith(
                 ("src/", "crates/", "tests/", "build_support/", "examples/")
@@ -834,12 +909,30 @@ def _scan_rust_file(content: str, verbs=("read", "read_to_string", "open", "join
     # Item-cut calls with item-start literals (multi-line aware).
     for verb in ITEM_CUT_VERBS:
         for match in re.finditer(rf"(?<![\w#]){verb}\s*\(\s*\"((?:[^\"\\]|\\(?:\n[ \t]*)?[\s\S])*)\"", code):
+            if _in_string(match.start()):
+                continue
             value = _unescape_rust(match.group(1))
             if "mod tests" in value:
                 continue
             if _is_item_marker(value):
                 rows.append((_line_of(code, match.start(1)), "item_cut", _escape_target(value)))
     return rows
+
+
+def _is_source_target(target: str) -> bool:
+    """True when a `.rs` literal names a tracked source path.
+
+    Mirrors `is_source_path` on the `syn` side (root `build.rs` or a
+    `src/`-family prefix); format templates (`{...}` placeholders)
+    are never literal paths. Keeps the line-based Python/shell scan
+    from rowing bare fixture names, expect messages and templates
+    that the Rust scans (and `syn`) reject.
+    """
+    if "{" in target or "}" in target:
+        return False
+    return target == "build.rs" or target.startswith(
+        ("src/", "crates/", "tests/", "build_support/", "examples/")
+    )
 
 
 def _scan_python_file(content: str, read_verbs=None) -> list:
@@ -852,6 +945,8 @@ def _scan_python_file(content: str, read_verbs=None) -> list:
     last-part targets so equality stays byte-stable with the review.
     `read_verbs` selects the beside-verb gate (the default covers path
     constructions; the legacy head scan passes direct read verbs only).
+    Emitted `.rs` targets pass `_is_source_target`, like the Rust
+    scans and `syn`.
     """
     rows: list = []
     chain_re = re.compile(
@@ -865,7 +960,7 @@ def _scan_python_file(content: str, read_verbs=None) -> list:
     for number, line in enumerate(content.split("\n"), start=1):
         if "include_str" in line and (".rs\"" in line or ".rs'" in line):
             for match in re.finditer(r'include_str!\s*\(\s*"([^"]+)"', line):
-                if match.group(1).endswith(".rs"):
+                if match.group(1).endswith(".rs") and _is_source_target(match.group(1)):
                     rows.append((number, "include_str_rs", match.group(1)))
         if (".rs\"" in line or ".rs'" in line) and any(v in line for v in read_verbs):
             if "include_str" in line:
@@ -876,12 +971,17 @@ def _scan_python_file(content: str, read_verbs=None) -> list:
                     parts = re.findall(r'"([^"]+)"|\'([^\']+)\'', chain.group(1))
                     flat = [a or b for (a, b) in parts]
                     if flat and flat[-1].endswith(".rs"):
-                        rows.append((number, "rs_literal", "/".join(flat)))
+                        target = "/".join(flat)
+                        if _is_source_target(target):
+                            rows.append((number, "rs_literal", target))
                         remaining = remaining.replace(chain.group(0), " ", 1)
                 for match in re.finditer(r'"([^"]*\.rs)"', remaining):
-                    rows.append((number, "rs_literal", match.group(1)))
+                    if _is_source_target(match.group(1)):
+                        rows.append((number, "rs_literal", match.group(1)))
                 for match in re.finditer(r"'([^']*\.rs)'", remaining):
-                    if f'"{match.group(1)}"' not in line:
+                    if f'"{match.group(1)}"' not in line and _is_source_target(
+                        match.group(1)
+                    ):
                         rows.append((number, "rs_literal", match.group(1)))
         if "mod tests" in line and ('"' in line or "'" in line):
             rows.append((number, "mod_tests_cut", ""))
@@ -913,7 +1013,7 @@ def _raw_string_bodies(content: str) -> list:
     return bodies
 
 
-def _scan_rust_guarded(content: str, verbs=("read", "read_to_string", "open", "join", "from", "new", "push")) -> list:
+def _scan_rust_guarded(content: str, verbs=("read", "read_to_string", "open", "join", "from", "new", "push"), _embedded=False) -> list:
     """`_scan_rust_file`, total over non-Rust text.
 
     The scanner is regexes over comment-blanked text, not a parser:
@@ -928,7 +1028,7 @@ def _scan_rust_guarded(content: str, verbs=("read", "read_to_string", "open", "j
     runs on raw text). `verbs` passes through to `_scan_rust_file`.
     """
     try:
-        return _scan_rust_file(content, verbs)
+        return _scan_rust_file(content, verbs, _embedded)
     except AssertionError:
         probed = _strip_fences(content)
         if (
@@ -949,7 +1049,7 @@ def _scan_embedded(body: str, rs_verbs=("read", "read_to_string", "open", "join"
     rows = []
     for lang in sorted(_classify_langs(body)):
         if lang == "rs":
-            rows.extend(_scan_rust_guarded(body, rs_verbs))
+            rows.extend(_scan_rust_guarded(body, rs_verbs, True))
         elif lang == "py":
             rows.extend(_scan_python_file(body, py_verbs))
         elif lang == "sh":
@@ -961,7 +1061,7 @@ def _scan_embedded(body: str, rs_verbs=("read", "read_to_string", "open", "join"
     return rows
 
 
-def collect_inventory(base: str) -> list:
+def collect_inventory(base: str, _embedded_out=None) -> list:
     """Scan every reader pattern at `base`; return sorted (file, line, form, target).
 
     The file set comes from `git ls-files` plus content
@@ -979,16 +1079,31 @@ def collect_inventory(base: str) -> list:
 
     for path, content in _tracked_text_files(base):
         langs = _classify_langs(content)
-        if "rs" in langs:
-            for line, form, target in _scan_rust_guarded(content):
+        if "rs" in langs and path not in _RS_SCAN_EXCLUDE:
+            try:
+                guarded = _scan_rust_guarded(content)
+            except AssertionError as error:
+                raise AssertionError(f"{path}: {error}") from error
+            for line, form, target in guarded:
                 # The include walk emits one row per literal; a line with
                 # two identical literals collapses (same key), matching
                 # the generator's per-literal rows only when distinct.
                 add(path, line, form, target)
             # Embedded drivers: raw strings classified per language.
+            # Rows are attributed to the outer file with adjusted
+            # lines; appended to `_embedded_out` when given so the
+            # regen can carve this pattern-sourced class out of the
+            # syn gate like `spike/`.
             for start, body in _raw_string_bodies(content):
-                for line, form, target in _scan_embedded(body):
-                    add(path, start + line - 1, form, target)
+                try:
+                    embedded_rows = _scan_embedded(body)
+                except AssertionError as error:
+                    raise AssertionError(f"{path}: embedded at {start}: {error}") from error
+                for line, form, target in embedded_rows:
+                    row = (path, start + line - 1, form, target)
+                    if _embedded_out is not None:
+                        _embedded_out.append(row)
+                    add(*row)
         if "py" in langs:
             for line, form, target in _scan_python_file(content):
                 add(path, line, form, target)

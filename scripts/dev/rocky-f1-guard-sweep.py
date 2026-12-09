@@ -8,6 +8,14 @@ mutant in the copy, run the row's listed killer test(s) there, and
 require the tabled outcome. The tree is never written
 (byte-identical before/after is asserted).
 
+The copy is the whole tree (minus .git, lane scratch, and bytecode),
+because every suite reads beyond its own file and a curated list
+reds rows on missing inputs instead of the mutant. Each suite has a
+pristine control row (BASE/BASEJ/BASEW) that runs first, and no fail
+row of a suite counts while its control is red in the same sweep.
+A kill is a FAIL verdict; an ERROR verdict is a vehicle failure
+unless the row names why its mutant must ERROR (see ERROR_REASONS).
+
 NOT registered in scripts/run-python-suites.py and never run in CI:
 run manually with a private TMPDIR and record the printed table in
 the lane report as evidence. The registered suites keep the direct
@@ -96,32 +104,34 @@ def parse_unittest_verbose(text):
     return ran, verdicts
 
 
-def run_row(work, rid, rel, edits, suite_name, selectors, expect, timeout):
+def run_row(work, rid, rel, edits, suite_name, selectors, expect, timeout,
+            error_reason=None):
     # Execute one guard-deletion row in a hermetic copy: the tree
     # is never written (the sweep asserts byte-identity after all
     # rows). A completed run must select exactly the named tests
     # with matching typed verdicts (never exit codes alone).
+    # A kill is a FAIL verdict: an ERROR means the vehicle broke
+    # (missing input, crashed harness), never that the mutant died,
+    # unless the row names why its mutant must ERROR.
     # Returns the observed outcome ("pass"/"fail"); raises
     # RowFailure on any mismatch.
     check(selectors, "a sweep row must name tests (no bare reruns)")
     root = work / ("tree-" + rid)
     if root.exists():
         shutil.rmtree(root)
-    shutil.copytree(ROOT / "scripts", root / "scripts", symlinks=True)
-    # Whole test trees: the suites import sibling helpers at module
-    # load, and the nested run executes the named suite file
-    # directly, so unselected files are inert context, never
-    # coverage.
-    shutil.copytree(ROOT / "tests" / "python", root / "tests" / "python",
-                    symlinks=True)
-    shutil.copytree(ROOT / "tests" / "fixtures", root / "tests" / "fixtures",
-                    symlinks=True)
-    (root / ".github" / "workflows").mkdir(parents=True)
-    shutil.copy2(ROOT / ".github/workflows/privileged-tests.yml",
-                 root / ".github/workflows/privileged-tests.yml")
-    (root / "src" / "records").mkdir(parents=True)
-    shutil.copy2(ROOT / "src/render.rs", root / "src/render.rs")
-    shutil.copy2(ROOT / "src/records/skip.rs", root / "src/records/skip.rs")
+    # The whole tree, not a curated list: every suite reads beyond
+    # its own file (the oracle suite pins producer sources; the
+    # judge suite reads the workflow and the oracle; the workflow
+    # suite reads every workflow plus ci.yml in setUp, the
+    # campaign, the ledger, and the release registry), and a
+    # curated copy reds rows on missing inputs instead of the
+    # mutant. Only the version-control pointer, lane scratch, and
+    # regenerable bytecode stay out; the nested run executes the
+    # named suite file directly, so unselected files are inert
+    # context, never coverage.
+    shutil.copytree(ROOT, root, symlinks=True,
+                    ignore=shutil.ignore_patterns(
+                        ".git", "tmp", "__pycache__", "*.pyc"))
     if rel is not None:
         target = root / rel
         text = target.read_text()
@@ -175,9 +185,16 @@ def run_row(work, rid, rel, edits, suite_name, selectors, expect, timeout):
                   "row %s: expected all green, got %r\n%s" % (rid, verdicts, tail))
             outcome = "pass"
         elif expect == "fail":
+            if error_reason is None:
+                errored = [sel for sel in selectors
+                           if "ERROR" in verdicts.get(sel, [])]
+                check(errored == [],
+                      "row %s: vehicle failure, not a kill "
+                      "(ERROR verdicts: %r)\n%s" % (rid, errored, tail))
             bad = [sel for sel in selectors
-                   if not any(word in ("FAIL", "ERROR")
-                              for word in verdicts.get(sel, []))]
+                   if "FAIL" not in verdicts.get(sel, [])
+                   and not (error_reason is not None
+                            and "ERROR" in verdicts.get(sel, []))]
             check(bad == [],
                   "row %s: expected failures, got %r\n%s" % (rid, verdicts, tail))
             outcome = "fail"
@@ -200,9 +217,10 @@ JSUITE = "test_judge_rocky_public_cli.py"
 WSUITE = "test_privileged_tests_workflow.py"
 
 # (row, target, find, replacement, suite, selectors, expect, timeout,
-# extra edit). Rows BASE/BASEJ guard the vehicle itself: the pristine
-# copy must run the positives green, so broken copies cannot fake
-# reds.
+# extra edit). Rows BASE/BASEJ/BASEW guard the vehicle itself: the
+# pristine copy must run one positive per suite green, and no fail
+# row of a suite counts while its control is red, so broken copies
+# cannot fake reds.
 ROWS = [
     ("BASE", None, None, None,
      OSUITE,
@@ -211,6 +229,10 @@ ROWS = [
     ("BASEJ", None, None, None,
      JSUITE,
      ["JudgeRockyPublicCliTests.test_accepts_the_exact_f1_leg"],
+     "pass", 120, None),
+    ("BASEW", None, None, None,
+     WSUITE,
+     ["PrivilegedTestsWorkflowTests.test_rocky_leg_is_fetched_and_carved_out"],
      "pass", 120, None),
     ("K1", ORACLE,
      '    parser.add_argument("--allow-rocky-f1-gap", action="store_true",\n'
@@ -469,6 +491,18 @@ ROWS = [
 
 TREE_FILES = [ORACLE, HSHELL, VNGSH, JUDGE, WFPRIV]
 
+# Rows whose mutant must ERROR (not FAIL) the nested test, with the
+# reason why. Every other fail row refuses ERROR verdicts as vehicle
+# failures: an erroring kill is a broken copy or harness, never
+# evidence the guard died.
+ERROR_REASONS = {
+    "K3i": "the neutered evidence-type guard crashes on untyped evidence "
+           "(AttributeError), so the unit test errors instead of failing",
+    "K4": "the truthy flag opens the gate and the record files, so the "
+          "killer (which demands the FIRST-error) gets KnownFailing and "
+          "errors instead of failing",
+}
+
 
 def expect_refusal(work, rid, rel, edits, suite_name, selectors, expect,
                    timeout, needle):
@@ -497,14 +531,26 @@ def meta_bogus_selector(work):
 def main():
     pristine = {name: (ROOT / name).read_bytes() for name in TREE_FILES}
     failures = []
+    controls = {}
+    ordered = ([row for row in ROWS if row[0].startswith("BASE")]
+               + [row for row in ROWS if not row[0].startswith("BASE")])
     with tempfile.TemporaryDirectory() as raw:
         work = Path(raw)
-        for row in ROWS:
+        for row in ordered:
             rid, rel, find, repl, suite_name, selectors, expect, timeout, extra = row
+            if not rid.startswith("BASE") and controls.get(suite_name) is not True:
+                print("sweep %s: ROW FAILURE\nrow %s: control for %s is not "
+                      "green in this sweep; refusing to count"
+                      % (rid, rid, suite_name), flush=True)
+                failures.append(rid)
+                continue
             try:
                 run_row(work, rid, rel, [(find, repl)] + ([extra] if extra else [])
                         if rel is not None else [],
-                        suite_name, selectors, expect, timeout)
+                        suite_name, selectors, expect, timeout,
+                        ERROR_REASONS.get(rid))
+                if rid.startswith("BASE"):
+                    controls[suite_name] = True
             except RowFailure as failed:
                 print("sweep %s: ROW FAILURE\n%s" % (rid, failed), flush=True)
                 failures.append(rid)

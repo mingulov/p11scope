@@ -2604,7 +2604,7 @@ fn assert_live_discovery_host_contract(
     )?;
     for (marker, contract) in [
         (
-            "pub(crate) struct OwnedPauseGeneration {\n    tgid: u32,\n    generation: NonZeroU64,\n}",
+            "pub(crate) struct OwnedPauseGeneration {\n    pub(super) tgid: u32,\n    pub(super) generation: NonZeroU64,\n}",
             "opaque owned pause capability",
         ),
         ("pub(crate) ebpf: Ebpf,", "crate-only mutable Ebpf"),
@@ -8196,7 +8196,7 @@ fn live_discovery_host_contract_is_opaque_fixed_purpose_and_owned_child_only() {
         .is_err(),
         "a mutable Ebpf must not escape to the binary or external callers"
     );
-    let fabricated = attach.replacen("    tgid: u32,", "    pub tgid: u32,", 1);
+    let fabricated = attach.replacen("    pub(super) tgid: u32,", "    pub tgid: u32,", 1);
     assert!(
         assert_live_discovery_host_contract(
             &bodies,

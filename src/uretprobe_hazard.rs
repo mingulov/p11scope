@@ -1343,12 +1343,16 @@ mod tests {
                 "self-probe",
             )?;
             require(
-                body(attach, "    fn start_inner(", "\n    }\n")?,
+                body(attach, "    pub(super) fn start_inner(", "\n    }\n")?,
                 &["Self::prepare_inner_unlinked("],
                 "capture preparation",
             )?;
             require(
-                body(attach, "    fn prepare_inner_unlinked(", "\n    }\n")?,
+                body(
+                    attach,
+                    "    pub(super) fn prepare_inner_unlinked(",
+                    "\n    }\n",
+                )?,
                 &[
                     "Self::prepare_inner_unlinked_with_object(",
                     "            None,",
@@ -1358,7 +1362,7 @@ mod tests {
             require(
                 body(
                     attach,
-                    "    fn prepare_inner_unlinked_with_object(",
+                    "    pub(super) fn prepare_inner_unlinked_with_object(",
                     "\n    }\n",
                 )?,
                 &[
@@ -1409,7 +1413,7 @@ mod tests {
         }
 
         let probe = include_str!("uretprobe_hazard.rs");
-        let attach = include_str!("attach.rs");
+        let attach = crate::test_support::split_sources::read("src/attach.rs");
         contract(probe, attach).unwrap();
         let bare_probe = probe.replacen(
             "crate::attach::load_capture_object(",

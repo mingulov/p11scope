@@ -2,15 +2,15 @@
   "version": 2,
   "rows": [
     {
-      "site": "src/attach.rs",
+      "site": "src/attach/tests.rs",
       "kind": "include_str",
-      "detail": "../tests/fixtures/detailed-thread-exit.c",
+      "detail": "../../tests/fixtures/detailed-thread-exit.c",
       "reason": "test fixture data asserted by tests"
     },
     {
-      "site": "src/attach.rs",
+      "site": "src/attach/tests.rs",
       "kind": "include_str",
-      "detail": "../tests/fixtures/downgrade-tight-loop.c",
+      "detail": "../../tests/fixtures/downgrade-tight-loop.c",
       "reason": "test fixture data asserted by tests"
     },
     {
@@ -377,12 +377,6 @@
       "site": "src/semantics_objects/journal/reservations.rs",
       "kind": "include_str",
       "detail": "reservations.rs",
-      "reason": "dual-visible: target module-walked; row authorizes the use"
-    },
-    {
-      "site": "src/uretprobe_hazard.rs",
-      "kind": "include_str",
-      "detail": "attach.rs",
       "reason": "dual-visible: target module-walked; row authorizes the use"
     },
     {

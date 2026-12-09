@@ -11634,10 +11634,7 @@ impl CollectedSessionCell {
         let source = directory.path().join("retirement-cell.c");
         std::fs::write(
             &source,
-            include_str!(concat!(
-                env!("CARGO_MANIFEST_DIR"),
-                "/tests/fixtures/detailed-thread-exit.c"
-            )),
+            include_str!("../../tests/fixtures/detailed-thread-exit.c"),
         )?;
         let provider = directory.path().join("provider.so");
         let driver = directory.path().join("driver");
@@ -12229,10 +12226,7 @@ impl DowngradeTightLoopCell {
         let source = directory.path().join("tight-loop-cell.c");
         std::fs::write(
             &source,
-            include_str!(concat!(
-                env!("CARGO_MANIFEST_DIR"),
-                "/tests/fixtures/downgrade-tight-loop.c"
-            )),
+            include_str!("../../tests/fixtures/downgrade-tight-loop.c"),
         )?;
         let provider = directory.path().join("provider.so");
         let driver = directory.path().join("driver");

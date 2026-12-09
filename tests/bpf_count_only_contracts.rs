@@ -187,7 +187,7 @@ fn replace_targets_clears_the_count_only_cell_before_reattach() {
 fn rebuild_refuses_semantic_survivors_over_a_set_switch() {
     fn body_of(source: &str) -> String {
         let start = source
-            .find("    fn rebuild_affected_groups(")
+            .find("    pub(super) fn rebuild_affected_groups(")
             .expect("rebuild_affected_groups exists");
         let tail = &source[start..];
         let end = tail.find("\n    }\n").expect("rebuild ends") + "\n    }".len();

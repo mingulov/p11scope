@@ -18225,12 +18225,16 @@ fn table_decode_attempted_has_a_single_producer() {
         "metrics/counter_reader.rs",
         "discovery/inventory_attach_set.rs",
     ] {
-        // Split-aware read only for the split file: production() leaves a
+        // Split-aware reads only for split files: production() leaves a
         // dangling #[cfg(test)] tail on pub(crate) mod tests files (engine,
         // plan, render, inventory_attach_set), which overflows the range
         // walker below. Unsplit files keep their byte-identical read.
+        // identity.rs is also split: read it through the split-aware
+        // helper (code-only; identity.rs holds no markers here).
         let source = if relative == "discovery/scan.rs" {
             crate::test_support::split_sources::production("src/discovery/scan.rs").to_string()
+        } else if relative == "discovery/identity.rs" {
+            production_code(relative).unwrap_or_else(|| panic!("{relative} must be readable"))
         } else {
             product_source(relative).unwrap_or_else(|| panic!("{relative} must be readable"))
         };

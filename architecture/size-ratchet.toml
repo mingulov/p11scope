@@ -58,7 +58,15 @@ max_lines = 3080
 
 [[file]]
 path = "src/attach/counter_banks.rs"
-max_lines = 5235
+max_lines = 355
+
+[[file]]
+path = "src/attach/counter_banks/collect.rs"
+max_lines = 1130
+
+[[file]]
+path = "src/attach/counter_banks/io.rs"
+max_lines = 1572
 
 [[file]]
 path = "src/attach/counter_banks/tests.rs"

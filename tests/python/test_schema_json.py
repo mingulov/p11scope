@@ -441,8 +441,12 @@ class SchemaOracleAgreement(unittest.TestCase):
             ({**base, "health_failed": 0}, boundary),
             ({**base, "kernel_failed": None}, boundary),
             ({"failed_slots": 1, "health_failed": False}, boundary),
+            # All-zero dies at the boundary too (the product schema's
+            # `not` mirrors the must-be-omitted rule); the downstream
+            # guard keeps its direct-call battery in the checker
+            # self-test.
             ({"failed_slots": 0, "health_failed": False,
-              "kernel_failed": False}, "counter bank_gaps"),
+              "kernel_failed": False}, boundary),
         ]
         for gaps, pin in shape_cases:
             with self.subTest(gaps=gaps):
@@ -452,10 +456,16 @@ class SchemaOracleAgreement(unittest.TestCase):
         healthy = {"failed_slots": 0, "health_failed": True,
                    "kernel_failed": False}
         contradiction = self.counter_gaps_document(gaps=healthy)
-        with self.assertRaisesRegex(AssertionError, "counter collection"):
+        # A health gap beside a healthy health object dies at the
+        # boundary (the product schema's fresh/health branch mirrors
+        # the unknown-health rule); the downstream guard keeps its
+        # direct-call battery in the checker self-test.
+        with self.assertRaisesRegex(AssertionError,
+                                    "evidence-boundary: .*health"):
             CHECKER["exact_metrics_schema"](contradiction)
         unknown = self.counter_gaps_document(gaps=base, health_unknown=True)
-        with self.assertRaisesRegex(AssertionError, "counter collection"):
+        with self.assertRaisesRegex(AssertionError,
+                                    "evidence-boundary: .*health"):
             CHECKER["exact_metrics_schema"](unknown)
 
     def test_counter_rv_lower_bound_accepted_and_requires_gap(self):
@@ -659,7 +669,8 @@ class SchemaOracleAgreement(unittest.TestCase):
                         "module_ambiguous": False, "module_unresolved": True,
                         "target": {"object": None, "file_offset": 16}, "ordinals": [],
                         "calls": calls, "errors": 0, "pending_returns": 0, "in_flight": 0,
-                        "rv_counts": {}, "latency_ns": timing,
+                        "rv_counts": {}, "rv_names": {}, "latency_ns": timing,
+                        "forwarding_layer": False,
                     }
                     document["functions"] = [row]
                     check(document)

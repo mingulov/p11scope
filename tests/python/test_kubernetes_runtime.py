@@ -171,8 +171,14 @@ class CoordinatorTests(unittest.TestCase):
         (self.root / "scripts").mkdir()
         shutil.copy2(HELPER, self.root / "scripts/kubernetes-runtime.py")
         for name in ("qualify-return-probe-admission.py", "check-capture-evidence.py",
-                     "_canary_emit.py"):
+                     "_canary_emit.py", "json_schema.py"):
             shutil.copy2(ROOT / "scripts" / name, self.root / "scripts" / name)
+        # The staged checker enforces the product schema above its
+        # own directory; stage it like the guard sweep does.
+        schemadir = self.root / "docs" / "schema"
+        schemadir.mkdir(parents=True)
+        shutil.copy2(ROOT / "docs" / "schema" / "observed-profile-v3.schema.json",
+                     schemadir / "observed-profile-v3.schema.json")
         (self.root / "mise.toml").write_text('[tools]\nkind = "0.33.0"\n')
         self.binary = self.root / "p11scope"
         self.binary.write_text("#!/bin/sh\nexit 0\n")

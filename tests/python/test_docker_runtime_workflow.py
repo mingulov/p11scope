@@ -85,8 +85,16 @@ class WorkflowTests(unittest.TestCase):
             (root / "spike").mkdir()
             shutil.copy(ROOT / "spike/expected.txt", root / "spike/expected.txt")
             for script in ("check-capture-evidence.py", "qualify-return-probe-admission.py",
-                           "_canary_emit.py"):
+                           "_canary_emit.py", "json_schema.py"):
                 shutil.copy(ROOT / "scripts" / script, scripts / script)
+            # The staged checker enforces the product schema above its
+            # own directory, mirroring the tree layout (same staging
+            # the guard sweep uses); without it the first entry fails
+            # closed and the canary gate collapses the failure.
+            schemadir = root / "docs" / "schema"
+            schemadir.mkdir(parents=True)
+            shutil.copy(ROOT / "docs" / "schema" / "observed-profile-v3.schema.json",
+                        schemadir / "observed-profile-v3.schema.json")
             shutil.copy(ROOT / "scripts/matrix/check-count-multiset.py", scripts / "matrix")
             fixture = runpy.run_path(str(ROOT / "scripts/check-capture-evidence.py"))
             evidence = fixture["evidence_fixture"](fixture["LEGACY_SURFACES"])

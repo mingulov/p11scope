@@ -162,6 +162,15 @@ def run_mutant_cli(rel, argv, directory, tag):
     assert src.count(old) == 1, f"{rel}: guard entry line is not unique"
     (stage / Path(rel).name).write_text(src.replace(old, f"    {_MUTANT_LINE}\n"))
     shutil.copy(ROOT / "scripts/_canary_emit.py", stage / "_canary_emit.py")
+    # The capture checker's boundary loads its engine and the product
+    # schema lazily beside/above itself; stage both so mutant CLIs that
+    # reach an entry resolve them exactly as in-tree (harmless for
+    # scripts that never import the engine).
+    shutil.copy(ROOT / "scripts/json_schema.py", stage / "json_schema.py")
+    schemadir = directory / "docs" / "schema"
+    schemadir.mkdir(parents=True, exist_ok=True)
+    shutil.copy(ROOT / "docs/schema/observed-profile-v3.schema.json",
+                schemadir / "observed-profile-v3.schema.json")
     for extra in _MUTANT_CLOSURE[rel]:
         target = stage / Path(extra).name
         if extra.startswith("scripts/fixtures/"):
@@ -489,11 +498,26 @@ class CapturePrivacyRedactionTests(unittest.TestCase):
                              "size": 64,
                              "sha256": hashlib.sha256(frozen[0:64]).hexdigest()}],
         }
-        row = {"module": None, "module_ambiguous": False,
+        # A full v3 document (fix5 ruling: reduced fixtures are
+        # completed, never relaxed); only `initialization.outcome` is
+        # planted, so the boundary refusal (an enum mismatch, which
+        # echoes the value) names the pin.
+        row = {"names": ["C_Initialize"], "aliased": False,
+               "target": {"object": None, "file_offset": 0}, "ordinals": [],
+               "module": None, "module_ambiguous": False,
                "module_unresolved": True,
-               "calls": "prefix-" + pin.decode("ascii") + "-suffix"}
-        capture = {"schema": qualify.PROFILE_SCHEMA, "functions": [row],
-                   "evidence": {"completeness": "PARTIAL"}}
+               "calls": 4,
+               "forwarding_layer": False, "errors": 0, "pending_returns": 0,
+               "in_flight": 0, "latency_ns": None, "rv_counts": {},
+               "rv_names": {},
+               "initialization": {
+                   "outcome": "prefix-" + pin.decode("ascii") + "-suffix"}}
+        capture = capture_checker.document_fixture(
+            capture_checker.evidence_fixture({}),
+            schema=capture_checker.PROFILE_SCHEMA, mode="profile",
+            privacy="allowlisted")
+        capture["functions"] = [row]
+        capture["evidence"]["completeness"] = "PARTIAL"
         capture_bytes = json.dumps(capture).encode()
         clean = {"launched": True, "signal": None, "exit_code": 0,
                  "timed_out": False,
@@ -797,7 +821,9 @@ _EMIT_PIN = {
 # plus lane/name loop labels over fixed synthetic lane lists. Any print
 # anywhere else, or any new interpolation shape, fails the pin.
 _CAPTURE_SELF_TEST_PRINTS = Counter({
-    (): 105,
+    # 128 plain OK lines (117 after the fix5 boundary recount, plus
+    # 11 sweep-resolution battery lines: eight direct, three entry).
+    (): 128,
     ("lane",): 16,
     ("lane", "past"): 1,
     ("lane", "label"): 1,

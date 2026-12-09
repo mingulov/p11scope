@@ -711,7 +711,7 @@ pub(crate) fn read_chunks_at(
 /// Files of `files` excluded from production: a file is excluded
 /// when any link of its header chain is declared `#[cfg(test)]` by
 /// its direct parent (whole test subtrees, not just direct test
-/// children). `load_modmap` resolves one parent's child map; the
+/// children). `classify` resolves one parent's child flag; the
 /// caller chooses the cached or the freshly parsed loader, but the
 /// exclusion walk itself is shared by every production reader.
 /// Children missing from a validated graph panic typed (resolver

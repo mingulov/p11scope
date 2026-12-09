@@ -49,10 +49,6 @@ path = "src/app_hint.rs"
 max_lines = 2232
 
 [[file]]
-path = "src/attach/capture_policy.rs"
-max_lines = 151
-
-[[file]]
 path = "src/attach/cleanup_worker.rs"
 max_lines = 3080
 
@@ -155,14 +151,6 @@ max_lines = 1276
 [[file]]
 path = "src/attach/pid_continuity.rs"
 max_lines = 3074
-
-[[file]]
-path = "src/attach/policy_output.rs"
-max_lines = 36
-
-[[file]]
-path = "src/attach/post_setup_shed_tests.rs"
-max_lines = 81
 
 [[file]]
 path = "src/attach/prearm_witness.rs"

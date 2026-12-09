@@ -2068,7 +2068,7 @@ fn journal_naming_covers_rebuild_and_diagnostic_sites() {
     let rebuild = body(
         production,
         "fn rebuild_affected_groups(",
-        "pub(crate) fn begin_owned_producer_detach(",
+        "pub fn detach_producers(",
     );
     assert!(
         rebuild.contains("self.journal"),
@@ -2100,6 +2100,45 @@ fn journal_naming_covers_rebuild_and_diagnostic_sites() {
         detach.contains("p11_return_journal"),
         "the detach diagnostic phase classifies the journal return"
     );
+    // Non-vacuity: moving a window's marker lines past its end
+    // sentinel (as a move into the next item would) must empty the
+    // window. One planted move per window.
+    for (open, close, marker) in [
+        (
+            "fn rebuild_affected_groups(",
+            "pub fn detach_producers(",
+            "self.journal",
+        ),
+        (
+            "pub(crate) fn attach_targets(",
+            "pub fn downgrade_in_place(",
+            "p11_return_journal",
+        ),
+        (
+            "fn detach_link(",
+            "pub(crate) fn attachment_revision(",
+            "p11_return_journal",
+        ),
+    ] {
+        let start = production.find(open).unwrap();
+        let end = start + production[start..].find(close).unwrap();
+        let window = &production[start..end];
+        let moved: Vec<&str> = window.lines().filter(|l| l.contains(marker)).collect();
+        assert!(!moved.is_empty(), "marker present in the {open:?} window");
+        let kept: Vec<&str> = window.lines().filter(|l| !l.contains(marker)).collect();
+        let paste = end + close.len();
+        let mut mutant = String::new();
+        mutant.push_str(&production[..start]);
+        mutant.push_str(&kept.join("\n"));
+        mutant.push_str(&production[end..paste]);
+        mutant.push('\n');
+        mutant.push_str(&moved.join("\n"));
+        mutant.push_str(&production[paste..]);
+        assert!(
+            !body(&mutant, open, close).contains(marker),
+            "a marker moved past {close:?} must leave the window"
+        );
+    }
 }
 
 /// DR-CLASSIC-PID0: the classic backend follows functional probes:
@@ -11268,10 +11307,7 @@ fn session_flavor_feeds_grouping_and_evidence() {
                 "pub fn downgrade_in_place(",
             ),
             ("fn attach_targets_multi(", "pub(super) fn admit_dynamic("),
-            (
-                "fn rebuild_affected_groups(",
-                "pub(crate) fn begin_owned_producer_detach(",
-            ),
+            ("fn rebuild_affected_groups(", "pub fn detach_producers("),
         ] {
             let grouped = pin_body(source, signature, end)?;
             if !grouped.contains("self.embedded_flavor.unsafe_present") {
@@ -11306,6 +11342,38 @@ fn session_flavor_feeds_grouping_and_evidence() {
     );
     assert_ne!(mutant, source, "the mutant reverts one grouping site");
     assert!(contract(&mutant).is_err());
+    // Non-vacuity per window: moving a grouping window's flavor
+    // lines past its end sentinel (as a move into the next item
+    // would) must break that window's contract. One planted move
+    // per window.
+    for (open, close) in [
+        (
+            "pub(crate) fn attach_targets(",
+            "pub fn downgrade_in_place(",
+        ),
+        ("fn attach_targets_multi(", "pub(super) fn admit_dynamic("),
+        ("fn rebuild_affected_groups(", "pub fn detach_producers("),
+    ] {
+        let start = source.find(open).unwrap();
+        let end = start + source[start..].find(close).unwrap();
+        let window = &source[start..end];
+        let marker = "self.embedded_flavor.unsafe_present";
+        let moved: Vec<&str> = window.lines().filter(|l| l.contains(marker)).collect();
+        assert!(!moved.is_empty(), "flavor present in the {open:?} window");
+        let kept: Vec<&str> = window.lines().filter(|l| !l.contains(marker)).collect();
+        let paste = end + close.len();
+        let mut moved_source = String::new();
+        moved_source.push_str(&source[..start]);
+        moved_source.push_str(&kept.join("\n"));
+        moved_source.push_str(&source[end..paste]);
+        moved_source.push('\n');
+        moved_source.push_str(&moved.join("\n"));
+        moved_source.push_str(&source[paste..]);
+        assert!(
+            contract(&moved_source).is_err(),
+            "a flavor moved past {close:?} must break the window"
+        );
+    }
 }
 
 /// The entry lookup refuses a detached entry key instead of panicking:

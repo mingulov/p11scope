@@ -1,0 +1,25 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+# M1.10 recipe: tests out of src/attach/counter_banks.rs.
+# Schema p11scope-cut-items/1 (scripts/dev/cut-items.py cut).
+# Root: src/attach/counter_banks.rs. Applies to 6636e88e0 (lane base).
+# Replay: python3 -I scripts/dev/cut-items.py cut architecture/recipes/counter_banks-tests.toml
+# on the base tree, then rustfmt the two touched files; both outputs reproduce byte-for-byte.
+# No hand edits: cut + fmt only. The tests decl keeps pub(crate) (external test helpers).
+schema = "p11scope-cut-items/1"
+root = "src/attach/counter_banks.rs"
+
+[decl]
+after = "<EOF>"
+
+[[child]]
+name = "tests"
+spans = [[5217, 13538]]
+strip_last = 1
+vis_up = true
+pub_super_to = "pub(in crate::attach::counter_banks)"
+use_super = false
+no_facade = true
+modvis = "pub(crate)"
+attrs = ["#[cfg(test)]"]
+replace = [["#[cfg(test)]\npub(crate) mod tests {", ""]]

@@ -1,0 +1,57 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+# M1.10 recipe: split src/attach/identity_iter.rs production into five topic children.
+# Schema p11scope-cut-items/1 (scripts/dev/cut-items.py cut).
+# Root: src/attach/identity_iter.rs. Applies to d40f8ce31 (the counter_banks split tip;
+# identity_iter.rs is identical to the lane base there).
+# Replay: python3 -I scripts/dev/cut-items.py cut architecture/recipes/identity_iter.toml
+# on that tree, apply the hand edit below, then rustfmt the touched files; all six
+# outputs reproduce byte-for-byte. Root keeps: uses, two fns and the inherent
+# impl AnchorMaps block (unwidenable: R7 would retokenize past the width limit, and any
+# pub qualifier on the guarded private methods trips the exact-API guard), plus mod tests.
+# Hand edit replay needs: restore every widened `pub(super) const _` layout assert
+# (35 in iter_sys.rs, 10 in records.rs) to plain `const _` (the qualifier has no
+# effect and warns): sed -i 's/^pub(super) const _/const _/' on the five children.
+schema = "p11scope-cut-items/1"
+root = "src/attach/identity_iter.rs"
+
+[decl]
+after = "use std::time::{Duration, Instant};"
+
+[facade]
+after = "mod probe;"
+
+[[child]]
+name = "loader"
+vis = "pub"
+spans = [[1239, 1405], [1407, 1519], [1521, 1638], [1640, 1875], [2365, 2456]]
+vis_up = true
+pub_super_to = "pub(in crate::attach::identity_iter)"
+
+[[child]]
+name = "records"
+vis = "pub"
+spans = [[18, 57], [59, 109], [111, 195], [197, 350], [376, 587], [2361, 2363]]
+vis_up = true
+pub_super_to = "pub(in crate::attach::identity_iter)"
+
+[[child]]
+name = "reader"
+vis = "pub"
+spans = [[589, 726], [2458, 2737]]
+vis_up = true
+pub_super_to = "pub(in crate::attach::identity_iter)"
+
+[[child]]
+name = "iter_sys"
+vis = "pub"
+spans = [[728, 893], [895, 923], [960, 1091], [1093, 1161]]
+vis_up = true
+pub_super_to = "pub(in crate::attach::identity_iter)"
+
+[[child]]
+name = "probe"
+vis = "pub"
+spans = [[1877, 2068], [2070, 2327], [2329, 2359], [2739, 2994]]
+vis_up = true
+pub_super_to = "pub(in crate::attach::identity_iter)"

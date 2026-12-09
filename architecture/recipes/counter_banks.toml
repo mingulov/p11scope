@@ -1,0 +1,65 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+# M1.10 recipe: split src/attach/counter_banks.rs production into six topic children.
+# Schema p11scope-cut-items/1 (scripts/dev/cut-items.py cut).
+# Root: src/attach/counter_banks.rs. Applies to 14cbfffda (the pre-cut normalization tip;
+# the super:: absolutization there is a separate source commit, not part of this recipe).
+# Replay: python3 -I scripts/dev/cut-items.py cut architecture/recipes/counter_banks.toml
+# on that tree, apply the 3 hand edits below, then rustfmt the touched files; all seven
+# outputs reproduce byte-for-byte. Root keeps: uses, the BankIo trait, five fns, the
+# first impl CounterBanks block (unwidenable: R7 would retokenize past the width limit),
+# and the tests decl.
+# Hand edits replay needs: (1) root facade `pub(crate) use self::directory::*;` becomes
+# private (`use self::directory::*;`: the child is all-private, a pub(crate) glob over it
+# warns); (2) restore the two widened `pub(super) const _` layout asserts in spec.rs to
+# plain `const _` (the qualifier has no effect and warns).
+schema = "p11scope-cut-items/1"
+root = "src/attach/counter_banks.rs"
+
+[decl]
+after = "use std::sync::{Arc, Mutex};"
+
+[facade]
+after = "mod refusal;"
+
+[[child]]
+name = "spec"
+vis = "pub(crate)"
+spans = [[26, 43], [74, 223], [225, 342], [680, 688], [716, 743], [745, 783]]
+vis_up = true
+pub_super_to = "pub(in crate::attach)"
+
+[[child]]
+name = "budgets"
+vis = "pub(crate)"
+spans = [[45, 72], [344, 678], [1020, 1450], [4635, 4660]]
+vis_up = true
+pub_super_to = "pub(in crate::attach)"
+
+[[child]]
+name = "directory"
+vis = "pub(crate)"
+spans = [[1513, 1592], [1594, 2092], [2106, 2151]]
+vis_up = true
+pub_super_to = "pub(in crate::attach)"
+
+[[child]]
+name = "io"
+vis = "pub(crate)"
+spans = [[785, 866], [2153, 2254], [2274, 2798], [2835, 3388], [3567, 3865]]
+vis_up = true
+pub_super_to = "pub(in crate::attach)"
+
+[[child]]
+name = "collect"
+vis = "pub(crate)"
+spans = [[1452, 1468], [2256, 2272], [4002, 4135], [4137, 4410], [4466, 4586], [4662, 4798], [4815, 5232]]
+vis_up = true
+pub_super_to = "pub(in crate::attach)"
+
+[[child]]
+name = "refusal"
+vis = "pub(crate)"
+spans = [[868, 1018], [3390, 3565], [4412, 4464]]
+vis_up = true
+pub_super_to = "pub(in crate::attach)"

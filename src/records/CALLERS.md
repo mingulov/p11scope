@@ -11,8 +11,8 @@ Machine-checked inventory in two parts. `src/records/callers.sh`
 emits every site that names a mirrored old item (`MIRRORS.toml`), one
 `path:line:tag:item` row, sorted; `U` marks proven uses, `R` marks
 sites the probe refuses with a typed reason (`:<reason>`).
-`src/records/callers.tsv` (3,104 rows over 76 files: 2,690 `U`,
-414 `R`) must equal that output byte for byte
+`src/records/callers.tsv` (3,315 rows over 124 files: 2,721 `U`,
+594 `R`) must equal that output byte for byte
 (`records::tests::caller_inventory_is_exact`, in the default
 suite: a full probe takes about two hours through the shared
 build queue). Regenerate with
@@ -139,6 +139,41 @@ name is the mirrored item. Three-column hostenv shape.
 
 | file | rows |
 |---|---|
+| `crates/devtools/cutscan/src/lib.rs` | 4 |
+| `crates/devtools/cutscan/src/main.rs` | 2 |
+| `crates/devtools/movecheck/src/collect.rs` | 28 |
+| `crates/devtools/movecheck/src/fmtnorm.rs` | 10 |
+| `crates/devtools/movecheck/src/git.rs` | 13 |
+| `crates/devtools/movecheck/src/items.rs` | 1 |
+| `crates/devtools/movecheck/src/main.rs` | 2 |
+| `crates/devtools/movecheck/src/moves.rs` | 32 |
+| `crates/devtools/movecheck/src/scan.rs` | 7 |
+| `crates/devtools/movecheck/tests/cli.rs` | 43 |
+| `crates/devtools/movecheck/tests/corpus.rs` | 12 |
+| `crates/devtools/regroup/src/report.rs` | 1 |
+| `crates/devtools/regroup/src/spec.rs` | 1 |
+| `crates/devtools/regroup/tests/fixtures/corpus/guard_badupdate_no/base/src/user.rs` | 1 |
+| `crates/devtools/regroup/tests/fixtures/corpus/guard_badupdate_no/head/src/user.rs` | 1 |
+| `crates/devtools/regroup/tests/fixtures/corpus/guard_extra_segment_no/base/src/user.rs` | 1 |
+| `crates/devtools/regroup/tests/fixtures/corpus/guard_extra_segment_no/head/src/user.rs` | 1 |
+| `crates/devtools/regroup/tests/fixtures/corpus/guard_headopaque_no/base/src/user.rs` | 1 |
+| `crates/devtools/regroup/tests/fixtures/corpus/guard_headopaque_no/head/src/user.rs` | 1 |
+| `crates/devtools/regroup/tests/fixtures/corpus/guard_keepmoved_ok/base/src/user.rs` | 1 |
+| `crates/devtools/regroup/tests/fixtures/corpus/guard_keepmoved_ok/head/src/user.rs` | 1 |
+| `crates/devtools/regroup/tests/fixtures/corpus/guard_ok/base/src/user.rs` | 2 |
+| `crates/devtools/regroup/tests/fixtures/corpus/guard_ok/head/src/user.rs` | 2 |
+| `crates/devtools/regroup/tests/fixtures/corpus/guard_opaqueline_no/base/src/user.rs` | 1 |
+| `crates/devtools/regroup/tests/fixtures/corpus/guard_opaqueline_no/head/src/user.rs` | 1 |
+| `crates/devtools/regroup/tests/fixtures/corpus/guard_pending_no/base/src/user.rs` | 1 |
+| `crates/devtools/regroup/tests/fixtures/corpus/guard_pending_no/head/src/user.rs` | 1 |
+| `crates/devtools/regroup/tests/fixtures/corpus/guard_quote_mangled_no/base/src/user.rs` | 1 |
+| `crates/devtools/regroup/tests/fixtures/corpus/guard_quote_mangled_no/head/src/user.rs` | 1 |
+| `crates/devtools/regroup/tests/fixtures/corpus/guard_unapplied_no/base/src/user.rs` | 1 |
+| `crates/devtools/regroup/tests/fixtures/corpus/guard_unapplied_no/head/src/user.rs` | 1 |
+| `crates/devtools/regroup/tests/fixtures/corpus/opaque_equal_ok/base/src/user.rs` | 1 |
+| `crates/devtools/regroup/tests/fixtures/corpus/opaque_equal_ok/head/src/user.rs` | 1 |
+| `crates/devtools/regroup/tests/fixtures/corpus/opaque_pair_no/base/src/user.rs` | 1 |
+| `crates/devtools/regroup/tests/fixtures/corpus/opaque_pair_no/head/src/user.rs` | 1 |
 | `crates/ebpf/src/main.rs` | 26 |
 | `scripts/provider-matrix/static-embed/kryoptic-embed/src/main.rs` | 1 |
 | `spike/slice1b2-kernel/src/main.rs` | 24 |
@@ -147,13 +182,26 @@ name is the mirrored item. Three-column hostenv shape.
 | `src/attach/inventory/activation/privileged_tests.rs` | 3 |
 | `src/discovery/async_global_tests.rs` | 20 |
 | `src/discovery/attribution.rs` | 9 |
-| `src/discovery/caller_registry.rs` | 161 |
+| `src/discovery/caller_registry.rs` | 2 |
+| `src/discovery/caller_registry/limits_mutations.rs` | 2 |
+| `src/discovery/caller_registry/module_records.rs` | 5 |
+| `src/discovery/caller_registry/registry_apply.rs` | 3 |
+| `src/discovery/caller_registry/registry_apply_edges.rs` | 1 |
+| `src/discovery/caller_registry/registry_basics.rs` | 2 |
+| `src/discovery/caller_registry/registry_coverage.rs` | 7 |
+| `src/discovery/caller_registry/registry_intake.rs` | 11 |
+| `src/discovery/caller_registry/registry_views.rs` | 15 |
+| `src/discovery/caller_registry/tests/tests_absence.rs` | 12 |
+| `src/discovery/caller_registry/tests/tests_coverage.rs` | 82 |
+| `src/discovery/caller_registry/tests/tests_folded_counts.rs` | 16 |
+| `src/discovery/caller_registry/unbound_records.rs` | 3 |
 | `src/discovery/carried_fix3_tests.rs` | 2 |
 | `src/discovery/cgroup_native_owner_tests.rs` | 1 |
 | `src/discovery/cold_view_tests.rs` | 1 |
 | `src/discovery/demotion_retirement_tests.rs` | 2 |
-| `src/discovery/engine.rs` | 232 |
-| `src/discovery/engine_tests.rs` | 337 |
+| `src/discovery/engine.rs` | 235 |
+| `src/discovery/engine_tests.rs` | 343 |
+| `src/discovery/exit_rescan.rs` | 4 |
 | `src/discovery/export_linkage_tests.rs` | 3 |
 | `src/discovery/handle_table.rs` | 31 |
 | `src/discovery/identity.rs` | 291 |
@@ -169,7 +217,7 @@ name is the mirrored item. Three-column hostenv shape.
 | `src/discovery/pressure_native_tests.rs` | 16 |
 | `src/discovery/publication_tests.rs` | 1 |
 | `src/discovery/retained_member_tests.rs` | 2 |
-| `src/discovery/scan.rs` | 365 |
+| `src/discovery/scan.rs` | 368 |
 | `src/discovery/scan_kthread_tests.rs` | 4 |
 | `src/discovery/scan_pass.rs` | 82 |
 | `src/discovery/sweep_attribution.rs` | 12 |
@@ -194,7 +242,7 @@ name is the mirrored item. Three-column hostenv shape.
 | `src/inventory/semantics_tests.rs` | 2 |
 | `src/inventory/semantics_tests/initial_coverage.rs` | 5 |
 | `src/metrics.rs` | 1 |
-| `src/plan.rs` | 179 |
+| `src/plan.rs` | 177 |
 | `src/process.rs` | 20 |
 | `src/process/view_filesystem.rs` | 3 |
 | `src/records/catalogue.rs` | 61 |
@@ -203,8 +251,8 @@ name is the mirrored item. Three-column hostenv shape.
 | `src/records/gap.rs` | 3 |
 | `src/records/refusal.rs` | 48 |
 | `src/records/skip.rs` | 134 |
-| `src/render.rs` | 282 |
-| `src/run.rs` | 118 |
+| `src/render.rs` | 298 |
+| `src/run.rs` | 119 |
 | `src/run/capture_loop_tests.rs` | 6 |
 | `src/s1_tests.rs` | 3 |
 | `src/semantic_capture/tests/custody_chain_tests/owner_admission/initial_coverage.rs` | 3 |

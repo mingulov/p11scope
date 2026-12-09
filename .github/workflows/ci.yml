@@ -1055,6 +1055,11 @@ jobs:
       - run: cargo +"$(cat .release-rust-version)" fetch --locked --manifest-path Cargo.toml
       - run: cargo +nightly-2026-05-20 fetch --locked --manifest-path crates/ebpf/Cargo.toml
       - run: cargo +"$(cat .release-rust-version)" fetch --locked --manifest-path crates/devtools/movecheck/Cargo.toml
+      - run: cargo +"$(cat .release-rust-version)" fetch --locked --manifest-path crates/devtools/cutscan/Cargo.toml
+      # The detached cutter is not a workspace member, so no workspace
+      # gate builds it: the cut suites shell to its binary and fail
+      # when it is missing, so build it before the suites run.
+      - run: cargo +"$(cat .release-rust-version)" build --locked --offline --manifest-path crates/devtools/cutscan/Cargo.toml
       - run: uname -r; cat /proc/sys/kernel/perf_event_paranoid; cat /proc/sys/kernel/yama/ptrace_scope
       # Unprivileged validator self-tests: every gate oracle, plus the frozen
       # evidence/object/receipt validators and the matrix oracles: every

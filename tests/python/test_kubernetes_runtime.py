@@ -169,10 +169,15 @@ class CoordinatorTests(unittest.TestCase):
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
         (self.root / "scripts").mkdir()
+        (self.root / "scripts" / "lib").mkdir()
         shutil.copy2(HELPER, self.root / "scripts/kubernetes-runtime.py")
         for name in ("qualify-return-probe-admission.py", "check-capture-evidence.py",
                      "_canary_emit.py"):
             shutil.copy2(ROOT / "scripts" / name, self.root / "scripts" / name)
+        # The evidence checker's import closure: it reads split
+        # sources through scripts/lib/splitsources.py.
+        shutil.copy2(ROOT / "scripts/lib/splitsources.py",
+                     self.root / "scripts/lib/splitsources.py")
         (self.root / "mise.toml").write_text('[tools]\nkind = "0.33.0"\n')
         self.binary = self.root / "p11scope"
         self.binary.write_text("#!/bin/sh\nexit 0\n")

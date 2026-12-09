@@ -1,0 +1,39 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+# M1.12 recipe: split src/inspect_system.rs into four topic children.
+# Schema p11scope-cut-items/1 (scripts/dev/cut-items.py cut).
+# Applies to f9a0d7bd6 (the split commit's parent; inspect_system.rs is
+# identical to the lane base there). Root keeps: uses, the
+# inventory_cgroup decl, top-level #[cfg(test)] items and the nine
+# test modules.
+schema = "p11scope-cut-items/1"
+root = "src/inspect_system.rs"
+[decl]
+form = "plain"
+after = "pub(crate) mod inventory_cgroup;"
+[facade]
+after = "mod render;"
+[[child]]
+name = "assemble"
+vis = "pub(crate)"
+vis_up = true
+pub_super_to = "pub(in crate)"
+spans = [[1449, 1597], [1615, 1713], [2147, 2555], [2585, 3628]]
+[[child]]
+name = "collect"
+vis = "pub"
+vis_up = true
+pub_super_to = "pub(in crate)"
+spans = [[88, 165], [219, 508], [525, 661], [682, 1447], [1599, 1613], [1715, 1826], [2061, 2145]]
+[[child]]
+name = "identity"
+vis = "pub(crate)"
+vis_up = true
+pub_super_to = "pub(in crate)"
+spans = [[1828, 1981], [1991, 2035], [4607, 5254], [5371, 6101]]
+[[child]]
+name = "render"
+vis = "pub(crate)"
+vis_up = true
+pub_super_to = "pub(in crate)"
+spans = [[74, 86], [3630, 4605]]

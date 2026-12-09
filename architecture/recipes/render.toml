@@ -1,0 +1,44 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+# M1.12 recipe: split src/render.rs into five topic children.
+# Schema p11scope-cut-items/1 (scripts/dev/cut-items.py cut).
+# Applies to c83edc839 (the split commit's parent; render.rs is
+# identical to the lane base there). Root keeps: uses, the Evidence
+# struct+impl, top-level #[cfg(test)]/bare-#[test] items and mod tests.
+schema = "p11scope-cut-items/1"
+root = "src/render.rs"
+[decl]
+form = "plain"
+after = "use std::time::Duration;"
+[facade]
+after = "mod verdict;"
+[[child]]
+name = "causes"
+vis = "pub(crate)"
+vis_up = true
+pub_super_to = "pub(in crate)"
+spans = [[4376, 4428], [5196, 5964]]
+[[child]]
+name = "discovery"
+vis = "pub"
+vis_up = true
+pub_super_to = "pub(in crate)"
+spans = [[56, 149], [325, 1494], [2191, 2201]]
+[[child]]
+name = "json"
+vis = "pub"
+vis_up = true
+pub_super_to = "pub(in crate)"
+spans = [[41, 54], [5966, 7589]]
+[[child]]
+name = "live"
+vis = "pub"
+vis_up = true
+pub_super_to = "pub(in crate)"
+spans = [[1898, 2189], [4430, 5023]]
+[[child]]
+name = "verdict"
+vis = "pub"
+vis_up = true
+pub_super_to = "pub(in crate)"
+spans = [[23, 39], [151, 323], [1861, 1896], [2202, 2691], [3416, 4374], [5025, 5194]]

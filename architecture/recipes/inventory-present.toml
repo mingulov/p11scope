@@ -1,0 +1,39 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+# M1.12 recipe: split src/inventory/present.rs into four topic children.
+# Schema p11scope-cut-items/1 (scripts/dev/cut-items.py cut).
+# Applies to 4b7937d71 (the split commit's parent; present.rs is
+# identical to the lane base there). Root keeps: uses, the existing
+# mod decls, the #[cfg(test)] render_snapshot_summary handle and the
+# test decls.
+schema = "p11scope-cut-items/1"
+root = "src/inventory/present.rs"
+[decl]
+form = "path"
+after = "mod render_index;"
+[facade]
+after = "pub(crate) use render_index::{PresentationRenderIndex, SemanticChildren};"
+[[child]]
+name = "coverage"
+vis = "pub(crate)"
+vis_up = true
+pub_super_to = "pub(in crate::inventory)"
+spans = [[1481, 1545], [2725, 2955], [3003, 3438], [3446, 3909], [3992, 4335], [4707, 5039]]
+[[child]]
+name = "keys"
+vis = "pub(crate)"
+vis_up = true
+pub_super_to = "pub(in crate::inventory)"
+spans = [[1915, 2597], [2956, 3001], [3440, 3444], [3953, 3990]]
+[[child]]
+name = "rows"
+vis = "pub(crate)"
+vis_up = true
+pub_super_to = "pub(in crate::inventory)"
+spans = [[1547, 1913], [4337, 4705], [5041, 6158]]
+[[child]]
+name = "snapshot"
+vis = "pub(crate)"
+vis_up = true
+pub_super_to = "pub(in crate::inventory)"
+spans = [[45, 1479], [2599, 2713], [3911, 3951], [6160, 6228]]

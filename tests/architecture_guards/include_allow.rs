@@ -101,8 +101,8 @@ const SPLIT_SOURCES_ALLOW: &[(&str, usize, &str)] = &[
     ),
     (
         "src/inventory/mod.rs",
-        2,
-        "two empty-tail scans stay on the root text; the pin slices are swapped",
+        0,
+        "split moved the root-text pins out; both are runtime reads now",
     ),
     (
         "src/inventory/present_key_ops_tests.rs",
@@ -122,7 +122,7 @@ const SPLIT_SOURCES_ALLOW: &[(&str, usize, &str)] = &[
     (
         "src/inventory/semantics/joint_cells.rs",
         3,
-        "reads will-split machine files; the Driver home is inline in inventory/mod.rs",
+        "reads will-split machine files; the Driver home is inline in inventory/promotion_driver_tests.rs",
     ),
     ("src/keymeta.rs", 1, "reads only files that never split"),
     (

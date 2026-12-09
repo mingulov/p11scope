@@ -256,7 +256,7 @@ mod tests {
     /// structurally: exactly one inline home module must exist.
     fn joint_cells_home_region(text: &str) -> &str {
         use syn::spanned::Spanned as _;
-        let ast: syn::File = syn::parse_str(text).expect("inventory root parses");
+        let ast: syn::File = syn::parse_str(text).expect("driver home parses");
         struct Find<'a> {
             spans: &'a mut Vec<(usize, usize)>,
         }

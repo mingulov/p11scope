@@ -35184,7 +35184,7 @@ fn aggregate_policy_returns_before_both_events_reserves() {
 // and each entry pins its exact `include!` site, checked below,
 // so the exemption cannot silently rot or spread. The list is
 // currently empty: the joint_cells Driver home is inlined in
-// inventory/mod.rs (see joint_cells_driver_tests_are_inline).
+// inventory/promotion_driver_tests.rs (see joint_cells_driver_tests_are_inline).
 const LICENSE_RUST_INCLUDE_FILES: &[(&str, &str, &str)] = &[
     // (exempt file, include-site file, exact `include!` snippet).
 ];
@@ -35761,9 +35761,8 @@ fn license_rust_include_exemption_is_exact_path() {
     );
 }
 
-/// The joint_cells Driver tests live inline in inventory/mod.rs (the
-/// old `include!` file is gone): the path stays absent, no include of
-/// it remains, and the home module still carries Driver cells.
+/// The joint_cells Driver tests live inline in the promotion driver home (the old `include!` file is gone):
+/// the path stays absent, no include of it remains, and the home module still carries Driver cells.
 #[test]
 fn joint_cells_driver_tests_are_inline() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
@@ -35771,7 +35770,8 @@ fn joint_cells_driver_tests_are_inline() {
         !root.join("src/inventory/joint_cells_tests.rs").exists(),
         "the Driver home file stays inlined (no resurrection)"
     );
-    let text = std::fs::read_to_string(root.join("src/inventory/mod.rs")).expect("read mod.rs");
+    let text = std::fs::read_to_string(root.join("src/inventory/promotion_driver_tests.rs"))
+        .expect("read driver home");
     assert!(
         !text.contains("joint_cells_tests.rs"),
         "no include of the old file remains"

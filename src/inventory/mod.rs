@@ -78,11 +78,14 @@ mod terminal;
 
 pub use self::dashboard_run::run;
 pub(crate) use self::dashboard_run::*;
-pub(crate) use self::driver::*;
 pub(crate) use self::pass::*;
 pub(crate) use self::seal::*;
 pub(crate) use self::setup::*;
 pub(crate) use self::terminal::*;
+// The driver child holds only inventory-private items, so a pub(crate)
+// re-export would re-export nothing; the private glob keeps the names
+// available to this module and its test children.
+use self::driver::*;
 
 /// The running-hook Joint budget sustains the fastest paced rate: a
 /// saturated quantum, its seal and its phases fit one hook, so the

@@ -50,7 +50,7 @@ pub(crate) use self::ingest::*;
 pub(crate) use self::seal::*;
 pub(crate) use self::settle::*;
 pub(crate) use self::taint::*;
-use super::{LostOutcome, ObjectHandle, OutputEvidence, SlotScope, credit, recovery_cursor, state};
+use super::{LostOutcome, ObjectHandle, OutputEvidence, SlotScope, recovery_cursor, state};
 use seal_inputs::{OpenTable, Tracked};
 use seal_replay::ReplayPreparation;
 pub(crate) use seal_replay::{SealBatchDelivery, SealReplayPhase, SealReplayStep};

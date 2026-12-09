@@ -614,3 +614,66 @@ impl Engine {
         self.unmatched_leader_exit_events.contains(&(pid, at))
     }
 }
+
+/// 6.14 Option A exit-time verdict for one novel unmatched kind-7
+/// exit: `Mapped` (the kernel named a watched-provider slot with no
+/// disqualifying refusal) or one `unknown` reason. Publication
+/// collapses every non-`Mapped` reason into the single `unknown`
+/// count; the reasons exist so each arm stays testable and no
+/// negative ("did not map") can be smuggled through an unnamed
+/// path. There is deliberately no negative variant.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ExitMappingReason {
+    Mapped,
+    UnknownSharedMm,
+    UnknownHooksRefused,
+    UnknownLateWatch,
+    UnknownLocalFault,
+    UnknownEmpty,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum LeaderExitAssessment {
+    AlreadySettled,
+    Pending,
+    WholeGroupExit,
+    LinkLoss,
+}
+
+pub(super) fn settle_leader_exit_view(
+    pending: &mut BTreeSet<ProcessViewId>,
+    counted: &mut BTreeSet<ProcessViewId>,
+    losses: &mut u64,
+    view: ProcessViewId,
+    original_exited: Result<bool, String>,
+) -> LeaderExitAssessment {
+    if !pending.contains(&view) {
+        return LeaderExitAssessment::AlreadySettled;
+    }
+    match original_exited {
+        Ok(true) => {
+            pending.remove(&view);
+            LeaderExitAssessment::WholeGroupExit
+        }
+        Ok(false) => {
+            pending.remove(&view);
+            if counted.insert(view) {
+                *losses = losses.saturating_add(1);
+            }
+            LeaderExitAssessment::LinkLoss
+        }
+        Err(_) => LeaderExitAssessment::Pending,
+    }
+}
+
+pub(super) fn finalize_pending_leader_exit_views(
+    pending: &mut BTreeSet<ProcessViewId>,
+    counted: &mut BTreeSet<ProcessViewId>,
+    losses: &mut u64,
+) {
+    for view in std::mem::take(pending) {
+        if counted.insert(view) {
+            *losses = losses.saturating_add(1);
+        }
+    }
+}

@@ -2753,3 +2753,2854 @@ impl Engine {
         Self::empty()
     }
 }
+
+/// Named gap for the startup initial loader arming (T3): every completion
+/// path — a fatal arm, a stop, a staging/backlog/publish failure, and the
+/// clean post-ready window — files under this one subject.
+pub(super) const INITIAL_ARMING_SUBJECT: &str = "initial loader arming";
+
+/// Minimum spacing between discovery batches serviced between initial
+/// loader arms: a late provider arriving during post-ready arming is
+/// admitted within about this long of its record instead of waiting for
+/// the whole initial set, while one arm's fixed costs stay amortized
+/// between batches. Provisional — ratify by measurement.
+pub(super) const INITIAL_ARMING_YIELD_INTERVAL_NS: u64 = 250_000_000;
+
+/// Minimum initial views visited between discovery batches serviced
+/// during initial arming (the first batch is unrationed): bounds how far
+/// ambient churn can stretch the arming window — at the 256-view cap at
+/// most 32 batches interleave — while a late provider still waits at
+/// most a few arms. Provisional — ratify by measurement.
+pub(super) const INITIAL_ARMING_YIELD_VIEWS: u64 = 8;
+
+#[derive(Debug, Clone, Default)]
+pub(super) struct CaptureFacts {
+    pub(super) next_module_id: u32,
+    pub(super) module_ids: BTreeMap<PinnedTimingKey, plan::ModuleId>,
+    pub(super) module_keys: BTreeMap<plan::ModuleId, PinnedTimingKey>,
+    pub(super) history: CaptureHistory,
+    pub(super) staged: Option<CaptureHistory>,
+    /// Open pin-omission windows (one per filed planned-object gap,
+    /// first filing wins per history key and object): each settles at
+    /// capture end with proof or stands as its skip.
+    pub(super) pin_omission_windows: Vec<PinOmissionWindow>,
+    /// Pre-stage window snapshot for the capture-start transaction:
+    /// a failed start attempt voids its windows (and any rejoin or
+    /// loss-latch observation its staged merges made) on rollback.
+    pub(super) staged_omissions: Option<Vec<PinOmissionWindow>>,
+    /// Omissions proven healed at capture end, published as notes.
+    pub(super) settled_pin_omission_notes: Vec<render::PinOmissionNote>,
+}
+
+/// One observed post-omission pinning: when a committed-state
+/// observation saw the baseline file pinned, with its full opened
+/// identity.
+#[derive(Debug, Clone)]
+pub(super) struct PinRejoin {
+    pub(super) ns: u64,
+    pub(super) timing: PinnedTimingKey,
+}
+
+pub(super) const OFFLINE_SELECTION_LOSS_REASON: &str =
+    "offline interface selection helper reported incomplete evidence";
+
+pub(super) fn manifest_acquisition_label(acquisition: &Acquisition) -> String {
+    match acquisition {
+        Acquisition::Ok => "ok".into(),
+        Acquisition::Absent => "absent".into(),
+        Acquisition::Empty => "empty".into(),
+        Acquisition::Error { detail } => format!("error: {detail}"),
+    }
+}
+
+impl CaptureFacts {
+    pub(super) fn can_record_selection(&self, tuple: &LiveSelectionTuple) -> bool {
+        let selections = &self.visible_history().selections;
+        selections.iter().any(|known| {
+            known.module == tuple.module
+                && known.request == tuple.request
+                && known.rv == tuple.rv
+                && known.result == tuple.result
+                && known.inventory_matches == tuple.inventory_matches
+                && known.authority == tuple.authority
+        }) || selections.len() < MAX_LIVE_SELECTION_TUPLES
+    }
+
+    pub(super) fn can_record_selection_claim(&self, tuple: &LiveSelectionTuple) -> bool {
+        self.can_record_selection(&LiveSelectionTuple {
+            authority: SelectionAuthority::SelectionCountOnly,
+            ..tuple.clone()
+        })
+    }
+
+    pub(super) fn begin_stage(&mut self) -> Result<()> {
+        if self.staged.is_some() {
+            bail!("capture-fact transaction is already active");
+        }
+        self.staged = Some(self.history.clone());
+        self.staged_omissions = Some(self.pin_omission_windows.clone());
+        Ok(())
+    }
+
+    pub(super) fn commit_stage(&mut self) -> Result<()> {
+        self.history = self
+            .staged
+            .take()
+            .ok_or_else(|| anyhow!("capture-fact transaction is not active"))?;
+        self.staged_omissions = None;
+        Ok(())
+    }
+
+    pub(super) fn rollback_stage(&mut self) {
+        self.staged = None;
+        // Windows ride the same transaction as their skips: a failed
+        // attempt's windows vanish with its staged history, and any
+        // rejoin or loss-latch observation its staged merges made is
+        // voided with them. Restore files fresh windows after this.
+        if let Some(saved) = self.staged_omissions.clone() {
+            self.pin_omission_windows = saved;
+        }
+    }
+
+    pub(super) fn visible_history(&self) -> &CaptureHistory {
+        self.staged.as_ref().unwrap_or(&self.history)
+    }
+
+    pub(super) fn visible_history_mut(&mut self) -> &mut CaptureHistory {
+        self.staged.as_mut().unwrap_or(&mut self.history)
+    }
+
+    pub(super) fn replace_visible_history(&mut self, history: CaptureHistory) {
+        if self.staged.is_some() {
+            self.staged = Some(history);
+        } else {
+            self.history = history;
+        }
+    }
+
+    /// Retains only the finite, address-free selection tuple. Returns true
+    /// when either the tuple or its exact alias set exceeded the capture bound.
+    pub(super) fn record_selection(
+        &mut self,
+        tuple: LiveSelectionTuple,
+        matches_truncated: bool,
+    ) -> bool {
+        record_selection_in(self.visible_history_mut(), tuple, matches_truncated)
+    }
+}
+
+impl CaptureFacts {
+    pub(super) fn record_selection_loss(&mut self, reason: &str) {
+        insert_selection_loss(self.visible_history_mut(), reason);
+    }
+
+    /// Observes heals for open omission windows against committed
+    /// plan and pins: records the first post-omission pinning of each
+    /// baseline identity (file-bound timing match: any pin whose full
+    /// opened identity equals the baseline, under whatever object id a
+    /// remint or rebuild minted — numeric ids are never consulted, so
+    /// id reuse cannot settle a window), refreshes the last-seen entry
+    /// set while the row is still planned, latches any loss-surface
+    /// drift, and latches any module re-key. Runs at live commits
+    /// (`finalize_candidate`, after the canonical swap), projection
+    /// merges over committed state, and once more at settle, so the
+    /// final committed state is always observed. Never at candidate
+    /// construction (the candidate store is uncommitted: refused,
+    /// deferred or trial candidates must leave no positive proof),
+    /// initial build (no window can predate the first merge), or start
+    /// rollback (the restored state is previously-swept state, and
+    /// failed-attempt windows are voided by the rollback itself).
+    pub(super) fn observe_pin_rejoins(&mut self, plan: &plan::AttachPlan, pinned: &PinnedObjects) {
+        if self.pin_omission_windows.is_empty() {
+            return;
+        }
+        let now = crate::attach::monotonic_ns().unwrap_or(0);
+        // Direct field read (not `visible_history()`): disjoint from the
+        // windows below, so both borrows coexist.
+        let history = self.staged.as_ref().unwrap_or(&self.history);
+        for window in &mut self.pin_omission_windows {
+            if let Some(module) = plan
+                .modules
+                .iter()
+                .find(|module| module.id == window.provenance.module_id)
+            {
+                let entries_now: BTreeSet<(String, String)> = module
+                    .skipped
+                    .iter()
+                    .map(|skip| (skip.subject.clone(), skip.reason.clone()))
+                    .collect();
+                if entries_now != window.entries_skipped {
+                    window.loss_moved = true;
+                }
+                window.last_seen_entries_skipped = entries_now;
+                if window.provenance.key.is_some_and(|key| module.key != key) {
+                    window.key_stable = false;
+                }
+            }
+            // Sticky surfaces are always observable (retirement cannot
+            // withdraw them): any drift from the filing snapshot latches.
+            let skips_now: BTreeMap<DecodedOccurrence, Skipped> = history
+                .skips
+                .iter()
+                .filter(|(occurrence, _)| occurrence.module() == window.provenance.module_id)
+                .map(|(occurrence, skip)| (occurrence.clone(), skip.clone()))
+                .collect();
+            if skips_now != window.history_skips {
+                window.loss_moved = true;
+            }
+            if history.refusals.get(&window.provenance.module_id) != window.refusal.as_ref() {
+                window.loss_moved = true;
+            }
+            if history.lowerings.get(&window.provenance.module_id) != window.lowering.as_ref() {
+                window.loss_moved = true;
+            }
+            match &window.baseline {
+                OmissionBaseline::Unprovable => {}
+                OmissionBaseline::Identity(identity) => {
+                    let (rejoin, diverged) = observe_baseline_identity(pinned, identity, now);
+                    if window.rejoined.is_none() {
+                        window.rejoined = rejoin;
+                    }
+                    window.identity_diverged |= diverged;
+                }
+                OmissionBaseline::DroppedSlot { slot, module } => {
+                    let (rejoin, diverged) = observe_baseline_identity(pinned, slot, now);
+                    if window.rejoined.is_none() {
+                        window.rejoined = rejoin;
+                    }
+                    window.identity_diverged |= diverged;
+                    let (module_rejoin, module_diverged) =
+                        observe_baseline_identity(pinned, module, now);
+                    if window.module_rejoined.is_none() {
+                        window.module_rejoined = module_rejoin;
+                    }
+                    window.identity_diverged |= module_diverged;
+                }
+            }
+        }
+    }
+}
+
+/// Observes one baseline identity against `pinned`: the full opened
+/// identity of any pin equal to `baseline`, if one is pinned now, plus
+/// whether any pin names the baseline file's maps key with a different
+/// identity (the file diverged mid-window). File-bound: object ids are
+/// never consulted, so a remint or rebuild that mints a fresh id for
+/// the same file still matches, and a different file under a reused id
+/// cannot. Mount ids compare only within their boundary (a resolved id
+/// never equals an unresolvable zero): straddling fails closed.
+pub(super) fn observe_baseline_identity(
+    pinned: &PinnedObjects,
+    baseline: &PinnedTimingKey,
+    now: u64,
+) -> (Option<PinRejoin>, bool) {
+    let mut rejoin = None;
+    let mut diverged = false;
+    for summary in pinned.pinned() {
+        let Some(timing) = pinned.owned_timing_key(summary.id) else {
+            continue;
+        };
+        if timing == *baseline {
+            if rejoin.is_none() {
+                rejoin = Some(PinRejoin { ns: now, timing });
+            }
+        } else if timing.maps_key() == baseline.maps_key() {
+            diverged = true;
+        }
+    }
+    (rejoin, diverged)
+}
+
+impl CaptureFacts {
+    /// Records one filed pin-omission gap's window: resolves the
+    /// identity baseline and snapshots the module's loss surfaces from
+    /// the committing plan plus the visible history. First filing wins
+    /// per (history key, object, slot): a re-filed omission keeps its
+    /// earliest window (the longest and strictest), while a second
+    /// object sharing the path records separately, so their shared
+    /// history entry settles only when every object proves out.
+    ///
+    /// `pin_baseline` is the same-generation live pin timing the filing
+    /// site holds, if any (S4/S5: the committed pin; dropped-slot: the
+    /// live slot pin): same-generation object lookups are exact, so it
+    /// is used directly. Module windows without one resolve through the
+    /// stable module registry (S1/S2/S3); orphan slots without one are
+    /// unprovable.
+    pub(super) fn record_pin_omission(
+        &mut self,
+        plan: &plan::AttachPlan,
+        provenance: PinGapProvenance,
+        skip: &Skipped,
+        pin_baseline: Option<PinnedTimingKey>,
+        dropped_slot: bool,
+    ) {
+        let history_key = scan_gap_key(skip);
+        if self.pin_omission_windows.iter().any(|known| {
+            known.history_key == history_key
+                && known.provenance.object == provenance.object
+                && known.provenance.slot_index == provenance.slot_index
+        }) {
+            return;
+        }
+        let baseline = if dropped_slot {
+            match (
+                pin_baseline,
+                self.module_keys.get(&provenance.module_id).cloned(),
+            ) {
+                (Some(slot), Some(module)) => OmissionBaseline::DroppedSlot { slot, module },
+                _ => OmissionBaseline::Unprovable,
+            }
+        } else if provenance.slot_index.is_some() {
+            // Orphan slot: only a same-generation live pin proves the
+            // file; the module registry never names slots.
+            match pin_baseline {
+                Some(identity) => OmissionBaseline::Identity(identity),
+                None => OmissionBaseline::Unprovable,
+            }
+        } else if let Some(identity) = pin_baseline {
+            // S4: the committed pin is the freshest pre-omission
+            // observation of the file.
+            OmissionBaseline::Identity(identity)
+        } else {
+            // S1/S2/S3-module: the stable module registry's first-seen
+            // key. Stable ids are bijective with timing keys
+            // (`resolve_module_id` bails on conflict; ids are never
+            // reused for another file), so the lookup cannot name the
+            // wrong file — at worst a stale one, which fails closed
+            // (the rejoin must equal it exactly).
+            match self.module_keys.get(&provenance.module_id).cloned() {
+                Some(identity) => OmissionBaseline::Identity(identity),
+                None => OmissionBaseline::Unprovable,
+            }
+        };
+        let history = self.visible_history();
+        let entries_skipped: BTreeSet<(String, String)> = plan
+            .modules
+            .iter()
+            .find(|module| module.id == provenance.module_id)
+            .map(|module| {
+                module
+                    .skipped
+                    .iter()
+                    .map(|skip| (skip.subject.clone(), skip.reason.clone()))
+                    .collect()
+            })
+            .unwrap_or_default();
+        let history_skips: BTreeMap<DecodedOccurrence, Skipped> = history
+            .skips
+            .iter()
+            .filter(|(occurrence, _)| occurrence.module() == provenance.module_id)
+            .map(|(occurrence, skip)| (occurrence.clone(), skip.clone()))
+            .collect();
+        let refusal = history.refusals.get(&provenance.module_id).cloned();
+        let lowering = history.lowerings.get(&provenance.module_id).cloned();
+        self.pin_omission_windows.push(PinOmissionWindow {
+            provenance,
+            history_key,
+            omitted_ns: crate::attach::monotonic_ns().unwrap_or(0),
+            baseline,
+            entries_skipped: entries_skipped.clone(),
+            history_skips,
+            refusal,
+            lowering,
+            loss_moved: false,
+            identity_diverged: false,
+            rejoined: None,
+            module_rejoined: None,
+            last_seen_entries_skipped: entries_skipped,
+            key_stable: true,
+        });
+    }
+
+    /// Files one live-candidate omission gap: records its settlement
+    /// window and stages the skip. Single filing point for all
+    /// live-candidate omission sites, so recording can never drift from
+    /// filing between the module and slot loops. `pin_baseline` is the
+    /// committed pin timing the Engine site holds (S4/S5).
+    pub(super) fn file_pin_omission_gap(
+        &mut self,
+        plan: &plan::AttachPlan,
+        provenance: PinGapProvenance,
+        skip: Skipped,
+        gaps: &mut Vec<Skipped>,
+        pin_baseline: Option<PinnedTimingKey>,
+    ) {
+        self.record_pin_omission(plan, provenance, &skip, pin_baseline, false);
+        gaps.push(skip);
+    }
+
+    pub(super) fn invalidate_discovery_proofs(
+        &mut self,
+        modules: impl IntoIterator<Item = plan::ModuleId>,
+        fallbacks: impl IntoIterator<Item = (u32, u32)>,
+    ) {
+        let mut history = self.visible_history().clone();
+        for module in modules {
+            let was_corroborated = history
+                .modules
+                .get(&module)
+                .is_some_and(|snapshot| snapshot.corroborated);
+            // Revoking a *derived* corroboration is exactly dropping its
+            // subtraction: the module is a manifest module the plan reports as
+            // uncorroborated, so the latched base already counts it. Only a
+            // proof the base never counted — one the plan itself called
+            // corroborated — becomes a new gap.
+            let derived = history.recorroborated.remove(&module).is_some();
+            if history.corroboration_tombstones.insert(module) && was_corroborated && !derived {
+                history.uncorroborated_tombstones =
+                    history.uncorroborated_tombstones.saturating_add(1);
+            }
+            if let Some(snapshot) = history.modules.get_mut(&module) {
+                snapshot.corroborated = false;
+                snapshot.corroboration = vec!["uncorroborated"];
+            }
+        }
+        for fallback in fallbacks {
+            history.fallback_tombstones.insert(fallback);
+            history.fallbacks.remove(&fallback);
+        }
+        self.replace_visible_history(history);
+    }
+
+    pub(super) fn resolve_module_id(&mut self, key: &PinnedTimingKey) -> Result<plan::ModuleId> {
+        if let Some(id) = self.module_ids.get(key).copied() {
+            if self.module_keys.get(&id) != Some(key) {
+                bail!("capture module identity registry is not bijective");
+            }
+            return Ok(id);
+        }
+        let id = plan::ModuleId(self.next_module_id);
+        let next = self
+            .next_module_id
+            .checked_add(1)
+            .ok_or_else(|| anyhow!("capture module ID space exhausted"))?;
+        if self.module_keys.contains_key(&id) {
+            bail!("capture module ID {id:?} was already allocated");
+        }
+        self.module_ids.insert(key.clone(), id);
+        self.module_keys.insert(id, key.clone());
+        self.next_module_id = next;
+        Ok(id)
+    }
+
+    pub(super) fn bind_plan_module_ids(
+        &mut self,
+        candidate: &mut plan::AttachPlan,
+        modules: &[ReconciledModule],
+        manifests: &[Manifest],
+        pinned: &PinnedObjects,
+    ) -> Result<Vec<SlotBindingLoss>> {
+        let mut stable_by_object = BTreeMap::new();
+        for object in modules
+            .iter()
+            .map(|module| module.object)
+            .chain(
+                manifests
+                    .iter()
+                    .filter_map(|manifest| manifest_module_object(manifest, pinned)),
+            )
+            .chain(candidate.modules.iter().map(|module| module.object))
+        {
+            let key = pinned.owned_timing_key(object).ok_or_else(|| {
+                anyhow!("provider object {object:?} has no exact opened identity")
+            })?;
+            let id = self.resolve_module_id(&key)?;
+            if stable_by_object
+                .insert(object, id)
+                .is_some_and(|known| known != id)
+            {
+                bail!("provider object {object:?} resolved to unequal stable module IDs");
+            }
+        }
+
+        let mut remap = BTreeMap::new();
+        let mut stable_ids = BTreeSet::new();
+        for module in &candidate.modules {
+            let stable = stable_by_object[&module.object];
+            if remap
+                .insert(module.id, stable)
+                .is_some_and(|known| known != stable)
+            {
+                bail!(
+                    "candidate module ID {:?} names unequal providers",
+                    module.id
+                );
+            }
+            if !stable_ids.insert(stable) {
+                bail!("candidate contains the same exact provider more than once");
+            }
+        }
+        let mut losses = Vec::new();
+        let mut remapped_slots = Vec::with_capacity(candidate.slots.len());
+        for slot in &candidate.slots {
+            if !candidate.is_active(slot.index) {
+                remapped_slots.push(slot.clone());
+                continue;
+            }
+            let mut remapped = Vec::with_capacity(slot.module_ids.len());
+            let mut has_unknown = false;
+            for id in &slot.module_ids {
+                match remap.get(id).copied() {
+                    Some(stable) => remapped.push(stable),
+                    None => has_unknown = true,
+                }
+            }
+            if !has_unknown {
+                let mut slot = slot.clone();
+                slot.module_ids = remapped;
+                remapped_slots.push(slot);
+            } else if remapped.is_empty() {
+                losses.push(SlotBindingLoss {
+                    slot: slot.index,
+                    dropped: true,
+                });
+                remapped_slots.push(slot.clone());
+            } else {
+                losses.push(SlotBindingLoss {
+                    slot: slot.index,
+                    dropped: false,
+                });
+                let mut slot = slot.clone();
+                slot.module_ids = remapped;
+                remapped_slots.push(slot);
+            }
+        }
+        candidate.rebind_module_ids(remapped_slots, &remap);
+        for module in &mut candidate.modules {
+            module.id = remap[&module.id];
+        }
+        for loss in &losses {
+            if loss.dropped {
+                candidate.deactivate(loss.slot);
+            }
+        }
+        Ok(losses)
+    }
+
+    pub(super) fn module_id_for_object(
+        &self,
+        pinned: &PinnedObjects,
+        object: PinnedObjectId,
+    ) -> Result<plan::ModuleId> {
+        let key = pinned
+            .owned_timing_key(object)
+            .ok_or_else(|| anyhow!("provider object {object:?} has no exact opened identity"))?;
+        self.module_ids
+            .get(&key)
+            .copied()
+            .ok_or_else(|| anyhow!("provider exact identity has no stable module ID"))
+    }
+
+    /// The fallible surface of `merge_current` as pure checks: every `?`
+    /// below runs first, in the same order, in `merge_current` itself, so
+    /// this proves exactly what the merge would fail on — without cloning
+    /// or walking the history. `preflight_candidate_publication` uses it
+    /// instead of a throwaway merge (E25); `merge_current` re-runs it as
+    /// its first step and keeps its own interleaved checks, so proof and
+    /// merge cannot disagree on current inputs. If a new fallible lookup
+    /// is ever added to the merge, it must be added here first, in merge
+    /// order — the equivalence tests pin every current failure mode.
+    pub(super) fn resolve_merge_inputs(
+        &self,
+        plan: &plan::AttachPlan,
+        pinned: &PinnedObjects,
+        modules: &[ReconciledModule],
+        manifests: &[Manifest],
+        manifest_ordinals: &[u32],
+    ) -> Result<()> {
+        if manifests.len() != manifest_ordinals.len() {
+            bail!("accepted manifest history lost its source ordinals");
+        }
+        for module in modules {
+            self.module_id_for_object(pinned, module.object)?;
+            pinned
+                .owned_timing_key(module.object)
+                .ok_or_else(|| anyhow!("scanned provider has no exact opened identity"))?;
+            for (table_index, table) in module.scanned.tables.iter().enumerate() {
+                let objects = module.entry_objects.get(table_index).ok_or_else(|| {
+                    anyhow!("reconciled provider table has no parallel target identities")
+                })?;
+                if objects.len() != table.entries.len() {
+                    bail!("reconciled provider table target identities are incomplete");
+                }
+                for object in objects {
+                    if !pinned.has_owned_timing_key(*object) {
+                        bail!("decoded target object has no exact opened identity");
+                    }
+                }
+            }
+        }
+        for manifest in manifests {
+            let object = manifest_module_object(manifest, pinned).ok_or_else(|| {
+                anyhow!(
+                    "accepted manifest {} has no exact pinned provider identity",
+                    manifest.module_path
+                )
+            })?;
+            self.module_id_for_object(pinned, object)?;
+            pinned
+                .owned_timing_key(object)
+                .ok_or_else(|| anyhow!("manifest provider has no exact opened identity"))?;
+        }
+        for (object, _) in plan.refused_modules() {
+            self.module_id_for_object(pinned, object)?;
+        }
+        // Pin loss degrades at render, never refuses here: a planned
+        // module, slot or manifest-fallback replacement without a pin
+        // drops only its own rows into a named gap while the other
+        // modules publish, so refusing would freeze renderable
+        // publications. (`pinned` still feeds the identity checks
+        // above.)
+        Ok(())
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn merge_current(
+        &mut self,
+        plan: &plan::AttachPlan,
+        pinned: &PinnedObjects,
+        modules: &[ReconciledModule],
+        manifests: &[Manifest],
+        manifest_ordinals: &[u32],
+        counters: &DiscoveryCounters,
+        prearm: &crate::prearm_module::PrearmState,
+        learned: &BTreeMap<ObjectKey, render::FirstLoadedBy>,
+    ) -> Result<()> {
+        // Proves the fallible surface before cloning: same checks, same
+        // order, same first failure as the interleaved checks below.
+        self.resolve_merge_inputs(plan, pinned, modules, manifests, manifest_ordinals)?;
+        let mut history = self.visible_history().clone();
+        let live_views: BTreeSet<_> = modules.iter().map(|module| module.scanned.view).collect();
+        prune_selection_inventory(&mut history, &live_views);
+        let (current, pin_gaps) = discovery_evidence(plan, pinned, counters, prearm, learned);
+        for gap in pin_gaps {
+            if let Some(provenance) = gap.provenance {
+                self.record_pin_omission(
+                    plan,
+                    provenance,
+                    &gap.skip,
+                    gap.slot_baseline,
+                    gap.dropped_slot,
+                );
+            }
+            history
+                .losses
+                .entry((gap.skip.subject.clone(), gap.skip.reason.clone()))
+                .or_insert(gap.skip);
+        }
+        self.observe_pin_rejoins(plan, pinned);
+
+        // §4.12 by capture end. Each fresh reading replaces the retained one;
+        // a publication with nothing to read keeps what the capture already
+        // derived, because a retiring view does not unsay that the scan
+        // reached this object. A tombstoned module is skipped outright: a
+        // proof a later exact identity collision invalidated is never
+        // restored.
+        for (object, outcome) in recorroborate_at_capture_end(pinned, modules, manifests, counters)
+        {
+            let Ok(id) = self.module_id_for_object(pinned, object) else {
+                continue;
+            };
+            if history.corroboration_tombstones.contains(&id) {
+                continue;
+            }
+            // Only a tombstone revokes a standing corroboration. A later
+            // publication whose pin set no longer holds the scan's decoded
+            // tables — a subprocess exited, its view retired — is less
+            // informed, not newer evidence that nothing corroborated this.
+            let standing = history.recorroborated.get(&id).copied();
+            if standing.is_some_and(corroboration_corroborates)
+                && !corroboration_corroborates(outcome)
+            {
+                continue;
+            }
+            if outcome == Corroboration::Conflict {
+                history.conflicted.insert(id);
+            }
+            history.recorroborated.insert(id, outcome);
+        }
+
+        for mut module in current.modules {
+            // A tombstone and a re-derived capture-end outcome are both the
+            // final word on this module, not another opinion to union in — so
+            // both are applied *after* the merge, and the tombstone wins.
+            let settled = if history.corroboration_tombstones.contains(&module.id) {
+                Some((false, vec!["uncorroborated"]))
+            } else {
+                history.recorroborated.get(&module.id).map(|outcome| {
+                    (
+                        corroboration_corroborates(*outcome),
+                        vec![corroboration_label(*outcome)],
+                    )
+                })
+            };
+            if let Some((corroborated, corroboration)) = settled.clone() {
+                module.corroborated = corroborated;
+                module.corroboration = corroboration;
+            }
+            let id = module.id;
+            if let Some(known) = history.modules.get_mut(&id) {
+                merge_discovered_module(known, module);
+                if let Some((corroborated, corroboration)) = settled {
+                    known.corroborated = corroborated;
+                    known.corroboration = corroboration;
+                }
+            } else {
+                history.modules.insert(id, module);
+            }
+        }
+
+        for module in modules {
+            let owner = self.module_id_for_object(pinned, module.object)?;
+            let provider = pinned
+                .owned_timing_key(module.object)
+                .ok_or_else(|| anyhow!("scanned provider has no exact opened identity"))?;
+            // A trusted manifest that locates this object's C_GetInterface
+            // states the same fact as a `.dynsym` export of it (a record a
+            // getter hook published names only its own hook).
+            let located = manifests
+                .iter()
+                .any(|manifest| locates_interface_getter_in(manifest, pinned, module.object));
+            history.standard_exports.entry(owner).or_default().insert(
+                if located
+                    || module
+                        .scanned
+                        .exports
+                        .iter()
+                        .any(|name| name == "C_GetInterface")
+                {
+                    StandardExportFact::Present
+                } else {
+                    StandardExportFact::Absent
+                },
+            );
+            // Decoded-target keys for the occurrence pass below: one
+            // vector instead of a per-entry B-tree (no node allocation
+            // per entry). Occurrence indices count sorted-key runs,
+            // which assigns the same per-key multiset the map did.
+            let mut target_entries: Vec<(&'static str, Arc<PinnedTimingKey>, u64)> =
+                Vec::with_capacity(
+                    module
+                        .scanned
+                        .tables
+                        .iter()
+                        .map(|table| table.entries.len())
+                        .sum(),
+                );
+            // One exact opened identity per target object, built once per
+            // module instead of once per decoded entry.
+            let mut timing_keys: BTreeMap<PinnedObjectId, Arc<PinnedTimingKey>> = BTreeMap::new();
+            let mut skips = BTreeMap::new();
+            let mut surfaces = BTreeMap::new();
+            let mut tables = BTreeMap::new();
+            for (table_index, table) in module.scanned.tables.iter().enumerate() {
+                let functions =
+                    table.entries.len() + table.null_entries.len() + table.unpinned.len();
+                // The same witness `plan::lower_scanned` scores by, so the
+                // published linkage and the plan's naming never disagree.
+                let exports = ObjectExports {
+                    object: module.scanned.key,
+                    symbols: &module.exports,
+                    getter_present: module.getter_present,
+                    witness_fault: module.witness_fault,
+                };
+                // A proven 68-slot prefix reports a full walk, like the plan.
+                // A table an interface record links keeps the raw decoder
+                // walk, like the plan: one table never publishes both.
+                let walk = published_walk(
+                    table_index,
+                    &module.scanned.tables,
+                    &module.scanned.interfaces,
+                    &exports,
+                );
+                let surface = (table.version, walk.to_string(), functions);
+                let surface_occurrence = surfaces.entry(surface.clone()).or_insert(0usize);
+                let scan_surface = SurfaceOccurrence::Scan {
+                    module: owner,
+                    version: surface.0,
+                    walk: surface.1.clone(),
+                    functions,
+                    occurrence: *surface_occurrence,
+                };
+                history
+                    .surfaces
+                    .entry(scan_surface.clone())
+                    .or_insert_with(|| plan::SurfaceSummary {
+                        source: format!(
+                            "{} table {}.{}",
+                            module.scanned.path, table.version.0, table.version.1
+                        ),
+                        walk: walk.to_string(),
+                        acquisition: "ok".into(),
+                        functions,
+                    });
+                let mut inventory_bases = table
+                    .file_offset
+                    .map(|table_file_offset| {
+                        vec![InventorySurfaceBase {
+                            provider: provider.clone(),
+                            table_file_offset,
+                            kind: InventorySurfaceKind::Legacy,
+                            name: PrivateSelectionName::Legacy,
+                            version: inventory_version_class(table.version),
+                            flags: 0,
+                            manifest_identity: None,
+                        }]
+                    })
+                    .unwrap_or_default();
+                for interface in module
+                    .scanned
+                    .interfaces
+                    .iter()
+                    .filter(|interface| interface.table == Some(table_index))
+                {
+                    let interface_surface = SurfaceOccurrence::Interface {
+                        module: owner,
+                        index: interface.index,
+                        name_class: interface.name_class,
+                        version: table.version,
+                        walk: table.walk.to_string(),
+                        functions,
+                    };
+                    history
+                        .surfaces
+                        .entry(interface_surface.clone())
+                        .or_insert_with(|| plan::SurfaceSummary {
+                            source: format!(
+                                "interface[{}] {}",
+                                interface.index, interface.name_class
+                            ),
+                            walk: table.walk.to_string(),
+                            acquisition: "ok".into(),
+                            functions,
+                        });
+                    if let Some(table_file_offset) = table.file_offset {
+                        inventory_bases.push(InventorySurfaceBase {
+                            provider: provider.clone(),
+                            table_file_offset,
+                            kind: InventorySurfaceKind::Interface,
+                            name: private_selection_name(interface, module.scanned.view),
+                            version: inventory_version_class(table.version),
+                            flags: interface.flags,
+                            manifest_identity: None,
+                        });
+                    }
+                }
+                let admitted =
+                    admit_inventory_keys(&mut history, canonical_inventory_keys(inventory_bases));
+                if !admitted.is_empty() {
+                    history.selection_inventory.insert(
+                        ExactSelectionTable {
+                            view: module.scanned.view,
+                            provider: provider.clone(),
+                            address: table.address,
+                            file_offset: table.file_offset.expect("admitted table offset"),
+                        },
+                        admitted,
+                    );
+                }
+                let table_fact = (table.version, table.entries.len());
+                let table_occurrence = tables.entry(table_fact).or_insert(0usize);
+                let table_score = table_evidence_score(
+                    table_index,
+                    &module.scanned.tables,
+                    &module.scanned.interfaces,
+                    &[],
+                    &[],
+                    &exports,
+                );
+                let linkage = table_linkage(&table_score);
+                let exports_agreeing = export_agreement(table, &exports).agreeing;
+                history
+                    .tables
+                    .entry(TableOccurrence::Scan {
+                        module: owner,
+                        version: table_fact.0,
+                        entries: table_fact.1,
+                        occurrence: *table_occurrence,
+                    })
+                    .and_modify(|known| {
+                        // Publication proof is monotonic: a live return
+                        // upgrades the initial heuristic linkage, but a later
+                        // less-informed reading — a view retired with its
+                        // proof — never downgrades a corroborated one.
+                        if known.linkage == "heuristic" && linkage != "heuristic" {
+                            known.linkage = linkage;
+                        }
+                        known.exports_agreeing = known.exports_agreeing.max(Some(exports_agreeing));
+                    })
+                    .or_insert(plan::TableSummary {
+                        version: table_fact.0,
+                        entries: table_fact.1,
+                        source: "scan",
+                        file_offset: table.file_offset,
+                        linkage,
+                        exports_agreeing: Some(exports_agreeing),
+                    });
+                *table_occurrence += 1;
+                *surface_occurrence += 1;
+
+                let objects = module.entry_objects.get(table_index).ok_or_else(|| {
+                    anyhow!("reconciled provider table has no parallel target identities")
+                })?;
+                if objects.len() != table.entries.len() {
+                    bail!("reconciled provider table target identities are incomplete");
+                }
+                for (entry, object) in table.entries.iter().zip(objects) {
+                    let object = match timing_keys.get(object) {
+                        Some(key) => key.clone(),
+                        None => {
+                            let key =
+                                Arc::new(pinned.owned_timing_key(*object).ok_or_else(|| {
+                                    anyhow!("decoded target object has no exact opened identity")
+                                })?);
+                            timing_keys.insert(*object, key.clone());
+                            key
+                        }
+                    };
+                    target_entries.push((entry.name, object.clone(), entry.file_offset));
+                }
+                for skipped in table
+                    .null_entries
+                    .iter()
+                    .map(|name| Skipped {
+                        subject: (*name).to_string(),
+                        reason: "null pointer".into(),
+                    })
+                    .chain(table.unpinned.iter().cloned())
+                {
+                    let fact = (skipped.subject.clone(), skipped.reason.clone());
+                    let occurrence = skips.entry(fact.clone()).or_insert(0usize);
+                    let key = DecodedOccurrence::ScanSkip {
+                        module: owner,
+                        subject: fact.0,
+                        reason: fact.1,
+                        occurrence: *occurrence,
+                    };
+                    history.decoded.insert(key.clone());
+                    history.skips.entry(key).or_insert(skipped);
+                    *occurrence += 1;
+                }
+            }
+            target_entries.sort_unstable_by(decoded_target_key_cmp);
+            let mut occurrence = 0usize;
+            for (index, (name, object, file_offset)) in target_entries.iter().enumerate() {
+                if index > 0
+                    && decoded_target_key_cmp(&target_entries[index - 1], &target_entries[index])
+                        == std::cmp::Ordering::Equal
+                {
+                    occurrence += 1;
+                } else {
+                    occurrence = 0;
+                }
+                history.decoded.insert(DecodedOccurrence::Target {
+                    module: owner,
+                    name: std::borrow::Cow::Borrowed(name),
+                    object: object.clone(),
+                    file_offset: *file_offset,
+                    occurrence,
+                });
+            }
+        }
+
+        // Occurrences of one exact target across every accepted manifest: a
+        // repeated claim stays its own occurrence (ordinals remain distinct),
+        // while the first one meets the scan's occurrence 0 and merges with it.
+        let mut manifest_targets = BTreeMap::new();
+        for (manifest, manifest_ordinal) in manifests.iter().zip(manifest_ordinals) {
+            let object = manifest_module_object(manifest, pinned).ok_or_else(|| {
+                anyhow!(
+                    "accepted manifest {} has no exact pinned provider identity",
+                    manifest.module_path
+                )
+            })?;
+            let owner = self.module_id_for_object(pinned, object)?;
+            let provider = pinned
+                .owned_timing_key(object)
+                .ok_or_else(|| anyhow!("manifest provider has no exact opened identity"))?;
+            // A located C_GetInterface getter is the export fact itself: the
+            // manifest names where the getter is, so it is present.
+            let located = locates_interface_getter_in(manifest, pinned, object);
+            let export = match manifest.selection_evidence.acquisition {
+                _ if located => StandardExportFact::Present,
+                SelectionAcquisition::Queried => StandardExportFact::Present,
+                SelectionAcquisition::ExportAbsent => StandardExportFact::Absent,
+                SelectionAcquisition::ExportOutsideModule => StandardExportFact::Outside,
+            };
+            history
+                .standard_exports
+                .entry(owner)
+                .or_default()
+                .insert(export);
+            let mut manifest_surface_keys = BTreeMap::new();
+            let manifest_surface_candidates: Vec<_> = manifest
+                .surfaces
+                .iter()
+                .enumerate()
+                .filter(|(_, surface)| selection_surface_usable(surface))
+                .filter_map(|(surface_index, surface)| {
+                    manifest_inventory_surface_key(
+                        provider.clone(),
+                        *manifest_ordinal,
+                        surface_index,
+                        surface,
+                    )
+                })
+                .collect();
+            for surface_key in admit_inventory_keys(&mut history, manifest_surface_candidates) {
+                if let Some((ordinal, surface_index)) = surface_key.base.manifest_identity
+                    && ordinal == *manifest_ordinal
+                {
+                    manifest_surface_keys.insert(surface_index as usize, surface_key);
+                }
+            }
+            for (surface_index, surface) in manifest.surfaces.iter().enumerate() {
+                let surface_key = SurfaceOccurrence::Manifest {
+                    module: owner,
+                    manifest: *manifest_ordinal,
+                    surface: surface_index,
+                };
+                history
+                    .surfaces
+                    .entry(surface_key)
+                    .or_insert_with(|| plan::SurfaceSummary {
+                        source: plan::source_label(&surface.source),
+                        walk: crate::manifest_input::effective_surface_walk(surface),
+                        acquisition: manifest_acquisition_label(&surface.acquisition),
+                        functions: surface.functions.len(),
+                    });
+                history
+                    .tables
+                    .entry(TableOccurrence::Manifest {
+                        module: owner,
+                        manifest: *manifest_ordinal,
+                        surface: surface_index,
+                    })
+                    .or_insert(plan::TableSummary {
+                        version: surface
+                            .version
+                            .map_or((0, 0), |version| (version.major, version.minor)),
+                        entries: surface.functions.len(),
+                        source: "manifest",
+                        file_offset: None,
+                        linkage: "manifest",
+                        exports_agreeing: None,
+                    });
+                for (function_index, function) in surface.functions.iter().enumerate() {
+                    let key = DecodedOccurrence::ManifestFunction {
+                        module: owner,
+                        manifest: *manifest_ordinal,
+                        surface: surface_index,
+                        function: function_index,
+                    };
+                    match manifest_function_target(manifest, pinned, &function.resolution) {
+                        Some((object, file_offset)) => {
+                            let fact = (function.name.clone(), object, file_offset);
+                            let occurrence = manifest_targets.entry(fact.clone()).or_insert(0usize);
+                            history.decoded.insert(DecodedOccurrence::Target {
+                                module: owner,
+                                name: std::borrow::Cow::Owned(fact.0),
+                                object: Arc::new(fact.1),
+                                file_offset: fact.2,
+                                occurrence: *occurrence,
+                            });
+                            *occurrence += 1;
+                        }
+                        // Nothing the scan can have decoded too: it is counted
+                        // under its own manifest-record identity, and skipped.
+                        None => {
+                            history.decoded.insert(key.clone());
+                        }
+                    }
+                    if let Some(skipped) = manifest_function_skip(
+                        manifest,
+                        pinned,
+                        &function.name,
+                        &function.resolution,
+                    ) {
+                        history.skips.entry(key).or_insert(skipped);
+                    }
+                }
+            }
+            if history
+                .manifest_selection_ordinals
+                .insert(*manifest_ordinal)
+            {
+                if manifest.selection_evidence.selection_truncated {
+                    history.selection_truncated = true;
+                    insert_selection_loss_for(
+                        &mut history,
+                        "offline interface selection",
+                        OFFLINE_SELECTION_LOSS_REASON,
+                    );
+                }
+                for query in &manifest.selection_evidence.queries {
+                    let mut matches = Vec::new();
+                    let mut match_loss = false;
+                    for found in &query.inventory_matches {
+                        let Some(surface) = manifest_surface_keys.get(&found.surface) else {
+                            match_loss = true;
+                            continue;
+                        };
+                        matches.push(LiveInventoryMatch {
+                            surface: surface.clone(),
+                            name_agrees: found.name_agrees,
+                            version_agrees: found.version_agrees,
+                        });
+                    }
+                    if query.helper_failure.is_some() || match_loss {
+                        history.selection_truncated = true;
+                        insert_selection_loss_for(
+                            &mut history,
+                            "offline interface selection",
+                            OFFLINE_SELECTION_LOSS_REASON,
+                        );
+                    }
+                    record_selection_in(
+                        &mut history,
+                        LiveSelectionTuple {
+                            module: owner,
+                            request: query.request,
+                            rv: query.rv,
+                            result: query.result,
+                            inventory_matches: matches,
+                            authority: query.authority,
+                            count: 1,
+                        },
+                        false,
+                    );
+                }
+            }
+        }
+
+        let retired_scan_gaps: Vec<_> = history
+            .losses
+            .iter()
+            .filter(|(_, skipped)| scan_gap_this_capture_attached(&plan.modules, skipped))
+            .map(|(key, _)| key.clone())
+            .collect();
+        for key in retired_scan_gaps {
+            history.losses.remove(&key);
+            history.scan_gap_tombstones.insert(key);
+        }
+        for skipped in &counters.object_skips {
+            let key = scan_gap_key(skipped);
+            if scan_gap_this_capture_attached(&plan.modules, skipped) {
+                history.scan_gap_tombstones.insert(key);
+            } else if !history.scan_gap_tombstones.contains(&key) {
+                history.losses.entry(key).or_insert_with(|| skipped.clone());
+            }
+        }
+        for (object, refused, refused_kind) in plan.refused_modules_typed() {
+            let id = self.module_id_for_object(pinned, object)?;
+            // A capacity lowering keeps its own high-water entry, never the
+            // refusal entry: the module attached, so the lowering neither
+            // replaces nor blocks an omission or refusal for it, in either
+            // arrival order. Among lowerings the largest lowered count the
+            // capture saw is kept, like every omission above.
+            if refused_kind == plan::RefusalKind::CapacityLowering {
+                let known = history
+                    .lowerings
+                    .entry(id)
+                    .or_insert_with(|| refused.clone());
+                let larger = matches!(
+                    (
+                        plan::capacity_lowered_count(&known.reason),
+                        plan::capacity_lowered_count(&refused.reason),
+                    ),
+                    (Some(known), Some(current)) if current > known
+                );
+                if larger {
+                    known.clone_from(refused);
+                }
+                continue;
+            }
+            // One record per module, a high-water mark like every omission
+            // above: a whole refusal stays the capture's record of it and
+            // outranks any growth omission (G-03); among growth omissions the
+            // largest omitted count the capture saw is kept, so a growth that
+            // later shrinks never under-reports what was missed. That count
+            // is a lower bound on the endpoints omitted over the capture.
+            // Whole capacity refusals rank by what they needed the same way
+            // (PD-T6-1); any other whole refusal stays first-wins, except an
+            // awaiting-publication gap, which any counted capacity refusal
+            // replaces: "nothing published yet" no longer describes a module
+            // whose published set names a demand.
+            let rank = |reason: &str| {
+                (
+                    !plan::is_growth_omission(reason),
+                    plan::growth_omitted_count(reason).unwrap_or(0),
+                )
+            };
+            let known = history
+                .refusals
+                .entry(id)
+                .or_insert_with(|| (refused.clone(), refused_kind));
+            let larger_whole = matches!(
+                (
+                    plan::whole_refusal_needed_count(&known.0.reason),
+                    plan::whole_refusal_needed_count(&refused.reason),
+                ),
+                (Some(known), Some(refused)) if refused > known
+            );
+            // PA-5 I1: a later prefix record replaces an earlier whole-refusal
+            // record for the same closure module. Without this the report says
+            // "not attached" while the prefix is counting calls. JK-22a: the
+            // same holds for a later provider-prefix record replacing an
+            // earlier whole refusal for the same provider module.
+            let prefix_replaces_whole = (plan::is_closure_array_refusal(&known.0.reason)
+                && plan::is_closure_array_prefix(&refused.reason))
+                || (plan::whole_refusal_needed_count(&known.0.reason).is_some()
+                    && plan::is_provider_prefix(&refused.reason));
+            // An awaiting-publication record ranks below any counted capacity
+            // refusal for the same module: once its published set names a
+            // demand, the earlier "nothing published yet" is stale. Never the
+            // reverse: the counted refusal is the high-water mark. Keyed on
+            // the merge-time kinds, never on the wording.
+            let unpublished_replaced_by_counted = known.1 == plan::RefusalKind::AwaitingPublication
+                && refused_kind == plan::RefusalKind::CapacityWhole;
+            if larger_whole
+                || prefix_replaces_whole
+                || unpublished_replaced_by_counted
+                || (plan::is_growth_omission(&known.0.reason)
+                    && rank(&refused.reason) >= rank(&known.0.reason))
+            {
+                known.0.clone_from(refused);
+                known.1 = refused_kind;
+            }
+        }
+        for fallback in current.manifest_object_fallbacks {
+            let key = (fallback.manifest, fallback.object);
+            if !history.fallback_tombstones.contains(&key) {
+                history.fallbacks.entry(key).or_insert(fallback);
+            }
+        }
+        // All three stay pure high-water marks of what the plan reports.
+        // What the capture-end re-derivation adds or removes is held in
+        // `recorroborated`, and `discovery` combines the two once — a latch
+        // that could drop below `current` would let one module's re-derivation
+        // absorb another module's tombstone gap. The spill latch below is the
+        // separately-kept history `plan.rs` promises: the plan's counter
+        // resolves on a live merge, this one never does.
+        history.conflicts = history.conflicts.max(current.conflicts);
+        history.uncorroborated = history.uncorroborated.max(current.uncorroborated);
+        history.uncorroborated_candidates = history
+            .uncorroborated_candidates
+            .max(plan.uncorroborated_candidates);
+        history.scan_unavailable = history.scan_unavailable.take().or(current.scan_unavailable);
+        history.scan_ms = history.scan_ms.max(current.scan_ms);
+        history.vendor_interfaces = history.vendor_interfaces.max(plan.vendor_interfaces);
+        if history.interface_list.is_empty() || history.interface_list == "absent" {
+            history.interface_list.clone_from(&plan.interface_list);
+        }
+        self.replace_visible_history(history);
+        Ok(())
+    }
+
+    pub(super) fn apply_to_plan(&self, plan: &mut plan::AttachPlan) {
+        let history = self.visible_history();
+        plan.entries_seen = history.decoded.len();
+        plan.surfaces = history.surfaces.values().cloned().collect();
+        plan.skipped = self
+            .visible_history()
+            .skips
+            .values()
+            .chain(history.losses.values())
+            .cloned()
+            .collect();
+        plan.modules_skipped = history
+            .refusals
+            .values()
+            .map(|(skipped, _)| skipped.clone())
+            .chain(history.lowerings.values().cloned())
+            .collect();
+        plan.vendor_interfaces = history.vendor_interfaces;
+        if !history.interface_list.is_empty() {
+            plan.interface_list.clone_from(&history.interface_list);
+        }
+    }
+
+    pub(super) fn discovery(
+        &self,
+        plan: &plan::AttachPlan,
+        excluded: &[crate::discovery::scan::ExcludedRecord],
+        excludes: &[std::path::PathBuf],
+        forwarding: &[std::path::PathBuf],
+    ) -> render::DiscoveryEvidence {
+        let history = self.visible_history();
+        let modules: Vec<render::DiscoveredModule> = history
+            .modules
+            .values()
+            .cloned()
+            .map(|mut module| {
+                module.tables = history
+                    .tables
+                    .iter()
+                    .filter(|(occurrence, _)| occurrence.module() == module.id)
+                    .map(|(_, table)| table.clone())
+                    .collect();
+                module.skipped = history
+                    .skips
+                    .iter()
+                    .filter(|(occurrence, _)| occurrence.module() == module.id)
+                    .map(|(_, skipped)| render::capture_skipped_out(skipped))
+                    .collect();
+                module
+            })
+            .collect();
+        // The three facts, combined once: the attach-time high-water mark, the
+        // corroborations the capture-end §4.12 pass derived out of it, and the
+        // revoked proofs it never counted. Kept apart until here so no order of
+        // publications can let one cancel another.
+        let derived_conflicts = history.conflicted.len() as u64;
+        let derived_corroborated = history
+            .recorroborated
+            .values()
+            .filter(|outcome| corroboration_corroborates(**outcome))
+            .count() as u64;
+        let (excluded_modules, unmatched_excludes) = render::aggregate_excluded(excluded, excludes);
+        let module_keys: Vec<(plan::ModuleId, String, (u64, u64), u64)> = modules
+            .iter()
+            .map(|module| (module.id, module.path.clone(), module.dev, module.ino))
+            .collect();
+        let (forwarding_declared, unmatched_forwarding) =
+            render::match_forwarding_inputs(forwarding, &module_keys);
+        render::DiscoveryEvidence {
+            modules,
+            forwarding_declared,
+            unmatched_forwarding,
+            conflicts: history.conflicts.saturating_add(derived_conflicts),
+            uncorroborated: history
+                .uncorroborated
+                .saturating_sub(derived_corroborated)
+                .saturating_add(history.uncorroborated_tombstones),
+            module_ambiguous: plan.module_ambiguous as u64,
+            // Lifetime spill exposure: the latched maximum, never below the
+            // current plan — projection paths that skip a merge (restore,
+            // invalidation) must not hide what the engine holds right now.
+            uncorroborated_candidates: history
+                .uncorroborated_candidates
+                .max(plan.uncorroborated_candidates),
+            modules_skipped: history
+                .refusals
+                .values()
+                .map(|(skipped, _)| skipped_out(skipped))
+                .chain(history.lowerings.values().map(skipped_out))
+                .collect(),
+            manifest_object_fallbacks: history.fallbacks.values().cloned().collect(),
+            scan_unavailable: history.scan_unavailable.clone(),
+            scan_ms: history.scan_ms,
+            excluded_modules,
+            unmatched_excludes,
+            ..render::DiscoveryEvidence::default()
+        }
+    }
+
+    #[cfg(test)]
+    pub(super) fn module_key(&self, id: plan::ModuleId) -> Option<&PinnedTimingKey> {
+        self.module_keys.get(&id)
+    }
+}
+
+pub(super) struct ScanInput {
+    pub(super) modules: Vec<ScannedModule>,
+    pub(super) pins: PinnedObjects,
+    pub(super) counters: DiscoveryCounters,
+}
+
+pub(super) struct ManifestInput {
+    pub(super) path: PathBuf,
+    pub(super) manifest: Manifest,
+    pub(super) pins: PinnedObjects,
+    pub(super) stale: Vec<StaleManifestObject>,
+}
+
+/// Fixed accounting limit for the Engine's dedicated collected-graph pool.
+/// Measured system-scale peak is 211,743,432 bytes (~202 MiB), which sits
+/// in the 192–288 MiB band and therefore selects 384 MiB (recorded with
+/// the T4c-2 sizing numbers).
+pub(super) const COLLECTED_GRAPH_POOL_BYTES: usize = 384 * 1024 * 1024;
+
+/// Fixed accounting limit for the Engine's dedicated counter pool. It funds
+/// one capture's terminal hold, keepalive, stages and reads under the same
+/// envelope the growth cells prove at 512 MiB; the sizing test pins the
+/// terminal, envelope and read legs at the host CPU count.
+pub(crate) const COUNTER_POOL_BYTES: usize = 512 * 1024 * 1024;
+
+/// Lap tracker for pending leader-exit assessments at Q (R-26 N1/OD-12).
+/// `dirty` when a record queued a new assessment mid-lap, `at_q` while every
+/// call of the lap observed transport at Q, `clean` counting consecutive
+/// clean passes. A write-off needs two.
+#[derive(Debug, Default)]
+pub(super) struct AssessmentLap {
+    pub(super) dirty: bool,
+    pub(super) at_q: bool,
+    pub(super) clean: u8,
+}
+
+pub(super) type BatchStart =
+    std::result::Result<Vec<QueuedDiscoveryRecord>, (anyhow::Error, Vec<QueuedDiscoveryRecord>)>;
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(super) struct ModuleTiming {
+    pub(super) first_causal_ns: Option<u64>,
+    pub(super) attach_complete_ns: Option<u64>,
+    pub(super) lost: bool,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(super) struct CausalTimings {
+    pub(super) modules: BTreeMap<PinnedTimingKey, ModuleTiming>,
+    pub(super) invalidated: bool,
+}
+
+impl CausalTimings {
+    pub(super) fn clear(timing: &mut ModuleTiming) {
+        timing.lost = true;
+        timing.first_causal_ns = None;
+        timing.attach_complete_ns = None;
+    }
+
+    pub(super) fn observe(&mut self, module: &PinnedTimingKey, timestamp_ns: u64) {
+        let timing = self.modules.entry(module.clone()).or_default();
+        if self.invalidated || timing.lost {
+            Self::clear(timing);
+            return;
+        }
+        timing.first_causal_ns = Some(
+            timing
+                .first_causal_ns
+                .unwrap_or(timestamp_ns)
+                .min(timestamp_ns),
+        );
+    }
+
+    pub(super) fn complete(&mut self, module: &PinnedTimingKey, timestamp_ns: u64) {
+        let timing = self.modules.entry(module.clone()).or_default();
+        if self.invalidated
+            || timing.lost
+            || timing
+                .first_causal_ns
+                .is_none_or(|first| first > timestamp_ns)
+        {
+            Self::clear(timing);
+            return;
+        }
+        timing.attach_complete_ns = Some(
+            timing
+                .attach_complete_ns
+                .unwrap_or(timestamp_ns)
+                .max(timestamp_ns),
+        );
+    }
+
+    pub(super) fn lose(&mut self, module: &PinnedTimingKey) {
+        Self::clear(self.modules.entry(module.clone()).or_default());
+    }
+
+    pub(super) fn invalidate(&mut self) {
+        self.invalidated = true;
+        self.modules.values_mut().for_each(Self::clear);
+    }
+
+    /// The capture-level gap: the maximum of the defined per-module gaps and
+    /// `null` when none is defined (design §5.5). Subtraction is checked and a
+    /// lost or invalidated module never contributes an invented zero.
+    pub(super) fn max_gap_ms(&self) -> Option<u64> {
+        if self.invalidated {
+            return None;
+        }
+        self.modules
+            .values()
+            .filter(|timing| !timing.lost)
+            .filter_map(|timing| {
+                timing
+                    .attach_complete_ns?
+                    .checked_sub(timing.first_causal_ns?)
+            })
+            .max()
+            .map(|ns| ns / 1_000_000)
+    }
+
+    #[cfg(test)]
+    pub(super) fn gap_ns(&self, module: &PinnedTimingKey) -> Option<u64> {
+        let timing = self.modules.get(module)?;
+        (!timing.lost)
+            .then_some((timing.first_causal_ns?, timing.attach_complete_ns?))
+            .and_then(|(first, last)| last.checked_sub(first))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct ManifestFallback {
+    pub(super) manifest: u32,
+    pub(super) object: u32,
+    pub(super) reason: ManifestStaleReason,
+    pub(super) replacement: PinnedObjectId,
+    pub(super) proof: BoundFallbackProof,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct PendingManifestFallback {
+    pub(super) manifest: u32,
+    pub(super) object: u32,
+    pub(super) reason: ManifestStaleReason,
+    pub(super) candidate: CandidateFallbackProof,
+}
+
+/// Private raw scan instance that can be resolved only against the final
+/// reconciled module set. It deliberately includes a process view and pathname:
+/// a raw map key alone cannot select a peer.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) struct ScanOutcomeLocator {
+    pub(super) view: ProcessViewId,
+    pub(super) key: ObjectKey,
+    pub(super) path: String,
+}
+
+impl ScanOutcomeLocator {
+    pub(super) fn module(module: &ScannedModule) -> Self {
+        Self {
+            view: module.view,
+            key: module.key,
+            path: module.path.clone(),
+        }
+    }
+}
+
+/// Private raw manifest instance captured from the opened manifest pin before
+/// recorded provenance is retargeted. It is never a public key/path relation.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) struct ManifestOutcomeLocator {
+    pub(super) key: ObjectKey,
+    pub(super) path: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) enum OutcomeOwner {
+    Scan(ScanOutcomeLocator),
+    Manifest(ManifestOutcomeLocator),
+}
+
+/// One rendered corroboration item. `Vec` preserves the repeatable
+/// `--manifest` input order; its owners become final pinned IDs only after every
+/// accepted manifest has been absorbed and scans have been reconciled.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct PendingCorroboration {
+    pub(super) owners: Vec<OutcomeOwner>,
+    pub(super) label: &'static str,
+}
+
+/// Per-run wall-time budget for the owned-tree watch, in nanoseconds:
+/// a run stops scanning further members once it has spent this long,
+/// so mapping-heavy members cannot starve the frame's own discovery
+/// behind megabytes of rescans. At least one eligible member scans
+/// per run (progress); the rest wait for the next run. The per-member
+/// backoff carries the steady-state bound (a 345 KB-maps shape drops
+/// from 9.3 s to ~3 s of scan stage on backoff alone); this cap is the
+/// backstop for pathological single scans, so it sits a hundredfold
+/// above typical small-member scans (~1 ms) rather than inside loaded
+/// test timing.
+pub(crate) const OWNED_WATCH_RUN_BUDGET_NS: u64 = 100_000_000;
+
+/// Attempted-I/O bytes below which one watch scan counts as cheap: an
+/// unproductive cheap member keeps the 10 ms watch cadence instead of
+/// backing off, so a small interpreted worker that loads its provider
+/// a few hundred milliseconds after birth is still proven in time.
+/// Only mapping-heavy members (their scans read more) back off.
+/// Measured (charged attempted I/O per scan, local 7.0 host): a `sleep`
+/// member 20 KB, a python worker with ssl/json/ctypes/hashlib/socket/
+/// sqlite3 loaded 21 KB (6 KB of maps); the scan reads mostly the maps
+/// text, so the 345 KB-maps shape the backoff exists for costs at
+/// least 345 KB. The bound sits well above small interpreters and
+/// below that shape.
+pub(crate) const OWNED_WATCH_CHEAP_SCAN_BYTES: u64 = 128 * 1024;
+
+/// [`corroborate`] for one manifest. A getter-only manifest claims no
+/// table, only where its getters are (`targets_agree` then asks whether a
+/// decoded table holds one of them there), so a scan that decoded other
+/// targets is not a contradiction: it stays uncorroborated until a table
+/// holds a getter. The identity comparison is unchanged.
+pub(super) fn corroborate_manifest(
+    getter_only: bool,
+    scan_unavailable: bool,
+    identity: Option<bool>,
+    targets_agree: impl FnOnce(bool) -> bool,
+    scan_empty: bool,
+) -> Corroboration {
+    let agree = targets_agree(getter_only);
+    match corroborate(scan_unavailable, identity, agree, scan_empty) {
+        Corroboration::Conflict | Corroboration::ScanEmpty if getter_only => {
+            Corroboration::Uncorroborated
+        }
+        outcome => outcome,
+    }
+}
+
+/// The scan views of the exact opened object a manifest describes. A digest is a
+/// comparison conjunct, never authority to choose among byte-identical ordinary
+/// files. Every process view of the same exact object is retained for target union.
+pub(super) fn scan_view<'a>(
+    m: &Manifest,
+    modules: &'a [ScannedModule],
+    scan_pins: &PinnedObjects,
+    manifest_pins: &PinnedObjects,
+) -> Option<ScanView<'a>> {
+    let sha = m
+        .objects
+        .iter()
+        .find(|object| object.path == m.module_path)
+        .and_then(|object| object.identity.sha256.as_deref());
+    let own = manifest_pins.id_for_path(&m.module_path);
+    let exact: Vec<&ScannedModule> = modules
+        .iter()
+        .filter(|module| {
+            let Some(scan) = scan_pins.id_for_scanned(module, module.key, &module.path) else {
+                return false;
+            };
+            let Some(own) = own else { return false };
+            scan_pins.exactly_matches(scan, manifest_pins, own)
+                && scan_pins.summary(scan).map(|pin| pin.sha256) == sha
+        })
+        .collect();
+    if !exact.is_empty() {
+        return Some(ScanView {
+            modules: exact,
+            agrees: true,
+        });
+    }
+    let path_matches: Vec<&ScannedModule> = modules
+        .iter()
+        .filter(|module| {
+            module.path == m.module_path
+                && scan_pins
+                    .id_for_scanned(module, module.key, &module.path)
+                    .is_some()
+        })
+        .collect();
+    // A module the scan saw but could not pin has no hash to disagree with: that is
+    // "nothing corroborated it", never "the manifest is wrong".
+    (!path_matches.is_empty()).then_some(ScanView {
+        modules: path_matches,
+        agrees: false,
+    })
+}
+
+pub(super) fn scanned_targets_without(
+    modules: &[&ScannedModule],
+    pinned: &PinnedObjects,
+    ignored: &BTreeSet<PinnedObjectId>,
+) -> Option<BTreeSet<(PinnedObjectId, u64)>> {
+    modules
+        .iter()
+        .flat_map(|module| {
+            module.tables.iter().flat_map(move |table| {
+                table.entries.iter().map(move |entry| {
+                    let id = pinned.id_for_scanned(module, entry.object, &entry.object_path)?;
+                    Some((!ignored.contains(&id)).then_some((id, entry.file_offset)))
+                })
+            })
+        })
+        .collect::<Option<Vec<_>>>()
+        .map(|targets| targets.into_iter().flatten().collect())
+}
+
+/// The same set resolved through the manifest's exact opened pins in this capture.
+pub(super) fn manifest_targets(
+    m: &Manifest,
+    pinned: &PinnedObjects,
+) -> Option<BTreeSet<(PinnedObjectId, u64)>> {
+    manifest_target_resolutions(m)
+        .into_iter()
+        .filter_map(|resolution| match *resolution {
+            Resolution::Resolved {
+                object,
+                file_offset,
+            } => {
+                let record = m.objects.iter().find(|o| o.id == object)?;
+                Some((record, file_offset))
+            }
+            _ => None,
+        })
+        .map(|(record, file_offset)| Some((pinned.id_for_path(&record.path)?, file_offset)))
+        .collect()
+}
+
+/// The file identities (`st_dev`, `st_ino`) of every manifest's program
+/// object (`module_path`) whose manifest hooks table getters. The scan
+/// reads these objects for file-backed function tables, the same search
+/// `--module <program>` runs, without narrowing the scan: a process that
+/// fetched its table before the capture began is counted through the
+/// scanned table, and the getter hooks still cover runtime tables.
+/// Unreadable manifests and paths contribute nothing here; the pin path
+/// reports them through its own errors.
+pub(crate) fn getter_manifest_objects(manifests: &[PathBuf]) -> Vec<(u64, u64)> {
+    use std::os::unix::fs::MetadataExt as _;
+    let mut objects = Vec::new();
+    for path in manifests {
+        let Ok(manifest) = read_manifest_file(path) else {
+            continue;
+        };
+        if manifest.getters.is_empty() {
+            continue;
+        }
+        if let Ok(meta) = std::fs::metadata(&manifest.module_path) {
+            objects.push((meta.dev(), meta.ino()));
+        }
+    }
+    objects.sort_unstable();
+    objects.dedup();
+    objects
+}
+
+/// [`scan_and_pin_with`] plus the scan's own shape proof for
+/// view-collapse coverage: the negative examined-file evidence and the
+/// provider `.so`-set of the scan's own initial maps. The completeness
+/// verdict is computed once, here, identically for both wrappers.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn scan_and_pin_with_proof(
+    view: &ProcessView,
+    hints: &[PathBuf],
+    hooks: &HookRegistry,
+    budget: &mut CaptureWorkBudget,
+    counters: &mut DiscoveryCounters,
+    broad_admit: bool,
+    stage: &mut crate::timing::StageTimings,
+    teardown: &mut TeardownDeferralBudget,
+    cancel: Option<&std::sync::atomic::AtomicBool>,
+    scan: impl FnOnce(
+        &ScanRequest<'_>,
+        &ProcessView,
+        &mut CaptureWorkBudget,
+    ) -> std::result::Result<
+        (ScanOutcome, Vec<ExaminedObject>, BTreeSet<ObjectKey>),
+        String,
+    >,
+    mut reserve: Option<&mut crate::fd_budget::FdReserveTick>,
+    filing: Filing<'_>,
+) -> Result<ScanProofResult> {
+    let mount_parked_before = view.has_parked_mount_table();
+    let stop_before = budget.stopped_reason();
+    let refusals_before = budget.refusal_counts();
+    // A group already in its final exit when its scan starts can run no
+    // code during or after the scan, so a refusal or pin skip on it is the
+    // process ending, not a provider gone unobserved. A group that was
+    // live at scan start keeps every refusal, even if it exits mid-scan.
+    let ending_at_start = view.final_exit_in_progress();
+    #[cfg(test)]
+    let ending_at_start = ending_at_start || FORCE_ENDING_AT_SCAN_START.with(std::cell::Cell::get);
+    // The executable a later exit-rescan record names is sampled here,
+    // while the group still runs code — never from a group already in
+    // its final exit.
+    if !ending_at_start && !budget.exit_rescans().is_off() {
+        view.sample_exe();
+    }
+    let scan_start = crate::attach::monotonic_ns();
+    let request = ScanRequest {
+        pid: view.pid(),
+        hints,
+        hooks,
+    };
+    #[cfg(test)]
+    let scanned = if FORCE_SCAN_MEM_GONE.with(std::cell::Cell::get) {
+        crate::discovery::scan::scan_with_wrapped_mem_failure_for_test(
+            &request,
+            view,
+            budget,
+            "opening retained proc member: No such file or directory (os error 2)",
+        )
+        .map(|outcome| (outcome, Vec::new(), BTreeSet::new()))
+    } else {
+        scan(&request, view, budget)
+    };
+    #[cfg(not(test))]
+    let scanned = scan(&request, view, budget);
+    // The scan's first-read stash is taken on every path, the error
+    // return included, so it never reaches another view's record.
+    let first_read = budget.exit_rescans_mut().take_first_read(view.pid());
+    stage.span(
+        crate::timing::StageKind::Scan,
+        "scan_view",
+        scan_start,
+        crate::attach::monotonic_ns(),
+    );
+    #[allow(unused_mut)]
+    let (mut outcome, scan_examined, scan_shape) =
+        scanned.map_err(|error| anyhow!("scanning process view {:?}: {error}", view.id()))?;
+    #[cfg(test)]
+    INJECT_SCAN_SKIPS.with(|inject| {
+        let injected = std::mem::take(&mut *inject.borrow_mut());
+        match &mut outcome {
+            ScanOutcome::Scanned { skipped, .. } | ScanOutcome::Unavailable { skipped, .. } => {
+                skipped.extend(injected)
+            }
+        }
+    });
+    // A leader torn down between the scan-start proof and the scan's
+    // own reads (`PF_EXITING`-not-zombie, empty maps, pidfd unready)
+    // proves nothing yet but will prove within its page-teardown window:
+    // hold its refusals and its mem-`gone` latch across one bounded wait
+    // and re-proof, recording only if still unproven. Live groups never
+    // enter — their leader carries no `PF_EXITING` — and stay loud
+    // without waiting. The census itself is unchanged: a non-zombie
+    // leader still proves nothing, the engine only waits for the zombie.
+    let mut deferred_proven = false;
+    let mut deferral_ran = false;
+    if !ending_at_start {
+        let has_gone = outcome.unavailable_reason() == Some("gone");
+        let has_deferrable_skip = outcome
+            .skipped()
+            .iter()
+            .any(|skip| skip_is_ending_refusal(skip) || skip_is_mid_scan_exit_refusal(skip));
+        if (has_gone || has_deferrable_skip) && process::leader_exiting_not_zombie(view) {
+            deferral_ran = true;
+            let wait_start = crate::attach::monotonic_ns();
+            deferred_proven = teardown_wait_and_reprove(view, teardown, budget, cancel);
+            stage.span(
+                crate::timing::StageKind::Scan,
+                "teardown_wait",
+                wait_start,
+                crate::attach::monotonic_ns(),
+            );
+        }
+    }
+    let complete = outcome.unavailable_reason().is_none()
+        && stop_before.is_none()
+        && budget.stopped_reason().is_none()
+        && budget.refusal_counts() == refusals_before
+        && !outcome
+            .skipped()
+            .iter()
+            .any(|skip| scan_skip_truncates(&skip.reason));
+    // A mem `gone` is a process exiting under its re-scan, not a
+    // capture-wide loss: it becomes one held exit-rescan record instead
+    // of the latch (see `crate::discovery::exit_rescan`). The record
+    // takes the same lazy post-scan proof as the mid-scan exit races
+    // (zombie or reaped by now, or the teardown wait just proved it);
+    // unproven, it waits for the view's retirement and keeps the
+    // capture-wide latch if it never proves. Only a `gone` pays for the
+    // proof read; any other unavailable reason latches as before, and so
+    // does a `gone` the full ledger refuses.
+    let gone = outcome.unavailable_reason() == Some("gone");
+    let gone_proven = gone
+        && if deferral_ran {
+            deferred_proven
+        } else {
+            process::whole_group_proven_exited(view)
+        };
+    // Metrics (no exit taps, no call tally): the v0.7.2 rule exactly, a
+    // proven `gone` is silent and an unproven one latches; no record.
+    let rescans_off = budget.exit_rescans().is_off();
+    let gone_silenced = rescans_off && gone_proven;
+    let gone_held = gone && !rescans_off && {
+        let proven = gone_proven;
+        budget.exit_rescans_mut().hold(
+            crate::discovery::exit_rescan::ExitRescan::new(
+                view.id(),
+                view.pid(),
+                view.admitted_ns(),
+                view.start_time(),
+                proven,
+                first_read,
+            )
+            .with_scan_ns(scan_start)
+            .with_executable(view.sampled_exe()),
+        )
+    };
+    if !gone_held && !gone_silenced {
+        counters.scan_unavailable = counters.scan_unavailable.or(outcome.unavailable_reason());
+    }
+    // Retain acquisition losses before pinning can fail on an exited
+    // generation. Refusals an ending group may excuse are held until the
+    // pins are done: a capture-wide stop set during this scan can hide
+    // behind their text, so such a scan excuses nothing.
+    let mut held = Vec::new();
+    // A group that was live at scan start but provably exited by the
+    // failed validation takes the silent exited path for its exit races:
+    // no record (an exit is not undisclosed loss), but the class still
+    // counts in the retry breakdown like every other skip. Evaluated
+    // lazily and once: only an exit-shaped refusal pays for the fresh
+    // proof read. When the teardown wait already ran, its verdict is
+    // reused — the same proof, moments old — instead of a second read.
+    let mut mid_scan_exit: Option<bool> = deferral_ran.then_some(deferred_proven);
+    let mem_subject = crate::discovery::scan::mem_open_subject(view.pid());
+    for skipped in outcome.skipped() {
+        // The mem-open record of a held `gone` is replaced by the
+        // exit-rescan record: counted like any exit race here. A `gone`
+        // the ledger refused keeps its record and its latch.
+        if gone_held && skipped.subject == mem_subject {
+            counters.noise.note_skip(&skipped.subject, &skipped.reason);
+            attribution::note(skipped);
+            continue;
+        }
+        if (ending_at_start || deferred_proven) && skip_is_ending_refusal(skipped) {
+            held.push(skipped.clone());
+            continue;
+        }
+        // When the teardown wait ran, `mid_scan_exit` already holds its
+        // verdict — the same whole-group proof, moments old — so no
+        // second proof read runs here.
+        if skip_is_mid_scan_exit_refusal(skipped)
+            && *mid_scan_exit.get_or_insert_with(|| mid_scan_exit_proven(view))
+        {
+            counters.noise.note_skip(&skipped.subject, &skipped.reason);
+            attribution::note(skipped);
+            continue;
+        }
+        record_scan_skip(counters, skipped.clone());
+    }
+    if let ScanOutcome::Scanned { scan_ms, .. } = &outcome {
+        counters.scan_ms = counters.scan_ms.saturating_add(*scan_ms);
+    }
+    let mut modules = match outcome {
+        ScanOutcome::Scanned { modules, .. } | ScanOutcome::Unavailable { modules, .. } => modules,
+    };
+    // Broad (Task 1.6) augments swept modules with validated fixed-family
+    // tables before pinning, so pinning covers the union with one call.
+    if broad_admit {
+        broad_fixed_pool_pass(view, &mut modules, budget, counters);
+    }
+    let pin_start = crate::attach::monotonic_ns();
+    // Fix7 F1: the tick's reserve budgets the pin loop itself, so a scan
+    // that wants more pins than the headroom covers stops with the rest
+    // pending instead of opening into `EMFILE`. Every site files
+    // through the single `acquire()`, so one scan can no longer retain
+    // past the cap.
+    let mut pin_wait_causes = Vec::new();
+    let pinned = pin_scanned_view_objects_with_filing(
+        view,
+        &modules,
+        budget,
+        reserve.as_deref(),
+        filing,
+        &mut pin_wait_causes,
+    );
+    stage.span(
+        crate::timing::StageKind::Pin,
+        "pin_view_objects",
+        pin_start,
+        crate::attach::monotonic_ns(),
+    );
+    let excuse = (ending_at_start || deferred_proven) && budget.stopped_reason() == stop_before;
+    if excuse {
+        counters.ending_suppressed_skips += held.len() as u64;
+    } else {
+        for skipped in held {
+            record_scan_skip(counters, skipped);
+        }
+    }
+    let (pinned, pin_skips) =
+        pinned.map_err(|error| anyhow!("pinning process view {:?}: {error}", view.id()))?;
+    // N1: the typed wait causes ride beside the gaps (waits are never
+    // excused below, so the two stay aligned one cause per wait gap).
+    counters.pin_wait_causes.extend(pin_wait_causes);
+    for skipped in pin_skips {
+        if excuse && skip_is_ending_refusal(&skipped) {
+            counters.ending_suppressed_skips += 1;
+            continue;
+        }
+        record_scan_skip(counters, skipped);
+    }
+    // The scan's mount-table park, if newly retained, debits here beside
+    // the pins: the slot persists across passes, so the next admission
+    // decision must see it the same tick. This covers every return where
+    // the view can persist, including waited-whole named views (which
+    // retain their parks); the pinning-error return above skips it, but
+    // both reserve callers drop the view there, so the park is dropped
+    // with it and the next snapshot corrects — conservative like the
+    // pidfd debit, which never refunds either.
+    if let Some(tick) = reserve.as_mut() {
+        tick.note_mount_table_park(mount_parked_before, view.has_parked_mount_table());
+    }
+    Ok((modules, pinned, complete, scan_examined, scan_shape))
+}
+
+/// View-collapse fix1c, hardened by fix4: counts unselected eligible
+/// pids whose exact `.so`-set matches a shape a retained deep scan
+/// actually examined — the collapsed processes file discovery still
+/// covers through one view per shape. `examined` carries the credited
+/// shapes of complete retained scans only (each scan's own validated
+/// maps plus per-member examination proof, never the advisory phase-1
+/// sweep's and never a caller-side pre-read): a representative whose
+/// maps changed between sweep and scan, whose scan was incomplete, or
+/// whose scan left any shape member unproved contributes nothing, and
+/// its old sweep shape stays in the remainder. Empty keys (unmapped
+/// individuals, unavailable snapshots) never count: each needs its own
+/// slot. Kernel-thread exclusions never count either. Key comparison is
+/// sound here because every credited shape carries key-global proof for
+/// every member (see [`credited_scan_shape`]); unproved shapes never
+/// enter `examined`. Pure over the sweep plus the caller-supplied
+/// examined set, so the twins pin it without `/proc`.
+pub(crate) fn deep_scan_shape_covered(
+    sweep: &[(u32, Vec<MapEntry>)],
+    retained: &[u32],
+    excluded: &BTreeSet<u32>,
+    examined: &BTreeSet<BTreeSet<ObjectKey>>,
+) -> usize {
+    let retained_set: BTreeSet<u32> = retained.iter().copied().collect();
+    sweep
+        .iter()
+        .filter(|(pid, _)| !retained_set.contains(pid) && !excluded.contains(pid))
+        .filter(|(_, entries)| {
+            let key = shape_key(entries);
+            !key.is_empty() && examined.contains(&key)
+        })
+        .count()
+}
+
+/// View-collapse fix4, hardened by fix5 F1: the shape one retained deep
+/// scan may cover — `Some` only when the scan was complete and proved
+/// every member of its own shape examined. `own_shape` is the provider
+/// `.so`-set of the scan's own initial maps snapshot (never a caller-side
+/// pre-read, so a representative that churned between sweep and scan cannot
+/// credit its stale old shape). Proof is the union of actual provider
+/// observations (`modules`, post-bracket) and negative examined-file
+/// evidence (`examined`): a member the scan skipped, narrowed out,
+/// excluded, or never opened (notably a data-only `.so` dropped before
+/// the scan loop) withholds the whole shape, and the unselected processes
+/// sharing it stay counted in the remainder.
+///
+/// A maps key is not one physical file (Btrfs subvolumes share one maps
+/// device while numbering inodes independently), so each member counts
+/// as proved only with key-global proof (`key_is_identity`): negative
+/// evidence for file A must never credit a process mapping different
+/// file B under the same key. Without that proof the whole shape is
+/// withheld — per-range `map_files` proof in unselected processes is not
+/// wired into this counter, so absence of proof stays in the remainder
+/// rather than crediting. Pure over the scan's own result, so the twins
+/// pin it without `/proc`.
+pub(crate) fn credited_scan_shape(
+    complete: bool,
+    own_shape: &BTreeSet<ObjectKey>,
+    modules: &[ScannedModule],
+    examined: &[ExaminedObject],
+) -> Option<BTreeSet<ObjectKey>> {
+    if !complete || own_shape.is_empty() {
+        return None;
+    }
+    let proved: BTreeSet<ObjectKey> = modules
+        .iter()
+        .filter(|module| module.key_is_identity)
+        .map(|module| module.key)
+        .chain(
+            examined
+                .iter()
+                .filter(|object| object.key_is_identity)
+                .map(|object| object.key),
+        )
+        .collect();
+    if own_shape.iter().all(|key| proved.contains(key)) {
+        Some(own_shape.clone())
+    } else {
+        None
+    }
+}
+
+/// The pass-cursor member outcome a waited scan owes (N1): a scan
+/// cut short by a capture-budget stop files `CutShortBudgetStop`
+/// even though it defers whole. Handle-class waits record nothing
+/// (as before), and a scan that ran under an already-stopped
+/// budget never got a working turn.
+pub(super) fn waited_member_outcome(
+    stop_before: Option<&str>,
+    causes: &[WaitCause],
+) -> Option<crate::discovery::scan_pass::MemberOutcome> {
+    if stop_before.is_some() {
+        return None;
+    }
+    causes
+        .iter()
+        .any(|cause| cause.is_capture_budget_stop())
+        .then_some(crate::discovery::scan_pass::MemberOutcome::CutShortBudgetStop)
+}
+
+/// Pids in `sweep` that are kernel threads with no user address space, to
+/// be excluded before the deep-scan cap is applied: a successfully-read
+/// but empty maps snapshot (never an unavailable one) plus the
+/// `PF_KTHREAD` flag in `{proc_root}/<pid>/stat`. Callers count every
+/// excluded pid on the pass budget's kernel-thread note and select from
+/// the rest, so leftover slots reach user processes instead of threads
+/// that can never call a provider. Fail-closed: an unreadable or
+/// unparsable stat, a missing flag, a non-empty snapshot, or an
+/// unavailable pid all stay eligible. Selection reads a snapshot: a pid
+/// recycled between the sweep and the stat read is handled no worse than
+/// today's deep-scan classification of a changed generation.
+pub(crate) fn kernel_thread_exclusions(
+    sweep: &SweepSnapshots,
+    unavailable: &BTreeSet<u32>,
+    proc_root: &Path,
+) -> BTreeSet<u32> {
+    kernel_thread_exclusions_with(sweep, unavailable, &mut |pid| {
+        std::fs::read_to_string(proc_root.join(pid.to_string()).join("stat"))
+    })
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum MapsSnapshot {
+    Read(Vec<MapEntry>),
+    Unavailable,
+}
+
+/// Discovery for one capture: scan the scope, read and corroborate any manifests,
+/// merge into one plan, pin every object, and record how all of it was found.
+/// Task 1.6 experiment switch, read once per discovery (read-only, so
+/// parallel tests without the variable set always observe `false`).
+pub(super) fn broad_admit_from_env() -> bool {
+    std::env::var_os("P11SCOPE_BROAD_ADMIT").is_some_and(|value| value == "1")
+}
+
+/// Retains a named capture's scope-resolution view with its scan
+/// pending (view-collapse fix8 F3): an initial deferral (reserve,
+/// handle budget, or pin wait) must pend the original generation for
+/// a retry tick instead of terminating startup at the named-view
+/// guard. The retained view keeps its pidfd custody — the retry tick
+/// rescans the same generation through its bound refresh, never a
+/// pid reopen — and the session starts over the pending view. No-op
+/// without a held named view (non-named scopes, or an already-taken
+/// view): their pids re-enumerate without a custody promise.
+pub(super) fn retain_named_view_pending(
+    discovered: &mut Engine,
+    named_view: &mut Option<ProcessView>,
+) {
+    let Some(view) = named_view.take() else {
+        return;
+    };
+    // The ID pool is empty at initial discovery, so this retains;
+    // a failure keeps today's terminal shape (plus the filed gap)
+    // rather than installing an unowned view.
+    if discovered.retain_view_id(view.id()).is_err() {
+        return;
+    }
+    // Pushed before the refresh binds: the request owner is the
+    // retained view, so the retry can only serve the original
+    // generation. The queue is empty at initial discovery, so the
+    // request is accepted; the handles-first mark is filed by the
+    // deferring break beside this call.
+    let pid = view.pid();
+    discovered.views.push(view);
+    discovered.request_refresh(pid, crate::attach::monotonic_ns());
+}
+
+/// Modules whose offsets nothing corroborated, plus every `--manifest` ignored
+/// as stale (§4.12 case 4). An ignored manifest never becomes a plan module, so
+/// the filter cannot see it — and a stale manifest supplied for exactly the
+/// provider the scan cannot read leaves that provider unobserved with nothing
+/// else in the document to notice. Counted here, it forces `PARTIAL`.
+pub(super) fn uncorroborated_count(
+    plan: &plan::AttachPlan,
+    identity_mismatches: usize,
+    manifest_fallbacks: usize,
+) -> u64 {
+    let uncorroborated = plan
+        .modules
+        .iter()
+        .filter(|m| {
+            (m.source.contains("manifest") || m.source.contains("prearm")) && !m.corroborated
+        })
+        .count();
+    (uncorroborated + identity_mismatches + manifest_fallbacks) as u64
+}
+
+/// The merge refuses an over-capacity module whole rather than attaching a
+/// prefix (`plan::merge`). One provider over the ceiling must not cost the
+/// capture the other providers could still have shared, so a refusal is
+/// reported — it reaches `evidence.modules_skipped` and forces PARTIAL — rather
+/// than aborting. It stays an error only when it leaves nothing to attach: an
+/// empty capture whose emptiness was caused by a refusal is not the "no modules
+/// discovered" case (spec §4.10) and must not read like it.
+///
+/// A proxy closure array waiting for a published table is not a capacity
+/// refusal: it attaches nothing yet whatever the free capacity, and the
+/// providers it forwards to attach as they load. A capture whose only gaps
+/// are such closures starts, PARTIAL, like one with nothing mapped yet.
+pub(super) fn refusal_error(plan: &plan::AttachPlan) -> Option<String> {
+    // Reads the public gap list, not the merge-time kinds: the start gate
+    // also judges hand-built plans, which carry gaps without refused
+    // records. The pause-seed check beside it decides on types.
+    let refused = plan
+        .modules_skipped
+        .iter()
+        .find(|skipped| !plan::is_closure_awaiting_publication(&skipped.reason))?;
+    plan.slots.is_empty().then(|| {
+        format!(
+            "every module discovery found was refused at the {} attach-slot ceiling, \
+             leaving nothing to attach - first refusal: {} - {}",
+            p11scope_ebpf_common::MAX_SLOTS,
+            refused.subject,
+            refused.reason
+        )
+    })
+}
+
+/// Placement of one count-only seed against the candidate plan: the
+/// loader hook's per-seed verdict, shared by the seed loop so the
+/// terminal-or-partial mapping stays pinned in one place.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum SeedPlacement {
+    /// The seed needs no plan work: an unpublished closure's seed is
+    /// terminal for the cycle.
+    Terminal,
+    /// The seed placed a provisional slot (or needed none).
+    Placed,
+    /// The seed is a counted incompleteness with this cause.
+    Partial(&'static str),
+}
+
+pub(super) fn place_count_only_seed(
+    candidate: &mut LiveCandidate,
+    seed: &CountOnlySeedWork,
+) -> SeedPlacement {
+    let (first, second) = {
+        let mut owners = candidate
+            .plan
+            .modules
+            .iter()
+            .filter(|module| module.object == seed.object);
+        (
+            owners.next().map(|module| module.id),
+            owners.next().is_some(),
+        )
+    };
+    let Some(module) = first else {
+        if seed_without_owner_is_terminal(candidate, seed) {
+            return SeedPlacement::Terminal;
+        }
+        return SeedPlacement::Partial(
+            "a C_GetFunctionList seed had no unique candidate module owner",
+        );
+    };
+    if second {
+        return SeedPlacement::Partial(
+            "a C_GetFunctionList seed had no unique candidate module owner",
+        );
+    }
+    match candidate
+        .plan
+        .add_provisional_get_function_list(plan::ProvisionalGetFunctionList {
+            module,
+            object: seed.object,
+            object_path: seed.object_path.clone(),
+            file_offset: seed.file_offset,
+        }) {
+        Ok(Some(slot)) => {
+            candidate.delta.new.push(slot);
+            SeedPlacement::Placed
+        }
+        Ok(None) => SeedPlacement::Placed,
+        Err(_) => SeedPlacement::Partial(
+            "a C_GetFunctionList seed could not be added to the candidate plan",
+        ),
+    }
+}
+
+pub(super) const MANIFEST_FALLBACK_WITHOUT_PIN_SUBJECT: &str = "manifest object fallback";
+
+/// One `discovery_evidence` gap with optional pin-omission provenance.
+/// `None` marks gaps outside the planned-object class (manifest fallback
+/// replacement pins), which never settle.
+#[derive(Debug)]
+pub(crate) struct PinEvidenceGap {
+    pub skip: Skipped,
+    pub provenance: Option<PinGapProvenance>,
+    /// The dropped-slot arm only: the live slot pin's full opened
+    /// identity at filing (the filing filter proves the pin present;
+    /// `None` for an unhashed pin, whose gap stays a skip). Every other
+    /// arm leaves this `None` and resolves baselines at recording.
+    pub slot_baseline: Option<PinnedTimingKey>,
+    /// True only for the dropped-slot context subtype (hg F2): the gap
+    /// needs the publisher module's baseline in addition to the slot's.
+    pub dropped_slot: bool,
+}
+
+pub(super) fn corroboration_label(outcome: Corroboration) -> &'static str {
+    match outcome {
+        Corroboration::Uncorroborated => "uncorroborated",
+        Corroboration::Agreed => "agreed",
+        Corroboration::Conflict => "conflict",
+        Corroboration::ScanEmpty => "scan_empty",
+        Corroboration::IdentityMismatch => "identity_mismatch",
+    }
+}
+
+pub(super) fn manifest_outcome_locator(
+    manifest: &Manifest,
+    pins: &PinnedObjects,
+) -> Option<ManifestOutcomeLocator> {
+    let mut modules = manifest
+        .objects
+        .iter()
+        .filter(|object| object.path == manifest.module_path);
+    let object = modules.next()?;
+    if modules.next().is_some() {
+        return None;
+    }
+    let id = pins.id_for_path(&object.path)?;
+    let summary = pins.summary(id)?;
+    Some(ManifestOutcomeLocator {
+        key: summary.key,
+        path: object.path.clone(),
+    })
+}
+
+pub(super) fn pending_corroboration(
+    view: Option<&ScanView<'_>>,
+    manifest: &Manifest,
+    manifest_pins: &PinnedObjects,
+    label: &'static str,
+) -> Result<PendingCorroboration> {
+    let owners: Vec<_> = view
+        .map(|view| {
+            view.modules
+                .iter()
+                .map(|module| OutcomeOwner::Scan(ScanOutcomeLocator::module(module)))
+                .collect()
+        })
+        .unwrap_or_else(|| {
+            manifest_outcome_locator(manifest, manifest_pins)
+                .map(OutcomeOwner::Manifest)
+                .into_iter()
+                .collect()
+        });
+    if owners.is_empty() {
+        bail!(
+            "an accepted manifest outcome had no exact opened object instance to bind after reconciliation"
+        );
+    }
+    Ok(PendingCorroboration { owners, label })
+}
+
+pub(super) fn bind_pending_corroboration(
+    pending: Vec<PendingCorroboration>,
+    modules: &[ReconciledModule],
+    pinned: &PinnedObjects,
+    counters: &mut DiscoveryCounters,
+) -> Result<BTreeSet<PinnedObjectId>> {
+    let mut corroborated = BTreeSet::new();
+    for outcome in pending {
+        let objects: Option<BTreeSet<_>> = outcome
+            .owners
+            .iter()
+            .map(|owner| resolve_outcome_owner(owner, modules, pinned))
+            .collect();
+        let Some(objects) = objects.filter(|objects| !objects.is_empty()) else {
+            bail!(
+                "an accepted manifest outcome lost its exact final object during identity reconciliation"
+            );
+        };
+        if matches!(outcome.label, "agreed" | "conflict") {
+            corroborated.extend(&objects);
+        }
+        counters.corroboration.push((objects, outcome.label));
+    }
+    Ok(corroborated)
+}
+
+/// How long one live discovery frame may work before it defers the rest of
+/// its records, deferred loader scans, loader arming and export attach to
+/// the next frame (H-1). A frame used to run all of it with no clock check —
+/// 4-5.6 s ticks were measured — while EVENTS, signals, pause stops and
+/// first-use attach waited. 100 ms is a tenth of the default profile frame
+/// and half the trace frame; one item already started is always finished,
+/// so a frame overruns by at most one item. Pause cycles and terminal
+/// drains are never bounded by it: they must finish their causal work.
+pub(crate) const LIVE_FRAME_WORK_BUDGET_NS: u64 = 100_000_000;
+
+pub(super) fn format_module_refusal(subject: &str, reason: &str) -> String {
+    // The stderr verdict agrees with the report: a partially covered
+    // module (growth kept, closure prefix, provider prefix) is named
+    // partial, never refused. Whole refusals keep their verb.
+    let verb = if crate::plan::is_partial_coverage(reason) {
+        "module partially covered"
+    } else {
+        "module refused"
+    };
+    format!(
+        "p11scope: {verb}: {} - {}",
+        render::escape_controls(subject),
+        render::escape_controls(reason)
+    )
+}
+
+/// The default-verbosity aggregate for whole capacity refusals: one line
+/// naming the provider files no slot watched, so a reader without `-v`
+/// still sees the real gaps. `None` when nothing was refused whole.
+pub(super) fn format_capacity_refusal_summary(refused: &[&str]) -> Option<String> {
+    if refused.is_empty() {
+        return None;
+    }
+    let names: Vec<String> = refused
+        .iter()
+        .take(3)
+        .map(|name| render::escape_controls(name).into_owned())
+        .collect();
+    let mut line = format!(
+        "p11scope: {} provider file(s) not watched (attach slots): {}",
+        refused.len(),
+        names.join(", ")
+    );
+    if refused.len() > 3 {
+        line.push_str(&format!(" and {} more", refused.len() - 3));
+    }
+    line.push_str(" - see Module gaps in the report");
+    Some(line)
+}
+
+/// The default-verbosity line for a host-sized attach-slot ceiling: one
+/// plain line naming the effective ceiling, the compiled ceiling and the
+/// budget inputs. `None` when the ceiling loaded unchanged.
+pub(super) fn format_slot_sizing_summary(sizing: &crate::capacity::SlotSizing) -> Option<String> {
+    if !sizing.downsized() {
+        return None;
+    }
+    const MIB: u64 = 1024 * 1024;
+    const GIB: u64 = 1024 * 1024 * 1024;
+    Some(format!(
+        "p11scope: attach slots sized to {} of {} (STATS budget {} MiB at {} possible CPUs, {} GiB RAM)",
+        sizing.effective_slots,
+        sizing.requested_slots,
+        sizing.budget_bytes / MIB,
+        sizing.possible_cpus,
+        sizing.mem_total_bytes / GIB,
+    ))
+}
+
+/// Locates one exact scan module and an injective table proof for every manifest
+/// surface this stale object would remove. Raw paths and mapping keys only locate
+/// this pending candidate; reconciliation binds it to canonical opened identities.
+pub(super) fn scanned_replacement(
+    manifest: &Manifest,
+    stale: &StaleManifestObject,
+    modules: &[ScannedModule],
+    pinned: &PinnedObjects,
+    manifest_pins: &PinnedObjects,
+) -> Option<CandidateFallbackProof> {
+    let object = manifest
+        .objects
+        .iter()
+        .find(|object| object.id == stale.object)?;
+    let (recorded_key, provenance_path) = manifest_object_key(manifest, stale.object)?;
+    let is_module = object.path == manifest.module_path;
+    let requirements = fallback_requirements(manifest, stale.object, is_module)?;
+    let module_owners: BTreeSet<_> = if is_module {
+        BTreeSet::new()
+    } else {
+        let view = scan_view(manifest, modules, pinned, manifest_pins)?;
+        if !view.agrees {
+            return None;
+        }
+        view.modules
+            .iter()
+            .map(|module| (module.view, module.key))
+            .collect()
+    };
+    let mut selected: Option<CandidateFallbackProof> = None;
+    for module in modules {
+        if !is_module && !module_owners.contains(&(module.view, module.key)) {
+            continue;
+        }
+        let module_id = pinned.id_for_scanned(module, module.key, &module.path);
+        let locator = CandidateFallbackProof {
+            module_view: module.view,
+            module_key: module.key,
+            module_path: module.path.clone(),
+            recorded_key,
+            object_path: object.path.clone(),
+            provenance_path: provenance_path.to_string(),
+            is_module,
+            replacement: PinnedObjectId(u32::MAX),
+            tables: Vec::new(),
+        };
+        if is_module
+            && !module_id.is_some_and(|id| {
+                relation_matches(&locator, module.key, &module.path)
+                    && pinned
+                        .summary(id)
+                        .is_some_and(|summary| summary.key == recorded_key)
+            })
+        {
+            continue;
+        }
+        let claims: Vec<_> = module
+            .tables
+            .iter()
+            .map(|table| raw_table_claims(module, table, pinned, &locator))
+            .collect();
+        let Some(assignment) = injective_table_assignment(&requirements, &module.tables, &claims)
+        else {
+            continue;
+        };
+        let replacement = if is_module {
+            module_id?
+        } else {
+            let target_ids: BTreeSet<_> = assignment
+                .iter()
+                .flat_map(|table| &module.tables[*table].entries)
+                .filter(|entry| relation_matches(&locator, entry.object, &entry.object_path))
+                .filter_map(|entry| pinned.id_for_scanned(module, entry.object, &entry.object_path))
+                .collect();
+            if target_ids.len() != 1 {
+                continue;
+            }
+            *target_ids.first()?
+        };
+        let candidate = CandidateFallbackProof {
+            replacement,
+            tables: assignment
+                .into_iter()
+                .zip(requirements.iter().cloned())
+                .map(|(table, requirement)| CandidateTableProof {
+                    address: module.tables[table].address,
+                    requirement,
+                })
+                .collect(),
+            ..locator
+        };
+        match &selected {
+            Some(existing) if existing.replacement != candidate.replacement => return None,
+            Some(_) => {}
+            None => selected = Some(candidate),
+        }
+    }
+    selected
+}
+
+pub(super) fn bind_fallback_proof(
+    candidate: &CandidateFallbackProof,
+    modules: &[ReconciledModule],
+) -> Option<(PinnedObjectId, BoundFallbackProof)> {
+    let mut matching = modules.iter().filter(|module| {
+        module.scanned.view == candidate.module_view
+            && module.scanned.key == candidate.module_key
+            && module.scanned.path == candidate.module_path
+    });
+    let module = matching.next()?;
+    if matching.next().is_some() {
+        return None;
+    }
+    let mut bound_tables = Vec::with_capacity(candidate.tables.len());
+    let mut required_targets = BTreeMap::new();
+    let mut replacement_ids = BTreeSet::new();
+    for table_proof in &candidate.tables {
+        let mut matching = module
+            .scanned
+            .tables
+            .iter()
+            .enumerate()
+            .filter(|(_, table)| table.address == table_proof.address);
+        let (table_index, table) = matching.next()?;
+        if matching.next().is_some() {
+            return None;
+        }
+        let claims = bound_table_claims(module, table_index, candidate);
+        if !requirement_covered(&table_proof.requirement, table, &claims) {
+            return None;
+        }
+        for (name, count) in &table_proof.requirement.resolved_names {
+            let mut remaining = *count;
+            for (entry, object) in table.entries.iter().zip(&module.entry_objects[table_index]) {
+                if entry.name != name
+                    || !candidate.is_module
+                        && !relation_matches(candidate, entry.object, &entry.object_path)
+                {
+                    continue;
+                }
+                replacement_ids.insert(*object);
+                *required_targets
+                    .entry(RequiredTarget {
+                        object: *object,
+                        file_offset: entry.file_offset,
+                        name: name.clone(),
+                    })
+                    .or_insert(0) += 1;
+                remaining -= 1;
+                if remaining == 0 {
+                    break;
+                }
+            }
+            if remaining != 0 {
+                return None;
+            }
+        }
+        bound_tables.push(BoundTableProof {
+            address: table.address,
+            version: table.version,
+            entries: table.entries.len(),
+        });
+    }
+    let replacement = if candidate.is_module {
+        module.object
+    } else {
+        if replacement_ids.len() != 1 {
+            return None;
+        }
+        *replacement_ids.first()?
+    };
+    Some((
+        replacement,
+        BoundFallbackProof {
+            module: module.object,
+            tables: bound_tables,
+            required_targets,
+        },
+    ))
+}
+
+pub(super) fn filter_manifest_fallbacks(
+    manifest: &mut Manifest,
+    stale: &BTreeSet<u32>,
+) -> Result<()> {
+    // A getter locates code in one exact file: a stale object's getter
+    // has no replacement location, so it leaves with its object (the
+    // stale object's own gap names the loss).
+    manifest.getters.retain(|getter| {
+        !matches!(
+            getter.resolution,
+            Resolution::Resolved { object, .. } if stale.contains(&object)
+        )
+    });
+    for surface in &mut manifest.surfaces {
+        for function in &mut surface.functions {
+            if matches!(
+                function.resolution,
+                Resolution::Resolved { object, .. } if stale.contains(&object)
+            ) {
+                function.resolution = Resolution::UnusableFile {
+                    reason: FALLBACK_UNUSABLE_REASON.into(),
+                    path_hex: String::new(),
+                };
+            }
+        }
+    }
+
+    let provenance: Vec<Option<usize>> = manifest
+        .objects
+        .iter()
+        .map(|object| plan::provenance_of(manifest, object))
+        .collect();
+    let mut ids = BTreeMap::new();
+    let mut objects = Vec::new();
+    let mut kept_provenance = BTreeSet::new();
+    for (index, object) in manifest.objects.iter().enumerate() {
+        if stale.contains(&object.id) {
+            continue;
+        }
+        let new_id = u32::try_from(objects.len()).expect("manifest object cap fits u32");
+        ids.insert(object.id, new_id);
+        let mut object = object.clone();
+        object.id = new_id;
+        objects.push(object);
+        if let Some(provenance) = provenance[index] {
+            kept_provenance.insert(provenance);
+        }
+    }
+    manifest.objects = objects;
+    manifest.provenance_objects = std::mem::take(&mut manifest.provenance_objects)
+        .into_iter()
+        .enumerate()
+        .filter_map(|(index, object)| kept_provenance.contains(&index).then_some(object))
+        .collect();
+    for surface in &mut manifest.surfaces {
+        for function in &mut surface.functions {
+            if let Resolution::Resolved { object, .. } = &mut function.resolution {
+                *object = ids[object];
+            }
+        }
+    }
+    for getter in &mut manifest.getters {
+        if let Resolution::Resolved { object, .. } = &mut getter.resolution {
+            *object = ids[object];
+        }
+    }
+    manifest.alias_groups.retain_mut(|group| {
+        let Some(object) = ids.get(&group.object).copied() else {
+            return false;
+        };
+        group.object = object;
+        true
+    });
+    let problems = validate_structure(manifest);
+    if !problems.is_empty() {
+        bail!(
+            "manifest became structurally invalid after stale-object fallback: {}",
+            problems.join("; ")
+        );
+    }
+    Ok(())
+}
+
+/// Merge the rebuilt aggregate into the cumulative retry totals, then
+/// clear every noise source so live accumulation starts fresh. Shared by
+/// the initial-discovery flush and the stale-view flush: both rebuild
+/// first (folding base and scan-input noise into the aggregate), then
+/// flush here — one site pins both.
+pub(super) fn flush_rebuilt_noise_to_totals(discovered: &mut Engine) {
+    discovered.noise_totals.merge(&discovered.counters.noise);
+    discovered.counters.noise.clear();
+    discovered.base_counters.noise.clear();
+    for input in discovered.scan_inputs.values_mut() {
+        input.counters.noise.clear();
+    }
+}
+
+pub(super) fn start_retained_with<S>(
+    discovered: &mut Engine,
+    named: bool,
+    mut stale_views: impl FnMut(&[ProcessView]) -> Vec<ProcessViewId>,
+    mut start: impl FnMut(&plan::AttachPlan, &PinnedObjects) -> Result<S>,
+) -> Result<S> {
+    if named && discovered.views.len() != 1 {
+        // A named scope always carries its PID; anything else here is a
+        // test fixture, which keeps the internal wording. A pid with no
+        // live process fails typed, so the caller passes the one line
+        // through instead of wrapping it in attach context.
+        if let Scope::Pid(pid) = &discovered.scope
+            && crate::process::generation_gone(*pid)
+        {
+            return Err(crate::process::MissingNamedProcess { pid: *pid }.into());
+        }
+        let message = match &discovered.scope {
+            Scope::Pid(pid) => missing_named_process_message(*pid),
+            _ => "the named process generation was not retained through discovery".to_string(),
+        };
+        bail!("{message}");
+    }
+    // Before any session exists a stale view costs one plan rebuild, and each
+    // pass removes at least one accepted view, so this is bounded by them.
+    loop {
+        let stale = stale_views(&discovered.views);
+        if stale.is_empty() {
+            break;
+        }
+        if named {
+            bail!("the named process generation changed before attach");
+        }
+        remove_stale_views(discovered, &stale)?;
+    }
+
+    let session = start(&discovered.plan, &discovered.pinned)?;
+    let stale = stale_views(&discovered.views);
+    if stale.is_empty() {
+        return Ok(session);
+    }
+    if named {
+        // No event/map consumer can see this session. Dropping it first tears
+        // down every just-created link before the named capture fails.
+        drop(session);
+        bail!("the named process generation changed while attaching");
+    }
+    // H-2: a multi-process capture starts once. Restarting the whole session
+    // for an ambient exit during the seconds-long load and attach detached
+    // every link and attached them all again, once per exit and with no bound.
+    // A view that went stale meanwhile is retired live instead, like any
+    // member that ends mid-capture: the startup record pass settles it — a
+    // provable exit as an expected removal, anything else as a counted
+    // generation loss — and its conservative replay retires every endpoint
+    // only that view owned. Until then its links stay exactly the ones the
+    // accepted plan names.
+    let stale: BTreeSet<_> = stale.into_iter().collect();
+    discovered.queue_stale_views(&stale, &mut PendingViewRetirements::new());
+    Ok(session)
+}
+
+/// 6.14 Option A capture-local state: the mapped/unknown counts plus
+/// the bounded per-PID exec-timing behind the late-watch rule.
+/// Active only while extensive mode is armed; the published key is
+/// `None` otherwise.
+#[derive(Debug, Default)]
+pub(crate) struct ExitMappingState {
+    pub(super) enabled: bool,
+    pub(super) mapped: u64,
+    pub(super) unknown: u64,
+    pub(super) execs: BTreeMap<u32, u64>,
+    #[cfg(test)]
+    pub(super) reasons: Vec<ExitMappingReason>,
+}
+
+impl ExitMappingState {
+    pub(super) fn set_enabled(&mut self, on: bool) {
+        self.enabled = on;
+    }
+
+    pub(super) fn enabled(&self) -> bool {
+        self.enabled
+    }
+
+    /// Record one EXEC observed during the capture. Every EXEC
+    /// counts as observed (observation, not authority: no ticket
+    /// gate); a re-exec overwrites, and a full table evicts the
+    /// smallest PID first, mirroring the Option B stash bound.
+    pub(super) fn note_exec(&mut self, pid: u32, hook_ts_ns: u64) {
+        if !self.enabled {
+            return;
+        }
+        if self.execs.len() >= elf_needed::HINT_MAX_EXE_STASH_ENTRIES
+            && !self.execs.contains_key(&pid)
+        {
+            self.execs.pop_first();
+        }
+        self.execs.insert(pid, hook_ts_ns);
+    }
+
+    /// An admitted PID's exits match its admission, never a gap, so
+    /// its exec timing is dead. Dropping it also bounds the table
+    /// against long-lived processes that never gap.
+    pub(super) fn drop_exec_for_pid(&mut self, pid: u32) {
+        self.execs.remove(&pid);
+    }
+
+    /// Classify one novel unmatched kind-7 exit (the caller checked
+    /// the kind) into exactly one split entry, in contract priority
+    /// order: refused hooks, shared mm, local fault, late watch,
+    /// then named slots. Unarmed captures record nothing. There is
+    /// no negative outcome: every non-`Mapped` reason feeds the
+    /// single `unknown` count.
+    pub(super) fn classify(&mut self, record: &DiscoveryRecord, hooks_refused: bool) {
+        debug_assert_eq!(record.kind, DISCOVERY_KIND_LEADER_EXIT_MAPPINGS);
+        if !self.enabled {
+            return;
+        }
+        let pid = (record.pid_tgid >> 32) as u32;
+        let status = record.status_flags;
+        let timely_exec = self
+            .execs
+            .get(&pid)
+            .is_some_and(|exec_ts| *exec_ts < record.hook_ts_ns);
+        let reason = if hooks_refused || status & DISCOVERY_STATUS_EXIT_MAP_HOOKS_REFUSED != 0 {
+            ExitMappingReason::UnknownHooksRefused
+        } else if status & DISCOVERY_STATUS_EXIT_MAP_SHARED_MM != 0 {
+            ExitMappingReason::UnknownSharedMm
+        } else if status & DISCOVERY_STATUS_EXIT_MAP_LOCAL_FAULT != 0 {
+            ExitMappingReason::UnknownLocalFault
+        } else if !timely_exec {
+            ExitMappingReason::UnknownLateWatch
+        // OVERFLOW is deliberately not an arm: named slots still
+        // count as `mapped` when the leader record overflowed (the
+        // set may be partial, but what is named was observed).
+        } else if record.pointers[..RECORD_SLOTS]
+            .iter()
+            .any(|cell| (1..=u64::from(FILE_SLOTS)).contains(cell))
+        {
+            ExitMappingReason::Mapped
+        } else {
+            ExitMappingReason::UnknownEmpty
+        };
+        match reason {
+            ExitMappingReason::Mapped => {
+                self.mapped = self.mapped.saturating_add(1);
+            }
+            _ => {
+                self.unknown = self.unknown.saturating_add(1);
+            }
+        }
+        #[cfg(test)]
+        self.reasons.push(reason);
+    }
+}
+
+/// Per-arm aggregate counts for the startup `loader_arming` marker.
+pub(super) struct InitialArmCounts {
+    pub(super) views: u64,
+    pub(super) gated: u64,
+    pub(super) attempted: u64,
+    pub(super) attached: u64,
+}

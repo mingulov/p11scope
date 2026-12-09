@@ -1686,3 +1686,954 @@ impl Engine {
         }
     }
 }
+
+/// Named gap for processes held back from admission: fixed text, so the
+/// published output keeps one entry however many processes are held.
+pub(super) const HELD_BACK_SUBJECT: &str = "live process admission";
+
+pub(super) const HELD_BACK_REASON: &str =
+    "a process whose data broke the inventory pass is held back from admission and retried later";
+
+/// Retry delay for a held-back process, in inventory passes; doubles per
+/// repeated isolation up to `HELD_BACK_RETRY_BASE_PASSES << 6`.
+pub(super) const HELD_BACK_RETRY_BASE_PASSES: u64 = 8;
+
+/// One held-back process: how often it was isolated and the inventory
+/// pass from which admission retries it.
+pub(super) struct HeldBack {
+    pub(super) strikes: u32,
+    pub(super) retry_pass: u64,
+    /// The held generation's `/proc` start time: a reused pid with a
+    /// different start time does not inherit the hold.
+    pub(super) start_time: Option<u64>,
+}
+
+/// What newcomer isolation decided for one failing pass.
+pub(super) struct NewcomerIsolation {
+    pub(super) candidate: LiveCandidate,
+    pub(super) held: BTreeSet<u32>,
+    pub(super) deferred: BTreeSet<u32>,
+}
+
+/// One snapshotted attached endpoint a global detach may retire: the
+/// committed original index, endpoint key, module ids and the endpoint's
+/// stable identity (for distinct slot counting across re-pins).
+pub(super) struct RetireEntry {
+    pub(super) index: u32,
+    pub(super) key: plan::AttachKey,
+    pub(super) modules: BTreeSet<plan::ModuleId>,
+    pub(super) endpoint: crate::discovery::coverage_retire::RetiredEndpoint,
+}
+
+/// The live attached cover a global detach is about to retire: one entry
+/// per session-proven attached committed slot (original index, endpoint
+/// key and module ids), the proposed replacement attempts kept separately
+/// by original index, plus the detach-decision instant. Keys and module
+/// ids always read from the committed plan: a same-index rebuild can reuse
+/// the endpoint with a different stable module id, and the window must
+/// attribute to the retired owner, not the proposal. Each open point
+/// aggregates the entries its outcome covers (pending: all; early: minus
+/// the planned new keys and the replace attempts; follow-up: only the
+/// original endpoints whose replace attempt stranded), so no endpoint
+/// files twice within one apply.
+pub(super) struct CoverageRetireSnapshot {
+    pub(super) attached: Vec<RetireEntry>,
+    pub(super) replace_attempts: BTreeSet<u32>,
+    pub(super) start_ns: u64,
+    /// Modules whose every retiring mapper provably exited (the
+    /// conservative replay's exit proof); empty without one.
+    pub(super) exit_proven: BTreeSet<plan::ModuleId>,
+    /// Modules a scan the candidate keeps still maps: a mapper remains.
+    pub(super) remaining: BTreeSet<plan::ModuleId>,
+}
+
+impl CoverageRetireSnapshot {
+    /// The original endpoints the caller's outcome covers.
+    pub(super) fn cover(
+        &self,
+        mut keep: impl FnMut(u32, &plan::AttachKey) -> bool,
+    ) -> impl Iterator<Item = &RetireEntry> {
+        self.attached
+            .iter()
+            .filter(move |entry| keep(entry.index, &entry.key))
+    }
+
+    /// A retire loses nothing only when every module of the endpoint
+    /// had all its retiring mappers proven exited and the candidate
+    /// keeps no mapper of it: no process can call into it until a
+    /// mapper is seen again.
+    pub(super) fn zero_mapper_proven(&self, entry: &RetireEntry) -> bool {
+        !entry.modules.is_empty()
+            && entry
+                .modules
+                .iter()
+                .all(|module| self.exit_proven.contains(module) && !self.remaining.contains(module))
+    }
+}
+
+/// One ended loader origin (R-1): the pid, admission time and pin of a
+/// view removed as ExpectedRemoval. The pin holds the original task.
+pub(super) struct EndedLoaderOrigin {
+    pub(super) pid: u32,
+    pub(super) admitted_ns: u64,
+    pub(super) pin: Arc<PidPin>,
+}
+
+/// Bound for the ended-loader-origin ledger: one suffices for Pid
+/// scope; cgroup/system churn evicts oldest first (fail-closed: a
+/// late record without its origin stays a real loss).
+pub(super) const MAX_ENDED_LOADER_ORIGINS: usize = 32;
+
+/// Exactly the `Session` surface the discovery/pause path already uses. It
+/// exists so the Engine/coordinator lifecycle can be driven without loading a
+/// BPF object; `Session` is the only production implementation and every method
+/// is a plain delegation to the existing inherent one.
+pub(crate) trait EngineSession {
+    #[cfg(feature = "h6-reexec-diagnostic")]
+    fn reexec_diagnostic(&self) -> Option<crate::attach::reexec_diagnostic::Diagnostic> {
+        None
+    }
+    fn has_slot_link(&self, _: u32) -> bool {
+        false
+    }
+    /// Retired slots whose probes are provably gone: the Multi backend,
+    /// no owned link covers them, no retained static target or group
+    /// deferral names them, and no native retirement is pending or
+    /// uncertain. Fail-closed default: unknown sessions detach nothing.
+    fn revival_detached(&self, _: &BTreeSet<usize>) -> BTreeSet<u32> {
+        BTreeSet::new()
+    }
+    /// Whether a detached slot's counts are final and nothing is in
+    /// flight: its STATS entered equals returned on every CPU and no
+    /// START or OBJECT_START row names it. Fail-closed default.
+    fn revival_finalized(&self, _: u32) -> bool {
+        false
+    }
+    /// The session's retained attach-complete instant for one slot, if it
+    /// ever attached (packet 6.13, R2-D1-5). Scripted sessions override.
+    fn slot_attached_at(&self, _: u32) -> Option<u64> {
+        None
+    }
+    /// The session's first attach (begin instant, completion stamp) for
+    /// one attach point over every slot that ever held it.
+    fn key_first_attach(&self, _: plan::AttachKey) -> Option<(Option<u64>, u64)> {
+        None
+    }
+    fn physical_gap_summary(&self) -> crate::attach::PhysicalGapSummary {
+        crate::attach::PhysicalGapSummary::default()
+    }
+    fn prepare_ended_pid_retirement(
+        &self,
+        _: &ProcessView,
+        _: &[plan::Slot],
+    ) -> Option<crate::attach::EndedPidRetirement> {
+        None
+    }
+    fn mutation_stopped(&self) -> bool {
+        false
+    }
+    /// 6.14 Option A: whether the session's instance-continuity hooks
+    /// are refused (or were never wanted), so an empty exit summary is
+    /// `unknown`, never a watched-provider negative. Fail-closed
+    /// default: sessions that cannot prove live hooks classify every
+    /// kind-7 summary as hooks-refused unknown.
+    fn instance_hooks_refused(&self) -> bool {
+        true
+    }
+    /// Whether the session's static probes fire for every process in
+    /// scope, rather than being bound to one pid's task. Fail-closed
+    /// default: unknown sessions are treated as pid-bound.
+    fn static_probes_process_wide(&self) -> bool {
+        false
+    }
+    fn bind_exec(
+        &self,
+        _: &ProcessView,
+        _: u64,
+        _: &DiscoveryRecord,
+    ) -> Option<crate::attach::ExecBinding> {
+        None
+    }
+    fn prepare_preservation(
+        &mut self,
+        _: &crate::attach::ExecBinding,
+        _: &ProcessView,
+        _: u64,
+        _: &[plan::Slot],
+        _: &[plan::Slot],
+        _: &PinnedObjects,
+    ) -> Option<crate::attach::PreservationReceipt> {
+        None
+    }
+    fn validate_preservation(
+        &mut self,
+        _: &crate::attach::PreservationReceipt,
+        _: &crate::attach::ExecBinding,
+        _: &ProcessView,
+        _: u64,
+        _: &PinnedObjects,
+    ) -> bool {
+        false
+    }
+    fn prepare_completed_rearm(
+        &mut self,
+        _: &crate::attach::ExecBinding,
+        _: &ProcessView,
+        _: u64,
+        _: &[plan::Slot],
+        _: &[plan::Slot],
+        _: &PinnedObjects,
+    ) -> Option<crate::attach::CompletedRearmReceipt> {
+        None
+    }
+    fn validate_completed_rearm(
+        &mut self,
+        _: &crate::attach::CompletedRearmReceipt,
+        _: &crate::attach::ExecBinding,
+        _: &ProcessView,
+        _: u64,
+        _: &PinnedObjects,
+    ) -> bool {
+        false
+    }
+    fn capture_policy(&self) -> CapturePolicy;
+    fn discovery_dequeue(&mut self) -> Result<Option<crate::events::DiscoveryItem>>;
+    /// Moves up to `quantum` DISCOVERY items off the kernel ring into the
+    /// session's FIFO without applying any (RB-2), without letting staged
+    /// plus `engine_held` exceed the shared 4,096-item allowance.
+    /// `discovery_dequeue` serves that FIFO first, so ring order is kept.
+    fn stage_discovery(
+        &mut self,
+        quantum: usize,
+        engine_held: usize,
+    ) -> Result<crate::attach::DiscoveryStageOutcome>;
+    /// DISCOVERY items currently held in the session FIFO: staged items
+    /// hold shared-allowance credits until a dequeue transfers them.
+    fn staged_discovery_len(&self) -> usize;
+    /// One DISCOVERY quantum bounded by the Q `stop` position: the
+    /// collected records, the malformed count, and the
+    /// `(post_q_record, backlog)` contract of the bounded drains.
+    fn collect_discovery_to_position(
+        &mut self,
+        stop: usize,
+        quantum: usize,
+    ) -> Result<(Vec<DiscoveryRecord>, u64, bool, bool)>;
+
+    /// Only the actual Session implementation can expose its original
+    /// Q-bounded drain here. Other native leaves refuse by default.
+    fn collect_collected_finish_discovery(
+        &mut self,
+        _q: &crate::attach::CollectedFinishQ,
+        _quantum: usize,
+    ) -> Result<(Vec<DiscoveryRecord>, u64, bool, bool)> {
+        bail!("this native leaf has no original Q-bounded discovery drain")
+    }
+    fn prepare_collected_static_retirement(
+        &mut self,
+        _q: Option<&CollectedFinishQ>,
+        _input: &mut Option<RetainedRetirementInput>,
+        _reserve: &SemanticResourceReserver,
+        _work: usize,
+    ) -> Result<RetirementProgress> {
+        bail!("this native leaf has no collected carrier")
+    }
+    fn begin_collected_static_retirement(
+        &mut self,
+        _q: Option<&CollectedFinishQ>,
+        _ticket: &CollectedRetirementTicket,
+        _work: usize,
+    ) -> Result<RetirementProgress> {
+        bail!("this native leaf has no collected carrier")
+    }
+    fn poll_collected_static_retirement(
+        &mut self,
+        _q: Option<&CollectedFinishQ>,
+        _ticket: &CollectedRetirementTicket,
+        _work: usize,
+    ) -> Result<RetirementProgress> {
+        bail!("this native leaf has no collected carrier")
+    }
+    fn cancel_collected_static_retirement(
+        &mut self,
+        _input: Option<&RetainedRetirementInput>,
+        _ticket: Option<&CollectedRetirementTicket>,
+        _work: usize,
+    ) -> Result<RetirementProgress> {
+        bail!("this native leaf has no collected carrier")
+    }
+    fn defer_collected_partial_groups(
+        &mut self,
+        _q: Option<&CollectedFinishQ>,
+        _input: &mut Option<RetainedRetirementInput>,
+        _reserve: &SemanticResourceReserver,
+        _work: usize,
+    ) -> Result<DeferralProgress> {
+        bail!("this native leaf has no collected carrier")
+    }
+    // T3's carrier predicate; consumed by T4b (G24).
+    #[allow(dead_code)]
+    fn collected_retirement_is_physical(&self) -> bool {
+        true
+    }
+    fn counter_snapshot(&self) -> Result<CounterSnapshot>;
+    /// The session's EVENTS domain, for first-use loss sampling across the
+    /// startup split (startup T3): the sampler takes the trait now that the
+    /// arming stages run against `&mut dyn EngineSession` past the ready
+    /// line. The scripted session answers a test stand-in.
+    #[cfg(test)]
+    fn events_domain(&self) -> crate::events::EventsDomain;
+    fn process_creation_tracking_unavailable(&self) -> Option<&str>;
+    fn read_selection_table(
+        &mut self,
+        view: &ProcessView,
+        address: u64,
+        layout: LinuxLayout,
+        budget: &mut CaptureWorkBudget,
+    ) -> std::result::Result<(MapEntry, ScannedTable), ()>;
+    fn detach_failures(&self) -> &[String];
+    fn lifecycle_tracking_unavailable(&self) -> Option<&str>;
+    fn preflight_targets(&self, targets: &[plan::Slot], objects: &PinnedObjects) -> Result<()>;
+    fn attach_targets(
+        &mut self,
+        targets: &[plan::Slot],
+        objects: &PinnedObjects,
+        ended: &BTreeSet<plan::AttachKey>,
+    ) -> Result<TargetAttachResult>;
+    /// Slots the latest `attach_targets` call left unfinished by fd
+    /// exhaustion (fix6 A3), overwritten per call: the engine withholds
+    /// exactly these for a next-tick retry instead of deactivating them.
+    /// Fail-closed default: sessions that cannot report exhaustion keep
+    /// today's deactivate-every-failure behavior.
+    fn attach_exhausted_slots(&self) -> BTreeSet<u32> {
+        BTreeSet::new()
+    }
+    /// Counter growth staging for this candidate plan. Sessions without
+    /// banks refuse; scripted sessions record and replay.
+    fn stage_counter_growth(
+        &mut self,
+        plan: &mut plan::AttachPlan,
+        objects: &PinnedObjects,
+        reserve: &SemanticResourceReserver,
+    ) -> BankPublication {
+        let _ = (plan, objects, reserve);
+        BankPublication::Refused(BankRefusal::Shape(BankShapeCause::StagedWithoutBanks))
+    }
+    /// Check name for the last counter staging call when it refused a bare
+    /// `Topology`, `None` otherwise. Real sessions report the recorded
+    /// check; scripted sessions report their scripted name.
+    fn last_counter_stage_check(&self) -> Option<&'static str> {
+        None
+    }
+    fn replace_targets(
+        &mut self,
+        plan: &mut plan::AttachPlan,
+        replace: &[plan::Slot],
+        objects: &PinnedObjects,
+    ) -> Result<ReplacementOutcome>;
+    fn detach_slots(&mut self, slots: &[plan::Slot]) -> Result<DetachOutcome>;
+    fn begin_global_static_retirement(
+        &mut self,
+        _: &[plan::Slot],
+    ) -> Result<Option<RetirementTicket>> {
+        Ok(None)
+    }
+    /// Whether a global native retirement is already pending or
+    /// uncertain. Fail-closed default: sessions without a retirement
+    /// worker keep the ordinary async global path.
+    fn global_retirement_blocking(&self) -> bool {
+        true
+    }
+    fn poll_global_retirement(&mut self, _: &RetirementTicket) -> RetirementPoll {
+        RetirementPoll::Refused
+    }
+    fn detach_failed_slots(&mut self, slots: &[plan::Slot]) -> Result<DetachOutcome> {
+        self.detach_slots(slots)
+    }
+    fn detach_ended_pid_slots(
+        &mut self,
+        slots: &[plan::Slot],
+        _: &ProcessView,
+        _: &crate::attach::EndedPidRetirement,
+    ) -> Result<DetachOutcome> {
+        self.detach_slots(slots)
+    }
+    fn has_dynamic_loader(
+        &self,
+        context: LoaderContextId,
+        object: PinnedObjectId,
+        file_offset: u64,
+        cookie: u64,
+    ) -> bool;
+    fn has_dynamic_export(
+        &self,
+        context: LoaderContextId,
+        target: (PinnedObjectId, u64),
+        cookie: u64,
+        abi: HookAbi,
+    ) -> bool;
+    fn attach_dynamic_export(
+        &mut self,
+        context: LoaderContextId,
+        pid: u32,
+        target: (PinnedObjectId, u64),
+        cookie: u64,
+        abi: HookAbi,
+        objects: &PinnedObjects,
+    ) -> Result<(bool, Option<u64>)>;
+    fn attach_dynamic_loader(
+        &mut self,
+        context: LoaderContextId,
+        pid: u32,
+        object: PinnedObjectId,
+        file_offset: u64,
+        cookie: u64,
+        objects: &PinnedObjects,
+    ) -> std::result::Result<bool, DynamicLoaderAttachFailure>;
+    fn detach_dynamic_context(
+        &mut self,
+        context: LoaderContextId,
+    ) -> (Vec<DynamicExportIdentity>, bool);
+    fn arm_pause(&mut self) -> Result<()>;
+    fn pause_state(&self) -> Result<Option<u64>>;
+    fn remove_pause(&mut self) -> Result<Option<u64>>;
+}
+
+pub(super) fn require_original_q(q: Option<&CollectedFinishQ>) -> Result<&CollectedFinishQ> {
+    q.context("collected retirement needs the original Q")
+}
+
+impl EngineSession for Session {
+    #[cfg(feature = "h6-reexec-diagnostic")]
+    fn reexec_diagnostic(&self) -> Option<crate::attach::reexec_diagnostic::Diagnostic> {
+        Session::reexec_diagnostic(self)
+    }
+    fn has_slot_link(&self, slot: u32) -> bool {
+        Session::has_slot_link(self, slot)
+    }
+    fn revival_detached(&self, retired: &BTreeSet<usize>) -> BTreeSet<u32> {
+        Session::revival_detached(self, retired)
+    }
+    fn revival_finalized(&self, slot: u32) -> bool {
+        Session::revival_finalized(self, slot)
+    }
+    fn slot_attached_at(&self, slot: u32) -> Option<u64> {
+        Session::slot_attached_at(self, slot)
+    }
+    fn key_first_attach(&self, key: plan::AttachKey) -> Option<(Option<u64>, u64)> {
+        Session::key_first_attach(self, key)
+    }
+    fn physical_gap_summary(&self) -> crate::attach::PhysicalGapSummary {
+        Session::physical_gap_summary(self)
+    }
+    fn prepare_ended_pid_retirement(
+        &self,
+        view: &ProcessView,
+        slots: &[plan::Slot],
+    ) -> Option<crate::attach::EndedPidRetirement> {
+        Session::prepare_ended_pid_retirement(self, view, slots)
+    }
+    fn mutation_stopped(&self) -> bool {
+        Session::mutation_stopped(self)
+    }
+    fn instance_hooks_refused(&self) -> bool {
+        Session::instance_tracking(self).refused().is_some()
+    }
+    fn static_probes_process_wide(&self) -> bool {
+        Session::scope_filter(self).is_none()
+    }
+    fn bind_exec(
+        &self,
+        view: &ProcessView,
+        serial: u64,
+        record: &DiscoveryRecord,
+    ) -> Option<crate::attach::ExecBinding> {
+        Session::bind_exec(self, view, serial, record)
+    }
+    fn prepare_preservation(
+        &mut self,
+        binding: &crate::attach::ExecBinding,
+        view: &ProcessView,
+        serial: u64,
+        slots: &[plan::Slot],
+        ordinary: &[plan::Slot],
+        objects: &PinnedObjects,
+    ) -> Option<crate::attach::PreservationReceipt> {
+        Session::prepare_preservation(self, binding, view, serial, slots, ordinary, objects)
+    }
+    fn validate_preservation(
+        &mut self,
+        receipt: &crate::attach::PreservationReceipt,
+        binding: &crate::attach::ExecBinding,
+        view: &ProcessView,
+        serial: u64,
+        objects: &PinnedObjects,
+    ) -> bool {
+        Session::validate_preservation(self, receipt, binding, view, serial, objects)
+    }
+    fn prepare_completed_rearm(
+        &mut self,
+        binding: &crate::attach::ExecBinding,
+        view: &ProcessView,
+        serial: u64,
+        slots: &[plan::Slot],
+        ordinary: &[plan::Slot],
+        objects: &PinnedObjects,
+    ) -> Option<crate::attach::CompletedRearmReceipt> {
+        Session::prepare_completed_rearm(self, binding, view, serial, slots, ordinary, objects)
+    }
+    fn validate_completed_rearm(
+        &mut self,
+        receipt: &crate::attach::CompletedRearmReceipt,
+        binding: &crate::attach::ExecBinding,
+        view: &ProcessView,
+        serial: u64,
+        objects: &PinnedObjects,
+    ) -> bool {
+        Session::validate_completed_rearm(self, receipt, binding, view, serial, objects)
+    }
+    fn capture_policy(&self) -> CapturePolicy {
+        Session::capture_policy(self)
+    }
+
+    fn discovery_dequeue(&mut self) -> Result<Option<crate::events::DiscoveryItem>> {
+        Session::discovery_dequeue(self)
+    }
+
+    fn stage_discovery(
+        &mut self,
+        quantum: usize,
+        engine_held: usize,
+    ) -> Result<crate::attach::DiscoveryStageOutcome> {
+        Session::stage_discovery(self, quantum, engine_held)
+    }
+
+    fn staged_discovery_len(&self) -> usize {
+        Session::staged_discovery_len(self)
+    }
+
+    fn collect_discovery_to_position(
+        &mut self,
+        stop: usize,
+        quantum: usize,
+    ) -> Result<(Vec<DiscoveryRecord>, u64, bool, bool)> {
+        Session::collect_discovery_to_position(self, stop, quantum)
+    }
+
+    fn collect_collected_finish_discovery(
+        &mut self,
+        q: &crate::attach::CollectedFinishQ,
+        quantum: usize,
+    ) -> Result<(Vec<DiscoveryRecord>, u64, bool, bool)> {
+        self.collected_finish_discovery_domain(q)?;
+        self.collect_discovery_to_position(q.discovery_stop(), quantum)
+    }
+
+    fn prepare_collected_static_retirement(
+        &mut self,
+        q: Option<&CollectedFinishQ>,
+        input: &mut Option<RetainedRetirementInput>,
+        reserve: &SemanticResourceReserver,
+        work: usize,
+    ) -> Result<RetirementProgress> {
+        let q = require_original_q(q)?;
+        Session::prepare_collected_static_retirement(self, q, input, reserve, work)
+    }
+
+    fn begin_collected_static_retirement(
+        &mut self,
+        q: Option<&CollectedFinishQ>,
+        ticket: &CollectedRetirementTicket,
+        work: usize,
+    ) -> Result<RetirementProgress> {
+        let q = require_original_q(q)?;
+        Session::begin_collected_static_retirement(self, q, ticket, work)
+    }
+
+    fn poll_collected_static_retirement(
+        &mut self,
+        q: Option<&CollectedFinishQ>,
+        ticket: &CollectedRetirementTicket,
+        work: usize,
+    ) -> Result<RetirementProgress> {
+        let q = require_original_q(q)?;
+        Session::poll_collected_static_retirement(self, q, ticket, work)
+    }
+
+    fn cancel_collected_static_retirement(
+        &mut self,
+        input: Option<&RetainedRetirementInput>,
+        ticket: Option<&CollectedRetirementTicket>,
+        work: usize,
+    ) -> Result<RetirementProgress> {
+        Session::cancel_collected_static_retirement(self, input, ticket, work)
+    }
+
+    fn defer_collected_partial_groups(
+        &mut self,
+        q: Option<&CollectedFinishQ>,
+        input: &mut Option<RetainedRetirementInput>,
+        reserve: &SemanticResourceReserver,
+        work: usize,
+    ) -> Result<DeferralProgress> {
+        let q = require_original_q(q)?;
+        Session::defer_collected_partial_groups(self, q, input, reserve, work)
+    }
+
+    fn collected_retirement_is_physical(&self) -> bool {
+        Session::collected_retirement_is_physical(self)
+    }
+
+    fn counter_snapshot(&self) -> Result<CounterSnapshot> {
+        Session::counter_snapshot(self)
+    }
+
+    #[cfg(test)]
+    fn events_domain(&self) -> crate::events::EventsDomain {
+        Session::events_domain(self)
+    }
+
+    fn process_creation_tracking_unavailable(&self) -> Option<&str> {
+        Session::process_creation_tracking_unavailable(self)
+    }
+
+    fn read_selection_table(
+        &mut self,
+        view: &ProcessView,
+        address: u64,
+        layout: LinuxLayout,
+        budget: &mut CaptureWorkBudget,
+    ) -> std::result::Result<(MapEntry, ScannedTable), ()> {
+        Engine::read_selection_table(view, address, layout, budget)
+    }
+
+    fn detach_failures(&self) -> &[String] {
+        Session::detach_failures(self)
+    }
+
+    fn lifecycle_tracking_unavailable(&self) -> Option<&str> {
+        Session::lifecycle_tracking_unavailable(self)
+    }
+
+    fn preflight_targets(&self, targets: &[plan::Slot], objects: &PinnedObjects) -> Result<()> {
+        Session::preflight_targets(self, targets, objects)
+    }
+
+    fn attach_targets(
+        &mut self,
+        targets: &[plan::Slot],
+        objects: &PinnedObjects,
+        ended: &BTreeSet<plan::AttachKey>,
+    ) -> Result<TargetAttachResult> {
+        Session::attach_targets(self, targets, objects, ended)
+    }
+
+    fn attach_exhausted_slots(&self) -> BTreeSet<u32> {
+        Session::attach_exhausted_slots(self)
+    }
+
+    fn stage_counter_growth(
+        &mut self,
+        plan: &mut plan::AttachPlan,
+        objects: &PinnedObjects,
+        reserve: &SemanticResourceReserver,
+    ) -> BankPublication {
+        Session::stage_counter_growth(self, plan, objects, reserve)
+    }
+
+    fn last_counter_stage_check(&self) -> Option<&'static str> {
+        Session::last_counter_stage_check(self)
+    }
+
+    fn replace_targets(
+        &mut self,
+        plan: &mut plan::AttachPlan,
+        replace: &[plan::Slot],
+        objects: &PinnedObjects,
+    ) -> Result<ReplacementOutcome> {
+        Session::replace_targets(self, plan, replace, objects)
+    }
+
+    fn detach_slots(&mut self, slots: &[plan::Slot]) -> Result<DetachOutcome> {
+        Session::detach_slots(self, slots)
+    }
+    fn begin_global_static_retirement(
+        &mut self,
+        slots: &[plan::Slot],
+    ) -> Result<Option<RetirementTicket>> {
+        Session::begin_global_static_retirement(self, slots)
+    }
+    fn global_retirement_blocking(&self) -> bool {
+        Session::global_retirement_blocking(self)
+    }
+    fn poll_global_retirement(&mut self, ticket: &RetirementTicket) -> RetirementPoll {
+        Session::poll_global_retirement(self, ticket)
+    }
+    fn detach_failed_slots(&mut self, slots: &[plan::Slot]) -> Result<DetachOutcome> {
+        Session::detach_failed_slots(self, slots)
+    }
+    fn detach_ended_pid_slots(
+        &mut self,
+        slots: &[plan::Slot],
+        owner: &ProcessView,
+        ended: &crate::attach::EndedPidRetirement,
+    ) -> Result<DetachOutcome> {
+        Session::detach_ended_pid_slots(self, slots, owner, ended)
+    }
+
+    fn has_dynamic_loader(
+        &self,
+        context: LoaderContextId,
+        object: PinnedObjectId,
+        file_offset: u64,
+        cookie: u64,
+    ) -> bool {
+        Session::has_dynamic_link(self, context, "dl_debug_state", object, file_offset, cookie)
+    }
+
+    fn has_dynamic_export(
+        &self,
+        context: LoaderContextId,
+        target: (PinnedObjectId, u64),
+        cookie: u64,
+        abi: HookAbi,
+    ) -> bool {
+        Session::has_dynamic_export(self, context, target, cookie, abi)
+    }
+
+    fn attach_dynamic_export(
+        &mut self,
+        context: LoaderContextId,
+        pid: u32,
+        target: (PinnedObjectId, u64),
+        cookie: u64,
+        abi: HookAbi,
+        objects: &PinnedObjects,
+    ) -> Result<(bool, Option<u64>)> {
+        Session::attach_dynamic_export(self, context, pid, target, cookie, abi, objects)
+    }
+
+    fn attach_dynamic_loader(
+        &mut self,
+        context: LoaderContextId,
+        pid: u32,
+        object: PinnedObjectId,
+        file_offset: u64,
+        cookie: u64,
+        objects: &PinnedObjects,
+    ) -> std::result::Result<bool, DynamicLoaderAttachFailure> {
+        Session::attach_dynamic_loader(self, context, pid, object, file_offset, cookie, objects)
+    }
+
+    fn detach_dynamic_context(
+        &mut self,
+        context: LoaderContextId,
+    ) -> (Vec<DynamicExportIdentity>, bool) {
+        Session::detach_dynamic_context(self, context)
+    }
+
+    fn arm_pause(&mut self) -> Result<()> {
+        Session::arm_pause(self)
+    }
+
+    fn pause_state(&self) -> Result<Option<u64>> {
+        Session::pause_state(self)
+    }
+
+    fn remove_pause(&mut self) -> Result<Option<u64>> {
+        Session::remove_pause(self)
+    }
+}
+
+/// Wall-time bound on the expected-target-exit wait: after the named
+/// target's exit is proven and the latch arms
+/// (`arm_expected_target_exit`), the capture ends when pending retirement
+/// cleanup drains — but a cleanup that stays queued (a conservative
+/// candidate that never applies, loader ids that never drain) must not
+/// hold a `profile --pid` capture open until Ctrl-C. When the armed wait
+/// makes no drain progress for this long, the latch trips with a named
+/// PARTIAL reason and keeps the calls collected so far. Mirrors
+/// `JOINT_FINISH_NO_PROGRESS_TIMEOUT`: the same 6 s value, kept equal so
+/// every terminal no-progress wait in the stop path ends on the one
+/// established wedge horizon instead of inventing a second magic number.
+/// Engine-local because the joint constant lives behind private inventory
+/// modules this file cannot name.
+pub(super) const EXPECTED_TARGET_EXIT_NO_PROGRESS_TIMEOUT: std::time::Duration =
+    std::time::Duration::from_secs(6);
+
+/// Blocking-set fingerprint behind the expected-target-exit no-progress
+/// clock: one entry per all-clear conjunct in
+/// `finalize_expected_target_exit`. The stored snapshot is a per-field
+/// low-water mark kept since the last clock reset: any entry dropping
+/// below its mark is drain progress and restarts the clock with the marks
+/// set to the current snapshot. An out-and-back cycle that never drops
+/// below its marks is a stall and trips. The three progress signals are:
+/// a retirement settled (`views`, `retirement_intents` or
+/// `pending_retirements` shrank, or `ended_pid_retirement` cleared); a
+/// loader id cleared (`loader_registry.ids_for_view` shrank); a parked
+/// record finalized (`pending_rejected_keys` or
+/// `pending_discovery_records` shrank, or
+/// `terminal_journal`/`terminal_batch` cleared).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct ExpectedTargetExitBlocked {
+    pub(super) views: usize,
+    pub(super) intents: usize,
+    pub(super) retirements: usize,
+    pub(super) ended: bool,
+    pub(super) rejected: usize,
+    pub(super) loader_ids: usize,
+    pub(super) journal: bool,
+    pub(super) batch: bool,
+    pub(super) records: usize,
+}
+
+impl ExpectedTargetExitBlocked {
+    /// The empty blocking set: every all-clear conjunct clear. The
+    /// all-clear compares the snapshot against this, so the two lists
+    /// cannot drift apart.
+    pub(super) const CLEAR: Self = Self {
+        views: 0,
+        intents: 0,
+        retirements: 0,
+        ended: false,
+        rejected: 0,
+        loader_ids: 0,
+        journal: false,
+        batch: false,
+        records: 0,
+    };
+
+    /// True when any blocking entry dropped below its low-water mark in
+    /// `previous`: the drain moved, even if another entry grew (newly
+    /// queued work never erases observed progress).
+    pub(super) fn drained_since(&self, previous: &Self) -> bool {
+        self.views < previous.views
+            || self.intents < previous.intents
+            || self.retirements < previous.retirements
+            || (previous.ended && !self.ended)
+            || self.rejected < previous.rejected
+            || self.loader_ids < previous.loader_ids
+            || (previous.journal && !self.journal)
+            || (previous.batch && !self.batch)
+            || self.records < previous.records
+    }
+}
+
+/// View/batch retirement cursor for Consume (§1.7). `row` stays reserved
+/// (the retire loop repeats across credits until its row completes).
+pub(super) struct ConsumeCursor {
+    pub(super) step: u8,
+    pub(super) after_view: Option<ProcessViewId>,
+    pub(super) after_binding: Option<u64>,
+    pub(super) after_key: Option<ObjectKey>,
+    #[allow(dead_code)] // Reserved: the retire loop repeats across credits.
+    pub(super) row: u8,
+    pub(super) pending_views: PendingViewRetirements,
+}
+
+impl ConsumeCursor {
+    pub(super) fn new() -> Self {
+        Self {
+            step: 0,
+            after_view: None,
+            after_binding: None,
+            after_key: None,
+            row: 0,
+            pending_views: PendingViewRetirements::new(),
+        }
+    }
+}
+
+/// Whether the plan attaches `key`'s provider file: a module of that file
+/// with a table, or a slot in its object. An exited process whose every
+/// listed provider file passes left nothing unscanned.
+pub(super) fn plan_covers_file(plan: &plan::AttachPlan, key: &ObjectKey) -> bool {
+    plan.modules.iter().any(|module| {
+        module.key == *key
+            && (!module.tables.is_empty()
+                || plan.slots.iter().any(|slot| slot.object == module.object))
+    })
+}
+
+/// The overflow reason for an explicit allowance: the production
+/// caller passes `MAX_LIVE_TABLES_PER_MODULE`; tests pass other
+/// values to prove the number is rendered, not a literal.
+pub(super) fn merge_live_overflow_reason_for(limit: usize) -> String {
+    format!(
+        "a live-returned table past the {limit}-live-tables per-module allowance was dropped; its calls are not counted"
+    )
+}
+
+#[cfg(test)]
+pub(super) fn begin_attached_retirement_with<T>(
+    registry: &mut LoaderRegistry,
+    context: LoaderContextId,
+    drain: impl FnOnce() -> Result<T>,
+) -> Result<Result<T>> {
+    registry.tombstone(context).map_err(anyhow::Error::msg)?;
+    Ok(drain())
+}
+
+pub(super) fn process_view_is_current(
+    views: &[ProcessView],
+    extra_views: &[&ProcessView],
+    id: ProcessViewId,
+) -> bool {
+    views
+        .iter()
+        .chain(extra_views.iter().copied())
+        .find(|view| view.id() == id)
+        .is_some_and(ProcessView::still_the_same)
+}
+
+pub(super) fn finalize_batch_retirement_cause(
+    cause: RetirementCause,
+    original_current: bool,
+) -> RetirementCause {
+    if cause == RetirementCause::ExecRefresh && !original_current {
+        RetirementCause::GenerationLost
+    } else {
+        cause
+    }
+}
+
+pub(super) fn retirement_ready_with(
+    cause: RetirementCause,
+    original_exited: impl FnOnce() -> Result<bool, String>,
+) -> Result<bool, String> {
+    if cause == RetirementCause::ExpectedRemoval {
+        original_exited()
+    } else {
+        Ok(true)
+    }
+}
+
+/// True when the plan module names a stale view among its reconciled
+/// scan owners — or when no scan claims it (fail-closed: an unknown
+/// owner keeps the mark).
+pub(super) fn delta_module_owned_by_stale_view(
+    module: plan::ModuleId,
+    stale: &BTreeSet<ProcessViewId>,
+    candidate: &LiveCandidate,
+) -> bool {
+    let Some(summary) = candidate
+        .plan
+        .modules
+        .iter()
+        .find(|summary| summary.id == module)
+    else {
+        return true;
+    };
+    let mut known = false;
+    for owner in candidate
+        .modules
+        .iter()
+        .filter(|reconciled| reconciled.object == summary.object)
+        .map(|reconciled| reconciled.scanned.view)
+    {
+        known = true;
+        if stale.contains(&owner) {
+            return true;
+        }
+    }
+    !known
+}

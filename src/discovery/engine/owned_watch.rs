@@ -808,3 +808,156 @@ impl Engine {
         })
     }
 }
+
+/// Scan attempts per unproven owned-tree member under watch (E1),
+/// for rotation diagnostics. First-seen times live in
+/// `owned_watch_seen`, which outlives rotation entries so aged-out
+/// members are not re-noticed. Views are opened fresh per scan (an
+/// exec between scans must not read as an exit).
+pub(super) struct OwnedWatchEntry {
+    pub(super) scans: u32,
+    /// Consecutive scans that proved no provider (and were not cut
+    /// short by a member exit): drives the rescan backoff, so
+    /// provider-free mapping-heavy members stop burning every frame.
+    pub(super) unproductive: u32,
+    /// Mono-ns this member is next eligible for a rescan (the backoff
+    /// deadline from its last unproductive scan): `0` scans at once.
+    pub(super) next_eligible_ns: u64,
+    /// The member's executable identity (`/proc/<pid>/exe` stat) at its
+    /// last scan: an exec to a new image restarts the streak, so an
+    /// interpreter's re-exec is proven promptly, not after a backoff.
+    pub(super) image: Option<(u64, u64)>,
+}
+
+/// Minimum gap between owned-tree watch runs, in nanoseconds: the
+/// watch enumerates and scans at most this often, so a fork burst in
+/// the owned tree is noticed within milliseconds without scanning on
+/// every tick. 10 ms notices tens-of-ms workers early in their lives
+/// while bounding watch scans to two per 10 ms.
+/// Provisional — ratify by measurement.
+pub(crate) const OWNED_WATCH_SCAN_MIN_NS: u64 = 10_000_000;
+
+/// How many unproven members the owned-tree watch tracks at once:
+/// overflow members stay for the ordinary frame path (no fast-path
+/// scan, honest gaps as today), so a fork bomb cannot grow watch
+/// state without bound.
+/// Provisional — ratify by measurement.
+pub(crate) const OWNED_WATCH_UNPROVEN_CAP: usize = 64;
+
+/// How long the owned-tree watch rescans an unproven member, in
+/// nanoseconds: slow starters (a worker that dlopens seconds after
+/// birth) stay in rotation this long, then drop so a stable tree of
+/// never-mapping members costs no steady-state scans. Members that
+/// prove a provider leave at once, however young.
+/// Provisional — ratify by measurement.
+pub(crate) const OWNED_WATCH_RESCAN_HORIZON_NS: u64 = 5_000_000_000;
+
+/// Per-run attempted-I/O budget for the owned-tree watch, in bytes:
+/// the same stop condition in I/O terms, for cache-hot scans whose
+/// wall time understates their cost.
+/// Provisional — ratify by measurement.
+pub(crate) const OWNED_WATCH_RUN_IO_CAP_BYTES: u64 = 2_097_152;
+
+/// How many prompt rescans an owned run member's view gets after an
+/// incomplete scan (a member mapping its provider while the scan read its
+/// maps). Each retry is the next expedited frame's rescan, so a
+/// short-lived worker still attaches inside its life; past the bound the
+/// view keeps its partial result and the scan's own gaps, as before.
+pub(crate) const OWNED_INCOMPLETE_SCAN_RETRIES: u32 = 3;
+
+/// Lazily selects up to `limit` user pids from `pids` in order, calling
+/// `is_user` one pid at a time and stopping once `limit` are taken (or
+/// `pids` ends). With `limit == 0` calls nothing and returns empty, so a
+/// full rotation pays zero stat reads. The owned-tree watch passes
+/// `pid_is_user_process`; tests pass a counting closure to prove the bound.
+pub(super) fn select_user_pids_lazily(
+    pids: &[u32],
+    mut is_user: impl FnMut(u32) -> bool,
+    limit: usize,
+) -> Vec<u32> {
+    let mut out = Vec::new();
+    if limit == 0 {
+        return out;
+    }
+    for pid in pids {
+        if out.len() >= limit {
+            break;
+        }
+        if is_user(*pid) {
+            out.push(*pid);
+        }
+    }
+    out
+}
+
+/// Whether an owned-tree watch run has spent its per-run budget and
+/// must stop scanning further members: either the `budget_ns`
+/// wall-time or the attempted-I/O ceiling stops the run. A failed
+/// clock read never stops the run alone (the I/O ceiling still binds
+/// it).
+pub(super) fn watch_run_over_budget(
+    io_start: u64,
+    io_now: u64,
+    ns_start: u64,
+    ns_now: Option<u64>,
+    budget_ns: u64,
+) -> bool {
+    io_now.saturating_sub(io_start) >= OWNED_WATCH_RUN_IO_CAP_BYTES
+        || ns_now.is_some_and(|now| now.saturating_sub(ns_start) >= budget_ns)
+}
+
+/// Rescan delay after `unproductive` consecutive unproductive scans
+/// of one watched member, in nanoseconds: the first rescan stays
+/// prompt (tens-of-ms workers still get caught), then the member
+/// backs off to sparse rescans so provider-free mapping-heavy
+/// members stop burning every frame. Slow starters stay covered:
+/// the delay caps at one second, far inside the rescan horizon.
+/// Provisional — ratify by measurement.
+pub(super) fn owned_watch_rescan_delay_ns(unproductive: u32) -> u64 {
+    match unproductive {
+        0 => 0,
+        1 => 10_000_000,
+        2 => 25_000_000,
+        3 => 50_000_000,
+        4 => 100_000_000,
+        5 => 250_000_000,
+        6 => 500_000_000,
+        _ => 1_000_000_000,
+    }
+}
+
+/// One watched member's executable identity: the `/proc/<pid>/exe`
+/// target's (`st_dev`, `st_ino`), or `None` when unreadable. Identity
+/// only, compared with itself across scans; never published.
+pub(super) fn owned_watch_member_image(proc_root: &Path, pid: u32) -> Option<(u64, u64)> {
+    std::fs::metadata(proc_root.join(pid.to_string()).join("exe"))
+        .ok()
+        .map(|meta| (meta.dev(), meta.ino()))
+}
+
+/// Builds unnamed owned-learn proof shells for one scan's eligible
+/// modules (decoded tables or interfaces, resolving in these pins):
+/// the watch producer's construction. Shells carry no loader naming;
+/// the consumer names each under its proving pidfd once a stride
+/// credit is available (INV-2).
+pub(super) fn build_owned_learn_proofs(
+    modules: &[ScannedModule],
+    pins: &PinnedObjects,
+    view: ProcessViewId,
+) -> Vec<OwnedLearnProof> {
+    modules
+        .iter()
+        .filter(|module| !module.tables.is_empty() || !module.interfaces.is_empty())
+        .filter_map(|module| {
+            pins.id_for_scanned(module, module.key, &module.path)
+                .map(|object| OwnedLearnProof {
+                    view,
+                    path: module.path.clone(),
+                    object,
+                    loader_exe: None,
+                    loader_unknown_reason: None,
+                    module: module.clone(),
+                })
+        })
+        .collect()
+}

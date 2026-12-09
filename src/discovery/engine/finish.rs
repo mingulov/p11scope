@@ -1036,3 +1036,16 @@ impl Engine {
             .map(|journal| (journal.owner, journal.dispatch_started, journal.retry_used))
     }
 }
+
+#[derive(Default)]
+pub(super) struct TerminalDispatch {
+    pub(super) exec_refresh_views: BTreeSet<ProcessViewId>,
+    pub(super) deferred_mismatches: Vec<ProcessViewId>,
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct TerminalJournal {
+    pub(super) owner: LoaderContextId,
+    pub(super) dispatch_started: bool,
+    pub(super) retry_used: bool,
+}

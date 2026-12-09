@@ -2,6 +2,6 @@
 # SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
 schema = "p11scope-size-exception/2"
 path = "src/discovery/engine/getter.rs"
-max_lines = 1456
+max_lines = 1716
 reason = "M1.2 topic child of src/discovery/engine.rs: read-only accessor (getter) methods. Holds 30 Engine methods."
 planned_fix = "Accepted M1.2 granularity; no further split planned."

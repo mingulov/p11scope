@@ -340,3 +340,47 @@ impl Engine {
         Ok(PressureServiceOutcome { changed, attempted })
     }
 }
+
+/// The single queued request a pressure service pass may complete: its pid
+/// and the snapshot serial the pass revalidates before completing. A
+/// renewed serial keeps its newer work; the pass never completes a serial
+/// it did not select.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct PressureSelection {
+    pub(super) pid: u32,
+    pub(super) serial: u64,
+}
+
+/// Identifies a parked pressure head across service opportunities, so one
+/// bounded rotation belongs to exactly one held head. A new head starts a
+/// new episode; the episode is discarded when the head settles.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct PressureHeadKey {
+    pub(super) pid_tgid: u64,
+    pub(super) kind: u8,
+    pub(super) case_id: u8,
+    pub(super) hook_ts_ns: u64,
+}
+
+/// One held head's service episode: the request snapshot taken when the
+/// head parked (at most 256 entries, pid order) and the entries one
+/// bounded rotation already ruled out. Entries are ruled out when their
+/// selected transaction frees no slot — failed, deferred or absent — so
+/// no entry is retried within the episode and rotation ends after at most
+/// one pass over the snapshot with an honest head refusal.
+#[derive(Debug, Clone)]
+pub(super) struct PressureEpisode {
+    pub(super) head: PressureHeadKey,
+    pub(super) snapshot: BTreeMap<u32, (u64, Option<ProcessViewId>)>,
+    pub(super) ruled_out: BTreeSet<u32>,
+}
+
+/// What one selected-request service transaction did: whether anything
+/// changed, and whether it ran a real attempt (a scan, an arm, an
+/// admission or a completion with a working clock). A quantum/clock
+/// deferral changes nothing and attempts nothing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct PressureServiceOutcome {
+    pub(super) changed: bool,
+    pub(super) attempted: bool,
+}

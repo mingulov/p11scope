@@ -2176,3 +2176,453 @@ impl Engine {
         found
     }
 }
+
+/// Historical schema spelling for a proven absent optional export. Version
+/// metadata never makes an observed absence a discovery failure.
+pub(super) fn standard_export_status(
+    exports: Option<&BTreeSet<StandardExportFact>>,
+) -> &'static str {
+    let Some(exports) = exports.filter(|facts| facts.len() == 1) else {
+        return "unresolved";
+    };
+    match exports.first() {
+        Some(StandardExportFact::Present) => "present",
+        Some(StandardExportFact::Absent) => "legacy_absent",
+        Some(StandardExportFact::Outside) => "outside_module",
+        None => "unresolved",
+    }
+}
+
+pub(super) const MAX_LIVE_SELECTION_MATCHES: usize = 16;
+
+pub(super) const MAX_LIVE_SELECTION_SURFACES: usize = 512;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) enum InventorySurfaceKind {
+    Legacy,
+    Interface,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) enum PrivateSelectionName {
+    Legacy,
+    Null,
+    ExactStandard,
+    Other(Vec<u8>),
+    OtherUnmergeable(ProcessViewId, usize),
+    Unreadable(ProcessViewId, usize),
+}
+
+impl PrivateSelectionName {
+    pub(super) fn class(&self) -> Option<SelectionNameClass> {
+        match self {
+            Self::Legacy => None,
+            Self::Null => Some(SelectionNameClass::Null),
+            Self::ExactStandard => Some(SelectionNameClass::ExactStandard),
+            Self::Other(_) | Self::OtherUnmergeable(_, _) => Some(SelectionNameClass::Other),
+            Self::Unreadable(_, _) => Some(SelectionNameClass::Unreadable),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) struct LiveInventoryMatch {
+    pub(super) surface: InventorySurfaceKey,
+    pub(super) name_agrees: bool,
+    pub(super) version_agrees: bool,
+}
+
+#[derive(Debug, Clone)]
+pub(super) struct ManifestSelectionAdmission {
+    pub(super) source: (u32, u8),
+    pub(super) targets: Vec<plan::SelectionTableTarget>,
+}
+
+pub(super) type SelectionClaims = BTreeMap<SelectionClaimKey, SelectionClaim>;
+
+pub(super) type SelectionTables = BTreeMap<SelectionTableKey, SelectionTableFact>;
+
+pub(super) type ProposedSelectionClaim =
+    (SelectionClaims, SelectionTables, PendingSelectionAdmission);
+
+#[derive(Debug, Clone)]
+pub(super) struct PendingSelectionAdmission {
+    pub(super) key: SelectionTableKey,
+    pub(super) table: SelectionTableFact,
+    pub(super) previous_claims: BTreeMap<SelectionClaimKey, SelectionClaim>,
+    pub(super) previous_tables: BTreeMap<SelectionTableKey, SelectionTableFact>,
+}
+
+pub(super) fn selection_name_class(class: u8) -> Option<SelectionNameClass> {
+    match class {
+        DISCOVERY_NAME_EXACT_STANDARD => Some(SelectionNameClass::ExactStandard),
+        DISCOVERY_NAME_OTHER => Some(SelectionNameClass::Other),
+        DISCOVERY_NAME_NULL => Some(SelectionNameClass::Null),
+        DISCOVERY_NAME_UNREADABLE => Some(SelectionNameClass::Unreadable),
+        _ => None,
+    }
+}
+
+pub(super) fn selection_version_class(class: u8) -> Option<SelectionVersionClass> {
+    match class {
+        DISCOVERY_VERSION_NULL => Some(SelectionVersionClass::Null),
+        DISCOVERY_VERSION_UNREADABLE => Some(SelectionVersionClass::Unreadable),
+        DISCOVERY_VERSION_V2_40 => Some(SelectionVersionClass::V2_40),
+        DISCOVERY_VERSION_V3_0 => Some(SelectionVersionClass::V3_0),
+        DISCOVERY_VERSION_V3_1 => Some(SelectionVersionClass::V3_1),
+        DISCOVERY_VERSION_V3_2 => Some(SelectionVersionClass::V3_2),
+        DISCOVERY_VERSION_OTHER => Some(SelectionVersionClass::Other),
+        _ => None,
+    }
+}
+
+pub(super) fn inventory_version_class(version: (u8, u8)) -> SelectionVersionClass {
+    match version {
+        (2, 40) => SelectionVersionClass::V2_40,
+        (3, 0) => SelectionVersionClass::V3_0,
+        (3, 1) => SelectionVersionClass::V3_1,
+        (3, 2) => SelectionVersionClass::V3_2,
+        _ => SelectionVersionClass::Other,
+    }
+}
+
+pub(super) fn private_selection_name(
+    interface: &ScannedInterface,
+    view: ProcessViewId,
+) -> PrivateSelectionName {
+    match interface.name_class {
+        "exact_standard" => PrivateSelectionName::ExactStandard,
+        "other" => interface.name_private.clone().map_or_else(
+            || PrivateSelectionName::OtherUnmergeable(view, interface.index),
+            PrivateSelectionName::Other,
+        ),
+        "null" => PrivateSelectionName::Null,
+        _ => PrivateSelectionName::Unreadable(view, interface.index),
+    }
+}
+
+pub(super) fn readable_name(class: SelectionNameClass) -> bool {
+    !matches!(
+        class,
+        SelectionNameClass::Null | SelectionNameClass::Unreadable
+    )
+}
+
+pub(super) fn readable_version(class: SelectionVersionClass) -> bool {
+    !matches!(
+        class,
+        SelectionVersionClass::Null | SelectionVersionClass::Unreadable
+    )
+}
+
+pub(super) fn insert_selection_loss_for(history: &mut CaptureHistory, subject: &str, reason: &str) {
+    let skipped = Skipped {
+        subject: subject.into(),
+        reason: reason.into(),
+    };
+    history
+        .losses
+        .entry((skipped.subject.clone(), skipped.reason.clone()))
+        .or_insert(skipped);
+}
+
+pub(super) fn stable_selection_mapping(
+    before: Option<&MapEntry>,
+    after: Option<&MapEntry>,
+) -> bool {
+    before == after
+}
+
+/// Bracket one returned table address with two complete map snapshots. The
+/// callbacks are deliberately tiny so tests can prove the ordering without a
+/// racy live remap: the output is read from snapshot A, then snapshot B closes
+/// the attempt, and only then are generation and pin stability consulted.
+pub(super) fn selection_mapping_bracket(
+    table_ptr: u64,
+    mut read_maps: impl FnMut() -> Result<Vec<MapEntry>, ()>,
+    mut view_same: impl FnMut() -> bool,
+    mut pin_same: impl FnMut() -> bool,
+) -> Result<(Option<MapEntry>, Resolved), ()> {
+    let maps_a = read_maps()?;
+    let index_a = MapIndex::new(&maps_a).map_err(|_| ())?;
+    let mapping_a = index_a.containing(table_ptr).cloned();
+    let resolved_a = index_a.resolve(table_ptr);
+    let maps_b = read_maps()?;
+    let index_b = MapIndex::new(&maps_b).map_err(|_| ())?;
+    let mapping_same = stable_selection_mapping(mapping_a.as_ref(), index_b.containing(table_ptr));
+    let view_same = view_same();
+    let pin_same = pin_same();
+    if !mapping_same || !view_same || !pin_same {
+        return Err(());
+    }
+    Ok((mapping_a, resolved_a))
+}
+
+pub(super) fn canonical_selection_targets(
+    entries: impl IntoIterator<Item = (SelectionClaimKey, SelectionClaim)>,
+) -> Vec<plan::SelectionTableTarget> {
+    let mut targets = BTreeMap::<(PinnedObjectId, u64, &'static str), String>::new();
+    for (key, claim) in entries {
+        let target = claim.target;
+        let target_key = (target.object, target.file_offset, key.name);
+        targets
+            .entry(target_key)
+            .and_modify(|path| {
+                if claim.object_path < *path {
+                    *path = claim.object_path.clone();
+                }
+            })
+            .or_insert(claim.object_path);
+    }
+    targets
+        .into_iter()
+        .map(|((object, file_offset, name), object_path)| {
+            plan::SelectionTableTarget::provider_local(object, object_path, file_offset, name)
+        })
+        .collect()
+}
+
+pub(super) fn prune_selection_inventory(
+    history: &mut CaptureHistory,
+    live_views: &BTreeSet<ProcessViewId>,
+) {
+    history
+        .selection_inventory
+        .retain(|table, _| live_views.contains(&table.view));
+}
+
+pub(super) fn record_selection_in(
+    history: &mut CaptureHistory,
+    mut tuple: LiveSelectionTuple,
+    matches_truncated: bool,
+) -> bool {
+    let was_truncated = history.selection_truncated;
+    let existing = history.selections.iter_mut().find(|known| {
+        known.module == tuple.module
+            && known.request == tuple.request
+            && known.rv == tuple.rv
+            && known.result == tuple.result
+            && known.inventory_matches == tuple.inventory_matches
+            && known.authority == tuple.authority
+    });
+    if let Some(existing) = existing {
+        existing.count = existing.count.saturating_add(1);
+    } else if history.selections.len() < MAX_LIVE_SELECTION_TUPLES {
+        tuple.count = 1;
+        history.selections.push(tuple);
+    } else {
+        history.selection_truncated = true;
+    }
+    history.selection_truncated |= matches_truncated;
+    if history.selection_truncated && !was_truncated {
+        insert_selection_loss(history, "the bounded selection evidence was truncated");
+    }
+    !was_truncated && history.selection_truncated
+}
+
+/// One active slot whose owners vanished before stable-ID binding: the
+/// provider exited between the scan and the bind, so its module is gone
+/// from the candidate while the slot is still active. `dropped` slots had
+/// no surviving owner and were deactivated; pruned slots kept their
+/// surviving owners. Retired history never reports here.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct SlotBindingLoss {
+    pub(super) slot: u32,
+    pub(super) dropped: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SelectionCoverageVerdict {
+    Observed,
+    ObservedUncovered,
+    AbsentCovered,
+    AbsentUncovered,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct SelectionBindingFact {
+    pub(super) id: u64,
+    pub(super) context: LoaderContextId,
+    pub(super) view: ProcessViewId,
+    pub(super) object: PinnedObjectId,
+    pub(super) file_offset: u64,
+    pub(super) hook_id: u32,
+    pub(super) abi: HookAbi,
+    pub(super) attached: bool,
+    pub(super) retired: bool,
+    pub(super) provider: plan::ModuleId,
+    pub(super) observed: bool,
+    pub(super) coverage: SelectionCoverageState,
+}
+
+/// One cached pid classification (§8.2): the `/proc/<pid>` directory
+/// identity the class was read under, and whether the pid is a user
+/// process. The identity is the (inode, mtime) pair from a single
+/// `metadata()` call: procfs destroys and recreates the directory on
+/// reuse, so a reused pid always gets a fresh inode, while the mtime
+/// alone cannot confirm the generation — it is coarse (tick
+/// granularity) and set when the inode is created on lookup, not at
+/// fork, so two generations can share one. No start time either:
+/// stat field 22 has 10 ms (jiffy) resolution, so a same-jiffy reuse
+/// carries the same start time — the pair plus always-fresh
+/// classification on a miss is the whole guard.
+#[derive(Debug, Clone)]
+pub(super) struct PidClassCacheEntry {
+    pub(super) dir_ino: u64,
+    pub(super) dir_mtime: std::time::SystemTime,
+    pub(super) is_user: bool,
+}
+
+/// Why one bounded exact-address validation failed. The selection path
+/// collapses these to its historical unit loss; heap-wrapper lowering
+/// publishes each as a distinct live loss.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum ExactReadRefusal {
+    /// No readable mapping contains the table address.
+    Unreadable,
+    /// The bytes at the address are not a function table.
+    Undecodable,
+    /// The mappings moved, or the generation changed, under the read.
+    Unstable,
+    /// A decode budget ceiling stopped the validation.
+    Budget,
+}
+
+/// The shared file-backed lowering behind export records and supported
+/// `C_GetInterface` results (Package F): a selection record carries no
+/// symbol ID — the transport binds it to a capture-local hook instead —
+/// so its caller passes that hook as `gi_hook`. Selection results lower
+/// exactly like list elements, except their interface stays unlinked: a
+/// selection result has no list position, so none may widen into linkage.
+pub(super) fn lower_publication_record(
+    view: &ProcessView,
+    maps: &MapIndex<'_>,
+    hooks: &HookRegistry,
+    record: &DiscoveryRecord,
+    budget: &mut CaptureWorkBudget,
+    gi_hook: Option<(&str, HookAbi)>,
+) -> Result<Option<(ScannedModule, bool)>, String> {
+    if !valid_discovery_record(record) {
+        return Err("malformed discovery record reached export lowering".into());
+    }
+    let Some(expected_abi) = export_abi(record.kind) else {
+        return Err("non-export discovery record reached export lowering".into());
+    };
+    let (_hook_name, abi) = match record.kind {
+        DISCOVERY_KIND_INTERFACE_RETURN => {
+            gi_hook.ok_or("selection record reached export lowering without its bound hook")?
+        }
+        _ => {
+            if gi_hook.is_some() {
+                return Err("export record reached export lowering with a selection hook".into());
+            }
+            let Some(resolved) = hooks.by_id(record.symbol_id) else {
+                return Err("export record names an unknown private hook ID".into());
+            };
+            resolved
+        }
+    };
+    if abi != expected_abi {
+        return Err("export record kind disagrees with its private hook ABI".into());
+    }
+    if !matches!(maps.resolve(record.table_ptr), Resolved::File { permissions, inode, path: MappedPath::Usable(_), .. } if inode != 0 && permissions[0] == b'r')
+    {
+        return Ok(None);
+    }
+    match lower_heap_publication_record(view, maps, hooks, record, &[], budget, gi_hook)? {
+        HeapLowerOutcome::Admitted(mut module, header_available) => {
+            if record.kind == DISCOVERY_KIND_INTERFACE_LIST_ELEMENT_RETURN
+                && record.name_class == DISCOVERY_NAME_EXACT_STANDARD
+                && record.usable_n > 0
+            {
+                module.interfaces[0].table = Some(0);
+            }
+            Ok(Some((module, header_available)))
+        }
+        HeapLowerOutcome::Refused(_) | HeapLowerOutcome::Unowned(..) => Ok(None),
+    }
+}
+
+pub(super) fn publication_module(
+    view: &ProcessView,
+    record: &DiscoveryRecord,
+    hook_name: &str,
+    key: ObjectKey,
+    path: String,
+    mut table: ScannedTable,
+) -> ScannedModule {
+    // The return is an observation fact even when an opaque interface does
+    // not prove a standard ordinal layout. Naming is scored separately.
+    table.live_return = true;
+    table.manifest_supported = false;
+    let interfaces = match record.kind {
+        DISCOVERY_KIND_INTERFACE_LIST_ELEMENT_RETURN | DISCOVERY_KIND_INTERFACE_RETURN => {
+            vec![ScannedInterface {
+                index: if record.kind == DISCOVERY_KIND_INTERFACE_RETURN {
+                    0
+                } else {
+                    usize::from(record.interface_index)
+                },
+                name_class: name_class(record.name_class),
+                name_lossy: None,
+                name_private: None,
+                flags: record.interface_flags,
+                // Opaque source context limits naming without conferring
+                // standard linkage or a selection enumeration position.
+                table: (record.name_class != DISCOVERY_NAME_EXACT_STANDARD).then_some(0),
+            }]
+        }
+        _ => Vec::new(),
+    };
+    ScannedModule {
+        table_decode_attempted: false,
+        key_is_identity: false,
+        module_hint: None,
+        mapped_identity: None,
+        double_loaded: false,
+        same_file_loads: 1,
+        pre_copy_up: None,
+        view: view.id(),
+        mount_namespace: view.mount_namespace(),
+        key,
+        path,
+        tables_scan_finished: false,
+        tables_decode_stopped: false,
+        decoder_abi: None,
+        exports: vec![hook_name.to_string()],
+        tables: vec![table],
+        interfaces,
+    }
+}
+
+pub(super) fn little_u16(bytes: &[u8]) -> u16 {
+    u16::from_le_bytes(bytes.try_into().expect("a two-byte ELF field"))
+}
+
+pub(super) fn commit_cleaned_candidate_identity(
+    candidate: &mut LiveCandidate,
+    pinned: PinnedObjects,
+    modules: Vec<ReconciledModule>,
+    stale_views: &BTreeSet<ProcessViewId>,
+) {
+    candidate.pinned = pinned;
+    candidate.modules = modules;
+    // No release_view_id here: candidate.views is scratch; the live views stay retained by the engine.
+    candidate.views.retain(|view| !stale_views.contains(view));
+    let module_objects: BTreeSet<_> = candidate
+        .plan
+        .modules
+        .iter()
+        .map(|module| module.object)
+        .collect();
+    candidate.corroboration.retain(|(objects, _)| {
+        !objects.is_empty()
+            && objects.iter().all(|object| {
+                module_objects.contains(object) && candidate.pinned.summary(*object).is_some()
+            })
+    });
+    candidate.manifest_fallbacks.retain(|fallback| {
+        candidate.pinned.summary(fallback.replacement).is_some()
+            && fallback_proof_in_plan(&fallback.proof, &candidate.plan)
+    });
+}

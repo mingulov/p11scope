@@ -226,7 +226,7 @@ max_lines = 10976
 
 [[file]]
 path = "src/discovery/engine.rs"
-max_lines = 15505
+max_lines = 6842
 
 [[file]]
 path = "src/discovery/engine_counter_tests.rs"

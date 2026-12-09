@@ -3427,3 +3427,378 @@ impl Engine {
         })
     }
 }
+
+/// Installed backing of one completed graph (T4b Install step 4).
+#[allow(dead_code)] // Consumed by T4b.
+pub(super) struct GraphBacking {
+    pub(super) pins: InstalledPinsBacking,
+    pub(super) modules: InstalledModulesBacking,
+    pub(super) plan: plan::InstalledPlanBacking,
+    pub(super) storage: Option<ResourceLease>,
+    /// Leases paying for the Facts maps Install made live (claims,
+    /// tables, corroboration, fallbacks, skips). Charged while this
+    /// backing is canonical; released when the retired handoff reclaims.
+    pub(super) facts: Vec<ResourceLease>,
+}
+
+/// Raw scanned-module copy cursor (§1.6): exact-capacity clone of one
+/// `ScannedModule` per stepped pass. Every `Vec`/`String` is built with
+/// `with_capacity(source.len())`; each step clones one element (export,
+/// interface, entry, skip) or up to 4096 null entries. The cursor resets
+/// between modules.
+pub(super) struct ScannedModuleCopy {
+    pub(super) table: usize,
+    pub(super) item: usize,
+    pub(super) stage: u8,
+}
+
+impl ScannedModuleCopy {
+    pub(super) fn new() -> Self {
+        Self {
+            table: 0,
+            item: 0,
+            stage: 0,
+        }
+    }
+
+    /// Copies one leaf unit of `source` into `rows`, appending the
+    /// destination shell row on the first step. Returns true when the
+    /// module is fully copied, resetting for the next module.
+    pub(super) fn step(&mut self, source: &ScannedModule, rows: &mut Vec<ScannedModule>) -> bool {
+        match self.stage {
+            // Base shell: scalars plus exact-capacity vectors.
+            0 => {
+                rows.push(ScannedModule {
+                    // The copy is the same observation: attempt-ness
+                    // travels with it (unlike finished-ness, which a
+                    // partial copy cannot claim).
+                    table_decode_attempted: source.table_decode_attempted,
+                    // The copy inherits the observation's key-global
+                    // proof (like its mapped identity below).
+                    key_is_identity: source.key_is_identity,
+                    module_hint: source.module_hint.clone(),
+                    mapped_identity: source.mapped_identity,
+                    view: source.view,
+                    mount_namespace: source.mount_namespace,
+                    key: source.key,
+                    double_loaded: source.double_loaded,
+                    same_file_loads: source.same_file_loads,
+                    pre_copy_up: source.pre_copy_up,
+                    path: exact_owned_string(&source.path),
+                    tables_scan_finished: false,
+                    // The decode stop verdict travels: it is the source
+                    // observation's own stop/exhaustion/refusal verdict,
+                    // not a claim about this copy's completeness.
+                    tables_decode_stopped: source.tables_decode_stopped,
+                    decoder_abi: source.decoder_abi,
+                    exports: Vec::with_capacity(source.exports.len()),
+                    tables: Vec::with_capacity(source.tables.len()),
+                    interfaces: Vec::with_capacity(source.interfaces.len()),
+                });
+                self.item = 0;
+                self.stage = 1;
+                false
+            }
+            // Exports, one per step.
+            1 => {
+                if let Some(text) = source.exports.get(self.item) {
+                    rows.last_mut()
+                        .expect("the shell row is pushed at stage 0")
+                        .exports
+                        .push(exact_owned_string(text));
+                    self.item += 1;
+                    false
+                } else {
+                    self.item = 0;
+                    self.stage = 2;
+                    false
+                }
+            }
+            // Interfaces, one per step.
+            2 => {
+                if let Some(face) = source.interfaces.get(self.item) {
+                    rows.last_mut()
+                        .expect("the shell row is pushed at stage 0")
+                        .interfaces
+                        .push(ScannedInterface {
+                            index: face.index,
+                            name_class: face.name_class,
+                            name_lossy: face
+                                .name_lossy
+                                .as_ref()
+                                .map(|name| exact_owned_string(name)),
+                            name_private: face.name_private.as_ref().map(|bytes| {
+                                let mut owned = Vec::with_capacity(bytes.len());
+                                owned.extend_from_slice(bytes);
+                                owned
+                            }),
+                            flags: face.flags,
+                            table: face.table,
+                        });
+                    self.item += 1;
+                    false
+                } else {
+                    self.table = 0;
+                    self.stage = 3;
+                    false
+                }
+            }
+            // Table shell.
+            3 => {
+                if let Some(table) = source.tables.get(self.table) {
+                    rows.last_mut()
+                        .expect("the shell row is pushed at stage 0")
+                        .tables
+                        .push(ScannedTable {
+                            version: table.version,
+                            walk: table.walk,
+                            entries: Vec::with_capacity(table.entries.len()),
+                            null_entries: Vec::with_capacity(table.null_entries.len()),
+                            unpinned: Vec::with_capacity(table.unpinned.len()),
+                            address: table.address,
+                            file_offset: table.file_offset,
+                            live_return: table.live_return,
+                            manifest_supported: table.manifest_supported,
+                            extension_impossible: table.extension_impossible,
+                        });
+                    self.item = 0;
+                    self.stage = 4;
+                    false
+                } else {
+                    self.table = 0;
+                    self.item = 0;
+                    self.stage = 0;
+                    true
+                }
+            }
+            // Entries, one per step.
+            4 => {
+                let table = source
+                    .tables
+                    .get(self.table)
+                    .expect("the table shell is pushed at stage 3");
+                if let Some(entry) = table.entries.get(self.item) {
+                    rows.last_mut()
+                        .expect("the shell row is pushed at stage 0")
+                        .tables
+                        .last_mut()
+                        .expect("the table shell is pushed at stage 3")
+                        .entries
+                        .push(ScannedEntry {
+                            name: entry.name,
+                            object: entry.object,
+                            object_path: exact_owned_string(&entry.object_path),
+                            file_offset: entry.file_offset,
+                        });
+                    self.item += 1;
+                    false
+                } else {
+                    self.item = 0;
+                    self.stage = 5;
+                    false
+                }
+            }
+            // Null entries, up to 4096 per step.
+            5 => {
+                let table = source
+                    .tables
+                    .get(self.table)
+                    .expect("the table shell is pushed at stage 3");
+                let end = (self.item + 4096).min(table.null_entries.len());
+                rows.last_mut()
+                    .expect("the shell row is pushed at stage 0")
+                    .tables
+                    .last_mut()
+                    .expect("the table shell is pushed at stage 3")
+                    .null_entries
+                    .extend_from_slice(&table.null_entries[self.item..end]);
+                if end < table.null_entries.len() {
+                    self.item = end;
+                    false
+                } else {
+                    self.item = 0;
+                    self.stage = 6;
+                    false
+                }
+            }
+            // Unpinned skips, one per step.
+            _ => {
+                let table = source
+                    .tables
+                    .get(self.table)
+                    .expect("the table shell is pushed at stage 3");
+                if let Some(skip) = table.unpinned.get(self.item) {
+                    rows.last_mut()
+                        .expect("the shell row is pushed at stage 0")
+                        .tables
+                        .last_mut()
+                        .expect("the table shell is pushed at stage 3")
+                        .unpinned
+                        .push(Skipped {
+                            subject: exact_owned_string(&skip.subject),
+                            reason: exact_owned_string(&skip.reason),
+                        });
+                    self.item += 1;
+                    false
+                } else {
+                    self.table += 1;
+                    self.stage = 3;
+                    false
+                }
+            }
+        }
+    }
+}
+
+/// Removed-slot copy cursor (§1.6): exact-capacity clone of one plan
+/// [`Slot`](plan::Slot) per stepped pass. Scalars, the object path and
+/// both id vectors are copied first (vectors sized exact, module ids
+/// extended whole — `Copy` scalars the measure charges as one array);
+/// then one name per step. The cursor resets between slots.
+pub(super) struct SlotCopy {
+    pub(super) item: usize,
+    pub(super) stage: u8,
+}
+
+impl SlotCopy {
+    pub(super) fn new() -> Self {
+        Self { item: 0, stage: 0 }
+    }
+
+    /// Copies one leaf unit of `source` into `rows`, appending the
+    /// destination shell row on the first step. Returns true when the
+    /// slot is fully copied, resetting for the next slot.
+    pub(super) fn step(&mut self, source: &plan::Slot, rows: &mut Vec<plan::Slot>) -> bool {
+        match self.stage {
+            // Shell: scalars plus exact vectors, module ids whole.
+            0 => {
+                let mut module_ids = Vec::with_capacity(source.module_ids.len());
+                module_ids.extend_from_slice(&source.module_ids);
+                rows.push(plan::Slot {
+                    index: source.index,
+                    descriptor_index: source.descriptor_index,
+                    object: source.object,
+                    object_path: exact_owned_string(&source.object_path),
+                    file_offset: source.file_offset,
+                    names: Vec::with_capacity(source.names.len()),
+                    aliased: source.aliased,
+                    semantics: source.semantics,
+                    semantic_authorized: source.semantic_authorized,
+                    semantic_ambiguous: source.semantic_ambiguous,
+                    fork_safe: source.fork_safe,
+                    module_ids,
+                });
+                self.item = 0;
+                self.stage = 1;
+                false
+            }
+            // Names, one per step.
+            _ => {
+                if let Some(name) = source.names.get(self.item) {
+                    rows.last_mut()
+                        .expect("the shell row is pushed at stage 0")
+                        .names
+                        .push(exact_owned_string(name));
+                    self.item += 1;
+                    false
+                } else {
+                    self.item = 0;
+                    self.stage = 0;
+                    true
+                }
+            }
+        }
+    }
+}
+
+/// Generous per-entry B-tree node share for Facts map/set buffers, in
+/// bytes on top of the entry's own size. It covers the amortized node
+/// header plus allocation padding; actual nodes hold about eleven
+/// entries each.
+pub(super) const FACTS_TREE_ENTRY_OVERHEAD: usize = 128;
+
+/// Generous byte bound for one lowering refusal reason. Reasons are
+/// produced at lowering time, so only their count is measured; every
+/// `add_selection_table` refusal in plan.rs is well under this.
+pub(super) const FACTS_REFUSAL_REASON_BOUND: usize = 512;
+
+/// One `live_candidate_with_pending` row per step (§1.8). Each row
+/// writes only graph buffers, preallocated from a measured bound.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum FactsStep {
+    Overlay,
+    BindingSkips,
+    SelectionLowering,
+    ObjectSkips,
+    Corroboration,
+    Fallbacks,
+    Claims,
+    Tables,
+    Done,
+}
+
+/// Byte bound for one skip record with already-measured strings.
+pub(super) fn facts_skip_bound(subject_len: usize, reason_len: usize) -> Option<usize> {
+    std::mem::size_of::<Skipped>()
+        .checked_add(subject_len)?
+        .checked_add(reason_len)?
+        .checked_add(OWNED_ALLOCATION_PADDING)
+}
+
+/// Byte bound for one corroboration entry over `objects` object ids.
+pub(super) fn facts_corroboration_entry_bound(objects: usize) -> Option<usize> {
+    let set = objects.checked_mul(
+        std::mem::size_of::<PinnedObjectId>().checked_add(FACTS_TREE_ENTRY_OVERHEAD * 2)?,
+    )?;
+    std::mem::size_of::<(BTreeSet<PinnedObjectId>, &'static str)>()
+        .checked_add(OWNED_ALLOCATION_PADDING)?
+        .checked_add(set)
+}
+
+/// Byte bound for one fallback entry with measured proof parts.
+pub(super) fn facts_fallback_entry_bound(tables: usize, targets: usize) -> Option<usize> {
+    let tables = tables.checked_mul(std::mem::size_of::<BoundTableProof>())?;
+    let targets = targets.checked_mul(
+        std::mem::size_of::<RequiredTarget>()
+            .checked_add(std::mem::size_of::<usize>())?
+            .checked_add(FACTS_TREE_ENTRY_OVERHEAD)?,
+    )?;
+    std::mem::size_of::<ManifestFallback>()
+        .checked_add(OWNED_ALLOCATION_PADDING)?
+        .checked_add(tables)?
+        .checked_add(targets)
+}
+
+/// Fixed allowance for one timing key's heap strings. The key's sha
+/// field is private to identity.rs; a hex sha is 64 bytes, so 256 is a
+/// generous bound, documented here instead of measured.
+pub(super) const FACTS_TIMING_KEY_STRINGS: usize = 256;
+
+/// Byte bound for one claim entry with a measured path.
+pub(super) fn facts_claim_entry_bound(path_len: usize) -> Option<usize> {
+    std::mem::size_of::<SelectionClaimKey>()
+        .checked_add(std::mem::size_of::<SelectionClaim>())?
+        .checked_add(FACTS_TIMING_KEY_STRINGS)?
+        .checked_add(path_len)?
+        .checked_add(FACTS_TREE_ENTRY_OVERHEAD)
+}
+
+/// Byte bound for one table entry with measured target strings.
+pub(super) fn facts_table_entry_bound(targets_bytes: usize) -> Option<usize> {
+    std::mem::size_of::<SelectionTableKey>()
+        .checked_add(std::mem::size_of::<SelectionTableFact>())?
+        .checked_add(FACTS_TIMING_KEY_STRINGS)?
+        .checked_add(targets_bytes)?
+        .checked_add(FACTS_TREE_ENTRY_OVERHEAD)
+}
+
+/// Discovery quanta one live frame collects before it applies them (RB-2).
+/// The ring is now staged on every tick, but a frame that applied one
+/// 256-item quantum a second fell behind any host producing more lifecycle
+/// records than that, and the backlog then overflowed into ring loss.
+/// Sixteen quanta, 4,096 items — the staging capacity — per frame; anything
+/// left stays queued in ring order for the next frame.
+pub(crate) const LIVE_DISCOVERY_FRAME_QUANTA: usize = 16;
+
+pub(crate) const UNFINISHED_DEFERRAL_LOSS: &str =
+    "discovery work deferred by a frame budget was never completed before the capture ended";

@@ -3937,3 +3937,1359 @@ impl Engine {
         })
     }
 }
+
+/// Baseline identity for one omission window: the last proven full
+/// opened identity observed for the window's file before the omission.
+/// The rejoin must equal it exactly, like-for-like
+/// ([`PinnedTimingKey`]: maps key, held-fd identity, content digest),
+/// so a same-device/same-inode file with changed bytes never settles.
+#[derive(Debug, Clone)]
+pub(super) enum OmissionBaseline {
+    /// No baseline was observable at filing (the file was never pinned
+    /// before the omission): sameness is unprovable, so the skip stands
+    /// permanently. Never settles, by design.
+    Unprovable,
+    /// One file to re-observe: a module's (S1/S2/S3-module via the
+    /// module registry, S4 via the committed pins) or an orphan slot's
+    /// own (S5 via the committed slot pin).
+    Identity(PinnedTimingKey),
+    /// A pin-bearing slot dropped with its module (hg F2 subtype): the
+    /// slot's live pin at filing plus the publisher module's baseline.
+    /// Both files prove separately; module healing alone never settles
+    /// the slot-object skip.
+    DroppedSlot {
+        slot: PinnedTimingKey,
+        module: PinnedTimingKey,
+    },
+}
+
+/// One Engine-minted exec rearm: a single refresh request's matched owner
+/// whose rescan re-accepted the same static targets, lowered into the
+/// existing detach/replace transaction because PID-bound links may be dead
+/// while still recorded as attached. Global scopes carry no forced slots;
+/// their marker settles with the accepted context/ordinary-delta refresh.
+/// Minted only inside `Engine` from one selected request plus actual
+/// custody/scope/target preparation; consumed
+/// by the candidate path. No public scalar constructor, `Clone`, `Default`,
+/// serialized form, or authority booleans.
+pub(super) struct PreparedExecRearm {
+    pub(super) view: ProcessViewId,
+    pub(super) serial: u64,
+    pub(super) slots: Vec<plan::Slot>,
+    pub(super) preservation: Option<crate::attach::PreservationReceipt>,
+    pub(super) completed: Option<crate::attach::CompletedRearmReceipt>,
+}
+
+pub(super) struct PreparedPreservation {
+    pub(super) view: ProcessViewId,
+    pub(super) serial: u64,
+    pub(super) receipt: crate::attach::PreservationReceipt,
+}
+
+pub(super) struct PreparedCompletedRearm {
+    pub(super) view: ProcessViewId,
+    pub(super) serial: u64,
+    pub(super) receipt: crate::attach::CompletedRearmReceipt,
+}
+
+/// Transient baseline for one loader transaction, never a second retained
+/// history cache. Only stationary accepted publication may seed/carry a plan.
+pub(super) struct LoaderPlanProof {
+    pub(super) revision: u64,
+    pub(super) published_plan: plan::AttachPlan,
+    pub(super) discovery: render::DiscoveryEvidence,
+}
+
+/// Shared floor for synthetic test PIDs: above the 64-bit PID_MAX_LIMIT
+/// (4,194,304), so no real process ID can ever collide with the fake
+/// range no matter where the host PID allocator sits.
+#[cfg(test)]
+pub(crate) const FAKE_PID_FLOOR: u32 = 5_000_000;
+
+/// One pre-release attachment, activated by the owned executable's post-exec
+/// identity check. Clean, ordered lifecycle transport identifies its first
+/// EXEC; PID/executable identity alone never authorizes skipping a refresh.
+#[derive(Clone, Copy)]
+pub(super) struct OwnedInitialExec {
+    pub(super) view: ProcessViewId,
+    pub(super) context: LoaderContextId,
+    pub(super) revalidated: bool,
+}
+
+pub(super) struct ScanView<'a> {
+    pub(super) modules: Vec<&'a ScannedModule>,
+    pub(super) agrees: bool,
+}
+
+/// Capture-local opened object and file offset for every entry the scan decoded.
+#[cfg(test)]
+pub(super) fn scanned_targets(
+    modules: &[&ScannedModule],
+    pinned: &PinnedObjects,
+) -> Option<BTreeSet<(PinnedObjectId, u64)>> {
+    scanned_targets_without(modules, pinned, &BTreeSet::new())
+}
+
+/// Scans one process and pins every object the scan named. The scan's own skips and
+/// the pinning skips are printed rather than dropped: a module the observer could
+/// see but not read is exactly the gap an operator needs to know about.
+/// Test-only convenience: production callers use [`scan_and_pin_with`] so the
+/// completeness flag survives (view-collapse fix1c needs it for shape coverage).
+#[cfg(test)]
+pub(super) fn scan_and_pin(
+    view: &ProcessView,
+    hints: &[PathBuf],
+    hooks: &HookRegistry,
+    budget: &mut CaptureWorkBudget,
+    counters: &mut DiscoveryCounters,
+    broad_admit: bool,
+    stage: &mut crate::timing::StageTimings,
+) -> Result<(Vec<ScannedModule>, PinnedObjects)> {
+    scan_and_pin_with(
+        view,
+        hints,
+        hooks,
+        budget,
+        counters,
+        broad_admit,
+        stage,
+        &mut TeardownDeferralBudget::new(),
+        None,
+        scan_process_view,
+        None,
+        Filing::Untracked,
+    )
+    .map(|(modules, pins, _)| (modules, pins))
+}
+
+/// Pin refusals that come from the target process's own namespace, root
+/// or mappings: the parts an exiting process tears down.
+pub(super) const ENDING_PIN_REFUSAL_PREFIXES: [&str; 7] = [
+    "cannot identify process mount namespace",
+    "process mount namespace changed during discovery",
+    "opening object within retained target root",
+    "mapping identity unavailable",
+    "the target mount table is unreadable",
+    "cold member ",
+    "cold process ",
+];
+
+/// Whether a skip from a scan of a group already ending at scan start is
+/// that ending rather than a gap: only a per-process acquisition refusal
+/// (a refused memory scan, or a pin refused on the process's namespace,
+/// root or mappings). A pin wait is the handle budget's control signal,
+/// a capture-wide budget stop is the capture's own limit, and every other
+/// skip (an unnormalizable path, a file-level identity refusal) does not
+/// depend on the process being alive, so all of those stay.
+pub(super) fn skip_is_ending_refusal(skip: &Skipped) -> bool {
+    if skip.subject == crate::discovery::identity::PIN_WAIT_SUBJECT
+        || crate::discovery::scan::names_capture_budget_stop(&skip.reason)
+    {
+        return false;
+    }
+    skip.reason.starts_with("memory scan refused: ")
+        || skip.reason.contains("(map_files fallback: ")
+        || ENDING_PIN_REFUSAL_PREFIXES
+            .iter()
+            .any(|prefix| skip.reason.starts_with(prefix))
+}
+
+/// Generation/exit wordings a memory scan files when its target group
+/// exits between two checks of the scan bracket: the `run_while_same`
+/// generation errors (`process.rs`) at the initial maps acquisition, the
+/// mem-open gate and the final maps re-read, and the original-exit
+/// findings of proc-directory acquisition and warm filesystem
+/// identification (`process.rs`, `view_filesystem.rs`). Each reaches the
+/// engine wrapped once in its `memory scan refused` bracket refusal (the
+/// mem-open gate double-wraps). Deliberately absent: the reuse crossing
+/// (`proc acquisition crossed a process generation change` proves a live
+/// new generation holds the pid), mapping changes, empty or malformed
+/// snapshots, and every budget stop — none of those is an exit finding,
+/// so they stay loud whatever the pin proves.
+pub(super) const MID_SCAN_EXIT_RACE_DETAILS: [&str; 6] = [
+    "process generation changed before target access",
+    "process generation changed during target access",
+    "original process exited before proc acquisition",
+    "original process exited during proc acquisition",
+    "original process exited while proc identity was read",
+    "original process exited while its filesystem was identified",
+];
+
+/// Whether a scan skip is a mid-scan exit race: a `memory scan refused`
+/// refusal whose detail names the target group's exit between two scan
+/// checks. Candidates only — the silence proof decides.
+pub(super) fn skip_is_mid_scan_exit_refusal(skip: &Skipped) -> bool {
+    skip.reason.starts_with("memory scan refused: ")
+        && MID_SCAN_EXIT_RACE_DETAILS
+            .iter()
+            .any(|detail| skip.reason.contains(detail))
+}
+
+/// Whether the view's original thread group provably exited during its
+/// scan: the shared whole-group proof
+/// ([`process::whole_group_proven_exited`]), evaluated lazily and once
+/// after the scan. A reused pid, an exec, live members, an unresolved
+/// member walk, an exhausted proof budget, a transient check failure and
+/// an unprovable pin all read false and stay loud. Empty `/proc` maps
+/// never prove an exit here: a zombie leader shows empty maps while its
+/// members are alive.
+pub(super) fn mid_scan_exit_proven(view: &ProcessView) -> bool {
+    process::whole_group_proven_exited(view)
+}
+
+/// A teardown in flight: the leader is `PF_EXITING`-not-zombie, so the
+/// census is unproven now but will prove once the page teardown lands.
+/// Holds the scan's refusals and its mem-`gone` latch across one bounded
+/// wait (lightweight exit polling, then the shared whole-group proof
+/// once), so a large child killed mid-scan files no loud gap. Returns
+/// whether the re-proof proves the exit; live groups never enter (their
+/// leader carries no `PF_EXITING`) and stay loud without waiting.
+///
+/// The wait charges the pass's shared [`TeardownDeferralBudget`] (at most
+/// its remaining allowance; exhausted means no wait, loud as before) and
+/// breaks early on the operator stop flag or a capture-budget stop.
+/// Pidfd pins wait via one timed `wait_ready` (immediate wake); fallback
+/// pins keep the stat poll.
+pub(super) fn teardown_wait_and_reprove(
+    view: &ProcessView,
+    teardown: &mut TeardownDeferralBudget,
+    budget: &CaptureWorkBudget,
+    cancel: Option<&std::sync::atomic::AtomicBool>,
+) -> bool {
+    use std::time::{Duration, Instant};
+    // The page-teardown window scales with touched memory (~160 ms at
+    // 1 GiB, ~520 ms at 4 GiB on 7.0.0-43): the pass's shared 1 s budget
+    // covers ordinary sizes with margin. When spent, skip the wait and run
+    // the proof once unproven — loud as before.
+    let allowed = teardown.remaining();
+    if allowed.is_zero() {
+        return process::whole_group_proven_exited(view);
+    }
+    // A stop already set, or a budget already stopped, before the wait:
+    // skip it (the excuse will be false anyway, so the wait would only
+    // delay a loud record that is already decided).
+    if cancel.is_some_and(|flag| flag.load(std::sync::atomic::Ordering::Relaxed))
+        || budget.stopped_reason().is_some()
+    {
+        return process::whole_group_proven_exited(view);
+    }
+    let start = Instant::now();
+    let deadline = start + allowed;
+    let pid = view.pid();
+    let cancelled = || {
+        cancel.is_some_and(|flag| flag.load(std::sync::atomic::Ordering::Relaxed))
+            || budget.stopped_reason().is_some()
+    };
+    // Pidfd pins: one timed wait per slice (immediate wake on exit), so no
+    // 10 ms sleep-poll churn. Fallback pins (no pidfd): the stat poll.
+    if view.retained_pin().pidfd().is_ok() {
+        loop {
+            if view.original_exited() == Ok(true)
+                || crate::process::process_is_zombie(pid)
+                || crate::process::process_proven_exited(pid)
+                || cancelled()
+            {
+                break;
+            }
+            let now = Instant::now();
+            if now >= deadline {
+                break;
+            }
+            let slice = (deadline - now).min(Duration::from_millis(50));
+            match view.retained_pin().wait_ready(Some(slice)) {
+                Ok(true) => break,
+                Ok(false) => continue,
+                // A poll error (other than the pidfd itself vanishing, which
+                // the exit checks above already cover) ends the wait: run the
+                // proof once rather than spinning on a refusing kernel.
+                Err(_) => break,
+            }
+        }
+    } else {
+        loop {
+            if view.original_exited() == Ok(true)
+                || crate::process::process_is_zombie(pid)
+                || crate::process::process_proven_exited(pid)
+                || cancelled()
+            {
+                break;
+            }
+            if Instant::now() >= deadline {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+    teardown.consume(start.elapsed());
+    process::whole_group_proven_exited(view)
+}
+
+/// One scan plus its pins plus its shape proof: the modules, the pins,
+/// the completeness verdict, the negative examined-file evidence, and
+/// the provider `.so`-set of the scan's own initial maps.
+pub(super) type ScanProofResult = (
+    Vec<ScannedModule>,
+    PinnedObjects,
+    bool,
+    Vec<ExaminedObject>,
+    BTreeSet<ObjectKey>,
+);
+
+/// Records one scan or pin skip as a counted gap of this scan.
+pub(super) fn record_scan_skip(counters: &mut DiscoveryCounters, skipped: Skipped) {
+    counters.noise.note_skip(&skipped.subject, &skipped.reason);
+    attribution::note(&skipped);
+    counters.object_skips.push(skipped);
+}
+
+/// Task 1.6 experiment: recognized fixed-family pool layout.
+///
+/// Recognition is name + geometry + per-table decode validation, in that
+/// order: an object exporting `p11scope_fixed` whose 53,760 bytes hold 64
+/// contiguous 840-byte `{3,2}` tables (the owned fixture's contract in
+/// `tests/fixtures/multi-wrapper/provider.c`). Every table validates through
+/// the same bracketed exact-table reader as 1.5 heap publication (maps-A
+/// membership, one bounded mem read, same-decoder decode, maps-B stability,
+/// generation check); a table that fails any of those is refused loudly,
+/// never attached. The symbol lookup intentionally accepts BSS: the pool is
+/// filled by the provider constructor at load, so file bytes never carry it.
+///
+/// What broad does NOT do: unknown-layout builds (no symbol, e.g. the
+/// stripped fixture) stay publication-driven; the sweep's file-backed tables
+/// are never re-read (a pool table the sweep already decoded is skipped as
+/// covered after an entry-equality check); names stay unauthorized (pool
+/// tables are unlinked heuristic evidence — the 1.3 mislabel guard is
+/// untouched). Costs charge through the shared budget like any other read.
+pub(super) const BROAD_POOL_SYMBOL: &str = "p11scope_fixed";
+
+pub(super) const BROAD_POOL_TABLES: usize = 64;
+
+pub(super) const BROAD_POOL_TABLE_BYTES: usize = 840;
+
+pub(super) const BROAD_POOL_BYTES: usize = BROAD_POOL_TABLES * BROAD_POOL_TABLE_BYTES;
+
+pub(super) const BROAD_POOL_VERSION: (u8, u8) = (3, 2);
+
+pub(super) fn broad_fixed_pool_pass(
+    view: &ProcessView,
+    modules: &mut [ScannedModule],
+    budget: &mut CaptureWorkBudget,
+    counters: &mut DiscoveryCounters,
+) {
+    if !view.still_the_same() {
+        return;
+    }
+    let maps = match Engine::read_maps(view, budget) {
+        Ok(maps) => maps,
+        Err(_) => {
+            broad_note(
+                counters,
+                "broad fixed-family",
+                "the process maps could not be re-read; no fixed-family tables were added",
+            );
+            return;
+        }
+    };
+    let index = match index_maps_or_refuse(&maps, budget) {
+        Ok(index) => index,
+        Err(_) => {
+            broad_note(
+                counters,
+                "broad fixed-family",
+                "the process maps snapshot was refused; no fixed-family tables were added",
+            );
+            return;
+        }
+    };
+    for module in modules.iter_mut() {
+        broad_fixed_pool_module(view, module, &index, budget, counters);
+    }
+}
+
+pub(super) fn broad_note(counters: &mut DiscoveryCounters, subject: &str, reason: &str) {
+    let skipped = Skipped {
+        subject: subject.to_string(),
+        reason: reason.to_string(),
+    };
+    counters.noise.note_skip(&skipped.subject, &skipped.reason);
+    attribution::note(&skipped);
+    counters.object_skips.push(skipped);
+}
+
+pub(super) fn broad_fixed_pool_module(
+    view: &ProcessView,
+    module: &mut ScannedModule,
+    index: &MapIndex<'_>,
+    budget: &mut CaptureWorkBudget,
+    counters: &mut DiscoveryCounters,
+) {
+    let Some(abi) = module.decoder_abi else {
+        return;
+    };
+    let layout = target_layout(abi);
+    let relative = match module.path.strip_prefix('/') {
+        Some(relative) => relative,
+        None => return,
+    };
+    let rooted = Path::new("/").join(relative);
+    let (file, key) = match open_view_rooted_object_cached(
+        view,
+        &rooted,
+        &mut crate::process::MountTableCache::default(),
+        budget,
+    ) {
+        Ok(opened) => opened,
+        Err(_) => return,
+    };
+    if key != module.key {
+        broad_note(
+            counters,
+            &module.path,
+            "broad fixed-family: the object file identity changed under the scan; \
+             no fixed-family tables were added",
+        );
+        return;
+    }
+    let snapshot = match read_elf_snapshot(&file, budget) {
+        Ok(snapshot) => snapshot,
+        Err(_) => return,
+    };
+    let pool_vaddr =
+        match snapshot.defined_symbol_virtual_address(BROAD_POOL_SYMBOL, BROAD_POOL_BYTES) {
+            Ok(Some(vaddr)) => vaddr,
+            // Not a recognized fixed-family build: silence is correct — selected
+            // admission already covered whatever the sweep decoded.
+            Ok(None) => return,
+            Err(reason) => {
+                broad_note(
+                    counters,
+                    &module.path,
+                    &format!("broad fixed-family: {reason}"),
+                );
+                return;
+            }
+        };
+    let bias = match index
+        .entries()
+        .iter()
+        .find(|entry| entry.device == module.key.device && entry.inode == module.key.inode)
+        .and_then(|entry| entry.start.checked_sub(entry.file_offset))
+    {
+        Some(bias) => bias,
+        None => {
+            broad_note(
+                counters,
+                &module.path,
+                "broad fixed-family: no mapping of the object remains; \
+                 no fixed-family tables were added",
+            );
+            return;
+        }
+    };
+    let Some(pool) = bias.checked_add(pool_vaddr) else {
+        broad_note(
+            counters,
+            &module.path,
+            "broad fixed-family: the pool address overflows; \
+             no fixed-family tables were added",
+        );
+        return;
+    };
+    let owned = index.containing(pool).is_some_and(|mapping| {
+        mapping.device == module.key.device && mapping.inode == module.key.inode
+    });
+    if !owned {
+        broad_note(
+            counters,
+            &module.path,
+            "broad fixed-family: the pool address is not mapped by the object; \
+             no fixed-family tables were added",
+        );
+        return;
+    }
+    // Table 0 establishes the stride: without it, stepping is blind.
+    let mut tallies = BroadTallies::default();
+    let mut refused = 0usize;
+    let mut first_reason = None;
+    let stride = match broad_pool_table(view, module, index, budget, pool, layout, &mut tallies) {
+        Ok(stride) => stride,
+        Err(reason) => {
+            broad_note(
+                counters,
+                &module.path,
+                &format!(
+                    "broad fixed-family: pool table 0 refused ({reason}); the pool layout \
+                 is unverified, so no fixed-family tables were added"
+                ),
+            );
+            return;
+        }
+    };
+    if stride != BROAD_POOL_TABLE_BYTES {
+        broad_note(
+            counters,
+            &module.path,
+            &format!(
+                "broad fixed-family: pool table 0 decoded {stride} bytes, not the \
+             {BROAD_POOL_TABLE_BYTES}-byte recipe; no fixed-family tables were added"
+            ),
+        );
+        // Table 0 may already have been added above; drop it — a pool whose
+        // stride is unverified contributes nothing. The probe decoded
+        // something the sweep did not verify, so the sweep's finished
+        // verdict must not survive either.
+        module.tables_scan_finished = false;
+        module.tables.retain(|table| table.address != pool);
+        return;
+    }
+    let mut refused_ordinals = Vec::new();
+    for ordinal in 1..BROAD_POOL_TABLES {
+        let offset = (ordinal as u64).saturating_mul(stride as u64);
+        let Some(address) = pool.checked_add(offset) else {
+            refused += 1;
+            refused_ordinals.push(ordinal);
+            if first_reason.is_none() {
+                first_reason = Some("the pool address overflows".to_string());
+            }
+            continue;
+        };
+        if let Err(reason) =
+            broad_pool_table(view, module, index, budget, address, layout, &mut tallies)
+        {
+            refused += 1;
+            refused_ordinals.push(ordinal);
+            if first_reason.is_none() {
+                first_reason = Some(reason);
+            }
+        }
+    }
+    let first_reason = first_reason.unwrap_or_else(|| "unknown".to_string());
+    if crate::cli::text_is_verbose() {
+        eprintln!(
+            "p11scope: discovery: broad fixed-family: {}: {} table(s) added, {} \
+             already covered, {refused} refused at {refused_ordinals:?} \
+             (first reason: {first_reason})",
+            module.path, tallies.added, tallies.covered,
+        );
+    }
+    if refused > 0 {
+        counters.notes.push(format!(
+            "broad fixed-family: {} refused {refused} pool table(s) at {refused_ordinals:?}; \
+             first reason: {first_reason}",
+            module.path,
+        ));
+    }
+    // Pool augmentation breaks the sweep's finished-ness: added tables mean
+    // the sweep alone did not see the whole surface, and refused pool tables
+    // mean the union is incomplete. Covered-only pools (added and refused
+    // both zero) keep the sweep's verdict.
+    if tallies.added > 0 || refused > 0 {
+        module.tables_scan_finished = false;
+    }
+}
+
+#[derive(Default)]
+pub(super) struct BroadTallies {
+    pub(super) covered: usize,
+    pub(super) added: usize,
+}
+
+/// Validates one pool table through the shared bracketed reader and appends
+/// it unless the sweep already decoded the same bytes. Returns the decoded
+/// table size (the pool stride) on success.
+pub(super) fn broad_pool_table(
+    view: &ProcessView,
+    module: &mut ScannedModule,
+    index: &MapIndex<'_>,
+    budget: &mut CaptureWorkBudget,
+    address: u64,
+    layout: LinuxLayout,
+    tallies: &mut BroadTallies,
+) -> std::result::Result<usize, String> {
+    let (_, mut table, bytes) = Engine::read_exact_table_bracketed(
+        view, address, layout, index, budget, true,
+    )
+    .map_err(|refusal| match refusal {
+        ExactReadRefusal::Budget => "a decode budget ceiling stopped the validation".to_string(),
+        ExactReadRefusal::Unstable => {
+            "the mappings moved or the generation changed during validation".to_string()
+        }
+        ExactReadRefusal::Unreadable => {
+            "the pool address was unreadable when validated".to_string()
+        }
+        ExactReadRefusal::Undecodable => {
+            "the pool bytes did not decode as a function table".to_string()
+        }
+    })?;
+    if table.version != BROAD_POOL_VERSION {
+        return Err(format!(
+            "pool table version is {:?}, not the {:?} recipe",
+            table.version, BROAD_POOL_VERSION
+        ));
+    }
+    table.file_offset = match index.resolve(address) {
+        Resolved::File {
+            file_offset, inode, ..
+        } if inode != 0 => Some(file_offset),
+        _ => None,
+    };
+    // Pool tables carry no publication evidence: unlinked, no live return,
+    // no manifest support — heuristic evidence with unauthorized names.
+    table.live_return = false;
+    table.manifest_supported = false;
+    if let Some(offset) = table.file_offset
+        && let Some(known) = module
+            .tables
+            .iter()
+            .find(|known| known.file_offset == Some(offset) && known.version == table.version)
+    {
+        if known.entries == table.entries {
+            tallies.covered += 1;
+            return Ok(bytes.len());
+        }
+        // Same version-word location, different entries: memory is the
+        // live truth, so the pool instance admits alongside — loudly.
+        eprintln!(
+            "p11scope: discovery: broad fixed-family: {}: pool table at file offset \
+                 {offset:#x} diverges from the swept instance; admitting the live bytes",
+            module.path,
+        );
+    }
+    module.tables.push(table);
+    tallies.added += 1;
+    Ok(bytes.len())
+}
+
+/// One pid's exact provider `.so`-set: the shape key selection groups
+/// by and shape coverage matches against. Shared by the sweep-time
+/// grouping above and the scan-time examination check below, so both
+/// speak the same key space (never decoded provider modules alone).
+pub(super) fn shape_key(entries: &[MapEntry]) -> BTreeSet<ObjectKey> {
+    entries
+        .iter()
+        .filter(|entry| is_provider_mapping(entry))
+        .map(ObjectKey::of)
+        .collect()
+}
+
+/// True when `{proc_root}/<pid>/maps` reads zero bytes: no user
+/// mappings. Fail-closed (false) on any open or read error.
+pub(super) fn maps_is_empty(proc_root: &Path, pid: u32) -> bool {
+    let mut file = match std::fs::File::open(proc_root.join(pid.to_string()).join("maps")) {
+        Ok(file) => file,
+        Err(_) => return false,
+    };
+    let mut byte = [0u8; 1];
+    matches!(std::io::Read::read(&mut file, &mut byte), Ok(0))
+}
+
+/// Freshness-tiered deep-scan selection for multi-pass inventory: groups
+/// holding at least one never-scanned pid come first (rarity-ordered),
+/// then all-scanned groups (rarity-ordered), each represented by its
+/// lowest never-scanned member. A newcomer group ranked below the
+/// pure-rarity cut is still selected once earlier passes scanned the
+/// incumbents, so a stable sweep cannot starve it across passes. With
+/// nothing scanned this agrees with rarity selection exactly.
+/// Under-cap members order by the pass cursor: never-attempted first,
+/// then cut-short retries, then demoted members, then examined ones —
+/// so a budget cut lands on already-examined members first and the
+/// refused tail retries first next pass.
+pub(crate) fn select_fresh_first_candidates(
+    sweep: &[(u32, Vec<MapEntry>)],
+    max_pids: usize,
+    tiers: &crate::discovery::scan_pass::MemberTiers,
+) -> Vec<u32> {
+    if sweep.len() <= max_pids {
+        return tiers.order_under_cap(&sweep.iter().map(|(pid, _)| *pid).collect::<Vec<_>>());
+    }
+    let scanned = tiers.scanned_equivalent();
+    // Same exact-maps grouping and census as rarity selection.
+    let mut groups: BTreeMap<BTreeSet<ObjectKey>, Vec<u32>> = BTreeMap::new();
+    let mut unmapped: Vec<u32> = Vec::new();
+    for (pid, entries) in sweep {
+        let key: BTreeSet<ObjectKey> = entries
+            .iter()
+            .filter(|entry| is_provider_mapping(entry))
+            .map(ObjectKey::of)
+            .collect();
+        if key.is_empty() {
+            unmapped.push(*pid);
+        } else {
+            groups.entry(key).or_default().push(*pid);
+        }
+    }
+    let mut census: BTreeMap<ObjectKey, usize> = BTreeMap::new();
+    for (key, members) in &groups {
+        for file in key {
+            *census.entry(*file).or_default() += members.len();
+        }
+    }
+    let mut ordered: Vec<(BTreeSet<ObjectKey>, Vec<u32>)> = groups.into_iter().collect();
+    for (_, members) in &mut ordered {
+        members.sort_unstable();
+    }
+    ordered.sort_by_key(|(key, members)| {
+        let min_global = key
+            .iter()
+            .map(|file| census[file])
+            .min()
+            .unwrap_or(usize::MAX);
+        (min_global, members.len(), members[0])
+    });
+    unmapped.sort_unstable();
+    // `partition` preserves the sorted order within each tier.
+    let (fresh_unmapped, stale_unmapped): (Vec<u32>, Vec<u32>) =
+        unmapped.into_iter().partition(|pid| !scanned.contains(pid));
+    let (fresh_groups, stale_groups): (Vec<_>, Vec<_>) = ordered
+        .into_iter()
+        .partition(|(_, members)| members.iter().any(|pid| !scanned.contains(pid)));
+    fresh_groups
+        .into_iter()
+        .chain(stale_groups)
+        .map(|(_, members)| {
+            members
+                .iter()
+                .copied()
+                .find(|pid| !scanned.contains(pid))
+                .unwrap_or(members[0])
+        })
+        .chain(fresh_unmapped)
+        .chain(stale_unmapped)
+        .take(max_pids)
+        .collect()
+}
+
+pub(super) fn read_cold_maps_snapshot(
+    pid: u32,
+    budget: &mut CaptureWorkBudget,
+    deadline: std::time::Instant,
+) -> Result<Vec<MapEntry>, String> {
+    process::with_cold_snapshot_filesystem(pid, budget, deadline, |filesystem, budget| {
+        let maps = filesystem.open_maps().map_err(|error| error.to_string())?;
+        read_maps_or_refuse(maps, budget, crate::attach::monotonic_ns)
+    })
+}
+
+/// A scan gap is contradicted only when the capture ends up attaching a full
+/// table for the same path. This covers a module that was not mapped and one
+/// that was mapped but empty in file-backed data; both can race a later load.
+/// Judged by capture end, like §4.12 corroboration. Every other scan loss, and
+/// a module that really did stay empty, is untouched.
+pub(super) fn scan_gap_this_capture_attached(
+    modules: &[plan::ModuleSummary],
+    skip: &Skipped,
+) -> bool {
+    (skip.reason == "not mapped in the target"
+        || skip
+            .reason
+            .contains("no function table was found in its file-backed data"))
+        && modules.iter().any(|module| {
+            module.path == skip.subject && module.tables.iter().any(|table| table.entries > 0)
+        })
+}
+
+/// Whether every retained object `module` names — its own file and
+/// every table-entry target — still matches its pin. An object with
+/// no retained identity has nothing to disprove and passes: only an
+/// observed change refuses, never missing evidence.
+pub(super) fn scanned_module_objects_unchanged(
+    pinned: &PinnedObjects,
+    module: &ScannedModule,
+) -> bool {
+    let own = (module.key, module.path.as_str());
+    let entries = module
+        .tables
+        .iter()
+        .flat_map(|table| &table.entries)
+        .map(|entry| (entry.object, entry.object_path.as_str()));
+    std::iter::once(own).chain(entries).all(|(key, path)| {
+        pinned
+            .id_for_scanned(module, key, path)
+            .is_none_or(|id| pinned.object_unchanged(id) == Ok(true))
+    })
+}
+
+pub(super) fn usable_path(maps: &MapIndex<'_>, mapping: &MapEntry) -> Option<PathBuf> {
+    match maps.resolve(mapping.start) {
+        Resolved::File {
+            path: MappedPath::Usable(path),
+            inode,
+            ..
+        } if inode != 0 => Some(path),
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+pub(super) fn exact_executable_mapping<'a>(
+    maps: &MapIndex<'a>,
+    identity: ObjectKey,
+) -> Option<(&'a MapEntry, PathBuf)> {
+    maps.entries()
+        .iter()
+        .filter(|mapping| mapping.permissions[2] == b'x' && ObjectKey::of(mapping) == identity)
+        .find_map(|mapping| usable_path(maps, mapping).map(|path| (mapping, path)))
+}
+
+#[cfg(test)]
+pub(super) const ELF_HEADER_BYTES: usize = 64;
+
+#[cfg(test)]
+pub(super) const ELF_PROGRAM_HEADER_BYTES: usize = 56;
+
+pub(super) const MAX_PROGRAM_HEADER_TABLE_BYTES: usize = 64 * 1024;
+
+pub(super) const MAX_INTERPRETER_BYTES: usize = 4096;
+
+pub(super) fn read_exact_at(
+    file: &std::fs::File,
+    bytes: &mut [u8],
+    offset: u64,
+) -> std::result::Result<(), String> {
+    let mut done = 0usize;
+    while done < bytes.len() {
+        let at = offset
+            .checked_add(done as u64)
+            .ok_or_else(|| "bounded ELF read offset overflowed".to_string())?;
+        let read = file
+            .read_at(&mut bytes[done..], at)
+            .map_err(|error| format!("bounded ELF pread failed: {error}"))?;
+        if read == 0 {
+            return Err("bounded ELF pread ended before the requested bytes".into());
+        }
+        done += read;
+    }
+    Ok(())
+}
+
+pub(super) fn little_u32(bytes: &[u8]) -> u32 {
+    u32::from_le_bytes(bytes.try_into().expect("a four-byte ELF field"))
+}
+
+pub(super) fn little_u64(bytes: &[u8]) -> u64 {
+    u64::from_le_bytes(bytes.try_into().expect("an eight-byte ELF field"))
+}
+
+pub(super) fn read_bounded_interpreter(
+    file: &std::fs::File,
+    size: u64,
+) -> std::result::Result<(Option<PathBuf>, ElfAbi), String> {
+    let mut ident = [0u8; 16];
+    read_exact_at(file, &mut ident, 0)?;
+    let (abi, header_bytes, program_bytes, machine) = match ident[4] {
+        1 => (ElfAbi::Ilp32, 52, 32, 3),
+        2 => (ElfAbi::Lp64, 64, 56, 62),
+        _ => return Err("retained executable has an unsupported ELF class".into()),
+    };
+    let mut header = vec![0u8; header_bytes];
+    read_exact_at(file, &mut header, 0)?;
+    if &header[..4] != b"\x7fELF"
+        || header[5] != 1
+        || header[6] != 1
+        || !matches!(little_u16(&header[16..18]), 2 | 3)
+        || little_u16(&header[18..20]) != machine
+        || little_u32(&header[20..24]) != 1
+    {
+        return Err("retained executable is not a supported conventional x86 ELF".into());
+    }
+    let (table_offset, ehsize_at, phentsize_at, phnum_at) = match abi {
+        ElfAbi::Lp64 => (little_u64(&header[32..40]), 52, 54, 56),
+        ElfAbi::Ilp32 => (u64::from(little_u32(&header[28..32])), 40, 42, 44),
+    };
+    if little_u16(&header[ehsize_at..ehsize_at + 2]) as usize != header_bytes
+        || little_u16(&header[phentsize_at..phentsize_at + 2]) as usize != program_bytes
+    {
+        return Err("retained executable has a noncanonical program-header layout".into());
+    }
+    let count = little_u16(&header[phnum_at..phnum_at + 2]);
+    if count == 0 || count == 0xffff {
+        return Err("retained executable has no bounded ordinary program-header table".into());
+    }
+    let table_len = usize::from(count)
+        .checked_mul(program_bytes)
+        .filter(|length| *length <= MAX_PROGRAM_HEADER_TABLE_BYTES)
+        .ok_or_else(|| "retained executable program-header table is too large".to_string())?;
+    table_offset
+        .checked_add(table_len as u64)
+        .filter(|end| *end <= size)
+        .ok_or_else(|| "retained executable program-header table is out of bounds".to_string())?;
+    let mut table = vec![0u8; table_len];
+    read_exact_at(file, &mut table, table_offset)?;
+
+    let mut interpreter = None;
+    for program in table.chunks_exact(program_bytes) {
+        if little_u32(&program[..4]) != 3 {
+            continue;
+        }
+        if interpreter.is_some() {
+            return Err("retained executable has more than one PT_INTERP".into());
+        }
+        let (offset, length) = match abi {
+            ElfAbi::Lp64 => (
+                little_u64(&program[8..16]),
+                little_u64(&program[32..40])
+                    .try_into()
+                    .map_err(|_| "PT_INTERP length does not fit usize".to_string())?,
+            ),
+            ElfAbi::Ilp32 => (
+                u64::from(little_u32(&program[4..8])),
+                little_u32(&program[16..20]) as usize,
+            ),
+        };
+        if !(2..=MAX_INTERPRETER_BYTES).contains(&length) {
+            return Err("PT_INTERP length is outside the bounded range".into());
+        }
+        offset
+            .checked_add(length as u64)
+            .filter(|end| *end <= size)
+            .ok_or_else(|| "PT_INTERP range is out of bounds".to_string())?;
+        let mut bytes = vec![0u8; length];
+        read_exact_at(file, &mut bytes, offset)?;
+        let Some(path) = bytes.strip_suffix(&[0]) else {
+            return Err("PT_INTERP is not terminated by one trailing NUL".into());
+        };
+        if path.is_empty() || path.contains(&0) || path[0] != b'/' {
+            return Err("PT_INTERP is not one nonempty absolute path".into());
+        }
+        interpreter = Some(PathBuf::from(std::ffi::OsStr::from_bytes(path)));
+    }
+    Ok((interpreter, abi))
+}
+
+pub(super) fn loader_state_address(
+    snapshot: &ElfSnapshot,
+) -> std::result::Result<Option<u64>, String> {
+    let offset = match snapshot.abi() {
+        ElfAbi::Lp64 => 24,
+        ElfAbi::Ilp32 => 12,
+    };
+    snapshot
+        .defined_symbol_virtual_address("_r_debug", offset + 4)?
+        .map(|address| {
+            address
+                .checked_add(offset as u64)
+                .ok_or_else(|| "loader r_state address overflows u64".to_string())
+        })
+        .transpose()
+}
+
+/// One dynamic loader file's arming facts: reused from an earlier completed
+/// arm when the opened file still has the same `st_dev` and pin, otherwise
+/// read from the file under the capture budget exactly as before. Returns the
+/// key alongside freshly read facts whose pin held across the read, so the
+/// caller can retain them once its arm commits; a reuse returns `None`.
+pub(super) fn loader_elf_facts(
+    file: &std::fs::File,
+    budget: &mut CaptureWorkBudget,
+) -> std::result::Result<(LoaderElfFacts, Option<LoaderFactsKey>), String> {
+    let key = LoaderFactsKey {
+        device: file
+            .metadata()
+            .map_err(|error| format!("metadata failed: {error}"))?
+            .dev(),
+        pin: pin_of(file)?,
+    };
+    // Nothing is read for this hit, but the file may have changed since the
+    // key was taken; only the still-unchanged file may reuse the facts.
+    if let Some(facts) = budget
+        .loader_elf_facts_for(&key)
+        .filter(|_| pin_of(file).is_ok_and(|after| after == key.pin))
+    {
+        return Ok((facts, None));
+    }
+    let snapshot = read_elf_snapshot(file, budget)?;
+    let facts = LoaderElfFacts {
+        abi: snapshot.abi(),
+        hook: snapshot
+            .defined_symbol("_dl_debug_state")
+            .map(|hook| hook.filter(|hook| snapshot.is_executable_offset(hook.file_offset))),
+        state_address: loader_state_address(&snapshot),
+    };
+    let stable = pin_of(file).is_ok_and(|after| after == key.pin);
+    Ok((facts, stable.then_some(key)))
+}
+
+pub(super) const NO_EXECUTABLE_MAPPING_REASON: &str =
+    "retained executable has no usable executable mapping";
+
+pub(super) const NO_LOADER_MAPPING_REASON: &str =
+    "PT_INTERP has no usable executable loader mapping";
+
+pub(super) fn executable_map_snapshot(
+    maps: &MapIndex<'_>,
+    identity: ObjectKey,
+    budget: &mut CaptureWorkBudget,
+) -> std::result::Result<Vec<(MapEntry, PathBuf)>, String> {
+    let mut mappings = Vec::new();
+    for mapping in maps.entries() {
+        budget.spend(1)?;
+        if mapping.permissions[2] != b'x' || ObjectKey::of(mapping) != identity {
+            continue;
+        }
+        budget.spend(1)?;
+        if let Some(path) = usable_path(maps, mapping) {
+            mappings.push((mapping.clone(), path));
+        }
+    }
+    if mappings.is_empty() {
+        return Err(NO_EXECUTABLE_MAPPING_REASON.into());
+    }
+    Ok(mappings)
+}
+
+pub(super) fn loader_map_snapshot(
+    maps: &MapIndex<'_>,
+    identity: ObjectKey,
+    budget: &mut CaptureWorkBudget,
+) -> std::result::Result<(PathBuf, Vec<MapEntry>), String> {
+    let mut by_path: BTreeMap<PathBuf, Vec<MapEntry>> = BTreeMap::new();
+    for mapping in maps.entries() {
+        budget.spend(1)?;
+        if mapping.permissions[2] != b'x' || ObjectKey::of(mapping) != identity {
+            continue;
+        }
+        budget.spend(1)?;
+        if let Some(path) = usable_path(maps, mapping) {
+            by_path.entry(path).or_default().push(mapping.clone());
+        }
+    }
+    let mut by_path = by_path.into_iter();
+    let Some(loader) = by_path.next() else {
+        return Err(NO_LOADER_MAPPING_REASON.into());
+    };
+    if by_path.next().is_some() {
+        return Err("PT_INTERP mapping identity has more than one usable path".into());
+    }
+    Ok(loader)
+}
+
+/// The executable snapshot for one retained fd: on pre-6.8 kernels an
+/// overlayfs fd's own key finds no mapping (maps prints the backing device),
+/// so retry once on the key the kernel renders for this exact fd. Any other
+/// error — budget, ambiguity — keeps today's outcome unchanged.
+pub(super) fn executable_snapshot_for_fd(
+    maps: &MapIndex<'_>,
+    file: &std::fs::File,
+    fd_key: ObjectKey,
+    budget: &mut CaptureWorkBudget,
+    probe: &impl SelfMappingProbe,
+) -> std::result::Result<Vec<(MapEntry, PathBuf)>, String> {
+    match executable_map_snapshot(maps, fd_key, budget) {
+        Err(error) if error == NO_EXECUTABLE_MAPPING_REASON => {
+            match self_mapped_fallback_key(file, fd_key, budget, probe) {
+                Some(probed) => executable_map_snapshot(maps, probed, budget),
+                None => Err(error),
+            }
+        }
+        outcome => outcome,
+    }
+}
+
+/// The loader snapshot for one retained fd: the same overlay fallback as
+/// [`executable_snapshot_for_fd`].
+pub(super) fn loader_snapshot_for_fd(
+    maps: &MapIndex<'_>,
+    file: &std::fs::File,
+    fd_key: ObjectKey,
+    budget: &mut CaptureWorkBudget,
+    probe: &impl SelfMappingProbe,
+) -> std::result::Result<(PathBuf, Vec<MapEntry>), String> {
+    match loader_map_snapshot(maps, fd_key, budget) {
+        Err(error) if error == NO_LOADER_MAPPING_REASON => {
+            match self_mapped_fallback_key(file, fd_key, budget, probe) {
+                Some(probed) => loader_map_snapshot(maps, probed, budget),
+                None => Err(error),
+            }
+        }
+        outcome => outcome,
+    }
+}
+
+/// Whether a pinned loader key agrees with a freshly opened locator key
+/// across the pre-6.8 overlayfs maps-identity split. The pre-exec pin
+/// carries the kernel maps identity on overlayfs while the locator key
+/// comes from the opened fd, so a plain comparison refuses the same
+/// loader on split kernels. Equal keys accept without consulting the
+/// probe; a split accepts only when the kernel renders this exact fd at
+/// the pinned maps key, and anything else — including a probe that
+/// cannot decide — refuses.
+pub(super) fn loader_pin_matches_locator(
+    pin_key: ObjectKey,
+    locator_key: ObjectKey,
+    file: &std::fs::File,
+    budget: &mut CaptureWorkBudget,
+    probe: &impl SelfMappingProbe,
+) -> bool {
+    opened_file_matches_maps(file, locator_key, pin_key, budget, probe)
+}
+
+/// The authority re-proof's reading of one self-mapping probe answer: the
+/// probed rendering matches the retained pin, it provably does not, or the
+/// probe could not decide. Pure mapping (unit-tested), so the
+/// `pin_key`/`loader_key` roles cannot drift from the shared bool API.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum ProbeSplit {
+    Match,
+    Mismatch,
+    Unknown,
+}
+
+/// Map one detailed probe answer against the retained pin key. A split
+/// rendering matches only the pin key itself (the bool API's
+/// `probed == maps_key`); an agreeing rendering mismatches here because
+/// the caller only consults the probe when the keys already differ (the
+/// bool API's `false`); an inconclusive probe is unknown, never a
+/// mismatch.
+pub(super) fn resolve_probe_split(pin_key: ObjectKey, fallback: SelfMappedFallback) -> ProbeSplit {
+    match fallback {
+        SelfMappedFallback::Split(probed) if probed == pin_key => ProbeSplit::Match,
+        SelfMappedFallback::Split(_) | SelfMappedFallback::Agrees => ProbeSplit::Mismatch,
+        SelfMappedFallback::Inconclusive => ProbeSplit::Unknown,
+    }
+}
+
+pub(super) fn unique_mapping_for_offset(
+    mappings: &[MapEntry],
+    offset: u64,
+) -> std::result::Result<MapEntry, String> {
+    let mut matches = mappings.iter().filter(|mapping| {
+        let len = mapping.end.saturating_sub(mapping.start);
+        (mapping.file_offset..mapping.file_offset.saturating_add(len)).contains(&offset)
+    });
+    let Some(mapping) = matches.next() else {
+        return Err("offset does not resolve inside an exact executable mapping".into());
+    };
+    if matches.next().is_some() {
+        return Err("offset resolves inside more than one exact executable mapping".into());
+    }
+    Ok(mapping.clone())
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct LoaderAuthority {
+    pub(super) executable_file: FileSnapshot,
+    pub(super) executable_key: ObjectKey,
+    pub(super) executable_maps: Vec<(MapEntry, PathBuf)>,
+    pub(super) executable_abi: ElfAbi,
+    pub(super) interpreter: PathBuf,
+    pub(super) interpreter_file: FileSnapshot,
+    pub(super) loader_key: ObjectKey,
+    pub(super) loader_path: PathBuf,
+    pub(super) loader_maps: Vec<MapEntry>,
+}
+
+pub(super) struct LoaderLocator {
+    pub(super) authority: LoaderAuthority,
+    pub(super) maps: Vec<MapEntry>,
+}
+
+#[derive(Debug)]
+pub(super) enum OwnedPrearmAttachDisposition {
+    Attached,
+    Unavailable {
+        reason: String,
+    },
+    Lifecycle {
+        producer_exists: bool,
+        reason: String,
+    },
+}
+
+pub(super) fn classify_owned_prearm_attach(
+    attach: GenerationMutation<std::result::Result<bool, DynamicLoaderAttachFailure>>,
+) -> OwnedPrearmAttachDisposition {
+    match attach {
+        GenerationMutation::Committed(Ok(true)) => OwnedPrearmAttachDisposition::Attached,
+        GenerationMutation::Committed(Err(DynamicLoaderAttachFailure::KernelUnavailable(
+            error,
+        ))) => OwnedPrearmAttachDisposition::Unavailable {
+            reason: format!("{error:#}"),
+        },
+        GenerationMutation::Committed(Err(error)) => OwnedPrearmAttachDisposition::Lifecycle {
+            producer_exists: false,
+            reason: format!("dynamic loader attachment invariant failed: {error}"),
+        },
+        GenerationMutation::PrecheckFailed => OwnedPrearmAttachDisposition::Lifecycle {
+            producer_exists: false,
+            reason: "the owned executable provenance changed before loader attachment".into(),
+        },
+        GenerationMutation::PostcheckFailed(Err(error)) => {
+            OwnedPrearmAttachDisposition::Lifecycle {
+                producer_exists: false,
+                reason: format!(
+                    "the owned executable provenance changed around failed loader attachment: {error}"
+                ),
+            }
+        }
+        GenerationMutation::Committed(Ok(false)) => OwnedPrearmAttachDisposition::Lifecycle {
+            producer_exists: true,
+            reason: "the pre-arm loader context unexpectedly reused an existing producer".into(),
+        },
+        GenerationMutation::PostcheckFailed(Ok(_)) => OwnedPrearmAttachDisposition::Lifecycle {
+            producer_exists: true,
+            reason: "the owned executable provenance changed around loader attachment".into(),
+        },
+    }
+}
+
+#[derive(Debug)]
+pub(super) enum LoaderArmFailure {
+    Ordinary(anyhow::Error),
+    Invariant(anyhow::Error),
+    /// The view was never an arming candidate: no executable (exe readlink
+    /// ENOENT) or a static executable (locator None). Silent `Ok(false)`,
+    /// no mark, no loader-registry record — retried next tick like any
+    /// unarmed view.
+    NotArmable,
+    /// Binding was never attempted: the loader apply was refused by the
+    /// silent proven-exit abort (usually a stale dead sibling in the
+    /// shared candidate) or additions already closed, while the view
+    /// stayed valid. Silent re-arm next tick, no record — the apply
+    /// committed nothing and disclosed nothing, so no context exists to
+    /// classify. Carries the apply's `changed` resync signal.
+    Deferred {
+        changed: bool,
+    },
+}
+
+impl LoaderArmFailure {
+    pub(super) fn ordinary(error: anyhow::Error) -> Self {
+        Self::Ordinary(error)
+    }
+
+    pub(super) fn invariant(error: anyhow::Error) -> Self {
+        Self::Invariant(error)
+    }
+}
+
+impl From<anyhow::Error> for LoaderArmFailure {
+    fn from(error: anyhow::Error) -> Self {
+        Self::ordinary(error)
+    }
+}
+
+pub(super) fn begin_owned_prearm_retirement_with<T>(
+    registry: &mut LoaderRegistry,
+    context: LoaderContextId,
+    registry_attached: bool,
+    errors: &mut Vec<String>,
+    drain: impl FnOnce() -> Result<T>,
+) -> Option<T> {
+    let transition = if registry_attached {
+        registry.tombstone(context)
+    } else {
+        registry.cancel_prepared(context)
+    };
+    if let Err(error) = transition {
+        errors.push(error);
+    }
+    match drain() {
+        Ok(drained) => Some(drained),
+        Err(error) => {
+            errors.push(format!("post-detach discovery drain failed: {error:#}"));
+            None
+        }
+    }
+}
+
+pub(super) enum LoaderArmOutcome {
+    Changed(bool),
+    OrdinaryFailure(anyhow::Error),
+    GenerationLost {
+        changed: bool,
+        failure: Option<LoaderArmFailure>,
+    },
+    Invariant(anyhow::Error),
+    NotArmable,
+    Deferred {
+        changed: bool,
+    },
+}
+
+pub(super) fn loader_arm_outcome(
+    generation_valid: bool,
+    result: std::result::Result<bool, LoaderArmFailure>,
+) -> LoaderArmOutcome {
+    if !generation_valid {
+        let changed = match &result {
+            Ok(changed) => *changed,
+            Err(LoaderArmFailure::Deferred { changed }) => *changed,
+            Err(_) => false,
+        };
+        return LoaderArmOutcome::GenerationLost {
+            changed,
+            failure: result.err(),
+        };
+    }
+    match result {
+        Ok(changed) => LoaderArmOutcome::Changed(changed),
+        Err(LoaderArmFailure::Ordinary(error)) => LoaderArmOutcome::OrdinaryFailure(error),
+        Err(LoaderArmFailure::Invariant(error)) => LoaderArmOutcome::Invariant(error),
+        Err(LoaderArmFailure::NotArmable) => LoaderArmOutcome::NotArmable,
+        Err(LoaderArmFailure::Deferred { changed }) => LoaderArmOutcome::Deferred { changed },
+    }
+}
+
+/// Whether two mappings are the same file-backed object at a different load
+/// base — what an `exec` does to the loader. Everything an identity is made of
+/// is unchanged; only the address moved, so this is never a substitute for the
+/// exact match, only a reason not to call the mismatch a discovery loss.
+pub(super) fn same_object_remapped(expected: &MapEntry, observed: &MapEntry) -> bool {
+    expected != observed
+        && ObjectKey::of(expected) == ObjectKey::of(observed)
+        && expected.file_offset == observed.file_offset
+        && expected.permissions == observed.permissions
+        && expected.raw_path == observed.raw_path
+}
+
+pub(super) fn validate_loader_record_context<'a>(
+    registry: &'a mut LoaderRegistry,
+    terminal_owner: Option<LoaderContextId>,
+    record: &DiscoveryRecord,
+    view: ProcessViewId,
+    loader: PinnedObjectId,
+    mapping: &MapEntry,
+) -> std::result::Result<&'a crate::discovery::loader::LoaderContext, String> {
+    let record_context = LoaderContextId::from_case_id(record.case_id);
+    if terminal_owner == Some(record_context) {
+        registry.validate_terminal_hit(
+            record_context,
+            view,
+            loader,
+            mapping,
+            record.table_ptr,
+            record.hook_ts_ns,
+        )
+    } else {
+        registry.validate_hit(
+            record.case_id,
+            view,
+            loader,
+            mapping,
+            record.table_ptr,
+            record.hook_ts_ns,
+        )
+    }
+}
+
+pub(super) fn mapped_object(view: &ProcessView, mapping: &MapEntry, path: &Path) -> ScannedModule {
+    ScannedModule {
+        table_decode_attempted: false,
+        key_is_identity: false,
+        module_hint: None,
+        mapped_identity: None,
+        double_loaded: false,
+        same_file_loads: 1,
+        pre_copy_up: None,
+        view: view.id(),
+        mount_namespace: view.mount_namespace(),
+        key: ObjectKey::of(mapping),
+        path: path.display().to_string(),
+        tables_scan_finished: false,
+        tables_decode_stopped: false,
+        decoder_abi: None,
+        exports: Vec::new(),
+        tables: Vec::new(),
+        interfaces: Vec::new(),
+    }
+}

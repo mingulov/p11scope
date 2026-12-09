@@ -2879,3 +2879,378 @@ impl Engine {
         }
     }
 }
+
+#[cfg(test)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ViewLogOwner {
+    Owned,
+    Ambient,
+}
+
+#[cfg(test)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ViewLogArmed {
+    Armed,
+    Unarmed,
+}
+
+/// Named gap for live newcomers held behind exhausted view capacity with no
+/// evictable view anywhere: ordinary relief cannot free a slot, so the
+/// waiters stay queued until a view exits. Fixed text, so the published
+/// output keeps one entry however many newcomers wait; pending still counts
+/// them every tick and the end-of-run sweep counts leftovers.
+pub(super) const CAPACITY_NO_VICTIM_SUBJECT: &str = "live process admission";
+
+pub(super) const CAPACITY_NO_VICTIM_REASON: &str = "capture process-view capacity was exhausted with no evictable view; a live newcomer waited for admission";
+
+/// Internal dropped-pass aggregate for one error text: how many passes
+/// dropped with it, and the first/last pass numbers (diagnostics only).
+pub(super) struct DroppedPassAggregate {
+    pub(super) count: u64,
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub(super) first_pass: u64,
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub(super) last_pass: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) struct InventorySurfaceBase {
+    pub(super) provider: PinnedTimingKey,
+    pub(super) table_file_offset: u64,
+    pub(super) kind: InventorySurfaceKind,
+    pub(super) name: PrivateSelectionName,
+    pub(super) version: SelectionVersionClass,
+    pub(super) flags: u64,
+    /// Address-free source identity for offline surfaces. Scan surfaces use
+    /// `None`; a manifest ordinal and surface index cannot collide with a
+    /// different accepted manifest.
+    pub(super) manifest_identity: Option<(u32, u32)>,
+}
+
+pub(super) fn manifest_inventory_surface_key(
+    provider: PinnedTimingKey,
+    manifest: u32,
+    index: usize,
+    surface: &p11scope_manifest::manifest::SurfaceRecord,
+) -> Option<InventorySurfaceKey> {
+    let index = u32::try_from(index).ok()?;
+    let (kind, name, flags) = match &surface.source {
+        SurfaceSource::LegacyFunctionList => (
+            InventorySurfaceKind::Legacy,
+            PrivateSelectionName::Legacy,
+            0,
+        ),
+        SurfaceSource::Interface {
+            classification,
+            flags,
+            ..
+        } => (
+            InventorySurfaceKind::Interface,
+            match classification {
+                p11scope_manifest::manifest::InterfaceClassification::ExactStandard => {
+                    PrivateSelectionName::ExactStandard
+                }
+                p11scope_manifest::manifest::InterfaceClassification::CorroboratedStandardPrefix => {
+                    PrivateSelectionName::Other(Vec::new())
+                }
+            },
+            *flags,
+        ),
+    };
+    Some(InventorySurfaceKey {
+        base: InventorySurfaceBase {
+            provider,
+            table_file_offset: index as u64,
+            kind,
+            name,
+            version: surface
+                .version
+                .map_or(SelectionVersionClass::Other, |version| {
+                    inventory_version_class((version.major, version.minor))
+                }),
+            flags,
+            manifest_identity: Some((manifest, index)),
+        },
+        duplicate: 0,
+    })
+}
+
+pub(super) fn canonical_inventory_keys(
+    mut bases: Vec<InventorySurfaceBase>,
+) -> Vec<InventorySurfaceKey> {
+    bases.sort();
+    let mut prior = None;
+    let mut duplicate = 0u16;
+    bases
+        .into_iter()
+        .map(|base| {
+            if prior.as_ref() == Some(&base) {
+                duplicate = duplicate.saturating_add(1);
+            } else {
+                duplicate = 0;
+            }
+            prior = Some(base.clone());
+            InventorySurfaceKey { base, duplicate }
+        })
+        .collect()
+}
+
+pub(super) fn admit_inventory_keys(
+    history: &mut CaptureHistory,
+    keys: Vec<InventorySurfaceKey>,
+) -> Vec<InventorySurfaceKey> {
+    let new_surfaces = keys
+        .iter()
+        .filter(|key| !history.selection_surfaces.contains(*key))
+        .count();
+    let admit_all = history
+        .selection_surfaces
+        .len()
+        .checked_add(new_surfaces)
+        .is_some_and(|total| total <= MAX_LIVE_SELECTION_SURFACES);
+    if admit_all {
+        history.selection_surfaces.extend(keys.iter().cloned());
+    } else {
+        history.selection_truncated = true;
+        insert_selection_loss(
+            history,
+            "the bounded selection surface inventory was truncated",
+        );
+    }
+    keys.into_iter()
+        .filter(|key| history.selection_surfaces.contains(key))
+        .collect()
+}
+
+#[derive(Default)]
+pub(super) struct CandidateAdmission {
+    pub(super) stale_views: BTreeSet<ProcessViewId>,
+    pub(super) missing_contexts: Vec<LoaderContextId>,
+    pub(super) targets_ok: bool,
+    pub(super) newly_rejected_keys: BTreeSet<ObjectKey>,
+}
+
+impl CandidateAdmission {
+    pub(super) fn refuses_candidate(&self) -> bool {
+        !self.targets_ok || !self.stale_views.is_empty() || !self.missing_contexts.is_empty()
+    }
+
+    pub(super) fn requires_conservative_apply(&self, mutation_started: bool) -> bool {
+        mutation_started && self.refuses_candidate()
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct CandidateTableProof {
+    pub(super) address: u64,
+    pub(super) requirement: SurfaceRequirement,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct CandidateFallbackProof {
+    pub(super) module_view: ProcessViewId,
+    pub(super) module_key: ObjectKey,
+    pub(super) module_path: String,
+    pub(super) recorded_key: ObjectKey,
+    pub(super) object_path: String,
+    pub(super) provenance_path: String,
+    pub(super) is_module: bool,
+    pub(super) replacement: PinnedObjectId,
+    pub(super) tables: Vec<CandidateTableProof>,
+}
+
+/// How a marked newcomer generation's descendant gap was counted.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum NewcomerGapCount {
+    /// Its drained exit counted it (or matched an exit that did).
+    Exit,
+    /// The end-of-run sweep counted it while it was still pending.
+    Finish,
+}
+
+/// True when `pid` is provably a kernel thread with no user address
+/// space: the `PF_KTHREAD` flag in `{proc_root}/<pid>/stat` plus an
+/// empty `{proc_root}/<pid>/maps` (one byte decides; a mapping-heavy
+/// address space is never read whole). The single-pid twin of the
+/// sweep predicate above, for pids the sweep never snapshotted, so
+/// the exit/descendant-gap ledger skips kernel-thread generations at
+/// the same cause. Fail-closed: any unreadable or unparsable input —
+/// a reaped pid, a refused maps read, a malformed stat — answers
+/// false and the caller keeps counting.
+pub(crate) fn pid_is_kernel_thread(proc_root: &Path, pid: u32) -> bool {
+    let stat = std::fs::read_to_string(proc_root.join(pid.to_string()).join("stat"));
+    let flagged = stat.is_ok_and(|text| {
+        process::stat_flags_from_stat_text(&text)
+            .is_some_and(|flags| flags & process::PF_KTHREAD != 0)
+    });
+    if !flagged {
+        return false;
+    }
+    maps_is_empty(proc_root, pid)
+}
+
+/// The `discovery[]` record: what was found, where it was found, and how well
+/// the two sources agreed. Identity is `{dev, ino, sha256}` — a path here is
+/// only the label the source that saw it used, and for anything the scan found
+/// that label lives in the *target's* mount namespace.
+///
+/// Total over its inputs: a planned object whose pin vanished before
+/// evidence rendered (file churn between planning and publication)
+/// leaves its row and files a named gap in the returned Vec instead
+/// of panicking the live render path. Callers file those gaps into
+/// history losses, which disclose them and force PARTIAL.
+pub(super) const PLANNED_OBJECT_WITHOUT_PIN_SUBJECT: &str = "planned provider object";
+
+/// Where one pin-omission gap came from: enough to re-identify the planned
+/// object at capture end and prove nothing was lost while it was omitted.
+/// Module rows anchor on the stable module id plus the plan-row key;
+/// slot rows anchor on the append-only slot index plus the object id
+/// (slots carry no key of their own).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct PinGapProvenance {
+    pub module_id: plan::ModuleId,
+    pub object: PinnedObjectId,
+    pub key: Option<ObjectKey>,
+    pub slot_index: Option<u32>,
+    pub path: String,
+}
+
+pub(super) fn remove_stale_views(
+    discovered: &mut Engine,
+    stale: &[ProcessViewId],
+) -> Result<usize> {
+    let accepted: BTreeSet<_> = discovered.views.iter().map(ProcessView::id).collect();
+    let stale: BTreeSet<_> = stale
+        .iter()
+        .copied()
+        .filter(|view| accepted.contains(view))
+        .collect();
+    discovered.close_cgroup_admissions_at_removal(&stale);
+    discovered.settle_leader_exits_at_removal(stale.iter().copied());
+    let before = discovered.views.len();
+    discovered.views.retain(|view| !stale.contains(&view.id()));
+    let removed = before - discovered.views.len();
+    if removed == 0 {
+        bail!("lifecycle check did not identify an accepted process view");
+    }
+    for view in stale {
+        discovered.release_view_id(view);
+        discovered.scan_inputs.remove(&view);
+        let skipped = Skipped {
+            subject: "process view".into(),
+            reason: STALE_VIEW_REASON.into(),
+        };
+        discovered
+            .base_counters
+            .noise
+            .note_skip(&skipped.subject, &skipped.reason);
+        attribution::note(&skipped);
+        discovered.base_counters.object_skips.push(skipped);
+    }
+    rebuild_discovered(discovered)?;
+    // Stale removals happen during attach preparation, after the initial
+    // report: flush their summaries now so the operator sees them before the
+    // capture starts, and live accumulation starts fresh. Merged first so
+    // the report keeps their counts beside the initial breakdown.
+    if crate::run::capture_diagnostics_on() {
+        discovered.counters.noise.report();
+    }
+    flush_rebuilt_noise_to_totals(discovered);
+    Ok(removed)
+}
+
+/// Whether one live table preserves everything a carrier table still
+/// supplies: the same stable table identity (file offset), same
+/// version and walk, at least the carrier's live-return, manifest
+/// and extension-impossible evidence, and every entry, NULL hole and
+/// unpinned record. Entry comparison is by stable file offsets
+/// (never generation-local addresses). Index order never
+/// participates: a legitimate table reorder still covers, since
+/// coverage is by content — but identical content at a different
+/// offset is a different table (retiring on it would drop the
+/// carrier's table evidence and re-attribute its interface), and a
+/// table whose offset is unavailable on exactly one side fails
+/// closed. Two unattributable identical tables cover: their
+/// publication is observably equivalent.
+pub(super) fn live_table_covers_carrier_table(
+    candidate: &ScannedTable,
+    table: &ScannedTable,
+) -> bool {
+    candidate.version == table.version
+        && candidate.walk == table.walk
+        && (!table.live_return || candidate.live_return)
+        && (!table.manifest_supported || candidate.manifest_supported)
+        && (!table.extension_impossible || candidate.extension_impossible)
+        && candidate.file_offset == table.file_offset
+        && table
+            .entries
+            .iter()
+            .all(|entry| candidate.entries.contains(entry))
+        && table
+            .null_entries
+            .iter()
+            .all(|hole| candidate.null_entries.contains(hole))
+        && table
+            .unpinned
+            .iter()
+            .all(|record| candidate.unpinned.contains(record))
+}
+
+/// Mutation-input completeness: every freshly reconciled module
+/// and every attach-bound delta slot (new/replace; retire detaches
+/// by index and needs no pin) resolves to an exact pin.
+/// Committed-plan staleness is not checked here: pinless plan rows
+/// degrade at merge with named gaps instead of refusing the
+/// candidate. Callers that mutate identity itself keep the strict
+/// check below.
+pub(crate) fn candidate_mutation_inputs_are_complete(
+    modules: &[ReconciledModule],
+    delta: &plan::AttachDelta,
+    pinned: &PinnedObjects,
+) -> bool {
+    modules
+        .iter()
+        .all(|module| pinned.summary(module.object).is_some())
+        && delta
+            .new
+            .iter()
+            .chain(delta.replace.iter())
+            .all(|slot| pinned.summary(slot.object).is_some())
+}
+
+/// Whether `key` is still raw-owned by a live view: omission gaps
+/// file unless every owner is proven-exited or dropped. Pin loss keeps
+/// the raw view link, so a live view's unattributed rows file; view
+/// retirement drops it, so a dead view's rows retire silently. An
+/// object with no recorded owner at all files while any view is
+/// alive (fail closed: an unknown owner may be live), and stays
+/// silent only when no live view exists — then no live owner can.
+pub(super) fn omitted_key_has_live_owner(
+    views: &[ProcessView],
+    pinned: &PinnedObjects,
+    exited_views: &BTreeSet<ProcessViewId>,
+    key: &ObjectKey,
+) -> bool {
+    let owners = pinned.raw_owner_views(key);
+    if owners.is_empty() {
+        return views.iter().any(|view| !exited_views.contains(&view.id()));
+    }
+    owners
+        .iter()
+        .any(|owner| !exited_views.contains(owner) && views.iter().any(|view| view.id() == *owner))
+}
+
+#[cfg(test)]
+pub(super) fn candidate_sources_without_view(
+    pinned: &PinnedObjects,
+    modules: &[ReconciledModule],
+    view: ProcessViewId,
+) -> (PinnedObjects, Vec<ScannedModule>) {
+    let pinned = pinned.clone().without_view(view);
+    let modules = modules
+        .iter()
+        .filter(|module| module.scanned.view != view)
+        .map(|module| module.scanned.clone())
+        .collect();
+    (pinned, modules)
+}

@@ -640,3 +640,114 @@ impl Engine {
         ticket
     }
 }
+
+pub(super) struct TraceCandidate {
+    pub(super) body: TraceCandidateBody,
+    pub(super) position: usize,
+}
+
+/// Whether a count-only seed names a proxy closure array awaiting
+/// publication: deliberately unadmitted (0 published tables), so the
+/// seed can hook nothing. Skipping such a seed is benign — the closure
+/// gap already discloses the non-coverage — while failing the batch
+/// over it would kill pause protection for the whole capture (a
+/// short-lived tool then captures 0 calls). Anything else (admitted
+/// providers, unknown objects, non-closure refusals) keeps the exact
+/// owner requirement.
+pub(super) fn seed_object_is_unadmitted_closure(
+    plan: &plan::AttachPlan,
+    seed: &CountOnlySeedWork,
+) -> bool {
+    !plan
+        .modules
+        .iter()
+        .any(|module| module.object == seed.object)
+        && plan.modules_skipped.iter().any(|skipped| {
+            skipped.subject == seed.object_path
+                && plan::is_closure_awaiting_publication(&skipped.reason)
+        })
+}
+
+/// Whether a count-only seed with no plan owner is terminal for this
+/// pause cycle. A module admitted only through tables it later publishes
+/// has no plan owner until then, by construction: its gap is already named
+/// in the candidate, and its export hooks still attach below, so a later
+/// return can publish it. Its seed is terminal for this cycle, not
+/// incomplete work. Keyed on the merge-time refusal kind and the exact
+/// object — rewording the gap text cannot change this decision.
+pub(super) fn seed_without_owner_is_terminal(
+    candidate: &LiveCandidate,
+    seed: &CountOnlySeedWork,
+) -> bool {
+    // Either source proves an awaiting-publication closure: the typed
+    // refusal kind, or the skip record's own subject and reason.
+    candidate.plan.object_awaits_publication(seed.object)
+        || seed_object_is_unadmitted_closure(&candidate.plan, seed)
+}
+
+pub(super) fn export_abi(kind: u8) -> Option<HookAbi> {
+    match kind {
+        DISCOVERY_KIND_FUNCTION_LIST_RETURN => Some(HookAbi::FunctionList),
+        DISCOVERY_KIND_INTERFACE_LIST_ELEMENT_RETURN => Some(HookAbi::InterfaceList),
+        DISCOVERY_KIND_INTERFACE_RETURN => Some(HookAbi::Interface),
+        _ => None,
+    }
+}
+
+/// Attributes a heap/anonymous published table to the provider that
+/// returned it. The table's own mapping names no file, so ownership is
+/// resolved from the factory that published it plus the exact validated
+/// entries: candidates are the scanned modules in this view exporting the
+/// hook symbol, and the winner must also hold entry targets — except the
+/// proxy shape, where the sole factory exporter owns a table pointing
+/// elsewhere. Anything ambiguous refuses: attribution is exact or absent.
+pub(super) fn resolve_heap_table_owner(
+    hook: &str,
+    view: ProcessViewId,
+    entries: &[ScannedEntry],
+    modules: &[ReconciledModule],
+) -> Option<(ObjectKey, String)> {
+    let exporters: Vec<&ScannedModule> = modules
+        .iter()
+        .map(|module| &module.scanned)
+        .filter(|module| module.view == view && module.exports.iter().any(|name| name == hook))
+        .collect();
+    if exporters.is_empty() {
+        return None;
+    }
+    let holders: Vec<&&ScannedModule> = exporters
+        .iter()
+        .filter(|module| entries.iter().any(|entry| entry.object == module.key))
+        .collect();
+    if holders.len() == 1 {
+        let winner = holders[0];
+        return Some((winner.key, winner.path.clone()));
+    }
+    if holders.is_empty() && exporters.len() == 1 {
+        let winner = exporters[0];
+        return Some((winner.key, winner.path.clone()));
+    }
+    None
+}
+
+/// An independently known exporter ABI can be used when the process executable
+/// cannot be opened. Table metadata and sparse contents never select a width.
+pub(super) fn known_heap_table_layout(
+    hook: &str,
+    view: ProcessViewId,
+    modules: &[ReconciledModule],
+) -> Option<LinuxLayout> {
+    let mut abis = BTreeSet::new();
+    for module in modules.iter().map(|module| &module.scanned) {
+        if module.view == view
+            && module.exports.iter().any(|name| name == hook)
+            && let Some(abi) = module.decoder_abi
+        {
+            abis.insert(abi);
+        }
+    }
+    if let Some(abi) = abis.iter().next().filter(|_| abis.len() == 1) {
+        return Some(target_layout(*abi));
+    }
+    None
+}

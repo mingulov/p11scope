@@ -3836,3 +3836,863 @@ impl Engine {
         result.map(|_| ())
     }
 }
+
+pub(super) fn extend_occurrences<T: Clone + PartialEq>(retained: &mut Vec<T>, incoming: Vec<T>) {
+    let mut seen = Vec::new();
+    for item in incoming {
+        let occurrence = seen.iter().filter(|known| *known == &item).count();
+        if retained.iter().filter(|known| *known == &item).count() <= occurrence {
+            retained.push(item.clone());
+        }
+        seen.push(item);
+    }
+}
+
+/// The union of two source sets in the one order the schema allows:
+/// `scan`, `manifest`, `prearm` subsets in that canonical order
+/// (docs/schema/observed-profile-v2.md, "in that canonical order",
+/// extended by packet 6.13). This is the order `PinnedObjects::sources`
+/// already emits; a union that appends in arrival order does not, and a
+/// manifest-first module the scan only reaches later renders the illegal
+/// `["manifest", "scan"]`.
+pub(super) fn canonical_sources(
+    retained: &[&'static str],
+    incoming: &[&'static str],
+) -> Vec<&'static str> {
+    ["scan", "manifest", "prearm"]
+        .into_iter()
+        .filter(|source| retained.contains(source) || incoming.contains(source))
+        .collect()
+}
+
+/// Merges one snapshot's `objects[]` into the retained set. `objects[]` is
+/// "every object this module's planned slots attach into" — one entry per
+/// object — and each snapshot already holds one entry per object. A later
+/// snapshot of the *same* object with a grown source set is that object
+/// described better, not a second object, so it coalesces rather than
+/// accumulating. Entries that differ in anything but `sources` are left
+/// distinct: this merge unions ownership, it never discards an identity fact.
+pub(super) fn merge_object_summaries(
+    retained: &mut Vec<render::ObjectSummary>,
+    incoming: Vec<render::ObjectSummary>,
+) {
+    let identity = |object: &render::ObjectSummary| render::ObjectSummary {
+        sources: Vec::new(),
+        ..object.clone()
+    };
+    for object in incoming {
+        match retained
+            .iter_mut()
+            .find(|known| identity(known) == identity(&object))
+        {
+            Some(known) => known.sources = canonical_sources(&known.sources, &object.sources),
+            None => retained.push(object),
+        }
+    }
+}
+
+pub(super) fn merge_discovered_module(
+    retained: &mut render::DiscoveredModule,
+    incoming: render::DiscoveredModule,
+) {
+    merge_object_summaries(&mut retained.objects, incoming.objects);
+    extend_occurrences(&mut retained.tables, incoming.tables);
+    extend_occurrences(&mut retained.skipped, incoming.skipped);
+    retained.interfaces = retained.interfaces.max(incoming.interfaces);
+    retained.corroborated |= incoming.corroborated;
+    retained.sources = canonical_sources(&retained.sources, &incoming.sources);
+    for outcome in incoming.corroboration {
+        if !retained.corroboration.contains(&outcome) {
+            retained.corroboration.push(outcome);
+        }
+    }
+    // The incoming snapshot's interval state supersedes: a module that lost
+    // its pre-arm source is genuinely unwatched, and a live watch's current
+    // state is always fresher than the retained one. The deciding admission
+    // class likewise supersedes when present: early evidence may show a
+    // closure array as heuristic/corroborated before all its lookalike
+    // tables decode, and the retained record must end at the deciding
+    // class, never the first impression. Attach keys only move
+    // forward into set, never back to unset: assembly runs once at capture
+    // end, and a later snapshot must not clobber assembled keys with `None`.
+    if incoming.admission_class.is_some() {
+        retained.admission_class = incoming.admission_class;
+    }
+    retained.watch = incoming.watch;
+    if incoming.attached_at_ns.is_some() {
+        retained.attached_at_ns = incoming.attached_at_ns;
+    }
+    if incoming.unobserved_windows.is_some() {
+        retained.unobserved_windows = incoming.unobserved_windows;
+    }
+    if incoming.first_attached_at_ns.is_some() {
+        retained.first_attached_at_ns = incoming.first_attached_at_ns;
+    }
+    if incoming.first_attach_points.is_some() {
+        retained.first_attach_points = incoming.first_attach_points;
+    }
+    // The loader note only moves forward into set, like the attach keys:
+    // a learned module stays learned however many snapshots merge.
+    if incoming.first_loaded_by.is_some() {
+        retained.first_loaded_by = incoming.first_loaded_by;
+    }
+}
+
+pub(super) struct PendingEndedPidRetirement {
+    pub(super) owner: ProcessView,
+    pub(super) proof: crate::attach::EndedPidRetirement,
+}
+
+/// Test-only clone of one pre-mutation candidate: the pins and modules an
+/// entry built, as `apply_candidate` received them.
+#[cfg(test)]
+#[derive(Debug, Clone)]
+pub(crate) struct CapturedCandidateForTest {
+    pub(crate) pinned: PinnedObjects,
+    pub(crate) modules: Vec<ReconciledModule>,
+}
+
+pub(super) struct LoaderPlanCache {
+    pub(super) revision: u64,
+    pub(super) broad_admit: bool,
+    pub(super) counter_hint: bool,
+    pub(super) plan: plan::AttachPlan,
+}
+
+pub(super) fn candidate_publication_disposition(
+    retired: bool,
+    publication: &Result<()>,
+) -> ApplyDisposition {
+    if retired || publication.is_err() {
+        ApplyDisposition::ConservativeRetirement
+    } else {
+        ApplyDisposition::Accepted
+    }
+}
+
+/// Corroboration facts staged across the Facts phase (§1.8). Every
+/// buffer is measured, reserved and filled strided; `storage` holds one
+/// lease per reservation. Index buffers (`module_by_object`,
+/// `module_objects`, `live_views`, `module_provider_objects`,
+/// `slot_index`) keep per-entry work logarithmic.
+pub(super) struct CollectedFacts {
+    pub(super) step: FactsStep,
+    pub(super) substep: u8,
+    pub(super) index: usize,
+    pub(super) measured: bool,
+    pub(super) measure_bytes: usize,
+    pub(super) skips: VecDeque<Skipped>,
+    pub(super) table_skips: VecDeque<Skipped>,
+    pub(super) plan_skipped: VecDeque<Skipped>,
+    pub(super) corroboration: Vec<(BTreeSet<PinnedObjectId>, &'static str)>,
+    pub(super) fallbacks: Vec<ManifestFallback>,
+    pub(super) invalidated_modules: BTreeSet<plan::ModuleId>,
+    pub(super) invalidated_fallbacks: BTreeSet<(u32, u32)>,
+    pub(super) claims: BTreeMap<SelectionClaimKey, SelectionClaim>,
+    pub(super) tables: BTreeMap<SelectionTableKey, SelectionTableFact>,
+    pub(super) drop_tables: BTreeSet<SelectionTableKey>,
+    pub(super) active_tables: BTreeMap<SelectionTableKey, SelectionTableFact>,
+    pub(super) drop_claims: Vec<SelectionClaimKey>,
+    pub(super) drop_cursor: Option<SelectionClaimKey>,
+    pub(super) claims_cursor: Option<SelectionClaimKey>,
+    pub(super) tables_cursor: Option<SelectionTableKey>,
+    pub(super) dedup: BTreeSet<(String, String)>,
+    pub(super) plan_dedup: BTreeSet<(String, String)>,
+    pub(super) module_by_object: BTreeMap<PinnedObjectId, (usize, u8)>,
+    pub(super) module_objects: BTreeSet<PinnedObjectId>,
+    pub(super) live_views: BTreeSet<ProcessViewId>,
+    pub(super) module_provider_objects: BTreeMap<(ProcessViewId, PinnedTimingKey), PinnedObjectId>,
+    pub(super) slot_index: BTreeMap<plan::AttachKey, usize>,
+    pub(super) active_keys: BTreeSet<plan::AttachKey>,
+    pub(super) scratch: Option<plan::AttachPlan>,
+    pub(super) scratch_manifest: usize,
+    pub(super) scratch_table: usize,
+    pub(super) scratch_storage: Option<ResourceLease>,
+    pub(super) storage: Vec<ResourceLease>,
+    /// Leases paying for buffers Install makes live (claims, tables,
+    /// corroboration, fallbacks, skips). They move into the installed
+    /// backing at Install step 4; `storage` keeps the graph-private
+    /// index leases until their Reclaim step drains them.
+    pub(super) live_storage: Vec<ResourceLease>,
+}
+
+impl CollectedFacts {
+    pub(super) fn new() -> Self {
+        Self {
+            step: FactsStep::Overlay,
+            substep: 0,
+            index: 0,
+            measured: false,
+            measure_bytes: 0,
+            skips: VecDeque::new(),
+            table_skips: VecDeque::new(),
+            plan_skipped: VecDeque::new(),
+            corroboration: Vec::new(),
+            fallbacks: Vec::new(),
+            invalidated_modules: BTreeSet::new(),
+            invalidated_fallbacks: BTreeSet::new(),
+            claims: BTreeMap::new(),
+            tables: BTreeMap::new(),
+            drop_tables: BTreeSet::new(),
+            active_tables: BTreeMap::new(),
+            drop_claims: Vec::new(),
+            drop_cursor: None,
+            claims_cursor: None,
+            tables_cursor: None,
+            dedup: BTreeSet::new(),
+            plan_dedup: BTreeSet::new(),
+            module_by_object: BTreeMap::new(),
+            module_objects: BTreeSet::new(),
+            live_views: BTreeSet::new(),
+            module_provider_objects: BTreeMap::new(),
+            slot_index: BTreeMap::new(),
+            active_keys: BTreeSet::new(),
+            scratch: None,
+            scratch_manifest: 0,
+            scratch_table: 0,
+            scratch_storage: None,
+            storage: Vec::new(),
+            live_storage: Vec::new(),
+        }
+    }
+
+    /// Advance to the next row with a fresh measure/fill cursor.
+    pub(super) fn advance(&mut self, step: FactsStep) {
+        self.step = step;
+        self.substep = 0;
+        self.index = 0;
+        self.measured = false;
+        self.measure_bytes = 0;
+        self.drop_cursor = None;
+        self.claims_cursor = None;
+        self.tables_cursor = None;
+    }
+}
+
+/// Restore `front` at the head of `queue` in its original order with
+/// one bulk move instead of one front insertion per record (each
+/// insertion memmoves the whole queue).
+pub(super) fn prepend_queued_records(
+    queue: &mut Vec<QueuedDiscoveryRecord>,
+    mut front: Vec<QueuedDiscoveryRecord>,
+) {
+    if front.is_empty() {
+        return;
+    }
+    front.append(queue);
+    *queue = front;
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct SurfaceRequirement {
+    pub(super) version: (u8, u8),
+    pub(super) all_names: BTreeMap<String, usize>,
+    pub(super) resolved_names: BTreeMap<String, usize>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct TableClaims {
+    pub(super) all_names: BTreeMap<String, usize>,
+    pub(super) resolved_names: BTreeMap<String, usize>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct BoundTableProof {
+    pub(super) address: u64,
+    pub(super) version: (u8, u8),
+    pub(super) entries: usize,
+}
+
+/// Pure so all four cases are testable without a live target. `identity` is `None`
+/// when the object is not mapped in scope (or was not pinnable), `Some(false)` when
+/// the object is mapped but its SHA-256 is not the one the manifest recorded.
+pub(super) fn corroborate(
+    scan_unavailable: bool,
+    identity: Option<bool>,
+    targets_agree: bool,
+    scan_empty: bool,
+) -> Corroboration {
+    match identity {
+        // A scan that could not read memory found no tables to compare against;
+        // that is not evidence against the manifest.
+        _ if scan_unavailable => Corroboration::Uncorroborated,
+        None => Corroboration::Uncorroborated,
+        Some(false) => Corroboration::IdentityMismatch,
+        Some(true) if targets_agree => Corroboration::Agreed,
+        // Nothing decoded is not a contradiction: the manifest is the only
+        // source that ever had offsets here.
+        Some(true) if scan_empty => Corroboration::ScanEmpty,
+        Some(true) => Corroboration::Conflict,
+    }
+}
+
+/// Re-derives the §4.12 outcome for every manifest the attach-time
+/// reconciliation had to judge blind.
+///
+/// Corroboration is judged **by capture end**: the design says the observer
+/// "corroborates automatically whenever the object is mapped in scope (scan or
+/// a live export record)" (spec §4.12), and the schema says `uncorroborated`
+/// means "not mapped in scope, or no scan"
+/// (`docs/schema/observed-profile-v2.md`). But `rebuild_discovered` — the only
+/// caller of `corroborate` — runs once, at attach. A target held on a barrier
+/// maps its provider afterwards: the reconciliation sees nothing, records
+/// `uncorroborated`, and the live path only ever retains or invalidates that
+/// record. By the end the same opened object carries both a scan alias and a
+/// manifest alias, and the recorded outcome is stale.
+///
+/// Only a recorded `uncorroborated` is revisited. Every other outcome was
+/// derived with the scan already in hand, and an `identity_mismatch` or
+/// `object_fallback` is a decision, not a gap waiting to be filled.
+///
+/// One re-derived outcome per opened object: the recorded outcome does not
+/// carry which manifest produced it. Walking manifests are compared as one
+/// union; each getter-only manifest is judged on its own, and the object
+/// keeps the weakest reading ([`weakest_corroboration`]).
+pub(super) fn recorroborate_at_capture_end(
+    pinned: &PinnedObjects,
+    modules: &[ReconciledModule],
+    manifests: &[Manifest],
+    counters: &DiscoveryCounters,
+) -> BTreeMap<PinnedObjectId, Corroboration> {
+    let mut derived = BTreeMap::new();
+    // A scan that could not read memory found no tables to compare against;
+    // that is not evidence against any manifest, at attach or at the end.
+    if counters.scan_unavailable.is_some() {
+        return derived;
+    }
+    for object in counters
+        .corroboration
+        .iter()
+        .filter(|(_, label)| *label == "uncorroborated")
+        .flat_map(|(objects, _)| objects)
+    {
+        // Both a scan alias and a manifest alias resolve to this one opened
+        // object: it is mapped in scope, and the scan pinned it.
+        if pinned.sources(*object) != ["scan", "manifest"] {
+            continue;
+        }
+        let scanned: Vec<&ScannedModule> = modules
+            .iter()
+            .filter(|module| module.object == *object)
+            .map(|module| &module.scanned)
+            .collect();
+        let Some(scan_targets) = scanned_targets_without(&scanned, pinned, &BTreeSet::new()) else {
+            // An entry with no comparable pinned identity: there is no exact
+            // set to compare, so the recorded outcome stands.
+            continue;
+        };
+        let describing: Vec<&Manifest> = manifests
+            .iter()
+            .filter(|manifest| manifest_module_object(manifest, pinned) == Some(*object))
+            .collect();
+        let scan_empty = scanned
+            .iter()
+            .flat_map(|module| &module.tables)
+            .all(|table| table.entries.is_empty());
+        let (getter_only, walking): (Vec<&Manifest>, Vec<&Manifest>) = describing
+            .iter()
+            .partition(|manifest| crate::manifest_input::is_getter_only(manifest));
+        // Walking manifests keep the exact-set rule over their union. Each
+        // getter-only manifest claims only where its own getters are, so it
+        // is judged on its own: a table holding a sibling's getter, or a
+        // sibling's agreeing walk, never vouches for it, and a table that
+        // lacks its getter says nothing against it.
+        let mut outcomes = Vec::new();
+        if !walking.is_empty() {
+            let Some(own_targets) = walking
+                .iter()
+                .map(|manifest| manifest_targets(manifest, pinned))
+                .collect::<Option<Vec<_>>>()
+                .map(|sets| sets.into_iter().flatten().collect())
+            else {
+                continue;
+            };
+            outcomes.push((false, own_targets));
+        }
+        // A manifest with no comparable target set leaves the recorded
+        // outcome standing for the whole object, as a walk's does.
+        let Some(getter_targets) = getter_only
+            .iter()
+            .map(|manifest| manifest_targets(manifest, pinned))
+            .collect::<Option<Vec<_>>>()
+        else {
+            continue;
+        };
+        outcomes.extend(getter_targets.into_iter().map(|targets| (true, targets)));
+        let Some(outcome) = outcomes
+            .into_iter()
+            .map(|(getter_only, own_targets)| {
+                corroborate_manifest(
+                    getter_only,
+                    false,
+                    // Scan and manifest resolved to one opened object, so
+                    // the identity comparison already succeeded.
+                    Some(true),
+                    |getter_only| {
+                        if getter_only {
+                            pinned.shares_targets(&scan_targets, pinned, &own_targets)
+                        } else {
+                            pinned.exactly_same_targets(&scan_targets, pinned, &own_targets)
+                        }
+                    },
+                    scan_empty,
+                )
+            })
+            .reduce(weakest_corroboration)
+        else {
+            continue;
+        };
+        derived.insert(*object, outcome);
+    }
+    derived
+}
+
+/// The one outcome an object keeps when several manifests describe it: a
+/// conflict stands; otherwise the least corroborated reading, so no
+/// manifest reads agreed on another's evidence.
+pub(super) fn weakest_corroboration(left: Corroboration, right: Corroboration) -> Corroboration {
+    let rank = |outcome| match outcome {
+        Corroboration::Conflict => 0,
+        Corroboration::IdentityMismatch => 1,
+        Corroboration::Uncorroborated => 2,
+        Corroboration::ScanEmpty => 3,
+        Corroboration::Agreed => 4,
+    };
+    if rank(left) <= rank(right) {
+        left
+    } else {
+        right
+    }
+}
+
+pub(super) fn corroboration_corroborates(outcome: Corroboration) -> bool {
+    matches!(outcome, Corroboration::Agreed | Corroboration::Conflict)
+}
+
+/// Every §4.12 outcome recorded against this module's object — one per
+/// `--manifest` that named it, plus one `agreed` when pre-arm and scan meet
+/// with no manifest naming the object. Empty only when neither did, which
+/// the record states as `single_source` rather than as silence.
+pub(super) fn corroboration_of(
+    counters: &DiscoveryCounters,
+    m: &plan::ModuleSummary,
+) -> Vec<&'static str> {
+    let recorded: Vec<&'static str> = counters
+        .corroboration
+        .iter()
+        .filter(|(objects, _)| objects.contains(&m.object))
+        .map(|(_, label)| *label)
+        .collect();
+    if !recorded.is_empty() {
+        return recorded;
+    }
+    vec![
+        if !m.source.contains("manifest") && !m.source.contains("prearm") {
+            "single_source"
+        } else if m.corroborated {
+            "agreed"
+        } else {
+            "uncorroborated"
+        },
+    ]
+}
+
+pub(super) fn resolve_outcome_owner(
+    owner: &OutcomeOwner,
+    modules: &[ReconciledModule],
+    pinned: &PinnedObjects,
+) -> Option<PinnedObjectId> {
+    match owner {
+        OutcomeOwner::Scan(locator) => {
+            let mut matching = modules.iter().filter(|module| {
+                module.scanned.view == locator.view
+                    && module.scanned.key == locator.key
+                    && target_paths_equal(&module.scanned.path, &locator.path)
+            });
+            let module = matching.next()?;
+            matching.next().is_none().then_some(module.object)
+        }
+        OutcomeOwner::Manifest(locator) => pinned.id_for_manifest(locator.key, &locator.path),
+    }
+}
+
+/// Starvation bound for the H-1 frame budget: after this many consecutive
+/// live frames that ended with work deferred, the next frame runs its
+/// inventory tick to completion (deep-scan quantum and admission bound
+/// still apply). Without it a busy host whose record inflow or candidate
+/// build exceeds one frame budget never admits or arms a late provider.
+pub(crate) const MAX_DEFERRED_LIVE_FRAMES: u64 = 2;
+
+pub(super) fn claims_covered(
+    needed: &BTreeMap<String, usize>,
+    available: &BTreeMap<String, usize>,
+) -> bool {
+    needed
+        .iter()
+        .all(|(claim, count)| available.get(claim).is_some_and(|seen| seen >= count))
+}
+
+pub(super) fn fallback_requirements(
+    manifest: &Manifest,
+    stale: u32,
+    is_module: bool,
+) -> Option<Vec<SurfaceRequirement>> {
+    let mut requirements = Vec::new();
+    for surface in &manifest.surfaces {
+        let mut all_names = BTreeMap::new();
+        let mut resolved_names = BTreeMap::new();
+        for function in &surface.functions {
+            let affected = is_module
+                || matches!(
+                    function.resolution,
+                    Resolution::Resolved { object, .. } if object == stale
+                );
+            if !affected {
+                continue;
+            }
+            *all_names.entry(function.name.clone()).or_insert(0) += 1;
+            if matches!(function.resolution, Resolution::Resolved { .. }) {
+                *resolved_names.entry(function.name.clone()).or_insert(0) += 1;
+            }
+        }
+        if all_names.is_empty() {
+            continue;
+        }
+        let version = surface
+            .version
+            .map(|version| (version.major, version.minor))?;
+        requirements.push(SurfaceRequirement {
+            version,
+            all_names,
+            resolved_names,
+        });
+    }
+    (!requirements.is_empty()).then_some(requirements)
+}
+
+pub(super) fn relation_matches(proof: &CandidateFallbackProof, key: ObjectKey, path: &str) -> bool {
+    key == proof.recorded_key
+        && (target_paths_equal(path, &proof.object_path)
+            || target_paths_equal(path, &proof.provenance_path))
+}
+
+pub(super) fn raw_table_claims(
+    module: &ScannedModule,
+    table: &ScannedTable,
+    pinned: &PinnedObjects,
+    proof: &CandidateFallbackProof,
+) -> TableClaims {
+    let mut all_names = BTreeMap::new();
+    let mut resolved_names = BTreeMap::new();
+    for entry in &table.entries {
+        *all_names.entry(entry.name.to_string()).or_insert(0) += 1;
+        let relevant = proof.is_module
+            || relation_matches(proof, entry.object, &entry.object_path)
+                && pinned
+                    .id_for_scanned(module, entry.object, &entry.object_path)
+                    .and_then(|id| pinned.summary(id))
+                    .is_some_and(|summary| summary.key == proof.recorded_key);
+        if relevant
+            && pinned
+                .id_for_scanned(module, entry.object, &entry.object_path)
+                .is_some()
+        {
+            *resolved_names.entry(entry.name.to_string()).or_insert(0) += 1;
+        }
+    }
+    for name in &table.null_entries {
+        *all_names.entry((*name).to_string()).or_insert(0) += 1;
+    }
+    for skipped in &table.unpinned {
+        *all_names.entry(skipped.subject.clone()).or_insert(0) += 1;
+    }
+    TableClaims {
+        all_names,
+        resolved_names,
+    }
+}
+
+pub(super) fn requirement_covered(
+    requirement: &SurfaceRequirement,
+    table: &ScannedTable,
+    claims: &TableClaims,
+) -> bool {
+    table.version == requirement.version
+        && claims_covered(&requirement.all_names, &claims.all_names)
+        && claims_covered(&requirement.resolved_names, &claims.resolved_names)
+}
+
+pub(super) fn assign_table(
+    surface: usize,
+    candidates: &[Vec<usize>],
+    seen: &mut [bool],
+    owners: &mut [Option<usize>],
+) -> bool {
+    for &table in &candidates[surface] {
+        if seen[table] {
+            continue;
+        }
+        seen[table] = true;
+        if owners[table].is_none() || assign_table(owners[table].unwrap(), candidates, seen, owners)
+        {
+            owners[table] = Some(surface);
+            return true;
+        }
+    }
+    false
+}
+
+pub(super) fn injective_table_assignment(
+    requirements: &[SurfaceRequirement],
+    tables: &[ScannedTable],
+    claims: &[TableClaims],
+) -> Option<Vec<usize>> {
+    let candidates: Vec<Vec<usize>> = requirements
+        .iter()
+        .map(|requirement| {
+            tables
+                .iter()
+                .zip(claims)
+                .enumerate()
+                .filter_map(|(index, (table, claims))| {
+                    requirement_covered(requirement, table, claims).then_some(index)
+                })
+                .collect()
+        })
+        .collect();
+    if candidates.iter().any(Vec::is_empty) {
+        return None;
+    }
+    let mut owners = vec![None; tables.len()];
+    for surface in 0..requirements.len() {
+        if !assign_table(
+            surface,
+            &candidates,
+            &mut vec![false; tables.len()],
+            &mut owners,
+        ) {
+            return None;
+        }
+    }
+    let mut selected = vec![usize::MAX; requirements.len()];
+    for (table, surface) in owners.into_iter().enumerate() {
+        if let Some(surface) = surface {
+            selected[surface] = table;
+        }
+    }
+    selected
+        .iter()
+        .all(|table| *table != usize::MAX)
+        .then_some(selected)
+}
+
+pub(super) fn bound_table_claims(
+    module: &ReconciledModule,
+    table: usize,
+    proof: &CandidateFallbackProof,
+) -> TableClaims {
+    let table_record = &module.scanned.tables[table];
+    let mut all_names = BTreeMap::new();
+    let mut resolved_names = BTreeMap::new();
+    for entry in &table_record.entries {
+        *all_names.entry(entry.name.to_string()).or_insert(0) += 1;
+        if proof.is_module || relation_matches(proof, entry.object, &entry.object_path) {
+            *resolved_names.entry(entry.name.to_string()).or_insert(0) += 1;
+        }
+    }
+    for name in &table_record.null_entries {
+        *all_names.entry((*name).to_string()).or_insert(0) += 1;
+    }
+    for skipped in &table_record.unpinned {
+        *all_names.entry(skipped.subject.clone()).or_insert(0) += 1;
+    }
+    TableClaims {
+        all_names,
+        resolved_names,
+    }
+}
+
+pub(super) const FALLBACK_UNUSABLE_REASON: &str = "superseded by exact scan fallback";
+
+pub(super) fn name_class(class: u8) -> &'static str {
+    match class {
+        DISCOVERY_NAME_EXACT_STANDARD => "exact_standard",
+        DISCOVERY_NAME_OTHER => "other",
+        DISCOVERY_NAME_NULL => "null",
+        _ => "unreadable",
+    }
+}
+
+/// Maps a counter staging outcome onto the attach result shape: published
+/// extents complete, refusals fail carrying their token. A plan with no
+/// fresh tail is a no-op.
+pub(super) fn counter_growth_attach_outcome(
+    session: &mut dyn EngineSession,
+    plan: &mut plan::AttachPlan,
+    objects: &PinnedObjects,
+    reserve: &SemanticResourceReserver,
+) -> Result<TargetAttachResult> {
+    if plan.counter_consumed_end() as usize == plan.slots.len() {
+        return Ok((Vec::new(), Vec::new()));
+    }
+    match session.stage_counter_growth(plan, objects, reserve) {
+        BankPublication::Published { extent, .. } => {
+            let stamped = crate::attach::monotonic_ns();
+            Ok((
+                Vec::new(),
+                (extent.first..extent.end)
+                    .map(|index| (index, stamped))
+                    .collect(),
+            ))
+        }
+        publication => Err(anyhow!(
+            "{}",
+            counter_growth_refusal_text(&publication, session.last_counter_stage_check())
+        )),
+    }
+}
+
+pub(super) fn block_unperformed_static(
+    candidate_plan: &mut plan::AttachPlan,
+    delta: &plan::AttachDelta,
+    owners: &BTreeMap<plan::ModuleId, PinnedTimingKey>,
+    outcome: &mut ApplyOutcome,
+) {
+    for slot in delta.new.iter().chain(&delta.replace) {
+        outcome.static_failures.extend(
+            slot.module_ids
+                .iter()
+                .filter_map(|module| owners.get(module).cloned()),
+        );
+        candidate_plan.deactivate(slot.index);
+    }
+    // A failed replacement must not revive its old descriptor or reuse
+    // its cookie: replacements leave no revival memory behind. Blocked
+    // additions keep theirs (withdrawn with the tail, or revived on the
+    // retry once the engine clears them again).
+    for slot in &delta.replace {
+        candidate_plan.forget_retired_key(slot.index);
+    }
+}
+
+pub(super) fn delta_timing_keys(
+    delta: &plan::AttachDelta,
+    owners: &BTreeMap<plan::ModuleId, PinnedTimingKey>,
+) -> BTreeSet<PinnedTimingKey> {
+    delta
+        .new
+        .iter()
+        .chain(&delta.replace)
+        .flat_map(|slot| slot.module_ids.iter())
+        .filter_map(|module| owners.get(module).cloned())
+        .collect()
+}
+
+pub(super) fn slot_timing_keys(
+    slot: &plan::Slot,
+    owners: &BTreeMap<plan::ModuleId, PinnedTimingKey>,
+) -> Vec<PinnedTimingKey> {
+    slot.module_ids
+        .iter()
+        .filter_map(|module| owners.get(module).cloned())
+        .collect()
+}
+
+/// Whether an unresolvable record of an ended generation could have announced
+/// code that then ran unobserved, so the capture's causal gap is unproven. A
+/// loader hit in RT_ADD or RT_DELETE state cannot: dlopen relocates and
+/// initializes an object only after the transaction's RT_CONSISTENT, and a
+/// deletion adds nothing. Every other record (RT_CONSISTENT or an unreadable
+/// state, an export return, an exec) could.
+pub(super) fn record_could_publish_callable_code(record: &DiscoveryRecord) -> bool {
+    const RT_ADD: u32 = 1;
+    const RT_DELETE: u32 = 2;
+    !(record.kind == DISCOVERY_KIND_LOADER && matches!(record.announced_count, RT_ADD | RT_DELETE))
+}
+
+pub(super) fn lifecycle_retirement(
+    views: &[ProcessView],
+    pid: u32,
+    hook_ts_ns: u64,
+    kind: u8,
+) -> Option<(ProcessViewId, RetirementCause)> {
+    let view = views
+        .iter()
+        .filter(|view| view.matches_lifecycle_event(pid, hook_ts_ns))
+        .max_by_key(|view| view.admitted_ns())?;
+    let cause = match kind {
+        DISCOVERY_KIND_EXEC => RetirementCause::ExecRefresh,
+        // 6.14 Option A: kind 7 is a leader exit plus the mapping
+        // summary, so it retires exactly like kind 6.
+        DISCOVERY_KIND_LEADER_EXIT | DISCOVERY_KIND_LEADER_EXIT_MAPPINGS => {
+            RetirementCause::ExpectedRemoval
+        }
+        _ => return None,
+    };
+    Some((view.id(), cause))
+}
+
+pub(super) fn process_views_are_current(
+    views: &[ProcessView],
+    extra_views: &[&ProcessView],
+    ids: &BTreeSet<ProcessViewId>,
+) -> bool {
+    stale_process_views(views, extra_views, ids).is_empty()
+}
+
+pub(super) fn stale_process_views(
+    views: &[ProcessView],
+    extra_views: &[&ProcessView],
+    ids: &BTreeSet<ProcessViewId>,
+) -> BTreeSet<ProcessViewId> {
+    ids.iter()
+        .copied()
+        // Reserved owners are their own typed identities, never process
+        // generations: no `ProcessView` can satisfy them, so comparing
+        // them here would report every stable reserved row as stale.
+        .filter(|id| Engine::is_process_generation_view(*id))
+        .filter(|id| !process_view_is_current(views, extra_views, *id))
+        .collect()
+}
+
+/// True when every stale view names an original generation that is
+/// provably gone two ways: the retained pin answers exited (no live
+/// generation, no poll error) and the pid has no live generation right
+/// now (reaped, zombie, or dead) — the ordinary end of those processes.
+/// Reuse-safe: a pid reused by a live process reads live, and an
+/// unreadable pid, an unanswerable pin, or an unknown view reads
+/// unproven — all fail closed (loud). The caller holds a non-empty
+/// stale set.
+pub(super) fn stale_views_all_dead(
+    stale: &BTreeSet<ProcessViewId>,
+    views: &[ProcessView],
+    extra_views: &[&ProcessView],
+) -> bool {
+    stale.iter().all(|id| {
+        views
+            .iter()
+            .chain(extra_views.iter().copied())
+            .find(|view| view.id() == *id)
+            .is_some_and(|view| {
+                view.original_exited() == Ok(true) && process::generation_dead(view.pid())
+            })
+    })
+}
+
+/// True when no stale view owns a module with a pending attach target
+/// in this candidate: a newcomer that mapped a provider must never
+/// vanish silently — its calls were never observed. Ownership runs from
+/// the delta slots through the plan summaries to the reconciled scan
+/// owner (`ScannedModule.view`). An unmapped slot fails closed (loud).
+pub(super) fn stale_views_own_no_delta_target(
+    stale: &BTreeSet<ProcessViewId>,
+    candidate: &LiveCandidate,
+) -> bool {
+    candidate
+        .delta
+        .new
+        .iter()
+        .chain(&candidate.delta.replace)
+        .flat_map(|slot| slot.module_ids.iter())
+        .all(|module| !delta_module_owned_by_stale_view(*module, stale, candidate))
+}

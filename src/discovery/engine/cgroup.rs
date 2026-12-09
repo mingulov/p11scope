@@ -231,3 +231,47 @@ impl Engine {
         }
     }
 }
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum CgroupWorkRefusal {
+    BudgetDeferred,
+    Refused(TraceProofUnknown),
+}
+
+impl From<CgroupWorkRefusal> for TraceWorkError {
+    fn from(reason: CgroupWorkRefusal) -> Self {
+        match reason {
+            CgroupWorkRefusal::BudgetDeferred => Self::Deferred,
+            CgroupWorkRefusal::Refused(reason) => Self::Unknown(reason),
+        }
+    }
+}
+
+pub(super) struct TraceWorkState {
+    pub(super) proof: ProofSession,
+    pub(super) deadline: u64,
+    pub(super) last_clock: u64,
+    pub(super) visits: u32,
+    pub(super) reads: u32,
+    pub(super) health_attempted: bool,
+    pub(super) closed: Option<CgroupWorkRefusal>,
+    pub(super) terminal: bool,
+    pub(super) cancel: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub(super) struct CgroupAdmission {
+    pub(super) pid: u32,
+    pub(super) admitted_ns: u64,
+    pub(super) closed_ns: Option<u64>,
+}
+
+impl CgroupAdmission {
+    pub(super) fn covers(self, hook_ts_ns: u64, pid: u32) -> bool {
+        self.pid == pid
+            && hook_ts_ns >= self.admitted_ns
+            && self
+                .closed_ns
+                .is_none_or(|closed_ns| hook_ts_ns <= closed_ns)
+    }
+}

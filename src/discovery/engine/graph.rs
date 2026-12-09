@@ -714,3 +714,10 @@ impl Engine {
         next
     }
 }
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct BoundFallbackProof {
+    pub(super) module: PinnedObjectId,
+    pub(super) tables: Vec<BoundTableProof>,
+    pub(super) required_targets: BTreeMap<RequiredTarget, usize>,
+}

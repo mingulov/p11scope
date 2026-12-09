@@ -775,3 +775,182 @@ impl CarriedModuleKey {
         }
     }
 }
+
+/// Carrier rows one assembly retires: at most one stride, however
+/// many accumulated while absence was unproven. Each drop closes its
+/// carrier-only file at the commit swap (INV-2: closes are slow
+/// work), so the bound keeps closes per assembly to one stride; the
+/// rest ride and re-evaluate next tick.
+pub(super) const CARRIED_RETIRE_PER_ASSEMBLY: usize = GRAPH_STRIDE;
+
+/// Speculative tables kept per module by `merge_scanned_module`. A
+/// provider file holds a legacy function list plus a handful of
+/// versioned interface tables (single digits); 64 is far above any
+/// legitimate surface while bounding run-long union growth (the
+/// run-learned store already caps modules, not tables per module).
+/// Past it, fresh heuristic tables drop and count instead of appending;
+/// live-returned tables are proof (an observed export return), never
+/// speculation, so they admit past this cap — up to
+/// `MAX_LIVE_TABLES_PER_MODULE` live tables per module, past which
+/// fresh live tables drop counted with live loss (never silent).
+pub(super) const MAX_MERGED_TABLES_PER_MODULE: usize = 64;
+
+/// Live-returned tables kept per module by `merge_scanned_module`,
+/// the proof allowance beside the speculative cap above. Realistic
+/// runs carry ~1 live table per module (the observed export return);
+/// 64 mirrors the speculative cap so no realistic run ever touches
+/// it, while a provider returning a fresh heap table per call (or an
+/// ASLR-churned address per observation, which dedup never folds)
+/// still stays bounded: 64 live tables of ~10 KiB each worst case
+/// per module, with counted, named overflow past it.
+pub(super) const MAX_LIVE_TABLES_PER_MODULE: usize = 64;
+
+/// Named overflow for live tables dropped past
+/// `MAX_LIVE_TABLES_PER_MODULE`: the capture reads PARTIAL with this
+/// gap instead of silently losing the observed return's calls.
+pub(super) const MERGE_LIVE_OVERFLOW_SUBJECT: &str = "live table merge";
+
+/// The overflow reason, built from the live allowance so a future
+/// ceiling change cannot lie in output.
+pub(super) fn merge_live_overflow_reason() -> String {
+    merge_live_overflow_reason_for(MAX_LIVE_TABLES_PER_MODULE)
+}
+
+/// Same-table re-decode across scans: two static instances with the
+/// same file offset (the table's identity — runtime addresses are
+/// generation-local and never identify a table across remaps), same
+/// version, walk and decoded content. A re-decode unions with the
+/// retained instance (the fresher scan's address wins); only genuinely
+/// new tables (a new offset, new content, or an unprovable offset)
+/// stay rivals. Live instances never match here — a live observation
+/// twins with (not into) a static instance at another address, as
+/// before. Without this, a re-decode through changed map entries
+/// twins one static table, defeats the exactly-one-static-table legs,
+/// drops every descriptor, and churns the capture through a replace +
+/// async-retire coverage hole (Mode-B single-row loss).
+pub(super) fn same_table_redecode(known: &ScannedTable, incoming: &ScannedTable) -> bool {
+    !known.live_return
+        && !incoming.live_return
+        && known.file_offset.is_some()
+        && known.file_offset == incoming.file_offset
+        && known.version == incoming.version
+        && known.walk == incoming.walk
+        && known.entries == incoming.entries
+        && known.null_entries == incoming.null_entries
+        && known.unpinned == incoming.unpinned
+}
+
+/// Unlink the selected associations bound to `index`, coalescing each
+/// invalidated record with an equivalent unlinked record under the same
+/// dedup key the merge interns by (`index`, `name_class`, `flags`,
+/// `table`): repeated remaps keep one history row per distinct metadata,
+/// never one per remap (spec §6). Names merge into the survivor. Both
+/// unlink arms (remap rewrite, typed-live opaque yield) share this one
+/// helper so neither can accumulate duplicates behind the other.
+pub(super) fn unlink_table_interfaces(
+    interfaces: &mut Vec<ScannedInterface>,
+    index: usize,
+    selected: impl Fn(&ScannedInterface) -> bool,
+) {
+    let mut doomed = Vec::new();
+    for (position, interface) in interfaces.iter().enumerate() {
+        if interface.table == Some(index) && selected(interface) {
+            doomed.push(position);
+        }
+    }
+    for position in doomed.into_iter().rev() {
+        let unlinked = ScannedInterface {
+            table: None,
+            ..interfaces[position].clone()
+        };
+        let survivor = interfaces.iter().enumerate().position(|(kept, known)| {
+            kept != position
+                && known.index == unlinked.index
+                && known.name_class == unlinked.name_class
+                && known.flags == unlinked.flags
+                && known.table.is_none()
+        });
+        if let Some(kept) = survivor {
+            let known = &mut interfaces[kept];
+            if known.name_lossy.is_none() {
+                known.name_lossy.clone_from(&unlinked.name_lossy);
+            }
+            if known.name_private.is_none() {
+                known.name_private.clone_from(&unlinked.name_private);
+            }
+            interfaces.remove(position);
+        } else {
+            interfaces[position].table = None;
+        }
+    }
+}
+
+/// Whether these live rows for one pinned object preserve everything a
+/// riding carrier still supplies: every export, every table entry and
+/// NULL hole, and every interface, with at least the carrier's
+/// live-return, manifest and extension-impossible evidence per table.
+/// Identity alone never
+/// retires a carrier —
+/// an exports-only or truncated rescan of the same file must not drop
+/// the probes only the carrier decodes. Entry comparison is by stable
+/// file offsets (never generation-local addresses). Interface links are
+/// row-local indices, so coverage resolves each linked interface
+/// against its owning row's table: a carrier interface linked to table
+/// A is covered only by a live interface with the same index, name,
+/// flags and private name whose own linked table covers A (same
+/// stable offset and at least A's evidence — identical content at a
+/// different offset is a different table). A live interface linked
+/// to a different table never covers: retiring on a redirected link
+/// would drop the carrier's only witness for A while both tables'
+/// raw entry sets remain. A dangling carrier link (or a live link
+/// that dangles) fails closed and keeps the carrier.
+pub(super) fn carrier_covered_by_live(carrier: &ScannedModule, live: &[&ScannedModule]) -> bool {
+    if !carrier
+        .exports
+        .iter()
+        .all(|export| live.iter().any(|module| module.exports.contains(export)))
+    {
+        return false;
+    }
+    if !carrier.interfaces.iter().all(|interface| {
+        let carrier_table = match interface.table {
+            None => None,
+            Some(index) => match carrier.tables.get(index) {
+                Some(table) => Some(table),
+                // A dangling carrier link names no table: nothing covers it.
+                None => return false,
+            },
+        };
+        live.iter().any(|module| {
+            module.interfaces.iter().any(|candidate| {
+                if candidate.index != interface.index
+                    || candidate.name_class != interface.name_class
+                    || candidate.flags != interface.flags
+                    || candidate.name_private != interface.name_private
+                {
+                    return false;
+                }
+                match (carrier_table, candidate.table) {
+                    // An unlinked carrier interface needs presence only.
+                    (None, _) => true,
+                    // A linked carrier interface needs a linked cover.
+                    (Some(_), None) => false,
+                    (Some(wanted), Some(index)) => match module.tables.get(index) {
+                        Some(candidate_table) => {
+                            live_table_covers_carrier_table(candidate_table, wanted)
+                        }
+                        // A dangling live link covers nothing.
+                        None => false,
+                    },
+                }
+            })
+        })
+    }) {
+        return false;
+    }
+    carrier.tables.iter().all(|table| {
+        live.iter()
+            .flat_map(|module| &module.tables)
+            .any(|candidate| live_table_covers_carrier_table(candidate, table))
+    })
+}

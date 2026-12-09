@@ -1818,8 +1818,9 @@ def main(argv=None):
                              "(`system`, `mt-system`) only, append the harness-census "
                              "join accounting to the failure detail; never accepts a cell")
     parser.add_argument("--known-failing-sidecar", default=None,
-                        help="KI-47: write the typed known-failing signature here when "
-                             "the exact ambient-burst shape holds; no file otherwise")
+                        help="write the typed known-failing signature here when a "
+                             "KnownFailing files (KI-47 burst, rocky F1 gap); "
+                             "no file otherwise")
     parser.add_argument("--run-id", default=None,
                         help="run binding: stamp the result row with this run id and "
                              "bind the known-failing sidecar to it, so a stale "

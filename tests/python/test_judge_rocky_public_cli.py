@@ -24,6 +24,7 @@ import shlex
 import subprocess
 import sys
 import tempfile
+import textwrap
 import unittest
 from pathlib import Path
 
@@ -56,6 +57,20 @@ def yml_set(job, name):
     match = re.search(name + r" = \{(.*?)\}", job, re.S)
     assert match is not None, "no %s set in the public-cli judge" % name
     return set(ast.literal_eval("{" + match.group(1) + "}"))
+
+
+def inline_gate_source(job, rocky):
+    """The public-CLI inline python with the leg interpolated.
+
+    Extracts the heredoc behind the cells gate invocation (not the
+    doctor check's), so the harness below runs the workflow's own
+    gate text, never a copy.
+    """
+    start = job.index('python3 -I - "$out/cells/results.jsonl"')
+    heredoc = job.index("<<'PY'", start)
+    end = job.index("\n          PY", heredoc)
+    block = job[job.index("\n", heredoc) + 1:end]
+    return textwrap.dedent(block).replace("${{ matrix.rocky }}", rocky)
 
 
 def yml_check_declaration(job):
@@ -196,6 +211,56 @@ class JudgeRockyPublicCliTests(unittest.TestCase):
         self.assertIsNotNone(match, "no rocky expected augmentation")
         self.assertEqual(ast.literal_eval(match.group(1)),
                          set(self.judge.ROCKY_F1_CELLS))
+
+    def test_inline_record_matches_the_judge(self):
+        # The inline gate's record literal equals the judge's record
+        # for each carved cell, so the two verifiers never drift.
+        job = public_cli_job()
+        match = re.search(r"f1_record = (\{.*?\})", job, re.S)
+        self.assertIsNotNone(match, "no inline f1_record")
+        record = ast.literal_eval(match.group(1))
+        for cell in ("system", "mt-system"):
+            self.assertEqual(dict(record, cell=cell),
+                             self.judge.f1_record(cell))
+
+    def run_inline_gate(self, rocky, rows, sidecars=()):
+        for stale in self.cells.glob("*.typed-failure.json"):
+            stale.unlink()
+        self.write_leg(rows, sidecars)
+        source = inline_gate_source(public_cli_job(), rocky)
+        script = Path(self.temp.name) / ("inline-%s.py" % (rocky or "main"))
+        script.write_text(source, encoding="utf-8")
+        return subprocess.run(
+            [sys.executable, "-I", str(script),
+             str(self.cells / "results.jsonl")],
+            capture_output=True, text=True, timeout=120, cwd=ROOT)
+
+    def test_inline_gate_demands_the_record_on_rocky(self):
+        # The inline gate admits a carved row only on its verified
+        # run-bound record, never on the judge having run: the exact
+        # leg passes, while the same rows without sidecars (a
+        # neutered judge block) fail naming both cells.
+        result = self.run_inline_gate("true", self.base_rows(),
+                                      self.base_sidecars())
+        self.assertEqual(result.returncode, 0, result.stderr)
+        result = self.run_inline_gate("true", self.base_rows(), [])
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn("carved cell system lacks a verified F1 record",
+                      result.stderr)
+        self.assertIn("carved cell mt-system lacks a verified F1 record",
+                      result.stderr)
+
+    def test_inline_gate_ignores_records_off_rocky(self):
+        # Off the rocky leg the record check is inert: a mainline
+        # leg with passing carved cells and no sidecars qualifies.
+        rows = self.base_rows()
+        for row in rows:
+            if row["cell"] in self.judge.ROCKY_F1_CELLS:
+                row.update({"pass": True, "qualification": "qualified",
+                            "detail": "ok"})
+                row.pop("run_id")
+        result = self.run_inline_gate("", rows, [])
+        self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_record_matches_the_oracle(self):
         # Behavioral pin, no literal to drift: the judge's record for

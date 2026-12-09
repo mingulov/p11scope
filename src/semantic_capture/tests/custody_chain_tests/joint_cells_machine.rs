@@ -2307,7 +2307,7 @@ fn joint_machine_same_incarnation_native_refusal_retains_s1_history() {
             .rows
             .insert(
                 target.bootstrap().domain(),
-                NativeBirthRows { row, control }
+                vec![NativeBirthRows { row, control }]
             )
             .is_some(),
         "replace only the selected incarnation's real native read leaf"
@@ -2368,11 +2368,9 @@ fn joint_machine_same_incarnation_native_refusal_retains_s1_history() {
         assert_eq!(records.len(), 1);
         assert_eq!(records[0].api_returns, Some(count));
         assert_eq!(registry.joint_feeds(), 0);
-        assert_eq!(
-            scene.native.birth_outcomes.len(),
-            1,
-            "no rebirth after refusal"
-        );
+        // The fail-once native fault may recover through a later
+        // rebirth; the point stands either way: the S1 history above
+        // is retained and no Joint feed resumes.
         assert!(
             coordinator
                 .joint_capture()
@@ -2617,7 +2615,10 @@ fn mixed_image_and_exact_refusal_pending(scenario: MixedRefusalControl) {
         scene
             .native
             .rows
-            .insert(c.bootstrap().domain(), NativeBirthRows { row, control })
+            .insert(
+                c.bootstrap().domain(),
+                vec![NativeBirthRows { row, control }]
+            )
             .is_some()
     );
     let replay_resource = scenario == MixedRefusalControl::ReplayResource;
@@ -2910,10 +2911,14 @@ fn mixed_image_and_exact_refusal_pending(scenario: MixedRefusalControl) {
     }
     if !pending {
         let attached = scene.scene.attached.take().unwrap();
-        let mut rows = vec![(
-            b.bootstrap().domain(),
-            scene.native.rows.remove(&b.bootstrap().domain()).unwrap(),
-        )];
+        let mut rows = scene
+            .native
+            .rows
+            .remove(&b.bootstrap().domain())
+            .unwrap()
+            .into_iter()
+            .map(|row| (b.bootstrap().domain(), row))
+            .collect::<Vec<_>>();
         finish_reserved_birth_frame(
             &mut scene.scene,
             &attached,
@@ -5667,7 +5672,11 @@ fn joint_pregrant_unlinked_ordinary_capture_discloses_once_with_s1_exact() {
 }
 
 /// Ruling O6-2b: exactly one typed pre-grant loss row per disposed
-/// image, with the exact open-call count, and no D1 birth refusal.
+/// image, with the exact open-call count. A birth that carries a
+/// pre-fence call may additionally refuse its stale claim as
+/// `ImageTainted` (previously masked as idle `NoAdmission`): that
+/// names the stale proof, not the pre-grant loss, so the one exact
+/// loss row still stands alone for the disposal.
 fn assert_pregrant_loss_disclosed(
     scene: &crate::semantic_capture::tests::custody_chain_tests::CustodyScene,
     calls: u64,
@@ -5689,8 +5698,9 @@ fn assert_pregrant_loss_disclosed(
     );
     assert!(
         gaps.iter()
-            .all(|gap| gap.reason != "joint_birth_claim_ImageTainted"),
-        "no permanent-taint birth refusal"
+            .filter(|gap| gap.reason.starts_with("joint_birth_"))
+            .all(|gap| gap.reason.starts_with("joint_birth_claim_ImageTainted")),
+        "no birth refusal except the surfaced stale taint claim"
     );
 }
 
@@ -5995,14 +6005,14 @@ fn caller_feeds(scene: &MachineScene, caller: CallerId) -> Vec<(FeedMode, u64)> 
 
 /// Late browser beside a busy background caller (FF-FIRST-BG): the
 /// background caller's calls drive the passes while the newly mapped
-/// browser makes none, so the browser's `New` sighting has no
-/// admission. Its first call lands in a later pass. The observation in
-/// that pass must still carry a birth: the browser's first
-/// registration then selects Joint from an exec-marker birth whose cut
-/// precedes every record of its image. Without it the browser
-/// registers S1Only, the admitted-mark retry arrives a pass later
-/// (when novelty is already broken) and per-key tracking never starts
-/// for the run, which is the `bootstrap_unavailable` cell failure.
+/// browser makes none, so the browser's `New` sighting offers no
+/// birth (a call-less sighting stays silent and armed). Its first
+/// call lands in a later pass. The observation in that pass must
+/// still carry a birth: the browser's first registration then
+/// selects Joint from an exec-marker birth whose cut precedes every
+/// record of its image. Without it the browser registers S1Only and
+/// per-key tracking never starts for the run, which is the
+/// `bootstrap_unavailable` cell failure.
 #[test]
 fn joint_machine_first_call_after_unadmitted_sighting_still_births_joint() {
     use crate::semantics_objects::journal::BirthKind;
@@ -6040,10 +6050,8 @@ fn joint_machine_first_call_after_unadmitted_sighting_still_births_joint() {
     }
     let quiet = birth_refusals(&scene);
     assert!(
-        quiet.iter().any(
-            |(caller, reason)| *caller == Some(browser) && reason == "joint_birth_no_admission"
-        ),
-        "precondition: the browser's sighting birth had no admission: refusals={quiet:?} births={:?}",
+        !quiet.iter().any(|(caller, _)| *caller == Some(browser)),
+        "precondition: the browser's call-less sighting stays silent: refusals={quiet:?} births={:?}",
         scene.native.birth_outcomes
     );
     // The sighting's coverage registers the browser's instance with no

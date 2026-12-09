@@ -467,14 +467,17 @@ pub(crate) enum Route {
     Unknown(UnknownReason),
 }
 
-/// One sighted key's birth retry: the quantum it last offered a birth
-/// in, and the quantum of its first routed call. The retry exists only
-/// until the key's first call: that call's quantum may still offer
-/// one birth (whichever of the call and the observation comes first
-/// in it), and then the retry ends.
+/// One sighted key's birth retry: the quantum of its first routed
+/// call, once a call routes. The retry exists only until the key's
+/// first call: that call's quantum may still offer one birth
+/// (whichever of the call and the observation comes first in it),
+/// and then the retry ends. A call-less key never offers: an offer
+/// without a call guarantees `NoAdmission` (no staged input can
+/// match it), spends a re-offer budget evicting, and the spent key
+/// wedges the lane on futile retries instead of installing when its
+/// first call arrives.
 #[derive(Clone, Copy, Default)]
 struct BirthRetry {
-    offered: Option<crate::semantics_objects::journal::joint_driver::RawQuantumIdentity>,
     first_call: Option<crate::semantics_objects::journal::joint_driver::RawQuantumIdentity>,
 }
 
@@ -1020,9 +1023,10 @@ impl InstanceRouter {
     pub(crate) fn mark_admitted(&mut self, image: ImageIdentity, file: u32) {
         self.counters.marks_attempted = self.counters.marks_attempted.saturating_add(1);
         let key = (ImageKey::from(image), file);
-        // The first admission ends the sighting's birth retry: this
-        // pass's observation already carried it.
-        self.birth_retry.remove(&key);
+        // The retry stays armed across admission: the offer consumes
+        // it (see `note_birth_offer`), so a call-less admission
+        // still births when its first call routes instead of losing
+        // the retry to a birth the observation never carried.
         if self.admitted_minted.contains(&key) || self.admitted_pending.contains(&key) {
             self.counters.marks_refused_dup = self.counters.marks_refused_dup.saturating_add(1);
             return;
@@ -1045,17 +1049,33 @@ impl InstanceRouter {
     /// Whether this key's continued observation still carries a birth:
     /// it was sighted `New` and its retry has not ended (see
     /// [`BirthRetry`]). Test-only: production decisions use
-    /// [`Self::note_birth_offer`] and [`Self::end_birth_retry`].
+    /// [`Self::note_birth_offer`], [`Self::birth_sighting_may_offer`]
+    /// and [`Self::end_birth_retry`].
     #[cfg(test)]
     pub(crate) fn birth_retry_armed(&self, image: ImageIdentity, file: u32) -> bool {
         let key = (ImageKey::from(image), file);
         self.birth_retry.contains_key(&key) && self.observed.contains_key(&key)
     }
 
+    /// Whether this key's `New` or `AdmittedFirst` sighting may
+    /// offer its birth: the key is observed, its retry is armed, and
+    /// a call already routed (the birth arrives with its first call,
+    /// never idle). A call-less sighting offers nothing but stays
+    /// armed: the retry waits for the first call instead of spending
+    /// a re-offer budget on a guaranteed `NoAdmission`.
+    pub(crate) fn birth_sighting_may_offer(&self, image: ImageIdentity, file: u32) -> bool {
+        let key = (ImageKey::from(image), file);
+        self.observed.contains_key(&key)
+            && self
+                .birth_retry
+                .get(&key)
+                .is_some_and(|retry| retry.first_call.is_some())
+    }
+
     /// Note that this key's observation offers a birth in `quantum`
     /// (a `New`, an `AdmittedFirst` or a retry). Returns whether a
-    /// sighting retry may offer it: armed, and not yet offered in this
-    /// quantum. Unarmed keys note nothing.
+    /// sighting retry may offer it: armed, and a call already routed.
+    /// Unarmed keys, and armed keys with no call yet, note nothing.
     pub(crate) fn note_birth_offer(
         &mut self,
         image: ImageIdentity,
@@ -1066,30 +1086,39 @@ impl InstanceRouter {
         if !self.observed.contains_key(&key) {
             return false;
         }
-        let Some(retry) = self.birth_retry.get_mut(&key) else {
-            return false;
-        };
-        if retry.offered == Some(quantum) {
+        if !self.birth_retry.contains_key(&key) {
             return false;
         }
-        match retry.first_call {
+        match self
+            .birth_retry
+            .get(&key)
+            .and_then(|retry| retry.first_call)
+        {
             // The first call's quantum offers its one birth; any later
             // quantum is past the first record: the retry ends.
             Some(call) => {
                 self.birth_retry.remove(&key);
                 call == quantum
             }
-            None => {
-                retry.offered = Some(quantum);
-                true
-            }
+            // No call yet: offer nothing, stay armed. The first
+            // routed call's quantum offers (see above); an idle
+            // offer could never match an input.
+            None => false,
         }
     }
 
     /// Note a call routed to this key in `quantum` (`None`: no
-    /// collected quantum, so no birth can follow). A quantum that
-    /// already offered this key's birth ends the retry; otherwise the
-    /// first call's quantum is kept for its one offer.
+    /// collected quantum, so no birth can follow). The first call's
+    /// quantum is kept for its one offer; later quanta keep it. A
+    /// call with no retry yet pre-arms one (ticks route before they
+    /// scan, so the first call lands before the first arming scan,
+    /// and a later call re-arms after a consumed attempt): the
+    /// pre-armed retry waits for the sighting that observes the key
+    /// (or the next observation when already observed), offering once
+    /// in the waiting call's quantum. A key that never scans again
+    /// leaves a corpse the next arm evicts like any unobserved entry;
+    /// a rebirth for a sealed key refuses as a healthy duplicate
+    /// instead of sealing twice.
     pub(crate) fn note_routed_call(
         &mut self,
         image: ImageIdentity,
@@ -1097,16 +1126,15 @@ impl InstanceRouter {
         quantum: Option<crate::semantics_objects::journal::joint_driver::RawQuantumIdentity>,
     ) {
         let key = (ImageKey::from(image), file);
-        let Some(retry) = self.birth_retry.get_mut(&key) else {
+        let Some(quantum) = quantum else {
+            self.birth_retry.remove(&key);
             return;
         };
-        match quantum {
-            Some(quantum) if retry.offered != Some(quantum) => {
-                retry.first_call.get_or_insert(quantum);
-            }
-            _ => {
-                self.birth_retry.remove(&key);
-            }
+        if !self.birth_retry.contains_key(&key) {
+            self.arm_birth_retry(key);
+        }
+        if let Some(retry) = self.birth_retry.get_mut(&key) {
+            retry.first_call.get_or_insert(quantum);
         }
     }
 
@@ -1144,7 +1172,7 @@ impl InstanceRouter {
             .collect();
         let mut rearmed = 0;
         for file in files {
-            self.arm_birth_retry((key, file));
+            self.rearm_birth_retry((key, file));
             if self.birth_retry.contains_key(&(key, file)) {
                 rearmed += 1;
             }
@@ -1159,8 +1187,10 @@ impl InstanceRouter {
     /// first; a still-full set leaves the key unarmed (the old
     /// behavior).
     fn arm_birth_retry(&mut self, key: (ImageKey, u32)) {
-        if let Some(retry) = self.birth_retry.get_mut(&key) {
-            *retry = BirthRetry::default();
+        // A present retry keeps its recorded first call (a pre-armed
+        // retry already waits with it); only a reseed restarts fresh
+        // (see `rearm_birth_retry`).
+        if self.birth_retry.contains_key(&key) {
             return;
         }
         if self.birth_retry.len() >= self.limits.observed_keys {
@@ -1171,6 +1201,17 @@ impl InstanceRouter {
         if self.birth_retry.len() < self.limits.observed_keys {
             self.birth_retry.insert(key, BirthRetry::default());
         }
+    }
+
+    /// Restart the birth retry for a reseed: unlike [`Self::arm_birth_retry`],
+    /// a present retry restarts fresh, so a dead incarnation's first
+    /// call never spends the new one's offer.
+    fn rearm_birth_retry(&mut self, key: (ImageKey, u32)) {
+        if let Some(retry) = self.birth_retry.get_mut(&key) {
+            *retry = BirthRetry::default();
+            return;
+        }
+        self.arm_birth_retry(key);
     }
 
     /// Record a successful admitted mint: later admissions for the

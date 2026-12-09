@@ -730,9 +730,10 @@ mod full_image {
         );
     }
 
-    /// The retry offers at most one birth per quantum and ends with the
-    /// quantum of the key's first routed call, whichever of that call
-    /// and the key's observation comes first in it.
+    /// The retry offers only in the quantum of the key's first routed
+    /// call, whichever of that call and the key's observation comes
+    /// first in it. Call-less observations offer nothing but stay
+    /// armed: an idle offer could never match an input.
     #[test]
     fn birth_retry_offers_once_per_quantum_until_the_first_call() {
         use crate::semantics_objects::journal::joint_driver::RawQuantumIdentity as Q;
@@ -743,16 +744,24 @@ mod full_image {
             ObserveOutcome::New
         );
         assert!(
-            r.note_birth_offer(identity, FILE, Q::scripted(1)),
-            "the sighting offers"
+            !r.note_birth_offer(identity, FILE, Q::scripted(1)),
+            "a call-less sighting offers nothing"
+        );
+        assert!(
+            r.birth_retry_armed(identity, FILE),
+            "a call-less sighting stays armed"
         );
         assert!(
             !r.note_birth_offer(identity, FILE, Q::scripted(1)),
-            "no second offer in the same quantum"
+            "no offer in the same quantum either"
         );
         assert!(
-            r.note_birth_offer(identity, FILE, Q::scripted(2)),
-            "a quiet later quantum"
+            !r.note_birth_offer(identity, FILE, Q::scripted(2)),
+            "a quiet later quantum offers nothing"
+        );
+        assert!(
+            r.birth_retry_armed(identity, FILE),
+            "quiet quanta keep the retry armed"
         );
         // Call first, then the observation, in quantum 3: one offer, then over.
         r.note_routed_call(identity, FILE, Some(Q::scripted(3)));
@@ -764,18 +773,25 @@ mod full_image {
         assert!(!r.birth_retry_armed(identity, FILE), "the retry ends");
         assert!(!r.note_birth_offer(identity, FILE, Q::scripted(4)));
 
-        // Observation first, then the call, in one quantum: over at the call.
+        // Observation first, then the call, in one quantum: the
+        // observation waits, the call's quantum offers.
         let other = image(COOKIE + 2, 10);
         r.observe(seal(domain(), other, 1, 0, r.fence()));
-        assert!(r.note_birth_offer(other, FILE, Q::scripted(5)));
+        assert!(!r.note_birth_offer(other, FILE, Q::scripted(5)));
+        assert!(r.birth_retry_armed(other, FILE));
         r.note_routed_call(other, FILE, Some(Q::scripted(5)));
+        assert!(r.birth_retry_armed(other, FILE));
+        assert!(
+            r.note_birth_offer(other, FILE, Q::scripted(5)),
+            "the call's quantum offers after the wait"
+        );
         assert!(!r.birth_retry_armed(other, FILE));
 
         // A first call with no later observation in its quantum: the
         // next quantum is past its first record, so no offer.
         let late = image(COOKIE + 3, 10);
         r.observe(seal(domain(), late, 1, 0, r.fence()));
-        assert!(r.note_birth_offer(late, FILE, Q::scripted(6)));
+        assert!(!r.note_birth_offer(late, FILE, Q::scripted(6)));
         r.note_routed_call(late, FILE, Some(Q::scripted(7)));
         assert!(!r.note_birth_offer(late, FILE, Q::scripted(8)));
         assert!(!r.birth_retry_armed(late, FILE));
@@ -788,8 +804,9 @@ mod full_image {
     }
 
     /// A voided image re-arms its birth retry for a reseed: after the
-    /// first birth consumed the retry, re-arming offers one more birth
-    /// in a later quantum; unknown and retired images re-arm nothing.
+    /// first birth consumed the retry, re-arming waits for the
+    /// reseed's first call and offers one more birth in its quantum;
+    /// unknown and retired images re-arm nothing.
     #[test]
     fn reseed_rearms_birth_retry_for_observed_images_only() {
         use crate::semantics_objects::journal::joint_driver::RawQuantumIdentity as Q;
@@ -804,8 +821,33 @@ mod full_image {
         assert_eq!(r.rearm_image_for_reseed(identity), 1);
         assert!(r.birth_retry_armed(identity, FILE));
         assert!(
-            r.note_birth_offer(identity, FILE, Q::scripted(99)),
-            "the re-armed retry offers one more birth"
+            !r.note_birth_offer(identity, FILE, Q::scripted(99)),
+            "the re-armed retry waits for the reseed call"
+        );
+        assert!(r.birth_retry_armed(identity, FILE));
+        r.note_routed_call(identity, FILE, Some(Q::scripted(100)));
+        assert!(
+            r.note_birth_offer(identity, FILE, Q::scripted(100)),
+            "the reseed call's quantum offers one more birth"
+        );
+        // A live retry restarts fresh under a reseed: the dead
+        // incarnation's waiting call never spends the new one's offer.
+        let waiting = image(COOKIE + 9, 10);
+        assert_eq!(
+            r.observe(seal(domain(), waiting, 1, 0, r.fence())).0,
+            ObserveOutcome::New
+        );
+        r.note_routed_call(waiting, FILE, Some(Q::scripted(101)));
+        assert_eq!(r.rearm_image_for_reseed(waiting), 1);
+        assert!(
+            !r.note_birth_offer(waiting, FILE, Q::scripted(101)),
+            "the reseed drops the dead incarnation's waiting call"
+        );
+        assert!(r.birth_retry_armed(waiting, FILE));
+        r.note_routed_call(waiting, FILE, Some(Q::scripted(102)));
+        assert!(
+            r.note_birth_offer(waiting, FILE, Q::scripted(102)),
+            "the reseeded key offers with its own new call"
         );
         assert_eq!(
             r.rearm_image_for_reseed(image(0x99, 0)),
@@ -821,11 +863,12 @@ mod full_image {
     }
 
     /// A key sighted `New` keeps its birth armed across quiet passes
-    /// until its first admission, so the pass holding its first call
-    /// can still birth it; the outcome itself stays `Continued`. The
-    /// first admission and retirement each end the retry.
+    /// and across admission, so the pass holding its first call can
+    /// still birth it; the outcome itself stays `Continued`. Only the
+    /// offer consumes the retry; retirement ends it.
     #[test]
-    fn sighted_key_keeps_its_birth_armed_until_first_admission() {
+    fn sighted_key_stays_armed_across_admission_until_its_offer() {
+        use crate::semantics_objects::journal::joint_driver::RawQuantumIdentity as Q;
         let mut r = router();
         let identity = image(COOKIE, 10);
         assert!(!r.birth_retry_armed(identity, FILE), "unseen key");
@@ -843,15 +886,24 @@ mod full_image {
         assert!(!r.birth_retry_armed(identity, 7), "another file is unarmed");
         r.mark_admitted(identity, FILE);
         assert!(
-            !r.birth_retry_armed(identity, FILE),
-            "the first admission ends the retry"
+            r.birth_retry_armed(identity, FILE),
+            "admission keeps the retry for its offer"
         );
         assert_eq!(
             r.observe(seal(domain(), identity, 1, 0, r.fence())).0,
             ObserveOutcome::AdmittedFirst,
             "the admitted mark keeps its existing one-shot path"
         );
-        assert!(!r.birth_retry_armed(identity, FILE));
+        assert!(
+            r.birth_retry_armed(identity, FILE),
+            "the admitted mint does not consume the retry"
+        );
+        r.note_routed_call(identity, FILE, Some(Q::scripted(9)));
+        assert!(
+            r.note_birth_offer(identity, FILE, Q::scripted(9)),
+            "the first call's quantum offers"
+        );
+        assert!(!r.birth_retry_armed(identity, FILE), "the offer ends it");
 
         let other = image(COOKIE + 1, 10);
         assert_eq!(
@@ -866,9 +918,10 @@ mod full_image {
         );
     }
 
-    /// A remint is a new incarnation: its retry starts fresh, so a
-    /// call the dead incarnation routed cannot spend the new one's
-    /// offer.
+    /// A remint is a new incarnation: a call the dead incarnation
+    /// routed cannot spend the new one's offer (its stale quantum
+    /// ends the kept retry), and the new incarnation's own call
+    /// pre-arms fresh and offers.
     #[test]
     fn remint_rearms_a_fresh_birth_retry() {
         use crate::semantics_objects::journal::joint_driver::RawQuantumIdentity as Q;
@@ -878,7 +931,7 @@ mod full_image {
             r.observe(seal(domain(), identity, 1, 0, r.fence())).0,
             ObserveOutcome::New
         );
-        assert!(r.note_birth_offer(identity, FILE, Q::scripted(1)));
+        assert!(!r.note_birth_offer(identity, FILE, Q::scripted(1)));
         // The old incarnation routes a call in a quantum that did not
         // observe it: its retry keeps that quantum as the first call.
         r.note_routed_call(identity, FILE, Some(Q::scripted(2)));
@@ -889,10 +942,19 @@ mod full_image {
             "a moved local epoch remints"
         );
         assert!(
-            r.note_birth_offer(identity, FILE, Q::scripted(3)),
-            "the new incarnation offers its own birth"
+            !r.note_birth_offer(identity, FILE, Q::scripted(3)),
+            "the dead incarnation's stale quantum offers nothing"
         );
-        assert!(r.birth_retry_armed(identity, FILE));
+        assert!(
+            !r.birth_retry_armed(identity, FILE),
+            "the stale quantum ends the kept retry"
+        );
+        r.note_routed_call(identity, FILE, Some(Q::scripted(4)));
+        assert!(
+            r.note_birth_offer(identity, FILE, Q::scripted(4)),
+            "the new incarnation offers its own birth with its call"
+        );
+        assert!(!r.birth_retry_armed(identity, FILE));
     }
 
     /// A consumed retry birth mints: the same-quantum admission mark
@@ -950,9 +1012,86 @@ mod full_image {
         assert!(r.birth_retry_armed(second, FILE));
         r.observe(seal(domain(), first, 1, 0, r.fence()));
         assert!(
-            r.note_birth_offer(first, FILE, Q::scripted(3)),
-            "the re-sighted key offers fresh"
+            !r.note_birth_offer(first, FILE, Q::scripted(3)),
+            "the re-sighted key waits for its call"
         );
+        assert!(r.birth_retry_armed(first, FILE));
+        r.note_routed_call(first, FILE, Some(Q::scripted(3)));
+        assert!(
+            r.note_birth_offer(first, FILE, Q::scripted(3)),
+            "the re-sighted key offers fresh with its call"
+        );
+    }
+
+    /// A `New`/`AdmittedFirst` sighting offers only with a routed
+    /// call: unobserved keys, unarmed keys and armed-but-call-less
+    /// keys all wait; only an armed key with a call offers.
+    #[test]
+    fn birth_sighting_offers_only_with_a_routed_call() {
+        use crate::semantics_objects::journal::joint_driver::RawQuantumIdentity as Q;
+        let mut r = router();
+        let identity = image(COOKIE, 10);
+        assert!(
+            !r.birth_sighting_may_offer(identity, FILE),
+            "unseen keys wait"
+        );
+        assert_eq!(
+            r.observe(seal(domain(), identity, 1, 0, r.fence())).0,
+            ObserveOutcome::New
+        );
+        assert!(
+            !r.birth_sighting_may_offer(identity, FILE),
+            "a call-less sighting waits"
+        );
+        assert!(
+            !r.birth_sighting_may_offer(identity, 7),
+            "another file waits"
+        );
+        r.note_routed_call(identity, FILE, Some(Q::scripted(5)));
+        assert!(
+            r.birth_sighting_may_offer(identity, FILE),
+            "the first call opens the sighting offer"
+        );
+        r.end_birth_retry(identity, FILE);
+        assert!(
+            !r.birth_sighting_may_offer(identity, FILE),
+            "a consumed retry offers no more"
+        );
+        r.retire_image(identity);
+        r.note_routed_call(identity, FILE, Some(Q::scripted(6)));
+        assert!(
+            !r.birth_sighting_may_offer(identity, FILE),
+            "a retired key offers nothing"
+        );
+    }
+
+    /// Ticks route before they scan, so a first call lands before the
+    /// first arming scan: the call pre-arms the retry, the sighting
+    /// keeps it (never resets it), and the sighting offers with the
+    /// waiting call.
+    #[test]
+    fn routed_call_before_first_sighting_pre_arms_the_retry() {
+        use crate::semantics_objects::journal::joint_driver::RawQuantumIdentity as Q;
+        let mut r = router();
+        let identity = image(COOKIE, 10);
+        r.note_routed_call(identity, FILE, Some(Q::scripted(7)));
+        assert!(
+            !r.birth_sighting_may_offer(identity, FILE),
+            "an unobserved key offers nothing yet"
+        );
+        assert_eq!(
+            r.observe(seal(domain(), identity, 1, 0, r.fence())).0,
+            ObserveOutcome::New
+        );
+        assert!(
+            r.birth_sighting_may_offer(identity, FILE),
+            "the sighting keeps the pre-armed call"
+        );
+        assert!(
+            r.note_birth_offer(identity, FILE, Q::scripted(7)),
+            "the waiting call's quantum offers"
+        );
+        assert!(!r.birth_retry_armed(identity, FILE));
     }
 
     /// A transiently refused birth is re-offered by evicting the

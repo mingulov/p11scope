@@ -5576,6 +5576,17 @@ impl SemanticCapture {
             ) && let Some(watched) = watched
                 && (identity_checked || watched.check_unchanged() == Ok(true))
             {
+                // A New or AdmittedFirst sighting offers only with a
+                // routed call (probed before the retry note below
+                // consumes): a call-less sighting offers nothing but
+                // stays armed, so the birth arrives with its first
+                // call instead of wedging on a guaranteed NoAdmission.
+                let sighting =
+                    outcome == ObserveOutcome::New || outcome == ObserveOutcome::AdmittedFirst;
+                let sighting_may_offer = sighting
+                    && self
+                        .router
+                        .birth_sighting_may_offer(job.image, job.endpoint.file_slot);
                 // A sighting retry offers this quantum's birth at most
                 // once; a New or AdmittedFirst offer counts as the
                 // quantum's offer too.
@@ -5590,15 +5601,11 @@ impl SemanticCapture {
                 // refused only in this batch's later audit), and
                 // notes no mint. The coordinator re-marks the key
                 // on its next admission, whose observation mints.
-                let cooled = (outcome == ObserveOutcome::New
-                    || outcome == ObserveOutcome::AdmittedFirst)
+                let cooled = sighting
                     && self
                         .router
                         .take_birth_reoffer_cooldown(job.image, job.endpoint.file_slot);
-                let birth = if (!cooled
-                    && (outcome == ObserveOutcome::New || outcome == ObserveOutcome::AdmittedFirst))
-                    || birth_retry
-                {
+                let birth = if (!cooled && sighting && sighting_may_offer) || birth_retry {
                     job.birth_cut
                         .clone()
                         .map(|(cut, quantum)| (self.identity, cut, quantum))
@@ -5607,10 +5614,7 @@ impl SemanticCapture {
                 };
                 if birth.is_some() {
                     self.birth_offers_formed = self.birth_offers_formed.saturating_add(1);
-                } else if cooled
-                    && (outcome == ObserveOutcome::New || outcome == ObserveOutcome::AdmittedFirst)
-                    && job.birth_cut.is_some()
-                {
+                } else if cooled && sighting && sighting_may_offer && job.birth_cut.is_some() {
                     self.birth_cooled_withheld = self.birth_cooled_withheld.saturating_add(1);
                 }
                 report.current.push(CurrentPartitionReceipt {
@@ -5878,6 +5882,20 @@ impl SemanticCapture {
                 }
                 self.emit(Some(token), record, endpoint, route, origin, &mut report);
                 continue;
+            }
+            // A pending call is real (it joins once its scan lands):
+            // record it as the key's first call so this same tick's
+            // New scan can offer with it instead of waiting a tick
+            // and racing the offer quantum. Never a kill vector: the
+            // join notes again (or ends the retry) with its quantum.
+            if self.tick_quantum.is_some()
+                && let Some(ep) = endpoint
+            {
+                self.router.note_routed_call(
+                    record.base.event.image,
+                    ep.file_slot,
+                    self.tick_quantum,
+                );
             }
             self.awaiting.insert(
                 token,

@@ -143,6 +143,14 @@ mod current_receipts_tests {
         );
     }
 
+    // NOTE (birth-offer gating): a call-less New scan is unreachable
+    // through ticks (scan jobs schedule only from awaiting calls, and
+    // awaiting calls record first-call first), so the scan-site
+    // sighting gate has no direct tick test. Its probe,
+    // `birth_sighting_may_offer`, is twinned at the router
+    // (`birth_sighting_offers_only_with_a_routed_call`), and the
+    // acceptance lane verifies quiet keys stay silent (no idle
+    // NoAdmission rows).
     #[test]
     fn joined_refresh_rotates_after_refusal_with_one_shared_scan_slot() {
         let mut io = ScriptIo::new(NativeDomainId::mint());
@@ -2555,13 +2563,30 @@ fn joint_birth_witness_uses_actual_new_once() {
     let mut raw = harness.collect();
     let (mut report, admitted) = harness.route(&mut raw);
     assert_eq!(report.observations, vec![ObserveOutcome::Continued]);
+    // The later call re-arms a Continued candidate, but finishing it
+    // refuses: the sealed marker is already published, so the first
+    // birth stays the only seal.
+    let rebirth = report
+        .take_current()
+        .pop()
+        .unwrap()
+        .into_birth_candidate()
+        .expect("the later call re-arms a Continued candidate");
     assert!(
-        report
-            .take_current()
-            .pop()
-            .unwrap()
-            .into_birth_candidate()
-            .is_err()
+        harness
+            .capture
+            .finish_birth(
+                rebirth,
+                None,
+                &admitted,
+                harness.fixture.binding_for_collected(harness.caller),
+                harness.fixture.attachment(),
+                &proof,
+                &harness.adapter,
+                &mut rows,
+            )
+            .is_err(),
+        "the sealed birth refuses its duplicate"
     );
     let (collection, _) = harness.ingest(raw, &admitted);
     assert_eq!(harness.seal(collection, &witness, &mut rows, &mut model), 1);
@@ -5692,13 +5717,36 @@ fn joint_native_freshness_alone_cannot_authorize_absence_birth() {
     let mut quiet = harness.collect();
     let (mut report, admitted) = harness.route(&mut quiet);
     assert_eq!(report.observations, vec![ObserveOutcome::Continued]);
-    assert!(
-        report
-            .take_current()
-            .pop()
-            .unwrap()
-            .into_birth_candidate()
-            .is_err(),
+    // The quiet call re-arms a Continued candidate, but freshness
+    // still cannot authorize an absence birth: it finishes only as
+    // attach-observed, which claims nothing (no prior negative, no
+    // absence).
+    let renewed = report
+        .take_current()
+        .pop()
+        .unwrap()
+        .into_birth_candidate()
+        .expect("the quiet call re-arms a Continued candidate");
+    let publisher = NativePublisher::build();
+    let (row, control, _) =
+        publisher.publish_stamped(&["0", "0"], harness.fixture.attachment().generation());
+    let mut rows = NativeBirthRows { row, control };
+    let rebirth = harness
+        .capture
+        .finish_birth(
+            renewed,
+            None,
+            &admitted,
+            harness.fixture.binding_for_collected(harness.caller),
+            harness.fixture.attachment(),
+            &proof,
+            &harness.adapter,
+            &mut rows,
+        )
+        .expect("the quiet rebirth finishes attach-observed");
+    assert_eq!(
+        rebirth.receipt().birth(),
+        crate::semantics_objects::journal::BirthKind::AttachObserved,
         "an already-present quiet provider cannot renew actual H0 novelty"
     );
     quiet.classify_ordinary(&admitted).unwrap();

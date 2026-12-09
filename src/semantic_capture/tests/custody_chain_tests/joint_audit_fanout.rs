@@ -196,7 +196,7 @@ fn joint_machine_zero_initial_work_never_observes_empty() {
 // birth validator and scoped native-reader builder below that boundary.
 struct MachineNativeRows {
     publisher: NativePublisher,
-    rows: std::collections::BTreeMap<crate::semantics_objects::ObjectDomain, NativeBirthRows>,
+    rows: std::collections::BTreeMap<crate::semantics_objects::ObjectDomain, Vec<NativeBirthRows>>,
     reads: Cell<(usize, usize)>,
     preparations: Vec<(
         crate::semantics_objects::journal::joint_driver::RawQuantumIdentity,
@@ -840,12 +840,14 @@ impl crate::inventory_semantics::JointMachineIo for HeldMachineIo<'_> {
                 .map_err(|reason| *reason),
         ));
         let witness = result?;
-        assert!(
-            self.native
-                .rows
-                .insert(witness.receipt().domain(), rows)
-                .is_none()
-        );
+        // A domain may birth again (reseed recovery consumes a fresh
+        // witness); production retains every witness, so the harness
+        // keeps them all instead of asserting one.
+        self.native
+            .rows
+            .entry(witness.receipt().domain())
+            .or_default()
+            .push(rows);
         Ok(witness)
     }
 
@@ -1013,7 +1015,7 @@ impl crate::inventory_semantics::JointMachineIo for HeldMachineIo<'_> {
             .native
             .rows
             .iter_mut()
-            .map(|(domain, rows)| (*domain, rows))
+            .flat_map(|(domain, rows)| rows.iter_mut().map(|row| (*domain, row)))
             .collect();
         let mut native = HeldCommitNative {
             io,
@@ -6717,8 +6719,9 @@ fn joint_machine_absence_selects_exact_subject_with_mixed_ready_and_pending() {
         original_negative
     );
 
-    // A genuine later Continued call remains direct S1. It cannot consume
-    // the old absence or recreate a New after the exact claim refusal.
+    // A genuine later Continued call remains direct S1. Its birth is
+    // offered with the call but refuses at the exact claim (never
+    // native): it cannot consume the old absence or recreate a New.
     fixture
         .scene
         .push(std::process::id(), 1, "C_CreateObject", 4);
@@ -6730,18 +6733,16 @@ fn joint_machine_absence_selects_exact_subject_with_mixed_ready_and_pending() {
         .coordinator
         .prepared_semantic_batch()
         .unwrap();
-    let mut continued = prepared
-        .current_receipts()
-        .iter()
-        .filter(|receipt| receipt.endpoint().file_slot == 1);
     assert!(
-        continued
-            .next()
+        prepared
+            .current_receipts()
+            .iter()
+            .find(|receipt| receipt.endpoint().file_slot == 1)
             .expect("the same provider has an actual Continued Current")
             .birth_quantum()
-            .is_none()
+            .is_some(),
+        "the genuine call's Continued observation offers its birth"
     );
-    assert!(continued.all(|receipt| receipt.birth_quantum().is_none()));
     fixture.published();
     assert_eq!(
         s1(&fixture, 1),

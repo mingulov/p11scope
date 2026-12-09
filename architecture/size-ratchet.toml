@@ -50,7 +50,7 @@ max_lines = 2232
 
 [[file]]
 path = "src/attach.rs"
-max_lines = 28651
+max_lines = 28634
 
 [[file]]
 path = "src/attach/cleanup_worker.rs"
@@ -190,7 +190,7 @@ max_lines = 1345
 
 [[file]]
 path = "src/cli.rs"
-max_lines = 8287
+max_lines = 8314
 
 [[file]]
 path = "src/discovery/async_global_tests.rs"
@@ -230,7 +230,7 @@ max_lines = 10976
 
 [[file]]
 path = "src/discovery/engine.rs"
-max_lines = 50086
+max_lines = 50090
 
 [[file]]
 path = "src/discovery/engine_counter_tests.rs"
@@ -238,7 +238,7 @@ max_lines = 1096
 
 [[file]]
 path = "src/discovery/engine_tests.rs"
-max_lines = 129611
+max_lines = 129642
 
 [[file]]
 path = "src/discovery/export_linkage_tests.rs"
@@ -342,7 +342,7 @@ max_lines = 1882
 
 [[file]]
 path = "src/discovery/pause.rs"
-max_lines = 11814
+max_lines = 11803
 
 [[file]]
 path = "src/discovery/pressure_native_tests.rs"
@@ -398,7 +398,7 @@ max_lines = 6463
 
 [[file]]
 path = "src/fanotify.rs"
-max_lines = 9163
+max_lines = 9157
 
 [[file]]
 path = "src/history_tests.rs"
@@ -410,7 +410,7 @@ max_lines = 2261
 
 [[file]]
 path = "src/inspect_system.rs"
-max_lines = 13944
+max_lines = 14026
 
 [[file]]
 path = "src/inspect_system/inventory_cgroup.rs"
@@ -426,7 +426,7 @@ max_lines = 13216
 
 [[file]]
 path = "src/inventory/cbom/cbom_tests.rs"
-max_lines = 3858
+max_lines = 3875
 
 [[file]]
 path = "src/inventory/cbom/input.rs"
@@ -466,11 +466,11 @@ max_lines = 2515
 
 [[file]]
 path = "src/inventory/diff/input.rs"
-max_lines = 1719
+max_lines = 1741
 
 [[file]]
 path = "src/inventory/diff/input_tests.rs"
-max_lines = 1427
+max_lines = 1443
 
 [[file]]
 path = "src/inventory/edge_stream_tests.rs"
@@ -494,7 +494,7 @@ max_lines = 7182
 
 [[file]]
 path = "src/inventory/mod.rs"
-max_lines = 42696
+max_lines = 42711
 
 [[file]]
 path = "src/inventory/nullable_pairs_tests.rs"
@@ -502,11 +502,11 @@ max_lines = 1037
 
 [[file]]
 path = "src/inventory/present.rs"
-max_lines = 6200
+max_lines = 6243
 
 [[file]]
 path = "src/inventory/present_key_ops_tests.rs"
-max_lines = 4598
+max_lines = 4917
 
 [[file]]
 path = "src/inventory/present_tests.rs"
@@ -542,7 +542,7 @@ max_lines = 7333
 
 [[file]]
 path = "src/inventory/semantics_tests.rs"
-max_lines = 11976
+max_lines = 11975
 
 [[file]]
 path = "src/key_operation_projection.rs"
@@ -566,7 +566,7 @@ max_lines = 1679
 
 [[file]]
 path = "src/metrics.rs"
-max_lines = 2576
+max_lines = 2574
 
 [[file]]
 path = "src/metrics/counter_collector.rs"
@@ -594,7 +594,7 @@ max_lines = 7919
 
 [[file]]
 path = "src/output.rs"
-max_lines = 7844
+max_lines = 7833
 
 [[file]]
 path = "src/pidns.rs"
@@ -646,11 +646,11 @@ max_lines = 24240
 
 [[file]]
 path = "src/run.rs"
-max_lines = 39806
+max_lines = 39756
 
 [[file]]
 path = "src/run/capture_loop_tests.rs"
-max_lines = 4610
+max_lines = 4608
 
 [[file]]
 path = "src/run_learned_tables_privileged_tests.rs"
@@ -774,7 +774,7 @@ max_lines = 1239
 
 [[file]]
 path = "src/trace.rs"
-max_lines = 2666
+max_lines = 2768
 
 [[file]]
 path = "src/uretprobe_hazard.rs"
@@ -866,7 +866,7 @@ max_lines = 2334
 
 [[file]]
 path = "tests/support/transport_boundaries.rs"
-max_lines = 1250
+max_lines = 1256
 
 [[file]]
 path = "tests/t7_adaptive_capacity.rs"

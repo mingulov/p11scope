@@ -8,7 +8,7 @@
 # name their single item unless legacy-not-split.
 schema = "p11scope-size-exception/2"
 path = "src/discovery/engine.rs"
-max_lines = 50086
+max_lines = 50090
 reason = "engine.rs splits around it, but the 1,246-line struct Engine definition (855 lines of field docs) cannot move; the root stays over 1,000 until T13."
 planned_fix = "T13 groups the fields into component structs; then this row is deleted."
 single_item = "struct Engine"

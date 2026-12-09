@@ -5736,6 +5736,8 @@ impl SemanticCapture {
         anyhow::ensure!(!self.stopped, "semantic capture stopped");
         // One storage_null snapshot per scan pass for the Q1(b) gate.
         self.router.note_storage_null(io.storage_null());
+        // Re-offer budgets resume per pass (owner rule).
+        self.router.resume_reoffer_budgets();
         let mut report = TickReport::default();
         let mut owned;
         let is_collected = collected.is_some();

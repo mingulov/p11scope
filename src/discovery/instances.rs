@@ -1223,6 +1223,19 @@ impl InstanceRouter {
         self.admitted_minted.insert((ImageKey::from(image), file));
     }
 
+    /// Resume every key's re-offer budget by one spend, once per
+    /// scan pass. Budgets resume per pass (owner rule): a stuck key's
+    /// re-offers pause while spent, then retry at one evict per pass
+    /// instead of wedging the lane on futile retries forever. The
+    /// per-key outstanding cap never rises (spends still stop at
+    /// three); only time repays them.
+    pub(crate) fn resume_reoffer_budgets(&mut self) {
+        self.birth_reoffers.retain(|_, spent| {
+            *spent = spent.saturating_sub(1);
+            *spent > 0
+        });
+    }
+
     /// Re-offer a transiently refused Joint birth: evict the
     /// key's current observation (the same disclosed loss as a
     /// capacity eviction) and clear its minted mark, so the next
@@ -1232,8 +1245,9 @@ impl InstanceRouter {
     /// seal, so at most one birth per key still reaches the seal:
     /// the evicted instance's feed was selected S1Only (or never
     /// registered) and the fresh instance is a distinct key.
-    /// Bounded per key; a refused re-offer (unknown, retired,
-    /// faulted, or budget spent) changes nothing.
+    /// Bounded per key (see [`Self::resume_reoffer_budgets`]); a
+    /// refused re-offer (unknown, retired, faulted, or budget
+    /// spent) changes nothing.
     pub(crate) fn evict_for_birth_reoffer(&mut self, image: ImageIdentity, file: u32) -> bool {
         /// Re-offers per (image, file) key before the refusal is
         /// final. Small: each re-offer splits the instance row.

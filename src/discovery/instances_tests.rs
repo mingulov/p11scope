@@ -1065,6 +1065,74 @@ mod full_image {
         );
     }
 
+    /// Re-offer budgets resume per pass (owner rule): three spends
+    /// block the fourth until a pass repays one, full repayment
+    /// restores exactly three (never credit), and repaid entries
+    /// leave the map at zero.
+    #[test]
+    fn reoffer_budgets_resume_one_spend_per_pass() {
+        let mut r = router();
+        let identity = image(COOKIE, 10);
+        for _ in 0..3 {
+            r.observe(seal(domain(), identity, 1, 0, r.fence()));
+            assert!(r.evict_for_birth_reoffer(identity, FILE));
+        }
+        r.observe(seal(domain(), identity, 1, 0, r.fence()));
+        assert!(
+            !r.evict_for_birth_reoffer(identity, FILE),
+            "three spends block the fourth"
+        );
+        r.resume_reoffer_budgets();
+        assert!(
+            r.evict_for_birth_reoffer(identity, FILE),
+            "one pass repays one spend"
+        );
+        r.observe(seal(domain(), identity, 1, 0, r.fence()));
+        assert!(
+            !r.evict_for_birth_reoffer(identity, FILE),
+            "the repaid spend blocks again at three outstanding"
+        );
+        r.resume_reoffer_budgets();
+        r.resume_reoffer_budgets();
+        r.resume_reoffer_budgets();
+        r.resume_reoffer_budgets();
+        for _ in 0..3 {
+            r.observe(seal(domain(), identity, 1, 0, r.fence()));
+            assert!(r.evict_for_birth_reoffer(identity, FILE));
+        }
+        r.observe(seal(domain(), identity, 1, 0, r.fence()));
+        assert!(
+            !r.evict_for_birth_reoffer(identity, FILE),
+            "full repayment restores exactly three, never credit"
+        );
+        // Repaid entries leave the map: with a two-key budget table,
+        // two spent keys block a third key's first spend until a pass
+        // repays them out of the table.
+        let mut capped = InstanceRouter::new(
+            domain(),
+            RouterLimits {
+                observed_keys: 2,
+                ..RouterLimits::default()
+            },
+        );
+        for cookie in [COOKIE + 20, COOKIE + 21] {
+            let key = image(cookie, 10);
+            capped.observe(seal(domain(), key, 1, 0, capped.fence()));
+            assert!(capped.evict_for_birth_reoffer(key, FILE));
+        }
+        let third = image(COOKIE + 22, 10);
+        capped.observe(seal(domain(), third, 1, 0, capped.fence()));
+        assert!(
+            !capped.evict_for_birth_reoffer(third, FILE),
+            "two spent entries clog the two-key table"
+        );
+        capped.resume_reoffer_budgets();
+        assert!(
+            capped.evict_for_birth_reoffer(third, FILE),
+            "repaid entries leave the map instead of clogging the cap"
+        );
+    }
+
     /// Ticks route before they scan, so a first call lands before the
     /// first arming scan: the call pre-arms the retry, the sighting
     /// keeps it (never resets it), and the sighting offers with the

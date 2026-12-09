@@ -151,6 +151,53 @@ mod current_receipts_tests {
     // (`birth_sighting_offers_only_with_a_routed_call`), and the
     // acceptance lane verifies quiet keys stay silent (no idle
     // NoAdmission rows).
+
+    /// Every scan pass repays one re-offer spend per key: three
+    /// spends block until the next tick, which re-opens exactly one.
+    #[test]
+    fn scan_pass_resumes_spent_reoffer_budgets() {
+        use crate::attach::image_query::{CompleteEpochs, acquire_test_scan};
+        use crate::discovery::instances::MapRange;
+        let mut io = ScriptIo::new(NativeDomainId::mint());
+        let mut capture = super::capture(&io);
+        let domain = io.domain;
+        let image = io.current_image;
+        let fence = capture.router.fence();
+        let proof = || {
+            acquire_test_scan(
+                domain,
+                image,
+                0,
+                CompleteEpochs {
+                    local: 1,
+                    global: 0,
+                    fault: 0,
+                    sticky: 0,
+                    record_flags: 0,
+                },
+                vec![MapRange::new(0x1000, 0x2000, 0, true)],
+                fence,
+            )
+            .unwrap()
+        };
+        for _ in 0..3 {
+            let scan = proof();
+            capture.router.observe(scan);
+            assert!(capture.reoffer_birth_for(image, 0));
+        }
+        let scan = proof();
+        capture.router.observe(scan);
+        assert!(
+            !capture.reoffer_birth_for(image, 0),
+            "three spends block the fourth"
+        );
+        io.semantic_call("C_Sign", 0, 0);
+        capture.tick_with(&mut io).unwrap();
+        assert!(
+            capture.reoffer_birth_for(image, 0),
+            "the scan pass repays one spend"
+        );
+    }
     #[test]
     fn joined_refresh_rotates_after_refusal_with_one_shared_scan_slot() {
         let mut io = ScriptIo::new(NativeDomainId::mint());

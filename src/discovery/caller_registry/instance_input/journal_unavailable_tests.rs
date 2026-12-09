@@ -9,6 +9,7 @@ use crate::semantics_objects::journal::tests::AttestationFixture;
 use self::support_unlinked::*;
 use super::{position, registration};
 
+mod jut_backlog;
 mod jut_capacity;
 mod jut_grants;
 mod jut_latch;

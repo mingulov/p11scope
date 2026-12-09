@@ -17,9 +17,71 @@ impl CallerRegistry {
         // (fresh proof of health; no void needed), so the reseed queue
         // scan right after this tick can offer the fresh birth.
         let healthy = self.reseed_session_healthy();
-        for record in self.instance_state.semantics.values_mut() {
-            record.feed.tick_reseed_cooldown();
-            record.feed.lift_settled_stuck_bar(healthy);
+        // Ids first: the backstop below interleaves feed mutation
+        // with registry-immutable guard probes and gap rows.
+        let ids: Vec<RegistryInstanceId> = self.instance_state.semantics.keys().copied().collect();
+        for id in ids {
+            if let Some(record) = self.instance_state.semantics.get_mut(&id) {
+                record.feed.tick_reseed_cooldown();
+                record.feed.tick_backlog_stuck();
+                record.feed.lift_settled_stuck_bar(healthy);
+            }
+            // r9 shape-B backstop: a head seals never consume while
+            // every birth arm stands closed would hold the feed (and
+            // the lane's installs) forever — expire one head per pass
+            // with a named gap, so the window closes counted and the
+            // drained feed can reseed on the next fresh birth. Heads
+            // flow, staging drains, or any arm opens, and nothing
+            // fires: only a stuck head on a birth-blocked feed
+            // expires.
+            let stuck = self
+                .instance_state
+                .semantics
+                .get(&id)
+                .map(|record| record.feed.backlog_head_stuck())
+                .unwrap_or(0);
+            if stuck <= crate::semantics_key_use::BACKLOG_HEAD_STUCK_TTL_PASSES {
+                continue;
+            }
+            let Some(key) = self
+                .instance_state
+                .records
+                .get(&id)
+                .map(|record| record.key.clone())
+            else {
+                continue;
+            };
+            if self.joint_upgrade_block(&key).is_none()
+                || self.joint_reseed_eligible(&key)
+                || self.joint_doomed_awaiting(&key)
+            {
+                continue;
+            }
+            let Some((position, age)) = self
+                .instance_state
+                .semantics
+                .get_mut(&id)
+                .and_then(|record| record.feed.take_expired_backlog_head())
+            else {
+                continue;
+            };
+            let caller = self
+                .instance_state
+                .records
+                .get(&id)
+                .map(|record| record.caller);
+            self.record_gap(RegistryGap {
+                caller,
+                module: None,
+                pid: None,
+                subject: crate::inventory_present::JOINT_BIRTH_UNAVAILABLE_SUBJECT.into(),
+                reason: format!(
+                    "joint_backlog_head_expired ttl={} age={age} pos={position}",
+                    crate::semantics_key_use::BACKLOG_HEAD_STUCK_TTL_PASSES
+                ),
+                budget: None,
+                units: None,
+            });
         }
     }
 

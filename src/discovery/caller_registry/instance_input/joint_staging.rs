@@ -251,6 +251,55 @@ impl CallerRegistry {
             .pose_mode_for_test(mode);
     }
 
+    /// Tests-only fallback-segment pose for one feed: S1Only with
+    /// the ended receipt kept (resumable or not), without retiring
+    /// anything — the stuck-backlog backstop twin poses shape B
+    /// directly, the doomed twin its open-armed sibling (driving a
+    /// real seal stall needs machine choreography).
+    #[cfg(test)]
+    pub(crate) fn pose_fallback_feed_for_test(
+        &mut self,
+        key: &InstanceKey,
+        resumable: bool,
+        receipt: crate::semantics_objects::journal::BootstrapReceipt,
+    ) {
+        let Some(id) = self.instance_state.by_key.get(key).copied() else {
+            return;
+        };
+        let Some(record) = self.instance_state.semantics.get_mut(&id) else {
+            return;
+        };
+        record
+            .feed
+            .pose_fallback_segment_for_test(resumable, receipt);
+    }
+
+    /// Tests-only staged-head pose: push one head seals never
+    /// consume, for the stuck-backlog backstop twins (driving a
+    /// real seal stall needs machine choreography). No ledger
+    /// charge; disposal pends the release.
+    #[cfg(test)]
+    pub(crate) fn pose_staged_head_for_test(&mut self, key: &InstanceKey, position: u64) {
+        let Some(id) = self.instance_state.by_key.get(key).copied() else {
+            return;
+        };
+        let Some(record) = self.instance_state.semantics.get_mut(&id) else {
+            return;
+        };
+        record.feed.push_staged_head_for_test(
+            SemanticCall {
+                function: "C_Sign".into(),
+                ..SemanticCall::default()
+            },
+            EffectOrigin {
+                function: "C_Sign".into(),
+                session: 7,
+                ts_ns: 0,
+            },
+            position,
+        );
+    }
+
     /// Tests-only replay-frontier read: a late Joint selection must
     /// leave it alone (it counts H0 positions, not journal cuts).
     #[cfg(test)]

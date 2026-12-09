@@ -13033,8 +13033,7 @@ fn capture_loops_idle_on_readiness() {
 #[test]
 fn capture_loops_service_a_pending_stop_between_frames() {
     let tick_of = |body: &'static str| -> &'static str {
-        body
-            .split_once("    loop {")
+        body.split_once("    loop {")
             .unwrap()
             .1
             .split_once("let mut finish_context =")
@@ -13134,8 +13133,7 @@ fn capture_loops_service_a_pending_stop_between_frames() {
 #[test]
 fn capture_loops_request_immediate_round_on_handles_freed() {
     let tick_of = |body: &'static str| -> &'static str {
-        body
-            .split_once("    loop {")
+        body.split_once("    loop {")
             .unwrap()
             .1
             .split_once("let mut finish_context =")

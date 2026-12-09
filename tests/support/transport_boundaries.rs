@@ -7,11 +7,12 @@
 use super::split_sources;
 
 const JOURNAL: &str = "src/semantics_objects/journal.rs";
+const JOURNAL_TESTS: &str = "src/semantics_objects/journal/tests.rs";
 const INPUT: &str = "src/discovery/caller_registry/instance_input.rs";
 const CORROBORATION: &str = "    if base.continuity.entry_ip != begin.entry_ip() {\n        return false;\n    }\n    if !stamp_agrees(&base.continuity.entry_stamp, &begin.entry_stamp()) {\n        return false;\n    }";
 const MODEL_PARAMETER: &str = "model: &crate::semantics_objects::ObjectSemantics,";
 const PRODUCER_TEST_MODULE: &str = "#[cfg(test)]\npub(crate) mod tests {";
-const PRODUCER_INITIALIZERS: &str = "        base.continuity.entry_ip = ENTRY_IP;\n        base.continuity.entry_stamp = InstanceStamp {\n            epoch: 7,\n            global: 8,\n            fault: 9,\n            file_slot_plus1: 3,\n            flags: STAMP_VALID,\n        };\n        base.continuity.return_stamp = base.continuity.entry_stamp;";
+const PRODUCER_INITIALIZERS: &str = "    base.continuity.entry_ip = ENTRY_IP;\n    base.continuity.entry_stamp = InstanceStamp {\n        epoch: 7,\n        global: 8,\n        fault: 9,\n        file_slot_plus1: 3,\n        flags: STAMP_VALID,\n    };\n    base.continuity.return_stamp = base.continuity.entry_stamp;";
 pub const NATIVE_PRODUCER_TEST_CHILD: &str =
     "src/semantics_objects/journal/native_producer_tests.rs";
 const NATIVE_PRODUCER_MODULE: &str = "#[cfg(test)]\nmod native_producer_tests;";
@@ -96,10 +97,15 @@ pub fn uses_private_record_fields(path: &str, source: &str) -> bool {
             scan[start..start + CORROBORATION.len()].fill(b' ');
         }
     }
-    if journal_module_path(path)
-        && let Some(initializers) = producer_fixture_initializers(source)
-    {
-        scan[initializers].fill(b' ');
+    if journal_module_path(path) {
+        let initializers = if path == JOURNAL_TESTS {
+            producer_fixture_initializers_in_test_file(source)
+        } else {
+            producer_fixture_initializers(source)
+        };
+        if let Some(initializers) = initializers {
+            scan[initializers].fill(b' ');
+        }
     }
     let scan = String::from_utf8(scan)
         .expect("only exact ASCII exceptions were masked")
@@ -144,11 +150,34 @@ fn producer_fixture_initializers(source: &str) -> Option<Span> {
         "producer_agreement_pair",
         Some("pub(crate) mod tests {"),
     )?;
+    if body.start <= module_open || body.end >= module_close {
+        return None;
+    }
+    fixture_initializers_span(source, &code, signature, body)
+}
+
+/// Split shape: the test module moved out whole, so the source IS the
+/// test module file and the fixture sits at its top level. Same exact
+/// checks as the wrapped shape; only the ancestry differs.
+fn producer_fixture_initializers_in_test_file(source: &str) -> Option<Span> {
+    let code = code_only(source);
+    let (signature, body) = function(source, "producer_agreement_pair", None)?;
+    fixture_initializers_span(source, &code, signature, body)
+}
+
+/// Shared exact tail: the known tuple/array return, unique
+/// initializers directly inside the body following the producer call.
+/// Balanced delimiters exclude nested branches/callbacks/macros; the
+/// statement boundary also excludes an unbraced closure body.
+fn fixture_initializers_span(
+    source: &str,
+    code: &[u8],
+    signature: Span,
+    body: Span,
+) -> Option<Span> {
     // The known tuple/array return belongs to this fixture. A block in a
     // different return type must not be mistaken for the helper's body.
-    if body.start <= module_open
-        || body.end >= module_close
-        || source[signature.end + 1..body.start - 1].trim() != "-> ([u8; 224], [u8; 632])"
+    if source[signature.end + 1..body.start - 1].trim() != "-> ([u8; 224], [u8; 632])"
         || source.matches(PRODUCER_INITIALIZERS).count() != 1
     {
         return None;
@@ -454,7 +483,7 @@ mod tests {
     const JOURNAL: &str = "src/semantics_objects/journal.rs";
     const INPUT: &str = "src/discovery/caller_registry/instance_input.rs";
     const GUARDS: &str = "    if base.continuity.entry_ip != begin.entry_ip() {\n        return false;\n    }\n    if !stamp_agrees(&base.continuity.entry_stamp, &begin.entry_stamp()) {\n        return false;\n    }";
-    const FIXTURE_INITIALIZERS: &str = "        base.continuity.entry_ip = ENTRY_IP;\n        base.continuity.entry_stamp = InstanceStamp {\n            epoch: 7,\n            global: 8,\n            fault: 9,\n            file_slot_plus1: 3,\n            flags: STAMP_VALID,\n        };\n        base.continuity.return_stamp = base.continuity.entry_stamp;";
+    const FIXTURE_INITIALIZERS: &str = "    base.continuity.entry_ip = ENTRY_IP;\n    base.continuity.entry_stamp = InstanceStamp {\n        epoch: 7,\n        global: 8,\n        fault: 9,\n        file_slot_plus1: 3,\n        flags: STAMP_VALID,\n    };\n    base.continuity.return_stamp = base.continuity.entry_stamp;";
     const TEST_MODULE: &str = "#[cfg(test)]\npub(crate) mod tests {";
 
     fn journal() -> String {
@@ -726,11 +755,8 @@ mod tests {
 
     fn producer_fixture_item() -> String {
         let source = split_sources::read(JOURNAL).to_owned();
-        let start = source.find("    fn producer_agreement_pair(").unwrap();
-        let end = start
-            + source[start..]
-                .find("\n    fn producer_pair_agrees(")
-                .unwrap();
+        let start = source.find("fn producer_agreement_pair(").unwrap();
+        let end = start + source[start..].find("\nfn producer_pair_agrees(").unwrap();
         source[start..end].to_owned()
     }
 
@@ -902,6 +928,48 @@ mod tests {
                 &format!("{source}\n{added}")
             ));
         }
+    }
+
+    /// The split-out test module file authorizes only its exact
+    /// fixture shape: a unique top-level helper with the known
+    /// return and the unique direct initializers.
+    #[test]
+    fn test_file_fixture_exception_rejects_broken_shapes() {
+        let real = std::fs::read_to_string(JOURNAL_TESTS).expect("read journal tests");
+        assert!(
+            !uses_private_record_fields(JOURNAL_TESTS, &real),
+            "the real test file masks exactly"
+        );
+        for (case, changed) in [
+            (
+                "different return",
+                real.replace("-> ([u8; 224], [u8; 632])", "-> ([u8; 225], [u8; 632])"),
+            ),
+            (
+                "duplicate initializers",
+                real.replace(
+                    FIXTURE_INITIALIZERS,
+                    &format!("{FIXTURE_INITIALIZERS}\n{FIXTURE_INITIALIZERS}"),
+                ),
+            ),
+            (
+                "renamed helper",
+                real.replace("fn producer_agreement_pair(", "fn other_fixture("),
+            ),
+            (
+                "other initializer",
+                real.replace("= ENTRY_IP;", "= other_ip;"),
+            ),
+        ] {
+            assert!(
+                uses_private_record_fields(JOURNAL_TESTS, &changed),
+                "{case}"
+            );
+        }
+        assert!(uses_private_record_fields(
+            "src/semantics_objects/other.rs",
+            &real
+        ));
     }
 
     #[test]

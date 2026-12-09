@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+schema = "p11scope-size-exception/2"
+path = "src/attach/counter_banks/tests.rs"
+max_lines = 8182
+reason = "C1 tests-out of the counter_banks.rs split (lane v080-m1-10): the whole inline mod tests (110 tests) moved in one commit; no test renamed."
+planned_fix = "The chain C10 phase-T (C3) test-split lane cuts this file into topic children under 1,000 lines; then this row is deleted. Unassigned: phase T starts after phase-A integration."
+single_item = "NOT a single item: transitional tests-out file; split by the chain C10 phase-T lane (plan r1 T9 phase T) before v0.8.0"

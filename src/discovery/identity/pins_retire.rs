@@ -1,0 +1,527 @@
+//! SPDX-License-Identifier: GPL-3.0-or-later
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/discovery/identity.rs
+
+use super::*;
+
+impl PinnedObjects {
+    /// Clears plan-derived table/target claims before the canonical raw module
+    /// set is rebound. Opened pin ownership remains intact.
+    pub(crate) fn reset_derived_claims(&mut self) {
+        self.bump_copy_version();
+        for claims in self.ownership.values_mut() {
+            claims.tables.clear();
+            claims.targets.clear();
+        }
+    }
+
+    /// Restores the scan-owned pin layer before Inventory rebinds every retained
+    /// module. Rebinding appends independent module/entry pin references; keeping
+    /// the previous binding's pins would charge untouched owners repeatedly.
+    /// Each retained raw alias keeps its own pin reference, even when several
+    /// aliases resolve to the same physical object. Object IDs, aliases, and
+    /// opened-file custody remain unchanged.
+    pub(crate) fn reset_scan_pin_claims(&mut self) {
+        self.bump_copy_version();
+        for (view, claims) in &mut self.ownership {
+            claims.pins = self
+                .raw_ownership
+                .get(view)
+                .into_iter()
+                .flatten()
+                .filter_map(|raw| self.raw_to_id.get(raw).copied())
+                .filter(|id| self.by_id.contains_key(id))
+                .collect();
+        }
+    }
+
+    /// Scrubs carried function-entry proofs for dropped IDs. Every site
+    /// that drops an ID calls this with the same IDs it scrubs claims
+    /// for: a proof names its target by capture-local ID, so a dropped
+    /// ID's pairs must never survive to match a later bind. Scrubbing
+    /// is fail-closed (the entry re-proves fresh); every caller below
+    /// already bumps the revision for the membership change.
+    pub(super) fn scrub_proven_targets(&mut self, ids: impl IntoIterator<Item = PinnedObjectId>) {
+        let ids: BTreeSet<PinnedObjectId> = ids.into_iter().collect();
+        if !ids.is_empty() {
+            self.proven_targets.retain(|(id, _)| !ids.contains(id));
+        }
+    }
+
+    pub(crate) fn rejects(&self, key: ObjectKey) -> bool {
+        self.rejected_keys.contains(&key)
+    }
+
+    /// Whether a same-file generation rotation superseded the
+    /// retained pin under `key` (the kept object's pin re-proved in
+    /// place under the same id): the key stays routable, unlike a
+    /// rejection.
+    pub(crate) fn supersedes(&self, key: ObjectKey) -> bool {
+        self.superseded_keys.contains(&key)
+    }
+
+    /// Whether `key` carries an unresolved physical-identity ambiguity
+    /// (equal mapping keys, unequal or unproven opened-file identities).
+    /// Like rejection and rotation this latches for the capture, so a
+    /// capture-end read covers the whole omission window.
+    pub(crate) fn key_is_ambiguous(&self, key: ObjectKey) -> bool {
+        self.ambiguous_keys.contains(&key)
+    }
+
+    /// Keys this set superseded that `committed` has not: the
+    /// per-candidate signal the bind head harvests, mirroring
+    /// [`PinnedObjects::newly_rejected_keys`].
+    pub(crate) fn newly_superseded_keys(&self, committed: &Self) -> BTreeSet<ObjectKey> {
+        self.superseded_keys
+            .difference(&committed.superseded_keys)
+            .copied()
+            .collect()
+    }
+
+    /// The raw maps keys that name exactly one opened object, for C1b sweep
+    /// matching: a key qualifies only when it is not rejected, every scan
+    /// alias filed under it resolves to one capture-local ID, that ID carries
+    /// a digest, files no alias under any other key, and was never folded
+    /// onto by the overlayfs heuristic. Overlay-collapsed and cross-key alias
+    /// keys therefore never qualify: they stand for more than one proven
+    /// kernel file. Manifest aliases are ignored (they never come from maps).
+    pub(crate) fn sweep_match_keys(&self) -> BTreeMap<ObjectKey, PinnedObjectId> {
+        let mut ids_by_key: BTreeMap<ObjectKey, BTreeSet<PinnedObjectId>> = BTreeMap::new();
+        let mut keys_by_id: BTreeMap<PinnedObjectId, BTreeSet<ObjectKey>> = BTreeMap::new();
+        for (raw, id) in &self.raw_to_id {
+            if raw.mount_namespace.is_none() {
+                continue;
+            }
+            ids_by_key.entry(raw.key).or_default().insert(*id);
+            keys_by_id.entry(*id).or_default().insert(raw.key);
+        }
+        ids_by_key
+            .into_iter()
+            .filter_map(|(key, ids)| {
+                let mut ids = ids.into_iter();
+                let id = ids.next()?;
+                if ids.next().is_some() || self.rejected_keys.contains(&key) {
+                    return None;
+                }
+                let entry = self.by_id.get(&id)?;
+                let single_key = keys_by_id
+                    .get(&id)
+                    .is_some_and(|keys| keys.len() == 1 && keys.contains(&key));
+                (single_key && !entry.collapsed && !entry.sha256.is_empty() && entry.raw.key == key)
+                    .then_some((key, id))
+            })
+            .collect()
+    }
+
+    /// Per-object `(ino, size, ctime)` recheck for C1b's confirmation step:
+    /// `Ok(true)` while this one object still matches its pin. Unlike
+    /// `check_unchanged` it neither latches nor answers for the whole set,
+    /// so one changed object drops only its own sweep attributions.
+    pub(crate) fn object_unchanged(&self, id: PinnedObjectId) -> Result<bool, String> {
+        let entry = self
+            .by_id
+            .get(&id)
+            .ok_or_else(|| format!("object {id:?} was not pinned"))?;
+        pin_of(&entry.file)
+            .map(|pin| pin == entry.pin)
+            .map_err(|error| format!("{}: {error}", entry.path))
+    }
+
+    /// `Some(filesystem)` when the pinned object lives on a filesystem whose
+    /// inode numbers are not unique per device (FUSE, network filesystems,
+    /// tmpfs mounted `inode32` or whose mount cannot be resolved): there a
+    /// maps `(device, inode)` cannot name one file, so C1b refuses sweep
+    /// matching for it. `Err` only when `fstatfs` itself fails.
+    pub(crate) fn nonunique_inode_filesystem(
+        &self,
+        id: PinnedObjectId,
+    ) -> Result<Option<&'static str>, String> {
+        let entry = self
+            .by_id
+            .get(&id)
+            .ok_or_else(|| format!("object {id:?} was not pinned"))?;
+        filesystem_without_unique_inodes(entry.file.as_raw_fd())
+    }
+
+    /// Scrubs one unproven raw observation and every entry left without a
+    /// filed raw. Refusal provenance lives in `refused_keys`; the object
+    /// itself stays fail-closed absent unless another alias still proves it.
+    /// Scrubs one view's failed observation of `raw`: drops the view's
+    /// own possibly-partial filing, and the raw itself only when no other
+    /// view's custody shares it. A refusal fails its own observation; a
+    /// proven peer that filed the same raw keeps its pin.
+    ///
+    /// Only a peer's FRESH custody shares the raw: carried rows are carry
+    /// evidence of a superseded generation, never proof, so they cannot
+    /// keep a refused raw alive. In the shared arm the refuser's own claim
+    /// on the raw's object ends too, unless another of the refuser's rows
+    /// still proves that object: a stale claim would otherwise hold the
+    /// id through later purges after the peer retires.
+    pub(super) fn scrub_observation(&mut self, view: ProcessViewId, raw: &RawObjectInstance) {
+        let shared = self
+            .raw_ownership
+            .iter()
+            .any(|(owner, custody)| *owner != view && custody.is_fresh() && custody.contains(raw));
+        if !shared {
+            self.scrub_raw(raw);
+            return;
+        }
+        if !self
+            .raw_ownership
+            .get_mut(&view)
+            .is_some_and(|custody| custody.remove(raw))
+        {
+            return;
+        }
+        self.bump_revision();
+        let Some(id) = self.raw_to_id.get(raw).copied() else {
+            return;
+        };
+        let still_proven = self.raw_ownership.get(&view).is_some_and(|custody| {
+            custody
+                .iter()
+                .any(|other| self.raw_to_id.get(other) == Some(&id))
+        });
+        if still_proven {
+            return;
+        }
+        if let Some(claims) = self.ownership.get_mut(&view) {
+            claims.remove(&BTreeSet::from([id]));
+            if claims.tables.is_empty() && claims.targets.is_empty() && claims.pins.is_empty() {
+                self.ownership.remove(&view);
+            }
+        }
+    }
+
+    pub(crate) fn scrub_raw(&mut self, raw: &RawObjectInstance) {
+        if self.raw_to_id.remove(raw).is_none() {
+            return;
+        }
+        self.bump_revision();
+        let live: BTreeSet<PinnedObjectId> = self.raw_to_id.values().copied().collect();
+        let dropped: BTreeSet<PinnedObjectId> = self
+            .by_id
+            .keys()
+            .copied()
+            .filter(|id| !live.contains(id))
+            .collect();
+        if dropped.is_empty() {
+            return;
+        }
+        self.scrub_proven_targets(dropped.iter().copied());
+        self.by_id.retain(|id, _| !dropped.contains(id));
+        for claims in self.ownership.values_mut() {
+            claims.remove(&dropped);
+        }
+        self.ownership.retain(|_, claims| {
+            !(claims.tables.is_empty() && claims.targets.is_empty() && claims.pins.is_empty())
+        });
+        for raws in self.raw_ownership.values_mut() {
+            raws.retain(|raw| self.raw_to_id.contains_key(raw));
+        }
+    }
+
+    /// The held object's `vm_file` identity ([`self_mapped_file`]):
+    /// what another process's `map_files` range must equal before a maps
+    /// key may stand for this object there (C1b sweep matching).
+    pub(crate) fn object_mapped_identity(&self, id: PinnedObjectId) -> Result<MappedFile, String> {
+        let entry = self
+            .by_id
+            .get(&id)
+            .ok_or_else(|| format!("object {id:?} was not pinned"))?;
+        match entry.reusable_mapped_file() {
+            Some(mapped) => Ok(mapped),
+            None => self_mapped_file(&entry.file),
+        }
+    }
+
+    /// Every pinned object, for `discovery[]`.
+    pub fn pinned(&self) -> impl Iterator<Item = PinnedSummary<'_>> {
+        self.by_id.iter().map(|(id, entry)| PinnedSummary {
+            id: *id,
+            key: entry.raw.key,
+            path: &entry.path,
+            sha256: &entry.sha256,
+            build_id: entry.build_id.as_deref(),
+            identity_source: "mountinfo",
+            note: entry
+                .probed_maps_unproven
+                .then_some(PROBED_MAPS_UNPROVEN_NOTE),
+            pre_copy_up: entry.pre_copy_up,
+        })
+    }
+
+    /// Canonical, finite source ownership for one opened capture-local object.
+    /// Raw aliases remain private; output only needs to distinguish scan,
+    /// optional-manifest and optional-prearm authority, in that order.
+    pub fn sources(&self, id: PinnedObjectId) -> Vec<&'static str> {
+        let mut scan = false;
+        let mut manifest = false;
+        let mut prearm = false;
+        for (raw, observed) in &self.raw_to_id {
+            if *observed != id {
+                continue;
+            }
+            if raw.mount_namespace.is_some() {
+                scan = true;
+            } else if raw.prearm {
+                prearm = true;
+            } else {
+                manifest = true;
+            }
+        }
+        [
+            scan.then_some("scan"),
+            manifest.then_some("manifest"),
+            prearm.then_some("prearm"),
+        ]
+        .into_iter()
+        .flatten()
+        .collect()
+    }
+
+    pub fn view_claims(&self, view: ProcessViewId) -> Option<&ViewClaims> {
+        self.ownership.get(&view)
+    }
+
+    /// Views whose raw ownership still names `key`. Pin loss keeps the
+    /// raw view link (the pin is gone but the viewing process is not),
+    /// while view retirement drops it with the view — so this tells a
+    /// live view's unattributed rows from a dead view's retirement.
+    pub fn raw_owner_views(&self, key: &ObjectKey) -> Vec<ProcessViewId> {
+        self.raw_ownership
+            .iter()
+            .filter(|(_, raws)| raws.iter().any(|raw| raw.key == *key))
+            .map(|(view, _)| *view)
+            .collect()
+    }
+
+    /// Clears one released view's scan-only provenance: custody rows and
+    /// refusal marks name process generations, so numeric view-ID reuse
+    /// must never inherit them. Committed object custody is unchanged.
+    /// Ends one retiring view's custody generation (the single custody
+    /// retirement site): rows whose pin is in `keep` stay under the view as
+    /// [`CustodyGeneration::Carried`] by `proof`; the other rows are taken
+    /// out and returned for the caller's routing purge. The post-purge
+    /// pruning drops every carried row whose object did not survive, and
+    /// `release_view_id` clears the rest before the numeric ID is reused.
+    ///
+    /// Returns the removed rows and whether the kept rows changed their
+    /// generation tag: the tag is content, so a retag alone (a claimless
+    /// view whose every row is kept) must still move the revision.
+    pub(super) fn retire_view_custody(
+        &mut self,
+        view: ProcessViewId,
+        keep: &BTreeSet<PinnedObjectId>,
+        proof: RetirementProof,
+    ) -> (BTreeSet<RawObjectInstance>, bool) {
+        let Some(mut custody) = self.raw_ownership.remove(&view) else {
+            return (BTreeSet::new(), false);
+        };
+        let removed: BTreeSet<RawObjectInstance> = custody
+            .iter()
+            .filter(|raw| !self.raw_to_id.get(raw).is_some_and(|id| keep.contains(id)))
+            .cloned()
+            .collect();
+        custody.retain(|raw| !removed.contains(raw));
+        let mut retagged = false;
+        if !custody.is_empty() {
+            let before = custody.generation();
+            custody.carry(CarryCause::Retired(proof));
+            retagged = custody.generation() != before;
+            self.raw_ownership.insert(view, custody);
+        }
+        (removed, retagged)
+    }
+
+    pub(crate) fn clear_view_scan_records(&mut self, view: ProcessViewId) {
+        let had_raws = self.raw_ownership.remove(&view).is_some();
+        let refused_before = self.refused_keys.len();
+        self.refused_keys
+            .retain(|(refused_view, _)| *refused_view != view);
+        if had_raws || self.refused_keys.len() != refused_before {
+            self.bump_revision();
+        }
+    }
+
+    /// Ids that stay resolvable without ownership claims anywhere: the
+    /// except-carry shape. Global purges spare them (one view's replace
+    /// or prune must not drop another view's carried coverage); fully
+    /// dropped ids stay dropped.
+    pub(crate) fn carried_ids(&self) -> BTreeSet<PinnedObjectId> {
+        let claimed: BTreeSet<PinnedObjectId> = self
+            .ownership
+            .values()
+            .flat_map(|claims| {
+                claims
+                    .tables
+                    .iter()
+                    .chain(claims.targets.iter().map(|(id, _)| id))
+                    .chain(&claims.pins)
+            })
+            .copied()
+            .collect();
+        self.by_id
+            .keys()
+            .copied()
+            .filter(|id| !claimed.contains(id))
+            .collect()
+    }
+
+    /// Whole-store ownership equality: every view's claims and raw
+    /// mappings identical. The inventory fast path uses this (with pin
+    /// identity) to decide whether its candidate moved anything at all.
+    pub(crate) fn ownership_matches(&self, other: &Self) -> bool {
+        self.ownership == other.ownership && self.raw_ownership == other.raw_ownership
+    }
+
+    /// Retires one accepted process generation without disturbing another view or a
+    /// manifest that still owns the same opened object. Returns the exact claims that
+    /// were removed so the caller can rebuild its plan from the remaining modules.
+    ///
+    /// Retirement requires proof: callers retire through
+    /// [`retire_view_only_if_proven_gone`](Self::retire_view_only_if_proven_gone),
+    /// never this raw custody op. Pure scratch filtering uses
+    /// [`without_view`](Self::without_view) instead.
+    pub(super) fn remove_view_except(
+        &mut self,
+        view: ProcessViewId,
+        keep: &BTreeSet<PinnedObjectId>,
+        proof: RetirementProof,
+    ) -> Option<ViewClaims> {
+        // Refusal marks belong to one process generation: prune the
+        // retiring view's marks first, even when it owns nothing (a
+        // view that only refused), so a reused numeric ID never
+        // contradicts its successor's filings.
+        let refused_before = self.refused_keys.len();
+        self.refused_keys.retain(|(retired, _)| *retired != view);
+        let pruned_refused = self.refused_keys.len() != refused_before;
+        // The generation's scan custody ends here, claims or not: rows
+        // proving a carried pin stay as typed carry evidence (never
+        // fresh proof, never a fence); every other row retires with the
+        // view. A claimless view (synthetic or replace-preserved custody)
+        // gets the same treatment as one with claims.
+        let (removed_raws, retagged) = self.retire_view_custody(view, keep, proof);
+        let Some(removed) = self.ownership.remove(&view) else {
+            if pruned_refused || retagged || !removed_raws.is_empty() {
+                self.bump_revision();
+            }
+            return None;
+        };
+        self.bump_revision();
+        let retained_raws: BTreeSet<_> = self
+            .raw_ownership
+            .values()
+            .flatten()
+            .cloned()
+            .chain(
+                self.raw_to_id
+                    .keys()
+                    .filter(|raw| raw.mount_namespace.is_none())
+                    .cloned(),
+            )
+            .collect();
+        let candidates: BTreeSet<_> = removed
+            .tables
+            .iter()
+            .chain(removed.targets.iter().map(|(id, _)| id))
+            .chain(&removed.pins)
+            .copied()
+            .collect();
+        let retained: BTreeSet<_> = self
+            .ownership
+            .values()
+            .flat_map(|claims| {
+                claims
+                    .tables
+                    .iter()
+                    .chain(claims.targets.iter().map(|(id, _)| id))
+                    .chain(&claims.pins)
+            })
+            .copied()
+            .chain(
+                self.raw_to_id
+                    .iter()
+                    .filter_map(|(raw, id)| raw.mount_namespace.is_none().then_some(*id)),
+            )
+            .collect();
+        let unowned: BTreeSet<_> = candidates
+            .difference(&retained)
+            .copied()
+            .filter(|id| !keep.contains(id))
+            .collect();
+        self.scrub_proven_targets(unowned.iter().copied());
+        self.by_id.retain(|id, _| !unowned.contains(id));
+        self.raw_to_id.retain(|raw, id| {
+            !unowned.contains(id)
+                && (!removed_raws.contains(raw) || retained_raws.contains(raw) || keep.contains(id))
+        });
+        // Scan records must not outlive their routing: drop every raw
+        // no longer in raw_to_id from every record set. Ownerless
+        // non-empty sets from replace-without-claims carry live resolve
+        // rows and stay; empty ownerless sets drop.
+        for raws in self.raw_ownership.values_mut() {
+            raws.retain(|raw| self.raw_to_id.contains_key(raw));
+        }
+        let ownership = &self.ownership;
+        self.raw_ownership
+            .retain(|owner, raws| !raws.is_empty() || ownership.contains_key(owner));
+        Some(removed)
+    }
+
+    /// The only way to retire one view's committed pins: the caller
+    /// names the proof (admission owner 3) that this generation is
+    /// gone. A failed rescan is not a proof — it keeps the pins with
+    /// a named gap at the call site instead of calling here.
+    pub fn retire_view_only_if_proven_gone(
+        &mut self,
+        view: ProcessViewId,
+        proof: RetirementProof,
+    ) -> Option<ViewClaims> {
+        self.retire_view_except_proven(view, proof, &BTreeSet::new())
+    }
+
+    /// [`retire_view_only_if_proven_gone`](Self::retire_view_only_if_proven_gone),
+    /// except ids in `keep` survive the by-id/raw purge as claimless carried
+    /// pins. `IdentityChanged` never carries: the proof itself says the old
+    /// generation's pins were superseded. That arm is unreachable from the
+    /// four keep sites (their proofs come from `classify_retirement`,
+    /// which never returns it); only direct producers name it.
+    pub fn retire_view_except_proven(
+        &mut self,
+        view: ProcessViewId,
+        proof: RetirementProof,
+        keep: &BTreeSet<PinnedObjectId>,
+    ) -> Option<ViewClaims> {
+        let no_carry = BTreeSet::new();
+        let keep = match proof {
+            RetirementProof::IdentityChanged => &no_carry,
+            RetirementProof::Exited | RetirementProof::OperatorRemoval => keep,
+        };
+        self.remove_view_except(view, keep, proof)
+    }
+
+    /// Pure scratch filter: a clone without one view's pins. Query
+    /// helpers and comparison fixtures use this instead of mutating
+    /// committed custody; it retires nothing.
+    pub fn without_view(mut self, view: ProcessViewId) -> Self {
+        // An empty keep carries nothing, so the proof names no row.
+        self.remove_view_except(view, &BTreeSet::new(), RetirementProof::OperatorRemoval);
+        self
+    }
+
+    /// Every object a raw alias still names: a view-owned raw mapping
+    /// to it, or a global (mount-namespace-less) raw mapping to it.
+    /// Carrier-pin reclaim keeps aliased ids even when claimless and
+    /// rowless (run-learned tables and global observations alias here).
+    /// Prebuilt once per reclaim pass: per-id alias scans would repeat
+    /// the raw walk per candidate.
+    pub(crate) fn raw_aliased_ids(&self) -> BTreeSet<PinnedObjectId> {
+        let owned: BTreeSet<&RawObjectInstance> = self.raw_ownership.values().flatten().collect();
+        self.raw_to_id
+            .iter()
+            .filter(|(raw, _)| raw.mount_namespace.is_none() || owned.contains(*raw))
+            .map(|(_, id)| *id)
+            .collect()
+    }
+}

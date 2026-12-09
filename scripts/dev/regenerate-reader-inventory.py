@@ -90,18 +90,40 @@ def main(argv=None) -> int:
         parts = line.split("\t")
         if len(parts) == 4:
             syn.add((parts[0], int(parts[1]), parts[2], parts[3]))
+    embedded: list = []
     pattern = set(
-        (f, n, form, tgt) for (f, n, form, tgt) in rsc.collect_inventory(args.base)
+        (f, n, form, tgt)
+        for (f, n, form, tgt) in rsc.collect_inventory(args.base, embedded)
     )
+    embedded_set = set(embedded)
     pattern_rs = {r for r in pattern if r[0].endswith(".rs")}
-    if pattern_rs != syn:
-        for row in sorted(pattern_rs - syn)[:20]:
+    # `spike/` and embedded-driver rows are pattern-sourced by design
+    # (the syn tool only lists src/tests/crates/scripts and never
+    # sees inside raw-string drivers): the gate compares the rest,
+    # and the merge below carries both classes from the pattern.
+    # Coincidences (an embedded row equal to a syn row) carve from
+    # both sides so neither direction misfires.
+    gate_pattern = {
+        r
+        for r in pattern_rs
+        if not r[0].startswith("spike/") and r not in embedded_set
+    }
+    gate_syn = {
+        r for r in syn if not r[0].startswith("spike/") and r not in embedded_set
+    }
+    if gate_pattern != gate_syn:
+        for row in sorted(gate_pattern - gate_syn)[:20]:
             log(f"pattern-only Rust row: {row[0]}:{row[1]} {row[2]} {row[3]}")
-        for row in sorted(syn - pattern_rs)[:20]:
+        for row in sorted(gate_syn - gate_pattern)[:20]:
             log(f"syn-only Rust row: {row[0]}:{row[1]} {row[2]} {row[3]}")
         log("syn and pattern passes disagree on Rust rows")
         return 2
-    merged = sorted(syn | {r for r in pattern if not r[0].endswith(".rs")})
+    merged = sorted(
+        syn
+        | {r for r in pattern if not r[0].endswith(".rs")}
+        | {r for r in pattern_rs if r[0].startswith("spike/")}
+        | {r for r in embedded_set if r[0].endswith(".rs")}
+    )
 
     old = {}
     for line in Path(args.old).read_text(encoding="utf-8").splitlines():

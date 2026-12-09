@@ -72,12 +72,98 @@ class IncludeSpellingTests(unittest.TestCase):
             include_rows, [(1, "a.rs"), (2, "b.rs"), (4, "c.rs")]
         )
 
-    def test_unparseable_include_yields_empty_target_row(self):
+    def test_unparseable_include_panics_like_syn(self):
         content = 'fn a() { let x = include_str!(concat!("a", ".rs")); }\n'
+        with self.assertRaises(AssertionError) as ctx:
+            rsc._scan_rust_file(content)
+        self.assertIn("unparseable include_str! invocation", str(ctx.exception))
+
+    def test_canonical_concat_forms_mirror_syn(self):
+        # R16 non-.rs and OUT_DIR forms are ignored (no row), exactly
+        # like the syn side; R16 .rs panics (swap it instead).
+        ignored = (
+            'fn a() { let x = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/d/x.txt")); }\n'
+            'fn b() { let x = include_str!(concat!(env!("OUT_DIR"), "/g.rs")); }\n'
+            'fn c() { let x = include_bytes!("pic.png"); }\n'
+            'fn d() { let x = include_bytes!("q.rs"); }\n'
+        )
+        rows = [
+            row for row in rsc._scan_rust_file(ignored) if row[1] == "include_str_rs"
+        ]
+        self.assertEqual(rows, [(4, "include_str_rs", "q.rs")])
+        bad = 'fn a() { let x = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/s/q.rs")); }\n'
+        with self.assertRaises(AssertionError) as ctx:
+            rsc._scan_rust_file(bad)
+        self.assertIn("R16 manifest-relative include of .rs", str(ctx.exception))
+
+    def test_embedded_drivers_yield_review_rows_not_panics(self):
+        # Embedded bodies have no syn counterpart: unresolvable
+        # includes row for review instead of panicking.
+        content = (
+            'fn f() {\n'
+            '    let x = include_str!(concat!(env!("CARGO_MANIFEST_DIR")));\n'
+            '    let y = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/s/q.rs"));\n'
+            '}\n'
+        )
+        rows = [
+            row
+            for row in rsc._scan_rust_file(content, _embedded=True)
+            if row[1] == "include_str_rs"
+        ]
+        self.assertEqual(rows, [(2, "include_str_rs", ""), (3, "include_str_rs", "/s/q.rs")])
+
+    def test_quoted_fixture_code_yields_no_include_row(self):
+        # collect.rs shape: fixture code quoted in a string literal is
+        # not a reader (the syn pass sees a literal, never a call).
+        content = (
+            'fn f() {\n'
+            '    let fixture = "fn g() {\\n    include_str!(\\"../x\\")\\n}\\n";\n'
+            '    let verb = r#"let _m = read("src/q.rs")"#;\n'
+            '}\n'
+        )
+        rows = rsc._scan_rust_file(content)
+        self.assertEqual(
+            [row for row in rows if row[1] in ("include_str_rs", "rs_literal")],
+            [],
+        )
+
+    def test_raw_string_fixture_code_yields_no_include_row(self):
+        content = (
+            'fn f() {\n'
+            '    let bare = r#"fn g() { include_str!(concat!("a", ".rs")) }"#;\n'
+            '    let lit = r#"include_str!("sub.rs")"#;\n'
+            '}\n'
+        )
         rows = [
             row for row in rsc._scan_rust_file(content) if row[1] == "include_str_rs"
         ]
-        self.assertEqual(rows, [(1, "include_str_rs", "")])
+        self.assertEqual(rows, [])
+
+
+class PythonTargetGateTests(unittest.TestCase):
+    def test_beside_verb_literals_need_source_shape(self):
+        # mod.rs/artifact_contracts shapes: bare fixture names, expect
+        # messages and format templates beside read verbs are not
+        # readers (syn rejects them too).
+        content = (
+            'x = dir.join("plain.rs")\n'
+            'y = read("sp ace.rs")\n'
+            'z = open(p); expect("read mod.rs")\n'
+            'w = dir.join(format("src/fx/{name}.rs"))\n'
+            'v = read("src/keep.rs")\n'
+        )
+        rows = rsc._scan_python_file(content)
+        self.assertEqual(rows, [(5, "rs_literal", "src/keep.rs")])
+
+    def test_python_include_mentions_need_source_shape(self):
+        content = (
+            "line = 'x include_str!(\"a.rs\") y'\n"
+            "line2 = 'x include_str!(\"src/b.rs\") y'\n"
+        )
+        rows = [
+            row for row in rsc._scan_python_file(content) if row[1] == "include_str_rs"
+        ]
+        self.assertEqual(rows, [(2, "include_str_rs", "src/b.rs")])
 
 
 class MatchUnitTests(unittest.TestCase):

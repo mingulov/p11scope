@@ -2,7 +2,7 @@ src/discovery/attribution.rs:119:use-scope-unmodeled
 src/discovery/attribution.rs:26:use-scope-unmodeled
 src/discovery/engine.rs:11111:use-scope-unmodeled
 src/discovery/engine_tests.rs:65:use-scope-unmodeled
-src/discovery/engine_tests.rs:7624:use-scope-unmodeled
+src/discovery/engine_tests.rs:7623:use-scope-unmodeled
 src/discovery/export_linkage_tests.rs:1183:use-scope-unmodeled
 src/discovery/identity.rs:19564:use-scope-unmodeled
 src/discovery/identity.rs:34855:use-scope-unmodeled
@@ -34,7 +34,7 @@ src/inventory/capture_tests.rs:1939:use-scope-unmodeled
 src/inventory/capture_tests.rs:3149:use-scope-unmodeled
 src/inventory/edge_stream_tests.rs:1083:use-scope-unmodeled
 src/inventory/edge_stream_tests.rs:1154:use-scope-unmodeled
-src/inventory/mod.rs:20185:use-scope-unmodeled
+src/inventory/mod.rs:20198:use-scope-unmodeled
 src/inventory/present_tests.rs:8274:use-scope-unmodeled
 src/inventory/present_tests.rs:8391:use-scope-unmodeled
 src/inventory/present_tests.rs:8580:use-scope-unmodeled

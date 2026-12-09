@@ -14698,8 +14698,12 @@ mod tests {
     /// path never drops.
     #[test]
     fn inventory_native_lane_sheds_transient_sys_admin_after_attach() {
-        let body = pin_body(crate::test_support::split_sources::read("src/inventory/mod.rs"), "fn open_native_lane_with(", "\n}\n")
-            .expect("open_native_lane_with body");
+        let body = pin_body(
+            crate::test_support::split_sources::read("src/inventory/mod.rs"),
+            "fn open_native_lane_with(",
+            "\n}\n",
+        )
+        .expect("open_native_lane_with body");
         assert!(
             body.contains("post_setup_keep"),
             "the native lane must shed via post_setup_keep after attach"
@@ -14719,8 +14723,12 @@ mod tests {
     /// fire post-shed hooks for a capture that never shed.
     #[test]
     fn inventory_native_lane_skips_the_drop_when_sets_are_already_at_keep() {
-        let body = pin_body(crate::test_support::split_sources::read("src/inventory/mod.rs"), "fn open_native_lane_with(", "\n}\n")
-            .expect("open_native_lane_with body");
+        let body = pin_body(
+            crate::test_support::split_sources::read("src/inventory/mod.rs"),
+            "fn open_native_lane_with(",
+            "\n}\n",
+        )
+        .expect("open_native_lane_with body");
         assert!(
             body.contains("post_setup_shed_needed"),
             "the native lane must skip a no-op post-setup shed"
@@ -14964,7 +14972,12 @@ mod tests {
         assert!(reason.contains("FULL"), "{reason}");
         assert!(reason.contains("P0"), "{reason}");
         assert!(!reason.contains("semantic_attachment_refused"), "{reason}");
-        let startup = pin_body(crate::test_support::split_sources::read("src/inventory/mod.rs"), "fn start_semantic_lane(", "\n}\n").unwrap();
+        let startup = pin_body(
+            crate::test_support::split_sources::read("src/inventory/mod.rs"),
+            "fn start_semantic_lane(",
+            "\n}\n",
+        )
+        .unwrap();
         assert!(
             startup.contains("checked_embedded_flavor"),
             "the flavor check runs up front in start_semantic_lane"
@@ -26813,13 +26826,12 @@ mod tests {
         // B3-tail: the restored clauses. The chunks above truncate at
         // the test-module marker, so the declaration check and the
         // nothing-follows check scan the raw root chunk instead.
-        let registry_root = crate::test_support::split_sources::read_chunks(
-            "src/discovery/caller_registry.rs",
-        )
-        .into_iter()
-        .find(|chunk| chunk.file == "src/discovery/caller_registry.rs")
-        .expect("registry root chunk")
-        .text;
+        let registry_root =
+            crate::test_support::split_sources::read_chunks("src/discovery/caller_registry.rs")
+                .into_iter()
+                .find(|chunk| chunk.file == "src/discovery/caller_registry.rs")
+                .expect("registry root chunk")
+                .text;
         let registry_lines: Vec<&str> = registry_root.lines().collect();
         let registry_tail = registry_tail_violations(&registry_lines);
         if let Some(first) = registry_tail.first() {
@@ -26827,7 +26839,9 @@ mod tests {
         }
         // B4: every staging call in the semantics file sits inside
         // a test-gated module range.
-        let semantics = crate::test_support::split_sources::read("src/discovery/inventory_coordinator/semantics.rs");
+        let semantics = crate::test_support::split_sources::read(
+            "src/discovery/inventory_coordinator/semantics.rs",
+        );
         let semantics_lines: Vec<&str> = semantics.lines().collect();
         let mut ranges: Vec<(usize, usize)> = Vec::new();
         for (offset, line) in semantics_lines.iter().enumerate() {
@@ -26876,7 +26890,8 @@ mod tests {
     /// passed it before the restore).
     #[test]
     fn registry_tail_rejects_a_production_fn_after_the_tests_declaration() {
-        let text = "pub(crate) mod other {}\npub(crate) mod tests;\nfn production_after_tests() {}\n";
+        let text =
+            "pub(crate) mod other {}\npub(crate) mod tests;\nfn production_after_tests() {}\n";
         let lines: Vec<&str> = text.lines().collect();
         let tail = registry_tail_violations(&lines);
         assert_eq!(tail.len(), 1, "the planted fn reports: {tail:?}");

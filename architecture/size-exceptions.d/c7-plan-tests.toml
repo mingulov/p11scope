@@ -9,6 +9,6 @@
 schema = "p11scope-size-exception/2"
 path = "src/plan/tests.rs"
 max_lines = 17025
-reason = "C1 tests-out of the plan.rs split (lane v080-m1-7): the whole mod tests moved in one commit; the C3 phase-T lane splits it into topic children."
-planned_fix = "T9 phase T (chain C7 test split) cuts this file under 1,000 lines per child; then this row is deleted."
-single_item = "mod tests (whole-module C1 move; the C3 lane subdivides it)"
+reason = "NOT a single item: transitional tests-out file holding the whole moved test module; the phase-T lane splits it into topic children before v0.8.0."
+planned_fix = "Lane v080-m1-7-t (plan r1 T9 phase T) cuts this file under 1,000 lines per child; then this row is deleted."
+single_item = "NOT a single item: transitional tests-out file; split by v080-m1-7-t (plan r1 T9 phase T) before v0.8.0"

@@ -131,16 +131,16 @@ impl CounterSpec {
     /// the real kernel probe and the real CPU count.
     pub(super) fn prepare(
         &self,
-        backend: super::AttachBackend,
+        backend: crate::attach::AttachBackend,
     ) -> Result<CounterPreparation<'static>> {
-        self.prepare_with_probe_and_cpus(backend, super::kernel_bpf_loop_probe, None)
+        self.prepare_with_probe_and_cpus(backend, crate::attach::kernel_bpf_loop_probe, None)
     }
 
     /// Preparation with an injected probe verdict and CPU count, so tests
     /// pin the envelope deterministically on any kernel.
     pub(super) fn prepare_with_probe_and_cpus(
         &self,
-        backend: super::AttachBackend,
+        backend: crate::attach::AttachBackend,
         probe: impl FnOnce() -> BpfLoopVerdict,
         cpus_override: Option<usize>,
     ) -> Result<CounterPreparation<'static>> {
@@ -1156,7 +1156,7 @@ fn stage_requirements(
         .and_then(|n| n.checked_mul(size_of::<BankPosition>()))
         .ok_or(BankRefusal::Budget)?;
     let side_node = 16
-        + 11 * size_of::<(u32, super::ProbeSide)>()
+        + 11 * size_of::<(u32, crate::attach::ProbeSide)>()
         + 12 * size_of::<usize>()
         + OWNED_ALLOCATION_PADDING;
     let side_scratch = all_slots
@@ -1289,34 +1289,39 @@ fn counter_multi_requirements(
         // its backing must remain paid even after every candidate FD closes.
         let rollback_capacity = old_link_len.max(4).checked_mul(2)?;
         let retained_capacity = old_link_capacity.max(new_len).max(rollback_capacity);
-        let retained = counter_allocation_bytes::<super::RegisteredLink>(retained_capacity)?;
+        let retained =
+            counter_allocation_bytes::<crate::attach::RegisteredLink>(retained_capacity)?;
         let metadata = leaves.checked_mul(
             size_of::<u32>()
                 .checked_add(size_of::<std::os::fd::OwnedFd>())?
                 .checked_add(2 * OWNED_ALLOCATION_PADDING)?
-                .checked_add(size_of::<super::OwnedLink>() + OWNED_ALLOCATION_PADDING)?
+                .checked_add(size_of::<crate::attach::OwnedLink>() + OWNED_ALLOCATION_PADDING)?
                 // attach_failures retains bounded per-site text. Three tuple
                 // requests per entry dominate cumulative Vec growth/overlap;
                 // earlier consumed extents keep their same metadata payment.
-                .checked_add(super::COUNTER_GROUP_DIAGNOSTIC_BYTES + OWNED_ALLOCATION_PADDING)?
+                .checked_add(
+                    crate::attach::COUNTER_GROUP_DIAGNOSTIC_BYTES + OWNED_ALLOCATION_PADDING,
+                )?
                 .checked_add(3 * size_of::<(u32, String)>() + 3 * OWNED_ALLOCATION_PADDING)?,
         )?;
 
-        let groups = counter_vec_peak_bytes::<super::StaticGroup>(count)?;
-        let paths =
-            count.checked_mul(super::COUNTER_ATTACH_PATH_BYTES + OWNED_ALLOCATION_PADDING)?;
+        let groups = counter_vec_peak_bytes::<crate::attach::StaticGroup>(count)?;
+        let paths = count
+            .checked_mul(crate::attach::COUNTER_ATTACH_PATH_BYTES + OWNED_ALLOCATION_PADDING)?;
         let build = counter_tree_bytes::<
             (std::path::PathBuf, &'static str),
-            Vec<super::StaticGroupMember>,
+            Vec<crate::attach::StaticGroupMember>,
         >(count)?
         .checked_add(groups)?
-        .checked_add(counter_vec_peak_bytes::<super::StaticGroupMember>(leaves)?)?
+        .checked_add(counter_vec_peak_bytes::<crate::attach::StaticGroupMember>(
+            leaves,
+        )?)?
         .checked_add(count.checked_mul(2 * OWNED_ALLOCATION_PADDING)?)?
         .checked_add(paths.checked_mul(2)?)?;
         // Group building ends before cookie/program indexes and bisect work
         // begin. Charge their maximum, rather than summing disjoint phases.
         let live_members =
-            counter_allocation_bytes::<super::StaticGroupMember>(count.checked_mul(4)?)?
+            counter_allocation_bytes::<crate::attach::StaticGroupMember>(count.checked_mul(4)?)?
                 .checked_add(count.checked_mul(OWNED_ALLOCATION_PADDING)?)?;
         let runtime = [
             groups,
@@ -1327,13 +1332,13 @@ fn counter_multi_requirements(
             counter_tree_bytes::<&'static str, std::os::fd::RawFd>(2)?,
             counter_tree_bytes::<usize, ()>(count)?,
             counter_vec_peak_bytes::<(u64, u64)>(count.checked_mul(4)?)?,
-            counter_vec_peak_bytes::<&super::StaticGroupMember>(count)?,
+            counter_vec_peak_bytes::<&crate::attach::StaticGroupMember>(count)?,
             counter_vec_peak_bytes::<usize>(count.checked_mul(3)?)?,
             counter_vec_peak_bytes::<Vec<usize>>(count)?,
             counter_vec_peak_bytes::<p11scope_bpf_multi::RefusedSite>(leaves)?,
-            counter_vec_peak_bytes::<super::SlotCompletion>(count)?,
-            counter_vec_peak_bytes::<super::MultiLinkBundle<()>>(leaves)?,
-            counter_vec_peak_bytes::<super::pid_continuity::AttachRound>(count)?,
+            counter_vec_peak_bytes::<crate::attach::SlotCompletion>(count)?,
+            counter_vec_peak_bytes::<crate::attach::MultiLinkBundle<()>>(leaves)?,
+            counter_vec_peak_bytes::<crate::attach::pid_continuity::AttachRound>(count)?,
             counter_vec_peak_bytes::<u32>(count.checked_mul(4)?)?,
         ]
         .into_iter()
@@ -1344,10 +1349,10 @@ fn counter_multi_requirements(
             sum.checked_add(stage_slot_bytes(slot)?.checked_sub(size_of::<Slot>())?)
         })?;
         let rollback = [
-            counter_vec_peak_bytes::<super::RegisteredLink>(new_len.checked_mul(2)?)?,
+            counter_vec_peak_bytes::<crate::attach::RegisteredLink>(new_len.checked_mul(2)?)?,
             counter_vec_peak_bytes::<bool>(new_len)?,
             counter_tree_bytes::<u32, ()>(leaves)?,
-            counter_allocation_bytes::<super::RegisteredLink>(old_link_capacity)?,
+            counter_allocation_bytes::<crate::attach::RegisteredLink>(old_link_capacity)?,
         ]
         .into_iter()
         .try_fold(0usize, |sum, bytes| sum.checked_add(bytes))?;
@@ -2257,7 +2262,7 @@ pub(crate) struct CounterBanks {
     pub(super) keepalive: Arc<CounterKeepalive>,
     cpus: usize,
     geometry: BankGeometry,
-    backend: super::AttachBackend,
+    backend: crate::attach::AttachBackend,
     // Immutable geometry avoids reentering the Directory lock during stage.
     link_staging: Arc<AtomicU64>,
     terminal: Option<ResourceLease>,
@@ -2301,21 +2306,26 @@ impl<'a> CounterPreparation<'a> {
         envelope: BankReservation,
         reserve: &SemanticResourceReserver,
     ) -> Result<Self> {
-        Self::new_with_backend(object, envelope, reserve, super::AttachBackend::Singles)
+        Self::new_with_backend(
+            object,
+            envelope,
+            reserve,
+            crate::attach::AttachBackend::Singles,
+        )
     }
 
     fn new_with_backend(
         object: &'a [u8],
         envelope: BankReservation,
         reserve: &SemanticResourceReserver,
-        backend: super::AttachBackend,
+        backend: crate::attach::AttachBackend,
     ) -> Result<Self> {
         Self::new_with_backend_and_probe(
             object,
             envelope,
             reserve,
             backend,
-            super::kernel_bpf_loop_probe,
+            crate::attach::kernel_bpf_loop_probe,
         )
     }
 
@@ -2323,7 +2333,7 @@ impl<'a> CounterPreparation<'a> {
         object: &'a [u8],
         envelope: BankReservation,
         reserve: &SemanticResourceReserver,
-        backend: super::AttachBackend,
+        backend: crate::attach::AttachBackend,
         probe: impl FnOnce() -> BpfLoopVerdict,
     ) -> Result<Self> {
         Self::new_with_backend_probe_and_cpus(object, envelope, reserve, backend, probe, None)
@@ -2333,7 +2343,7 @@ impl<'a> CounterPreparation<'a> {
         object: &'a [u8],
         envelope: BankReservation,
         reserve: &SemanticResourceReserver,
-        backend: super::AttachBackend,
+        backend: crate::attach::AttachBackend,
         probe: impl FnOnce() -> BpfLoopVerdict,
         cpus_override: Option<usize>,
     ) -> Result<Self> {
@@ -2485,7 +2495,7 @@ impl<'a> CounterPreparation<'a> {
     pub(super) fn validate_and_load(
         &self,
         ebpf: &mut Ebpf,
-        backend: super::AttachBackend,
+        backend: crate::attach::AttachBackend,
     ) -> Result<()> {
         self.banks
             .validate_backend(backend)
@@ -2538,7 +2548,7 @@ impl<'a> CounterPreparation<'a> {
                 .try_into()?;
             // Counter roots are never dynamic programs, so the dynamic
             // flag is inert here.
-            if super::loads_with_multi_flag(backend, program, false) {
+            if crate::attach::loads_with_multi_flag(backend, program, false) {
                 root.load_multi()
             } else {
                 root.load()
@@ -2571,11 +2581,12 @@ fn exact_map(
 ) -> Result<(), BankRefusal> {
     let cause = profile_map_cause(name);
     let data = map_data(ebpf.map(name).ok_or(BankRefusal::Shape(cause))?, cause)?;
-    let actual = super::read_map_metadata(name, data).map_err(|_| BankRefusal::Shape(cause))?;
-    super::compare_map_metadata(
+    let actual =
+        crate::attach::read_map_metadata(name, data).map_err(|_| BankRefusal::Shape(cause))?;
+    crate::attach::compare_map_metadata(
         name,
         actual,
-        super::map_metadata(kind, key, value, entries, flags),
+        crate::attach::map_metadata(kind, key, value, entries, flags),
     )
     .map_err(|_| BankRefusal::Shape(cause))
 }
@@ -2589,12 +2600,12 @@ fn exact_map_metadata(
     flags: u32,
     cause: BankShapeCause,
 ) -> Result<(), BankRefusal> {
-    let actual = super::read_map_metadata("retained counter bank", map_data(map, cause)?)
+    let actual = crate::attach::read_map_metadata("retained counter bank", map_data(map, cause)?)
         .map_err(|_| BankRefusal::Native)?;
-    super::compare_map_metadata(
+    crate::attach::compare_map_metadata(
         "retained counter bank",
         actual,
-        super::map_metadata(kind, key, value, entries, flags),
+        crate::attach::map_metadata(kind, key, value, entries, flags),
     )
     .map_err(|_| BankRefusal::Shape(cause))
 }
@@ -2603,18 +2614,20 @@ fn validate_maps(ebpf: &Ebpf, geometry: BankGeometry) -> Result<(), BankRefusal>
     validate_maps_for(geometry, |name| {
         let cause = profile_map_cause(name);
         let data = map_data(ebpf.map(name).ok_or(BankRefusal::Shape(cause))?, cause)?;
-        super::read_map_metadata(name, data).map_err(|_| BankRefusal::Shape(cause))
+        crate::attach::read_map_metadata(name, data).map_err(|_| BankRefusal::Shape(cause))
     })
 }
 
 #[cfg(test)]
 fn validate_maps_with(
-    metadata: impl FnMut(&str) -> Result<super::ExactMapMetadata, BankRefusal>,
+    metadata: impl FnMut(&str) -> Result<crate::attach::ExactMapMetadata, BankRefusal>,
 ) -> Result<(), BankRefusal> {
     validate_maps_for(BankGeometry::legacy(), metadata)
 }
 
-fn profile_maps(geometry: BankGeometry) -> &'static [(&'static str, super::ExactMapMetadata)] {
+fn profile_maps(
+    geometry: BankGeometry,
+) -> &'static [(&'static str, crate::attach::ExactMapMetadata)] {
     if geometry.is_legacy() {
         &FORMAT1_MAPS
     } else {
@@ -2642,48 +2655,48 @@ fn profile_map_cause(name: &str) -> BankShapeCause {
 
 fn validate_maps_for(
     geometry: BankGeometry,
-    mut metadata: impl FnMut(&str) -> Result<super::ExactMapMetadata, BankRefusal>,
+    mut metadata: impl FnMut(&str) -> Result<crate::attach::ExactMapMetadata, BankRefusal>,
 ) -> Result<(), BankRefusal> {
     geometry.validate()?;
     for &(name, expected) in profile_maps(geometry) {
-        super::compare_map_metadata(name, metadata(name)?, expected)
+        crate::attach::compare_map_metadata(name, metadata(name)?, expected)
             .map_err(|_| BankRefusal::Shape(profile_map_cause(name)))?;
     }
     Ok(())
 }
 
-const FORMAT1_MAPS: [(&str, super::ExactMapMetadata); 8] = [
+const FORMAT1_MAPS: [(&str, crate::attach::ExactMapMetadata); 8] = [
     (
         "COUNTER_BANKS",
-        super::map_metadata(MapType::HashOfMaps, 4, 4, 2, 128),
+        crate::attach::map_metadata(MapType::HashOfMaps, 4, 4, 2, 128),
     ),
     (
         "COUNTER_BANK_META",
-        super::map_metadata(MapType::Hash, 4, 24, 2, 128),
+        crate::attach::map_metadata(MapType::Hash, 4, 24, 2, 128),
     ),
     (
         "COUNTER_BANK_COMMIT",
-        super::map_metadata(MapType::Hash, 8, 16, 2, 128),
+        crate::attach::map_metadata(MapType::Hash, 8, 16, 2, 128),
     ),
     (
         "COUNTER_BANK_FAULT",
-        super::map_metadata(MapType::PerCpuArray, 4, 8, 1, 0),
+        crate::attach::map_metadata(MapType::PerCpuArray, 4, 8, 1, 0),
     ),
     (
         "COUNTER_HEALTH",
-        super::map_metadata(MapType::PerCpuArray, 4, 8, 2, 0),
+        crate::attach::map_metadata(MapType::PerCpuArray, 4, 8, 2, 0),
     ),
     (
         "STATS",
-        super::map_metadata(MapType::PerCpuArray, 4, 24, 512, 0),
+        crate::attach::map_metadata(MapType::PerCpuArray, 4, 24, 512, 0),
     ),
     (
         "RV_COUNTS",
-        super::map_metadata(MapType::PerCpuHash, 16, 8, 4096, 0),
+        crate::attach::map_metadata(MapType::PerCpuHash, 16, 8, 4096, 0),
     ),
     (
         "START",
-        super::map_metadata(
+        crate::attach::map_metadata(
             MapType::Hash,
             16,
             size_of::<p11scope_ebpf_common::CallStart>() as u32,
@@ -2693,42 +2706,42 @@ const FORMAT1_MAPS: [(&str, super::ExactMapMetadata); 8] = [
     ),
 ];
 
-const FORMAT2_MAPS: [(&str, super::ExactMapMetadata); 9] = [
+const FORMAT2_MAPS: [(&str, crate::attach::ExactMapMetadata); 9] = [
     (
         "COUNTER_BANKS",
-        super::map_metadata(MapType::HashOfMaps, 4, 4, 16, 128),
+        crate::attach::map_metadata(MapType::HashOfMaps, 4, 4, 16, 128),
     ),
     (
         "COUNTER_BANK_META",
-        super::map_metadata(MapType::Hash, 4, 32, 8192, 128),
+        crate::attach::map_metadata(MapType::Hash, 4, 32, 8192, 128),
     ),
     (
         "COUNTER_BANK_COMMIT",
-        super::map_metadata(MapType::Hash, 8, 16, 8192, 128),
+        crate::attach::map_metadata(MapType::Hash, 8, 16, 8192, 128),
     ),
     (
         "COUNTER_BANK_FAULT",
-        super::map_metadata(MapType::PerCpuArray, 4, 8, 1, 0),
+        crate::attach::map_metadata(MapType::PerCpuArray, 4, 8, 1, 0),
     ),
     (
         "COUNTER_HEALTH",
-        super::map_metadata(MapType::PerCpuArray, 4, 8, 2, 0),
+        crate::attach::map_metadata(MapType::PerCpuArray, 4, 8, 2, 0),
     ),
     (
         "STATS",
-        super::map_metadata(MapType::PerCpuArray, 4, 24, 512, 0),
+        crate::attach::map_metadata(MapType::PerCpuArray, 4, 24, 512, 0),
     ),
     (
         "RV_COUNTS",
-        super::map_metadata(MapType::PerCpuHash, 16, 8, 65536, 0),
+        crate::attach::map_metadata(MapType::PerCpuHash, 16, 8, 65536, 0),
     ),
     (
         "START",
-        super::map_metadata(MapType::Hash, 16, 288, 16384, 0),
+        crate::attach::map_metadata(MapType::Hash, 16, 288, 16384, 0),
     ),
     (
         "SLOT_FILE",
-        super::map_metadata(MapType::Array, 4, 4, 8192, 128),
+        crate::attach::map_metadata(MapType::Array, 4, 4, 8192, 128),
     ),
 ];
 
@@ -2802,16 +2815,16 @@ fn outer_id(ebpf: &Ebpf, geometry: BankGeometry, key: u32) -> Result<Option<u32>
         return Err(BankRefusal::Shape(BankShapeCause::OuterNotHashOfMaps));
     };
     let mut value = 0u32;
-    let attr = super::BpfMapElementAttr {
+    let attr = crate::attach::BpfMapElementAttr {
         map_fd: data.fd().as_fd().as_raw_fd() as u32,
         key: (&key as *const u32) as u64,
         value: (&mut value as *mut u32) as u64,
         ..Default::default()
     };
-    match super::bpf_map_element_syscall(
-        super::BPF_MAP_LOOKUP_ELEM,
+    match crate::attach::bpf_map_element_syscall(
+        crate::attach::BPF_MAP_LOOKUP_ELEM,
         &attr,
-        size_of::<super::BpfMapElementAttr>(),
+        size_of::<crate::attach::BpfMapElementAttr>(),
     ) {
         Ok(()) => Ok(Some(value)),
         Err(error) if error.raw_os_error() == Some(libc::ENOENT) => Ok(None),
@@ -2999,7 +3012,7 @@ impl NativeIo<'_> {
         .map_err(|refusal| (refusal, None))?;
         check_counter_stage_reservation(self.reservation, (retained, transient, metadata, fds))
             .map_err(|refusal| (refusal, None))?;
-        if self.session.backend == super::AttachBackend::Multi {
+        if self.session.backend == crate::attach::AttachBackend::Multi {
             check_counter_multi_reservation(
                 self.reservation,
                 (retained, transient, metadata, fds),
@@ -3089,7 +3102,7 @@ impl BankIo for NativeIo<'_> {
         let result = outer.insert(
             bank,
             map_data(&held.map, BankShapeCause::InsertInnerHeldVariant)?,
-            super::BPF_NOEXIST,
+            crate::attach::BPF_NOEXIST,
         );
         match outer_id(&self.session.ebpf, self.geometry, bank)? {
             Some(id) if id == expected_id && result.is_ok() => Ok(()),
@@ -3120,11 +3133,11 @@ impl BankIo for NativeIo<'_> {
         let result = if self.geometry.is_legacy() {
             let mut map: HashMap<_, u32, BankMetadata> = HashMap::try_from(map)
                 .map_err(|_| BankRefusal::Shape(BankShapeCause::InsertRouteMetaViewLegacy))?;
-            map.insert(slot, legacy_route(slot, route)?, super::BPF_NOEXIST)
+            map.insert(slot, legacy_route(slot, route)?, crate::attach::BPF_NOEXIST)
         } else {
             let mut map: HashMap<_, u32, CountsBankRoute> = HashMap::try_from(map)
                 .map_err(|_| BankRefusal::Shape(BankShapeCause::InsertRouteMetaViewGrowth))?;
-            map.insert(slot, route, super::BPF_NOEXIST)
+            map.insert(slot, route, crate::attach::BPF_NOEXIST)
         };
         match observe_route(&self.session.ebpf, self.geometry, slot, route) {
             Ok(Some(true)) if result.is_ok() => Ok(()),
@@ -3164,8 +3177,8 @@ impl BankIo for NativeIo<'_> {
                 .eq(slots.iter().map(|slot| slot.index))
             || self.objects.check_unchanged() != Ok(true)
             || slots.iter().any(|slot| {
-                !sides.contains(&(slot.index, super::ProbeSide::Entry))
-                    || !sides.contains(&(slot.index, super::ProbeSide::Return))
+                !sides.contains(&(slot.index, crate::attach::ProbeSide::Entry))
+                    || !sides.contains(&(slot.index, crate::attach::ProbeSide::Return))
             })
         {
             return Err(BankRefusal::Links);
@@ -3250,8 +3263,8 @@ impl BankIo for NativeIo<'_> {
             }
         }
         for &(slot, route) in &expected.routes {
-            if !sides.contains(&(slot, super::ProbeSide::Entry))
-                || !sides.contains(&(slot, super::ProbeSide::Return))
+            if !sides.contains(&(slot, crate::attach::ProbeSide::Entry))
+                || !sides.contains(&(slot, crate::attach::ProbeSide::Return))
             {
                 return CandidateCheck::Contradictory;
             }
@@ -3277,12 +3290,16 @@ impl BankIo for NativeIo<'_> {
         if self.geometry.is_legacy() {
             let mut map: HashMap<_, u64, BankCommit> = HashMap::try_from(map)
                 .map_err(|_| BankRefusal::Shape(BankShapeCause::InsertCommitViewLegacy))?;
-            map.insert(transaction, legacy_commit(commit)?, super::BPF_NOEXIST)
-                .map_err(|_| BankRefusal::Commit)
+            map.insert(
+                transaction,
+                legacy_commit(commit)?,
+                crate::attach::BPF_NOEXIST,
+            )
+            .map_err(|_| BankRefusal::Commit)
         } else {
             let mut map: HashMap<_, u64, CountsBankCommit> = HashMap::try_from(map)
                 .map_err(|_| BankRefusal::Shape(BankShapeCause::InsertCommitViewGrowth))?;
-            map.insert(transaction, commit, super::BPF_NOEXIST)
+            map.insert(transaction, commit, crate::attach::BPF_NOEXIST)
                 .map_err(|_| BankRefusal::Commit)
         }
     }
@@ -3391,7 +3408,7 @@ fn counter_load_refusal(error: &anyhow::Error) -> String {
                 matches!(
                     program,
                     aya::programs::ProgramError::LoadError { io_error, .. }
-                    if super::is_verifier_budget_errno(io_error.raw_os_error())
+                    if crate::attach::is_verifier_budget_errno(io_error.raw_os_error())
                 )
             })
     });
@@ -3426,11 +3443,11 @@ pub(crate) fn counter_object_preflight(mode: CounterMode) -> Result<(), String> 
         .map_err(|refusal| format!("counter object load failed ({refusal:?})"))?;
     // System-like backend selection (the primary counter path), the
     // same functional probe production uses.
-    let backend = super::select_session_backend(
-        super::BackendSelection::Auto,
+    let backend = crate::attach::select_session_backend(
+        crate::attach::BackendSelection::Auto,
         false,
-        super::multi_functional_probe,
-        super::kernel_multi_pid_filter,
+        crate::attach::multi_functional_probe,
+        crate::attach::kernel_multi_pid_filter,
     )
     .map_err(|error| counter_load_refusal(&error))?
     .backend;
@@ -3443,7 +3460,7 @@ pub(crate) fn counter_object_preflight(mode: CounterMode) -> Result<(), String> 
         }
     })?;
     let scope = Scope::Pid(std::process::id());
-    super::Session::prepare_inner_unlinked_with_object(
+    crate::attach::Session::prepare_inner_unlinked_with_object(
         &scope,
         CapturePolicy::Counter(mode),
         None,
@@ -3484,7 +3501,7 @@ pub(super) fn map_counter_start_error(error: anyhow::Error) -> anyhow::Error {
     if is_counter_mode_refusal(&mapped) {
         mapped
     } else {
-        super::unsupported_environment_context(mapped)
+        crate::attach::unsupported_environment_context(mapped)
     }
 }
 
@@ -3503,7 +3520,7 @@ fn map_counter_verifier_budget_refusal(error: anyhow::Error) -> anyhow::Error {
                 matches!(
                     program,
                     aya::programs::ProgramError::LoadError { io_error, .. }
-                    if super::is_verifier_budget_errno(io_error.raw_os_error())
+                    if crate::attach::is_verifier_budget_errno(io_error.raw_os_error())
                 )
             })
     });
@@ -3554,24 +3571,24 @@ impl Session {
         object: &[u8],
         reservation: BankReservation,
         reserve: &SemanticResourceReserver,
-        backend: super::AttachBackend,
+        backend: crate::attach::AttachBackend,
     ) -> Result<Self> {
         match backend {
-            super::AttachBackend::Singles => {
+            crate::attach::AttachBackend::Singles => {
                 Self::prepare_counter_banks(scope, object, reservation, reserve)
             }
-            super::AttachBackend::Multi => {
+            crate::attach::AttachBackend::Multi => {
                 ensure!(
                     matches!(scope, Scope::Pid(pid) if *pid != 0),
                     "private bank proof requires one PID scope"
                 );
                 let preparation =
                     CounterPreparation::new_with_backend(object, reservation, reserve, backend)?;
-                let selected = super::select_session_backend(
-                    super::BackendSelection::Multi,
+                let selected = crate::attach::select_session_backend(
+                    crate::attach::BackendSelection::Multi,
                     true,
-                    super::multi_functional_probe,
-                    super::kernel_multi_pid_filter,
+                    crate::attach::multi_functional_probe,
+                    crate::attach::kernel_multi_pid_filter,
                 )?;
                 preparation
                     .banks
@@ -3604,15 +3621,15 @@ impl Session {
                     .map_err(|_| {
                         anyhow::anyhow!("private counter backend or active registry mismatch")
                     })?;
-                session.selection = super::BackendSelection::Multi;
-                *session.links = super::activate_after_preparation_with(Ok(()), || {
-                    super::attach_lifecycle_with(
+                session.selection = crate::attach::BackendSelection::Multi;
+                *session.links = crate::attach::activate_after_preparation_with(Ok(()), || {
+                    crate::attach::attach_lifecycle_with(
                         &mut session.ebpf,
                         Self::attach_lifecycle_program,
-                        |ebpf, _, link| super::detach_registered_link(ebpf, link),
+                        |ebpf, _, link| crate::attach::detach_registered_link(ebpf, link),
                     )
                 })?;
-                session.instance = super::InstanceTracking::start(
+                session.instance = crate::attach::InstanceTracking::start(
                     &mut session.ebpf,
                     &session.image_coverage,
                     prepared_instance,
@@ -3641,7 +3658,7 @@ impl Session {
             None,
             None,
             None,
-            super::AttachBackend::Singles,
+            crate::attach::AttachBackend::Singles,
             None,
             Some(preparation),
             None,
@@ -3653,14 +3670,14 @@ impl Session {
         )
         .map_err(map_counter_verifier_budget_refusal)?;
         // The keepalive is already in Session before the first real producer.
-        *session.links = super::activate_after_preparation_with(Ok(()), || {
-            super::attach_lifecycle_with(
+        *session.links = crate::attach::activate_after_preparation_with(Ok(()), || {
+            crate::attach::attach_lifecycle_with(
                 &mut session.ebpf,
                 Self::attach_lifecycle_program,
-                |ebpf, _, link| super::detach_registered_link(ebpf, link),
+                |ebpf, _, link| crate::attach::detach_registered_link(ebpf, link),
             )
         })?;
-        session.instance = super::InstanceTracking::start(
+        session.instance = crate::attach::InstanceTracking::start(
             &mut session.ebpf,
             &session.image_coverage,
             prepared_instance,
@@ -3816,7 +3833,7 @@ impl Session {
         let Some(provider_copies) = provider_copies else {
             return BankPublication::Refused(BankRefusal::Budget);
         };
-        let multi_links = (self.backend == super::AttachBackend::Multi)
+        let multi_links = (self.backend == crate::attach::AttachBackend::Multi)
             .then(|| (self.links.len(), self.links.capacity()));
         drop(custody);
         drop(directory);
@@ -3849,7 +3866,7 @@ impl Session {
 
 impl CounterBanks {
     /// Sizes every detail-window child from the session's `--ring-bytes`
-    /// through [`crate::run::resolve_detail_child_ring_bytes`].
+    /// through `run`'s `resolve_detail_child_ring_bytes`.
     pub(super) fn with_detail_child_ring_bytes(mut self, ring_bytes: Option<u32>) -> Self {
         self.detail_child_ring_bytes = crate::run::resolve_detail_child_ring_bytes(ring_bytes);
         self
@@ -3888,8 +3905,8 @@ impl CounterBanks {
         // Parent §3 FD row: Singles projects 2*published + banks + 1, Multi
         // projects 2*published + banks.
         let extra = match self.backend {
-            super::AttachBackend::Singles => 1,
-            super::AttachBackend::Multi => 0,
+            crate::attach::AttachBackend::Singles => 1,
+            crate::attach::AttachBackend::Multi => 0,
         };
         let projected = published
             .checked_mul(2)
@@ -3930,7 +3947,7 @@ impl CounterBanks {
 
     pub(super) fn validate_backend(
         &self,
-        backend: super::AttachBackend,
+        backend: crate::attach::AttachBackend,
     ) -> Result<(), BankRefusal> {
         if self.backend == backend {
             Ok(())
@@ -3941,8 +3958,8 @@ impl CounterBanks {
 
     fn validate_unlinked_backend(
         &self,
-        backend: super::AttachBackend,
-        links: &[super::RegisteredLink],
+        backend: crate::attach::AttachBackend,
+        links: &[crate::attach::RegisteredLink],
     ) -> Result<(), BankRefusal> {
         self.validate_backend(backend)?;
         if links.is_empty() {
@@ -3990,9 +4007,9 @@ impl Drop for LinkStage {
 }
 
 pub(super) fn retain_link(
-    link: super::OwnedLink,
+    link: crate::attach::OwnedLink,
     keepalive: Option<&Arc<CounterKeepalive>>,
-) -> super::OwnedLink {
+) -> crate::attach::OwnedLink {
     match keepalive {
         Some(keepalive) => link.retain_counter(Arc::clone(keepalive)),
         None => link,
@@ -4034,7 +4051,7 @@ impl CounterReaderProfile {
 
 fn reader_profile_with(
     banks: Option<&CounterBanks>,
-    metadata: impl FnMut(&str) -> Result<super::ExactMapMetadata, BankRefusal>,
+    metadata: impl FnMut(&str) -> Result<crate::attach::ExactMapMetadata, BankRefusal>,
     possible_cpus: impl FnOnce() -> Result<usize, BankRefusal>,
 ) -> Result<Option<CounterReaderProfile>, BankRefusal> {
     let Some(banks) = banks else { return Ok(None) };
@@ -4104,7 +4121,7 @@ impl Session {
             |name| {
                 let cause = profile_map_cause(name);
                 let data = map_data(self.ebpf.map(name).ok_or(BankRefusal::Shape(cause))?, cause)?;
-                super::read_map_metadata(name, data).map_err(|_| BankRefusal::Native)
+                crate::attach::read_map_metadata(name, data).map_err(|_| BankRefusal::Native)
             },
             || aya::util::nr_cpus().map_err(|_| BankRefusal::Native),
         )

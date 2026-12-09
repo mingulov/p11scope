@@ -1,0 +1,52 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+# M1.8 recipe: split src/discovery/identity/conservative_copy/scanned_rebind.rs
+# into 5 grandchildren behind the second-level facade.
+# Schema p11scope-cut-items/1 (scripts/dev/cut-items.py cut). Applies to
+# b683cdd78 (post-subdivision tree). Moves: cursor, cursor_bind, inputs,
+# rebind_drains, rebind_reclaim.
+# Replay: cut, then rustfmt --edition 2024 every output; the committed
+# siblings reproduce byte-for-byte (lane report, recipes).
+schema = "p11scope-cut-items/1"
+root = "src/discovery/identity/conservative_copy/scanned_rebind.rs"
+[decl]
+form = "plain"
+after = "use crate::discovery::scan::{ScannedEntry, ScannedInterface, ScannedTable};"
+[facade]
+after = "mod rebind_reclaim;"
+[[child]]
+name = "cursor"
+vis = "pub(crate)"
+spans = [[675, 989]]
+vis_up = true
+pub_super_to = "pub(in crate::discovery::identity::conservative_copy)"
+[[child]]
+name = "cursor_bind"
+vis = "pub(crate)"
+no_facade = true
+spans = [[992, 1149], [1151, 1592]]
+header = ["impl ScannedRebindCursor {"]
+footer = ["}"]
+vis_up = true
+pub_super_to = "pub(in crate::discovery::identity::conservative_copy)"
+[[child]]
+name = "inputs"
+vis = "pub(crate)"
+spans = [[8, 673]]
+vis_up = true
+pub_super_to = "pub(in crate::discovery::identity::conservative_copy)"
+[[child]]
+name = "rebind_drains"
+vis = "pub(super)"
+spans = [[1595, 1675], [2021, 2107]]
+vis_up = true
+pub_super_to = "pub(in crate::discovery::identity::conservative_copy)"
+[[child]]
+name = "rebind_reclaim"
+vis = "pub(crate)"
+no_facade = true
+spans = [[1678, 1996]]
+header = ["impl ScannedRebindCursor {"]
+footer = ["}"]
+vis_up = true
+pub_super_to = "pub(in crate::discovery::identity::conservative_copy)"

@@ -1,0 +1,64 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+# M1.8 recipe: split src/discovery/identity/conservative_copy.rs into 6
+# topic children behind the directory-module facade.
+# Schema p11scope-cut-items/1 (scripts/dev/cut-items.py cut). Applies to
+# 29c92e7b9 (post-extraction tree). Moves: cursor_advance, cursor_reclaim,
+# retire, scanned_rebind (unwrapped inline module), selection, walker.
+# Replay: cut, apply the 3 documented structural hand-fixes (drop the
+# duplicated use super::*; line plus its blank in scanned_rebind.rs,
+# the cutter's over-wide pub(super) on const _ in retire.rs, and the
+# orphaned closing brace of the unwrapped module in the facade), then
+# rustfmt --edition 2024 every output; the committed siblings reproduce
+# byte-for-byte (lane report, recipes).
+schema = "p11scope-cut-items/1"
+root = "src/discovery/identity/conservative_copy.rs"
+[decl]
+form = "plain"
+after = "use std::ops::Bound::{Excluded, Unbounded};"
+[facade]
+after = "mod walker;"
+[[child]]
+name = "cursor_advance"
+vis = "pub(crate)"
+spans = [[603, 1157]]
+header = ["impl PinnedConservativeCursor {"]
+footer = ["}"]
+no_facade = true
+vis_up = true
+pub_super_to = "pub(in crate::discovery::identity)"
+[[child]]
+name = "cursor_reclaim"
+vis = "pub(crate)"
+spans = [[1159, 1692]]
+header = ["impl PinnedConservativeCursor {"]
+footer = ["}"]
+no_facade = true
+vis_up = true
+pub_super_to = "pub(in crate::discovery::identity)"
+[[child]]
+name = "retire"
+vis = "pub(crate)"
+spans = [[1733, 1893]]
+vis_up = true
+pub_super_to = "pub(in crate::discovery::identity)"
+[[child]]
+name = "scanned_rebind"
+vis = "pub(crate)"
+spans = [[1900, 4000]]
+no_facade = true
+unwrap = "mod scanned_rebind {"
+vis_up = true
+pub_super_to = "pub(in crate::discovery::identity)"
+[[child]]
+name = "selection"
+vis = "pub(crate)"
+spans = [[8, 170]]
+vis_up = true
+pub_super_to = "pub(in crate::discovery::identity)"
+[[child]]
+name = "walker"
+vis = "pub(crate)"
+spans = [[172, 600]]
+vis_up = true
+pub_super_to = "pub(in crate::discovery::identity)"

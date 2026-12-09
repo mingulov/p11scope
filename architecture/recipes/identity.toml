@@ -1,0 +1,116 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+# M1.8 recipe: move 17 production item groups out of src/discovery/identity.rs.
+# Schema p11scope-cut-items/1 (scripts/dev/cut-items.py cut). Applies to
+# 6636e88e0 (lane base). Moves: file_proofs_{identity,keys,mounts,open},
+# manifest_pin, manifest_pin_read, pins_{aliases,basics,mutations,resolve,
+# retire,table,views}, prearm_pin, retained, scanned_bind,
+# scanned_bind_modules. Root keeps: the inline test suite, test hooks,
+# mod conservative_copy, and the module facade.
+# Replay: cut, delete the 6 unused impl-piece facade lines from the root
+# (R6; rustc rejects the globs), then rustfmt --edition 2024 every output;
+# the committed siblings reproduce byte-for-byte (lane report, recipes).
+schema = "p11scope-cut-items/1"
+root = "src/discovery/identity.rs"
+[decl]
+form = "plain"
+after = "use super::refresh_queue::RetirementProof;"
+[facade]
+after = "mod scanned_bind_modules;"
+[[child]]
+name = "file_proofs_identity"
+vis = "pub(crate)"
+spans = [[1163, 1238], [1256, 1268], [1332, 1449], [9924, 10020], [10484, 10583]]
+vis_up = true
+[[child]]
+name = "file_proofs_keys"
+vis = "pub"
+spans = [[1451, 1751], [1758, 1896], [13606, 13995]]
+vis_up = true
+[[child]]
+name = "file_proofs_mounts"
+vis = "pub(crate)"
+spans = [[1270, 1330], [10022, 10196], [10217, 10241]]
+vis_up = true
+[[child]]
+name = "file_proofs_open"
+vis = "pub"
+spans = [[10243, 10470]]
+vis_up = true
+[[child]]
+name = "manifest_pin"
+vis = "pub"
+spans = [[10585, 10994], [11022, 11060]]
+vis_up = true
+[[child]]
+name = "manifest_pin_read"
+vis = "pub"
+spans = [[11089, 11613]]
+vis_up = true
+[[child]]
+name = "pins_aliases"
+vis = "pub"
+spans = [[4197, 4767]]
+header = ["impl PinnedObjects {"]
+footer = ["}"]
+vis_up = true
+[[child]]
+name = "pins_basics"
+vis = "pub"
+spans = [[2381, 2544], [2556, 2801], [2818, 2919]]
+header = ["impl PinnedObjects {"]
+footer = ["}"]
+vis_up = true
+[[child]]
+name = "pins_mutations"
+vis = "pub"
+spans = [[5262, 5324], [5339, 5822]]
+header = ["impl PinnedObjects {"]
+footer = ["}"]
+vis_up = true
+[[child]]
+name = "pins_resolve"
+vis = "pub"
+spans = [[4769, 5000], [5077, 5260]]
+header = ["impl PinnedObjects {"]
+footer = ["}"]
+vis_up = true
+[[child]]
+name = "pins_retire"
+vis = "pub"
+spans = [[3536, 3750], [3855, 3928], [3955, 4182]]
+header = ["impl PinnedObjects {"]
+footer = ["}"]
+vis_up = true
+[[child]]
+name = "pins_table"
+vis = "pub"
+spans = [[99, 113], [115, 132], [553, 627], [629, 655], [1099, 1123], [1140, 1161], [2174, 2378]]
+vis_up = true
+[[child]]
+name = "pins_views"
+vis = "pub"
+spans = [[2921, 3043], [3153, 3534]]
+header = ["impl PinnedObjects {"]
+footer = ["}"]
+vis_up = true
+[[child]]
+name = "prearm_pin"
+vis = "pub(crate)"
+spans = [[322, 337], [488, 551], [11615, 11714], [11741, 12178]]
+vis_up = true
+[[child]]
+name = "retained"
+vis = "pub"
+spans = [[657, 759], [792, 799], [801, 929], [931, 993], [995, 1097], [1898, 2153], [2155, 2172]]
+vis_up = true
+[[child]]
+name = "scanned_bind"
+vis = "pub"
+spans = [[12180, 12219], [12247, 12966]]
+vis_up = true
+[[child]]
+name = "scanned_bind_modules"
+vis = "pub"
+spans = [[12968, 13295], [13310, 13604], [13997, 14285]]
+vis_up = true

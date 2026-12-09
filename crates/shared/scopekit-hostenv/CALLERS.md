@@ -348,7 +348,7 @@ code in nine serving shapes only, each pinned by a differential test:
 | `src/inspect_system/collect.rs:792` `src/inspect_system/collect.rs:793` | gap subject/reason | STAYS (gap vocabulary) |
 | `src/doctor.rs:989` `src/doctor.rs:1808` `src/doctor.rs:2232` | check/CHECK_NAME/FIX consumers | STAYS (doctor/gap vocabulary) |
 | `src/inspect_system/assemble.rs:1338` `src/inspect_system/assemble.rs:1700` `src/inspect_system/assemble.rs:1705` | gap matchers + FIX use | STAYS (gap vocabulary) |
-| `src/inspect_system.rs:6336` | `CHECK_NAME` use in a gap-collection test fixture | TEST (test fixture) |
+| `src/inspect_system.rs:578` | `CHECK_NAME` use in a gap-collection test fixture | TEST (test fixture) |
 
 ## 10. Allocator tuning
 

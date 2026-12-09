@@ -9,9 +9,9 @@ src/discovery/identity.rs:34855:use-scope-unmodeled
 src/discovery/identity.rs:35036:use-scope-unmodeled
 src/discovery/instances.rs:2389:use-scope-unmodeled
 src/discovery/instances.rs:2646:use-scope-unmodeled
-src/discovery/inventory_coordinator.rs:8797:use-scope-unmodeled
-src/discovery/inventory_coordinator.rs:15697:use-scope-unmodeled
-src/discovery/inventory_coordinator.rs:17067:use-scope-unmodeled
+src/discovery/inventory_coordinator.rs:8867:use-scope-unmodeled
+src/discovery/inventory_coordinator.rs:15767:use-scope-unmodeled
+src/discovery/inventory_coordinator.rs:17137:use-scope-unmodeled
 src/discovery/inventory_coordinator/semantics.rs:10381:use-scope-unmodeled
 src/discovery/inventory_coordinator/semantics.rs:5939:use-scope-unmodeled
 src/discovery/inventory_coordinator/semantics.rs:5986:use-scope-unmodeled

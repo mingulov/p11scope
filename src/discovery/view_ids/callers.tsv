@@ -515,9 +515,9 @@ src/discovery/inventory_claims_tests.rs:299:U:Engine::allocate_view_id
 src/discovery/inventory_claims_tests.rs:553:U:Engine::release_view_id
 src/discovery/inventory_claims_tests.rs:559:U:Engine::retired_view_ids
 src/discovery/inventory_claims_tests.rs:692:U:Engine::retain_view_id
-src/discovery/inventory_coordinator.rs:18686:U:Engine::next_view_id
-src/discovery/inventory_coordinator.rs:18687:U:Engine::next_view_id
-src/discovery/inventory_coordinator.rs:18688:U:Engine::next_view_id
+src/discovery/inventory_coordinator.rs:5571:U:Engine::next_view_id
+src/discovery/inventory_coordinator.rs:5572:U:Engine::next_view_id
+src/discovery/inventory_coordinator.rs:5573:U:Engine::next_view_id
 src/discovery/inventory_owner_tests.rs:110:U:Engine::allocate_view_id
 src/discovery/inventory_owner_tests.rs:141:U:Engine::next_view_id
 src/discovery/inventory_owner_tests.rs:179:U:Engine::next_view_id

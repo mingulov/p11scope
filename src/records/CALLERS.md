@@ -209,7 +209,10 @@ name is the mirrored item. Three-column hostenv shape.
 | `src/discovery/inventory.rs` | 1 |
 | `src/discovery/inventory_attach_set.rs` | 2 |
 | `src/discovery/inventory_claims_tests.rs` | 3 |
-| `src/discovery/inventory_coordinator.rs` | 161 |
+| `src/discovery/inventory_coordinator.rs` | 136 |
+| `src/discovery/inventory_coordinator/counts.rs` | 1 |
+| `src/discovery/inventory_coordinator/fold.rs` | 2 |
+| `src/discovery/inventory_coordinator/notes.rs` | 22 |
 | `src/discovery/inventory_coordinator/semantics.rs` | 8 |
 | `src/discovery/inventory_owner_tests.rs` | 5 |
 | `src/discovery/member_stop.rs` | 10 |
@@ -351,9 +354,9 @@ declaration keyword line; the backticked name is the mirrored item.
 | `src/render.rs:154` `VERDICT_CLEAN_BUT_UNPROVEN` | clean unproven label | PORTED (`records::coverage::VERDICT_CLEAN_BUT_UNPROVEN`) |
 | `src/render.rs:155` `VERDICT_CONCRETE_GAP` | concrete gap label | PORTED (`records::coverage::VERDICT_CONCRETE_GAP`) |
 | `src/render.rs:159` `VERDICT_ATTRIBUTION_ONLY` | attribution label | PORTED (`records::coverage::VERDICT_ATTRIBUTION_ONLY`) |
-| `src/discovery/inventory_coordinator.rs:234` `DEFERRED_ATTACH_SUBJECT` | deferred subject | PORTED (`records::deferral::DEFERRED_ATTACH_SUBJECT`) |
-| `src/discovery/inventory_coordinator.rs:240` `is_deferral_receipt_reason` | receipt test | PORTED (`records::deferral::is_deferral_receipt_reason`) |
-| `src/discovery/inventory_coordinator.rs:248` `is_deferral_folded_reason` | folded test | PORTED (`records::deferral::is_deferral_folded_reason`) |
+| `src/discovery/inventory_coordinator.rs:255` `DEFERRED_ATTACH_SUBJECT` | deferred subject | PORTED (`records::deferral::DEFERRED_ATTACH_SUBJECT`) |
+| `src/discovery/inventory_coordinator.rs:261` `is_deferral_receipt_reason` | receipt test | PORTED (`records::deferral::is_deferral_receipt_reason`) |
+| `src/discovery/inventory_coordinator.rs:269` `is_deferral_folded_reason` | folded test | PORTED (`records::deferral::is_deferral_folded_reason`) |
 | `src/discovery/handle_table.rs:141` `DeferredReason` | wait-site class | PORTED (`records::deferral::DeferredReason`) |
 | `src/discovery/identity/prearm_pin.rs:26` `PREARM_UNAVAILABLE_PREFIX` | prearm prefix | PORTED (`records::deferral::PREARM_UNAVAILABLE_PREFIX`) |
 | `src/discovery/identity/prearm_pin.rs:31` `is_prearm_unavailable_reason` | prearm family test | PORTED (`records::deferral::is_prearm_unavailable_reason`) |

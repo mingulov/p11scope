@@ -1,0 +1,39 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+# plan.rs split, tests-out phase: move the two inline test modules whole
+# out of src/plan.rs into src/plan/<name>.rs behind plain mod decls
+# appended after all production code. Module paths are unchanged, so no
+# test is renamed. The M1.1b sibling decl stays untouched.
+# Schema p11scope-cut-items/1 (scripts/dev/cut-items.py cut).
+# Applies to the lane base 6636e88e0 (src/plan/ does not exist yet).
+# Replay: build cutscan once (cargo build --locked --offline
+# --manifest-path crates/devtools/cutscan/Cargo.toml), run
+# `python3 scripts/dev/cut-items.py cut architecture/recipes/plan-c1.toml`
+# from the tree root, then rustfmt --edition 2024 the three outputs
+# (needs Rust 1.99.1). No hand edits. The committed files reproduce
+# byte-for-byte (lane report, recipes).
+schema = "p11scope-cut-items/1"
+root = "src/plan.rs"
+
+[decl]
+form = "plain"
+after = "<EOF>"
+
+[[child]]
+name = "decoded_occurrence_count_tests"
+spans = [[7915, 8002]]
+strip_last = 1
+replace = [["#[cfg(test)]\nmod decoded_occurrence_count_tests {\n", ""]]
+use_super = false
+no_facade = true
+attrs = ["#[cfg(test)]"]
+
+[[child]]
+name = "tests"
+spans = [[11039, 28170]]
+strip_last = 1
+replace = [["#[cfg(test)]\npub(crate) mod tests {\n", ""]]
+use_super = false
+no_facade = true
+attrs = ["#[cfg(test)]"]
+modvis = "pub(crate)"

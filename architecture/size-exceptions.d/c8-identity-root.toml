@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+# Transitional row (lane v080-m1-8 fix round 1, controller ruling
+# 2026-12-09 on M1 size policy): the identity.rs split root still holds
+# the ~21k-line inline test suite plus hooks and facade lines; the C8
+# phase-T lane splits those test modules (plan r1 T9). Every production
+# child is at or under 1,000 lines and needs no row. Enforced by
+# size_ratchet_holds. Listed in tmp/controller/hardening-later.md until
+# the schema has a proper transitional field.
+schema = "p11scope-size-exception/2"
+path = "src/discovery/identity.rs"
+max_lines = 23159
+reason = "Transitional split root: production moved out to 17 + 6 + 5 child files (all at or under 1,000 lines); the root keeps the inline test suite, test hooks and module facade until the phase-T test split."
+planned_fix = "The C8 phase-T lane splits the residual test modules (plan r1 T9 phase T) before v0.8.0; then this row is deleted."
+single_item = "NOT a single item: transitional split root; inline test suite split by the C8 phase-T lane (plan r1 T9 phase T) before v0.8.0"

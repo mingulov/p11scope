@@ -20,7 +20,7 @@
       "reason": "dual-visible: target module-walked; row authorizes the use"
     },
     {
-      "site": "src/attach/identity_iter.rs",
+      "site": "src/attach/identity_iter/loader.rs",
       "kind": "include_bytes_aligned",
       "detail": "/p11scope-ebpf-identity",
       "reason": "OUT_DIR eBPF artifact embedded at compile time"

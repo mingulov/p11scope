@@ -2,7 +2,7 @@
 <!-- SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com> -->
 # Caller inventory for `scopekit-hostenv`
 
-Base: `88e3255b9` (reds tip after the fmt re-pin; markers re-recorded at HEAD). Line numbers are at that revision.
+Base: `116ec1f0b` (reds tip after the records probe re-record; markers re-recorded at HEAD). Line numbers are at that revision.
 
 ## Method
 

@@ -20626,7 +20626,7 @@ fn cgroup_departure_is_journaled_before_fallible_retirement() {
 
     let refresh = crate::test_support::split_sources::item_body(
         "src/discovery/engine.rs",
-        "Engine::refresh_inventory",
+        "Engine::refresh_inventory_inner",
     );
     assert!(
         refresh.find("self.queue_inventory_retirements(").unwrap()

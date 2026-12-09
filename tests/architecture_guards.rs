@@ -81,9 +81,9 @@ const CHILD_GATES_ALLOWED: &[(&str, &str)] = &[
         "src/inventory/diff/input_tests.rs",
         "P11SCOPE_DIFF_FIFO_CHILD",
     ),
-    ("src/inventory/mod.rs", "P11SCOPE_CGROUP_STOP_TEST_CHILD"),
-    ("src/inventory/mod.rs", "P11SCOPE_DASHBOARD_CANCEL_CHILD"),
-    ("src/inventory/mod.rs", "P11SCOPE_NAMESPACE_OUTPUT_CHILD"),
+    ("src/inventory/tests.rs", "P11SCOPE_CGROUP_STOP_TEST_CHILD"),
+    ("src/inventory/tests.rs", "P11SCOPE_DASHBOARD_CANCEL_CHILD"),
+    ("src/inventory/tests.rs", "P11SCOPE_NAMESPACE_OUTPUT_CHILD"),
     (
         "src/metrics/counter_reader.rs",
         "P11SCOPE_A27_SOFT1024_CHILD",

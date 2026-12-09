@@ -13597,43 +13597,7 @@
   },
   {
    "file": "src/inventory/mod.rs",
-   "line": 2005,
-   "triggers": [
-    "idle"
-   ],
-   "sentence": "The quiescence wait reports idle once every handed value dropped, and times out while the worker is stuck.",
-   "sha256": "33639386e71ceafccf3fedd039e494b894e60c6537331a2f91e2da70882970ed",
-   "category": "not-advice",
-   "reason": "wording unrelated to scope/host guidance (verbosity, UI labels, measurements, code mechanics, k8s fields)",
-   "count": 1
-  },
-  {
-   "file": "src/inventory/mod.rs",
-   "line": 2018,
-   "triggers": [
-    "idle"
-   ],
-   "sentence": "a stuck worker never goes idle",
-   "sha256": "1e48221b9ebe2f0bd838ce9921db7e90e3dc60f6fe7f1f5cb23f38de3119c970",
-   "category": "not-advice",
-   "reason": "wording unrelated to scope/host guidance (verbosity, UI labels, measurements, code mechanics, k8s fields)",
-   "count": 1
-  },
-  {
-   "file": "src/inventory/mod.rs",
-   "line": 2023,
-   "triggers": [
-    "idle"
-   ],
-   "sentence": "a freed worker drains to idle",
-   "sha256": "ac28ab55e192fe1ae4ffadd232c53be6c8a9c1d3755475d7921e1d1b16d4f758",
-   "category": "not-advice",
-   "reason": "wording unrelated to scope/host guidance (verbosity, UI labels, measurements, code mechanics, k8s fields)",
-   "count": 1
-  },
-  {
-   "file": "src/inventory/mod.rs",
-   "line": 2107,
+   "line": 1805,
    "triggers": [
     "--pid"
    ],
@@ -13645,7 +13609,7 @@
   },
   {
    "file": "src/inventory/mod.rs",
-   "line": 3454,
+   "line": 3152,
    "triggers": [
     "run"
    ],
@@ -13657,7 +13621,7 @@
   },
   {
    "file": "src/inventory/mod.rs",
-   "line": 3520,
+   "line": 3218,
    "triggers": [
     "narrow"
    ],
@@ -13669,7 +13633,7 @@
   },
   {
    "file": "src/inventory/mod.rs",
-   "line": 3568,
+   "line": 3266,
    "triggers": [
     "run"
    ],
@@ -13681,7 +13645,7 @@
   },
   {
    "file": "src/inventory/mod.rs",
-   "line": 3726,
+   "line": 3424,
    "triggers": [
     "run"
    ],
@@ -13693,7 +13657,7 @@
   },
   {
    "file": "src/inventory/mod.rs",
-   "line": 3867,
+   "line": 3565,
    "triggers": [
     "run"
    ],
@@ -13705,7 +13669,7 @@
   },
   {
    "file": "src/inventory/mod.rs",
-   "line": 3881,
+   "line": 3579,
    "triggers": [
     "quiet",
     "at-a-time"
@@ -13718,7 +13682,7 @@
   },
   {
    "file": "src/inventory/mod.rs",
-   "line": 3885,
+   "line": 3583,
    "triggers": [
     "run"
    ],
@@ -13730,7 +13694,7 @@
   },
   {
    "file": "src/inventory/mod.rs",
-   "line": 3891,
+   "line": 3589,
    "triggers": [
     "idle"
    ],
@@ -13742,7 +13706,7 @@
   },
   {
    "file": "src/inventory/mod.rs",
-   "line": 4482,
+   "line": 4180,
    "triggers": [
     "idle"
    ],
@@ -13754,7 +13718,7 @@
   },
   {
    "file": "src/inventory/mod.rs",
-   "line": 4785,
+   "line": 4483,
    "triggers": [
     "run"
    ],
@@ -13766,7 +13730,7 @@
   },
   {
    "file": "src/inventory/mod.rs",
-   "line": 4828,
+   "line": 4526,
    "triggers": [
     "run"
    ],
@@ -13778,7 +13742,7 @@
   },
   {
    "file": "src/inventory/mod.rs",
-   "line": 4879,
+   "line": 4577,
    "triggers": [
     "run"
    ],
@@ -13790,7 +13754,7 @@
   },
   {
    "file": "src/inventory/mod.rs",
-   "line": 5073,
+   "line": 4771,
    "triggers": [
     "narrow"
    ],
@@ -13802,7 +13766,7 @@
   },
   {
    "file": "src/inventory/mod.rs",
-   "line": 5355,
+   "line": 5053,
    "triggers": [
     "at-a-time"
    ],
@@ -13814,7 +13778,7 @@
   },
   {
    "file": "src/inventory/mod.rs",
-   "line": 5423,
+   "line": 5121,
    "triggers": [
     "quiet"
    ],
@@ -13826,7 +13790,7 @@
   },
   {
    "file": "src/inventory/mod.rs",
-   "line": 5570,
+   "line": 5268,
    "triggers": [
     "idle"
    ],
@@ -13838,7 +13802,7 @@
   },
   {
    "file": "src/inventory/mod.rs",
-   "line": 6588,
+   "line": 6286,
    "triggers": [
     "run"
    ],
@@ -13850,7 +13814,7 @@
   },
   {
    "file": "src/inventory/mod.rs",
-   "line": 6959,
+   "line": 6657,
    "triggers": [
     "run"
    ],
@@ -13862,7 +13826,7 @@
   },
   {
    "file": "src/inventory/mod.rs",
-   "line": 7135,
+   "line": 6833,
    "triggers": [
     "quiet"
    ],
@@ -13874,7 +13838,7 @@
   },
   {
    "file": "src/inventory/mod.rs",
-   "line": 7232,
+   "line": 6930,
    "triggers": [
     "run"
    ],
@@ -13886,7 +13850,7 @@
   },
   {
    "file": "src/inventory/mod.rs",
-   "line": 7253,
+   "line": 6951,
    "triggers": [
     "quiet"
    ],
@@ -13898,7 +13862,7 @@
   },
   {
    "file": "src/inventory/mod.rs",
-   "line": 7321,
+   "line": 7019,
    "triggers": [
     "run"
    ],
@@ -13910,7 +13874,7 @@
   },
   {
    "file": "src/inventory/mod.rs",
-   "line": 7563,
+   "line": 7261,
    "triggers": [
     "run"
    ],
@@ -13922,7 +13886,7 @@
   },
   {
    "file": "src/inventory/mod.rs",
-   "line": 7839,
+   "line": 7537,
    "triggers": [
     "run"
    ],
@@ -13934,7 +13898,7 @@
   },
   {
    "file": "src/inventory/mod.rs",
-   "line": 7930,
+   "line": 7628,
    "triggers": [
     "quiet"
    ],
@@ -13946,7 +13910,7 @@
   },
   {
    "file": "src/inventory/mod.rs",
-   "line": 7984,
+   "line": 7682,
    "triggers": [
     "quiet"
    ],
@@ -13958,7 +13922,7 @@
   },
   {
    "file": "src/inventory/mod.rs",
-   "line": 8037,
+   "line": 7735,
    "triggers": [
     "run"
    ],
@@ -13970,7 +13934,7 @@
   },
   {
    "file": "src/inventory/mod.rs",
-   "line": 8212,
+   "line": 7910,
    "triggers": [
     "run"
    ],
@@ -13982,7 +13946,7 @@
   },
   {
    "file": "src/inventory/mod.rs",
-   "line": 8375,
+   "line": 8073,
    "triggers": [
     "run"
    ],
@@ -13994,7 +13958,7 @@
   },
   {
    "file": "src/inventory/mod.rs",
-   "line": 8646,
+   "line": 8344,
    "triggers": [
     "run"
    ],
@@ -14006,7 +13970,7 @@
   },
   {
    "file": "src/inventory/mod.rs",
-   "line": 8678,
+   "line": 8376,
    "triggers": [
     "run"
    ],
@@ -14018,7 +13982,7 @@
   },
   {
    "file": "src/inventory/mod.rs",
-   "line": 8747,
+   "line": 8445,
    "triggers": [
     "run"
    ],
@@ -14030,7 +13994,7 @@
   },
   {
    "file": "src/inventory/mod.rs",
-   "line": 8771,
+   "line": 8469,
    "triggers": [
     "run"
    ],
@@ -14042,7 +14006,7 @@
   },
   {
    "file": "src/inventory/mod.rs",
-   "line": 8888,
+   "line": 8586,
    "triggers": [
     "run"
    ],
@@ -14054,7 +14018,7 @@
   },
   {
    "file": "src/inventory/mod.rs",
-   "line": 9570,
+   "line": 9268,
    "triggers": [
     "run"
    ],
@@ -14066,7 +14030,7 @@
   },
   {
    "file": "src/inventory/mod.rs",
-   "line": 9729,
+   "line": 9427,
    "triggers": [
     "run"
    ],
@@ -14078,7 +14042,7 @@
   },
   {
    "file": "src/inventory/mod.rs",
-   "line": 9836,
+   "line": 9534,
    "triggers": [
     "run"
    ],
@@ -14090,7 +14054,7 @@
   },
   {
    "file": "src/inventory/mod.rs",
-   "line": 9991,
+   "line": 9689,
    "triggers": [
     "run"
    ],
@@ -14102,7 +14066,7 @@
   },
   {
    "file": "src/inventory/mod.rs",
-   "line": 10374,
+   "line": 10072,
    "triggers": [
     "run"
    ],
@@ -14114,7 +14078,7 @@
   },
   {
    "file": "src/inventory/mod.rs",
-   "line": 10431,
+   "line": 10129,
    "triggers": [
     "run"
    ],
@@ -14126,7 +14090,7 @@
   },
   {
    "file": "src/inventory/mod.rs",
-   "line": 10744,
+   "line": 10442,
    "triggers": [
     "--pid",
     "--cgroup"
@@ -14139,7 +14103,7 @@
   },
   {
    "file": "src/inventory/mod.rs",
-   "line": 11187,
+   "line": 10885,
    "triggers": [
     "run"
    ],
@@ -14151,7 +14115,7 @@
   },
   {
    "file": "src/inventory/mod.rs",
-   "line": 11228,
+   "line": 10926,
    "triggers": [
     "run"
    ],
@@ -14163,7 +14127,7 @@
   },
   {
    "file": "src/inventory/mod.rs",
-   "line": 11248,
+   "line": 10946,
    "triggers": [
     "run"
    ],
@@ -14175,7 +14139,7 @@
   },
   {
    "file": "src/inventory/mod.rs",
-   "line": 11653,
+   "line": 11351,
    "triggers": [
     "run"
    ],
@@ -14183,549 +14147,6 @@
    "sha256": "4a6b6f0001bd8f9594eb512f83a89388f8ef1cddc8960d590e7c5f1bebd38b5d",
    "category": "not-advice",
    "reason": "internal code comment, not user guidance",
-   "count": 1
-  },
-  {
-   "file": "src/inventory/mod.rs",
-   "line": 13356,
-   "triggers": [
-    "run"
-   ],
-   "sentence": "{capture:?}: the terminal drains run once",
-   "sha256": "ab649c1583669f301c8f5e7de83652fbce787e664262b17426f5a9e3b008a7ef",
-   "category": "not-advice",
-   "reason": "internal code comment, not user guidance",
-   "count": 1
-  },
-  {
-   "file": "src/inventory/mod.rs",
-   "line": 13463,
-   "triggers": [
-    "run"
-   ],
-   "sentence": "Never-stop run-level twin: a mixed `--prearm-module` batch under auto publishes one scope gap naming the bad path in the finished inventory document while the good provider keeps its `prearm[]` row (the pinning seam alone cannot see the publication).",
-   "sha256": "b7eed71d38e4aea4141340dca2bfd79b36b70aa65d4f448ba1d993a247ced11a",
-   "category": "not-advice",
-   "reason": "internal code comment, not user guidance",
-   "count": 1
-  },
-  {
-   "file": "src/inventory/mod.rs",
-   "line": 13670,
-   "triggers": [
-    "run"
-   ],
-   "sentence": "Full inventory run with `--prearm-module` under auto, through the production classic path with the two documented unprivileged seams: the host probe answers test-eligible and native preparation is stubbed unavailable, so auto deterministically takes scan fallback.",
-   "sha256": "347ff6f8e714ebe75d302a9e85f533d3f088d78f6773d60ee5592090967e9ee8",
-   "category": "not-advice",
-   "reason": "internal code comment, not user guidance",
-   "count": 1
-  },
-  {
-   "file": "src/inventory/mod.rs",
-   "line": 13910,
-   "triggers": [
-    "run"
-   ],
-   "sentence": "Inventory JSON twin: a mapped lifecycle provider pre-armed before the run renders one `prearm[]` row with its file identity, `mapped` and its terminal watch.",
-   "sha256": "9bddb43ab2bb7282ecfb468a1a752e81ff19f19ef6d42b231d2c3bc1c3251545",
-   "category": "not-advice",
-   "reason": "internal code comment, not user guidance",
-   "count": 1
-  },
-  {
-   "file": "src/inventory/mod.rs",
-   "line": 14683,
-   "triggers": [
-    "run"
-   ],
-   "sentence": "Item 6: an auto PID run passes the host preflight on a host-wide BPF refusal (no root) and falls back to the scan lane with a named gap instead of failing.",
-   "sha256": "329a9e6a5ecbe1403f0b8190c523abe61a965ffa960710e4871f31f26a13d860",
-   "category": "not-advice",
-   "reason": "internal code comment, not user guidance",
-   "count": 1
-  },
-  {
-   "file": "src/inventory/mod.rs",
-   "line": 17411,
-   "triggers": [
-    "--pid"
-   ],
-   "sentence": "DR-RETRO-PIDNS-1 (review P4) and PIDNS-2 (review 5): the library itself refuses a mismatched `inventory --pid` before anything is scanned, and `inventory --system` publishes the numbering gap from the observer's real `numbering()`, not a fixture.",
-   "sha256": "ba08a5bbdea23063cf7135b5d9bb4ae90b623a769a3cd032224135497af036ae",
-   "category": "describes-a-mode",
-   "reason": "documents scope/mode/command behavior, syntax, errors, examples, or measurements",
-   "count": 1
-  },
-  {
-   "file": "src/inventory/mod.rs",
-   "line": 17448,
-   "triggers": [
-    "--pid"
-   ],
-   "sentence": "pid-namespace-mismatch: refusing inventory --pid {pid}:",
-   "sha256": "a86cc81393f33b78f4d9c41b167a535c1656344b47f7f0bca7a800f26f0dcf5e",
-   "category": "describes-a-mode",
-   "reason": "documents scope/mode/command behavior, syntax, errors, examples, or measurements",
-   "count": 1
-  },
-  {
-   "file": "src/inventory/mod.rs",
-   "line": 19434,
-   "triggers": [
-    "quiet"
-   ],
-   "sentence": "{quiet:?}",
-   "sha256": "aa7c4c456daa41d8d98fd482ef0a3dbea0885ad4cd9bfb8150668e3833928d61",
-   "category": "not-advice",
-   "reason": "wording unrelated to scope/host guidance (verbosity, UI labels, measurements, code mechanics, k8s fields)",
-   "count": 1
-  },
-  {
-   "file": "src/inventory/mod.rs",
-   "line": 19942,
-   "triggers": [
-    "run"
-   ],
-   "sentence": "Shed filings across passes stream exactly once with their final total: the aggregate discloses one immutable row at settle, so a consumer replaying `gap_recorded`/`gap_repeated` reconstructs exactly the snapshot — never a stale mid-run total.",
-   "sha256": "d2fe073c68958920bfa0f3bdad15ab61db1f8a511e684f27d88e8a0dfe86ac7e",
-   "category": "not-advice",
-   "reason": "internal code comment, not user guidance",
-   "count": 1
-  },
-  {
-   "file": "src/inventory/mod.rs",
-   "line": 20025,
-   "triggers": [
-    "quiet"
-   ],
-   "sentence": "A gap that recurs on every pass must let the stream go quiet: `gap_repeated` only at power-of-two crossings (O(log passes) lines), then one exact flush for whatever is outstanding.",
-   "sha256": "b7d59674a332efc765447d3a2b2f3e4f1987ab70dd25c193db06c912ba5f8df3",
-   "category": "not-advice",
-   "reason": "wording unrelated to scope/host guidance (verbosity, UI labels, measurements, code mechanics, k8s fields)",
-   "count": 1
-  },
-  {
-   "file": "src/inventory/mod.rs",
-   "line": 23063,
-   "triggers": [
-    "idle"
-   ],
-   "sentence": "The inventory harness's real pending verdict for the presentation-guard tests: a seated Joint driver with an owed commit reads pending; an idle driver does not.",
-   "sha256": "9d2992a26cf9c09f2ab3445330894d2ba4740cf896d1a3f9fc624313cc71e35f",
-   "category": "not-advice",
-   "reason": "wording unrelated to scope/host guidance (verbosity, UI labels, measurements, code mechanics, k8s fields)",
-   "count": 1
-  },
-  {
-   "file": "src/inventory/mod.rs",
-   "line": 23166,
-   "triggers": [
-    "idle"
-   ],
-   "sentence": "the idle driver does not pend",
-   "sha256": "39182a4fc759ba717f6c88b33be51db60bb02b45a2d87a966f7cab30d0566d45",
-   "category": "not-advice",
-   "reason": "wording unrelated to scope/host guidance (verbosity, UI labels, measurements, code mechanics, k8s fields)",
-   "count": 6
-  },
-  {
-   "file": "src/inventory/mod.rs",
-   "line": 25543,
-   "triggers": [
-    "run"
-   ],
-   "sentence": "an Unavailable finish with observed S1 folds no run error",
-   "sha256": "213bd57e7c4df4544f8c1afa29504f3685b2183e919085cda18d56e33b130150",
-   "category": "not-advice",
-   "reason": "internal code comment, not user guidance",
-   "count": 1
-  },
-  {
-   "file": "src/inventory/mod.rs",
-   "line": 25573,
-   "triggers": [
-    "run"
-   ],
-   "sentence": "an Unavailable finish with no S1 data still ends the run",
-   "sha256": "e97f1f7c418bfbac468c67e615fb6a6b8f98d3689ab7333765ef7b9c4e474746",
-   "category": "not-advice",
-   "reason": "internal code comment, not user guidance",
-   "count": 1
-  },
-  {
-   "file": "src/inventory/mod.rs",
-   "line": 25601,
-   "triggers": [
-    "run"
-   ],
-   "sentence": "an internal Unavailable ends the run even with S1 data",
-   "sha256": "68f23fa033e51423e3449a0206e8bf7579c82070c55ee9cd0fc9ba06e40529c4",
-   "category": "not-advice",
-   "reason": "internal code comment, not user guidance",
-   "count": 1
-  },
-  {
-   "file": "src/inventory/mod.rs",
-   "line": 25619,
-   "triggers": [
-    "run"
-   ],
-   "sentence": "a non-Unavailable finish still ends the run with S1 data",
-   "sha256": "d069237bc9b4bce01b0756d8ca274767328db5f185fe766073da08e2bc4508f2",
-   "category": "not-advice",
-   "reason": "internal code comment, not user guidance",
-   "count": 1
-  },
-  {
-   "file": "src/inventory/mod.rs",
-   "line": 27175,
-   "triggers": [
-    "quiet"
-   ],
-   "sentence": "a quiet settle stages no gap",
-   "sha256": "d0435ce8fbe4226a8f1591f6a7433f5758d5c40ab3aa4ae11c4ee6d94fce083b",
-   "category": "not-advice",
-   "reason": "wording unrelated to scope/host guidance (verbosity, UI labels, measurements, code mechanics, k8s fields)",
-   "count": 1
-  },
-  {
-   "file": "src/inventory/mod.rs",
-   "line": 27377,
-   "triggers": [
-    "quiet"
-   ],
-   "sentence": "All other lane I/O uses quiet defaults (the hold under test runs no ticks, drains, or terminal cleanup).",
-   "sha256": "95652ec4c644719bea0a20c3ce533a9ec322f4927b3185beb5e28e8faa43fa12",
-   "category": "not-advice",
-   "reason": "wording unrelated to scope/host guidance (verbosity, UI labels, measurements, code mechanics, k8s fields)",
-   "count": 1
-  },
-  {
-   "file": "src/inventory/mod.rs",
-   "line": 28120,
-   "triggers": [
-    "quiet"
-   ],
-   "sentence": "Minimal substituted lane I/O for wind-down tests: quiescent, quiet ticks, an empty Finish unless `nonempty_finish` scripts a Stopped position.",
-   "sha256": "fd4c835def5cf53fb9a87af6fd93e7ea536883028be4abf255391ba2bb6bec15",
-   "category": "not-advice",
-   "reason": "wording unrelated to scope/host guidance (verbosity, UI labels, measurements, code mechanics, k8s fields)",
-   "count": 1
-  },
-  {
-   "file": "src/inventory/mod.rs",
-   "line": 28599,
-   "triggers": [
-    "run"
-   ],
-   "sentence": "the ordinary enable binds the run capture",
-   "sha256": "cf712e7b003ba2a309057bdb6066aaaa21d6526e5f947ef37df558c06f9ba09f",
-   "category": "not-advice",
-   "reason": "internal code comment, not user guidance",
-   "count": 1
-  },
-  {
-   "file": "src/inventory/mod.rs",
-   "line": 28710,
-   "triggers": [
-    "at-a-time"
-   ],
-   "sentence": "the scheduler acquires one pair at a time",
-   "sha256": "b73d4cee29f1401f0f69bed823e4c9ee3ea708698b6debc9fb7a8d7d2c312825",
-   "category": "not-advice",
-   "reason": "internal code comment, not user guidance",
-   "count": 1
-  },
-  {
-   "file": "src/inventory/mod.rs",
-   "line": 28945,
-   "triggers": [
-    "quiet"
-   ],
-   "sentence": "a failed attempt stays quiet for its frame",
-   "sha256": "a6fc779ff9f4e74908a4d675a0c9f61c83a2db4cdbb9fc57b3bd91e25e45d5a1",
-   "category": "not-advice",
-   "reason": "wording unrelated to scope/host guidance (verbosity, UI labels, measurements, code mechanics, k8s fields)",
-   "count": 1
-  },
-  {
-   "file": "src/inventory/mod.rs",
-   "line": 33285,
-   "triggers": [
-    "quiet"
-   ],
-   "sentence": "a quiet hold owes no line",
-   "sha256": "3ecc7f3352cbd89622fc34c131490ab1d05cf5e6bb5268fef2afb9753f4277c4",
-   "category": "not-advice",
-   "reason": "wording unrelated to scope/host guidance (verbosity, UI labels, measurements, code mechanics, k8s fields)",
-   "count": 1
-  },
-  {
-   "file": "src/inventory/mod.rs",
-   "line": 33410,
-   "triggers": [
-    "quiet"
-   ],
-   "sentence": "quiet",
-   "sha256": "008f0747f4e27c8462baa991a538025bcc2dd143e78422f1afbdfcd9e757a20f",
-   "category": "not-advice",
-   "reason": "wording unrelated to scope/host guidance (verbosity, UI labels, measurements, code mechanics, k8s fields)",
-   "count": 1
-  },
-  {
-   "file": "src/inventory/mod.rs",
-   "line": 33418,
-   "triggers": [
-    "quiet"
-   ],
-   "sentence": "the quiet hold discloses only its stop line",
-   "sha256": "752a89c8ef88e36441d2d364c01ddc3fa9110e3577add9fa8b53c5ace569d9da",
-   "category": "not-advice",
-   "reason": "wording unrelated to scope/host guidance (verbosity, UI labels, measurements, code mechanics, k8s fields)",
-   "count": 1
-  },
-  {
-   "file": "src/inventory/mod.rs",
-   "line": 35216,
-   "triggers": [
-    "quiet"
-   ],
-   "sentence": "quiet tick records nothing",
-   "sha256": "154cb7c09555049c87b91f0c4396ccb955f8fb9e6f6e164e00b7ee1881fd8cd0",
-   "category": "not-advice",
-   "reason": "wording unrelated to scope/host guidance (verbosity, UI labels, measurements, code mechanics, k8s fields)",
-   "count": 1
-  },
-  {
-   "file": "src/inventory/mod.rs",
-   "line": 35503,
-   "triggers": [
-    "idle"
-   ],
-   "sentence": "The H aftermath (I4): the stop took the planted handoff, the service genuinely disposed it through the real poll path and now idles, and the terminal end is honestly reported.",
-   "sha256": "0427f608946d8ac8079047d8c7a026c0d637ee3c04208bbcc87d1209f8f78da7",
-   "category": "not-advice",
-   "reason": "internal code comment, not user guidance",
-   "count": 1
-  },
-  {
-   "file": "src/inventory/mod.rs",
-   "line": 35520,
-   "triggers": [
-    "idle"
-   ],
-   "sentence": "B waits: queued, idle, nothing parked (B).",
-   "sha256": "b65e7a1b78959ba94e02b21a0738ff76a749e868dd684bfe1603540bb3ad5577",
-   "category": "not-advice",
-   "reason": "internal code comment, not user guidance",
-   "count": 1
-  },
-  {
-   "file": "src/inventory/mod.rs",
-   "line": 38567,
-   "triggers": [
-    "narrow"
-   ],
-   "sentence": "Plumbing twin for the defensive missing-provider disclosure: an admitted provider absent from the start mint is named at the seat (\"changed before per-key tracking started\"), never narrowed out silently; the other admitted provider seats.",
-   "sha256": "638713f213ce0fc6f2696943cc2bbb2f2a3f7e60f16dfbd7c8ee32e9469c9ff3",
-   "category": "not-advice",
-   "reason": "test evidence and procedure",
-   "count": 1
-  },
-  {
-   "file": "src/inventory/mod.rs",
-   "line": 39329,
-   "triggers": [
-    "run"
-   ],
-   "sentence": "The terminal disclosure names the settle the run missed instead of the missing flag.",
-   "sha256": "0b523f9a2f419b7a7e6f448d1fd5654aea64b92286f5f96364005896eae5337e",
-   "category": "not-advice",
-   "reason": "internal code comment, not user guidance",
-   "count": 1
-  },
-  {
-   "file": "src/inventory/mod.rs",
-   "line": 39329,
-   "triggers": [
-    "run",
-    "fewer"
-   ],
-   "sentence": "The `--system` short-run shape (v0.7.0 item 4): a stable set seen for fewer than `SCAN_SEAL_STABLE_PEEKS` passes never seats, so no start is ever attempted and no gap exists — the summary then misreads \"needs --manifest\".",
-   "sha256": "2d45a7068dd693583c427b97d263b67ebaf569504d66e6b656a938f7c61b27bd",
-   "category": "not-advice",
-   "reason": "wording unrelated to scope/host guidance (verbosity, UI labels, measurements, code mechanics, k8s fields)",
-   "count": 1
-  },
-  {
-   "file": "src/inventory/mod.rs",
-   "line": 39418,
-   "triggers": [
-    "--cgroup",
-    "run"
-   ],
-   "sentence": "`--cgroup` attempts the deferred seal after each pass's commit (the commit absorbed this pass's lowering, the mint's sources, so the legacy apply hook is too early there): eight stable peeks seat over the run's cgroup scope, with the seal line and the scan-derived provenance, exactly like the legacy path.",
-   "sha256": "29845ab894c74d991caf8e345ea48cf6430a677e951273df017fef4e09e9fbf3",
-   "category": "describes-a-mode",
-   "reason": "documents scope/mode/command behavior, syntax, errors, examples, or measurements",
-   "count": 1
-  },
-  {
-   "file": "src/inventory/mod.rs",
-   "line": 39497,
-   "triggers": [
-    "run"
-   ],
-   "sentence": "the lane started over the run's cgroup scope: {start_scopes:?}",
-   "sha256": "6758a35a7949451725fe6b1b9f7196c34ce4f94053806c29fb7c3b2bf797f9c0",
-   "category": "not-advice",
-   "reason": "internal code comment, not user guidance",
-   "count": 1
-  },
-  {
-   "file": "src/inventory/mod.rs",
-   "line": 40065,
-   "triggers": [
-    "--cgroup",
-    "run"
-   ],
-   "sentence": "`--cgroup` attempts the seal like every scope now: a pending seal with peeks discloses the settle it missed, never a scope-specific \"did not run\".",
-   "sha256": "4266791da956924c5e116049c3d2000917f49ba15267faa1504c3541bf3cd100",
-   "category": "describes-a-mode",
-   "reason": "documents scope/mode/command behavior, syntax, errors, examples, or measurements",
-   "count": 1
-  },
-  {
-   "file": "src/inventory/mod.rs",
-   "line": 40903,
-   "triggers": [
-    "run"
-   ],
-   "sentence": "N4: when the stop cause is the run deadline rather than an operator signal, the skipped-retry reasons say \"run duration ended\", on every arm that names a skipped retry.",
-   "sha256": "7f69b8369ec4a52a489efc66fe452773af841629b94d5b852a7f59fd1a4ee568",
-   "category": "not-advice",
-   "reason": "internal code comment, not user guidance",
-   "count": 1
-  },
-  {
-   "file": "src/inventory/mod.rs",
-   "line": 40957,
-   "triggers": [
-    "run"
-   ],
-   "sentence": "N1 classic tail: a seated lane through the real run ends with the drains before the semantic cleanup, in that exact order.",
-   "sha256": "4d581052096c5b4026f676529020f32ba3106b90c8be4e5e9d011885bb02c5f7",
-   "category": "not-advice",
-   "reason": "internal code comment, not user guidance",
-   "count": 1
-  },
-  {
-   "file": "src/inventory/mod.rs",
-   "line": 41028,
-   "triggers": [
-    "quiet"
-   ],
-   "sentence": "D6: an error return (a mid-run commit failure, a `?`) runs the terminal drains exactly once from the guard, before the coordinator's drop: under a further signal the queued pin moves to the exit retention (still open after the drop), and a quiet drain closes it.",
-   "sha256": "36a9288feb043ea7008356e7dd6abfa6fd088612fdd88a3dbbaf2215f5863239",
-   "category": "not-advice",
-   "reason": "wording unrelated to scope/host guidance (verbosity, UI labels, measurements, code mechanics, k8s fields)",
-   "count": 1
-  },
-  {
-   "file": "src/inventory/mod.rs",
-   "line": 41476,
-   "triggers": [
-    "run"
-   ],
-   "sentence": "Proof without BPF: on every build the run gets past any journal gate and refuses later on the colliding destination pair (pre-lane), never with the build reason.",
-   "sha256": "524139a5ca76c116e5e5abb729596a24522c8a0e171586905e21b2b595bfb198",
-   "category": "not-advice",
-   "reason": "internal code comment, not user guidance",
-   "count": 1
-  },
-  {
-   "file": "src/inventory/mod.rs",
-   "line": 41476,
-   "triggers": [
-    "run"
-   ],
-   "sentence": "F-08: a missing journal build must not blank the whole inventory at the `run` gate.",
-   "sha256": "c3e59ec046f6ca3d17b578f215c05fff191037d8f4879875fb58f95068759be3",
-   "category": "describes-a-mode",
-   "reason": "documents scope/mode/command behavior, syntax, errors, examples, or measurements",
-   "count": 1
-  },
-  {
-   "file": "src/inventory/mod.rs",
-   "line": 41537,
-   "triggers": [
-    "run"
-   ],
-   "sentence": "The run refuses the flag under `--capture scan` for programmatic callers too, mirroring the parse refusal.",
-   "sha256": "7ef9497b2af26c46d21aac378a843988caff58c2b46d37d9c48b2da09ac78d97",
-   "category": "not-advice",
-   "reason": "internal code comment, not user guidance",
-   "count": 1
-  },
-  {
-   "file": "src/inventory/mod.rs",
-   "line": 41748,
-   "triggers": [
-    "run"
-   ],
-   "sentence": "both starts run over the run's scope: {starts:?}",
-   "sha256": "de127ce8ea2f3a1db23b4cd63847795ab73fd635a18843213e4321c56d002e18",
-   "category": "not-advice",
-   "reason": "internal code comment, not user guidance",
-   "count": 1
-  },
-  {
-   "file": "src/inventory/mod.rs",
-   "line": 41855,
-   "triggers": [
-    "run"
-   ],
-   "sentence": "all starts run over the run's scope: {starts:?}",
-   "sha256": "27ea993515658479eb7fef0df8d68fd275ef2f0fb1f799f816e53f10b610a5ff",
-   "category": "not-advice",
-   "reason": "internal code comment, not user guidance",
-   "count": 1
-  },
-  {
-   "file": "src/inventory/mod.rs",
-   "line": 42148,
-   "triggers": [
-    "--pid"
-   ],
-   "sentence": "The attach-after-start Firefox class at the lane decision seam (no BPF): every scope shape the owner ran (`--system`, `--pid`, each on the scan path without a manifest and on the manifest path) gets the typed instance-tracking refusal, and the recorded gap names the plain cause and the next step exactly.",
-   "sha256": "80c76e0dd336fc8d96f752f6dc8db4e25a951875d1eeeb33e03b7eca1eb09873",
-   "category": "not-advice",
-   "reason": "internal code comment, not user guidance",
-   "count": 1
-  },
-  {
-   "file": "src/inventory/mod.rs",
-   "line": 42370,
-   "triggers": [
-    "quiet"
-   ],
-   "sentence": "The per-module `C_Initialize` roll-up renders in JSON and text: exact counts with the returns-shaped last error, the honest absence wording for a sealed quiet module, `unknown` without a seal or under event loss, and a provider-naming line for observed failures.",
-   "sha256": "7924b1f941d39919028e4568203166b69730b13320ab5461d043472a829de051",
-   "category": "not-advice",
-   "reason": "wording unrelated to scope/host guidance (verbosity, UI labels, measurements, code mechanics, k8s fields)",
-   "count": 1
-  },
-  {
-   "file": "src/inventory/mod.rs",
-   "line": 42608,
-   "triggers": [
-    "quiet"
-   ],
-   "sentence": "a quiet module prints no init line (JSON keeps the record): {text}",
-   "sha256": "0c23708c99310a27f0a0a19b1c246f27824ec21b9a3a485aa243fe6aff17c006",
-   "category": "not-advice",
-   "reason": "wording unrelated to scope/host guidance (verbosity, UI labels, measurements, code mechanics, k8s fields)",
    "count": 1
   },
   {

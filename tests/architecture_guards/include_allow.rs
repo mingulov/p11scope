@@ -93,11 +93,7 @@ const SPLIT_SOURCES_ALLOW: &[(&str, usize, &str)] = &[
         1,
         "readers of will-split files; the count falls as swaps land",
     ),
-    (
-        "src/inspect.rs",
-        1,
-        "readers of will-split files; the count falls as swaps land",
-    ),
+    ("src/inspect.rs", 0, "fully swapped to the helper read"),
     (
         "src/inventory/joint_stop_races_privileged_tests.rs",
         3,

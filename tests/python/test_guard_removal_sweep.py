@@ -542,6 +542,15 @@ def stage_layout(checker_text, base):
         # baseline loudly (ModuleNotFoundError), never silently.
         shutil.copy(ROOT / "scripts" / "_canary_emit.py",
                     scripts / "_canary_emit.py")
+        # The product-schema boundary loads its engine beside itself and
+        # the committed schema above it, mirroring the tree layout; a
+        # stage missing either fails closed at the first entry.
+        shutil.copy(ROOT / "scripts" / "json_schema.py",
+                    scripts / "json_schema.py")
+        schemadir = work / "docs" / "schema"
+        schemadir.mkdir(parents=True)
+        shutil.copy(ROOT / "docs" / "schema" / "observed-profile-v3.schema.json",
+                    schemadir / "observed-profile-v3.schema.json")
         shutil.copy(FIXTURE, fixture_dir / FIXTURE.name)
     except Exception:
         # Setup happens before run_suites owns the directory: a failure

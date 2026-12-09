@@ -148,15 +148,23 @@ def discover_canary_classes(path):
 def check_inventory(discovered, listed, excluded):
     """Typed inventory records; empty means the inventory is pinned.
 
-    Fails closed in both directions: a discovered class in neither
-    list is UNLISTED (a new checker-touching class cannot land
-    silently), and an exclusion naming no discovered class is
-    STALE-NOT-CHECKER (a removed class cannot leave a stale reason).
+    Fails closed in all four directions: a discovered class in
+    neither list is UNLISTED (a new checker-touching class cannot
+    land silently); an exclusion naming no discovered class is
+    STALE-NOT-CHECKER (a removed class cannot leave a stale reason);
+    a listed class no longer discovered is STALE-CHECKER (a removed
+    class, or a listed class with no tests that the loader cannot
+    see, cannot linger in the sweep selection); and a class in both
+    lists is OVERLAP (the selection is contradictory).
     """
     records = [f"UNLISTED {name}" for name in sorted(discovered)
                if name not in listed and name not in excluded]
     records += [f"STALE-NOT-CHECKER {name}" for name in sorted(excluded)
                 if name not in discovered]
+    records += [f"STALE-CHECKER {name}" for name in sorted(listed)
+                if name not in discovered and name not in excluded]
+    records += [f"OVERLAP {name}" for name in
+                sorted(set(listed) & set(excluded))]
     return records
 
 
@@ -381,6 +389,75 @@ class CorpusVerdictTests(unittest.TestCase):
                                   excluded)
         self.assertEqual(records, ["STALE-NOT-CHECKER RemovedCanaryTests"])
 
+    def test_inventory_stale_listed_fails(self):
+        """A listed class no longer discovered fails naming STALE."""
+        discovered = (set(sweep.CANARY_TEST_CLASSES)
+                      | set(sweep.NOT_CHECKER_CLASSES))
+        records = check_inventory(discovered,
+                                  (*sweep.CANARY_TEST_CLASSES,
+                                   "RemovedCanaryTests"),
+                                  sweep.NOT_CHECKER_CLASSES)
+        self.assertEqual(records, ["STALE-CHECKER RemovedCanaryTests"])
+
+    def test_inventory_overlap_fails(self):
+        """A class in both lists fails naming OVERLAP."""
+        discovered = (set(sweep.CANARY_TEST_CLASSES)
+                      | set(sweep.NOT_CHECKER_CLASSES))
+        excluded = dict(sweep.NOT_CHECKER_CLASSES)
+        excluded[sweep.CANARY_TEST_CLASSES[0]] = "contradictory reason"
+        records = check_inventory(discovered, sweep.CANARY_TEST_CLASSES,
+                                  excluded)
+        self.assertEqual(
+            records, [f"OVERLAP {sweep.CANARY_TEST_CLASSES[0]}"])
+
+    def test_inventory_clause_mutants_lose_their_records(self):
+        """Each new clause is killed by its unit: deleting the clause
+        line (plus its continuation) from check_inventory must lose
+        exactly its record while the committed function keeps it."""
+        source = Path(__file__).read_text(encoding="utf-8")
+        node = next(
+            item for item in ast.parse(source).body
+            if isinstance(item, ast.FunctionDef)
+            and item.name == "check_inventory")
+        segment = ast.get_source_segment(source, node)
+        cases = (
+            ("STALE-CHECKER",
+             ({"A"}, {"A", "B"}, {}),
+             "STALE-CHECKER B"),
+            ("OVERLAP",
+             ({"A"}, {"A"}, {"A": "reason"}),
+             "OVERLAP A"),
+        )
+        for marker, probe, record in cases:
+            with self.subTest(clause=marker):
+                kept = []
+                matched = False
+                continuation_indent = None
+                for line in segment.splitlines(keepends=True):
+                    if continuation_indent is not None:
+                        indent = len(line) - len(line.lstrip(" "))
+                        self.assertGreater(
+                            indent, continuation_indent,
+                            f"mutant cut a non-continuation: {line!r}")
+                        continuation_indent = None
+                        continue
+                    if marker in line and "records +=" in line:
+                        stripped = line.lstrip(" ")
+                        continuation_indent = len(line) - len(stripped)
+                        matched = True
+                        continue
+                    kept.append(line)
+                self.assertTrue(matched, f"marker {marker} never matched")
+                namespace = {}
+                exec("".join(kept), namespace)  # noqa: S102
+                mutant = namespace["check_inventory"]
+                self.assertNotIn(
+                    record, mutant(*probe),
+                    f"mutant still records {marker}")
+                self.assertIn(
+                    record, check_inventory(*probe),
+                    f"committed lost {marker}")
+
     def test_appended_class_end_to_end(self):
         """A class appended to a canary-file copy is discovered, then red."""
         with tempfile.TemporaryDirectory(prefix="inventory-e2e-") as directory:
@@ -409,6 +486,66 @@ class CorpusVerdictTests(unittest.TestCase):
             discovered, (*sweep.CANARY_TEST_CLASSES, "FutureCanaryTests"),
             sweep.NOT_CHECKER_CLASSES)
         self.assertEqual(listed, [])
+
+    def test_removed_class_end_to_end(self):
+        """A listed class deleted from a canary-file copy is STALE."""
+        victim = sweep.CANARY_TEST_CLASSES[0]
+        with tempfile.TemporaryDirectory(prefix="inventory-e2e-") as directory:
+            sibdir = Path(directory) / "wt" / "tests" / "python"
+            sibdir.mkdir(parents=True)
+            (Path(directory) / "wt" / "scripts").symlink_to(
+                ROOT / "scripts", target_is_directory=True)
+            (sibdir / "json_signal_lifetime_probe.py").symlink_to(
+                ROOT / "tests" / "python" / "json_signal_lifetime_probe.py")
+            tree = ast.parse(
+                sweep.TESTFILE.read_text(encoding="utf-8"))
+            pruned = [item for item in tree.body
+                      if not (isinstance(item, ast.ClassDef)
+                              and item.name == victim)]
+            self.assertLess(len(pruned), len(tree.body),
+                            f"victim class missing: {victim}")
+            tree.body = pruned
+            copy = sibdir / "test_canary_evidence.py"
+            copy.write_text(ast.unparse(tree), encoding="utf-8")
+            discovered = discover_canary_classes(copy)
+        self.assertNotIn(victim, discovered)
+        records = check_inventory(discovered, sweep.CANARY_TEST_CLASSES,
+                                  sweep.NOT_CHECKER_CLASSES)
+        self.assertEqual(records, [f"STALE-CHECKER {victim}"])
+
+    def test_no_test_class_is_stale_end_to_end(self):
+        """A listed class with no tests is undiscoverable, hence STALE,
+        and breaks its leg loudly (the no-test FutureCanaryTests
+        scenario: the loader only sees classes through their tests)."""
+        with tempfile.TemporaryDirectory(prefix="inventory-e2e-") as directory:
+            sibdir = Path(directory) / "wt" / "tests" / "python"
+            sibdir.mkdir(parents=True)
+            (Path(directory) / "wt" / "scripts").symlink_to(
+                ROOT / "scripts", target_is_directory=True)
+            (sibdir / "json_signal_lifetime_probe.py").symlink_to(
+                ROOT / "tests" / "python" / "json_signal_lifetime_probe.py")
+            copy = sibdir / "test_canary_evidence.py"
+            copy.write_text(
+                sweep.TESTFILE.read_text(encoding="utf-8")
+                + "\n\nclass FutureCanaryTests(unittest.TestCase):\n"
+                "    pass\n",
+                encoding="utf-8",
+            )
+            discovered = discover_canary_classes(copy)
+        self.assertNotIn("FutureCanaryTests", discovered)
+        records = check_inventory(
+            discovered, (*sweep.CANARY_TEST_CLASSES, "FutureCanaryTests"),
+            sweep.NOT_CHECKER_CLASSES)
+        self.assertEqual(records, ["STALE-CHECKER FutureCanaryTests"])
+        stale_leg = subprocess.run(
+            [sys.executable, "-I", str(sweep.TESTFILE),
+             "--target-bits", "64", "FutureCanaryTests"],
+            cwd=str(ROOT), stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT, timeout=120)
+        self.assertNotEqual(
+            stale_leg.returncode, 0,
+            "a stale-listed class name must break its leg loudly, "
+            "never pass vacuously")
 
     def test_measure_cleanup_on_setup_error(self):
         """measure_in removes its scratch dir when measure raises."""

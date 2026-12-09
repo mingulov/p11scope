@@ -508,17 +508,18 @@ class WrapperTests(unittest.TestCase):
     def test_wrapper_hides_crashing_checker_output(self):
         # The unguarded mutant traceback carries the plant; the boundary
         # keeps it in the private log and publishes only the constant.
-        # The plant rides a top-level extra key (fix4): the typed
-        # boundary names it in the refusal, so the pin still reaches
-        # the private log exactly as before.
+        # The plant rides an evidence extra key (the top level is open
+        # per the product schema, but evidence is closed): the boundary
+        # names it in the refusal, so the pin still reaches the private
+        # log exactly as before.
         pin = canary_checker.fixture_sentinels()["PIN"]
         with tempfile.TemporaryDirectory() as directory:
             directory = Path(directory)
             output = directory / "evil.output"
             output.write_text(json.dumps(
                 {"schema": "x", "lane": "x", "capture": {"modules": []},
-                 "evidence": {}, "functions": [],
-                 "WRONG-" + pin.decode("ascii"): 0}))
+                 "evidence": {"WRONG-" + pin.decode("ascii"): 0},
+                 "functions": []}))
             code, _, _ = privacy.run_mutant_cli(
                 "scripts/check-capture-evidence.py",
                 ["canary", "default-safe-profile", str(output), "64"],

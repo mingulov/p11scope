@@ -4261,7 +4261,10 @@ class OwnedMetricsOracleTests(unittest.TestCase):
                 capture, document = owned_metrics_document(bits)
                 bad = copy.deepcopy(document)
                 bad["schema"] = "profile"
-                with self.assertRaisesRegex(AssertionError, "^profile$"):
+                # Dies at the boundary: the product schema enums the tag.
+                with self.assertRaisesRegex(
+                        AssertionError,
+                        r"evidence-boundary: \$\.schema: value 'profile'"):
                     capture.validate_canary("owned-default-metrics", bad, bits)
 
     def test_owned_metrics_require_exact_30_and_closed_run_evidence(self):

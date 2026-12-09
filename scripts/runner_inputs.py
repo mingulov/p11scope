@@ -41,6 +41,7 @@ _LEDGER = ("scripts/check-known-failing.py", "scripts/ci/privileged-lib-results.
            "scripts/check-ignored-tests.py")
 _LIB = _CI + _COUNTER + _WRAP + _LEDGER + ("scripts/privileged_verdict.py",)
 _PUBLIC = ("scripts/public-cli-oracle.py", "scripts/check-capture-evidence.py", "scripts/_canary_emit.py",
+           "scripts/json_schema.py",
            # Import closure of the staged check-capture-evidence.py (top-level `import splitsources`).
            "scripts/lib/splitsources.py",
            "scripts/system-scope-measure.py",
@@ -67,7 +68,10 @@ _MATRIX_STAGE = tuple(dict.fromkeys(_MATRIX_RUNNERS + _PUBLIC + _NATIVE + _LIB))
 # --object-input (sources, runtime sources, producer sources).
 CANARY_SOURCE_FILES = ("scripts/verify-canaries.sh", "scripts/product-build.sh", "scripts/lib.sh",
     "scripts/lane-lib-oracle-1.py", "scripts/cleanup-traps.sh", "scripts/_loader.py",
-    "scripts/_canary_emit.py",
+    "scripts/_canary_emit.py", "scripts/json_schema.py",
+    # The staged checker enforces the product schema above its own
+    # directory; the object cells run it from the stage.
+    "docs/schema/observed-profile-v3.schema.json",
     "scripts/capture-stopped-canary.py", "scripts/canary_process_custody.py",
     "scripts/check-canary-evidence.py", "scripts/check-capture-evidence.py", "scripts/check-bpf-map-defs.py",
     # Import closure of the staged check-capture-evidence.py (top-level `import splitsources`).

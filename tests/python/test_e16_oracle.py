@@ -31,6 +31,7 @@ sys.path.insert(0, str(ROOT / "scripts"))
 import _loader  # noqa: E402
 
 E16 = _loader.load_path(ROOT / "scripts" / "qualify-e16-surfaces.py", "qualify_e16_surfaces")
+CHECKER = _loader.load_path(ROOT / "scripts" / "check-capture-evidence.py", "check_capture_evidence")
 HELPER = E16.helpers()
 Unknown = E16.Unknown
 OWNED = {"dev": [0, 35], "ino": 4242, "sha256": "a" * 64}
@@ -50,15 +51,25 @@ FAKE_BPF = b"\x7fELF-fake-bpf-object-" + bytes(range(256)) * 4
 
 
 def capture(rows, *, completeness="PARTIAL", skipped=(), modules=None):
+    # Full v3 documents (fix5 ruling: reduced fixtures are completed
+    # against the product schema, never relaxed at the boundary). The
+    # judge/observe paths read only rows, capture modules, skipped and
+    # completeness, so the completed envelope changes no verdict.
     if modules is None:
         modules = []
         for row in rows:
             if row["module"] is not None and row["module"] not in modules:
                 modules.append(row["module"])
-    return {"schema": E16.PROFILE_SCHEMA, "functions": rows,
-            "capture": {"modules": [dict(module, path="/x", build_id=None) for module in modules]},
-            "evidence": {"completeness": completeness, "skipped": list(skipped),
-                         "kernel_control": dict(KERNEL_CONTROL)}}
+    document = CHECKER.document_fixture(
+        CHECKER.evidence_fixture({}), schema=CHECKER.PROFILE_SCHEMA,
+        mode="profile", privacy="allowlisted")
+    document["functions"] = rows
+    document["capture"]["modules"] = [
+        dict(module, path="/x", build_id=None) for module in modules]
+    document["evidence"]["completeness"] = completeness
+    document["evidence"]["skipped"] = list(skipped)
+    document["evidence"]["kernel_control"] = dict(KERNEL_CONTROL)
+    return document
 
 
 def row(identity, offset, calls, *, in_flight=0, ordinal=0, module="same", names=("unknown",)):
@@ -68,7 +79,9 @@ def row(identity, offset, calls, *, in_flight=0, ordinal=0, module="same", names
             "in_flight": in_flight, "target": {"object": identity, "file_offset": offset},
             "ordinals": [] if ordinal is None else [{"table_file_offset": 0, "ordinal": ordinal}],
             "module": owner, "module_ambiguous": ambiguous,
-            "module_unresolved": owner is None and not ambiguous}
+            "module_unresolved": owner is None and not ambiguous,
+            "forwarding_layer": False, "errors": 0, "pending_returns": 0,
+            "latency_ns": None, "rv_counts": {}, "rv_names": {}}
 
 
 def judge(document, *, expect="supported", name="control", refusal=None, calls=4,
@@ -643,8 +656,9 @@ class H8PrivateEvidenceRoot(unittest.TestCase):
 
 FAKE_OBSERVER = r'''
 import hashlib, json, os, signal, sys, time
-mode, capture, spec_path, duration = sys.argv[1:5]
+mode, capture, spec_path, template_path, duration = sys.argv[1:6]
 spec = json.load(open(spec_path))
+template = json.load(open(template_path))
 err = sys.stderr
 err.write("p11scope: discovery: 1 module(s), 2 attach slot(s), scan 1ms, conflicts 0, uncorroborated 0\n")
 if mode == "silent":
@@ -684,19 +698,21 @@ for member in spec:
         rows.append({"names": ["unknown"], "aliased": False, "calls": calls, "in_flight": 0,
                      "target": {"object": identity, "file_offset": offset},
                      "ordinals": [{"table_file_offset": 0, "ordinal": 0}], "module": identity,
-                     "module_ambiguous": False, "module_unresolved": False})
+                     "module_ambiguous": False, "module_unresolved": False,
+                     "forwarding_layer": False, "errors": 0, "pending_returns": 0,
+                     "latency_ns": None, "rv_counts": {}, "rv_names": {}})
         modules.append(dict(identity, path=member["hint"], build_id=None))
     elif member["expect"] == "explicit-unsupported" and member["hinted"]:
         skipped.append({"name": "discovery subject",
                         "reason": "function table unavailable in file-backed data"})
-document = {"schema": "p11scope/observed-profile/v3", "functions": rows,
-            "capture": {"modules": modules},
-            "evidence": {"completeness": "PARTIAL", "skipped": skipped,
-                         "kernel_control": {"capture_halted": False, "owner_poison": [],
-                                            "owner_admission_failures": 0,
-                                            "identity_unavailable": 0,
-                                            "identity_budget_exhausted": False,
-                                            "root_affiliation_failures": []}}}
+# Full v3 documents (fix5 ruling): the harness hands a product-schema
+# template; the fake fills only what it measures (rows, modules,
+# skips), exactly like the real observer fills its envelope.
+document = template
+document["functions"] = rows
+document["capture"]["modules"] = modules
+document["evidence"]["skipped"] = skipped
+document["evidence"]["completeness"] = "PARTIAL"
 with open(capture + ".tmp", "w") as stream:
     json.dump(document, stream)
 os.rename(capture + ".tmp", capture)
@@ -748,8 +764,12 @@ class LifecycleBase(unittest.TestCase):
                     for p in participants]
             spec_path = capture.with_name("fake-spec.json")
             spec_path.write_text(json.dumps(spec))
+            template_path = capture.with_name("fake-template.json")
+            template_path.write_text(json.dumps(CHECKER.document_fixture(
+                CHECKER.evidence_fixture({}), schema=CHECKER.PROFILE_SCHEMA,
+                mode="profile", privacy="allowlisted")))
             return [sys.executable, "-I", str(self.fake), mode, str(capture), str(spec_path),
-                    str(duration)]
+                    str(template_path), str(duration)]
         return build
 
     def campaign(self, campaign="hinted", mode="exact", *, duration=0.3, grace=20.0,

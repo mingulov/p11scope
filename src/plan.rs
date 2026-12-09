@@ -228,8 +228,6 @@ pub struct AttachPlan {
     token: PlanToken,
 }
 
-impl AttachPlan {}
-
 pub fn ensure_capacity(plan: &AttachPlan) -> Result<(), String> {
     let required = plan.slots.len();
     plan.admission_policy
@@ -323,22 +321,6 @@ fn build(m: &Manifest) -> AttachPlan {
     plan.skipped.extend(orphaned);
     plan
 }
-
-// consumed by T4: constructed only by graph callers and cursor tests.
-
-// consumed by T4: driven only by graph callers and cursor tests.
-#[allow(dead_code)]
-impl ConservativePlanCursor {}
-
-// consumed by T4: polled only by graph callers and cursor tests.
-#[allow(dead_code)]
-impl AttachPlan {}
-
-// consumed by T4: stepped only inside the cursor derivation.
-#[allow(dead_code)]
-impl ConservativePlanCursor {}
-
-impl ConservativePlanCursor {}
 
 /// Upper-bound label bytes for one manifest surface summary, read from the
 /// source records without allocating.

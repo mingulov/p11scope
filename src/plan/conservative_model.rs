@@ -4,6 +4,7 @@
 
 use super::*;
 
+// consumed by T4: constructed only by graph callers and cursor tests.
 #[allow(dead_code)]
 pub(crate) struct ConservativePlanSources<'a> {
     pub(super) modules: &'a [ReconciledModule],

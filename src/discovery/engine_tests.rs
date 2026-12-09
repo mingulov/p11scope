@@ -32461,7 +32461,8 @@ fn typed_per_process_boundary_is_mechanical() {
             "no fatal unwrap in batch/per-process code: {name}"
         );
         assert!(
-            !crate::test_support::split_sources::read("src/discovery/loader_outcome.rs").contains(name),
+            !crate::test_support::split_sources::read("src/discovery/loader_outcome.rs")
+                .contains(name),
             "no fatal unwrap in the classifier: {name}"
         );
     }
@@ -118065,7 +118066,10 @@ fn teardown_budget_writes_stay_with_the_single_owner() {
         "the constructor init stays: {inits:?}"
     );
     for (name, source) in [
-        ("inventory.rs", crate::test_support::split_sources::read("src/discovery/inventory.rs")),
+        (
+            "inventory.rs",
+            crate::test_support::split_sources::read("src/discovery/inventory.rs"),
+        ),
         (
             "inventory_coordinator.rs",
             crate::test_support::split_sources::read("src/discovery/inventory_coordinator.rs"),

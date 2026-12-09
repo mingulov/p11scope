@@ -245,7 +245,7 @@ code in nine serving shapes only, each pinned by a differential test:
 | `src/uretprobe_hazard.rs:133` `src/uretprobe_hazard.rs:142` `AssessmentContext::current` | thread-self status + ns-link composition | STAYS (rekey context policy; CapEff parse via procfs at switch-over) |
 | `src/run.rs:1876` `src/run.rs:1881` `src/run.rs:1882` `src/run.rs:1920` `src/run.rs:1924` `src/run.rs:1929` `src/run.rs:1933` `src/run.rs:1934` `src/run.rs:1945` `src/run.rs:1966` `harden_owned_child` | signal-safe child: no-new-privs, id drop, capset-zero, capget/getresuid verify | STAYS (verified child zeroing is not the keep-set shed; errno returns, no allocation) |
 | `src/run.rs:1557` `src/run.rs:1564` `CapHeader`, `CapData` | second copy of the v3 layout | STAYS (acknowledged: FFI layout local to the signal-safe child path; unifying it buys no logic dedup) |
-| `src/attach.rs:12914` `src/uretprobe_hazard.rs:2515` `src/uretprobe_hazard.rs:2537` `src/uretprobe_hazard.rs:2598` `src/uretprobe_hazard.rs:2623` `src/caps.rs:1110` `src/caps.rs:1116` `src/caps.rs:1180` `src/caps.rs:1187` `src/caps.rs:1196` `src/caps.rs:1206` `src/caps.rs:1326` `src/inventory/mod.rs:14712` `src/inventory/mod.rs:14713` | shed/rekey tests + the source-text guard pinning `drop_to_keep` | TEST (stays; the guard must learn the crate path at switch-over) |
+| `src/attach/post_setup_shed_tests.rs:20` `src/uretprobe_hazard.rs:2515` `src/uretprobe_hazard.rs:2537` `src/uretprobe_hazard.rs:2598` `src/uretprobe_hazard.rs:2623` `src/caps.rs:1110` `src/caps.rs:1116` `src/caps.rs:1180` `src/caps.rs:1187` `src/caps.rs:1196` `src/caps.rs:1206` `src/caps.rs:1326` `src/inventory/mod.rs:14708` `src/inventory/mod.rs:14709` | shed/rekey tests + the source-text guard pinning `drop_to_keep` | TEST (stays; the guard must learn the crate path at switch-over) |
 
 ## 6. Capability profiles and refusal text (all stay)
 
@@ -392,3 +392,5 @@ by area; each bare path is a TEST blanket row for the checker's layer 5.
 | `crates/discover/tests/cli.rs` `crates/ebpf-common/src/inventory_callers/entry/tests.rs` `crates/ebpf-common/src/object_capture/tests.rs` `crates/ebpf-common/src/object_wire/tests.rs` `crates/manifest/tests/elf.rs` | helper-crate test cells touching fd/cap vocabulary | TEST (blanket) |
 | `crates/devtools/regroup/tests/common/mod.rs` `crates/devtools/regroup/tests/roundtrip.rs` | fixture-dir `read_dir` walks (generic directory verb, no fd semantics) | TEST (blanket) |
 | `src/attach/identity_iter/tests.rs` | M1.1b tests-out child: probe-fd fixtures | TEST (blanket) |
+| `src/attach/tests.rs` | M1.5 tests-out child: attach session tests | TEST (blanket) |
+| `src/attach/post_setup_shed_tests.rs` | M1.5 tests-out child: post-setup shed tests | TEST (blanket) |

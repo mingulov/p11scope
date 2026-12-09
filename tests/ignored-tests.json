@@ -11,50 +11,50 @@
   },
   "sites": [
     {
-      "file": "src/attach.rs",
+      "file": "src/attach/tests.rs",
       "path": "attach::tests::collected_partial_group_real_session_guards_refuse_until_terminal_lp64",
       "reason": "R1 lane; privileged: real Detailed Session native retirement (partial-group deferral guards)",
       "cell": "privileged"
     },
     {
-      "file": "src/attach.rs",
+      "file": "src/attach/tests.rs",
       "path": "attach::tests::collected_retirement_singles_session_defers_close_to_terminal_detach_lp64",
       "reason": "R1 lane; privileged: real Detailed Session native retirement (Singles defers close to terminal detach)",
       "cell": "privileged"
     },
     {
-      "file": "src/attach.rs",
+      "file": "src/attach/tests.rs",
       "path": "attach::tests::collected_retirement_stopped_session_q_closes_original_lp64",
       "reason": "R1 lane; privileged: real Detailed Session native retirement (Multi close at Q, then mint)",
       "cell": "privileged"
     },
     {
-      "file": "src/attach.rs",
+      "file": "src/attach/tests.rs",
       "path": "attach::tests::full_root_load_refusal_is_classified",
       "reason": "root-owned BPF lane; FULL root load refusal is classified",
       "cell": "privileged"
     },
     {
-      "file": "src/attach.rs",
+      "file": "src/attach/tests.rs",
       "path": "attach::tests::stubbed_roots_load",
       "reason": "root-owned BPF lane; stubbed p11_entry/p11_return load on 1M kernels",
       "cell": "privileged"
     },
     {
-      "file": "src/attach.rs",
+      "file": "src/attach/tests.rs",
       "path": "attach::tests::bpf_loop_probe_reports_helper_presence_on_live_kernel",
       "reason": "live-kernel BPF lane; reports bpf_loop helper presence without asserting it; re-deferred to 0.8.0: old-kernel live lanes in CI",
       "cell": "privileged",
       "until": "0.8.0"
     },
     {
-      "file": "src/attach.rs",
+      "file": "src/attach/tests.rs",
       "path": "attach::tests::sealed_session_drain_linkage_is_behavioral",
       "reason": "privileged: real Session seal-to-drain linkage (installed linked control); standalone hand-run cell, fail-loud-unprivileged by design",
       "cell": "privileged"
     },
     {
-      "file": "src/attach.rs",
+      "file": "src/attach/tests.rs",
       "path": "attach::tests::gate_session_binds_live_gate_and_bank_cells",
       "reason": "loader-gate activation; privileged: live self-preflight session binds the gate and bank cells",
       "cell": "privileged"
@@ -2431,55 +2431,55 @@
       "cell": "live-kernel"
     },
     {
-      "file": "src/attach.rs",
+      "file": "src/attach/tests.rs",
       "path": "attach::tests::revival_probe_clears_a_live_detached_slot_lp64",
       "reason": "privileged: real Detailed Session revival probe",
       "cell": "privileged"
     },
     {
-      "file": "src/attach.rs",
+      "file": "src/attach/tests.rs",
       "path": "attach::tests::revival_probe_never_clears_a_singles_slot_lp64",
       "reason": "privileged: real Detailed Session revival probe",
       "cell": "privileged"
     },
     {
-      "file": "src/attach.rs",
+      "file": "src/attach/tests.rs",
       "path": "attach::tests::revival_probe_skips_a_quarantined_slot_after_a_failed_detach_lp64",
       "reason": "privileged: real Detailed Session revival probe",
       "cell": "privileged"
     },
     {
-      "file": "src/attach.rs",
+      "file": "src/attach/tests.rs",
       "path": "attach::tests::downgrade_in_place_tight_loop_keeps_exact_counts_lp64",
       "reason": "privileged: in-place count-only downgrade tight loop",
       "cell": "privileged"
     },
     {
-      "file": "src/attach.rs",
+      "file": "src/attach/tests.rs",
       "path": "attach::tests::attach_over_a_set_switch_refuses_semantic_admits_count_only_lp64",
       "reason": "privileged: attach over a set switch refuses semantic, admits count-only",
       "cell": "privileged"
     },
     {
-      "file": "src/attach.rs",
+      "file": "src/attach/tests.rs",
       "path": "attach::tests::refused_downgrade_commit_disputes_identical_slot_revalidation_lp64",
       "reason": "privileged: refused downgrade commit disputes identical-slot revalidation",
       "cell": "privileged"
     },
     {
-      "file": "src/attach.rs",
+      "file": "src/attach/tests.rs",
       "path": "attach::tests::downgrade_detach_replace_to_semantic_captures_arguments_lp64",
       "reason": "privileged: detach+replace over a set switch recovers semantic capture",
       "cell": "privileged"
     },
     {
-      "file": "src/attach.rs",
+      "file": "src/attach/tests.rs",
       "path": "attach::tests::unarmed_session_refuses_in_place_downgrade_lp64",
       "reason": "privileged: unarmed sessions refuse in-place downgrade",
       "cell": "privileged"
     },
     {
-      "file": "src/attach.rs",
+      "file": "src/attach/tests.rs",
       "path": "attach::tests::rebuild_refuses_semantic_survivor_over_a_set_switch_lp64",
       "reason": "privileged: rebuild refuses a semantic survivor over a set switch",
       "cell": "privileged"

@@ -50,7 +50,11 @@ max_lines = 2232
 
 [[file]]
 path = "src/attach.rs"
-max_lines = 28634
+max_lines = 13140
+
+[[file]]
+path = "src/attach/capture_policy.rs"
+max_lines = 151
 
 [[file]]
 path = "src/attach/cleanup_worker.rs"
@@ -157,6 +161,14 @@ path = "src/attach/pid_continuity.rs"
 max_lines = 3074
 
 [[file]]
+path = "src/attach/policy_output.rs"
+max_lines = 36
+
+[[file]]
+path = "src/attach/post_setup_shed_tests.rs"
+max_lines = 81
+
+[[file]]
 path = "src/attach/prearm_witness.rs"
 max_lines = 4285
 
@@ -171,6 +183,10 @@ max_lines = 1061
 [[file]]
 path = "src/attach/selected_detailed.rs"
 max_lines = 1231
+
+[[file]]
+path = "src/attach/tests.rs"
+max_lines = 15174
 
 [[file]]
 path = "src/caller_metadata.rs"

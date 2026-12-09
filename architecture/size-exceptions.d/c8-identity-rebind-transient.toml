@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+# Transitional row for one commit only (lane v080-m1-8 fix round 1):
+# the whole inline scanned_rebind extraction, subdivided in the very
+# next commit. Enforced by size_ratchet_holds.
+schema = "p11scope-size-exception/2"
+path = "src/discovery/identity/conservative_copy/scanned_rebind.rs"
+max_lines = 2109
+reason = "Whole inline extraction of scanned_rebind (fix commit B); dissolving it further here would rename scanned_rebind:: paths, so it lands whole and is subdivided in fix commit C."
+planned_fix = "Lane v080-m1-8 fix commit C splits this file into scanned_rebind/ topic children and deletes this row."
+single_item = "NOT a single item: transitional whole-module extraction; subdivided by lane v080-m1-8 before v0.8.0"

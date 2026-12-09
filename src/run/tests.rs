@@ -73,9 +73,9 @@ fn installer_callers_hold_the_guard() {
     // calling test's hold covers them. Helpers run only under
     // holding callers. Every entry must be hit below (no rot).
     let production: &[(&str, &str)] = &[
-        ("src/run.rs", "run_owned"),
-        ("src/run.rs", "capture_with_host"),
-        ("src/run.rs", "capture"),
+        ("src/run/launch_run.rs", "run_owned"),
+        ("src/run/launch_run.rs", "capture_with_host"),
+        ("src/run/launch_run.rs", "capture"),
         ("src/main.rs", "run"),
     ];
     let helpers: &[(&str, &str)] = &[
@@ -122,7 +122,8 @@ fn installer_callers_hold_the_guard() {
     let mut seen: std::collections::BTreeSet<(usize, String)> = std::collections::BTreeSet::new();
     let mut seed_names: Vec<String> = Vec::new();
     for (file, (_, _, code_lines)) in sources.iter().enumerate() {
-        let bare_capture = sources[file].0 == "src/run.rs";
+        let bare_capture =
+            sources[file].0 == "src/run.rs" || sources[file].0 == "src/run/launch_run.rs";
         for (number, code) in code_lines.iter().enumerate() {
             if is_fn_def(code) {
                 continue;
@@ -4455,17 +4456,11 @@ fn duration_expiry_settlement_returns_the_duration_handoff_note() {
 fn both_terminal_seals_reap_an_exited_handoff_before_evidence() {
     let production = crate::test_support::split_sources::production("src/run.rs");
     let hook = "reap_exited_staged_handoff_before_seal(";
-    for (mode, start, end) in [
-        ("profile", "    fn run_terminal(", "fn write_json_report("),
-        ("trace", "fn capture_trace(", "\n/// Prints (and, if given,"),
+    for (mode, item) in [
+        ("profile", "fn capture_profile"),
+        ("trace", "fn capture_trace"),
     ] {
-        let body = production
-            .split_once(start)
-            .unwrap_or_else(|| panic!("{mode} terminal moved"))
-            .1
-            .split_once(end)
-            .unwrap_or_else(|| panic!("{mode} terminal end moved"))
-            .0;
+        let body = crate::test_support::split_sources::item_body("src/run.rs", item);
         let at = body
             .find(hook)
             .unwrap_or_else(|| panic!("{mode} terminal lost the pre-seal reap"));
@@ -6686,15 +6681,8 @@ fn owned_handoff_trace_seal_drains_the_original_root_tail() {
 /// reason in it, fails here.
 #[test]
 fn owned_handoff_seals_file_the_tail_deadline_in_its_own_arm() {
-    let production = crate::test_support::split_sources::production("src/run.rs");
-    let window = |start: &str, end: &str| -> &'static str {
-        production
-            .split_once(start)
-            .unwrap_or_else(|| panic!("missing {start}"))
-            .1
-            .split_once(end)
-            .unwrap_or_else(|| panic!("missing end {end}"))
-            .0
+    let window = |item: &str| -> &'static str {
+        crate::test_support::split_sources::item_body("src/run.rs", item)
     };
     let arm = |seal: &'static str, variant: &str| -> &'static str {
         let head = format!("Ok(OriginalRootDrain::{variant} {{");
@@ -6709,17 +6697,8 @@ fn owned_handoff_seals_file_the_tail_deadline_in_its_own_arm() {
         &rest[..next]
     };
     for (mode, seal) in [
-        (
-            "profile",
-            window(
-                "fn seal_owned_handoff_profile(",
-                "\nfn seal_owned_handoff_trace(",
-            ),
-        ),
-        (
-            "trace",
-            window("fn seal_owned_handoff_trace(", "fn finish_capture_loop("),
-        ),
+        ("profile", window("fn seal_owned_handoff_profile")),
+        ("trace", window("fn seal_owned_handoff_trace")),
     ] {
         assert_eq!(
             seal.matches("OriginalRootDrain::DeadlineAbandoned").count(),
@@ -8962,14 +8941,7 @@ fn member_stop_start_refusal_files_the_named_gap_without_counts() {
 /// `run_loop` needs a live session, so the order is pinned statically.
 #[test]
 fn run_loop_reports_discovery_noise_before_returning_a_capture_error() {
-    let source = crate::test_support::split_sources::read("src/run.rs");
-    let body = source
-        .split_once("\nfn run_loop(")
-        .unwrap()
-        .1
-        .split_once("\n}\n")
-        .unwrap()
-        .0;
+    let body = crate::test_support::split_sources::item_body("src/run.rs", "fn run_loop");
     let flush = body
         .find("engine.report_discovery_noise();")
         .expect("run_loop flushes the discovery noise");
@@ -11277,13 +11249,7 @@ fn run_loop_forwards_endpoint_selection_to_capture_profile() {
         !call.contains("None"),
         "no None literal in the forwarded positions"
     );
-    let profile = source
-        .split_once("fn capture_profile(")
-        .expect("profile loop")
-        .1
-        .split_once("fn write_json_report")
-        .expect("report site")
-        .0;
+    let profile = crate::test_support::split_sources::item_body("src/run.rs", "fn capture_profile");
     assert!(
         profile.contains("run_metrics_selection_stage("),
         "capture_profile must resolve the selection before the loop"
@@ -13043,21 +13009,8 @@ fn a_pending_pause_stop_is_due_on_the_next_tick_at_any_drain_interval() {
 /// `terminal_capture_modes_wire_shared_finish_and_drain_helpers`.
 #[test]
 fn capture_loops_idle_on_readiness() {
-    let source = crate::test_support::split_sources::read("src/run.rs");
-    let profile = source
-        .split_once("fn capture_profile(")
-        .unwrap()
-        .1
-        .split_once("fn write_json_report")
-        .unwrap()
-        .0;
-    let trace = source
-        .split_once("fn capture_trace(")
-        .unwrap()
-        .1
-        .split_once("fn terminal_trace_count_line")
-        .unwrap()
-        .0;
+    let profile = crate::test_support::split_sources::item_body("src/run.rs", "fn capture_profile");
+    let trace = crate::test_support::split_sources::item_body("src/run.rs", "fn capture_trace");
     for (function, body) in [("capture_profile", profile), ("capture_trace", trace)] {
         assert_eq!(
             body.matches("wait_until_ready(").count(),
@@ -13869,14 +13822,7 @@ fn trace_pending_stop_passes_shift_neither_the_clock_nor_the_cadence() {
 /// `capture_loops_idle_on_readiness`.
 #[test]
 fn the_profile_loop_decides_each_frame_from_one_clock_read() {
-    let source = crate::test_support::split_sources::read("src/run.rs");
-    let profile = source
-        .split_once("fn capture_profile(")
-        .unwrap()
-        .1
-        .split_once("fn write_json_report")
-        .unwrap()
-        .0;
+    let profile = crate::test_support::split_sources::item_body("src/run.rs", "fn capture_profile");
     for (marker, decision) in [
         (
             "let tick_frame = profile_frame_decisions(|| last_frame.elapsed(), drain);",
@@ -13905,13 +13851,8 @@ fn the_profile_loop_decides_each_frame_from_one_clock_read() {
             "capture_profile: {decision}"
         );
     }
-    let snapshot_step = source
-        .split_once("fn profile_tick_snapshot")
-        .unwrap()
-        .1
-        .split_once("\n}\n")
-        .unwrap()
-        .0;
+    let snapshot_step =
+        crate::test_support::split_sources::item_body("src/run.rs", "fn profile_tick_snapshot");
     assert_eq!(
         snapshot_step
             .matches("if !tick_frame.fresh_snapshot {")
@@ -15055,14 +14996,8 @@ fn sealed_size_is_assigned_before_publication_errors() {
 /// flushing wording.
 #[test]
 fn seal_writer_names_the_inner_flush_as_a_write() {
-    let production = crate::test_support::split_sources::production("src/run.rs");
-    let writer = production
-        .split_once("fn write_json_report(")
-        .expect("seal writer")
-        .1
-        .split_once("\nfn ")
-        .expect("seal writer end")
-        .0;
+    let writer =
+        crate::test_support::split_sources::item_body("src/run.rs", "fn write_json_report");
     assert!(
         writer.contains("writer.flush().context(\"writing profile output\")"),
         "the inner flush must report as a write"
@@ -15078,21 +15013,8 @@ fn seal_writer_names_the_inner_flush_as_a_write() {
 /// the order is pinned statically.
 #[test]
 fn both_capture_loops_emit_readiness_after_the_ready_line() {
-    let production = crate::test_support::split_sources::production("src/run.rs");
-    let profile = production
-        .split_once("fn capture_profile(")
-        .expect("profile loop")
-        .1
-        .split_once("fn capture_trace(")
-        .expect("trace loop bounds the profile loop")
-        .0;
-    let trace = production
-        .split_once("fn capture_trace(")
-        .expect("trace loop")
-        .1
-        .split_once("fn terminal_trace_count_line(")
-        .expect("terminal line bounds the trace loop")
-        .0;
+    let profile = crate::test_support::split_sources::item_body("src/run.rs", "fn capture_profile");
+    let trace = crate::test_support::split_sources::item_body("src/run.rs", "fn capture_trace");
     for (name, body) in [("profile", profile), ("trace", trace)] {
         let mut pos = 0;
         for marker in [
@@ -15131,20 +15053,8 @@ fn capture_loops_arm_before_ready_for_pid_and_owned_run_and_after_for_wide_scope
         2,
         "the profile and trace loops each complete once"
     );
-    let profile = production
-        .split_once("fn capture_profile(")
-        .expect("profile loop")
-        .1
-        .split_once("fn capture_trace(")
-        .expect("trace loop bounds the profile loop")
-        .0;
-    let trace = production
-        .split_once("fn capture_trace(")
-        .expect("trace loop")
-        .1
-        .split_once("fn terminal_trace_count_line(")
-        .expect("terminal line bounds the trace loop")
-        .0;
+    let profile = crate::test_support::split_sources::item_body("src/run.rs", "fn capture_profile");
+    let trace = crate::test_support::split_sources::item_body("src/run.rs", "fn capture_trace");
     // Each chain ends at the hook recount: the only other syncs
     // sit in the terminal paths past it, so a missing re-sync fails
     // the chain instead of matching a later one.
@@ -16413,21 +16323,8 @@ fn every_events_poll_takes_its_bound_from_the_session() {
 /// like the shared finish helpers below.
 #[test]
 fn both_capture_loops_sync_identity_health_from_the_control_read() {
-    let source = crate::test_support::split_sources::read("src/run.rs");
-    let profile = source
-        .split_once("fn capture_profile(")
-        .unwrap()
-        .1
-        .split_once("fn write_json_report")
-        .unwrap()
-        .0;
-    let trace = source
-        .split_once("fn capture_trace(")
-        .unwrap()
-        .1
-        .split_once("fn terminal_trace_count_line")
-        .unwrap()
-        .0;
+    let profile = crate::test_support::split_sources::item_body("src/run.rs", "fn capture_profile");
+    let trace = crate::test_support::split_sources::item_body("src/run.rs", "fn capture_trace");
     for (function, body) in [("capture_profile", profile), ("capture_trace", trace)] {
         assert_eq!(
             body.matches("metrics::kernel_control(session)").count(),
@@ -16489,21 +16386,8 @@ fn both_capture_loops_keep_a_last_good_identity_sample_per_tick() {
 
 #[test]
 fn terminal_capture_modes_wire_shared_finish_and_drain_helpers() {
-    let source = crate::test_support::split_sources::read("src/run.rs");
-    let profile = source
-        .split_once("fn capture_profile(")
-        .unwrap()
-        .1
-        .split_once("fn capture_trace(")
-        .unwrap()
-        .0;
-    let trace = source
-        .split_once("fn capture_trace(")
-        .unwrap()
-        .1
-        .split_once("fn terminal_trace_count_line")
-        .unwrap()
-        .0;
+    let profile = crate::test_support::split_sources::item_body("src/run.rs", "fn capture_profile");
+    let trace = crate::test_support::split_sources::item_body("src/run.rs", "fn capture_trace");
     for (function, body, consumer_mode) in [
         ("capture_profile", profile, "tracer: None,"),
         ("capture_trace", trace, "tracer: Some(&mut tracer),"),
@@ -16955,55 +16839,20 @@ fn capture_diagnostics_never_use_blocking_stderr_writes() {
         !production.contains("eprintln!"),
         "production run.rs still has blocking stderr writes"
     );
-    for (region, start, end) in [
-        (
-            "capture",
-            "pub fn capture(a: &CaptureArgs)",
-            "\nfn no_duration_notice",
-        ),
-        (
-            "run_owned_inner",
-            "fn run_owned_inner(",
-            "fn preflight_uretprobe_hazard(",
-        ),
+    for (region, item) in [
+        ("capture", "fn capture_with_host"),
+        ("run_owned_inner", "fn run_tree_scope_or_exact"),
         (
             "preflight_uretprobe_hazard",
-            "fn preflight_uretprobe_hazard(",
-            "fn pid_namespace_preflight(",
+            "fn preflight_uretprobe_hazard",
         ),
-        (
-            "report_attach_failures",
-            "fn report_attach_failures(",
-            "fn format_attach_failure(",
-        ),
-        (
-            "warn_unsafe_policy",
-            "fn warn_unsafe_policy(",
-            "fn identify_tracked(",
-        ),
-        (
-            "retire_pause_policy",
-            "fn retire_pause_policy(",
-            "fn capture_end(",
-        ),
-        (
-            "capture_profile",
-            "fn capture_profile(",
-            "fn write_json_report",
-        ),
-        (
-            "capture_trace",
-            "fn capture_trace(",
-            "fn terminal_trace_count_line",
-        ),
+        ("report_attach_failures", "fn report_attach_failures"),
+        ("warn_unsafe_policy", "fn warn_unsafe_policy"),
+        ("retire_pause_policy", "fn retire_pause_policy"),
+        ("capture_profile", "fn capture_profile"),
+        ("capture_trace", "fn capture_trace"),
     ] {
-        let body = production
-            .split_once(start)
-            .unwrap_or_else(|| panic!("{region} moved"))
-            .1
-            .split_once(end)
-            .unwrap_or_else(|| panic!("{region} end moved"))
-            .0;
+        let body = crate::test_support::split_sources::item_body("src/run.rs", item);
         assert!(
             body.contains("emit_capture_diagnostic("),
             "{region} lost its bounded diagnostic emission"
@@ -17090,14 +16939,7 @@ fn interruption_at_any_startup_stage_is_the_named_exit_1() {
 /// one arrives).
 #[test]
 fn capture_owns_stop_signals_before_output_and_discovery() {
-    let source = crate::test_support::split_sources::read("src/run.rs");
-    let body = source
-        .split_once("pub fn capture(a: &CaptureArgs)")
-        .unwrap()
-        .1
-        .split_once("\nfn no_duration_notice")
-        .unwrap()
-        .0;
+    let body = crate::test_support::split_sources::item_body("src/run.rs", "fn capture_with_host");
     let at = |needle: &str| {
         assert_eq!(body.matches(needle).count(), 1, "{needle}");
         body.find(needle).unwrap()
@@ -17247,13 +17089,11 @@ fn startup_stop_in_host_window_refuses_and_leaves_no_temp() {
 #[test]
 fn run_owns_stop_signals_before_fork() {
     let production = crate::test_support::split_sources::production("src/run.rs");
-    let body = production
+    let item = crate::test_support::split_sources::item_body("src/run.rs", "fn run_owned");
+    let body = item
         .split_once("pub fn run_owned(args: &RunArgs) -> Result<OwnedRunOutcome> {")
         .unwrap()
-        .1
-        .split_once("\nfn always_wrap(")
-        .unwrap()
-        .0;
+        .1;
     let first = body
         .lines()
         .map(str::trim)
@@ -17279,14 +17119,7 @@ fn run_owns_stop_signals_before_fork() {
 /// with the named error, never the default disposition.
 #[test]
 fn capture_checks_each_startup_stage_before_attach() {
-    let source = crate::test_support::split_sources::read("src/run.rs");
-    let body = source
-        .split_once("pub fn capture(a: &CaptureArgs)")
-        .unwrap()
-        .1
-        .split_once("\nfn no_duration_notice")
-        .unwrap()
-        .0;
+    let body = crate::test_support::split_sources::item_body("src/run.rs", "fn capture_with_host");
     let at = |needle: &str| {
         assert_eq!(body.matches(needle).count(), 1, "{needle}");
         body.find(needle).unwrap()
@@ -17544,14 +17377,7 @@ fn capture_stdout_construction_stays_watched_and_counted() {
 /// Wiring moved after the dispatch fails here (moved-late mutant).
 #[test]
 fn engine_takes_the_stop_flag_before_the_capture_dispatch() {
-    let source = crate::test_support::split_sources::read("src/run.rs");
-    let body = source
-        .split_once("fn run_loop(")
-        .unwrap()
-        .1
-        .split_once("\nfn pause_failure(")
-        .unwrap()
-        .0;
+    let body = crate::test_support::split_sources::item_body("src/run.rs", "fn run_loop");
     let wire = body
         .find("engine.set_cancel_flag(interrupted.stop_token());")
         .expect("engine wiring exists");
@@ -18895,7 +18721,7 @@ fn capture_profile_discloses_the_loader_ring_resolver() {
         "no disclosure through the per-call default"
     );
     let start = source
-        .find(concat!("\nfn capture_", "profile("))
+        .find(concat!("fn capture_", "profile("))
         .expect("capture_profile");
     let end = start + 1 + source[start + 1..].find("\nfn ").expect("next item");
     let at = source.find(disclosure).unwrap();
@@ -21581,21 +21407,8 @@ fn discovery_backlog_service_keeps_frame_cadence() {
     // quantum, schedule a zero sleep only on progressed remainder, hand
     // the dispatch flag to the existing resync branch, and touch no
     // maps, snapshot, render or frame count.
-    let source = crate::test_support::split_sources::read("src/run.rs");
-    let profile = source
-        .split_once("fn capture_profile(")
-        .unwrap()
-        .1
-        .split_once("fn write_json_report")
-        .unwrap()
-        .0;
-    let trace = source
-        .split_once("fn capture_trace(")
-        .unwrap()
-        .1
-        .split_once("fn terminal_trace_count_line")
-        .unwrap()
-        .0;
+    let profile = crate::test_support::split_sources::item_body("src/run.rs", "fn capture_profile");
+    let trace = crate::test_support::split_sources::item_body("src/run.rs", "fn capture_trace");
     for (function, tick) in [("capture_profile", profile), ("capture_trace", trace)] {
         let arm = tick
             .split_once("DiscoveryPass::Backlog =>")
@@ -21861,21 +21674,8 @@ fn quiescence_discovery_storage_is_bounded_in_both_modes() {
     // Both modes stage through the shared helper: exactly one call per
     // loop, the per-poll overflow guard plus the report guard, exactly
     // one failure report, and the shared-allowance cap computation.
-    let source = crate::test_support::split_sources::read("src/run.rs");
-    let profile = source
-        .split_once("fn capture_profile(")
-        .unwrap()
-        .1
-        .split_once("fn write_json_report")
-        .unwrap()
-        .0;
-    let trace = source
-        .split_once("fn capture_trace(")
-        .unwrap()
-        .1
-        .split_once("fn terminal_trace_count_line")
-        .unwrap()
-        .0;
+    let profile = crate::test_support::split_sources::item_body("src/run.rs", "fn capture_profile");
+    let trace = crate::test_support::split_sources::item_body("src/run.rs", "fn capture_trace");
     for (function, tick) in [("capture_profile", profile), ("capture_trace", trace)] {
         assert_eq!(
             tick.matches("stage_quiesced_discovery_items(").count(),

@@ -3586,14 +3586,8 @@ fn terminal_snapshot_failure_without_last_good_returns_the_error() {
 /// commit. Deleting the union member or the return must fail this test.
 #[test]
 fn degraded_terminal_publishes_before_failing_with_terminal_error() {
-    let production = crate::test_support::split_sources::production("src/run.rs");
-    let terminal = production
-        .split_once("fn run_terminal(")
-        .unwrap()
-        .1
-        .split_once("\nfn write_json_report")
-        .unwrap()
-        .0;
+    let terminal =
+        crate::test_support::split_sources::item_body("src/run.rs", "fn capture_profile");
     assert_eq!(
         terminal
             .matches("terminal_seal_errors(snapshot_error, &snapshot, pinned_error)")
@@ -3618,13 +3612,8 @@ fn degraded_terminal_publishes_before_failing_with_terminal_error() {
         union < commit && commit < failure,
         "the union is stored before publication and fails the run after the commit"
     );
-    let helper = production
-        .split_once("fn terminal_seal_errors(")
-        .expect("the seal-union helper exists")
-        .1
-        .split_once("\n}\n")
-        .unwrap()
-        .0;
+    let helper =
+        crate::test_support::split_sources::item_body("src/run.rs", "fn terminal_seal_errors");
     assert!(
         helper.contains("snapshot\n        .terminal_error()")
             && helper.contains(
@@ -3640,14 +3629,8 @@ fn degraded_terminal_publishes_before_failing_with_terminal_error() {
 /// resort), so neither site can drift to a bare commit.
 #[test]
 fn both_streamed_sinks_commit_through_the_recovery_aware_helper() {
-    let production = crate::test_support::split_sources::production("src/run.rs");
-    let terminal = production
-        .split_once("fn run_terminal(")
-        .unwrap()
-        .1
-        .split_once("\nfn write_json_report")
-        .unwrap()
-        .0;
+    let terminal =
+        crate::test_support::split_sources::item_body("src/run.rs", "fn capture_profile");
     assert_eq!(
         terminal.matches("commit_streamed_report(out_file)").count(),
         2,
@@ -4151,21 +4134,8 @@ fn terminal_drain_and_stdout_degradations_are_wired_at_both_capture_paths() {
 /// bracketing the trace map read — degrades through the shared helper.
 #[test]
 fn terminal_identity_degradation_is_wired_at_every_revalidation_site() {
-    let source = crate::test_support::split_sources::read("src/run.rs");
-    let profile = source
-        .split_once("fn capture_profile(")
-        .unwrap()
-        .1
-        .split_once("fn capture_trace(")
-        .unwrap()
-        .0;
-    let trace = source
-        .split_once("fn capture_trace(")
-        .unwrap()
-        .1
-        .split_once("fn terminal_trace_count_line")
-        .unwrap()
-        .0;
+    let profile = crate::test_support::split_sources::item_body("src/run.rs", "fn capture_profile");
+    let trace = crate::test_support::split_sources::item_body("src/run.rs", "fn capture_trace");
     assert_eq!(
         profile.matches("terminal_identity_or_gap(").count(),
         1,
@@ -4183,14 +4153,7 @@ fn terminal_identity_degradation_is_wired_at_every_revalidation_site() {
 /// early return that discards the sealed report (data-always).
 #[test]
 fn terminal_pinned_check_degrades_to_a_gap_in_profile() {
-    let source = crate::test_support::split_sources::read("src/run.rs");
-    let profile = source
-        .split_once("fn capture_profile(")
-        .unwrap()
-        .1
-        .split_once("fn write_json_report")
-        .unwrap()
-        .0;
+    let profile = crate::test_support::split_sources::item_body("src/run.rs", "fn capture_profile");
     let terminal = profile.split_once("fn run_terminal(").unwrap().1;
     assert_eq!(
         terminal.matches("terminal_identity_or_gap(").count(),
@@ -4214,14 +4177,7 @@ fn terminal_pinned_check_degrades_to_a_gap_in_profile() {
 /// pin sweep, which fails the tick (sealed with a loop gap), not the seal.
 #[test]
 fn terminal_pinned_and_prearm_checks_degrade_to_gaps_in_trace() {
-    let source = crate::test_support::split_sources::read("src/run.rs");
-    let trace = source
-        .split_once("fn capture_trace(")
-        .unwrap()
-        .1
-        .split_once("fn terminal_trace_count_line")
-        .unwrap()
-        .0;
+    let trace = crate::test_support::split_sources::item_body("src/run.rs", "fn capture_trace");
     let terminal = trace.split_once("drain_capture_terminal_with(").unwrap().1;
     assert_eq!(
         terminal.matches("terminal_identity_or_gap(").count(),
@@ -4474,14 +4430,7 @@ fn terminal_errors_combine_keeping_every_layer() {
 /// ever acquired, never return early without a report (data-always).
 #[test]
 fn terminal_without_last_good_seals_events_only_in_profile() {
-    let source = crate::test_support::split_sources::read("src/run.rs");
-    let profile = source
-        .split_once("fn capture_profile(")
-        .unwrap()
-        .1
-        .split_once("fn write_json_report")
-        .unwrap()
-        .0;
+    let profile = crate::test_support::split_sources::item_body("src/run.rs", "fn capture_profile");
     let terminal = profile.split_once("fn run_terminal(").unwrap().1;
     assert!(
         terminal.contains("seal_terminal_snapshot(last_good, acquired)"),

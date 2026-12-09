@@ -1,0 +1,28 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+# M1.8 recipe: extract the inline `mod conservative_copy` whole out of
+# src/discovery/identity.rs into its own file (same module name, so every
+# `conservative_copy::` path still resolves).
+# Schema p11scope-cut-items/1 (scripts/dev/cut-items.py cut). Applies to
+# 0913e866e (post-production-split tree). Moves: lines 912-4994 (the
+# module body); the `mod conservative_copy {` line becomes the `mod`
+# declaration via `unwrap`.
+# Replay: cut, delete the orphaned closing brace the unwrapped module
+# leaves in the root (the line `}` right after `mod conservative_copy;`),
+# strip one indent level from the cut child (every line starting with
+# four spaces loses those four; the module body was nested one level),
+# then rustfmt --edition 2024 both outputs. The dedent must precede
+# rustfmt: rustfmt preserves relative indentation inside one `matches!`
+# macro, so formatting the nested body first leaves that line indented
+# four spaces too deep. The committed files reproduce byte-for-byte
+# (lane report, recipes).
+schema = "p11scope-cut-items/1"
+root = "src/discovery/identity.rs"
+[decl]
+form = "plain"
+[[child]]
+name = "conservative_copy"
+spans = [[912, 4994]]
+no_facade = true
+unwrap = "mod conservative_copy {"
+use_super = false

@@ -8,8 +8,11 @@
 # scanned_bind_modules. Root keeps: the inline test suite, test hooks,
 # mod conservative_copy, and the module facade.
 # Replay: cut, delete the 6 unused impl-piece facade lines from the root
-# (R6; rustc rejects the globs), then rustfmt --edition 2024 every output;
-# the committed siblings reproduce byte-for-byte (lane report, recipes).
+# (R6; rustc rejects the globs), add one blank line after the facade block
+# (between the last `use self::...;` line and the following `use crate::...`
+# line; rustfmt keeps it but never inserts it), then rustfmt --edition 2024
+# every output; the committed siblings reproduce byte-for-byte (lane report,
+# recipes).
 schema = "p11scope-cut-items/1"
 root = "src/discovery/identity.rs"
 [decl]

@@ -1,0 +1,87 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+# M1.11 recipe: cut the JournalAdapter method runs of
+# src/semantics_objects/journal.rs into staging files (second of two
+# production passes; one cut run cannot mix bare spans with wrapped
+# method spans in one output file). Schema p11scope-cut-items/1
+# (scripts/dev/cut-items.py cut). Applies to the uncommitted tree
+# after replaying journal.toml (method spans address the post-free-cut
+# root). Replay: cut, strip the seven staging decls from the root,
+# assemble the staging bodies into the topic files, delete staging,
+# then rustfmt --edition 2024 (lane report, recipes, exact commands).
+schema = "p11scope-cut-items/1"
+root = "src/semantics_objects/journal.rs"
+
+[decl]
+form = "plain"
+after = "<EOF>"
+
+[[child]]
+name = "adapter_m"
+file = "src/semantics_objects/journal/adapter_m.rs"
+spans = [[170, 1588]]
+header = ["impl JournalAdapter {"]
+footer = ["}"]
+vis_up = true
+pub_super_to = "pub(in crate::semantics_objects)"
+no_facade = true
+
+[[child]]
+name = "audit_m"
+file = "src/semantics_objects/journal/audit_m.rs"
+spans = [[6027, 6304]]
+header = ["impl JournalAdapter {"]
+footer = ["}"]
+vis_up = true
+pub_super_to = "pub(in crate::semantics_objects)"
+no_facade = true
+
+[[child]]
+name = "births_m"
+file = "src/semantics_objects/journal/births_m.rs"
+spans = [[3396, 5159]]
+header = ["impl JournalAdapter {"]
+footer = ["}"]
+vis_up = true
+pub_super_to = "pub(in crate::semantics_objects)"
+no_facade = true
+
+[[child]]
+name = "ingest_m"
+file = "src/semantics_objects/journal/ingest_m.rs"
+spans = [[1590, 2461], [2463, 2541], [3043, 3342], [5901, 5974]]
+header = ["impl JournalAdapter {"]
+footer = ["}"]
+vis_up = true
+pub_super_to = "pub(in crate::semantics_objects)"
+no_facade = true
+
+[[child]]
+name = "seal_m"
+file = "src/semantics_objects/journal/seal_m.rs"
+spans = [[5976, 6025], [6306, 7838]]
+header = ["impl JournalAdapter {"]
+footer = ["}"]
+vis_up = true
+pub_super_to = "pub(in crate::semantics_objects)"
+no_facade = true
+
+[[child]]
+name = "settle_m"
+file = "src/semantics_objects/journal/settle_m.rs"
+spans = [[5161, 5899], [7840, 9443]]
+header = ["impl JournalAdapter {"]
+footer = ["}"]
+vis_up = true
+pub_super_to = "pub(in crate::semantics_objects)"
+no_facade = true
+
+[[child]]
+name = "taint_m"
+file = "src/semantics_objects/journal/taint_m.rs"
+spans = [[2543, 3041]]
+header = ["impl JournalAdapter {"]
+footer = ["}"]
+vis_up = true
+pub_super_to = "pub(in crate::semantics_objects)"
+no_facade = true

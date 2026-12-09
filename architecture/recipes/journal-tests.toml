@@ -1,0 +1,26 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+# M1.11 recipe: move the inline test module out of
+# src/semantics_objects/journal.rs. Schema p11scope-cut-items/1
+# (scripts/dev/cut-items.py cut). Applies to 6636e88e0 (lane base).
+# Moves the pub(crate) mod tests whole (shared with
+# key_operation_tests; path preserved). Replay: cut, then rustfmt
+# --edition 2024 the output; the committed sibling reproduces
+# byte-for-byte (lane report, recipes).
+schema = "p11scope-cut-items/1"
+root = "src/semantics_objects/journal.rs"
+
+[decl]
+form = "plain"
+after = "<EOF>"
+
+[[child]]
+name = "tests"
+file = "src/semantics_objects/journal/tests.rs"
+spans = [[14740, 40766]]
+strip_last = 1
+replace = [["#[cfg(test)]\npub(crate) mod tests {\n", ""]]
+use_super = false
+modvis = "pub(crate)"
+attrs = ["#[cfg(test)]"]
+no_facade = true

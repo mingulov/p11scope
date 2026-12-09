@@ -1,0 +1,65 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+# M1.11 recipe: move the inline test modules out of src/inventory/mod.rs.
+# Schema p11scope-cut-items/1 (scripts/dev/cut-items.py cut). Applies to
+# 6636e88e0 (lane base). Moves: tests, promotion_driver_tests,
+# seal_readiness_tests, pass_reclaim_tests, module_init_render_tests.
+# Root keeps: all production items and the three hook test modules.
+# Replay: cut, then rustfmt --edition 2024 the five outputs; the
+# committed siblings reproduce byte-for-byte (lane report, recipes).
+schema = "p11scope-cut-items/1"
+root = "src/inventory/mod.rs"
+
+[decl]
+form = "plain"
+after = "<EOF>"
+
+[[child]]
+name = "pass_reclaim_tests"
+file = "src/inventory/pass_reclaim_tests.rs"
+spans = [[1752, 2052]]
+strip_last = 1
+replace = [["#[cfg(test)]\nmod pass_reclaim_tests {\n", ""]]
+use_super = false
+attrs = ["#[cfg(test)]"]
+no_facade = true
+
+[[child]]
+name = "tests"
+file = "src/inventory/tests.rs"
+spans = [[13030, 27944]]
+strip_last = 1
+replace = [["#[cfg(test)]\nmod tests {\n", ""]]
+use_super = false
+attrs = ["#[cfg(test)]"]
+no_facade = true
+
+[[child]]
+name = "promotion_driver_tests"
+file = "src/inventory/promotion_driver_tests.rs"
+spans = [[27972, 37756]]
+strip_last = 1
+replace = [["#[cfg(test)]\nmod promotion_driver_tests {\n", ""]]
+use_super = false
+attrs = ["#[cfg(test)]"]
+no_facade = true
+
+[[child]]
+name = "seal_readiness_tests"
+file = "src/inventory/seal_readiness_tests.rs"
+spans = [[37758, 42451]]
+strip_last = 1
+replace = [["#[cfg(test)]\nmod seal_readiness_tests {\n", ""]]
+use_super = false
+attrs = ["#[cfg(test)]"]
+no_facade = true
+
+[[child]]
+name = "module_init_render_tests"
+file = "src/inventory/module_init_render_tests.rs"
+spans = [[42453, 42696]]
+strip_last = 1
+replace = [["#[cfg(test)]\nmod module_init_render_tests {\n", ""]]
+use_super = false
+attrs = ["#[cfg(test)]"]
+no_facade = true

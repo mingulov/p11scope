@@ -1,0 +1,67 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+# M1.11 recipe: split production of src/inventory/mod.rs into six topic
+# children. Schema p11scope-cut-items/1 (scripts/dev/cut-items.py cut).
+# Applies to 570a15e75 (journal tests-out; mod.rs there equals the
+# post-tests-out state). Replay after inventory-mod-tests.toml: cut,
+# then rustfmt --edition 2024 the six outputs; the committed children
+# reproduce byte-for-byte. The replay root differs from the committed
+# root by one hand-added facade line only (pub use of run for the bin
+# crate; lane report, recipes).
+schema = "p11scope-cut-items/1"
+root = "src/inventory/mod.rs"
+
+[decl]
+form = "plain"
+after = "use std::time::{Duration, Instant};"
+
+[facade]
+after = "mod terminal;"
+
+[[child]]
+name = "dashboard_run"
+file = "src/inventory/dashboard_run.rs"
+spans = [[891, 1029], [9788, 10112], [10494, 12310], [12333, 12692]]
+vis = "pub(crate)"
+vis_up = true
+pub_super_to = "pub(in crate::inventory)"
+
+[[child]]
+name = "driver"
+file = "src/inventory/driver.rs"
+spans = [[3563, 3697], [4466, 7167]]
+vis = "pub(crate)"
+vis_up = true
+pub_super_to = "pub(in crate::inventory)"
+
+[[child]]
+name = "pass"
+file = "src/inventory/pass.rs"
+spans = [[1451, 1750], [8616, 9323], [10114, 10492]]
+vis = "pub(crate)"
+vis_up = true
+pub_super_to = "pub(in crate::inventory)"
+
+[[child]]
+name = "seal"
+file = "src/inventory/seal.rs"
+spans = [[3065, 3078], [3144, 3561], [7169, 7207], [7505, 7983]]
+vis = "pub(crate)"
+vis_up = true
+pub_super_to = "pub(in crate::inventory)"
+
+[[child]]
+name = "setup"
+file = "src/inventory/setup.rs"
+spans = [[72, 86], [253, 267], [332, 889], [1249, 1432], [2809, 2963], [2965, 3036], [3046, 3063], [3080, 3142], [3938, 3946], [4226, 4464], [7209, 7503], [8265, 8284], [9464, 9494], [9534, 9786]]
+vis = "pub(crate)"
+vis_up = true
+pub_super_to = "pub(in crate::inventory)"
+
+[[child]]
+name = "terminal"
+file = "src/inventory/terminal.rs"
+spans = [[1752, 2562], [2595, 2611], [2621, 2807], [8339, 8614], [9325, 9462]]
+vis = "pub(crate)"
+vis_up = true
+pub_super_to = "pub(in crate::inventory)"

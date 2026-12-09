@@ -1,0 +1,76 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+# M1.11 recipe: split free production items of
+# src/semantics_objects/journal.rs into seven topic children (first
+# of two production passes). Schema p11scope-cut-items/1
+# (scripts/dev/cut-items.py cut). Applies to 938dfbdc9 (inventory
+# production; journal.rs there equals the post-tests-out state).
+# Replay after journal-tests.toml: cut, then cut journal-methods.toml,
+# assemble, then rustfmt --edition 2024 the seven outputs; the
+# committed children reproduce byte-for-byte (lane report, recipes).
+schema = "p11scope-cut-items/1"
+root = "src/semantics_objects/journal.rs"
+
+[decl]
+form = "plain"
+after = "mod seal_replay;"
+
+[facade]
+after = "mod taint;"
+extra = ["use super::{LostOutcome, ObjectHandle, OutputEvidence, SlotScope, credit, recovery_cursor, state};"]
+
+[[child]]
+name = "adapter"
+file = "src/semantics_objects/journal/adapter.rs"
+spans = [[366, 412], [422, 606], [2879, 3230]]
+vis = "pub(crate)"
+vis_up = true
+pub_super_to = "pub(in crate::semantics_objects::journal)"
+
+[[child]]
+name = "audit"
+file = "src/semantics_objects/journal/audit.rs"
+spans = [[7297, 7570]]
+vis = "pub(crate)"
+vis_up = true
+pub_super_to = "pub(in crate::semantics_objects::journal)"
+
+[[child]]
+name = "births"
+file = "src/semantics_objects/journal/births.rs"
+spans = [[960, 1197], [7572, 7918], [7920, 8101]]
+vis = "pub(crate)"
+vis_up = true
+pub_super_to = "pub(in crate::semantics_objects::journal)"
+
+[[child]]
+name = "ingest"
+file = "src/semantics_objects/journal/ingest.rs"
+spans = [[41, 341], [1199, 1285], [1432, 1475], [1477, 1549], [1908, 2090], [2108, 2132], [6408, 7250]]
+vis = "pub(crate)"
+vis_up = true
+pub_super_to = "pub(in crate::semantics_objects::journal)"
+
+[[child]]
+name = "seal"
+file = "src/semantics_objects/journal/seal.rs"
+spans = [[1551, 1906], [2353, 2643], [2661, 2705], [2720, 2877], [8103, 8523]]
+vis = "pub(crate)"
+vis_up = true
+pub_super_to = "pub(in crate::semantics_objects::journal)"
+
+[[child]]
+name = "settle"
+file = "src/semantics_objects/journal/settle.rs"
+spans = [[625, 958], [2134, 2259], [2261, 2351]]
+vis = "pub(crate)"
+vis_up = true
+pub_super_to = "pub(in crate::semantics_objects::journal)"
+
+[[child]]
+name = "taint"
+file = "src/semantics_objects/journal/taint.rs"
+spans = [[1287, 1430]]
+vis = "pub(crate)"
+vis_up = true
+pub_super_to = "pub(in crate::semantics_objects::journal)"

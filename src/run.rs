@@ -48,12 +48,14 @@ use cancellation::CaptureCancellation;
 mod diagnostics;
 use diagnostics::terminal_diagnostics;
 
-mod account_display;
-mod account_drain;
-mod account_metrics;
-mod account_quiesce;
-mod account_sched;
-mod account_tick;
+// Declaration order is the defined cross-file order for the
+// positional guards (declaration-order item indexes): launch and
+// capture items precede the account items, restoring the pre-split
+// flow pinned by the artifact contracts (capture_with_host before
+// capture_ready_line; capture_trace before emit_trace_terminal).
+// The account block carries #[rustfmt::skip]: rustfmt would restore
+// alphabetical order, which inverts those pins. No macro_rules!
+// lives here, so mod order is behavior-free (R11).
 mod capture_profile;
 mod capture_trace;
 mod child;
@@ -65,13 +67,19 @@ mod launch_exec;
 mod launch_run;
 mod launch_signals;
 mod seal;
+#[rustfmt::skip]
+mod account_display;
+#[rustfmt::skip]
+mod account_drain;
+#[rustfmt::skip]
+mod account_metrics;
+#[rustfmt::skip]
+mod account_quiesce;
+#[rustfmt::skip]
+mod account_sched;
+#[rustfmt::skip]
+mod account_tick;
 
-pub(crate) use self::account_display::*;
-use self::account_drain::*;
-pub(crate) use self::account_metrics::*;
-pub(crate) use self::account_quiesce::*;
-pub(crate) use self::account_sched::*;
-pub(crate) use self::account_tick::*;
 use self::capture_profile::*;
 use self::capture_trace::*;
 pub(crate) use self::child::*;
@@ -83,6 +91,18 @@ pub(crate) use self::launch_exec::*;
 pub use self::launch_run::*;
 pub use self::launch_signals::*;
 pub(crate) use self::seal::*;
+#[rustfmt::skip]
+pub(crate) use self::account_display::*;
+#[rustfmt::skip]
+use self::account_drain::*;
+#[rustfmt::skip]
+pub(crate) use self::account_metrics::*;
+#[rustfmt::skip]
+pub(crate) use self::account_quiesce::*;
+#[rustfmt::skip]
+pub(crate) use self::account_sched::*;
+#[rustfmt::skip]
+pub(crate) use self::account_tick::*;
 
 #[cfg(test)]
 mod root_fence_runtime;

@@ -90,7 +90,7 @@ code in nine serving shapes only, each pinned by a differential test:
 | `src/metrics/counter_reader.rs:3308` `ensure_fd_budget_with` | test-cell injected raise-if-short | TEST (stays) |
 | `src/test_support/isolation.rs` `src/test_support/isolation.rs:137` `FdLimitGuard` | test-only guarded limit changes | TEST (stays; raw syscalls are fine in test support) |
 | `src/attach/inventory/activation/privileged_tests.rs:1920` `src/attach/inventory/activation/privileged_tests.rs:6065` | privileged cells read limits directly | TEST (stays) |
-| `src/attach/counter_banks.rs:9451` `src/attach/counter_banks.rs:11692` | tests read limits directly | TEST (stays) |
+| `src/attach/counter_banks/tests.rs:4187` `src/attach/counter_banks/tests.rs:6416` | tests read limits directly | TEST (stays) |
 | `src/process.rs:3554` test `soft_limit()` | test-local getrlimit | TEST (stays) |
 | `src/fanotify.rs:9114` test floor read | test-local getrlimit | TEST (stays) |
 
@@ -376,7 +376,7 @@ by area; each bare path is a TEST blanket row for the checker's layer 5.
 |------|--------------|-------------|
 | `src/fd_budget.rs` `src/caps.rs` `src/userns.rs` `src/process_access.rs` `src/allocator.rs` | inline unit tests incl. raise/count/tick/predicate twins and 512/512 children | TEST (inline spans; the 512/512 children need app `HandleTable` + fixtures and stay in-tree) |
 | `src/process.rs:3554` `src/fanotify.rs:9114` | test-local getrlimit reads | TEST (inline spans) |
-| `src/attach/counter_banks.rs:9451` `src/attach/counter_banks.rs:11692` | tests read limits directly | TEST (inline spans) |
+| `src/attach/counter_banks/tests.rs` | M1.10 tests-out child: limit reads | TEST (blanket) |
 | `src/metrics/counter_reader.rs:3301` `src/metrics/counter_reader.rs:3308` | test-cell floor + injected raise-if-short | TEST (inline spans) |
 | `src/test_support/isolation.rs` | `FdLimitGuard` + isolation runner | TEST (whole file is `#[cfg(test)]`) |
 | `src/attach/inventory/activation/privileged_tests.rs` | privileged cells read limits directly | TEST (blanket) |

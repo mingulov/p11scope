@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+# One size-exception row (plan r1 section 3.2): the file is not
+# split to 1,000 lines in v0.7.3 for the reason below. Enforced by
+# size_ratchet_holds in tests/workspace_contracts.rs: the file must
+# exist, stay over 1,000 lines and at or under max_lines, or the
+# row is stale/over-cap and fails. Files over 2,000 lines also
+# name their single item unless legacy-not-split.
+schema = "p11scope-size-exception/2"
+path = "src/inventory/present/rows.rs"
+max_lines = 1868
+reason = "M1.12 split child of present.rs (row labels, exe rows, snapshot assembly); under the 2,000 hard cap at its planned size."
+planned_fix = "None scheduled: the M1.12 split is the planned size; lower the row if the file shrinks."

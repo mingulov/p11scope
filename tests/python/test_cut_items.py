@@ -1068,5 +1068,257 @@ class EofDeclTest(unittest.TestCase):
             self.assertEqual(child.read_text(), EXPECTED_EOF_CHILD)
 
 
+APPEND_ROOT = """\
+//! SPDX-License-Identifier: GPL-3.0-or-later
+//! SPDX-FileCopyrightText: 2026 Test <t@t.t>
+
+mod part;
+
+use self::part::*;
+
+fn stays() {}
+
+fn moves_out() {}
+
+struct MovesToo;
+"""
+
+APPEND_CHILD = """\
+//! SPDX-License-Identifier: GPL-3.0-or-later
+//! SPDX-FileCopyrightText: 2026 Test <t@t.t>
+//! split-from: src/approot.rs
+
+use super::*;
+
+fn already_there() {}
+"""
+
+APPEND_RECIPE = """\
+schema = "p11scope-cut-items/1"
+root = "src/approot.rs"
+
+[facade]
+after = "use self::part::*;"
+
+[[child]]
+name = "part"
+append = true
+no_decl = true
+no_facade = true
+vis_up = true
+spans = [[10, 10], [12, 12]]
+"""
+
+EXPECTED_APPEND_CHILD = """\
+//! SPDX-License-Identifier: GPL-3.0-or-later
+//! SPDX-FileCopyrightText: 2026 Test <t@t.t>
+//! split-from: src/approot.rs
+
+use super::*;
+
+fn already_there() {}
+
+
+pub(super) fn moves_out() {}
+
+
+pub(super) struct MovesToo;
+"""
+
+EXPECTED_APPEND_ROOT = """\
+//! SPDX-License-Identifier: GPL-3.0-or-later
+//! SPDX-FileCopyrightText: 2026 Test <t@t.t>
+
+mod part;
+
+use self::part::*;
+
+fn stays() {}
+
+
+"""
+
+SPLIT_PARENT = """\
+//! SPDX-License-Identifier: GPL-3.0-or-later
+//! SPDX-FileCopyrightText: 2026 Test <t@t.t>
+
+mod mid;
+
+use self::mid::*;
+"""
+
+SPLIT_MID = """\
+//! SPDX-License-Identifier: GPL-3.0-or-later
+//! SPDX-FileCopyrightText: 2026 Test <t@t.t>
+//! split-from: src/parent.rs
+
+use super::*;
+
+impl Engine {
+    fn stays(&self) {}
+
+    fn moves(&self) {}
+}
+"""
+
+SPLIT_RECIPE = """\
+schema = "p11scope-cut-items/1"
+root = "src/mid.rs"
+facade_root = "src/parent.rs"
+
+[decl]
+form = "plain"
+after = "mod mid;"
+
+[facade]
+after = "use self::mid::*;"
+
+[[child]]
+name = "leaf"
+file = "src/leaf.rs"
+header = ["impl Engine {"]
+footer = ["}"]
+vis_up = true
+spans = [[10, 10]]
+"""
+
+EXPECTED_SPLIT_PARENT = """\
+//! SPDX-License-Identifier: GPL-3.0-or-later
+//! SPDX-FileCopyrightText: 2026 Test <t@t.t>
+
+mod mid;
+
+mod leaf;
+
+use self::mid::*;
+
+use self::leaf::*;
+"""
+
+EXPECTED_SPLIT_MID = """\
+//! SPDX-License-Identifier: GPL-3.0-or-later
+//! SPDX-FileCopyrightText: 2026 Test <t@t.t>
+//! split-from: src/parent.rs
+
+use super::*;
+
+impl Engine {
+    fn stays(&self) {}
+
+}
+"""
+
+EXPECTED_SPLIT_LEAF = """\
+//! SPDX-License-Identifier: GPL-3.0-or-later
+//! SPDX-FileCopyrightText: 2026 Test <t@t.t>
+//! split-from: src/mid.rs
+
+use super::*;
+
+impl Engine {
+
+    pub(super) fn moves(&self) {}
+
+}
+"""
+
+
+class AppendTest(unittest.TestCase):
+    def test_append_adds_spans_without_header_or_decl(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tree = Path(tmp)
+            (tree / "src").mkdir()
+            (tree / "src" / "approot.rs").write_text(APPEND_ROOT)
+            (tree / "src" / "approot").mkdir()
+            (tree / "src" / "approot" / "part.rs").write_text(APPEND_CHILD)
+            (tree / "recipe.toml").write_text(APPEND_RECIPE)
+            done = run_cut("cut", "recipe.toml", cwd=tree)
+            self.assertEqual(done.returncode, 0, done.stderr)
+            child = tree / "src" / "approot" / "part.rs"
+            self.assertEqual(child.read_text(), EXPECTED_APPEND_CHILD)
+            root = tree / "src" / "approot.rs"
+            self.assertEqual(root.read_text(), EXPECTED_APPEND_ROOT)
+
+    def test_append_to_missing_file_refused(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tree = Path(tmp)
+            (tree / "src").mkdir()
+            (tree / "src" / "approot.rs").write_text(APPEND_ROOT)
+            (tree / "recipe.toml").write_text(APPEND_RECIPE)
+            done = run_cut("cut", "recipe.toml", cwd=tree)
+            self.assertNotEqual(done.returncode, 0)
+            self.assertIn("append to missing", done.stderr)
+
+    def test_same_run_create_then_append_chains(self):
+        recipe = """\
+schema = "p11scope-cut-items/1"
+root = "src/approot.rs"
+
+[decl]
+form = "plain"
+after = "mod part;"
+
+[facade]
+after = "use self::part::*;"
+
+[[child]]
+name = "fresh"
+vis_up = true
+spans = [[10, 10]]
+
+[[child]]
+name = "fresh_more"
+file = "src/approot/fresh.rs"
+append = true
+no_decl = true
+no_facade = true
+vis_up = true
+spans = [[12, 12]]
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            tree = Path(tmp)
+            (tree / "src").mkdir()
+            (tree / "src" / "approot.rs").write_text(APPEND_ROOT)
+            (tree / "recipe.toml").write_text(recipe)
+            done = run_cut("cut", "recipe.toml", cwd=tree)
+            self.assertEqual(done.returncode, 0, done.stderr)
+            child = tree / "src" / "approot" / "fresh.rs"
+            text = child.read_text()
+            self.assertIn("pub(super) fn moves_out() {}", text)
+            self.assertIn("pub(super) struct MovesToo;", text)
+            self.assertLess(
+                text.index("moves_out"), text.index("MovesToo"))
+
+    def test_no_decl_without_append_refused(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tree = Path(tmp)
+            (tree / "src").mkdir()
+            (tree / "src" / "approot.rs").write_text(APPEND_ROOT)
+            recipe = APPEND_RECIPE.replace("append = true\n", "")
+            (tree / "recipe.toml").write_text(recipe)
+            done = run_cut("cut", "recipe.toml", cwd=tree)
+            self.assertNotEqual(done.returncode, 0)
+            self.assertIn("no_decl without append", done.stderr)
+
+
+class FacadeRootTest(unittest.TestCase):
+    def test_split_decl_and_facade_land_in_parent(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tree = Path(tmp)
+            (tree / "src").mkdir()
+            (tree / "src" / "parent.rs").write_text(SPLIT_PARENT)
+            (tree / "src" / "mid.rs").write_text(SPLIT_MID)
+            (tree / "recipe.toml").write_text(SPLIT_RECIPE)
+            done = run_cut("cut", "recipe.toml", cwd=tree)
+            self.assertEqual(done.returncode, 0, done.stderr)
+            parent = tree / "src" / "parent.rs"
+            self.assertEqual(parent.read_text(), EXPECTED_SPLIT_PARENT)
+            mid = tree / "src" / "mid.rs"
+            self.assertEqual(mid.read_text(), EXPECTED_SPLIT_MID)
+            leaf = tree / "src" / "leaf.rs"
+            self.assertTrue(leaf.exists())
+            self.assertEqual(leaf.read_text(), EXPECTED_SPLIT_LEAF)
+
+
 if __name__ == "__main__":
     unittest.main()

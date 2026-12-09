@@ -47,6 +47,17 @@ Recipe (TOML, schema "p11scope-cut-items/1"):
   pub_super_to = "pub(in crate::discovery::caller_registry)"
   use_super = false           # skip the auto `use super::*;` (C1: moved)
   no_facade = true            # skip the root re-export (test modules)
+  no_decl = true              # skip the `mod` line (child already declared)
+  append = true               # dest must exist (or be created by an
+                              # earlier piece of the same recipe);
+                              # spans are appended to it (no
+                              # SPDX/split-from/use-super header is
+                              # added; header/footer/replace/vis_up still
+                              # apply to the appended body)
+  facade_root = "src/discovery/engine.rs"  # optional: decl and facade
+                              # lines go into this file instead of root
+                              # (anchors resolve there); the cut still
+                              # reads spans and SPDX from root
   modvis = "pub(crate)"       # visibility of the `mod` line itself
   attrs = ["#[cfg(test)]"]    # attributes above the `mod` line
   unwrap = "mod tests {"      # replace this kept line by the mod line
@@ -380,14 +391,20 @@ def cmd_cut(recipe_path, dry_run):
         raise SystemExit(f"decl.form is {form!r}, want plain|path")
     stem = Path(root).stem
     planned = []
+    built = {}  # dest -> planned text (same-run create/append chaining)
     for child in recipe["child"]:
         name = child["name"]
         if not re.fullmatch(r"[a-z][a-z0-9_]*", name):
             raise SystemExit(f"bad child name {name!r}")
         rel = child.get("file") or default_child_path(root, name)
         dest = Path(rel) if Path(rel).is_absolute() else base / rel
-        if dest.exists():
+        appending = bool(child.get("append"))
+        if appending and not dest.exists() and dest not in built:
+            raise SystemExit(f"append to missing {dest}")
+        if dest.exists() and not appending:
             raise SystemExit(f"refusing to overwrite existing {dest}")
+        if not appending and dest in built:
+            raise SystemExit(f"duplicate create of {dest}")
         spans = [(start, end) for start, end in child.get("spans", [])]
         if child.get("vis_up"):
             widen_child_lines(
@@ -419,7 +436,15 @@ def cmd_cut(recipe_path, dry_run):
                     f"{body.count(old)} times, want exactly once"
                 )
             body = body.replace(old, new, 1)
-        if child.get("use_super", True):
+        if appending:
+            if dest in built:
+                prior = lines_of(built[dest])
+            else:
+                prior = lines_of(dest.read_text())
+            while prior and prior[-1].strip() == "":
+                prior.pop()
+            text = "\n".join(prior) + "\n\n\n" + body + "\n"
+        elif child.get("use_super", True):
             text = (
                 "\n".join(spdx)
                 + "\n"
@@ -432,6 +457,7 @@ def cmd_cut(recipe_path, dry_run):
         else:
             text = "\n".join(spdx) + "\n" + SPLIT_ATTR + root + "\n\n" + body + "\n"
         planned.append((name, dest, text, child))
+        built[dest] = text
 
     def decl_lines(child):
         attrs = child.get("attrs", [])
@@ -465,8 +491,14 @@ def cmd_cut(recipe_path, dry_run):
             )
     mod_lines = []
     for child in recipe["child"]:
-        if not child.get("unwrap"):
-            mod_lines.extend(decl_lines(child))
+        if child.get("unwrap") or child.get("no_decl"):
+            if child.get("no_decl") and not child.get("append"):
+                raise SystemExit(
+                    f"{root}: {child['name']}: no_decl without append "
+                    "would leave the new file undeclared"
+                )
+            continue
+        mod_lines.extend(decl_lines(child))
     facade_lines = []
     for child in recipe["child"]:
         if child.get("no_facade"):
@@ -475,34 +507,57 @@ def cmd_cut(recipe_path, dry_run):
         prefix = f"{vis} " if vis else ""
         facade_lines.append(f"{prefix}use self::{child['name']}::*;")
     facade_lines.extend(recipe.get("facade", {}).get("extra", []))
+    facade_target = recipe.get("facade_root") or root
+    facade_path = (
+        Path(facade_target) if Path(facade_target).is_absolute()
+        else base / facade_target
+    )
+    if facade_target == root:
+        anchor_lines = kept
+    else:
+        anchor_lines = lines_of(facade_path.read_text())
     if mod_lines and decl.get("after"):
         if decl["after"] == "<EOF>":
-            if kept and kept[-1].strip() != "":
-                kept.append("")
-            kept.extend(mod_lines)
+            if anchor_lines and anchor_lines[-1].strip() != "":
+                anchor_lines.append("")
+            anchor_lines.extend(mod_lines)
         else:
-            kept = insert_after(kept, decl["after"], mod_lines, root, "decl.after")
+            anchor_lines = insert_after(
+                anchor_lines, decl["after"], mod_lines,
+                facade_target, "decl.after",
+            )
     elif mod_lines:
-        raise SystemExit(f"{root}: children without unwrap need decl.after")
+        raise SystemExit(f"{facade_target}: children without unwrap need decl.after")
     if facade_lines:
         if not recipe.get("facade", {}).get("after"):
-            raise SystemExit(f"{root}: facade lines need facade.after")
-        kept = insert_after(
-            kept, recipe["facade"]["after"], facade_lines, root, "facade.after"
+            raise SystemExit(f"{facade_target}: facade lines need facade.after")
+        anchor_lines = insert_after(
+            anchor_lines, recipe["facade"]["after"], facade_lines,
+            facade_target, "facade.after",
         )
     root_text = "\n".join(kept) + "\n"
+    if facade_target == root:
+        root_text = "\n".join(anchor_lines) + "\n"
+        facade_text = None
+    else:
+        facade_text = "\n".join(anchor_lines) + "\n"
     if dry_run:
         print(
             f"# dry run: {len(planned)} children, "
             f"{len(lines) - len(kept)} root lines moved"
         )
-        for name, dest, text, _ in planned:
-            print(f"# {dest}: {len(text.splitlines())} lines <- {name}")
+        for name, dest, text, child in planned:
+            mode = "append" if child.get("append") else "create"
+            print(f"# {dest}: {len(text.splitlines())} lines <- {name} ({mode})")
+        if facade_text is not None:
+            print(f"# facade lines target {facade_target}")
         return
     for _, dest, text, _ in planned:
         dest.parent.mkdir(parents=True, exist_ok=True)
         dest.write_text(text)
     root_path.write_text(root_text)
+    if facade_text is not None and facade_path.read_text() != facade_text:
+        facade_path.write_text(facade_text)
     print(f"cut {root}: {len(planned)} children, {len(lines) - len(kept)} lines moved")
     for name, dest, text, _ in planned:
         print(f"  {dest}: {len(text.splitlines())} lines")

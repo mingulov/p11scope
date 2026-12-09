@@ -79,6 +79,7 @@ class WorkflowTests(unittest.TestCase):
             tools.mkdir()
             scripts.mkdir()
             (scripts / "matrix").mkdir()
+            (scripts / "lib").mkdir()
             work.mkdir(mode=0o700)
             (work / "logs").mkdir()
             (work / "tmp").mkdir(mode=0o700)
@@ -87,6 +88,9 @@ class WorkflowTests(unittest.TestCase):
             for script in ("check-capture-evidence.py", "qualify-return-probe-admission.py",
                            "_canary_emit.py"):
                 shutil.copy(ROOT / "scripts" / script, scripts / script)
+            # The evidence checker's import closure: it reads split
+            # sources through scripts/lib/splitsources.py.
+            shutil.copy(ROOT / "scripts/lib/splitsources.py", scripts / "lib/splitsources.py")
             shutil.copy(ROOT / "scripts/matrix/check-count-multiset.py", scripts / "matrix")
             fixture = runpy.run_path(str(ROOT / "scripts/check-capture-evidence.py"))
             evidence = fixture["evidence_fixture"](fixture["LEGACY_SURFACES"])

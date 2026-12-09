@@ -9,4 +9,4 @@ schema = "p11scope-size-exception/2"
 path = "src/discovery/inventory_coordinator/notes.rs"
 max_lines = 1882
 reason = "M1.3 topic child (one cohesive method family); methods move whole and the topic exceeds 1,000 lines."
-planned_fix = "M2.12 groups this topic with its state; then this row is deleted."
+planned_fix = "Accepted M1.3 granularity; no further split planned."

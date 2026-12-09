@@ -20624,14 +20624,10 @@ fn cgroup_departure_is_journaled_before_fallible_retirement() {
         "an unconsumed drain retry keeps the selected exact view"
     );
 
-    let source = crate::test_support::split_sources::read("src/discovery/engine.rs");
-    let refresh = source
-        .split_once("fn refresh_inventory(")
-        .unwrap()
-        .1
-        .split_once("    /// Drains private discovery records")
-        .unwrap()
-        .0;
+    let refresh = crate::test_support::split_sources::item_body(
+        "src/discovery/engine.rs",
+        "Engine::refresh_inventory",
+    );
     assert!(
         refresh.find("self.queue_inventory_retirements(").unwrap()
             < refresh.find("self.retire_loader_contexts(").unwrap()
@@ -32216,7 +32212,13 @@ fn typed_per_process_boundary_is_mechanical() {
         let body = fn_body(
             engine,
             name,
-            &["    fn ", "    pub fn ", "    pub(crate) fn ", "\nfn "],
+            &[
+                "    fn ",
+                "    pub(super) fn ",
+                "    pub fn ",
+                "    pub(crate) fn ",
+                "\nfn ",
+            ],
         );
         for helper in UNTYPED_HELPERS {
             assert!(
@@ -32422,7 +32424,11 @@ fn typed_per_process_boundary_is_mechanical() {
     // (F) the batch record arm splits fatal from settleable: a typed fatal
     // re-raises (batch aborts, capture ends); everything else takes the
     // existing fail + generation check + counted gap below it.
-    let record_arm = fn_body(engine, "dispatch_one_queued_record", &["    fn "]);
+    let record_arm = fn_body(
+        engine,
+        "dispatch_one_queued_record",
+        &["    fn ", "    pub(super) fn "],
+    );
     let reraise = record_arm
         .find("error.is::<ObserverFatal>()")
         .expect("the record arm downcasts for typed fatals");
@@ -32435,7 +32441,11 @@ fn typed_per_process_boundary_is_mechanical() {
     );
     // The dispatcher lifts typed results without re-tagging: fatals ride as
     // themselves, per-process failures as plain errors.
-    let lift = fn_body(engine, "lift_dispatch_outcome", &["    fn "]);
+    let lift = fn_body(
+        engine,
+        "lift_dispatch_outcome",
+        &["    fn ", "    pub(super) fn "],
+    );
     assert!(
         lift.contains("anyhow::Error::from(fatal)"),
         "fatals ride through the lift: {lift}"
@@ -32450,7 +32460,7 @@ fn typed_per_process_boundary_is_mechanical() {
     // wildcard match would lack these variant paths and fail here (plus
     // `unreachable` patterns fail the deny-warnings gate).
     for name in ["service_loader_arm_scans", "process_validated_loader_scan"] {
-        let body = fn_body(engine, name, &["    fn "]);
+        let body = fn_body(engine, name, &["    fn ", "    pub(super) fn "]);
         for variant in [
             "AuthorityOutcome::Proven",
             "AuthorityOutcome::Mismatch",
@@ -32468,7 +32478,11 @@ fn typed_per_process_boundary_is_mechanical() {
     // at the match). The mid-loop break is the only one whose condition
     // ends at `mutation_stopped()`; the loop-top break (which runs before
     // any proof exists) lists more conditions after it.
-    let svc = fn_body(engine, "service_loader_arm_scans", &["    fn "]);
+    let svc = fn_body(
+        engine,
+        "service_loader_arm_scans",
+        &["    fn ", "    pub(super) fn "],
+    );
     let matched = svc
         .find("match self.loader_arm_scan_authority(position, key)")
         .expect("the service matches the proof");
@@ -32505,7 +32519,11 @@ fn typed_per_process_boundary_is_mechanical() {
     // (G) the selection-record transaction classifies at its sites: the
     // candidate build as Candidate/CandidateBuild, the apply as
     // Apply/CandidateApply (no bare `?` on either fallible step).
-    let inner = fn_body(engine, "process_selection_record_inner", &["    fn "]);
+    let inner = fn_body(
+        engine,
+        "process_selection_record_inner",
+        &["    fn ", "    pub(super) fn "],
+    );
     for marker in [
         "LoaderStep::Candidate",
         "LoaderHelper::CandidateBuild",
@@ -32531,7 +32549,11 @@ fn typed_per_process_boundary_is_mechanical() {
     // behavioral test can reach the consult; this pin (plus the pure
     // mapping unit test) is the guard, and the call-removal mutants in
     // the sweep kill against it.
-    let authority = fn_body(engine, "loader_arm_scan_authority", &["    fn "]);
+    let authority = fn_body(
+        engine,
+        "loader_arm_scan_authority",
+        &["    fn ", "    pub(super) fn "],
+    );
     let gate = authority
         .find("if pin_key != locator.authority.loader_key {")
         .expect("the probe consult is gated on split keys");
@@ -32588,7 +32610,7 @@ fn typed_per_process_boundary_is_mechanical() {
         "process_validated_loader_scan",
         "process_loader_record",
     ] {
-        let body = fn_body(engine, name, &["    fn "]);
+        let body = fn_body(engine, name, &["    fn ", "    pub(super) fn "]);
         assert!(
             body.contains("self.exit_proven("),
             "{name} settles through the one decider"

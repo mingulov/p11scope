@@ -13644,7 +13644,10 @@ fn registry_staging_funnel_catches_a_planted_child_call() {
 /// test module, so its literals never self-match.
 #[test]
 fn every_terminal_path_funnels_through_the_shared_finish_function() {
-    let source = include_str!("mod.rs");
+    let source = std::fs::read_to_string(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/inventory/mod.rs"),
+    )
+    .expect("read inventory root source");
     let lines: Vec<&str> = source.lines().collect();
     let tests_open = (0..lines.len())
         .find(|index| crate::test_support::fn_prefix::tests_opener_at(&lines, *index))
@@ -13732,7 +13735,11 @@ fn every_terminal_path_funnels_through_the_shared_finish_function() {
     // finish function: its body holds the one production call,
     // and the definition is the only other production mention
     // (no Finish arm stages anything).
-    let coord = include_str!("../discovery/inventory_coordinator.rs");
+    let coord = std::fs::read_to_string(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("src/discovery/inventory_coordinator.rs"),
+    )
+    .expect("read coordinator source");
     let coord_lines: Vec<&str> = coord.lines().collect();
     let coord_tests = (0..coord_lines.len())
         .find(|index| crate::test_support::fn_prefix::tests_opener_at(&coord_lines, *index))

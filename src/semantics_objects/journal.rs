@@ -30,7 +30,7 @@ pub(in crate::semantics_objects) mod leaves;
 mod native_producer_tests;
 mod reservations;
 pub(crate) use reservations::LeafBudget;
-#[cfg(all(test, p11scope_journal_roots))]
+#[cfg(test)]
 mod root_proof_tests;
 mod seal_inputs;
 mod seal_replay;

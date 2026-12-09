@@ -286,14 +286,15 @@ mod tests {
             "src/semantic_capture/tests/custody_chain_tests/joint_cells_machine.rs",
         );
         let native = split_sources::read("src/attach/joint_cells_native_tests.rs");
-        // The Driver home is inline in inventory/mod.rs: slice exactly
-        // its module span (whole-file text would weaken the home pin).
-        // Runtime read, not `include_str!` (round-7 depcheck rule:
-        // data-includes of Rust-shaped files refuse as ambiguous).
+        // The Driver home is inline in inventory/promotion_driver_tests.rs:
+        // slice exactly its module span (whole-file text would weaken the
+        // home pin). Runtime read, not `include_str!` (round-7 depcheck
+        // rule: data-includes of Rust-shaped files refuse as ambiguous).
         let inventory = std::fs::read_to_string(
-            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/inventory/mod.rs"),
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("src/inventory/promotion_driver_tests.rs"),
         )
-        .expect("read inventory root source");
+        .expect("read inventory driver home source");
         let driver_text = joint_cells_home_region(&inventory);
         fn state_id(state: JointState) -> &'static str {
             match state {

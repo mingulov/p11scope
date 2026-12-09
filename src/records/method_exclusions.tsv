@@ -26,6 +26,11 @@ src/inventory/mod.rs:12527:UnknownReason::detail:suppressed-in-run-a
 src/inventory/mod.rs:12531:UseCoverage::state:suppressed-in-run-a
 src/inventory/present/snapshot.rs:186:UseCoverage::is_witnessed:suppressed-in-run-a
 src/inventory/present/coverage.rs:49:UnknownReason::text:suppressed-in-run-a
+src/inventory/dashboard_run.rs:2206:UnknownReason::code:suppressed-in-run-a
+src/inventory/dashboard_run.rs:2206:UnknownReason::detail:suppressed-in-run-a
+src/inventory/dashboard_run.rs:2210:UseCoverage::state:suppressed-in-run-a
+src/inventory/present.rs:224:UseCoverage::is_witnessed:suppressed-in-run-a
+src/inventory/present.rs:1523:UnknownReason::text:suppressed-in-run-a
 src/inventory/present_tests.rs:142:UseCoverage::state:suppressed-in-run-a
 src/inventory/present_tests.rs:143:UnknownReason::code:suppressed-in-run-a
 src/inventory/present_tests.rs:2127:UseCoverage::state:suppressed-in-run-a

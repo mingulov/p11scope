@@ -19979,7 +19979,7 @@ mod tests {
         assert_eq!(sinks, 2, "capture-trace and handoff-trace sinks");
         // Buffered report sites call the shared saver directly.
         for (file, site) in [
-            ("inventory/mod.rs", "finish_output"),
+            ("inventory/dashboard_run.rs", "finish_output"),
             ("inventory/cbom/mod.rs", "write_sink"),
             ("inventory/diff/mod.rs", "write_report"),
         ] {

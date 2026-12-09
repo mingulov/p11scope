@@ -82,7 +82,7 @@ max_lines = 1314
 
 [[file]]
 path = "src/attach/identity_iter.rs"
-max_lines = 2997
+max_lines = 167
 
 [[file]]
 path = "src/attach/identity_iter/tests.rs"

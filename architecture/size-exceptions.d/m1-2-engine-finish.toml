@@ -3,5 +3,5 @@
 schema = "p11scope-size-exception/2"
 path = "src/discovery/engine/finish.rs"
 max_lines = 1051
-reason = "M1.2 topic child of src/discovery/engine.rs: finish-pass and prearm-capture teardown methods. Holds 38 Engine methods."
+reason = "M1.2 topic child of src/discovery/engine.rs: finish-pass and prearm-capture teardown methods and items. Holds 38 Engine methods plus 2 free items."
 planned_fix = "Accepted M1.2 granularity; no further split planned."

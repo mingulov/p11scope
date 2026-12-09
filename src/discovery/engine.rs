@@ -126,12 +126,18 @@ mod finish;
 mod getter;
 mod graph;
 mod initial;
+
+mod initial_plan;
 mod leader_exit;
 mod learn;
 mod loader;
+
+mod loader_arm;
 mod owned_watch;
 mod pressure;
 mod records;
+
+mod records_dispatch;
 mod refresh;
 mod retire;
 mod scan_orch;
@@ -144,6 +150,8 @@ mod views;
 use self::carried::*;
 use self::initial::*;
 
+use self::initial_plan::*;
+
 use self::cgroup::*;
 use self::finish::*;
 use self::getter::*;
@@ -151,6 +159,8 @@ use self::graph::*;
 use self::leader_exit::*;
 use self::learn::*;
 use self::loader::*;
+
+use self::loader_arm::*;
 use self::owned_watch::*;
 use self::pressure::*;
 use self::records::*;

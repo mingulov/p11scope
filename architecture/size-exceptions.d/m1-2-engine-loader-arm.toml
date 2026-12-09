@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+schema = "p11scope-size-exception/2"
+path = "src/discovery/engine/loader_arm.rs"
+max_lines = 3559
+single_item = "NOT a single item: M1.2 topic child holding 29 Engine methods plus 41 free items (largest: process_validated_loader_scan (750 lines)); approval requested in lane report v080-m1-2"
+reason = "M1.2 topic child of src/discovery/engine.rs: loader arming, prearm, rearm and pin-omission methods and items. Over 2,000 lines by topic breadth, not by one item."
+planned_fix = "Accepted M1.2 granularity after wave-2 and the three cap splits; controller approval requested in lane report v080-m1-2."

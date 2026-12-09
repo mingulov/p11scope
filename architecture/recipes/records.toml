@@ -1,0 +1,28 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+# M1.2 records_dispatch split (fix round 1, 4500-line cap): move the five dispatch Engine methods
+# out of src/discovery/engine/records.rs into new sibling records_dispatch.rs.
+# Schema p11scope-cut-items/1 (scripts/dev/cut-items.py cut). Apply on the wave-2 commit;
+# spans are 1-based lines in that tree's records.rs. No vis_up:
+# every moved item is already pub(super)-or-wider (wave-2 widened
+# them), which means engine-visible in the sibling too. Decl and
+# facade lines land in src/discovery/engine.rs (facade_root).
+schema = "p11scope-cut-items/1"
+root = "src/discovery/engine/records.rs"
+facade_root = "src/discovery/engine.rs"
+[decl]
+form = "plain"
+after = "mod records;"
+[facade]
+after = "use self::records::*;"
+
+[[child]]
+name = "records_dispatch"
+file = "src/discovery/engine/records_dispatch.rs"
+# No facade: methods only (inherent Engine methods are not glob-imported;
+# clippy rejects the unused glob).
+no_facade = true
+header = ["impl Engine {"]
+footer = ["}"]
+spans = [[2355, 2508], [2510, 2523], [2525, 2621], [2623, 2704], [2706, 3249]]
+

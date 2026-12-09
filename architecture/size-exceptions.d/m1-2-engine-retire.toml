@@ -3,5 +3,6 @@
 schema = "p11scope-size-exception/2"
 path = "src/discovery/engine/retire.rs"
 max_lines = 2639
-reason = "M1.2 topic child of src/discovery/engine.rs: retirement and teardown methods. Holds 53 Engine methods."
-planned_fix = "Accepted M1.2 granularity; no further split planned."
+single_item = "NOT a single item: M1.2 topic child holding 53 Engine methods plus 25 free items (largest: impl EngineSession for Session (341 lines)); approval requested in lane report v080-m1-2"
+reason = "M1.2 topic child of src/discovery/engine.rs: retirement and teardown methods and items. Over 2,000 lines by topic breadth, not by one item."
+planned_fix = "Accepted M1.2 granularity after wave-2 and the three cap splits; controller approval requested in lane report v080-m1-2."

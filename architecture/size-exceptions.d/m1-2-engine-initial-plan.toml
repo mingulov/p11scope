@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+schema = "p11scope-size-exception/2"
+path = "src/discovery/engine/initial_plan.rs"
+max_lines = 2340
+single_item = "NOT a single item: M1.2 topic child holding 31 free items (largest: discover_plan (778 lines)); approval requested in lane report v080-m1-2"
+reason = "M1.2 topic child of src/discovery/engine.rs: discover_plan / build_current_plan / rebuild_discovered and manifest/fallback/corroboration plan helpers. Over 2,000 lines by topic breadth, not by one item."
+planned_fix = "Accepted M1.2 granularity after wave-2 and the three cap splits; controller approval requested in lane report v080-m1-2."

@@ -2,7 +2,7 @@
 # SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
 schema = "p11scope-size-exception/2"
 path = "src/discovery/engine/initial.rs"
-max_lines = 5606
-single_item = "NOT a single item: M1.2 topic child holding 32 Engine methods plus the 3 plan free fns (largest: empty, 392 lines); approval requested in lane report v080-m1-2"
-reason = "M1.2 topic child of src/discovery/engine.rs: initial arming, session start, and discover_plan / build_current_plan / rebuild_discovered. Over 2,000 lines by topic breadth, not by one item."
-planned_fix = "Split in this round (initial_plan follows immediately); wave-2 size is transient."
+max_lines = 3271
+single_item = "NOT a single item: M1.2 topic child holding 32 Engine methods plus 36 free items (largest: the CaptureFacts impl (1090 lines)); approval requested in lane report v080-m1-2"
+reason = "M1.2 topic child of src/discovery/engine.rs: initial arming and session start methods and items. Over 2,000 lines by topic breadth, not by one item."
+planned_fix = "Accepted M1.2 granularity after wave-2 and the three cap splits; controller approval requested in lane report v080-m1-2."

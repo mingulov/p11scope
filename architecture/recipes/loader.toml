@@ -1,0 +1,33 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+# M1.2 loader_arm split (fix round 1, 4500-line cap): move arm/prearm/rearm/pin-omission Engine methods and arm-plumbing free items
+# out of src/discovery/engine/loader.rs into new sibling loader_arm.rs.
+# Schema p11scope-cut-items/1 (scripts/dev/cut-items.py cut). Apply on the wave-2 commit;
+# spans are 1-based lines in that tree's loader.rs. No vis_up:
+# every moved item is already pub(super)-or-wider (wave-2 widened
+# them), which means engine-visible in the sibling too. Decl and
+# facade lines land in src/discovery/engine.rs (facade_root).
+schema = "p11scope-cut-items/1"
+root = "src/discovery/engine/loader.rs"
+facade_root = "src/discovery/engine.rs"
+[decl]
+form = "plain"
+after = "mod loader;"
+[facade]
+after = "use self::loader::*;"
+
+[[child]]
+name = "loader_arm"
+file = "src/discovery/engine/loader_arm.rs"
+spans = [[3941, 3964], [3966, 3981], [3983, 3987], [3989, 3993], [3995, 4001], [4009, 4017], [4019, 4022], [4024, 4031], [4033, 4063], [4065, 4075], [4077, 4095], [4097, 4116], [4118, 4126], [4128, 4138], [4140, 4225], [4227, 4236], [4238, 4243], [4563, 4573], [4575, 4584], [4586, 4660], [4662, 4671], [4673, 4689], [4691, 4710], [4859, 4874], [5008, 5024], [5026, 5035], [5037, 5049], [5051, 5066], [5068, 5079], [5081, 5084], [5086, 5096], [5098, 5133], [5135, 5153], [5155, 5163], [5165, 5169], [5171, 5193], [5195, 5207], [5209, 5231], [5233, 5243], [5245, 5273], [5275, 5295]]
+
+[[child]]
+name = "loader_arm_methods"
+file = "src/discovery/engine/loader_arm.rs"
+append = true
+no_decl = true
+no_facade = true
+header = ["impl Engine {"]
+footer = ["}"]
+spans = [[87, 125], [631, 783], [785, 823], [825, 944], [946, 955], [957, 972], [974, 979], [1045, 1228], [1230, 1413], [1439, 2188], [2531, 2880], [2882, 3128], [3130, 3211], [3213, 3236], [3238, 3261], [3263, 3419], [3421, 3424], [3426, 3536], [3538, 3566], [3610, 3617], [3619, 3672], [3674, 3690], [3698, 3703], [3705, 3731], [3733, 3765], [3767, 3784], [3820, 3823], [3825, 3891], [3893, 3899]]
+

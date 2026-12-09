@@ -3,5 +3,5 @@
 schema = "p11scope-size-exception/2"
 path = "src/discovery/engine/scan_orch.rs"
 max_lines = 1909
-reason = "M1.2 topic child of src/discovery/engine.rs: scan orchestration and the pending-loader-scan queue. Holds 38 Engine methods."
+reason = "M1.2 topic child of src/discovery/engine.rs: scan orchestration and the pending-loader-scan queue methods and items. Holds 39 Engine methods plus 10 free items."
 planned_fix = "Accepted M1.2 granularity; no further split planned."

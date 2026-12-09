@@ -3,5 +3,5 @@
 schema = "p11scope-size-exception/2"
 path = "src/discovery/engine/telemetry.rs"
 max_lines = 1847
-reason = "M1.2 topic child of src/discovery/engine.rs: telemetry, counter and note methods. Holds 92 Engine methods."
+reason = "M1.2 topic child of src/discovery/engine.rs: telemetry, counter and note methods and items. Holds 92 Engine methods plus 14 free items."
 planned_fix = "Accepted M1.2 granularity; no further split planned."

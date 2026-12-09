@@ -77,6 +77,10 @@ pub(in crate::discovery::caller_registry) struct InstanceState {
     pub(super) held_capacity_blocker: Option<String>,
     /// Last held-row blocker already rowed (distinct-value bound).
     pub(super) held_capacity_blocker_rowed: Option<String>,
+    /// No-evict reasons already rowed (distinct-value bound;
+    /// diagnostics only, never authority): why birth re-offers
+    /// neither evicted nor reminted.
+    pub(super) evict_unsafe_rowed: BTreeSet<String>,
 }
 
 impl Default for InstanceState {
@@ -112,6 +116,7 @@ impl Default for InstanceState {
             first_birth_capacity: None,
             held_capacity_blocker: None,
             held_capacity_blocker_rowed: None,
+            evict_unsafe_rowed: BTreeSet::new(),
         }
     }
 }

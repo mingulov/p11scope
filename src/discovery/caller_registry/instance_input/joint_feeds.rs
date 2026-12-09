@@ -429,6 +429,71 @@ impl CallerRegistry {
         Some(key)
     }
 
+    /// Mirror of [`Self::joint_image_router_evict_safe`]: the
+    /// first gate that fails, same gates in the same order
+    /// (`None` exactly when eviction is safe). Change both
+    /// together. Diagnostics only, never authority.
+    pub(crate) fn joint_image_router_evict_unsafe_reason(
+        &self,
+        image: p11scope_ebpf_common::ImageIdentity,
+        routers: &[crate::discovery::instances::InstanceId],
+    ) -> Option<&'static str> {
+        if self.joint_grants.keys().any(|key| {
+            key.image.task_cookie == image.task_cookie
+                && key.image.exec_id == image.exec_id
+                && routers.contains(&key.router)
+        }) {
+            return Some("mid_flight_grant");
+        }
+        let mut matching = None;
+        for key in self.instance_state.by_key.keys() {
+            if key.image.task_cookie != image.task_cookie
+                || key.image.exec_id != image.exec_id
+                || !routers.contains(&key.router)
+            {
+                continue;
+            }
+            if matching.is_some() {
+                return Some("multi_row");
+            }
+            matching = Some(key.clone());
+        }
+        let Some(key) = matching else {
+            return Some("no_matching_row");
+        };
+        let Some(record) = self.instance_state.by_key.get(&key).and_then(|id| {
+            self.instance_state.semantics.get(id)?;
+            self.instance_state.records.get(id)
+        }) else {
+            return Some("no_matching_row");
+        };
+        if !matches!(
+            self.registration_decision(
+                RegistrationKey::Fresh {
+                    domain: key.domain,
+                    image: key.image,
+                },
+                &key.module,
+                record.caller,
+                None,
+                None,
+            ),
+            RegistrationOutcome::Accept { .. }
+        ) {
+            return Some("fresh_viability_refused");
+        }
+        None
+    }
+
+    /// Record one no-evict reason if never rowed (distinct-value
+    /// bound; diagnostics only, never authority). Returns whether
+    /// the caller should row it.
+    pub(crate) fn note_evict_unsafe_once(&mut self, reason: &str) -> bool {
+        self.instance_state
+            .evict_unsafe_rowed
+            .insert(reason.to_string())
+    }
+
     pub(crate) fn joint_image_router_birth_stranded(
         &self,
         image: p11scope_ebpf_common::ImageIdentity,

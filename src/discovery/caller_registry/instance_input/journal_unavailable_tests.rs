@@ -11,6 +11,7 @@ use super::{position, registration};
 
 mod jut_backlog;
 mod jut_capacity;
+mod jut_evict;
 mod jut_grants;
 mod jut_latch;
 mod jut_lattice;

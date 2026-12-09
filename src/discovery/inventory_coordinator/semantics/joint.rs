@@ -2354,6 +2354,15 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             self.note_birth_reoffer_armed();
             return true;
         }
+        // Name the no-evict outcome (diagnostics only; every row
+        // below is unchanged): a stranded row whose capture holds
+        // no birth state, or an unprotected key with none, can
+        // neither evict nor remint.
+        if stranded {
+            self.note_reoffer_no_evict(reoffer.caller, "stranded_no_reoffer_birth");
+        } else if !protected {
+            self.note_reoffer_no_evict(reoffer.caller, "unprotected_no_reoffer_birth");
+        }
         if protected && !stranded {
             // Bounded decline: a protected feed reaching the cap never
             // recovers on re-arm retries (the joint wedge), so the
@@ -2364,11 +2373,22 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             // and an unevictable row lands final exhausted.
             // Counted above (all attempts share one streak per key).
             let count = retry_count;
-            if count >= MAX_BIRTH_DECLINES_PER_KEY
-                && self
+            let evictable = self
+                .registry
+                .joint_image_router_evict_safe(reoffer.image, &routers)
+                .is_some();
+            // Name the failed evict gate (diagnostics only): the
+            // decline cap is spent and structural safety refuses
+            // the eviction that would re-open births.
+            if count >= MAX_BIRTH_DECLINES_PER_KEY && !evictable {
+                let gate = self
                     .registry
-                    .joint_image_router_evict_safe(reoffer.image, &routers)
-                    .is_some()
+                    .joint_image_router_evict_unsafe_reason(reoffer.image, &routers)
+                    .unwrap_or("unknown");
+                self.note_reoffer_no_evict(reoffer.caller, gate);
+            }
+            if count >= MAX_BIRTH_DECLINES_PER_KEY
+                && evictable
                 && capture.reoffer_birth_for(reoffer.image, reoffer.file)
             {
                 // No reset here: only an install clears the streak, so
@@ -2387,6 +2407,19 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             self.disclose_birth_reoffer_exhausted(reoffer);
         }
         false
+    }
+
+    /// Row one distinct no-evict reason (diagnostics only): why a
+    /// birth re-offer neither evicted nor reminted. Only
+    /// [`Self::execute_birth_reoffer`] calls this.
+    fn note_reoffer_no_evict(&mut self, caller: Option<CallerId>, reason: &str) {
+        if self.registry.note_evict_unsafe_once(reason) {
+            disclose_s1_birth_refusal(
+                &mut self.registry,
+                caller,
+                format!("joint_birth_reoffer_no_evict {reason}"),
+            );
+        }
     }
 
     /// A deferred birth whose re-offer was declined to protect its

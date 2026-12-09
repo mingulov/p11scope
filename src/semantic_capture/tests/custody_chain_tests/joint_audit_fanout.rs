@@ -46950,6 +46950,19 @@ fn joint_reoffer_evicts_touched_key_on_registration_capacity() {
         "the deferred registration names its delay exactly once"
     );
     let coordinator = &mut scene.real.scene.coordinator;
+    let unavailable_before: Vec<String> = coordinator
+        .registry()
+        .staged_gaps_for_test()
+        .iter()
+        .filter(|gap| gap.subject == JOINT_BIRTH_UNAVAILABLE_SUBJECT)
+        .map(|gap| gap.reason.clone())
+        .collect();
+    assert!(
+        unavailable_before
+            .iter()
+            .any(|reason| reason.starts_with("joint_birth_capacity_held blocker=")),
+        "setup named the held wall: {unavailable_before:?}"
+    );
     let mut capture = scene.real.h0.0.borrow_mut();
     assert!(
         coordinator.execute_birth_reoffer(&mut capture.capture, &disposition.reoffers[0]),
@@ -46966,16 +46979,19 @@ fn joint_reoffer_evicts_touched_key_on_registration_capacity() {
         (1, 0, 0),
         "the armed re-offer counts as armed"
     );
-    assert!(
-        scene
-            .real
-            .scene
-            .coordinator
-            .registry()
-            .staged_gaps_for_test()
-            .iter()
-            .all(|gap| gap.subject != JOINT_BIRTH_UNAVAILABLE_SUBJECT),
-        "an armed re-offer lands no final gap"
+    let unavailable_after: Vec<String> = scene
+        .real
+        .scene
+        .coordinator
+        .registry()
+        .staged_gaps_for_test()
+        .iter()
+        .filter(|gap| gap.subject == JOINT_BIRTH_UNAVAILABLE_SUBJECT)
+        .map(|gap| gap.reason.clone())
+        .collect();
+    assert_eq!(
+        unavailable_before, unavailable_after,
+        "an armed re-offer lands no final gap of its own"
     );
 }
 
@@ -47764,7 +47780,7 @@ fn joint_reoffer_stranded_eviction_failure_reports_exhausted() {
         (0, 0, 1),
         "the failed eviction counts as exhausted"
     );
-    let finals: Vec<_> = scene
+    let finals: Vec<String> = scene
         .real
         .scene
         .coordinator
@@ -47772,11 +47788,23 @@ fn joint_reoffer_stranded_eviction_failure_reports_exhausted() {
         .staged_gaps_for_test()
         .into_iter()
         .filter(|gap| gap.subject == JOINT_BIRTH_UNAVAILABLE_SUBJECT)
+        .map(|gap| gap.reason.clone())
         .collect();
     assert_eq!(
-        finals.len(),
-        1,
-        "the original refusal lands final exactly once"
+        finals
+            .iter()
+            .filter(|reason| !reason.starts_with("joint_birth_capacity_held")
+                && !reason.starts_with("joint_birth_reoffer_no_evict"))
+            .map(String::as_str)
+            .collect::<Vec<_>>(),
+        ["semantic_resource_capacity"],
+        "the original refusal lands final exactly once: {finals:?}"
+    );
+    assert!(
+        finals
+            .iter()
+            .any(|reason| reason == "joint_birth_reoffer_no_evict unprotected_no_reoffer_birth"),
+        "the failed eviction names its missing birth state: {finals:?}"
     );
 }
 

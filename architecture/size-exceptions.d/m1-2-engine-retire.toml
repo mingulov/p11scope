@@ -1,0 +1,7 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+schema = "p11scope-size-exception/2"
+path = "src/discovery/engine/retire.rs"
+max_lines = 1688
+reason = "M1.2 topic child of src/discovery/engine.rs: retirement and teardown methods. Holds 53 Engine methods."
+planned_fix = "Accepted M1.2 granularity; no further split planned."

@@ -1,0 +1,342 @@
+//! SPDX-License-Identifier: GPL-3.0-or-later
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/discovery/engine.rs
+
+use super::*;
+
+impl Engine {
+    /// Whether this record is a pressure head: the request map is full, the
+    /// record would need a new entry, and this pass is allowed to service
+    /// pressure. Pause-owned batches keep their bounded timing, and a tick's
+    /// own leftover passes dispatch normally, so a service pass can never
+    /// nest inside the tick it is servicing.
+    pub(super) fn pressure_head_pending(&self, queued: &QueuedDiscoveryRecord) -> bool {
+        if self.pause_owned_batch || self.in_refresh_tick {
+            return false;
+        }
+        self.record_needs_new_request(queued)
+    }
+
+    /// What a pressure service pass must leave untouched, built from every
+    /// already-owned undispatched record: the parked prefix, the pending
+    /// queue, the fresh records diverted behind the prefix this episode,
+    /// the terminal batch and journal authority, and pause-held records.
+    /// Each record protects its pid plus the owner views of the loader
+    /// context, terminal owner and selection binding it names. Ownership
+    /// that cannot be narrowed — an unresolvable loader context, terminal
+    /// owner, journal authority or selection binding — blocks every
+    /// retained context instead of guessing an owner from PID alone.
+    pub(super) fn pressure_protection_for(
+        &self,
+        parked: &[QueuedDiscoveryRecord],
+        diverted: &[QueuedDiscoveryRecord],
+    ) -> PressureProtection {
+        let mut protection = PressureProtection::default();
+        for queued in parked
+            .iter()
+            .chain(self.pending_discovery_records.iter())
+            .chain(diverted.iter())
+        {
+            self.protect_queued_record(queued, &mut protection);
+        }
+        if let Some(batch) = self.terminal_batch.as_ref() {
+            for queued in batch.records.iter() {
+                self.protect_queued_record(queued, &mut protection);
+            }
+            if !self.protect_loader_owner(batch.authority.owner, &mut protection.pids) {
+                protection.block_all = true;
+            }
+        }
+        if let Some(journal) = self.terminal_journal
+            && !self.protect_loader_owner(journal.owner, &mut protection.pids)
+        {
+            protection.block_all = true;
+        }
+        for (pid_tgid, _, _) in self.held_records.iter() {
+            protection.pids.insert((pid_tgid >> 32) as u32);
+        }
+        protection
+    }
+
+    /// Begins (or continues) the held head's service episode. A newly seen
+    /// head snapshots at most 256 `(pid, serial, owner)` request candidates
+    /// in pid order; the same head keeps its snapshot and ruled-out set so
+    /// one bounded rotation spans its service opportunities.
+    pub(super) fn pressure_episode_begin(&mut self, head: &QueuedDiscoveryRecord) {
+        let record = &head.record;
+        let key = PressureHeadKey {
+            pid_tgid: record.pid_tgid,
+            kind: record.kind,
+            case_id: record.case_id,
+            hook_ts_ns: record.hook_ts_ns,
+        };
+        if self
+            .pressure_episode
+            .as_ref()
+            .is_some_and(|episode| episode.head == key)
+        {
+            return;
+        }
+        self.pressure_episode = Some(PressureEpisode {
+            head: key,
+            snapshot: self
+                .refresh_queue
+                .iter()
+                .map(|(pid, request)| (*pid, (request.serial, request.owner)))
+                .collect(),
+            ruled_out: BTreeSet::new(),
+        });
+    }
+
+    /// Discards the held head's episode when the head settles (dispatch or
+    /// refusal): its rotation, protection and re-park state end with it.
+    pub(super) fn pressure_episode_clear(&mut self) {
+        self.pressure_episode = None;
+        self.pressure_protection = PressureProtection::default();
+        self.pressure_rotation_pending = false;
+    }
+
+    /// The next request this episode may attempt: the lowest snapshot pid
+    /// not yet ruled out whose live request still carries the snapshot
+    /// serial and passes the safe-service subset. Absent or renewed
+    /// candidates are skipped without an attempt and never selected.
+    pub(super) fn pressure_select_next(
+        &self,
+        protection: &PressureProtection,
+    ) -> Option<PressureSelection> {
+        let episode = self.pressure_episode.as_ref()?;
+        episode
+            .snapshot
+            .iter()
+            .filter(|(pid, _)| !episode.ruled_out.contains(pid))
+            .filter(|(pid, (serial, _))| {
+                self.refresh_queue
+                    .get(pid)
+                    .is_some_and(|live| live.serial == *serial)
+            })
+            .filter(|(pid, _)| {
+                self.refresh_queue
+                    .get(pid)
+                    .is_some_and(|live| self.pressure_request_eligible(**pid, live, protection))
+            })
+            .map(|(pid, (serial, _))| PressureSelection {
+                pid: *pid,
+                serial: *serial,
+            })
+            .next()
+    }
+
+    /// Whether a queued request is safe to service while the head is held:
+    /// its pid and its owner's view are outside the protected set, and it
+    /// falls in the conservative service subset — provably stale with no
+    /// live context obligation, or a retained owner whose old contexts are
+    /// already fully retired so setup finishes without dispatching later
+    /// records. A live old context, selection handoff or incomplete
+    /// terminal journal blocks the request for this pressure episode. Under
+    /// block-all protection only provably context-free stale requests —
+    /// no views at all — stay eligible.
+    pub(super) fn pressure_request_eligible(
+        &self,
+        pid: u32,
+        request: &RefreshRequest,
+        protection: &PressureProtection,
+    ) -> bool {
+        if protection.pids.contains(&pid) {
+            return false;
+        }
+        if let Some(view) = request
+            .owner
+            .and_then(|owner| self.views.iter().find(|view| view.id() == owner))
+            && protection.pids.contains(&view.pid())
+        {
+            return false;
+        }
+        if protection.block_all {
+            return !self.views.iter().any(|view| view.pid() == pid)
+                && request
+                    .owner
+                    .is_none_or(|owner| !self.views.iter().any(|view| view.id() == owner));
+        }
+        let mut views: Vec<ProcessViewId> = self
+            .views
+            .iter()
+            .filter(|view| view.pid() == pid)
+            .map(ProcessView::id)
+            .collect();
+        if let Some(owner) = request.owner
+            && !views.contains(&owner)
+            && self.views.iter().any(|view| view.id() == owner)
+        {
+            views.push(owner);
+        }
+        for view in views {
+            if !self.loader_registry.ids_for_view(view).is_empty() {
+                return false;
+            }
+            if self
+                .selection_bindings
+                .values()
+                .any(|binding| binding.view == view)
+            {
+                return false;
+            }
+            if self.terminal_journal.is_some_and(|journal| {
+                self.loader_registry
+                    .context(journal.owner)
+                    .is_some_and(|context| context.spec.view == view)
+            }) {
+                return false;
+            }
+        }
+        true
+    }
+
+    /// Whether a pressure service pass must leave this pid's views alone:
+    /// while the pass runs, and while its head episode still holds the
+    /// parked prefix for another rotation opportunity.
+    pub(super) fn pressure_view_shielded(&self, pid: u32) -> bool {
+        (self.pressure_service_active
+            || self.pressure_rotation_pending
+            || self.starvation_tick_active)
+            && (self.pressure_protection.block_all || self.pressure_protection.pids.contains(&pid))
+    }
+
+    /// Runs one selected-request service transaction with the parked
+    /// prefix withheld, to free a request-map slot for a pressure head. The
+    /// transaction serves only `selection`: every other request is retained
+    /// with its serial and age on every exit path. Protected views are
+    /// neither refreshed nor retired. The tick's collector diverts any fresh
+    /// session records into `diverted` (oldest first) instead of dispatching
+    /// them ahead of the parked prefix, and reports the nested operation
+    /// blocked for this episode. Diverted records are charged and counted
+    /// exactly once, at their first Engine accounting boundary. H1 fairness
+    /// cursors are checkpointed around the transaction and restored on every
+    /// exit path, fatal or not: the selected attempt is recorded in the
+    /// pressure episode's own counters, never in H1 shares.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn pressure_service_pass(
+        &mut self,
+        session: &mut dyn EngineSession,
+        additions_allowed: &mut bool,
+        pending_views: &mut PendingViewRetirements,
+        collect: &mut DiscoveryCollector<'_>,
+        closure: &mut PauseClosure,
+        protection: &PressureProtection,
+        selection: PressureSelection,
+        parked_len: usize,
+        diverted: &mut Vec<QueuedDiscoveryRecord>,
+    ) -> Result<PressureServiceOutcome> {
+        let held = self
+            .pending_discovery_records
+            .len()
+            .saturating_add(parked_len)
+            .saturating_add(diverted.len());
+        let allowance = DISCOVERY_HELD_CAP
+            .saturating_sub(held)
+            .saturating_sub(LIVE_DISCOVERY_DRAIN_QUANTUM);
+        let diverted_base = diverted.len();
+        let mut diverted_malformed = 0u64;
+        let fairness = self.scheduler.fairness_checkpoint();
+        let scans_before = self.deep_scans;
+        let arms_before = self.loader_arms;
+        self.pressure_service_active = true;
+        self.pressure_protection.clone_from(protection);
+        self.pressure_selected = Some(selection);
+        self.pressure_service_passes = self.pressure_service_passes.saturating_add(1);
+        let collect_inner = &mut *collect;
+        let mut service_collect =
+            |session: &mut dyn EngineSession| -> Result<(Vec<DiscoveryRecord>, u64)> {
+                let diverted_now =
+                    diverted.len().saturating_sub(diverted_base) as u64 + diverted_malformed;
+                // Once this episode has diverted anything, later nested collects
+                // block without pulling: the pending journal must see its whole
+                // drain, and its completion waits for the post-service
+                // continuation that observes the ring directly. At capacity the
+                // pass likewise blocks without pulling: claiming empty would be
+                // fabricated, and pulling past the shared allowance would
+                // over-admit. Every nested operation retries after the parked
+                // prefix is dispatched.
+                if diverted_now > 0 || diverted_now >= allowance as u64 {
+                    return Err(PressureOrderingBlocked.into());
+                }
+                match collect_inner(session) {
+                    Ok((records, malformed)) if records.is_empty() && malformed == 0 => {
+                        Ok((records, malformed))
+                    }
+                    Ok((records, malformed)) => {
+                        diverted.extend(records.into_iter().map(|record| QueuedDiscoveryRecord {
+                            record,
+                            terminal_owner: None,
+                            terminal_exports: Vec::new(),
+                        }));
+                        diverted_malformed = diverted_malformed.saturating_add(malformed);
+                        Err(PressureOrderingBlocked.into())
+                    }
+                    Err(error) => match error.downcast::<IncompleteTerminalDrain>() {
+                        Ok(incomplete) if incomplete.backlog || incomplete.capacity_blocked => {
+                            // A genuine quantum or storage stop: the pulled
+                            // prefix is consumed, so it joins the diverted
+                            // stash and the nested operation stays incomplete
+                            // for this episode.
+                            diverted.extend(incomplete.records.into_iter().map(|record| {
+                                QueuedDiscoveryRecord {
+                                    record,
+                                    terminal_owner: None,
+                                    terminal_exports: Vec::new(),
+                                }
+                            }));
+                            diverted_malformed =
+                                diverted_malformed.saturating_add(incomplete.malformed);
+                            Err(PressureOrderingBlocked.into())
+                        }
+                        Ok(incomplete) => Err(incomplete.into()),
+                        Err(error) => Err(error),
+                    },
+                }
+            };
+        let mut empty_records = Vec::new();
+        let mut tick_now = crate::attach::monotonic_ns;
+        let outcome = self.refresh_inventory(
+            session,
+            additions_allowed,
+            &mut empty_records,
+            pending_views,
+            &mut service_collect,
+            closure,
+            &mut tick_now,
+        );
+        self.pressure_service_active = false;
+        self.pressure_selected = None;
+        self.scheduler.restore_fairness(fairness);
+        // Every nested pull during the pass belonged to a terminal drain, so
+        // the diverted slice keeps its terminal validation: records matching
+        // the pending authority dispatch as terminal hits after the parked
+        // prefix instead of rejecting as ordinary records.
+        if let Some(batch) = self.terminal_batch.as_ref() {
+            batch.authority.tag_matching(&mut diverted[diverted_base..]);
+        }
+        // F1: every nested pull this pass diverted is an order fact in
+        // hand. Seed the ledger from the diverted slice before any
+        // subsequently refused head is judged: dispatch re-records
+        // idempotently when the stash rejoins and dispatches.
+        self.preseed_exit_order_ledger(&diverted[diverted_base..]);
+        let fresh = diverted.len().saturating_sub(diverted_base);
+        self.charge_discovery_drain(fresh, diverted_malformed);
+        self.record_malformed_discovery(diverted_malformed);
+        if diverted_malformed != 0 {
+            closure.fail();
+        }
+        let changed = outcome?;
+        // A real attempt ran a scan, an arm or an admission, or it settled
+        // the selected request (completed, or completed-then-renewed with a
+        // newer serial). A quantum deferral settles nothing and scans
+        // nothing; the episode rules the entry out without an attempt.
+        let completed = self
+            .refresh_queue
+            .get(&selection.pid)
+            .is_none_or(|live| live.serial != selection.serial);
+        let attempted =
+            completed || self.deep_scans != scans_before || self.loader_arms != arms_before;
+        Ok(PressureServiceOutcome { changed, attempted })
+    }
+}

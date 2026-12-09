@@ -6,9 +6,10 @@
 # discover_plan, build_current_plan and rebuild_discovered move to `initial`.
 # Every other top-level item stays (`self`), including the struct, the
 # `#[path]` children, the test modules and the session_fixture hook.
-# The root re-exports `pub(crate) use self::carried::*;` and `pub(crate) use
-# self::initial::*;` so the moved free-item paths keep resolving for
-# engine_tests and sibling children.
+# The root re-exports `use self::carried::*;` and `use self::initial::*;`
+# (private: every user sits in the engine subtree, so this restores the
+# exact base visibility) so the moved free-item paths keep resolving
+# for engine_tests and sibling children.
 # Three children exceed ~3,000 lines at this head (see lane report):
 # records ~3.8k, loader ~3.9k, tick ~3.4k. Method order within each
 # child follows source order.

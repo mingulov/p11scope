@@ -1,6 +1,7 @@
 src/discovery/attribution.rs:26:use-scope-unmodeled
 src/discovery/attribution.rs:119:use-scope-unmodeled
 src/discovery/engine.rs:11111:use-scope-unmodeled
+src/discovery/engine/initial.rs:484:use-scope-unmodeled
 src/discovery/engine_tests.rs:65:use-scope-unmodeled
 src/discovery/engine_tests.rs:7623:use-scope-unmodeled
 src/discovery/engine_tests.rs:7600:use-scope-unmodeled

@@ -1,0 +1,716 @@
+//! SPDX-License-Identifier: GPL-3.0-or-later
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/discovery/engine.rs
+
+use super::*;
+
+impl Engine {
+    /// First terminal-graph refusal reason, if any (§1.9).
+    #[allow(dead_code)] // Consumed by T4b (the `failed` flag reads it).
+    pub(crate) fn collected_graph_refused(&self) -> Option<&'static str> {
+        self.collected_graph_refusal
+    }
+
+    /// Reservation handle on the Engine's dedicated collected-graph pool.
+    /// The coordinator pays the graph box, the graph phases and the native
+    /// preflight from this reserver; no graph lease comes from the registry.
+    pub(crate) fn collected_graph_reserver(&self) -> SemanticResourceReserver {
+        self.collected_graph_pool.reserver()
+    }
+
+    /// Test read of the graph-input generation counter (§1.3).
+    #[cfg(test)]
+    pub(crate) fn graph_inputs_epoch_for_test(&self) -> u64 {
+        self.graph_inputs_epoch
+    }
+
+    /// Marks the publication inputs dirty (§1.3): every `&mut self` entry
+    /// point that can write the views, modules, plan, pins, scan inputs,
+    /// ended-PID retirement, selection keys or capture facts calls this
+    /// first. Counters, coverage, timings and terminal batches never bump.
+    pub(super) fn note_graph_inputs_mutated(&mut self) {
+        self.graph_inputs_epoch = self.graph_inputs_epoch.wrapping_add(1);
+    }
+
+    /// No leader-exit assessment still pending: resolved, or written off
+    /// after two clean passes (R-26 N1). Laps are finite: records end at Q.
+    pub(super) fn collected_assessments_passed(&self) -> bool {
+        self.pending_leader_exit_views.is_empty()
+    }
+
+    /// Test seam behind the coordinator's `seed_collected_finish_work_for_test`
+    /// (R-26 N2): one retirement intent plus one pending leader-exit
+    /// assessment.
+    #[cfg(test)]
+    #[allow(dead_code)] // Consumed by T12c.
+    pub(crate) fn seed_collected_finish_work_for_test(&mut self, view: ProcessViewId) {
+        assert!(
+            self.retirement_intents
+                .insert(view, RetirementCause::ExpectedRemoval)
+                .is_none(),
+            "seed view starts idle"
+        );
+        self.queue_leader_exit_assessment(view, None);
+    }
+
+    /// Finish must also retain deferred lifecycle work. A vacant transport
+    /// cursor alone cannot discharge an original already held by the Engine.
+    pub(crate) fn collected_finish_backlog_pending(&self, staged_len: usize) -> bool {
+        self.discovery_backlog_pending(staged_len)
+            || !self.retirement_intents.is_empty()
+            || !self.pending_retirements.is_empty()
+            || !self.pending_rejected_keys.is_empty()
+            || !self.pending_leader_exit_views.is_empty()
+            || self.terminal_batch.is_some()
+            || self.terminal_journal.is_some()
+            || self.collected_graph.is_some()
+            || self.collected_graph_requested
+    }
+
+    pub(super) fn take_collected_finish_action(&mut self) -> bool {
+        let Some(left) = self.collected_finish_actions.as_mut() else {
+            return true;
+        };
+        if *left == 0 {
+            return false;
+        }
+        *left -= 1;
+        true
+    }
+
+    /// Test native substitution only. The production entry below receives a
+    /// collector tied to the SAME retained Session/Q by the coordinator.
+    #[cfg(test)]
+    pub(crate) fn service_collected_finish_records(
+        &mut self,
+        session: &mut dyn EngineSession,
+        records: Vec<DiscoveryRecord>,
+        malformed: u64,
+        work: usize,
+    ) -> Result<BacklogOutcome> {
+        let mut collect = |session: &mut dyn EngineSession| {
+            let (records, malformed, complete) =
+                Self::collect_discovery_records_budgeted(session, &Cell::new(1), 1)?;
+            if complete {
+                Ok((records, malformed))
+            } else {
+                Err(IncompleteTerminalDrain::backlog(records, malformed).into())
+            }
+        };
+        let reserve = self.collected_test_pool.reserver();
+        let transport_at_q = !self.collected_test_transport_pending;
+        self.service_collected_finish_records_with(
+            session,
+            None,
+            &reserve,
+            records,
+            malformed,
+            work,
+            transport_at_q,
+            &mut collect,
+        )
+    }
+
+    /// One graph credit that did work but changed no publication input.
+    pub(super) fn graph_idle(progressed: bool) -> GraphService {
+        GraphService {
+            changed: false,
+            progressed,
+            named_generation_lost: false,
+        }
+    }
+
+    /// Cancels the phase's active cursor after a pre-mutation refusal
+    /// (§1.9): the rebind and plan cursors mark cancelled; every other
+    /// phase holds no cancellable cursor (pins copies are inert until
+    /// polled, engine-side walks hold no cursor).
+    pub(super) fn cancel_graph_cursor(graph: &mut CollectedGraph) {
+        match graph.phase {
+            GraphPhase::Rebind => graph.rebind.cancel(),
+            GraphPhase::Plan => graph.plan.cancel(),
+            _ => {}
+        }
+    }
+
+    /// Records a pre-native refusal (§1.9 row 1): cancels the active
+    /// cursor, keeps every original owner and lease, names the reason
+    /// once. No disclosure: the coordinator's `failed` flag takes the
+    /// finite I2 exit with this reason.
+    pub(super) fn refuse_graph_before_native(&mut self, graph: &mut CollectedGraph) {
+        Self::cancel_graph_cursor(graph);
+        graph.verdict = Some(Verdict::RefusedUntouched);
+        self.collected_graph_refusal
+            .get_or_insert("terminal graph refused before native mutation");
+    }
+
+    /// Whether a scanned row survives into the raw copy: its view is not
+    /// retired and its key is not rejected by the graph selection.
+    pub(super) fn graph_module_retained(graph: &CollectedGraph, source: &ScannedModule) -> bool {
+        graph.selection.as_ref().is_some_and(|selection| {
+            !selection.retired().contains(&source.view)
+                && !selection.rejected().contains(&source.key)
+        })
+    }
+
+    /// Records a pre-mutation native refusal (§1.9): the input is back
+    /// with the graph, the reason is named once, the disclosure ships once.
+    pub(super) fn refuse_graph_native_untouched(&mut self, graph: &mut CollectedGraph) {
+        graph.verdict = Some(Verdict::RefusedUntouched);
+        self.collected_graph_refusal
+            .get_or_insert("terminal graph refused before native mutation");
+        self.mark_partial(
+            "collected native retirement",
+            "the original removal was refused before native mutation; originals remain owned",
+        );
+    }
+
+    /// Records a post-mutation native refusal (§1.9): the first error
+    /// text is kept, the G4 disclosure ships, replacement stays blocked.
+    pub(super) fn refuse_graph_native_retained(
+        &mut self,
+        graph: &mut CollectedGraph,
+        error: String,
+    ) {
+        if graph.first_error.is_none() {
+            graph.first_error = Some(error);
+        }
+        graph.verdict = Some(Verdict::RefusedRetained);
+        self.collected_graph_refusal
+            .get_or_insert("native ownership uncertain");
+        self.mark_partial(
+            "global native retirement",
+            "original static ownership remains uncertain; replacement admission is blocked",
+        );
+    }
+
+    /// Defensive post-Closed refusal (§1.9 row 7 shape): no Install, no
+    /// restart, no refund, no extra disclosure. Unreachable by phase
+    /// order: every sink is Ready and every buffer is reserved.
+    pub(super) fn refuse_graph_after_closed(&mut self, graph: &mut CollectedGraph) {
+        graph.verdict = Some(Verdict::RefusedRetained);
+        self.collected_graph_refusal
+            .get_or_insert("native ownership uncertain");
+    }
+
+    /// Reserve `bytes` for a Facts buffer, refusing untouched on a short
+    /// pool or an overflowed measure. Facts runs before native mutation.
+    pub(super) fn facts_reserve(
+        &mut self,
+        graph: &mut CollectedGraph,
+        reserve: &SemanticResourceReserver,
+        bytes: Option<usize>,
+    ) -> Option<ResourceLease> {
+        let bytes = bytes?;
+        match reserve.reserve(bytes) {
+            Ok(lease) => Some(lease),
+            Err(_) => {
+                self.refuse_graph_before_native(graph);
+                None
+            }
+        }
+    }
+
+    /// Fallback proof check over indexed plan state, replicating
+    /// `fallback_proof_in_plan` without its linear scans: module
+    /// uniqueness from the object index, required targets from the slot
+    /// index, table counts by nested scan (no allocation per entry).
+    /// Module tables come from the old plan: surviving modules keep the
+    /// same derived tables across the removal-only rebuild (G11 guards
+    /// the equivalence against the twin's rebuilt read).
+    pub(super) fn facts_proof_in_plan(
+        proof: &BoundFallbackProof,
+        old_modules: &[plan::ModuleSummary],
+        cursor: &plan::AttachPlan,
+        module_by_object: &BTreeMap<PinnedObjectId, (usize, u8)>,
+        slot_index: &BTreeMap<plan::AttachKey, usize>,
+    ) -> bool {
+        for (left, table) in proof.tables.iter().enumerate() {
+            if proof.tables[..left]
+                .iter()
+                .any(|known| known.address == table.address)
+            {
+                return false;
+            }
+        }
+        let Some((index, count)) = module_by_object.get(&proof.module) else {
+            return false;
+        };
+        if *count != 1 {
+            return false;
+        }
+        let Some(module) = old_modules.get(*index) else {
+            return false;
+        };
+        if module.object != proof.module {
+            return false;
+        }
+        for table in &proof.tables {
+            let required = proof
+                .tables
+                .iter()
+                .filter(|known| known.version == table.version && known.entries == table.entries)
+                .count();
+            let available = module
+                .tables
+                .iter()
+                .filter(|known| known.source == "scan")
+                .filter(|known| known.version == table.version && known.entries == table.entries)
+                .count();
+            if available < required {
+                return false;
+            }
+        }
+        proof.required_targets.keys().all(|required| {
+            let key = plan::AttachKey {
+                object: required.object,
+                file_offset: required.file_offset,
+            };
+            slot_index
+                .get(&key)
+                .and_then(|position| cursor.slots.get(*position))
+                .is_some_and(|slot| {
+                    slot.names.iter().any(|name| name == &required.name)
+                        && slot.module_ids.contains(&module.id)
+                })
+        })
+    }
+
+    /// Clone the cursor plan into the lowering scratch if absent,
+    /// reserving the cursor's measured derivation bound for it.
+    pub(super) fn facts_ensure_scratch(
+        &mut self,
+        graph: &mut CollectedGraph,
+        reserve: &SemanticResourceReserver,
+    ) -> bool {
+        if graph.facts.scratch.is_some() {
+            return true;
+        }
+        if graph.plan.plan().is_none() || graph.plan.required_bytes().is_none() {
+            self.refuse_graph_before_native(graph);
+            return false;
+        }
+        let required = graph.plan.required_bytes();
+        let Some(lease) = self.facts_reserve(graph, reserve, required) else {
+            return false;
+        };
+        let clone = graph.plan.plan().cloned();
+        let Some(clone) = clone else {
+            self.refuse_graph_before_native(graph);
+            return false;
+        };
+        graph.facts.scratch_storage = Some(lease);
+        graph.facts.scratch = Some(clone);
+        true
+    }
+
+    /// Whether the plan slot at `position` is removed by the graph: its
+    /// index is in the plan cursor's ascending removed list.
+    pub(super) fn graph_slot_removed(
+        graph: &CollectedGraph,
+        position: usize,
+        slots: &[plan::Slot],
+    ) -> bool {
+        match (graph.plan.removed(), slots.get(position)) {
+            (Some(removed), Some(slot)) => removed.binary_search(&slot.index).is_ok(),
+            _ => false,
+        }
+    }
+
+    /// Whether a no-witness native wait has run past the shared wedge
+    /// deadline: stamps the first quiet credit, trips once the whole
+    /// deadline observed no release. One constant, one clock for the
+    /// NativePoll wait and the owed-cancel wait (§1.9).
+    pub(super) fn native_wedge_tripped(since: &mut Option<std::time::Instant>) -> bool {
+        let since = *since.get_or_insert_with(std::time::Instant::now);
+        since.elapsed() >= GRAPH_NATIVE_POLL_WEDGE_DEADLINE
+    }
+
+    /// A Consume row error (§1.9): the graph stays at its Consume
+    /// position with intents and pending retirements kept; the first
+    /// error text is recorded with the post-install reason. A deferred
+    /// batch is re-installed first (defensive: the collected collector
+    /// never produces one); when that refuses, the boxed error is kept
+    /// with the graph instead of dropped.
+    pub(super) fn fail_graph_consume_row(
+        &mut self,
+        graph: &mut CollectedGraph,
+        error: anyhow::Error,
+    ) {
+        if graph.first_error.is_none() {
+            graph.first_error = Some(error.to_string());
+        }
+        if let Ok(mut deferred) = error.downcast::<DeferredDiscoveryItem>()
+            && let Some(batch) = deferred.terminal_batch.take()
+            && self.install_terminal_batch(batch, []).is_err()
+        {
+            graph.retained_error = Some(deferred.into());
+        }
+        graph.verdict = Some(Verdict::RefusedRetained);
+        self.collected_graph_refusal
+            .get_or_insert("terminal graph disposition failed after install");
+    }
+
+    /// A Reclaim refusal (§1.9): the first error text is kept, the
+    /// disclosure ships once per Engine, the handoff moves to the Engine
+    /// chain, the forgotten counter bumps, and the graph is marked for
+    /// process-lifetime retention while Finish continues (not a refusal).
+    pub(super) fn forget_graph_reclaim(&mut self, graph: &mut CollectedGraph, error: String) {
+        if graph.first_error.is_none() {
+            graph.first_error = Some(error);
+        }
+        self.mark_partial(
+            "collected graph reclamation",
+            "a retired graph buffer could not be proven reclaimable; it is retained until process exit",
+        );
+        if let Some(mut handoff) = graph.handoff.take() {
+            handoff.prev = self.retired_files.take();
+            self.retired_files = Some(handoff);
+        }
+        self.collected_graph_reclaim_forgotten =
+            self.collected_graph_reclaim_forgotten.saturating_add(1);
+        graph.reclaim_forgotten = true;
+    }
+
+    /// One bounded service of originals already transferred from the actual
+    /// Q-bounded transport. Acquisition, original dispatch, exit assessment,
+    /// and context cleanup are separate opportunities, even with work > 1.
+    /// This deliberately does not run an ordinary inventory/admission frame.
+    // Contract-pinned D1.2 signature (+transport_at_q); T4b keeps the arity.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn service_collected_finish_records_with(
+        &mut self,
+        session: &mut dyn EngineSession,
+        q: Option<&CollectedFinishQ>,
+        reserve: &SemanticResourceReserver,
+        records: Vec<DiscoveryRecord>,
+        malformed: u64,
+        work: usize,
+        transport_at_q: bool,
+        collect: &mut DiscoveryCollector<'_>,
+    ) -> Result<BacklogOutcome> {
+        if work == 0 {
+            debug_assert!(records.is_empty() && malformed == 0);
+            return Ok(BacklogOutcome {
+                changed: false,
+                progressed: false,
+                pending: self.collected_finish_backlog_pending(session.staged_discovery_len()),
+            });
+        }
+        let previous = self.collected_finish_actions.replace(1);
+        let result = self.with_live_frame(|engine| {
+            engine.service_collected_finish_records_inner(
+                session,
+                q,
+                reserve,
+                records,
+                malformed,
+                transport_at_q,
+                collect,
+            )
+        });
+        self.collected_finish_actions = previous;
+        result
+    }
+
+    // Mirrors the contract-pinned D1.2 arity above; T4b keeps it.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn service_collected_finish_records_inner(
+        &mut self,
+        session: &mut dyn EngineSession,
+        q: Option<&CollectedFinishQ>,
+        reserve: &SemanticResourceReserver,
+        records: Vec<DiscoveryRecord>,
+        malformed: u64,
+        transport_at_q: bool,
+        collect: &mut DiscoveryCollector<'_>,
+    ) -> Result<BacklogOutcome> {
+        // The finish pass owns its budget on both drains below (record
+        // dispatch and terminal batch): their loader scans inherit the
+        // previous tick's spent budget without this reset.
+        self.begin_teardown_pass();
+        let fresh = records.len().saturating_add(malformed as usize);
+        self.charge_discovery_drain(records.len(), malformed);
+        self.record_malformed_discovery(malformed);
+        self.pending_discovery_records
+            .extend(records.into_iter().map(|record| QueuedDiscoveryRecord {
+                record,
+                terminal_owner: None,
+                terminal_exports: Vec::new(),
+            }));
+        self.note_discovery_held_high_water(0);
+        // Keep every transferred original before the native preflight. Refusal
+        // neither drops inputs nor polls a ticket/advances an assessment.
+        self.update_counter_snapshot(session)?;
+        if self.pending_global_retirement.is_some() {
+            let (poll, mut outcome) = self
+                .poll_global_retirement_barrier(session)
+                .expect("the original pending ticket was just checked");
+            if poll == RetirementPoll::Refused {
+                // Refusal is terminal for Finish, never proof of native
+                // closure. Original records, ticket and ownership stay held.
+                bail!(
+                    "ordinary native retirement failed to prove completion; original static ownership remains uncertain; replacement admission is blocked"
+                );
+            }
+            // Ordinary polling intentionally has narrower readiness. Finish
+            // must still account for journals, assessments and retained graph.
+            outcome.pending = self.collected_finish_backlog_pending(session.staged_discovery_len());
+            return Ok(outcome);
+        }
+        if self.global_retirement_frame_owed {
+            self.dispose_collected_finish_recovery_hint();
+            return Ok(BacklogOutcome {
+                changed: false,
+                progressed: true,
+                pending: self.collected_finish_backlog_pending(session.staged_discovery_len()),
+            });
+        }
+        // Barrier (§1.5): a live graph fences records, assessments and the
+        // journal; below, a request creates one graph on the first credit
+        // with an empty queue, no pending assessment and no open
+        // journal/batch, at transport Q and with no fresh records.
+        let create = self.collected_graph.is_none()
+            && self.collected_graph_requested
+            && transport_at_q
+            && fresh == 0
+            && self.pending_discovery_records.is_empty()
+            && self.collected_assessments_passed()
+            && self.terminal_journal.is_none()
+            && self.terminal_batch.is_none();
+        if self.collected_graph.is_some() || create {
+            if create {
+                match reserve.reserve(size_of::<CollectedGraph>() + OWNED_ALLOCATION_PADDING) {
+                    Ok(storage) => {
+                        // A fresh graph starts at the current input
+                        // generation: the constructor zero would
+                        // false-mismatch the Freeze epoch check after any
+                        // earlier graph mutated the inputs (Install step 9),
+                        // refusing and stalling every later graph at Freeze.
+                        let mut graph = Box::new(CollectedGraph::new(storage));
+                        graph.epoch = self.graph_inputs_epoch;
+                        self.collected_graph = Some(graph);
+                        self.collected_graph_requested = false;
+                        #[cfg(test)]
+                        {
+                            self.collected_graphs_created =
+                                self.collected_graphs_created.saturating_add(1);
+                        }
+                    }
+                    Err(_) => {
+                        // OD-8: the box could not be paid. Clear the request
+                        // (never a retry loop); the debt stays pending and
+                        // T4b's `failed` flag takes the finite I2 stop.
+                        self.collected_graph_requested = false;
+                        self.collected_graph_refusal
+                            .get_or_insert("terminal graph refused before native mutation");
+                        self.mark_partial(
+                            "live discovery transaction",
+                            "the bounded terminal graph could not be paid; its originals remain owned",
+                        );
+                        return Ok(BacklogOutcome {
+                            changed: false,
+                            progressed: false,
+                            pending: self
+                                .collected_finish_backlog_pending(session.staged_discovery_len()),
+                        });
+                    }
+                }
+            }
+            let step = self.step_collected_graph(session, q, reserve, collect);
+            if step.changed {
+                self.publish_batch_tail(true)?;
+            }
+            if step.named_generation_lost {
+                // Same text as the dispatch-path bail: one generation guard.
+                let witness = self
+                    .counters
+                    .object_skips
+                    .iter()
+                    .find(|skip| {
+                        skip.subject == "live discovery generation"
+                            && skip.reason.starts_with(
+                                "a retained process generation changed and was scheduled for conservative cleanup;",
+                            )
+                    })
+                    .map_or("enqueue witness unavailable", |skip| skip.reason.as_str());
+                bail!(
+                    "the named process generation changed during live discovery; {witness}; cancel_now={} mutation_stopped={}",
+                    self.cancellation_requested(),
+                    session.mutation_stopped(),
+                );
+            }
+            return Ok(BacklogOutcome {
+                changed: step.changed,
+                progressed: step.progressed,
+                pending: self.collected_finish_backlog_pending(session.staged_discovery_len()),
+            });
+        }
+        let mut additions = false;
+        let mut closure = PauseClosure::new(false);
+        let mut pending_views = PendingViewRetirements::new();
+        if self.terminal_journal.is_some() {
+            let before = self
+                .terminal_batch
+                .as_ref()
+                .map(|batch| (batch.len(), batch.complete));
+            if self
+                .terminal_batch
+                .as_ref()
+                .is_some_and(|batch| !batch.complete)
+            {
+                // An incomplete journal owns its suffix. The supplied collector
+                // continues the actual Q/FIFO instead of waiting for the Engine
+                // backlog to become empty (which this journal itself prevents).
+                match self.collect_terminal_batch(session, collect)? {
+                    Ok(()) => {}
+                    Err(error) => match error.downcast::<IncompleteTerminalDrain>() {
+                        Ok(incomplete) if incomplete.backlog || incomplete.capacity_blocked => {}
+                        Ok(incomplete) => return Err(incomplete.into()),
+                        Err(error) => return Err(error),
+                    },
+                }
+                return Ok(BacklogOutcome {
+                    changed: false,
+                    progressed: before
+                        != self
+                            .terminal_batch
+                            .as_ref()
+                            .map(|batch| (batch.len(), batch.complete)),
+                    pending: true,
+                });
+            }
+            let changed = self
+                .dispatch_terminal_batch(session, &mut additions, &mut pending_views, &mut closure)?
+                .unwrap_or(false);
+            if changed {
+                self.publish_batch_tail(true)?;
+            }
+            return Ok(BacklogOutcome {
+                changed,
+                progressed: changed
+                    || self.collected_finish_actions == Some(0)
+                    || before
+                        != self
+                            .terminal_batch
+                            .as_ref()
+                            .map(|batch| (batch.len(), batch.complete)),
+                pending: self.collected_finish_backlog_pending(session.staged_discovery_len()),
+            });
+        }
+        self.take_frame_fresh_blocked();
+        if self.pending_discovery_records.is_empty() && !self.pending_leader_exit_views.is_empty() {
+            if self.collected_assessment_lap.clean < 2
+                && let Some(view) = self.next_collected_finish_assessment(transport_at_q)
+            {
+                self.settle_leader_exit_assessment(
+                    view,
+                    &mut pending_views,
+                    &mut additions,
+                    &mut closure,
+                );
+                return Ok(BacklogOutcome {
+                    changed: false,
+                    // A lap step is work; laps end (§1.5).
+                    progressed: true,
+                    pending: self.collected_finish_backlog_pending(session.staged_discovery_len()),
+                });
+            }
+            if self.collected_assessment_lap.clean >= 2
+                && let Some(view) = self.pending_leader_exit_views.pop_first()
+            {
+                // R-26 N1 / OD-12: after two consecutive clean passes at Q,
+                // write one still-pending view off with the terminal rule: a
+                // counted link loss, no retirement, order entry cleared.
+                self.pending_leader_exit_order.remove(&view);
+                if self.counted_leader_exit_views.insert(view) {
+                    self.task_uprobe_link_losses = self.task_uprobe_link_losses.saturating_add(1);
+                }
+                return Ok(BacklogOutcome {
+                    changed: false,
+                    progressed: true,
+                    pending: self.collected_finish_backlog_pending(session.staged_discovery_len()),
+                });
+            }
+            // Otherwise fall through to dispatch.
+        }
+        let before = self.pending_discovery_records.len();
+        let mut queued = self
+            .pending_discovery_records
+            .drain(..before.min(1))
+            .collect();
+        let suffix = self.pending_discovery_records.len();
+        let requested_before = self.collected_graph_requested;
+        let result = self.process_discovery_records(
+            session,
+            &mut queued,
+            &mut pending_views,
+            &mut additions,
+            collect,
+            &mut closure,
+        );
+        self.pending_discovery_records.extend(queued);
+        // Re-parked originals preceded the untouched suffix, even on error.
+        let returned = self.pending_discovery_records.len().saturating_sub(suffix);
+        if returned != 0 {
+            self.pending_discovery_records.rotate_right(returned);
+        }
+        let changed = result?;
+        if changed {
+            self.publish_batch_tail(true)?;
+        }
+        Ok(BacklogOutcome {
+            changed,
+            progressed: changed
+                || fresh != 0
+                || self.pending_discovery_records.len() < before
+                || (self.collected_graph_requested && !requested_before),
+            pending: self.collected_finish_backlog_pending(session.staged_discovery_len()),
+        })
+    }
+
+    pub(super) fn next_collected_finish_assessment(
+        &mut self,
+        transport_at_q: bool,
+    ) -> Option<ProcessViewId> {
+        use std::ops::Bound::{Excluded, Unbounded};
+        let lap_ended = match self.collected_finish_assessment_after {
+            None => true,
+            Some(after) => self
+                .pending_leader_exit_views
+                .range((Excluded(after), Unbounded))
+                .next()
+                .is_none(),
+        };
+        if lap_ended {
+            if self.collected_finish_assessment_after.is_some() {
+                // A lap just ended: clean iff it queued nothing new and ran
+                // at Q throughout. Each call folds its transport into exactly
+                // the lap whose view it returns.
+                if !self.collected_assessment_lap.dirty && self.collected_assessment_lap.at_q {
+                    self.collected_assessment_lap.clean =
+                        self.collected_assessment_lap.clean.saturating_add(1);
+                } else {
+                    self.collected_assessment_lap.clean = 0;
+                }
+                if self.collected_assessment_lap.clean >= 2 {
+                    return None;
+                }
+            }
+            // Start the next (or first) lap.
+            self.collected_assessment_lap.dirty = false;
+            self.collected_assessment_lap.at_q = true;
+        }
+        self.collected_assessment_lap.at_q &= transport_at_q;
+        let next = self
+            .collected_finish_assessment_after
+            .and_then(|after| {
+                self.pending_leader_exit_views
+                    .range((Excluded(after), Unbounded))
+                    .next()
+                    .copied()
+            })
+            .or_else(|| self.pending_leader_exit_views.first().copied());
+        self.collected_finish_assessment_after = next;
+        next
+    }
+}

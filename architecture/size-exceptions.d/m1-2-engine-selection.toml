@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+schema = "p11scope-size-exception/2"
+path = "src/discovery/engine/selection.rs"
+max_lines = 2178
+single_item = "NOT a single item: M1.2 topic child holding 38 Engine methods (largest: process_selection_record_inner, 452 lines); approval requested in lane report v080-m1-2"
+reason = "M1.2 topic child of src/discovery/engine.rs: selection-record and selection-binding methods. Over 2,000 lines by topic breadth, not by one item."
+planned_fix = "Pending controller ruling (lane report v080-m1-2): accept as M1.2 granularity or follow-up nested sub-split."

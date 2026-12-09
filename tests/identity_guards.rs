@@ -649,7 +649,7 @@ fn learner_gate_check_rejects_gate_outside_learner() {
 /// with fstat identity only on `KEY_IS_IDENTITY_FILESYSTEMS`.
 #[test]
 fn no_new_production_makedev_bridge() {
-    const ALLOWED: [(&str, &str); 1] = [("src/discovery/identity.rs", "key_is_identity")];
+    const ALLOWED: [(&str, &str); 1] = [("src/discovery/identity/file_proofs_keys.rs", "key_is_identity")];
     let hits = production_hits("makedev(");
     let unexpected: Vec<String> = hits
         .iter()

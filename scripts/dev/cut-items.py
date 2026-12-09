@@ -392,6 +392,11 @@ def cmd_cut(recipe_path, dry_run):
     stem = Path(root).stem
     planned = []
     built = {}  # dest -> planned text (same-run create/append chaining)
+    # The split-from header names the parent module: the cut root,
+    # or the facade root when decl/facade land elsewhere (sibling
+    # splits: split_sources requires the header parent to declare
+    # the child).
+    header_parent = recipe.get("facade_root") or root
     for child in recipe["child"]:
         name = child["name"]
         if not re.fullmatch(r"[a-z][a-z0-9_]*", name):
@@ -449,13 +454,16 @@ def cmd_cut(recipe_path, dry_run):
                 "\n".join(spdx)
                 + "\n"
                 + SPLIT_ATTR
-                + root
+                + header_parent
                 + "\n\nuse super::*;\n\n"
                 + body
                 + "\n"
             )
         else:
-            text = "\n".join(spdx) + "\n" + SPLIT_ATTR + root + "\n\n" + body + "\n"
+            text = (
+                "\n".join(spdx) + "\n" + SPLIT_ATTR + header_parent
+                + "\n\n" + body + "\n"
+            )
         planned.append((name, dest, text, child))
         built[dest] = text
 

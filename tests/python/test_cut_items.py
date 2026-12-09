@@ -1211,7 +1211,7 @@ impl Engine {
 EXPECTED_SPLIT_LEAF = """\
 //! SPDX-License-Identifier: GPL-3.0-or-later
 //! SPDX-FileCopyrightText: 2026 Test <t@t.t>
-//! split-from: src/mid.rs
+//! split-from: src/parent.rs
 
 use super::*;
 

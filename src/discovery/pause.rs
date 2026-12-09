@@ -10893,13 +10893,7 @@ mod tests {
     fn owned_reap_follows_pause_cleanup_before_settlement() {
         let production = crate::test_support::split_sources::production("src/run.rs");
         // The core ordering: cleanup before settlement in the one finish.
-        let finish = production
-            .split_once("    fn finish(\n")
-            .expect("Owned::finish")
-            .1
-            .split_once("\n    }\n}")
-            .expect("finish end")
-            .0;
+        let finish = crate::test_support::split_sources::item_body("src/run.rs", "Owned::finish");
         let cleanup = finish
             .find("self.coordinator.cleanup(")
             .expect("finish cleans up");

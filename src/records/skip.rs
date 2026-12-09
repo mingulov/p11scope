@@ -2348,9 +2348,11 @@ mod tests {
     }
 
     /// The handoff port equals `run.rs` mechanically: the extractor
-    /// reads every `const HANDOFF_*: &str` from `run.rs` in file
-    /// order, and this test compares names, texts and order against
-    /// the live ported consts. A permuted or mistyped port fails.
+    /// reads every `const HANDOFF_*: &str` from `src/run/handoff.rs`
+    /// (the split child holding the run.rs handoff block whole, order
+    /// preserved) in file order, and this test compares names, texts
+    /// and order against the live ported consts. A permuted or
+    /// mistyped port fails.
     #[test]
     fn handoff_port_matches_run_rs_mechanically() {
         use std::process::Command;
@@ -2360,6 +2362,8 @@ mod tests {
             .arg(format!("{root}/src/records/handoff_extract.py"))
             .arg("--root")
             .arg(root)
+            .arg("--run")
+            .arg("src/run/handoff.rs")
             .output()
             .expect("run handoff extractor");
         assert!(

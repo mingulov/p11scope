@@ -832,26 +832,16 @@ fn owned_session_prearms_while_exclusively_borrowing_the_unreleased_child() {
     assert!(prearm < exports && exports < coverage && coverage < ready);
     assert!(route.contains("if owned_prearmed && let Some(generation)"));
 
-    let run = crate::test_support::split_sources::read("src/run.rs");
-    let owned_run = run
-        .split_once("fn run_owned_inner(")
-        .unwrap()
-        .1
-        .split_once("\nfn no_modules_hint(")
-        .unwrap()
-        .0;
+    let owned_run = crate::test_support::split_sources::item_body(
+        "src/run.rs",
+        "fn run_owned_inner_with_host",
+    );
     assert!(
         owned_run.find(".start_owned_session(").unwrap()
             < owned_run.find(".release_until(").unwrap()
     );
     assert!(!owned_entry.contains("child.release_until("));
-    let finish = run
-        .split_once("    fn finish(\n")
-        .unwrap()
-        .1
-        .split_once("\n    }\n}")
-        .unwrap()
-        .0;
+    let finish = crate::test_support::split_sources::item_body("src/run.rs", "Owned::finish");
     assert!(
         finish.find("finish_owned_selection_coverage(").unwrap()
             < finish.find("self.coordinator.cleanup(").unwrap()
@@ -886,21 +876,8 @@ fn initial_provider_exports_are_attached_after_ready_before_first_tick() {
         pos += at + marker.len();
     }
 
-    let production = crate::test_support::split_sources::production("src/run.rs");
-    let profile = production
-        .split_once("fn capture_profile(")
-        .expect("profile loop")
-        .1
-        .split_once("fn capture_trace(")
-        .expect("trace loop bounds the profile loop")
-        .0;
-    let trace = production
-        .split_once("fn capture_trace(")
-        .expect("trace loop")
-        .1
-        .split_once("fn terminal_trace_count_line(")
-        .expect("terminal line bounds the trace loop")
-        .0;
+    let profile = crate::test_support::split_sources::item_body("src/run.rs", "fn capture_profile");
+    let trace = crate::test_support::split_sources::item_body("src/run.rs", "fn capture_trace");
     for (name, body) in [("profile", profile), ("trace", trace)] {
         let mut pos = 0;
         for marker in [
@@ -32425,14 +32402,17 @@ fn typed_per_process_boundary_is_mechanical() {
         "fn finish_capture_with<",
         "fn finish_quiesce_error<",
     ] {
+        let path = name.trim_end_matches('(').trim_end_matches('<');
+        let body = crate::test_support::split_sources::item_body("src/run.rs", path);
+        assert_eq!(
+            run_production.matches(body).count(),
+            1,
+            "unique span for {name}"
+        );
         let start = run_production
-            .find(name)
+            .find(body)
             .unwrap_or_else(|| panic!("{name} exists"));
-        let rest = &run_production[start..];
-        let end = rest
-            .find("\nfn ")
-            .map(|end| start + end)
-            .unwrap_or(run_production.len());
+        let end = start + body.len();
         assert_eq!(
             run_production[start..end].matches(".into_inner()").count(),
             1,

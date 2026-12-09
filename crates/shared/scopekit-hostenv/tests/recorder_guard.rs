@@ -5,7 +5,7 @@
 //! (`scripts/record-parity.sh`): a drifted record-from source must be
 //! refused with the base-blob diagnostic, not recorded as if it were
 //! base behaviour. Each test builds a sparse shared clone of the lane
-//! worktree (no object copy, six files), commits a tamper to one
+//! worktree (no object copy, eleven files since M1.12), commits a tamper to one
 //! guarded file — committed so the cleanliness gate passes and the
 //! blob guard is the check under test — and runs the committed script.
 //! Bounded to seconds (the script fails before any cargo runs);
@@ -31,6 +31,11 @@ fn script_path() -> PathBuf {
 const GUARDED: &[&str] = &[
     "src/userns.rs",
     "src/render.rs",
+    "src/render/causes.rs",
+    "src/render/discovery.rs",
+    "src/render/json.rs",
+    "src/render/live.rs",
+    "src/render/verdict.rs",
     "src/fd_budget.rs",
     "src/caps.rs",
     "src/process_access.rs",
@@ -63,7 +68,8 @@ fn git(root: &Path, args: &[&str]) {
 }
 
 /// Sparse shared clone of the lane worktree with exactly the guarded
-/// files checked out at the lane HEAD: pristine (status-clean).
+/// files checked out at the lane HEAD: pristine (status-clean). Eleven
+/// files since the M1.12 render split (root plus five children).
 fn pristine_fixture(tag: &str) -> PathBuf {
     let root = scratch_root(tag);
     let _ = std::fs::remove_dir_all(&root);
@@ -140,6 +146,31 @@ fn recorder_refuses_drifted_userns_source() {
 #[test]
 fn recorder_refuses_drifted_render_source() {
     assert_refused("src/render.rs");
+}
+
+#[test]
+fn recorder_refuses_drifted_render_causes_source() {
+    assert_refused("src/render/causes.rs");
+}
+
+#[test]
+fn recorder_refuses_drifted_render_discovery_source() {
+    assert_refused("src/render/discovery.rs");
+}
+
+#[test]
+fn recorder_refuses_drifted_render_json_source() {
+    assert_refused("src/render/json.rs");
+}
+
+#[test]
+fn recorder_refuses_drifted_render_live_source() {
+    assert_refused("src/render/live.rs");
+}
+
+#[test]
+fn recorder_refuses_drifted_render_verdict_source() {
+    assert_refused("src/render/verdict.rs");
 }
 
 #[test]

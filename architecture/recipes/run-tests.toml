@@ -1,0 +1,39 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+# C1 recipe: tests out of src/run.rs (lane v080-m1-6).
+# Root: src/run.rs. Applies to the C0 (pre-split) tree.
+# Replay: python3 -I scripts/dev/cut-items.py cut architecture/recipes/run-tests.toml
+# on the C0 tree, then rustfmt the touched files; children reproduce byte-for-byte.
+schema = "p11scope-cut-items/1"
+root = "src/run.rs"
+
+[decl]
+form = "plain"
+after = "<EOF>"
+
+[[child]]
+name = "tests"
+spans = [[15398, 37946]]
+strip_last = 1
+replace = [["#[cfg(test)]\nmod tests {\n", ""]]
+use_super = false
+no_facade = true
+attrs = ["#[cfg(test)]"]
+
+[[child]]
+name = "trace_identity_consumer_tests"
+spans = [[37952, 39184]]
+strip_last = 1
+replace = [["#[cfg(test)]\nmod trace_identity_consumer_tests {\n", ""]]
+use_super = false
+no_facade = true
+attrs = ["#[cfg(test)]"]
+
+[[child]]
+name = "correction1_tests"
+spans = [[39186, 39756]]
+strip_last = 1
+replace = [["#[cfg(test)]\nmod correction1_tests {\n", ""]]
+use_super = false
+no_facade = true
+attrs = ["#[cfg(test)]"]

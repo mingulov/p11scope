@@ -4475,6 +4475,347 @@ sys.exit(130)
 '''
 
 
+class RockyF1Tests(unittest.TestCase):
+    """Rocky F1 carve-out (controller ruling fix1): the exact fanotify-
+    unavailable shape on the system-scope profile cells files the typed
+    rocky-f1 record under --allow-rocky-f1-gap after every later check
+    passes, never PASS; any other shape, or the shape without the flag,
+    stays FAIL. Fixtures are the two real F1 records from the rocky CI
+    leg; end-to-end cases graft the shape onto the passing builders so
+    every downstream check runs against otherwise-valid evidence."""
+
+    FIXTURES = ROOT / "tests/fixtures/public-cli-rocky-f1"
+    RUN_ID = "rocky-f1-test-run"
+
+    F1_DETAIL = "lossy or unknown observation gap class"
+    KNOWN_GAP = "KNOWN-GAP (rocky-f1): "
+
+    @classmethod
+    def oracle(cls):
+        return runpy.run_path(str(ORACLE))
+
+    @classmethod
+    def real(cls, cell):
+        return json.loads((cls.FIXTURES / (cell + ".json")).read_text(encoding="utf-8"))
+
+    @classmethod
+    def inputs(cls, cell):
+        if cell == "system":
+            report, ledger, receipt = inputs(system=True)
+        else:
+            report, ledger, receipt = inputs_mt_system()
+        receipt["cell"] = cell
+        return report, ledger, receipt
+
+    @classmethod
+    def graft_f1(cls, report):
+        oracle = cls.oracle()
+        report["evidence"]["gap_classes"]["observation"] = {
+            "status": "lossy", "causes": ["skipped"]}
+        report["evidence"]["skipped"] = [dict(oracle["LEARNED_UNAVAILABLE_SKIP"])]
+        report["evidence"].update(completeness="PARTIAL",
+                                  verdict_detail="concrete_gap")
+        return report
+
+    @classmethod
+    def record(cls, cell):
+        return {"cell": cell, "branch": "rocky_f1_known_gap", "lane": "profile",
+                "mode": "profile", "known_gap": "rocky_f1",
+                "all_other_checks": "pass"}
+
+    def run_f1(self, cell, mutate=None, *, flag=True, want=1, shape=True):
+        report, ledger, receipt = self.inputs(cell)
+        if shape:
+            self.graft_f1(report)
+        if mutate:
+            mutate(report, ledger, receipt)
+        with tempfile.TemporaryDirectory() as raw:
+            tmp = Path(raw)
+            paths = {}
+            for key, value in (("report", report), ("receipt", receipt)):
+                paths[key] = tmp / key
+                paths[key].write_text(json.dumps(value))
+            paths["ledger"] = tmp / "ledger"
+            paths["ledger"].write_text("\n".join(ledger) + "\n")
+            sidecar = tmp / "sidecar.json"
+            args = [sys.executable, "-I", str(ORACLE),
+                    "--cell", cell, *sum((["--" + key, str(path)]
+                                         for key, path in paths.items()), []),
+                    "--known-failing-sidecar", str(sidecar),
+                    "--run-id", self.RUN_ID]
+            if flag:
+                args.append("--allow-rocky-f1-gap")
+            proc = subprocess.run(args, capture_output=True, text=True, timeout=30)
+            self.assertEqual(proc.returncode, want, proc.stdout + proc.stderr)
+            result = json.loads(proc.stdout)
+            self.assertEqual(result["cell"], cell)
+            self.assertEqual(result["pass"], want == 0)
+            body = (json.loads(sidecar.read_text(encoding="utf-8"))
+                    if sidecar.is_file() else None)
+        return result, body
+
+    def test_f1_skip_matches_the_producer(self):
+        oracle = self.oracle()
+        skip = oracle["LEARNED_UNAVAILABLE_SKIP"]
+        self.assertEqual(set(skip), {"name", "reason"})
+        self.assertEqual(skip["name"], producer_const("LEARNED_SKIP_SUBJECT"))
+        self.assertEqual(skip["reason"], producer_const("LEARNED_UNAVAILABLE_REASON"))
+        port = (ROOT / "src/records/skip.rs").read_text(encoding="utf-8")
+        self.assertIn('"%s"' % skip["name"], port)
+        self.assertIn('"%s"' % skip["reason"], port)
+
+    def test_real_f1_evidence_reports_the_record(self):
+        oracle = self.oracle()
+        for cell in ("system", "mt-system"):
+            with self.subTest(cell=cell):
+                evidence = self.real(cell)["evidence"]
+                self.assertEqual(oracle["rocky_f1_gap_signature"](evidence, cell),
+                                 self.record(cell))
+
+    def test_exact_f1_shape_files_the_record(self):
+        for cell in ("system", "mt-system"):
+            with self.subTest(cell=cell):
+                result, body = self.run_f1(cell)
+                self.assertEqual(result["qualification"], "expected-failure")
+                self.assertTrue(result["detail"].startswith(self.KNOWN_GAP),
+                                result["detail"])
+                self.assertEqual(result["run_id"], self.RUN_ID)
+                self.assertNotIn("proof", result)
+                self.assertEqual(body, {"cell": cell, "run_id": self.RUN_ID,
+                                        "signature": self.record(cell)})
+
+    def test_shape_without_flag_stays_first_error(self):
+        for cell in ("system", "mt-system"):
+            with self.subTest(cell=cell):
+                result, body = self.run_f1(cell, flag=False)
+                self.assertEqual(result["qualification"], "failed")
+                self.assertEqual(result["detail"], self.F1_DETAIL)
+                self.assertIsNone(body)
+
+    def test_exact_cell_never_files_a_record(self):
+        # The flag converts nothing that already passes: an exact
+        # observation with the flag still qualifies (and mints no
+        # sidecar), so a fixed F1 reads as an unexpected pass
+        # downstream, never a silent re-file.
+        for cell in ("system", "mt-system"):
+            with self.subTest(cell=cell):
+                result, body = self.run_f1(cell, flag=True, want=0, shape=False)
+                self.assertEqual(result["qualification"], "owned-provider-counts")
+                self.assertIsNone(body)
+
+    def test_flag_must_be_true_not_truthy(self):
+        # The gate reads `is True` (the CI-GAP-1 precedent): a truthy
+        # non-True value never opens it.
+        oracle = self.oracle()
+        for cell in ("system", "mt-system"):
+            with self.subTest(cell=cell):
+                report, ledger, receipt = self.inputs(cell)
+                self.graft_f1(report)
+                with self.assertRaisesRegex(oracle["EvidenceError"], "observation gap class"):
+                    oracle["judge"](json.dumps(report), "\n".join(ledger) + "\n",
+                                    receipt, cell, allow_rocky_f1_gap=1)
+
+    def test_devin_retired_slot_kills_the_record(self):
+        # Devin probe field 1: counting coverage retired mid-capture.
+        # The mt-system retirement gate fires; `system` has no
+        # retirement gate, so the terminal verdict recompute refuses
+        # the retired slot there. Neither mints a record.
+        result, body = self.run_f1(
+            "mt-system",
+            lambda d, l, r: d["evidence"].update(coverage_retired_slots=1))
+        self.assertEqual(result["qualification"], "failed")
+        self.assertIn("counting coverage retired mid-capture", result["detail"])
+        self.assertIsNone(body)
+        result, body = self.run_f1(
+            "system",
+            lambda d, l, r: d["evidence"].update(coverage_retired_slots=1))
+        self.assertEqual(result["qualification"], "failed")
+        self.assertIn("gap_classes disagree with the counters", result["detail"])
+        self.assertIsNone(body)
+
+    def test_devin_empty_discovery_kills_the_record(self):
+        # Devin probe field 2, literal: an empty discovery list adds a
+        # discovery cause the terminal verdict recompute refuses.
+        for cell in ("system", "mt-system"):
+            with self.subTest(cell=cell):
+                result, body = self.run_f1(
+                    cell, lambda d, l, r: d["evidence"].update(discovery=[]))
+                self.assertEqual(result["qualification"], "failed")
+                self.assertIn("gap_classes disagree with the counters",
+                              result["detail"])
+                self.assertIsNone(body)
+
+    def test_foreign_discovery_kills_the_record_at_admission(self):
+        # Devin probe field 2, admitted past the recompute: a nonempty
+        # discovery that never admits the owned provider fails at the
+        # provider admission check, proving it runs under the flag.
+        def foreign(d, l, r):
+            d["evidence"]["discovery"] = [
+                dict(FOREIGN, path="/foreign.so", tables=[{}])]
+        for cell in ("system", "mt-system"):
+            with self.subTest(cell=cell):
+                result, body = self.run_f1(cell, foreign)
+                self.assertEqual(result["qualification"], "failed")
+                self.assertIn("owned provider not admitted", result["detail"])
+                self.assertIsNone(body)
+
+    def test_devin_empty_functions_kills_the_record(self):
+        # Devin probe field 3: no function rows means no owned
+        # physical targets to count against the ledger.
+        for cell in ("system", "mt-system"):
+            with self.subTest(cell=cell):
+                result, body = self.run_f1(
+                    cell, lambda d, l, r: d.update(functions=[]))
+                self.assertEqual(result["qualification"], "failed")
+                self.assertIn("missing owned physical target", result["detail"])
+                self.assertIsNone(body)
+
+    def test_corrupt_lane_or_mode_kills_the_record(self):
+        # The pre-gate lane/mode pin fires before the allowance is
+        # even read: a metrics-lane report never mints a profile
+        # record.
+        for cell in ("system", "mt-system"):
+            for label, mutate in (
+                    ("lane", lambda d, l, r: d.update(lane="metrics")),
+                    ("capture-mode",
+                     lambda d, l, r: d["capture"].update(mode="metrics"))):
+                with self.subTest(cell=cell, field=label):
+                    result, body = self.run_f1(cell, mutate)
+                    self.assertEqual(result["qualification"], "failed")
+                    self.assertIn("report lane or capture mode differs",
+                                  result["detail"])
+                    self.assertIsNone(body)
+
+    def test_halted_kernel_kills_the_record(self):
+        # Kernel control runs under the flag: a halted capture, or
+        # kernel loss counters, fail instead of filing.
+        for cell in ("system", "mt-system"):
+            with self.subTest(cell=cell, field="capture_halted"):
+                result, body = self.run_f1(
+                    cell, lambda d, l, r: d["evidence"]["kernel_control"].update(
+                        capture_halted=True))
+                self.assertEqual(result["qualification"], "failed")
+                self.assertIn("kernel capture halted or unknown",
+                              result["detail"])
+                self.assertIsNone(body)
+            with self.subTest(cell=cell, field="owner_admission_failures"):
+                result, body = self.run_f1(
+                    cell, lambda d, l, r: d["evidence"]["kernel_control"].update(
+                        owner_admission_failures=1))
+                self.assertEqual(result["qualification"], "failed")
+                self.assertIn("kernel loss or unknown", result["detail"])
+                self.assertIsNone(body)
+
+    def test_broken_terminal_authority_kills_the_record(self):
+        # Terminal authority runs under the flag: a misshapen
+        # interface selection fails there, not at the gap gate.
+        def unshape(d, l, r):
+            del d["evidence"]["interface_selection"]["tuples"]
+        for cell in ("system", "mt-system"):
+            with self.subTest(cell=cell):
+                result, body = self.run_f1(cell, unshape)
+                self.assertEqual(result["qualification"], "failed")
+                self.assertIn("interface_selection", result["detail"])
+                self.assertIsNone(body)
+
+    def test_deficient_owned_count_kills_the_record(self):
+        # Exact owned counts run under the flag: a count the ledger
+        # contradicts fails instead of filing.
+        for cell in ("system", "mt-system"):
+            with self.subTest(cell=cell):
+                def short(d, l, r):
+                    d["functions"][0]["calls"] -= 1
+                result, body = self.run_f1(cell, short)
+                self.assertEqual(result["qualification"], "failed")
+                self.assertIn("owned target count differs", result["detail"])
+                self.assertIsNone(body)
+
+    def test_inexact_gap_shape_files_no_record(self):
+        # The allowance is the exact arm only: any deviation in the
+        # gap shape fails at the gap gate (loss counters fail earlier
+        # at their own pre-gate pin), never a record.
+        oracle = self.oracle()
+        first_use = dict(oracle["LEARNED_FIRST_USE_SKIP"])
+        disabled = {"name": producer_const("LEARNED_SKIP_SUBJECT"),
+                    "reason": producer_const("LEARNED_DISABLED_REASON")}
+        cases = [
+            ("exact-status",
+             lambda d, l, r: d["evidence"]["gap_classes"]["observation"].update(
+                 status="exact"),
+             self.F1_DETAIL),
+            ("extra-skip",
+             lambda d, l, r: d["evidence"]["skipped"].append(dict(first_use)),
+             self.F1_DETAIL),
+            ("modules-skipped",
+             lambda d, l, r: d["evidence"].update(modules_skipped=["libx.so"]),
+             self.F1_DETAIL),
+            ("descendant-gaps",
+             lambda d, l, r: d["evidence"].update(pid_descendant_gaps=1),
+             self.F1_DETAIL),
+            ("extra-cause",
+             lambda d, l, r: d["evidence"]["gap_classes"]["observation"].update(
+                 causes=["skipped", "pid_descendant_gaps"]),
+             self.F1_DETAIL),
+            ("first-use-row",
+             lambda d, l, r: d["evidence"].update(skipped=[first_use]),
+             self.F1_DETAIL),
+            ("disabled-row",
+             lambda d, l, r: d["evidence"].update(skipped=[disabled]),
+             self.F1_DETAIL),
+            ("event-loss",
+             lambda d, l, r: d["evidence"].update(event_loss=1),
+             "loss or unknown event_loss"),
+        ]
+        for cell in ("system", "mt-system"):
+            for label, mutate, detail in cases:
+                with self.subTest(cell=cell, shape=label):
+                    result, body = self.run_f1(cell, mutate)
+                    self.assertEqual(result["qualification"], "failed")
+                    # The gap detail stands alone, or with the
+                    # multi-skip refusal note naming the failed fact.
+                    self.assertTrue(result["detail"] == detail
+                                    or result["detail"].startswith(detail + "; "),
+                                    result["detail"])
+                    self.assertIsNone(body)
+
+    def test_shape_rejects_loss_and_untyped_evidence(self):
+        # The shape restates the pre-gate loss pin (defense in depth:
+        # a lossy counter never mints a record even if it reached the
+        # shape), and untyped evidence never mints one either.
+        oracle = self.oracle()
+        base = self.real("system")["evidence"]
+        for key in oracle["LOSS_COUNTERS"]:
+            with self.subTest(counter=key):
+                mutated = copy.deepcopy(base)
+                mutated[key] = 1
+                self.assertIsNone(
+                    oracle["rocky_f1_gap_signature"](mutated, "system"))
+        for bad in (None, [], "lossy", 0):
+            with self.subTest(evidence=repr(bad)):
+                self.assertIsNone(
+                    oracle["rocky_f1_gap_signature"](bad, "system"))
+
+    def test_shape_is_profile_system_cells_only(self):
+        # Scope, mode and smoke guards: the shape never matches a
+        # metrics cell, a smoke cell, or a non-system scope, so the
+        # flag is inert there.
+        oracle = self.oracle()
+        evidence = self.real("system")["evidence"]
+        for cell in ("mt-system-metrics", "mt-system-trace", "run-short",
+                     "profile-pid", "metrics-pid", "profile-cgroup",
+                     "counter-counts-system", "select-endpoint-system"):
+            with self.subTest(cell=cell):
+                self.assertIsNone(
+                    oracle["rocky_f1_gap_signature"](evidence, cell))
+        # The two carved cells match on the real evidence (pinned
+        # end to end by test_real_f1_evidence_reports_the_record).
+        for cell in ("system", "mt-system"):
+            with self.subTest(cell=cell):
+                self.assertEqual(
+                    oracle["rocky_f1_gap_signature"](evidence, cell),
+                    self.record(cell))
+
+
 class SignalCustodyTests(unittest.TestCase):
     def control(self, mode, want, *, local_output=False):
         with tempfile.TemporaryDirectory() as raw:

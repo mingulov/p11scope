@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
 # SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
-"""Class-closure table: every site of the five repeated classes.
+"""Class-closure table: every site of the six repeated classes.
 
-The five classes are outdir reads/writes, artifact binding, hash
-parsing, curation exit codes, and selector extraction. Each row pins
-one site to its exact file:line, the check guarding it, the killing
-test, and the mutant that test kills.
+The six classes are outdir reads/writes, artifact binding, hash
+parsing, curation exit codes, selector extraction, and the rocky F1
+carve-out. Each row pins one site to its exact file:line, the check
+guarding it, the killing test, and the mutant that test kills.
 
 Line numbers are resolved mechanically by grepping unique anchor
 literals, so the table cannot drift: a moved, duplicated, or deleted
@@ -28,6 +28,11 @@ MODULE = "scripts/privileged_verdict.py"
 WFLOW = "tests/python/test_privileged_tests_workflow.py"
 VTESTS = "tests/python/test_privileged_verdict.py"
 CONVERTER = "scripts/ci/privileged-lib-results.py"
+ORACLE = "scripts/public-cli-oracle.py"
+HSHELL = "scripts/qualify-public-cli.sh"
+VNGSH = "scripts/qualify-public-cli-vng.sh"
+JUDGE = "scripts/ci/judge-rocky-public-cli.py"
+WFPRIV = ".github/workflows/privileged-tests.yml"
 
 # (id, class, site, file, anchors, check, tests, mutants, flag)
 # anchors: one literal or a list. Every occurrence of every anchor is a
@@ -1574,6 +1579,161 @@ ROWS = [
      "present alternatives are listed",
      ("test_list_lists_the_stub_only_alternative",),
      ("F13-S21b: present arm drops listing",), ""),
+    # ---------------- rocky F1 carve-out ----------------
+    ("K1", "rocky", "allowance flag definition", ORACLE,
+     '"--allow-rocky-f1-gap"',
+     "store_true flag; absent keeps every cell strict",
+     ("test_exact_f1_shape_files_the_record",
+      "test_shape_without_flag_stays_first_error",),
+     ("M-flag-del: add_argument line deleted",), ""),
+    ("K2", "rocky", "allowance flag threading", ORACLE,
+     "allow_rocky_f1_gap=args.allow_rocky_f1_gap,",
+     "main() passes the flag into judge()",
+     ("test_exact_f1_shape_files_the_record",),
+     ("M-thread-del: threading line deleted",), ""),
+    ("K3a", "rocky", "shape scope guard", ORACLE,
+     'if CELL_SCOPES.get(cell) != "system":',
+     "nonsystem scopes never mint a record",
+     ("test_shape_is_profile_system_cells_only",),
+     ("M-scope-del: scope guard neutered",), ""),
+    ("K3b", "rocky", "shape mode/smoke guard", ORACLE,
+     'if mode != "profile" or cell in SMOKE_CELLS:',
+     "metrics and smoke cells never mint a record",
+     ("test_shape_is_profile_system_cells_only",),
+     ("M-mode-del: mode/smoke guard neutered",), ""),
+    ("K3c", "rocky", "shape status guard", ORACLE,
+     'if observation.get("status") != "lossy":\n'
+     '        return None\n'
+     '    if observation.get("causes") != ["skipped"]:',
+     "non-lossy observations never mint a record",
+     ("test_inexact_gap_shape_files_no_record",),
+     ("M-status-del: status guard neutered",), ""),
+    ("K3d", "rocky", "shape causes guard", ORACLE,
+     'if observation.get("causes") != ["skipped"]:',
+     "any other cause set never mints a record",
+     ("test_inexact_gap_shape_files_no_record",),
+     ("M-causes-del: causes guard neutered",), ""),
+    ("K3e", "rocky", "shape skip guard", ORACLE,
+     "if evidence.get(\"skipped\") != [LEARNED_UNAVAILABLE_SKIP]:",
+     "any other skip list never mints a record",
+     ("test_inexact_gap_shape_files_no_record",),
+     ("M-skip-del: skip guard neutered",), ""),
+    ("K3f", "rocky", "shape modules guard", ORACLE,
+     'if evidence.get("modules_skipped") != []:\n'
+     "        return None\n"
+     "    gaps = evidence.get(\"pid_descendant_gaps\")",
+     "skipped modules never mint a record",
+     ("test_inexact_gap_shape_files_no_record",),
+     ("M-modules-del: modules guard neutered",), ""),
+    ("K3g", "rocky", "shape gaps guard", ORACLE,
+     "if type(gaps) is not int or gaps != 0:",
+     "nonzero or untyped descendant gaps never mint a record",
+     ("test_inexact_gap_shape_files_no_record",),
+     ("M-gaps-del: gaps guard neutered",), ""),
+    ("K3h", "rocky", "shape loss loop", ORACLE,
+     "    for key in LOSS_COUNTERS:\n"
+     "        value = evidence.get(key)\n"
+     "        if type(value) is not int or value != 0:\n"
+     "            return None\n"
+     '    return {"cell": cell, "branch": ROCKY_F1_BRANCH',
+     "loss counters restate the pre-gate pin inside the shape",
+     ("test_shape_rejects_loss_and_untyped_evidence",),
+     ("M-loss-del: loss loop emptied",), ""),
+    ("K3i", "rocky", "shape evidence-type guard", ORACLE,
+     'if mode != "profile" or cell in SMOKE_CELLS:\n'
+     "        return None\n"
+     "    if not isinstance(evidence, dict):",
+     "untyped evidence never mints a record",
+     ("test_shape_rejects_loss_and_untyped_evidence",),
+     ("M-evidence-del: evidence-type guard neutered",), ""),
+    ("K4", "rocky", "allowance flag gate", ORACLE,
+     "if allow_rocky_f1_gap is True else None",
+     "the shape is read only under is True",
+     ("test_flag_must_be_true_not_truthy",
+      "test_shape_without_flag_stays_first_error",
+      "test_exact_f1_shape_files_the_record",),
+     ("M-is-true: is True becomes truthy",), ""),
+    ("K5", "rocky", "gap-gate opening", ORACLE,
+     "if rocky_f1 is None:",
+     "the exact shape opens the gate; every other shape gates as before",
+     ("test_exact_f1_shape_files_the_record",
+      "test_devin_retired_slot_kills_the_record",
+      "test_devin_empty_discovery_kills_the_record",
+      "test_foreign_discovery_kills_the_record_at_admission",
+      "test_devin_empty_functions_kills_the_record",
+      "test_corrupt_lane_or_mode_kills_the_record",
+      "test_halted_kernel_kills_the_record",
+      "test_broken_terminal_authority_kills_the_record",
+      "test_deficient_owned_count_kills_the_record",),
+     ("M-wrap-true: opening forced shut, the gate always runs",), ""),
+    ("K6", "rocky", "known-gap filing", ORACLE,
+     "if rocky_f1 is not None:",
+     "KnownFailing after all later checks pass, never PASS",
+     ("test_exact_f1_shape_files_the_record",
+      "test_exact_cell_never_files_a_record",),
+     ("M-raise-del: raise deleted, the exact shape passes",), ""),
+    ("K7", "rocky", "unavailable-skip producer pin", ORACLE,
+     'LEARNED_UNAVAILABLE_SKIP = {"name": "learned provider file",',
+     "the exact producer subject and unavailable reason",
+     ("test_f1_skip_matches_the_producer",
+      "test_exact_f1_shape_files_the_record",),
+     ("M-skip-reason: reason becomes another learned reason",), ""),
+    ("K8", "rocky", "harness env mapping", HSHELL,
+     "extra+=(--allow-rocky-f1-gap)",
+     "env maps to the flag for system/mt-system only",
+     ("test_harness_maps_rocky_env_to_flag_on_carved_cells_only",),
+     ("M-map-del: mapping block deleted",), ""),
+    ("K9", "rocky", "vng rocky-only env", VNGSH,
+     "P11SCOPE_ALLOW_ROCKY_F1_GAP=1 ${MODULE",
+     "set on the rocky inner-disk command only",
+     ("test_vng_sets_rocky_env_on_rocky_leg_only",),
+     ("M-env-move: assignment moved to inner.sh",), ""),
+    ("K10", "rocky", "judge uniform failure arm", JUDGE,
+     "if uniform.returncode != 0:",
+     "check-cell-results runs with the rocky declaration; failure fails the judge",
+     ("test_uniform_declaration_matches_the_workflow",
+      "test_rejects_a_dropped_uniform_row",
+      "test_rejects_another_failed_cell",),
+     ("M-subproc-ignore: nonzero uniform rc ignored",), ""),
+    ("K11", "rocky", "judge closed-set missing arm", JUDGE,
+     "for name in sorted(NEED - set(by_cell)):",
+     "a dropped row fails naming it",
+     ("test_rejects_a_missing_cell",),
+     ("M-missing-del: missing loop deleted",), ""),
+    ("K12", "rocky", "judge closed-set extra arm", JUDGE,
+     "for name in sorted(set(by_cell) - NEED):",
+     "an extra row fails naming it",
+     ("test_rejects_an_extra_cell",),
+     ("M-extra-del: extra loop deleted",), ""),
+    ("K13", "rocky", "judge record equality", JUDGE,
+     "if signature != f1_record(cell):",
+     "the sidecar signature must equal the exact oracle record",
+     ("test_record_matches_the_oracle",
+      "test_rejects_a_wrong_record_field",),
+     ("M-record-eq-del: equality deleted",), ""),
+    ("K14", "rocky", "judge sidecar binding", JUDGE,
+     'checker.cell_sidecar_signature(cells, cell, row.get("run_id"))',
+     "run-bound typed sidecar via the uniform gate's own loader",
+     ("test_rejects_a_stale_sidecar",
+      "test_rejects_a_foreign_sidecar",
+      "test_rejects_a_malformed_sidecar",),
+     ("M-bind-raw: shared loader replaced with raw json.load",), ""),
+    ("K15", "rocky", "judge carved-row shape", JUDGE,
+     'if row.get("pass") is not False or row.get("qualification") != "expected-failure":',
+     "a carved row must be a failed expected-failure row",
+     ("test_rejects_an_unexpected_f1_pass",),
+     ("M-shape-del: shape check deleted",), ""),
+    ("K16", "rocky", "workflow mainline-only guard", WFPRIV,
+     'if [ "${{ matrix.rocky }}" != true ]; then',
+     "the shared declaration skips the rocky leg",
+     ("test_rocky_leg_is_fetched_and_carved_out",),
+     ("M-guard-del: guard deleted",), ""),
+    ("K17", "rocky", "workflow inline augmentation", WFPRIV,
+     'expected_cells = expected_cells | {"system", "mt-system"}',
+     "the inline gate admits the carved rows on the rocky leg only",
+     ("test_rocky_leg_is_fetched_and_carved_out",
+      "test_rocky_expected_augmentation_matches_the_workflow",),
+     ("M-aug-del: augmentation deleted",), ""),
 ]
 
 
@@ -1748,11 +1908,12 @@ def render():
         "<!-- Generated by scripts/dev/class_closure_table.py; do not edit. -->",
         "# Class-closure table",
         "",
-        "Every site of the five repeated classes (outdir reads/writes,",
+        "Every site of the six repeated classes (outdir reads/writes,",
         "artifact binding, hash parsing, curation exit codes, selector",
-        "extraction) with its exact file:line, the check, the killing",
-        "test, and the mutant that test kills, except rows flagged OPEN,",
-        "which disclose known gaps with no guard, test, or mutant. Every",
+        "extraction, rocky F1 carve-out) with its exact file:line, the",
+        "check, the killing test, and the mutant that test kills, except",
+        "rows flagged OPEN, which disclose known gaps with no guard, test,",
+        "or mutant. Every",
         "occurrence of every anchor is a row: the generator fails unless",
         "each anchor's row count equals its grep count, so partial picks",
         "cannot render as a complete table. A census over the shared",

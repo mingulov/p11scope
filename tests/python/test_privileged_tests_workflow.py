@@ -1094,7 +1094,12 @@ class PrivilegedTestsWorkflowTests(unittest.TestCase):
         # include: fetched as pinned RPMs (never the mainline deb
         # path), rc 1 admitted to the carve-out judge on that leg
         # only, and judged there on typed records while the uniform
-        # 0|2 gate keeps every other guest leg.
+        # 0|2 gate keeps every other guest leg. The carve-out never
+        # exits before the uniform gates: the shared check-cell-results
+        # declaration stays mainline-only (the rocky judge runs the
+        # same gate with the rocky declaration), and the inline
+        # public-CLI gate runs on every leg with the rocky expected
+        # set extended.
         job = job_body(self.yml, "public-cli")
         includes = re.findall(r"- kernel: (rocky-[^\s]+)\n\s+rocky: true", job)
         self.assertEqual(includes,
@@ -1107,6 +1112,10 @@ class PrivilegedTestsWorkflowTests(unittest.TestCase):
         self.assertIn("0|1|2) ;;", job)
         self.assertIn(
             'python3 -I scripts/ci/judge-rocky-public-cli.py "$out/cells"', job)
+        self.assertIn('if [ "${{ matrix.rocky }}" != true ]; then', job)
+        self.assertIn('if "${{ matrix.rocky }}" == "true":', job)
+        self.assertIn(
+            'expected_cells = expected_cells | {"system", "mt-system"}', job)
         # virtiofsd serves the rocky guest rootfs (no 9p in 5.14).
         self.assertIn("ipxe-qemu virtiofsd", job)
 

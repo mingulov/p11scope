@@ -54,6 +54,12 @@ PARTIAL_EXACT_SYSTEM_METRICS_CELLS = {"counter-counts-system",
 KI47_CELLS = {"counter-counts-system", "counter-timestamps-system",
               "counter-latency-system", "select-endpoint-system"}
 KI47_BRANCH = "ambient_burst_exact_counts"
+# Rocky F1 carve-out (controller ruling fix1): the typed branch of the
+# known-gap record the oracle files for the exact fanotify-unavailable
+# shape on the rocky leg. The record is minted only under
+# --allow-rocky-f1-gap after every later check passes; any other
+# shape, or the shape without the flag, fails at the gap gate.
+ROCKY_F1_BRANCH = "rocky_f1_known_gap"
 MT_CELLS = {"mt-metrics", "mt-errors", "mt-shared", "mt-churn", "mt-trace", "mt-system",
             "mt-system-metrics", "mt-system-trace",
             "counter-latency-mt"}
@@ -128,6 +134,16 @@ EXIT_MID_FLIGHT_SKIP = {"name": "discovery subject", "reason": "process exited m
 LEARNED_FIRST_USE_SKIP = {"name": "learned provider file",
                           "reason": "a provider file was learned after its first use; "
                                     "its earlier calls were not observed"}
+# Learned unavailable fixed row (F1): file learning was unavailable
+# for the capture (the Rocky 5.14 vendor kernel lacks
+# FAN_REPORT_PIDFD), so short-lived first loads of new provider
+# files were not learned. Pinned to render::LEARNED_SKIP_SUBJECT and
+# render::LEARNED_UNAVAILABLE_REASON (and their records::skip ports)
+# by test_public_cli_oracle.py; the rocky-f1 shape accepts exactly
+# this row, never another learned reason.
+LEARNED_UNAVAILABLE_SKIP = {"name": "learned provider file",
+                            "reason": "file learning was unavailable; short-lived first "
+                                      "loads of new provider files were not learned"}
 # Metrics short-lived scope row (v0.7.2 disclosure): a metrics-lane
 # capture that lost short-lived processes files this one fixed row.
 # The gap count rides in evidence.pid_descendant_gaps, never in the
@@ -1131,6 +1147,51 @@ def ki47_burst_signature(evidence, cell):
     return {"cell": cell, "branch": KI47_BRANCH}
 
 
+def rocky_f1_gap_signature(evidence, cell):
+    """Typed rocky-f1 signature for the exact F1 fanotify shape, else None.
+
+    F1 (controller ruling fix1): on the Rocky 5.14 vendor kernel file
+    learning is unavailable, so a system-scope profile capture
+    discloses exactly one learned-unavailable skip with a
+    lossy/skipped observation, no skipped modules, zero descendant
+    gaps and zeroed loss counters. Every condition below must hold;
+    any other shape returns None so the caller stays FAIL. The
+    --allow-rocky-f1-gap flag (rocky leg only) opens the gap gate
+    for this shape alone, runs every later check, and files this
+    record; the record is the whole acceptance, never a blanket
+    skip. Lane, mode, scope and loss counters are pinned by the
+    pre-gate checks before this shape is read; the profile-mode pin
+    is restated here so the record only ever covers profile mode.
+    """
+    if CELL_SCOPES.get(cell) != "system":
+        return None
+    mode = "metrics" if cell in METRICS_CELLS else "profile"
+    if mode != "profile" or cell in SMOKE_CELLS:
+        return None
+    if not isinstance(evidence, dict):
+        return None
+    gap_classes = evidence.get("gap_classes")
+    observation = gap_classes.get("observation", {}) if isinstance(gap_classes, dict) else {}
+    if observation.get("status") != "lossy":
+        return None
+    if observation.get("causes") != ["skipped"]:
+        return None
+    if evidence.get("skipped") != [LEARNED_UNAVAILABLE_SKIP]:
+        return None
+    if evidence.get("modules_skipped") != []:
+        return None
+    gaps = evidence.get("pid_descendant_gaps")
+    if type(gaps) is not int or gaps != 0:
+        return None
+    for key in LOSS_COUNTERS:
+        value = evidence.get(key)
+        if type(value) is not int or value != 0:
+            return None
+    return {"cell": cell, "branch": ROCKY_F1_BRANCH, "lane": mode,
+            "mode": mode, "known_gap": "rocky_f1",
+            "all_other_checks": "pass"}
+
+
 def run_judge(evidence):
     require(evidence.get("pause") == "sigstop", "run pause is not confirmed sigstop")
     attempts, confirmed, partial = (evidence.get("pause_attempts"), evidence.get("pause_confirmed"),
@@ -1142,7 +1203,7 @@ def run_judge(evidence):
 
 
 def judge(report_text, ledger_text, receipt, cell, *, allow_pid_descendant_gaps=False,
-          allow_66_discovery_gap=False, census_text=None):
+          allow_66_discovery_gap=False, allow_rocky_f1_gap=False, census_text=None):
     require(cell in COUNT_CELLS | SMOKE_CELLS, "undeclared cell")
     # Ruling CI-GAP-1: only the hosted-runner host system cells may disclose
     # short-lived descendant exits as runner noise, via an explicit flag.
@@ -1438,48 +1499,57 @@ def judge(report_text, ledger_text, receipt, cell, *, allow_pid_descendant_gaps=
         if type(gaps) is int and ambient_joined > gaps:
             burst_note += ("; over-join: ambient_proven=%d exceeds "
                            "pid_descendant_gaps=%d" % (ambient_joined, gaps))
-    if relaxed:
-        ok_noise = (observation.get("status") == "lossy" and
-                    observation.get("causes") == ["pid_descendant_gaps"])
-        ok_skip_family = (
-            cell in MT_SYSTEM_CELLS
-            and observation.get("status") == "lossy"
-            and isinstance(observation.get("causes"), list)
-            and isinstance(skip_entries, list)
-            and "skipped" in observation["causes"]
-            and set(observation["causes"]) <= {"skipped", "pid_descendant_gaps"}
-            and ok_metrics_row
-            and all(skip == DISCLOSABLE_DISCOVERY_SKIP or
-                    (isinstance(skip, dict) and skip.get("reason") == "null pointer")
-                    for skip in stripped))
-        # No ok_multi_skip here: the multi-skip verdict is strict-only
-        # (relaxed mode never parses the census), and ok_skip_family
-        # above already subsumes its shape.
-        require(ok_exact or ok_noise or ok_skip_family or ok_ambient or ok_quiet
-                or ok_loader_quiet or ok_learned_first_use,
-                "lossy or unknown observation gap class")
-    elif gap66:
-        ok_gap = (observation.get("status") == "lossy" and
-                  observation.get("causes") == ["skipped"] and
-                  evidence.get("skipped") == [{"name": "discovery subject",
-                                               "reason": "discovery unavailable"}])
-        require(ok_exact or ok_gap or ok_ambient or ok_partial_exact or ok_ki47_burst,
-                "lossy or unknown observation gap class")
-    elif scope in ("system", "cgroup"):
-        gap_detail = "lossy or unknown observation gap class"
-        if burst_note is not None:
-            gap_detail += "; " + burst_note
-        if cell == "metrics-cgroup":
-            # KI-38 pin: this cell accepts ONLY the fork arm above;
-            # ok_exact and the ambient arms no longer pass it.
-            require(ok_cgroup_fork, gap_detail)
+    # Rocky F1 carve-out (controller ruling fix1): the exact
+    # fanotify-unavailable shape opens the gap gate below when the
+    # rocky leg passes --allow-rocky-f1-gap; every later check still
+    # runs, and the end of judge() files the typed record instead of
+    # passing. Any other shape, or the shape without the flag, gates
+    # exactly as before.
+    rocky_f1 = (rocky_f1_gap_signature(evidence, cell)
+                if allow_rocky_f1_gap is True else None)
+    if rocky_f1 is None:
+        if relaxed:
+            ok_noise = (observation.get("status") == "lossy" and
+                        observation.get("causes") == ["pid_descendant_gaps"])
+            ok_skip_family = (
+                cell in MT_SYSTEM_CELLS
+                and observation.get("status") == "lossy"
+                and isinstance(observation.get("causes"), list)
+                and isinstance(skip_entries, list)
+                and "skipped" in observation["causes"]
+                and set(observation["causes"]) <= {"skipped", "pid_descendant_gaps"}
+                and ok_metrics_row
+                and all(skip == DISCLOSABLE_DISCOVERY_SKIP or
+                        (isinstance(skip, dict) and skip.get("reason") == "null pointer")
+                        for skip in stripped))
+            # No ok_multi_skip here: the multi-skip verdict is strict-only
+            # (relaxed mode never parses the census), and ok_skip_family
+            # above already subsumes its shape.
+            require(ok_exact or ok_noise or ok_skip_family or ok_ambient or ok_quiet
+                    or ok_loader_quiet or ok_learned_first_use,
+                    "lossy or unknown observation gap class")
+        elif gap66:
+            ok_gap = (observation.get("status") == "lossy" and
+                      observation.get("causes") == ["skipped"] and
+                      evidence.get("skipped") == [{"name": "discovery subject",
+                                                   "reason": "discovery unavailable"}])
+            require(ok_exact or ok_gap or ok_ambient or ok_partial_exact or ok_ki47_burst,
+                    "lossy or unknown observation gap class")
+        elif scope in ("system", "cgroup"):
+            gap_detail = "lossy or unknown observation gap class"
+            if burst_note is not None:
+                gap_detail += "; " + burst_note
+            if cell == "metrics-cgroup":
+                # KI-38 pin: this cell accepts ONLY the fork arm above;
+                # ok_exact and the ambient arms no longer pass it.
+                require(ok_cgroup_fork, gap_detail)
+            else:
+                require(ok_exact or ok_ambient or ok_quiet or ok_lone_gap
+                        or ok_loader_quiet or ok_learned_first_use or ok_multi_skip
+                        or ok_partial_exact or ok_ki47_burst,
+                        gap_detail)
         else:
-            require(ok_exact or ok_ambient or ok_quiet or ok_lone_gap
-                    or ok_loader_quiet or ok_learned_first_use or ok_multi_skip
-                    or ok_partial_exact or ok_ki47_burst,
-                    gap_detail)
-    else:
-        require(ok_exact, "lossy or unknown observation gap class")
+            require(ok_exact, "lossy or unknown observation gap class")
     if cell in MT_SYSTEM_CELLS:
         # Retire-window lane (audits F1/G1), typed: the workload's
         # proven exits leave zero mappers, so no counting coverage may
@@ -1623,6 +1693,19 @@ def judge(report_text, ledger_text, receipt, cell, *, allow_pid_descendant_gaps=
             f"pid_descendant_gaps={gaps}; pid_descendant_gaps_admitted={admitted}; "
             "skipped=[metrics short-lived scope]; "
             "per-caller attribution is not established")
+    if rocky_f1 is not None:
+        # The gap gate above opened for the exact F1 shape only, so
+        # every later check (retirement, kernel control, terminal
+        # authority, provider admission, functions, exact owned
+        # counts) already ran and passed; this record files the known
+        # gap instead of passing. Any later failure raised above and
+        # never reaches here.
+        raise KnownFailing(
+            rocky_f1,
+            "KNOWN-GAP (rocky-f1): file learning unavailable on the capture; "
+            "the exact learned-provider-file row with lossy/skipped observation; "
+            "retirement, kernel control, terminal authority, provider admission, "
+            "functions and owned counts all pass")
     if cell == "sigint":
         require(evidence.get("drain_proven") is True, "SIGINT terminal drain unproven")
     if cell == "verdict-pid":
@@ -1722,6 +1805,14 @@ def main(argv=None):
     parser.add_argument("--allow-66-discovery-gap", action="store_true",
                         help="flake-66: on select-endpoint-system only, disclose exactly one "
                              "redacted discovery skip as a 6.6 transient instead of failing")
+    parser.add_argument("--allow-rocky-f1-gap", action="store_true",
+                        help="rocky F1 carve-out: on the exact fanotify-unavailable shape "
+                             "(system scope, profile mode, the single learned-unavailable "
+                             "skip, lossy/skipped observation, no skipped modules, zero "
+                             "descendant gaps, zeroed loss counters), open the gap gate, "
+                             "run every later check, and file the typed rocky-f1 record "
+                             "instead of passing; the rocky leg alone passes this flag, "
+                             "and any other shape still fails")
     parser.add_argument("--census", default=None,
                         help="ambient-burst lane, evidence-only: on the system cells "
                              "(`system`, `mt-system`) only, append the harness-census "
@@ -1743,6 +1834,7 @@ def main(argv=None):
                                       parse(read(Path(args.receipt))), args.cell,
                                       allow_pid_descendant_gaps=args.allow_pid_descendant_gaps,
                                       allow_66_discovery_gap=args.allow_66_discovery_gap,
+                                      allow_rocky_f1_gap=args.allow_rocky_f1_gap,
                                       census_text=census_text)
         result.update({"pass": True, "qualification": qualification, "detail": detail})
         code = 0

@@ -21,6 +21,12 @@
 # also discloses the named {discovery subject, discovery unavailable}
 # skips; each named cause prints its count, owned counts stay exact, and
 # any other cause still fails.
+# P11SCOPE_ALLOW_ROCKY_F1_GAP=1 (rocky F1 carve-out, controller ruling
+# fix1; set only by the rocky inner-disk leg of
+# qualify-public-cli-vng.sh) lets the oracle file the typed rocky-f1
+# record for the exact F1 fanotify shape on `system`/`mt-system`
+# after every later check passes; default 0 keeps them strict, any
+# other cell stays strict, and any other shape still fails.
 set -u
 _SRC=${BASH_SOURCE[0]:-$0}
 HERE=$(cd "$(dirname "$_SRC")" && pwd) || exit 64
@@ -345,6 +351,16 @@ judge() {
   if [[ "${4:-}" = system || "${4:-}" = mt-system || "${4:-}" = mt-system-metrics || "${4:-}" = mt-system-trace ]] \
       && [ "${P11SCOPE_ALLOW_PID_DESCENDANT_GAPS:-0}" = 1 ]; then
     extra=(--allow-pid-descendant-gaps)
+  fi
+  # Rocky F1 carve-out (controller ruling fix1):
+  # P11SCOPE_ALLOW_ROCKY_F1_GAP=1 (set only by the rocky inner-disk leg
+  # of qualify-public-cli-vng.sh) lets the oracle open the gap gate for
+  # the exact F1 fanotify shape on `system`/`mt-system`, run every later
+  # check, and file the typed rocky-f1 record instead of passing.
+  # Unset/0 keeps them strict, and any other cell stays strict.
+  if [[ "${4:-}" = system || "${4:-}" = mt-system ]] \
+      && [ "${P11SCOPE_ALLOW_ROCKY_F1_GAP:-0}" = 1 ]; then
+    extra+=(--allow-rocky-f1-gap)
   fi
   # Flake-66: the 6.6 leg rarely reports PARTIAL with exactly one
   # redacted discovery skip on select-endpoint-system (short-lived

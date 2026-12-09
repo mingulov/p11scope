@@ -1080,6 +1080,7 @@ fn joint_wedge_surviving_evict_lands_final_ttl_exhausted() {
         image,
         file: 0,
         reason: "joint_birth_predecessor_first".to_string(),
+        transient_pressure: false,
     };
     let mut outcomes = Vec::new();
     for _ in 0..4 {
@@ -1144,6 +1145,78 @@ fn joint_wedge_surviving_evict_lands_final_ttl_exhausted() {
     assert_eq!(ttl_rows[0].caller, Some(caller));
 }
 
+/// Fix2 (devin F4/spark F4): the re-offer streak is u32, so a
+/// forever wedge rows fresh ttl_exhausted strikes past 255 instead
+/// of saturating and coalescing. 260 direct capped re-offers land
+/// 257 distinct rows (strikes 4..=260).
+#[test]
+fn joint_wedge_ttl_strikes_stay_fresh_past_255() {
+    use crate::discovery::engine::inventory_coordinator::semantics::BirthReoffer;
+    use crate::semantics_objects::journal::SessionClosureGrant;
+    use p11scope_ebpf_common::ImageIdentity;
+    use std::collections::BTreeSet;
+    let image = ImageIdentity {
+        task_cookie: 7,
+        exec_id: 0,
+    };
+    let (held, attached) = HeldProviders::with_attachment(1, &["C_SignInit", "C_GenerateKey"]);
+    let mut fixture = JointScene::from_held(held, Some(attached));
+    let pid = std::process::id();
+    let caller = fixture.bind(pid, image, &[0]);
+    let attached = audit_handoff::attachment(&mut fixture);
+    assert!(
+        fixture
+            .real
+            .scene
+            .coordinator
+            .joint_capture_mut()
+            .adapter_mut()
+            .install_closure_grant(&SessionClosureGrant::observe(&attached))
+    );
+    fixture.push(pid, 0, "C_SignInit", 1);
+    let raw1 = fixture.prepare(1);
+    let (mut ingested1, _) = fixture.ingest(raw1);
+    claim_all(&mut fixture, &ingested1);
+    let (births1, _) = prepare_births!(fixture, &ingested1, &attached);
+    assert_eq!(births1.installed, 1, "q1 installs on the fresh key");
+    stage_all(&mut fixture, &mut ingested1);
+    finish_and_commit(&mut fixture);
+    fixture.real.scene.coordinator.registry_mut().publish();
+    let reoffer = BirthReoffer {
+        caller: Some(caller),
+        image,
+        file: 0,
+        reason: "joint_birth_deferred_resource_capacity".to_string(),
+        transient_pressure: true,
+    };
+    for _ in 0..260 {
+        let coordinator = &mut fixture.real.scene.coordinator;
+        let mut h0 = fixture.real.h0.0.borrow_mut();
+        let _ = coordinator.execute_birth_reoffer(&mut h0.capture, &reoffer);
+    }
+    fixture.real.scene.coordinator.registry_mut().publish();
+    let strikes: BTreeSet<u32> = fixture
+        .real
+        .scene
+        .coordinator
+        .registry()
+        .gaps()
+        .iter()
+        .filter(|gap| gap.reason.contains("ttl_exhausted"))
+        .map(|gap| {
+            gap.reason
+                .rsplit("strikes=")
+                .next()
+                .expect("strikes ordinal")
+                .parse::<u32>()
+                .expect("numeric strikes")
+        })
+        .collect();
+    assert_eq!(strikes.len(), 257, "every row fresh, none coalesced");
+    assert_eq!(*strikes.iter().max().expect("rows"), 260, "past 255");
+    assert_eq!(*strikes.iter().next().expect("rows"), 4, "from the cap");
+}
+
 /// r2-s1: the ttl-exhausted disclosure mints a uses-quorum successor
 /// when the binding is successorless (genesis dead, no live), so the
 /// next pass binds live and attribution resumes — with a recovery
@@ -1196,6 +1269,7 @@ fn joint_wedge_ttl_final_mints_quorum_successor() {
         image,
         file: 0,
         reason: "joint_birth_predecessor_first".to_string(),
+        transient_pressure: false,
     };
     let routers = fixture
         .real
@@ -1244,6 +1318,300 @@ fn joint_wedge_ttl_final_mints_quorum_successor() {
             .uses_quorums,
         1,
         "one quorum mint fired"
+    );
+}
+
+/// Fix2 twin (devin F1): a healthy live key under capacity pressure
+/// survives — four capacity-caused capped re-offers row their typed
+/// ttl rows but mint nothing, retire nothing, and the key keeps
+/// converting on the next batch.
+#[test]
+fn joint_wedge_capacity_pressure_never_mints() {
+    use crate::discovery::engine::inventory_coordinator::semantics::BirthReoffer;
+    use crate::semantics_objects::journal::SessionClosureGrant;
+    use p11scope_ebpf_common::ImageIdentity;
+    let image = ImageIdentity {
+        task_cookie: 7,
+        exec_id: 0,
+    };
+    let (held, attached) = HeldProviders::with_attachment(1, &["C_SignInit", "C_GenerateKey"]);
+    let mut fixture = JointScene::from_held(held, Some(attached));
+    let pid = std::process::id();
+    let caller = fixture.bind(pid, image, &[0]);
+    let attached = audit_handoff::attachment(&mut fixture);
+    assert!(
+        fixture
+            .real
+            .scene
+            .coordinator
+            .joint_capture_mut()
+            .adapter_mut()
+            .install_closure_grant(&SessionClosureGrant::observe(&attached))
+    );
+    fixture.push(pid, 0, "C_SignInit", 1);
+    let raw1 = fixture.prepare(1);
+    let (mut ingested1, _) = fixture.ingest(raw1);
+    claim_all(&mut fixture, &ingested1);
+    let (births1, _) = prepare_births!(fixture, &ingested1, &attached);
+    assert_eq!(births1.installed, 1, "q1 installs on the fresh key");
+    stage_all(&mut fixture, &mut ingested1);
+    finish_and_commit(&mut fixture);
+    fixture.real.scene.coordinator.registry_mut().publish();
+    let reoffer = BirthReoffer {
+        caller: Some(caller),
+        image,
+        file: 0,
+        reason: "joint_birth_deferred_resource_capacity".to_string(),
+        transient_pressure: true,
+    };
+    let routers = fixture
+        .real
+        .h0
+        .0
+        .borrow()
+        .capture
+        .current_routers_for(image, 0);
+    assert!(!routers.is_empty(), "the observation persists");
+    for strikes in 4..8u32 {
+        fixture
+            .real
+            .scene
+            .coordinator
+            .disclose_birth_reoffer_ttl_exhausted(&reoffer, strikes, &routers);
+    }
+    fixture.real.scene.coordinator.registry_mut().publish();
+    assert_eq!(
+        fixture
+            .real
+            .scene
+            .coordinator
+            .joint_capture_mut()
+            .adapter_mut()
+            .joint_reentry_counts()
+            .uses_quorums,
+        0,
+        "pressure never mints"
+    );
+    let gaps = fixture.real.scene.coordinator.registry().gaps();
+    assert_eq!(
+        gaps.iter()
+            .filter(|gap| gap.reason.contains("ttl_exhausted"))
+            .count(),
+        4,
+        "four fresh pressure rows"
+    );
+    assert!(
+        gaps.iter().all(|gap| !gap.reason.contains("uses_quorum")),
+        "no quorum row of any kind"
+    );
+    // The key converts on: q2's call binds the same live genesis
+    // (incarnation 0 — no successor minted, nothing retired) and
+    // stages cleanly.
+    fixture.push(pid, 0, "C_SignInit", 2);
+    let raw2 = fixture.prepare(1);
+    let (mut ingested2, _) = fixture.ingest(raw2);
+    claim_all(&mut fixture, &ingested2);
+    assert_eq!(
+        claim_incarnations(&fixture),
+        [0],
+        "q2 binds the surviving genesis"
+    );
+    let _ = prepare_births!(fixture, &ingested2, &attached);
+    stage_all(&mut fixture, &mut ingested2);
+    finish_and_commit(&mut fixture);
+    assert_eq!(
+        fixture
+            .real
+            .scene
+            .coordinator
+            .joint_capture_mut()
+            .adapter_mut()
+            .joint_reentry_counts()
+            .uses_quorums,
+        0,
+        "still no mint after q2"
+    );
+}
+
+/// Fix2 twin (devin F1): a fenced-doomed live key's orphaned call is
+/// counted — the stuck-proof disclosure mints past it and the
+/// recovery row names the retirement and its orphaned claim.
+#[test]
+fn joint_wedge_quorum_mint_counts_orphans() {
+    use crate::discovery::engine::inventory_coordinator::semantics::BirthReoffer;
+    use crate::semantics_objects::journal::SessionClosureGrant;
+    use p11scope_ebpf_common::ImageIdentity;
+    let image = ImageIdentity {
+        task_cookie: 7,
+        exec_id: 0,
+    };
+    let (held, attached) = HeldProviders::with_attachment(1, &["C_SignInit", "C_GenerateKey"]);
+    let mut fixture = JointScene::from_held(held, Some(attached));
+    let pid = std::process::id();
+    let caller = fixture.bind(pid, image, &[0]);
+    let attached = audit_handoff::attachment(&mut fixture);
+    assert!(
+        fixture
+            .real
+            .scene
+            .coordinator
+            .joint_capture_mut()
+            .adapter_mut()
+            .install_closure_grant(&SessionClosureGrant::observe(&attached))
+    );
+    fixture.push(pid, 0, "C_SignInit", 1);
+    let raw1 = fixture.prepare(1);
+    let (mut ingested1, proof0) = fixture.ingest(raw1);
+    claim_all(&mut fixture, &ingested1);
+    let (births1, _) = prepare_births!(fixture, &ingested1, &attached);
+    assert_eq!(births1.installed, 1, "q1 installs on the fresh key");
+    stage_all(&mut fixture, &mut ingested1);
+    finish_and_commit(&mut fixture);
+    fixture.real.scene.coordinator.registry_mut().publish();
+    // q2 files its claim but never converts (stays unconverted).
+    fixture.push(pid, 0, "C_SignInit", 2);
+    let raw2 = fixture.prepare(1);
+    let (ingested2, _) = fixture.ingest(raw2);
+    claim_all(&mut fixture, &ingested2);
+    assert!(
+        fixture
+            .real
+            .scene
+            .coordinator
+            .joint_capture_mut()
+            .adapter_mut()
+            .pose_fenced_doom_for_test(&proof0),
+        "the live key fence-doomed (fallback mark, still live)"
+    );
+    let reoffer = BirthReoffer {
+        caller: Some(caller),
+        image,
+        file: 0,
+        reason: "joint_birth_predecessor_first".to_string(),
+        transient_pressure: false,
+    };
+    let routers = fixture
+        .real
+        .h0
+        .0
+        .borrow()
+        .capture
+        .current_routers_for(image, 0);
+    assert!(!routers.is_empty(), "the observation persists");
+    fixture
+        .real
+        .scene
+        .coordinator
+        .disclose_birth_reoffer_ttl_exhausted(&reoffer, 4, &routers);
+    fixture.real.scene.coordinator.registry_mut().publish();
+    let gaps = fixture.real.scene.coordinator.registry().gaps();
+    let quorum_rows: Vec<_> = gaps
+        .iter()
+        .filter(|gap| gap.reason.contains("uses_quorum pass="))
+        .collect();
+    assert_eq!(quorum_rows.len(), 1, "one recovery row: {gaps:?}");
+    assert!(
+        quorum_rows[0].reason.contains("retired=1"),
+        "the row names the retirement: {}",
+        quorum_rows[0].reason
+    );
+    // Both unconverted claims count: q1's call installed its birth
+    // but never converted either, so q1's and q2's claims orphan
+    // together.
+    assert!(
+        quorum_rows[0].reason.contains("orphaned=2"),
+        "the row counts the orphaned calls: {}",
+        quorum_rows[0].reason
+    );
+}
+
+/// Fix2 twin (devin F1): capacity pressure never mints even past a
+/// doomed key — the mint waits for a stuck-proof re-offer, never a
+/// pressure one. The doomed key keeps its live flag (no retirement)
+/// and no quorum row fires.
+#[test]
+fn joint_wedge_pressure_never_mints_past_doomed() {
+    use crate::discovery::engine::inventory_coordinator::semantics::BirthReoffer;
+    use crate::semantics_objects::journal::SessionClosureGrant;
+    use p11scope_ebpf_common::ImageIdentity;
+    let image = ImageIdentity {
+        task_cookie: 7,
+        exec_id: 0,
+    };
+    let (held, attached) = HeldProviders::with_attachment(1, &["C_SignInit", "C_GenerateKey"]);
+    let mut fixture = JointScene::from_held(held, Some(attached));
+    let pid = std::process::id();
+    let caller = fixture.bind(pid, image, &[0]);
+    let attached = audit_handoff::attachment(&mut fixture);
+    assert!(
+        fixture
+            .real
+            .scene
+            .coordinator
+            .joint_capture_mut()
+            .adapter_mut()
+            .install_closure_grant(&SessionClosureGrant::observe(&attached))
+    );
+    fixture.push(pid, 0, "C_SignInit", 1);
+    let raw1 = fixture.prepare(1);
+    let (mut ingested1, proof0) = fixture.ingest(raw1);
+    claim_all(&mut fixture, &ingested1);
+    let (births1, _) = prepare_births!(fixture, &ingested1, &attached);
+    assert_eq!(births1.installed, 1, "q1 installs on the fresh key");
+    stage_all(&mut fixture, &mut ingested1);
+    finish_and_commit(&mut fixture);
+    fixture.real.scene.coordinator.registry_mut().publish();
+    assert!(
+        fixture
+            .real
+            .scene
+            .coordinator
+            .joint_capture_mut()
+            .adapter_mut()
+            .pose_fenced_doom_for_test(&proof0),
+        "the live key fence-doomed"
+    );
+    let reoffer = BirthReoffer {
+        caller: Some(caller),
+        image,
+        file: 0,
+        reason: "joint_birth_registration_Capacity".to_string(),
+        transient_pressure: true,
+    };
+    let routers = fixture
+        .real
+        .h0
+        .0
+        .borrow()
+        .capture
+        .current_routers_for(image, 0);
+    assert!(!routers.is_empty(), "the observation persists");
+    fixture
+        .real
+        .scene
+        .coordinator
+        .disclose_birth_reoffer_ttl_exhausted(&reoffer, 4, &routers);
+    fixture.real.scene.coordinator.registry_mut().publish();
+    assert_eq!(
+        fixture
+            .real
+            .scene
+            .coordinator
+            .joint_capture_mut()
+            .adapter_mut()
+            .joint_reentry_counts()
+            .uses_quorums,
+        0,
+        "pressure never mints, even past doom"
+    );
+    let gaps = fixture.real.scene.coordinator.registry().gaps();
+    assert!(
+        gaps.iter().any(|gap| gap.reason.contains("ttl_exhausted")),
+        "the pressure episode still rows"
+    );
+    assert!(
+        gaps.iter().all(|gap| !gap.reason.contains("uses_quorum")),
+        "no quorum row of any kind"
     );
 }
 

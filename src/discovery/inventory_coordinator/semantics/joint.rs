@@ -648,11 +648,18 @@ pub(crate) struct PreparedBirthDisposition {
 /// observation so a fresh instance (a distinct registration)
 /// can carry a new birth. `reason` is the original refusal,
 /// disclosed as final only if the re-offer cannot run.
+/// `transient_pressure` (fix2) marks re-offers born of
+/// resource/capacity/storage exhaustion (or the same transient
+/// skew): those never mint or retire a uses-quorum successor — a
+/// healthy key under pressure must survive, never euthanize.
+/// Only stuck-proof re-offers (predecessor-first, admission
+/// retries) may mint, and only past a dead or fenced-doomed key.
 pub(crate) struct BirthReoffer {
     pub(crate) caller: Option<CallerId>,
     pub(crate) image: p11scope_ebpf_common::ImageIdentity,
     pub(crate) file: u32,
     pub(crate) reason: String,
+    pub(crate) transient_pressure: bool,
 }
 
 /// Declined deferred-birth re-offers per (image, file) key before the
@@ -662,7 +669,7 @@ pub(crate) struct BirthReoffer {
 /// Small: each decline is already a named gap, and the eviction
 /// budget still caps the splits; transient pressure (a blip or two)
 /// drains long before the cap.
-pub(crate) const MAX_BIRTH_DECLINES_PER_KEY: u8 = 3;
+pub(crate) const MAX_BIRTH_DECLINES_PER_KEY: u32 = 3;
 
 /// Loss-passes per window row (r17): while Births passes refuse
 /// offers without installing, a fresh typed row lands every this
@@ -813,9 +820,19 @@ struct BirthAssociation {
     // Only the group's first link holds its finite refusal. Publish it
     // after the registration plan releases the original staging index.
     refusal: Option<(Option<CallerId>, BirthRefusal)>,
-    // The (image, file) key for a transient refusal's re-offer,
-    // captured while its receipt still sits at `current`.
-    deferred: Option<(p11scope_ebpf_common::ImageIdentity, u32)>,
+    // The deferred re-offer for a re-offered refusal, captured while
+    // its receipt still sits at `current`.
+    deferred: Option<DeferredBirth>,
+}
+
+/// One deferred birth re-offer: the (image, file) re-offer key plus
+/// whether it stems from transient resource/capacity/storage
+/// pressure (fix2: pressure re-offers never mint or retire a
+/// uses-quorum successor; only stuck-proof re-offers may).
+struct DeferredBirth {
+    image: p11scope_ebpf_common::ImageIdentity,
+    file: u32,
+    transient_pressure: bool,
 }
 
 /// Diagnostic-only birth funnel: every sighting offer dropped at a
@@ -928,8 +945,14 @@ fn retry_without_admission_deferral(
     birth_retry: bool,
     image: p11scope_ebpf_common::ImageIdentity,
     file_slot: u32,
-) -> Option<(p11scope_ebpf_common::ImageIdentity, u32)> {
-    birth_retry.then_some((image, file_slot))
+) -> Option<DeferredBirth> {
+    // A receipt-asked retry without admission: stuck proof, not
+    // capacity pressure (may mint past a dead key).
+    birth_retry.then_some(DeferredBirth {
+        image,
+        file: file_slot,
+        transient_pressure: false,
+    })
 }
 
 /// Why one observed New candidate retained S1. Keep the paid association
@@ -1100,6 +1123,9 @@ fn deferred_disposition(
     deferred_reason: String,
     original_reason: String,
 ) -> PreparedBirthDisposition {
+    // Batch-wide deferrals are always capacity-born (resource room,
+    // association capacity, or a transient registration refusal at
+    // the three call sites): never a mint trigger.
     let reoffers: Vec<BirthReoffer> = birth_reoffer_keys(registry, batch)
         .into_iter()
         .map(|(image, file)| BirthReoffer {
@@ -1107,6 +1133,7 @@ fn deferred_disposition(
             image,
             file,
             reason: original_reason.clone(),
+            transient_pressure: true,
         })
         .collect();
     if reoffers.is_empty() {
@@ -1969,7 +1996,12 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             if batch.entries[entry].defers_birth(adapter) {
                 let receipt = &batch.current[current];
                 association[first].refusal = Some((caller, BirthRefusal::PredecessorFirst));
-                association[first].deferred = Some((receipt.image(), receipt.endpoint().file_slot));
+                // Stuck proof, not pressure: may mint past a dead key.
+                association[first].deferred = Some(DeferredBirth {
+                    image: receipt.image(),
+                    file: receipt.endpoint().file_slot,
+                    transient_pressure: false,
+                });
                 continue;
             }
             let Some(binding) = self.semantic_bindings.get(input.journal_binding().3) else {
@@ -2018,7 +2050,11 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                     &mut self.joint_birth_funnel.resource,
                 ) else {
                     association[first].refusal = Some((caller, BirthRefusal::Resource));
-                    association[first].deferred = Some(reoffer_key);
+                    association[first].deferred = Some(DeferredBirth {
+                        image: reoffer_key.0,
+                        file: reoffer_key.1,
+                        transient_pressure: true,
+                    });
                     continue;
                 };
                 Some(slot)
@@ -2039,8 +2075,15 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                         == crate::discovery::caller_registry::instance_input::JointReceiptInstallRefusal::AlreadySelected
                         && registrations.admitted_feed_is_s1only(input);
                         let refusal = BirthRefusal::Registration(refusal);
+                        // Deferred only on transient pressure (capacity,
+                        // storage, or the same transient skew): never a
+                        // mint trigger.
                         if refusal.transient() || selected_s1only {
-                            association[first].deferred = Some(reoffer_key);
+                            association[first].deferred = Some(DeferredBirth {
+                                image: reoffer_key.0,
+                                file: reoffer_key.1,
+                                transient_pressure: true,
+                            });
                         }
                         association[first].refusal = Some((caller, refusal));
                         continue;
@@ -2197,8 +2240,8 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         let mut reoffers = Vec::new();
         for link in &association {
             if let Some((caller, refusal)) = link.refusal {
-                match link.deferred {
-                    Some((image, file)) => {
+                match &link.deferred {
+                    Some(deferred) => {
                         disclose_s1_birth_deferred(
                             &mut self.registry,
                             caller,
@@ -2206,9 +2249,10 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                         );
                         reoffers.push(BirthReoffer {
                             caller,
-                            image,
-                            file,
+                            image: deferred.image,
+                            file: deferred.file,
                             reason: refusal.reason(),
+                            transient_pressure: deferred.transient_pressure,
                         });
                     }
                     _ => {
@@ -2349,11 +2393,14 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
     /// r2-s1), also mints a uses-quorum successor so the NEXT pass
     /// binds live and attribution resumes — with its own recovery
     /// row. Only the Joint machine calls this, once per capped
-    /// re-offer.
+    /// re-offer. Fix2: capacity-born re-offers never mint or retire
+    /// (a healthy key under pressure survives); stuck-proof
+    /// re-offers mint only past a dead or fenced-doomed binding key,
+    /// and every retirement counts its orphaned claims in the row.
     pub(crate) fn disclose_birth_reoffer_ttl_exhausted(
         &mut self,
         reoffer: &BirthReoffer,
-        strikes: u8,
+        strikes: u32,
         routers: &[crate::discovery::instances::InstanceId],
     ) {
         self.joint_birth_funnel.reoffer_ttl_exhausted = self
@@ -2369,33 +2416,69 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             budget: None,
             units: None,
         });
+        // Capacity pressure never retires: four passes of witness or
+        // storage pressure are not proof the live key is dead. The
+        // ttl row above already names the episode; no mint follows.
+        if reoffer.transient_pressure {
+            return;
+        }
         // Mint for every currently observed router of the key (r6-f3:
         // first-router-only minted 69× on churn bindings while the
-        // signer's own binding starved). Gates skip healthy bindings,
-        // so only dead ones mint; one row per mint (router ordinal
-        // keeps same-pass mints distinct) keeps each visible.
+        // signer's own binding starved). The mint resolves the stuck
+        // binding by caller; healthy, tainted, voidless,
+        // already-minted and raced bindings refuse silently under
+        // this row, while budget exhaustion and binding ambiguity
+        // row their own typed refusal. One row per outcome (pass
+        // plus router ordinals keep same-pass rows distinct) keeps
+        // each visible.
         for router in routers {
-            let minted = self.joint_capture.adapter_mut().mint_uses_successor(
+            let outcome = self.joint_capture.adapter_mut().mint_uses_successor(
                 (reoffer.image.task_cookie, reoffer.image.exec_id),
                 router.get(),
+                reoffer.caller.map(|caller| caller.0),
             );
-            if !minted {
-                continue;
-            }
             let pass = self.joint_capture.adapter().fallback_pass_clock();
-            self.registry.record_gap(RegistryGap {
-                caller: reoffer.caller,
-                module: None,
-                pid: None,
-                subject: crate::inventory_present::JOINT_USES_QUORUM_SUBJECT.into(),
-                reason: format!(
-                    "{} uses_quorum pass={pass} router={}",
-                    crate::inventory_present::JOINT_REENTRY_COMPLETED_REASON,
-                    router.get()
-                ),
-                budget: None,
-                units: None,
-            });
+            match outcome {
+                Ok(minted) => self.registry.record_gap(RegistryGap {
+                    caller: reoffer.caller,
+                    module: None,
+                    pid: None,
+                    subject: crate::inventory_present::JOINT_USES_QUORUM_SUBJECT.into(),
+                    reason: format!(
+                        "{} uses_quorum pass={pass} router={} retired={} orphaned={}",
+                        crate::inventory_present::JOINT_REENTRY_COMPLETED_REASON,
+                        router.get(),
+                        minted.retired,
+                        minted.orphaned_claims,
+                    ),
+                    budget: None,
+                    units: None,
+                }),
+                Err(
+                    refusal @ (crate::semantics_objects::journal::UsesQuorumRefusal::KeysExhausted
+                    | crate::semantics_objects::journal::UsesQuorumRefusal::AmbiguousBinding),
+                ) => {
+                    let cause = match refusal {
+                        crate::semantics_objects::journal::UsesQuorumRefusal::KeysExhausted => {
+                            "keys_exhausted"
+                        }
+                        _ => "ambiguous_binding",
+                    };
+                    self.registry.record_gap(RegistryGap {
+                        caller: reoffer.caller,
+                        module: None,
+                        pid: None,
+                        subject: crate::inventory_present::JOINT_BIRTH_UNAVAILABLE_SUBJECT.into(),
+                        reason: format!(
+                            "joint_uses_quorum_refused {cause} router={} pass={pass}",
+                            router.get()
+                        ),
+                        budget: None,
+                        units: None,
+                    });
+                }
+                Err(_) => {}
+            }
         }
     }
 
@@ -2872,14 +2955,16 @@ mod tests {
             task_cookie: 71,
             exec_id: 0,
         };
-        assert_eq!(
-            retry_without_admission_deferral(true, image, 3),
-            Some((image, 3)),
-            "retries re-offer for a fresh instance"
+        let deferred = retry_without_admission_deferral(true, image, 3)
+            .expect("retries re-offer for a fresh instance");
+        assert_eq!(deferred.image, image);
+        assert_eq!(deferred.file, 3);
+        assert!(
+            !deferred.transient_pressure,
+            "a receipt retry is stuck proof, not pressure"
         );
-        assert_eq!(
-            retry_without_admission_deferral(false, image, 3),
-            None,
+        assert!(
+            retry_without_admission_deferral(false, image, 3).is_none(),
             "plain receipts defer nothing"
         );
     }
@@ -3178,6 +3263,7 @@ mod tests {
             image,
             file: 3,
             reason: "joint_birth_no_admission".into(),
+            transient_pressure: false,
         });
         let funnel = coordinator.joint_birth_funnel();
         assert_eq!(

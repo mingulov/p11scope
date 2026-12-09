@@ -845,8 +845,12 @@ pub(crate) struct InventoryCoordinator<Source: ProcessSource> {
     /// instead of re-earning grace). Only registered keys decline
     /// (protection needs a record), so entries accrue only for
     /// declining registered keys — bounded by the records limit,
-    /// tiny in practice (wedge callers).
-    birth_decline_streak: HashMap<(u64, u64, u32), u8>,
+    /// tiny in practice (wedge callers). u32 (fix2): the streak
+    /// ordinals the ttl_exhausted row, so u8 saturated at 255 and
+    /// coalesced every later row of a forever wedge; u32 keeps rows
+    /// fresh past any run (saturation at 2^32-1 passes is
+    /// unreachable: one streak increment per Births pass).
+    birth_decline_streak: HashMap<(u64, u64, u32), u32>,
     /// Consecutive-pass Births loss-window tracker (r17): every
     /// unattributed stretch lands timestamped typed rows (cadence +
     /// flush), never coalesced repeats alone.

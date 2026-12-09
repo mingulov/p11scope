@@ -811,13 +811,17 @@ enum RetainedMember {
 /// One admitted invocation claim. `returned` keeps the H0 admission's full
 /// return-time fingerprint and `rv` its return value: END corroboration
 /// stays exact against them, and BEGIN attribution checks them through
-/// the producer's rewrite rules.
+/// the producer's rewrite rules. `filed_pass` stamps the fallback pass
+/// at filing (fix2: the taint-expiry sweep prunes only claims filed
+/// while the image was still quarantined, never fresh post-expiry
+/// claims filed during the first unblocked Claiming phase).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct AdmittedJournalClaim {
     admission: u64,
     return_ns: u64,
     returned: CallFingerprint,
     rv: u64,
+    filed_pass: u64,
 }
 
 /// Whether one admitted return (its full fingerprint and rv) is the
@@ -1120,6 +1124,44 @@ pub(crate) struct ExpiredImageTaint {
     pub(crate) cause: Option<TaintCause>,
     pub(crate) pruned_claims: usize,
     pub(crate) pass: u64,
+}
+
+/// One minted uses-quorum successor (fix2): the fresh key plus the
+/// counted retirement it performed — how many live keys of the
+/// stuck binding era-ended, and how many of their unconsumed claims
+/// orphaned (for the typed recovery row; never stranded silent).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct UsesQuorumMint {
+    key: JournalDomainKey,
+    pub(crate) retired: usize,
+    pub(crate) orphaned_claims: usize,
+}
+
+/// Why a uses-quorum mint refused (fix2): every gate names itself
+/// so the disclosure rows the typed cause (or stays silent under
+/// the re-offer's own typed row when the episode already names it).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum UsesQuorumRefusal {
+    /// No binding under (image, router, caller): genesis binds
+    /// healthy without a successor.
+    NoBinding,
+    /// More than one domain tag shares (image, router, caller):
+    /// refuse rather than mint on (or retire) the wrong binding.
+    AmbiguousBinding,
+    /// The binding's latest is productively live: no proof of
+    /// death, so the key survives and its claims still convert.
+    HealthyLive,
+    /// Our own quorum successor is still the live latest of this
+    /// void era: one successor per binding per era, no churn.
+    AlreadyMinted,
+    /// The image is tainted: the TTL quarantine goes first.
+    TaintedImage,
+    /// No void ever fenced history: pre-void eras never mint.
+    Voidless,
+    /// The domain-key budget is full: fail closed like attestation.
+    KeysExhausted,
+    /// The successor incarnation already exists (a race loser).
+    KeyExists,
 }
 
 fn fallback_backoff_passes(chain: u32) -> u32 {
@@ -3088,6 +3130,14 @@ pub(crate) struct JournalAdapter {
     /// quarantine-end mint retires its blocked latest first. Updated
     /// beside the one `image_keys` append.
     binding_latest: BTreeMap<JournalDomainKey, JournalDomainKey>,
+    /// The last uses-quorum successor minted per binding (fix2 F2),
+    /// keyed by the binding's incarnation-0 base: the minted
+    /// incarnation plus the void era (`voided_through`) it minted
+    /// in. Bounds the mint to one successor per binding per era —
+    /// a live latest that still matches this record refuses as
+    /// AlreadyMinted instead of churning. One entry per binding
+    /// that ever quorum-minted, bounded by the key table.
+    quorum_mints: BTreeMap<JournalDomainKey, (u32, u64)>,
     /// Test-only count of binding-incarnation resolutions, for the
     /// per-bind work bound.
     #[cfg(test)]
@@ -3109,8 +3159,9 @@ pub(crate) struct JournalAdapter {
     /// evidences unknown effects (a genuine inconsistency, an
     /// unaccounted abandonment, disposed raw content). A `Some` taint
     /// lifts for fresh births at/above the void fence covering it; a
-    /// `None` taint never lifts. Same cap as the taint set; entries
-    /// leave with their taint.
+    /// `None` taint never lifts by fence (the TTL quarantine still
+    /// expires it after 16 passes). Same cap as the taint set;
+    /// entries leave with their taint.
     taint_evidence: Tracked<BTreeMap<(u64, u64), Option<u64>>>,
     taint_overflow: Tracked<bool>,
     /// Taint-overflow key marks still owed: images whose taint
@@ -3333,6 +3384,7 @@ impl JournalAdapter {
             fallback_pass: 0,
             image_keys: Tracked::new(BTreeMap::new()),
             binding_latest: BTreeMap::new(),
+            quorum_mints: BTreeMap::new(),
             #[cfg(test)]
             binding_resolutions: std::cell::Cell::new(0),
             #[cfg(test)]
@@ -4315,6 +4367,25 @@ impl JournalAdapter {
             .get_mut(&proof.key)
             .expect("posed key")
             .void_fence = key_fence;
+        true
+    }
+
+    /// Tests-only fenced doom: the exact state a void's
+    /// destroyed-proof fence leaves on a still-live key (fallback
+    /// mark recorded, the global fence at the consumed upper) —
+    /// live-flagged but unproductive, the shape the uses-quorum
+    /// mint retires past. Unlike capable doom, the key keeps
+    /// converting until the mint retires it.
+    #[cfg(test)]
+    pub(crate) fn pose_fenced_doom_for_test(&mut self, proof: &JournalDomainProof) -> bool {
+        if !self.keys.contains_key(&proof.key) {
+            return false;
+        }
+        let fenced = (*self.voided_through).max(self.consumed_through);
+        if self.fence_destroyed_proof(proof, fenced).is_none() {
+            return false;
+        }
+        *self.voided_through.edit() = fenced;
         true
     }
 
@@ -5692,9 +5763,11 @@ impl JournalAdapter {
         true
     }
 
-    /// Taint one image for unknown effects (permanent: never lifts).
-    /// Callers evidencing explicitly voided history (a contradiction
-    /// on a void-released invocation) use [`Self::taint_image_at`].
+    /// Taint one image for unknown effects (permanent until the TTL
+    /// quarantine expires: swept after 16 passes, re-tainted on
+    /// arrival). Callers evidencing explicitly voided history (a
+    /// contradiction on a void-released invocation) use
+    /// [`Self::taint_image_at`].
     fn taint_image(&mut self, image: (u64, u64), cause: TaintCause) {
         self.taint_image_at(image, cause, None);
     }
@@ -5879,7 +5952,8 @@ impl JournalAdapter {
     /// match `note_image_taint_at`, which is idempotent for an image
     /// already tainted. Every refusal path that bypasses `taint_image`
     /// must route through this. Disposed raw content and unowned S1-only
-    /// subjects are unknown effects: the taint never lifts.
+    /// subjects are unknown effects: the taint holds until the TTL
+    /// quarantine expires (then re-taints on arrival).
     fn promote_image_taint(&mut self, image: (u64, u64)) {
         self.shed_only_taints.remove(&image);
         self.note_image_taint_at(image, None, None);
@@ -5919,8 +5993,13 @@ impl JournalAdapter {
         // (unretained) images skip: no entry exists to expire (fail
         // closed, documented residual).
         self.taint_passes.insert(image, self.fallback_pass);
+        // A named cause overwrites; an unnamed restamp (promotion)
+        // drops the stored cause so the expiry row reads honest
+        // `unknown` instead of a stale earlier label.
         if let Some(cause) = cause {
             self.taint_causes.insert(image, cause);
+        } else {
+            self.taint_causes.remove(&image);
         }
         if self.tainted_images.edit().insert(image) {
             self.claims_prune_dirty = true;
@@ -6025,61 +6104,149 @@ impl JournalAdapter {
     /// established in-run) can never satisfy the establishing-proof
     /// rules once their genesis key dies, so repeated futile
     /// re-offers mint a fresh live incarnation past the dead latest
-    /// instead of wedging forever. Gated: a latest key must exist
-    /// for the binding (genesis binds healthy without this); the
-    /// image must be untainted (taints quarantine first); some void
-    /// must have fenced history (post-void eras only). Live binding
-    /// keys era-end first (euthanasia: the M2-final caller proves
-    /// futility, so stuck keys retire instead of blocking). The mint
-    /// is a re-entry (continuity seals run;
-    /// objects stay uncertified until establishing proof arrives).
-    /// Returns whether it minted.
-    pub(crate) fn mint_uses_successor(&mut self, image: (u64, u64), router: u64) -> bool {
-        let Some(latest) = self
-            .image_keys
-            .get(&image)
-            .and_then(|keys| {
-                keys.iter()
-                    .filter(|key| key.router == router)
-                    .max_by_key(|key| key.incarnation)
-            })
-            .copied()
-        else {
-            return false;
+    /// instead of wedging forever. Gated (fix2): the stuck binding
+    /// resolves by (image, router, caller), never by router alone
+    /// (sibling bindings never cross); its latest must exist
+    /// (genesis binds healthy without this) and must be dead or
+    /// fenced-doomed (a productively live key is proof AGAINST the
+    /// mint, never euthanized); the image must be untainted (taints
+    /// quarantine first); some void must have fenced history
+    /// (post-void eras only); the domain-key budget must admit one
+    /// more incarnation; at most one quorum successor mints per
+    /// binding per void era. Live keys of the stuck binding retire
+    /// through a counted disposal (every orphaned claim counted for
+    /// the typed row, never stranded silent). The mint is a re-entry
+    /// (continuity seals run; objects stay uncertified until
+    /// establishing proof arrives).
+    pub(crate) fn mint_uses_successor(
+        &mut self,
+        image: (u64, u64),
+        router: u64,
+        caller: Option<u32>,
+    ) -> Result<UsesQuorumMint, UsesQuorumRefusal> {
+        // Binding resolution (fix2 F5): the stuck binding is the one
+        // whose caller files this re-offer. Zero bindings is genesis
+        // (binds healthy); more than one domain tag under the same
+        // (image, router, caller) refuses rather than crossing.
+        let Some(caller) = caller else {
+            return Err(UsesQuorumRefusal::NoBinding);
         };
-        // NO liveness gate (r7-s2): the caller fires only after a
-        // futile triple (M2-final), which proves the binding stuck —
-        // live-flagged but unproductive keys (fenced-doomed, or
-        // refusing every birth) must not block the mint. Live binding
-        // keys era-end below (euthanasia keeps one live incarnation,
-        // like quarantine_mint; their claims transfer/prune via the
-        // dead-old paths). E3/QE races stay safe: the keys.contains
-        // guard lets exactly one mint win.
+        let mut domain_tag = None;
+        let mut ambiguous = false;
+        if let Some(keys) = self.image_keys.get(&image) {
+            for key in keys {
+                if key.router == router && key.caller == caller {
+                    match domain_tag {
+                        None => domain_tag = Some(key.domain_tag),
+                        Some(kept) if kept == key.domain_tag => {}
+                        Some(_) => {
+                            ambiguous = true;
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+        if ambiguous {
+            return Err(UsesQuorumRefusal::AmbiguousBinding);
+        }
+        let Some(domain_tag) = domain_tag else {
+            return Err(UsesQuorumRefusal::NoBinding);
+        };
+        let base = JournalDomainKey {
+            domain_tag,
+            caller,
+            cookie: image.0,
+            exec: image.1,
+            router,
+            incarnation: 0,
+        };
+        let Some(latest) = self.binding_incarnations(base).1 else {
+            return Err(UsesQuorumRefusal::NoBinding);
+        };
+        // Budget (fix2 F2): the same domain-keys ceiling as
+        // attestation — the mint fails closed instead of exhausting
+        // the population the normal path protects.
+        if self.keys.len() >= self.limits.domain_keys {
+            return Err(UsesQuorumRefusal::KeysExhausted);
+        }
         if self.image_taint_blocks(image, *self.voided_through) {
-            return false;
+            return Err(UsesQuorumRefusal::TaintedImage);
         }
         if *self.voided_through == 0 {
-            return false;
+            return Err(UsesQuorumRefusal::Voidless);
+        }
+        // Proof (fix2 F1): a capacity retry is not proof the key is
+        // dead (the disclosure already withholds those); even here,
+        // only a dead or fenced-doomed latest mints. A productively
+        // live latest (live-flagged, no fallback fence) refuses: the
+        // key survives and its claims still convert.
+        let live_latest = self.key_is_live(latest);
+        let fenced_doomed = live_latest
+            && self
+                .death_marks
+                .get(&latest)
+                .is_some_and(|marks| marks.fallback.is_some());
+        if live_latest && !fenced_doomed {
+            return Err(UsesQuorumRefusal::HealthyLive);
+        }
+        // One quorum successor per binding per void era (fix2 F2):
+        // while our own mint is still the live latest of this era,
+        // another mint would just churn. A proven-dead prior (or a
+        // new void era) re-arms.
+        if live_latest
+            && self
+                .quorum_mints
+                .get(&base)
+                .is_some_and(|(incarnation, era)| {
+                    *incarnation == latest.incarnation && *era == *self.voided_through
+                })
+        {
+            return Err(UsesQuorumRefusal::AlreadyMinted);
         }
         let key = JournalDomainKey {
             incarnation: latest.incarnation.saturating_add(1),
             ..latest
         };
+        // E3/QE races stay safe: the keys.contains guard lets exactly
+        // one mint win.
         if self.keys.contains_key(&key) {
-            return false;
+            return Err(UsesQuorumRefusal::KeyExists);
         }
-        if let Some(keys) = self.image_keys.get(&image) {
-            let live: Vec<JournalDomainKey> = keys
-                .iter()
-                .filter(|key| key.router == router && self.key_is_live(**key))
-                .copied()
-                .collect();
-            for old in live {
-                if let Some(state) = self.keys.edit().get_mut(&old) {
-                    state.era_ended = true;
-                }
-                self.note_ended_mark(old);
+        // Counted retirement (fix2 F1): era-end every live key of
+        // THIS binding only (sibling bindings keep theirs), counting
+        // each retired key's unconsumed claims for the typed row.
+        // Converted claims already left the store via consume_claim;
+        // refused begins live in their own image-keyed population and
+        // stay counted there; what the store still holds under a
+        // retired key is unconverted opens plus end-awaiting calls.
+        let doomed: Vec<JournalDomainKey> = self
+            .image_keys
+            .get(&image)
+            .map(|keys| {
+                keys.iter()
+                    .filter(|key| key.same_binding(&base) && self.key_is_live(**key))
+                    .copied()
+                    .collect()
+            })
+            .unwrap_or_default();
+        let mut retired = 0usize;
+        let mut orphaned_claims = 0usize;
+        for old in doomed {
+            orphaned_claims += self
+                .claims
+                .values()
+                .filter_map(|claimants| claimants.get(&old))
+                .map(VecDeque::len)
+                .sum::<usize>();
+            if let Some(state) = self.keys.edit().get_mut(&old) {
+                state.era_ended = true;
             }
+            self.note_ended_mark(old);
+            retired += 1;
+        }
+        if retired > 0 {
+            self.claims_prune_dirty = true;
         }
         self.keys.edit().insert(key, JournalDomainState::default());
         self.image_keys
@@ -6087,16 +6254,18 @@ impl JournalAdapter {
             .entry((key.cookie, key.exec))
             .or_default()
             .push(key);
-        let base = JournalDomainKey {
-            incarnation: 0,
-            ..key
-        };
         let slot = self.binding_latest.entry(base).or_insert(key);
         if key.incarnation >= slot.incarnation {
             *slot = key;
         }
+        self.quorum_mints
+            .insert(base, (key.incarnation, *self.voided_through));
         self.reentry_uses_quorums = self.reentry_uses_quorums.saturating_add(1);
-        true
+        Ok(UsesQuorumMint {
+            key,
+            retired,
+            orphaned_claims,
+        })
     }
 
     /// Drop every retained taint whose pass quarantine expired (r17),
@@ -6106,6 +6275,13 @@ impl JournalAdapter {
     /// Runs after conversions each Births pass (claims pruned here
     /// are post-conversion leftovers, never mid-flight): the next
     /// pass files fresh singletons. Idempotent per pass.
+    /// Fix2: only claims filed while the image was still quarantined
+    /// prune (filed within the TTL after the taint stamp). Fresh
+    /// claims filed during the first post-expiry Claiming phase —
+    /// which production runs before this Births-phase sweep — survive
+    /// with their `filed_pass` at/after the expiry, so the sweep must
+    /// not delete them (deleting them re-taints as a surprise and
+    /// re-wedges the lane the expiry was meant to end).
     pub(crate) fn sweep_expired_taints(&mut self) -> Vec<ExpiredImageTaint> {
         let expired: Vec<(u64, u64)> = self
             .tainted_images
@@ -6116,6 +6292,16 @@ impl JournalAdapter {
         let mut out = Vec::with_capacity(expired.len());
         for image in expired {
             let cause = self.taint_causes.remove(&image);
+            // The quarantine stamp gates the prune below: claims filed
+            // before the stamp's TTL elapsed are tainted-era claims.
+            // A missing stamp fails closed (every claim counts as
+            // pre-expiry, the pre-fix2 shape); expiry implies the
+            // stamp exists.
+            let quarantined_at = self
+                .taint_passes
+                .get(&image)
+                .copied()
+                .unwrap_or(self.fallback_pass);
             self.tainted_images.edit().remove(&image);
             self.taint_evidence.edit().remove(&image);
             self.taint_passes.remove(&image);
@@ -6127,8 +6313,15 @@ impl JournalAdapter {
                 if identity.image != image {
                     return true;
                 }
-                pruned += claimants.values().map(VecDeque::len).sum::<usize>();
-                false
+                claimants.retain(|_, mine| {
+                    let before = mine.len();
+                    mine.retain(|claim| {
+                        claim.filed_pass.saturating_sub(quarantined_at) >= TAINT_TTL_PASSES
+                    });
+                    pruned += before.saturating_sub(mine.len());
+                    !mine.is_empty()
+                });
+                !claimants.is_empty()
             });
             self.claim_counts = self.claim_counts.saturating_sub(pruned);
             out.push(ExpiredImageTaint {
@@ -9415,6 +9608,8 @@ impl JournalAdapter {
             return_ns,
             returned: fingerprint,
             rv: admitted.s1_facts().rv,
+            // Shape probe only, never filed: no taint epoch.
+            filed_pass: 0,
         };
         self.open.values().any(|entry| {
             entry.begin_ordinal > *self.voided_through
@@ -9545,12 +9740,17 @@ impl JournalAdapter {
                 .get(&last)
                 .is_some_and(|state| !state.refused && !state.tainted && !state.era_ended)
         {
+            // A live-to-dead transition: flag the dead-claim prune
+            // like every other retirement (fix2 R2 — the flag's proof
+            // is that a clean flag means nothing droppable).
+            let lived = self.key_is_live(last);
             self.keys
                 .edit()
                 .get_mut(&last)
                 .expect("quarantined key")
                 .era_ended = true;
             self.note_ended_mark(last);
+            self.claims_prune_dirty |= lived;
         }
         if quarantine_mint {
             self.lift_quarantine_ended_taint((key.cookie, key.exec));
@@ -9812,6 +10012,8 @@ impl JournalAdapter {
                         .expect("fingerprint retained its return"),
                     returned: fingerprint,
                     rv: admitted.s1_facts().rv,
+                    // Stamped by `claim_fingerprint` at filing.
+                    filed_pass: 0,
                 },
             )?;
         }
@@ -10395,8 +10597,12 @@ impl JournalAdapter {
     fn claim_fingerprint(
         &mut self,
         key: JournalDomainKey,
-        claim: AdmittedJournalClaim,
+        mut claim: AdmittedJournalClaim,
     ) -> Result<(), AttestationRefusal> {
+        // Stamp the filing pass first (fix2): every production claim
+        // carries its taint epoch, so the expiry sweep prunes only
+        // pre-expiry claims. Callers pass 0; the stamp here is truth.
+        claim.filed_pass = self.fallback_pass;
         let fingerprint = claim.returned;
         let identity = fingerprint.identity();
         #[cfg(test)]
@@ -12439,7 +12645,8 @@ impl JournalAdapter {
         }
         for image in taint {
             // Unaccounted abandonments evidence unknown continuing
-            // effects: the taint never lifts, even once fenced.
+            // effects: the taint holds until the TTL quarantine
+            // expires (fences never lift it; re-taint on arrival).
             self.taint_image_at(image, TaintCause::UnclaimedInvalidation, None);
         }
         for (key, capable) in doomed {
@@ -26423,6 +26630,7 @@ pub(crate) mod tests {
                                     .journal_call_fingerprint()
                                     .expect("fresh admission carries a fingerprint"),
                                 rv: admitted.s1_facts().rv,
+                                filed_pass: 0,
                             },
                         );
                         let cap =
@@ -26598,6 +26806,7 @@ pub(crate) mod tests {
         AdmittedJournalClaim {
             admission: 0,
             return_ns: 0,
+            filed_pass: 0,
             returned: CallFingerprint {
                 image: (begin.image_cookie(), begin.image_exec()),
                 function: begin.descriptor() - 1,
@@ -31917,6 +32126,9 @@ pub(crate) mod tests {
             let claim = AdmittedJournalClaim {
                 admission: 0,
                 return_ns: 0,
+                // Posed directly (bypasses the filing stamp); the test
+                // never sweeps, so the epoch is inert.
+                filed_pass: 0,
                 returned: CallFingerprint {
                     image: refused.image,
                     function: refused.function,
@@ -33657,6 +33869,177 @@ pub(crate) mod tests {
             .expect("fresh identities resume");
     }
 
+    /// Fix2 (devin F3): production phase order is Claiming BEFORE
+    /// Births, and expiry unblocks at read time — so the first
+    /// post-expiry Claiming phase files fresh claims BEFORE the
+    /// Births-phase sweep runs. The sweep must prune only pre-expiry
+    /// claims: the fresh claim survives and converts, and the key
+    /// stays clean (no surprise re-taint). RED pre-fix: the sweep
+    /// deleted the fresh claim too, and conversion re-tainted.
+    #[test]
+    fn object_journal_expiry_sweep_keeps_post_expiry_claim() {
+        use p11scope_ebpf_common::object_wire::OBJECT_ACTION_CREATE;
+
+        let mut scene = Scene::new(image_default());
+        let proof = scene.attest();
+        let key = proof.key;
+        let create = function_id("C_CreateObject");
+        // Tainted-era call: filed, then quarantined.
+        let call = begin_bytes(1, 1, create, 0);
+        scene.ingest(&call);
+        scene.ingest(&end_bytes(&call, OBJECT_ACTION_CREATE, 0, ENTRY_NS + 50));
+        let staged_event = scene
+            .adapter
+            .open
+            .values()
+            .find(|entry| entry.function == create)
+            .expect("staged creation")
+            .end
+            .expect("staged END")
+            .end
+            .payload_base()
+            .event;
+        let a1 = scene
+            .fixture
+            .admit_original_event("C_CreateObject", staged_event);
+        scene.adapter.attest_key(&a1).expect("first attests");
+        scene
+            .adapter
+            .taint_image((COOKIE, EXEC), TaintCause::ClaimAmbiguity);
+        for _ in 0..TAINT_TTL_PASSES {
+            scene.adapter.tick_fallback_backoff();
+        }
+        assert!(
+            !scene.adapter.image_taint_blocks((COOKIE, EXEC), 0),
+            "quarantine served: reads unblock before the sweep"
+        );
+        // Production order: the first post-expiry Claiming phase files
+        // a fresh claim BEFORE the Births-phase sweep runs.
+        let fresh = begin_bytes(2, 1, create, 0);
+        scene.ingest(&fresh);
+        scene.ingest(&end_bytes(&fresh, OBJECT_ACTION_CREATE, 0, ENTRY_NS + 60));
+        let staged_fresh = scene
+            .adapter
+            .open
+            .values()
+            .filter(|entry| entry.function == create)
+            .max_by_key(|entry| entry.begin_ordinal)
+            .expect("staged fresh creation")
+            .end
+            .expect("staged END")
+            .end
+            .payload_base()
+            .event;
+        let a2 = scene
+            .fixture
+            .admit_original_event("C_CreateObject", staged_fresh);
+        let proof2 = scene
+            .adapter
+            .attest_key(&a2)
+            .expect("fresh files pre-sweep");
+        assert_eq!(proof2.key, key, "same live key rebinds");
+        let expired = scene.adapter.sweep_expired_taints();
+        assert_eq!(expired.len(), 1, "one taint expires");
+        assert_eq!(
+            expired[0].pruned_claims, 1,
+            "only the tainted-era claim prunes"
+        );
+        assert_eq!(scene.adapter.claim_counts, 1, "fresh claim survives");
+        assert!(
+            !scene.adapter.is_tainted((COOKIE, EXEC)),
+            "no surprise re-taint"
+        );
+        assert!(scene.adapter.key_is_live(key), "the key resumes live");
+        // The survivor converts: seal attributes the fresh call. The
+        // initial attest queued a phantom paired input; the staged
+        // entries already carry their manual claims, so drain the
+        // phantom (else the seal pairs it onto the fresh entry and
+        // double-claims).
+        scene.pending_claims.clear();
+        let bootstrap = scene.bootstrap(proof2, 0);
+        scene.seal(&bootstrap).expect("fresh converts");
+        // Conversion consumed the survivor's claim and retired its
+        // staging (a refused burn would park it in `refused` instead).
+        assert_eq!(
+            scene.adapter.claim_counts, 0,
+            "the fresh claim converted away"
+        );
+        assert!(
+            scene.adapter.open.is_empty(),
+            "conversion retired the fresh staging"
+        );
+        assert!(scene.adapter.refused.is_empty(), "nothing refused-burned");
+        assert!(
+            !scene.adapter.is_tainted((COOKIE, EXEC)),
+            "still clean after conversion"
+        );
+    }
+
+    /// Fix2 twin (spark F3): an unnamed restamp (promotion to
+    /// unknown effects) drops the stored cause, so the expiry row
+    /// reads honest `unknown` instead of a stale earlier label.
+    #[test]
+    fn object_journal_promotion_restamp_drops_stored_cause() {
+        let mut scene = Scene::new(image_default());
+        scene.attest();
+        scene
+            .adapter
+            .taint_image((COOKIE, EXEC), TaintCause::ClaimAmbiguity);
+        scene.adapter.promote_image_taint((COOKIE, EXEC));
+        for _ in 0..TAINT_TTL_PASSES {
+            scene.adapter.tick_fallback_backoff();
+        }
+        let expired = scene.adapter.sweep_expired_taints();
+        assert_eq!(expired.len(), 1, "one taint expires");
+        assert_eq!(
+            expired[0].cause, None,
+            "promotion left no stale cause behind"
+        );
+    }
+
+    /// Twin: a genuinely pre-expiry claim (filed while the image was
+    /// still quarantined — here, filed before the taint) still prunes
+    /// at expiry with its named count.
+    #[test]
+    fn object_journal_expiry_sweep_prunes_pre_expiry_claim() {
+        use p11scope_ebpf_common::object_wire::OBJECT_ACTION_CREATE;
+
+        let mut scene = Scene::new(image_default());
+        scene.attest();
+        let create = function_id("C_CreateObject");
+        let call = begin_bytes(1, 1, create, 0);
+        scene.ingest(&call);
+        scene.ingest(&end_bytes(&call, OBJECT_ACTION_CREATE, 0, ENTRY_NS + 50));
+        let staged_event = scene
+            .adapter
+            .open
+            .values()
+            .find(|entry| entry.function == create)
+            .expect("staged creation")
+            .end
+            .expect("staged END")
+            .end
+            .payload_base()
+            .event;
+        let a1 = scene
+            .fixture
+            .admit_original_event("C_CreateObject", staged_event);
+        scene.adapter.attest_key(&a1).expect("first attests");
+        scene
+            .adapter
+            .taint_image((COOKIE, EXEC), TaintCause::ClaimAmbiguity);
+        for _ in 0..TAINT_TTL_PASSES {
+            scene.adapter.tick_fallback_backoff();
+        }
+        let expired = scene.adapter.sweep_expired_taints();
+        assert_eq!(expired.len(), 1, "one taint expires");
+        assert_eq!(
+            expired[0].pruned_claims, 1,
+            "the pre-expiry claim prunes, counted"
+        );
+        assert_eq!(scene.adapter.claim_counts, 0, "nothing survives");
+    }
+
     /// Twin: a fresh contradiction during quarantine refreshes it
     /// (re-taint restamps): continuous corruption never expires into
     /// attribution. 15 passes + re-taint + 15 passes still blocks;
@@ -33733,14 +34116,17 @@ pub(crate) mod tests {
             .refused = true;
         assert!(!scene.adapter.key_is_live(key_a));
         let router = proof.key.router;
-        assert!(
-            scene.adapter.mint_uses_successor((COOKIE, EXEC), router),
-            "quorum mints past the dead latest"
-        );
+        let outcome = scene
+            .adapter
+            .mint_uses_successor((COOKIE, EXEC), router, Some(proof.key.caller))
+            .expect("quorum mints past the dead latest");
+        assert_eq!(outcome.retired, 0, "nothing live retires");
+        assert_eq!(outcome.orphaned_claims, 0, "nothing orphans");
         let minted = JournalDomainKey {
             incarnation: key_a.incarnation + 1,
             ..key_a
         };
+        assert_eq!(outcome.key, minted, "the expected successor");
         assert!(scene.adapter.key_is_live(minted));
         let base = JournalDomainKey {
             incarnation: 0,
@@ -33771,10 +34157,17 @@ pub(crate) mod tests {
             .expect("fallback fence lands");
         assert!(scene.adapter.key_is_live(key_a), "still live-flagged");
         let router = proof.key.router;
+        let minted = scene
+            .adapter
+            .mint_uses_successor((COOKIE, EXEC), router, Some(proof.key.caller))
+            .expect("quorum mints past fenced-doomed live");
+        assert_eq!(minted.retired, 1, "the doomed live key retires");
+        assert_eq!(minted.orphaned_claims, 0, "no claims filed");
         assert!(
-            scene.adapter.mint_uses_successor((COOKIE, EXEC), router),
-            "quorum mints past fenced-doomed live"
+            !scene.adapter.key_is_live(key_a),
+            "the doomed key era-ended"
         );
+        assert!(scene.adapter.key_is_live(minted.key), "successor live");
         assert_eq!(
             scene.adapter.joint_reentry_counts().uses_quorums,
             1,
@@ -33782,30 +34175,34 @@ pub(crate) mod tests {
         );
     }
 
-    /// Twins: the quorum mint is gated — tainted image, voidless
-    /// history, or genesis (no latest) all refuse, leaving indexes
-    /// untouched; live keys era-end first (euthanasia).
+    /// Twins (fix2): the quorum mint is gated — a productively
+    /// live latest, a tainted image, voidless history, genesis (no
+    /// latest), or a missing caller all refuse with their typed
+    /// cause, leaving keys, indexes and counts untouched.
     #[test]
     fn object_journal_uses_quorum_gates_hold() {
-        // Live exists: euthanize and mint past it (the M2-final
-        // caller proves futility; stuck keys retire).
+        // Healthy live: proof AGAINST the mint — the key survives.
         let mut scene = Scene::new(image_default());
         let proof = scene.attest();
         *scene.adapter.voided_through.edit() = 7;
         let router = proof.key.router;
-        assert!(
-            scene.adapter.mint_uses_successor((COOKIE, EXEC), router),
-            "live stuck key euthanizes and mints"
+        let caller = proof.key.caller;
+        assert_eq!(
+            scene
+                .adapter
+                .mint_uses_successor((COOKIE, EXEC), router, Some(caller)),
+            Err(UsesQuorumRefusal::HealthyLive),
+            "live healthy key refuses the mint"
         );
         assert!(
-            !scene.adapter.key_is_live(proof.key),
-            "the stuck key era-ended"
+            scene.adapter.key_is_live(proof.key),
+            "the healthy key survives"
         );
-        let fresh = JournalDomainKey {
-            incarnation: proof.key.incarnation + 1,
-            ..proof.key
-        };
-        assert!(scene.adapter.key_is_live(fresh));
+        assert_eq!(
+            scene.adapter.joint_reentry_counts().uses_quorums,
+            0,
+            "no mint counted"
+        );
         // Tainted: the TTL quarantine goes first.
         scene
             .adapter
@@ -33817,14 +34214,18 @@ pub(crate) mod tests {
         scene
             .adapter
             .taint_image((COOKIE, EXEC), TaintCause::SightingFailure);
-        assert!(
-            !scene.adapter.mint_uses_successor((COOKIE, EXEC), router),
+        assert_eq!(
+            scene
+                .adapter
+                .mint_uses_successor((COOKIE, EXEC), router, Some(caller)),
+            Err(UsesQuorumRefusal::TaintedImage),
             "tainted image refuses the mint"
         );
         // Voidless: pre-void eras never quorum-mint.
         let mut scene = Scene::new(image_default());
         let proof = scene.attest();
         let router = proof.key.router;
+        let caller = proof.key.caller;
         scene
             .adapter
             .keys
@@ -33833,8 +34234,11 @@ pub(crate) mod tests {
             .expect("key")
             .refused = true;
         assert_eq!(*scene.adapter.voided_through, 0);
-        assert!(
-            !scene.adapter.mint_uses_successor((COOKIE, EXEC), router),
+        assert_eq!(
+            scene
+                .adapter
+                .mint_uses_successor((COOKIE, EXEC), router, Some(caller)),
+            Err(UsesQuorumRefusal::Voidless),
             "voidless history refuses the mint"
         );
         // Genesis: no latest key needs no successor.
@@ -33842,10 +34246,713 @@ pub(crate) mod tests {
         let proof = scene.attest();
         *scene.adapter.voided_through.edit() = 7;
         let router = proof.key.router;
-        assert!(
-            !scene.adapter.mint_uses_successor((999, 999), router),
+        let caller = proof.key.caller;
+        assert_eq!(
+            scene
+                .adapter
+                .mint_uses_successor((999, 999), router, Some(caller)),
+            Err(UsesQuorumRefusal::NoBinding),
             "unknown image refuses the mint"
         );
+        // Missing caller: the binding cannot scope.
+        assert_eq!(
+            scene
+                .adapter
+                .mint_uses_successor((COOKIE, EXEC), router, None),
+            Err(UsesQuorumRefusal::NoBinding),
+            "no caller refuses the mint"
+        );
+        assert_eq!(
+            scene.adapter.joint_reentry_counts().uses_quorums,
+            0,
+            "refusals never count"
+        );
+    }
+
+    /// Fix2 twin (devin F1): a truly doomed key's orphaned calls are
+    /// counted — the mint retires the fenced-doomed live key and
+    /// reports every unconsumed claim it orphans for the typed row.
+    #[test]
+    fn object_journal_uses_quorum_doomed_orphans_counted() {
+        use p11scope_ebpf_common::object_wire::OBJECT_ACTION_CREATE;
+
+        let mut scene = Scene::new(image_default());
+        let proof = scene.attest();
+        let key_a = proof.key;
+        let create = function_id("C_CreateObject");
+        // Two filed, unconverted claims under the live key.
+        for (thread, end_ns) in [(1u64, ENTRY_NS + 50), (2u64, ENTRY_NS + 60)] {
+            let call = begin_bytes(thread, 1, create, 0);
+            scene.ingest(&call);
+            scene.ingest(&end_bytes(&call, OBJECT_ACTION_CREATE, 0, end_ns));
+            let staged_event = scene
+                .adapter
+                .open
+                .values()
+                .filter(|entry| entry.function == create)
+                .max_by_key(|entry| entry.begin_ordinal)
+                .expect("staged creation")
+                .end
+                .expect("staged END")
+                .end
+                .payload_base()
+                .event;
+            let admitted = scene
+                .fixture
+                .admit_original_event("C_CreateObject", staged_event);
+            let filed = scene.adapter.attest_key(&admitted).expect("files");
+            assert_eq!(filed.key, key_a, "both file under the live key");
+        }
+        assert_eq!(scene.adapter.claim_counts, 2, "two unconverted claims");
+        *scene.adapter.voided_through.edit() = 7;
+        scene
+            .adapter
+            .fence_destroyed_proof(&proof, 7)
+            .expect("fallback fence lands");
+        let minted = scene
+            .adapter
+            .mint_uses_successor((COOKIE, EXEC), proof.key.router, Some(proof.key.caller))
+            .expect("quorum mints past fenced-doomed live");
+        assert_eq!(minted.retired, 1, "the doomed key retires");
+        assert_eq!(minted.orphaned_claims, 2, "both unconverted claims counted");
+        assert!(
+            !scene.adapter.key_is_live(key_a),
+            "the doomed key era-ended"
+        );
+        assert!(scene.adapter.key_is_live(minted.key), "successor live");
+    }
+
+    /// Fix2 twin (spark F5): two bindings on one router do not cross
+    /// — the stuck binding's mint lands on its own successor while
+    /// the healthy sibling's key and claim survive untouched, and
+    /// the sibling's own re-offer refuses as healthy.
+    #[test]
+    fn object_journal_uses_quorum_bindings_do_not_cross() {
+        use p11scope_ebpf_common::object_wire::OBJECT_ACTION_CREATE;
+
+        let mut scene = Scene::new(image_default());
+        let proof_a = scene.attest();
+        let key_a = proof_a.key;
+        // Sibling binding on the SAME image and router, distinct
+        // caller (two bindings, one router). No fixture binds a
+        // second caller for one image (exec ambiguity), so the twin
+        // poses the sibling key directly — with full index
+        // maintenance, exactly as a genuine bind would leave it.
+        let key_b = JournalDomainKey {
+            caller: key_a.caller.wrapping_add(1),
+            ..key_a
+        };
+        assert_eq!(key_a.router, key_b.router, "one shared router");
+        scene
+            .adapter
+            .keys
+            .edit()
+            .insert(key_b, JournalDomainState::default());
+        scene
+            .adapter
+            .image_keys
+            .edit()
+            .entry((COOKIE, EXEC))
+            .or_default()
+            .push(key_b);
+        scene.adapter.binding_latest.insert(
+            JournalDomainKey {
+                incarnation: 0,
+                ..key_b
+            },
+            key_b,
+        );
+        assert!(scene.adapter.key_is_live(key_b), "the sibling lives");
+        // The sibling files a claim through the real filing path: a
+        // staged entry plus its original admission's fingerprint
+        // (fingerprints carry no caller, so the claim is shape-honest
+        // for the staged entry under either key).
+        let create = function_id("C_CreateObject");
+        let call = begin_bytes(1, 1, create, 0);
+        scene.ingest(&call);
+        scene.ingest(&end_bytes(&call, OBJECT_ACTION_CREATE, 0, ENTRY_NS + 50));
+        let staged_event = scene
+            .adapter
+            .open
+            .values()
+            .find(|entry| entry.function == create)
+            .expect("staged creation")
+            .end
+            .expect("staged END")
+            .end
+            .payload_base()
+            .event;
+        let admitted = scene
+            .fixture
+            .admit_original_event("C_CreateObject", staged_event);
+        let fingerprint = admitted
+            .journal_call_fingerprint()
+            .expect("admission carries a fingerprint");
+        scene
+            .adapter
+            .claim_fingerprint(
+                key_b,
+                AdmittedJournalClaim {
+                    admission: admitted.h0_ordinal(),
+                    return_ns: admitted
+                        .journal_return_ns()
+                        .expect("fingerprint retained its return"),
+                    returned: fingerprint,
+                    rv: admitted.s1_facts().rv,
+                    filed_pass: 0,
+                },
+            )
+            .expect("the sibling claim files");
+        assert_eq!(scene.adapter.claim_counts, 1, "one sibling claim");
+        // A dooms; the mint lands on A alone.
+        *scene.adapter.voided_through.edit() = 7;
+        scene
+            .adapter
+            .keys
+            .edit()
+            .get_mut(&key_a)
+            .expect("genesis key")
+            .refused = true;
+        let minted = scene
+            .adapter
+            .mint_uses_successor((COOKIE, EXEC), key_a.router, Some(key_a.caller))
+            .expect("the stuck binding mints");
+        assert!(minted.key.same_binding(&key_a), "A's own successor");
+        assert!(scene.adapter.key_is_live(key_b), "the sibling lives");
+        assert_eq!(scene.adapter.claim_counts, 1, "the sibling claim kept");
+        let base_b = JournalDomainKey {
+            incarnation: 0,
+            ..key_b
+        };
+        assert_eq!(
+            scene.adapter.binding_incarnations(base_b),
+            (Some(key_b), Some(key_b)),
+            "the sibling index untouched"
+        );
+        // The sibling's own re-offer refuses: productively live.
+        assert_eq!(
+            scene
+                .adapter
+                .mint_uses_successor((COOKIE, EXEC), key_b.router, Some(key_b.caller)),
+            Err(UsesQuorumRefusal::HealthyLive),
+            "the healthy sibling refuses"
+        );
+        assert_eq!(
+            scene.adapter.joint_reentry_counts().uses_quorums,
+            1,
+            "one mint, on the stuck binding"
+        );
+    }
+
+    /// Fix2 twin: two domain tags under one (image, router, caller)
+    /// refuse as ambiguous — the mint never lands on (or retires)
+    /// the wrong binding.
+    #[test]
+    fn object_journal_uses_quorum_ambiguous_binding_refuses() {
+        let mut scene = Scene::new(image_default());
+        let proof = scene.attest();
+        let key_a = proof.key;
+        // A second domain tag under A's exact (image, router,
+        // caller): no production fixture poses this (genuine binds
+        // mint fresh callers), so the twin poses the keys directly.
+        let key_b = JournalDomainKey {
+            domain_tag: key_a.domain_tag.wrapping_add(1),
+            ..key_a
+        };
+        assert_ne!(key_a.domain_tag, key_b.domain_tag);
+        scene
+            .adapter
+            .keys
+            .edit()
+            .insert(key_b, JournalDomainState::default());
+        scene
+            .adapter
+            .image_keys
+            .edit()
+            .entry((COOKIE, EXEC))
+            .or_default()
+            .push(key_b);
+        scene.adapter.binding_latest.insert(
+            JournalDomainKey {
+                incarnation: 0,
+                ..key_b
+            },
+            key_b,
+        );
+        *scene.adapter.voided_through.edit() = 7;
+        scene
+            .adapter
+            .keys
+            .edit()
+            .get_mut(&key_a)
+            .expect("genesis key")
+            .refused = true;
+        assert_eq!(
+            scene
+                .adapter
+                .mint_uses_successor((COOKIE, EXEC), key_a.router, Some(key_a.caller)),
+            Err(UsesQuorumRefusal::AmbiguousBinding),
+            "ambiguous bindings refuse, even past a dead latest"
+        );
+        assert_eq!(scene.adapter.keys.len(), 2, "nothing inserted");
+        assert_eq!(
+            scene.adapter.joint_reentry_counts().uses_quorums,
+            0,
+            "nothing minted"
+        );
+        assert!(
+            !scene
+                .adapter
+                .keys
+                .get(&key_a)
+                .expect("doomed key")
+                .era_ended,
+            "nothing retired"
+        );
+        assert!(scene.adapter.key_is_live(key_b), "the other lives");
+    }
+
+    /// Fix2 killing test (devin F2): the quorum mint enforces the
+    /// same domain-key budget as attestation — a full table refuses
+    /// with KeysExhausted instead of inserting past the ceiling.
+    #[test]
+    fn object_journal_uses_quorum_budget_refuses() {
+        let mut scene = Scene::new_with_limits(
+            image_default(),
+            JournalLimits {
+                open_calls: 8,
+                thread_floors: 8,
+                refused_begins: 8,
+                domain_keys: 1,
+                image_sightings: 8,
+            },
+        );
+        let proof = scene.attest();
+        let key_a = proof.key;
+        assert_eq!(scene.adapter.keys.len(), 1, "the budget holds one key");
+        *scene.adapter.voided_through.edit() = 7;
+        scene
+            .adapter
+            .keys
+            .edit()
+            .get_mut(&key_a)
+            .expect("genesis key")
+            .refused = true;
+        assert_eq!(
+            scene
+                .adapter
+                .mint_uses_successor((COOKIE, EXEC), key_a.router, Some(key_a.caller)),
+            Err(UsesQuorumRefusal::KeysExhausted),
+            "a full budget refuses the mint"
+        );
+        assert_eq!(scene.adapter.keys.len(), 1, "nothing inserted past it");
+        assert_eq!(
+            scene.adapter.joint_reentry_counts().uses_quorums,
+            0,
+            "nothing minted"
+        );
+    }
+
+    /// Fix2 killing test (devin F2): at most one quorum successor per
+    /// binding per void era — while our own mint is still the live
+    /// latest of its era (even fenced-doomed), another mint refuses;
+    /// a new void era re-arms.
+    #[test]
+    fn object_journal_uses_quorum_one_per_era() {
+        let mut scene = Scene::new(image_default());
+        let proof = scene.attest();
+        let key_a = proof.key;
+        *scene.adapter.voided_through.edit() = 7;
+        scene
+            .adapter
+            .keys
+            .edit()
+            .get_mut(&key_a)
+            .expect("genesis key")
+            .refused = true;
+        let first = scene
+            .adapter
+            .mint_uses_successor((COOKIE, EXEC), key_a.router, Some(key_a.caller))
+            .expect("the stuck binding mints");
+        assert_eq!(first.key.incarnation, 1, "first successor");
+        // The successor fence-doomed in the SAME era: still no
+        // second mint — the prior one is not proven dead.
+        let era = scene.adapter.keys.get(&first.key).expect("minted").era;
+        let proof_minted = JournalDomainProof {
+            key: first.key,
+            era,
+        };
+        scene
+            .adapter
+            .fence_destroyed_proof(&proof_minted, 7)
+            .expect("fence lands on the successor");
+        assert!(
+            scene.adapter.key_is_live(first.key),
+            "doomed but live-flagged"
+        );
+        assert_eq!(
+            scene
+                .adapter
+                .mint_uses_successor((COOKIE, EXEC), key_a.router, Some(key_a.caller)),
+            Err(UsesQuorumRefusal::AlreadyMinted),
+            "one successor per binding per era"
+        );
+        assert_eq!(scene.adapter.keys.len(), 2, "no churn");
+        // A new void era re-arms the mint past the doomed prior.
+        *scene.adapter.voided_through.edit() = 9;
+        let second = scene
+            .adapter
+            .mint_uses_successor((COOKIE, EXEC), key_a.router, Some(key_a.caller))
+            .expect("a new era re-arms");
+        assert_eq!(second.key.incarnation, 2, "second successor");
+        assert_eq!(second.retired, 1, "the doomed prior retires");
+        assert_eq!(
+            scene.adapter.joint_reentry_counts().uses_quorums,
+            2,
+            "one mint per era"
+        );
+    }
+
+    /// Fix2 site table R2: quarantine-end retires a fenced live key
+    /// through the counted path — the mint records the end, flags
+    /// the dead-claim prune (every other retirement does; the flag's
+    /// proof needs it), and the retired key's unconverted claim
+    /// prunes while the fresh proof's claim stays.
+    #[test]
+    fn object_journal_retirement_quarantine_end_flags_prune() {
+        use p11scope_ebpf_common::object_wire::OBJECT_ACTION_CREATE;
+
+        let mut scene = Scene::new(image_default());
+        let proof = scene.attest();
+        let key_a = proof.key;
+        let create = function_id("C_CreateObject");
+        // Filler history, then an unconverted claim under the key.
+        for thread in 1..=2u64 {
+            let call = begin_bytes(thread, 1, create, 0);
+            scene.ingest(&call);
+            scene.ingest(&end_bytes(
+                &call,
+                OBJECT_ACTION_CREATE,
+                0,
+                ENTRY_NS + thread,
+            ));
+        }
+        let staged_old = scene
+            .adapter
+            .open
+            .values()
+            .filter(|entry| entry.function == create)
+            .max_by_key(|entry| entry.begin_ordinal)
+            .expect("staged creation")
+            .end
+            .expect("staged END")
+            .end
+            .payload_base()
+            .event;
+        let admitted_old = scene
+            .fixture
+            .admit_original_event("C_CreateObject", staged_old);
+        let filed_old = scene.adapter.attest_key(&admitted_old).expect("files");
+        assert_eq!(filed_old.key, key_a, "old claim under the live key");
+        // Fence-doom below fresh proof: the void sits under the next
+        // ordinal, the fence is served at once (chain 0, wait 0).
+        *scene.adapter.voided_through.edit() = 2;
+        scene
+            .adapter
+            .fence_destroyed_proof(&proof, 2)
+            .expect("fallback fence lands");
+        // Fresh establishing proof above the fence ends the
+        // quarantine: the mint retires the fenced live latest.
+        let fresh = begin_bytes(9, 1, create, 0);
+        scene.ingest(&fresh);
+        scene.ingest(&end_bytes(&fresh, OBJECT_ACTION_CREATE, 0, ENTRY_NS + 90));
+        let staged_fresh = scene
+            .adapter
+            .open
+            .values()
+            .filter(|entry| entry.function == create)
+            .max_by_key(|entry| entry.begin_ordinal)
+            .expect("staged fresh creation")
+            .end
+            .expect("staged END")
+            .end
+            .payload_base()
+            .event;
+        assert!(
+            scene
+                .adapter
+                .open
+                .values()
+                .any(|entry| entry.begin_ordinal > 2 && entry.end.is_some()),
+            "fresh proof sits above the fence"
+        );
+        let admitted_fresh = scene
+            .fixture
+            .admit_original_event("C_CreateObject", staged_fresh);
+        let proof_b = scene.adapter.attest_key(&admitted_fresh).expect("QE binds");
+        assert_eq!(proof_b.key.incarnation, 1, "quarantine-end successor");
+        assert!(!scene.adapter.key_is_live(key_a), "the fenced key retired");
+        assert_eq!(
+            scene.adapter.joint_reentry_counts().quarantine_ends,
+            1,
+            "the end counts"
+        );
+        // The retired key's claim prunes; the fresh proof's stays.
+        assert_eq!(scene.adapter.claim_counts, 2, "both claims staged");
+        scene.adapter.prune_dead_claims_for_test();
+        assert_eq!(
+            scene.adapter.claim_counts, 1,
+            "only the retired key's claim prunes"
+        );
+    }
+
+    /// Fix2 site table R3: a seal end (ambiguous Finalize proves no
+    /// completion) names DomainEnded, era-ends the key, and the dead
+    /// key's unconverted claim prunes.
+    #[test]
+    fn object_journal_retirement_seal_end_drops_unconverted_claim() {
+        use p11scope_ebpf_common::object_wire::OBJECT_ACTION_CREATE;
+
+        let (mut scene, proof) = enriched_claim_scene(
+            "C_Finalize",
+            |_, facts| {
+                facts.rv = pkcs11_types::CkRv::GENERAL_ERROR.0;
+            },
+            |_| {},
+        );
+        let key_a = proof.key;
+        let bootstrap = scene.bootstrap(proof, 0);
+        scene.seal(&bootstrap).expect("the Finalize seal certifies");
+        assert!(
+            scene.adapter.key_is_live(key_a),
+            "live until the later seal"
+        );
+        // An unconverted claim with its staging dropped (kept claims,
+        // no open entry): invisible to seals, dead with the key. A
+        // fresh thread: the finalize scene owns thread 1.
+        let create = function_id("C_CreateObject");
+        let call = begin_bytes(7, 7, create, 0);
+        scene.ingest(&call);
+        scene.ingest(&end_bytes(&call, OBJECT_ACTION_CREATE, 0, ENTRY_NS + 50));
+        let staged_event = scene
+            .adapter
+            .open
+            .values()
+            .find(|entry| entry.function == create)
+            .expect("staged creation")
+            .end
+            .expect("staged END")
+            .end
+            .payload_base()
+            .event;
+        let admitted = scene
+            .fixture
+            .admit_original_event("C_CreateObject", staged_event);
+        let filed = scene.adapter.attest_key(&admitted).expect("files");
+        assert_eq!(filed.key, key_a, "claim under the live key");
+        let native = scene
+            .adapter
+            .open
+            .iter()
+            .find(|(_, entry)| entry.function == create)
+            .map(|(native, _)| *native)
+            .expect("the staged entry");
+        assert!(
+            scene.adapter.drop_open_for_test(native),
+            "staging drops, claims keep"
+        );
+        assert_eq!(scene.adapter.claim_counts, 1, "one unconverted claim");
+        foreign_pad(&mut scene);
+        let failure = scene.seal(&bootstrap).expect_err("ambiguity ends the era");
+        assert_eq!(failure.gap, JournalGap::DomainEnded, "the end names");
+        assert!(!scene.adapter.key_is_live(key_a), "the ended key retired");
+        scene.adapter.prune_dead_claims_for_test();
+        assert_eq!(
+            scene.adapter.claim_counts, 0,
+            "the retired key's claim prunes"
+        );
+    }
+
+    /// Fix2 site table R5: a key taint (model surprise) marks the
+    /// key dead and its unconverted claim prunes.
+    #[test]
+    fn object_journal_retirement_key_taint_drops_unconverted_claim() {
+        use p11scope_ebpf_common::object_wire::OBJECT_ACTION_CREATE;
+
+        let mut scene = Scene::new(image_default());
+        let proof = scene.attest();
+        let key_a = proof.key;
+        let create = function_id("C_CreateObject");
+        let call = begin_bytes(1, 1, create, 0);
+        scene.ingest(&call);
+        scene.ingest(&end_bytes(&call, OBJECT_ACTION_CREATE, 0, ENTRY_NS + 50));
+        let staged_event = scene
+            .adapter
+            .open
+            .values()
+            .find(|entry| entry.function == create)
+            .expect("staged creation")
+            .end
+            .expect("staged END")
+            .end
+            .payload_base()
+            .event;
+        let admitted = scene
+            .fixture
+            .admit_original_event("C_CreateObject", staged_event);
+        scene.adapter.attest_key(&admitted).expect("files");
+        assert_eq!(scene.adapter.claim_counts, 1, "one unconverted claim");
+        scene.adapter.surprise_taint_key(key_a);
+        assert!(!scene.adapter.key_is_live(key_a), "the tainted key retired");
+        assert!(
+            scene
+                .adapter
+                .death_marks
+                .get(&key_a)
+                .is_some_and(|marks| marks.tainted),
+            "the taint marks"
+        );
+        scene.adapter.prune_dead_claims_for_test();
+        assert_eq!(
+            scene.adapter.claim_counts, 0,
+            "the retired key's claim prunes"
+        );
+    }
+
+    /// Fix2 site table R6: an image taint retires every live key of
+    /// the image (flags untouched, liveness via the block) and their
+    /// unconverted claims prune. (The sweep rail — prune with a
+    /// typed expiry row — is pinned by the expiry tests.)
+    #[test]
+    fn object_journal_retirement_image_taint_drops_unconverted_claim() {
+        use p11scope_ebpf_common::object_wire::OBJECT_ACTION_CREATE;
+
+        let mut scene = Scene::new(image_default());
+        let proof = scene.attest();
+        let key_a = proof.key;
+        let create = function_id("C_CreateObject");
+        let call = begin_bytes(1, 1, create, 0);
+        scene.ingest(&call);
+        scene.ingest(&end_bytes(&call, OBJECT_ACTION_CREATE, 0, ENTRY_NS + 50));
+        let staged_event = scene
+            .adapter
+            .open
+            .values()
+            .find(|entry| entry.function == create)
+            .expect("staged creation")
+            .end
+            .expect("staged END")
+            .end
+            .payload_base()
+            .event;
+        let admitted = scene
+            .fixture
+            .admit_original_event("C_CreateObject", staged_event);
+        scene.adapter.attest_key(&admitted).expect("files");
+        assert_eq!(scene.adapter.claim_counts, 1, "one unconverted claim");
+        scene
+            .adapter
+            .taint_image((COOKIE, EXEC), TaintCause::SightingFailure);
+        assert!(scene.adapter.is_tainted((COOKIE, EXEC)), "the image taints");
+        assert!(
+            !scene.adapter.key_is_live(key_a),
+            "the key retires on the block"
+        );
+        scene.adapter.prune_dead_claims_for_test();
+        assert_eq!(
+            scene.adapter.claim_counts, 0,
+            "the retired key's claim prunes"
+        );
+    }
+
+    /// Fix2 site table (shared C3/C4): retirement reaches neither
+    /// refused begins (image-keyed, already counted where they
+    /// park) nor converted calls (their claims left the store at
+    /// conversion). Only the still-unconverted claim orphans.
+    #[test]
+    fn object_journal_retirement_preserves_refused_and_converted() {
+        use p11scope_ebpf_common::object_wire::OBJECT_ACTION_CREATE;
+
+        let mut scene = Scene::new(image_default());
+        let proof = scene.attest();
+        let key_a = proof.key;
+        let create = function_id("C_CreateObject");
+        // One call converts fully (claim consumed).
+        let call = begin_bytes(1, 1, create, 0);
+        scene.ingest(&call);
+        scene.ingest(&end_bytes(&call, OBJECT_ACTION_CREATE, 0, ENTRY_NS + 50));
+        let staged_event = scene
+            .adapter
+            .open
+            .values()
+            .find(|entry| entry.function == create)
+            .expect("staged creation")
+            .end
+            .expect("staged END")
+            .end
+            .payload_base()
+            .event;
+        let admitted = scene
+            .fixture
+            .admit_original_event("C_CreateObject", staged_event);
+        let proof1 = scene.adapter.attest_key(&admitted).expect("files");
+        assert_eq!(proof1.key, key_a);
+        scene.pending_claims.clear();
+        let bootstrap = scene.bootstrap(proof1, 0);
+        scene.seal(&bootstrap).expect("the call converts");
+        assert_eq!(
+            scene.adapter.claim_counts, 0,
+            "conversion consumed the claim"
+        );
+        // One refused begin parks (image-keyed, counted).
+        let parked = begin_bytes(2, 1, create, 0);
+        scene.ingest(&parked);
+        let parked_begin = scene
+            .adapter
+            .open
+            .values()
+            .find(|entry| entry.function == create)
+            .expect("staged parked begin")
+            .begin;
+        scene
+            .adapter
+            .refused
+            .edit()
+            .push(RefusedBegin::of_begin(7, &parked_begin, (COOKIE, EXEC)));
+        // One unconverted claim files and stays.
+        scene.ingest(&end_bytes(&parked, OBJECT_ACTION_CREATE, 0, ENTRY_NS + 60));
+        let staged_parked = scene
+            .adapter
+            .open
+            .values()
+            .find(|entry| entry.function == create)
+            .expect("staged parked creation")
+            .end
+            .expect("staged END")
+            .end
+            .payload_base()
+            .event;
+        let admitted_parked = scene
+            .fixture
+            .admit_original_event("C_CreateObject", staged_parked);
+        let filed = scene.adapter.attest_key(&admitted_parked).expect("files");
+        assert_eq!(filed.key, key_a, "unconverted claim under the key");
+        // Doom and mint: only the unconverted claim orphans.
+        *scene.adapter.voided_through.edit() = 7;
+        scene
+            .adapter
+            .fence_destroyed_proof(&proof, 7)
+            .expect("fallback fence lands");
+        let minted = scene
+            .adapter
+            .mint_uses_successor((COOKIE, EXEC), key_a.router, Some(key_a.caller))
+            .expect("quorum mints past fenced-doomed live");
+        assert_eq!(minted.retired, 1, "the doomed key retires");
+        assert_eq!(
+            minted.orphaned_claims, 1,
+            "only the unconverted claim orphans"
+        );
+        assert_eq!(scene.adapter.refused.len(), 1, "the refused begin parks on");
     }
 
     /// Serving a Births pass is one clock step however many fallback

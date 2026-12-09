@@ -418,7 +418,7 @@ src/doctor.rs	3474	include_str_rs	doctor.rs	pending	pending: swap before src/doc
 src/fanotify.rs	5729	item_cut	pub(crate) fn start()	stay	cut over helper-read text; stays (split-transparent or fails loud)
 src/fanotify.rs	5732	item_cut	pub(crate) fn begin_drain(&mut self)	stay	cut over helper-read text; stays (split-transparent or fails loud)
 src/fanotify.rs	5735	item_cut	fn begin_drain_with(	stay	cut over helper-read text; stays (split-transparent or fails loud)
-src/inspect.rs	1153	include_str_rs	discovery/scan.rs	pending	pending: swap before src/discovery/scan.rs splits
+src/inspect.rs	1153	include_str_rs	discovery/scan.rs	swap	swapped to split_sources::read
 src/inventory/joint_stop_races_privileged_tests.rs	3028	include_str_rs	joint_stop_races_privileged_tests.rs	pending	pending: swap before src/inventory/joint_stop_races_privileged_tests.rs splits
 src/inventory/joint_stop_races_privileged_tests.rs	3030	item_cut	fn joint_lane_requests_the_linked_journal_session(	stay	cut over helper-read text; stays (split-transparent or fails loud)
 src/inventory/joint_stop_races_privileged_tests.rs	3039	item_cut	fn start_joint_lane(	stay	cut over helper-read text; stays (split-transparent or fails loud)

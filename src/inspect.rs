@@ -1150,7 +1150,7 @@ mod tests {
     /// ever renames it, this fails instead of silently reporting 0 modules.
     #[test]
     fn the_initial_maps_refusal_prefix_matches_the_scan() {
-        let scan = include_str!("discovery/scan.rs");
+        let scan = crate::test_support::split_sources::read("src/discovery/scan.rs");
         assert!(
             scan.contains(&format!("\"{INITIAL_MAPS_REFUSAL}\"")),
             "src/discovery/scan.rs no longer emits {INITIAL_MAPS_REFUSAL:?}"

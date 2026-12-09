@@ -1,0 +1,218 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+# plan.rs split, production phase: move production items into 24 topic
+# children under src/plan/ behind the facade. struct AttachPlan,
+# ensure_capacity, the cfg(test) helpers and manifest_surface_label_bytes
+# stay in the root. merge moves whole as the single-item exception.
+# Schema p11scope-cut-items/1 (scripts/dev/cut-items.py cut).
+# Applies to the post-tests-out tree 9055fc9c8 (span numbers are post-C1).
+# Replay: build cutscan once (same command as plan-c1.toml), run
+# `python3 scripts/dev/cut-items.py cut architecture/recipes/plan-c2.toml`
+# from the tree root, apply the 2 hand edits below, then rustfmt
+# --edition 2024 every output (needs Rust 1.99.1). The committed files
+# reproduce byte-for-byte (lane report, recipes).
+# Hand edit 1 (4 headers): the cutter copies impl headers without their
+# lint attributes; restore `#[allow(dead_code)]` on its own line directly
+# above the impl header in conservative_cursor.rs, plan_conservative.rs,
+# conservative_measure.rs and conservative_replicate.rs (matching the base
+# headers the methods came from).
+# Hand edit 2 (1 line): in model_policy.rs, delete the cutter-added
+# `use super::*;` line and the blank line immediately following it;
+# nothing there names a root item and rustc rejects the glob.
+schema = "p11scope-cut-items/1"
+root = "src/plan.rs"
+
+[decl]
+form = "plain"
+after = "use std::sync::atomic::{AtomicU64, Ordering};"
+
+[facade]
+after = "mod conservative_drain;"
+
+[[child]]
+name = "model_policy"
+spans = [[60, 190]]
+vis = "pub"
+vis_up = true
+pub_super_to = "pub(in crate)"
+
+[[child]]
+name = "model_slots"
+spans = [[192, 326]]
+vis = "pub"
+vis_up = true
+pub_super_to = "pub(in crate)"
+
+[[child]]
+name = "refusal_kinds"
+spans = [[328, 699]]
+vis = "pub(crate)"
+vis_up = true
+pub_super_to = "pub(in crate)"
+
+[[child]]
+name = "refusal_admission"
+spans = [[701, 991]]
+vis = "pub(crate)"
+vis_up = true
+pub_super_to = "pub(in crate)"
+
+[[child]]
+name = "model_scope"
+spans = [[993, 1182]]
+vis = "pub"
+vis_up = true
+pub_super_to = "pub(in crate)"
+
+[[child]]
+name = "plan_state"
+spans = [[1316, 2075]]
+vis = "pub"
+vis_up = true
+pub_super_to = "pub(in crate)"
+
+[[child]]
+name = "plan_slots"
+spans = [[2078, 2596]]
+header = ["impl AttachPlan {"]
+footer = ["}"]
+vis_up = true
+pub_super_to = "pub(in crate)"
+no_facade = true
+
+[[child]]
+name = "plan_rebuild"
+spans = [[2598, 3115]]
+header = ["impl AttachPlan {"]
+footer = ["}"]
+vis_up = true
+pub_super_to = "pub(in crate)"
+no_facade = true
+
+[[child]]
+name = "plan_retire"
+spans = [[3117, 3597]]
+header = ["impl AttachPlan {"]
+footer = ["}"]
+vis_up = true
+pub_super_to = "pub(in crate)"
+no_facade = true
+
+[[child]]
+name = "plan_extend"
+spans = [[3599, 4245]]
+header = ["impl AttachPlan {"]
+footer = ["}"]
+vis_up = true
+pub_super_to = "pub(in crate)"
+no_facade = true
+
+[[child]]
+name = "plan_shed"
+spans = [[4247, 4987]]
+header = ["impl AttachPlan {"]
+footer = ["}"]
+vis_up = true
+pub_super_to = "pub(in crate)"
+no_facade = true
+
+[[child]]
+name = "plan_validate"
+spans = [[4989, 5294]]
+header = ["impl AttachPlan {"]
+footer = ["}"]
+vis_up = true
+pub_super_to = "pub(in crate)"
+no_facade = true
+
+[[child]]
+name = "build_pieces"
+spans = [[5319, 5575]]
+vis = "pub"
+vis_up = true
+pub_super_to = "pub(in crate)"
+
+[[child]]
+name = "merge"
+spans = [[5577, 7296]]
+vis_up = true
+pub_super_to = "pub(in crate)"
+
+[[child]]
+name = "build_entries"
+spans = [[7298, 7913]]
+vis = "pub"
+vis_up = true
+pub_super_to = "pub(in crate)"
+
+[[child]]
+name = "build_lower"
+spans = [[7953, 8484]]
+vis_up = true
+pub_super_to = "pub(in crate)"
+
+[[child]]
+name = "build_manifest"
+spans = [[8486, 8527], [8563, 8927]]
+vis = "pub"
+vis_up = true
+pub_super_to = "pub(in crate)"
+
+[[child]]
+name = "conservative_budget"
+spans = [[8929, 9064]]
+vis = "pub(crate)"
+vis_up = true
+pub_super_to = "pub(in crate)"
+
+[[child]]
+name = "conservative_model"
+spans = [[9067, 9266]]
+vis = "pub(crate)"
+vis_up = true
+pub_super_to = "pub(in crate)"
+
+[[child]]
+name = "conservative_cursor"
+spans = [[9271, 9380]]
+header = ["impl ConservativePlanCursor {"]
+footer = ["}"]
+vis_up = true
+pub_super_to = "pub(in crate)"
+no_facade = true
+
+[[child]]
+name = "plan_conservative"
+spans = [[9386, 9440]]
+header = ["impl AttachPlan {"]
+footer = ["}"]
+vis_up = true
+pub_super_to = "pub(in crate)"
+no_facade = true
+
+[[child]]
+name = "conservative_measure"
+spans = [[9446, 9865]]
+header = ["impl ConservativePlanCursor {"]
+footer = ["}"]
+vis_up = true
+pub_super_to = "pub(in crate)"
+no_facade = true
+
+[[child]]
+name = "conservative_replicate"
+spans = [[9867, 10481]]
+header = ["impl ConservativePlanCursor {"]
+footer = ["}"]
+vis_up = true
+pub_super_to = "pub(in crate)"
+no_facade = true
+
+[[child]]
+name = "conservative_drain"
+spans = [[10485, 10921]]
+header = ["impl ConservativePlanCursor {"]
+footer = ["}"]
+vis_up = true
+pub_super_to = "pub(in crate)"
+no_facade = true

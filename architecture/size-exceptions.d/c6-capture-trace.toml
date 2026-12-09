@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+# One size-exception row (plan r1 section 3.2): the file is not
+# split to 1,000 lines in v0.7.3 for the reason below. Enforced by
+# size_ratchet_holds in tests/workspace_contracts.rs: the file must
+# exist, stay over 1,000 lines and at or under max_lines, or the
+# row is stale/over-cap and fails. Files over 2,000 lines also
+# name their single item unless legacy-not-split.
+schema = "p11scope-size-exception/2"
+path = "src/run/capture_trace.rs"
+max_lines = 1358
+reason = "R18 single-item child of the run.rs split (lane v080-m1-6): fn capture_trace moves whole and lives alone."
+planned_fix = "Decompose the loop in v0.7.4 (plan r1 Appendix B); then this row is deleted."

@@ -24,33 +24,6 @@ sys.path.insert(0, str(ROOT / "scripts" / "lib"))
 import splitsources
 
 
-# Every `src/...rs` target swapped to `splitsources.read` in `scripts/`
-# and `tests/python/` by this lane (one subtest each below).
-SWAPPED_TARGETS = [
-    "src/discovery/engine.rs",
-    "src/attach.rs",
-    "src/discovery/identity.rs",
-    "src/discovery/scan.rs",
-    "src/discovery/inventory_coordinator.rs",
-    "src/inspect_system.rs",
-    "src/output.rs",
-    "src/render.rs",
-    "src/attach/counter_banks.rs",
-    "src/inventory/present.rs",
-    "src/run.rs",
-    "src/plan.rs",
-    "crates/discover/src/discover.rs",
-    "crates/manifest/src/identity.rs",
-    "src/cli.rs",
-    "src/discovery/caller_registry.rs",
-    "src/discovery/loader.rs",
-    "src/inventory/joint_stop_races_privileged_tests.rs",
-    "src/caps.rs",
-    "tests/artifact_contracts.rs",
-    "tests/prearm_witness_cli.rs",
-]
-
-
 class SplitsourcesTests(unittest.TestCase):
     def setUp(self):
         self._old_root = os.environ.get("P11SCOPE_SOURCE_ROOT")
@@ -167,15 +140,6 @@ class SplitsourcesTests(unittest.TestCase):
         root = self._make_root()
         (root / "src/foo.rs").write_text("fn prod() {}\n", encoding="utf-8")
         self.assertEqual(splitsources.production("src/foo.rs"), "fn prod() {}\n")
-
-    # Pre-split only: compares helper reads against raw reads, which
-    # diverge at the first split of any target. The integrator deletes
-    # this with the twin before the first tests-out commit.
-    def test_read_matches_a_direct_read_for_every_swapped_target(self):
-        for target in SWAPPED_TARGETS:
-            with self.subTest(target=target):
-                expected = (ROOT / target).read_text(encoding="utf-8")
-                self.assertEqual(splitsources.read(target), expected)
 
     def test_free_item_span_is_exact(self):
         root = self._make_root()
@@ -299,31 +263,6 @@ class SplitsourcesTests(unittest.TestCase):
             )
         )
         self.assertIsNone(splitsources.parse_split_parent("src/foo/a.rs", "fn a() {}\n"))
-
-    # Pre-split only: compares helper reads against raw reads, which
-    # diverge at the first split of any target. The integrator deletes
-    # this with the twin before the first tests-out commit.
-    def test_read_matches_direct_for_rust_twin_targets(self):
-        # Byte-equality parity with the Rust twin read tests on real files.
-        targets = [
-            "src/discovery/scan.rs",
-            "src/attach.rs",
-            "src/discovery/engine.rs",
-            "src/run.rs",
-            "src/semantic_capture.rs",
-            "src/discovery/caller_registry/instance_input.rs",
-            "src/events.rs",
-            "src/discovery/inventory_coordinator/semantics.rs",
-            "src/discovery/pause.rs",
-            "src/doctor.rs",
-            "src/render.rs",
-            "src/output.rs",
-            "src/semantics_objects/journal.rs",
-        ]
-        for target in targets:
-            with self.subTest(target=target):
-                expected = (ROOT / target).read_text(encoding="utf-8")
-                self.assertEqual(splitsources.read(target), expected)
 
     # Pre-split only: the legacy cut is root-only while production()
     # joins children. The integrator deletes this with the twin before

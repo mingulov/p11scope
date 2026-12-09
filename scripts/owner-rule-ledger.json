@@ -67,6 +67,7 @@
   "src/inventory/cbom/mod.rs",
   "src/inventory/cbom/render.rs",
   "src/inventory/dashboard.rs",
+  "src/inventory/dashboard_run.rs",
   "src/inventory/diagnostics.rs",
   "src/inventory/diagnostics_output.rs",
   "src/inventory/diff/compare.rs",
@@ -74,10 +75,12 @@
   "src/inventory/diff/mod.rs",
   "src/inventory/diff/model.rs",
   "src/inventory/diff/render.rs",
+  "src/inventory/driver.rs",
   "src/inventory/event_identity.rs",
   "src/inventory/events.rs",
   "src/inventory/mod.rs",
   "src/inventory/output.rs",
+  "src/inventory/pass.rs",
   "src/inventory/present.rs",
   "src/inventory/present/coverage.rs",
   "src/inventory/present/keys.rs",
@@ -89,11 +92,14 @@
   "src/inventory/promotion/lifecycle.rs",
   "src/inventory/promotion/state.rs",
   "src/inventory/provider_info.rs",
+  "src/inventory/seal.rs",
   "src/inventory/semantics.rs",
   "src/inventory/semantics/joint.rs",
   "src/inventory/semantics/joint/machine.rs",
   "src/inventory/semantics/joint_cells.rs",
   "src/inventory/semantics/selected.rs",
+  "src/inventory/setup.rs",
+  "src/inventory/terminal.rs",
   "tests/baselines/b0/README.md",
   "tests/fixtures/browser/README.md",
   "tests/fixtures/cbom/README.md",
@@ -13428,6 +13434,54 @@
    "count": 1
   },
   {
+   "file": "src/inventory/dashboard_run.rs",
+   "line": 906,
+   "triggers": [
+    "run"
+   ],
+   "sentence": "Pending without a prior (only before the opening seed, which the run functions always install) falls back to a fresh capture: the stop must still write its report.",
+   "sha256": "3edf1c488c21d0700d55bfb0e5d4da8a508f733b030c580139c00c9dc6b9df78",
+   "category": "not-advice",
+   "reason": "internal code comment, not user guidance",
+   "count": 1
+  },
+  {
+   "file": "src/inventory/dashboard_run.rs",
+   "line": 947,
+   "triggers": [
+    "run"
+   ],
+   "sentence": "`checked_add` like the classic wait (`run.rs`): a window that overflows the clock degrades to no deadline instead of panicking.",
+   "sha256": "b20be69dfd42204372dae9b0a95d345bd021e98e05eb9cab5abf1f97857c3ee9",
+   "category": "not-advice",
+   "reason": "internal code comment, not user guidance",
+   "count": 1
+  },
+  {
+   "file": "src/inventory/dashboard_run.rs",
+   "line": 967,
+   "triggers": [
+    "run"
+   ],
+   "sentence": "Passes, the native lane's service ticks, witness reads and the stop run exactly as on the classic path; the display only draws inside a tick, with a frame writer that sheds what a stalled terminal does not take within its budget, so a terminal that stops reading never delays a service tick.",
+   "sha256": "578677fbc38a033b18862c17655b70dd835a2e1a699fc9619f15c6106f47fcb2",
+   "category": "not-advice",
+   "reason": "internal code comment, not user guidance",
+   "count": 1
+  },
+  {
+   "file": "src/inventory/dashboard_run.rs",
+   "line": 1372,
+   "triggers": [
+    "run"
+   ],
+   "sentence": "The stderr account a dashboard run ends with: its passes, the frame handoff, what the terminal writer shed, and the longest gaps between two service ticks, without and across a pass (C5.3: a stalled terminal sheds frames, never ticks).",
+   "sha256": "4a6b6f0001bd8f9594eb512f83a89388f8ef1cddc8960d590e7c5f1bebd38b5d",
+   "category": "not-advice",
+   "reason": "internal code comment, not user guidance",
+   "count": 1
+  },
+  {
    "file": "src/inventory/diff/mod.rs",
    "line": 62,
    "triggers": [
@@ -13437,6 +13491,211 @@
    "sha256": "bba3c2aefd460f4a29d77e6b8c0655cc638b243814d2d71bd920c86a8bf27ce5",
    "category": "describes-a-mode",
    "reason": "documents scope/mode/command behavior, syntax, errors, examples, or measurements",
+   "count": 1
+  },
+  {
+   "file": "src/inventory/driver.rs",
+   "line": 28,
+   "triggers": [
+    "run"
+   ],
+   "sentence": "The run's attach scope for the deferred scan-seal lane start: `Scope::from(scope)` for PID/system runs, the run's `Scope::Cgroup` for cgroup runs (which `InventoryRunScope` cannot carry).",
+   "sha256": "379d93be0254b28540b5c0621413847dc156d5f1f61344df62490da2f7402862",
+   "category": "not-advice",
+   "reason": "internal code comment, not user guidance",
+   "count": 1
+  },
+  {
+   "file": "src/inventory/driver.rs",
+   "line": 42,
+   "triggers": [
+    "quiet",
+    "at-a-time"
+   ],
+   "sentence": "A lane batch is already staged ahead of the next commit: at most one ordinary collection quantum is owned at a time, so later ticks in the same pass stay quiet instead of backpressuring.",
+   "sha256": "4b8ab4f571174a6201c2eb1bf9524b8b512f76694f39366f53a6064069eeef31",
+   "category": "not-advice",
+   "reason": "wording unrelated to scope/host guidance (verbosity, UI labels, measurements, code mechanics, k8s fields)",
+   "count": 1
+  },
+  {
+   "file": "src/inventory/driver.rs",
+   "line": 46,
+   "triggers": [
+    "run"
+   ],
+   "sentence": "The seated lane's summary at its last hold or completion: a held or completed final lane leaves no seat, but the run still serves what was seated instead of the default.",
+   "sha256": "dae21bc9bf0a478a021b330ed3273f1919161e3762be1087237040ce741b7b43",
+   "category": "not-advice",
+   "reason": "internal code comment, not user guidance",
+   "count": 1
+  },
+  {
+   "file": "src/inventory/driver.rs",
+   "line": 52,
+   "triggers": [
+    "idle"
+   ],
+   "sentence": "Idle without promotion.",
+   "sha256": "6592ec5fdb59e185fca67898d0e51ca8ff2f4881f48802e45a694df6a6a04aa8",
+   "category": "not-advice",
+   "reason": "wording unrelated to scope/host guidance (verbosity, UI labels, measurements, code mechanics, k8s fields)",
+   "count": 1
+  },
+  {
+   "file": "src/inventory/driver.rs",
+   "line": 179,
+   "triggers": [
+    "run"
+   ],
+   "sentence": "`capture_failed` is the run's capture error verdict (an operator stop or failure ends `Stop`, a deadline `ScopeEnd`); the frozen probe result is never re-read past retirement.",
+   "sha256": "6ca55e8f286ea0df02d96b6aadd0796db3a9f2162c70aa3cf6f7a545faedbd59",
+   "category": "not-advice",
+   "reason": "internal code comment, not user guidance",
+   "count": 1
+  },
+  {
+   "file": "src/inventory/driver.rs",
+   "line": 222,
+   "triggers": [
+    "run"
+   ],
+   "sentence": "The final disclosure dispatcher shared by the classic and dashboard finals: the scan-only legs run only while no stop finalized, the reclaim disclosure always, and the settled-aggregate disclosure always (every run mode — capture, scan-only, scan-fallback — funnels here).",
+   "sha256": "7b3d12fb03c36a18185f9f19c74c5eb92d8c8ea084dc834015ae1414b2ab04d6",
+   "category": "not-advice",
+   "reason": "internal code comment, not user guidance",
+   "count": 1
+  },
+  {
+   "file": "src/inventory/driver.rs",
+   "line": 277,
+   "triggers": [
+    "run"
+   ],
+   "sentence": "Snapshot the seated lane's summary before a hold or completion removes it: the run serves the snapshot past the handoff instead of the default.",
+   "sha256": "d88d54a3db9a43b44d99d0b180d89b280108323854e1e7911734af9d7365af55",
+   "category": "not-advice",
+   "reason": "internal code comment, not user guidance",
+   "count": 1
+  },
+  {
+   "file": "src/inventory/driver.rs",
+   "line": 474,
+   "triggers": [
+    "narrow"
+   ],
+   "sentence": "Name each admitted provider the start mint did not find, so the start never narrows silently (defensive: peek and mint read one stashed scan, so this is normally empty).",
+   "sha256": "23696536bbce23f7c747fbcd9c48796f237852973cb580041220f13a86731f58",
+   "category": "not-advice",
+   "reason": "internal code comment, not user guidance",
+   "count": 1
+  },
+  {
+   "file": "src/inventory/driver.rs",
+   "line": 756,
+   "triggers": [
+    "at-a-time"
+   ],
+   "sentence": "the service is single-flight: one handoff at a time",
+   "sha256": "5f4abef7410c4a3b0613f8d2badff99b07a79385855f4427949542da750be640",
+   "category": "not-advice",
+   "reason": "internal code comment, not user guidance",
+   "count": 1
+  },
+  {
+   "file": "src/inventory/driver.rs",
+   "line": 824,
+   "triggers": [
+    "quiet"
+   ],
+   "sentence": "No minter (or unquiesced work) holds the namespace, never forces it; a namespace that never staged clears quietly.",
+   "sha256": "34a7bbaa9b267ec33c26d9bec4264aa926c2cd47bc226c94f2b1970c9fa39461",
+   "category": "not-advice",
+   "reason": "wording unrelated to scope/host guidance (verbosity, UI labels, measurements, code mechanics, k8s fields)",
+   "count": 1
+  },
+  {
+   "file": "src/inventory/driver.rs",
+   "line": 971,
+   "triggers": [
+    "idle"
+   ],
+   "sentence": "take requires an idle service",
+   "sha256": "b9a8f3af4a24cd692f4b2a9c535377b959df555f443dbd24e91e9479d4e70084",
+   "category": "not-advice",
+   "reason": "wording unrelated to scope/host guidance (verbosity, UI labels, measurements, code mechanics, k8s fields)",
+   "count": 1
+  },
+  {
+   "file": "src/inventory/driver.rs",
+   "line": 1995,
+   "triggers": [
+    "run"
+   ],
+   "sentence": "Convert a semantic-lane Joint commit refusal into a held lane plus a published pass: hold the lane for exit (its stop counts disclose once), serve its post-commit summary past the handoff (marked Partial: the lane stopped with declared loss for the rest of the run), clear the pending commit, name the stop in its own gap, and commit the pass's native evidence past the held lane.",
+   "sha256": "4db614bc43226c2531ea54c74d3fbe1eaf5fba8564e80a7b80530ed439d1edf9",
+   "category": "not-advice",
+   "reason": "internal code comment, not user guidance",
+   "count": 1
+  },
+  {
+   "file": "src/inventory/driver.rs",
+   "line": 2366,
+   "triggers": [
+    "run"
+   ],
+   "sentence": "Wind down the promotion-installed lane after an operator cancel: request stop and run the terminal sequence (whose drain is time-budgeted, never indefinite), then — once the Finish genuinely publishes with no pending semantic work left — release the lane, finish native cleanup under a bounded cancel budget with diagnostics bypassed past stderr, record the domain for completion-polled retire, and confirm the genuine end.",
+   "sha256": "10dcd6d0aa93890d436450e95bf12c05a54c38eac5ee95bddf30ce523528f2d4",
+   "category": "not-advice",
+   "reason": "internal code comment, not user guidance",
+   "count": 1
+  },
+  {
+   "file": "src/inventory/driver.rs",
+   "line": 2545,
+   "triggers": [
+    "quiet"
+   ],
+   "sentence": "A Joint winding that never disclosed also discloses its stop counts here, like every other hold; a lane that already disclosed (joined, held, or a legacy lane disclosed at wind-down) stays quiet.",
+   "sha256": "213668cba0796b7a678a7d934e8638239a3a2bd045a2ff130a8a735f95110587",
+   "category": "not-advice",
+   "reason": "wording unrelated to scope/host guidance (verbosity, UI labels, measurements, code mechanics, k8s fields)",
+   "count": 1
+  },
+  {
+   "file": "src/inventory/driver.rs",
+   "line": 2642,
+   "triggers": [
+    "run"
+   ],
+   "sentence": "Bind the dashboard's promotion control to this run's capture (DR37 ordinary enable).",
+   "sha256": "9bc51bb4e48deb7a56b1d4d78d5a8db4e1ed445a97d269e497698749bb48d664",
+   "category": "not-advice",
+   "reason": "internal code comment, not user guidance",
+   "count": 1
+  },
+  {
+   "file": "src/inventory/driver.rs",
+   "line": 2666,
+   "triggers": [
+    "quiet"
+   ],
+   "sentence": "At most one attempt per frame/caller (failures stay quiet until a new frame or cursor); scan-only runs (no capture), cgroup scope (the resolver refuses it) and missing custody skip without native work.",
+   "sha256": "9015bde0c9a4e7c0e5e211224c813e748b4474da00a35a69bed8aa28f1614a71",
+   "category": "not-advice",
+   "reason": "wording unrelated to scope/host guidance (verbosity, UI labels, measurements, code mechanics, k8s fields)",
+   "count": 1
+  },
+  {
+   "file": "src/inventory/driver.rs",
+   "line": 2734,
+   "triggers": [
+    "run"
+   ],
+   "sentence": "Resolve one taken request into its preparation bundle plus the native CAS source (DR37 resolver): the qualified parent scope, a live run window, the clicked provider's attested subset minted twice over the same retained sources, the caller's original custody, and the pre-view baseline the viewed frame carries.",
+   "sha256": "35446ca78fea49b5f0987ea7b5e0fb7661c849b0c594b81c89799d86a02fd5bb",
+   "category": "not-advice",
+   "reason": "internal code comment, not user guidance",
    "count": 1
   },
   {
@@ -13537,176 +13796,7 @@
   },
   {
    "file": "src/inventory/mod.rs",
-   "line": 77,
-   "triggers": [
-    "run"
-   ],
-   "sentence": "A saturated quantum (collect plus extends), its ~40 ms seal and its phases fit one hook, so the EVENTS ring drains faster than the fastest paced rate instead of fragmenting cycles across hooks: a ring-full dirties the birth marker and ends key attribution for the run.",
-   "sha256": "86b7c36950065d60c0478fa382e1677756bbc1e95654ceb97f2f2629ca65efd4",
-   "category": "not-advice",
-   "reason": "internal code comment, not user guidance",
-   "count": 1
-  },
-  {
-   "file": "src/inventory/mod.rs",
-   "line": 711,
-   "triggers": [
-    "run"
-   ],
-   "sentence": "The stream then opens with the first real pass publication, which carries the full baseline; a prologue written from a partial read would mislabel the run's observation baseline, and a blank one would fake an empty observation, so showing nothing yet is the honest view.",
-   "sha256": "d468d178763793894863977b7a83192a90ca23987bf95bb479e52fdb5a694819",
-   "category": "not-advice",
-   "reason": "internal code comment, not user guidance",
-   "count": 1
-  },
-  {
-   "file": "src/inventory/mod.rs",
-   "line": 850,
-   "triggers": [
-    "quiet"
-   ],
-   "sentence": "RAII display guard for `--quiet`: summary-only pager snapshots and silenced scan progress for the run, restoring both on drop (all exits, including unwinds).",
-   "sha256": "587ae5c2d7dfb5a759b3a8a104fc217fedf19a213a39f016306997054a964167",
-   "category": "not-advice",
-   "reason": "wording unrelated to scope/host guidance (verbosity, UI labels, measurements, code mechanics, k8s fields)",
-   "count": 1
-  },
-  {
-   "file": "src/inventory/mod.rs",
-   "line": 1379,
-   "triggers": [
-    "--pid"
-   ],
-   "sentence": "`--pid` resolves against a temporary retained view of the named pid; system/cgroup resolve against the observer root.",
-   "sha256": "b340f9120cdbccf9d07aeeabefdd47259cea2cb9a894cf308bbcb30d9589c7b2",
-   "category": "describes-a-mode",
-   "reason": "documents scope/mode/command behavior, syntax, errors, examples, or measurements",
-   "count": 1
-  },
-  {
-   "file": "src/inventory/mod.rs",
-   "line": 1449,
-   "triggers": [
-    "run"
-   ],
-   "sentence": "A `--system` pass pins hundreds of module files and buffers the match; glibc otherwise retains the freed peak (about 200 MiB here) for the rest of the run, leaving the soak's 256 MiB bound no margin under load.",
-   "sha256": "5cb52b5be03e069e29841c4506b73d23b76444ba0b770469705a68eb35476e4a",
-   "category": "not-advice",
-   "reason": "internal code comment, not user guidance",
-   "count": 1
-  },
-  {
-   "file": "src/inventory/mod.rs",
-   "line": 1805,
-   "triggers": [
-    "--pid"
-   ],
-   "sentence": "inventory --pid {pid}",
-   "sha256": "c21dc2d38c0fb40c0352560507edc7328ec1852bd1b7ac1188ea7db85bca247a",
-   "category": "describes-a-mode",
-   "reason": "documents scope/mode/command behavior, syntax, errors, examples, or measurements",
-   "count": 2
-  },
-  {
-   "file": "src/inventory/mod.rs",
-   "line": 3152,
-   "triggers": [
-    "run"
-   ],
-   "sentence": "Unrelated providers that come and go on a busy host (short-lived tools, test fixtures) never reset a provider that stayed: before this rule every arrival or departure anywhere restarted one whole-set run, so a desktop with steady churn never seated within a 3-minute run.",
-   "sha256": "f7ef1528a9bdc320f5a0d1dc3f496533f672f6c1b78a07ead0b83567a817a537",
-   "category": "not-advice",
-   "reason": "internal code comment, not user guidance",
-   "count": 1
-  },
-  {
-   "file": "src/inventory/mod.rs",
-   "line": 3218,
-   "triggers": [
-    "narrow"
-   ],
-   "sentence": "No live lane (not seated, or a shell): nothing is narrowed.",
-   "sha256": "8925e8e0e2a92a3ffa99441119c1e244a6fcef33addda37fb0baed3451ea564b",
-   "category": "not-advice",
-   "reason": "internal code comment, not user guidance",
-   "count": 1
-  },
-  {
-   "file": "src/inventory/mod.rs",
-   "line": 3266,
-   "triggers": [
-    "run"
-   ],
-   "sentence": "Distinct pending providers named per run; later sightings are counted in one aggregate disclosure instead.",
-   "sha256": "6ade43cb91b6cd9f3d81ddd5fecd54f184231ee0688a761df9a7e76ffa4dc635",
-   "category": "not-advice",
-   "reason": "internal code comment, not user guidance",
-   "count": 1
-  },
-  {
-   "file": "src/inventory/mod.rs",
-   "line": 3424,
-   "triggers": [
-    "run"
-   ],
-   "sentence": "Providers in `present` that the last start did not admit and that were not disclosed yet, with their display paths (sorted, each once per run).",
-   "sha256": "70c471d2c929e6962ec68b90613b53d190e8300e24596993a260fa1d6a47df69",
-   "category": "not-advice",
-   "reason": "internal code comment, not user guidance",
-   "count": 1
-  },
-  {
-   "file": "src/inventory/mod.rs",
-   "line": 3565,
-   "triggers": [
-    "run"
-   ],
-   "sentence": "The run's attach scope for the deferred scan-seal lane start: `Scope::from(scope)` for PID/system runs, the run's `Scope::Cgroup` for cgroup runs (which `InventoryRunScope` cannot carry).",
-   "sha256": "379d93be0254b28540b5c0621413847dc156d5f1f61344df62490da2f7402862",
-   "category": "not-advice",
-   "reason": "internal code comment, not user guidance",
-   "count": 1
-  },
-  {
-   "file": "src/inventory/mod.rs",
-   "line": 3579,
-   "triggers": [
-    "quiet",
-    "at-a-time"
-   ],
-   "sentence": "A lane batch is already staged ahead of the next commit: at most one ordinary collection quantum is owned at a time, so later ticks in the same pass stay quiet instead of backpressuring.",
-   "sha256": "4b8ab4f571174a6201c2eb1bf9524b8b512f76694f39366f53a6064069eeef31",
-   "category": "not-advice",
-   "reason": "wording unrelated to scope/host guidance (verbosity, UI labels, measurements, code mechanics, k8s fields)",
-   "count": 1
-  },
-  {
-   "file": "src/inventory/mod.rs",
-   "line": 3583,
-   "triggers": [
-    "run"
-   ],
-   "sentence": "The seated lane's summary at its last hold or completion: a held or completed final lane leaves no seat, but the run still serves what was seated instead of the default.",
-   "sha256": "dae21bc9bf0a478a021b330ed3273f1919161e3762be1087237040ce741b7b43",
-   "category": "not-advice",
-   "reason": "internal code comment, not user guidance",
-   "count": 1
-  },
-  {
-   "file": "src/inventory/mod.rs",
-   "line": 3589,
-   "triggers": [
-    "idle"
-   ],
-   "sentence": "Idle without promotion.",
-   "sha256": "6592ec5fdb59e185fca67898d0e51ca8ff2f4881f48802e45a694df6a6a04aa8",
-   "category": "not-advice",
-   "reason": "wording unrelated to scope/host guidance (verbosity, UI labels, measurements, code mechanics, k8s fields)",
-   "count": 1
-  },
-  {
-   "file": "src/inventory/mod.rs",
-   "line": 4180,
+   "line": 1087,
    "triggers": [
     "idle"
    ],
@@ -13718,433 +13808,12 @@
   },
   {
    "file": "src/inventory/mod.rs",
-   "line": 4483,
-   "triggers": [
-    "run"
-   ],
-   "sentence": "`capture_failed` is the run's capture error verdict (an operator stop or failure ends `Stop`, a deadline `ScopeEnd`); the frozen probe result is never re-read past retirement.",
-   "sha256": "6ca55e8f286ea0df02d96b6aadd0796db3a9f2162c70aa3cf6f7a545faedbd59",
-   "category": "not-advice",
-   "reason": "internal code comment, not user guidance",
-   "count": 1
-  },
-  {
-   "file": "src/inventory/mod.rs",
-   "line": 4526,
-   "triggers": [
-    "run"
-   ],
-   "sentence": "The final disclosure dispatcher shared by the classic and dashboard finals: the scan-only legs run only while no stop finalized, the reclaim disclosure always, and the settled-aggregate disclosure always (every run mode — capture, scan-only, scan-fallback — funnels here).",
-   "sha256": "7b3d12fb03c36a18185f9f19c74c5eb92d8c8ea084dc834015ae1414b2ab04d6",
-   "category": "not-advice",
-   "reason": "internal code comment, not user guidance",
-   "count": 1
-  },
-  {
-   "file": "src/inventory/mod.rs",
-   "line": 4577,
-   "triggers": [
-    "run"
-   ],
-   "sentence": "Snapshot the seated lane's summary before a hold or completion removes it: the run serves the snapshot past the handoff instead of the default.",
-   "sha256": "d88d54a3db9a43b44d99d0b180d89b280108323854e1e7911734af9d7365af55",
-   "category": "not-advice",
-   "reason": "internal code comment, not user guidance",
-   "count": 1
-  },
-  {
-   "file": "src/inventory/mod.rs",
-   "line": 4771,
-   "triggers": [
-    "narrow"
-   ],
-   "sentence": "Name each admitted provider the start mint did not find, so the start never narrows silently (defensive: peek and mint read one stashed scan, so this is normally empty).",
-   "sha256": "23696536bbce23f7c747fbcd9c48796f237852973cb580041220f13a86731f58",
-   "category": "not-advice",
-   "reason": "internal code comment, not user guidance",
-   "count": 1
-  },
-  {
-   "file": "src/inventory/mod.rs",
-   "line": 5053,
-   "triggers": [
-    "at-a-time"
-   ],
-   "sentence": "the service is single-flight: one handoff at a time",
-   "sha256": "5f4abef7410c4a3b0613f8d2badff99b07a79385855f4427949542da750be640",
-   "category": "not-advice",
-   "reason": "internal code comment, not user guidance",
-   "count": 1
-  },
-  {
-   "file": "src/inventory/mod.rs",
-   "line": 5121,
-   "triggers": [
-    "quiet"
-   ],
-   "sentence": "No minter (or unquiesced work) holds the namespace, never forces it; a namespace that never staged clears quietly.",
-   "sha256": "34a7bbaa9b267ec33c26d9bec4264aa926c2cd47bc226c94f2b1970c9fa39461",
-   "category": "not-advice",
-   "reason": "wording unrelated to scope/host guidance (verbosity, UI labels, measurements, code mechanics, k8s fields)",
-   "count": 1
-  },
-  {
-   "file": "src/inventory/mod.rs",
-   "line": 5268,
-   "triggers": [
-    "idle"
-   ],
-   "sentence": "take requires an idle service",
-   "sha256": "b9a8f3af4a24cd692f4b2a9c535377b959df555f443dbd24e91e9479d4e70084",
-   "category": "not-advice",
-   "reason": "wording unrelated to scope/host guidance (verbosity, UI labels, measurements, code mechanics, k8s fields)",
-   "count": 1
-  },
-  {
-   "file": "src/inventory/mod.rs",
-   "line": 6286,
-   "triggers": [
-    "run"
-   ],
-   "sentence": "Convert a semantic-lane Joint commit refusal into a held lane plus a published pass: hold the lane for exit (its stop counts disclose once), serve its post-commit summary past the handoff (marked Partial: the lane stopped with declared loss for the rest of the run), clear the pending commit, name the stop in its own gap, and commit the pass's native evidence past the held lane.",
-   "sha256": "4db614bc43226c2531ea54c74d3fbe1eaf5fba8564e80a7b80530ed439d1edf9",
-   "category": "not-advice",
-   "reason": "internal code comment, not user guidance",
-   "count": 1
-  },
-  {
-   "file": "src/inventory/mod.rs",
-   "line": 6657,
-   "triggers": [
-    "run"
-   ],
-   "sentence": "Wind down the promotion-installed lane after an operator cancel: request stop and run the terminal sequence (whose drain is time-budgeted, never indefinite), then — once the Finish genuinely publishes with no pending semantic work left — release the lane, finish native cleanup under a bounded cancel budget with diagnostics bypassed past stderr, record the domain for completion-polled retire, and confirm the genuine end.",
-   "sha256": "10dcd6d0aa93890d436450e95bf12c05a54c38eac5ee95bddf30ce523528f2d4",
-   "category": "not-advice",
-   "reason": "internal code comment, not user guidance",
-   "count": 1
-  },
-  {
-   "file": "src/inventory/mod.rs",
-   "line": 6833,
-   "triggers": [
-    "quiet"
-   ],
-   "sentence": "A Joint winding that never disclosed also discloses its stop counts here, like every other hold; a lane that already disclosed (joined, held, or a legacy lane disclosed at wind-down) stays quiet.",
-   "sha256": "213668cba0796b7a678a7d934e8638239a3a2bd045a2ff130a8a735f95110587",
-   "category": "not-advice",
-   "reason": "wording unrelated to scope/host guidance (verbosity, UI labels, measurements, code mechanics, k8s fields)",
-   "count": 1
-  },
-  {
-   "file": "src/inventory/mod.rs",
-   "line": 6930,
-   "triggers": [
-    "run"
-   ],
-   "sentence": "Bind the dashboard's promotion control to this run's capture (DR37 ordinary enable).",
-   "sha256": "9bc51bb4e48deb7a56b1d4d78d5a8db4e1ed445a97d269e497698749bb48d664",
-   "category": "not-advice",
-   "reason": "internal code comment, not user guidance",
-   "count": 1
-  },
-  {
-   "file": "src/inventory/mod.rs",
-   "line": 6951,
-   "triggers": [
-    "quiet"
-   ],
-   "sentence": "At most one attempt per frame/caller (failures stay quiet until a new frame or cursor); scan-only runs (no capture), cgroup scope (the resolver refuses it) and missing custody skip without native work.",
-   "sha256": "9015bde0c9a4e7c0e5e211224c813e748b4474da00a35a69bed8aa28f1614a71",
-   "category": "not-advice",
-   "reason": "wording unrelated to scope/host guidance (verbosity, UI labels, measurements, code mechanics, k8s fields)",
-   "count": 1
-  },
-  {
-   "file": "src/inventory/mod.rs",
-   "line": 7019,
-   "triggers": [
-    "run"
-   ],
-   "sentence": "Resolve one taken request into its preparation bundle plus the native CAS source (DR37 resolver): the qualified parent scope, a live run window, the clicked provider's attested subset minted twice over the same retained sources, the caller's original custody, and the pre-view baseline the viewed frame carries.",
-   "sha256": "35446ca78fea49b5f0987ea7b5e0fb7661c849b0c594b81c89799d86a02fd5bb",
-   "category": "not-advice",
-   "reason": "internal code comment, not user guidance",
-   "count": 1
-  },
-  {
-   "file": "src/inventory/mod.rs",
-   "line": 7261,
-   "triggers": [
-    "run"
-   ],
-   "sentence": "Every new-start boundary below rechecks the stop: the run control (cgroup) when one is handed, and always the coordinator's stop query, which reads the operator's live signal counter on every scope (manifest and scan paths pass no run control).",
-   "sha256": "65dc7fcbf7432d66179d5be0cadbd9b4a4edf112486b084c46f8545106f2983c",
-   "category": "not-advice",
-   "reason": "internal code comment, not user guidance",
-   "count": 1
-  },
-  {
-   "file": "src/inventory/mod.rs",
-   "line": 7537,
-   "triggers": [
-    "run"
-   ],
-   "sentence": "The refused start still discloses its unavailability first — the sizes gap when sizes were requested, then the key-operations gap — and the run names which retries the stop skipped, with the refusal's reason (D2, B1).",
-   "sha256": "07976ba27b971999406afb3d22914ccb75a4f6cb0d5c0cda20e636b83fdef591",
-   "category": "not-advice",
-   "reason": "internal code comment, not user guidance",
-   "count": 1
-  },
-  {
-   "file": "src/inventory/mod.rs",
-   "line": 7628,
-   "triggers": [
-    "quiet"
-   ],
-   "sentence": "The sizes arm's re-mint is provisional (it falls through to the authoritative ordinary mint), so it stays quiet: recording there would leave a `without instance semantics` gap beside a lane the ordinary mint seats.",
-   "sha256": "0dc0fe4f639fc9329a060c134aa966b5cc3bb29e2c2162a04e4177e29a3c7e2b",
-   "category": "not-advice",
-   "reason": "wording unrelated to scope/host guidance (verbosity, UI labels, measurements, code mechanics, k8s fields)",
-   "count": 1
-  },
-  {
-   "file": "src/inventory/mod.rs",
-   "line": 7682,
-   "triggers": [
-    "quiet"
-   ],
-   "sentence": "Quiet when the mint refused silently (nothing discovered yet — the scan mint retries per pass by design).",
-   "sha256": "e851564c45ec3001f951b6150c31fac09bc7ab128987ec793c20ee92afa409f3",
-   "category": "not-advice",
-   "reason": "wording unrelated to scope/host guidance (verbosity, UI labels, measurements, code mechanics, k8s fields)",
-   "count": 1
-  },
-  {
-   "file": "src/inventory/mod.rs",
-   "line": 7735,
-   "triggers": [
-    "run"
-   ],
-   "sentence": "(The omitted build reaches here since F-08 removed the `run` gate; the wrapper above names its build reason first, so this verdict folds it into the live refusal's code only as a backstop.)",
-   "sha256": "6a82d53adc463873c582dc3030d07747cdb488f9f9b5e11335e98f1258b2e2d0",
-   "category": "describes-a-mode",
-   "reason": "documents scope/mode/command behavior, syntax, errors, examples, or measurements",
-   "count": 1
-  },
-  {
-   "file": "src/inventory/mod.rs",
-   "line": 7910,
-   "triggers": [
-    "run"
-   ],
-   "sentence": "A live run control refuses the start before any capture work begins.",
-   "sha256": "8db7fe4ac536d3a9a6e7b4df0f5d58ea799e82c88ce755b2ff96885623fa1f02",
-   "category": "not-advice",
-   "reason": "internal code comment, not user guidance",
-   "count": 1
-  },
-  {
-   "file": "src/inventory/mod.rs",
-   "line": 8073,
+   "line": 1239,
    "triggers": [
     "run"
    ],
    "sentence": "Twins drain the records through `take_starts` to prove the lane started over the run's scope (a cgroup seal must carry the cgroup's BPF membership gate, never a widened system scope) in the requested journal mode.",
    "sha256": "3923c5179710bf983794739b2839892eb89fcbc2c04adfe0af228533a20694d9",
-   "category": "not-advice",
-   "reason": "internal code comment, not user guidance",
-   "count": 1
-  },
-  {
-   "file": "src/inventory/mod.rs",
-   "line": 8344,
-   "triggers": [
-    "run"
-   ],
-   "sentence": "Any other `Unavailable` (an internal invariant refusal), every other failure, and an overload with no observed S1 edge still end the run.",
-   "sha256": "7634070785618c4c4da002330c7e73b3119f84618e22cab9c85d99bae7624529",
-   "category": "not-advice",
-   "reason": "internal code comment, not user guidance",
-   "count": 1
-  },
-  {
-   "file": "src/inventory/mod.rs",
-   "line": 8376,
-   "triggers": [
-    "run"
-   ],
-   "sentence": "The run deadline ends the capture window, not the stop, so a normal timed stop gains no hold past it.",
-   "sha256": "57b9663568af50a86dafec282860cfbc4207a74256776c75ee564f10841f0944",
-   "category": "not-advice",
-   "reason": "internal code comment, not user guidance",
-   "count": 1
-  },
-  {
-   "file": "src/inventory/mod.rs",
-   "line": 8445,
-   "triggers": [
-    "run"
-   ],
-   "sentence": "Drain a retained run beside its driver: every 10 ms poll with a 1024-action budget until the run finalizes.",
-   "sha256": "77fe699cb58758615995d871648a3fa4c20d65aba92af82fc31a300f2ef4608c",
-   "category": "not-advice",
-   "reason": "internal code comment, not user guidance",
-   "count": 1
-  },
-  {
-   "file": "src/inventory/mod.rs",
-   "line": 8469,
-   "triggers": [
-    "run"
-   ],
-   "sentence": "Past the bound the drain holds the stuck lane — named gap, Partial summary, no run error — so the report still writes instead of hanging.",
-   "sha256": "b491ee6c9906ad975d86ccf43b1e7848223798241d3b579f296cc60cdf874cbb",
-   "category": "not-advice",
-   "reason": "internal code comment, not user guidance",
-   "count": 1
-  },
-  {
-   "file": "src/inventory/mod.rs",
-   "line": 8586,
-   "triggers": [
-    "run"
-   ],
-   "sentence": "A cgroup run also owes while the coordinator holds a pending publication: a tick-begun Joint preparation pends there with no driver flag, and the next cgroup collection must defer past it (its apply refuses while the previous publication retains the cgroup continuation).",
-   "sha256": "c207650a709182a247e3683a854d1a950e94e341340de808c369749c739e02da",
-   "category": "not-advice",
-   "reason": "internal code comment, not user guidance",
-   "count": 1
-  },
-  {
-   "file": "src/inventory/mod.rs",
-   "line": 9268,
-   "triggers": [
-    "run"
-   ],
-   "sentence": "The pre-retirement settle runs on the 10 ms cadence; a second operator signal escalates instead of stepping further: the run is leaving, so the finish is held for exit rather than reaped.",
-   "sha256": "d30ea0260d5743984b0477f1b429916cd8aade091936b499c5877836a8c97ab5",
-   "category": "not-advice",
-   "reason": "internal code comment, not user guidance",
-   "count": 1
-  },
-  {
-   "file": "src/inventory/mod.rs",
-   "line": 9427,
-   "triggers": [
-    "run"
-   ],
-   "sentence": "In a foreign PID namespace `--system` runs native (cookies bind callers, never PID numbers) but no watch is ever claimed (ruling D1: the run stays lossy).",
-   "sha256": "0b6e1a1f776e5450c31b5c46a3e9b5609d28c81163fc4283f88451c7bf6001e8",
-   "category": "not-advice",
-   "reason": "internal code comment, not user guidance",
-   "count": 1
-  },
-  {
-   "file": "src/inventory/mod.rs",
-   "line": 9534,
-   "triggers": [
-    "run"
-   ],
-   "sentence": "--capture native: the native usage lane cannot run: {reason}",
-   "sha256": "2f664078c3d4d4ceee942bcd6c67fa34ee52ea2d4160c624453dc6e9ea948498",
-   "category": "describes-a-mode",
-   "reason": "report refusal text",
-   "count": 1
-  },
-  {
-   "file": "src/inventory/mod.rs",
-   "line": 9689,
-   "triggers": [
-    "run"
-   ],
-   "sentence": "The stderr line a native run ends with: what it attached, how its retirement ended, and its settlement (plus, under stage timings, the run's lifecycle-ring high-water).",
-   "sha256": "317e93ef7b2c245aa5cbf2ce949da5a57e4c25c41f607ad22e4758d23b16d50e",
-   "category": "not-advice",
-   "reason": "internal code comment, not user guidance",
-   "count": 1
-  },
-  {
-   "file": "src/inventory/mod.rs",
-   "line": 10072,
-   "triggers": [
-    "run"
-   ],
-   "sentence": "One pass's application after its collection, with the shared failure policy: the collection may have run on a worker thread (C5.7); its catalog, or its error, is applied here.",
-   "sha256": "1f48f58d8dfa7ffadf46e9834af0c3d9d4944900870affcc133d9574ccce096e",
-   "category": "not-advice",
-   "reason": "internal code comment, not user guidance",
-   "count": 1
-  },
-  {
-   "file": "src/inventory/mod.rs",
-   "line": 10129,
-   "triggers": [
-    "run"
-   ],
-   "sentence": "The run functions seed it with the opening capture; `None` only before seeding (and in harnesses that never publish).",
-   "sha256": "b83678b8f258f4d2dc55a72d0338aa434ad1403b53a2a358b6765410a78d0f88",
-   "category": "not-advice",
-   "reason": "internal code comment, not user guidance",
-   "count": 1
-  },
-  {
-   "file": "src/inventory/mod.rs",
-   "line": 10442,
-   "triggers": [
-    "--pid",
-    "--cgroup"
-   ],
-   "sentence": "Absent under `--pid`/`--cgroup`, whose implicit default loads nothing.",
-   "sha256": "109cf7899c42efb1fc11820ad8a715abdc78e7fdc29c2aec47242c3497395288",
-   "category": "describes-a-mode",
-   "reason": "documents scope/mode/command behavior, syntax, errors, examples, or measurements",
-   "count": 1
-  },
-  {
-   "file": "src/inventory/mod.rs",
-   "line": 10885,
-   "triggers": [
-    "run"
-   ],
-   "sentence": "Pending without a prior (only before the opening seed, which the run functions always install) falls back to a fresh capture: the stop must still write its report.",
-   "sha256": "3edf1c488c21d0700d55bfb0e5d4da8a508f733b030c580139c00c9dc6b9df78",
-   "category": "not-advice",
-   "reason": "internal code comment, not user guidance",
-   "count": 1
-  },
-  {
-   "file": "src/inventory/mod.rs",
-   "line": 10926,
-   "triggers": [
-    "run"
-   ],
-   "sentence": "`checked_add` like the classic wait (`run.rs`): a window that overflows the clock degrades to no deadline instead of panicking.",
-   "sha256": "b20be69dfd42204372dae9b0a95d345bd021e98e05eb9cab5abf1f97857c3ee9",
-   "category": "not-advice",
-   "reason": "internal code comment, not user guidance",
-   "count": 1
-  },
-  {
-   "file": "src/inventory/mod.rs",
-   "line": 10946,
-   "triggers": [
-    "run"
-   ],
-   "sentence": "Passes, the native lane's service ticks, witness reads and the stop run exactly as on the classic path; the display only draws inside a tick, with a frame writer that sheds what a stalled terminal does not take within its budget, so a terminal that stops reading never delays a service tick.",
-   "sha256": "578677fbc38a033b18862c17655b70dd835a2e1a699fc9619f15c6106f47fcb2",
-   "category": "not-advice",
-   "reason": "internal code comment, not user guidance",
-   "count": 1
-  },
-  {
-   "file": "src/inventory/mod.rs",
-   "line": 11351,
-   "triggers": [
-    "run"
-   ],
-   "sentence": "The stderr account a dashboard run ends with: its passes, the frame handoff, what the terminal writer shed, and the longest gaps between two service ticks, without and across a pass (C5.3: a stalled terminal sheds frames, never ticks).",
-   "sha256": "4a6b6f0001bd8f9594eb512f83a89388f8ef1cddc8960d590e7c5f1bebd38b5d",
    "category": "not-advice",
    "reason": "internal code comment, not user guidance",
    "count": 1
@@ -14159,6 +13828,91 @@
    "sha256": "902f5d8ed9c4a4c22267903afde5aab57f2b7420d82eaab864a375dc058fad5d",
    "category": "not-advice",
    "reason": "wording unrelated to scope/host guidance (verbosity, UI labels, measurements, code mechanics, k8s fields)",
+   "count": 1
+  },
+  {
+   "file": "src/inventory/pass.rs",
+   "line": 7,
+   "triggers": [
+    "run"
+   ],
+   "sentence": "A `--system` pass pins hundreds of module files and buffers the match; glibc otherwise retains the freed peak (about 200 MiB here) for the rest of the run, leaving the soak's 256 MiB bound no margin under load.",
+   "sha256": "5cb52b5be03e069e29841c4506b73d23b76444ba0b770469705a68eb35476e4a",
+   "category": "not-advice",
+   "reason": "internal code comment, not user guidance",
+   "count": 1
+  },
+  {
+   "file": "src/inventory/pass.rs",
+   "line": 315,
+   "triggers": [
+    "run"
+   ],
+   "sentence": "A cgroup run also owes while the coordinator holds a pending publication: a tick-begun Joint preparation pends there with no driver flag, and the next cgroup collection must defer past it (its apply refuses while the previous publication retains the cgroup continuation).",
+   "sha256": "c207650a709182a247e3683a854d1a950e94e341340de808c369749c739e02da",
+   "category": "not-advice",
+   "reason": "internal code comment, not user guidance",
+   "count": 1
+  },
+  {
+   "file": "src/inventory/pass.rs",
+   "line": 997,
+   "triggers": [
+    "run"
+   ],
+   "sentence": "The pre-retirement settle runs on the 10 ms cadence; a second operator signal escalates instead of stepping further: the run is leaving, so the finish is held for exit rather than reaped.",
+   "sha256": "d30ea0260d5743984b0477f1b429916cd8aade091936b499c5877836a8c97ab5",
+   "category": "not-advice",
+   "reason": "internal code comment, not user guidance",
+   "count": 1
+  },
+  {
+   "file": "src/inventory/pass.rs",
+   "line": 1017,
+   "triggers": [
+    "run"
+   ],
+   "sentence": "One pass's application after its collection, with the shared failure policy: the collection may have run on a worker thread (C5.7); its catalog, or its error, is applied here.",
+   "sha256": "1f48f58d8dfa7ffadf46e9834af0c3d9d4944900870affcc133d9574ccce096e",
+   "category": "not-advice",
+   "reason": "internal code comment, not user guidance",
+   "count": 1
+  },
+  {
+   "file": "src/inventory/pass.rs",
+   "line": 1039,
+   "triggers": [
+    "--pid"
+   ],
+   "sentence": "inventory --pid {pid}",
+   "sha256": "c21dc2d38c0fb40c0352560507edc7328ec1852bd1b7ac1188ea7db85bca247a",
+   "category": "describes-a-mode",
+   "reason": "documents scope/mode/command behavior, syntax, errors, examples, or measurements",
+   "count": 1
+  },
+  {
+   "file": "src/inventory/pass.rs",
+   "line": 1074,
+   "triggers": [
+    "run"
+   ],
+   "sentence": "The run functions seed it with the opening capture; `None` only before seeding (and in harnesses that never publish).",
+   "sha256": "b83678b8f258f4d2dc55a72d0338aa434ad1403b53a2a358b6765410a78d0f88",
+   "category": "not-advice",
+   "reason": "internal code comment, not user guidance",
+   "count": 1
+  },
+  {
+   "file": "src/inventory/pass.rs",
+   "line": 1387,
+   "triggers": [
+    "--pid",
+    "--cgroup"
+   ],
+   "sentence": "Absent under `--pid`/`--cgroup`, whose implicit default loads nothing.",
+   "sha256": "109cf7899c42efb1fc11820ad8a715abdc78e7fdc29c2aec47242c3497395288",
+   "category": "describes-a-mode",
+   "reason": "documents scope/mode/command behavior, syntax, errors, examples, or measurements",
    "count": 1
   },
   {
@@ -14730,6 +14484,114 @@
    "count": 1
   },
   {
+   "file": "src/inventory/seal.rs",
+   "line": 36,
+   "triggers": [
+    "run"
+   ],
+   "sentence": "Unrelated providers that come and go on a busy host (short-lived tools, test fixtures) never reset a provider that stayed: before this rule every arrival or departure anywhere restarted one whole-set run, so a desktop with steady churn never seated within a 3-minute run.",
+   "sha256": "f7ef1528a9bdc320f5a0d1dc3f496533f672f6c1b78a07ead0b83567a817a537",
+   "category": "not-advice",
+   "reason": "internal code comment, not user guidance",
+   "count": 1
+  },
+  {
+   "file": "src/inventory/seal.rs",
+   "line": 102,
+   "triggers": [
+    "narrow"
+   ],
+   "sentence": "No live lane (not seated, or a shell): nothing is narrowed.",
+   "sha256": "8925e8e0e2a92a3ffa99441119c1e244a6fcef33addda37fb0baed3451ea564b",
+   "category": "not-advice",
+   "reason": "internal code comment, not user guidance",
+   "count": 1
+  },
+  {
+   "file": "src/inventory/seal.rs",
+   "line": 150,
+   "triggers": [
+    "run"
+   ],
+   "sentence": "Distinct pending providers named per run; later sightings are counted in one aggregate disclosure instead.",
+   "sha256": "6ade43cb91b6cd9f3d81ddd5fecd54f184231ee0688a761df9a7e76ffa4dc635",
+   "category": "not-advice",
+   "reason": "internal code comment, not user guidance",
+   "count": 1
+  },
+  {
+   "file": "src/inventory/seal.rs",
+   "line": 311,
+   "triggers": [
+    "run"
+   ],
+   "sentence": "Providers in `present` that the last start did not admit and that were not disclosed yet, with their display paths (sorted, each once per run).",
+   "sha256": "70c471d2c929e6962ec68b90613b53d190e8300e24596993a260fa1d6a47df69",
+   "category": "not-advice",
+   "reason": "internal code comment, not user guidance",
+   "count": 1
+  },
+  {
+   "file": "src/inventory/seal.rs",
+   "line": 538,
+   "triggers": [
+    "run"
+   ],
+   "sentence": "The refused start still discloses its unavailability first — the sizes gap when sizes were requested, then the key-operations gap — and the run names which retries the stop skipped, with the refusal's reason (D2, B1).",
+   "sha256": "07976ba27b971999406afb3d22914ccb75a4f6cb0d5c0cda20e636b83fdef591",
+   "category": "not-advice",
+   "reason": "internal code comment, not user guidance",
+   "count": 1
+  },
+  {
+   "file": "src/inventory/seal.rs",
+   "line": 629,
+   "triggers": [
+    "quiet"
+   ],
+   "sentence": "The sizes arm's re-mint is provisional (it falls through to the authoritative ordinary mint), so it stays quiet: recording there would leave a `without instance semantics` gap beside a lane the ordinary mint seats.",
+   "sha256": "0dc0fe4f639fc9329a060c134aa966b5cc3bb29e2c2162a04e4177e29a3c7e2b",
+   "category": "not-advice",
+   "reason": "wording unrelated to scope/host guidance (verbosity, UI labels, measurements, code mechanics, k8s fields)",
+   "count": 1
+  },
+  {
+   "file": "src/inventory/seal.rs",
+   "line": 683,
+   "triggers": [
+    "quiet"
+   ],
+   "sentence": "Quiet when the mint refused silently (nothing discovered yet — the scan mint retries per pass by design).",
+   "sha256": "e851564c45ec3001f951b6150c31fac09bc7ab128987ec793c20ee92afa409f3",
+   "category": "not-advice",
+   "reason": "wording unrelated to scope/host guidance (verbosity, UI labels, measurements, code mechanics, k8s fields)",
+   "count": 1
+  },
+  {
+   "file": "src/inventory/seal.rs",
+   "line": 738,
+   "triggers": [
+    "run"
+   ],
+   "sentence": "(The omitted build reaches here since F-08 removed the `run` gate; the wrapper above names its build reason first, so this verdict folds it into the live refusal's code only as a backstop.)",
+   "sha256": "6a82d53adc463873c582dc3030d07747cdb488f9f9b5e11335e98f1258b2e2d0",
+   "category": "describes-a-mode",
+   "reason": "documents scope/mode/command behavior, syntax, errors, examples, or measurements",
+   "count": 1
+  },
+  {
+   "file": "src/inventory/seal.rs",
+   "line": 915,
+   "triggers": [
+    "run"
+   ],
+   "sentence": "A live run control refuses the start before any capture work begins.",
+   "sha256": "8db7fe4ac536d3a9a6e7b4df0f5d58ea799e82c88ce755b2ff96885623fa1f02",
+   "category": "not-advice",
+   "reason": "internal code comment, not user guidance",
+   "count": 1
+  },
+  {
    "file": "src/inventory/semantics.rs",
    "line": 791,
    "triggers": [
@@ -15231,6 +15093,162 @@
    "sha256": "13bc2f256526992d1a0711063e0714943b64a46674402e73345499f1e9e37467",
    "category": "not-advice",
    "reason": "wording unrelated to scope/host guidance (verbosity, UI labels, measurements, code mechanics, k8s fields)",
+   "count": 1
+  },
+  {
+   "file": "src/inventory/setup.rs",
+   "line": 12,
+   "triggers": [
+    "run"
+   ],
+   "sentence": "A saturated quantum (collect plus extends), its ~40 ms seal and its phases fit one hook, so the EVENTS ring drains faster than the fastest paced rate instead of fragmenting cycles across hooks: a ring-full dirties the birth marker and ends key attribution for the run.",
+   "sha256": "86b7c36950065d60c0478fa382e1677756bbc1e95654ceb97f2f2629ca65efd4",
+   "category": "not-advice",
+   "reason": "internal code comment, not user guidance",
+   "count": 1
+  },
+  {
+   "file": "src/inventory/setup.rs",
+   "line": 428,
+   "triggers": [
+    "run"
+   ],
+   "sentence": "The stream then opens with the first real pass publication, which carries the full baseline; a prologue written from a partial read would mislabel the run's observation baseline, and a blank one would fake an empty observation, so showing nothing yet is the honest view.",
+   "sha256": "d468d178763793894863977b7a83192a90ca23987bf95bb479e52fdb5a694819",
+   "category": "not-advice",
+   "reason": "internal code comment, not user guidance",
+   "count": 1
+  },
+  {
+   "file": "src/inventory/setup.rs",
+   "line": 567,
+   "triggers": [
+    "quiet"
+   ],
+   "sentence": "RAII display guard for `--quiet`: summary-only pager snapshots and silenced scan progress for the run, restoring both on drop (all exits, including unwinds).",
+   "sha256": "587ae5c2d7dfb5a759b3a8a104fc217fedf19a213a39f016306997054a964167",
+   "category": "not-advice",
+   "reason": "wording unrelated to scope/host guidance (verbosity, UI labels, measurements, code mechanics, k8s fields)",
+   "count": 1
+  },
+  {
+   "file": "src/inventory/setup.rs",
+   "line": 741,
+   "triggers": [
+    "--pid"
+   ],
+   "sentence": "`--pid` resolves against a temporary retained view of the named pid; system/cgroup resolve against the observer root.",
+   "sha256": "b340f9120cdbccf9d07aeeabefdd47259cea2cb9a894cf308bbcb30d9589c7b2",
+   "category": "describes-a-mode",
+   "reason": "documents scope/mode/command behavior, syntax, errors, examples, or measurements",
+   "count": 1
+  },
+  {
+   "file": "src/inventory/setup.rs",
+   "line": 1437,
+   "triggers": [
+    "run"
+   ],
+   "sentence": "Every new-start boundary below rechecks the stop: the run control (cgroup) when one is handed, and always the coordinator's stop query, which reads the operator's live signal counter on every scope (manifest and scan paths pass no run control).",
+   "sha256": "65dc7fcbf7432d66179d5be0cadbd9b4a4edf112486b084c46f8545106f2983c",
+   "category": "not-advice",
+   "reason": "internal code comment, not user guidance",
+   "count": 1
+  },
+  {
+   "file": "src/inventory/setup.rs",
+   "line": 1672,
+   "triggers": [
+    "run"
+   ],
+   "sentence": "In a foreign PID namespace `--system` runs native (cookies bind callers, never PID numbers) but no watch is ever claimed (ruling D1: the run stays lossy).",
+   "sha256": "0b6e1a1f776e5450c31b5c46a3e9b5609d28c81163fc4283f88451c7bf6001e8",
+   "category": "not-advice",
+   "reason": "internal code comment, not user guidance",
+   "count": 1
+  },
+  {
+   "file": "src/inventory/setup.rs",
+   "line": 1741,
+   "triggers": [
+    "run"
+   ],
+   "sentence": "--capture native: the native usage lane cannot run: {reason}",
+   "sha256": "2f664078c3d4d4ceee942bcd6c67fa34ee52ea2d4160c624453dc6e9ea948498",
+   "category": "describes-a-mode",
+   "reason": "report refusal text",
+   "count": 1
+  },
+  {
+   "file": "src/inventory/setup.rs",
+   "line": 1896,
+   "triggers": [
+    "run"
+   ],
+   "sentence": "The stderr line a native run ends with: what it attached, how its retirement ended, and its settlement (plus, under stage timings, the run's lifecycle-ring high-water).",
+   "sha256": "317e93ef7b2c245aa5cbf2ce949da5a57e4c25c41f607ad22e4758d23b16d50e",
+   "category": "not-advice",
+   "reason": "internal code comment, not user guidance",
+   "count": 1
+  },
+  {
+   "file": "src/inventory/terminal.rs",
+   "line": 62,
+   "triggers": [
+    "--pid"
+   ],
+   "sentence": "inventory --pid {pid}",
+   "sha256": "c21dc2d38c0fb40c0352560507edc7328ec1852bd1b7ac1188ea7db85bca247a",
+   "category": "describes-a-mode",
+   "reason": "documents scope/mode/command behavior, syntax, errors, examples, or measurements",
+   "count": 1
+  },
+  {
+   "file": "src/inventory/terminal.rs",
+   "line": 1063,
+   "triggers": [
+    "run"
+   ],
+   "sentence": "Any other `Unavailable` (an internal invariant refusal), every other failure, and an overload with no observed S1 edge still end the run.",
+   "sha256": "7634070785618c4c4da002330c7e73b3119f84618e22cab9c85d99bae7624529",
+   "category": "not-advice",
+   "reason": "internal code comment, not user guidance",
+   "count": 1
+  },
+  {
+   "file": "src/inventory/terminal.rs",
+   "line": 1098,
+   "triggers": [
+    "run"
+   ],
+   "sentence": "The run deadline ends the capture window, not the stop, so a normal timed stop gains no hold past it.",
+   "sha256": "57b9663568af50a86dafec282860cfbc4207a74256776c75ee564f10841f0944",
+   "category": "not-advice",
+   "reason": "internal code comment, not user guidance",
+   "count": 1
+  },
+  {
+   "file": "src/inventory/terminal.rs",
+   "line": 1167,
+   "triggers": [
+    "run"
+   ],
+   "sentence": "Drain a retained run beside its driver: every 10 ms poll with a 1024-action budget until the run finalizes.",
+   "sha256": "77fe699cb58758615995d871648a3fa4c20d65aba92af82fc31a300f2ef4608c",
+   "category": "not-advice",
+   "reason": "internal code comment, not user guidance",
+   "count": 1
+  },
+  {
+   "file": "src/inventory/terminal.rs",
+   "line": 1191,
+   "triggers": [
+    "run"
+   ],
+   "sentence": "Past the bound the drain holds the stuck lane — named gap, Partial summary, no run error — so the report still writes instead of hanging.",
+   "sha256": "b491ee6c9906ad975d86ccf43b1e7848223798241d3b579f296cc60cdf874cbb",
+   "category": "not-advice",
+   "reason": "internal code comment, not user guidance",
    "count": 1
   },
   {

@@ -1,0 +1,7 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+schema = "p11scope-size-exception/2"
+path = "src/inventory/setup.rs"
+max_lines = 1947
+reason = "M1.11 topic child of src/inventory/mod.rs: diagnostics, event log, pre-arm, selection, lane-open and semantic-prime setup paths (74 top-level items)."
+planned_fix = "Accepted M1.11 granularity; row deleted if a later split takes it under 1,000 lines."

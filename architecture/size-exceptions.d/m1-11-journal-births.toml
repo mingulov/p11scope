@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+schema = "p11scope-size-exception/2"
+path = "src/semantics_objects/journal/births.rs"
+max_lines = 2552
+reason = "M1.11 topic child of src/semantics_objects/journal.rs: birth evidence, fallback fences, birth cuts/grants (32 top-level items). Over 2,000 lines by topic breadth, not by one item."
+planned_fix = "Follow-up splits the births cluster further (no task filed yet; controller to file); then this row is deleted."
+single_item = "NOT a single item: birth evidence, fences, birth-cut impl, grants and adapter methods; see planned_fix"

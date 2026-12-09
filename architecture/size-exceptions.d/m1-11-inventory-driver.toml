@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+schema = "p11scope-size-exception/2"
+path = "src/inventory/driver.rs"
+max_lines = 2863
+reason = "M1.11 topic child of src/inventory/mod.rs: the ClassicDriver core (struct plus a 59-method impl and Drop). Over 2,000 lines by topic breadth, not by one item."
+planned_fix = "Follow-up splits the driver core further (no task filed yet; controller to file); then this row is deleted."
+single_item = "NOT a single item: ClassicDriver struct with a 59-method impl plus Drop; see planned_fix"

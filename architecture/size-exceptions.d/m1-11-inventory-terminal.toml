@@ -1,0 +1,7 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+schema = "p11scope-size-exception/2"
+path = "src/inventory/terminal.rs"
+max_lines = 1442
+reason = "M1.11 topic child of src/inventory/mod.rs: terminal budget, drains, finish and joint consume/settle paths."
+planned_fix = "Accepted M1.11 granularity; row deleted if a later split takes it under 1,000 lines."

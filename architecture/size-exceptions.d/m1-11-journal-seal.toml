@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+schema = "p11scope-size-exception/2"
+path = "src/semantics_objects/journal/seal.rs"
+max_lines = 2881
+reason = "M1.11 topic child of src/semantics_objects/journal.rs: seal bootstrap, gaps, scan facts, barrier state and receipts (52 top-level items). Over 2,000 lines by topic breadth, not by one item."
+planned_fix = "Follow-up splits the seal cluster further (no task filed yet; controller to file); then this row is deleted."
+single_item = "NOT a single item: seal bootstrap, gaps, scan facts, barrier state, receipts and adapter methods; see planned_fix"

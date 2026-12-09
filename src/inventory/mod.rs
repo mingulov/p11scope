@@ -84,6 +84,22 @@ pub(crate) use self::seal::*;
 pub(crate) use self::setup::*;
 pub(crate) use self::terminal::*;
 
+/// The running-hook Joint budget sustains the fastest paced rate: a
+/// saturated quantum, its seal and its phases fit one hook, so the
+/// EVENTS ring drains instead of fragmenting cycles across hooks. An
+/// engineering floor: it may be raised, never lowered.
+#[test]
+fn running_hook_budget_sustains_paced_rates() {
+    const _: () = assert!(
+        RUNNING_HOOK_ACTIONS >= 8192,
+        "one hook carries a saturated quantum plus its seal"
+    );
+    const _: () = assert!(
+        RUNNING_HOOK_DEADLINE.as_millis() >= 120,
+        "one hook has wall room for the seal"
+    );
+}
+
 // G21's explicit engine pilot can accelerate scans without changing the
 // production cadence, clock, native lane, coordinator, or recorder capacities.
 // Thread-local scoped custody prevents concurrent tests from changing each other.

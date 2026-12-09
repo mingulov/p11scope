@@ -20,22 +20,6 @@ pub(super) const POLL_INTERVAL: Duration = Duration::from_secs(1);
 pub(crate) const RUNNING_HOOK_ACTIONS: usize = 8192;
 pub(crate) const RUNNING_HOOK_DEADLINE: Duration = Duration::from_millis(120);
 
-/// The running-hook Joint budget sustains the fastest paced rate: a
-/// saturated quantum, its seal and its phases fit one hook, so the
-/// EVENTS ring drains instead of fragmenting cycles across hooks. An
-/// engineering floor: it may be raised, never lowered.
-#[test]
-pub(super) fn running_hook_budget_sustains_paced_rates() {
-    const _: () = assert!(
-        RUNNING_HOOK_ACTIONS >= 8192,
-        "one hook carries a saturated quantum plus its seal"
-    );
-    const _: () = assert!(
-        RUNNING_HOOK_DEADLINE.as_millis() >= 120,
-        "one hook has wall room for the seal"
-    );
-}
-
 /// Maximum wait for staged semantic evidence without current receipts.
 /// Receipt-bearing batches publish during the tick that stages them.
 pub(super) const STAGED_SEMANTIC_MAX_AGE: Duration = Duration::from_secs(1);

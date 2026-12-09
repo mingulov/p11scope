@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
 # SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
-"""Guard-deletion sweep for the rocky F1 carve-out (closure rows K1-K17).
+"""Guard-deletion sweep for the rocky F1 carve-out (closure rows K1-K20).
 
 Lane-evidence tool: for every row, copy the tree, apply that row's
 mutant in the copy, run the row's listed killer test(s) there, and
@@ -412,6 +412,58 @@ ROWS = [
      "",
      WSUITE,
      ["PrivilegedTestsWorkflowTests.test_rocky_leg_is_fetched_and_carved_out"],
+     "fail", 120, None),
+    ("K18", WFPRIV,
+     '          if [ "${{ matrix.rocky }}" = true ]; then\n'
+     '            python3 -I scripts/ci/judge-rocky-public-cli.py "$out/cells"\n'
+     "          fi\n",
+     "          if false; then\n"
+     '            python3 -I scripts/ci/judge-rocky-public-cli.py "$out/cells"\n'
+     "          fi\n",
+     WSUITE,
+     ["PrivilegedTestsWorkflowTests.test_rocky_judge_block_runs_the_judge_on_rocky_only"],
+     "fail", 120, None),
+    ("K19a", WFPRIV,
+     "              0|1|2) ;;",
+     "              0|2) ;;  # MUTANT",
+     WSUITE,
+     ["PrivilegedTestsWorkflowTests.test_rocky_rc_arm_admits_01_and_2_only"],
+     "fail", 120, None),
+    ("K19b", WFPRIV,
+     "              0|1|2) ;;\n"
+     "              *) exit 1 ;;",
+     "              0|1|2) ;;\n"
+     "              *) ;;  # MUTANT",
+     WSUITE,
+     ["PrivilegedTestsWorkflowTests.test_rocky_rc_arm_admits_01_and_2_only"],
+     "fail", 120, None),
+    ("K20", WFPRIV,
+     "          # Carved cells need verified records (this gate never depends\n"
+     "          # on the judge above having run).\n"
+     '          if "${{ matrix.rocky }}" == "true":\n'
+     "              spec = importlib.util.spec_from_file_location(\n"
+     '                  "inline_uniform_checker", "scripts/ci/check-cell-results.py")\n'
+     "              checker = importlib.util.module_from_spec(spec)\n"
+     "              try:\n"
+     "                  spec.loader.exec_module(checker)\n"
+     "              except (OSError, ImportError) as exc:\n"
+     '                  problems.append("cannot load the record checker: %s" % exc)\n'
+     "                  checker = None\n"
+     "              if checker is not None:\n"
+     "                  cells_dir = Path(sys.argv[1]).parent\n"
+     '                  for cell in ("system", "mt-system"):\n'
+     "                      row = cells.get(cell)\n"
+     "                      if row is None:\n"
+     "                          continue\n"
+     '                      if row.get("pass") is not False or row.get("qualification") != "expected-failure":\n'
+     "                          continue\n"
+     "                      signature, error = checker.cell_sidecar_signature(\n"
+     '                          cells_dir, cell, row.get("run_id"))\n'
+     "                      if error is not None or signature != dict(f1_record, cell=cell):\n"
+     '                          problems.append("carved cell %s lacks a verified F1 record" % cell)\n',
+     "",
+     JSUITE,
+     ["JudgeRockyPublicCliTests.test_inline_gate_demands_the_record_on_rocky"],
      "fail", 120, None),
 ]
 

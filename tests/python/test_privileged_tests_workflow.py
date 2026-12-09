@@ -1109,15 +1109,81 @@ class PrivilegedTestsWorkflowTests(unittest.TestCase):
         self.assertIn(
             'scripts/ci/vng-rocky-kernel.sh fetch "${{ matrix.kernel }}"', job)
         self.assertIn('elif [ "${{ matrix.rocky }}" = true ]; then', job)
-        self.assertIn("0|1|2) ;;", job)
-        self.assertIn(
-            'python3 -I scripts/ci/judge-rocky-public-cli.py "$out/cells"', job)
         self.assertIn('if [ "${{ matrix.rocky }}" != true ]; then', job)
         self.assertIn('if "${{ matrix.rocky }}" == "true":', job)
         self.assertIn(
             'expected_cells = expected_cells | {"system", "mt-system"}', job)
         # virtiofsd serves the rocky guest rootfs (no 9p in 5.14).
         self.assertIn("ipxe-qemu virtiofsd", job)
+
+    def test_rocky_judge_block_runs_the_judge_on_rocky_only(self):
+        # The judge invocation conditional, pinned structurally and
+        # behaviorally (never assertIn on the command text): exactly
+        # one rocky-guarded block whose body is the judge call alone
+        # (no exit, no extra command), executed by a shell harness
+        # with a stub python3 on both legs.
+        job = job_body(self.yml, "public-cli")
+        matches = re.findall(
+            r'^([ ]*)if \[ "\$\{\{ matrix\.rocky \}\}" = true \]; then\n'
+            r"(.*?)\n\1fi\n",
+            job, re.M | re.S)
+        self.assertEqual(len(matches), 1, "no unique judge conditional")
+        body = matches[0][1]
+        self.assertEqual(
+            body,
+            '            python3 -I scripts/ci/judge-rocky-public-cli.py "$out/cells"')
+        with tempfile.TemporaryDirectory() as raw:
+            tmp = Path(raw)
+            bindir = tmp / "bin"
+            bindir.mkdir()
+            log = tmp / "python3.log"
+            stub = bindir / "python3"
+            stub.write_text('#!/bin/sh\necho "$@" >> "%s"\n' % log)
+            stub.chmod(0o755)
+            env = dict(os.environ)
+            env["PATH"] = "%s:%s" % (bindir, env["PATH"])
+            for value, want in (("true", True), ("", False)):
+                log.write_text("")
+                script = tmp / ("judge-%s.sh" % (value or "main"))
+                script.write_text(
+                    "out=%s\n%s\n"
+                    % (tmp, matches[0][0]
+                       + 'if [ "%s" = true ]; then\n' % value
+                       + body + "\n" + matches[0][0] + "fi"))
+                proc = subprocess.run(["sh", str(script)], capture_output=True,
+                                      text=True, timeout=60, env=env)
+                self.assertEqual(proc.returncode, 0, proc.stderr)
+                self.assertEqual(
+                    "judge-rocky-public-cli.py" in log.read_text(), want,
+                    "rocky=%r" % value)
+
+    def test_rocky_rc_arm_admits_01_and_2_only(self):
+        # The rocky qualify-rc admission, pinned structurally and
+        # behaviorally: the case nested in the rocky branch admits
+        # exactly 0/1/2 and fails anything else, while the mainline
+        # arm stays 0/2 (rc 1 never passes there).
+        job = job_body(self.yml, "public-cli")
+        match = re.search(
+            r'elif \[ "\$\{\{ matrix\.rocky \}\}" = true \]; then\n(.*?)esac\n',
+            job, re.S)
+        self.assertIsNotNone(match, "no rocky rc branch")
+        branch = match.group(1)
+        self.assertIn("0|1|2) ;;", branch)
+        self.assertIn("*) exit 1 ;;", branch)
+        case = branch[branch.index('case "$rc" in'):]
+        with tempfile.TemporaryDirectory() as raw:
+            for value, want in (("0", 0), ("1", 0), ("2", 0), ("3", 1)):
+                script = Path(raw) / ("rc-%s.sh" % value)
+                script.write_text("rc=%s\n%sesac\n" % (value, case))
+                proc = subprocess.run(["sh", str(script)], capture_output=True,
+                                      text=True, timeout=60)
+                self.assertEqual(proc.returncode, want, "rc=%s" % value)
+        main = re.search(
+            r"\n          else\n            case \"\$rc\" in\n(.*?)esac\n",
+            job, re.S)
+        self.assertIsNotNone(main, "no mainline rc arm")
+        self.assertIn("0|2) ;;", main.group(1))
+        self.assertNotIn("0|1|2", main.group(1))
 
     def test_workflow_cancels_superseded_runs(self):
         # One group per commit: push and pull_request runs on the same

@@ -1390,6 +1390,7 @@ jobs:
           # The wrapper translates the documented nonqualifying-smoke exit 2
           # to 0 when results exist; the per-cell checks below still decide.
           python3 -I - "$out/cells/results.jsonl" <<'PY'
+          import importlib.util
           import json
           import sys
           from pathlib import Path
@@ -1424,9 +1425,9 @@ jobs:
                             "profile-pid-ia32", "run-ia32"}
           if "${{ matrix.rocky }}" == "true":
               # The Rocky leg carves system/mt-system on the oracle's
-              # typed F1 record (judge-rocky-public-cli.py above
-              # decides those cells); the uniform gate admits their
-              # expected-failure rows here.
+              # typed F1 record; the uniform gate admits their
+              # expected-failure rows here, and verifies each record
+              # below (never on the judge having run).
               expected_cells = expected_cells | {"system", "mt-system"}
           # KI-47: the four --system counter/select cells are intermittent:
           # PASS with the single gap, KNOWN-FAILING on an ambient burst.
@@ -1434,6 +1435,12 @@ jobs:
                                 "counter-timestamps-system",
                                 "counter-latency-system",
                                 "select-endpoint-system"}
+          # The exact oracle F1 record (scripts/public-cli-oracle.py
+          # rocky_f1_gap_signature; pinned against the rocky judge's
+          # copy, so an oracle change fails there until re-pinned).
+          f1_record = {"branch": "rocky_f1_known_gap", "lane": "profile",
+                       "mode": "profile", "known_gap": "rocky_f1",
+                       "all_other_checks": "pass"}
           actual_expected = set()
           actual_smoke = set()
           for row in rows:
@@ -1474,6 +1481,29 @@ jobs:
               problems.append("missing smoke " + name)
           for name in sorted(actual_smoke - smoke_cells):
               problems.append("extra smoke " + name)
+          # Carved cells need verified records (this gate never depends
+          # on the judge above having run).
+          if "${{ matrix.rocky }}" == "true":
+              spec = importlib.util.spec_from_file_location(
+                  "inline_uniform_checker", "scripts/ci/check-cell-results.py")
+              checker = importlib.util.module_from_spec(spec)
+              try:
+                  spec.loader.exec_module(checker)
+              except (OSError, ImportError) as exc:
+                  problems.append("cannot load the record checker: %s" % exc)
+                  checker = None
+              if checker is not None:
+                  cells_dir = Path(sys.argv[1]).parent
+                  for cell in ("system", "mt-system"):
+                      row = cells.get(cell)
+                      if row is None:
+                          continue
+                      if row.get("pass") is not False or row.get("qualification") != "expected-failure":
+                          continue
+                      signature, error = checker.cell_sidecar_signature(
+                          cells_dir, cell, row.get("run_id"))
+                      if error is not None or signature != dict(f1_record, cell=cell):
+                          problems.append("carved cell %s lacks a verified F1 record" % cell)
           if problems:
               raise SystemExit("\n".join(problems))
           PY

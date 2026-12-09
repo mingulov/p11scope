@@ -172,16 +172,18 @@ class PinOmissionNotesOracleTests(unittest.TestCase):
             {"module_refused_at_settle": "false"},
             # Below: one-guard holes (each violates exactly one bound
             # while satisfying every sibling ordering guard; the two
-            # refused_at shapes are additionally refused by the strict
-            # sibling equality, so those rows are vacuous, not kills).
+            # refused_at shapes die at the typed boundary at entry level
+            # and at the strict sibling equality in direct calls, so
+            # those rows are vacuous, not kills).
             {"omitted_ns": -1, "rejoined_ns": 99, "duration_ns": 100},
             {"settled_ns": 1 << 70},
             {"module_refused_at_omission": 0},
             {"module_refused_at_settle": 0},
             # Below: bool/uint confusion shapes. Bool arithmetic erases
             # the type (True - 0 == 1), so the rejoined shape still kills
-            # only via its uint check; the other four are additionally
-            # refused by the strict sibling equality (vacuous rows).
+            # only via its uint check; the other four die at the typed
+            # boundary at entry level and at the strict sibling equality
+            # in direct calls (vacuous rows).
             {"omitted_ns": 0, "rejoined_ns": True, "duration_ns": 1},
             {"rejoined_ns": 101, "duration_ns": True},
             {"module_entries_skipped_at_omission": True,

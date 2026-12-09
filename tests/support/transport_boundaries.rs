@@ -73,9 +73,15 @@ pub fn native_producer_test_child_references_are_canonical(path: &str, source: &
     }
 }
 
+/// Split candidacy: the journal module's exact-shape exemptions cover
+/// the facade and every split child, never other files.
+fn journal_module_path(path: &str) -> bool {
+    path == JOURNAL || path.starts_with("src/semantics_objects/journal/")
+}
+
 pub fn uses_private_record_fields(path: &str, source: &str) -> bool {
     let mut scan = source.as_bytes().to_vec();
-    if path == JOURNAL
+    if journal_module_path(path)
         && let Some((_, body)) = function(source, "end_agrees_with_begin", None)
         && source.matches(CORROBORATION).count() == 1
         && let Some(offset) = source[body.clone()].find(CORROBORATION)
@@ -90,7 +96,7 @@ pub fn uses_private_record_fields(path: &str, source: &str) -> bool {
             scan[start..start + CORROBORATION.len()].fill(b' ');
         }
     }
-    if path == JOURNAL
+    if journal_module_path(path)
         && let Some(initializers) = producer_fixture_initializers(source)
     {
         scan[initializers].fill(b' ');
@@ -719,7 +725,7 @@ mod tests {
     }
 
     fn producer_fixture_item() -> String {
-        let source = journal();
+        let source = split_sources::read(JOURNAL).to_owned();
         let start = source.find("    fn producer_agreement_pair(").unwrap();
         let end = start
             + source[start..]
@@ -734,7 +740,7 @@ mod tests {
 
     #[test]
     fn real_journal_failure_is_isolated_to_the_producer_fixture_initializers() {
-        let source = journal();
+        let source = split_sources::read(JOURNAL).to_owned();
         assert_eq!(source.matches(FIXTURE_INITIALIZERS).count(), 1);
         assert!(!uses_private_record_fields(
             JOURNAL,
@@ -986,7 +992,7 @@ mod tests {
 
     #[test]
     fn private_guard_exception_cannot_authorize_other_consumers() {
-        let source = journal();
+        let source = split_sources::read(JOURNAL).to_owned();
         for path in [
             "src/render.rs",
             "src/output.rs",
@@ -1058,7 +1064,8 @@ mod tests {
 
     #[test]
     fn corroboration_must_be_unique_direct_code_in_the_top_level_function() {
-        let source = journal();
+        let source = split_sources::read(JOURNAL).to_owned();
+        assert_eq!(source.matches(CORROBORATION).count(), 1);
         for changed in [
             source.replace(GUARDS, &format!("{GUARDS}\n{GUARDS}")),
             source.replace(GUARDS, &format!("    if false {{\n{GUARDS}\n    }}")),

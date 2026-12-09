@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+# One size-exception row (plan r1 section 3.2): the file is not
+# split to 1,000 lines in v0.7.3 for the reason below. Enforced by
+# size_ratchet_holds in tests/workspace_contracts.rs: the file must
+# exist, stay over 1,000 lines and at or under max_lines, or the
+# row is stale/over-cap and fails. Files over 2,000 lines also
+# name their single item unless legacy-not-split.
+schema = "p11scope-size-exception/2"
+path = "src/plan/tests.rs"
+max_lines = 17025
+reason = "C1 tests-out of the plan.rs split (lane v080-m1-7): the whole mod tests moved in one commit; the C3 phase-T lane splits it into topic children."
+planned_fix = "T9 phase T (chain C7 test split) cuts this file under 1,000 lines per child; then this row is deleted."
+single_item = "mod tests (whole-module C1 move; the C3 lane subdivides it)"

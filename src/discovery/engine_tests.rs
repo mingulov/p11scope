@@ -333,14 +333,10 @@ fn every_rejected_discovery_record_fails_the_pause_closure() {
 
 #[test]
 fn loader_retirement_never_owns_an_untimed_session_dequeue() {
-    let source = crate::test_support::split_sources::read("src/discovery/engine.rs");
-    let retirement = source
-        .split_once("    fn retire_loader_contexts(")
-        .unwrap()
-        .1
-        .split_once("    fn queue_stale_views(")
-        .unwrap()
-        .0;
+    let retirement = crate::test_support::split_sources::item_body(
+        "src/discovery/engine.rs",
+        "Engine::retire_loader_contexts",
+    );
     assert!(!retirement.contains("Self::collect_discovery_records(session)"));
     assert!(retirement.contains("collect(session)"));
 }
@@ -807,21 +803,15 @@ fn a_drained_quantum_polls_the_batch_deadline_and_publishes_its_own_stop() {
 #[test]
 fn owned_session_prearms_while_exclusively_borrowing_the_unreleased_child() {
     let source = crate::test_support::split_sources::read("src/discovery/engine.rs");
-    let owned_entry = source
-        .split_once("    pub(crate) fn start_owned_session(")
-        .unwrap()
-        .1
-        .split_once("    pub(crate) fn revalidate_owned_session_with(")
-        .unwrap()
-        .0;
+    let owned_entry = crate::test_support::split_sources::item_body(
+        "src/discovery/engine.rs",
+        "Engine::start_owned_session",
+    );
     assert!(owned_entry.contains("child: &mut OwnedChild"));
-    let route = source
-        .split_once("    fn start_session_with(")
-        .unwrap()
-        .1
-        .split_once("\n    }\n}")
-        .unwrap()
-        .0;
+    let route = crate::test_support::split_sources::item_body(
+        "src/discovery/engine.rs",
+        "Engine::start_session_with",
+    );
     assert!(route.contains("arm_owned_loader_before_release("));
     assert!(!route.contains("child.release()"));
     assert!(source.contains("child.revalidate_after_exec()"));
@@ -856,14 +846,10 @@ fn owned_session_prearms_while_exclusively_borrowing_the_unreleased_child() {
 /// the new boundary.
 #[test]
 fn initial_provider_exports_are_attached_after_ready_before_first_tick() {
-    let source = crate::test_support::split_sources::read("src/discovery/engine.rs");
-    let completion = source
-        .split_once("fn complete_initial_arming(")
-        .expect("complete_initial_arming exists")
-        .1
-        .split_once("pub(crate) mod session_fixture")
-        .expect("session fixture bounds the completion")
-        .0;
+    let completion = crate::test_support::split_sources::item_body(
+        "src/discovery/engine.rs",
+        "Engine::complete_initial_arming",
+    );
     let mut pos = 0;
     for marker in [
         "self.arm_initial_views(",
@@ -7794,7 +7780,7 @@ fn folded_gap_noise_pairs_match_their_filing_sites() {
 /// for display, not a retry decision, and lives in render.rs.)
 #[test]
 fn no_retry_predicate_matches_the_no_unique_context_text() {
-    let source = include_str!("engine.rs");
+    let source = crate::test_support::split_sources::read("src/discovery/engine.rs");
     for prefix in [
         "a manifest getter's process had no unique attached loader context",
         "a refreshed provider had no unique attached loader context",
@@ -20640,7 +20626,7 @@ fn cgroup_departure_is_journaled_before_fallible_retirement() {
 
     let source = crate::test_support::split_sources::read("src/discovery/engine.rs");
     let refresh = source
-        .split_once("    fn refresh_inventory(")
+        .split_once("fn refresh_inventory(")
         .unwrap()
         .1
         .split_once("    /// Drains private discovery records")
@@ -31569,7 +31555,7 @@ fn a_loader_context_whose_every_hit_was_paused_is_pause_protected() {
 /// was counted twice. The aggregate is the one authority for it now.
 #[test]
 fn the_initial_set_timing_gap_is_not_also_published_as_a_skip() {
-    let source = include_str!("engine.rs");
+    let source = crate::test_support::split_sources::read("src/discovery/engine.rs");
     let marker = [
         "the empty timing catalog leaves ",
         "initial-set capture unproven",
@@ -32165,6 +32151,7 @@ fn typed_per_process_boundary_is_mechanical() {
     ] {
         let start = engine
             .find(&format!("    fn {name}("))
+            .or_else(|| engine.find(&format!("    pub(super) fn {name}(")))
             .unwrap_or_else(|| panic!("root {name} exists"));
         let signature = engine[start..].split_once('{').unwrap().0;
         assert!(
@@ -32759,14 +32746,10 @@ fn exit_ended_loader_scan_counts_exit_only_on_rt_add_settle_after_exit() {
 /// record failure (never fatal).
 #[test]
 fn rt_add_settle_consults_the_exit_predicate_in_order() {
-    let source = crate::test_support::split_sources::read("src/discovery/engine.rs");
-    let route = source
-        .split_once("    fn process_loader_record(")
-        .unwrap()
-        .1
-        .split_once("    fn record_selection_occurrences(")
-        .unwrap()
-        .0;
+    let route = crate::test_support::split_sources::item_body(
+        "src/discovery/engine.rs",
+        "Engine::process_loader_record",
+    );
     // Scope to the announced per-process arm (fix2 match shape): from its
     // `Err(per_process @ ...` to its fatal arm. Budget settles in
     // the Ok arms must not satisfy this pin.
@@ -33173,7 +33156,7 @@ fn ended_loader_origins_record_only_in_pid_scope() {
 /// failing them — this pin keeps the wiring.
 #[test]
 fn ended_loader_origin_production_calls_stay_wired() {
-    let source = include_str!("engine.rs");
+    let source = crate::test_support::split_sources::read("src/discovery/engine.rs");
     assert_eq!(
         source
             .matches("self.note_ended_loader_origin(&owner);")
@@ -33325,14 +33308,10 @@ fn zero_state_settlement_without_exit_proof_stays_loss() {
 /// the record failure (never fatal).
 #[test]
 fn zero_state_settlement_consults_the_exit_predicate() {
-    let source = crate::test_support::split_sources::read("src/discovery/engine.rs");
-    let route = source
-        .split_once("    fn process_loader_record(")
-        .unwrap()
-        .1
-        .split_once("    fn record_selection_occurrences(")
-        .unwrap()
-        .0;
+    let route = crate::test_support::split_sources::item_body(
+        "src/discovery/engine.rs",
+        "Engine::process_loader_record",
+    );
     // Fix2 match shape: the zero-state settle lives in the consistent
     // per-process arm under `if resolving_pending {`, ending at the arm's
     // fatal re-raise. Scoped so the announced arm above cannot satisfy it.
@@ -96483,19 +96462,16 @@ fn startup_arming_line_names_counts_and_zero_views() {
 fn startup_split_brackets_every_segment_with_a_marker() {
     let source = crate::test_support::split_sources::read("src/discovery/engine.rs");
     let start = source
-        .split_once("    fn start_session_with(")
+        .split_once("fn start_session_with(")
         .expect("start_session_with exists")
         .1
         .split_once("fn complete_initial_arming(")
         .expect("completion bounds the start")
         .0;
-    let completion = source
-        .split_once("fn complete_initial_arming(")
-        .expect("complete_initial_arming exists")
-        .1
-        .split_once("pub(crate) mod session_fixture")
-        .expect("session fixture bounds the completion")
-        .0;
+    let completion = crate::test_support::split_sources::item_body(
+        "src/discovery/engine.rs",
+        "Engine::complete_initial_arming",
+    );
     // The marker call and its segment name are separate markers: rustfmt
     // may split the call across lines.
     let start_markers = [
@@ -96542,7 +96518,7 @@ fn startup_split_brackets_every_segment_with_a_marker() {
 fn session_start_is_a_marker_not_a_stage_span() {
     let source = crate::test_support::split_sources::read("src/discovery/engine.rs");
     let start = source
-        .split_once("    fn start_session_with(")
+        .split_once("fn start_session_with(")
         .expect("start_session_with exists")
         .1
         .split_once("fn complete_initial_arming(")
@@ -96578,7 +96554,7 @@ fn session_start_is_a_marker_not_a_stage_span() {
 fn non_owned_start_defers_loader_arming_past_session_return() {
     let source = crate::test_support::split_sources::read("src/discovery/engine.rs");
     let route = source
-        .split_once("    fn start_session_with(")
+        .split_once("fn start_session_with(")
         .expect("start_session_with exists")
         .1
         .split_once("fn complete_initial_arming(")
@@ -96611,7 +96587,7 @@ fn non_owned_start_defers_loader_arming_past_session_return() {
 fn owned_start_never_pends_initial_arming() {
     let source = crate::test_support::split_sources::read("src/discovery/engine.rs");
     let route = source
-        .split_once("    fn start_session_with(")
+        .split_once("fn start_session_with(")
         .expect("start_session_with exists")
         .1
         .split_once("fn complete_initial_arming(")
@@ -97461,14 +97437,10 @@ fn complete_initial_arming_closed_universe_admits_no_foreign_slot() {
 /// could have raced.
 #[test]
 fn completion_window_end_excludes_discovery_staging() {
-    let source = crate::test_support::split_sources::read("src/discovery/engine.rs");
-    let completion = source
-        .split_once("fn complete_initial_arming(")
-        .expect("complete_initial_arming exists")
-        .1
-        .split_once("pub(crate) mod session_fixture")
-        .expect("session fixture bounds the completion")
-        .0;
+    let completion = crate::test_support::split_sources::item_body(
+        "src/discovery/engine.rs",
+        "Engine::complete_initial_arming",
+    );
     let exports = completion
         .find("self.attach_initial_exports(")
         .expect("the completion attaches initial exports");
@@ -117992,7 +117964,7 @@ fn rebuild_discovered_refuses_uncorroborated_entries_in_every_scope() {
 /// instead of calling the owner fails here and gets routed through it.
 #[test]
 fn teardown_budget_writes_stay_with_the_single_owner() {
-    let source = include_str!("engine.rs");
+    let source = crate::test_support::split_sources::read("src/discovery/engine.rs");
     let resets: Vec<&str> = source
         .lines()
         .filter(|line| line.contains("teardown_deferral =") && !line.contains("=="))

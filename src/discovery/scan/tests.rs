@@ -18242,6 +18242,10 @@ fn table_decode_attempted_has_a_single_producer() {
             crate::test_support::split_sources::production("src/discovery/scan.rs").to_string()
         } else if relative == "discovery/identity.rs" {
             production_code(relative).unwrap_or_else(|| panic!("{relative} must be readable"))
+        } else if relative == "discovery/engine.rs" {
+            // engine.rs is split into child modules (M1.2): read the whole
+            // closure so the per-file buckets keep counting every site.
+            crate::test_support::split_sources::read("src/discovery/engine.rs").to_owned()
         } else {
             product_source(relative).unwrap_or_else(|| panic!("{relative} must be readable"))
         };

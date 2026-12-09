@@ -325,7 +325,7 @@ src/discovery/engine_tests.rs	894	item_cut	fn capture_trace(	stay	cut over helpe
 src/discovery/engine_tests.rs	898	item_cut	fn capture_trace(	stay	cut over helper-read text; stays (split-transparent or fails loud)
 src/discovery/engine_tests.rs	901	item_cut	fn terminal_trace_count_line(	stay	cut over helper-read text; stays (split-transparent or fails loud)
 src/discovery/engine_tests.rs	7729	rs_literal	src/discovery/engine.rs	pending	pending: swap before src/discovery/engine.rs splits
-src/discovery/engine_tests.rs	7820	include_str_rs	engine.rs	pending	pending: swap before src/discovery/engine.rs splits
+src/discovery/engine_tests.rs	7820	include_str_rs	engine.rs	swap	swapped to split_sources::read
 src/discovery/engine_tests.rs	18120	rs_literal	src/discovery/engine.rs	pending	pending: swap before src/discovery/engine.rs splits
 src/discovery/engine_tests.rs	18122	item_cut	fn discover_plan(	stay	cut over helper-read text; stays (split-transparent or fails loud)
 src/discovery/engine_tests.rs	18125	item_cut	fn build_current_plan(	stay	cut over helper-read text; stays (split-transparent or fails loud)
@@ -334,7 +334,7 @@ src/discovery/engine_tests.rs	20666	item_cut	    fn refresh_inventory(	stay	cut 
 src/discovery/engine_tests.rs	20680	rs_literal	src/discovery/engine.rs	pending	pending: swap before src/discovery/engine.rs splits
 src/discovery/engine_tests.rs	20682	item_cut	fn scope_pids(	stay	cut over helper-read text; stays (split-transparent or fails loud)
 src/discovery/engine_tests.rs	20685	item_cut	fn scope_label(	stay	cut over helper-read text; stays (split-transparent or fails loud)
-src/discovery/engine_tests.rs	31595	include_str_rs	engine.rs	pending	pending: swap before src/discovery/engine.rs splits
+src/discovery/engine_tests.rs	31595	include_str_rs	engine.rs	swap	swapped to split_sources::read
 src/discovery/engine_tests.rs	32172	rs_literal	src/discovery/engine.rs	pending	pending: swap before src/discovery/engine.rs splits
 src/discovery/engine_tests.rs	32173	rs_literal	src/run.rs	pending	pending: swap before src/run.rs splits
 src/discovery/engine_tests.rs	32207	item_cut	fn finish_capture_loop(	stay	cut over helper-read text; stays (split-transparent or fails loud)
@@ -346,7 +346,7 @@ src/discovery/engine_tests.rs	32464	rs_literal	src/discovery/loader_outcome.rs	s
 src/discovery/engine_tests.rs	32797	rs_literal	src/discovery/engine.rs	pending	pending: swap before src/discovery/engine.rs splits
 src/discovery/engine_tests.rs	32799	item_cut	    fn process_loader_record(	stay	cut over helper-read text; stays (split-transparent or fails loud)
 src/discovery/engine_tests.rs	32802	item_cut	    fn record_selection_occurrences(	stay	cut over helper-read text; stays (split-transparent or fails loud)
-src/discovery/engine_tests.rs	33211	include_str_rs	engine.rs	pending	pending: swap before src/discovery/engine.rs splits
+src/discovery/engine_tests.rs	33211	include_str_rs	engine.rs	swap	swapped to split_sources::read
 src/discovery/engine_tests.rs	33363	rs_literal	src/discovery/engine.rs	pending	pending: swap before src/discovery/engine.rs splits
 src/discovery/engine_tests.rs	33365	item_cut	    fn process_loader_record(	stay	cut over helper-read text; stays (split-transparent or fails loud)
 src/discovery/engine_tests.rs	33368	item_cut	    fn record_selection_occurrences(	stay	cut over helper-read text; stays (split-transparent or fails loud)
@@ -385,7 +385,7 @@ src/discovery/engine_tests.rs	117866	rs_literal	src/discovery/engine.rs	pending	
 src/discovery/engine_tests.rs	117868	item_cut	fn discover_with_cancel(	stay	cut over helper-read text; stays (split-transparent or fails loud)
 src/discovery/engine_tests.rs	117879	item_cut	fn discover_plan(	stay	cut over helper-read text; stays (split-transparent or fails loud)
 src/discovery/engine_tests.rs	117882	item_cut	fn build_current_plan(	stay	cut over helper-read text; stays (split-transparent or fails loud)
-src/discovery/engine_tests.rs	118030	include_str_rs	engine.rs	pending	pending: swap before src/discovery/engine.rs splits
+src/discovery/engine_tests.rs	118030	include_str_rs	engine.rs	swap	swapped to split_sources::read
 src/discovery/engine_tests.rs	118071	rs_literal	src/discovery/inventory.rs	pending	pending: swap before src/discovery/inventory.rs splits
 src/discovery/engine_tests.rs	118075	rs_literal	src/discovery/inventory_coordinator.rs	pending	pending: swap before src/discovery/inventory_coordinator.rs splits
 src/discovery/engine_tests.rs	118079	rs_literal	src/discovery/cgroup_native_owner_tests.rs	pending	pending: swap before src/discovery/cgroup_native_owner_tests.rs splits

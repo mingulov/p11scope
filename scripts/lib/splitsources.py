@@ -312,14 +312,20 @@ def read(path: str) -> str:
     path order. Answered by the Rust `syn` tool (`read` op), which
     validates the child graph first: anything unresolved raises a
     typed `ChildGraphError` instead of returning partial text. Files
-    with no split children are returned literally without invoking
-    cargo (byte-identical to the tool output; keeps `--self-test`
-    fast paths cargo-free)."""
+    with no split children and no `mod` token at all are returned
+    literally without invoking cargo (byte-identical to the tool
+    output; keeps `--self-test` fast paths cargo-free). Any `mod`
+    token routes to the tool even when no header child exists: the
+    header scan cannot see a declared-but-missing child or an
+    unresolvable `#[path]`, so only the tool can fail closed on
+    them. The token check is routing-only (never a verdict): files
+    that merely mention `mod` take the slow path and still get the
+    tool's authoritative answer."""
     key = _key("read", path)
     if key in _CACHE:
         return _CACHE[key]
     text = _load_file(path)
-    if _files_for(path) == [path]:
+    if "mod" not in text and _files_for(path) == [path]:
         _CACHE[key] = text
         return text
     result = _run_rust_tool("read", path, None)

@@ -247,7 +247,7 @@ pub(crate) fn counter_snapshot_bytes_for(
 /// the cleanup receipt. Fixed 4 MiB upper bound; the terminal hold keeps it
 /// unspendable too. Derivation at the 8,192-endpoint ceiling, both backends
 /// (Singles carries entry+return uprobes per endpoint; Multi reserves at
-/// most two leaves per endpoint, `src/attach/counter_banks.rs:1089`): at
+/// most two leaves per endpoint, `src/attach/counter_banks/budgets.rs:447`): at
 /// most 16,384 owned links transfer once, either through the foreground
 /// terminal detach (`src/attach.rs:7620`, `src/attach.rs:1757`) or
 /// `Session::drop` (`src/attach.rs:8681`), via `take_owned_links`

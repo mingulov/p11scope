@@ -3,6 +3,8 @@
 //! split-from: src/test_support/split_sources.rs
 //! Module-declaration maps for the split-aware reader.
 
+use std::collections::HashSet;
+
 /// Join `dir` and a relative `rel` path, normalizing `.` and `..`.
 /// Absolute `rel` or escaping above the root panics (fail closed).
 fn normalize_join(dir: &str, rel: &str) -> String {
@@ -125,6 +127,33 @@ fn mod_is_test(root: &str, name: &str, attrs: &[syn::Attribute]) -> bool {
         return true;
     }
     panic!("split_sources: {root}: mod {name}: ambiguous cfg attributes on a module");
+}
+
+/// Resolved paths of every file-backed child module declared in `root`,
+/// without classifying test gates: for checks that only need the declared
+/// set. A module whose gate is not plain `#[cfg(test)]` still panics in
+/// the classifying queries below (fail closed, by design).
+pub(super) fn child_paths_from_ast(root: &str, ast: &syn::File) -> HashSet<String> {
+    let mut paths = HashSet::new();
+    for item in &ast.items {
+        let syn::Item::Mod(module) = item else {
+            continue;
+        };
+        if module.content.is_some() {
+            continue;
+        }
+        let name = module.ident.to_string();
+        if let Some(path) = mod_path_attr(root, &name, &module.attrs) {
+            let dir = match root.rfind('/') {
+                Some(at) => &root[..at],
+                None => "",
+            };
+            paths.insert(normalize_join(dir, &path));
+        } else {
+            paths.extend(plain_mod_candidates(root, &name));
+        }
+    }
+    paths
 }
 
 /// Classify the one file-backed declaration of `root` that resolves to

@@ -1424,8 +1424,9 @@ mod tests {
             let text = read_file_at(&root, &parent);
             let ast = syn::parse_file(&text)
                 .unwrap_or_else(|error| panic!("split_sources: cannot parse {parent}: {error}"));
+            let declared = modmap::child_paths_from_ast(&parent, &ast);
             assert!(
-                modmap::child_test_flag_from_ast(&parent, &ast, &file).is_some(),
+                declared.contains(&file),
                 "split_sources: {file} claims {parent}, which does not declare it"
             );
         }

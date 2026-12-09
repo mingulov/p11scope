@@ -2,10 +2,6 @@
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
 //! Private host proof of native custody plus the actual root wire writers.
 //! No Session/loader path imports this child or its fixture library.
-//! The journal split needs a plain `#[cfg(test)]` gate on the declaration
-//! (split_sources fails closed on anything else), so the roots feature gate
-//! lives here instead; the test set is identical in every build.
-#![cfg(p11scope_journal_roots)]
 
 use super::{EndpointClass, end_agrees_with_begin, endpoint_class};
 use p11scope_ebpf_common::object_capture::handle_status;

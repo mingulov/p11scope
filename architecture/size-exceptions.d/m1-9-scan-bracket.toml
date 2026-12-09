@@ -3,6 +3,6 @@
 schema = "p11scope-size-exception/2"
 path = "src/discovery/scan/bracket.rs"
 max_lines = 2694
-single_item = "scan_view_examined_mode"
-reason = "M1.9 topic child: the examined-mode scan driver. Holds the single 1,879-line scan_view_examined_mode plus the bracket/entry family; M1.2 acceptance allows children to about 3,000 lines."
-planned_fix = "Accepted M1.9 granularity; split further only if it grows past 3,000 lines."
+single_item = "NOT a single item: 51-item topic child; one 1,879-line driver plus the bracket/entry family"
+reason = "Topic child: the examined-mode scan driver. Holds 51 top-level items: the 1,879-line scan_view_examined_mode plus the bracket/entry family. The plan names six topic children, so this lane cut no seventh child for the driver."
+planned_fix = "Split the examined driver into its own child, or record the approved alternative shape, once decided; then this row is rewritten."

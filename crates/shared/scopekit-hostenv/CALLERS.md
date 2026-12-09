@@ -2,7 +2,7 @@
 <!-- SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com> -->
 # Caller inventory for `scopekit-hostenv`
 
-Base: `b439a96b0` (R16 joint_cells inline parent; markers re-recorded at HEAD). Line numbers are at that revision.
+Base: `88e3255b9` (reds tip after the fmt re-pin; markers re-recorded at HEAD). Line numbers are at that revision.
 
 ## Method
 
@@ -245,7 +245,7 @@ code in nine serving shapes only, each pinned by a differential test:
 | `src/uretprobe_hazard.rs:133` `src/uretprobe_hazard.rs:142` `AssessmentContext::current` | thread-self status + ns-link composition | STAYS (rekey context policy; CapEff parse via procfs at switch-over) |
 | `src/run.rs:1876` `src/run.rs:1881` `src/run.rs:1882` `src/run.rs:1920` `src/run.rs:1924` `src/run.rs:1929` `src/run.rs:1933` `src/run.rs:1934` `src/run.rs:1945` `src/run.rs:1966` `harden_owned_child` | signal-safe child: no-new-privs, id drop, capset-zero, capget/getresuid verify | STAYS (verified child zeroing is not the keep-set shed; errno returns, no allocation) |
 | `src/run.rs:1557` `src/run.rs:1564` `CapHeader`, `CapData` | second copy of the v3 layout | STAYS (acknowledged: FFI layout local to the signal-safe child path; unifying it buys no logic dedup) |
-| `src/attach.rs:12914` `src/uretprobe_hazard.rs:2515` `src/uretprobe_hazard.rs:2537` `src/uretprobe_hazard.rs:2598` `src/uretprobe_hazard.rs:2623` `src/caps.rs:1110` `src/caps.rs:1116` `src/caps.rs:1180` `src/caps.rs:1187` `src/caps.rs:1196` `src/caps.rs:1206` `src/caps.rs:1326` `src/inventory/mod.rs:14708` `src/inventory/mod.rs:14709` | shed/rekey tests + the source-text guard pinning `drop_to_keep` | TEST (stays; the guard must learn the crate path at switch-over) |
+| `src/attach.rs:12914` `src/uretprobe_hazard.rs:2515` `src/uretprobe_hazard.rs:2537` `src/uretprobe_hazard.rs:2598` `src/uretprobe_hazard.rs:2623` `src/caps.rs:1110` `src/caps.rs:1116` `src/caps.rs:1180` `src/caps.rs:1187` `src/caps.rs:1196` `src/caps.rs:1206` `src/caps.rs:1326` `src/inventory/mod.rs:14712` `src/inventory/mod.rs:14713` | shed/rekey tests + the source-text guard pinning `drop_to_keep` | TEST (stays; the guard must learn the crate path at switch-over) |
 
 ## 6. Capability profiles and refusal text (all stay)
 

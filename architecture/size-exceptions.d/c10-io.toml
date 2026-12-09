@@ -1,0 +1,7 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+schema = "p11scope-size-exception/2"
+path = "src/attach/counter_banks/io.rs"
+max_lines = 1572
+reason = "M1.10 topic child of src/attach/counter_banks.rs: the BankIo consumers, counter preparation, map validation and the NativeIo backend (one IO seam)."
+planned_fix = "Accepted M1.10 granularity; split further only if it grows past 2,000 lines."

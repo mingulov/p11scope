@@ -1,0 +1,121 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+# M1.3 recipe: split src/discovery/inventory_coordinator.rs into ten
+# topic children (methods of impl InventoryCoordinator). Schema
+# p11scope-cut-items/1 (scripts/dev/cut-items.py cut). Applies to
+# 6636e88e0f815f60701309df230a7efe15293210 (0.8 integration head
+# after M1.1b). Replay from the repo root:
+#   CUTSCAN=<path-to-cutscan> python3 scripts/dev/cut-items.py cut \
+#     architecture/recipes/inventory_coordinator.toml
+# then `rustfmt --edition 2024` the eleven outputs: the ten children
+# reproduce byte-for-byte. Root keeps: uses, struct + bridges, the 90
+# SELF methods, small top-level items, tests. Post-cut the lane moved
+# note_post_pass_newcomers within the root (KEYOPS pin anchors), so
+# the replay root differs from the committed root by that 70-line
+# relocation only.
+schema = "p11scope-cut-items/1"
+root = "src/discovery/inventory_coordinator.rs"
+
+[decl]
+form = "path"
+after = "pub(crate) mod semantics;"
+
+[[child]]
+name = "window"
+vis_up = true
+pub_super_to = "pub(in crate::discovery::engine)"
+no_facade = true
+header = ["impl<Source: ProcessSource> InventoryCoordinator<Source> {"]
+footer = ["}"]
+spans = [[2609, 2613], [2870, 2878], [3172, 3275], [3569, 3575], [3577, 3581], [3583, 3621], [3623, 3632], [3654, 3659], [4231, 4235], [4237, 4242], [4815, 4818], [4820, 4824], [4826, 4830], [4842, 4845], [4960, 4967], [4969, 4976], [4978, 4992], [5020, 5028], [5105, 5112], [5543, 5566], [6249, 6282], [6477, 6503], [6527, 6563], [6565, 6621], [6623, 6678], [6680, 6691], [6693, 6705], [6707, 6717], [6719, 6729], [6731, 6751], [6753, 6771], [6888, 6904], [6906, 6955], [6957, 7033], [7412, 7462], [8473, 8493], [8495, 8518], [8782, 8810], [9273, 9355], [9357, 9422], [10127, 10161], [10163, 10245], [10649, 10664], [11446, 11457], [11459, 11502], [11574, 11618], [13165, 13198], [13796, 13808], [13860, 13883], [15043, 15121], [15168, 15229], [15231, 15290], [15330, 15343], [15345, 15374], [15376, 15390], [15527, 15540], [15542, 15580], [15582, 15603], [15605, 15615], [15617, 15635], [15712, 15758], [16107, 16113], [16115, 16124], [16126, 16143], [16145, 16175]]
+# 65 methods: lifecycle_high_water_bytes, set_scripted_maps_identities, finish_prearm_watches, note_scan_mint_requested, scan_mint_requested, prepare_scan_semantic_subset, reclaim_displaced_pins, peek_scan_semantic_subset, attach_decisions, stage_decisions_for_test, drain_joint_reseed_queue, queue_reseed_for_joint_feeds, queue_reseed_for_awaiting_feeds, tick_reseed_cooldowns, joint_capture, joint_capture_mut, deliver_joint_seal_through_owner, wait_reclaim_idle, enter_terminal_phase, drain_stop_backlog, capture_scope_verdict, stopped_pass_report, collector_budget, collector, collector_with_identity, cgroup_collector, stash_scan_progress, stash_history_refusals, replace_scan_progress_stash, live_scan_progress_gap, live_scan_history_gap, live_walk_incomplete_gap, cgroup_collector_observed, apply_cgroup_collection, rotate_sweep_window, drain_close_queue, drain_pending_closes_for_exit, subset_module_ids, observe_empty_pass, apply_reconcile_events, suspend_absent_scoped_owners, suspend_one_scoped_owner, stash_scan_mint_sources, stamp_leader_exit_hook, push_deferred_hook, drain_deferred_hooks, seeded_first_sight, suspend_recovery, flush_withheld_prefix, mint_pending_successor, commit_pending_successor, verify_pending_successor, stop_query, stop, bounded_pid_list, truncated_member_pids, member_outcome, evict_enumerated_overflow, tiers_for_selection, priors_for_collection, stop_diff_newcomers, commit_batch, commit_batch_with_semantics, commit_batch_with_acquisition, commit_batch_inner
+
+[[child]]
+name = "native_owner"
+vis_up = true
+pub_super_to = "pub(in crate::discovery::engine)"
+no_facade = true
+header = ["impl<Source: ProcessSource> InventoryCoordinator<Source> {"]
+footer = ["}"]
+spans = [[6026, 6143], [6441, 6444], [6446, 6471], [7296, 7357], [8368, 8372], [9526, 9554], [9556, 9746], [9748, 9781], [9783, 9983], [9985, 10003], [10005, 10015], [10017, 10031], [10033, 10048], [10050, 10125], [10247, 10327], [10329, 10368], [10370, 10391], [10393, 10422], [10424, 10439], [10440, 10514], [10516, 10596], [11154, 11182], [11184, 11372], [11392, 11415], [11562, 11572], [11620, 11630], [12341, 12391], [14642, 14728]]
+# 28 methods: native_memory_lens, owner_of, test_open_native_owner, prune_departed_native_state, binder_bound_owners_for_test, prepare_scoped_native_owners, prepare_one_scoped_native_owner, prepare_scoped_native_refreshes, prepare_one_scoped_native_refresh, abandon_scoped_native_refresh, release_staged_native_refresh, release_scoped_refresh_state, refuse_scoped_native_refresh, commit_scoped_native_refresh, commit_staged_native_owner, rollback_installed_native_authority, revise_engine_tail_after_scoped_owners, abandon_staged_native_owner, refuse_scoped_native_owner, scan_owner, project_native_commit, retained_fallback_allowed, stage_native, finish_native_domain, exit_witness_allowed, reserve_held_front, stage_binder_output, stage_witness
+
+[[child]]
+name = "catalog"
+vis_up = true
+pub_super_to = "pub(in crate::discovery::engine)"
+no_facade = true
+header = ["impl<Source: ProcessSource> InventoryCoordinator<Source> {"]
+footer = ["}"]
+spans = [[2847, 2861], [3086, 3142], [3144, 3170], [3277, 3354], [3356, 3374], [3376, 3446], [3448, 3479], [3515, 3538], [3540, 3548], [3550, 3553], [3555, 3558], [4272, 4281], [7072, 7294], [10731, 11097], [11099, 11129], [11131, 11140], [13010, 13025], [14896, 14913], [14915, 14948]]
+# 19 methods: refresh_prearm_object_changes, refresh_prearm_object_changes_inner, prearm_links_by_object, prearm_rows, prearm_attached_at, prearm_undeclared_max_all, prearm_object_mapped, changed_prearm_gap_reason, prearm_declared_endpoints, prearm_prior, semantic_prearm_prior, absorb_catalog_excluded, apply_catalog, project_catalog, generation_join, maps_identity_unchanged, update_modules_for_endpoint, witness_modules, admitted_modules_for_endpoint
+
+[[child]]
+name = "exec_stash"
+vis_up = true
+pub_super_to = "pub(in crate::discovery::engine)"
+no_facade = true
+header = ["impl<Source: ProcessSource> InventoryCoordinator<Source> {"]
+footer = ["}"]
+spans = [[2863, 2868], [2880, 2884], [2886, 2890], [2892, 2905], [2907, 2937], [2939, 2953], [2955, 2992], [2994, 3006], [3023, 3027], [3029, 3040], [3042, 3084], [6773, 6867], [7376, 7410], [8198, 8202], [8204, 8208], [8210, 8214], [8216, 8220], [8222, 8226], [8228, 8232], [11374, 11390], [11698, 11934], [11936, 11971], [14950, 15041], [15292, 15319], [15830, 15844], [15846, 15880]]
+# 26 methods: set_exe_index_dirs, set_exec_stash_cap, exec_exe_shed, scan_learned_exe_map, stash_exec_exes, backfill_unbound_exe, resolve_unbound_exe, proc_reads_trusted, exec_evidence_lost, scan_exe_identities_cached, scan_exe_candidates_cached, drop_departed_decode_generations, tombstone_owner_gone, exec_prune_overflow, exec_exe_len_for_test, exec_pruned_for_test, exec_pruned_overflow_for_test, exec_loss_domains_for_test, set_exec_pruned_cap_for_test, expire_exec_tombstones, apply_exec_hook, revalidate_for_exec_coverage, apply_exec_transition, release_dead_handoffs, track_exec_newcomer, reconcile_exec_newcomers
+
+[[child]]
+name = "counts"
+vis_up = true
+pub_super_to = "pub(in crate::discovery::engine)"
+no_facade = true
+header = ["impl<Source: ProcessSource> InventoryCoordinator<Source> {"]
+footer = ["}"]
+spans = [[5054, 5087], [8283, 8287], [10598, 10647], [12416, 12786], [12840, 12868], [13027, 13102], [13200, 13340], [13342, 13594], [13596, 13599], [13601, 13739], [13741, 13794], [13810, 13858], [13885, 13888], [13947, 14553], [14852, 14859], [14861, 14886]]
+# 16 methods: reclaim_stall_reason, recovery_order_search_visits_for_test, absorb_lowering, absorb_pair_counts, original_pid_exit_matches, stage_pair_count, bind_pair_count, stage_pending_count, bump_placement_generation, finalize_pending_counts, recovery_is_current, resume_deferred_count, generic_predecessor, reconcile_count_eligibility, downgrade, preadmission_holds
+
+[[child]]
+name = "fold"
+vis_up = true
+pub_super_to = "pub(in crate::discovery::engine)"
+no_facade = true
+header = ["impl<Source: ProcessSource> InventoryCoordinator<Source> {"]
+footer = ["}"]
+spans = [[4317, 4324], [5568, 5677], [7464, 7606], [7608, 7721], [7723, 7748], [7750, 7806], [7808, 7827], [7829, 7840], [7842, 7876], [7878, 7909], [7911, 7935], [7967, 8006], [8008, 8025], [8027, 8103], [8105, 8134], [8185, 8190], [8192, 8196], [8234, 8238], [8240, 8245], [8247, 8252], [8254, 8259], [8271, 8275], [8277, 8281], [8289, 8293], [8295, 8299], [8301, 8305], [8307, 8311], [8313, 8317], [8355, 8359], [8361, 8366], [8374, 8385], [8387, 8430], [8432, 8471], [8527, 8773], [8775, 8780], [8812, 8859], [8861, 8896], [8898, 8933], [8935, 9093], [9095, 9213], [9215, 9260], [9262, 9265], [9267, 9271], [9477, 9494], [12788, 12825], [12827, 12838], [12870, 12982], [13890, 13945]]
+# 48 methods: close_retired_graph_files, fold_deferred_attach_gaps, prune_dropped_pair_targets, settle_pair_recovery, drop_caller_pairs_for_fold, drop_pair_target_for_fold, settle_recovery_for_fold, settle_stranded_recovery_for_fold, caller_edge_fold_facts, fold_caller_edge_for_fold, fold_caller_instance_for_fold, insert_folded_module_identity, insert_fold_latch, preevict_folded_room, remember_folded_pair, pair_fold_memory_overflow, pair_fold_memory_overflow_for_test, fold_edge_sizing_visits_for_test, fold_summary_sizing_visits_for_test, fold_identity_unpaced_writes_for_test, forwarding_match_visits_for_test, fold_pair_target_visits_for_test, fold_pair_recovery_visits_for_test, fold_edge_commit_visits_for_test, fold_instance_commit_visits_for_test, fold_pair_drop_visits_for_test, fold_pair_settle_visits_for_test, fold_commit_identity_inserts_for_test, rendered_len_for_test, fold_identity_insert_marks_for_test, set_rendered_callers, retire_rendered_callers, retire_rendered_callers_with_stop, retire_inner, retired_with_calls, pair_fold_work, fold_member_sizes, remove_fold_order_key, fold_context, fold_caller_rendered_state, referenced_callers, retired_callers, retired_caller_rows_for_test, retire_caller_in_registry, retirement_exit_clean, retirement_armed, remember_retirement_advance, cancel_retirement_candidate
+
+[[child]]
+name = "info"
+vis_up = true
+pub_super_to = "pub(in crate::discovery::engine)"
+no_facade = true
+header = ["impl<Source: ProcessSource> InventoryCoordinator<Source> {"]
+footer = ["}"]
+spans = [[2647, 2650], [2652, 2655], [2657, 2663], [2665, 2668], [2670, 2673], [2675, 2678], [2680, 2685], [2687, 2693], [10691, 10729], [11973, 11987], [11989, 12172], [12174, 12216], [12218, 12257], [12259, 12279], [12281, 12308], [12310, 12327], [12329, 12339]]
+# 17 methods: set_key_operations_requested, key_operations_requested, set_key_sizes_requested, key_sizes_requested, set_provider_info_requested, provider_info_requested, set_info_capture, note_key_sizes_unavailable, record_absorbed, info_evidence_cell_name, ingest_info_batch, info_cut_reason, stage_info_cut, disclose_info_cut_at_finish, disclose_info_deferred_fold, resolve_info_modules, provider_info_snapshot
+
+[[child]]
+name = "publication"
+vis_up = true
+pub_super_to = "pub(in crate::discovery::engine)"
+no_facade = true
+header = ["impl<Source: ProcessSource> InventoryCoordinator<Source> {"]
+footer = ["}"]
+spans = [[4954, 4958], [7035, 7038], [15123, 15166], [16177, 16179], [16181, 16234], [16364, 16384], [16386, 17056], [17058, 17108], [17110, 17146]]
+# 9 methods: reference_refuse_joint_finish_publication_once, take_cgroup_completion, publish_semantic_successor, publication_pending, abandon_unfinished_joint_publication, pose_pending_joint_publication_for_test, prepare_physical_publication, publish_registry, finish_publication_context
+
+[[child]]
+name = "diagnostics"
+vis_up = true
+pub_super_to = "pub(in crate::discovery::engine)"
+no_facade = true
+header = ["impl<Source: ProcessSource> InventoryCoordinator<Source> {"]
+footer = ["}"]
+spans = [[2615, 2619], [3684, 3687], [3689, 3696], [3698, 3707], [3709, 3717], [3719, 3763], [3765, 3826], [3828, 3879], [3881, 3889], [3891, 3969], [3971, 4037], [4039, 4073], [4075, 4150], [4152, 4186], [4221, 4224], [4226, 4229], [4654, 4658], [4660, 4663], [4665, 4671], [4673, 4679], [4690, 4694], [4696, 4703], [4705, 4711], [4713, 4719], [4771, 4782], [4784, 4793], [4802, 4808], [4810, 4813], [5152, 5157], [5159, 5164], [9424, 9475], [9496, 9524], [11504, 11548], [12393, 12414], [14592, 14602]]
+# 35 methods: handle_table, enable_diagnostics, take_diagnostics, note_diagnostics_native_unavailable, diagnostic_identity, diagnostic_count_record, diagnostic_raw_count, diagnostic_recovery_decision, diagnostic_recovery_wait, diagnostic_ownership, diagnostic_recovery_selection, diagnostic_pending_refusal, diagnostic_pending_result, diagnostic_withheld, identity_unavailable_refused, identity_budget_exhausted, promotion_records_discarded, seal_diagnosis, contradiction_diagnosis, joint_void_diagnosis, joint_decoder_diagnosis, joint_reentry_diagnosis, joint_seal_bootstrap_diagnosis, joint_seal_stage_diagnosis, joint_s1only_mismatch_detail, joint_audit_subject_diagnosis, first_birth_capacity, joint_feeds, set_diagnostic_settlement_latency, settlement_latency_summary, record_admission_failures, record_authority_gaps, record_holder_pool_exhaustion, record_witness_integrity, record_pid_and_start_or_unknown
+
+[[child]]
+name = "notes"
+vis_up = true
+pub_super_to = "pub(in crate::discovery::engine)"
+no_facade = true
+header = ["impl<Source: ProcessSource> InventoryCoordinator<Source> {"]
+footer = ["}"]
+spans = [[3008, 3021], [3481, 3513], [4205, 4219], [4283, 4289], [4291, 4295], [4297, 4303], [4305, 4308], [4681, 4688], [4721, 4769], [4795, 4800], [4832, 4840], [4994, 5011], [5030, 5044], [5089, 5095], [5097, 5103], [5126, 5143], [5223, 5248], [5250, 5254], [5256, 5260], [5262, 5272], [5274, 5353], [5355, 5527], [5529, 5541], [5679, 5789], [5791, 5943], [5945, 5987], [5989, 6024], [6197, 6247], [6284, 6377], [6379, 6408], [6410, 6439], [7359, 7374], [7937, 7965], [11142, 11152], [11417, 11444], [11550, 11560], [11632, 11696], [12984, 13008], [14730, 14850], [15392, 15525], [15637, 15710], [15882, 15913], [15915, 15934], [15936, 15996], [15998, 16051], [16053, 16105], [16335, 16345]]
+# 47 methods: note_exec_loss_from_binder, note_prearm_receipt, note_identity_unavailable, set_joint_first_overload, joint_first_overload, note_joint_watchdog_trip, joint_watchdog_notes_for_test, note_joint_decoder_malformed, disclose_audit_void_gaps, note_joint_running_rearm, note_reseeded_stuck_passes, note_scope_gap, disclose_reclaim_stall, note_journal_linked, disclose_joint_journal_unavailable_once, note_refresh_loss, begin_capture_coverage, abandon_capture_coverage, set_uncovered_reason, note_attach_ticks, note_extend_receipt, note_partial_attach, note_stop_backlog, note_capture_custody, note_witness_batch, note_count_freshness, note_lifecycle_loss, end_capture_coverage, capture_coverage_note, stage_capture_coverage, presented_coverage, note_exec_pruned, note_folded_terminal_contribution, note_exit_clocks_incomparable, note_leader_exit_witness, disclose_settled_aggregates_for_final, note_leader_exits, note_retirement_metadata_refusal, note_preadmission, note_applied_scan_tasks, note_discarded_collection, note_post_pass_exec_newcomers, note_short_lived_never_scanned, note_callers_never_admitted, note_admitted_callers_without_joins, note_callers_refused_admission, note_staged_disposal_history_loss

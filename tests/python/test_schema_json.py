@@ -429,22 +429,25 @@ class SchemaOracleAgreement(unittest.TestCase):
         accepted positive by one field."""
         base = {"failed_slots": 1, "health_failed": False,
                 "kernel_failed": False}
+        # Malformed shapes die at the typed boundary (fix4 first-touch);
+        # the well-typed all-zero contradiction still dies downstream.
+        boundary = "evidence-boundary: .*bank_gaps"
         shape_cases = [
-            {**base, "extra": 0},
-            {**base, "failed_slots": True},
-            {**base, "failed_slots": -1},
-            {**base, "failed_slots": 2**64},
-            {**base, "failed_slots": "1"},
-            {**base, "health_failed": 0},
-            {**base, "kernel_failed": None},
-            {"failed_slots": 1, "health_failed": False},
-            {"failed_slots": 0, "health_failed": False,
-             "kernel_failed": False},
+            ({**base, "extra": 0}, boundary),
+            ({**base, "failed_slots": True}, boundary),
+            ({**base, "failed_slots": -1}, boundary),
+            ({**base, "failed_slots": 2**64}, boundary),
+            ({**base, "failed_slots": "1"}, boundary),
+            ({**base, "health_failed": 0}, boundary),
+            ({**base, "kernel_failed": None}, boundary),
+            ({"failed_slots": 1, "health_failed": False}, boundary),
+            ({"failed_slots": 0, "health_failed": False,
+              "kernel_failed": False}, "counter bank_gaps"),
         ]
-        for gaps in shape_cases:
+        for gaps, pin in shape_cases:
             with self.subTest(gaps=gaps):
                 document = self.counter_gaps_document(gaps=gaps)
-                with self.assertRaisesRegex(AssertionError, "counter bank_gaps"):
+                with self.assertRaisesRegex(AssertionError, pin):
                     CHECKER["exact_metrics_schema"](document)
         healthy = {"failed_slots": 0, "health_failed": True,
                    "kernel_failed": False}
@@ -612,7 +615,8 @@ class SchemaOracleAgreement(unittest.TestCase):
             CHECKER["exact_metrics_schema"](document)
         rows = self.snapshot_failure_document()
         rows["functions"] = [{"names": ["C_Initialize"]}]
-        with self.assertRaisesRegex(AssertionError, "aggregate rows"):
+        # Minimal rows die at the typed boundary (fix4 first-touch).
+        with self.assertRaisesRegex(AssertionError, "evidence-boundary: .*functions"):
             CHECKER["exact_metrics_schema"](rows)
         described = self.snapshot_failure_document()
         described["evidence"]["counter_collection"] = self.counter_document()[

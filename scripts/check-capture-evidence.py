@@ -2029,9 +2029,10 @@ def exact_equal(first, second):
     - lists and tuples compare ordered element-wise and never equal
       each other;
     - mappings compare by exact key set plus recursive values, except
-      that Counter (either side) keeps its multiset semantics: a missing
-      key means an exact zero, while present keys and counts still
-      compare type-strictly (bool is never int, even as a count);
+      that Counter-vs-Counter keeps multiset semantics: a missing key
+      means an exact zero, while present keys and counts still compare
+      type-strictly (bool is never int, even as a count);
+      Counter-vs-plain-dict uses exact keys (universally tighten-only);
     - sets compare by exact membership (quadratic, but evidence sets
       are small).
 
@@ -2062,8 +2063,14 @@ def exact_equal(first, second):
     if isinstance(first, dict) or isinstance(second, dict):
         if not (isinstance(first, dict) and isinstance(second, dict)):
             return False
-        if isinstance(first, Counter) or isinstance(second, Counter):
+        # Zero-tolerance only when BOTH sides are Counters (fix4 F7):
+        # Counter-vs-plain-dict falls back to exact keys, keeping the
+        # helper universally tighten-only. No reachable pair needs
+        # cross-kind tolerance (Counter pairs are Counter-vs-Counter).
+        if isinstance(first, Counter) and isinstance(second, Counter):
             return _counter_equal(first, second)
+        if isinstance(first, Counter) or isinstance(second, Counter):
+            first, second = dict(first), dict(second)
         if len(first) != len(second):
             return False
         for key in first:
@@ -2123,6 +2130,1344 @@ def _counter_equal(first, second):
         if not exact_equal(other_count, 0):
             return False
     return True
+
+
+# ---------------------------------------------------------------------------
+# Typed evidence boundary (fix4): ONE strict recursive schema for every
+# evidence document the sweep/oracle reads, enforced FIRST in every lane
+# entry (document) and evidence entry. Design (controller ruling 12-08):
+#
+# - Exact key sets (required + optional per object); int means
+#   `type(x) is int` (bool and float refused); u64 ranges; lists and
+#   fixed tuples of exact element types; strings exact; null only where
+#   the schema allows it. Anything else is a typed refusal naming the
+#   JSON path, fail closed.
+# - The boundary enforces SHAPE + BASE TYPES only. Narrower refinements
+#   (positive, u32, vocabularies, digests, sums, orderings, relations,
+#   lane-exact presence) stay in the lane validators, which keep every
+#   check (defense in depth; their kills stand where batteries feed
+#   well-typed wrong values). Lane-exact key presence stays with
+#   exact_evidence_keys; the boundary requires the universal set and
+#   allows the union, so it never refuses a well-typed lane doc.
+# - Past the boundary, lane logic sees only validated typed records:
+#   ordinary ==, `in`, dict/set keys and Counter cannot collide across
+#   bool/float/int. Direct fragment/inner calls bypass the boundary by
+#   contract (white-box unit scope); their exact checks stand.
+# - The per-site exact_equal patches are KEPT (validator inputs in the
+#   swept paths do not pass the boundary; nothing is redundant).
+#
+# Rule language: scalars "int" (type-is-int, any sign), "u64",
+# "bool" (type-is-bool), "str" (empty allowed: emptiness is a value
+# rule), "null"; ("list", elem); ("tuple", (r1, ..)) for fixed-length
+# JSON arrays; ("obj", name); ("oneof", (r1, ..)); ("strmap", value).
+# Objects map to (required, optional) dicts of key -> rule.
+# ---------------------------------------------------------------------------
+
+_BOUNDARY_SCALARS = ("int", "u64", "bool", "str", "null", "any")
+
+
+def _boundary_scalar_ok(value, kind):
+    # "any" exists only for the mutation sweep (loosened copies); the
+    # committed schema never uses it (asserted by test + generator).
+    if kind == "any":
+        return True
+    if kind == "int":
+        return type(value) is int
+    if kind == "u64":
+        return u64(value)
+    if kind == "bool":
+        return type(value) is bool
+    if kind == "str":
+        return type(value) is str
+    return value is None
+
+
+def _boundary_value(value, rule, path, schema, minimal=False):
+    kind = rule if isinstance(rule, str) else rule[0]
+    if kind == "obj":
+        _boundary_object(value, schema[rule[1]], path, schema, minimal)
+        return
+    if kind == "list":
+        require(
+            isinstance(value, list),
+            f"evidence-boundary: {path}: want list, got {type(value).__name__}",
+        )
+        for index, item in enumerate(value):
+            _boundary_value(item, rule[1], f"{path}[{index}]", schema, minimal)
+        return
+    if kind == "tuple":
+        want = rule[1]
+        require(
+            isinstance(value, list) and len(value) == len(want),
+            f"evidence-boundary: {path}: want {len(want)}-tuple, got {value!r}",
+        )
+        for index, (item, sub) in enumerate(zip(value, want)):
+            _boundary_value(item, sub, f"{path}[{index}]", schema, minimal)
+        return
+    if kind == "oneof":
+        for sub in rule[1]:
+            try:
+                _boundary_value(value, sub, path, schema, minimal)
+            except AssertionError:
+                continue
+            return
+        require(
+            False,
+            f"evidence-boundary: {path}: want one of "
+            f"{[s if isinstance(s, str) else s[0] for s in rule[1]]}, "
+            f"got {value!r}",
+        )
+        return
+    if kind == "strmap":
+        require(
+            isinstance(value, dict)
+            and all(type(key) is str for key in value),
+            f"evidence-boundary: {path}: want str-keyed map, "
+            f"got {value!r}",
+        )
+        for key in sorted(value):
+            _boundary_value(value[key], rule[1], f"{path}[{key}]", schema,
+                            minimal)
+        return
+    require(
+        _boundary_scalar_ok(value, kind),
+        f"evidence-boundary: {path}: want {kind}, got {value!r}",
+    )
+
+
+def _boundary_object(value, spec, path, schema, minimal=False):
+    required, optional = spec
+    require(
+        isinstance(value, dict),
+        f"evidence-boundary: {path}: want object, got {type(value).__name__}",
+    )
+    actual = set(value)
+    if not minimal:
+        require(
+            set(required) <= actual,
+            f"evidence-boundary: {path}: missing keys "
+            f"{sorted(set(required) - actual)}",
+        )
+    allowed = set(required) | set(optional)
+    require(
+        actual <= allowed,
+        f"evidence-boundary: {path}: extra keys {sorted(actual - allowed)}",
+    )
+    for key in sorted(actual):
+        if key in required:
+            rules = required
+        elif key in optional:
+            rules = optional
+        else:
+            continue  # Unreachable: refused as extra above.
+        _boundary_value(value[key], rules[key], f"{path}.{key}", schema,
+                        minimal)
+
+
+def _boundary_evidence_sets():
+    """Universal evidence key sets: required in every lane, allowed in any.
+
+    Required = base keys minus every variant/conditional key (profile or
+    metrics fields, trace keys, residual/verdict keys, historical
+    discards, child additions, all additive keys). Allowed = required
+    plus every conditional/additive key any lane admits. Lane-exact
+    presence stays with exact_evidence_keys (existing killed guards);
+    the boundary only ever refuses unknown keys, missing universal
+    keys, and mistyped values — never a well-typed lane doc.
+    """
+    optional = (
+        set(PROFILE_V3_FIELDS)
+        | set(METRICS_V3_FIELDS)
+        | set(PROFILE_ONLY_V3_FIELDS)
+        | set(TRACE_TERMINAL_KEYS)
+        | set(RESIDUAL_EVIDENCE_KEYS)
+        | set(VERDICT_CLASS_KEYS)
+        | set(COUNTERS)
+        | {
+            # Historical discards (absent in retained docs).
+            "scheduling", "active_slots", "semantic_key_budget",
+            "unregistered_standard_layout_mechanisms", "kernel_control",
+            "attach_backend", "object_capture", "ring_accounting",
+            # Child additions (absent outside run lanes).
+            "child_still_running", "run_tree_handed_back",
+            # Additive presence-driven keys (mirrors the dispatcher's
+            # presence conditionals; see exact_evidence_keys).
+            "caller_reasons_overflow", "counter_collection",
+            "selected_detail", "excluded_modules", "unmatched_excludes",
+            "unmatched_forwarding", "unmatched_modules",
+            "legacy_collection", "slot_sizing", "deep_scan_selection",
+            "discovery_retry_classes", "pin_omission_notes",
+            "pause_refused", "snapshot_failure", "gap_exe_hints",
+            "target_exec_hints", "gap_exit_mappings",
+        }
+        | set(EXIT_RESCAN_KEYS)
+    )
+    required = set(BASE_EVIDENCE_KEYS) - optional
+    for key in HISTORICAL_COUNTERS:
+        required.add(key)
+    optional -= required
+    return required, optional
+
+
+def _boundary_build_evidence_spec(types):
+    required_keys, optional_keys = _boundary_evidence_sets()
+    required = {key: types[key] for key in required_keys}
+    optional = {key: types[key] for key in optional_keys}
+    return required, optional
+
+
+def require_typed_document(document, schema, minimal=False):
+    """Boundary: document top shape + evidence, first in lane entries."""
+    _boundary_object(document, schema["document"], "document", schema,
+                     minimal)
+
+
+def require_typed_evidence(evidence, schema, minimal=False):
+    """Boundary: bare evidence form (terminal/traces)."""
+    _boundary_object(evidence, schema["evidence"], "evidence", schema,
+                     minimal)
+
+
+def require_typed_entry(document, schema=None, minimal=False):
+    """Boundary dispatch for lane entries: full documents vs bare evidence.
+
+    Trace lanes and terminal selection pass bare evidence records; every
+    other entry passes full documents. Malformed top shapes fall into
+    the evidence form and are refused there with a named path. The
+    schema default resolves late (the table lives below); the mutation
+    sweep passes edited copies explicitly. Minimal mode (sparse real
+    observer documents) enforces types + allowed keys but requires
+    nothing; full mode additionally requires universal key sets.
+    """
+    if schema is None:
+        schema = EVIDENCE_SCHEMA
+    if (
+        isinstance(document, dict)
+        and "schema" in document
+        and "evidence" in document
+    ):
+        require_typed_document(document, schema, minimal)
+    else:
+        require_typed_evidence(document, schema, minimal)
+
+
+# Every rule below mirrors a twin exact_* check (cited); the boundary keeps
+# shape + base types, refinements stay downstream. Compat (self-test +
+# canary + oracle green with entries wired) proves no valid doc refused;
+# the generated matrix + mutation sweep prove every rule load-bearing.
+EVIDENCE_SCHEMA = {
+    # --- top level (uniform {schema,lane,capture,evidence,functions}) ---
+    "document": (
+        {
+            "schema": "str",
+            "capture": ("obj", "capture"),
+            "evidence": ("obj", "evidence"),
+            "functions": ("list", ("obj", "function_row")),
+        },
+        {
+            # `lane` is harness metadata (CLI/test-supplied); real
+            # observer documents omit it (e16 cells prove it), and
+            # entries that dispatch on it read it themselves.
+            "lane": "str",
+            # Lane extras are verdict-inert (lane logic reads fixed
+            # keys only) but shape-pinned when known. Top level has no
+            # exact_keys twin; evidence + nested objects are exact.
+            "layer_totals": ("obj", "layer_totals"),
+        },
+    ),
+    "layer_totals": (
+        {
+            "logical": ("obj", "layer_total"),
+            "forwarding": ("obj", "layer_total"),
+        },
+        {},
+    ),
+    "layer_total": (
+        {"calls": "u64", "errors": "u64", "in_flight": "u64"},
+        {},
+    ),
+    # --- capture (document_fixture projection; exact_capture_scope) ---
+    "capture": (
+        # Minimal-required: real observer captures may carry only
+        # modules (e16 cells prove it); entries that dispatch on
+        # mode/privacy read them themselves (KeyError on absence,
+        # same as base — loud, never a silent accept).
+        {"modules": ("list", ("obj", "module_projection"))},
+        {
+            "mode": "str",
+            "privacy_mode": "str",
+            "ring_bytes": "u64",
+            "drain_interval_ms": "u64",
+            "scope": "str",
+        },
+    ),
+    "module_projection": (
+        {
+            "path": "str",
+            "dev": ("tuple", ("u64", "u64")),
+            "ino": "u64",
+            "sha256": ("oneof", ("str", "null")),
+            # Null when unpinned (valid fixtures; lane compares).
+            "build_id": ("oneof", ("str", "null")),
+        },
+        {},
+    ),
+    # --- function rows (inline keys at validate_object_canary_functions;
+    # unnamed_reasons presence-conditional per its docstring) ---
+    "function_row": (
+        {
+            # Minimal v2 rows (function_items twin) carry these 8; the
+            # extended ledger keys are lane-conditional (object canary).
+            "names": ("list", "str"),
+            "aliased": "bool",
+            "target": ("obj", "function_target"),
+            "ordinals": ("list", ("obj", "function_ordinal")),
+            "module": ("oneof", (("obj", "module_ref"), "null")),
+            "module_ambiguous": "bool",
+            "module_unresolved": "bool",
+            "calls": "u64",
+        },
+        {
+            "errors": "u64",
+            "pending_returns": "u64",
+            "in_flight": "u64",
+            # Null on counts-mode rows (schema_json counter_mode proves
+            # it); object lanes read the object shape when present.
+            "latency_ns": ("oneof", (("obj", "latency_ns"), "null")),
+            # rv maps keyed by hex addresses (dynamic keys).
+            "rv_counts": ("strmap", "u64"),
+            "rv_names": ("strmap", "str"),
+            "forwarding_layer": "bool",
+            "unnamed_reasons": ("list", "str"),
+        },
+    ),
+    "function_target": (
+        {
+            "object": ("oneof", (("obj", "module_ref"), "null")),
+            "file_offset": "u64",
+        },
+        {},
+    ),
+    "function_ordinal": (
+        {
+            "table_file_offset": ("oneof", ("u64", "null")),
+            "ordinal": "u64",
+        },
+        {},
+    ),
+    # Owner/module reference (Devin fix3 finding 1: exact keys, strict
+    # parts; digest-or-null per exact_identity).
+    "module_ref": (
+        {
+            "dev": ("tuple", ("u64", "u64")),
+            "ino": "u64",
+            "sha256": ("oneof", ("str", "null")),
+        },
+        {},
+    ),
+    "latency_ns": (
+        {
+            "approximate": "bool",
+            "p50": ("oneof", ("u64", "null")),
+            "p95": ("oneof", ("u64", "null")),
+            "p99": ("oneof", ("u64", "null")),
+            "total": "u64",
+            "max": "u64",
+        },
+        {},
+    ),
+    # --- surfaces (exact_canary_surface_records set; functions HOLE) ---
+    "surface": (
+        {
+            "source": "str",
+            "walk": "str",
+            "acquisition": "str",
+            "functions": "u64",
+        },
+        {},
+    ),
+    # --- discovery module rows (no exact_keys twin: keys from usage +
+    # compat; identity twins exact_module_row_identity/exact_identity) ---
+    "module_row": (
+        {
+            "path": "str",
+            "dev": ("tuple", ("u64", "u64")),
+            "ino": "u64",
+            "sha256": ("oneof", ("str", "null")),
+            "build_id": ("oneof", ("str", "null")),
+            "sources": ("list", "str"),
+            "objects": ("list", ("obj", "object_row")),
+            "tables": ("list", ("obj", "table_row")),
+            "corroborated": "bool",
+            "corroboration": ("list", "str"),
+            "skipped": ("list", ("obj", "skip_row")),
+        },
+        {
+            # Proxy-path interface count (exact_equal to 0 twin).
+            "interfaces": "u64",
+            # Packet 6.13 additive prearm keys (exact_prearm_keys twin).
+            "watch": ("obj", "prearm_watch"),
+            "attached_at_ns": ("oneof", ("u64", "null")),
+            "first_attached_at_ns": "u64",
+            "first_attach_points": ("list", ("obj", "prearm_attach_point")),
+            "unobserved_windows": ("list", ("obj", "prearm_window")),
+            "coverage_retired_folded": "u64",
+            "first_loaded_by": ("obj", "prearm_loaded_by"),
+        },
+    ),
+    "object_row": (
+        {
+            # MODULE_FIXTURE shape plus carrier annotation (fixture twin).
+            "path": "str",
+            "dev": ("tuple", ("u64", "u64")),
+            "ino": "u64",
+            "sha256": ("oneof", ("str", "null")),
+            "build_id": "str",
+            "sources": ("list", "str"),
+            "identity_source": "str",
+            "note": ("oneof", ("str", "null")),
+        },
+        {},
+    ),
+    "table_row": (
+        {
+            "source": "str",
+            "version": ("tuple", ("int", "int")),
+            "entries": "u64",
+            "file_offset": ("oneof", ("u64", "null")),
+            "linkage": "str",
+            "exports_agreeing": ("oneof", ("u64", "null")),
+        },
+        {},
+    ),
+    "skip_row": (
+        {
+            "name": "str",
+            "reason": "str",
+        },
+        {},
+    ),
+    # --- manifest fallbacks (exact_manifest_object_fallbacks sets) ---
+    "fallback_row": (
+        {
+            "manifest": "u64",
+            "object": "u64",
+            "reason": "str",
+            "replacement": ("obj", "module_ref"),
+        },
+        {},
+    ),
+    # --- kernel control (KERNEL_CONTROL_KEYS twin) ---
+    "kernel_control": (
+        {
+            "capture_halted": "bool",
+            "identity_budget_exhausted": "bool",
+            "owner_admission_failures": "u64",
+            "identity_unavailable": "u64",
+            "owner_poison": ("list", "str"),
+            "root_affiliation_failures": ("list", "str"),
+        },
+        {},
+    ),
+    # --- scheduling (SCHEDULING_* twin sets) ---
+    "scheduling": (
+        {
+            "capture_discovery_loss": "u64",
+            "capture_event_loss": "u64",
+            "detach_discovery_loss": "u64",
+            "detach_event_loss": "u64",
+            "discovery_deferrals": "u64",
+            "drain_budget_exhaustions": "u64",
+            "drain_repolls": "u64",
+            "max_inter_drain_gap_ms": "u64",
+            "sink_dropped_bytes": "u64",
+            "sink_stall_ms": "u64",
+            "sink_timeouts": "u64",
+            "stage_unknown_clock": "u64",
+            "tail_publishes": "u64",
+            "tail_skips": "u64",
+            "terminal_drain_bound": "u64",
+            "terminal_drain_truncated": "bool",
+            "sink_policy": "str",
+            "phase_ms": ("obj", "sched_phases"),
+            "phase_mono_ns": ("obj", "sched_stamps"),
+            "stage_ms": ("obj", "sched_stages"),
+            "stage_invocations": ("obj", "sched_stages"),
+            "longest_op": ("obj", "sched_longest"),
+            "inter_drain_gap": ("obj", "sched_gap"),
+            "newcomer_queue": ("obj", "sched_newcomer"),
+            "resource": ("obj", "sched_resource"),
+        },
+        {},
+    ),
+    "sched_phases": (
+        {
+            "discovery": "u64",
+            "discovery_terminal": "u64",
+            "drain": "u64",
+            "maps": "u64",
+            "render": "u64",
+            "detach": "u64",
+        },
+        {},
+    ),
+    "sched_stamps": (
+        {
+            "attach_mono_ns": ("oneof", ("u64", "null")),
+            "loop_start_mono_ns": ("oneof", ("u64", "null")),
+            "loop_end_mono_ns": ("oneof", ("u64", "null")),
+            "loop_end_reason": "str",
+        },
+        {},
+    ),
+    "sched_stages": (
+        {
+            "scan": "u64",
+            "pin": "u64",
+            "bind": "u64",
+            "plan": "u64",
+            "merge": "u64",
+            "projection": "u64",
+            "attach": "u64",
+            "drain": "u64",
+            "cleanup": "u64",
+        },
+        {},
+    ),
+    "sched_longest": (
+        {
+            "stage": ("oneof", ("str", "null")),
+            "op": ("oneof", ("str", "null")),
+            "duration_ms": ("oneof", ("u64", "null")),
+        },
+        {},
+    ),
+    "sched_gap": (
+        {
+            "samples": "u64",
+            "p50_ms": ("oneof", ("u64", "null")),
+            "p99_ms": ("oneof", ("u64", "null")),
+            "max_ms": ("oneof", ("u64", "null")),
+        },
+        {},
+    ),
+    "sched_newcomer": (
+        {
+            "admitted": "u64",
+            "admitted_unknown": "u64",
+            "pending": "u64",
+            "dropped": "u64",
+            "dropped_unknown": "u64",
+            "marks_dropped": "u64",
+            "max_admitted_age_ms": ("oneof", ("u64", "null")),
+            "mean_admitted_age_ms": ("oneof", ("u64", "null")),
+            "oldest_pending_age_ms": ("oneof", ("u64", "null")),
+            "max_dropped_age_ms": ("oneof", ("u64", "null")),
+        },
+        {},
+    ),
+    "sched_resource": (
+        {
+            "samples": "u64",
+            "max_rss_kb": ("oneof", ("u64", "null")),
+            "start": ("obj", "sched_resource_sample"),
+            "readiness": ("obj", "sched_resource_sample"),
+            "end": ("obj", "sched_resource_sample"),
+            "last_periodic": ("obj", "sched_resource_sample"),
+        },
+        {},
+    ),
+    "sched_resource_sample": (
+        # Null when the read/parse failed (twin docstring).
+        {
+            "rss_kb": ("oneof", ("u64", "null")),
+            "utime_ms": ("oneof", ("u64", "null")),
+            "stime_ms": ("oneof", ("u64", "null")),
+            "read_bytes": ("oneof", ("u64", "null")),
+            "write_bytes": ("oneof", ("u64", "null")),
+        },
+        {},
+    ),
+    # --- loader discovery (exact_loader_discovery twin) ---
+    "loader_discovery": (
+        {
+            "strategies": ("obj", "loader_strategies"),
+            "dlopen_timing": ("obj", "loader_timing"),
+            "initial_set_timing": ("obj", "loader_timing"),
+            "initial_set_capture": ("obj", "loader_capture"),
+            "hits": "u64",
+            "state_read_failures": "u64",
+        },
+        {"benign_hits": "u64"},
+    ),
+    "loader_strategies": (
+        {
+            "debug_state_every_hit": "u64",
+            "dlopen_return": "u64",
+            "unavailable": "u64",
+        },
+        {},
+    ),
+    "loader_timing": (
+        {
+            "known_pre_relocation": "u64",
+            "none": "u64",
+            "pause_protected": "u64",
+            "qualified_pre_constructor": "u64",
+            "unproven": "u64",
+        },
+        {},
+    ),
+    "loader_capture": (
+        {
+            "eligible": "u64",
+            "none": "u64",
+            "pause_protected": "u64",
+        },
+        {},
+    ),
+    # --- small evidence objects (twins cited inline) ---
+    "pid_namespace": (
+        {"observer": "str", "kernel_pids": "str", "proc_pids": "str"},
+        {},
+    ),
+    "attach_backend": (
+        {
+            "selection": "str",
+            "fallback": ("oneof", ("str", "null")),
+            "scope_filter": ("oneof", ("str", "null")),
+        },
+        {},
+    ),
+    "object_capture": (
+        {"available": "bool", "reason": ("oneof", ("str", "null"))},
+        {},
+    ),
+    "ring_account": (
+        {"consumed": "u64", "dropped": "u64", "produced": "u64"},
+        {"still_queued": "u64", "unexplained": "u64"},
+    ),
+    "gap_classes": (
+        {
+            "observation": ("obj", "gap_class"),
+            "attribution": ("obj", "gap_class"),
+            "semantics": ("obj", "gap_class"),
+            "open_calls": "u64",
+            "settlement": "str",
+            "stdout_data_sink": "bool",
+        },
+        {},
+    ),
+    "gap_class": (
+        {"status": "str", "causes": ("list", "str")},
+        {},
+    ),
+    "stop_quiescence": (
+        {"state": "str", "post_q_events": "bool", "post_q_discovery": "bool"},
+        {},
+    ),
+    "env_item": (
+        {
+            "name": "str",
+            "effect": "str",
+            "value": ("oneof", ("str", "null")),
+        },
+        {},
+    ),
+    "uretprobe_override_row": (
+        {"flag": "str", "reason": "str"},
+        {},
+    ),
+    "slot_sizing": (
+        {
+            "requested_slots": "u64",
+            "effective_slots": "u64",
+            "possible_cpus": "u64",
+            "mem_total_bytes": "u64",
+            "budget_bytes": "u64",
+            "stats_bytes": "u64",
+        },
+        {},
+    ),
+    "caller_reasons_overflow": (
+        {"folded_lines": "u64", "folded_rows": "u64"},
+        {},
+    ),
+    "pin_note": (
+        {
+            "kind": "str",
+            "path": "str",
+            "dev": ("tuple", ("u64", "u64")),
+            "ino": "u64",
+            "sha256": "str",
+            "omitted_ns": "u64",
+            "rejoined_ns": "u64",
+            "settled_ns": "u64",
+            "duration_ns": "u64",
+            "module_entries_skipped_at_omission": "u64",
+            "module_entries_skipped_at_settle": "u64",
+            "module_history_skips_at_omission": "u64",
+            "module_history_skips_at_settle": "u64",
+            "module_refused_at_omission": "bool",
+            "module_refused_at_settle": "bool",
+            "module_lowered_at_omission": "bool",
+            "module_lowered_at_settle": "bool",
+        },
+        {},
+    ),
+    "exit_rescan_entry": (
+        {
+            "pid": "u64",
+            "start_time": ("oneof", ("u64", "null")),
+            "executable": ("oneof", ("str", "null")),
+            "calls": "u64",
+            "unscanned_mapping": "bool",
+        },
+        {"executable_unknown": "str"},
+    ),
+    # --- prearm watch shapes (exact_prearm_keys twin; optional module keys) ---
+    "prearm_watch": (
+        {"since_ns": ("oneof", ("u64", "null")), "state": "str"},
+        {
+            "until_ns": "u64",
+            "ended_by": "str",
+            "changed": ("obj", "prearm_changed"),
+        },
+    ),
+    "prearm_changed": (
+        {"last_ok_ns": "u64", "detected_ns": "u64", "previous_ino": "u64"},
+        {},
+    ),
+    "prearm_attach_point": (
+        {
+            "file_offset": "u64",
+            "attached_ns": "u64",
+            "began_ns": ("oneof", ("u64", "null")),
+        },
+        {},
+    ),
+    "prearm_window": (
+        {"start_ns": "u64", "end_ns": "u64", "reason": "str"},
+        {},
+    ),
+    "prearm_loaded_by": (
+        {
+            "exe": ("oneof", ("str", "null")),
+            "exe_unknown_reason": ("oneof", ("str", "null")),
+            "pre_attach_loads": "u64",
+        },
+        {},
+    ),
+    # --- interface selection (exact_profile_v3_selection region twin) ---
+    "interface_selection": (
+        {
+            "providers": ("list", ("obj", "selection_provider")),
+            "standard_exports": ("list", ("obj", "selection_export")),
+            "inventory_surfaces": ("list", ("obj", "selection_surface")),
+            "tuples": ("list", ("obj", "selection_tuple")),
+            "selection_truncated": "bool",
+        },
+        {},
+    ),
+    "selection_provider": ({"module": "u64", "coverage": "str"}, {}),
+    "selection_export": ({"module": "u64", "status": "str"}, {}),
+    "selection_surface": (
+        {"module": "u64", "ordinal": "u64", "kind": "str"},
+        {},
+    ),
+    "selection_tuple": (
+        {
+            "module": "u64",
+            "request": ("obj", "selection_request"),
+            "rv": "u64",
+            "result": ("oneof", (("obj", "selection_result"), "null")),
+            "table_match": "bool",
+            "inventory_matches": ("list", ("obj", "selection_match")),
+            "authority": "str",
+            "count": "u64",
+        },
+        {},
+    ),
+    "selection_request": (
+        {"name": "str", "version": "str", "flags": "u64"},
+        {},
+    ),
+    "selection_result": (
+        {"name": "str", "version": "str", "flags": "str"},
+        {},
+    ),
+    "selection_match": (
+        {"surface": "u64", "name_agrees": "bool", "version_agrees": "bool"},
+        {},
+    ),
+    # --- counter collection (exact_counter_collection twin) ---
+    "counter_collection": (
+        {
+            "discontinuity": "bool",
+            "failure": ("oneof", ("str", "null")),
+            "generation": "u64",
+            "health": ("oneof", (("obj", "counter_health"), "null")),
+            "mode": "str",
+            "read_window": ("oneof", (("obj", "counter_window"), "null")),
+            "status": "str",
+        },
+        {
+            "bank_gaps": ("obj", "counter_bank_gaps"),
+            "rv_lower_bound": "bool",
+        },
+    ),
+    "counter_window": ({"started_ns": "u64", "finished_ns": "u64"}, {}),
+    "counter_health": ({"saturated": "bool", "contended": "bool"}, {}),
+    "counter_bank_gaps": (
+        {"failed_slots": "u64", "health_failed": "bool", "kernel_failed": "bool"},
+        {},
+    ),
+    # --- small additive objects ---
+    "legacy_collection": (
+        {
+            "unread_stats": "u64",
+            "rv_failed": "bool",
+            "unknown_evidence": ("list", "str"),
+        },
+        {},
+    ),
+    "deep_scan_selection": (
+        {
+            "processes": "u64",
+            "deep_scanned": "u64",
+            "shape_covered": "u64",
+            "scan_cap": "u64",
+        },
+        {},
+    ),
+    "static_hint_split": (
+        {
+            "label": "str",
+            "scope": "str",
+            "links_pkcs11_loader": "u64",
+            "links_provider": "u64",
+            "no_static_link_within_scope": "u64",
+            "unknown": "u64",
+        },
+        {},
+    ),
+    "exit_mappings_split": ({"mapped": "u64", "unknown": "u64"}, {}),
+    "excluded_module": (
+        {"path": "str", "dev": "u64", "ino": "u64", "processes": "u64"},
+        {},
+    ),
+    "attach_failure": ({"slot": "u64", "reason": "str"}, {}),
+    # --- selected detail family (exact_selected_detail_* twins; unfed in
+    # corpus, so twin-mirrored without compat signal — see report) ---
+    "selected_detail": (
+        {"events": ("list", ("obj", "detail_event"))},
+        {
+            "selection": ("obj", "detail_selection"),
+            "lineage": ("obj", "detail_lineage"),
+            "aggregate": ("obj", "detail_aggregate"),
+            "detail": ("obj", "detail_detail"),
+        },
+    ),
+    "detail_selection": (
+        {"endpoint": "str"},
+        {
+            "slot": "u64",
+            "file_offset": "u64",
+            "names": ("list", "str"),
+            "refusal": "str",
+        },
+    ),
+    "detail_lineage": (
+        {
+            "request": "u64",
+            "caller": "u64",
+            "provider": "u64",
+            "view": "u64",
+            "endpoint_offset": "u64",
+            "broad_original_index": "u64",
+            "broad_generation": "u64",
+            "detail_generation": "u64",
+            "broad_read_seq_before": "u64",
+            "broad_read_seq_after": "u64",
+            "broad_mark_before": ("obj", "detail_mark"),
+            "broad_mark_after": ("obj", "detail_mark"),
+            "drift": ("oneof", (("obj", "detail_drift"), "null")),
+            "after_read": "str",
+        },
+        {},
+    ),
+    "detail_mark": (
+        {
+            "seq": "u64",
+            "generation": "u64",
+            "indices": ("list", "u64"),
+            "bank_ids": ("list", ("tuple", ("u64", "u64"))),
+            "transaction": ("oneof", ("u64", "null")),
+        },
+        {},
+    ),
+    "detail_drift": (
+        {
+            "kind": "str",
+            "before": ("oneof", ("u64", ("list", "u64"), "null")),
+            "after": ("oneof", ("u64", ("list", "u64"), "null")),
+        },
+        {"bank": "u64"},
+    ),
+    "detail_aggregate": (
+        {
+            "scope": "str",
+            "unit": "str",
+            "mode": "str",
+            "seq_before": "u64",
+            "seq_after": "u64",
+            "mode_mixed": "bool",
+            "rows": ("list", ("obj", "detail_row")),
+        },
+        {},
+    ),
+    "detail_detail": (
+        {
+            "scope": "str",
+            "unit": "str",
+            "mode": "str",
+            "detail_generation": "u64",
+            "mode_mixed": "bool",
+            "rows": ("list", ("obj", "detail_row")),
+        },
+        {},
+    ),
+    "detail_row": (
+        {
+            "entered": "u64",
+            "errors": "u64",
+            "file_offset": "u64",
+            "object": "u64",
+            "returned": "u64",
+            "rv_counts": ("strmap", "u64"),
+            "slot": "u64",
+        },
+        {
+            "total_ns": "u64",
+            "max_ns": "u64",
+            "buckets": ("list", "u64"),
+        },
+    ),
+    "detail_event": (
+        {"event": "str"},
+        {
+            "caller": "u64",
+            "provider": "u64",
+            "request": "u64",
+            "seq": ("oneof", ("u64", "null")),
+            "view": "u64",
+            "endpoint_offset": "u64",
+            "refusal": "str",
+            "reason": "str",
+            "outcome": "str",
+            "note": "str",
+        },
+    ),
+    "evidence_types": {
+        # --- uniform u64 counters (exact_counters twin) ---
+        "abi_refusals": "u64",
+        "async_duplicates": "u64",
+        "async_evictions": "u64",
+        "async_orphans": "u64",
+        "async_target_failures": "u64",
+        "auth_state_ambiguities": "u64",
+        "cgroup_scope_failures": "u64",
+        "coverage_retired_slots": "u64",
+        "discovery_conflicts": "u64",
+        "discovery_read_failures": "u64",
+        "discovery_ring_loss": "u64",
+        "discovery_state_failures": "u64",
+        "discovery_truncated": "u64",
+        "discovery_uncorroborated": "u64",
+        "event_loss": "u64",
+        "fork_state_ambiguities": "u64",
+        "malformed_records": "u64",
+        "mechanism_id_overflow": "u64",
+        "module_ambiguous": "u64",
+        "operation_state_imports": "u64",
+        "orphan_ops": "u64",
+        "pending_at_end": "u64",
+        "process_tracking_evictions": "u64",
+        "process_tracking_failures": "u64",
+        "process_tracking_fallbacks": "u64",
+        "rv_update_failures": "u64",
+        "semantic_capture_failures": "u64",
+        "semantic_history_drops": "u64",
+        "semantic_state_drops": "u64",
+        "session_cancel_ambiguities": "u64",
+        "session_cancel_unknown_flags": "u64",
+        "shape_decode_failures": "u64",
+        "shape_decode_total_failures": "u64",
+        "start_insert_failures": "u64",
+        "state_reconciliations": "u64",
+        "task_uprobe_link_losses": "u64",
+        "template_tail_failures": "u64",
+        "unmatched_closes": "u64",
+        "unmatched_returns": "u64",
+        "unpublished_mechanisms": "u64",
+        "unregistered_mechanisms": "u64",
+        # --- variant count fields (fixture ints; lane refines) ---
+        "learned_cap_skipped": "u64",
+        "learned_event_loss": "u64",
+        "learned_staged_files": "u64",
+        "member_stop_attached": "u64",
+        "member_stop_unattached": "u64",
+        "multi_rebuild_gaps": "u64",
+        "pid_descendant_gaps": "u64",
+        "pid_descendant_gaps_admitted": "u64",
+        # --- core scalars ---
+        "authority": "str",
+        "completeness": "str",
+        "verdict_detail": "str",
+        "privacy_mode": "str",
+        "pause": "str",
+        "provider_changed": "bool",
+        "templates_truncated": "bool",
+        "drain_proven": "bool",
+        "final_drain": "bool",
+        "trace_truncated": "bool",
+        "counters_available": "bool",
+        "capture_aborted": "null",
+        "in_flight_at_end": "u64",
+        "slots": "u64",
+        "table_entries": "u64",
+        "vendor_interfaces": "u64",
+        "attached_probes": "u64",
+        "scan_ms": "u64",
+        "attach_gap_ms": ("oneof", ("u64", "null")),
+        "active_slots": "u64",
+        "semantic_key_budget": "u64",
+        "unregistered_standard_layout_mechanisms": "u64",
+        "module_unresolved_slots": "u64",
+        "semantic_unverified_slots": "u64",
+        "unprotected_live_windows": "u64",
+        "discovery_uncorroborated_candidates": "u64",
+        "run_tree_handed_back": "u64",
+        "pause_attempts": "u64",
+        "pause_confirmed": "u64",
+        "pause_partial": "u64",
+        "pause_unavailable": "u64",
+        "pause_engine_incomplete_retirements": "u64",
+        "pause_refused": "str",
+        "snapshot_failure": "str",
+        "interface_list": "str",
+        "attach_mechanisms": ("list", "str"),
+        "handoff_child_pid": ("oneof", ("u64", "null")),
+        "scan_unavailable": ("oneof", ("str", "null")),
+        "child_still_running": "bool",
+        # --- core lists/objects ---
+        "discovery": ("list", ("obj", "module_row")),
+        "skipped": ("list", ("obj", "skip_row")),
+        "surfaces": ("list", ("obj", "surface")),
+        "manifest_object_fallbacks": ("list", ("obj", "fallback_row")),
+        "aliased": ("list", ("list", "str")),
+        "attach_failures": ("list", ("obj", "attach_failure")),
+        "modules_skipped": ("list", ("obj", "skip_row")),
+        "scheduling": ("obj", "scheduling"),
+        "kernel_control": ("obj", "kernel_control"),
+        "loader_discovery": ("obj", "loader_discovery"),
+        "pid_namespace": ("obj", "pid_namespace"),
+        "attach_backend": ("obj", "attach_backend"),
+        "object_capture": ("obj", "object_capture"),
+        "ring_accounting": ("strmap", ("obj", "ring_account")),
+        "gap_classes": ("obj", "gap_classes"),
+        "stop_quiescence": ("obj", "stop_quiescence"),
+        "p11scope_env": ("list", ("obj", "env_item")),
+        "uretprobe_override": ("oneof", ("null", ("obj", "uretprobe_override_row"))),
+        "slot_sizing": ("obj", "slot_sizing"),
+        "pin_omission_notes": ("list", ("obj", "pin_note")),
+        "exit_rescan_processes": "u64",
+        "exit_rescan_calls": ("oneof", ("u64", "null")),
+        "exit_rescan_list": ("list", ("obj", "exit_rescan_entry")),
+        "exit_rescan_list_dropped": "u64",
+        "interface_selection": ("obj", "interface_selection"),
+        "counter_collection": ("obj", "counter_collection"),
+        "selected_detail": ("obj", "selected_detail"),
+        "excluded_modules": ("list", ("obj", "excluded_module")),
+        "unmatched_excludes": ("list", "str"),
+        "unmatched_forwarding": ("list", "str"),
+        "unmatched_modules": ("list", "str"),
+        "legacy_collection": ("obj", "legacy_collection"),
+        "deep_scan_selection": ("obj", "deep_scan_selection"),
+        "discovery_retry_classes": ("strmap", "u64"),
+        "gap_exe_hints": ("obj", "static_hint_split"),
+        "target_exec_hints": ("obj", "static_hint_split"),
+        "gap_exit_mappings": ("obj", "exit_mappings_split"),
+        "caller_reasons_overflow": ("obj", "caller_reasons_overflow"),
+    },
+}
+
+# The evidence object itself (universal required + union allowed; see
+# _boundary_evidence_sets). Built once; the mutation sweep rebuilds it
+# per mutated table via _boundary_build_evidence_spec.
+EVIDENCE_SCHEMA["evidence"] = _boundary_build_evidence_spec(
+    EVIDENCE_SCHEMA["evidence_types"]
+)
+
+# Probe values per scalar kind: every value MUST be refused (the matrix
+# asserts refusal; the mutation sweep asserts acceptance once loosened).
+# Chosen JSON-native (true/false/1.0/1/"x"/null) plus range/shape edges.
+_BOUNDARY_PROBES = {
+    "int": [True, False, 1.0, "x", None, [1], {"a": 1}],
+    "u64": [True, False, 1.0, "x", None, -1, 1 << 64, [1]],
+    "bool": [1, 0, 1.0, "x", None, [True]],
+    "str": [1, True, None, ["x"], {"s": 1}],
+    "null": [0, False, "x", [], {}],
+}
+
+
+def boundary_example(rule, schema):
+    """Deterministic valid dummy for a rule (matrix base values)."""
+    if isinstance(rule, str):
+        return {"int": 7, "u64": 7, "bool": False, "str": "x",
+                "null": None, "any": 0}[rule]
+    kind, payload = rule
+    if kind == "list":
+        return [boundary_example(payload, schema)]
+    if kind == "tuple":
+        return [boundary_example(sub, schema) for sub in payload]
+    if kind == "obj":
+        required, optional = schema[payload]
+        out = {}
+        for key in sorted(set(required) | set(optional)):
+            rules = required if key in required else optional
+            out[key] = boundary_example(rules[key], schema)
+        return out
+    if kind == "oneof":
+        return boundary_example(payload[0], schema)
+    if kind == "strmap":
+        return {"k": boundary_example(payload, schema)}
+    raise AssertionError(f"bad rule kind: {kind!r}")
+
+
+def _boundary_rule_probes(rule):
+    """Probe values that MUST violate a rule (generator side)."""
+    if isinstance(rule, str):
+        return list(_BOUNDARY_PROBES[rule])
+    kind = rule[0]
+    if kind == "list":
+        return [{}, "x", None, 0]
+    if kind == "tuple":
+        return [{}, "x", None, 0]
+    if kind == "obj":
+        return ["x", None, 0, True, []]
+    if kind == "oneof":
+        return [True, 1, "x", None, 0, 1.0, [], {}]
+    if kind == "strmap":
+        return ["x", None, 0, True, []]
+    raise AssertionError(f"bad rule kind: {kind!r}")
+
+
+def _boundary_rule_accepts(rule, value, schema):
+    """Whether a rule accepts a value (generator filter only)."""
+    try:
+        _boundary_value(value, rule, "probe", schema)
+    except AssertionError:
+        return False
+    return True
+
+
+def boundary_matrix_cases(schema=None):
+    """Yield (label, objname, mutate, loosen) negatives, one per violation.
+
+    mutate(base) applies the violation to a fresh example object;
+    loosen(copy) applies the minimal schema loosening under which the
+    case must ACCEPT (mutation sweep). Probe values are filtered to
+    true violations at generation time; missing/extra cases hold
+    structurally. The committed test additionally asserts every
+    emitted case refuses and every rule has at least one case.
+    """
+    if schema is None:
+        schema = EVIDENCE_SCHEMA
+    objects = sorted(
+        name for name, spec in schema.items()
+        if name not in ("evidence_types",) and isinstance(spec, tuple)
+    )
+    for objname in objects:
+        required, optional = schema[objname]
+        base = boundary_example(("obj", objname), schema)
+        # Sanity: the example itself must pass (fail-closed generator).
+        _boundary_object(dict(base), schema[objname], objname, schema)
+        for key in sorted(set(required) | set(optional)):
+            rule = required[key] if key in required else optional[key]
+            # Wrong-type probes (filtered to true violations).
+            for probe in _boundary_rule_probes(rule):
+                if _boundary_rule_accepts(rule, probe, schema):
+                    continue
+                yield (
+                    f"{objname}.{key}={probe!r}",
+                    objname,
+                    _make_setter(key, probe),
+                    _make_widener(objname, key),
+                )
+            # Nested element probes (list/tuple/strmap/oneof members).
+            yield from _boundary_nested_cases(objname, key, rule, schema)
+            # Missing (required keys only).
+            if key in required:
+                yield (
+                    f"{objname}.{key} MISSING",
+                    objname,
+                    _make_deleter(key),
+                    _make_dropper(objname, key),
+                )
+        # Extra key (fixed name; the mutation allows exactly it).
+        yield (
+            f"{objname} EXTRA-KEY",
+            objname,
+            _make_setter("zz_boundary_extra", 1),
+            _make_allower(objname),
+        )
+
+
+def _make_setter(key, probe):
+    def mutate(base):
+        base[key] = copy.deepcopy(probe)
+
+    return mutate
+
+
+def _make_deleter(key):
+    def mutate(base):
+        del base[key]
+
+    return mutate
+
+
+def _make_widener(objname, key):
+    def loosen(schema):
+        required, optional = schema[objname]
+        if key in required:
+            required[key] = "any"
+        else:
+            optional[key] = "any"
+
+    return loosen
+
+
+def _make_dropper(objname, key):
+    def loosen(schema):
+        del schema[objname][0][key]
+
+    return loosen
+
+
+def _make_allower(objname):
+    def loosen(schema):
+        schema[objname][1]["zz_boundary_extra"] = "int"
+
+    return loosen
+
+
+def _boundary_nested_cases(objname, key, rule, schema):
+    """Element/arm confusion cases with minimal nested loosenings."""
+    if isinstance(rule, str):
+        return
+    kind, payload = rule[0], rule[1]
+    if kind == "list":
+        for probe in _boundary_rule_probes(payload):
+            if _boundary_rule_accepts(payload, probe, schema):
+                continue
+            yield (
+                f"{objname}.{key}[0]={probe!r}",
+                objname,
+                _make_elem_setter(key, probe),
+                _make_elem_widener(objname, key),
+            )
+            break
+    elif kind == "tuple":
+        for index, sub in enumerate(payload):
+            for probe in _boundary_rule_probes(sub):
+                if _boundary_rule_accepts(sub, probe, schema):
+                    continue
+                yield (
+                    f"{objname}.{key}[{index}]={probe!r}",
+                    objname,
+                    _make_index_setter(key, index, probe),
+                    _make_index_widener(objname, key, index),
+                )
+                break
+        arity = len(payload)
+        for bad_len in sorted({1, arity + 1} - {arity}):
+            yield (
+                f"{objname}.{key} LEN={bad_len}",
+                objname,
+                _make_length_setter(key, bad_len),
+                _make_widener(objname, key),
+            )
+    elif kind == "strmap":
+        for probe in _boundary_rule_probes(payload):
+            if _boundary_rule_accepts(payload, probe, schema):
+                continue
+            yield (
+                f"{objname}.{key}[k]={probe!r}",
+                objname,
+                _make_map_setter(key, probe),
+                _make_map_widener(objname, key),
+            )
+            break
+
+
+def _make_elem_setter(key, probe):
+    def mutate(base):
+        base[key] = [copy.deepcopy(probe)]
+
+    return mutate
+
+
+def _make_elem_widener(objname, key):
+    def loosen(schema):
+        required, optional = schema[objname]
+        rules = required if key in required else optional
+        rules[key] = ("list", "any")
+
+    return loosen
+
+
+def _make_index_setter(key, index, probe):
+    def mutate(base):
+        base[key][index] = copy.deepcopy(probe)
+
+    return mutate
+
+
+def _make_index_widener(objname, key, index):
+    def loosen(schema):
+        required, optional = schema[objname]
+        rules = required if key in required else optional
+        _kind, payload = rules[key]
+        payload = list(payload)
+        payload[index] = "any"
+        rules[key] = ("tuple", tuple(payload))
+
+    return loosen
+
+
+def _make_length_setter(key, bad_len):
+    def mutate(base):
+        base[key] = [0] * bad_len
+
+    return mutate
+
+
+def _make_map_setter(key, probe):
+    def mutate(base):
+        base[key] = {"k": copy.deepcopy(probe)}
+
+    return mutate
+
+
+def _make_map_widener(objname, key):
+    def loosen(schema):
+        required, optional = schema[objname]
+        rules = required if key in required else optional
+        rules[key] = ("strmap", "any")
+
+    return loosen
 
 
 def exact_active_slots_bound(evidence):
@@ -2257,6 +3602,7 @@ def exact_object_capture(status):
 
 def exact_profile_v3_selection(document, *, terminal=False, run=False):
     """Validate the closed, bounded profile-v3 selection/privacy extension."""
+    require_typed_entry(document)
     if not terminal:
         require(document["schema"] == PROFILE_SCHEMA, document["schema"])
         require(document["lane"] == PROFILE_LANE, document.get("lane"))
@@ -3435,6 +4781,7 @@ def exact_capture_scope(document):
 
 
 def exact_metrics_schema(document, *, run=False):
+    require_typed_entry(document)
     require(document["schema"] == METRICS_SCHEMA, document["schema"])
     require(document["lane"] == METRICS_LANE, document.get("lane"))
     require(document["capture"]["mode"] == "metrics", document["capture"])
@@ -3507,6 +4854,7 @@ def exact_metrics_gap_counts(evidence, *, run=False):
 
 def exact_historical_metrics_schema(document, *, run=False):
     """Validate a retained v2-metrics document without accepting v3 fields."""
+    require_typed_entry(document)
     require(document["schema"] == HISTORICAL_METRICS_SCHEMA, document["schema"])
     require(document["capture"]["mode"] == "metrics", document["capture"])
     require(document["capture"]["privacy_mode"] == "aggregate-only", document["capture"])
@@ -4813,7 +6161,8 @@ def exact_shape(evidence, table_entries, slots, probes, surfaces, vendor, interf
         # Fused u64 + strict equality (no dead guard): any u64
         # violation also fails the strict equality for int wants, so a
         # split type check would be unkilleable; the conjunction keeps
-        # both refusals with identical verdicts.
+        # every refusal of both guards (and gains the strict-equality
+        # refusals); no verdict flips from refuse to accept.
         require(
             (not isinstance(wanted, int) or u64(evidence[name]))
             and exact_equal(evidence[name], wanted),
@@ -4855,21 +6204,21 @@ def exact_canary_surface_records(evidence, manifest_records, scan_records):
     # before this runs.
     modules = evidence["discovery"]
     module_path = modules[0]["path"]
-    require(
-        type(module_path) is str and module_path,
-        "canary scan rows need the observed provider path",
-    )
+    # Fused surface-shape guard (fix4): the path/type checks are each
+    # vacuous alone (downstream strict comparisons refuse whatever they
+    # would catch), so a split guard would be unkilleable; the
+    # conjunction keeps every refusal of all three (no verdict flips
+    # from refuse to accept) and is killed by a junk-key surface.
     for surface in evidence["surfaces"]:
         require(
-            set(surface) == {"source", "walk", "acquisition", "functions"},
-            f"canary surface is not a typed record: {surface!r}",
-        )
-        require(
-            type(surface["source"]) is str
+            type(module_path) is str
+            and module_path
+            and set(surface) == {"source", "walk", "acquisition", "functions"}
+            and type(surface["source"]) is str
             and type(surface["walk"]) is str
             and type(surface["acquisition"]) is str
             and type(surface["functions"]) is int,
-            f"canary surface has untyped fields: {surface!r}",
+            f"canary surface is not a typed record: {surface!r}",
         )
     remaining = list(evidence["surfaces"])
 
@@ -5436,6 +6785,10 @@ def exact_module_ownership(document):
     publishes no reason string, process identity, path, cookie, or internal
     owner key beside it, in the row or in its module reference.
     """
+    # Minimal mode: real observer documents are sparse (e16 cells); the
+    # boundary types present values and forbids unknown keys without
+    # requiring full key sets (lane reads enforce their own needs).
+    require_typed_entry(document, minimal=True)
     unresolved_seen = False
     for item in document["functions"]:
         require(
@@ -5475,6 +6828,7 @@ def exact_active_to_empty(document):
     capture-lifetime facts. The exit itself is neither a discovery loss nor a
     state reconciliation, and every counted call still names a declared owner.
     """
+    require_typed_entry(document)
     evidence = document["evidence"]
     require(evidence["discovery"], "history lost: no module survived the exit")
     require(document["capture"]["modules"], "history lost: capture.modules is empty")
@@ -5670,6 +7024,7 @@ def exact_capture_modules(document):
     must carry the identity the probes were authorized against, never just a
     pathname (which for a scanned module is the target's, not the observer's).
     """
+    require_typed_entry(document)
     exact_capture_scope(document)
     exact_manifest_object_fallbacks(document["evidence"])
     exact_module_ownership(document)
@@ -5838,6 +7193,7 @@ def validate_proxy_capacity_fallback(document, module_path=None):
     directly-attached SoftHSM2 module by the exact path the lane configured
     rather than by a substring.
     """
+    require_typed_entry(document)
     exact_metrics_schema(document)
     exact_capture_modules(document)
 
@@ -6168,6 +7524,7 @@ def validate_clean_metrics(
     ordinals and its linkage is never `heuristic` (a live return may still
     outrank `exports`).
     """
+    require_typed_entry(document)
     require(discovery in CLEAN_DISCOVERY, f"unknown clean-metrics discovery: {discovery}")
     wanted_sources, allowances = CLEAN_DISCOVERY[discovery]
     require(multiplier >= 1, f"invalid clean-metrics multiplier: {multiplier}")
@@ -6242,6 +7599,7 @@ def validate_lane02_owned_run_metrics(document, expected, pause):
     """Lane 02: one owned child. Its initial-set timing gap is stated once, by
     `loader_discovery`, never also as a discovery-unavailable skip; under a
     confirmed pause both contexts may be pause-protected instead of unproven."""
+    require_typed_entry(document)
     require(pause in ("never", "auto", "always"), f"unknown Lane02 pause: {pause!r}")
     validate_clean_metrics(
         document,
@@ -6292,6 +7650,7 @@ def validate_shared_layer_metrics(document, expected, multiplier=1, uncertaintie
     discovery pins the dynamic loader from the same image layer, the loader.
     The lane states the exact number; nothing else may be skipped.
     """
+    require_typed_entry(document)
     require(uncertainties >= 1, f"invalid shared-overlay uncertainty count: {uncertainties}")
     validate_clean_metrics(
         document,
@@ -6310,6 +7669,7 @@ def validate_lane13_knative_metrics(document, expected):
     The manifest names one exact file, so the scan-only overlay heuristic
     publishes no uncertainty for it; any skip at all is a concrete gap.
     """
+    require_typed_entry(document)
     require(
         "discovery_uncorroborated" in document["evidence"],
         "lane 13 must state discovery_uncorroborated",
@@ -6346,6 +7706,7 @@ def validate_canary(lane, document, target_bits=64):
     a lane that scanned when it should not have, or failed to scan when it
     should have, fails here.
     """
+    require_typed_entry(document)
     lanes = {
         "default-safe-profile": ("safe", "profile", "scanned"),
         "default-safe-trace": ("safe", "trace", "scanned"),
@@ -6446,8 +7807,18 @@ def validate_canary(lane, document, target_bits=64):
     }[policy]
     if trace:
         require(exact_equal(evidence["privacy_mode"], privacy), evidence["privacy_mode"])
-        require(evidence["capture_aborted"] is None, evidence["capture_aborted"])
-        require(evidence["final_drain"] is evidence["drain_proven"], evidence["final_drain"])
+        # Fused trace-result guard (fix4): the aborted-None check is
+        # vacuous alone (the typed boundary refuses every non-None
+        # value first), so a split guard would be unkilleable; fusing
+        # it with the final_drain agreement keeps every refusal of
+        # both (no verdict flips from refuse to accept), killed by a
+        # well-typed final_drain mismatch.
+        require(
+            evidence["capture_aborted"] is None
+            and evidence["final_drain"] is evidence["drain_proven"],
+            f"trace result mismatch: aborted={evidence['capture_aborted']!r}, "
+            f"final_drain={evidence['final_drain']!r}",
+        )
         require(evidence["counters_available"] is True, evidence["counters_available"])
     else:
         # No schema assert: metrics documents passed one above and profile
@@ -6541,8 +7912,9 @@ def validate_object_canary_functions(document):
         calls = row["calls"]
         # Fused u64 + strict ledger equality (no dead guard): any
         # u64 violation also fails the strict equality, so a split
-        # type check would be unkilleable; the conjunction keeps both
-        # refusals with identical verdicts.
+        # type check would be unkilleable; the conjunction keeps every
+        # refusal of both guards (and gains the strict-equality
+        # refusals); no verdict flips from refuse to accept.
         require(
             u64(calls)
             and exact_equal(calls, wanted.get(name, 0)),
@@ -6594,6 +7966,7 @@ def validate_object_canary_functions(document):
 
 
 def validate_induced(lane, document):
+    require_typed_entry(document)
     require(lane in {"G1", "G2", "G3", "G4", "G5"}, f"unknown induced lane: {lane}")
     exact_profile_v3_selection(document)
     require(document["capture"]["mode"] == "profile", document["capture"])
@@ -6606,8 +7979,18 @@ def validate_induced(lane, document):
         f"invalid capture.ring_bytes: {ring_bytes!r}",
     )
     drain_ms = document["capture"].get("drain_interval_ms")
-    uint(drain_ms, 60000, "capture.drain_interval_ms")
-    require(5 <= drain_ms, f"invalid capture.drain_interval_ms: {drain_ms!r}")
+    # Fused drain guard (fix4): the uint check alone is vacuous (the
+    # typed boundary refuses every non-u64 value first), so a split
+    # guard would be unkilleable; fusing it with the 5ms floor keeps
+    # every refusal of both (no verdict flips from refuse to accept),
+    # killed by a well-typed out-of-range value. (uint() raises rather
+    # than returning a bool, so the fused form inlines its condition.)
+    require(
+        isinstance(drain_ms, int)
+        and not isinstance(drain_ms, bool)
+        and 5 <= drain_ms <= 60000,
+        f"invalid capture.drain_interval_ms: {drain_ms!r}",
+    )
     evidence = document["evidence"]
     sources = [module["sources"] for module in evidence["discovery"]]
     require(sources == [["scan", "manifest"]], f"unexpected discovery sources: {sources}")
@@ -7209,11 +8592,11 @@ def exit_rescan_self_test(base):
         ),
         lambda d: [d["evidence"].pop(key) for key in sorted(EXIT_RESCAN_KEYS)],
         # Bool/uint confusion shapes plus a coherent over-limit list
-        # (only the bound refuses). The processes/calls shapes are
-        # refused by the strict sum siblings when the type check is
-        # removed (vacuous rows); the dropped/entry-calls shapes still
-        # kill only via their type checks (bool arithmetic erases the
-        # type inside the sums: 16 + True == 17).
+        # (only the bound refuses). Entry-level shapes die at the typed
+        # boundary now; the dropped/entry-calls shapes still kill only
+        # via their type checks (bool arithmetic erases the type inside
+        # the sums: 16 + True == 17), and the processes/calls guards
+        # are killed by the direct coherent-state negatives below.
         lambda d: d["evidence"].update(
             exit_rescan_processes=True,
             exit_rescan_list=[d["evidence"]["exit_rescan_list"][0]],
@@ -7248,6 +8631,27 @@ def exit_rescan_self_test(base):
         mutate(bad)
         settle_fixture_verdict(bad)
         rejected(lambda bad=bad: exact_profile_v3_selection(bad))
+    # Fix4 Class B (F2/F3): coherent states the strict siblings pass.
+    # Direct exact_exit_rescans calls, bypassing the entry boundary on
+    # purpose: the original refuses at each guard while the guard-removed
+    # mutant accepts (sweep-proven kills). Entry-level equivalents die
+    # at the boundary (matrix cases).
+    zeroed = exit_rescan_doc(base)["evidence"]
+    zeroed.update(exit_rescan_processes=0, exit_rescan_calls=0,
+                  exit_rescan_list=[], exit_rescan_list_dropped=0)
+    rejected(lambda: exact_exit_rescans(zeroed))
+    boolfull = exit_rescan_doc(base)["evidence"]
+    entry = dict(boolfull["exit_rescan_list"][0])
+    boolfull.update(
+        exit_rescan_processes=EXIT_RESCAN_LIST_LIMIT + 1,
+        exit_rescan_calls=True,
+        exit_rescan_list=[
+            dict(entry, pid=100 + index, calls=0)
+            for index in range(EXIT_RESCAN_LIST_LIMIT)
+        ],
+        exit_rescan_list_dropped=1,
+    )
+    rejected(lambda: exact_exit_rescans(boolfull))
 
 
 def rejected(action):
@@ -7855,6 +9259,14 @@ def self_test():
         invalid = copy.deepcopy(halted)
         mutate(invalid["evidence"]["kernel_control"])
         rejected(lambda invalid=invalid: exact_metrics_schema(invalid))
+    # Fix4 Class B (F1): the budget half of the two-key guard has no
+    # sibling cover. Direct exact_kernel_control call, bypassing the
+    # entry boundary on purpose: the original refuses while the
+    # guard-removed mutant accepts (sweep-proven kill).
+    budgeted = copy.deepcopy(halted["evidence"])
+    budgeted["kernel_control"] = dict(
+        budgeted["kernel_control"], identity_budget_exhausted=1)
+    rejected(lambda: exact_kernel_control(budgeted))
     for field, value in (("capture_halted", True), ("owner_admission_failures", 1),
                          ("identity_unavailable", 1),
                          ("root_affiliation_failures", ["capacity"])):
@@ -8683,6 +10095,36 @@ def self_test():
         if bad["evidence"]["completeness"] != "COMPLETE":
             settle_fixture_verdict(bad)
         rejected(lambda bad=bad: validate_proxy_capacity_fallback(bad, module_path=soft_path))
+    # Confusion repros (fix4 Devin-1/2, F4/F5): bool/float where the proxy
+    # lane expects ints. Each accepted end-to-end before the typed
+    # boundary (Counter membership, isinstance+arithmetic erasure,
+    # module-ref equality); refused now.
+    def soft_surface(document):
+        return next(
+            surface for surface in document["evidence"]["surfaces"]
+            if surface["functions"] == 68
+            and surface["source"].startswith(f"{soft_path} ")
+        )
+
+    def calls_row(document, calls):
+        return next(
+            item for item in document["functions"] if item["calls"] == calls
+        )
+
+    for mutate in (
+        lambda d: soft_surface(d).update(functions=68.0),
+        lambda d: calls_row(d, 1).update(calls=True),
+        lambda d: calls_row(d, 0).update(calls=False),
+        lambda d: calls_row(d, 1)["module"].update(dev=[8, True]),
+        lambda d: calls_row(d, 1)["module"].update(ino=4242.0),
+    ):
+        bad = copy.deepcopy(proxy)
+        mutate(bad)
+        settle_fixture_verdict(bad)
+        rejected(
+            lambda bad=bad: validate_proxy_capacity_fallback(
+                bad, module_path=soft_path)
+        )
     # DR-RETRO-PROXY-1 (first-plan prefix): the live lane records the
     # late-start proxy's heuristic prefix in modules_skipped. That record,
     # for the proxy path only, is accepted and forces PARTIAL; an
@@ -9183,7 +10625,8 @@ def self_test():
          "version fixture needs one provider"),
         ("null-version",
          lambda d: d["evidence"]["discovery"][0]["tables"][0].update(version=None),
-         "bad version"),
+         # Dies at the typed boundary (first-touch moved from exact_table_row).
+         "tables[0].version: want 2-tuple"),
         ("drop-baseline",
          lambda d: d["evidence"]["discovery"][0]["tables"].remove(
              next(table for table in d["evidence"]["discovery"][0]["tables"]
@@ -9336,7 +10779,8 @@ def self_test():
              "must not be a forwarding layer"),
             ("latency-keys",
              lambda d: d["functions"][0]["latency_ns"].pop("p50"),
-             "object function latency"),
+             # Dies at the typed boundary (first-touch moved downstream).
+             "latency_ns: want one of"),
             ("latency-validity",
              lambda d: d["functions"][0]["latency_ns"].update(max=999),
              "invalid object function latency"),
@@ -9363,6 +10807,11 @@ def self_test():
             else:
                 raise AssertionError(f"object {name} violation was accepted")
     print("object canary requires exact 30-call function/RV ledger and target ABI: OK")
+    # Fix4 lane-owned kill: direct call bypassing the entry boundary.
+    junked_latency = copy.deepcopy(objects)
+    junked_latency["functions"][0]["latency_ns"]["junk"] = 1
+    rejected(lambda: validate_object_canary_functions(junked_latency))
+    print("object canary refuses a junk-key latency directly: OK")
 
     def last_scan_table(document):
         scan = [
@@ -10212,13 +11661,26 @@ def self_test():
             validate_canary("default-safe-profile", bad)
         except AssertionError as error:
             require(
-                str(error).startswith("canary surface is not a typed record")
-                or str(error).startswith("canary surface has untyped fields"),
+                # Typed boundary is first-touch for shape mutations.
+                str(error).startswith("evidence-boundary: "),
                 f"strictness mutation rejected by another layer: {label}: {error}",
             )
         else:
             raise AssertionError(f"typed strictness missed: {label}")
     print("canary typed records are strict: OK")
+    # Fix4 lane-owned kills: direct inner calls bypassing the entry
+    # boundary (entry-level equivalents die at the boundary instead).
+    junked_scan = copy.deepcopy(safe["evidence"])
+    junked_scan["discovery"][0]["tables"][0]["junk"] = 1
+    rejected(lambda: version_canary_scan_shape(junked_scan, 64))
+    print("canary scan shape refuses a junk-key table directly: OK")
+    junked_surface = copy.deepcopy(safe["evidence"])
+    junked_surface["surfaces"][0]["junk"] = 1
+    _surfaces, _wanted, scan_records = version_canary_scan_shape(
+        copy.deepcopy(safe["evidence"]), 64)
+    rejected(lambda: exact_canary_surface_records(
+        junked_surface, MATRIX_MANIFEST_RECORDS, scan_records))
+    print("canary surface records refuse a junk-key surface directly: OK")
     # Backstop regression pins (kept honest: these reject before the typed
     # layer runs). The vendor values pin the derived vendor count through
     # the shared shape check.
@@ -10538,7 +12000,8 @@ def self_test():
             validate_induced(lane, bad)
         except AssertionError as error:
             require(
-                str(error).startswith("matrix table row has untyped fields"),
+                # Typed boundary is first-touch for shape mutations.
+                str(error).startswith("evidence-boundary: "),
                 f"induced {lane} malformed row rejected elsewhere: {error}",
             )
         else:
@@ -10581,7 +12044,8 @@ def self_test():
                 validate_induced(lane, bad)
             except AssertionError as error:
                 require(
-                    str(error).startswith("matrix table row file_offset outside u64"),
+                    # Typed boundary is first-touch for shape mutations.
+                    str(error).startswith("evidence-boundary: "),
                     f"induced {lane} {label} offset rejected elsewhere: {error}",
                 )
             else:
@@ -10798,7 +12262,8 @@ def self_test():
             validate_induced(lane, bad)
         except AssertionError as error:
             require(
-                str(error).startswith("matrix table row has a bad version"),
+                # Typed boundary is first-touch for shape mutations.
+                str(error).startswith("evidence-boundary: "),
                 f"induced {lane} malformed version rejected elsewhere: {error}",
             )
         else:
@@ -10816,7 +12281,8 @@ def self_test():
             validate_induced(lane, bad)
         except AssertionError as error:
             require(
-                str(error).startswith("matrix table row is not a typed record"),
+                # Typed boundary is first-touch for shape mutations.
+                str(error).startswith("evidence-boundary: "),
                 f"induced {lane} extra key rejected elsewhere: {error}",
             )
         else:
@@ -10837,7 +12303,8 @@ def self_test():
         validate_induced("G4", bad)
     except AssertionError as error:
         require(
-            str(error).startswith("matrix table row has a bad version"),
+            # Typed boundary is first-touch for shape mutations.
+            str(error).startswith("evidence-boundary: "),
             f"induced G4 null version rejected elsewhere: {error}",
         )
     else:
@@ -10855,7 +12322,8 @@ def self_test():
         validate_induced("G4", bad)
     except AssertionError as error:
         require(
-            str(error).startswith("matrix table row has untyped fields"),
+            # Typed boundary is first-touch for shape mutations.
+            str(error).startswith("evidence-boundary: "),
             f"induced G4 overflowing entries rejected elsewhere: {error}",
         )
     else:
@@ -10873,7 +12341,8 @@ def self_test():
         validate_induced("G4", bad)
     except AssertionError as error:
         require(
-            str(error).startswith("matrix table row has untyped fields"),
+            # Typed boundary is first-touch for shape mutations.
+            str(error).startswith("evidence-boundary: "),
             f"induced G4 negative agreement rejected elsewhere: {error}",
         )
     else:
@@ -10919,6 +12388,34 @@ def self_test():
     else:
         raise AssertionError("escaping scan baseline was accepted")
     print("matrix tables refuse an escaping scan baseline: OK")
+    # Fix4 lane-owned kills (direct inner calls bypass the entry
+    # boundary on purpose; each is the only cover for its guard).
+    g4_scan_table = next(
+        table
+        for table in induced["G4"]["evidence"]["discovery"][0]["tables"]
+        if table["source"] == "scan"
+    )
+    for shape, mutate in (
+        ("junk key", lambda t: t.update(junk=1)),
+        ("short version", lambda t: t.update(version=[3])),
+        ("null linkage", lambda t: t.update(linkage=None)),
+        ("negative offset", lambda t: t.update(file_offset=-1)),
+    ):
+        bad_table = copy.deepcopy(g4_scan_table)
+        mutate(bad_table)
+        rejected(lambda: exact_table_row(bad_table))
+    print("matrix table rows refuse malformed rows directly: OK")
+    junked_matrix = copy.deepcopy(induced["G4"]["evidence"])
+    next(
+        table
+        for table in junked_matrix["discovery"][0]["tables"]
+        if table["source"] == "scan"
+    )["junk"] = 1
+    rejected(lambda: exact_matrix_table_rows(
+        junked_matrix, VERSION_TABLES_SCANNED,
+        scan_baseline=[((2, 40), 68), ((2, 40), 68), ((3, 0), 92)],
+        word=8, extras=None))
+    print("matrix table rows refuse a junk-key row directly: OK")
     try:
         exact_matrix_table_rows(
             induced["G4"]["evidence"], VERSION_TABLES_SCANNED,
@@ -10981,7 +12478,8 @@ def self_test():
              d["evidence"]["discovery"][0].update(path=123),
              d["capture"]["modules"][0].update(path=123),
          ),
-         "need the observed provider path"),
+         # Dies at the typed boundary (first-touch moved downstream).
+         "modules[0].path: want str"),
     ):
         bad = copy.deepcopy(induced[lane])
         mutate(bad)
@@ -11002,6 +12500,25 @@ def self_test():
     bad["evidence"]["rv_update_failures"] = 1
     rejected(lambda: validate_induced("G3", bad))
     print("induced G3 rejects state-map contamination: OK")
+    # Fix4 lane-owned kill for the fused drain guard: a well-typed
+    # below-floor value passes the boundary and dies only fused.
+    shallow_drain = copy.deepcopy(induced["G4"])
+    shallow_drain["capture"]["drain_interval_ms"] = 2
+    rejected(lambda: validate_induced("G4", shallow_drain))
+    print("induced lanes refuse a below-floor drain interval: OK")
+    # Fix4 Class B (F4): unmatched_closes=True through the G3
+    # self-referential allowances. Direct exact_counters call, bypassing
+    # the entry boundary on purpose: the original refuses at the u64
+    # guard while the guard-removed mutant accepts (sweep-proven kill).
+    # Entry-level equivalents die at the boundary (matrix cases).
+    g3_counters = copy.deepcopy(induced["G3"]["evidence"])
+    g3_counters["unmatched_closes"] = True
+    g3_allowances = {
+        "event_loss": g3_counters["event_loss"],
+        "unmatched_closes": g3_counters["unmatched_closes"],
+    }
+    rejected(lambda: exact_counters(g3_counters, g3_allowances))
+    print("induced G3 refuses confused unmatched_closes at the counter: OK")
 
     bad = copy.deepcopy(induced["G3"])
     next(item for item in bad["functions"] if item["names"] == ["C_GenerateRandom"])["calls"] -= 1
@@ -11296,15 +12813,22 @@ def self_test():
         lambda d: d["capture"]["modules"][0].update(ino=0),
         lambda d: d["capture"]["modules"][0].update(path="/opt/other.so"),
         lambda d: d["evidence"]["discovery"].append(copy.deepcopy(MODULE_FIXTURE)),
-        # Bool/uint confusion shape: the capture-side identity call
-        # refuses, and so does the type-strict agreement below it.
+        # Bool/uint confusion shape: refused at the typed boundary
+        # (the capture-side identity call and the type-strict agreement
+        # below it cover direct inner calls).
         lambda d: d["capture"]["modules"][0].update(dev=[8, True]),
-        # Discovery-side confusion shapes: the discovery-side identity
-        # call refuses, and so does the type-strict agreement (the
-        # 4395 mutant refuses here too, so that row is vacuous).
+        # Discovery-side confusion shapes: refused at the typed boundary
+        # (the discovery-side identity call and the agreement cover
+        # direct inner calls; the 4395 row re-derives per-state).
         lambda d: d["evidence"]["discovery"][0].update(dev=[8, True]),
         lambda d: d["evidence"]["discovery"][0].update(dev=[8, 1.0]),
         lambda d: d["evidence"]["discovery"][0].update(ino=4242.0),
+        # Owner-identity confusion (fix4 Devin-1 repro): functions[].module
+        # with bool/float identity parts. Accepted end-to-end before the
+        # typed boundary (membership + tuple-key collision); refused now.
+        lambda d: d["functions"][0]["module"].update(dev=[8, True]),
+        lambda d: d["functions"][0]["module"].update(dev=[8, 1.0]),
+        lambda d: d["functions"][0]["module"].update(ino=4242.0),
     ):
         bad = copy.deepcopy(clean)
         mutate(bad)
@@ -11715,6 +13239,21 @@ def self_test():
     profiled = settle_fixture_verdict(profiled)
     rejected(lambda: exact_profile_v3_selection(profiled))
     print("metrics gap counts and the scope row file exactly: OK")
+    # Typed-boundary negative matrix (fix4): every schema rule refused.
+    # Generated from EVIDENCE_SCHEMA (bool/float/str/missing/extra-key
+    # shapes per rule); each case doubles as a boundary-guard killer.
+    matrix_cases = list(boundary_matrix_cases())
+    require(matrix_cases, "boundary matrix is empty")
+    for label, objname, mutate, _loosen in matrix_cases:
+        bad = boundary_example(("obj", objname), EVIDENCE_SCHEMA)
+        mutate(bad)
+        try:
+            _boundary_object(bad, EVIDENCE_SCHEMA[objname], objname,
+                             EVIDENCE_SCHEMA)
+        except AssertionError:
+            continue
+        raise AssertionError(f"boundary matrix case accepted: {label}")
+    print(f"typed boundary refuses its {len(matrix_cases)}-case matrix: OK")
     print("self-test: OK")
 
 

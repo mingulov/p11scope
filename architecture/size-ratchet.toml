@@ -362,7 +362,7 @@ max_lines = 1520
 
 [[file]]
 path = "src/discovery/scan.rs"
-max_lines = 37327
+max_lines = 1208
 
 [[file]]
 path = "src/discovery/scan/tests/resume_matrix.rs"

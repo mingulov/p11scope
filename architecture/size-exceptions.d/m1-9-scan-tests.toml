@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+schema = "p11scope-size-exception/2"
+path = "src/discovery/scan/tests.rs"
+max_lines = 25014
+single_item = "mod tests"
+reason = "M1.9 C1 moves the inline test module whole (25,014 lines, 556 items, none over 1,000); no test renamed. The single moved unit is mod tests."
+planned_fix = "Split into topic children in a tests-split follow-up after M1.9."

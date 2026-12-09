@@ -1,0 +1,7 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+schema = "p11scope-size-exception/2"
+path = "src/discovery/scan/decode.rs"
+max_lines = 1791
+reason = "M1.9 topic child of src/discovery/scan.rs: table/interface detection and decoding."
+planned_fix = "Accepted M1.9 granularity; split further only if it grows past 2,000 lines."

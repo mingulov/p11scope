@@ -1,0 +1,7 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+schema = "p11scope-size-exception/2"
+path = "src/discovery/scan/acquire.rs"
+max_lines = 1800
+reason = "M1.9 topic child of src/discovery/scan.rs: maps and mountinfo readers with the ScanIo seam (the M2.5/M2.10 carve-out)."
+planned_fix = "Accepted M1.9 granularity; the M2.5/M2.10 packets move readers out of this file."

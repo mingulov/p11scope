@@ -2715,10 +2715,9 @@ fn source_pins_one_index_per_live_snapshot() {
     assert!(!usable_path.contains("maps::resolve("));
     assert!(!usable_path.contains("resolve(&"));
 
-    let index_maps_or_refuse = production_body(
-        crate::test_support::split_sources::read("src/discovery/scan.rs"),
-        "pub(crate) fn index_maps_or_refuse<'a>(",
-        "\n}\n\npub fn scan_pid(",
+    let index_maps_or_refuse = crate::test_support::split_sources::item_body(
+        "src/discovery/scan.rs",
+        "index_maps_or_refuse",
     );
     assert_eq!(
         index_maps_or_refuse.matches("MapIndex::new(").count(),
@@ -18226,8 +18225,15 @@ fn table_decode_attempted_has_a_single_producer() {
         "metrics/counter_reader.rs",
         "discovery/inventory_attach_set.rs",
     ] {
-        let source =
-            product_source(relative).unwrap_or_else(|| panic!("{relative} must be readable"));
+        // Split-aware read only for the split file: production() leaves a
+        // dangling #[cfg(test)] tail on pub(crate) mod tests files (engine,
+        // plan, render, inventory_attach_set), which overflows the range
+        // walker below. Unsplit files keep their byte-identical read.
+        let source = if relative == "discovery/scan.rs" {
+            crate::test_support::split_sources::production("src/discovery/scan.rs").to_string()
+        } else {
+            product_source(relative).unwrap_or_else(|| panic!("{relative} must be readable"))
+        };
         // Structural scans (regions, literal bodies) run on the
         // brace-blanked text; content checks read original lines.
         let masked = blank_strings_and_comments(&source);

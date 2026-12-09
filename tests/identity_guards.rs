@@ -644,12 +644,16 @@ fn learner_gate_check_rejects_gate_outside_learner() {
 /// build `st_dev` values freely; they are excluded by [`test_ranges`] and
 /// the test-file rules, never by name.
 ///
-/// Pins `MappedFile::key_is_identity` (`src/discovery/identity.rs`): the
+/// Pins `MappedFile::key_is_identity`
+/// (`src/discovery/identity/file_proofs_keys.rs`): the
 /// single reviewed bridge, which compares a `makedev`-rebuilt maps pair
 /// with fstat identity only on `KEY_IS_IDENTITY_FILESYSTEMS`.
 #[test]
 fn no_new_production_makedev_bridge() {
-    const ALLOWED: [(&str, &str); 1] = [("src/discovery/identity/file_proofs_keys.rs", "key_is_identity")];
+    const ALLOWED: [(&str, &str); 1] = [(
+        "src/discovery/identity/file_proofs_keys.rs",
+        "key_is_identity",
+    )];
     let hits = production_hits("makedev(");
     let unexpected: Vec<String> = hits
         .iter()

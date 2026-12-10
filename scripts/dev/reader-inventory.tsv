@@ -625,7 +625,7 @@ src/run.rs	32754	item_cut	\nfn no_duration_notice	stay	cut over helper-read text
 src/run.rs	33014	rs_literal	src/run.rs	pending	pending: swap before src/run.rs splits
 src/run.rs	33016	item_cut	fn run_loop(	stay	cut over helper-read text; stays (split-transparent or fails loud)
 src/run.rs	33019	item_cut	\nfn pause_failure(	stay	cut over helper-read text; stays (split-transparent or fails loud)
-src/run.rs	34356	include_str_rs	run.rs	swap	swapped to split_sources::read
+src/run.rs	34356	include_str_rs	run.rs	migrated	satisfied by migration to item reads
 src/run.rs	34372	item_cut	\nfn 	stay	cut over helper-read text; stays (split-transparent or fails loud)
 src/run.rs	35620	item_cut	fn install_stop_flag_for(signals: &[libc::c_int])	stay	cut over helper-read text; stays (split-transparent or fails loud)
 src/run.rs	36708	rs_literal	src/run.rs	pending	pending: swap before src/run.rs splits
@@ -642,7 +642,7 @@ src/run.rs	37352	item_cut	fn capture_trace(	stay	cut over helper-read text; stay
 src/run.rs	37355	item_cut	fn terminal_trace_count_line	stay	cut over helper-read text; stays (split-transparent or fails loud)
 src/run.rs	37888	item_cut	fn report_trace_loss<W: Write>(	stay	cut over helper-read text; stays (split-transparent or fails loud)
 src/run.rs	37916	rs_literal	src/run.rs	pending	pending: swap before src/run.rs splits
-src/run/capture_loop_tests.rs	10	include_str_rs	../run.rs	swap	swapped to split_sources::read
+src/run/capture_loop_tests.rs	10	include_str_rs	../run.rs	migrated	satisfied by migration to item reads
 src/run/capture_loop_tests.rs	12	item_cut	fn capture_profile(	stay	cut over helper-read text; stays (split-transparent or fails loud)
 src/run/capture_loop_tests.rs	15	item_cut	fn write_json_report	stay	cut over helper-read text; stays (split-transparent or fails loud)
 src/run/capture_loop_tests.rs	32	item_cut	fn run_terminal(	stay	cut over helper-read text; stays (split-transparent or fails loud)
@@ -651,28 +651,28 @@ src/run/capture_loop_tests.rs	3594	item_cut	\nfn write_json_report	stay	cut over
 src/run/capture_loop_tests.rs	3622	item_cut	fn terminal_seal_errors(	stay	cut over helper-read text; stays (split-transparent or fails loud)
 src/run/capture_loop_tests.rs	3645	item_cut	fn run_terminal(	stay	cut over helper-read text; stays (split-transparent or fails loud)
 src/run/capture_loop_tests.rs	3648	item_cut	\nfn write_json_report	stay	cut over helper-read text; stays (split-transparent or fails loud)
-src/run/capture_loop_tests.rs	4118	include_str_rs	../run.rs	swap	swapped to split_sources::read
+src/run/capture_loop_tests.rs	4118	include_str_rs	../run.rs	migrated	satisfied by migration to item reads
 src/run/capture_loop_tests.rs	4120	item_cut	fn capture_profile(	stay	cut over helper-read text; stays (split-transparent or fails loud)
 src/run/capture_loop_tests.rs	4123	item_cut	fn capture_trace(	stay	cut over helper-read text; stays (split-transparent or fails loud)
 src/run/capture_loop_tests.rs	4127	item_cut	fn capture_trace(	stay	cut over helper-read text; stays (split-transparent or fails loud)
 src/run/capture_loop_tests.rs	4130	item_cut	fn terminal_trace_count_line	stay	cut over helper-read text; stays (split-transparent or fails loud)
-src/run/capture_loop_tests.rs	4154	include_str_rs	../run.rs	swap	swapped to split_sources::read
+src/run/capture_loop_tests.rs	4154	include_str_rs	../run.rs	migrated	satisfied by migration to item reads
 src/run/capture_loop_tests.rs	4156	item_cut	fn capture_profile(	stay	cut over helper-read text; stays (split-transparent or fails loud)
 src/run/capture_loop_tests.rs	4159	item_cut	fn capture_trace(	stay	cut over helper-read text; stays (split-transparent or fails loud)
 src/run/capture_loop_tests.rs	4163	item_cut	fn capture_trace(	stay	cut over helper-read text; stays (split-transparent or fails loud)
 src/run/capture_loop_tests.rs	4166	item_cut	fn terminal_trace_count_line	stay	cut over helper-read text; stays (split-transparent or fails loud)
-src/run/capture_loop_tests.rs	4186	include_str_rs	../run.rs	swap	swapped to split_sources::read
+src/run/capture_loop_tests.rs	4186	include_str_rs	../run.rs	migrated	satisfied by migration to item reads
 src/run/capture_loop_tests.rs	4188	item_cut	fn capture_profile(	stay	cut over helper-read text; stays (split-transparent or fails loud)
 src/run/capture_loop_tests.rs	4191	item_cut	fn write_json_report	stay	cut over helper-read text; stays (split-transparent or fails loud)
 src/run/capture_loop_tests.rs	4194	item_cut	fn run_terminal(	stay	cut over helper-read text; stays (split-transparent or fails loud)
-src/run/capture_loop_tests.rs	4217	include_str_rs	../run.rs	swap	swapped to split_sources::read
+src/run/capture_loop_tests.rs	4217	include_str_rs	../run.rs	migrated	satisfied by migration to item reads
 src/run/capture_loop_tests.rs	4219	item_cut	fn capture_trace(	stay	cut over helper-read text; stays (split-transparent or fails loud)
 src/run/capture_loop_tests.rs	4222	item_cut	fn terminal_trace_count_line	stay	cut over helper-read text; stays (split-transparent or fails loud)
-src/run/capture_loop_tests.rs	4477	include_str_rs	../run.rs	swap	swapped to split_sources::read
+src/run/capture_loop_tests.rs	4477	include_str_rs	../run.rs	migrated	satisfied by migration to item reads
 src/run/capture_loop_tests.rs	4479	item_cut	fn capture_profile(	stay	cut over helper-read text; stays (split-transparent or fails loud)
 src/run/capture_loop_tests.rs	4482	item_cut	fn write_json_report	stay	cut over helper-read text; stays (split-transparent or fails loud)
 src/run/capture_loop_tests.rs	4485	item_cut	fn run_terminal(	stay	cut over helper-read text; stays (split-transparent or fails loud)
-src/run/capture_loop_tests.rs	4502	include_str_rs	../run.rs	swap	swapped to split_sources::read
+src/run/capture_loop_tests.rs	4502	include_str_rs	../run.rs	migrated	satisfied by migration to item reads
 src/run/capture_loop_tests.rs	4504	item_cut	fn capture_trace(	stay	cut over helper-read text; stays (split-transparent or fails loud)
 src/run/capture_loop_tests.rs	4507	item_cut	fn terminal_trace_count_line	stay	cut over helper-read text; stays (split-transparent or fails loud)
 src/semantic_capture/tests.rs	6762	include_str_rs	../semantic_capture.rs	pending	pending: swap before src/semantic_capture.rs splits

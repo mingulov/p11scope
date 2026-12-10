@@ -17322,7 +17322,14 @@ fn admission_violations(
 }
 
 fn product_source(relative: &str) -> Option<String> {
-    std::fs::read_to_string(format!("{}/src/{relative}", env!("CARGO_MANIFEST_DIR"))).ok()
+    // Split-aware: read the module closure so post-split children
+    // are scanned exactly like the monolith was.
+    let path = format!("src/{relative}");
+    let full = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(&path);
+    if !full.is_file() {
+        return None;
+    }
+    Some(crate::test_support::split_sources::read(&path).to_string())
 }
 
 /// Production text of a source file through the split-aware reader,
@@ -18238,6 +18245,14 @@ fn table_decode_attempted_has_a_single_producer() {
         } else {
             product_source(relative).unwrap_or_else(|| panic!("{relative} must be readable"))
         };
+        if relative == "render.rs" {
+            // Routing proof: MID_FLIGHT_REASON lives only in the
+            // split children, so a root-only read fails here.
+            assert!(
+                source.contains("MID_FLIGHT_REASON"),
+                "render.rs read must cover its split children"
+            );
+        }
         // Structural scans (regions, literal bodies) run on the
         // brace-blanked text; content checks read original lines.
         let masked = blank_strings_and_comments(&source);

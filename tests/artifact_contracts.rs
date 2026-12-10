@@ -19102,7 +19102,7 @@ const KEYOPS_QUOTES: &[KeyopsQuoteRow] = &[
     KeyopsQuoteRow {
         id: "Q-refused-plain",
         producer: KeyopsProducer {
-            file: "src/inventory/present.rs",
+            file: "src/inventory/present/keys.rs",
             anchor_trimmed: "\"key operations: the function table of {path} cannot be verified \\",
             ordinal: 2,
         },
@@ -19114,7 +19114,7 @@ const KEYOPS_QUOTES: &[KeyopsQuoteRow] = &[
     KeyopsQuoteRow {
         id: "Q-refused-manifest",
         producer: KeyopsProducer {
-            file: "src/inventory/present.rs",
+            file: "src/inventory/present/keys.rs",
             anchor_trimmed: "\"key operations: the function table of {path} cannot be verified \\",
             ordinal: 1,
         },
@@ -19126,7 +19126,7 @@ const KEYOPS_QUOTES: &[KeyopsQuoteRow] = &[
     KeyopsQuoteRow {
         id: "Q-manifest",
         producer: KeyopsProducer {
-            file: "src/inventory/present.rs",
+            file: "src/inventory/present/rows.rs",
             anchor_trimmed: "\"key operations: requested, but per-key tracking needs --manifest\"",
             ordinal: 1,
         },
@@ -19138,7 +19138,7 @@ const KEYOPS_QUOTES: &[KeyopsQuoteRow] = &[
     KeyopsQuoteRow {
         id: "Q-retire",
         producer: KeyopsProducer {
-            file: "src/render.rs",
+            file: "src/render/discovery.rs",
             anchor_trimmed: "pub(crate) const COVERAGE_RETIRED_REASON: &str =",
             ordinal: 1,
         },
@@ -19170,7 +19170,7 @@ const KEYOPS_PRODUCERS: &[KeyopsProducerRow] = &[
     KeyopsProducerRow {
         id: "P-refused-generic-manifest",
         producer: KeyopsProducer {
-            file: "src/inventory/present.rs",
+            file: "src/inventory/present/keys.rs",
             anchor_trimmed: "\"key operations: provider function tables cannot be verified \\",
             ordinal: 1,
         },
@@ -19180,7 +19180,7 @@ const KEYOPS_PRODUCERS: &[KeyopsProducerRow] = &[
     KeyopsProducerRow {
         id: "P-refused-generic-plain",
         producer: KeyopsProducer {
-            file: "src/inventory/present.rs",
+            file: "src/inventory/present/keys.rs",
             anchor_trimmed: "\"key operations: provider function tables cannot be verified \\",
             ordinal: 2,
         },

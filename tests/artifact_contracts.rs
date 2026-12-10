@@ -2702,10 +2702,7 @@ fn assert_live_discovery_host_contract(
     // flag into the shared Session factory.
     split_sources::assert_absent_in_run("Session::start(", "engine-owned start route");
     split_sources::assert_absent_in_run("Session::start_counter(", "engine-owned start route");
-    split_sources::assert_absent_in_run(
-        "Session::start_for_capture(",
-        "engine-owned start route",
-    );
+    split_sources::assert_absent_in_run("Session::start_for_capture(", "engine-owned start route");
     if main.contains("Session::start(")
         || main.contains("Session::start_counter(")
         || main.contains("Session::start_for_capture(")
@@ -8040,10 +8037,8 @@ fn live_discovery_host_contract_is_opaque_fixed_purpose_and_owned_child_only() {
     let timed =
         split_sources::item_inner("src/discovery/pause.rs", "PauseCoordinator::timed_dequeue");
 
-    assert_live_discovery_host_contract(
-        &bodies, &attach, &scope, &events, &hooks, &engine, &main,
-    )
-    .unwrap();
+    assert_live_discovery_host_contract(&bodies, &attach, &scope, &events, &hooks, &engine, &main)
+        .unwrap();
     assert_owned_run_pause_internal_contract(
         timed, &attach, &events, &engine, &library, &main, &pause,
     )

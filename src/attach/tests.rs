@@ -5239,10 +5239,8 @@ fn stderr_bound_mirror_pins_production_wrappers() {
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/main.rs"),
     )
     .expect("read bin main source");
-    let run = crate::test_support::split_sources::item_body(
-        "src/run.rs",
-        "fn attach_session_context",
-    );
+    let run =
+        crate::test_support::split_sources::item_body("src/run.rs", "fn attach_session_context");
     assert!(
         production_wrappers_match(&main_text, run),
         "the mirror must track the production wrappers"

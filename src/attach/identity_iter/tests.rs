@@ -5145,8 +5145,7 @@ fn kernel_deny_gate_matrix() {
 fn kernel_deny_never_consults_uname() {
     // Closure-wide: the deny path lives in the loader/probe
     // children, not the facade.
-    let source =
-        crate::test_support::split_sources::production("src/attach/identity_iter.rs");
+    let source = crate::test_support::split_sources::production("src/attach/identity_iter.rs");
     // Split spellings: the token list itself must not contain the
     // tokens it forbids.
     let tokens = [

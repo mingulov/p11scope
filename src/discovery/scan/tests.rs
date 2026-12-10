@@ -2707,10 +2707,8 @@ fn source_pins_one_index_per_live_snapshot() {
     }
 
     // Item-pinned (I1): the engine closure moves; the item lookup follows it.
-    let usable_path = crate::test_support::split_sources::item_body(
-        "src/discovery/engine.rs",
-        "usable_path",
-    );
+    let usable_path =
+        crate::test_support::split_sources::item_body("src/discovery/engine.rs", "usable_path");
     assert!(usable_path.contains("maps.resolve(mapping.start)"));
     assert!(!usable_path.contains("maps::resolve("));
     assert!(!usable_path.contains("resolve(&"));

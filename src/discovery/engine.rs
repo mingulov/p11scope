@@ -165,6 +165,7 @@ use self::owned_watch::*;
 use self::pressure::*;
 use self::records::*;
 use self::refresh::*;
+pub(crate) use self::retire::EngineSession;
 use self::retire::*;
 use self::scan_orch::*;
 use self::selection::*;
@@ -172,7 +173,6 @@ use self::telemetry::*;
 use self::tick::*;
 use self::trace::*;
 use self::views::*;
-pub(crate) use self::retire::EngineSession;
 
 use crate::attach::detailed_identity::{
     CgroupAction, ProofSession, SeedId, TraceCandidateBody, TraceIo, TraceProofUnknown,

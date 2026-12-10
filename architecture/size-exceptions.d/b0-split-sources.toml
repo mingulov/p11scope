@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+# One size-exception row (plan r1 section 3.2): the file is not
+# split to 1,000 lines in v0.7.3 for the reason below. Enforced by
+# size_ratchet_holds in tests/workspace_contracts.rs: the file must
+# exist, stay over 1,000 lines and at or under max_lines, or the
+# row is stale/over-cap and fails. Files over 2,000 lines also
+# name their single item unless legacy-not-split.
+schema = "p11scope-size-exception/2"
+path = "src/test_support/split_sources.rs"
+max_lines = 1705
+reason = "Base pin removed as false (recorded 2169, base blob holds 1705); capped at the base count. Over-base before the lane (2169 at lane base), extended +33 by the required lazy-classifier change (lane v080-m1-5)."
+planned_fix = "Integrator re-records at the next base move; then this row is deleted."
+single_item = "NOT a single item: split-source reader module (closure walk, modmap, production views)"

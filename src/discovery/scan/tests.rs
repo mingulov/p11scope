@@ -2709,7 +2709,11 @@ fn source_pins_one_index_per_live_snapshot() {
     let usable_path = production_body(
         crate::test_support::split_sources::read("src/discovery/engine.rs"),
         "fn usable_path(",
-        "\n}\n\n#[cfg(test)]\nfn exact_executable_mapping",
+        // Dual-form end marker (M1.2 wave-2): exact_executable_mapping
+        // widened to pub(super) on its move to engine/loader.rs, so the
+        // old "\n}\n\n#[cfg(test)]\nfn ..." spelling no longer occurs;
+        // the bare fn name matches the def at base and at tip alike.
+        "fn exact_executable_mapping",
     );
     assert!(usable_path.contains("maps.resolve(mapping.start)"));
     assert!(!usable_path.contains("maps::resolve("));

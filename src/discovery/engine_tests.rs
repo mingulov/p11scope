@@ -32179,10 +32179,11 @@ fn typed_per_process_boundary_is_mechanical() {
         );
     }
     // (E) the loop exit accepts only the observer-fatal type.
-    let finish = crate::test_support::split_sources::item_body("src/run.rs", "fn finish_capture_loop")
-        .split_once('{')
-        .unwrap()
-        .0;
+    let finish =
+        crate::test_support::split_sources::item_body("src/run.rs", "fn finish_capture_loop")
+            .split_once('{')
+            .unwrap()
+            .0;
     assert!(
         finish.contains("Result<CaptureEnd, ObserverFatal>"),
         "the loop exit takes only ObserverFatal: {finish}"

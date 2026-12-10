@@ -130,6 +130,10 @@ mkdir -p "$T" && mount -t tmpfs -o mode=700,size=2G tmpfs "$T" || exit 2
 df -T "$T" | tail -n 1
 # The member-stop cell builds a run cgroup under the cgroup2 root.
 mountpoint -q /sys/fs/cgroup || mount -t cgroup2 none /sys/fs/cgroup || exit 2
+# A bare virtme guest leaves the cgroupfs root owner-r-x while the observer
+# drops CAP_DAC_OVERRIDE, so creating the run cgroup fails with EACCES until
+# the root gains owner-w. Guest-local: it dies with the guest.
+chmod u+w /sys/fs/cgroup || exit 2
 ulimit -n 65536
 INNER_EOF
         i=0

@@ -6,7 +6,8 @@
 Drives scripts/ci/lib-cells-vng.sh with a stubbed `vng` that writes canned
 guest artifacts (no KVM, no root): every exit code and results.jsonl row is
 covered, including the harness-error arms. The guest inner script itself is
-pinned statically (tmpfs TMPDIR, exact libtest flags, boot-config staging).
+pinned statically (tmpfs TMPDIR, exact libtest flags, boot-config staging,
+cgroupfs root writable for the run cgroup).
 
 Run: python3 -I tests/python/test_lib_cells_vng.py -v
 """
@@ -145,7 +146,8 @@ class LibCellsVngTests(unittest.TestCase):
         for pin in ("mount -t tmpfs", 'TMPDIR="$T"', "--exact",
                     "--test-threads=1", "--nocapture", "ulimit -n 65536",
                     "P11SCOPE_TASK4_EVIDENCE_DIR",
-                    "staged-boot-config", "test result: ok\\. 1 passed"):
+                    "staged-boot-config", "chmod u+w /sys/fs/cgroup",
+                    "test result: ok\\. 1 passed"):
             with self.subTest(pin=pin):
                 self.assertIn(pin, self.text)
 

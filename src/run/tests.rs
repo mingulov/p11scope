@@ -22375,7 +22375,7 @@ mod run_read_audit {
         }
         let mut violations: Vec<String> = Vec::new();
         for path in &files {
-            let rel = path.strip_prefix(&root).unwrap_or(path);
+            let rel = path.strip_prefix(root).unwrap_or(path);
             let text = std::fs::read_to_string(path)
                 .unwrap_or_else(|_| panic!("read audit reads {}", rel.display()));
             // The needle names a string literal, so matching runs on raw

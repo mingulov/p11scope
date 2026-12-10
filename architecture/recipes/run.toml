@@ -4,6 +4,23 @@
 # Root: src/run.rs. Applies to the C1 (tests-out) tree.
 # Replay: python3 -I scripts/dev/cut-items.py cut architecture/recipes/run.toml
 # on the C1 tree, then rustfmt the touched files; children reproduce byte-for-byte.
+# Tip root: replay yields the C2 root; two manual steps reach the tip root
+# (verified: replay + reorder + reunion == tip root byte-for-byte):
+# 1. Decl/facade reorder (2765c2f4c): move the six account_* `mod` lines
+#    (account_display, account_drain, account_metrics, account_quiesce,
+#    account_sched, account_tick) to after `mod seal;`, each carrying
+#    #[rustfmt::skip], with the declaration-order comment above
+#    `mod capture_profile;`; move the six matching facade `use` lines to
+#    after the seal facade line, each with #[rustfmt::skip].
+# 2. Orphan-comment reunion: move these four stranded `//` blocks out of
+#    the root to above their items (Class guard -> launch_env.rs above
+#    the SIGNAL_TEST_HOLDING thread_local; Proof service ->
+#    account_drain.rs above with_trace_identity_frame; Explicit phase
+#    callbacks -> account_quiesce.rs above drain_capture_terminal_with's
+#    allow attribute; history/root-fence drivers -> account_drain.rs
+#    above TraceEventConsumers; the ActualSignalTestGuard re-export
+#    comment stays) and drop the "(R11)" label from the order comment.
+#    Children otherwise replay byte-for-byte.
 schema = "p11scope-cut-items/1"
 root = "src/run.rs"
 

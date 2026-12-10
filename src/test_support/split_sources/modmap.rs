@@ -374,4 +374,47 @@ mod tests {
     fn normalize_join_escape_panics() {
         normalize_join("src", "../../outside.rs");
     }
+
+    #[test]
+    fn declared_children_record_cfg_chains() {
+        let decls = declared_children_in("src/m/mod.rs", "#[cfg(test)]\nmod child;\nmod plain;\n")
+            .expect("decls resolve");
+        assert_eq!(decls.len(), 2);
+        assert_eq!(decls[0].name, "child");
+        assert_eq!(decls[0].cfgs.len(), 1);
+        assert!(decls[1].cfgs.is_empty());
+    }
+
+    #[test]
+    fn declared_children_refuse_unjoinable_path() {
+        let err = declared_children_in("src/m.rs", "#[path = \"/abs.rs\"]\nmod evil;\n")
+            .err()
+            .expect("absolute path refuses");
+        assert_eq!(err.code(), "unresolvable_path");
+        let err = declared_children_in("src/m.rs", "#[path = \"../../escape.rs\"]\nmod evil;\n")
+            .err()
+            .expect("escaping path refuses");
+        assert_eq!(err.code(), "unresolvable_path");
+    }
+
+    #[test]
+    fn declared_children_refuse_doubled_and_non_string_path() {
+        let err = declared_children_in(
+            "src/m.rs",
+            "#[path = \"a.rs\"]\n#[path = \"b.rs\"]\nmod evil;\n",
+        )
+        .err()
+        .expect("doubled path refuses");
+        assert_eq!(err.code(), "unresolvable_path");
+        let err = declared_children_in("src/m.rs", "#[path = 42]\nmod evil;\n")
+            .err()
+            .expect("non-string path refuses");
+        assert_eq!(err.code(), "unresolvable_path");
+    }
+
+    #[test]
+    #[should_panic(expected = "malformed #[cfg]")]
+    fn declared_children_panic_on_malformed_cfg() {
+        let _ = declared_children_in("src/m.rs", "#[cfg]\nmod evil;\n");
+    }
 }

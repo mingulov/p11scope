@@ -1682,6 +1682,15 @@ mod tests {
         out
     }
 
+    /// The existence leg as a predicate: the first canonical member
+    /// missing from disk, if any. The kill test below removes one
+    /// member from a faithful copy and asserts this names it.
+    fn existence_leg_missing(root: &std::path::Path) -> Option<String> {
+        canonical_list()
+            .into_iter()
+            .find(|file| !root.join(file).is_file())
+    }
+
     /// The disk leg as a predicate, so the kill test below exercises
     /// the same comparison that guards the real tree.
     fn disk_leg_matches(root: &std::path::Path) -> bool {
@@ -1710,9 +1719,7 @@ mod tests {
         // Disk leg: every file under the module directory is listed.
         assert!(disk_leg_matches(root));
         // Existence leg: every listed file is on disk.
-        for file in &canonical {
-            assert!(root.join(file).is_file(), "{file} exists");
-        }
+        assert_eq!(existence_leg_missing(root), None);
         // Header compatibility: the old header-driven reader sees a
         // strict subset (facade, split children, fixture child) —
         // never more than the canonical list, never a different set.
@@ -1773,6 +1780,28 @@ mod tests {
             redacted = redacted.replace(token, &" ".repeat(token.len()));
         }
         redacted
+    }
+
+    /// The redactor blanks every token the predicate scans for —
+    /// including tokens no golden file contains today
+    /// (`poll_records`, `decode_record`), which the per-file
+    /// restore asserts cannot pin. Dropping any token from the
+    /// redactor list fails here. Structure is untouched.
+    #[test]
+    fn redactor_blanks_every_scanned_token() {
+        let probe = "entry_ip entry_stamp return_stamp poll_records decode_record .continuity";
+        let redacted = redact_private_tokens(probe);
+        for token in [
+            "entry_ip",
+            "entry_stamp",
+            "return_stamp",
+            "poll_records",
+            "decode_record",
+            ".continuity",
+        ] {
+            assert!(!redacted.contains(token), "{token} is blanked");
+        }
+        assert_eq!(redacted.len(), probe.len());
     }
 
     /// Plants for the predicate, non-vacuous per file: each golden
@@ -1904,5 +1933,148 @@ mod tests {
         )
         .expect("write");
         assert!(split_sources::module_closure_files_at(root, JOURNAL).is_err());
+    }
+
+    /// The existence leg fires: a faithful copy passes, and removing
+    /// one member names exactly that file.
+    #[test]
+    fn existence_leg_fires_on_a_missing_member() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let root = dir.path();
+        for file in JOURNAL_MODULE_FILES {
+            let text = std::fs::read_to_string(file).expect("read real module file");
+            let dest = root.join(file);
+            std::fs::create_dir_all(dest.parent().expect("parent")).expect("mkdir");
+            std::fs::write(&dest, &text).expect("write");
+        }
+        assert_eq!(existence_leg_missing(root), None);
+        let removed = JOURNAL_MODULE_FILES[JOURNAL_MODULE_FILES.len() - 1];
+        std::fs::remove_file(root.join(removed)).expect("remove");
+        assert_eq!(existence_leg_missing(root), Some(removed.to_string()));
+    }
+
+    /// Fail-closed matrix: every pathological module shape the
+    /// recursive reader refuses — cycles, an over-deep chain, an
+    /// ambiguous child, missing children, an unparseable facade, and
+    /// the exotic forms (`#[cfg_attr]`, `#[path]` on an inline
+    /// module, file-backed modules inside inline modules). Each case
+    /// plants one shape in a scratch tree and asserts the exact
+    /// refusal: a typed error code or a panic naming the site.
+    #[test]
+    fn module_closure_refuses_pathological_shapes() {
+        enum Refusal {
+            Panic(&'static str),
+            Error(&'static str),
+        }
+        fn files_for(shape: &str) -> Vec<(String, String)> {
+            const FACADE: &str = "facade.rs";
+            match shape {
+                "cycle" => vec![
+                    (
+                        FACADE.to_string(),
+                        "#[path = \"a.rs\"]\nmod a;\n".to_string(),
+                    ),
+                    (
+                        "a.rs".to_string(),
+                        "#[path = \"facade.rs\"]\nmod back;\n".to_string(),
+                    ),
+                ],
+                "self-cycle" => vec![(
+                    FACADE.to_string(),
+                    "#[path = \"facade.rs\"]\nmod myself;\n".to_string(),
+                )],
+                "depth" => {
+                    let mut files = vec![(FACADE.to_string(), "mod c00;\n".to_string())];
+                    let mut dir = "facade".to_string();
+                    for depth in 0..34 {
+                        files.push((
+                            format!("{dir}/c{depth:02}.rs"),
+                            format!("mod c{:02};\n", depth + 1),
+                        ));
+                        dir = format!("{dir}/c{depth:02}");
+                    }
+                    files
+                }
+                "cfg_attr" => vec![(
+                    FACADE.to_string(),
+                    "#[cfg_attr(test, path = \"x.rs\")]\nmod evil;\n".to_string(),
+                )],
+                "path-on-inline" => vec![(
+                    FACADE.to_string(),
+                    "#[path = \"x.rs\"]\nmod inl {}\n".to_string(),
+                )],
+                "nested-in-inline" => {
+                    vec![(
+                        FACADE.to_string(),
+                        "mod outer {\nmod inner;\n}\n".to_string(),
+                    )]
+                }
+                "ambiguous" => vec![
+                    (FACADE.to_string(), "mod amb;\n".to_string()),
+                    ("facade/amb.rs".to_string(), "fn amb() {}\n".to_string()),
+                    ("facade/amb/mod.rs".to_string(), "fn amb() {}\n".to_string()),
+                ],
+                "missing-child" => vec![(FACADE.to_string(), "mod missing;\n".to_string())],
+                "missing-path" => vec![(
+                    FACADE.to_string(),
+                    "#[path = \"nowhere.rs\"]\nmod evil;\n".to_string(),
+                )],
+                "missing-facade" => Vec::new(),
+                "unparseable" => vec![(FACADE.to_string(), "fn broken( {\n".to_string())],
+                unknown => panic!("unknown refusal shape {unknown}"),
+            }
+        }
+        for (shape, refusal) in [
+            ("cycle", Refusal::Panic("cycle re-enters")),
+            ("self-cycle", Refusal::Panic("cycle re-enters")),
+            ("depth", Refusal::Panic("deeper than")),
+            ("cfg_attr", Refusal::Panic("#[cfg_attr]")),
+            ("path-on-inline", Refusal::Panic("#[path] on inline")),
+            (
+                "nested-in-inline",
+                Refusal::Panic("nested in an inline module"),
+            ),
+            ("ambiguous", Refusal::Panic("ambiguous")),
+            ("missing-child", Refusal::Error("missing_child")),
+            ("missing-path", Refusal::Error("unresolvable_path")),
+            ("missing-facade", Refusal::Error("missing_file")),
+            ("unparseable", Refusal::Panic("cannot parse")),
+        ] {
+            let dir = tempfile::tempdir().expect("tempdir");
+            let root = dir.path();
+            for (path, content) in files_for(shape) {
+                let dest = root.join(path);
+                if let Some(parent) = dest.parent() {
+                    std::fs::create_dir_all(parent).expect("mkdir");
+                }
+                std::fs::write(&dest, content).expect("write");
+            }
+            match refusal {
+                Refusal::Error(code) => {
+                    let err = split_sources::module_closure_members_at(root, "facade.rs")
+                        .err()
+                        .unwrap_or_else(|| panic!("{shape} refuses typed"));
+                    assert_eq!(err.code(), code, "{shape} refusal kind");
+                }
+                Refusal::Panic(needle) => {
+                    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                        let _ = split_sources::module_closure_members_at(root, "facade.rs");
+                    }));
+                    let message = match result {
+                        Ok(_) => panic!("{shape} refuses"),
+                        Err(payload) => payload
+                            .downcast_ref::<String>()
+                            .cloned()
+                            .or_else(|| payload.downcast_ref::<&str>().map(|text| text.to_string()))
+                            .unwrap_or_default(),
+                    };
+                    assert!(
+                        message.contains(needle),
+                        "{shape} names its site: {message}"
+                    );
+                }
+            }
+            println!("REFUSAL-MATRIX shape={shape} refused");
+        }
     }
 }

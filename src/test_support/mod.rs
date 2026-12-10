@@ -206,6 +206,10 @@ mod depcheck_twin_tests {
             closure_flag_active("p11scope_journal_roots"),
             journal_roots_active()
         );
+        assert_eq!(
+            closure_flag_active("p11scope_image_bank_proof"),
+            image_bank_proof_active()
+        );
     }
 
     #[test]

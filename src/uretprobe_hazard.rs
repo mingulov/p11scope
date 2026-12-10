@@ -1343,16 +1343,12 @@ mod tests {
                 "self-probe",
             )?;
             require(
-                body(attach, "    pub(super) fn start_inner(", "\n    }\n")?,
+                body(attach, "fn start_inner(", "\n    }\n")?,
                 &["Self::prepare_inner_unlinked("],
                 "capture preparation",
             )?;
             require(
-                body(
-                    attach,
-                    "    pub(super) fn prepare_inner_unlinked(",
-                    "\n    }\n",
-                )?,
+                body(attach, "fn prepare_inner_unlinked(", "\n    }\n")?,
                 &[
                     "Self::prepare_inner_unlinked_with_object(",
                     "            None,",
@@ -1362,7 +1358,7 @@ mod tests {
             require(
                 body(
                     attach,
-                    "    pub(super) fn prepare_inner_unlinked_with_object(",
+                    "fn prepare_inner_unlinked_with_object(",
                     "\n    }\n",
                 )?,
                 &[

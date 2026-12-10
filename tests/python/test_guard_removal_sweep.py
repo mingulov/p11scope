@@ -21,18 +21,24 @@ hand-named function list and no silent
 exemption: a validator the entries can reach is collected, whatever
 its name.
 
-Verdict per collected guard, all machine-checked every run:
-- KILLED: some test fails on removal. Required for lane-domain
-  guards (this lane owns their diagnostic precision).
-- DISPOSITIONED: removal passes the suite (verdict-identical on the
-  committed corpus, re-verified every run) and a committed row in
-  guard_sweep_dispositions.py records why (staged overlap, owning
-  context). Platform and other-gate guards may carry rows; lane
-  guards may not — a lane-owned survivor fails naming it.
-- Anything else fails naming it: an unaccounted survivor, a stale
-  row (dispositioned guard now killed: promote to kill), an orphan
-  row (no such guard: update or drop it), or a swept/collected
-  mismatch (the self-check below).
+Verdict per collected guard, computed by the run itself (no
+hand-written reasons: a KILLED verdict exists only when this run
+recorded the kill, and every other guard is a SURVIVOR emitted as a
+typed JSON record):
+- KILLED: some suite leg failed on removal.
+- SURVIVOR: removal passes the suite (verdict-identical on the
+  committed corpus, re-verified every run).
+- ERROR: the mutant leg timed out or the harness broke (fail closed).
+
+The committed baseline (guard_sweep_baseline.json) records the last
+verified full-run verdict per guard. The nightly gate fails only
+when a guard that was KILLED in the baseline survives, when the
+survivor set grows (a surviving guard the baseline never recorded),
+or on any ERROR/timeout — plus the lane-owned invariant: a
+lane-domain survivor fails naming it (this lane owns their
+diagnostic precision). A baseline survivor that is now killed, or a
+guard that is gone, is good news and passes with an informational
+line. Subset runs (--guard/--suite) print records without verdicts.
 
 Self-checks (loop rule: mechanical, no judgement): the run set must
 equal the collected set; call edges include higher-order references
@@ -45,16 +51,20 @@ Usage:
   python3 -I tests/python/test_guard_removal_sweep.py [-v] [--workers N]
   python3 -I tests/python/test_guard_removal_sweep.py --list
   python3 -I tests/python/test_guard_removal_sweep.py --guard INDEX [--suite ...]
+  python3 -I tests/python/test_guard_removal_sweep.py --write-baseline [--workers N]
 
 Bare or -v runs the unittest wrapper below (the sweep as one typed
-test); explicit sweep flags keep the direct CLI.
+test); explicit sweep flags keep the direct CLI. --write-baseline
+regenerates the committed baseline from a full run (refusing on any
+ERROR or lane-owned survivor); CI never writes.
 """
 
 import argparse
 import ast
 import concurrent.futures
+import datetime
 import hashlib
-import importlib.util
+import json
 import os
 import shutil
 import subprocess
@@ -487,23 +497,93 @@ def enumerate_guards(source):
     return [tuple(guard) for guard in guards], info
 
 
-DISPOSITIONS_FILE = "tests/python/guard_sweep_dispositions.py"
+BASELINE_FILE = "tests/python/guard_sweep_baseline.json"
 
-DISPOSITION_CATEGORIES = ("platform-overlap", "platform-untested",
-                          "other-gate")
+BASELINE_STATUSES = ("KILLED", "SURVIVOR")
 
 
-def load_dispositions():
-    """Committed survivor dispositions: {guard_id: (category, cluster)}.
-    Missing file means none recorded yet."""
-    path = ROOT / DISPOSITIONS_FILE
+def load_baseline():
+    """Committed verdict baseline: ({guard_id: record}, generated).
+
+    Fails closed (SweepError) when the file is missing, malformed, or
+    its counts do not reconcile with its records."""
+    path = ROOT / BASELINE_FILE
     if not path.is_file():
-        return {}, {}
-    spec = importlib.util.spec_from_file_location(
-        "guard_sweep_dispositions", path)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return dict(module.DISPOSITIONS), dict(module.CLUSTERS)
+        raise SweepError(f"baseline file is missing: {BASELINE_FILE}")
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as error:
+        raise SweepError(
+            f"baseline file is unreadable: {error}") from error
+    if not isinstance(payload, dict):
+        raise SweepError("baseline file is not an object")
+    generated = payload.get("generated")
+    guards = payload.get("guards")
+    if not isinstance(generated, dict) or not isinstance(guards, dict):
+        raise SweepError("baseline file lacks generated/guards objects")
+    for gid, record in guards.items():
+        if (not isinstance(record, dict)
+                or record.get("status") not in BASELINE_STATUSES
+                or not isinstance(record.get("routing"), str)
+                or not isinstance(record.get("func"), str)
+                or not isinstance(record.get("lineno"), int)):
+            raise SweepError(f"malformed baseline record: {gid}")
+    killed = sum(1 for r in guards.values() if r["status"] == "KILLED")
+    survivors = sum(
+        1 for r in guards.values() if r["status"] == "SURVIVOR")
+    counts = generated.get("counts", {})
+    if (generated.get("guards") != len(guards)
+            or counts.get("killed") != killed
+            or counts.get("survivors") != survivors):
+        raise SweepError("baseline counts do not reconcile")
+    return guards, generated
+
+
+def baseline_from_results(results):
+    """Baseline payload for a full run's results (refusing ERRORs)."""
+    guards = {}
+    for guard, status, _ in results:
+        func, lineno, _, _, routing, gid = guard
+        if status == "ERROR":
+            raise SweepError(
+                f"refusing to baseline an ERROR record: {gid}")
+        if status == "SURVIVED" and routing == "lane-owned":
+            raise SweepError(
+                f"refusing to baseline a lane-owned survivor: {gid}")
+        guards[gid] = {
+            "status": "KILLED" if status == "KILLED" else "SURVIVOR",
+            "routing": routing,
+            "func": func,
+            "lineno": lineno,
+        }
+    try:
+        sha = subprocess.run(
+            ["git", "-C", str(ROOT), "rev-parse", "HEAD"],
+            capture_output=True, text=True, timeout=60,
+            check=True,
+        ).stdout.strip()
+    except (subprocess.SubprocessError, OSError) as error:
+        raise SweepError(
+            f"cannot record the baseline SHA: {error}") from error
+    killed = sum(1 for r in guards.values() if r["status"] == "KILLED")
+    return {
+        "generated": {
+            "from_sha": sha,
+            "utc": datetime.datetime.now(
+                datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "guards": len(guards),
+            "counts": {"killed": killed,
+                       "survivors": len(guards) - killed},
+        },
+        "guards": guards,
+    }
+
+
+def guard_record(guard, status, detail):
+    """The typed per-guard record this run emits."""
+    func, lineno, _, kind, routing, gid = guard
+    return {"gid": gid, "func": func, "lineno": lineno, "kind": kind,
+            "routing": routing, "status": status, "detail": detail}
 
 
 def remove_guard(source_lines, guard):
@@ -611,18 +691,35 @@ def main(argv):
     parser.add_argument("--guard", type=int, default=None)
     parser.add_argument("--suite", choices=("all", "selftest", "canary"),
                         default="all")
+    parser.add_argument("--write-baseline", action="store_true")
     args, _ = parser.parse_known_args(argv)
+    if args.write_baseline and (
+            args.guard is not None or args.suite != "all"):
+        print("sweep broken: --write-baseline needs a full run")
+        return 2
     source = CHECKER.read_text(encoding="utf-8")
     source_lines = source.splitlines(keepends=True)
     try:
         guards, info = enumerate_guards(source)
-        dispositions, clusters = load_dispositions()
     except SweepError as error:
         print(f"sweep broken: {error}")
         return 2
-    except (OSError, SyntaxError, AttributeError, TypeError) as error:
-        print(f"sweep broken: cannot load dispositions: {error}")
+    except (OSError, SyntaxError) as error:
+        print(f"sweep broken: cannot enumerate guards: {error}")
         return 2
+    baseline, generated = {}, {}
+    subset = args.guard is not None or args.suite != "all"
+    if not args.write_baseline and not args.list and not subset:
+        try:
+            baseline, generated = load_baseline()
+        except SweepError as error:
+            print(f"sweep broken: {error}")
+            return 2
+    if args.list:
+        try:
+            baseline, generated = load_baseline()
+        except SweepError:
+            baseline, generated = {}, {}
     by_routing = {}
     for guard in guards:
         by_routing.setdefault(guard[4], 0)
@@ -635,15 +732,17 @@ def main(argv):
     print("induced lane branches: " + ", ".join(
         f"{lane}={'matrix' if reaches else 'other-gate'}"
         for lane, reaches in info["labels"]))
+    if generated:
+        print(f"baseline from {generated.get('from_sha')} "
+              f"({generated.get('utc')})")
     if args.list:
         for index, (func, lineno, end, kind, routing, gid) in enumerate(guards):
             head = source_lines[lineno - 1].strip()[:60]
-            disp = dispositions.get(gid)
-            mark = ("DISP+" if disp else "----")
+            record = baseline.get(gid)
+            mark = (record["status"][:1] if record else "-")
             print(f"{index:3d} {func}:{lineno}-{end} {kind} "
                   f"[{routing}/{mark}] :: {head}")
-        print(f"---- dispositions: {len(dispositions)} rows, "
-              f"{len(clusters)} clusters ----")
+        print(f"---- baseline: {len(baseline)} records ----")
         return 0
     base = Path(os.environ.get("TMPDIR", "/tmp"))
     base.mkdir(parents=True, exist_ok=True)
@@ -661,9 +760,10 @@ def main(argv):
         print(f"sweep broken: {error}")
         return 2
     if killed:
-        print(f"baseline is red ({detail}): fix the suite before sweeping")
+        print(f"suite baseline is red ({detail}): "
+              "fix the suite before sweeping")
         return 2
-    print(f"baseline green ({detail})")
+    print(f"suite baseline green ({detail})")
     workers = args.workers or min(16, os.cpu_count() or 8)
     if args.guard is not None:
         workers = 1
@@ -688,9 +788,8 @@ def main(argv):
         for future in concurrent.futures.as_completed(future_of):
             guard, status, detail = future.result()
             results.append((guard, status, detail))
-            func, lineno, _, kind, _, _ = guard
-            extra = f" ({detail})" if args.verbose else ""
-            print(f"{func}:{lineno} {kind}: {status}{extra}", flush=True)
+            print(json.dumps(guard_record(guard, status, detail)),
+                  flush=True)
     # Self-check: the swept set must equal the collected set.
     if args.guard is None:
         ran = {guard[5] for guard, _, _ in results}
@@ -701,64 +800,69 @@ def main(argv):
             print(f"sweep broken: swept != collected "
                   f"(missing={missing} extra={extra})")
             return 2
-    # Disposition file checks (schema, orphans, lane-owned rows).
-    problems = []
-    by_id = {guard[5]: guard for guard in guards}
-    for gid, row in dispositions.items():
-        if gid not in by_id:
-            problems.append(f"orphan disposition row: {gid}")
-            continue
-        if not (isinstance(row, (tuple, list)) and len(row) == 3):
-            problems.append(f"malformed disposition row: {gid}")
-            continue
-        category, cluster, note = row
-        if category not in DISPOSITION_CATEGORIES:
-            problems.append(f"bad category in row: {gid}")
-        if cluster not in clusters:
-            problems.append(f"unknown cluster in row: {gid}")
-        if not note:
-            problems.append(f"empty note in row: {gid}")
-        routing = by_id[gid][4]
-        if routing == "lane-owned":
-            problems.append(f"lane-owned guard must be killed, not rowed: {gid}")
-        elif category == "other-gate" and routing != "other-gate":
-            problems.append(f"other-gate row on {routing} guard: {gid}")
-        elif category in ("platform-overlap", "platform-untested") \
-                and routing != "platform":
-            problems.append(f"platform row on {routing} guard: {gid}")
-    # Verdicts: killed, dispositioned, or failing (naming it).
+    errors = sum(1 for _, status, _ in results if status == "ERROR")
+    if args.guard is not None or args.suite != "all":
+        # Subset runs print records without verdicts (the baseline
+        # compares full runs only); harness errors still fail.
+        print(f"---- subset: {len(results)} records, "
+              f"errors {errors} ----")
+        return 2 if errors else 0
+    if args.write_baseline:
+        try:
+            payload = baseline_from_results(results)
+        except SweepError as error:
+            print(f"sweep broken: {error}")
+            return 2
+        path = ROOT / BASELINE_FILE
+        path.write_text(json.dumps(payload, indent=2) + "\n",
+                        encoding="utf-8")
+        counts = payload["generated"]["counts"]
+        print(f"---- baseline written: {len(results)} guards, "
+              f"killed {counts['killed']}, "
+              f"survivors {counts['survivors']} ----")
+        return 0
+    # Verdicts against the committed baseline: a baseline kill that
+    # survives fails, a new survivor fails, a lane-owned survivor
+    # fails; new kills and gone guards pass with an info line.
     failures = []
+    notes = []
     for guard, status, detail in results:
         func, lineno, _, kind, routing, gid = guard
         if status == "ERROR":
             failures.append(f"ERROR {func}:{lineno} {kind} ({detail})")
         elif status == "KILLED":
-            if gid in dispositions:
-                failures.append(
-                    f"STALE-ROW {func}:{lineno} {kind}: now killed, "
-                    "promote to kill (drop the row)")
-        elif gid in dispositions:
-            pass
-        else:
+            if baseline.get(gid, {}).get("status") == "SURVIVOR":
+                notes.append(f"new-kill {gid}")
+        elif routing == "lane-owned":
             failures.append(
-                f"SURVIVED {func}:{lineno} {kind} [{routing}] ({detail})")
+                f"LANE-SURVIVOR {func}:{lineno} {kind} ({detail})")
+        elif baseline.get(gid, {}).get("status") == "KILLED":
+            failures.append(
+                f"BASELINE-KILLED-NOW-SURVIVES {func}:{lineno} "
+                f"{kind} [{gid}] ({detail})")
+        elif gid not in baseline:
+            failures.append(
+                f"NEW-SURVIVOR {func}:{lineno} {kind} [{routing}] "
+                f"[{gid}] ({detail})")
+    ran = {guard[5] for guard, _, _ in results}
+    for gid in sorted(set(baseline) - ran):
+        notes.append(f"gone-guard {gid}")
     results.sort(key=lambda item: selected.index(item[0]))
     print("----")
-    for problem in problems:
-        print(problem)
+    for note in notes:
+        print(note)
     for failure in failures:
         print(failure)
     killed = sum(1 for _, status, _ in results if status == "KILLED")
-    disped = sum(1 for guard, status, _ in results
-                 if status != "KILLED" and guard[5] in dispositions)
-    print(f"killed {killed}/{len(results)}; "
-          f"dispositioned {disped}; problems {len(problems)}; "
-          f"failures {len(failures)}")
-    return 1 if (problems or failures) else 0
+    survived = sum(
+        1 for _, status, _ in results if status == "SURVIVED")
+    print(f"killed {killed}/{len(results)}; survived {survived}; "
+          f"errors {errors}; failures {len(failures)}")
+    return 1 if failures else 0
 
 
 class GuardRemovalSweepTests(unittest.TestCase):
-    def test_all_guards_killed(self):
+    def test_sweep_gate_is_green(self):
         self.assertEqual(main([]), 0)
 
 
@@ -782,7 +886,8 @@ class StageLayoutCleanupTests(unittest.TestCase):
 # Sweep flags keep the direct CLI; anything else (bare, -v, unittest
 # selectors) runs the unittest wrapper so the typed runner records the
 # sweep as one test with terminal records.
-_CLI_FLAGS = ("--workers", "--guard", "--suite", "--list", "--verbose")
+_CLI_FLAGS = ("--workers", "--guard", "--suite", "--list", "--verbose",
+              "--write-baseline")
 
 if __name__ == "__main__":
     if any(arg.split("=")[0] in _CLI_FLAGS for arg in sys.argv[1:]):

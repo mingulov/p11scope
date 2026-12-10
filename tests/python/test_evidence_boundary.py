@@ -15,6 +15,11 @@ open. This suite proves, fast and without the sweep:
   hand-written table (bool is never int, float is never int);
 - every overlay field accepts its valid shapes and refuses its
   confusions (per-field killing negatives);
+- every schema-unbounded producer integer carries its u64 ceiling
+  (one path table, per-path killing negatives, inventory-pinned both
+  directions against the committed schema);
+- a committed refusal corpus (every pre-fix5 refusal stays refused,
+  through the entry and both real lanes);
 - the three forms (v3, retained-historical, terminal-trace) route and
   refuse correctly, and cross-form documents fail;
 - every committed real capture passes, and per-field mutations fail
@@ -24,7 +29,9 @@ open. This suite proves, fast and without the sweep:
   entry's call flips a refusal to an accept when removed, and
   neutering the boundary breaks the checker self-test (wiring);
 - a mutation sweep: neutering each overlay, form, allow-list and
-  dispatch arm flips its tests (each new check is load-bearing).
+  dispatch arm flips its tests (each new check is load-bearing),
+  and every mutant proof asserts through the real entry point (AST
+  pin: a no-op mutant test fails here).
 """
 
 import ast
@@ -118,13 +125,21 @@ class SchemaSourceTests(unittest.TestCase):
         validators = CHECKER._boundary_setup()
         loaded = validators["v3"].store.documents[
             validators["v3"].root_key][0]
-        # The v3 node is the committed schema plus the named additive
-        # allowance (untyped here; the overlay validator types it).
-        self.assertEqual(
-            loaded["properties"]["evidence"]["properties"]["slot_sizing"],
-            True)
+        # The v3 node is the committed schema plus the single-table
+        # additive allowance (untyped here; overlay validators type
+        # each key). Every additive key must be absent committed.
+        live = CHECKER._LIVE_EVIDENCE_ADDITIVE_KEYS
+        self.assertTrue(live)
+        for key in live:
+            self.assertEqual(
+                loaded["properties"]["evidence"]["properties"][key],
+                True)
+            self.assertNotIn(
+                key,
+                committed["properties"]["evidence"]["properties"])
         stripped = copy.deepcopy(loaded)
-        del stripped["properties"]["evidence"]["properties"]["slot_sizing"]
+        for key in live:
+            del stripped["properties"]["evidence"]["properties"][key]
         self.assertEqual(stripped, committed)
 
     def test_no_hand_written_parallel_schema(self):
@@ -336,6 +351,60 @@ def _discovery_row_with(**overrides):
     return document
 
 
+def _target_with(**overrides):
+    target = {"object": dict(IDENTITY), "file_offset": 4096}
+    target.update(overrides)
+    return _row_with(target=target)
+
+
+def _ordinals_with(*items):
+    return _row_with(ordinals=list(items))
+
+
+def _fallback_with(**overrides):
+    row = {"manifest": 0, "object": 0, "reason": "open_stale",
+           "replacement": dict(IDENTITY)}
+    row.update(overrides)
+    document = profile_doc()
+    document["evidence"]["manifest_object_fallbacks"] = [row]
+    return document
+
+
+def _layer_with(**overrides):
+    totals = {"logical": {"calls": 4, "errors": 0, "in_flight": 0},
+              "forwarding": {"calls": 0, "errors": 0, "in_flight": 0}}
+    totals.update(overrides)
+    document = profile_doc()
+    document["layer_totals"] = totals
+    return document
+
+
+def _object_with(**overrides):
+    row = dict(profile_doc()["evidence"]["discovery"][0]["objects"][0])
+    row.update(overrides)
+    return _discovery_row_with(objects=[row])
+
+
+def _table_with(**overrides):
+    row = dict(profile_doc()["evidence"]["discovery"][0]["tables"][0])
+    row.update(overrides)
+    return _discovery_row_with(tables=[row])
+
+
+def _object_missing(*keys):
+    row = dict(profile_doc()["evidence"]["discovery"][0]["objects"][0])
+    for key in keys:
+        del row[key]
+    return _discovery_row_with(objects=[row])
+
+
+def _table_missing(*keys):
+    row = dict(profile_doc()["evidence"]["discovery"][0]["tables"][0])
+    for key in keys:
+        del row[key]
+    return _discovery_row_with(tables=[row])
+
+
 def _discovery_row_missing(*keys):
     document = profile_doc()
     row = dict(document["evidence"]["discovery"][0])
@@ -434,6 +503,40 @@ OVERLAY_NEGATIVES = [
      lambda: _row_missing("rv_counts")),
     ("function_row", "rv-names-missing",
      lambda: _row_missing("rv_names")),
+    ("function_row", "names-missing",
+     lambda: _row_missing("names")),
+    ("function_row", "target-missing",
+     lambda: _row_missing("target")),
+    ("function_row", "ordinals-missing",
+     lambda: _row_missing("ordinals")),
+    ("function_row", "row-extra-key",
+     lambda: _row_with(zz_unknown=1)),
+    ("function_row", "target-extra-key",
+     lambda: _target_with(note="x")),
+    ("function_row", "target-dev-arity",
+     lambda: _target_with(
+         object={"dev": [8], "ino": 1, "sha256": None})),
+    ("function_row", "target-dev-over-u64",
+     lambda: _target_with(
+         object={"dev": [8, 1 << 64], "ino": 1,
+                 "sha256": None})),
+    ("function_row", "target-ino-over-u64",
+     lambda: _target_with(
+         object={"dev": [8, 1], "ino": 1 << 64,
+                 "sha256": None})),
+    ("function_row", "target-object-empty",
+     lambda: _target_with(object={})),
+    ("function_row", "target-object-extra-key",
+     lambda: _target_with(
+         object={**IDENTITY, "note": "x"})),
+    ("function_row", "target-file-offset-over-u64",
+     lambda: _target_with(file_offset=1 << 64)),
+    ("function_row", "ordinals-table-offset-over-u64",
+     lambda: _ordinals_with({"table_file_offset": 1 << 64,
+                             "ordinal": 1})),
+    ("function_row", "ordinals-item-extra-key",
+     lambda: _ordinals_with({"table_file_offset": 1, "ordinal": 1,
+                             "note": "x"})),
     ("capture_module", "path-int",
      lambda: _capture_module_with(path=123)),
     ("capture_module", "dev-bool",
@@ -470,6 +573,85 @@ OVERLAY_NEGATIVES = [
     ("discovery_row", "object-dev-bool",
      lambda: _discovery_row_with(
          objects=[{"dev": [0, True], "ino": 1, "sha256": None}])),
+    ("discovery_row", "missing-sources",
+     lambda: _discovery_row_missing("sources")),
+    ("discovery_row", "sources-str",
+     lambda: _discovery_row_with(sources="scan")),
+    ("discovery_row", "missing-tables",
+     lambda: _discovery_row_missing("tables")),
+    ("discovery_row", "tables-str",
+     lambda: _discovery_row_with(tables="scan")),
+    ("discovery_row", "missing-corroborated",
+     lambda: _discovery_row_missing("corroborated")),
+    ("discovery_row", "corroborated-str",
+     lambda: _discovery_row_with(corroborated="yes")),
+    ("discovery_row", "missing-corroboration",
+     lambda: _discovery_row_missing("corroboration")),
+    ("discovery_row", "corroboration-str",
+     lambda: _discovery_row_with(corroboration="scan")),
+    ("discovery_row", "missing-skipped",
+     lambda: _discovery_row_missing("skipped")),
+    ("discovery_row", "skipped-str",
+     lambda: _discovery_row_with(skipped="x")),
+    ("discovery_row", "skipped-item-missing-reason",
+     lambda: _discovery_row_with(skipped=[{"name": "x"}])),
+    ("discovery_row", "skipped-item-extra-key",
+     lambda: _discovery_row_with(
+         skipped=[{"name": "x", "reason": "y", "note": 1}])),
+    ("discovery_row", "interfaces-str",
+     lambda: _discovery_row_with(interfaces="x")),
+    ("discovery_row", "interfaces-over-u64",
+     lambda: _discovery_row_with(interfaces=1 << 64)),
+    ("discovery_row", "row-extra-key",
+     lambda: _discovery_row_with(zz_unknown=1)),
+    ("discovery_row", "object-missing-path",
+     lambda: _object_missing("path")),
+    ("discovery_row", "object-missing-sources",
+     lambda: _object_missing("sources")),
+    ("discovery_row", "object-missing-build-id",
+     lambda: _object_missing("build_id")),
+    ("discovery_row", "object-build-id-null",
+     lambda: _object_with(build_id=None)),
+    ("discovery_row", "object-note-int",
+     lambda: _object_with(note=1)),
+    ("discovery_row", "object-identity-source-missing",
+     lambda: _object_missing("identity_source")),
+    ("discovery_row", "object-extra-key",
+     lambda: _object_with(zz_unknown=1)),
+    ("discovery_row", "table-missing-version",
+     lambda: _table_missing("version")),
+    ("discovery_row", "table-version-arity",
+     lambda: _table_with(version=[2])),
+    ("discovery_row", "table-version-bool",
+     lambda: _table_with(version=[2, True])),
+    ("discovery_row", "table-entries-over-u64",
+     lambda: _table_with(entries=1 << 64)),
+    ("discovery_row", "table-file-offset-over-u64",
+     lambda: _table_with(file_offset=1 << 64)),
+    ("discovery_row", "table-exports-over-u64",
+     lambda: _table_with(exports_agreeing=1 << 64)),
+    ("discovery_row", "table-extra-key",
+     lambda: _table_with(zz_unknown=1)),
+    ("discovery_row", "watch-state-missing",
+     lambda: _discovery_row_with(
+         watch={"since_ns": None})),
+    ("discovery_row", "attached-at-str",
+     lambda: _discovery_row_with(attached_at_ns="x")),
+    ("discovery_row", "first-attached-str",
+     lambda: _discovery_row_with(first_attached_at_ns="x")),
+    ("discovery_row", "first-attach-point-missing-began",
+     lambda: _discovery_row_with(
+         first_attach_points=[{"file_offset": 1,
+                               "attached_ns": 2}])),
+    ("discovery_row", "unobserved-window-missing-reason",
+     lambda: _discovery_row_with(
+         unobserved_windows=[{"start_ns": 1, "end_ns": 2}])),
+    ("discovery_row", "coverage-retired-str",
+     lambda: _discovery_row_with(coverage_retired_folded="x")),
+    ("discovery_row", "first-loaded-by-missing-loads",
+     lambda: _discovery_row_with(
+         first_loaded_by={"exe": None,
+                          "exe_unknown_reason": None})),
     ("slot_sizing", "stats-str",
      lambda: _sized_live(stats_bytes="x")),
     ("slot_sizing", "missing-requested",
@@ -508,13 +690,41 @@ OVERLAY_NEGATIVES = [
     ("trace", "truncated-int",
      lambda: (lambda e: (e.update(trace_truncated=1), e)[1])(
          terminal_evidence())),
+    ("manifest_replacement", "replacement-empty",
+     lambda: _fallback_with(replacement={})),
+    ("manifest_replacement", "replacement-dev-arity",
+     lambda: _fallback_with(
+         replacement={"dev": [8], "ino": 1, "sha256": None})),
+    ("manifest_replacement", "replacement-ino-over-u64",
+     lambda: _fallback_with(
+         replacement={"dev": [8, 1], "ino": 1 << 64,
+                      "sha256": None})),
+    ("manifest_replacement", "replacement-extra-key",
+     lambda: _fallback_with(
+         replacement={**IDENTITY, "note": "x"})),
+    ("manifest_replacement", "replacement-missing",
+     lambda: (lambda d: (d["evidence"][
+         "manifest_object_fallbacks"][0].pop(
+             "replacement"), d)[1])(_fallback_with())),
+    ("layer_totals", "calls-over-u64",
+     lambda: _layer_with(
+         logical={"calls": 1 << 64, "errors": 0,
+                  "in_flight": 0})),
+    ("layer_totals", "missing-logical",
+     lambda: (lambda d: (d["layer_totals"].pop(
+         "logical"), d)[1])(_layer_with())),
+    ("layer_totals", "forwarding-str",
+     lambda: _layer_with(forwarding="x")),
+    ("layer_totals", "extra-key",
+     lambda: _layer_with(note="x")),
 ]
 
 # Overlay mutants: neutering an overlay validator (allow-lists
 # intact) must flip its negatives to accept — each negative is the
-# killing test for its overlay. The five schema-twinned missings are
-# the exception: the product schema requires those row keys too, so
-# they hold under the mutant (belt-and-braces twin, asserted below).
+# killing test for its overlay. The schema-twinned missings and
+# closings are the exception: the product schema requires or closes
+# those nodes too, so they hold under the mutant (belt-and-braces
+# twin, asserted below).
 OVERLAY_MUTANTS = (
     "function_row",
     "capture_module",
@@ -522,13 +732,25 @@ OVERLAY_MUTANTS = (
     "slot_sizing",
     "caller_reasons_overflow",
     "trace",
+    "manifest_replacement",
+    "layer_totals",
 )
 
 NON_FLIP_NEGATIVES = {
     "function_row": {"aliased-missing", "module-missing",
                      "ambiguous-missing", "unresolved-missing",
-                     "calls-missing"},
+                     "calls-missing", "names-missing",
+                     "target-missing", "ordinals-missing",
+                     "target-extra-key", "target-object-empty",
+                     "target-object-extra-key",
+                     "ordinals-item-extra-key"},
+    "manifest_replacement": {"replacement-missing"},
 }
+
+# Test classes whose every test must assert at least once through
+# require_typed_entry (pinned by
+# test_mutation_tests_assert_through_the_entry_point).
+MUTATION_PROOF_CLASSES = ("MutationTests", "CeilingTests")
 
 
 @contextlib.contextmanager
@@ -554,6 +776,15 @@ class OverlayTests(unittest.TestCase):
         nulled = profile_with_row(module=None, module_ambiguous=False,
                                   module_unresolved=True)
         CHECKER.require_typed_entry(nulled)
+        CHECKER.require_typed_entry(_fallback_with())
+        CHECKER.require_typed_entry(_layer_with())
+        annotated = profile_with_row(
+            unnamed_reasons=["heuristic_table"],
+            initialization={"outcome": "ok"})
+        CHECKER.require_typed_entry(annotated)
+        ordinal = _ordinals_with({"table_file_offset": None,
+                                  "ordinal": 3})
+        CHECKER.require_typed_entry(ordinal)
 
     def test_overlay_negatives_refuse(self):
         for overlay, label, build in OVERLAY_NEGATIVES:
@@ -572,14 +803,24 @@ class OverlayTests(unittest.TestCase):
             "function_row": {"aliased", "module", "ambiguous",
                              "unresolved", "forwarding", "calls", "errors",
                              "pending", "in-flight", "latency", "rv-counts",
-                             "rv-names"},
+                             "rv-names", "names", "target", "ordinals",
+                             "row-extra-key"},
             "capture_module": {"path", "dev", "ino", "sha256", "build"},
             "discovery_row": {"dev", "ino", "sha256", "path", "build",
-                              "objects", "object"},
+                              "objects", "object", "sources", "tables",
+                              "table", "corroborated", "corroboration",
+                              "skipped", "interfaces", "watch",
+                              "attached", "first-attached",
+                              "first-attach-point",
+                              "unobserved-window", "coverage-retired",
+                              "first-loaded-by", "row-extra-key"},
             "slot_sizing": {"stats", "requested", "cpus"},
             "caller_reasons_overflow": {"folded", "rows"},
             "trace": {"final-drain", "privacy-mode", "capture-aborted",
                       "counters", "truncated"},
+            "manifest_replacement": {"replacement"},
+            "layer_totals": {"calls", "logical", "forwarding",
+                             "extra-key"},
         }
         for overlay, wanted in stems.items():
             labels = " ".join(by_overlay[overlay])
@@ -587,6 +828,65 @@ class OverlayTests(unittest.TestCase):
                 self.assertIn(
                     stem, labels,
                     f"{overlay} stem without a negative: {stem}")
+
+    def test_overlay_validators_derive_from_their_tables(self):
+        validators = CHECKER._boundary_setup()
+
+        def root(key):
+            validator = validators[key]
+            return validator.store.documents[validator.root_key][0]
+
+        def check_row_table(key, table):
+            node = root(key)
+            self.assertEqual(
+                node["required"],
+                [field for field, _, wanted, _ in table
+                 if wanted])
+            self.assertEqual(
+                set(node["properties"]),
+                {field for field, _, _, _ in table})
+            for field, fragment, _, _ in table:
+                self.assertEqual(
+                    node["properties"][field], fragment,
+                    f"{key}.{field}")
+            self.assertFalse(node["additionalProperties"])
+
+        check_row_table(
+            "function_row", CHECKER._FUNCTION_ROW_OVERLAY_FIELDS)
+        check_row_table(
+            "capture_module", CHECKER._CAPTURE_MODULE_OVERLAY_FIELDS)
+        check_row_table(
+            "discovery_row", CHECKER._DISCOVERY_ROW_OVERLAY_FIELDS)
+        additive = {
+            key: fragment
+            for key, _, fragment, _, _ in CHECKER._BOUNDARY_ADDITIVE
+        }
+        self.assertEqual(root("slot_sizing"),
+                         additive["slot_sizing"])
+        self.assertEqual(root("caller_reasons_overflow"),
+                         additive["caller_reasons_overflow"])
+        trace = root("trace")
+        self.assertEqual(
+            trace["required"],
+            [key for key, _, _, terminal_required, _
+             in CHECKER._BOUNDARY_ADDITIVE
+             if terminal_required])
+        self.assertEqual(
+            set(trace["properties"]), CHECKER._TRACE_KEY_NAMES)
+        self.assertEqual(root("manifest_replacement"),
+                         CHECKER._MANIFEST_REPLACEMENT_FRAGMENT)
+        self.assertEqual(root("layer_totals"),
+                         CHECKER._LAYER_TOTALS_FRAGMENT)
+        self.assertEqual(
+            CHECKER._LIVE_EVIDENCE_ADDITIVE_KEYS,
+            frozenset(key for key, forms, _, _, _
+                      in CHECKER._BOUNDARY_ADDITIVE
+                      if "live" in forms))
+        self.assertEqual(
+            CHECKER._TERMINAL_EVIDENCE_ADDITIVE_KEYS,
+            frozenset(key for key, forms, _, _, _
+                      in CHECKER._BOUNDARY_ADDITIVE
+                      if "terminal" in forms))
 
 
 class FormTests(unittest.TestCase):
@@ -721,6 +1021,17 @@ def mutate_capture(document):
     unlaned = copy.deepcopy(base)
     del unlaned["lane"]
     mutations.append(("drop-lane", unlaned))
+    over = copy.deepcopy(base)
+    over["evidence"]["slots"] = 1 << 64
+    mutations.append(("over-u64-counter", over))
+    if base["evidence"].get("discovery"):
+        arity = copy.deepcopy(base)
+        arity["evidence"]["discovery"][0]["dev"] = [8]
+        mutations.append(("dev-arity", arity))
+    if base.get("functions"):
+        offset = copy.deepcopy(base)
+        offset["functions"][0]["target"]["file_offset"] = 1 << 64
+        mutations.append(("target-offset-over-u64", offset))
     return mutations
 
 
@@ -737,6 +1048,334 @@ class ProducerCompatTests(unittest.TestCase):
                     with self.assertRaisesRegex(
                             AssertionError, "evidence-boundary: "):
                         CHECKER.require_typed_entry(bad)
+
+
+def _ceiling_base_document():
+    """The widest real capture (v072 profile) grafted with real
+    tuples plus valid carriers for ceiling paths no capture
+    reaches; every per-path negative mutates one leaf of this doc."""
+    by_name = dict(real_capture_documents())
+    base = copy.deepcopy(by_name["v072-observed-profile"])
+    donor = by_name["profile-some"]
+    evidence = base["evidence"]
+    evidence["interface_selection"]["tuples"] = copy.deepcopy(
+        donor["evidence"]["interface_selection"]["tuples"])
+    evidence["run_tree_handed_back"] = 0
+    evidence["deep_scan_selection"] = {
+        "processes": 0, "deep_scanned": 0, "shape_covered": 0,
+        "scan_cap": 0}
+    hints = {"label": "STATIC HINT",
+             "scope": "D-transitive depth=2 objects<=32 edges<=128 "
+                      "exe-bytes<=1MiB capture-bytes<=64MiB "
+                      "names<=255B verdicts<=1024",
+             "links_provider": 0, "links_pkcs11_loader": 0,
+             "no_static_link_within_scope": 0, "unknown": 0}
+    evidence["gap_exe_hints"] = dict(hints)
+    evidence["target_exec_hints"] = dict(hints)
+    evidence["gap_exit_mappings"] = {"mapped": 0, "unknown": 0}
+    evidence["excluded_modules"] = [
+        {"path": "/x", "dev": 8, "ino": 1, "processes": 1}]
+    evidence["pin_omission_notes"] = [{
+        "kind": "transient_pin_omission", "path": "/x", "dev": [8, 1],
+        "ino": 1, "sha256": "b" * 64, "omitted_ns": 1,
+        "rejoined_ns": 2, "settled_ns": 3, "duration_ns": 4,
+        "module_entries_skipped_at_omission": 0,
+        "module_entries_skipped_at_settle": 0,
+        "module_history_skips_at_omission": 0,
+        "module_history_skips_at_settle": 0,
+        "module_refused_at_omission": False,
+        "module_refused_at_settle": False,
+        "module_lowered_at_omission": False,
+        "module_lowered_at_settle": False}]
+    evidence["manifest_object_fallbacks"] = [{
+        "manifest": 0, "object": 0, "reason": "open_stale",
+        "replacement": dict(IDENTITY)}]
+    evidence["interface_selection"]["providers"] = [
+        {"module": 0, "coverage": "observed"}]
+    return base
+
+
+def _set_ceiling_leaf(document, path, value):
+    """Set the first value at a ceiling path (carriers present)."""
+    node = document
+    rendered = "$"
+    steps = list(path)
+    while len(steps) > 1:
+        step = steps.pop(0)
+        if step == "[]":
+            node = node[0]
+            rendered += "[0]"
+        elif step == "{}":
+            key = sorted(node)[0]
+            node = node[key]
+            rendered += f".{key}"
+        else:
+            node = node[step]
+            rendered += f".{step}"
+    leaf = steps[0]
+    if leaf == "[]":
+        node[0] = value
+        rendered += "[0]"
+    elif leaf == "{}":
+        key = sorted(node)[0]
+        node[key] = value
+        rendered += f".{key}"
+    else:
+        node[leaf] = value
+        rendered += f".{leaf}"
+    return rendered
+
+
+class CeilingTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.base = _ceiling_base_document()
+
+    def test_ceiling_base_document_passes(self):
+        self.assertIsNone(
+            CHECKER.require_typed_entry(copy.deepcopy(self.base)))
+
+    def test_every_ceiling_path_refuses_overflow(self):
+        self.assertEqual(len(CHECKER._U64_CEILING_PATHS), 215)
+        for path in CHECKER._U64_CEILING_PATHS:
+            bad = copy.deepcopy(self.base)
+            rendered = _set_ceiling_leaf(bad, path, 1 << 64)
+            with self.subTest(path=rendered):
+                with self.assertRaisesRegex(
+                        AssertionError, "evidence-boundary: "):
+                    CHECKER.require_typed_entry(bad)
+
+    def test_ceiling_mutant_flips_every_overflow(self):
+        module = load_checker("check_capture_evidence_ceilings")
+        with mutant_tables(module, _U64_CEILING_PATHS=()):
+            for path in CHECKER._U64_CEILING_PATHS:
+                bad = copy.deepcopy(self.base)
+                rendered = _set_ceiling_leaf(bad, path, 1 << 64)
+                with self.subTest(path=rendered):
+                    self.assertIsNone(
+                        module.require_typed_entry(bad))
+
+    def test_ceiling_nullable_paths_keep_nulls(self):
+        paths = (
+            ("evidence", "attach_gap_ms"),
+            ("evidence", "handoff_child_pid"),
+            ("evidence", "scheduling", "phase_mono_ns",
+             "attach_mono_ns"),
+            ("evidence", "scheduling", "longest_op",
+             "duration_ms"),
+            ("evidence", "scheduling", "resource", "start",
+             "rss_kb"),
+            ("evidence", "scheduling", "newcomer_queue",
+             "max_admitted_age_ms"),
+            ("evidence", "scheduling", "inter_drain_gap",
+             "max_ms"),
+        )
+        for path in paths:
+            self.assertIn(path, CHECKER._U64_CEILING_PATHS)
+            nulled = copy.deepcopy(self.base)
+            rendered = _set_ceiling_leaf(nulled, path, None)
+            with self.subTest(path=rendered):
+                self.assertIsNone(
+                    CHECKER.require_typed_entry(nulled))
+
+
+# Unbounded product integers enforced by structural overlays rather
+# than the ceiling table (function target/ordinal identities).
+STRUCTURALLY_COVERED = (
+    ("functions", "[]", "target", "object", "dev", "[]"),
+    ("functions", "[]", "target", "object", "ino"),
+    ("functions", "[]", "target", "file_offset"),
+    ("functions", "[]", "ordinals", "[]", "table_file_offset"),
+)
+
+# Unbounded product integers enforced nowhere: must stay empty. A new
+# row here needs an owner-approved reason, not a silent pass.
+EXCUSED_UNBOUNDED = ()
+
+
+def _product_unbounded_integers(schema):
+    """Every instance-integer node without a maximum, as path tuples."""
+    found = []
+
+    def resolve(reference):
+        node = schema
+        for part in reference[2:].split("/"):
+            node = node[int(part) if isinstance(node, list) else part]
+        return node
+
+    def walk(node, path, depth):
+        assert depth < 20, path
+        if (isinstance(node, dict) and "$ref" in node
+                and len(node) == 1):
+            walk(resolve(node["$ref"]), path, depth + 1)
+            return
+        if not isinstance(node, dict):
+            return
+        kind = node.get("type")
+        if kind == "integer" or (
+                isinstance(kind, list) and "integer" in kind):
+            if "maximum" not in node:
+                found.append(tuple(path))
+            return
+        for key, sub in node.get("properties", {}).items():
+            walk(sub, path + [key], depth + 1)
+        if isinstance(node.get("items"), dict):
+            walk(node["items"], path + ["[]"], depth + 1)
+        if isinstance(node.get("additionalProperties"), dict):
+            walk(node["additionalProperties"], path + ["{}"],
+                 depth + 1)
+        for branch in (list(node.get("oneOf", []))
+                       + list(node.get("anyOf", []))
+                       + list(node.get("allOf", []))):
+            walk(branch, path, depth + 1)
+        for key in ("if", "then", "else", "not", "contains"):
+            if isinstance(node.get(key), dict):
+                walk(node[key], path, depth + 1)
+
+    walk(schema, [], 0)
+    return found
+
+
+def _expand_table_path(schema, path):
+    """Table paths with {} expanded to the node's property names."""
+    expanded = [()]
+
+    def resolve(reference):
+        node = schema
+        for part in reference[2:].split("/"):
+            node = node[int(part) if isinstance(node, list) else part]
+        return node
+
+    def descend(node, steps):
+        if isinstance(node, dict) and "$ref" in node \
+                and len(node) == 1:
+            node = resolve(node["$ref"])
+        if not steps:
+            yield ()
+            return
+        step, rest = steps[0], steps[1:]
+        if step == "[]":
+            items = node.get("items") if isinstance(node, dict) \
+                else None
+            if isinstance(items, dict):
+                for tail in descend(items, rest):
+                    yield ("[]",) + tail
+        elif step == "{}":
+            props = node.get("properties") if isinstance(node, dict) \
+                else None
+            if isinstance(props, dict):
+                for name, sub in props.items():
+                    for tail in descend(sub, rest):
+                        yield (name,) + tail
+        elif isinstance(node, dict):
+            props = node.get("properties", {})
+            if step in props:
+                for tail in descend(props[step], rest):
+                    yield (step,) + tail
+
+    return [prefix + tail for prefix in expanded
+            for tail in descend(schema, list(path))]
+
+
+class CeilingInventoryTests(unittest.TestCase):
+    def test_ceiling_table_is_shaped(self):
+        paths = CHECKER._U64_CEILING_PATHS
+        self.assertEqual(len(paths), 215)
+        self.assertEqual(len(set(paths)), 215)
+        for path in paths:
+            self.assertIsInstance(path, tuple)
+            self.assertTrue(path)
+            for step in path:
+                self.assertIsInstance(step, str)
+                self.assertTrue(step)
+
+    def test_table_covers_every_unbounded_product_integer(self):
+        schema = json.loads(SCHEMA_PATH.read_text(encoding="utf-8"))
+        uncovered = set(_product_unbounded_integers(schema))
+        for path in CHECKER._U64_CEILING_PATHS:
+            for concrete in _expand_table_path(schema, path):
+                uncovered.discard(concrete)
+        for path in STRUCTURALLY_COVERED:
+            uncovered.discard(path)
+        for path in EXCUSED_UNBOUNDED:
+            uncovered.discard(path)
+        self.assertEqual(uncovered, set())
+        self.assertEqual(EXCUSED_UNBOUNDED, ())
+
+    def test_every_table_path_hits_an_unbounded_product_integer(self):
+        schema = json.loads(SCHEMA_PATH.read_text(encoding="utf-8"))
+        unbounded = set(_product_unbounded_integers(schema))
+        for path in CHECKER._U64_CEILING_PATHS:
+            with self.subTest(path=path):
+                concrete = _expand_table_path(schema, path)
+                self.assertTrue(
+                    concrete, f"{path} resolves nowhere")
+                for resolved in concrete:
+                    self.assertIn(
+                        resolved, unbounded,
+                        f"{path} is not an unbounded product integer")
+
+
+def _corpus_scan_ms_over():
+    document = profile_doc()
+    document["evidence"]["scan_ms"] = 1 << 64
+    return document
+
+
+def _corpus_table_entries_over():
+    document = profile_doc()
+    document["evidence"]["table_entries"] = 1 << 64
+    return document
+
+
+# Committed refusal corpus: every case was refused by the pre-fix5
+# typed boundary (verified against 298d0c500 during development) and
+# must stay refused — through the entry and through both real lanes.
+REFUSAL_CORPUS = (
+    ("target-dev-one-item",
+     lambda: _target_with(
+         object={"dev": [8], "ino": 1, "sha256": None})),
+    ("target-ino-over-u64",
+     lambda: _target_with(
+         object={"dev": [8, 1], "ino": 1 << 64, "sha256": None})),
+    ("target-file-offset-over-u64",
+     lambda: _target_with(file_offset=1 << 64)),
+    ("ordinal-table-offset-over-u64",
+     lambda: _ordinals_with({"table_file_offset": 1 << 64,
+                             "ordinal": 1})),
+    ("function-row-extra-key",
+     lambda: _row_with(zz_unknown=1)),
+    ("scan-ms-over-u64", _corpus_scan_ms_over),
+    ("table-entries-over-u64", _corpus_table_entries_over),
+    ("discovery-interfaces-string",
+     lambda: _discovery_row_with(interfaces="x")),
+    ("discovery-missing-tables",
+     lambda: _discovery_row_missing("tables")),
+    ("discovery-tables-string",
+     lambda: _discovery_row_with(tables="x")),
+    ("object-missing-path",
+     lambda: _object_missing("path")),
+    ("object-missing-sources",
+     lambda: _object_missing("sources")),
+)
+
+
+class RefusalCorpusTests(unittest.TestCase):
+    def test_corpus_refuses_through_the_entry(self):
+        self.assertEqual(len(REFUSAL_CORPUS), 12)
+        for label, build in REFUSAL_CORPUS:
+            with self.subTest(case=label):
+                with self.assertRaisesRegex(
+                        AssertionError, "evidence-boundary: "):
+                    CHECKER.require_typed_entry(build())
+
+    def test_corpus_refuses_through_canary_and_induced(self):
+        for label, build in REFUSAL_CORPUS:
+            for entry in ("validate_canary", "validate_induced"):
+                with self.subTest(case=label, entry=entry):
+                    with self.assertRaisesRegex(
+                            AssertionError, "evidence-boundary: "):
+                        call_entry(CHECKER, entry, build())
 
 
 # Lane entries and the boundary-valid base document each takes: every
@@ -984,7 +1623,8 @@ class MutationTests(unittest.TestCase):
                     if label in hold:
                         continue
                     with self.subTest(overlay=overlay, label=label):
-                        self.module.require_typed_entry(build())
+                        self.assertIsNone(
+                            self.module.require_typed_entry(build()))
 
     def test_schema_twinned_negatives_hold_under_overlay_mutants(self):
         by_overlay = {}
@@ -1000,55 +1640,30 @@ class MutationTests(unittest.TestCase):
                                 AssertionError, "evidence-boundary: "):
                             self.module.require_typed_entry(build())
 
-    def test_overlay_validators_derive_from_their_tables(self):
-        validators = CHECKER._boundary_setup()
-
-        def root(key):
-            validator = validators[key]
-            return validator.store.documents[validator.root_key][0]
-
-        row = root("function_row")
-        self.assertEqual(
-            row["required"],
-            [field for field, _, _ in
-             CHECKER._FUNCTION_ROW_OVERLAY_FIELDS])
-        self.assertEqual(
-            set(row["properties"]),
-            {field for field, _, _ in
-             CHECKER._FUNCTION_ROW_OVERLAY_FIELDS})
-        module = root("capture_module")
-        self.assertEqual(
-            module["required"],
-            [field for field, _, _ in
-             CHECKER._CAPTURE_MODULE_OVERLAY_FIELDS])
-        self.assertFalse(module["additionalProperties"])
-        discovery = root("discovery_row")
-        self.assertEqual(
-            discovery["required"],
-            [field for field, _, _ in
-             CHECKER._DISCOVERY_ROW_OVERLAY_FIELDS] + ["objects"])
-        self.assertEqual(
-            root("slot_sizing"), CHECKER._SLOT_SIZING_FRAGMENT)
-        self.assertEqual(
-            root("caller_reasons_overflow"),
-            CHECKER._CALLER_REASONS_OVERFLOW_FRAGMENT)
-        trace = root("trace")
-        self.assertEqual(
-            trace["required"],
-            [field for field, _, _ in CHECKER._TRACE_KEY_OVERLAY_FIELDS])
-
     def test_allow_list_mutants_flip_their_positives(self):
-        with mutant_tables(
-                self.module, _LIVE_EVIDENCE_ADDITIVE_KEYS=frozenset()):
+        table = self.module._BOUNDARY_ADDITIVE
+
+        def drop(row, *forms):
+            key, allowed, fragment, required, reason = row
+            return (key, tuple(f for f in allowed if f not in forms),
+                    fragment, required, reason)
+
+        without_sizing = tuple(
+            drop(row, "live", "terminal") if row[0] == "slot_sizing"
+            else row for row in table)
+        with mutant_tables(self.module,
+                            _BOUNDARY_ADDITIVE=without_sizing):
             with self.assertRaisesRegex(AssertionError,
                                         "evidence-boundary: "):
                 self.module.require_typed_entry(_sized_live())
-        with mutant_tables(
-                self.module,
-                _TERMINAL_EVIDENCE_ADDITIVE_KEYS=frozenset()):
+        without_terminal = tuple(
+            drop(row, "terminal") for row in table)
+        with mutant_tables(self.module,
+                            _BOUNDARY_ADDITIVE=without_terminal):
             with self.assertRaisesRegex(AssertionError,
                                         "evidence-boundary: "):
-                self.module.require_typed_entry(terminal_evidence())
+                self.module.require_typed_entry(
+                    terminal_evidence())
 
     def test_form_mutants_flip_their_negatives(self):
         forms = {
@@ -1071,16 +1686,18 @@ class MutationTests(unittest.TestCase):
         }
         for form, builds in forms.items():
             real = getattr(self.module, form)
-            setattr(self.module, form, lambda document: None)
-            try:
-                for build in builds:
-                    (self.module.require_v3_document
-                     if form == "require_v3_document"
-                     else self.module.require_historical_document
-                     if form == "require_historical_document"
-                     else self.module.require_terminal_evidence)(build())
-            finally:
-                setattr(self.module, form, real)
+            for index, build in enumerate(builds):
+                with self.subTest(form=form, negative=index):
+                    with self.assertRaisesRegex(
+                            AssertionError, "evidence-boundary: "):
+                        self.module.require_typed_entry(build())
+                    setattr(self.module, form,
+                            lambda document: None)
+                    try:
+                        self.assertIsNone(
+                            self.module.require_typed_entry(build()))
+                    finally:
+                        setattr(self.module, form, real)
 
     def test_dispatch_mutants_flip_their_positives(self):
         # Each dispatch arm routes a form nothing else accepts: forcing
@@ -1102,6 +1719,40 @@ class MutationTests(unittest.TestCase):
                 module.require_typed_entry(historical_doc())
         finally:
             module.require_historical_document = real_historical
+
+    def test_mutation_tests_assert_through_the_entry_point(self):
+        # Every mutant proof in the proof classes asserts at least
+        # once and calls require_typed_entry at least once: a
+        # no-op mutant test (the vacuous form-mutant class) fails
+        # here instead of passing silently.
+        self.assertTrue(callable(CHECKER.require_typed_entry))
+        tree = ast.parse(
+            Path(__file__).read_text(encoding="utf-8"))
+        methods = {}
+        for node in tree.body:
+            if (isinstance(node, ast.ClassDef)
+                    and node.name in MUTATION_PROOF_CLASSES):
+                for item in node.body:
+                    if (isinstance(item, ast.FunctionDef)
+                            and item.name.startswith("test_")):
+                        methods[item.name] = item
+        self.assertTrue(methods)
+        for name, method in sorted(methods.items()):
+            with self.subTest(test=name):
+                asserts = sum(
+                    1 for node in ast.walk(method)
+                    if isinstance(node, ast.Call)
+                    and isinstance(node.func, ast.Attribute)
+                    and node.func.attr.startswith("assert"))
+                entries = sum(
+                    1 for node in ast.walk(method)
+                    if isinstance(node, ast.Attribute)
+                    and node.attr == "require_typed_entry")
+                self.assertGreaterEqual(
+                    asserts, 1, f"{name} asserts nothing")
+                self.assertGreaterEqual(
+                    entries, 1,
+                    f"{name} never calls require_typed_entry")
 
 
 if __name__ == "__main__":

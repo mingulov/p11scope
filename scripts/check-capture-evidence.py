@@ -2226,84 +2226,278 @@ _MODULE_REF_FRAGMENT = {
         "sha256": {"type": ["string", "null"]},
     },
 }
+# Plain JSON integer (bool-excluded by the engine): the pre-fix5 "int"
+# leaves (table versions), which carry no u64 ceiling.
+_INT_FRAGMENT = {"type": "integer"}
+_STR_LIST_FRAGMENT = {"type": "array", "items": {"type": "string"}}
+# Function target/ordinal identities (pre-fix5 function_target /
+# function_ordinal): the product schema closes these nodes but leaves
+# the device pair unbounded-arity and the offsets ceiling-free.
+_TARGET_FRAGMENT = {
+    "type": "object",
+    "additionalProperties": False,
+    "required": ["object", "file_offset"],
+    "properties": {
+        "object": {"anyOf": [{"type": "null"}, _MODULE_REF_FRAGMENT]},
+        "file_offset": _U64_FRAGMENT,
+    },
+}
+_ORDINAL_FRAGMENT = {
+    "type": "object",
+    "additionalProperties": False,
+    "required": ["table_file_offset", "ordinal"],
+    "properties": {
+        "table_file_offset": {
+            "anyOf": [_U64_FRAGMENT, {"type": "null"}]},
+        "ordinal": _U64_FRAGMENT,
+    },
+}
+# Discovery nested rows (pre-fix5 object_row / table_row / skip_row):
+# the product schema leaves evidence.discovery a bare array, so the
+# overlay carries the full row shapes the entries index.
+_DISCOVERY_OBJECT_FRAGMENT = {
+    "type": "object",
+    "additionalProperties": False,
+    "required": ["path", "dev", "ino", "sha256", "build_id", "sources",
+                 "identity_source", "note"],
+    "properties": {
+        "path": {"type": "string"},
+        "dev": _DEV_PAIR_FRAGMENT,
+        "ino": _U64_FRAGMENT,
+        "sha256": {"type": ["string", "null"]},
+        "build_id": {"type": "string"},
+        "sources": _STR_LIST_FRAGMENT,
+        "identity_source": {"type": "string"},
+        "note": {"type": ["string", "null"]},
+    },
+}
+_DISCOVERY_TABLE_FRAGMENT = {
+    "type": "object",
+    "additionalProperties": False,
+    "required": ["source", "version", "entries", "file_offset",
+                 "linkage", "exports_agreeing"],
+    "properties": {
+        "source": {"type": "string"},
+        "version": {
+            "type": "array",
+            "minItems": 2,
+            "maxItems": 2,
+            "items": _INT_FRAGMENT,
+        },
+        "entries": _U64_FRAGMENT,
+        "file_offset": {"anyOf": [_U64_FRAGMENT, {"type": "null"}]},
+        "linkage": {"type": "string"},
+        "exports_agreeing": {
+            "anyOf": [_U64_FRAGMENT, {"type": "null"}]},
+    },
+}
+_DISCOVERY_SKIP_FRAGMENT = {
+    "type": "object",
+    "additionalProperties": False,
+    "required": ["name", "reason"],
+    "properties": {
+        "name": {"type": "string"},
+        "reason": {"type": "string"},
+    },
+}
+# Prearm attachments (pre-fix5 prearm_watch / prearm_attach_point /
+# prearm_window / prearm_loaded_by): optional discovery-row keys.
+_PREARM_CHANGED_FRAGMENT = {
+    "type": "object",
+    "additionalProperties": False,
+    "required": ["last_ok_ns", "detected_ns", "previous_ino"],
+    "properties": {
+        "last_ok_ns": _U64_FRAGMENT,
+        "detected_ns": _U64_FRAGMENT,
+        "previous_ino": _U64_FRAGMENT,
+    },
+}
+_PREARM_WATCH_FRAGMENT = {
+    "type": "object",
+    "additionalProperties": False,
+    "required": ["since_ns", "state"],
+    "properties": {
+        "since_ns": {"anyOf": [_U64_FRAGMENT, {"type": "null"}]},
+        "state": {"type": "string"},
+        "until_ns": _U64_FRAGMENT,
+        "ended_by": {"type": "string"},
+        "changed": _PREARM_CHANGED_FRAGMENT,
+    },
+}
+_PREARM_ATTACH_POINT_FRAGMENT = {
+    "type": "object",
+    "additionalProperties": False,
+    "required": ["file_offset", "attached_ns", "began_ns"],
+    "properties": {
+        "file_offset": _U64_FRAGMENT,
+        "attached_ns": _U64_FRAGMENT,
+        "began_ns": {"anyOf": [_U64_FRAGMENT, {"type": "null"}]},
+    },
+}
+_PREARM_WINDOW_FRAGMENT = {
+    "type": "object",
+    "additionalProperties": False,
+    "required": ["start_ns", "end_ns", "reason"],
+    "properties": {
+        "start_ns": _U64_FRAGMENT,
+        "end_ns": _U64_FRAGMENT,
+        "reason": {"type": "string"},
+    },
+}
+_PREARM_LOADED_BY_FRAGMENT = {
+    "type": "object",
+    "additionalProperties": False,
+    "required": ["exe", "exe_unknown_reason", "pre_attach_loads"],
+    "properties": {
+        "exe": {"type": ["string", "null"]},
+        "exe_unknown_reason": {"type": ["string", "null"]},
+        "pre_attach_loads": _U64_FRAGMENT,
+    },
+}
+# Manifest fallback replacements (pre-fix5 module_ref): the product
+# schema leaves replacement an open object; the entries match its
+# identity triple against discovery rows.
+_MANIFEST_REPLACEMENT_FRAGMENT = _MODULE_REF_FRAGMENT
+# Lane rollup totals (pre-fix5 layer_totals): unmodeled by the
+# product schema (open top level); presence-conditional below.
+_LAYER_TOTAL_FRAGMENT = {
+    "type": "object",
+    "additionalProperties": False,
+    "required": ["calls", "errors", "in_flight"],
+    "properties": {
+        "calls": _U64_FRAGMENT,
+        "errors": _U64_FRAGMENT,
+        "in_flight": _U64_FRAGMENT,
+    },
+}
+_LAYER_TOTALS_FRAGMENT = {
+    "type": "object",
+    "additionalProperties": False,
+    "required": ["logical", "forwarding"],
+    "properties": {
+        "logical": _LAYER_TOTAL_FRAGMENT,
+        "forwarding": _LAYER_TOTAL_FRAGMENT,
+    },
+}
 
-# Function-row overlay: (field, fragment, reason). The product schema
-# requires module/module_ambiguous/module_unresolved/calls/aliased but
-# leaves function-row items open and untyped; the producer emits every
-# field below unconditionally (render.rs FunctionOut: only
-# initialization/unnamed_reasons are skip_serializing), and the entries
-# index them directly (validate_object_canary_functions pins the full
-# row key set; exact_module_ownership the owner relation), so a missing
-# or mistyped field is a malformed row, never a sparse one.
+# Function-row overlay: (field, fragment, required, reason). The
+# product schema requires the 8-row core but leaves row items open
+# and target/ordinal interiors ceiling-free; the producer emits every
+# required field below unconditionally (render.rs FunctionOut: only
+# initialization/unnamed_reasons are skip_serializing), and the
+# entries index them directly (validate_object_canary_functions pins
+# the full row key set; exact_module_ownership the owner relation),
+# so a missing or mistyped field is a malformed row, never a sparse
+# one. True fragments are product-typed (presence/closedness only).
 _FUNCTION_ROW_OVERLAY_FIELDS = (
-    ("aliased", _BOOL_FRAGMENT,
+    ("names", True, True,
+     "row key; the product schema requires and types it"),
+    ("aliased", _BOOL_FRAGMENT, True,
      "exact_capture_modules compares it to len(names) > 1"),
-    ("module", {"anyOf": [{"type": "null"}, _MODULE_REF_FRAGMENT]},
+    ("target", _TARGET_FRAGMENT, True,
+     "exact_module_ownership + attribution index object/file_offset"),
+    ("ordinals", {"type": "array", "items": _ORDINAL_FRAGMENT}, True,
+     "exact_table_observation indexes table_file_offset/ordinal"),
+    ("module", {"anyOf": [{"type": "null"}, _MODULE_REF_FRAGMENT]}, True,
      "owner identity for exact_module_ownership's exclusive relation; "
      "a present object is a full dev/ino/sha256 identity, never {}"),
-    ("module_ambiguous", _BOOL_FRAGMENT,
+    ("module_ambiguous", _BOOL_FRAGMENT, True,
      "exact_module_ownership's exclusive relation"),
-    ("module_unresolved", _BOOL_FRAGMENT,
+    ("module_unresolved", _BOOL_FRAGMENT, True,
      "exact_module_ownership's exclusive relation + PARTIAL forcing"),
-    ("forwarding_layer", _BOOL_FRAGMENT,
-     "validate_object_canary_functions requires False on owned rows"),
-    ("calls", _U64_FRAGMENT,
+    ("calls", _U64_FRAGMENT, True,
      "exact_counter_function_timing + object ledger equality read u64"),
-    ("errors", _U64_FRAGMENT,
+    ("errors", _U64_FRAGMENT, True,
      "validate_object_canary_functions object ledger equality"),
-    ("pending_returns", _U64_FRAGMENT,
+    ("pending_returns", _U64_FRAGMENT, True,
      "validate_object_canary_functions requires zero"),
-    ("in_flight", _U64_FRAGMENT,
+    ("in_flight", _U64_FRAGMENT, True,
      "validate_object_canary_functions requires zero"),
-    ("latency_ns", True,
+    ("latency_ns", True, True,
      "presence only; shape stays product-typed (counts/timestamps/latency)"),
     ("rv_counts", {"type": "object", "additionalProperties": _U64_FRAGMENT},
+     True,
      "validate_object_canary_functions full-width RV ledger equality"),
-    ("rv_names", True,
+    ("rv_names", True, True,
      "presence only; shape stays product-typed (strmap)"),
+    ("forwarding_layer", _BOOL_FRAGMENT, True,
+     "validate_object_canary_functions requires False on owned rows"),
+    ("unnamed_reasons", True, False,
+     "conditional (unknown rows only); shape stays product-typed"),
+    ("initialization", True, False,
+     "conditional (C_Initialize rows only); shape stays product-typed"),
 )
 
-# capture.modules[] overlay: (field, fragment, reason). The product
-# schema rules modules as a bare array; the producer emits exactly
-# these five keys per entry (render.rs capture_modules) and
-# exact_capture_modules projects and agrees them positionally with
-# evidence.discovery[].
+# capture.modules[] overlay: (field, fragment, required, reason).
+# The product schema rules modules as a bare array; the producer
+# emits exactly these five keys per entry (render.rs
+# capture_modules) and exact_capture_modules projects and agrees
+# them positionally with evidence.discovery[].
 _CAPTURE_MODULE_OVERLAY_FIELDS = (
-    ("path", {"type": "string"},
+    ("path", {"type": "string"}, True,
      "exact_capture_modules requires a path per entry"),
-    ("dev", _DEV_PAIR_FRAGMENT,
+    ("dev", _DEV_PAIR_FRAGMENT, True,
      "identity pair; capture/discovery agreement + attribution index it"),
-    ("ino", _U64_FRAGMENT,
+    ("ino", _U64_FRAGMENT, True,
      "identity; agreement + attribution index it"),
-    ("sha256", {"type": ["string", "null"]},
+    ("sha256", {"type": ["string", "null"]}, True,
      "null only when nothing pinned; exact_module_row_identity"),
-    ("build_id", {"type": ["string", "null"]},
+    ("build_id", {"type": ["string", "null"]}, True,
      "exact_full_identity reads it on pinned rows"),
 )
 
-# Discovery-row overlay: (field, fragment, reason). The product schema
-# rules evidence.discovery as a bare array; discovery rows are the same
-# producer struct as capture.modules (render.rs DiscoveredModule) and
-# the checker agrees them positionally (exact_capture_modules) and
-# matches identities against them (exact_manifest_object_fallbacks,
-# attribution), so their identity core stays exact here. Row sources,
-# corroboration, tables, skips and interfaces stay downstream: their
-# exact_* shape twins refuse with entry-level batteries (the sweep
-# proves it), and rebuilding them would be the parallel table the
-# ruling deletes. objects[] items carry the identity triple likewise.
+# Discovery-row overlay: (field, fragment, required, reason). The
+# product schema rules evidence.discovery as a bare array; discovery
+# rows are the same producer struct as capture.modules (render.rs
+# DiscoveredModule) plus linkage the entries index directly
+# (sources, corroboration, tables, skips, objects, interfaces), so
+# the full row shape stays exact here (pre-fix5 module_row).
 _DISCOVERY_ROW_OVERLAY_FIELDS = (
-    ("dev", _DEV_PAIR_FRAGMENT,
-     "identity pair; capture/discovery agreement + fallback matching"),
-    ("ino", _U64_FRAGMENT,
-     "identity; agreement + fallback matching"),
-    ("sha256", {"type": ["string", "null"]},
-     "null only for learned-note minimal rows; exact_module_row_identity"),
-    ("path", {"type": "string"},
+    ("path", {"type": "string"}, True,
      "scan/manifest linkage + capture agreement read it"),
-    ("build_id", {"type": ["string", "null"]},
+    ("dev", _DEV_PAIR_FRAGMENT, True,
+     "identity pair; capture/discovery agreement + fallback matching"),
+    ("ino", _U64_FRAGMENT, True,
+     "identity; agreement + fallback matching"),
+    ("sha256", {"type": ["string", "null"]}, True,
+     "null only for learned-note minimal rows; exact_module_row_identity"),
+    ("build_id", {"type": ["string", "null"]}, True,
      "exact_full_identity reads it on pinned rows"),
+    ("sources", _STR_LIST_FRAGMENT, True,
+     "exact_scan_observation indexes the source set"),
+    ("objects", {"type": "array",
+                 "items": _DISCOVERY_OBJECT_FRAGMENT}, True,
+     "attribution matches object identities against these rows"),
+    ("tables", {"type": "array",
+                "items": _DISCOVERY_TABLE_FRAGMENT}, True,
+     "exact_table_observation indexes source/version/entries"),
+    ("corroborated", _BOOL_FRAGMENT, True,
+     "exact_scan_observation compares it to the corroboration set"),
+    ("corroboration", _STR_LIST_FRAGMENT, True,
+     "exact_scan_observation indexes the corroborating sources"),
+    ("skipped", {"type": "array",
+                 "items": _DISCOVERY_SKIP_FRAGMENT}, True,
+     "exact_canary_discovery_skips indexes name/reason pairs"),
+    ("interfaces", _U64_FRAGMENT, False,
+     "present on interfaced rows; exact scan agreement reads u64"),
+    ("watch", _PREARM_WATCH_FRAGMENT, False,
+     "present on watched rows; prearm windows index since/state"),
+    ("attached_at_ns", {"anyOf": [_U64_FRAGMENT, {"type": "null"}]},
+     False,
+     "present on attached rows; prearm timing reads u64"),
+    ("first_attached_at_ns", _U64_FRAGMENT, False,
+     "present on attached rows; prearm timing reads u64"),
+    ("first_attach_points",
+     {"type": "array", "items": _PREARM_ATTACH_POINT_FRAGMENT}, False,
+     "present on attached rows; prearm points index offsets"),
+    ("unobserved_windows",
+     {"type": "array", "items": _PREARM_WINDOW_FRAGMENT}, False,
+     "present on gapped rows; prearm windows index start/end"),
+    ("coverage_retired_folded", _U64_FRAGMENT, False,
+     "present on retired rows; the coverage fold reads u64"),
+    ("first_loaded_by", _PREARM_LOADED_BY_FRAGMENT, False,
+     "present on pre-attach rows; loader identity reads it"),
 )
-_DISCOVERY_OBJECT_IDENTITY = ("dev", "ino", "sha256")
 
 # Evidence additive overlay: keys the release oracle accepts that the
 # product schema does not model (pinned by
@@ -2337,37 +2531,289 @@ _CALLER_REASONS_OVERFLOW_FRAGMENT = {
     },
 }
 
-# Trace-only overlay: (field, fragment, reason). Terminal trace
-# evidence carries these five keys (validate_canary trace lanes index
-# them directly); the product schema scopes terminal traces out, so
-# this table is their only contract. Live documents carrying any of
-# them are refused, mirroring exact_evidence_keys.
-_TRACE_KEY_OVERLAY_FIELDS = (
-    ("privacy_mode", {"type": "string"},
+# Evidence additive keys: the single inventory of schema-absent
+# keys the oracle accepts (key, forms, fragment, terminal_required,
+# reason). slot_sizing rides every current lane (the exact_slot_sizing
+# twin; a real producer key absent from the committed machine schema,
+# so it lives here as one row, not a private exception);
+# caller_reasons_overflow is terminal-only (the trace terminal's
+# caller fold); the five trace keys ride terminal-trace evidence
+# (validate_canary trace lanes index them directly; the product
+# schema scopes terminal traces out, so this table is their only
+# contract). Live documents carrying a terminal-only key are refused,
+# mirroring exact_evidence_keys.
+_BOUNDARY_ADDITIVE = (
+    ("slot_sizing", ("live", "terminal"), _SLOT_SIZING_FRAGMENT, False,
+     "host-sized slot budgets trim the ceiling (render.rs slot_sizing)"),
+    ("caller_reasons_overflow", ("terminal",),
+     _CALLER_REASONS_OVERFLOW_FRAGMENT, False,
+     "the trace terminal's caller fold"),
+    ("privacy_mode", ("terminal",), {"type": "string"}, True,
      "validate_canary trace lanes compare it to the lane policy"),
-    ("capture_aborted", {"type": "null"},
+    ("capture_aborted", ("terminal",), {"type": "null"}, True,
      "trace-result fusion requires None beside proven drain"),
-    ("final_drain", _BOOL_FRAGMENT,
+    ("final_drain", ("terminal",), _BOOL_FRAGMENT, True,
      "trace-result fusion"),
-    ("counters_available", _BOOL_FRAGMENT,
+    ("counters_available", ("terminal",), _BOOL_FRAGMENT, True,
      "validate_canary trace lanes require True"),
-    ("trace_truncated", _BOOL_FRAGMENT,
+    ("trace_truncated", ("terminal",), _BOOL_FRAGMENT, True,
      "trace lanes require False"),
-)
-
-_TRACE_KEY_NAMES = frozenset(
-    field for field, _, _ in _TRACE_KEY_OVERLAY_FIELDS
 )
 
 # Schema-absent additive keys the oracle accepts (test_evidence_keys_
 # match_oracle_closed_sets pins the schema side): the boundary nodes
 # allow exactly these (untyped here; the overlay validators type
-# them). Live documents allow slot_sizing only; terminal evidence
-# additionally allows the caller fold and the trace keys.
-_LIVE_EVIDENCE_ADDITIVE_KEYS = frozenset({"slot_sizing"})
-_TERMINAL_EVIDENCE_ADDITIVE_KEYS = (
-    frozenset({"slot_sizing", "caller_reasons_overflow"})
-    | _TRACE_KEY_NAMES
+# them). Derived from the single table above; the derivation is
+# pinned by the boundary suite.
+_LIVE_EVIDENCE_ADDITIVE_KEYS = frozenset(
+    key for key, forms, _, _, _ in _BOUNDARY_ADDITIVE
+    if "live" in forms
+)
+_TERMINAL_EVIDENCE_ADDITIVE_KEYS = frozenset(
+    key for key, forms, _, _, _ in _BOUNDARY_ADDITIVE
+    if "terminal" in forms
+)
+_TRACE_KEY_NAMES = frozenset(
+    key for key, _, _, terminal_required, _ in _BOUNDARY_ADDITIVE
+    if terminal_required
+)
+
+# U64 ceiling paths: every pre-fix5 u64 leaf the committed
+# product schema types as an integer without a maximum ("[]" steps
+# every list item, "{}" every map value; the inventory test pins both
+# directions against the committed schema). Derived from the pre-fix5
+# evidence_types u64 twins; product-maxed and stale leaves are listed
+# in the boundary suite inventory test, not here.
+_U64_CEILING_PATHS = (
+    ('capture', 'drain_interval_ms'),  # capture twin
+    ('capture', 'ring_bytes'),  # capture twin
+    ('evidence', 'abi_refusals'),
+    ('evidence', 'active_slots'),
+    ('evidence', 'async_duplicates'),
+    ('evidence', 'async_evictions'),
+    ('evidence', 'async_orphans'),
+    ('evidence', 'async_target_failures'),
+    ('evidence', 'attach_gap_ms'),
+    ('evidence', 'attached_probes'),
+    ('evidence', 'auth_state_ambiguities'),
+    ('evidence', 'cgroup_scope_failures'),
+    ('evidence', 'coverage_retired_slots'),
+    ('evidence', 'discovery_conflicts'),
+    ('evidence', 'discovery_read_failures'),
+    ('evidence', 'discovery_ring_loss'),
+    ('evidence', 'discovery_state_failures'),
+    ('evidence', 'discovery_truncated'),
+    ('evidence', 'discovery_uncorroborated'),
+    ('evidence', 'discovery_uncorroborated_candidates'),
+    ('evidence', 'event_loss'),
+    ('evidence', 'fork_state_ambiguities'),
+    ('evidence', 'handoff_child_pid'),
+    ('evidence', 'in_flight_at_end'),
+    ('evidence', 'learned_cap_skipped'),
+    ('evidence', 'learned_event_loss'),
+    ('evidence', 'learned_staged_files'),
+    ('evidence', 'malformed_records'),
+    ('evidence', 'mechanism_id_overflow'),
+    ('evidence', 'member_stop_attached'),
+    ('evidence', 'member_stop_unattached'),
+    ('evidence', 'module_ambiguous'),
+    ('evidence', 'module_unresolved_slots'),
+    ('evidence', 'multi_rebuild_gaps'),
+    ('evidence', 'operation_state_imports'),
+    ('evidence', 'orphan_ops'),
+    ('evidence', 'pause_attempts'),
+    ('evidence', 'pause_confirmed'),
+    ('evidence', 'pause_engine_incomplete_retirements'),
+    ('evidence', 'pause_partial'),
+    ('evidence', 'pause_unavailable'),
+    ('evidence', 'pending_at_end'),
+    ('evidence', 'pid_descendant_gaps'),
+    ('evidence', 'pid_descendant_gaps_admitted'),
+    ('evidence', 'process_tracking_evictions'),
+    ('evidence', 'process_tracking_failures'),
+    ('evidence', 'process_tracking_fallbacks'),
+    ('evidence', 'run_tree_handed_back'),
+    ('evidence', 'rv_update_failures'),
+    ('evidence', 'scan_ms'),
+    ('evidence', 'semantic_capture_failures'),
+    ('evidence', 'semantic_history_drops'),
+    ('evidence', 'semantic_key_budget'),
+    ('evidence', 'semantic_state_drops'),
+    ('evidence', 'semantic_unverified_slots'),
+    ('evidence', 'session_cancel_ambiguities'),
+    ('evidence', 'session_cancel_unknown_flags'),
+    ('evidence', 'shape_decode_failures'),
+    ('evidence', 'shape_decode_total_failures'),
+    ('evidence', 'slots'),
+    ('evidence', 'start_insert_failures'),
+    ('evidence', 'state_reconciliations'),
+    ('evidence', 'table_entries'),
+    ('evidence', 'task_uprobe_link_losses'),
+    ('evidence', 'template_tail_failures'),
+    ('evidence', 'unmatched_closes'),
+    ('evidence', 'unmatched_returns'),
+    ('evidence', 'unprotected_live_windows'),
+    ('evidence', 'unpublished_mechanisms'),
+    ('evidence', 'unregistered_mechanisms'),
+    ('evidence', 'unregistered_standard_layout_mechanisms'),
+    ('evidence', 'vendor_interfaces'),
+    # --- deep_scan_selection ---
+    ('evidence', 'deep_scan_selection', 'deep_scanned'),
+    ('evidence', 'deep_scan_selection', 'processes'),
+    ('evidence', 'deep_scan_selection', 'scan_cap'),
+    ('evidence', 'deep_scan_selection', 'shape_covered'),
+    # --- excluded_modules ---
+    ('evidence', 'excluded_modules', '[]', 'dev'),
+    ('evidence', 'excluded_modules', '[]', 'ino'),
+    ('evidence', 'excluded_modules', '[]', 'processes'),
+    # --- gap_classes ---
+    ('evidence', 'gap_classes', 'open_calls'),
+    # --- gap_exe_hints ---
+    ('evidence', 'gap_exe_hints', 'links_pkcs11_loader'),
+    ('evidence', 'gap_exe_hints', 'links_provider'),
+    ('evidence', 'gap_exe_hints', 'no_static_link_within_scope'),
+    ('evidence', 'gap_exe_hints', 'unknown'),
+    # --- gap_exit_mappings ---
+    ('evidence', 'gap_exit_mappings', 'mapped'),
+    ('evidence', 'gap_exit_mappings', 'unknown'),
+    # --- interface_selection ---
+    ('evidence', 'interface_selection', 'inventory_surfaces', '[]', 'module'),
+    ('evidence', 'interface_selection', 'inventory_surfaces', '[]', 'ordinal'),
+    ('evidence', 'interface_selection', 'providers', '[]', 'module'),
+    ('evidence', 'interface_selection', 'standard_exports', '[]', 'module'),
+    ('evidence', 'interface_selection', 'tuples', '[]', 'count'),
+    ('evidence', 'interface_selection', 'tuples', '[]', 'inventory_matches', '[]', 'surface'),
+    ('evidence', 'interface_selection', 'tuples', '[]', 'module'),
+    ('evidence', 'interface_selection', 'tuples', '[]', 'request', 'flags'),
+    ('evidence', 'interface_selection', 'tuples', '[]', 'rv'),
+    # --- kernel_control ---
+    ('evidence', 'kernel_control', 'identity_unavailable'),
+    ('evidence', 'kernel_control', 'owner_admission_failures'),
+    # --- loader_discovery ---
+    ('evidence', 'loader_discovery', 'benign_hits'),
+    ('evidence', 'loader_discovery', 'dlopen_timing', 'known_pre_relocation'),
+    ('evidence', 'loader_discovery', 'dlopen_timing', 'none'),
+    ('evidence', 'loader_discovery', 'dlopen_timing', 'pause_protected'),
+    ('evidence', 'loader_discovery', 'dlopen_timing', 'qualified_pre_constructor'),
+    ('evidence', 'loader_discovery', 'dlopen_timing', 'unproven'),
+    ('evidence', 'loader_discovery', 'hits'),
+    ('evidence', 'loader_discovery', 'initial_set_capture', 'eligible'),
+    ('evidence', 'loader_discovery', 'initial_set_capture', 'none'),
+    ('evidence', 'loader_discovery', 'initial_set_capture', 'pause_protected'),
+    ('evidence', 'loader_discovery', 'initial_set_timing', 'known_pre_relocation'),
+    ('evidence', 'loader_discovery', 'initial_set_timing', 'none'),
+    ('evidence', 'loader_discovery', 'initial_set_timing', 'pause_protected'),
+    ('evidence', 'loader_discovery', 'initial_set_timing', 'qualified_pre_constructor'),
+    ('evidence', 'loader_discovery', 'initial_set_timing', 'unproven'),
+    ('evidence', 'loader_discovery', 'state_read_failures'),
+    ('evidence', 'loader_discovery', 'strategies', 'debug_state_every_hit'),
+    ('evidence', 'loader_discovery', 'strategies', 'dlopen_return'),
+    ('evidence', 'loader_discovery', 'strategies', 'unavailable'),
+    # --- manifest_object_fallbacks ---
+    ('evidence', 'manifest_object_fallbacks', '[]', 'manifest'),
+    # --- pin_omission_notes ---
+    ('evidence', 'pin_omission_notes', '[]', 'dev', '[]'),
+    ('evidence', 'pin_omission_notes', '[]', 'duration_ns'),
+    ('evidence', 'pin_omission_notes', '[]', 'ino'),
+    ('evidence', 'pin_omission_notes', '[]', 'module_entries_skipped_at_omission'),
+    ('evidence', 'pin_omission_notes', '[]', 'module_entries_skipped_at_settle'),
+    ('evidence', 'pin_omission_notes', '[]', 'module_history_skips_at_omission'),
+    ('evidence', 'pin_omission_notes', '[]', 'module_history_skips_at_settle'),
+    ('evidence', 'pin_omission_notes', '[]', 'omitted_ns'),
+    ('evidence', 'pin_omission_notes', '[]', 'rejoined_ns'),
+    ('evidence', 'pin_omission_notes', '[]', 'settled_ns'),
+    # --- ring_accounting ---
+    ('evidence', 'ring_accounting', '{}', 'consumed'),
+    ('evidence', 'ring_accounting', '{}', 'dropped'),
+    ('evidence', 'ring_accounting', '{}', 'produced'),
+    ('evidence', 'ring_accounting', '{}', 'still_queued'),
+    ('evidence', 'ring_accounting', '{}', 'unexplained'),
+    # --- scheduling ---
+    ('evidence', 'scheduling', 'capture_discovery_loss'),
+    ('evidence', 'scheduling', 'capture_event_loss'),
+    ('evidence', 'scheduling', 'detach_discovery_loss'),
+    ('evidence', 'scheduling', 'detach_event_loss'),
+    ('evidence', 'scheduling', 'discovery_deferrals'),
+    ('evidence', 'scheduling', 'drain_budget_exhaustions'),
+    ('evidence', 'scheduling', 'drain_repolls'),
+    ('evidence', 'scheduling', 'inter_drain_gap', 'max_ms'),
+    ('evidence', 'scheduling', 'inter_drain_gap', 'p50_ms'),
+    ('evidence', 'scheduling', 'inter_drain_gap', 'p99_ms'),
+    ('evidence', 'scheduling', 'inter_drain_gap', 'samples'),
+    ('evidence', 'scheduling', 'longest_op', 'duration_ms'),
+    ('evidence', 'scheduling', 'max_inter_drain_gap_ms'),
+    ('evidence', 'scheduling', 'newcomer_queue', 'admitted'),
+    ('evidence', 'scheduling', 'newcomer_queue', 'admitted_unknown'),
+    ('evidence', 'scheduling', 'newcomer_queue', 'dropped'),
+    ('evidence', 'scheduling', 'newcomer_queue', 'dropped_unknown'),
+    ('evidence', 'scheduling', 'newcomer_queue', 'marks_dropped'),
+    ('evidence', 'scheduling', 'newcomer_queue', 'max_admitted_age_ms'),
+    ('evidence', 'scheduling', 'newcomer_queue', 'max_dropped_age_ms'),
+    ('evidence', 'scheduling', 'newcomer_queue', 'mean_admitted_age_ms'),
+    ('evidence', 'scheduling', 'newcomer_queue', 'oldest_pending_age_ms'),
+    ('evidence', 'scheduling', 'newcomer_queue', 'pending'),
+    ('evidence', 'scheduling', 'phase_mono_ns', 'attach_mono_ns'),
+    ('evidence', 'scheduling', 'phase_mono_ns', 'loop_end_mono_ns'),
+    ('evidence', 'scheduling', 'phase_mono_ns', 'loop_start_mono_ns'),
+    ('evidence', 'scheduling', 'phase_ms', 'detach'),
+    ('evidence', 'scheduling', 'phase_ms', 'discovery'),
+    ('evidence', 'scheduling', 'phase_ms', 'discovery_terminal'),
+    ('evidence', 'scheduling', 'phase_ms', 'drain'),
+    ('evidence', 'scheduling', 'phase_ms', 'maps'),
+    ('evidence', 'scheduling', 'phase_ms', 'render'),
+    ('evidence', 'scheduling', 'resource', 'end', 'read_bytes'),
+    ('evidence', 'scheduling', 'resource', 'end', 'rss_kb'),
+    ('evidence', 'scheduling', 'resource', 'end', 'stime_ms'),
+    ('evidence', 'scheduling', 'resource', 'end', 'utime_ms'),
+    ('evidence', 'scheduling', 'resource', 'end', 'write_bytes'),
+    ('evidence', 'scheduling', 'resource', 'last_periodic', 'read_bytes'),
+    ('evidence', 'scheduling', 'resource', 'last_periodic', 'rss_kb'),
+    ('evidence', 'scheduling', 'resource', 'last_periodic', 'stime_ms'),
+    ('evidence', 'scheduling', 'resource', 'last_periodic', 'utime_ms'),
+    ('evidence', 'scheduling', 'resource', 'last_periodic', 'write_bytes'),
+    ('evidence', 'scheduling', 'resource', 'max_rss_kb'),
+    ('evidence', 'scheduling', 'resource', 'readiness', 'read_bytes'),
+    ('evidence', 'scheduling', 'resource', 'readiness', 'rss_kb'),
+    ('evidence', 'scheduling', 'resource', 'readiness', 'stime_ms'),
+    ('evidence', 'scheduling', 'resource', 'readiness', 'utime_ms'),
+    ('evidence', 'scheduling', 'resource', 'readiness', 'write_bytes'),
+    ('evidence', 'scheduling', 'resource', 'samples'),
+    ('evidence', 'scheduling', 'resource', 'start', 'read_bytes'),
+    ('evidence', 'scheduling', 'resource', 'start', 'rss_kb'),
+    ('evidence', 'scheduling', 'resource', 'start', 'stime_ms'),
+    ('evidence', 'scheduling', 'resource', 'start', 'utime_ms'),
+    ('evidence', 'scheduling', 'resource', 'start', 'write_bytes'),
+    ('evidence', 'scheduling', 'sink_dropped_bytes'),
+    ('evidence', 'scheduling', 'sink_stall_ms'),
+    ('evidence', 'scheduling', 'sink_timeouts'),
+    ('evidence', 'scheduling', 'stage_invocations', 'attach'),
+    ('evidence', 'scheduling', 'stage_invocations', 'bind'),
+    ('evidence', 'scheduling', 'stage_invocations', 'cleanup'),
+    ('evidence', 'scheduling', 'stage_invocations', 'drain'),
+    ('evidence', 'scheduling', 'stage_invocations', 'merge'),
+    ('evidence', 'scheduling', 'stage_invocations', 'pin'),
+    ('evidence', 'scheduling', 'stage_invocations', 'plan'),
+    ('evidence', 'scheduling', 'stage_invocations', 'projection'),
+    ('evidence', 'scheduling', 'stage_invocations', 'scan'),
+    ('evidence', 'scheduling', 'stage_ms', 'attach'),
+    ('evidence', 'scheduling', 'stage_ms', 'bind'),
+    ('evidence', 'scheduling', 'stage_ms', 'cleanup'),
+    ('evidence', 'scheduling', 'stage_ms', 'drain'),
+    ('evidence', 'scheduling', 'stage_ms', 'merge'),
+    ('evidence', 'scheduling', 'stage_ms', 'pin'),
+    ('evidence', 'scheduling', 'stage_ms', 'plan'),
+    ('evidence', 'scheduling', 'stage_ms', 'projection'),
+    ('evidence', 'scheduling', 'stage_ms', 'scan'),
+    ('evidence', 'scheduling', 'stage_unknown_clock'),
+    ('evidence', 'scheduling', 'tail_publishes'),
+    ('evidence', 'scheduling', 'tail_skips'),
+    # --- surfaces ---
+    ('evidence', 'surfaces', '[]', 'functions'),
+    # --- target_exec_hints ---
+    ('evidence', 'target_exec_hints', 'links_pkcs11_loader'),
+    ('evidence', 'target_exec_hints', 'links_provider'),
+    ('evidence', 'target_exec_hints', 'no_static_link_within_scope'),
+    ('evidence', 'target_exec_hints', 'unknown'),
 )
 
 _BOUNDARY_VALIDATORS = None
@@ -2390,12 +2836,20 @@ def _boundary_setup():
 
     path = product_schema_path()
     schema = json_schema.load_schema(path)
+    live_keys = [
+        key for key, forms, _, _, _ in _BOUNDARY_ADDITIVE
+        if "live" in forms
+    ]
+    terminal_keys = [
+        key for key, forms, _, _, _ in _BOUNDARY_ADDITIVE
+        if "terminal" in forms
+    ]
     live = copy.deepcopy(schema)
-    for key in _LIVE_EVIDENCE_ADDITIVE_KEYS:
+    for key in live_keys:
         live["properties"]["evidence"]["properties"][key] = True
     validators = {"v3": json_schema.Validator(live, path)}
     historical = copy.deepcopy(schema)
-    for key in _LIVE_EVIDENCE_ADDITIVE_KEYS:
+    for key in live_keys:
         historical["properties"]["evidence"]["properties"][key] = True
     historical["properties"]["schema"] = {"enum": [HISTORICAL_METRICS_SCHEMA]}
     capture = historical["properties"]["capture"]
@@ -2419,18 +2873,20 @@ def _boundary_setup():
     validators["historical"] = json_schema.Validator(historical, path)
     node = copy.deepcopy(schema["properties"]["evidence"])
     node["$defs"] = copy.deepcopy(schema["$defs"])
-    for key in _TERMINAL_EVIDENCE_ADDITIVE_KEYS:
+    for key in terminal_keys:
         node["properties"][key] = True
     validators["evidence"] = json_schema.Validator(node, path)
     validators["function_row"] = json_schema.Validator(
         {
             "type": "object",
+            "additionalProperties": False,
             "required": [
-                field for field, _, _ in _FUNCTION_ROW_OVERLAY_FIELDS
+                field for field, _, wanted, _ in _FUNCTION_ROW_OVERLAY_FIELDS
+                if wanted
             ],
             "properties": {
                 field: fragment
-                for field, fragment, _ in _FUNCTION_ROW_OVERLAY_FIELDS
+                for field, fragment, _, _ in _FUNCTION_ROW_OVERLAY_FIELDS
             },
         },
         path,
@@ -2440,56 +2896,63 @@ def _boundary_setup():
             "type": "object",
             "additionalProperties": False,
             "required": [
-                field for field, _, _ in _CAPTURE_MODULE_OVERLAY_FIELDS
+                field for field, _, wanted, _ in _CAPTURE_MODULE_OVERLAY_FIELDS
+                if wanted
             ],
             "properties": {
                 field: fragment
-                for field, fragment, _ in _CAPTURE_MODULE_OVERLAY_FIELDS
+                for field, fragment, _, _ in _CAPTURE_MODULE_OVERLAY_FIELDS
             },
         },
         path,
     )
-    row_properties = {
-        field: fragment for field, fragment, _ in _DISCOVERY_ROW_OVERLAY_FIELDS
-    }
-    row_properties["objects"] = {
-        "type": "array",
-        "items": {
-            "type": "object",
-            "required": list(_DISCOVERY_OBJECT_IDENTITY),
-            "properties": {
-                field: row_properties[field]
-                for field in _DISCOVERY_OBJECT_IDENTITY
-            },
-        },
-    }
     validators["discovery_row"] = json_schema.Validator(
         {
             "type": "object",
+            "additionalProperties": False,
             "required": [
-                field for field, _, _ in _DISCOVERY_ROW_OVERLAY_FIELDS
-            ]
-            + ["objects"],
-            "properties": row_properties,
+                field for field, _, wanted, _ in _DISCOVERY_ROW_OVERLAY_FIELDS
+                if wanted
+            ],
+            "properties": {
+                field: fragment
+                for field, fragment, _, _ in _DISCOVERY_ROW_OVERLAY_FIELDS
+            },
         },
         path,
     )
+    additive = {
+        key: fragment
+        for key, _, fragment, _, _ in _BOUNDARY_ADDITIVE
+    }
     validators["slot_sizing"] = json_schema.Validator(
-        _SLOT_SIZING_FRAGMENT, path
+        additive["slot_sizing"], path
     )
     validators["caller_reasons_overflow"] = json_schema.Validator(
-        _CALLER_REASONS_OVERFLOW_FRAGMENT, path
+        additive["caller_reasons_overflow"], path
     )
     validators["trace"] = json_schema.Validator(
         {
             "type": "object",
-            "required": [field for field, _, _ in _TRACE_KEY_OVERLAY_FIELDS],
+            "required": [
+                key for key, _, _, terminal_required, _
+                in _BOUNDARY_ADDITIVE
+                if terminal_required
+            ],
             "properties": {
-                field: fragment
-                for field, fragment, _ in _TRACE_KEY_OVERLAY_FIELDS
+                key: fragment
+                for key, _, fragment, terminal_required, _
+                in _BOUNDARY_ADDITIVE
+                if terminal_required
             },
         },
         path,
+    )
+    validators["manifest_replacement"] = json_schema.Validator(
+        _MANIFEST_REPLACEMENT_FRAGMENT, path
+    )
+    validators["layer_totals"] = json_schema.Validator(
+        _LAYER_TOTALS_FRAGMENT, path
     )
     _BOUNDARY_VALIDATORS = validators
     return validators
@@ -2519,7 +2982,7 @@ def _overlay_errors(validator, instance, path):
 
 
 def _overlay_discovery_errors(validators, evidence, root):
-    """Discovery identity-core violations (the schema's bare array)."""
+    """Discovery row-shape violations (the schema's bare array)."""
     errors = []
     discovery = (
         evidence.get("discovery") if isinstance(evidence, dict) else None
@@ -2534,13 +2997,90 @@ def _overlay_discovery_errors(validators, evidence, root):
     return errors
 
 
+def _overlay_ceiling_values(node, steps):
+    """Values at a ceiling path: ("key", "[]" every list item, "{}"
+    every map value). Missing keys and mistyped carriers yield
+    nothing: presence and shape belong to the product schema."""
+    frontier = [(node, "")]
+    for step in steps:
+        descended = []
+        for value, rendered in frontier:
+            if step == "[]":
+                if isinstance(value, list):
+                    for index, item in enumerate(value):
+                        descended.append(
+                            (item, f"{rendered}[{index}]"))
+            elif step == "{}":
+                if isinstance(value, dict):
+                    for key in sorted(value, key=repr):
+                        descended.append(
+                            (value[key], f"{rendered}.{key}"))
+            elif isinstance(value, dict) and step in value:
+                descended.append(
+                    (value[step], f"{rendered}.{step}"))
+        frontier = descended
+        if not frontier:
+            return
+    for value, rendered in frontier:
+        yield rendered, value
+
+
+def _overlay_ceiling_errors(node, bare):
+    """U64 ceiling violations (the schema's unbounded integers). An
+    int outside 0..U64_MAX and any bool fail; every other shape is
+    the product schema's to refuse (nulls on nullable leaves stay
+    valid). Bare evidence re-roots evidence paths at "$"."""
+    errors = []
+    for path in _U64_CEILING_PATHS:
+        if bare:
+            if not path or path[0] != "evidence":
+                continue
+            steps = path[1:]
+        else:
+            steps = path
+        for rendered, value in _overlay_ceiling_values(node, steps):
+            if isinstance(value, bool):
+                errors.append(
+                    f"${rendered}: want u64, got {value!r}")
+            elif isinstance(value, int) and not 0 <= value <= U64_MAX:
+                errors.append(
+                    f"${rendered}: want u64, got {value!r}")
+    return errors
+
+
+def _overlay_manifest_replacement_errors(validators, evidence, root):
+    """Manifest replacement violations (the schema's open object)."""
+    errors = []
+    fallbacks = (
+        evidence.get("manifest_object_fallbacks")
+        if isinstance(evidence, dict) else None
+    )
+    if isinstance(fallbacks, list):
+        for index, row in enumerate(fallbacks):
+            replacement = (
+                row.get("replacement")
+                if isinstance(row, dict) else None
+            )
+            if replacement is not None:
+                errors += _overlay_errors(
+                    validators["manifest_replacement"],
+                    replacement,
+                    f"{root}.manifest_object_fallbacks[{index}]"
+                    ".replacement",
+                )
+    return errors
+
+
 def _overlay_document_errors(validators, document):
-    """Overlay violations for a full document: function rows, capture
-    modules, discovery identities, and slot_sizing. Safe access only
-    (a malformed top shape is already a schema error). Terminal-only
-    keys on a live document die on the closed evidence node, mirroring
+    """Overlay violations for a full document: u64 ceilings, function
+    rows, capture modules, discovery rows, manifest replacements,
+    layer totals, and slot_sizing. Safe access only (a malformed top
+    shape is already a schema error). Terminal-only keys on a live
+    document die on the closed evidence node, mirroring
     exact_evidence_keys."""
     errors = []
+    if isinstance(document, dict):
+        errors += _overlay_ceiling_errors(document, False)
     functions = (
         document.get("functions") if isinstance(document, dict) else None
     )
@@ -2565,12 +3105,23 @@ def _overlay_document_errors(validators, document):
         errors += _overlay_discovery_errors(
             validators, evidence, "$.evidence"
         )
+        errors += _overlay_manifest_replacement_errors(
+            validators, evidence, "$.evidence"
+        )
         if "slot_sizing" in evidence:
             errors += _overlay_errors(
                 validators["slot_sizing"],
                 evidence["slot_sizing"],
                 "$.evidence.slot_sizing",
             )
+    totals = (
+        document.get("layer_totals")
+        if isinstance(document, dict) else None
+    )
+    if totals is not None:
+        errors += _overlay_errors(
+            validators["layer_totals"], totals, "$.layer_totals"
+        )
     return errors
 
 
@@ -2595,7 +3146,10 @@ def require_terminal_evidence(evidence):
     validators = _boundary_setup()
     errors = validators["evidence"].validate(evidence)
     if isinstance(evidence, dict):
+        errors += _overlay_ceiling_errors(evidence, True)
         errors += _overlay_discovery_errors(validators, evidence, "$")
+        errors += _overlay_manifest_replacement_errors(
+            validators, evidence, "$")
         if "slot_sizing" in evidence:
             errors += _overlay_errors(
                 validators["slot_sizing"],
@@ -9942,9 +10496,9 @@ def self_test():
          "version fixture needs one provider"),
         ("null-version",
          lambda d: d["evidence"]["discovery"][0]["tables"][0].update(version=None),
-         # Dies downstream: the product schema rules discovery as a
-         # bare array, so table shapes stay with exact_table_row.
-         "bad version"),
+         # Dies at the typed boundary: the discovery overlay
+         # restores the pre-fix5 table-row shape.
+         "evidence-boundary: $.evidence.discovery[0].tables[0].version"),
         ("drop-baseline",
          lambda d: d["evidence"]["discovery"][0]["tables"].remove(
              next(table for table in d["evidence"]["discovery"][0]["tables"]
@@ -10069,7 +10623,15 @@ def self_test():
             lambda d: d["functions"][0].update(calls=0, rv_counts={}),
             lambda d: d["functions"][0].update(names=["C_Initialize"]),
             lambda d: d["functions"][0].update(calls=True),
+            # Dies at the boundary now (closed rows); kept: it pins
+            # boundary closedness through the lane entry.
             lambda d: d["functions"][0].update(pointer=0x1234),
+            # Passes the boundary and every downstream row guard
+            # (no reader touches it) and dies at the
+            # object-canary row exact_keys: the lane's exact 15-key
+            # row contract, beyond the boundary's allowance.
+            lambda d: d["functions"][0].update(
+                initialization={"outcome": "ok"}),
             lambda d: d["functions"][0].update(forwarding_layer=True),
             lambda d: d["functions"][0].pop("forwarding_layer"),
             lambda d: d["functions"][0]["ordinals"][0].update(ordinal=21),
@@ -11321,9 +11883,10 @@ def self_test():
             validate_induced(lane, bad)
         except AssertionError as error:
             require(
-                # The typed row layer stays first-touch: the product
-                # schema rules discovery as a bare array.
-                str(error).startswith("matrix table row has untyped fields"),
+                # The typed boundary is first-touch for shape
+                # mutations (the discovery overlay restores the
+                # pre-fix5 table-row shape).
+                str(error).startswith("evidence-boundary: "),
                 f"induced {lane} malformed row rejected elsewhere: {error}",
             )
         else:
@@ -11366,11 +11929,10 @@ def self_test():
                 validate_induced(lane, bad)
             except AssertionError as error:
                 require(
-                    # The row parser stays first-touch: the product
-                    # schema rules discovery as a bare array.
-                    str(error).startswith(
-                        "matrix table row file_offset outside u64"
-                    ),
+                    # Typed boundary is first-touch for shape
+                    # mutations (the discovery overlay restores the
+                    # pre-fix5 table-row shape).
+                    str(error).startswith("evidence-boundary: "),
                     f"induced {lane} {label} offset rejected elsewhere: {error}",
                 )
             else:
@@ -11587,9 +12149,10 @@ def self_test():
             validate_induced(lane, bad)
         except AssertionError as error:
             require(
-                # The typed row layer stays first-touch: the product
-                # schema rules discovery as a bare array.
-                str(error).startswith("matrix table row has a bad version"),
+                # Typed boundary is first-touch for shape
+                # mutations (the discovery overlay restores the
+                # pre-fix5 table-row shape).
+                str(error).startswith("evidence-boundary: "),
                 f"induced {lane} malformed version rejected elsewhere: {error}",
             )
         else:
@@ -11607,9 +12170,10 @@ def self_test():
             validate_induced(lane, bad)
         except AssertionError as error:
             require(
-                # The typed row layer stays first-touch: the product
-                # schema rules discovery as a bare array.
-                str(error).startswith("matrix table row is not a typed record"),
+                # Typed boundary is first-touch for shape
+                # mutations (the discovery overlay closes the
+                # pre-fix5 table-row shape).
+                str(error).startswith("evidence-boundary: "),
                 f"induced {lane} extra key rejected elsewhere: {error}",
             )
         else:
@@ -11630,9 +12194,10 @@ def self_test():
         validate_induced("G4", bad)
     except AssertionError as error:
         require(
-            # The typed row layer stays first-touch: the product
-            # schema rules discovery as a bare array.
-            str(error).startswith("matrix table row has a bad version"),
+            # Typed boundary is first-touch for shape
+            # mutations (the discovery overlay restores the
+            # pre-fix5 table-row shape).
+            str(error).startswith("evidence-boundary: "),
             f"induced G4 null version rejected elsewhere: {error}",
         )
     else:
@@ -11650,9 +12215,10 @@ def self_test():
         validate_induced("G4", bad)
     except AssertionError as error:
         require(
-            # The typed row layer stays first-touch: the product
-            # schema rules discovery as a bare array.
-            str(error).startswith("matrix table row has untyped fields"),
+            # Typed boundary is first-touch for shape
+            # mutations (the discovery overlay restores the
+            # pre-fix5 u64 ceilings).
+            str(error).startswith("evidence-boundary: "),
             f"induced G4 overflowing entries rejected elsewhere: {error}",
         )
     else:
@@ -11670,9 +12236,10 @@ def self_test():
         validate_induced("G4", bad)
     except AssertionError as error:
         require(
-            # The typed row layer stays first-touch: the product
-            # schema rules discovery as a bare array.
-            str(error).startswith("matrix table row has untyped fields"),
+            # Typed boundary is first-touch for shape
+            # mutations (the discovery overlay restores the
+            # pre-fix5 u64 ceilings).
+            str(error).startswith("evidence-boundary: "),
             f"induced G4 negative agreement rejected elsewhere: {error}",
         )
     else:

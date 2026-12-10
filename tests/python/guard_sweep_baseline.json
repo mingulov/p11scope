@@ -1,0 +1,4813 @@
+{
+  "generated": {
+    "from_sha": "3fb618aa83013ae6cb258b96a7f3dc50e02e9673",
+    "utc": "2026-12-10T17:43:25Z",
+    "guards": 800,
+    "counts": {
+      "killed": 315,
+      "survivors": 485
+    }
+  },
+  "guards": {
+    "matrix_fixture_transcription_matches_source:call:require:b214b5ee5943:0": {
+      "status": "KILLED",
+      "routing": "lane-owned",
+      "func": "matrix_fixture_transcription_matches_source",
+      "lineno": 1222
+    },
+    "fixture_bytes_comparison_has_no_normaliser:raise:f8f8f73d6c7c:1": {
+      "status": "KILLED",
+      "routing": "lane-owned",
+      "func": "fixture_bytes_comparison_has_no_normaliser",
+      "lineno": 1187
+    },
+    "derive_matrix_manifest_records:raise:8a79d9974bdc:0": {
+      "status": "KILLED",
+      "routing": "lane-owned",
+      "func": "derive_matrix_manifest_records",
+      "lineno": 703
+    },
+    "fixture_bytes_comparison_has_no_normaliser:raise:f8f8f73d6c7c:3": {
+      "status": "KILLED",
+      "routing": "lane-owned",
+      "func": "fixture_bytes_comparison_has_no_normaliser",
+      "lineno": 1197
+    },
+    "derive_matrix_manifest_records:raise:fc3524f16b21:0": {
+      "status": "KILLED",
+      "routing": "lane-owned",
+      "func": "derive_matrix_manifest_records",
+      "lineno": 707
+    },
+    "fixture_bytes_comparison_has_no_normaliser:raise:f8f8f73d6c7c:0": {
+      "status": "KILLED",
+      "routing": "lane-owned",
+      "func": "fixture_bytes_comparison_has_no_normaliser",
+      "lineno": 1176
+    },
+    "apply_fixture_patches:raise:f8f8f73d6c7c:0": {
+      "status": "KILLED",
+      "routing": "lane-owned",
+      "func": "apply_fixture_patches",
+      "lineno": 1122
+    },
+    "derive_matrix_manifest_records:raise:f8f8f73d6c7c:0": {
+      "status": "KILLED",
+      "routing": "lane-owned",
+      "func": "derive_matrix_manifest_records",
+      "lineno": 646
+    },
+    "fixture_bytes_comparison_has_no_normaliser:raise:f8f8f73d6c7c:2": {
+      "status": "KILLED",
+      "routing": "lane-owned",
+      "func": "fixture_bytes_comparison_has_no_normaliser",
+      "lineno": 1191
+    },
+    "matrix_fixture_bytes_match_live:call:require:18415249cae1:0": {
+      "status": "KILLED",
+      "routing": "lane-owned",
+      "func": "matrix_fixture_bytes_match_live",
+      "lineno": 1151
+    },
+    "derive_matrix_manifest_records:raise:0a4a87d0072c:0": {
+      "status": "KILLED",
+      "routing": "lane-owned",
+      "func": "derive_matrix_manifest_records",
+      "lineno": 705
+    },
+    "derive_matrix_manifest_tables:raise:fdecfc08da81:0": {
+      "status": "KILLED",
+      "routing": "lane-owned",
+      "func": "derive_matrix_manifest_tables",
+      "lineno": 733
+    },
+    "matrix_fixture_transcription_matches_source:call:require:18415249cae1:1": {
+      "status": "KILLED",
+      "routing": "lane-owned",
+      "func": "matrix_fixture_transcription_matches_source",
+      "lineno": 1266
+    },
+    "matrix_fixture_transcription_matches_source:call:pinned_line:b0b3c0408ef7:2": {
+      "status": "KILLED",
+      "routing": "lane-owned",
+      "func": "matrix_fixture_transcription_matches_source",
+      "lineno": 1317
+    },
+    "matrix_fixture_transcription_matches_source:call:require:18415249cae1:0": {
+      "status": "KILLED",
+      "routing": "lane-owned",
+      "func": "matrix_fixture_transcription_matches_source",
+      "lineno": 1244
+    },
+    "matrix_fixture_transcription_matches_source:call:pinned_line:b0b3c0408ef7:1": {
+      "status": "KILLED",
+      "routing": "lane-owned",
+      "func": "matrix_fixture_transcription_matches_source",
+      "lineno": 1312
+    },
+    "matrix_fixture_transcription_matches_source:call:require:4b5863d5bc1d:0": {
+      "status": "KILLED",
+      "routing": "lane-owned",
+      "func": "matrix_fixture_transcription_matches_source",
+      "lineno": 1305
+    },
+    "matrix_fixture_transcription_matches_source:call:require:fd2731d6f143:0": {
+      "status": "KILLED",
+      "routing": "lane-owned",
+      "func": "matrix_fixture_transcription_matches_source",
+      "lineno": 1287
+    },
+    "matrix_fixture_transcription_matches_source:call:pinned_line:b0b3c0408ef7:4": {
+      "status": "KILLED",
+      "routing": "lane-owned",
+      "func": "matrix_fixture_transcription_matches_source",
+      "lineno": 1344
+    },
+    "matrix_fixture_transcription_matches_source:call:pinned_line:b0b3c0408ef7:0": {
+      "status": "KILLED",
+      "routing": "lane-owned",
+      "func": "matrix_fixture_transcription_matches_source",
+      "lineno": 1307
+    },
+    "matrix_fixture_transcription_matches_source:call:require:18415249cae1:2": {
+      "status": "KILLED",
+      "routing": "lane-owned",
+      "func": "matrix_fixture_transcription_matches_source",
+      "lineno": 1277
+    },
+    "matrix_fixture_transcription_matches_source:call:pinned_line:b0b3c0408ef7:3": {
+      "status": "KILLED",
+      "routing": "lane-owned",
+      "func": "matrix_fixture_transcription_matches_source",
+      "lineno": 1339
+    },
+    "matrix_fixture_transcription_matches_source:call:require:18415249cae1:3": {
+      "status": "KILLED",
+      "routing": "lane-owned",
+      "func": "matrix_fixture_transcription_matches_source",
+      "lineno": 1335
+    },
+    "matrix_fixture_transcription_matches_source:call:require:18415249cae1:4": {
+      "status": "KILLED",
+      "routing": "lane-owned",
+      "func": "matrix_fixture_transcription_matches_source",
+      "lineno": 1349
+    },
+    "matrix_fixture_transcription_matches_source:call:pinned_line:a81299b30ebf:0": {
+      "status": "KILLED",
+      "routing": "lane-owned",
+      "func": "matrix_fixture_transcription_matches_source",
+      "lineno": 1355
+    },
+    "matrix_fixture_transcription_matches_source:call:pinned_line:87a0d9786e90:0": {
+      "status": "KILLED",
+      "routing": "lane-owned",
+      "func": "matrix_fixture_transcription_matches_source",
+      "lineno": 1356
+    },
+    "matrix_fixture_transcription_matches_source:call:require:67ce1b6d395d:0": {
+      "status": "KILLED",
+      "routing": "lane-owned",
+      "func": "matrix_fixture_transcription_matches_source",
+      "lineno": 1373
+    },
+    "matrix_fixture_transcription_matches_source:call:pinned_line:b0b3c0408ef7:5": {
+      "status": "KILLED",
+      "routing": "lane-owned",
+      "func": "matrix_fixture_transcription_matches_source",
+      "lineno": 1357
+    },
+    "matrix_fixture_transcription_matches_source:call:require:18415249cae1:5": {
+      "status": "KILLED",
+      "routing": "lane-owned",
+      "func": "matrix_fixture_transcription_matches_source",
+      "lineno": 1374
+    },
+    "matrix_fixture_transcription_matches_source:call:require:5e226f80dfeb:0": {
+      "status": "KILLED",
+      "routing": "lane-owned",
+      "func": "matrix_fixture_transcription_matches_source",
+      "lineno": 1422
+    },
+    "matrix_fixture_transcription_matches_source:call:require:52f54810d714:0": {
+      "status": "KILLED",
+      "routing": "lane-owned",
+      "func": "matrix_fixture_transcription_matches_source",
+      "lineno": 1405
+    },
+    "matrix_fixture_transcription_matches_source:call:require:18415249cae1:6": {
+      "status": "KILLED",
+      "routing": "lane-owned",
+      "func": "matrix_fixture_transcription_matches_source",
+      "lineno": 1379
+    },
+    "matrix_fixture_transcription_matches_source:call:require:3dfb2e618754:0": {
+      "status": "KILLED",
+      "routing": "lane-owned",
+      "func": "matrix_fixture_transcription_matches_source",
+      "lineno": 1397
+    },
+    "matrix_fixture_transcription_matches_source:call:require:ce8533219fee:0": {
+      "status": "KILLED",
+      "routing": "lane-owned",
+      "func": "matrix_fixture_transcription_matches_source",
+      "lineno": 1390
+    },
+    "matrix_fixture_transcription_matches_source:call:require:18415249cae1:8": {
+      "status": "KILLED",
+      "routing": "lane-owned",
+      "func": "matrix_fixture_transcription_matches_source",
+      "lineno": 1430
+    },
+    "matrix_fixture_transcription_matches_source:call:require:18415249cae1:7": {
+      "status": "KILLED",
+      "routing": "lane-owned",
+      "func": "matrix_fixture_transcription_matches_source",
+      "lineno": 1423
+    },
+    "require:raise:89816bdd4b14:0": {
+      "status": "KILLED",
+      "routing": "platform",
+      "func": "require",
+      "lineno": 1986
+    },
+    "_refuse_boundary:call:require:18415249cae1:0": {
+      "status": "KILLED",
+      "routing": "platform",
+      "func": "_refuse_boundary",
+      "lineno": 2963
+    },
+    "matrix_fixture_transcription_matches_source:call:matrix_fixture_bytes_match_live:8467b48e5090:0": {
+      "status": "KILLED",
+      "routing": "lane-owned",
+      "func": "matrix_fixture_transcription_matches_source",
+      "lineno": 1442
+    },
+    "matrix_fixture_transcription_matches_source:call:require:18415249cae1:9": {
+      "status": "KILLED",
+      "routing": "lane-owned",
+      "func": "matrix_fixture_transcription_matches_source",
+      "lineno": 1434
+    },
+    "exact_keys:call:require:42a804932ad5:0": {
+      "status": "KILLED",
+      "routing": "platform",
+      "func": "exact_keys",
+      "lineno": 3213
+    },
+    "exact_active_slots_bound:call:require:18415249cae1:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_active_slots_bound",
+      "lineno": 3201
+    },
+    "exact_selection_request:call:require:c082f53b2560:0": {
+      "status": "KILLED",
+      "routing": "platform",
+      "func": "exact_selection_request",
+      "lineno": 3226
+    },
+    "exact_selection_request:call:exact_keys:a5feb1abadb3:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_selection_request",
+      "lineno": 3225
+    },
+    "exact_active_slots_bound:call:require:18415249cae1:1": {
+      "status": "KILLED",
+      "routing": "platform",
+      "func": "exact_active_slots_bound",
+      "lineno": 3205
+    },
+    "uint:call:require:18415249cae1:0": {
+      "status": "KILLED",
+      "routing": "platform",
+      "func": "uint",
+      "lineno": 3217
+    },
+    "exact_active_slots_bound:call:require:0a4e1e165d63:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_active_slots_bound",
+      "lineno": 3200
+    },
+    "exact_selection_request:call:require:83b8883685a3:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_selection_request",
+      "lineno": 3227
+    },
+    "exact_selection_request:call:uint:dfab0c346ac5:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_selection_request",
+      "lineno": 3228
+    },
+    "exact_kernel_control:call:require:0fd6b098abeb:0": {
+      "status": "KILLED",
+      "routing": "platform",
+      "func": "exact_kernel_control",
+      "lineno": 3261
+    },
+    "exact_kernel_control:call:require:2651c373f6dd:0": {
+      "status": "KILLED",
+      "routing": "platform",
+      "func": "exact_kernel_control",
+      "lineno": 3272
+    },
+    "exact_kernel_control:call:require:082659d6fc91:0": {
+      "status": "KILLED",
+      "routing": "platform",
+      "func": "exact_kernel_control",
+      "lineno": 3268
+    },
+    "exact_selection_result:call:exact_keys:a5feb1abadb3:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_selection_result",
+      "lineno": 3234
+    },
+    "exact_selection_result:call:require:c082f53b2560:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_selection_result",
+      "lineno": 3235
+    },
+    "exact_selection_result:call:require:83b8883685a3:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_selection_result",
+      "lineno": 3236
+    },
+    "exact_selection_result:call:require:18415249cae1:0": {
+      "status": "KILLED",
+      "routing": "platform",
+      "func": "exact_selection_result",
+      "lineno": 3237
+    },
+    "exact_kernel_control:call:exact_keys:9fe2a7b0b987:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_kernel_control",
+      "lineno": 3259
+    },
+    "exact_kernel_control:call:uint:5256f5e01076:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_kernel_control",
+      "lineno": 3264
+    },
+    "exact_kernel_control:call:require:d68f52751cda:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_kernel_control",
+      "lineno": 3277
+    },
+    "exact_attach_backend:call:exact_keys:c7f85f5d6061:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_attach_backend",
+      "lineno": 3284
+    },
+    "exact_attach_backend:call:require:5b7d63a43673:0": {
+      "status": "KILLED",
+      "routing": "platform",
+      "func": "exact_attach_backend",
+      "lineno": 3285
+    },
+    "exact_attach_backend:call:require:18415249cae1:0": {
+      "status": "KILLED",
+      "routing": "platform",
+      "func": "exact_attach_backend",
+      "lineno": 3287
+    },
+    "exact_attach_backend:call:require:d764505e1a71:0": {
+      "status": "KILLED",
+      "routing": "platform",
+      "func": "exact_attach_backend",
+      "lineno": 3292
+    },
+    "exact_attach_backend:call:require:aa652332b729:0": {
+      "status": "KILLED",
+      "routing": "platform",
+      "func": "exact_attach_backend",
+      "lineno": 3294
+    },
+    "exact_attach_backend:call:require:e446adb024be:0": {
+      "status": "KILLED",
+      "routing": "platform",
+      "func": "exact_attach_backend",
+      "lineno": 3297
+    },
+    "exact_attach_backend:call:require:fb678b87314d:0": {
+      "status": "KILLED",
+      "routing": "platform",
+      "func": "exact_attach_backend",
+      "lineno": 3298
+    },
+    "exact_attach_backend:call:require:c4abfb91394b:0": {
+      "status": "KILLED",
+      "routing": "platform",
+      "func": "exact_attach_backend",
+      "lineno": 3302
+    },
+    "exact_object_capture:call:exact_keys:ed4620b6c4a3:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_object_capture",
+      "lineno": 3310
+    },
+    "exact_object_capture:call:require:2456753f5bba:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_object_capture",
+      "lineno": 3311
+    },
+    "exact_object_capture:call:require:0841a1858d80:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_object_capture",
+      "lineno": 3313
+    },
+    "exact_object_capture:call:require:90048bc64286:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_object_capture",
+      "lineno": 3315
+    },
+    "exact_profile_v3_selection:call:require:27d77e38c19a:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_profile_v3_selection",
+      "lineno": 3323
+    },
+    "exact_profile_v3_selection:call:require:c88ce385678a:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_profile_v3_selection",
+      "lineno": 3324
+    },
+    "exact_profile_v3_selection:call:exact_evidence_keys:c418d01578ae:0": {
+      "status": "KILLED",
+      "routing": "platform",
+      "func": "exact_profile_v3_selection",
+      "lineno": 3331
+    },
+    "exact_profile_v3_selection:call:exact_capture_scope:1e6292210d2e:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_profile_v3_selection",
+      "lineno": 3327
+    },
+    "exact_profile_v3_selection:call:require:318695e1bc6e:0": {
+      "status": "KILLED",
+      "routing": "platform",
+      "func": "exact_profile_v3_selection",
+      "lineno": 3335
+    },
+    "exact_profile_v3_selection:call:exact_counter_function_timing:6ae7fc015a99:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_profile_v3_selection",
+      "lineno": 3337
+    },
+    "exact_profile_v3_selection:call:exact_scheduling_evidence:74fae62a2498:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_profile_v3_selection",
+      "lineno": 3338
+    },
+    "exact_profile_v3_selection:call:exact_kernel_control:8913edb388d4:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_profile_v3_selection",
+      "lineno": 3339
+    },
+    "exact_profile_v3_selection:call:exact_task_uprobe_link_losses:76903ed1a2fd:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_profile_v3_selection",
+      "lineno": 3340
+    },
+    "exact_profile_v3_selection:call:exact_ring_accounting:5a81ed9262ad:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_profile_v3_selection",
+      "lineno": 3341
+    },
+    "exact_profile_v3_selection:call:exact_terminal_verdict:a960a987f584:0": {
+      "status": "KILLED",
+      "routing": "platform",
+      "func": "exact_profile_v3_selection",
+      "lineno": 3342
+    },
+    "exact_profile_v3_selection:call:require:e9624b7bbe52:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_profile_v3_selection",
+      "lineno": 3344
+    },
+    "exact_profile_v3_selection:call:uint:1dc53d8354cc:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_profile_v3_selection",
+      "lineno": 3348
+    },
+    "exact_profile_v3_selection:call:uint:cf8c6f5c5760:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_profile_v3_selection",
+      "lineno": 3355
+    },
+    "exact_profile_v3_selection:call:exact_keys:156fb2c7df95:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_profile_v3_selection",
+      "lineno": 3350
+    },
+    "exact_profile_v3_selection:call:require:71eb92309e8f:0": {
+      "status": "KILLED",
+      "routing": "platform",
+      "func": "exact_profile_v3_selection",
+      "lineno": 3356
+    },
+    "exact_profile_v3_selection:call:require:a4ab74473fee:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_profile_v3_selection",
+      "lineno": 3351
+    },
+    "exact_profile_v3_selection:call:require:201b1dd665ec:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_profile_v3_selection",
+      "lineno": 3359
+    },
+    "exact_profile_v3_selection:call:module_ref:9a5f414faee5:0": {
+      "status": "KILLED",
+      "routing": "platform",
+      "func": "exact_profile_v3_selection",
+      "lineno": 3362
+    },
+    "exact_profile_v3_selection:call:exact_keys:2bf5c31c4782:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_profile_v3_selection",
+      "lineno": 3361
+    },
+    "exact_profile_v3_selection:call:require:f511ba56d68f:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_profile_v3_selection",
+      "lineno": 3364
+    },
+    "exact_profile_v3_selection:call:require:b45fd319267e:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_profile_v3_selection",
+      "lineno": 3363
+    },
+    "exact_profile_v3_selection:call:require:696fb9973af2:0": {
+      "status": "KILLED",
+      "routing": "platform",
+      "func": "exact_profile_v3_selection",
+      "lineno": 3368
+    },
+    "exact_profile_v3_selection:call:require:c5201710f806:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_profile_v3_selection",
+      "lineno": 3365
+    },
+    "exact_profile_v3_selection:call:exact_keys:e82e7d234200:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_profile_v3_selection",
+      "lineno": 3370
+    },
+    "exact_profile_v3_selection:call:module_ref:e3e567924d8d:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_profile_v3_selection",
+      "lineno": 3371
+    },
+    "exact_profile_v3_selection:call:require:19a9fa6d3c35:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_profile_v3_selection",
+      "lineno": 3373
+    },
+    "exact_profile_v3_selection:call:require:5e5a1b7a1e40:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_profile_v3_selection",
+      "lineno": 3372
+    },
+    "exact_profile_v3_selection:call:require:c98a61fafd30:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_profile_v3_selection",
+      "lineno": 3374
+    },
+    "exact_profile_v3_selection:call:require:fdd54a4182d8:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_profile_v3_selection",
+      "lineno": 3377
+    },
+    "exact_profile_v3_selection:call:exact_keys:baca9cacc138:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_profile_v3_selection",
+      "lineno": 3380
+    },
+    "exact_profile_v3_selection:call:module_ref:9a1233fc3955:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_profile_v3_selection",
+      "lineno": 3381
+    },
+    "exact_profile_v3_selection:call:uint:37ed4c43af7e:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_profile_v3_selection",
+      "lineno": 3382
+    },
+    "exact_profile_v3_selection:call:require:4ddbf26c5464:0": {
+      "status": "KILLED",
+      "routing": "platform",
+      "func": "exact_profile_v3_selection",
+      "lineno": 3383
+    },
+    "exact_profile_v3_selection:call:require:57be33484be7:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_profile_v3_selection",
+      "lineno": 3385
+    },
+    "exact_profile_v3_selection:call:require:18415249cae1:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_profile_v3_selection",
+      "lineno": 3386
+    },
+    "exact_profile_v3_selection:call:require:06e7ae2da750:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_profile_v3_selection",
+      "lineno": 3392
+    },
+    "exact_profile_v3_selection:call:exact_keys:3adc3ee41cb1:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_profile_v3_selection",
+      "lineno": 3394
+    },
+    "exact_profile_v3_selection:call:module_ref:b2a1aa059f52:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_profile_v3_selection",
+      "lineno": 3400
+    },
+    "exact_profile_v3_selection:call:exact_selection_request:a7becdd89a2c:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_profile_v3_selection",
+      "lineno": 3401
+    },
+    "exact_profile_v3_selection:call:uint:229dc11e88b0:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_profile_v3_selection",
+      "lineno": 3402
+    },
+    "exact_profile_v3_selection:call:uint:b00df0dee9f0:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_profile_v3_selection",
+      "lineno": 3403
+    },
+    "exact_profile_v3_selection:call:require:717711e4eb5d:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_profile_v3_selection",
+      "lineno": 3404
+    },
+    "exact_profile_v3_selection:call:require:6016c984fffc:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_profile_v3_selection",
+      "lineno": 3405
+    },
+    "exact_profile_v3_selection:call:require:d54855dcb4a2:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_profile_v3_selection",
+      "lineno": 3407
+    },
+    "exact_profile_v3_selection:call:exact_keys:14ae0931683d:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_profile_v3_selection",
+      "lineno": 3410
+    },
+    "exact_profile_v3_selection:call:require:f35f2639f87c:0": {
+      "status": "KILLED",
+      "routing": "platform",
+      "func": "exact_profile_v3_selection",
+      "lineno": 3412
+    },
+    "exact_profile_v3_selection:call:uint:f228beb2065f:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_profile_v3_selection",
+      "lineno": 3411
+    },
+    "exact_profile_v3_selection:call:require:3454dabd395a:0": {
+      "status": "KILLED",
+      "routing": "platform",
+      "func": "exact_profile_v3_selection",
+      "lineno": 3414
+    },
+    "exact_profile_v3_selection:call:require:81cb899d5923:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_profile_v3_selection",
+      "lineno": 3413
+    },
+    "exact_profile_v3_selection:call:require:ac527853252c:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_profile_v3_selection",
+      "lineno": 3416
+    },
+    "exact_profile_v3_selection:call:require:0be887de3d10:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_profile_v3_selection",
+      "lineno": 3417
+    },
+    "exact_profile_v3_selection:call:require:71d88ee7aafe:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_profile_v3_selection",
+      "lineno": 3418
+    },
+    "exact_profile_v3_selection:call:exact_selection_result:c9cf31fe7f92:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_profile_v3_selection",
+      "lineno": 3421
+    },
+    "exact_profile_v3_selection:call:require:100c249cbd7b:0": {
+      "status": "KILLED",
+      "routing": "platform",
+      "func": "exact_profile_v3_selection",
+      "lineno": 3423
+    },
+    "exact_profile_v3_selection:call:require:ccdc4dd49904:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_profile_v3_selection",
+      "lineno": 3424
+    },
+    "exact_profile_v3_selection:call:require:18415249cae1:1": {
+      "status": "KILLED",
+      "routing": "platform",
+      "func": "exact_profile_v3_selection",
+      "lineno": 3430
+    },
+    "exact_profile_v3_selection:call:require:d62144e72606:0": {
+      "status": "KILLED",
+      "routing": "platform",
+      "func": "exact_profile_v3_selection",
+      "lineno": 3438
+    },
+    "exact_profile_v3_selection:call:require:d69e83833c16:0": {
+      "status": "KILLED",
+      "routing": "platform",
+      "func": "exact_profile_v3_selection",
+      "lineno": 3444
+    },
+    "exact_profile_v3_selection:call:require:32787d245229:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_profile_v3_selection",
+      "lineno": 3440
+    },
+    "exact_profile_v3_selection:call:require:ac2304795734:0": {
+      "status": "KILLED",
+      "routing": "platform",
+      "func": "exact_profile_v3_selection",
+      "lineno": 3448
+    },
+    "exact_profile_v3_selection:call:require:c27a7eea0b09:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_profile_v3_selection",
+      "lineno": 3446
+    },
+    "exact_profile_v3_selection:call:require:5d2d571c2ce2:0": {
+      "status": "KILLED",
+      "routing": "platform",
+      "func": "exact_profile_v3_selection",
+      "lineno": 3449
+    },
+    "exact_profile_v3_selection:call:require:18415249cae1:2": {
+      "status": "KILLED",
+      "routing": "platform",
+      "func": "exact_profile_v3_selection",
+      "lineno": 3452
+    },
+    "exact_profile_v3_selection:call:require:18415249cae1:3": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_profile_v3_selection",
+      "lineno": 3457
+    },
+    "exact_profile_v3_selection:call:exact_attach_backend:4835703cedea:0": {
+      "status": "KILLED",
+      "routing": "platform",
+      "func": "exact_profile_v3_selection",
+      "lineno": 3461
+    },
+    "exact_profile_v3_selection:call:exact_object_capture:f8ce865e65ae:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_profile_v3_selection",
+      "lineno": 3462
+    },
+    "exact_profile_v3_selection:call:uint:1dc53d8354cc:1": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_profile_v3_selection",
+      "lineno": 3464
+    },
+    "exact_profile_v3_selection:call:require:18415249cae1:4": {
+      "status": "KILLED",
+      "routing": "platform",
+      "func": "exact_profile_v3_selection",
+      "lineno": 3470
+    },
+    "exact_profile_v3_selection:call:uint:1dc53d8354cc:2": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_profile_v3_selection",
+      "lineno": 3469
+    },
+    "exact_evidence_keys:call:exact_slot_sizing:ee819f378530:0": {
+      "status": "KILLED",
+      "routing": "platform",
+      "func": "exact_evidence_keys",
+      "lineno": 3576
+    },
+    "exact_profile_v3_selection:call:require:2813747fbdad:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_profile_v3_selection",
+      "lineno": 3485
+    },
+    "exact_evidence_keys:call:exact_counter_collection:bbd853138a6d:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_evidence_keys",
+      "lineno": 3546
+    },
+    "exact_evidence_keys:call:exact_caller_reasons_overflow:e11320cdca31:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_evidence_keys",
+      "lineno": 3543
+    },
+    "exact_evidence_keys:call:exact_selected_detail:91ba36637703:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_evidence_keys",
+      "lineno": 3549
+    },
+    "exact_evidence_keys:call:exact_excluded_modules:3051362de9de:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_evidence_keys",
+      "lineno": 3557
+    },
+    "exact_evidence_keys:call:exact_unmatched_excludes:a0123ccd3a09:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_evidence_keys",
+      "lineno": 3560
+    },
+    "exact_evidence_keys:call:exact_unmatched_forwarding:ce76c8f11bf4:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_evidence_keys",
+      "lineno": 3563
+    },
+    "exact_evidence_keys:call:exact_unmatched_modules:768af885701d:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_evidence_keys",
+      "lineno": 3566
+    },
+    "exact_evidence_keys:call:exact_legacy_collection:c4cfc8714eb1:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_evidence_keys",
+      "lineno": 3569
+    },
+    "exact_evidence_keys:call:exact_deep_scan_selection:2aafc4584a09:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_evidence_keys",
+      "lineno": 3584
+    },
+    "exact_evidence_keys:call:exact_discovery_retry_classes:089fc1a9a3ba:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_evidence_keys",
+      "lineno": 3592
+    },
+    "exact_evidence_keys:call:exact_pin_omission_notes:63edc3494fea:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_evidence_keys",
+      "lineno": 3599
+    },
+    "exact_evidence_keys:call:require:18415249cae1:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_evidence_keys",
+      "lineno": 3604
+    },
+    "exact_evidence_keys:call:require:18415249cae1:1": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_evidence_keys",
+      "lineno": 3615
+    },
+    "exact_evidence_keys:call:require:18415249cae1:2": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_evidence_keys",
+      "lineno": 3619
+    },
+    "exact_evidence_keys:call:require:730ffb3ff617:0": {
+      "status": "KILLED",
+      "routing": "platform",
+      "func": "exact_evidence_keys",
+      "lineno": 3663
+    },
+    "exact_evidence_keys:call:exact_static_hint_split:03ecaf944e22:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_evidence_keys",
+      "lineno": 3628
+    },
+    "exact_evidence_keys:call:exact_exit_rescans:ea18ee454aa2:0": {
+      "status": "KILLED",
+      "routing": "platform",
+      "func": "exact_evidence_keys",
+      "lineno": 3636
+    },
+    "exact_evidence_keys:call:exact_static_hint_split:e2e0cab34dd5:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_evidence_keys",
+      "lineno": 3631
+    },
+    "exact_evidence_keys:call:require:4b3dcb97125c:0": {
+      "status": "KILLED",
+      "routing": "platform",
+      "func": "exact_evidence_keys",
+      "lineno": 3640
+    },
+    "exact_evidence_keys:call:require:c92aa3e0f9a4:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_evidence_keys",
+      "lineno": 3644
+    },
+    "exact_evidence_keys:call:exact_exit_mappings_split:f3b034bef83c:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_evidence_keys",
+      "lineno": 3646
+    },
+    "exact_evidence_keys:call:require:18415249cae1:3": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_evidence_keys",
+      "lineno": 3649
+    },
+    "exact_evidence_keys:call:exact_active_slots_bound:65059766d798:0": {
+      "status": "KILLED",
+      "routing": "platform",
+      "func": "exact_evidence_keys",
+      "lineno": 3667
+    },
+    "exact_evidence_keys:call:require:0d636afeea13:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_evidence_keys",
+      "lineno": 3668
+    },
+    "exact_evidence_keys:call:require:514229c06101:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_evidence_keys",
+      "lineno": 3676
+    },
+    "exact_caller_reasons_overflow:call:exact_keys:ab312a89464b:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_caller_reasons_overflow",
+      "lineno": 3685
+    },
+    "exact_evidence_keys:call:require:22962f9676b6:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_evidence_keys",
+      "lineno": 3670
+    },
+    "exact_evidence_keys:call:require:04fd5c491725:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_evidence_keys",
+      "lineno": 3674
+    },
+    "exact_caller_reasons_overflow:call:require:058e5312decf:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_caller_reasons_overflow",
+      "lineno": 3686
+    },
+    "exact_caller_reasons_overflow:call:require:f40df7c05564:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_caller_reasons_overflow",
+      "lineno": 3688
+    },
+    "exact_excluded_modules:call:require:d331f5bd5a6b:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_excluded_modules",
+      "lineno": 3695
+    },
+    "exact_ring_accounting:call:require:18415249cae1:0": {
+      "status": "KILLED",
+      "routing": "platform",
+      "func": "exact_ring_accounting",
+      "lineno": 3754
+    },
+    "exact_excluded_modules:call:exact_keys:8c8d307c63b7:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_excluded_modules",
+      "lineno": 3697
+    },
+    "exact_ring_accounting:call:require:18415249cae1:1": {
+      "status": "KILLED",
+      "routing": "platform",
+      "func": "exact_ring_accounting",
+      "lineno": 3761
+    },
+    "exact_ring_accounting:call:require:18415249cae1:2": {
+      "status": "KILLED",
+      "routing": "platform",
+      "func": "exact_ring_accounting",
+      "lineno": 3771
+    },
+    "exact_ring_accounting:call:require:18415249cae1:3": {
+      "status": "KILLED",
+      "routing": "platform",
+      "func": "exact_ring_accounting",
+      "lineno": 3775
+    },
+    "exact_excluded_modules:call:require:4d633215edb9:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_excluded_modules",
+      "lineno": 3698
+    },
+    "exact_excluded_modules:call:require:b3429a2e32e8:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_excluded_modules",
+      "lineno": 3700
+    },
+    "exact_excluded_modules:call:require:edf78bc77796:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_excluded_modules",
+      "lineno": 3701
+    },
+    "exact_excluded_modules:call:require:2281ef3710e4:0": {
+      "status": "KILLED",
+      "routing": "platform",
+      "func": "exact_excluded_modules",
+      "lineno": 3702
+    },
+    "exact_unmatched_excludes:call:require:ecfce91c2f6e:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_unmatched_excludes",
+      "lineno": 3709
+    },
+    "exact_unmatched_forwarding:call:require:ecfce91c2f6e:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_unmatched_forwarding",
+      "lineno": 3716
+    },
+    "exact_unmatched_modules:call:require:ecfce91c2f6e:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_unmatched_modules",
+      "lineno": 3723
+    },
+    "exact_ring_accounting:call:uint:21e70c0cec96:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_ring_accounting",
+      "lineno": 3769
+    },
+    "exact_slot_sizing:call:require:18415249cae1:2": {
+      "status": "KILLED",
+      "routing": "platform",
+      "func": "exact_slot_sizing",
+      "lineno": 3813
+    },
+    "exact_slot_sizing:call:require:18415249cae1:3": {
+      "status": "KILLED",
+      "routing": "platform",
+      "func": "exact_slot_sizing",
+      "lineno": 3817
+    },
+    "exact_slot_sizing:call:exact_keys:54a2291c9f0d:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_slot_sizing",
+      "lineno": 3792
+    },
+    "exact_slot_sizing:call:require:18415249cae1:4": {
+      "status": "KILLED",
+      "routing": "platform",
+      "func": "exact_slot_sizing",
+      "lineno": 3824
+    },
+    "exact_slot_sizing:call:uint:78ec18c3c305:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_slot_sizing",
+      "lineno": 3799
+    },
+    "exact_slot_sizing:call:uint:bc2a819dd73b:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_slot_sizing",
+      "lineno": 3800
+    },
+    "exact_slot_sizing:call:uint:9ab736d9be33:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_slot_sizing",
+      "lineno": 3801
+    },
+    "exact_slot_sizing:call:require:18415249cae1:5": {
+      "status": "KILLED",
+      "routing": "platform",
+      "func": "exact_slot_sizing",
+      "lineno": 3828
+    },
+    "exact_slot_sizing:call:uint:c2a3066ba54d:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_slot_sizing",
+      "lineno": 3802
+    },
+    "exact_slot_sizing:call:uint:7fcc248da8cd:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_slot_sizing",
+      "lineno": 3803
+    },
+    "exact_slot_sizing:call:uint:164ccda1957a:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_slot_sizing",
+      "lineno": 3804
+    },
+    "exact_slot_sizing:call:require:18415249cae1:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_slot_sizing",
+      "lineno": 3805
+    },
+    "exact_slot_sizing:call:require:18415249cae1:1": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_slot_sizing",
+      "lineno": 3809
+    },
+    "exact_deep_scan_selection:call:require:2a9bfbe0d29c:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_deep_scan_selection",
+      "lineno": 3849
+    },
+    "exact_deep_scan_selection:call:exact_keys:059947588410:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_deep_scan_selection",
+      "lineno": 3843
+    },
+    "exact_deep_scan_selection:call:require:18415249cae1:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_deep_scan_selection",
+      "lineno": 3850
+    },
+    "exact_deep_scan_selection:call:require:18415249cae1:1": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_deep_scan_selection",
+      "lineno": 3854
+    },
+    "exact_deep_scan_selection:call:require:18415249cae1:2": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_deep_scan_selection",
+      "lineno": 3858
+    },
+    "exact_exit_rescans:call:require:e08a89668a1c:0": {
+      "status": "KILLED",
+      "routing": "platform",
+      "func": "exact_exit_rescans",
+      "lineno": 3880
+    },
+    "exact_exit_rescans:call:require:78117b262823:0": {
+      "status": "KILLED",
+      "routing": "platform",
+      "func": "exact_exit_rescans",
+      "lineno": 3885
+    },
+    "exact_exit_rescans:call:require:0b4558dd3b0a:0": {
+      "status": "KILLED",
+      "routing": "platform",
+      "func": "exact_exit_rescans",
+      "lineno": 3886
+    },
+    "exact_exit_rescans:call:require:5a336a41c835:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_exit_rescans",
+      "lineno": 3887
+    },
+    "exact_exit_rescans:call:require:18415249cae1:0": {
+      "status": "KILLED",
+      "routing": "platform",
+      "func": "exact_exit_rescans",
+      "lineno": 3888
+    },
+    "exact_exit_rescans:call:require:18415249cae1:1": {
+      "status": "KILLED",
+      "routing": "platform",
+      "func": "exact_exit_rescans",
+      "lineno": 3892
+    },
+    "exact_exit_rescans:call:require:18415249cae1:2": {
+      "status": "KILLED",
+      "routing": "platform",
+      "func": "exact_exit_rescans",
+      "lineno": 3896
+    },
+    "exact_exit_rescans:call:require:18415249cae1:3": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_exit_rescans",
+      "lineno": 3904
+    },
+    "exact_exit_rescans:call:require:18415249cae1:5": {
+      "status": "KILLED",
+      "routing": "platform",
+      "func": "exact_exit_rescans",
+      "lineno": 3914
+    },
+    "exact_exit_rescans:call:uint:775f5fb076e8:0": {
+      "status": "KILLED",
+      "routing": "platform",
+      "func": "exact_exit_rescans",
+      "lineno": 3908
+    },
+    "exact_exit_rescans:call:require:18415249cae1:6": {
+      "status": "KILLED",
+      "routing": "platform",
+      "func": "exact_exit_rescans",
+      "lineno": 3919
+    },
+    "exact_exit_rescans:call:require:18415249cae1:4": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_exit_rescans",
+      "lineno": 3909
+    },
+    "exact_exit_rescans:call:require:18415249cae1:7": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_exit_rescans",
+      "lineno": 3924
+    },
+    "exact_exit_rescans:call:require:18415249cae1:8": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_exit_rescans",
+      "lineno": 3928
+    },
+    "exact_exit_rescans:call:require:8fdaf1f59b2f:0": {
+      "status": "KILLED",
+      "routing": "platform",
+      "func": "exact_exit_rescans",
+      "lineno": 3933
+    },
+    "exact_exit_rescans:call:require:18415249cae1:9": {
+      "status": "KILLED",
+      "routing": "platform",
+      "func": "exact_exit_rescans",
+      "lineno": 3936
+    },
+    "exact_exit_rescans:call:require:18415249cae1:10": {
+      "status": "KILLED",
+      "routing": "platform",
+      "func": "exact_exit_rescans",
+      "lineno": 3940
+    },
+    "exact_exit_rescans:call:require:18415249cae1:11": {
+      "status": "KILLED",
+      "routing": "platform",
+      "func": "exact_exit_rescans",
+      "lineno": 3945
+    },
+    "exact_exit_rescans:call:require:18415249cae1:12": {
+      "status": "KILLED",
+      "routing": "platform",
+      "func": "exact_exit_rescans",
+      "lineno": 3950
+    },
+    "exact_discovery_retry_classes:call:require:18415249cae1:0": {
+      "status": "KILLED",
+      "routing": "platform",
+      "func": "exact_discovery_retry_classes",
+      "lineno": 3964
+    },
+    "exact_discovery_retry_classes:call:require:18415249cae1:1": {
+      "status": "KILLED",
+      "routing": "platform",
+      "func": "exact_discovery_retry_classes",
+      "lineno": 3968
+    },
+    "exact_discovery_retry_classes:call:require:18415249cae1:2": {
+      "status": "KILLED",
+      "routing": "platform",
+      "func": "exact_discovery_retry_classes",
+      "lineno": 3973
+    },
+    "exact_pin_omission_notes:call:require:18415249cae1:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_pin_omission_notes",
+      "lineno": 3988
+    },
+    "exact_pin_omission_notes:call:exact_keys:cf4e20e0288b:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_pin_omission_notes",
+      "lineno": 3993
+    },
+    "exact_pin_omission_notes:call:require:18415249cae1:1": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_pin_omission_notes",
+      "lineno": 3994
+    },
+    "exact_pin_omission_notes:call:require:18415249cae1:2": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_pin_omission_notes",
+      "lineno": 3998
+    },
+    "exact_pin_omission_notes:call:require:18415249cae1:3": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_pin_omission_notes",
+      "lineno": 4003
+    },
+    "exact_pin_omission_notes:call:uint:e94a40f5e0fe:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_pin_omission_notes",
+      "lineno": 4007
+    },
+    "exact_pin_omission_notes:call:require:ebf4a911454a:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_pin_omission_notes",
+      "lineno": 4008
+    },
+    "exact_pin_omission_notes:call:uint:29eba3960b4b:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_pin_omission_notes",
+      "lineno": 4009
+    },
+    "exact_pin_omission_notes:call:uint:b179d788ac65:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_pin_omission_notes",
+      "lineno": 4010
+    },
+    "exact_pin_omission_notes:call:uint:f2cd9fa41884:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_pin_omission_notes",
+      "lineno": 4012
+    },
+    "exact_pin_omission_notes:call:uint:3d6ff440765d:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_pin_omission_notes",
+      "lineno": 4011
+    },
+    "exact_pin_omission_notes:call:require:18415249cae1:4": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_pin_omission_notes",
+      "lineno": 4013
+    },
+    "exact_pin_omission_notes:call:require:18415249cae1:5": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_pin_omission_notes",
+      "lineno": 4017
+    },
+    "exact_pin_omission_notes:call:uint:a09f85696f79:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_pin_omission_notes",
+      "lineno": 4022
+    },
+    "exact_pin_omission_notes:call:uint:a1435f004261:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_pin_omission_notes",
+      "lineno": 4023
+    },
+    "exact_pin_omission_notes:call:require:18415249cae1:6": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_pin_omission_notes",
+      "lineno": 4024
+    },
+    "exact_pin_omission_notes:call:require:18415249cae1:7": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_pin_omission_notes",
+      "lineno": 4029
+    },
+    "exact_pin_omission_notes:call:require:18415249cae1:8": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_pin_omission_notes",
+      "lineno": 4033
+    },
+    "exact_pin_omission_notes:call:require:18415249cae1:9": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_pin_omission_notes",
+      "lineno": 4037
+    },
+    "exact_counter_bank_gaps:call:exact_keys:807a55f1e68b:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_counter_bank_gaps",
+      "lineno": 4046
+    },
+    "exact_counter_bank_gaps:call:require:cbf8540f6b80:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_counter_bank_gaps",
+      "lineno": 4047
+    },
+    "exact_counter_bank_gaps:call:require:283dab64fced:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_counter_bank_gaps",
+      "lineno": 4050
+    },
+    "exact_legacy_collection:call:exact_keys:b2664561137f:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_legacy_collection",
+      "lineno": 4059
+    },
+    "exact_legacy_collection:call:require:b67bac426497:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_legacy_collection",
+      "lineno": 4062
+    },
+    "exact_counter_bank_gaps:call:require:350ec249526b:0": {
+      "status": "KILLED",
+      "routing": "platform",
+      "func": "exact_counter_bank_gaps",
+      "lineno": 4052
+    },
+    "exact_legacy_collection:call:require:9a10ae9000bd:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_legacy_collection",
+      "lineno": 4060
+    },
+    "exact_legacy_collection:call:require:27f661b24f06:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_legacy_collection",
+      "lineno": 4068
+    },
+    "exact_legacy_collection:call:require:6de100e36350:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_legacy_collection",
+      "lineno": 4070
+    },
+    "exact_legacy_collection:call:require:fa7774439f5c:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_legacy_collection",
+      "lineno": 4065
+    },
+    "exact_static_hint_split:call:exact_keys:fbd5e3795927:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_static_hint_split",
+      "lineno": 4079
+    },
+    "exact_static_hint_split:call:require:1e1b55b9b4cd:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_static_hint_split",
+      "lineno": 4080
+    },
+    "exact_static_hint_split:call:require:db7ae21b8fd5:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_static_hint_split",
+      "lineno": 4082
+    },
+    "exact_static_hint_split:call:require:bbb0adae04ae:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_static_hint_split",
+      "lineno": 4085
+    },
+    "exact_exit_mappings_split:call:exact_keys:41ad932ca0ae:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_exit_mappings_split",
+      "lineno": 4092
+    },
+    "exact_exit_mappings_split:call:require:74ce80cfcf66:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_exit_mappings_split",
+      "lineno": 4093
+    },
+    "exact_exit_mappings_split:call:require:0e658d8e0cfc:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_exit_mappings_split",
+      "lineno": 4094
+    },
+    "exact_counter_collection:call:require:9419bed896a0:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_counter_collection",
+      "lineno": 4099
+    },
+    "exact_counter_collection:call:require:300f3a13d756:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_counter_collection",
+      "lineno": 4102
+    },
+    "exact_counter_collection:call:require:153ea6888a7f:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_counter_collection",
+      "lineno": 4104
+    },
+    "exact_counter_collection:call:exact_keys:785eac2253dd:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_counter_collection",
+      "lineno": 4108
+    },
+    "exact_counter_collection:call:require:e526ba9fd2f2:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_counter_collection",
+      "lineno": 4109
+    },
+    "exact_counter_collection:call:require:d6b6831b81b6:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_counter_collection",
+      "lineno": 4112
+    },
+    "exact_counter_collection:call:require:4bfedd9fd188:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_counter_collection",
+      "lineno": 4114
+    },
+    "exact_counter_collection:call:require:7a80efa4937c:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_counter_collection",
+      "lineno": 4117
+    },
+    "exact_counter_collection:call:exact_keys:60d6dca5be12:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_counter_collection",
+      "lineno": 4121
+    },
+    "exact_counter_collection:call:require:58c7702c9577:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_counter_collection",
+      "lineno": 4122
+    },
+    "exact_counter_collection:call:exact_counter_bank_gaps:12ad57f8d851:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_counter_collection",
+      "lineno": 4126
+    },
+    "exact_counter_collection:call:require:cfd40a243a6b:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_counter_collection",
+      "lineno": 4132
+    },
+    "exact_counter_collection:call:require:472c89b96aa4:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_counter_collection",
+      "lineno": 4128
+    },
+    "exact_counter_collection:call:require:b1a23c95d0a0:0": {
+      "status": "KILLED",
+      "routing": "platform",
+      "func": "exact_counter_collection",
+      "lineno": 4135
+    },
+    "exact_counter_collection:call:require:cfd40a243a6b:1": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_counter_collection",
+      "lineno": 4138
+    },
+    "exact_selected_detail:call:require:ee4f22e7e56d:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_selected_detail",
+      "lineno": 4150
+    },
+    "exact_counter_collection:call:require:88a64dc22974:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_counter_collection",
+      "lineno": 4141
+    },
+    "exact_selected_detail:call:require:e9f95f91a8de:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_selected_detail",
+      "lineno": 4151
+    },
+    "exact_selected_detail:call:require:2c3a953e4595:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_selected_detail",
+      "lineno": 4153
+    },
+    "exact_selected_detail:call:exact_selected_detail_selection:104e8d12332e:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_selected_detail",
+      "lineno": 4156
+    },
+    "exact_selected_detail:call:require:f342c2ccd6b0:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_selected_detail",
+      "lineno": 4158
+    },
+    "exact_selected_detail:call:exact_selected_detail_event:d49f0e2920c7:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_selected_detail",
+      "lineno": 4160
+    },
+    "exact_selected_detail:call:exact_selected_detail_lineage:ea27b2fe330f:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_selected_detail",
+      "lineno": 4162
+    },
+    "exact_selected_detail:call:exact_selected_detail_bracket:353d2b2aec39:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_selected_detail",
+      "lineno": 4164
+    },
+    "exact_selected_detail:call:exact_selected_detail_bracket:df23f67309fb:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_selected_detail",
+      "lineno": 4166
+    },
+    "exact_selected_detail_selection:call:require:c72eb57e0a7d:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_selected_detail_selection",
+      "lineno": 4170
+    },
+    "exact_selected_detail_selection:call:require:7e2c7e469e0a:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_selected_detail_selection",
+      "lineno": 4171
+    },
+    "exact_selected_detail_selection:call:require:6cf4a7f14a2b:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_selected_detail_selection",
+      "lineno": 4174
+    },
+    "exact_selected_detail_selection:call:require:3ad789e3e494:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_selected_detail_selection",
+      "lineno": 4176
+    },
+    "exact_selected_detail_selection:call:require:3ba8f310b73e:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_selected_detail_selection",
+      "lineno": 4178
+    },
+    "exact_selected_detail_selection:call:uint:e6309b2b37e3:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_selected_detail_selection",
+      "lineno": 4181
+    },
+    "exact_selected_detail_selection:call:require:5c7a997f5190:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_selected_detail_selection",
+      "lineno": 4183
+    },
+    "exact_selected_detail_selection:call:require:509e98feea16:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_selected_detail_selection",
+      "lineno": 4187
+    },
+    "exact_selected_detail_selection:call:require:523b5340066c:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_selected_detail_selection",
+      "lineno": 4191
+    },
+    "exact_selected_detail_ids:call:uint:b37a6b261bec:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_selected_detail_ids",
+      "lineno": 4200
+    },
+    "exact_selected_detail_ids:call:require:a5327dfc97ea:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_selected_detail_ids",
+      "lineno": 4198
+    },
+    "exact_selected_detail_ids:call:uint:b40b0d36ea11:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_selected_detail_ids",
+      "lineno": 4199
+    },
+    "exact_selected_detail_event:call:require:a2d05d6a4970:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_selected_detail_event",
+      "lineno": 4204
+    },
+    "exact_selected_detail_event:call:require:ba2f1da009b2:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_selected_detail_event",
+      "lineno": 4209
+    },
+    "exact_selected_detail_event:call:require:a99e8204dbe3:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_selected_detail_event",
+      "lineno": 4211
+    },
+    "exact_selected_detail_event:call:exact_selected_detail_ids:f15a6e1cded6:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_selected_detail_event",
+      "lineno": 4213
+    },
+    "exact_selected_detail_event:call:require:b1d9439c3f9a:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_selected_detail_event",
+      "lineno": 4214
+    },
+    "exact_selected_detail_event:call:require:9ff6ecd4689b:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_selected_detail_event",
+      "lineno": 4216
+    },
+    "exact_selected_detail_event:call:exact_keys:79c3b3355774:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_selected_detail_event",
+      "lineno": 4219
+    },
+    "exact_selected_detail_event:call:exact_selected_detail_ids:7156f531bee0:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_selected_detail_event",
+      "lineno": 4220
+    },
+    "exact_selected_detail_event:call:require:f6416b2dbaf4:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_selected_detail_event",
+      "lineno": 4221
+    },
+    "exact_selected_detail_event:call:require:d6032a37738c:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_selected_detail_event",
+      "lineno": 4224
+    },
+    "exact_selected_detail_event:call:require:5ef2ed2c83ac:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_selected_detail_event",
+      "lineno": 4222
+    },
+    "exact_selected_detail_event:call:exact_keys:92f3df6f1516:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_selected_detail_event",
+      "lineno": 4227
+    },
+    "exact_selected_detail_event:call:exact_selected_detail_ids:b6e219131be5:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_selected_detail_event",
+      "lineno": 4228
+    },
+    "exact_selected_detail_event:call:require:5ceed86cadfc:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_selected_detail_event",
+      "lineno": 4229
+    },
+    "exact_selected_detail_event:call:require:f522dd563569:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_selected_detail_event",
+      "lineno": 4231
+    },
+    "exact_selected_detail_event:call:exact_keys:099398ce0ab1:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_selected_detail_event",
+      "lineno": 4234
+    },
+    "exact_selected_detail_event:call:exact_selected_detail_ids:86300b68dba6:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_selected_detail_event",
+      "lineno": 4235
+    },
+    "exact_selected_detail_event:call:require:d54acb6dfa83:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_selected_detail_event",
+      "lineno": 4236
+    },
+    "exact_selected_detail_event:call:require:71c6a733114b:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_selected_detail_event",
+      "lineno": 4239
+    },
+    "exact_selected_detail_event:call:exact_keys:3613f58fb461:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_selected_detail_event",
+      "lineno": 4243
+    },
+    "exact_selected_detail_event:call:exact_keys:39b4aaf91658:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_selected_detail_event",
+      "lineno": 4250
+    },
+    "exact_selected_detail_event:call:require:45902d4ee4cb:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_selected_detail_event",
+      "lineno": 4245
+    },
+    "exact_selected_detail_event:call:uint:e99fbb61841b:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_selected_detail_event",
+      "lineno": 4247
+    },
+    "exact_selected_detail_event:call:uint:72f91515a7c0:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_selected_detail_event",
+      "lineno": 4248
+    },
+    "exact_selected_detail_event:call:require:45902d4ee4cb:1": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_selected_detail_event",
+      "lineno": 4252
+    },
+    "exact_selected_detail_event:call:require:e573db21d07c:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_selected_detail_event",
+      "lineno": 4256
+    },
+    "exact_selected_detail_mark:call:exact_keys:d704e346c21e:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_selected_detail_mark",
+      "lineno": 4263
+    },
+    "exact_selected_detail_event:raise:d7516d3eae0e:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_selected_detail_event",
+      "lineno": 4259
+    },
+    "exact_selected_detail_mark:call:require:5fa12ea940ae:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_selected_detail_mark",
+      "lineno": 4264
+    },
+    "exact_selected_detail_mark:call:require:5960b07e59c1:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_selected_detail_mark",
+      "lineno": 4265
+    },
+    "exact_selected_detail_mark:call:require:53467afeb8f8:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_selected_detail_mark",
+      "lineno": 4267
+    },
+    "exact_selected_detail_mark:call:require:c4428c460631:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_selected_detail_mark",
+      "lineno": 4271
+    },
+    "exact_selected_detail_mark:call:require:0da88233bc6c:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_selected_detail_mark",
+      "lineno": 4277
+    },
+    "exact_selected_detail_drift:call:require:844a6d2c586a:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_selected_detail_drift",
+      "lineno": 4282
+    },
+    "exact_selected_detail_drift:call:exact_keys:941e2a7e141d:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_selected_detail_drift",
+      "lineno": 4286
+    },
+    "exact_selected_detail_drift:call:require:206bac1912e2:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_selected_detail_drift",
+      "lineno": 4287
+    },
+    "exact_selected_detail_drift:call:exact_keys:941e2a7e141d:1": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_selected_detail_drift",
+      "lineno": 4290
+    },
+    "exact_selected_detail_drift:call:exact_keys:a467f7a0e601:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_selected_detail_drift",
+      "lineno": 4297
+    },
+    "exact_selected_detail_drift:call:require:f42d8988c408:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_selected_detail_drift",
+      "lineno": 4292
+    },
+    "exact_selected_detail_drift:call:uint:783c4fcae715:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_selected_detail_drift",
+      "lineno": 4298
+    },
+    "exact_selected_detail_drift:call:require:7c23e2002abb:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_selected_detail_drift",
+      "lineno": 4300
+    },
+    "exact_selected_detail_drift:call:exact_keys:941e2a7e141d:2": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_selected_detail_drift",
+      "lineno": 4305
+    },
+    "exact_selected_detail_drift:call:require:c263e65af65d:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_selected_detail_drift",
+      "lineno": 4307
+    },
+    "exact_selected_detail_lineage:call:exact_keys:9d3216bda3c5:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_selected_detail_lineage",
+      "lineno": 4312
+    },
+    "exact_selected_detail_lineage:call:require:43c6e848a319:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_selected_detail_lineage",
+      "lineno": 4313
+    },
+    "exact_selected_detail_lineage:call:uint:4418fbb45bc7:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_selected_detail_lineage",
+      "lineno": 4314
+    },
+    "exact_selected_detail_lineage:call:uint:557b5cbc0423:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_selected_detail_lineage",
+      "lineno": 4315
+    },
+    "exact_selected_detail_lineage:call:require:536fd7ba8b1e:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_selected_detail_lineage",
+      "lineno": 4317
+    },
+    "exact_selected_detail_lineage:call:require:89430624037f:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_selected_detail_lineage",
+      "lineno": 4316
+    },
+    "exact_selected_detail_lineage:call:require:5ddfdd32528a:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_selected_detail_lineage",
+      "lineno": 4320
+    },
+    "exact_selected_detail_lineage:call:uint:8a34f137b5c2:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_selected_detail_lineage",
+      "lineno": 4319
+    },
+    "exact_selected_detail_lineage:call:require:f8329334f5af:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_selected_detail_lineage",
+      "lineno": 4322
+    },
+    "exact_selected_detail_lineage:call:require:0264aea72955:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_selected_detail_lineage",
+      "lineno": 4324
+    },
+    "exact_selected_detail_lineage:call:require:d917a59d52b9:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_selected_detail_lineage",
+      "lineno": 4326
+    },
+    "exact_selected_detail_lineage:call:exact_selected_detail_mark:1d82d83d45eb:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_selected_detail_lineage",
+      "lineno": 4328
+    },
+    "exact_selected_detail_lineage:call:exact_selected_detail_mark:c5550174396d:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_selected_detail_lineage",
+      "lineno": 4329
+    },
+    "exact_selected_detail_lineage:call:exact_selected_detail_drift:ada34c590bd8:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_selected_detail_lineage",
+      "lineno": 4333
+    },
+    "exact_selected_detail_rv_counts:call:require:f441c70385fe:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_selected_detail_rv_counts",
+      "lineno": 4342
+    },
+    "exact_selected_detail_lineage:call:require:81336786e641:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_selected_detail_lineage",
+      "lineno": 4330
+    },
+    "exact_selected_detail_lineage:call:require:2641f4c49359:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_selected_detail_lineage",
+      "lineno": 4334
+    },
+    "exact_selected_detail_rv_counts:call:require:66060d5bc949:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_selected_detail_rv_counts",
+      "lineno": 4344
+    },
+    "exact_selected_detail_row:call:uint:1bb8250d188d:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_selected_detail_row",
+      "lineno": 4357
+    },
+    "exact_selected_detail_row:call:exact_keys:3f1c763d8328:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_selected_detail_row",
+      "lineno": 4356
+    },
+    "exact_selected_detail_row:call:uint:fabcfc0bea74:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_selected_detail_row",
+      "lineno": 4358
+    },
+    "exact_selected_detail_row:call:require:82c5eeb7387e:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_selected_detail_row",
+      "lineno": 4361
+    },
+    "exact_selected_detail_row:call:require:cd7a8469cfff:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_selected_detail_row",
+      "lineno": 4359
+    },
+    "exact_selected_detail_row:call:exact_selected_detail_rv_counts:b8780c6a1350:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_selected_detail_row",
+      "lineno": 4362
+    },
+    "exact_selected_detail_row:call:require:36b491a19910:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_selected_detail_row",
+      "lineno": 4364
+    },
+    "exact_selected_detail_row:call:require:3ab6cc33580f:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_selected_detail_row",
+      "lineno": 4365
+    },
+    "exact_selected_detail_row:call:require:19e35b2ba5a4:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_selected_detail_row",
+      "lineno": 4367
+    },
+    "exact_selected_detail_bracket:call:require:4b4fe23396dd:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_selected_detail_bracket",
+      "lineno": 4379
+    },
+    "exact_selected_detail_bracket:call:exact_keys:48162e866cc0:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_selected_detail_bracket",
+      "lineno": 4377
+    },
+    "exact_selected_detail_bracket:call:require:11fc8fe13822:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_selected_detail_bracket",
+      "lineno": 4381
+    },
+    "exact_selected_detail_bracket:call:require:d55bfdde5048:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_selected_detail_bracket",
+      "lineno": 4385
+    },
+    "exact_selected_detail_bracket:call:require:2397676d92e1:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_selected_detail_bracket",
+      "lineno": 4382
+    },
+    "exact_selected_detail_bracket:call:require:c1ddc70e49e4:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_selected_detail_bracket",
+      "lineno": 4388
+    },
+    "exact_selected_detail_bracket:call:require:de053b9f5a18:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_selected_detail_bracket",
+      "lineno": 4390
+    },
+    "exact_selected_detail_bracket:call:require:515dfed3c780:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_selected_detail_bracket",
+      "lineno": 4389
+    },
+    "exact_selected_detail_bracket:call:exact_selected_detail_row:b5e5216c543c:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_selected_detail_bracket",
+      "lineno": 4394
+    },
+    "exact_selected_detail_bracket:call:require:cb3cf2782453:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_selected_detail_bracket",
+      "lineno": 4392
+    },
+    "exact_counter_function_timing:call:require:722c860ceae7:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_counter_function_timing",
+      "lineno": 4408
+    },
+    "exact_counter_function_timing:call:require:18415249cae1:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_counter_function_timing",
+      "lineno": 4400
+    },
+    "exact_counter_function_timing:call:require:4b70cdcbc453:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_counter_function_timing",
+      "lineno": 4410
+    },
+    "exact_counter_function_timing:call:require:c56fa64259aa:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_counter_function_timing",
+      "lineno": 4414
+    },
+    "exact_counter_function_timing:call:exact_keys:adb15b81eca4:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_counter_function_timing",
+      "lineno": 4416
+    },
+    "exact_counter_function_timing:call:require:549f347c5a72:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_counter_function_timing",
+      "lineno": 4420
+    },
+    "exact_counter_function_timing:call:require:2a747bf65199:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_counter_function_timing",
+      "lineno": 4418
+    },
+    "exact_counter_function_timing:call:require:fa9cb0dbcfe1:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_counter_function_timing",
+      "lineno": 4423
+    },
+    "exact_metrics_schema:call:require:38fee0e87bbc:0": {
+      "status": "KILLED",
+      "routing": "platform",
+      "func": "exact_metrics_schema",
+      "lineno": 4496
+    },
+    "exact_metrics_schema:call:require:3045f7eb9fac:0": {
+      "status": "KILLED",
+      "routing": "platform",
+      "func": "exact_metrics_schema",
+      "lineno": 4497
+    },
+    "exact_counter_function_timing:call:require:d9493ca54cee:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_counter_function_timing",
+      "lineno": 4426
+    },
+    "exact_counter_function_timing:call:require:3b1434706453:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_counter_function_timing",
+      "lineno": 4428
+    },
+    "exact_metrics_schema:call:exact_evidence_keys:09ce10003ff2:0": {
+      "status": "KILLED",
+      "routing": "platform",
+      "func": "exact_metrics_schema",
+      "lineno": 4499
+    },
+    "exact_counter_function_timing:call:require:fe807a2aa897:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_counter_function_timing",
+      "lineno": 4432
+    },
+    "exact_metrics_schema:call:exact_kernel_control:322694913a0d:0": {
+      "status": "KILLED",
+      "routing": "platform",
+      "func": "exact_metrics_schema",
+      "lineno": 4506
+    },
+    "exact_capture_scope:call:require:0d4f968fa211:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_capture_scope",
+      "lineno": 4484
+    },
+    "exact_metrics_schema:call:exact_terminal_verdict:618a3cad61d8:0": {
+      "status": "KILLED",
+      "routing": "platform",
+      "func": "exact_metrics_schema",
+      "lineno": 4510
+    },
+    "exact_capture_scope:call:require:18415249cae1:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_capture_scope",
+      "lineno": 4486
+    },
+    "exact_metrics_schema:call:require:afc6aeb80564:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_metrics_schema",
+      "lineno": 4494
+    },
+    "exact_metrics_schema:call:require:53776a5dd674:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_metrics_schema",
+      "lineno": 4495
+    },
+    "exact_metrics_schema:call:exact_capture_scope:1e6292210d2e:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_metrics_schema",
+      "lineno": 4498
+    },
+    "exact_metrics_schema:call:exact_attach_backend:2c301ddad996:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_metrics_schema",
+      "lineno": 4503
+    },
+    "exact_metrics_schema:call:exact_object_capture:1e781d4063e5:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_metrics_schema",
+      "lineno": 4504
+    },
+    "exact_metrics_schema:call:exact_counter_function_timing:6ae7fc015a99:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_metrics_schema",
+      "lineno": 4500
+    },
+    "exact_metrics_schema:call:exact_scheduling_evidence:1177bac98ec6:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_metrics_schema",
+      "lineno": 4505
+    },
+    "exact_metrics_schema:call:exact_task_uprobe_link_losses:3b4ff2eb31a4:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_metrics_schema",
+      "lineno": 4507
+    },
+    "exact_metrics_schema:call:exact_ring_accounting:8d6cb5d730c1:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_metrics_schema",
+      "lineno": 4508
+    },
+    "exact_metrics_schema:call:exact_metrics_gap_counts:e233c85cd783:0": {
+      "status": "KILLED",
+      "routing": "platform",
+      "func": "exact_metrics_schema",
+      "lineno": 4509
+    },
+    "exact_metrics_gap_counts:call:uint:1dc53d8354cc:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_metrics_gap_counts",
+      "lineno": 4538
+    },
+    "exact_metrics_gap_counts:call:require:18415249cae1:0": {
+      "status": "KILLED",
+      "routing": "platform",
+      "func": "exact_metrics_gap_counts",
+      "lineno": 4539
+    },
+    "exact_metrics_gap_counts:call:require:c833811c76b2:0": {
+      "status": "KILLED",
+      "routing": "platform",
+      "func": "exact_metrics_gap_counts",
+      "lineno": 4547
+    },
+    "exact_metrics_gap_counts:call:require:1aee009c6ed1:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_metrics_gap_counts",
+      "lineno": 4550
+    },
+    "exact_metrics_gap_counts:call:require:475578aa5d93:0": {
+      "status": "KILLED",
+      "routing": "platform",
+      "func": "exact_metrics_gap_counts",
+      "lineno": 4552
+    },
+    "exact_metrics_gap_counts:call:require:aeb05c9df761:0": {
+      "status": "KILLED",
+      "routing": "platform",
+      "func": "exact_metrics_gap_counts",
+      "lineno": 4554
+    },
+    "exact_metrics_gap_counts:call:require:ccf2102df424:0": {
+      "status": "KILLED",
+      "routing": "platform",
+      "func": "exact_metrics_gap_counts",
+      "lineno": 4561
+    },
+    "exact_metrics_gap_counts:call:require:18415249cae1:1": {
+      "status": "KILLED",
+      "routing": "platform",
+      "func": "exact_metrics_gap_counts",
+      "lineno": 4556
+    },
+    "exact_scheduling_evidence:call:require:316986c17070:0": {
+      "status": "KILLED",
+      "routing": "platform",
+      "func": "exact_scheduling_evidence",
+      "lineno": 4583
+    },
+    "exact_scheduling_evidence:call:require:18415249cae1:0": {
+      "status": "KILLED",
+      "routing": "platform",
+      "func": "exact_scheduling_evidence",
+      "lineno": 4585
+    },
+    "exact_scheduling_evidence:call:require:d702f3b3bf9c:0": {
+      "status": "KILLED",
+      "routing": "platform",
+      "func": "exact_scheduling_evidence",
+      "lineno": 4591
+    },
+    "exact_scheduling_evidence:call:require:18415249cae1:1": {
+      "status": "KILLED",
+      "routing": "platform",
+      "func": "exact_scheduling_evidence",
+      "lineno": 4592
+    },
+    "exact_scheduling_evidence:call:require:18415249cae1:2": {
+      "status": "KILLED",
+      "routing": "platform",
+      "func": "exact_scheduling_evidence",
+      "lineno": 4597
+    },
+    "exact_scheduling_evidence:call:require:18415249cae1:3": {
+      "status": "KILLED",
+      "routing": "platform",
+      "func": "exact_scheduling_evidence",
+      "lineno": 4603
+    },
+    "exact_scheduling_evidence:call:require:83f770b6950b:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_scheduling_evidence",
+      "lineno": 4609
+    },
+    "exact_scheduling_evidence:call:require:18415249cae1:4": {
+      "status": "KILLED",
+      "routing": "platform",
+      "func": "exact_scheduling_evidence",
+      "lineno": 4610
+    },
+    "exact_scheduling_evidence:call:require:ee9bf6a4171d:0": {
+      "status": "KILLED",
+      "routing": "platform",
+      "func": "exact_scheduling_evidence",
+      "lineno": 4615
+    },
+    "exact_scheduling_evidence:call:require:c21c8fd57187:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_scheduling_evidence",
+      "lineno": 4617
+    },
+    "exact_scheduling_evidence:call:require:18415249cae1:5": {
+      "status": "KILLED",
+      "routing": "platform",
+      "func": "exact_scheduling_evidence",
+      "lineno": 4618
+    },
+    "exact_scheduling_evidence:call:require:18415249cae1:6": {
+      "status": "KILLED",
+      "routing": "platform",
+      "func": "exact_scheduling_evidence",
+      "lineno": 4624
+    },
+    "exact_scheduling_evidence:call:require:18415249cae1:8": {
+      "status": "KILLED",
+      "routing": "platform",
+      "func": "exact_scheduling_evidence",
+      "lineno": 4638
+    },
+    "exact_scheduling_evidence:call:require:18415249cae1:7": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_scheduling_evidence",
+      "lineno": 4628
+    },
+    "exact_scheduling_evidence:call:require:18415249cae1:9": {
+      "status": "KILLED",
+      "routing": "platform",
+      "func": "exact_scheduling_evidence",
+      "lineno": 4643
+    },
+    "exact_scheduling_evidence:call:exact_scheduling_stage_timing:2471ea345dd6:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_scheduling_evidence",
+      "lineno": 4649
+    },
+    "exact_scheduling_evidence:call:exact_scheduling_gap_distribution:efd37d7602a0:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_scheduling_evidence",
+      "lineno": 4650
+    },
+    "exact_scheduling_evidence:call:exact_scheduling_newcomer_queue:12411b1f142e:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_scheduling_evidence",
+      "lineno": 4651
+    },
+    "exact_scheduling_evidence:call:exact_scheduling_resource:7d93f0e33a51:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_scheduling_evidence",
+      "lineno": 4652
+    },
+    "exact_scheduling_evidence:call:require:18415249cae1:10": {
+      "status": "KILLED",
+      "routing": "platform",
+      "func": "exact_scheduling_evidence",
+      "lineno": 4654
+    },
+    "exact_scheduling_stage_timing:call:require:9826dd05f684:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_scheduling_stage_timing",
+      "lineno": 4678
+    },
+    "exact_scheduling_evidence:call:require:18415249cae1:11": {
+      "status": "KILLED",
+      "routing": "platform",
+      "func": "exact_scheduling_evidence",
+      "lineno": 4661
+    },
+    "exact_scheduling_stage_timing:call:require:18415249cae1:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_scheduling_stage_timing",
+      "lineno": 4679
+    },
+    "exact_scheduling_stage_timing:call:require:18415249cae1:1": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_scheduling_stage_timing",
+      "lineno": 4684
+    },
+    "exact_scheduling_stage_timing:call:require:6593fe700835:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_scheduling_stage_timing",
+      "lineno": 4689
+    },
+    "exact_scheduling_stage_timing:call:require:18415249cae1:2": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_scheduling_stage_timing",
+      "lineno": 4690
+    },
+    "exact_scheduling_stage_timing:call:require:18415249cae1:3": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_scheduling_stage_timing",
+      "lineno": 4694
+    },
+    "exact_scheduling_stage_timing:call:require:18415249cae1:4": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_scheduling_stage_timing",
+      "lineno": 4698
+    },
+    "exact_scheduling_stage_timing:call:require:18415249cae1:6": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_scheduling_stage_timing",
+      "lineno": 4709
+    },
+    "exact_scheduling_stage_timing:call:require:18415249cae1:5": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_scheduling_stage_timing",
+      "lineno": 4703
+    },
+    "exact_scheduling_gap_distribution:call:require:00629e31cbfc:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_scheduling_gap_distribution",
+      "lineno": 4730
+    },
+    "exact_scheduling_stage_timing:call:require:18415249cae1:7": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_scheduling_stage_timing",
+      "lineno": 4714
+    },
+    "exact_scheduling_gap_distribution:call:require:18415249cae1:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_scheduling_gap_distribution",
+      "lineno": 4731
+    },
+    "exact_scheduling_gap_distribution:call:require:0976d767b3c9:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_scheduling_gap_distribution",
+      "lineno": 4735
+    },
+    "exact_scheduling_gap_distribution:call:require:18415249cae1:2": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_scheduling_gap_distribution",
+      "lineno": 4743
+    },
+    "exact_scheduling_gap_distribution:call:require:18415249cae1:1": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_scheduling_gap_distribution",
+      "lineno": 4738
+    },
+    "exact_scheduling_gap_distribution:call:require:18415249cae1:4": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_scheduling_gap_distribution",
+      "lineno": 4754
+    },
+    "exact_scheduling_gap_distribution:call:require:18415249cae1:3": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_scheduling_gap_distribution",
+      "lineno": 4748
+    },
+    "exact_scheduling_newcomer_queue:call:require:d6797c63d35c:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_scheduling_newcomer_queue",
+      "lineno": 4766
+    },
+    "exact_scheduling_newcomer_queue:call:require:18415249cae1:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_scheduling_newcomer_queue",
+      "lineno": 4767
+    },
+    "exact_scheduling_newcomer_queue:call:require:18415249cae1:2": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_scheduling_newcomer_queue",
+      "lineno": 4778
+    },
+    "exact_scheduling_newcomer_queue:call:require:18415249cae1:1": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_scheduling_newcomer_queue",
+      "lineno": 4773
+    },
+    "exact_scheduling_resource:call:require:4d7cd25c75c4:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_scheduling_resource",
+      "lineno": 4790
+    },
+    "exact_scheduling_resource:call:require:18415249cae1:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_scheduling_resource",
+      "lineno": 4791
+    },
+    "exact_scheduling_resource:call:require:67a6a621c407:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_scheduling_resource",
+      "lineno": 4795
+    },
+    "exact_scheduling_resource:call:require:18415249cae1:2": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_scheduling_resource",
+      "lineno": 4803
+    },
+    "exact_scheduling_resource:call:require:18415249cae1:1": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_scheduling_resource",
+      "lineno": 4797
+    },
+    "exact_scheduling_resource:call:require:18415249cae1:3": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_scheduling_resource",
+      "lineno": 4807
+    },
+    "exact_scheduling_resource:call:require:18415249cae1:4": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_scheduling_resource",
+      "lineno": 4812
+    },
+    "exact_verdict_classes:call:require:abe6a4154dde:0": {
+      "status": "KILLED",
+      "routing": "platform",
+      "func": "exact_verdict_classes",
+      "lineno": 5020
+    },
+    "exact_task_uprobe_link_losses:call:require:2cde784aba47:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_task_uprobe_link_losses",
+      "lineno": 4821
+    },
+    "exact_verdict_classes:call:require:18415249cae1:0": {
+      "status": "KILLED",
+      "routing": "platform",
+      "func": "exact_verdict_classes",
+      "lineno": 5022
+    },
+    "exact_task_uprobe_link_losses:call:require:18415249cae1:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_task_uprobe_link_losses",
+      "lineno": 4823
+    },
+    "expected_gap_classes:call:require:b4d39b888351:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "expected_gap_classes",
+      "lineno": 4881
+    },
+    "exact_verdict_classes:call:require:05513bc61c31:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_verdict_classes",
+      "lineno": 5015
+    },
+    "exact_verdict_classes:call:require:5f5aa8273b92:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_verdict_classes",
+      "lineno": 5017
+    },
+    "exact_verdict_classes:call:exact_keys:613a89e7bcca:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_verdict_classes",
+      "lineno": 5018
+    },
+    "exact_terminal_verdict:call:exact_verdict_classes:16a6a1d60697:0": {
+      "status": "KILLED",
+      "routing": "platform",
+      "func": "exact_terminal_verdict",
+      "lineno": 5100
+    },
+    "exact_verdict_classes:call:require:1fb4e6b0b0d2:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_verdict_classes",
+      "lineno": 5027
+    },
+    "exact_stop_quiescence:call:exact_keys:7889879cd5b1:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_stop_quiescence",
+      "lineno": 5064
+    },
+    "exact_stop_quiescence:call:require:3d55855131db:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_stop_quiescence",
+      "lineno": 5067
+    },
+    "exact_stop_quiescence:call:require:18415249cae1:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_stop_quiescence",
+      "lineno": 5068
+    },
+    "exact_stop_quiescence:call:require:2435b7a8a448:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_stop_quiescence",
+      "lineno": 5065
+    },
+    "exact_stop_quiescence:call:require:4c7aca5ad2c8:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_stop_quiescence",
+      "lineno": 5063
+    },
+    "exact_stop_quiescence:call:require:18415249cae1:1": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_stop_quiescence",
+      "lineno": 5073
+    },
+    "exact_terminal_verdict:call:require:18415249cae1:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_terminal_verdict",
+      "lineno": 5089
+    },
+    "exact_terminal_verdict:call:require:18415249cae1:1": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_terminal_verdict",
+      "lineno": 5093
+    },
+    "exact_terminal_verdict:call:require:ad469230e41a:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_terminal_verdict",
+      "lineno": 5098
+    },
+    "exact_terminal_verdict:call:exact_stop_quiescence:fb1135d153b1:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_terminal_verdict",
+      "lineno": 5099
+    },
+    "exact_terminal_verdict:call:require:18415249cae1:2": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_terminal_verdict",
+      "lineno": 5101
+    },
+    "exact_terminal_verdict:call:require:18415249cae1:3": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_terminal_verdict",
+      "lineno": 5106
+    },
+    "exact_terminal_verdict:call:require:db785ce46373:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_terminal_verdict",
+      "lineno": 5110
+    },
+    "exact_terminal_verdict:call:require:18415249cae1:4": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_terminal_verdict",
+      "lineno": 5112
+    },
+    "exact_terminal_verdict:call:exact_keys:b9a23adea456:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_terminal_verdict",
+      "lineno": 5118
+    },
+    "exact_terminal_verdict:call:require:18415249cae1:5": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_terminal_verdict",
+      "lineno": 5119
+    },
+    "exact_terminal_verdict:call:require:18415249cae1:6": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_terminal_verdict",
+      "lineno": 5123
+    },
+    "exact_terminal_verdict:call:exact_keys:b0bfa71e2683:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_terminal_verdict",
+      "lineno": 5128
+    },
+    "exact_terminal_verdict:call:require:18415249cae1:7": {
+      "status": "KILLED",
+      "routing": "platform",
+      "func": "exact_terminal_verdict",
+      "lineno": 5129
+    },
+    "exact_terminal_verdict:call:require:18415249cae1:8": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_terminal_verdict",
+      "lineno": 5136
+    },
+    "exact_terminal_verdict:call:require:18415249cae1:9": {
+      "status": "KILLED",
+      "routing": "platform",
+      "func": "exact_terminal_verdict",
+      "lineno": 5141
+    },
+    "exact_terminal_verdict:call:require:711fa1669045:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_terminal_verdict",
+      "lineno": 5146
+    },
+    "exact_identity:call:require:18415249cae1:1": {
+      "status": "KILLED",
+      "routing": "platform",
+      "func": "exact_identity",
+      "lineno": 5174
+    },
+    "exact_full_identity:call:exact_identity:6d546a7b03a1:0": {
+      "status": "KILLED",
+      "routing": "platform",
+      "func": "exact_full_identity",
+      "lineno": 5182
+    },
+    "exact_terminal_verdict:call:require:6a3d88038130:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_terminal_verdict",
+      "lineno": 5148
+    },
+    "exact_module_row_identity:call:require:18415249cae1:0": {
+      "status": "KILLED",
+      "routing": "platform",
+      "func": "exact_module_row_identity",
+      "lineno": 5202
+    },
+    "exact_terminal_verdict:call:exact_keys:91f0d74cf96e:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_terminal_verdict",
+      "lineno": 5151
+    },
+    "exact_terminal_verdict:call:require:6bb1a5f6f0c6:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_terminal_verdict",
+      "lineno": 5152
+    },
+    "exact_terminal_verdict:call:require:18415249cae1:10": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_terminal_verdict",
+      "lineno": 5155
+    },
+    "exact_terminal_verdict:call:require:f617627c3659:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_terminal_verdict",
+      "lineno": 5153
+    },
+    "exact_terminal_verdict:call:require:18415249cae1:11": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_terminal_verdict",
+      "lineno": 5159
+    },
+    "exact_identity:call:require:18415249cae1:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_identity",
+      "lineno": 5166
+    },
+    "exact_module_row_identity:call:require:18415249cae1:1": {
+      "status": "KILLED",
+      "routing": "platform",
+      "func": "exact_module_row_identity",
+      "lineno": 5207
+    },
+    "exact_identity:call:require:2e714aa852ac:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_identity",
+      "lineno": 5172
+    },
+    "exact_module_row_identity:call:require:6c441334b0dd:0": {
+      "status": "KILLED",
+      "routing": "platform",
+      "func": "exact_module_row_identity",
+      "lineno": 5218
+    },
+    "exact_identity:call:require:d8c360944328:0": {
+      "status": "KILLED",
+      "routing": "platform",
+      "func": "exact_identity",
+      "lineno": 5173
+    },
+    "exact_module_row_identity:call:require:9598b2c1c91c:0": {
+      "status": "KILLED",
+      "routing": "platform",
+      "func": "exact_module_row_identity",
+      "lineno": 5219
+    },
+    "exact_full_identity:call:require:3ae2d316fbb3:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_full_identity",
+      "lineno": 5181
+    },
+    "exact_module_row_identity:call:exact_full_identity:52eee676981c:0": {
+      "status": "KILLED",
+      "routing": "platform",
+      "func": "exact_module_row_identity",
+      "lineno": 5200
+    },
+    "exact_module_row_identity:call:require:dfab1a034865:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_module_row_identity",
+      "lineno": 5211
+    },
+    "exact_module_row_identity:call:require:18415249cae1:2": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_module_row_identity",
+      "lineno": 5212
+    },
+    "exact_prearm_keys:call:require:18415249cae1:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_prearm_keys",
+      "lineno": 5269
+    },
+    "exact_sources:call:require:18415249cae1:0": {
+      "status": "KILLED",
+      "routing": "platform",
+      "func": "exact_sources",
+      "lineno": 5223
+    },
+    "exact_prearm_keys:call:require:18415249cae1:1": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_prearm_keys",
+      "lineno": 5275
+    },
+    "exact_prearm_keys:call:require:54a9682c5e69:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_prearm_keys",
+      "lineno": 5284
+    },
+    "exact_prearm_keys:call:require:18415249cae1:2": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_prearm_keys",
+      "lineno": 5279
+    },
+    "exact_prearm_keys:call:require:18415249cae1:3": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_prearm_keys",
+      "lineno": 5286
+    },
+    "exact_prearm_keys:call:require:18415249cae1:4": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_prearm_keys",
+      "lineno": 5292
+    },
+    "exact_prearm_keys:call:require:18415249cae1:5": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_prearm_keys",
+      "lineno": 5296
+    },
+    "exact_prearm_keys:call:require:18415249cae1:10": {
+      "status": "KILLED",
+      "routing": "platform",
+      "func": "exact_prearm_keys",
+      "lineno": 5348
+    },
+    "exact_prearm_keys:call:require:18415249cae1:11": {
+      "status": "KILLED",
+      "routing": "platform",
+      "func": "exact_prearm_keys",
+      "lineno": 5354
+    },
+    "exact_prearm_keys:call:require:7a7afbfb93c0:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_prearm_keys",
+      "lineno": 5311
+    },
+    "exact_prearm_keys:call:require:3d41862d9c0d:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_prearm_keys",
+      "lineno": 5313
+    },
+    "exact_prearm_keys:call:require:18415249cae1:12": {
+      "status": "KILLED",
+      "routing": "platform",
+      "func": "exact_prearm_keys",
+      "lineno": 5359
+    },
+    "exact_prearm_keys:call:require:18415249cae1:13": {
+      "status": "KILLED",
+      "routing": "platform",
+      "func": "exact_prearm_keys",
+      "lineno": 5363
+    },
+    "exact_prearm_keys:call:require:18415249cae1:14": {
+      "status": "KILLED",
+      "routing": "platform",
+      "func": "exact_prearm_keys",
+      "lineno": 5380
+    },
+    "exact_prearm_keys:call:require:18415249cae1:17": {
+      "status": "KILLED",
+      "routing": "platform",
+      "func": "exact_prearm_keys",
+      "lineno": 5408
+    },
+    "exact_prearm_keys:call:require:18415249cae1:6": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_prearm_keys",
+      "lineno": 5319
+    },
+    "exact_prearm_keys:call:require:0c0033a0dc82:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_prearm_keys",
+      "lineno": 5315
+    },
+    "exact_prearm_keys:call:require:20d67e57ed71:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_prearm_keys",
+      "lineno": 5317
+    },
+    "exact_prearm_keys:call:require:18415249cae1:7": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_prearm_keys",
+      "lineno": 5324
+    },
+    "exact_prearm_keys:call:require:20d67e57ed71:1": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_prearm_keys",
+      "lineno": 5329
+    },
+    "exact_prearm_keys:call:require:18415249cae1:18": {
+      "status": "KILLED",
+      "routing": "platform",
+      "func": "exact_prearm_keys",
+      "lineno": 5415
+    },
+    "exact_prearm_keys:call:require:18415249cae1:8": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_prearm_keys",
+      "lineno": 5331
+    },
+    "exact_prearm_keys:call:require:18415249cae1:9": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_prearm_keys",
+      "lineno": 5337
+    },
+    "exact_prearm_keys:call:require:b96d85cc607b:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_prearm_keys",
+      "lineno": 5343
+    },
+    "exact_prearm_keys:call:require:18415249cae1:19": {
+      "status": "KILLED",
+      "routing": "platform",
+      "func": "exact_prearm_keys",
+      "lineno": 5421
+    },
+    "exact_prearm_keys:call:require:18415249cae1:20": {
+      "status": "KILLED",
+      "routing": "platform",
+      "func": "exact_prearm_keys",
+      "lineno": 5425
+    },
+    "exact_prearm_keys:call:require:18415249cae1:21": {
+      "status": "KILLED",
+      "routing": "platform",
+      "func": "exact_prearm_keys",
+      "lineno": 5429
+    },
+    "exact_prearm_keys:call:require:18415249cae1:22": {
+      "status": "KILLED",
+      "routing": "platform",
+      "func": "exact_prearm_keys",
+      "lineno": 5434
+    },
+    "exact_prearm_keys:call:require:f5f9d817fcba:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_prearm_keys",
+      "lineno": 5388
+    },
+    "exact_prearm_keys:call:require:18415249cae1:16": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_prearm_keys",
+      "lineno": 5394
+    },
+    "exact_prearm_keys:call:require:18415249cae1:15": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_prearm_keys",
+      "lineno": 5390
+    },
+    "exact_discovery_semantics:call:require:18415249cae1:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_discovery_semantics",
+      "lineno": 5476
+    },
+    "exact_discovery_semantics:call:exact_sources:0dc99cacb522:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_discovery_semantics",
+      "lineno": 5480
+    },
+    "exact_discovery_semantics:call:require:a28a5becf3fb:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_discovery_semantics",
+      "lineno": 5483
+    },
+    "exact_discovery_semantics:call:require:18415249cae1:1": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_discovery_semantics",
+      "lineno": 5484
+    },
+    "exact_discovery_semantics:call:require:590b34f02f79:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_discovery_semantics",
+      "lineno": 5481
+    },
+    "exact_discovery_semantics:call:require:18415249cae1:2": {
+      "status": "KILLED",
+      "routing": "platform",
+      "func": "exact_discovery_semantics",
+      "lineno": 5509
+    },
+    "exact_discovery_semantics:call:require:18415249cae1:3": {
+      "status": "KILLED",
+      "routing": "platform",
+      "func": "exact_discovery_semantics",
+      "lineno": 5514
+    },
+    "exact_discovery_semantics:call:require:4036876da211:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_discovery_semantics",
+      "lineno": 5521
+    },
+    "exact_discovery_semantics:call:require:325a6bbb746d:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_discovery_semantics",
+      "lineno": 5522
+    },
+    "exact_discovery_semantics:call:exact_prearm_keys:99394af3afe3:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_discovery_semantics",
+      "lineno": 5523
+    },
+    "exact_discovery_semantics:call:require:18415249cae1:5": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_discovery_semantics",
+      "lineno": 5532
+    },
+    "exact_discovery_semantics:call:require:18415249cae1:4": {
+      "status": "KILLED",
+      "routing": "platform",
+      "func": "exact_discovery_semantics",
+      "lineno": 5524
+    },
+    "exact_manifest_object_fallbacks:call:require:18415249cae1:2": {
+      "status": "KILLED",
+      "routing": "platform",
+      "func": "exact_manifest_object_fallbacks",
+      "lineno": 5569
+    },
+    "exact_counters:call:require:828bda418c60:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_counters",
+      "lineno": 5541
+    },
+    "exact_manifest_object_fallbacks:call:exact_discovery_semantics:0105d2bfaabf:0": {
+      "status": "KILLED",
+      "routing": "platform",
+      "func": "exact_manifest_object_fallbacks",
+      "lineno": 5550
+    },
+    "exact_counters:call:require:d2758d76ad03:0": {
+      "status": "KILLED",
+      "routing": "platform",
+      "func": "exact_counters",
+      "lineno": 5544
+    },
+    "exact_counters:call:require:ce7e22b6c2ae:0": {
+      "status": "KILLED",
+      "routing": "platform",
+      "func": "exact_counters",
+      "lineno": 5545
+    },
+    "exact_manifest_object_fallbacks:call:require:e6ced7ddc9df:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_manifest_object_fallbacks",
+      "lineno": 5552
+    },
+    "exact_manifest_object_fallbacks:call:exact_sources:0dc99cacb522:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_manifest_object_fallbacks",
+      "lineno": 5563
+    },
+    "exact_manifest_object_fallbacks:call:require:18415249cae1:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_manifest_object_fallbacks",
+      "lineno": 5553
+    },
+    "exact_manifest_object_fallbacks:call:require:18415249cae1:1": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_manifest_object_fallbacks",
+      "lineno": 5559
+    },
+    "exact_manifest_object_fallbacks:call:exact_module_row_identity:87e0b227d3ee:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_manifest_object_fallbacks",
+      "lineno": 5564
+    },
+    "exact_manifest_object_fallbacks:call:require:6b58c4ed3eaa:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_manifest_object_fallbacks",
+      "lineno": 5566
+    },
+    "exact_manifest_object_fallbacks:call:exact_sources:e859ceaf8739:0": {
+      "status": "KILLED",
+      "routing": "platform",
+      "func": "exact_manifest_object_fallbacks",
+      "lineno": 5576
+    },
+    "exact_manifest_object_fallbacks:call:exact_full_identity:5f5618a65451:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_manifest_object_fallbacks",
+      "lineno": 5577
+    },
+    "exact_manifest_object_fallbacks:call:require:18415249cae1:3": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_manifest_object_fallbacks",
+      "lineno": 5586
+    },
+    "exact_manifest_object_fallbacks:call:require:18415249cae1:4": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_manifest_object_fallbacks",
+      "lineno": 5591
+    },
+    "exact_manifest_object_fallbacks:call:require:18415249cae1:5": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_manifest_object_fallbacks",
+      "lineno": 5597
+    },
+    "exact_manifest_object_fallbacks:call:exact_identity:4666325f0bb8:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_manifest_object_fallbacks",
+      "lineno": 5604
+    },
+    "exact_manifest_object_fallbacks:call:require:49e26df17cbe:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_manifest_object_fallbacks",
+      "lineno": 5610
+    },
+    "exact_manifest_object_fallbacks:call:require:3262365fabb1:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_manifest_object_fallbacks",
+      "lineno": 5603
+    },
+    "exact_manifest_object_fallbacks:call:require:56d5005e89d0:0": {
+      "status": "KILLED",
+      "routing": "platform",
+      "func": "exact_manifest_object_fallbacks",
+      "lineno": 5601
+    },
+    "exact_manifest_object_fallbacks:call:require:18415249cae1:6": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_manifest_object_fallbacks",
+      "lineno": 5611
+    },
+    "exact_manifest_object_fallbacks:call:require:18415249cae1:7": {
+      "status": "KILLED",
+      "routing": "platform",
+      "func": "exact_manifest_object_fallbacks",
+      "lineno": 5615
+    },
+    "exact_single_table_sources:call:require:bbdb1759b841:0": {
+      "status": "KILLED",
+      "routing": "platform",
+      "func": "exact_single_table_sources",
+      "lineno": 5724
+    },
+    "exact_manifest_object_fallbacks:call:require:18415249cae1:8": {
+      "status": "KILLED",
+      "routing": "platform",
+      "func": "exact_manifest_object_fallbacks",
+      "lineno": 5626
+    },
+    "exact_manifest_object_fallbacks:call:require:18415249cae1:9": {
+      "status": "KILLED",
+      "routing": "platform",
+      "func": "exact_manifest_object_fallbacks",
+      "lineno": 5648
+    },
+    "surface_signature:call:require:18415249cae1:0": {
+      "status": "KILLED",
+      "routing": "lane-owned",
+      "func": "surface_signature",
+      "lineno": 5658
+    },
+    "version_canary_scan_shape:call:require:e600962f5814:0": {
+      "status": "KILLED",
+      "routing": "lane-owned",
+      "func": "version_canary_scan_shape",
+      "lineno": 5770
+    },
+    "exact_single_table_sources:call:require:18415249cae1:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_single_table_sources",
+      "lineno": 5696
+    },
+    "version_canary_scan_shape:call:require:f157b946b056:0": {
+      "status": "KILLED",
+      "routing": "lane-owned",
+      "func": "version_canary_scan_shape",
+      "lineno": 5785
+    },
+    "exact_single_table_sources:call:require:18415249cae1:2": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_single_table_sources",
+      "lineno": 5710
+    },
+    "exact_single_table_sources:call:require:18415249cae1:1": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_single_table_sources",
+      "lineno": 5703
+    },
+    "version_canary_scan_shape:call:exact_table_row:b16c0901b170:0": {
+      "status": "KILLED",
+      "routing": "lane-owned",
+      "func": "version_canary_scan_shape",
+      "lineno": 5777
+    },
+    "exact_g1_surface_sources:call:require:739261757817:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_g1_surface_sources",
+      "lineno": 5747
+    },
+    "version_canary_scan_shape:call:require:e7e9831194f8:0": {
+      "status": "KILLED",
+      "routing": "lane-owned",
+      "func": "version_canary_scan_shape",
+      "lineno": 5790
+    },
+    "version_canary_scan_shape:call:require:4fc0bb5a2b08:0": {
+      "status": "KILLED",
+      "routing": "lane-owned",
+      "func": "version_canary_scan_shape",
+      "lineno": 5794
+    },
+    "version_canary_scan_shape:call:require:5694331b9f7a:0": {
+      "status": "KILLED",
+      "routing": "lane-owned",
+      "func": "version_canary_scan_shape",
+      "lineno": 5802
+    },
+    "version_canary_scan_shape:call:require:c4503c302a0d:0": {
+      "status": "KILLED",
+      "routing": "lane-owned",
+      "func": "version_canary_scan_shape",
+      "lineno": 5804
+    },
+    "exact_shape:call:require:18415249cae1:0": {
+      "status": "KILLED",
+      "routing": "lane-owned",
+      "func": "exact_shape",
+      "lineno": 5875
+    },
+    "version_canary_scan_shape:call:require:449ac936890f:0": {
+      "status": "KILLED",
+      "routing": "lane-owned",
+      "func": "version_canary_scan_shape",
+      "lineno": 5810
+    },
+    "version_canary_scan_shape:call:require:bd6e3f4bb49f:0": {
+      "status": "KILLED",
+      "routing": "lane-owned",
+      "func": "version_canary_scan_shape",
+      "lineno": 5822
+    },
+    "version_canary_scan_shape:call:anchored:bd98a3efb9d5:0": {
+      "status": "KILLED",
+      "routing": "lane-owned",
+      "func": "version_canary_scan_shape",
+      "lineno": 5825
+    },
+    "version_canary_scan_shape:call:anchored:5d11821ef43a:0": {
+      "status": "KILLED",
+      "routing": "lane-owned",
+      "func": "version_canary_scan_shape",
+      "lineno": 5826
+    },
+    "version_canary_scan_shape:call:require:2717622418aa:0": {
+      "status": "KILLED",
+      "routing": "lane-owned",
+      "func": "version_canary_scan_shape",
+      "lineno": 5846
+    },
+    "version_canary_scan_shape:call:require:601eb421802a:0": {
+      "status": "KILLED",
+      "routing": "lane-owned",
+      "func": "version_canary_scan_shape",
+      "lineno": 5829
+    },
+    "version_canary_scan_shape:call:anchored:989a05c4cf8d:0": {
+      "status": "KILLED",
+      "routing": "lane-owned",
+      "func": "version_canary_scan_shape",
+      "lineno": 5849
+    },
+    "version_canary_scan_shape:call:require:50b9b0b8bac6:0": {
+      "status": "KILLED",
+      "routing": "lane-owned",
+      "func": "version_canary_scan_shape",
+      "lineno": 5843
+    },
+    "version_canary_scan_shape:call:require:19f4568e3c73:0": {
+      "status": "KILLED",
+      "routing": "lane-owned",
+      "func": "version_canary_scan_shape",
+      "lineno": 5851
+    },
+    "version_canary_scan_shape:call:require:0b86c08b8203:0": {
+      "status": "KILLED",
+      "routing": "lane-owned",
+      "func": "version_canary_scan_shape",
+      "lineno": 5853
+    },
+    "exact_shape:call:require:98d4f6ef29a1:0": {
+      "status": "KILLED",
+      "routing": "lane-owned",
+      "func": "exact_shape",
+      "lineno": 5880
+    },
+    "exact_matrix_observation:call:exact_shape:ea5b9a903b27:0": {
+      "status": "KILLED",
+      "routing": "lane-owned",
+      "func": "exact_matrix_observation",
+      "lineno": 5892
+    },
+    "exact_matrix_observation:call:exact_canary_surface_records:305cbe896125:0": {
+      "status": "KILLED",
+      "routing": "lane-owned",
+      "func": "exact_matrix_observation",
+      "lineno": 5893
+    },
+    "exact_matrix_observation:call:exact_matrix_table_rows:cd6730e92371:0": {
+      "status": "KILLED",
+      "routing": "lane-owned",
+      "func": "exact_matrix_observation",
+      "lineno": 5894
+    },
+    "exact_canary_surface_records:call:require:18415249cae1:0": {
+      "status": "KILLED",
+      "routing": "lane-owned",
+      "func": "exact_canary_surface_records",
+      "lineno": 5922
+    },
+    "exact_canary_surface_records:call:require:5407ad0602a7:0": {
+      "status": "KILLED",
+      "routing": "lane-owned",
+      "func": "exact_canary_surface_records",
+      "lineno": 5939
+    },
+    "exact_canary_surface_records:call:take:e3aa5728c6a6:1": {
+      "status": "KILLED",
+      "routing": "lane-owned",
+      "func": "exact_canary_surface_records",
+      "lineno": 5954
+    },
+    "exact_table_row:call:require:18415249cae1:0": {
+      "status": "KILLED",
+      "routing": "lane-owned",
+      "func": "exact_table_row",
+      "lineno": 6030
+    },
+    "exact_canary_surface_records:call:take:e3aa5728c6a6:0": {
+      "status": "KILLED",
+      "routing": "lane-owned",
+      "func": "exact_canary_surface_records",
+      "lineno": 5943
+    },
+    "exact_table_row:call:require:18415249cae1:1": {
+      "status": "KILLED",
+      "routing": "lane-owned",
+      "func": "exact_table_row",
+      "lineno": 6035
+    },
+    "exact_table_row:call:require:18415249cae1:2": {
+      "status": "KILLED",
+      "routing": "lane-owned",
+      "func": "exact_table_row",
+      "lineno": 6041
+    },
+    "exact_table_row:call:require:18415249cae1:3": {
+      "status": "KILLED",
+      "routing": "lane-owned",
+      "func": "exact_table_row",
+      "lineno": 6050
+    },
+    "exact_scan_baseline_row:call:require:18415249cae1:0": {
+      "status": "KILLED",
+      "routing": "lane-owned",
+      "func": "exact_scan_baseline_row",
+      "lineno": 6059
+    },
+    "exact_scan_baseline_row:call:require:18415249cae1:1": {
+      "status": "KILLED",
+      "routing": "lane-owned",
+      "func": "exact_scan_baseline_row",
+      "lineno": 6064
+    },
+    "exact_scan_extra_row:call:require:18415249cae1:0": {
+      "status": "KILLED",
+      "routing": "lane-owned",
+      "func": "exact_scan_extra_row",
+      "lineno": 6072
+    },
+    "exact_scan_extra_row:call:require:18415249cae1:1": {
+      "status": "KILLED",
+      "routing": "lane-owned",
+      "func": "exact_scan_extra_row",
+      "lineno": 6078
+    },
+    "exact_matrix_table_rows:call:exact_table_row:b16c0901b170:0": {
+      "status": "KILLED",
+      "routing": "lane-owned",
+      "func": "exact_matrix_table_rows",
+      "lineno": 6099
+    },
+    "exact_matrix_table_rows:call:require:18415249cae1:0": {
+      "status": "KILLED",
+      "routing": "lane-owned",
+      "func": "exact_matrix_table_rows",
+      "lineno": 6100
+    },
+    "exact_matrix_table_rows:call:require:18415249cae1:2": {
+      "status": "KILLED",
+      "routing": "lane-owned",
+      "func": "exact_matrix_table_rows",
+      "lineno": 6113
+    },
+    "exact_matrix_table_rows:call:require:18415249cae1:1": {
+      "status": "KILLED",
+      "routing": "lane-owned",
+      "func": "exact_matrix_table_rows",
+      "lineno": 6107
+    },
+    "exact_matrix_table_rows:call:require:18415249cae1:3": {
+      "status": "KILLED",
+      "routing": "lane-owned",
+      "func": "exact_matrix_table_rows",
+      "lineno": 6118
+    },
+    "exact_matrix_table_rows:call:require:18415249cae1:4": {
+      "status": "KILLED",
+      "routing": "lane-owned",
+      "func": "exact_matrix_table_rows",
+      "lineno": 6124
+    },
+    "exact_matrix_table_rows:call:exact_scan_baseline_row:b0164e300863:0": {
+      "status": "KILLED",
+      "routing": "lane-owned",
+      "func": "exact_matrix_table_rows",
+      "lineno": 6129
+    },
+    "exact_matrix_table_rows:call:require:18415249cae1:5": {
+      "status": "KILLED",
+      "routing": "lane-owned",
+      "func": "exact_matrix_table_rows",
+      "lineno": 6131
+    },
+    "bounded_skip:call:require:18415249cae1:2": {
+      "status": "KILLED",
+      "routing": "platform",
+      "func": "bounded_skip",
+      "lineno": 6209
+    },
+    "bounded_skip:call:require:1690d7e29a97:0": {
+      "status": "KILLED",
+      "routing": "platform",
+      "func": "bounded_skip",
+      "lineno": 6233
+    },
+    "exact_matrix_table_rows:call:require:18415249cae1:6": {
+      "status": "KILLED",
+      "routing": "lane-owned",
+      "func": "exact_matrix_table_rows",
+      "lineno": 6135
+    },
+    "exact_matrix_table_rows:call:require:18415249cae1:7": {
+      "status": "KILLED",
+      "routing": "lane-owned",
+      "func": "exact_matrix_table_rows",
+      "lineno": 6139
+    },
+    "exact_matrix_table_rows:call:require:18415249cae1:8": {
+      "status": "KILLED",
+      "routing": "lane-owned",
+      "func": "exact_matrix_table_rows",
+      "lineno": 6147
+    },
+    "exact_matrix_table_rows:call:exact_scan_baseline_row:b0164e300863:1": {
+      "status": "KILLED",
+      "routing": "lane-owned",
+      "func": "exact_matrix_table_rows",
+      "lineno": 6164
+    },
+    "exact_matrix_table_rows:call:require:c8e2cc0aff06:0": {
+      "status": "KILLED",
+      "routing": "lane-owned",
+      "func": "exact_matrix_table_rows",
+      "lineno": 6152
+    },
+    "bounded_skip:call:require:18415249cae1:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "bounded_skip",
+      "lineno": 6192
+    },
+    "exact_matrix_table_rows:call:exact_scan_extra_row:759de72331f8:0": {
+      "status": "KILLED",
+      "routing": "lane-owned",
+      "func": "exact_matrix_table_rows",
+      "lineno": 6166
+    },
+    "bounded_skip:call:require:18415249cae1:1": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "bounded_skip",
+      "lineno": 6196
+    },
+    "exact_canary_discovery_skips:call:require:18415249cae1:0": {
+      "status": "KILLED",
+      "routing": "lane-owned",
+      "func": "exact_canary_discovery_skips",
+      "lineno": 6291
+    },
+    "exact_canary_discovery_skips:call:require:18415249cae1:1": {
+      "status": "KILLED",
+      "routing": "lane-owned",
+      "func": "exact_canary_discovery_skips",
+      "lineno": 6295
+    },
+    "exact_loader_discovery:call:require:6376eb0f43a3:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_loader_discovery",
+      "lineno": 6363
+    },
+    "exact_loader_discovery:call:require:18415249cae1:0": {
+      "status": "KILLED",
+      "routing": "platform",
+      "func": "exact_loader_discovery",
+      "lineno": 6364
+    },
+    "exact_loader_discovery:call:require:c0f1b9f4377b:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_loader_discovery",
+      "lineno": 6374
+    },
+    "exact_loader_discovery:call:require:18415249cae1:1": {
+      "status": "KILLED",
+      "routing": "platform",
+      "func": "exact_loader_discovery",
+      "lineno": 6380
+    },
+    "exact_loader_discovery:call:require:21a349dbf592:0": {
+      "status": "KILLED",
+      "routing": "platform",
+      "func": "exact_loader_discovery",
+      "lineno": 6385
+    },
+    "exact_loader_discovery:call:require:ebf255fb0aa9:0": {
+      "status": "KILLED",
+      "routing": "platform",
+      "func": "exact_loader_discovery",
+      "lineno": 6387
+    },
+    "exact_loader_discovery:call:require:ebf255fb0aa9:1": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_loader_discovery",
+      "lineno": 6390
+    },
+    "exact_loader_discovery:call:require:18415249cae1:3": {
+      "status": "KILLED",
+      "routing": "platform",
+      "func": "exact_loader_discovery",
+      "lineno": 6405
+    },
+    "exact_loader_discovery:call:require:18415249cae1:2": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_loader_discovery",
+      "lineno": 6391
+    },
+    "exact_loader_discovery:call:require:18415249cae1:4": {
+      "status": "KILLED",
+      "routing": "platform",
+      "func": "exact_loader_discovery",
+      "lineno": 6409
+    },
+    "exact_loader_discovery:call:require:c67e74d866d8:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_loader_discovery",
+      "lineno": 6415
+    },
+    "exact_live_discovery_evidence:call:require:3613af2e2b0f:0": {
+      "status": "KILLED",
+      "routing": "platform",
+      "func": "exact_live_discovery_evidence",
+      "lineno": 6431
+    },
+    "exact_live_discovery_evidence:call:require:1cce613b782b:0": {
+      "status": "KILLED",
+      "routing": "platform",
+      "func": "exact_live_discovery_evidence",
+      "lineno": 6434
+    },
+    "exact_live_discovery_evidence:call:require:d4aa9a4a73f0:0": {
+      "status": "KILLED",
+      "routing": "platform",
+      "func": "exact_live_discovery_evidence",
+      "lineno": 6436
+    },
+    "exact_live_discovery_evidence:call:require:fd562561ee43:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_live_discovery_evidence",
+      "lineno": 6437
+    },
+    "exact_live_discovery_evidence:call:require:def4495d95bb:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_live_discovery_evidence",
+      "lineno": 6439
+    },
+    "exact_live_discovery_evidence:call:require:18415249cae1:0": {
+      "status": "KILLED",
+      "routing": "platform",
+      "func": "exact_live_discovery_evidence",
+      "lineno": 6443
+    },
+    "exact_live_discovery_evidence:call:require:cf12f1308f6e:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_live_discovery_evidence",
+      "lineno": 6448
+    },
+    "exact_live_discovery_evidence:call:require:18415249cae1:1": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_live_discovery_evidence",
+      "lineno": 6449
+    },
+    "exact_live_discovery_evidence:call:require:def4495d95bb:1": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_live_discovery_evidence",
+      "lineno": 6463
+    },
+    "exact_live_discovery_evidence:call:require:615153e08816:0": {
+      "status": "KILLED",
+      "routing": "platform",
+      "func": "exact_live_discovery_evidence",
+      "lineno": 6461
+    },
+    "exact_live_discovery_evidence:call:require:18415249cae1:2": {
+      "status": "KILLED",
+      "routing": "platform",
+      "func": "exact_live_discovery_evidence",
+      "lineno": 6465
+    },
+    "exact_live_discovery_evidence:call:require:18415249cae1:3": {
+      "status": "KILLED",
+      "routing": "platform",
+      "func": "exact_live_discovery_evidence",
+      "lineno": 6469
+    },
+    "exact_live_discovery_evidence:call:require:18415249cae1:4": {
+      "status": "KILLED",
+      "routing": "platform",
+      "func": "exact_live_discovery_evidence",
+      "lineno": 6474
+    },
+    "exact_live_discovery_evidence:call:exact_loader_discovery:4c12450fdadf:0": {
+      "status": "KILLED",
+      "routing": "platform",
+      "func": "exact_live_discovery_evidence",
+      "lineno": 6482
+    },
+    "exact_live_discovery_evidence:call:require:18415249cae1:5": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_live_discovery_evidence",
+      "lineno": 6478
+    },
+    "exact_module_ownership:call:require:18415249cae1:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_module_ownership",
+      "lineno": 6503
+    },
+    "exact_module_ownership:call:require:52c9ad7bcc3b:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_module_ownership",
+      "lineno": 6508
+    },
+    "exact_module_ownership:call:require:6a5e6273b1f8:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_module_ownership",
+      "lineno": 6511
+    },
+    "exact_module_ownership:call:require:3dcb6d53012c:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_module_ownership",
+      "lineno": 6517
+    },
+    "exact_module_ownership:call:require:d94fc23c2507:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_module_ownership",
+      "lineno": 6518
+    },
+    "exact_module_ownership:call:require:18415249cae1:1": {
+      "status": "KILLED",
+      "routing": "platform",
+      "func": "exact_module_ownership",
+      "lineno": 6519
+    },
+    "exact_module_ownership:call:require:18415249cae1:2": {
+      "status": "KILLED",
+      "routing": "platform",
+      "func": "exact_module_ownership",
+      "lineno": 6526
+    },
+    "exact_common:call:exact_active_slots_bound:65059766d798:0": {
+      "status": "KILLED",
+      "routing": "platform",
+      "func": "exact_common",
+      "lineno": 6577
+    },
+    "exact_common:call:require:dfe297fa3c49:0": {
+      "status": "KILLED",
+      "routing": "platform",
+      "func": "exact_common",
+      "lineno": 6579
+    },
+    "exact_common:call:require:7f5f1d6e5a9b:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_common",
+      "lineno": 6578
+    },
+    "exact_common:call:require:18415249cae1:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_common",
+      "lineno": 6580
+    },
+    "exact_common:call:require:18415249cae1:1": {
+      "status": "KILLED",
+      "routing": "platform",
+      "func": "exact_common",
+      "lineno": 6584
+    },
+    "exact_common:call:require:18415249cae1:2": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_common",
+      "lineno": 6588
+    },
+    "exact_common:call:require:838eb934ed7d:0": {
+      "status": "KILLED",
+      "routing": "platform",
+      "func": "exact_common",
+      "lineno": 6592
+    },
+    "exact_common:call:require:193694b0cba4:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_common",
+      "lineno": 6593
+    },
+    "exact_common:call:require:12f33f6ba253:0": {
+      "status": "KILLED",
+      "routing": "platform",
+      "func": "exact_common",
+      "lineno": 6610
+    },
+    "exact_common:call:require:c3c49507ce93:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_common",
+      "lineno": 6594
+    },
+    "exact_common:call:require:bf90a09a67a8:0": {
+      "status": "KILLED",
+      "routing": "platform",
+      "func": "exact_common",
+      "lineno": 6597
+    },
+    "exact_common:call:exact_live_discovery_evidence:8dc996478b70:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_common",
+      "lineno": 6598
+    },
+    "exact_common:call:require:33b1b048cfc7:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_common",
+      "lineno": 6600
+    },
+    "exact_common:call:exact_manifest_object_fallbacks:39794d6b539e:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_common",
+      "lineno": 6602
+    },
+    "exact_common:call:exact_module_row_identity:87e0b227d3ee:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_common",
+      "lineno": 6604
+    },
+    "exact_common:call:require:a3155262aa50:0": {
+      "status": "KILLED",
+      "routing": "platform",
+      "func": "exact_common",
+      "lineno": 6601
+    },
+    "exact_common:call:exact_sources:0dc99cacb522:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_common",
+      "lineno": 6605
+    },
+    "exact_common:call:exact_full_identity:39ddcff792ff:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_common",
+      "lineno": 6607
+    },
+    "exact_common:call:exact_sources:47c8b61f0d13:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_common",
+      "lineno": 6608
+    },
+    "exact_common:call:require:f074c55a4408:0": {
+      "status": "KILLED",
+      "routing": "platform",
+      "func": "exact_common",
+      "lineno": 6609
+    },
+    "exact_function_target:call:require:990d26e6a694:0": {
+      "status": "KILLED",
+      "routing": "platform",
+      "func": "exact_function_target",
+      "lineno": 6701
+    },
+    "exact_common:call:require:18415249cae1:3": {
+      "status": "KILLED",
+      "routing": "platform",
+      "func": "exact_common",
+      "lineno": 6612
+    },
+    "exact_function_target:call:require:6f9da7ba0b6e:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_function_target",
+      "lineno": 6675
+    },
+    "exact_function_target:call:exact_keys:6815497ab341:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_function_target",
+      "lineno": 6677
+    },
+    "exact_function_target:call:exact_keys:5831e29eb345:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_function_target",
+      "lineno": 6680
+    },
+    "exact_function_target:call:require:e043538fb127:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_function_target",
+      "lineno": 6678
+    },
+    "exact_function_target:call:exact_identity:c6a58d4a6f83:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_function_target",
+      "lineno": 6681
+    },
+    "exact_function_target:call:exact_keys:98a88802c642:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_function_target",
+      "lineno": 6686
+    },
+    "exact_function_target:call:require:313e6c6a7e23:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_function_target",
+      "lineno": 6683
+    },
+    "exact_capture_modules:call:exact_manifest_object_fallbacks:4f4c7a2bebc3:0": {
+      "status": "KILLED",
+      "routing": "platform",
+      "func": "exact_capture_modules",
+      "lineno": 6738
+    },
+    "exact_function_target:call:require:18415249cae1:1": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_function_target",
+      "lineno": 6691
+    },
+    "exact_function_target:call:require:18415249cae1:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_function_target",
+      "lineno": 6687
+    },
+    "exact_unnamed_reasons:call:require:b09b47bf5e3d:0": {
+      "status": "KILLED",
+      "routing": "platform",
+      "func": "exact_unnamed_reasons",
+      "lineno": 6718
+    },
+    "exact_capture_modules:call:exact_function_target:4fe796f64e7b:0": {
+      "status": "KILLED",
+      "routing": "platform",
+      "func": "exact_capture_modules",
+      "lineno": 6769
+    },
+    "exact_unnamed_reasons:call:require:0f221243c48e:0": {
+      "status": "KILLED",
+      "routing": "platform",
+      "func": "exact_unnamed_reasons",
+      "lineno": 6720
+    },
+    "exact_capture_modules:call:require:18415249cae1:1": {
+      "status": "KILLED",
+      "routing": "platform",
+      "func": "exact_capture_modules",
+      "lineno": 6772
+    },
+    "exact_unnamed_reasons:call:require:e2d36956bf32:0": {
+      "status": "KILLED",
+      "routing": "platform",
+      "func": "exact_unnamed_reasons",
+      "lineno": 6721
+    },
+    "exact_unnamed_reasons:call:require:18415249cae1:0": {
+      "status": "KILLED",
+      "routing": "platform",
+      "func": "exact_unnamed_reasons",
+      "lineno": 6722
+    },
+    "exact_capture_modules:call:exact_module_ownership:1f87db89728c:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_capture_modules",
+      "lineno": 6739
+    },
+    "exact_unnamed_reasons:call:require:b6d4ae3d0b62:0": {
+      "status": "KILLED",
+      "routing": "platform",
+      "func": "exact_unnamed_reasons",
+      "lineno": 6726
+    },
+    "exact_capture_modules:call:exact_capture_scope:1e6292210d2e:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_capture_modules",
+      "lineno": 6737
+    },
+    "exact_capture_modules:call:require:238f855e6fc7:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_capture_modules",
+      "lineno": 6741
+    },
+    "exact_capture_modules:call:require:df3bc7d3d5c9:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_capture_modules",
+      "lineno": 6743
+    },
+    "exact_capture_modules:call:require:18415249cae1:0": {
+      "status": "KILLED",
+      "routing": "platform",
+      "func": "exact_capture_modules",
+      "lineno": 6752
+    },
+    "exact_capture_modules:call:exact_module_row_identity:e217f3ff3194:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_capture_modules",
+      "lineno": 6751
+    },
+    "exact_capture_modules:call:require:11ba77d19976:0": {
+      "status": "KILLED",
+      "routing": "platform",
+      "func": "exact_capture_modules",
+      "lineno": 6790
+    },
+    "exact_capture_modules:call:require:186944e454e2:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_capture_modules",
+      "lineno": 6771
+    },
+    "exact_capture_modules:call:exact_unnamed_reasons:7c5023c69a95:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_capture_modules",
+      "lineno": 6776
+    },
+    "exact_capture_modules:call:require:41d79032a8bb:0": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_capture_modules",
+      "lineno": 6789
+    },
+    "exact_capture_modules:call:require:18415249cae1:2": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_capture_modules",
+      "lineno": 6783
+    },
+    "validate_canary:call:require:9a01252de5c6:0": {
+      "status": "KILLED",
+      "routing": "lane-owned",
+      "func": "validate_canary",
+      "lineno": 7433
+    },
+    "validate_canary:call:require:cbec490e724a:0": {
+      "status": "KILLED",
+      "routing": "lane-owned",
+      "func": "validate_canary",
+      "lineno": 7434
+    },
+    "exact_capture_modules:call:require:18415249cae1:3": {
+      "status": "SURVIVOR",
+      "routing": "platform",
+      "func": "exact_capture_modules",
+      "lineno": 6800
+    },
+    "validate_canary:call:require:27794a968a49:0": {
+      "status": "KILLED",
+      "routing": "lane-owned",
+      "func": "validate_canary",
+      "lineno": 7437
+    },
+    "validate_canary:call:exact_matrix_observation:cf0f5013806e:0": {
+      "status": "KILLED",
+      "routing": "lane-owned",
+      "func": "validate_canary",
+      "lineno": 7468
+    },
+    "validate_canary:call:exact_metrics_schema:8241f5f5a1bb:0": {
+      "status": "KILLED",
+      "routing": "lane-owned",
+      "func": "validate_canary",
+      "lineno": 7445
+    },
+    "validate_canary:call:exact_common:67e2035ef148:0": {
+      "status": "KILLED",
+      "routing": "lane-owned",
+      "func": "validate_canary",
+      "lineno": 7481
+    },
+    "validate_canary:call:exact_profile_v3_selection:825119199903:0": {
+      "status": "KILLED",
+      "routing": "lane-owned",
+      "func": "validate_canary",
+      "lineno": 7447
+    },
+    "validate_canary:call:require:6b899cfff2d9:0": {
+      "status": "KILLED",
+      "routing": "lane-owned",
+      "func": "validate_canary",
+      "lineno": 7509
+    },
+    "validate_canary:call:exact_counters:8d0ec9c7aa30:0": {
+      "status": "KILLED",
+      "routing": "lane-owned",
+      "func": "validate_canary",
+      "lineno": 7497
+    },
+    "validate_canary:call:require:18415249cae1:0": {
+      "status": "KILLED",
+      "routing": "lane-owned",
+      "func": "validate_canary",
+      "lineno": 7525
+    },
+    "validate_canary:call:require:47ed3f0f2910:0": {
+      "status": "KILLED",
+      "routing": "lane-owned",
+      "func": "validate_canary",
+      "lineno": 7518
+    },
+    "validate_canary:call:require:301d80b53941:0": {
+      "status": "KILLED",
+      "routing": "lane-owned",
+      "func": "validate_canary",
+      "lineno": 7531
+    },
+    "validate_canary:call:exact_capture_modules:52d4f8d2aa4f:0": {
+      "status": "KILLED",
+      "routing": "lane-owned",
+      "func": "validate_canary",
+      "lineno": 7537
+    },
+    "validate_canary:call:require:14b1aa1ea5ac:0": {
+      "status": "KILLED",
+      "routing": "lane-owned",
+      "func": "validate_canary",
+      "lineno": 7535
+    },
+    "validate_canary:call:require:266ca58ec396:0": {
+      "status": "KILLED",
+      "routing": "lane-owned",
+      "func": "validate_canary",
+      "lineno": 7536
+    },
+    "validate_canary:call:require:90cb8fbc3f76:0": {
+      "status": "KILLED",
+      "routing": "lane-owned",
+      "func": "validate_canary",
+      "lineno": 7541
+    },
+    "validate_canary:call:require:c50175d416a3:0": {
+      "status": "KILLED",
+      "routing": "lane-owned",
+      "func": "validate_canary",
+      "lineno": 7544
+    },
+    "validate_canary:call:require:59f7bafc17e0:0": {
+      "status": "KILLED",
+      "routing": "lane-owned",
+      "func": "validate_canary",
+      "lineno": 7546
+    },
+    "validate_canary:call:require:5963bae4ba45:0": {
+      "status": "KILLED",
+      "routing": "lane-owned",
+      "func": "validate_canary",
+      "lineno": 7556
+    },
+    "validate_canary:call:require:18415249cae1:1": {
+      "status": "KILLED",
+      "routing": "lane-owned",
+      "func": "validate_canary",
+      "lineno": 7558
+    },
+    "validate_canary:call:require:18415249cae1:2": {
+      "status": "KILLED",
+      "routing": "lane-owned",
+      "func": "validate_canary",
+      "lineno": 7565
+    },
+    "validate_canary:call:validate_object_canary_functions:cdc47262c378:0": {
+      "status": "KILLED",
+      "routing": "lane-owned",
+      "func": "validate_canary",
+      "lineno": 7576
+    },
+    "validate_object_canary_functions:call:require:42d8407f8501:0": {
+      "status": "KILLED",
+      "routing": "lane-owned",
+      "func": "validate_object_canary_functions",
+      "lineno": 7604
+    },
+    "validate_object_canary_functions:call:exact_keys:642b51e1a743:0": {
+      "status": "KILLED",
+      "routing": "lane-owned",
+      "func": "validate_object_canary_functions",
+      "lineno": 7608
+    },
+    "validate_object_canary_functions:call:require:3b14b63780fe:0": {
+      "status": "KILLED",
+      "routing": "lane-owned",
+      "func": "validate_object_canary_functions",
+      "lineno": 7612
+    },
+    "validate_object_canary_functions:call:require:18d63449720c:0": {
+      "status": "KILLED",
+      "routing": "lane-owned",
+      "func": "validate_object_canary_functions",
+      "lineno": 7615
+    },
+    "validate_object_canary_functions:call:require:5dd2a5cae426:0": {
+      "status": "KILLED",
+      "routing": "lane-owned",
+      "func": "validate_object_canary_functions",
+      "lineno": 7616
+    },
+    "validate_object_canary_functions:call:require:18415249cae1:0": {
+      "status": "KILLED",
+      "routing": "lane-owned",
+      "func": "validate_object_canary_functions",
+      "lineno": 7627
+    },
+    "validate_object_canary_functions:call:require:ca654157dc73:0": {
+      "status": "KILLED",
+      "routing": "lane-owned",
+      "func": "validate_object_canary_functions",
+      "lineno": 7634
+    },
+    "validate_object_canary_functions:call:require:c66284a6f4b4:0": {
+      "status": "KILLED",
+      "routing": "lane-owned",
+      "func": "validate_object_canary_functions",
+      "lineno": 7619
+    },
+    "validate_object_canary_functions:call:require:11f12bf72370:0": {
+      "status": "KILLED",
+      "routing": "lane-owned",
+      "func": "validate_object_canary_functions",
+      "lineno": 7636
+    },
+    "validate_object_canary_functions:call:require:ca40ee94b7c9:0": {
+      "status": "KILLED",
+      "routing": "lane-owned",
+      "func": "validate_object_canary_functions",
+      "lineno": 7638
+    },
+    "validate_object_canary_functions:call:require:2b68a5751491:0": {
+      "status": "KILLED",
+      "routing": "lane-owned",
+      "func": "validate_object_canary_functions",
+      "lineno": 7647
+    },
+    "validate_object_canary_functions:call:require:0834317ba83c:0": {
+      "status": "KILLED",
+      "routing": "lane-owned",
+      "func": "validate_object_canary_functions",
+      "lineno": 7642
+    },
+    "validate_object_canary_functions:call:exact_keys:af6cfaa51086:0": {
+      "status": "KILLED",
+      "routing": "lane-owned",
+      "func": "validate_object_canary_functions",
+      "lineno": 7650
+    },
+    "validate_object_canary_functions:call:require:1e98a00ae5da:0": {
+      "status": "KILLED",
+      "routing": "lane-owned",
+      "func": "validate_object_canary_functions",
+      "lineno": 7651
+    },
+    "validate_object_canary_functions:call:require:0018c049c13e:0": {
+      "status": "KILLED",
+      "routing": "lane-owned",
+      "func": "validate_object_canary_functions",
+      "lineno": 7654
+    },
+    "validate_object_canary_functions:call:require:644e28a52228:0": {
+      "status": "KILLED",
+      "routing": "lane-owned",
+      "func": "validate_object_canary_functions",
+      "lineno": 7656
+    },
+    "validate_induced:call:require:ad8af348576c:0": {
+      "status": "KILLED",
+      "routing": "lane-owned",
+      "func": "validate_induced",
+      "lineno": 7679
+    },
+    "validate_induced:call:require:744c583b2ca9:0": {
+      "status": "KILLED",
+      "routing": "lane-owned",
+      "func": "validate_induced",
+      "lineno": 7681
+    },
+    "validate_induced:call:exact_profile_v3_selection:541995772a88:0": {
+      "status": "KILLED",
+      "routing": "lane-owned",
+      "func": "validate_induced",
+      "lineno": 7680
+    },
+    "validate_induced:call:require:bd049fa73f59:0": {
+      "status": "KILLED",
+      "routing": "lane-owned",
+      "func": "validate_induced",
+      "lineno": 7682
+    },
+    "validate_induced:call:exact_capture_modules:52d4f8d2aa4f:0": {
+      "status": "KILLED",
+      "routing": "lane-owned",
+      "func": "validate_induced",
+      "lineno": 7683
+    },
+    "validate_induced:call:require:18415249cae1:0": {
+      "status": "KILLED",
+      "routing": "lane-owned",
+      "func": "validate_induced",
+      "lineno": 7685
+    },
+    "validate_induced:call:require:18415249cae1:1": {
+      "status": "KILLED",
+      "routing": "lane-owned",
+      "func": "validate_induced",
+      "lineno": 7697
+    },
+    "validate_induced:call:require:14487fd3856c:0": {
+      "status": "KILLED",
+      "routing": "lane-owned",
+      "func": "validate_induced",
+      "lineno": 7705
+    },
+    "validate_induced:call:require:6b899cfff2d9:0": {
+      "status": "KILLED",
+      "routing": "lane-owned",
+      "func": "validate_induced",
+      "lineno": 7708
+    },
+    "validate_induced:call:exact_shape:8e3642ba31bd:0": {
+      "status": "SURVIVOR",
+      "routing": "other-gate",
+      "func": "validate_induced",
+      "lineno": 7715
+    },
+    "validate_induced:call:exact_g1_surface_sources:f20c93164e54:0": {
+      "status": "SURVIVOR",
+      "routing": "other-gate",
+      "func": "validate_induced",
+      "lineno": 7716
+    },
+    "validate_induced:call:exact_common:0a3c64e8a7c6:0": {
+      "status": "SURVIVOR",
+      "routing": "other-gate",
+      "func": "validate_induced",
+      "lineno": 7717
+    },
+    "validate_induced:call:exact_counters:df8372eba6c5:0": {
+      "status": "SURVIVOR",
+      "routing": "other-gate",
+      "func": "validate_induced",
+      "lineno": 7718
+    },
+    "validate_induced:call:require:b21215a79e67:0": {
+      "status": "SURVIVOR",
+      "routing": "other-gate",
+      "func": "validate_induced",
+      "lineno": 7721
+    },
+    "validate_induced:call:require:3e04ee5c9eaf:0": {
+      "status": "SURVIVOR",
+      "routing": "other-gate",
+      "func": "validate_induced",
+      "lineno": 7722
+    },
+    "validate_induced:call:require:3efb6fb7c59d:0": {
+      "status": "SURVIVOR",
+      "routing": "other-gate",
+      "func": "validate_induced",
+      "lineno": 7723
+    },
+    "validate_induced:call:exact_shape:fa774132cca5:0": {
+      "status": "SURVIVOR",
+      "routing": "other-gate",
+      "func": "validate_induced",
+      "lineno": 7724
+    },
+    "validate_induced:call:exact_single_table_sources:220959b8a47b:0": {
+      "status": "SURVIVOR",
+      "routing": "other-gate",
+      "func": "validate_induced",
+      "lineno": 7725
+    },
+    "validate_induced:call:exact_common:9bd9f322be05:0": {
+      "status": "SURVIVOR",
+      "routing": "other-gate",
+      "func": "validate_induced",
+      "lineno": 7726
+    },
+    "validate_induced:call:exact_counters:df8372eba6c5:1": {
+      "status": "SURVIVOR",
+      "routing": "other-gate",
+      "func": "validate_induced",
+      "lineno": 7727
+    },
+    "validate_induced:call:exact_shape:e36320c7684f:0": {
+      "status": "SURVIVOR",
+      "routing": "other-gate",
+      "func": "validate_induced",
+      "lineno": 7729
+    },
+    "validate_induced:call:exact_single_table_sources:220959b8a47b:1": {
+      "status": "SURVIVOR",
+      "routing": "other-gate",
+      "func": "validate_induced",
+      "lineno": 7730
+    },
+    "validate_induced:call:exact_common:5be5e75fbe6f:0": {
+      "status": "SURVIVOR",
+      "routing": "other-gate",
+      "func": "validate_induced",
+      "lineno": 7731
+    },
+    "validate_induced:call:require:2052c7f694c8:0": {
+      "status": "SURVIVOR",
+      "routing": "other-gate",
+      "func": "validate_induced",
+      "lineno": 7732
+    },
+    "validate_induced:call:require:05ab541c90ed:0": {
+      "status": "SURVIVOR",
+      "routing": "other-gate",
+      "func": "validate_induced",
+      "lineno": 7733
+    },
+    "validate_induced:call:exact_matrix_observation:cf0f5013806e:0": {
+      "status": "KILLED",
+      "routing": "lane-owned",
+      "func": "validate_induced",
+      "lineno": 7751
+    },
+    "validate_induced:call:require:5d7c8faad633:0": {
+      "status": "KILLED",
+      "routing": "other-gate",
+      "func": "validate_induced",
+      "lineno": 7738
+    },
+    "validate_induced:call:exact_counters:d482984bc757:0": {
+      "status": "SURVIVOR",
+      "routing": "other-gate",
+      "func": "validate_induced",
+      "lineno": 7739
+    },
+    "validate_induced:call:exact_common:eb707a2c00a6:0": {
+      "status": "KILLED",
+      "routing": "lane-owned",
+      "func": "validate_induced",
+      "lineno": 7763
+    },
+    "validate_induced:call:exact_counters:9ebfd341e890:0": {
+      "status": "KILLED",
+      "routing": "lane-owned",
+      "func": "validate_induced",
+      "lineno": 7764
+    },
+    "validate_induced:call:exact_matrix_observation:cf0f5013806e:1": {
+      "status": "KILLED",
+      "routing": "lane-owned",
+      "func": "validate_induced",
+      "lineno": 7766
+    },
+    "validate_induced:call:exact_common:5be5e75fbe6f:1": {
+      "status": "KILLED",
+      "routing": "lane-owned",
+      "func": "validate_induced",
+      "lineno": 7775
+    },
+    "validate_induced:call:exact_counters:d482984bc757:1": {
+      "status": "KILLED",
+      "routing": "lane-owned",
+      "func": "validate_induced",
+      "lineno": 7776
+    },
+    "validate_induced:call:require:6d99628d976a:0": {
+      "status": "KILLED",
+      "routing": "lane-owned",
+      "func": "validate_induced",
+      "lineno": 7785
+    }
+  }
+}

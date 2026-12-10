@@ -1078,7 +1078,8 @@ else:
     child = subprocess.Popen(args[13:])
     record(child.pid)
 if case in ('capture_first_watchdog', 'watchdog_death', 'watchdog_death_late',
-              'watchdog_without_maps', 'inventory_ms_changed', 'false_skip'):
+              'watchdog_without_maps', 'inventory_ms_changed', 'inventory_ms_planted_add',
+              'capture_first_ms_pids_churn', 'false_skip'):
     watchdog = subprocess.Popen(
         ['/proc/self/exe', control['watchdog_marker'], '/sys/fs/cgroup',
          '/run-test', str(child.pid)],
@@ -1355,6 +1356,35 @@ def owned_case(pid, directory, case, program, provider):
                         return kept, member_stop
                     return kept, []
                 stack.enter_context(patch.object(source, 'inventory', side_effect=changing_inventory))
+            if case == 'inventory_ms_planted_add':
+                real_inventory = source.inventory
+                inventory_calls = []
+                def adding_inventory(group, deadline):
+                    kept, member_stop = real_inventory(group, deadline)
+                    inventory_calls.append(member_stop)
+                    if len(inventory_calls) == 1:
+                        assert len(member_stop) == 5
+                        return kept, member_stop
+                    extra = dict(member_stop[0], id=6000)
+                    return kept, [*member_stop, extra]
+                stack.enter_context(patch.object(source, 'inventory', side_effect=adding_inventory))
+            if case == 'capture_first_ms_pids_churn':
+                real_inventory = source.inventory
+                inventory_calls = []
+                def churning_inventory(group, deadline):
+                    kept, member_stop = real_inventory(group, deadline)
+                    inventory_calls.append(member_stop)
+                    assert len(member_stop) == 5
+                    if len(inventory_calls) == 1:
+                        first = [dict(row, pids=[{'pid': group.pid, 'comm': 'p11scope'}])
+                                 for row in member_stop]
+                        # Guest variant: the last map has no `pids` key pre-pin.
+                        del first[4]['pids']
+                        return kept, first
+                    return kept, [dict(row, pids=[{'pid': os.getpid(), 'comm': 'python3'},
+                                                  {'pid': group.pid, 'comm': 'p11scope'}])
+                                  for row in member_stop]
+                stack.enter_context(patch.object(source, 'inventory', side_effect=churning_inventory))
             if bound_release is not None:
                 stack.enter_context(kernel_release(bound_release))
                 stack.enter_context(contextlib.redirect_stdout(bound_output))
@@ -1428,7 +1458,7 @@ def owned_case(pid, directory, case, program, provider):
             assert error.issues[0] == want, error.issues
             workload_group = next(group for group in owner.groups if group.role == 'workload')
             assert workload_group.wait_owner == 'observer', 'handoff claimed the workload'
-        if case == 'inventory_ms_changed':
+        if case in ('inventory_ms_changed', 'inventory_ms_planted_add'):
             assert error.issues[0] == 'member-stop map inventory changed during acquisition', \
                 error.issues
             workload_group = next(group for group in owner.groups if group.role == 'workload')
@@ -2111,6 +2141,42 @@ class MemberStopAcquisitionTests(unittest.TestCase):
 
     def test_normalize_empty_in_empty_out(self):
         self.assertEqual(capture.normalize_member_stop_maps([]), [])
+
+    def test_normalize_ignores_holder_churn_but_keeps_identity(self):
+        """The acquisition comparison survives the canary's own pin.
+
+        Pinning the hook maps appends the pinning process to each
+        row's volatile `pids` holder list (a guest fresh map even
+        lacks the key before the pin), while a real add/remove or
+        shape change must still compare unequal.
+        """
+        rows = _auxiliary_rows(capture.MEMBER_STOP_MAP_SHAPES, 5000)
+        before = [dict(row, pids=[{'pid': 1111, 'comm': 'p11scope'}])
+                  for row in rows]
+        # Guest variant: the last map has no `pids` key pre-pin.
+        del before[4]['pids']
+        after = [dict(row, pids=[{'pid': 2222, 'comm': 'python3'},
+                                 {'pid': 1111, 'comm': 'p11scope'}])
+                 for row in rows]
+        self.assertEqual(capture.normalize_member_stop_maps(before),
+                         capture.normalize_member_stop_maps(after))
+        self.assertEqual(
+            capture.normalize_member_stop_maps(rows),
+            capture.normalize_member_stop_maps(after))
+        added = [dict(row) for row in after] + [dict(after[0], id=6000)]
+        self.assertNotEqual(capture.normalize_member_stop_maps(before),
+                            capture.normalize_member_stop_maps(added))
+        self.assertNotEqual(
+            capture.normalize_member_stop_maps(before),
+            capture.normalize_member_stop_maps(after[:4]))
+        for field, value in (('id', 6000), ('max_entries', 2),
+                             ('bytes_value', 1)):
+            with self.subTest(field=field):
+                mutated = [dict(row) for row in after]
+                mutated[2] = dict(mutated[2], **{field: value})
+                self.assertNotEqual(
+                    capture.normalize_member_stop_maps(before),
+                    capture.normalize_member_stop_maps(mutated))
 
     def test_normalize_refuses_unidentified_rows(self):
         good = {'id': 5000, 'name': 'MS_CFG', 'type': 'array',
@@ -4224,7 +4290,8 @@ for case in CASES:
 for case in ('ready_first', 'ready_first_515', 'ready_first_terminal_barrier', 'capture_first', 'capture_first_watchdog', 'ready_first_feature', 'capture_first_feature', 'startup_threads',
              'death_unknown', 'death_stopped', 'wrong_executable', 'extra_child', 'watchdog_death',
              'watchdog_death_late', 'maps_without_watchdog', 'watchdog_without_maps',
-             'inventory_ms_changed', 'silent_zero', 'false_skip', 'verdict_missing',
+             'inventory_ms_changed', 'inventory_ms_planted_add', 'capture_first_ms_pids_churn',
+             'silent_zero', 'false_skip', 'verdict_missing',
              'stale_generation',
              'foreign_ready', 'unavailable_children', 'root_missing', 'root_invalid', 'root_control',
              'cookie', 'cookie_history', 'owner', 'start', 'events', 'observer_bad_exit',

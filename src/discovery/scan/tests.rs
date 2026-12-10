@@ -2699,13 +2699,6 @@ fn p2_bracket_stable_and_unrelated_vma_positive_controls() {
 
 #[test]
 fn source_pins_one_index_per_live_snapshot() {
-    fn production_body<'a>(source: &'a str, start: &str, end: &str) -> &'a str {
-        let source = &source[source.find(start).expect("production start marker")..];
-        let body_start = source.find('{').expect("production body start");
-        let body_end = source.find(end).expect("production end marker");
-        &source[body_start..body_end]
-    }
-
     // Item-pinned (I1): the engine closure moves; the item lookup follows it.
     let usable_path =
         crate::test_support::split_sources::item_body("src/discovery/engine.rs", "usable_path");
@@ -17319,23 +17312,12 @@ fn admission_violations(
     violations
 }
 
-fn product_source(relative: &str) -> Option<String> {
-    // Split-aware: read the module closure so post-split children
-    // are scanned exactly like the monolith was.
-    let path = format!("src/{relative}");
-    let full = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(&path);
-    if !full.is_file() {
-        return None;
-    }
-    Some(crate::test_support::split_sources::read(&path).to_string())
-}
-
 /// Production-file text of a walked root: the full text of every
 /// chunk whose file survives in `production_chunks` (moved-out
 /// `#[cfg(test)]` children dropped), joined exactly like `read`,
 /// so `test_only_ranges` keeps cutting inline test regions as on
-/// the monolith. Unsplit files read byte-identical to
-/// `product_source`.
+/// the monolith. Unsplit files read byte-identical to a plain
+/// file read.
 fn product_files_source(relative: &str) -> Option<String> {
     let path = format!("src/{relative}");
     let full = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(&path);

@@ -111,13 +111,13 @@ code in nine serving shapes only, each pinned by a differential test:
 | `src/fd_budget.rs:18` `FD_RESERVE = 128` | the capture reserve | STAYS (reserve constant in the app) |
 | `src/fd_budget.rs:347` `src/fd_budget.rs:357` `src/fd_budget.rs:358` `UNREADABLE_REPORTED` + `note_unreadable_reported` | the process-wide once flag | STAYS (3-line wrapper over the crate claim + app text) |
 | `src/fd_budget.rs:339` `src/fd_budget.rs:343` `UNREADABLE_SUBJECT`, `UNREADABLE_REASON` | the blind-guard report text | STAYS (message text) |
-| `src/discovery/engine.rs:10816` `src/discovery/engine.rs:39105` | sample the tick per pass | SERVED (path swap) |
-| `src/discovery/engine.rs:10817` `src/discovery/engine.rs:39106` | file the unreadable gap once | SERVED (path swap; gap text stays) |
-| `src/discovery/engine.rs:10819` `src/discovery/engine.rs:10820` `src/discovery/engine.rs:39108` `src/discovery/engine.rs:39109` | unreadable-gap subject/reason uses | STAYS (message text) |
-| `src/discovery/engine.rs:10848` `src/discovery/engine.rs:39169` | `reserve_defers` per-tick gate | SHAPE (pass `FD_RESERVE`, S2) |
-| `src/discovery/engine.rs:10957` `src/discovery/engine.rs:10958` `src/discovery/engine.rs:11003` `src/discovery/engine.rs:11140` `src/discovery/engine.rs:11141` `src/discovery/engine.rs:39332` `src/discovery/engine.rs:39333` `src/discovery/engine.rs:39360` `src/discovery/engine.rs:39453` `src/discovery/engine.rs:39454` | `note_opened`/`note_opened_n` debits through the tick borrow | SERVED (path swap) |
-| `src/discovery/engine.rs:9151` | `note_mount_table_park` debit | SERVED (path swap) |
-| `src/discovery/engine.rs:8614` `src/discovery/engine.rs:8917` `src/discovery/engine.rs:20030` | `Option<&mut FdReserveTick>` plumbing | SERVED (type re-point) |
+| `src/discovery/engine/initial_plan.rs:189` `src/discovery/engine/views.rs:2315` | sample the tick per pass | SERVED (path swap) |
+| `src/discovery/engine/initial_plan.rs:190` `src/discovery/engine/views.rs:2316` | file the unreadable gap once | SERVED (path swap; gap text stays) |
+| `src/discovery/engine/initial_plan.rs:192` `src/discovery/engine/initial_plan.rs:193` `src/discovery/engine/views.rs:2318` `src/discovery/engine/views.rs:2319` | unreadable-gap subject/reason uses | STAYS (message text) |
+| `src/discovery/engine/initial_plan.rs:221` `src/discovery/engine/views.rs:2379` | `reserve_defers` per-tick gate | SHAPE (pass `FD_RESERVE`, S2) |
+| `src/discovery/engine/initial_plan.rs:330` `src/discovery/engine/initial_plan.rs:331` `src/discovery/engine/initial_plan.rs:376` `src/discovery/engine/initial_plan.rs:513` `src/discovery/engine/initial_plan.rs:514` `src/discovery/engine/views.rs:2542` `src/discovery/engine/views.rs:2543` `src/discovery/engine/views.rs:2570` `src/discovery/engine/views.rs:2663` `src/discovery/engine/views.rs:2664` | `note_opened`/`note_opened_n` debits through the tick borrow | SERVED (path swap) |
+| `src/discovery/engine/initial_plan.rs:1873` | `note_mount_table_park` debit | SERVED (path swap) |
+| `src/discovery/engine/scan_orch.rs:1698` `src/discovery/engine/initial_plan.rs:1639` `src/discovery/engine/scan_orch.rs:80` | `Option<&mut FdReserveTick>` plumbing | SERVED (type re-point) |
 | `src/discovery/identity.rs:12256` `src/discovery/identity.rs:12281` `src/discovery/identity.rs:12313` | `Option<&FdReserveTick>` params | SERVED (type re-point) |
 | `src/discovery/identity.rs:12230` `src/discovery/identity.rs:12234` `pin_scanned_view_objects_with_reserve` | test-only reserve-plumbed pin wrapper | TEST (explicitly test-only; production files through `_with_table`) |
 | `src/discovery/identity.rs:12410` | `reserve_defers_next_open` per-open stop | SHAPE (pass `FD_RESERVE`, S2) |
@@ -188,9 +188,9 @@ code in nine serving shapes only, each pinned by a differential test:
 | `src/fd_budget.rs:28` `MAX_CONCURRENT_LIBRARY_HANDLES = 1000` | the concurrent cap | STAYS (reserve constant) |
 | `src/fd_budget.rs:55` `src/fd_budget.rs:59` `src/fd_budget.rs:60` `src/fd_budget.rs:64` `src/fd_budget.rs:67` `src/fd_budget.rs:71` `src/fd_budget.rs:75` subject + 6 reason strings | deferral gap vocabulary | STAYS (message text) |
 | `src/discovery/handle_table.rs:292` `src/discovery/handle_table.rs:294` `src/discovery/handle_table.rs:452` `src/discovery/handle_table.rs:486` `src/discovery/handle_table.rs:490` | gates on `exhausted(len, limit)` / `defers_next_new` | SERVED (path swap) |
-| `src/discovery/engine.rs:10869` `src/discovery/engine.rs:39188` | admission gates | SERVED (path swap) |
-| `src/discovery/engine.rs:16072` `src/inspect.rs:736` `src/inspect_system/inventory_cgroup.rs:1150` `src/inspect_system/identity.rs:25` `src/inspect_system/collect.rs:1430` `src/inspect_system/identity.rs:951` | `HandleTable::new(MAX_…)` cap uses | STAYS (reserve constant) |
-| `src/discovery/engine.rs:10879` `src/discovery/engine.rs:10880` `src/discovery/engine.rs:11077` `src/discovery/engine.rs:11092` `src/discovery/engine.rs:29083` `src/discovery/engine.rs:36389` `src/discovery/engine.rs:36390` `src/discovery/engine.rs:39200` `src/discovery/engine.rs:39201` `src/discovery/engine.rs:39419` `src/discovery/engine.rs:39434` | gap subject/reason uses and matches | STAYS (message text) |
+| `src/discovery/engine/initial_plan.rs:242` `src/discovery/engine/views.rs:2398` | admission gates | SERVED (path swap) |
+| `src/discovery/engine/initial.rs:91` `src/inspect.rs:736` `src/inspect_system/inventory_cgroup.rs:1150` `src/inspect_system/identity.rs:25` `src/inspect_system/collect.rs:1430` `src/inspect_system/identity.rs:951` | `HandleTable::new(MAX_…)` cap uses | STAYS (reserve constant) |
+| `src/discovery/engine/initial_plan.rs:252` `src/discovery/engine/initial_plan.rs:253` `src/discovery/engine/initial_plan.rs:450` `src/discovery/engine/initial_plan.rs:465` `src/discovery/engine/learn.rs:1728` `src/discovery/engine/telemetry.rs:839` `src/discovery/engine/telemetry.rs:840` `src/discovery/engine/views.rs:2410` `src/discovery/engine/views.rs:2411` `src/discovery/engine/views.rs:2629` `src/discovery/engine/views.rs:2644` | gap subject/reason uses and matches | STAYS (message text) |
 | `src/discovery/identity.rs:10888` `src/discovery/identity.rs:10889` `src/discovery/identity.rs:10891` `src/discovery/identity.rs:10894` `src/discovery/identity.rs:10901` | deferred-reason mapping | STAYS (message text) |
 
 ## 4. Handle-exhaustion classifier and remedy text
@@ -343,7 +343,7 @@ code in nine serving shapes only, each pinned by a differential test:
 | `src/process_access.rs:195` `src/process_access.rs:197` `stderr_line` | the stderr line text | STAYS (message text) |
 | `src/process_access.rs:204` `src/process_access.rs:214` `gap_reason` | the report gap text | STAYS (message text) |
 | `src/process_access.rs:22` `src/process_access.rs:24` `src/process_access.rs:28` `src/process_access.rs:32` `src/process_access.rs:35` `CHECK_NAME`, `SAMPLE_*`, `MIN_ATTEMPTED`, `FIX` | bounds and fix text | STAYS (policy + text) |
-| `src/discovery/engine.rs:10702` `src/discovery/engine.rs:10703` `src/discovery/engine.rs:10705` `src/discovery/engine.rs:10706` | `detect` + `warn_once` + gap consumers | SERVED (through the staying diagnosis) |
+| `src/discovery/engine/initial_plan.rs:75` `src/discovery/engine/initial_plan.rs:76` `src/discovery/engine/initial_plan.rs:78` `src/discovery/engine/initial_plan.rs:79` | `detect` + `warn_once` + gap consumers | SERVED (through the staying diagnosis) |
 | `src/inspect_system/collect.rs:614` `src/inspect_system/collect.rs:616` | `detect` + `warn_once` | SERVED (through the staying diagnosis) |
 | `src/inspect_system/collect.rs:792` `src/inspect_system/collect.rs:793` | gap subject/reason | STAYS (gap vocabulary) |
 | `src/doctor.rs:989` `src/doctor.rs:1808` `src/doctor.rs:2232` | check/CHECK_NAME/FIX consumers | STAYS (doctor/gap vocabulary) |

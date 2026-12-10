@@ -79,8 +79,12 @@
   "src/inventory/mod.rs",
   "src/inventory/output.rs",
   "src/inventory/present.rs",
+  "src/inventory/present/coverage.rs",
+  "src/inventory/present/keys.rs",
   "src/inventory/present/reload_disclosure.rs",
   "src/inventory/present/render_index.rs",
+  "src/inventory/present/rows.rs",
+  "src/inventory/present/snapshot.rs",
   "src/inventory/promotion.rs",
   "src/inventory/promotion/lifecycle.rs",
   "src/inventory/promotion/state.rs",
@@ -14762,190 +14766,7 @@
   },
   {
    "file": "src/inventory/present.rs",
-   "line": 162,
-   "triggers": [
-    "quiet",
-    "idle"
-   ],
-   "sentence": "In-flight wins — a call inside the API now OR a live operation machine (S1 genuine operation state, not recency alone); then recent last-seen inside the window (counted coverage is the only recency source); then used (witnessed use with no count or recency — never quiet, whatever the mapping); anything without a live mapping reads as unknown, as does a watch that ended (a fact about its interval only), and as does a watched edge whose caller's first use is read but undecided (a pending row: the use may already have happened, so quiet would lie); then, for a live mapping, quiet only where the quiet is a fact — a loss-free counting feed or an ongoing watch with no recent entry; a lossy feed reads unknown (lossy); and an edge no usage producer covers (scan only, refused, not attached, lost) reads not covered — never idle.",
-   "sha256": "60bcf046948457f8ff23accae543792bbf16d238344b8ce8799f3836610cf724",
-   "category": "not-advice",
-   "reason": "wording unrelated to scope/host guidance (verbosity, UI labels, measurements, code mechanics, k8s fields)",
-   "count": 1
-  },
-  {
-   "file": "src/inventory/present.rs",
-   "line": 162,
-   "triggers": [
-    "quiet"
-   ],
-   "sentence": "Quiet is not unloaded: unloaded edges are never mapped, so they never read as quiet.",
-   "sha256": "740e9b123903c6bacd069358e4c2e802e69cf8c2f105e4b3a0f98e4926c6559a",
-   "category": "not-advice",
-   "reason": "wording unrelated to scope/host guidance (verbosity, UI labels, measurements, code mechanics, k8s fields)",
-   "count": 1
-  },
-  {
-   "file": "src/inventory/present.rs",
-   "line": 198,
-   "triggers": [
-    "quiet"
-   ],
-   "sentence": "quiet",
-   "sha256": "008f0747f4e27c8462baa991a538025bcc2dd143e78422f1afbdfcd9e757a20f",
-   "category": "not-advice",
-   "reason": "wording unrelated to scope/host guidance (verbosity, UI labels, measurements, code mechanics, k8s fields)",
-   "count": 1
-  },
-  {
-   "file": "src/inventory/present.rs",
-   "line": 205,
-   "triggers": [
-    "quiet"
-   ],
-   "sentence": "`coverage` is the edge's usage coverage: it decides whether a silent live edge is quiet (a fact) or uncovered.",
-   "sha256": "c3e2c6ee3f3c79a418bfce8fec179f9076907cd29a91dba215db39d030e0c159",
-   "category": "not-advice",
-   "reason": "wording unrelated to scope/host guidance (verbosity, UI labels, measurements, code mechanics, k8s fields)",
-   "count": 1
-  },
-  {
-   "file": "src/inventory/present.rs",
-   "line": 576,
-   "triggers": [
-    "run"
-   ],
-   "sentence": "The run's Inventory attach set: its capture-lifetime endpoint budget and the endpoints it holds (IDs are never reused, so occupancy only grows).",
-   "sha256": "b436b95cd17d59789c34efac412826c3327534b3e13f5f50b3b290e5be7072a2",
-   "category": "not-advice",
-   "reason": "internal code comment, not user guidance",
-   "count": 1
-  },
-  {
-   "file": "src/inventory/present.rs",
-   "line": 699,
-   "triggers": [
-    "run"
-   ],
-   "sentence": "Merged run-wide exe groups, busiest first: every collected image in exactly one group (Part C), with exact image and call totals plus the oldest-pid sample per group.",
-   "sha256": "7dd244dab1af287a185533234382e6fea87658a5fcc1eba67653ca1d9d0f4a74",
-   "category": "not-advice",
-   "reason": "internal code comment, not user guidance",
-   "count": 1
-  },
-  {
-   "file": "src/inventory/present.rs",
-   "line": 706,
-   "triggers": [
-    "run",
-    "quiet"
-   ],
-   "sentence": "Global oldest run-wide images (oldest first, at most five): the concise callers line names these — the true oldest even past the group bound, where the kept groups' union would miss older pids drained with quiet groups.",
-   "sha256": "4c674d4593a85c2fc78019a6d095f2fe00ad2822519806720818717a36aad9ef",
-   "category": "not-advice",
-   "reason": "wording unrelated to scope/host guidance (verbosity, UI labels, measurements, code mechanics, k8s fields)",
-   "count": 1
-  },
-  {
-   "file": "src/inventory/present.rs",
-   "line": 718,
-   "triggers": [
-    "run"
-   ],
-   "sentence": "Distinct images (with their host pids) the run-wide bound turned away, saturating.",
-   "sha256": "7f78e3db288fc5eb627d6bb65344147f0e3c9e7666aba50838b07d21fd83ba05",
-   "category": "not-advice",
-   "reason": "internal code comment, not user guidance",
-   "count": 1
-  },
-  {
-   "file": "src/inventory/present.rs",
-   "line": 738,
-   "triggers": [
-    "run"
-   ],
-   "sentence": "Coverage reads this instead of waiting for rows, so a mid-run view with known-but-undisclosed loss reports partial without publishing a mutable gap identity.",
-   "sha256": "a4a0d58ecf6e53654224f54b90c22ad032edae1c3936f4c968a2895873e9efd9",
-   "category": "not-advice",
-   "reason": "internal code comment, not user guidance",
-   "count": 1
-  },
-  {
-   "file": "src/inventory/present.rs",
-   "line": 760,
-   "triggers": [
-    "--module"
-   ],
-   "sentence": "`--module` inputs that matched no mapped file.",
-   "sha256": "17eff976b4fc912f6ab8a216edefee4025cd85f0b9881462c2af8fdd6ff33e09",
-   "category": "describes-a-mode",
-   "reason": "report output text",
-   "count": 1
-  },
-  {
-   "file": "src/inventory/present.rs",
-   "line": 760,
-   "triggers": [
-    "narrow"
-   ],
-   "sentence": "Like `unmatched_forwarding`: a narrowing input that matched nothing must never print as a silent empty capture.",
-   "sha256": "d142211b66d7b007a5e05f6809e03417877222632c46ea347c49c1dee5f69519",
-   "category": "not-advice",
-   "reason": "wording unrelated to scope/host guidance (verbosity, UI labels, measurements, code mechanics, k8s fields)",
-   "count": 1
-  },
-  {
-   "file": "src/inventory/present.rs",
-   "line": 765,
-   "triggers": [
-    "run"
-   ],
-   "sentence": "semantic_capture`): counts only, set by the run loop from the lane after capture; `disabled` without a lane.",
-   "sha256": "61eb57856647c4e06cc95d5a873c4272b52b4edd89b904e1ce542457e31e830e",
-   "category": "not-advice",
-   "reason": "internal code comment, not user guidance",
-   "count": 1
-  },
-  {
-   "file": "src/inventory/present.rs",
-   "line": 2671,
-   "triggers": [
-    "run",
-    "quiet"
-   ],
-   "sentence": "Run-scoped `--quiet` switch for the pager snapshot, mirroring the scan-progress toggle: set once at run entry, restored on exit, so the deep run wrappers need no new display parameter.",
-   "sha256": "ff129a0e1735af170499457429b766ea37a7f45d3a54fb62f010ecf7ac1c46b0",
-   "category": "not-advice",
-   "reason": "wording unrelated to scope/host guidance (verbosity, UI labels, measurements, code mechanics, k8s fields)",
-   "count": 1
-  },
-  {
-   "file": "src/inventory/present.rs",
-   "line": 2682,
-   "triggers": [
-    "quiet"
-   ],
-   "sentence": "Whether the run renders summary-only snapshots (`--quiet`).",
-   "sha256": "2d3c93e217d8121ac108bb6946634e0bd2ca7bb0c2caa021d6e230d1530e2cd9",
-   "category": "not-advice",
-   "reason": "wording unrelated to scope/host guidance (verbosity, UI labels, measurements, code mechanics, k8s fields)",
-   "count": 1
-  },
-  {
-   "file": "src/inventory/present.rs",
-   "line": 2702,
-   "triggers": [
-    "quiet"
-   ],
-   "sentence": "Concise keeps the summary head, the limits line and the `-v` hint; verbose is the full snapshot with the `Details:` tail; quiet keeps the summary head only.",
-   "sha256": "9a46d07b0a29a8c9396ed7dbc9493b87eadb878b49efd2ae503e01b24abba32c",
-   "category": "not-advice",
-   "reason": "wording unrelated to scope/host guidance (verbosity, UI labels, measurements, code mechanics, k8s fields)",
-   "count": 1
-  },
-  {
-   "file": "src/inventory/present.rs",
-   "line": 2714,
+   "line": 59,
    "triggers": [
     "quiet"
    ],
@@ -14957,7 +14778,7 @@
   },
   {
    "file": "src/inventory/present.rs",
-   "line": 2714,
+   "line": 59,
    "triggers": [
     "run"
    ],
@@ -14968,8 +14789,8 @@
    "count": 1
   },
   {
-   "file": "src/inventory/present.rs",
-   "line": 3441,
+   "file": "src/inventory/present/coverage.rs",
+   "line": 746,
    "triggers": [
     "run"
    ],
@@ -14980,8 +14801,8 @@
    "count": 1
   },
   {
-   "file": "src/inventory/present.rs",
-   "line": 3504,
+   "file": "src/inventory/present/coverage.rs",
+   "line": 809,
    "triggers": [
     "run"
    ],
@@ -14992,8 +14813,8 @@
    "count": 1
   },
   {
-   "file": "src/inventory/present.rs",
-   "line": 3847,
+   "file": "src/inventory/present/coverage.rs",
+   "line": 1152,
    "triggers": [
     "run"
    ],
@@ -15004,8 +14825,8 @@
    "count": 1
   },
   {
-   "file": "src/inventory/present.rs",
-   "line": 4191,
+   "file": "src/inventory/present/coverage.rs",
+   "line": 1415,
    "triggers": [
     "run"
    ],
@@ -15016,8 +14837,8 @@
    "count": 1
   },
   {
-   "file": "src/inventory/present.rs",
-   "line": 4700,
+   "file": "src/inventory/present/coverage.rs",
+   "line": 1554,
    "triggers": [
     "quiet"
    ],
@@ -15028,8 +14849,191 @@
    "count": 1
   },
   {
-   "file": "src/inventory/present.rs",
-   "line": 6149,
+   "file": "src/inventory/present/snapshot.rs",
+   "line": 124,
+   "triggers": [
+    "quiet",
+    "idle"
+   ],
+   "sentence": "In-flight wins — a call inside the API now OR a live operation machine (S1 genuine operation state, not recency alone); then recent last-seen inside the window (counted coverage is the only recency source); then used (witnessed use with no count or recency — never quiet, whatever the mapping); anything without a live mapping reads as unknown, as does a watch that ended (a fact about its interval only), and as does a watched edge whose caller's first use is read but undecided (a pending row: the use may already have happened, so quiet would lie); then, for a live mapping, quiet only where the quiet is a fact — a loss-free counting feed or an ongoing watch with no recent entry; a lossy feed reads unknown (lossy); and an edge no usage producer covers (scan only, refused, not attached, lost) reads not covered — never idle.",
+   "sha256": "60bcf046948457f8ff23accae543792bbf16d238344b8ce8799f3836610cf724",
+   "category": "not-advice",
+   "reason": "wording unrelated to scope/host guidance (verbosity, UI labels, measurements, code mechanics, k8s fields)",
+   "count": 1
+  },
+  {
+   "file": "src/inventory/present/snapshot.rs",
+   "line": 124,
+   "triggers": [
+    "quiet"
+   ],
+   "sentence": "Quiet is not unloaded: unloaded edges are never mapped, so they never read as quiet.",
+   "sha256": "740e9b123903c6bacd069358e4c2e802e69cf8c2f105e4b3a0f98e4926c6559a",
+   "category": "not-advice",
+   "reason": "wording unrelated to scope/host guidance (verbosity, UI labels, measurements, code mechanics, k8s fields)",
+   "count": 1
+  },
+  {
+   "file": "src/inventory/present/snapshot.rs",
+   "line": 160,
+   "triggers": [
+    "quiet"
+   ],
+   "sentence": "quiet",
+   "sha256": "008f0747f4e27c8462baa991a538025bcc2dd143e78422f1afbdfcd9e757a20f",
+   "category": "not-advice",
+   "reason": "wording unrelated to scope/host guidance (verbosity, UI labels, measurements, code mechanics, k8s fields)",
+   "count": 1
+  },
+  {
+   "file": "src/inventory/present/snapshot.rs",
+   "line": 167,
+   "triggers": [
+    "quiet"
+   ],
+   "sentence": "`coverage` is the edge's usage coverage: it decides whether a silent live edge is quiet (a fact) or uncovered.",
+   "sha256": "c3e2c6ee3f3c79a418bfce8fec179f9076907cd29a91dba215db39d030e0c159",
+   "category": "not-advice",
+   "reason": "wording unrelated to scope/host guidance (verbosity, UI labels, measurements, code mechanics, k8s fields)",
+   "count": 1
+  },
+  {
+   "file": "src/inventory/present/snapshot.rs",
+   "line": 538,
+   "triggers": [
+    "run"
+   ],
+   "sentence": "The run's Inventory attach set: its capture-lifetime endpoint budget and the endpoints it holds (IDs are never reused, so occupancy only grows).",
+   "sha256": "b436b95cd17d59789c34efac412826c3327534b3e13f5f50b3b290e5be7072a2",
+   "category": "not-advice",
+   "reason": "internal code comment, not user guidance",
+   "count": 1
+  },
+  {
+   "file": "src/inventory/present/snapshot.rs",
+   "line": 661,
+   "triggers": [
+    "run"
+   ],
+   "sentence": "Merged run-wide exe groups, busiest first: every collected image in exactly one group (Part C), with exact image and call totals plus the oldest-pid sample per group.",
+   "sha256": "7dd244dab1af287a185533234382e6fea87658a5fcc1eba67653ca1d9d0f4a74",
+   "category": "not-advice",
+   "reason": "internal code comment, not user guidance",
+   "count": 1
+  },
+  {
+   "file": "src/inventory/present/snapshot.rs",
+   "line": 668,
+   "triggers": [
+    "run",
+    "quiet"
+   ],
+   "sentence": "Global oldest run-wide images (oldest first, at most five): the concise callers line names these — the true oldest even past the group bound, where the kept groups' union would miss older pids drained with quiet groups.",
+   "sha256": "4c674d4593a85c2fc78019a6d095f2fe00ad2822519806720818717a36aad9ef",
+   "category": "not-advice",
+   "reason": "wording unrelated to scope/host guidance (verbosity, UI labels, measurements, code mechanics, k8s fields)",
+   "count": 1
+  },
+  {
+   "file": "src/inventory/present/snapshot.rs",
+   "line": 680,
+   "triggers": [
+    "run"
+   ],
+   "sentence": "Distinct images (with their host pids) the run-wide bound turned away, saturating.",
+   "sha256": "7f78e3db288fc5eb627d6bb65344147f0e3c9e7666aba50838b07d21fd83ba05",
+   "category": "not-advice",
+   "reason": "internal code comment, not user guidance",
+   "count": 1
+  },
+  {
+   "file": "src/inventory/present/snapshot.rs",
+   "line": 700,
+   "triggers": [
+    "run"
+   ],
+   "sentence": "Coverage reads this instead of waiting for rows, so a mid-run view with known-but-undisclosed loss reports partial without publishing a mutable gap identity.",
+   "sha256": "a4a0d58ecf6e53654224f54b90c22ad032edae1c3936f4c968a2895873e9efd9",
+   "category": "not-advice",
+   "reason": "internal code comment, not user guidance",
+   "count": 1
+  },
+  {
+   "file": "src/inventory/present/snapshot.rs",
+   "line": 722,
+   "triggers": [
+    "--module"
+   ],
+   "sentence": "`--module` inputs that matched no mapped file.",
+   "sha256": "17eff976b4fc912f6ab8a216edefee4025cd85f0b9881462c2af8fdd6ff33e09",
+   "category": "describes-a-mode",
+   "reason": "report output text",
+   "count": 1
+  },
+  {
+   "file": "src/inventory/present/snapshot.rs",
+   "line": 722,
+   "triggers": [
+    "narrow"
+   ],
+   "sentence": "Like `unmatched_forwarding`: a narrowing input that matched nothing must never print as a silent empty capture.",
+   "sha256": "d142211b66d7b007a5e05f6809e03417877222632c46ea347c49c1dee5f69519",
+   "category": "not-advice",
+   "reason": "wording unrelated to scope/host guidance (verbosity, UI labels, measurements, code mechanics, k8s fields)",
+   "count": 1
+  },
+  {
+   "file": "src/inventory/present/snapshot.rs",
+   "line": 727,
+   "triggers": [
+    "run"
+   ],
+   "sentence": "semantic_capture`): counts only, set by the run loop from the lane after capture; `disabled` without a lane.",
+   "sha256": "61eb57856647c4e06cc95d5a873c4272b52b4edd89b904e1ce542457e31e830e",
+   "category": "not-advice",
+   "reason": "internal code comment, not user guidance",
+   "count": 1
+  },
+  {
+   "file": "src/inventory/present/snapshot.rs",
+   "line": 1519,
+   "triggers": [
+    "run",
+    "quiet"
+   ],
+   "sentence": "Run-scoped `--quiet` switch for the pager snapshot, mirroring the scan-progress toggle: set once at run entry, restored on exit, so the deep run wrappers need no new display parameter.",
+   "sha256": "ff129a0e1735af170499457429b766ea37a7f45d3a54fb62f010ecf7ac1c46b0",
+   "category": "not-advice",
+   "reason": "wording unrelated to scope/host guidance (verbosity, UI labels, measurements, code mechanics, k8s fields)",
+   "count": 1
+  },
+  {
+   "file": "src/inventory/present/snapshot.rs",
+   "line": 1530,
+   "triggers": [
+    "quiet"
+   ],
+   "sentence": "Whether the run renders summary-only snapshots (`--quiet`).",
+   "sha256": "2d3c93e217d8121ac108bb6946634e0bd2ca7bb0c2caa021d6e230d1530e2cd9",
+   "category": "not-advice",
+   "reason": "wording unrelated to scope/host guidance (verbosity, UI labels, measurements, code mechanics, k8s fields)",
+   "count": 1
+  },
+  {
+   "file": "src/inventory/present/snapshot.rs",
+   "line": 1550,
+   "triggers": [
+    "quiet"
+   ],
+   "sentence": "Concise keeps the summary head, the limits line and the `-v` hint; verbose is the full snapshot with the `Details:` tail; quiet keeps the summary head only.",
+   "sha256": "9a46d07b0a29a8c9396ed7dbc9493b87eadb878b49efd2ae503e01b24abba32c",
+   "category": "not-advice",
+   "reason": "wording unrelated to scope/host guidance (verbosity, UI labels, measurements, code mechanics, k8s fields)",
+   "count": 1
+  },
+  {
+   "file": "src/inventory/present/snapshot.rs",
+   "line": 1604,
    "triggers": [
     "quiet"
    ],
@@ -15040,8 +15044,8 @@
    "count": 1
   },
   {
-   "file": "src/inventory/present.rs",
-   "line": 6208,
+   "file": "src/inventory/present/snapshot.rs",
+   "line": 1663,
    "triggers": [
     "--module"
    ],

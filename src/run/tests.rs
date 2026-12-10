@@ -16568,14 +16568,7 @@ fn quiescence_unproven_line_names_waited_and_in_flight() {
 /// like the shared finish helpers above.
 #[test]
 fn quiesce_blocks_report_unproven_quiescence() {
-    let source = crate::test_support::split_sources::read("src/run.rs");
-    let profile = source
-        .split_once("fn capture_profile(")
-        .unwrap()
-        .1
-        .split_once("fn capture_trace(")
-        .unwrap()
-        .0;
+    let profile = crate::test_support::split_sources::item_body("src/run.rs", "fn capture_profile");
     let trace = crate::test_support::split_sources::item_body("src/run.rs", "fn capture_trace");
     for (function, body) in [("capture_profile", profile), ("capture_trace", trace)] {
         assert_eq!(
@@ -16595,14 +16588,7 @@ fn quiesce_blocks_report_unproven_quiescence() {
 /// by `an_injected_post_q_write_keeps_the_terminal_document_partial`.
 #[test]
 fn terminal_paths_seal_the_verdict_from_the_stop_gate_outcome() {
-    let source = crate::test_support::split_sources::read("src/run.rs");
-    let profile = source
-        .split_once("fn capture_profile(")
-        .unwrap()
-        .1
-        .split_once("fn capture_trace(")
-        .unwrap()
-        .0;
+    let profile = crate::test_support::split_sources::item_body("src/run.rs", "fn capture_profile");
     let trace = crate::test_support::split_sources::item_body("src/run.rs", "fn capture_trace");
     for (function, body) in [("capture_profile", profile), ("capture_trace", trace)] {
         // Indentation is the formatter's domain (the trace body
@@ -22627,10 +22613,9 @@ mod item_read_audit {
                 }
                 let var = lhs
                     .rsplit([' ', ',', '(', '|', ':'])
-                    .next()
-                    .unwrap_or("")
-                    .trim()
-                    .trim_start_matches("mut ")
+                    .map(str::trim)
+                    .find(|part| !part.is_empty())
+                    .map_or("", |part| part.trim_start_matches("mut "))
                     .to_string();
                 if var.is_empty()
                     || !var.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')

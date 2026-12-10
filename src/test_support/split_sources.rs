@@ -2201,3 +2201,122 @@ mod tests {
         assert!(blanked.contains("str) {}"));
     }
 }
+
+// ---------------------------------------------------------------------------
+// Canonical module closures (split-exact readers).
+//
+// A privacy gate or whole-module guard must scan exactly the Rust module
+// tree it scanned before a split, not the header-defined subset. The
+// enumerator below derives the direct file-backed children of a split
+// module facade from its `mod` declarations (facade first, then each
+// declaration's resolved file in declaration order). Derivation is
+// header-independent: pre-existing children without `split-from`
+// headers and `#[path]` siblings are members exactly like split
+// children. No member list lives here: the full `src` walk forbids
+// the isolated test-child names outside their canonical sites, so the
+// explicit golden list lives with the gates in the integration tests,
+// and the self-check there pins a three-way equality (declaration
+// enumeration equals golden list equals files on disk). Any drift — a
+// new child, a removed header, a re-resolved `#[path]` — fails loudly
+// instead of silently changing gate coverage.
+//
+// Scope is the DIRECT closure only: the facade plus its direct
+// file-backed children. Grandchildren (for example the test-only
+// `raw_disposition_tests` behind the path-loaded `joint_driver`) stay
+// outside the closure exactly as before the split; the full `src` walk
+// gate still scans them as ordinary files with no exemption. A new
+// grandchild under the module directory still trips the self-check's
+// disk leg, and a new `#[path]` edge still trips the depcheck twins.
+// ---------------------------------------------------------------------------
+
+/// The validated direct file-backed children of `facade` under an
+/// explicit `root`: the facade first, then each `mod` declaration's
+/// resolved file in declaration order. Driven purely by `mod`
+/// declarations (headers ignored, configurations ignored for
+/// existence); `#[path]` targets resolve like the compiler's. Fails
+/// closed: an unresolvable declaration errors typed, and an ambiguous
+/// one (two existing files for one declaration) panics naming both,
+/// since no file list could represent it.
+pub(crate) fn module_closure_files_at(
+    root: &std::path::Path,
+    facade: &str,
+) -> Result<Vec<String>, ChildGraphError> {
+    let facade_text =
+        std::fs::read_to_string(root.join(facade)).map_err(|_| ChildGraphError::MissingFile {
+            file: facade.to_string(),
+        })?;
+    let mut out = vec![facade.to_string()];
+    for decl in modmap::declared_children_in(facade, &facade_text)? {
+        let found: Vec<&String> = decl
+            .targets
+            .iter()
+            .filter(|target| root.join(target).is_file())
+            .collect();
+        let [child] = found.as_slice() else {
+            if found.is_empty() {
+                if decl.pathed {
+                    return Err(ChildGraphError::UnresolvablePath {
+                        parent: facade.to_string(),
+                        name: decl.name.clone(),
+                        target: decl.targets.join(", "),
+                    });
+                }
+                return Err(ChildGraphError::MissingDeclaredChild {
+                    parent: facade.to_string(),
+                    name: decl.name.clone(),
+                });
+            }
+            panic!(
+                "split_sources: {facade}: `mod {}` is ambiguous: {}",
+                decl.name,
+                found
+                    .iter()
+                    .map(|target| target.as_str())
+                    .collect::<Vec<_>>()
+                    .join(" and ")
+            );
+        };
+        out.push(child.to_string());
+    }
+    Ok(out)
+}
+
+/// One cached [`Chunk`] per listed file, in list order.
+pub(crate) fn module_chunks(files: &[&str]) -> Vec<Chunk> {
+    files
+        .iter()
+        .map(|file| Chunk {
+            file: (*file).to_string(),
+            text: file_text(file).to_string(),
+        })
+        .collect()
+}
+
+/// Full text of a split module's direct closure under the ambient
+/// source root: the declaration-enumerated files in declaration
+/// order with the `read` join rule. The integration self-check pins
+/// this enumeration equal to the golden member list.
+pub(crate) fn read_enumerated(facade: &str) -> String {
+    read_enumerated_at(&source_root(), facade)
+}
+
+/// [`read_enumerated`] under an explicit `root` (fixture trees;
+/// uncached, so parallel tests sharing one process never observe
+/// each other's roots through the ambient-root cache or
+/// environment).
+pub(crate) fn read_enumerated_at(root: &std::path::Path, facade: &str) -> String {
+    let files = module_closure_files_at(root, facade)
+        .unwrap_or_else(|error| panic!("split_sources: child graph invalid: {error}"));
+    let chunks: Vec<Chunk> = files
+        .iter()
+        .map(|file| {
+            let text = std::fs::read_to_string(root.join(file))
+                .unwrap_or_else(|error| panic!("split_sources: cannot read {file}: {error}"));
+            Chunk {
+                file: file.clone(),
+                text,
+            }
+        })
+        .collect();
+    join_chunk_texts(&chunks)
+}

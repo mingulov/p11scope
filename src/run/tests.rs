@@ -11303,13 +11303,11 @@ fn run_loop_forwards_endpoint_selection_to_capture_profile() {
         open_losses < open_end && open_owned < open_end,
         "the K0 open passes its losses and owned flag"
     );
-    let terminal_fn = source
-        .split_once("fn run_terminal(")
-        .expect("run_terminal")
-        .1;
-    // The close snapshots facts, then comparable losses from them
-    // (production precedes the tests module, so the first match is
-    // the production site, not this string).
+    // The nested terminal fn holds the K0 close: the balanced span
+    // ends at its own closing brace, so nothing past it can satisfy
+    // the finds.
+    let terminal_fn = nested_fn_body(profile, "fn run_terminal(");
+    // The close snapshots facts, then comparable losses from them.
     let facts_binding = terminal_fn
         .find("let after_facts = context.0.capture_facts()")
         .expect("K0 close facts");
@@ -22297,6 +22295,93 @@ fn code_lines(body: &str) -> Vec<&str> {
     body.lines()
         .filter(|line| !line.trim_start().starts_with("//"))
         .collect()
+}
+
+/// Source span of the nested `marker` fn inside one item body: from
+/// the marker line through its balanced closing brace. String-,
+/// char- and comment-aware, so braces in literals never corrupt the
+/// span; fails closed unless the span ends on a `}` line at the
+/// marker's own indent.
+fn nested_fn_body<'a>(body: &'a str, marker: &str) -> &'a str {
+    let start = body
+        .find(marker)
+        .unwrap_or_else(|| panic!("{marker} moved"));
+    let line_start = body[..start].rfind('\n').map_or(0, |at| at + 1);
+    let indent: String = body[line_start..start]
+        .chars()
+        .take_while(|c| *c == ' ')
+        .collect();
+    let bytes = body.as_bytes();
+    let mut i = start + marker.len();
+    while bytes[i] != b'{' {
+        i += 1;
+    }
+    let mut depth = 0usize;
+    let mut end = 0usize;
+    let mut s = i;
+    while s < bytes.len() {
+        match bytes[s] {
+            b'"' => {
+                s += 1;
+                while bytes[s] != b'"' {
+                    s += 1 + usize::from(bytes[s] == b'\\');
+                }
+                s += 1;
+            }
+            // A quote opens a char literal only in the exact
+            // `'x'`/`'\..'` shapes: lifetimes never qualify.
+            b'\'' if is_char_quote(bytes, s) => {
+                s += 1;
+                while bytes[s] != b'\'' {
+                    s += 1 + usize::from(bytes[s] == b'\\');
+                }
+                s += 1;
+            }
+            b'/' if bytes.get(s + 1) == Some(&b'/') => {
+                while s < bytes.len() && bytes[s] != b'\n' {
+                    s += 1;
+                }
+            }
+            b'/' if bytes.get(s + 1) == Some(&b'*') => {
+                s += 2;
+                while !(bytes[s] == b'*' && bytes.get(s + 1) == Some(&b'/')) {
+                    s += 1;
+                }
+                s += 2;
+            }
+            b'{' => {
+                depth += 1;
+                s += 1;
+            }
+            b'}' => {
+                depth -= 1;
+                s += 1;
+                if depth == 0 {
+                    end = s;
+                    break;
+                }
+            }
+            _ => {
+                s += 1;
+            }
+        }
+    }
+    assert!(end > 0, "{marker} never closes");
+    let span = &body[line_start..end];
+    let closing = span.rsplit('\n').next().unwrap_or("");
+    assert_eq!(
+        closing,
+        format!("{indent}}}"),
+        "{marker} must end on its own indent"
+    );
+    span
+}
+
+/// True when the quote at `s` opens a char literal (`'x'` or an
+/// escape): lifetimes (`'a`, `'static`) never qualify.
+fn is_char_quote(bytes: &[u8], s: usize) -> bool {
+    bytes.get(s + 2) == Some(&b'\'')
+        || bytes.get(s + 1) == Some(&b'\\') && bytes.get(s + 3) == Some(&b'\'')
 }
 
 /// Item reads only: no test in the run-closure test files may locate

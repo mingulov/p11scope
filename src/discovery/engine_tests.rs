@@ -32147,7 +32147,6 @@ fn fallback_scan_failure_without_exit_proof_stays_loss() {
 #[test]
 fn typed_per_process_boundary_is_mechanical() {
     let engine = crate::test_support::split_sources::read("src/discovery/engine.rs");
-    let run = crate::test_support::split_sources::read("src/run.rs");
 
     // (A) per-process roots return typed errors only.
     for name in [
@@ -32180,18 +32179,18 @@ fn typed_per_process_boundary_is_mechanical() {
         );
     }
     // (E) the loop exit accepts only the observer-fatal type.
-    let finish = run
-        .find("fn finish_capture_loop(")
-        .map(|start| run[start..].split_once('{').unwrap().0)
-        .unwrap();
+    let finish = crate::test_support::split_sources::item_body("src/run.rs", "fn finish_capture_loop")
+        .split_once('{')
+        .unwrap()
+        .0;
     assert!(
         finish.contains("Result<CaptureEnd, ObserverFatal>"),
         "the loop exit takes only ObserverFatal: {finish}"
     );
-    let tick = run
-        .find("fn capture_tick_with<")
-        .map(|start| run[start..].split_once('{').unwrap().0)
-        .unwrap();
+    let tick = crate::test_support::split_sources::item_body("src/run.rs", "fn capture_tick_with")
+        .split_once('{')
+        .unwrap()
+        .0;
     assert!(
         tick.matches("ObserverFatal").count() >= 6,
         "every tick closure bound plus the return is typed: {tick}"
@@ -32391,41 +32390,31 @@ fn typed_per_process_boundary_is_mechanical() {
     );
 
     // (C) fatal unwraps live only in the three finish functions. Positive
-    // pins (exactly one `.into_inner()` per finish body) plus position
-    // checks: every run.rs production occurrence sits inside a finish span,
-    // and the per-process/batch files never unwrap a fatal-named receiver
-    // (a differently-named receiver still needs review).
-    let run_production = crate::test_support::split_sources::production("src/run.rs");
-    let mut spans = Vec::new();
+    // pins (exactly one `.into_inner()` per finish body) plus absence
+    // elsewhere: no run.rs production item outside the finish items holds
+    // one, and the per-process/batch files never unwrap a fatal-named
+    // receiver (a differently-named receiver still needs review).
     for name in [
-        "fn finish_capture_error(",
-        "fn finish_capture_with<",
-        "fn finish_quiesce_error<",
+        "fn finish_capture_error",
+        "fn finish_capture_with",
+        "fn finish_quiesce_error",
     ] {
-        let path = name.trim_end_matches('(').trim_end_matches('<');
-        let body = crate::test_support::split_sources::item_body("src/run.rs", path);
-        let start = run_production
-            .find(body)
-            .unwrap_or_else(|| panic!("{name} exists"));
-        let end = start + body.len();
+        let body = crate::test_support::split_sources::item_body("src/run.rs", name);
         assert_eq!(
-            run_production[start..end].matches(".into_inner()").count(),
+            body.matches(".into_inner()").count(),
             1,
             "{name} unwraps exactly once"
         );
-        spans.push((start, end));
     }
-    let mut rest = run_production;
-    let mut base = 0;
-    while let Some(at) = rest.find(".into_inner()") {
-        let pos = base + at;
-        assert!(
-            spans.iter().any(|(start, end)| pos >= *start && pos < *end),
-            "run.rs unwrap outside the finish spans at {pos}"
-        );
-        rest = &rest[at + 1..];
-        base = pos + 1;
-    }
+    crate::test_support::item_pins::absent_elsewhere(
+        ".into_inner()",
+        &[
+            "fn finish_capture_error",
+            "fn finish_capture_with",
+            "fn finish_quiesce_error",
+        ],
+        "run.rs unwrap outside the finish items",
+    );
     for name in [
         "error.into_inner()",
         "loop_error.into_inner()",

@@ -4091,14 +4091,7 @@ fn trace_quiesce_error_with_degraded_stdout_names_both_failures() {
 /// the deferred failure and exits nonzero.
 #[test]
 fn terminal_drain_and_stdout_degradations_are_wired_at_both_capture_paths() {
-    let source = crate::test_support::split_sources::read("src/run.rs");
-    let profile = source
-        .split_once("fn capture_profile(")
-        .unwrap()
-        .1
-        .split_once("fn capture_trace(")
-        .unwrap()
-        .0;
+    let profile = crate::test_support::split_sources::item_body("src/run.rs", "fn capture_profile");
     let trace = crate::test_support::split_sources::item_body("src/run.rs", "fn capture_trace");
     for (function, body, deferred) in [("capture_profile", profile, 2), ("capture_trace", trace, 2)]
     {

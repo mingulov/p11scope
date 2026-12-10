@@ -17332,6 +17332,32 @@ fn product_source(relative: &str) -> Option<String> {
     Some(crate::test_support::split_sources::read(&path).to_string())
 }
 
+/// Production-file text of a walked root: the full text of every
+/// chunk whose file survives in `production_chunks` (moved-out
+/// `#[cfg(test)]` children dropped), joined exactly like `read`,
+/// so `test_only_ranges` keeps cutting inline test regions as on
+/// the monolith. Unsplit files read byte-identical to
+/// `product_source`.
+fn product_files_source(relative: &str) -> Option<String> {
+    let path = format!("src/{relative}");
+    let full = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(&path);
+    if !full.is_file() {
+        return None;
+    }
+    let kept: std::collections::HashSet<String> =
+        crate::test_support::split_sources::production_chunks(&path)
+            .iter()
+            .map(|chunk| chunk.file.clone())
+            .collect();
+    let kept_chunks: Vec<_> = crate::test_support::split_sources::read_chunks(&path)
+        .into_iter()
+        .filter(|chunk| kept.contains(&chunk.file))
+        .collect();
+    Some(crate::test_support::split_sources::join_chunk_texts(
+        &kept_chunks,
+    ))
+}
+
 /// Production text of a source file through the split-aware reader,
 /// code only. Missing files still return [`None`].
 fn production_code(relative: &str) -> Option<String> {
@@ -18235,15 +18261,20 @@ fn table_decode_attempted_has_a_single_producer() {
         // Split-aware reads only for split files: production() leaves a
         // dangling #[cfg(test)] tail on pub(crate) mod tests files (engine,
         // plan, render, inventory_attach_set), which overflows the range
-        // walker below. Unsplit files keep their byte-identical read.
-        // identity.rs is also split: read it through the split-aware
-        // helper (code-only; identity.rs holds no markers here).
+        // walker below, so those roots read full file text with inline
+        // test regions cut by test_only_ranges. Moved-out #[cfg(test)]
+        // children are dropped per root (product_files_source):
+        // counting their fixtures would turn the 0-site invariant
+        // into a fixture count. Unsplit files keep their
+        // byte-identical read. identity.rs is also split: read it
+        // through the split-aware helper (code-only; identity.rs
+        // holds no markers here).
         let source = if relative == "discovery/scan.rs" {
             crate::test_support::split_sources::production("src/discovery/scan.rs").to_string()
         } else if relative == "discovery/identity.rs" {
             production_code(relative).unwrap_or_else(|| panic!("{relative} must be readable"))
         } else {
-            product_source(relative).unwrap_or_else(|| panic!("{relative} must be readable"))
+            product_files_source(relative).unwrap_or_else(|| panic!("{relative} must be readable"))
         };
         if relative == "render.rs" {
             // Routing proof: MID_FLIGHT_REASON lives only in the

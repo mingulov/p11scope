@@ -307,6 +307,13 @@ class Lane13EvidenceTests(unittest.TestCase):
             reached_text = str(reached)
             if reached_text not in tracked_paths:
                 tracked_paths.append(reached_text)
+        # The gate runs the real capture checker from this project; it
+        # enforces the product schema above its own directory, and the
+        # ls-files pathspecs above do not cover docs/.
+        schemadir = self.project / "docs" / "schema"
+        schemadir.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(ROOT / "docs/schema/observed-profile-v3.schema.json",
+                     schemadir / "observed-profile-v3.schema.json")
         self.release_fixtures = self.project / "tests/fixtures/lane13-evidence/releases"
         shutil.copytree(RELEASE_FIXTURES, self.release_fixtures, dirs_exist_ok=True)
         self.corrupt_release_fixtures = self.root / "corrupt-releases"

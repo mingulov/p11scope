@@ -17,6 +17,8 @@ pub(super) fn initial_tracking_evidence(
     }
 }
 
+// Proof service follows the existing discovery cadence. Both sides of the
+// complete tick share the actual frame's ticket and ordinary discovery budget.
 pub(super) fn with_trace_identity_frame<S: crate::attach::detailed_identity::TraceIo, T>(
     engine: &mut Engine,
     session: &mut S,
@@ -627,6 +629,8 @@ pub(super) fn combine_trace_errors(
     }
 }
 
+// Existing cfg(test) history/root-fence drivers have no identity store. Keep
+// their conservative entrypoints forwarding to the same actual reducer.
 pub(super) type TraceEventConsumers<'remaining, 'state, 'tracker, 'scope, 'tracer> = (
     &'remaining mut Option<u64>,
     &'state mut semantics::State,

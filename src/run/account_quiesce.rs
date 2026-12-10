@@ -207,6 +207,7 @@ pub(super) struct TerminalDiscoveryOutcome<'a> {
     pub(super) fatal: Option<ObserverFatal>,
 }
 
+// Explicit phase callbacks keep the terminal sequence visible at each caller.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn drain_capture_terminal_with<'state, C, T>(
     context: &mut C,

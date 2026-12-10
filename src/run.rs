@@ -55,7 +55,7 @@ use diagnostics::terminal_diagnostics;
 // capture_ready_line; capture_trace before emit_trace_terminal).
 // The account block carries #[rustfmt::skip]: rustfmt would restore
 // alphabetical order, which inverts those pins. No macro_rules!
-// lives here, so mod order is behavior-free (R11).
+// lives here, so mod order is behavior-free.
 mod capture_profile;
 mod capture_trace;
 mod child;
@@ -107,12 +107,6 @@ pub(crate) use self::account_tick::*;
 #[cfg(test)]
 mod root_fence_runtime;
 
-// Class guard (test builds only): set while the current test
-// thread holds `ActualSignalTestGuard`.
-
-// Proof service follows the existing discovery cadence. Both sides of the
-// complete tick share the actual frame's ticket and ordinary discovery budget.
-
 /// The pause I/O a capture tick drives: the coordinator's seam, plus whether
 /// this tick's batch application changed the attach plan (the loop then
 /// syncs its semantic consumers before draining events).
@@ -126,11 +120,6 @@ pub(crate) trait StopGateLike {
     fn request_stop(&self);
     fn quiescent(&self) -> bool;
 }
-
-// Explicit phase callbacks keep the terminal sequence visible at each caller.
-
-// Existing cfg(test) history/root-fence drivers have no identity store. Keep
-// their conservative entrypoints forwarding to the same actual reducer.
 
 #[cfg(test)]
 #[path = "run/capture_loop_tests.rs"]

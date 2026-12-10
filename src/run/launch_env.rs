@@ -1209,6 +1209,8 @@ pub(super) fn run_after_fork_hook() {
     }
 }
 
+// Class guard (test builds only): set while the current test
+// thread holds `ActualSignalTestGuard`.
 #[cfg(test)]
 thread_local! {
     pub(super) static SIGNAL_TEST_HOLDING: std::cell::Cell<bool> =

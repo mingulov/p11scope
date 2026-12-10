@@ -2100,43 +2100,61 @@ fn journal_naming_covers_rebuild_and_diagnostic_sites() {
         detach.contains("p11_return_journal"),
         "the detach diagnostic phase classifies the journal return"
     );
-    // Non-vacuity: moving a window's marker lines past its end
-    // sentinel (as a move into the next item would) must empty the
-    // window. One planted move per window.
-    for (open, close, marker) in [
+    // Non-vacuity: moving a window's marker lines into the
+    // following item must empty the window. The paste site is a
+    // fixed source location (inside the follower's body, found
+    // by the follower's own signature over the whole source),
+    // deliberately never derived from the end sentinel under
+    // test: if the sentinel is widened past the follower, the
+    // site falls inside the window and the move stops killing.
+    // One planted move per window, plus a boundary proof that
+    // the window ends before the follower.
+    for (open, close, marker, follower) in [
         (
             "fn rebuild_affected_groups(",
             "pub fn detach_producers(",
             "self.journal",
+            "pub fn detach_producers(",
         ),
         (
             "pub(crate) fn attach_targets(",
             "pub fn downgrade_in_place(",
             "p11_return_journal",
+            "pub fn downgrade_in_place(",
         ),
         (
             "fn detach_link(",
             "pub(crate) fn attachment_revision(",
             "p11_return_journal",
+            "pub(crate) fn attachment_revision(",
         ),
     ] {
         let start = production.find(open).unwrap();
         let end = start + production[start..].find(close).unwrap();
         let window = &production[start..end];
+        assert!(
+            !window.contains(follower),
+            "the {open:?} window must end before {follower:?}"
+        );
+        let follower_at = production.find(follower).unwrap();
+        assert!(
+            follower_at >= end,
+            "the {open:?} paste site must sit at or past the window end"
+        );
+        let paste = production[follower_at..].find('{').unwrap() + follower_at + 1;
         let moved: Vec<&str> = window.lines().filter(|l| l.contains(marker)).collect();
         assert!(!moved.is_empty(), "marker present in the {open:?} window");
         let kept: Vec<&str> = window.lines().filter(|l| !l.contains(marker)).collect();
-        let paste = end + close.len();
         let mut mutant = String::new();
         mutant.push_str(&production[..start]);
         mutant.push_str(&kept.join("\n"));
         mutant.push_str(&production[end..paste]);
-        mutant.push('\n');
         mutant.push_str(&moved.join("\n"));
+        mutant.push('\n');
         mutant.push_str(&production[paste..]);
         assert!(
             !body(&mutant, open, close).contains(marker),
-            "a marker moved past {close:?} must leave the window"
+            "a marker moved into the follower must leave the window"
         );
     }
 }
@@ -11300,16 +11318,30 @@ fn embedded_flavor_cache_initializes_from_object_bytes() {
 fn session_flavor_feeds_grouping_and_evidence() {
     fn contract(source: &str) -> std::result::Result<(), String> {
         // Methods close indented, so each window ends at the next
-        // method's signature instead of a column-zero brace.
-        for (signature, end) in [
+        // method's signature instead of a column-zero brace. The
+        // boundary proof keeps the end honest: the window must
+        // not reach the follower's own signature.
+        for (signature, end, follower) in [
             (
                 "pub(crate) fn attach_targets(",
                 "pub fn downgrade_in_place(",
+                "pub fn downgrade_in_place(",
             ),
-            ("fn attach_targets_multi(", "pub(super) fn admit_dynamic("),
-            ("fn rebuild_affected_groups(", "pub fn detach_producers("),
+            (
+                "fn attach_targets_multi(",
+                "pub(super) fn admit_dynamic(",
+                "pub(super) fn admit_dynamic(",
+            ),
+            (
+                "fn rebuild_affected_groups(",
+                "pub fn detach_producers(",
+                "pub fn detach_producers(",
+            ),
         ] {
             let grouped = pin_body(source, signature, end)?;
+            if grouped.contains(follower) {
+                return Err(format!("{signature} window must end before {follower}"));
+            }
             if !grouped.contains("self.embedded_flavor.unsafe_present") {
                 return Err(format!("{signature} must pass the session's flavor"));
             }
@@ -11343,35 +11375,52 @@ fn session_flavor_feeds_grouping_and_evidence() {
     assert_ne!(mutant, source, "the mutant reverts one grouping site");
     assert!(contract(&mutant).is_err());
     // Non-vacuity per window: moving a grouping window's flavor
-    // lines past its end sentinel (as a move into the next item
-    // would) must break that window's contract. One planted move
-    // per window.
-    for (open, close) in [
+    // lines into the following item must break that window's
+    // contract. The paste site is a fixed source location
+    // (inside the follower's body, found by the follower's own
+    // signature over the whole source), deliberately never
+    // derived from the end sentinel under test. One planted
+    // move per window.
+    for (open, close, follower) in [
         (
             "pub(crate) fn attach_targets(",
             "pub fn downgrade_in_place(",
+            "pub fn downgrade_in_place(",
         ),
-        ("fn attach_targets_multi(", "pub(super) fn admit_dynamic("),
-        ("fn rebuild_affected_groups(", "pub fn detach_producers("),
+        (
+            "fn attach_targets_multi(",
+            "pub(super) fn admit_dynamic(",
+            "pub(super) fn admit_dynamic(",
+        ),
+        (
+            "fn rebuild_affected_groups(",
+            "pub fn detach_producers(",
+            "pub fn detach_producers(",
+        ),
     ] {
         let start = source.find(open).unwrap();
         let end = start + source[start..].find(close).unwrap();
         let window = &source[start..end];
         let marker = "self.embedded_flavor.unsafe_present";
+        let follower_at = source.find(follower).unwrap();
+        assert!(
+            follower_at >= end,
+            "the {open:?} paste site must sit at or past the window end"
+        );
+        let paste = source[follower_at..].find('{').unwrap() + follower_at + 1;
         let moved: Vec<&str> = window.lines().filter(|l| l.contains(marker)).collect();
         assert!(!moved.is_empty(), "flavor present in the {open:?} window");
         let kept: Vec<&str> = window.lines().filter(|l| !l.contains(marker)).collect();
-        let paste = end + close.len();
         let mut moved_source = String::new();
         moved_source.push_str(&source[..start]);
         moved_source.push_str(&kept.join("\n"));
         moved_source.push_str(&source[end..paste]);
-        moved_source.push('\n');
         moved_source.push_str(&moved.join("\n"));
+        moved_source.push('\n');
         moved_source.push_str(&source[paste..]);
         assert!(
             contract(&moved_source).is_err(),
-            "a flavor moved past {close:?} must break the window"
+            "a flavor moved into the follower must break the window"
         );
     }
 }

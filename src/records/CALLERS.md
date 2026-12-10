@@ -416,6 +416,8 @@ declaration keyword line; the backticked name is the mirrored item.
 | `src/run/handoff.rs:939` `HANDOFF_STEP_POST_RELEASE` | handoff release step | PORTED (`records::skip::HANDOFF_STEP_POST_RELEASE`) |
 | `src/discovery/engine.rs:1765` `WORK_INTERVAL_GAP_SUBJECT` | interval subject | PORTED (`records::deferral::WORK_INTERVAL_GAP_SUBJECT`) |
 | `src/discovery/engine.rs:1766` `WORK_INTERVAL_GAP_REASON` | interval sentence | PORTED (`records::deferral::WORK_INTERVAL_GAP_REASON`) |
+| `src/discovery/engine.rs:1716` `WORK_INTERVAL_GAP_SUBJECT` | interval subject | PORTED (`records::deferral::WORK_INTERVAL_GAP_SUBJECT`) |
+| `src/discovery/engine.rs:1717` `WORK_INTERVAL_GAP_REASON` | interval sentence | PORTED (`records::deferral::WORK_INTERVAL_GAP_REASON`) |
 | `src/discovery/caller_registry/module_records.rs:249` `CoverageNote` | staged note | PORTED (`records::coverage::CoverageNoteKind`) |
 | `src/discovery/caller_registry.rs:126` `UnknownReason` | unknown reasons | PORTED (`records::coverage::CoverageKind`) |
 | `src/discovery/caller_registry.rs:176` `UnknownReason::code` | machine code | PORTED (`records::coverage::CoverageKind::code`) |

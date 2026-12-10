@@ -5,6 +5,9 @@ src/discovery/engine/initial.rs:484:use-scope-unmodeled
 src/discovery/engine_tests.rs:65:use-scope-unmodeled
 src/discovery/engine_tests.rs:7623:use-scope-unmodeled
 src/discovery/engine_tests.rs:7600:use-scope-unmodeled
+src/discovery/engine/initial_plan.rs:484:use-scope-unmodeled
+src/discovery/engine_tests.rs:65:use-scope-unmodeled
+src/discovery/engine_tests.rs:7609:use-scope-unmodeled
 src/discovery/export_linkage_tests.rs:1183:use-scope-unmodeled
 src/discovery/identity.rs:19564:use-scope-unmodeled
 src/discovery/identity.rs:34855:use-scope-unmodeled

@@ -234,7 +234,7 @@ max_lines = 1096
 
 [[file]]
 path = "src/discovery/engine_tests.rs"
-max_lines = 129632
+max_lines = 129628
 
 [[file]]
 path = "src/discovery/export_linkage_tests.rs"

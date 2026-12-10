@@ -36510,14 +36510,14 @@ fn instance_entry_ip_and_stamps_have_no_rendering_consumers() {
     assert!(
         transport_boundaries::native_producer_test_child_is_isolated(
             // Keep block-indented: single-arg overflow would split the helper call.
-            split_sources::read("src/semantics_objects/journal.rs"),
+            &split_sources::read_enumerated("src/semantics_objects/journal.rs"),
         ),
         "the exact native fixture requires its unique direct cfg(test) inclusion"
     );
     assert!(
         transport_boundaries::root_proof_test_child_is_isolated(
             // Keep block-indented: single-arg overflow would split the helper call.
-            split_sources::read("src/semantics_objects/journal.rs"),
+            &split_sources::read_enumerated("src/semantics_objects/journal.rs"),
         ),
         "the root proof fixture requires its unique direct test AND proof inclusion"
     );
@@ -36540,8 +36540,11 @@ fn instance_entry_ip_and_stamps_have_no_rendering_consumers() {
         // Test-only assertions that the public projection omits private fields.
         "src/s1_tests.rs",
     ];
+    let journal_facade =
+        fs::read_to_string("src/semantics_objects/journal.rs").expect("read journal facade");
     let refuses = |path: &str, source: &str| {
-        !allowed.contains(&path) && transport_boundaries::uses_private_record_fields(path, source)
+        !allowed.contains(&path)
+            && transport_boundaries::uses_private_record_fields(path, source, &journal_facade)
     };
     for path in [
         SEMANTIC_CAPTURE_TESTS,
@@ -36667,7 +36670,11 @@ fn instance_entry_ip_and_stamps_have_no_rendering_consumers() {
                 "{} references the root proof outside its canonical test/proof inclusion",
                 path.display(),
             );
-            if transport_boundaries::uses_private_record_fields(&path.to_string_lossy(), &source) {
+            if transport_boundaries::uses_private_record_fields(
+                &path.to_string_lossy(),
+                &source,
+                &journal_facade,
+            ) {
                 users.push(path.to_string_lossy().into_owned());
             }
         }

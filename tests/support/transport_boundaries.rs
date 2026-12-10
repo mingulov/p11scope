@@ -8,10 +8,16 @@ use super::split_sources;
 
 const JOURNAL: &str = "src/semantics_objects/journal.rs";
 const JOURNAL_TESTS: &str = "src/semantics_objects/journal/tests.rs";
+/// Sole authorized home of the corroboration shape: the file that
+/// really holds `end_agrees_with_begin` after the split.
+const CORROBORATION_HOME: &str = "src/semantics_objects/journal/ingest.rs";
+/// The facade's unique test-only declaration of the fixture child.
+/// Byte-exact: any gate change, redirect or duplicate revokes the
+/// fixture exemption.
+const TESTS_CHILD_DECLARATION: &str = "#[cfg(test)]\npub(crate) mod tests;";
 const INPUT: &str = "src/discovery/caller_registry/instance_input.rs";
 const CORROBORATION: &str = "    if base.continuity.entry_ip != begin.entry_ip() {\n        return false;\n    }\n    if !stamp_agrees(&base.continuity.entry_stamp, &begin.entry_stamp()) {\n        return false;\n    }";
 const MODEL_PARAMETER: &str = "model: &crate::semantics_objects::ObjectSemantics,";
-const PRODUCER_TEST_MODULE: &str = "#[cfg(test)]\npub(crate) mod tests {";
 const PRODUCER_INITIALIZERS: &str = "    base.continuity.entry_ip = ENTRY_IP;\n    base.continuity.entry_stamp = InstanceStamp {\n        epoch: 7,\n        global: 8,\n        fault: 9,\n        file_slot_plus1: 3,\n        flags: STAMP_VALID,\n    };\n    base.continuity.return_stamp = base.continuity.entry_stamp;";
 pub const NATIVE_PRODUCER_TEST_CHILD: &str =
     "src/semantics_objects/journal/native_producer_tests.rs";
@@ -74,15 +80,15 @@ pub fn native_producer_test_child_references_are_canonical(path: &str, source: &
     }
 }
 
-/// Split candidacy: the journal module's exact-shape exemptions cover
-/// the facade and every split child, never other files.
-fn journal_module_path(path: &str) -> bool {
-    path == JOURNAL || path.starts_with("src/semantics_objects/journal/")
-}
-
-pub fn uses_private_record_fields(path: &str, source: &str) -> bool {
+/// Exact shape-to-home authorization: each exempted shape masks only
+/// in the single file that really holds it after the split, and the
+/// fixture additionally requires the facade's test-only ancestry
+/// proof. Every other file — any other module child, any new file —
+/// gets the full gate: `journal_facade` is consulted only for the
+/// fixture home and can authorize nothing elsewhere.
+pub fn uses_private_record_fields(path: &str, source: &str, journal_facade: &str) -> bool {
     let mut scan = source.as_bytes().to_vec();
-    if journal_module_path(path)
+    if path == CORROBORATION_HOME
         && let Some((_, body)) = function(source, "end_agrees_with_begin", None)
         && source.matches(CORROBORATION).count() == 1
         && let Some(offset) = source[body.clone()].find(CORROBORATION)
@@ -97,15 +103,11 @@ pub fn uses_private_record_fields(path: &str, source: &str) -> bool {
             scan[start..start + CORROBORATION.len()].fill(b' ');
         }
     }
-    if journal_module_path(path) {
-        let initializers = if path == JOURNAL_TESTS {
-            producer_fixture_initializers_in_test_file(source)
-        } else {
-            producer_fixture_initializers(source)
-        };
-        if let Some(initializers) = initializers {
-            scan[initializers].fill(b' ');
-        }
+    if path == JOURNAL_TESTS
+        && fixture_home_ancestry_ok(journal_facade)
+        && let Some(initializers) = producer_fixture_initializers_in_test_file(source)
+    {
+        scan[initializers].fill(b' ');
     }
     let scan = String::from_utf8(scan)
         .expect("only exact ASCII exceptions were masked")
@@ -128,37 +130,72 @@ pub fn uses_private_record_fields(path: &str, source: &str) -> bool {
         })
 }
 
-fn producer_fixture_initializers(source: &str) -> Option<Span> {
-    let code = code_only(source);
-    let mut headers = source
-        .match_indices(PRODUCER_TEST_MODULE)
+/// Proof that the fixture home is still the facade's unique exact
+/// test-only child: the canonical declaration occurs exactly once as
+/// code at top level, no second `mod tests` in any spelling exists,
+/// and no path/include alias can smuggle the file into production.
+/// The canonical declaration spells `mod tests;` with no path, so
+/// any `tests.rs` outside comments is an alias. Comments prove
+/// nothing; literals stay visible to the alias scan since path
+/// spellings live in them.
+pub fn fixture_home_ancestry_ok(facade: &str) -> bool {
+    let code = code_only(facade);
+    let mut declarations = facade
+        .match_indices(TESTS_CHILD_DECLARATION)
         .filter(|(start, _)| {
-            code[*start..*start + PRODUCER_TEST_MODULE.len()] == *PRODUCER_TEST_MODULE.as_bytes()
+            code[*start..*start + TESTS_CHILD_DECLARATION.len()]
+                == *TESTS_CHILD_DECLARATION.as_bytes()
         });
-    let (module_start, _) = headers.next()?;
-    if headers.next().is_some()
-        || !balanced(&code[..module_start], b'{', b'}')
-        || !balanced(&code[..module_start], b'(', b')')
-        || !balanced(&code[..module_start], b'[', b']')
+    let Some((start, _)) = declarations.next() else {
+        return false;
+    };
+    if declarations.next().is_some() {
+        return false;
+    }
+    let preceding = &code[..start];
+    let boundary = preceding
+        .iter()
+        .rev()
+        .find(|byte| !byte.is_ascii_whitespace())
+        .copied();
+    if !(balanced(preceding, b'{', b'}')
+        && balanced(preceding, b'(', b')')
+        && balanced(preceding, b'[', b']')
+        && matches!(boundary, None | Some(b';' | b'}')))
     {
-        return None;
+        return false;
     }
-    let module_open = module_start + PRODUCER_TEST_MODULE.len() - 1;
-    let module_close = closing(&code, module_open, b'{', b'}')?;
-    let (signature, body) = function(
-        source,
-        "producer_agreement_pair",
-        Some("pub(crate) mod tests {"),
-    )?;
-    if body.start <= module_open || body.end >= module_close {
-        return None;
+    // No second `mod tests` item in any spelling: production twin,
+    // nested copy or redirect. Identifier boundaries on both sides,
+    // so `mod tests_foo` (a different module) neither hides nor trips.
+    let mods = facade.match_indices("mod tests").filter(|(at, _)| {
+        let end = *at + "mod tests".len();
+        code[*at..end] == *"mod tests".as_bytes()
+            && facade[..*at]
+                .chars()
+                .next_back()
+                .is_none_or(|prev| !prev.is_alphanumeric() && prev != '_')
+            && facade[end..]
+                .chars()
+                .next()
+                .is_none_or(|next| !next.is_alphanumeric() && next != '_')
+    });
+    if mods.count() != 1 {
+        return false;
     }
-    fixture_initializers_span(source, &code, signature, body)
+    // No alias mentioning the file: `#[path]`, include and concat
+    // forms all spell `tests.rs` outside comments.
+    let visible = uncommented(facade);
+    !visible
+        .windows("tests.rs".len())
+        .any(|window| window == "tests.rs".as_bytes())
 }
 
-/// Split shape: the test module moved out whole, so the source IS the
-/// test module file and the fixture sits at its top level. Same exact
-/// checks as the wrapped shape; only the ancestry differs.
+/// The split-out test module file holds the fixture at its top level:
+/// a unique top-level helper with the known return and the unique
+/// direct initializers. Test-only ancestry is proven separately by
+/// `fixture_home_ancestry_ok` on the facade, which must authorize
+/// this file before these initializers can mask anything.
 fn producer_fixture_initializers_in_test_file(source: &str) -> Option<Span> {
     let code = code_only(source);
     let (signature, body) = function(source, "producer_agreement_pair", None)?;
@@ -368,6 +405,96 @@ fn code_only(source: &str) -> Vec<u8> {
     code
 }
 
+/// Mask comments but keep literals: the alias scan must see `#[path]`
+/// and `include!` spellings, which always live in string literals
+/// that [`code_only`] blanks. String-aware (literals are skipped,
+/// never treated as comment starts), mirroring [`code_only`]'s
+/// literal shapes; only the two comment forms blank.
+fn uncommented(source: &str) -> Vec<u8> {
+    let bytes = source.as_bytes();
+    let mut code = bytes.to_vec();
+    let mut i = 0;
+    while i < bytes.len() {
+        let start = i;
+        if bytes[i..].starts_with(b"//") {
+            i += bytes[i..]
+                .iter()
+                .position(|b| *b == b'\n')
+                .unwrap_or(bytes.len() - i);
+            code[start..i].fill(b' ');
+        } else if bytes[i..].starts_with(b"/*") {
+            let mut depth = 1;
+            i += 2;
+            while i < bytes.len() && depth != 0 {
+                if bytes[i..].starts_with(b"/*") {
+                    depth += 1;
+                    i += 2;
+                } else if bytes[i..].starts_with(b"*/") {
+                    depth -= 1;
+                    i += 2;
+                } else {
+                    i += 1;
+                }
+            }
+            code[start..i].fill(b' ');
+        } else if bytes[i] == b'r' {
+            let mut quote = i + 1;
+            while bytes.get(quote) == Some(&b'#') {
+                quote += 1;
+            }
+            if bytes.get(quote) == Some(&b'"') {
+                let suffix = &bytes[i + 1..quote];
+                let mut after = quote + 1;
+                while after < bytes.len() {
+                    if bytes[after] == b'"' && bytes[after + 1..].starts_with(suffix) {
+                        break;
+                    }
+                    after += 1;
+                }
+                i = (after + 1 + suffix.len()).min(bytes.len());
+            } else {
+                i += 1;
+            }
+        } else if bytes[i] == b'"' {
+            i += 1;
+            while i < bytes.len() {
+                if bytes[i] == b'\\' {
+                    i = (i + 2).min(bytes.len());
+                } else if bytes[i] == b'"' {
+                    i += 1;
+                    break;
+                } else {
+                    i += 1;
+                }
+            }
+        } else if bytes[i] == b'\'' {
+            let mut after = start + 1;
+            if bytes.get(after) == Some(&b'\\') {
+                after += 1;
+                after += match bytes.get(after) {
+                    Some(b'x') => 3,
+                    Some(b'u') => bytes[after..]
+                        .iter()
+                        .position(|b| *b == b'}')
+                        .map_or(1, |n| n + 1),
+                    Some(_) => 1,
+                    None => 0,
+                };
+            } else if let Some(ch) = source[after..].chars().next() {
+                after += ch.len_utf8();
+            }
+            if bytes.get(after) == Some(&b'\'') {
+                i = after + 1;
+            } else {
+                i = start + 1;
+            }
+        } else {
+            i += 1;
+        }
+    }
+    code
+}
+
 fn balanced(bytes: &[u8], open: u8, close: u8) -> bool {
     let mut depth = 0usize;
     for byte in bytes {
@@ -484,10 +611,53 @@ mod tests {
     const INPUT: &str = "src/discovery/caller_registry/instance_input.rs";
     const GUARDS: &str = "    if base.continuity.entry_ip != begin.entry_ip() {\n        return false;\n    }\n    if !stamp_agrees(&base.continuity.entry_stamp, &begin.entry_stamp()) {\n        return false;\n    }";
     const FIXTURE_INITIALIZERS: &str = "    base.continuity.entry_ip = ENTRY_IP;\n    base.continuity.entry_stamp = InstanceStamp {\n        epoch: 7,\n        global: 8,\n        fault: 9,\n        file_slot_plus1: 3,\n        flags: STAMP_VALID,\n    };\n    base.continuity.return_stamp = base.continuity.entry_stamp;";
-    const TEST_MODULE: &str = "#[cfg(test)]\npub(crate) mod tests {";
+    // Literal oracles for the production shape-to-home pins: the pin
+    // test below asserts these still name the production homes.
+    const CORROBORATION_HOME: &str = "src/semantics_objects/journal/ingest.rs";
+    const FIXTURE_HOME: &str = "src/semantics_objects/journal/tests.rs";
+    const TESTS_DECLARATION: &str = "#[cfg(test)]\npub(crate) mod tests;";
+    // The facade text is consulted only for the fixture home. Tests
+    // pass this for every other path to pin that no facade content
+    // can authorize (or excuse) anything outside that one file.
+    const NO_FACADE: &str = "";
+    /// Golden member list: every direct file-backed child of the
+    /// journal facade in facade-declaration order (facade first).
+    /// `joint_driver.rs` is a sibling reached through `#[path]`; the
+    /// rest sit under `journal/`. Lives here (not in `src/`) because
+    /// the `src` walk forbids the isolated test-child names outside
+    /// their canonical sites; the self-check pins the declaration
+    /// enumeration and the files on disk equal to this list.
+    const JOURNAL_MODULE_FILES: [&str; 18] = [
+        "src/semantics_objects/journal.rs",
+        "src/semantics_objects/journal/joint_audit.rs",
+        "src/semantics_objects/joint_driver.rs",
+        "src/semantics_objects/journal/leaves.rs",
+        "src/semantics_objects/journal/native_producer_tests.rs",
+        "src/semantics_objects/journal/reservations.rs",
+        "src/semantics_objects/journal/root_proof_tests.rs",
+        "src/semantics_objects/journal/seal_inputs.rs",
+        "src/semantics_objects/journal/seal_replay.rs",
+        "src/semantics_objects/journal/adapter.rs",
+        "src/semantics_objects/journal/audit.rs",
+        "src/semantics_objects/journal/births.rs",
+        "src/semantics_objects/journal/ingest.rs",
+        "src/semantics_objects/journal/seal.rs",
+        "src/semantics_objects/journal/settle.rs",
+        "src/semantics_objects/journal/taint.rs",
+        "src/semantics_objects/journal/ledger.rs",
+        "src/semantics_objects/journal/tests.rs",
+    ];
 
     fn journal() -> String {
         std::fs::read_to_string(JOURNAL).expect("read real journal")
+    }
+
+    fn ingest() -> String {
+        std::fs::read_to_string(CORROBORATION_HOME).expect("read real ingest child")
+    }
+
+    fn fixture_child() -> String {
+        std::fs::read_to_string(FIXTURE_HOME).expect("read real fixture child")
     }
 
     fn input() -> String {
@@ -553,7 +723,11 @@ mod tests {
             ROOT_PROOF_TEST_CHILD,
             &child
         ));
-        assert!(uses_private_record_fields(ROOT_PROOF_TEST_CHILD, &child));
+        assert!(uses_private_record_fields(
+            ROOT_PROOF_TEST_CHILD,
+            &child,
+            NO_FACADE
+        ));
         for mutant in [
             ROOT_PROOF_MODULE.replace("all(test, p11scope_journal_roots)", "test"),
             ROOT_PROOF_MODULE.replace(
@@ -625,7 +799,8 @@ mod tests {
         let child = std::fs::read_to_string(NATIVE_PRODUCER_TEST_CHILD).unwrap();
         assert!(uses_private_record_fields(
             NATIVE_PRODUCER_TEST_CHILD,
-            &child
+            &child,
+            NO_FACADE
         ));
         assert!(native_producer_test_child_references_are_canonical(
             NATIVE_PRODUCER_TEST_CHILD,
@@ -736,7 +911,7 @@ mod tests {
             "src/render.rs",
         ] {
             assert!(
-                uses_private_record_fields(path, "record.entry_ip"),
+                uses_private_record_fields(path, "record.entry_ip", NO_FACADE),
                 "{path}"
             );
             assert!(
@@ -753,114 +928,124 @@ mod tests {
         }
     }
 
-    fn producer_fixture_item() -> String {
-        let source = split_sources::read(JOURNAL).to_owned();
-        let start = source.find("fn producer_agreement_pair(").unwrap();
-        let end = start + source[start..].find("\nfn producer_pair_agrees(").unwrap();
-        source[start..end].to_owned()
-    }
-
-    fn producer_fixture() -> String {
-        format!("{TEST_MODULE}\n{}\n}}", producer_fixture_item())
-    }
-
+    /// Backstop: the fixture initializer shape occurs exactly once
+    /// in the whole canonical module closure, in the fixture home and
+    /// nowhere else. Per-file counts pin the location, so an exact
+    /// duplicate in any other child trips here as well as in the walk.
     #[test]
-    fn real_journal_failure_is_isolated_to_the_producer_fixture_initializers() {
-        let source = split_sources::read(JOURNAL).to_owned();
-        assert_eq!(source.matches(FIXTURE_INITIALIZERS).count(), 1);
-        assert!(!uses_private_record_fields(
-            JOURNAL,
-            &source.replace(FIXTURE_INITIALIZERS, "")
-        ));
+    fn fixture_initializers_are_unique_to_the_canonical_fixture_home() {
+        let mut total = 0;
+        for chunk in split_sources::module_chunks(&JOURNAL_MODULE_FILES) {
+            let count = chunk.text.matches(FIXTURE_INITIALIZERS).count();
+            let expected = usize::from(chunk.file == FIXTURE_HOME);
+            assert_eq!(count, expected, "{} holds the fixture shape", chunk.file);
+            total += count;
+        }
+        assert_eq!(total, 1);
     }
 
+    /// The file-shaped fixture masks only under the facade's exact
+    /// test-only ancestry: the real facade authorizes the real
+    /// fixture child, and every gate removal, weakening, redirect,
+    /// duplication or alias revokes the exemption. Each old wrapped
+    /// ancestry mutant has its split-file replacement here.
     #[test]
-    fn exact_real_producer_fixture_is_permitted_in_its_test_module() {
-        assert!(!uses_private_record_fields(JOURNAL, &producer_fixture()));
-    }
-
-    #[test]
-    fn producer_fixture_requires_unique_direct_test_ancestry() {
-        let source = producer_fixture();
-        let item = producer_fixture_item();
+    fn fixture_home_requires_facade_test_only_ancestry() {
+        let facade = journal();
+        let child = fixture_child();
+        assert!(fixture_home_ancestry_ok(&facade));
+        assert!(!uses_private_record_fields(FIXTURE_HOME, &child, &facade));
+        // The facade authorizes nothing outside the fixture home, and
+        // an empty facade authorizes nothing at all.
         for path in [
             "src/render.rs",
             "src/output.rs",
             "src/semantics_objects/other.rs",
+            JOURNAL,
+            CORROBORATION_HOME,
         ] {
-            assert!(uses_private_record_fields(path, &source), "{path}");
+            assert!(uses_private_record_fields(path, &child, &facade), "{path}");
+            assert!(
+                uses_private_record_fields(path, &child, NO_FACADE),
+                "{path} without facade"
+            );
         }
+        assert!(uses_private_record_fields(FIXTURE_HOME, &child, NO_FACADE));
+        // A comment merely mentioning the file proves nothing either
+        // way, while any literal mention trips fail-closed (a literal
+        // can hide an include path).
+        let noted = format!("{facade}\n// the fixture lives in journal/tests.rs\n");
+        assert!(fixture_home_ancestry_ok(&noted));
+        let quoted = format!("{facade}\nconst NOTE: &str = \"see journal/tests.rs\";\n");
+        assert!(!fixture_home_ancestry_ok(&quoted));
         for (case, changed) in [
-            ("missing gate", source.replace("#[cfg(test)]\n", "")),
+            ("missing gate", facade.replace("#[cfg(test)]\n", "")),
             (
                 "production gate",
-                source.replace("#[cfg(test)]", "#[cfg(not(test))]"),
+                facade.replace("#[cfg(test)]", "#[cfg(not(test))]"),
+            ),
+            (
+                "weakened gate",
+                facade.replace(TESTS_DECLARATION, "#[cfg(any())]\npub(crate) mod tests;"),
             ),
             (
                 "comment gate",
-                source.replace("#[cfg(test)]", "/* #[cfg(test)] */"),
+                facade.replace("#[cfg(test)]", "/* #[cfg(test)] */"),
             ),
             (
                 "literal gate",
-                source.replace("#[cfg(test)]", "#[doc = \"#[cfg(test)]\"]"),
+                facade.replace("#[cfg(test)]", "#[doc = \"#[cfg(test)]\"]"),
             ),
             (
-                "renamed module",
-                source.replace("mod tests {", "mod production {"),
-            ),
-            (
-                "renamed helper",
-                source.replace("fn producer_agreement_pair(", "fn other_fixture("),
-            ),
-            (
-                "different fixture return",
-                source.replace("-> ([u8; 224], [u8; 632])", "-> ([u8; 225], [u8; 632])"),
-            ),
-            ("production helper", item.clone()),
-            (
-                "decoy test gate beside production owner",
-                format!(
-                    "{TEST_MODULE}\n}}\n{}",
-                    source.replace("#[cfg(test)]", "#[cfg(not(test))]")
+                "redirected with path",
+                facade.replace(
+                    TESTS_DECLARATION,
+                    "#[path = \"journal/tests.rs\"]\n#[cfg(test)]\npub(crate) mod tests;",
                 ),
             ),
-            ("nested module", format!("mod production {{\n{source}\n}}")),
             (
-                "nested fake gate",
-                format!("fn production() {{\n{source}\n}}"),
+                "duplicate declaration",
+                format!("{facade}\n{TESTS_DECLARATION}"),
             ),
-            ("comment source", format!("/* {source} */")),
+            ("production twin", format!("{facade}\nmod tests;")),
             (
-                "raw literal source",
-                format!("const HIDDEN: &str = r####\"{source}\"####;"),
+                "production alias",
+                format!("{facade}\n#[path = \"journal/tests.rs\"]\nmod tests_alias;"),
             ),
             (
-                "duplicate helper",
-                source.replace(
-                    TEST_MODULE,
-                    &format!("{TEST_MODULE}\nfn producer_agreement_pair() {{}}"),
-                ),
+                "include alias",
+                format!("{facade}\ninclude!(\"journal/tests.rs\");"),
+            ),
+            (
+                "nested declaration",
+                format!("fn wrapper() {{\n{TESTS_DECLARATION}\n}}"),
+            ),
+            ("comment facade", format!("/* {facade} */")),
+            (
+                "literal facade",
+                format!("const HIDDEN: &str = r####\"{facade}\"####;"),
             ),
         ] {
-            assert!(uses_private_record_fields(JOURNAL, &changed), "{case}");
+            assert!(!fixture_home_ancestry_ok(&changed), "{case}");
+            assert!(
+                uses_private_record_fields(FIXTURE_HOME, &child, &changed),
+                "{case}"
+            );
         }
         for (open, close) in [('(', ')'), ('[', ']'), ('{', '}')] {
-            let module_input = format!("strip_test_gate!{open}\n{source}\n{close};");
+            let changed = format!("strip_test_gate!{open}\n{facade}\n{close};");
+            assert!(!fixture_home_ancestry_ok(&changed), "facade macro {open}");
             assert!(
-                uses_private_record_fields(JOURNAL, &module_input),
-                "module macro {open}"
-            );
-            let helper_input = format!("{TEST_MODULE}\nstrip_helper!{open}\n{item}\n{close};\n}}");
-            assert!(
-                uses_private_record_fields(JOURNAL, &helper_input),
-                "helper macro {open}"
+                uses_private_record_fields(FIXTURE_HOME, &child, &changed),
+                "facade macro {open}"
             );
         }
     }
 
     #[test]
     fn producer_fixture_exception_cannot_authorize_other_or_nested_private_uses() {
-        let source = producer_fixture();
+        let source = fixture_child();
+        let facade = journal();
         for (case, replacement) in [
             (
                 "nested branch",
@@ -908,14 +1093,17 @@ mod tests {
             ),
         ] {
             let changed = source.replace(FIXTURE_INITIALIZERS, &replacement);
-            assert!(uses_private_record_fields(JOURNAL, &changed), "{case}");
+            assert!(
+                uses_private_record_fields(FIXTURE_HOME, &changed, &facade),
+                "{case}"
+            );
         }
         for (open, close) in [('(', ')'), ('[', ']'), ('{', '}')] {
             let replacement =
                 format!("        initializer!{open}\n{FIXTURE_INITIALIZERS}\n{close};");
             let changed = source.replace(FIXTURE_INITIALIZERS, &replacement);
             assert!(
-                uses_private_record_fields(JOURNAL, &changed),
+                uses_private_record_fields(FIXTURE_HOME, &changed, &facade),
                 "initializer macro {open}"
             );
         }
@@ -924,8 +1112,9 @@ mod tests {
             "fn other(record: Record) { let raw = record.continuity; }",
         ] {
             assert!(uses_private_record_fields(
-                JOURNAL,
-                &format!("{source}\n{added}")
+                FIXTURE_HOME,
+                &format!("{source}\n{added}"),
+                &facade
             ));
         }
     }
@@ -935,9 +1124,10 @@ mod tests {
     /// return and the unique direct initializers.
     #[test]
     fn test_file_fixture_exception_rejects_broken_shapes() {
-        let real = std::fs::read_to_string(JOURNAL_TESTS).expect("read journal tests");
+        let real = fixture_child();
+        let facade = journal();
         assert!(
-            !uses_private_record_fields(JOURNAL_TESTS, &real),
+            !uses_private_record_fields(FIXTURE_HOME, &real, &facade),
             "the real test file masks exactly"
         );
         for (case, changed) in [
@@ -962,26 +1152,35 @@ mod tests {
             ),
         ] {
             assert!(
-                uses_private_record_fields(JOURNAL_TESTS, &changed),
+                uses_private_record_fields(FIXTURE_HOME, &changed, &facade),
                 "{case}"
             );
         }
-        assert!(uses_private_record_fields(
+        // The exact real shape authorizes only its home: a foreign
+        // path and a new unlisted journal child both get the full
+        // gate, with or without the real facade.
+        for path in [
             "src/semantics_objects/other.rs",
-            &real
-        ));
+            "src/semantics_objects/journal/unlisted_child.rs",
+        ] {
+            assert!(uses_private_record_fields(path, &real, &facade), "{path}");
+            assert!(
+                uses_private_record_fields(path, &real, NO_FACADE),
+                "{path} without facade"
+            );
+        }
     }
 
     #[test]
     fn function_locator_handles_the_actual_array_return_without_accepting_declarations() {
-        let source = producer_fixture();
-        let (_, body) = function(
-            &source,
-            "producer_agreement_pair",
-            Some("pub(crate) mod tests {"),
-        )
-        .expect("the real array-return helper has a body");
-        assert!(source[body].contains(FIXTURE_INITIALIZERS));
+        let child = fixture_child();
+        let (_, body) = function(&child, "producer_agreement_pair", None)
+            .expect("the real array-return helper has a body");
+        assert!(child[body].contains(FIXTURE_INITIALIZERS));
+        let home = ingest();
+        let (_, body) = function(&home, "end_agrees_with_begin", None)
+            .expect("the real corroboration helper has a body");
+        assert!(home[body].contains(GUARDS));
         assert!(
             function(
                 "fn declaration() -> ([u8; 224], [u8; 632]);",
@@ -996,9 +1195,20 @@ mod tests {
         }
     }
 
+    /// The real module set, scanned per physical file with its
+    /// correct path: every canonical file is clean except the two
+    /// allowlisted test children, which the gate-level allowlist (not
+    /// an exemption) authorizes. This is the executable site table:
+    /// one row per file, each row's expectation pinned here.
     #[test]
     fn real_journal_has_only_internal_corroboration_reads() {
-        assert!(!uses_private_record_fields(JOURNAL, &journal()));
+        let facade = journal();
+        for file in JOURNAL_MODULE_FILES {
+            let text = std::fs::read_to_string(file).expect("read real module file");
+            let uses = uses_private_record_fields(file, &text, &facade);
+            let expected = file == NATIVE_PRODUCER_TEST_CHILD || file == ROOT_PROOF_TEST_CHILD;
+            assert_eq!(uses, expected, "{file}");
+        }
     }
 
     /// Source text for one guard path: the split closure for INPUT (a
@@ -1060,32 +1270,72 @@ mod tests {
 
     #[test]
     fn private_guard_exception_cannot_authorize_other_consumers() {
-        let source = split_sources::read(JOURNAL).to_owned();
+        let source = ingest();
+        let facade = journal();
+        assert!(!uses_private_record_fields(
+            CORROBORATION_HOME,
+            &source,
+            NO_FACADE
+        ));
         for path in [
             "src/render.rs",
             "src/output.rs",
             "src/semantics_objects/other.rs",
+            JOURNAL,
+            FIXTURE_HOME,
+            "src/semantics_objects/journal/leaves.rs",
+            "src/semantics_objects/journal/unlisted_child.rs",
         ] {
-            assert!(uses_private_record_fields(path, &source), "{path}");
+            assert!(uses_private_record_fields(path, &source, &facade), "{path}");
         }
-        for changed in [
-            source.replace("fn end_agrees_with_begin(", "fn other_consumer("),
-            source.replace(
-                GUARDS,
-                &format!("{GUARDS}\n    render(base.continuity.entry_ip);"),
+        for (case, changed) in [
+            (
+                "renamed consumer",
+                source.replace("fn end_agrees_with_begin(", "fn other_consumer("),
             ),
-            source.replace(
-                "return false;\n    }\n    if !stamp_agrees",
-                "return true;\n    }\n    if !stamp_agrees",
+            (
+                "extra render",
+                source.replace(
+                    GUARDS,
+                    &format!("{GUARDS}\n    render(base.continuity.entry_ip);"),
+                ),
             ),
-            source.replace("entry_ip != begin", "entry_ip == begin"),
-            format!("{source}\nfn leak() {{ render(record.entry_stamp); }}"),
-            format!("{source}\nfn leak() {{ render(record.return_stamp); }}"),
-            format!("{source}\nfn leak() {{ render(record.continuity); }}"),
-            format!("{source}\nfn leak() {{ let _ = decode_record(bytes); }}"),
-            format!("{source}\nfn end_agrees_with_begin() {{}}"),
+            (
+                "return true",
+                source.replace(
+                    "return false;\n    }\n    if !stamp_agrees",
+                    "return true;\n    }\n    if !stamp_agrees",
+                ),
+            ),
+            (
+                "equality guard",
+                source.replace("entry_ip != begin", "entry_ip == begin"),
+            ),
+            (
+                "leaked entry stamp",
+                format!("{source}\nfn leak() {{ render(record.entry_stamp); }}"),
+            ),
+            (
+                "leaked return stamp",
+                format!("{source}\nfn leak() {{ render(record.return_stamp); }}"),
+            ),
+            (
+                "leaked continuity",
+                format!("{source}\nfn leak() {{ render(record.continuity); }}"),
+            ),
+            (
+                "decoding consumer",
+                format!("{source}\nfn leak() {{ let _ = decode_record(bytes); }}"),
+            ),
+            (
+                "duplicate helper",
+                format!("{source}\nfn end_agrees_with_begin() {{}}"),
+            ),
         ] {
-            assert!(uses_private_record_fields(JOURNAL, &changed));
+            assert!(
+                uses_private_record_fields(CORROBORATION_HOME, &changed, NO_FACADE),
+                "{case}"
+            );
         }
     }
 
@@ -1132,17 +1382,34 @@ mod tests {
 
     #[test]
     fn corroboration_must_be_unique_direct_code_in_the_top_level_function() {
-        let source = split_sources::read(JOURNAL).to_owned();
-        assert_eq!(source.matches(CORROBORATION).count(), 1);
-        for changed in [
-            source.replace(GUARDS, &format!("{GUARDS}\n{GUARDS}")),
-            source.replace(GUARDS, &format!("    if false {{\n{GUARDS}\n    }}")),
-            format!("fn wrapper() {{\n{source}\n}}"),
-            format!("/* {source} */"),
-            format!("const HIDDEN: &str = r###\"{source}\"###;"),
-            format!("{source}\nfn  end_agrees_with_begin () {{}}"),
+        let mut total = 0;
+        for chunk in split_sources::module_chunks(&JOURNAL_MODULE_FILES) {
+            let count = chunk.text.matches(CORROBORATION).count();
+            let expected = usize::from(chunk.file == CORROBORATION_HOME);
+            assert_eq!(count, expected, "{} holds the guard shape", chunk.file);
+            total += count;
+        }
+        assert_eq!(total, 1);
+        let source = ingest();
+        for (case, changed) in [
+            (
+                "duplicate guards",
+                source.replace(GUARDS, &format!("{GUARDS}\n{GUARDS}")),
+            ),
+            (
+                "nested guards",
+                source.replace(GUARDS, &format!("    if false {{\n{GUARDS}\n    }}")),
+            ),
+            ("wrapped home", format!("fn wrapper() {{\n{source}\n}}")),
+            (
+                "commented guards",
+                source.replace(GUARDS, &format!("/*\n{GUARDS}\n*/")),
+            ),
         ] {
-            assert!(uses_private_record_fields(JOURNAL, &changed));
+            assert!(
+                uses_private_record_fields(CORROBORATION_HOME, &changed, NO_FACADE),
+                "{case}"
+            );
         }
     }
 
@@ -1324,8 +1591,229 @@ mod tests {
             "let cuts = report.continuity_cuts;",
             "let events = poll_records_to_position();",
         ] {
-            assert!(!uses_private_record_fields("src/render.rs", source));
+            assert!(!uses_private_record_fields(
+                "src/render.rs",
+                source,
+                NO_FACADE
+            ));
         }
         assert_eq!(model_marker(INPUT, "fn route() { deliver(tail); }"), None);
+    }
+
+    /// The test oracles still pin the production shape-to-home
+    /// authorization: literal drift on either side fails here.
+    #[test]
+    fn shape_home_pins_match_production() {
+        assert_eq!(JOURNAL, super::JOURNAL);
+        assert_eq!(CORROBORATION_HOME, super::CORROBORATION_HOME);
+        assert_eq!(FIXTURE_HOME, super::JOURNAL_TESTS);
+        assert_eq!(TESTS_DECLARATION, super::TESTS_CHILD_DECLARATION);
+        assert_eq!(GUARDS, CORROBORATION);
+        assert_eq!(FIXTURE_INITIALIZERS, PRODUCER_INITIALIZERS);
+        assert_eq!(JOURNAL_MODULE_FILES.len(), 18);
+        assert_eq!(JOURNAL_MODULE_FILES[0], JOURNAL);
+        for home in [CORROBORATION_HOME, FIXTURE_HOME] {
+            assert!(
+                JOURNAL_MODULE_FILES.contains(&home),
+                "{home} is a canonical member"
+            );
+        }
+    }
+
+    fn canonical_list() -> Vec<String> {
+        JOURNAL_MODULE_FILES
+            .iter()
+            .map(|file| file.to_string())
+            .collect()
+    }
+
+    /// Repo-relative `.rs` files anywhere under the journal module
+    /// directory (recursive): the disk leg of the closure self-check.
+    /// A sibling file joins the module only through a facade
+    /// declaration, which the declaration leg pins.
+    fn disk_module_files(root: &std::path::Path) -> Vec<String> {
+        let mut out = Vec::new();
+        let mut stack = vec![root.join("src/semantics_objects/journal")];
+        while let Some(dir) = stack.pop() {
+            for entry in std::fs::read_dir(&dir).expect("read module dir") {
+                let path = entry.expect("dir entry").path();
+                if path.is_dir() {
+                    stack.push(path);
+                    continue;
+                }
+                if path.extension().is_some_and(|extension| extension == "rs") {
+                    out.push(
+                        path.strip_prefix(root)
+                            .expect("root prefix")
+                            .to_string_lossy()
+                            .into_owned(),
+                    );
+                }
+            }
+        }
+        out
+    }
+
+    /// The disk leg as a predicate, so the kill test below exercises
+    /// the same comparison that guards the real tree.
+    fn disk_leg_matches(root: &std::path::Path) -> bool {
+        let mut on_disk = disk_module_files(root);
+        on_disk.sort();
+        let mut listed: Vec<String> = canonical_list()
+            .into_iter()
+            .filter(|file| file.starts_with("src/semantics_objects/journal/"))
+            .collect();
+        listed.sort();
+        on_disk == listed
+    }
+
+    /// Three-way self-check: the mod-driven declaration enumeration
+    /// equals the canonical list equals the files on disk. Any drift
+    /// fails here instead of silently changing gate coverage.
+    #[test]
+    fn canonical_journal_closure_matches_declarations_and_disk() {
+        let root = std::path::Path::new(".");
+        let canonical = canonical_list();
+        // Declaration leg: every facade `mod` resolves to exactly the
+        // canonical file, in canonical order.
+        let enumerated = split_sources::module_closure_files_at(root, JOURNAL)
+            .expect("facade declarations resolve");
+        assert_eq!(enumerated, canonical);
+        // Disk leg: every file under the module directory is listed.
+        assert!(disk_leg_matches(root));
+        // Existence leg: every listed file is on disk.
+        for file in &canonical {
+            assert!(root.join(file).is_file(), "{file} exists");
+        }
+        // Header compatibility: the old header-driven reader sees a
+        // strict subset (facade, split children, fixture child) —
+        // never more than the canonical list, never a different set.
+        let header_files =
+            split_sources::validate_child_graph(JOURNAL).expect("header graph validates");
+        let header_set: std::collections::HashSet<&str> =
+            header_files.iter().map(String::as_str).collect();
+        let expected_header: std::collections::HashSet<&str> = [
+            JOURNAL,
+            "src/semantics_objects/journal/adapter.rs",
+            "src/semantics_objects/journal/audit.rs",
+            "src/semantics_objects/journal/births.rs",
+            "src/semantics_objects/journal/ingest.rs",
+            "src/semantics_objects/journal/seal.rs",
+            "src/semantics_objects/journal/settle.rs",
+            "src/semantics_objects/journal/taint.rs",
+            FIXTURE_HOME,
+        ]
+        .into_iter()
+        .collect();
+        assert_eq!(header_set, expected_header);
+        for file in &header_files {
+            assert!(canonical.contains(file), "{file} is canonical");
+        }
+        // Grandchild exclusion: the path-loaded test-only grandchild
+        // is not a closure member (the full walk still gates it).
+        assert!(
+            !canonical
+                .iter()
+                .any(|file| file.contains("raw_disposition_tests")),
+            "grandchildren stay outside the direct closure"
+        );
+        assert!(
+            root.join("src/semantics_objects/tests/raw_disposition_tests.rs")
+                .is_file(),
+            "the excluded grandchild still exists"
+        );
+    }
+
+    /// Plants for the predicate: the forbidden shape trips in the
+    /// facade, in every canonical child, and in a new unlisted child —
+    /// each plant fails (reports a violation).
+    #[test]
+    fn forbidden_plants_trip_in_every_canonical_file_and_new_children() {
+        let facade = journal();
+        let leak = "fn leak() { render(record.entry_ip); }";
+        for file in JOURNAL_MODULE_FILES {
+            let text = std::fs::read_to_string(file).expect("read real module file");
+            let planted = format!("{text}\n{leak}\n");
+            assert!(
+                uses_private_record_fields(file, &planted, &facade),
+                "{file} plant trips"
+            );
+            // An exact-shape duplicate trips too, even in a home file.
+            let dup = format!("{text}\n{GUARDS}\n");
+            assert!(
+                uses_private_record_fields(file, &dup, &facade),
+                "{file} guard duplicate trips"
+            );
+        }
+        // A new unlisted child gets the full gate under any facade.
+        for plant in [leak, GUARDS, FIXTURE_INITIALIZERS] {
+            for path in [
+                "src/semantics_objects/journal/unlisted_child.rs",
+                "src/semantics_objects/journal/deep/nested.rs",
+            ] {
+                assert!(
+                    uses_private_record_fields(path, plant, &facade),
+                    "{path} plant trips"
+                );
+                assert!(
+                    uses_private_record_fields(path, plant, NO_FACADE),
+                    "{path} plant trips without facade"
+                );
+            }
+        }
+    }
+
+    /// The declaration-derived reader sees every golden file: a
+    /// planted needle in any one of the 18 is visible through
+    /// `read_enumerated_at`. The self-check legs kill drift: an
+    /// unlisted file trips the disk leg, and a new declared child
+    /// trips the declaration leg.
+    #[test]
+    fn module_reader_covers_every_canonical_file() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let root = dir.path();
+        let mut originals = Vec::new();
+        for file in JOURNAL_MODULE_FILES {
+            let text = std::fs::read_to_string(file).expect("read real module file");
+            let dest = root.join(file);
+            std::fs::create_dir_all(dest.parent().expect("parent")).expect("mkdir");
+            std::fs::write(&dest, &text).expect("write");
+            originals.push((file, text));
+        }
+        // Controls: the faithful copy matches both legs.
+        assert!(disk_leg_matches(root));
+        let enumerated = split_sources::module_closure_files_at(root, JOURNAL)
+            .expect("fake declarations resolve");
+        assert_eq!(enumerated, canonical_list());
+        let needle = ["SemanticCallerBinding", "scripted"].join("::");
+        for (file, text) in &originals {
+            let dest = root.join(file);
+            std::fs::write(&dest, format!("{text}\n// {needle}\n")).expect("plant");
+            let seen = split_sources::read_enumerated_at(root, JOURNAL);
+            assert!(seen.contains(&needle), "{file} plant is visible");
+            std::fs::write(&dest, text).expect("restore");
+        }
+        // Declaration leg: a new declared child is not the canonical set.
+        let facade_path = root.join(JOURNAL);
+        let facade = std::fs::read_to_string(&facade_path).expect("read fake facade");
+        std::fs::write(&facade_path, format!("{facade}\nmod evil;\n")).expect("write");
+        std::fs::write(
+            root.join("src/semantics_objects/journal/evil.rs"),
+            "fn evil() {}\n",
+        )
+        .expect("write");
+        let enumerated = split_sources::module_closure_files_at(root, JOURNAL)
+            .expect("fake declarations resolve");
+        assert_eq!(enumerated.len(), canonical_list().len() + 1);
+        assert_ne!(enumerated, canonical_list());
+        // Disk leg: an unlisted file is not the canonical set either.
+        std::fs::write(&facade_path, &facade).expect("restore");
+        std::fs::remove_file(root.join("src/semantics_objects/journal/evil.rs")).expect("remove");
+        std::fs::write(
+            root.join("src/semantics_objects/journal/evil2.rs"),
+            "fn evil() {}\n",
+        )
+        .expect("write");
+        assert!(!disk_leg_matches(root));
     }
 }

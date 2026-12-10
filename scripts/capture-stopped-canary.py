@@ -1365,7 +1365,12 @@ class Coordinator:
         inventory_now, member_stop_now = source.inventory(observer.group, deadline)
         require(maps == inventory_now, 'map inventory changed during acquisition')
         if owned:
-            require(member_stop == member_stop_now, 'member-stop map inventory changed during acquisition')
+            # Normalized like the capture check above: the canary's own
+            # pin appends its pid to every hook row's volatile `pids`
+            # holder list, so raw rows always differ on healthy lanes.
+            # Identity (ids, names, shapes, flags, count) still compares.
+            require(hook_maps == normalize_member_stop_maps(member_stop_now),
+                    'member-stop map inventory changed during acquisition')
         require(positions == source.positions(), 'retained ring positions changed')
         self.check('retained-semantics', deadline)
         controls = {}

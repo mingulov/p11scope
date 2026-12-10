@@ -20,7 +20,7 @@ crate = "view_ids"
 # The plain-path core: reuse pick plus mint. Replaced by
 # `ViewIdAllocator::allocate` (the inventory branch stays on `Engine`).
 [[mirrors]]
-old_file = "src/discovery/engine.rs"
+old_file = "src/discovery/engine/views.rs"
 item = "Engine::allocate_view_id_inner"
 live = true
 state = "mirrored"
@@ -29,7 +29,7 @@ state = "mirrored"
 # Replaced by `ViewIdAllocator::retire_checked` (the table cleanup and
 # the inventory/collected branches stay on `Engine`).
 [[mirrors]]
-old_file = "src/discovery/engine.rs"
+old_file = "src/discovery/engine/views.rs"
 item = "Engine::release_view_id"
 live = true
 state = "mirrored"
@@ -37,7 +37,7 @@ state = "mirrored"
 # The floor advance: ceiling check plus monotonic floor. Replaced by
 # `ViewIdAllocator::retain` (the inventory branch stays on `Engine`).
 [[mirrors]]
-old_file = "src/discovery/engine.rs"
+old_file = "src/discovery/engine/views.rs"
 item = "Engine::retain_view_id"
 live = true
 state = "mirrored"
@@ -46,14 +46,14 @@ state = "mirrored"
 # `ViewIdAllocator::refresh` (the commit-epoch cache clear stays on
 # `Engine`).
 [[mirrors]]
-old_file = "src/discovery/engine.rs"
+old_file = "src/discovery/engine/refresh.rs"
 item = "Engine::refresh_held_view_ids"
 live = true
 state = "mirrored"
 
 # The held count reader. Replaced by `ViewIdAllocator::held_count`.
 [[mirrors]]
-old_file = "src/discovery/engine.rs"
+old_file = "src/discovery/engine/views.rs"
 item = "Engine::held_view_id_count"
 live = true
 state = "mirrored"
@@ -62,7 +62,7 @@ state = "mirrored"
 # The shell stays on `Engine` and reaches the allocator through the
 # inner forwarder.
 [[mirrors]]
-old_file = "src/discovery/engine.rs"
+old_file = "src/discovery/engine/views.rs"
 item = "Engine::allocate_view_id"
 live = true
 state = "mirrored"
@@ -71,7 +71,7 @@ state = "mirrored"
 # allocation. The shell stays on `Engine` and reaches the allocator
 # through the inner forwarder.
 [[mirrors]]
-old_file = "src/discovery/engine.rs"
+old_file = "src/discovery/engine/views.rs"
 item = "Engine::allocate_view_id_for_newcomer"
 live = true
 state = "mirrored"

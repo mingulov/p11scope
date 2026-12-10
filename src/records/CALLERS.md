@@ -256,7 +256,15 @@ name is the mirrored item. Three-column hostenv shape.
 | `src/records/skip.rs` | 134 |
 | `src/render.rs` | 298 |
 | `src/run.rs` | 119 |
+| `src/render.rs` | 282 |
+| `src/run/account_display.rs` | 4 |
 | `src/run/capture_loop_tests.rs` | 6 |
+| `src/run/handoff.rs` | 2 |
+| `src/run/handoff_seal.rs` | 38 |
+| `src/run/launch_exec.rs` | 9 |
+| `src/run/launch_run.rs` | 11 |
+| `src/run/seal.rs` | 8 |
+| `src/run/tests.rs` | 47 |
 | `src/s1_tests.rs` | 3 |
 | `src/semantic_capture/tests/custody_chain_tests/owner_admission/initial_coverage.rs` | 3 |
 | `src/semantic_capture/tests/custody_chain_tests/sem2_feed.rs` | 1 |
@@ -382,6 +390,30 @@ declaration keyword line; the backticked name is the mirrored item.
 | `src/run.rs:5284` `HANDOFF_STEP_PAUSE_ARM` | handoff pause step | PORTED (`records::skip::HANDOFF_STEP_PAUSE_ARM`) |
 | `src/run.rs:5285` `HANDOFF_STEP_EXEC` | handoff exec step | PORTED (`records::skip::HANDOFF_STEP_EXEC`) |
 | `src/run.rs:5286` `HANDOFF_STEP_POST_RELEASE` | handoff release step | PORTED (`records::skip::HANDOFF_STEP_POST_RELEASE`) |
+| `src/discovery/identity.rs:490` `PREARM_UNAVAILABLE_PREFIX` | prearm prefix | PORTED (`records::deferral::PREARM_UNAVAILABLE_PREFIX`) |
+| `src/discovery/identity.rs:495` `is_prearm_unavailable_reason` | prearm family test | PORTED (`records::deferral::is_prearm_unavailable_reason`) |
+| `src/discovery/identity.rs:509` `learned_pin_stage` | prearm stage map | PORTED (`records::deferral::prearm_stage`) |
+| `src/run/handoff.rs:946` `HANDOFF_REASON_STEP_PROFILE` | seal step profile | PORTED (`records::skip::HANDOFF_REASON_STEP_PROFILE`) |
+| `src/run/handoff.rs:948` `HANDOFF_REASON_STEP_TRACE` | seal step trace | PORTED (`records::skip::HANDOFF_REASON_STEP_TRACE`) |
+| `src/run/handoff.rs:950` `HANDOFF_REASON_IDENTITY` | seal identity | PORTED (`records::skip::HANDOFF_REASON_IDENTITY`) |
+| `src/run/handoff.rs:953` `HANDOFF_REASON_TAIL_RETIRE` | seal tail retire | PORTED (`records::skip::HANDOFF_REASON_TAIL_RETIRE`) |
+| `src/run/handoff.rs:956` `HANDOFF_REASON_TAIL_CANCELLED` | seal tail cancelled | PORTED (`records::skip::HANDOFF_REASON_TAIL_CANCELLED`) |
+| `src/run/handoff.rs:961` `HANDOFF_REASON_TAIL_DEADLINE` | seal tail deadline | PORTED (`records::skip::HANDOFF_REASON_TAIL_DEADLINE`) |
+| `src/run/handoff.rs:964` `HANDOFF_REASON_TAIL_DRAIN` | seal tail drain | PORTED (`records::skip::HANDOFF_REASON_TAIL_DRAIN`) |
+| `src/run/handoff.rs:967` `HANDOFF_REASON_EVENTS_DRAIN` | seal events drain | PORTED (`records::skip::HANDOFF_REASON_EVENTS_DRAIN`) |
+| `src/run/handoff.rs:970` `HANDOFF_REASON_EVENTS_OPEN` | seal events open | PORTED (`records::skip::HANDOFF_REASON_EVENTS_OPEN`) |
+| `src/run/handoff.rs:973` `HANDOFF_REASON_COUNTER` | seal counter | PORTED (`records::skip::HANDOFF_REASON_COUNTER`) |
+| `src/run/handoff.rs:976` `HANDOFF_REASON_RING_LOSS` | seal ring loss | PORTED (`records::skip::HANDOFF_REASON_RING_LOSS`) |
+| `src/run/handoff.rs:979` `HANDOFF_REASON_KERNEL` | seal kernel | PORTED (`records::skip::HANDOFF_REASON_KERNEL`) |
+| `src/run/handoff.rs:985` `HANDOFF_GAP_PROVIDER_IDENTITY` | handoff identity subject | PORTED (`records::skip::HANDOFF_GAP_PROVIDER_IDENTITY`) |
+| `src/run/handoff.rs:987` `HANDOFF_GAP_ORIGINAL_ROOT_TAIL` | handoff tail subject | PORTED (`records::skip::HANDOFF_GAP_ORIGINAL_ROOT_TAIL`) |
+| `src/run/handoff.rs:989` `HANDOFF_GAP_EVENTS_DRAIN` | handoff events subject | PORTED (`records::skip::HANDOFF_GAP_EVENTS_DRAIN`) |
+| `src/run/handoff.rs:991` `HANDOFF_GAP_COUNTER_COLLECTION` | handoff counter subject | PORTED (`records::skip::HANDOFF_GAP_COUNTER_COLLECTION`) |
+| `src/run/handoff.rs:993` `HANDOFF_GAP_RING_LOSS` | handoff ring subject | PORTED (`records::skip::HANDOFF_GAP_RING_LOSS`) |
+| `src/run/handoff.rs:995` `HANDOFF_GAP_KERNEL_EVIDENCE` | handoff kernel subject | PORTED (`records::skip::HANDOFF_GAP_KERNEL_EVIDENCE`) |
+| `src/run/handoff.rs:935` `HANDOFF_STEP_PAUSE_ARM` | handoff pause step | PORTED (`records::skip::HANDOFF_STEP_PAUSE_ARM`) |
+| `src/run/handoff.rs:937` `HANDOFF_STEP_EXEC` | handoff exec step | PORTED (`records::skip::HANDOFF_STEP_EXEC`) |
+| `src/run/handoff.rs:939` `HANDOFF_STEP_POST_RELEASE` | handoff release step | PORTED (`records::skip::HANDOFF_STEP_POST_RELEASE`) |
 | `src/discovery/engine.rs:1765` `WORK_INTERVAL_GAP_SUBJECT` | interval subject | PORTED (`records::deferral::WORK_INTERVAL_GAP_SUBJECT`) |
 | `src/discovery/engine.rs:1766` `WORK_INTERVAL_GAP_REASON` | interval sentence | PORTED (`records::deferral::WORK_INTERVAL_GAP_REASON`) |
 | `src/discovery/caller_registry/module_records.rs:249` `CoverageNote` | staged note | PORTED (`records::coverage::CoverageNoteKind`) |

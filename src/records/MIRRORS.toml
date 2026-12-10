@@ -544,127 +544,127 @@ state = "mirrored"
 # run: the owned-handoff seal vocabulary (private consts, filed
 # directly into evidence.skipped[]).
 [[mirrors]]
-old_file = "src/run.rs"
+old_file = "src/run/handoff.rs"
 item = "HANDOFF_REASON_STEP_PROFILE"
 live = true
 state = "mirrored"
 
 [[mirrors]]
-old_file = "src/run.rs"
+old_file = "src/run/handoff.rs"
 item = "HANDOFF_REASON_STEP_TRACE"
 live = true
 state = "mirrored"
 
 [[mirrors]]
-old_file = "src/run.rs"
+old_file = "src/run/handoff.rs"
 item = "HANDOFF_REASON_IDENTITY"
 live = true
 state = "mirrored"
 
 [[mirrors]]
-old_file = "src/run.rs"
+old_file = "src/run/handoff.rs"
 item = "HANDOFF_REASON_TAIL_RETIRE"
 live = true
 state = "mirrored"
 
 [[mirrors]]
-old_file = "src/run.rs"
+old_file = "src/run/handoff.rs"
 item = "HANDOFF_REASON_TAIL_CANCELLED"
 live = true
 state = "mirrored"
 
 [[mirrors]]
-old_file = "src/run.rs"
+old_file = "src/run/handoff.rs"
 item = "HANDOFF_REASON_TAIL_DEADLINE"
 live = true
 state = "mirrored"
 
 [[mirrors]]
-old_file = "src/run.rs"
+old_file = "src/run/handoff.rs"
 item = "HANDOFF_REASON_TAIL_DRAIN"
 live = true
 state = "mirrored"
 
 [[mirrors]]
-old_file = "src/run.rs"
+old_file = "src/run/handoff.rs"
 item = "HANDOFF_REASON_EVENTS_DRAIN"
 live = true
 state = "mirrored"
 
 [[mirrors]]
-old_file = "src/run.rs"
+old_file = "src/run/handoff.rs"
 item = "HANDOFF_REASON_EVENTS_OPEN"
 live = true
 state = "mirrored"
 
 [[mirrors]]
-old_file = "src/run.rs"
+old_file = "src/run/handoff.rs"
 item = "HANDOFF_REASON_COUNTER"
 live = true
 state = "mirrored"
 
 [[mirrors]]
-old_file = "src/run.rs"
+old_file = "src/run/handoff.rs"
 item = "HANDOFF_REASON_RING_LOSS"
 live = true
 state = "mirrored"
 
 [[mirrors]]
-old_file = "src/run.rs"
+old_file = "src/run/handoff.rs"
 item = "HANDOFF_REASON_KERNEL"
 live = true
 state = "mirrored"
 
 [[mirrors]]
-old_file = "src/run.rs"
+old_file = "src/run/handoff.rs"
 item = "HANDOFF_GAP_PROVIDER_IDENTITY"
 live = true
 state = "mirrored"
 
 [[mirrors]]
-old_file = "src/run.rs"
+old_file = "src/run/handoff.rs"
 item = "HANDOFF_GAP_ORIGINAL_ROOT_TAIL"
 live = true
 state = "mirrored"
 
 [[mirrors]]
-old_file = "src/run.rs"
+old_file = "src/run/handoff.rs"
 item = "HANDOFF_GAP_EVENTS_DRAIN"
 live = true
 state = "mirrored"
 
 [[mirrors]]
-old_file = "src/run.rs"
+old_file = "src/run/handoff.rs"
 item = "HANDOFF_GAP_COUNTER_COLLECTION"
 live = true
 state = "mirrored"
 
 [[mirrors]]
-old_file = "src/run.rs"
+old_file = "src/run/handoff.rs"
 item = "HANDOFF_GAP_RING_LOSS"
 live = true
 state = "mirrored"
 
 [[mirrors]]
-old_file = "src/run.rs"
+old_file = "src/run/handoff.rs"
 item = "HANDOFF_GAP_KERNEL_EVIDENCE"
 live = true
 state = "mirrored"
 
 [[mirrors]]
-old_file = "src/run.rs"
+old_file = "src/run/handoff.rs"
 item = "HANDOFF_STEP_PAUSE_ARM"
 live = true
 state = "mirrored"
 
 [[mirrors]]
-old_file = "src/run.rs"
+old_file = "src/run/handoff.rs"
 item = "HANDOFF_STEP_EXEC"
 live = true
 state = "mirrored"
 
 [[mirrors]]
-old_file = "src/run.rs"
+old_file = "src/run/handoff.rs"
 item = "HANDOFF_STEP_POST_RELEASE"
 live = true
 state = "mirrored"

@@ -132,12 +132,17 @@ pub fn uses_private_record_fields(path: &str, source: &str, journal_facade: &str
 
 /// Proof that the fixture home is still the facade's unique exact
 /// test-only child: the canonical declaration occurs exactly once as
-/// code at top level, no second `mod tests` in any spelling exists,
-/// and no path/include alias can smuggle the file into production.
-/// The canonical declaration spells `mod tests;` with no path, so
-/// any `tests.rs` outside comments is an alias. Comments prove
-/// nothing; literals stay visible to the alias scan since path
-/// spellings live in them.
+/// code at top level, no second `mod tests` in any contiguous
+/// spelling exists, and no path/include alias can smuggle the file
+/// into production. The canonical declaration spells `mod tests;`
+/// with no path, so any `tests.rs` outside comments is an alias.
+/// Comments prove nothing; literals stay visible to the alias scan
+/// since path spellings live in them. Known limitation (hardening
+/// list): encoded spellings (`concat!`-split paths, `\u` escapes
+/// in literals) evade this lexical scan; a same-name twin would
+/// break the build instead. Nothing of that shape exists today,
+/// and the closure-wide uniqueness backstop still trips on any
+/// real duplicate of the shape.
 pub fn fixture_home_ancestry_ok(facade: &str) -> bool {
     let code = code_only(facade);
     let mut declarations = facade
@@ -620,21 +625,26 @@ mod tests {
     // pass this for every other path to pin that no facade content
     // can authorize (or excuse) anything outside that one file.
     const NO_FACADE: &str = "";
-    /// Golden member list: every direct file-backed child of the
-    /// journal facade in facade-declaration order (facade first).
-    /// `joint_driver.rs` is a sibling reached through `#[path]`; the
-    /// rest sit under `journal/`. Lives here (not in `src/`) because
-    /// the `src` walk forbids the isolated test-child names outside
-    /// their canonical sites; the self-check pins the declaration
-    /// enumeration and the files on disk equal to this list.
-    const JOURNAL_MODULE_FILES: [&str; 18] = [
+    /// Golden member list: the full recursive file-backed module
+    /// tree of the journal facade in pre-order declaration order
+    /// (facade first, each subtree right after its parent).
+    /// `joint_driver.rs` is a sibling reached through `#[path]`;
+    /// `raw_disposition_tests.rs` hangs behind it and
+    /// `journal_roots.rs` behind `root_proof_tests.rs` (cross-crate).
+    /// Lives here (not in `src/`) because the `src` walk forbids
+    /// the isolated test-child names outside their canonical sites;
+    /// the self-check pins the declaration enumeration and the
+    /// files on disk equal to this list.
+    const JOURNAL_MODULE_FILES: [&str; 20] = [
         "src/semantics_objects/journal.rs",
         "src/semantics_objects/journal/joint_audit.rs",
         "src/semantics_objects/joint_driver.rs",
+        "src/semantics_objects/tests/raw_disposition_tests.rs",
         "src/semantics_objects/journal/leaves.rs",
         "src/semantics_objects/journal/native_producer_tests.rs",
         "src/semantics_objects/journal/reservations.rs",
         "src/semantics_objects/journal/root_proof_tests.rs",
+        "crates/ebpf/src/journal_roots.rs",
         "src/semantics_objects/journal/seal_inputs.rs",
         "src/semantics_objects/journal/seal_replay.rs",
         "src/semantics_objects/journal/adapter.rs",
@@ -647,6 +657,12 @@ mod tests {
         "src/semantics_objects/journal/ledger.rs",
         "src/semantics_objects/journal/tests.rs",
     ];
+    /// Golden members outside userspace jurisdiction: the userspace
+    /// privacy predicate still trips on plants there (mechanical),
+    /// but its verdict on their real tokens is not pinned (the
+    /// scripted-binding guard scans them; the src walker never
+    /// visits crates/). Exactly this set skips the truth table.
+    const NON_USERSPACE_MEMBERS: [&str; 1] = ["crates/ebpf/src/journal_roots.rs"];
 
     fn journal() -> String {
         std::fs::read_to_string(JOURNAL).expect("read real journal")
@@ -1195,15 +1211,21 @@ mod tests {
         }
     }
 
-    /// The real module set, scanned per physical file with its
-    /// correct path: every canonical file is clean except the two
-    /// allowlisted test children, which the gate-level allowlist (not
-    /// an exemption) authorizes. This is the executable site table:
-    /// one row per file, each row's expectation pinned here.
+    /// The real userspace module set, scanned per physical file
+    /// with its correct path: every golden file is clean except the
+    /// two allowlisted test children, which the gate-level allowlist
+    /// (not an exemption) authorizes. Members outside userspace
+    /// jurisdiction skip this table (their real tokens are another
+    /// domain's business) but stay covered by plants. This is the
+    /// executable site table: one row per userspace file, each row's
+    /// expectation pinned here.
     #[test]
     fn real_journal_has_only_internal_corroboration_reads() {
         let facade = journal();
         for file in JOURNAL_MODULE_FILES {
+            if NON_USERSPACE_MEMBERS.contains(&file) {
+                continue;
+            }
             let text = std::fs::read_to_string(file).expect("read real module file");
             let uses = uses_private_record_fields(file, &text, &facade);
             let expected = file == NATIVE_PRODUCER_TEST_CHILD || file == ROOT_PROOF_TEST_CHILD;
@@ -1610,8 +1632,14 @@ mod tests {
         assert_eq!(TESTS_DECLARATION, super::TESTS_CHILD_DECLARATION);
         assert_eq!(GUARDS, CORROBORATION);
         assert_eq!(FIXTURE_INITIALIZERS, PRODUCER_INITIALIZERS);
-        assert_eq!(JOURNAL_MODULE_FILES.len(), 18);
+        assert_eq!(JOURNAL_MODULE_FILES.len(), 20);
         assert_eq!(JOURNAL_MODULE_FILES[0], JOURNAL);
+        for member in NON_USERSPACE_MEMBERS {
+            assert!(
+                JOURNAL_MODULE_FILES.contains(&member),
+                "{member} stays a golden member"
+            );
+        }
         for home in [CORROBORATION_HOME, FIXTURE_HOME] {
             assert!(
                 JOURNAL_MODULE_FILES.contains(&home),
@@ -1709,41 +1737,74 @@ mod tests {
         for file in &header_files {
             assert!(canonical.contains(file), "{file} is canonical");
         }
-        // Grandchild exclusion: the path-loaded test-only grandchild
-        // is not a closure member (the full walk still gates it).
-        assert!(
-            !canonical
-                .iter()
-                .any(|file| file.contains("raw_disposition_tests")),
-            "grandchildren stay outside the direct closure"
-        );
-        assert!(
-            root.join("src/semantics_objects/tests/raw_disposition_tests.rs")
-                .is_file(),
-            "the excluded grandchild still exists"
-        );
+        // Descendant inclusion: both existing file-backed
+        // descendants are closure members — the `#[path]`-loaded
+        // test-only grandchild behind `joint_driver` and the
+        // cross-crate descendant behind `root_proof_tests`.
+        // The declaration leg above already proves the reader
+        // resolves them; these asserts pin the intent.
+        for descendant in [
+            "src/semantics_objects/tests/raw_disposition_tests.rs",
+            "crates/ebpf/src/journal_roots.rs",
+        ] {
+            assert!(
+                canonical.contains(&descendant.to_string()),
+                "{descendant} is a closure member"
+            );
+            assert!(root.join(descendant).is_file(), "{descendant} still exists");
+        }
     }
 
-    /// Plants for the predicate: the forbidden shape trips in the
-    /// facade, in every canonical child, and in a new unlisted child —
-    /// each plant fails (reports a violation).
+    /// Mechanical redaction: blank every occurrence of each token
+    /// substring the predicate scans for. The baseline this produces
+    /// must read clean (asserted per file below), which pins the
+    /// redactor complete against the predicate's exact token set;
+    /// structure (`fn` items, braces) is untouched.
+    fn redact_private_tokens(text: &str) -> String {
+        let mut redacted = text.to_string();
+        for token in [
+            "entry_ip",
+            "entry_stamp",
+            "return_stamp",
+            "poll_records",
+            "decode_record",
+            ".continuity",
+        ] {
+            redacted = redacted.replace(token, &" ".repeat(token.len()));
+        }
+        redacted
+    }
+
+    /// Plants for the predicate, non-vacuous per file: each golden
+    /// member is mechanically redacted to a baseline the predicate
+    /// must read clean (restore/green, asserted — this pins the
+    /// redactor complete), then the forbidden leak and an
+    /// exact-shape duplicate each must trip (plant/red). A new
+    /// unlisted child gets the full gate under any facade. Each row
+    /// prints for the report matrix (visible with --nocapture).
     #[test]
     fn forbidden_plants_trip_in_every_canonical_file_and_new_children() {
         let facade = journal();
         let leak = "fn leak() { render(record.entry_ip); }";
         for file in JOURNAL_MODULE_FILES {
             let text = std::fs::read_to_string(file).expect("read real module file");
-            let planted = format!("{text}\n{leak}\n");
+            let baseline = redact_private_tokens(&text);
             assert!(
-                uses_private_record_fields(file, &planted, &facade),
+                !uses_private_record_fields(file, &baseline, &facade),
+                "{file} redacted baseline reads clean"
+            );
+            assert!(
+                uses_private_record_fields(file, &format!("{baseline}\n{leak}\n"), &facade),
                 "{file} plant trips"
             );
-            // An exact-shape duplicate trips too, even in a home file.
-            let dup = format!("{text}\n{GUARDS}\n");
+            // An exact-shape duplicate trips too, even in a home file:
+            // the redacted home holds no shape, and the appended copy
+            // sits outside the exempted position.
             assert!(
-                uses_private_record_fields(file, &dup, &facade),
+                uses_private_record_fields(file, &format!("{baseline}\n{GUARDS}\n"), &facade),
                 "{file} guard duplicate trips"
             );
+            println!("PLANT-MATRIX file={file} restore=green leak=red guards=red");
         }
         // A new unlisted child gets the full gate under any facade.
         for plant in [leak, GUARDS, FIXTURE_INITIALIZERS] {
@@ -1764,10 +1825,11 @@ mod tests {
     }
 
     /// The declaration-derived reader sees every golden file: a
-    /// planted needle in any one of the 18 is visible through
+    /// planted needle in any one of the 20 is visible through
     /// `read_enumerated_at`. The self-check legs kill drift: an
-    /// unlisted file trips the disk leg, and a new declared child
-    /// trips the declaration leg.
+    /// unlisted file trips the disk leg, a new declared child or
+    /// grandchild trips the declaration leg, and an unresolvable
+    /// `#[path]` errors typed.
     #[test]
     fn module_reader_covers_every_canonical_file() {
         let dir = tempfile::tempdir().expect("tempdir");
@@ -1815,5 +1877,32 @@ mod tests {
         )
         .expect("write");
         assert!(!disk_leg_matches(root));
+        // Transitive leg: a new grandchild behind a child
+        // declaration is not the canonical set either.
+        std::fs::remove_file(root.join("src/semantics_objects/journal/evil2.rs")).expect("remove");
+        let driver_path = root.join("src/semantics_objects/joint_driver.rs");
+        let driver = std::fs::read_to_string(&driver_path).expect("read fake child");
+        std::fs::write(
+            &driver_path,
+            format!("{driver}\n#[path = \"tests/evil3.rs\"]\nmod evil3;\n"),
+        )
+        .expect("write");
+        std::fs::write(
+            root.join("src/semantics_objects/tests/evil3.rs"),
+            "fn evil() {}\n",
+        )
+        .expect("write");
+        let enumerated = split_sources::module_closure_files_at(root, JOURNAL)
+            .expect("fake declarations resolve");
+        assert_eq!(enumerated.len(), canonical_list().len() + 1);
+        assert_ne!(enumerated, canonical_list());
+        // Unresolvable `#[path]`: the reader errors typed instead of
+        // silently dropping the edge.
+        std::fs::write(
+            &driver_path,
+            format!("{driver}\n#[path = \"tests/nowhere.rs\"]\nmod evil4;\n"),
+        )
+        .expect("write");
+        assert!(split_sources::module_closure_files_at(root, JOURNAL).is_err());
     }
 }

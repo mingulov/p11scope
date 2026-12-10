@@ -93,6 +93,127 @@ mod depcheck_twin_tests {
         assert!(count > 0, "non-vacuous file set");
     }
 
+    /// Module-closure dep-info leg: the recursive declaration
+    /// enumeration of the journal facade agrees with what rustc
+    /// compiled into this very unit (same binary, same flags, so the
+    /// probes below match the dep-info unit exactly). Direction A:
+    /// every member whose gating chain is active here appears in this
+    /// unit's dep-info. Direction B: every dep-info file under the
+    /// module directory is an active enumerated member. Unknown cfg
+    /// flags fail closed (panic) instead of silently pruning or
+    /// keeping. Together with the integration self-check
+    /// (enumeration equals the golden list), this pins the golden
+    /// list against rustc itself — including the out-of-directory
+    /// descendants no directory walk can see.
+    #[test]
+    fn journal_module_closure_matches_depinfo() {
+        const FACADE: &str = "src/semantics_objects/journal.rs";
+        const MODULE_DIR: &str = "src/semantics_objects/journal/";
+        let manifest = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+        let exe = std::env::current_exe().expect("current test binary path");
+        let deps = exe.parent().expect("deps dir");
+        let stem = exe.file_stem().expect("test binary file name");
+        let depinfo_path = deps.join(stem).with_extension("d");
+        let depinfo = std::fs::read_to_string(&depinfo_path).unwrap_or_else(|_| {
+            panic!(
+                "dep-info missing at {}: rebuild before testing",
+                depinfo_path.display()
+            )
+        });
+        let prereqs = super::split_sources::parse_depinfo(&depinfo).expect("dep-info parses");
+        let manifest_str = manifest.to_str().expect("utf8 manifest path");
+        let prefix = format!("{manifest_str}/");
+        // rustc records includes and path edges as spelled
+        // (`journal/../../x.rs`); normalize lexically so the
+        // subtree filter sees the real location. Anything
+        // escaping the root is outside the crate's sources.
+        let normalize = |path: &str| -> Option<String> {
+            let mut parts: Vec<&str> = Vec::new();
+            for component in path.split('/') {
+                match component {
+                    "" | "." => {}
+                    ".." => {
+                        parts.pop()?;
+                    }
+                    normal => parts.push(normal),
+                }
+            }
+            Some(parts.join("/"))
+        };
+        let compiled: std::collections::HashSet<String> = prereqs
+            .into_iter()
+            .filter_map(|path| {
+                let rel = if let Some(rel) = path.strip_prefix(&prefix) {
+                    rel.to_string()
+                } else if std::path::Path::new(&path).is_absolute() {
+                    return None;
+                } else {
+                    path
+                };
+                normalize(&rel)
+            })
+            .collect();
+        assert!(compiled.len() > 100, "non-vacuous dep-info file set");
+        let members = super::split_sources::module_closure_members_at(&manifest, FACADE)
+            .expect("journal declarations resolve");
+        let mut pruned = std::collections::HashSet::new();
+        for member in &members {
+            let active = member
+                .chain
+                .iter()
+                .all(|pred| super::split_sources::cfg_tokens_active(pred, &closure_flag_active));
+            if active {
+                pruned.insert(member.file.clone());
+            }
+        }
+        assert!(!pruned.is_empty(), "non-vacuous pruned member set");
+        for file in &pruned {
+            assert!(
+                compiled.contains(file),
+                "{file} enumerated but not compiled here"
+            );
+        }
+        let mut under_dir = 0;
+        for file in &compiled {
+            // Rust sources only: data includes are not modules
+            // (include shapes are governed crate-wide elsewhere).
+            if file.starts_with(MODULE_DIR) && file.ends_with(".rs") {
+                under_dir += 1;
+                assert!(pruned.contains(file), "{file} compiled but not enumerated");
+            }
+        }
+        assert!(under_dir > 0, "non-vacuous module-subtree dep-info set");
+    }
+
+    /// Cfg flags the dep-info leg understands: `test` is always
+    /// active in test units, the proof flags come from this unit's
+    /// own compilation. Anything else panics (fail closed) instead
+    /// of silently pruning a member rustc compiled or keeping one
+    /// it did not.
+    fn closure_flag_active(flag: &str) -> bool {
+        match flag {
+            "test" => true,
+            "p11scope_journal_roots" => journal_roots_active(),
+            "p11scope_image_bank_proof" => image_bank_proof_active(),
+            unknown => panic!("dep-info leg: unknown cfg flag {unknown:?}"),
+        }
+    }
+
+    #[test]
+    fn closure_flag_active_pins_test_and_refuses_unknown() {
+        assert!(closure_flag_active("test"));
+        assert_eq!(
+            closure_flag_active("p11scope_journal_roots"),
+            journal_roots_active()
+        );
+    }
+
+    #[test]
+    #[should_panic(expected = "unknown cfg flag")]
+    fn closure_flag_active_refuses_unknown() {
+        closure_flag_active("mystery_flag");
+    }
+
     /// Non-circular census twin (round 10 B1 item 5): every
     /// include-family invocation in each walked real-tree file's
     /// independently lexed tokens is a recorded site. Catches the

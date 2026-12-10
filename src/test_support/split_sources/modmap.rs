@@ -202,13 +202,18 @@ pub(super) fn child_test_flag_from_ast(root: &str, ast: &syn::File, child: &str)
 }
 
 /// One file-backed module declaration: its name, resolved candidate
-/// targets, and whether a `#[path]` attribute (rather than plain
-/// module resolution) produced them. Configuration attributes are
-/// deliberately ignored here: existence does not depend on them.
+/// targets, whether a `#[path]` attribute (rather than plain
+/// module resolution) produced them, and the raw `#[cfg]`
+/// predicates gating it (empty when ungated). Configuration
+/// attributes do not affect existence, but the recursive walker
+/// records them so the dep-info leg can prune exactly what rustc
+/// prunes. `#[cfg_attr]` on a module is refused by the recursive
+/// walker (fail closed); this resolver ignores it like before.
 pub(super) struct Decl {
     pub(super) name: String,
     pub(super) targets: Vec<String>,
     pub(super) pathed: bool,
+    pub(super) cfgs: Vec<proc_macro2::TokenStream>,
 }
 
 /// Join `dir` and a `#[path]` value, normalizing `.` and `..`.
@@ -253,6 +258,16 @@ pub(super) fn declared_children_in(
             continue;
         }
         let name = module.ident.to_string();
+        let mut cfgs = Vec::new();
+        for attr in &module.attrs {
+            if !attr.path().is_ident("cfg") {
+                continue;
+            }
+            let syn::Meta::List(list) = &attr.meta else {
+                panic!("split_sources: {root}: mod {name}: malformed #[cfg]");
+            };
+            cfgs.push(list.tokens.clone());
+        }
         let mut paths = Vec::new();
         for attr in &module.attrs {
             if !attr.path().is_ident("path") {
@@ -297,6 +312,7 @@ pub(super) fn declared_children_in(
                     name,
                     targets: vec![joined],
                     pathed: true,
+                    cfgs,
                 }),
                 None => {
                     return Err(ChildGraphError::UnresolvablePath {
@@ -311,6 +327,7 @@ pub(super) fn declared_children_in(
                 name: name.clone(),
                 targets: plain_mod_candidates(root, &name),
                 pathed: false,
+                cfgs,
             });
         }
     }

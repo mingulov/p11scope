@@ -761,10 +761,6 @@ path = "src/sink.rs"
 max_lines = 2350
 
 [[file]]
-path = "src/test_support/split_sources.rs"
-max_lines = 2190
-
-[[file]]
 path = "src/test_support/split_sources/spans.rs"
 max_lines = 1239
 
@@ -775,10 +771,6 @@ max_lines = 2768
 [[file]]
 path = "src/uretprobe_hazard.rs"
 max_lines = 2854
-
-[[file]]
-path = "tests/artifact_contracts.rs"
-max_lines = 37798
 
 [[file]]
 path = "tests/bpf_load_feasibility.rs"
@@ -859,10 +851,6 @@ max_lines = 8781
 [[file]]
 path = "tests/run_tree.rs"
 max_lines = 2334
-
-[[file]]
-path = "tests/support/transport_boundaries.rs"
-max_lines = 1256
 
 [[file]]
 path = "tests/t7_adaptive_capacity.rs"

@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+# One size-exception row (plan r1 section 3.2): the file is not
+# split to 1,000 lines in v0.7.3 for the reason below. Enforced by
+# size_ratchet_holds in tests/workspace_contracts.rs: the file must
+# exist, stay over 1,000 lines and at or under max_lines, or the
+# row is stale/over-cap and fails. Files over 2,000 lines also
+# name their single item unless legacy-not-split.
+schema = "p11scope-size-exception/2"
+path = "tests/support/transport_boundaries.rs"
+max_lines = 2080
+reason = "M1 reader/guard follow-ups (base 1256 at 23d2b29bb, combined 2080: journal/m1-11 closure twins, privacy-gate ancestry proofs, fixture re-indents)."
+planned_fix = "Split in phase T / M2."
+single_item = "NOT a single item: transport privacy-gate sentinels plus module-closure twins shared across test binaries"

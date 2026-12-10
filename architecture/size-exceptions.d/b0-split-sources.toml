@@ -8,7 +8,7 @@
 # name their single item unless legacy-not-split.
 schema = "p11scope-size-exception/2"
 path = "src/test_support/split_sources.rs"
-max_lines = 1705
-reason = "Base pin removed as false (recorded 2169, base blob holds 1705); capped at the base count. Over-base before the lane (2169 at lane base), extended +33 by the required lazy-classifier change (lane v080-m1-5)."
-planned_fix = "Integrator re-records at the next base move; then this row is deleted."
-single_item = "NOT a single item: split-source reader module (closure walk, modmap, production views)"
+max_lines = 2439
+reason = "M1 reader/guard follow-ups (base 2169 at 23d2b29bb, combined 2439: lazy classifier, run absence/count helpers, chunk readers, audit twins)."
+planned_fix = "Split in phase T / M2."
+single_item = "NOT a single item: split-source reader module (closure walk, modmap, production views, absence/count helpers)"

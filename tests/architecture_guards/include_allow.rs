@@ -146,15 +146,11 @@ const SPLIT_SOURCES_ALLOW: &[(&str, usize, &str)] = &[
         "readers of will-split files; the count falls as swaps land",
     ),
     ("src/render.rs", 0, "fully swapped to the helper read"),
-    (
-        "src/run.rs",
-        1,
-        "one exact-count root-only pin stays pending for the split; the rest are swapped",
-    ),
+    ("src/run.rs", 0, "fully swapped to the helper read"),
     (
         "src/run/capture_loop_tests.rs",
-        9,
-        "readers of will-split files; the count falls as swaps land",
+        0,
+        "fully swapped to the helper read",
     ),
     (
         "src/semantic_capture/tests.rs",

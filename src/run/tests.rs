@@ -22378,26 +22378,31 @@ mod run_read_audit {
             let rel = path.strip_prefix(&root).unwrap_or(path);
             let text = std::fs::read_to_string(path)
                 .unwrap_or_else(|_| panic!("read audit reads {}", rel.display()));
+            // The needle names a string literal, so matching runs on raw
+            // text (stripping would blank the very literal); a match
+            // counts only when it starts in code, never inside a string
+            // or comment (blank there). Whitespace may sit around the
+            // parens, so wrapped calls match too.
             let stripped = strip_strings_and_comments(&text);
             let bodies = fn_bodies(&stripped);
-            for needle in ["read(\"src/run.rs\")", "production(\"src/run.rs\")"] {
+            for name in ["read", "production"] {
                 let mut from = 0;
-                while let Some(at) = stripped[from..].find(needle) {
-                    let abs = from + at;
+                while let Some(abs) = find_call(&text, name, from) {
                     let owner = bodies
                         .iter()
                         .find(|(_, start, end)| *start <= abs && abs < *end)
                         .map(|(name, _, _)| name.as_str())
                         .unwrap_or("<top>");
+                    let in_code = stripped.as_bytes().get(abs) != Some(&b' ');
                     let helper_home = rel.to_str() == Some(HELPER_HOME);
-                    if !(helper_home && HELPER_FNS.contains(&owner)) {
+                    if in_code && !(helper_home && HELPER_FNS.contains(&owner)) {
                         violations.push(format!(
                             "{}:{}: {owner} holds a direct concatenated run read",
                             rel.display(),
                             line_of(&text, abs)
                         ));
                     }
-                    from = abs + needle.len();
+                    from = abs + name.len();
                 }
             }
         }
@@ -22406,6 +22411,31 @@ mod run_read_audit {
             "concatenated run reads outside the absence/count helpers:\n{}",
             violations.join("\n")
         );
+    }
+
+    /// Offset of the next `name("src/run.rs")` call at or after
+    /// `from`, with whitespace allowed around the parens. The name
+    /// must start at an identifier boundary, so longer names that
+    /// merely contain it never match.
+    fn find_call(text: &str, name: &str, mut from: usize) -> Option<usize> {
+        while let Some(at) = text[from..].find(name) {
+            let abs = from + at;
+            let boundary = abs == 0 || {
+                let prev = text.as_bytes()[abs - 1];
+                !(prev.is_ascii_alphanumeric() || prev == b'_')
+            };
+            let rest = &text[abs + name.len()..];
+            let open = rest.trim_start_matches([' ', '\t', '\n', '\r']);
+            let open = open.strip_prefix('(').unwrap_or("!");
+            let arg = open.trim_start_matches([' ', '\t', '\n', '\r']);
+            let arg = arg.strip_prefix("\"src/run.rs\"").unwrap_or("!");
+            let arg = arg.trim_start_matches([' ', '\t', '\n', '\r']);
+            if boundary && arg.starts_with(')') {
+                return Some(abs);
+            }
+            from = abs + name.len();
+        }
+        None
     }
 
     /// Test files under `dir`, recursively: `tests*.rs`,

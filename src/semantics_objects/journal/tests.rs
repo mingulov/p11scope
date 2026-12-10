@@ -10752,7 +10752,8 @@ fn object_journal_session_bindings_are_genuine() {
     // module — happy-path bindings traverse the coordinator's real
     // bind proof, and refusal crosses are genuine bindings paired
     // against foreign admissions (never fabricated namings).
-    let source = crate::test_support::split_sources::read("src/semantics_objects/journal.rs");
+    let source =
+        crate::test_support::split_sources::read_enumerated("src/semantics_objects/journal.rs");
     // The needle is assembled so this probe does not trip on its
     // own mention of the constructor it forbids.
     let needle = ["SemanticCallerBinding", "scripted"].join("::");

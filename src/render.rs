@@ -2675,11 +2675,13 @@ pub(crate) mod tests {
                 && document.contains("session.object_capture_evidence()"),
             "evidence_for must wire the session status"
         );
-        let source = ss::read("src/run.rs");
+        ss::assert_absent_in_run(
+            "Session::object_capture_evidence()",
+            "output evidence never re-reads the global cache",
+        );
         let fence = ss::read("src/run/root_fence_runtime.rs");
         assert!(
-            !source.contains("Session::object_capture_evidence()")
-                && !fence.contains("Session::object_capture_evidence()"),
+            !fence.contains("Session::object_capture_evidence()"),
             "output evidence never re-reads the global cache"
         );
     }

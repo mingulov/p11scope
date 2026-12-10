@@ -32501,10 +32501,9 @@ fn typed_per_process_boundary_is_mechanical() {
         !engine.contains("inflight_scan_counters"),
         "no deferred scan stash in engine.rs"
     );
-    let run_production = crate::test_support::split_sources::production("src/run.rs");
-    assert!(
-        !run_production.contains("seal_inflight_scan_counters"),
-        "no settlement seal call in run.rs"
+    crate::test_support::split_sources::assert_absent_in_run(
+        "seal_inflight_scan_counters",
+        "no settlement seal call in run.rs",
     );
     // (G) the generic live record gap has exactly one construction site
     // (the settlement arm): no per-process site builds it from an untyped

@@ -2575,7 +2575,6 @@ fn assert_live_discovery_host_contract(
     hooks: &str,
     engine: &str,
     main: &str,
-    run: &str,
 ) -> Result<(), String> {
     check_policy_maps(
         &bodies.base,
@@ -2701,12 +2700,15 @@ fn assert_live_discovery_host_contract(
     // the same owned-child capability, exact optional counter spec, the
     // capture's retained return-probe admission, and the extensive-mode
     // flag into the shared Session factory.
+    split_sources::assert_absent_in_run("Session::start(", "engine-owned start route");
+    split_sources::assert_absent_in_run("Session::start_counter(", "engine-owned start route");
+    split_sources::assert_absent_in_run(
+        "Session::start_for_capture(",
+        "engine-owned start route",
+    );
     if main.contains("Session::start(")
         || main.contains("Session::start_counter(")
         || main.contains("Session::start_for_capture(")
-        || run.contains("Session::start(")
-        || run.contains("Session::start_counter(")
-        || run.contains("Session::start_for_capture(")
         || engine.contains("Session::start(")
         || engine.contains("Session::start_counter(")
         || engine.matches("Session::start_for_capture(").count() != 1
@@ -2737,11 +2739,16 @@ fn assert_live_discovery_host_contract(
     // exactly one of each. The seam contract follows the loops: neither the
     // binary nor the loop module may reach past `Session::event_drain`, and
     // the two drains are still exactly the periodic one and the terminal one.
-    if main.contains("OwnedDrain::for_session")
-        || main.contains("session.event_drain()?")
-        || run.contains("OwnedDrain::for_session")
-        || run.matches("session.event_drain()?").count() != 2
-    {
+    split_sources::assert_absent_in_run(
+        "OwnedDrain::for_session",
+        "fixed-purpose event drain seam",
+    );
+    split_sources::assert_count_in_run(
+        "session.event_drain()?",
+        2,
+        "fixed-purpose event drain seam",
+    );
+    if main.contains("OwnedDrain::for_session") || main.contains("session.event_drain()?") {
         return Err("the binary must use only the fixed-purpose event drain seam".into());
     }
     if attach.matches("map_mut(\"PAUSE_PIDS\")").count() != 2
@@ -2792,7 +2799,6 @@ fn assert_owned_run_pause_internal_contract(
     library: &str,
     main: &str,
     pause: &str,
-    run: &str,
 ) -> Result<(), String> {
     for (source, marker, contract) in [
         (library, "pub(crate) mod run;", "crate-private run module"),
@@ -2807,7 +2813,7 @@ fn assert_owned_run_pause_internal_contract(
             "fixed Session/Engine pause adapter",
         ),
         (
-            run,
+            split_sources::item_body("src/run.rs", "struct OwnedChild"),
             "pub(crate) struct OwnedChild",
             "crate-private owned child",
         ),
@@ -8030,24 +8036,23 @@ fn live_discovery_host_contract_is_opaque_fixed_purpose_and_owned_child_only() {
     let library = read("src/lib.rs");
     let main = read("src/main.rs");
     let pause = split_sources::read("src/discovery/pause.rs").to_owned();
-    let run = split_sources::read("src/run.rs").to_owned();
     let bodies = LiveDiscoveryBodies::real();
     let timed =
         split_sources::item_inner("src/discovery/pause.rs", "PauseCoordinator::timed_dequeue");
 
     assert_live_discovery_host_contract(
-        &bodies, &attach, &scope, &events, &hooks, &engine, &main, &run,
+        &bodies, &attach, &scope, &events, &hooks, &engine, &main,
     )
     .unwrap();
     assert_owned_run_pause_internal_contract(
-        timed, &attach, &events, &engine, &library, &main, &pause, &run,
+        timed, &attach, &events, &engine, &library, &main, &pause,
     )
     .unwrap();
 
     let assert_rejects_bodies_mutation = |mutant: &LiveDiscoveryBodies, message: &str| {
         assert!(
             assert_live_discovery_host_contract(
-                mutant, &attach, &scope, &events, &hooks, &engine, &main, &run,
+                mutant, &attach, &scope, &events, &hooks, &engine, &main,
             )
             .is_err(),
             "{message}"
@@ -8111,7 +8116,6 @@ fn live_discovery_host_contract_is_opaque_fixed_purpose_and_owned_child_only() {
             &hooks,
             &engine,
             &main,
-            &run,
         )
         .unwrap_err(),
         "interface-list worker must be loaded but never attached"
@@ -8131,7 +8135,6 @@ fn live_discovery_host_contract_is_opaque_fixed_purpose_and_owned_child_only() {
             &hooks,
             &engine,
             &main,
-            &run,
         )
         .is_ok(),
         "a benign worker comment must not count as an attachment"
@@ -8175,7 +8178,6 @@ fn live_discovery_host_contract_is_opaque_fixed_purpose_and_owned_child_only() {
             &public_run,
             &main,
             &pause,
-            &run,
         )
         .is_err(),
         "Task 7 must not broaden the public library surface"
@@ -8191,7 +8193,6 @@ fn live_discovery_host_contract_is_opaque_fixed_purpose_and_owned_child_only() {
             &hooks,
             &engine,
             &main,
-            &run,
         )
         .is_err(),
         "a mutable Ebpf must not escape to the binary or external callers"
@@ -8206,7 +8207,6 @@ fn live_discovery_host_contract_is_opaque_fixed_purpose_and_owned_child_only() {
             &hooks,
             &engine,
             &main,
-            &run,
         )
         .is_err(),
         "the owned capability fields must remain opaque"
@@ -8225,7 +8225,6 @@ fn live_discovery_host_contract_is_opaque_fixed_purpose_and_owned_child_only() {
             &hooks,
             &armed_engine,
             &main,
-            &run,
         )
         .is_err(),
         "ordinary start must not gain an owned pause capability"
@@ -8244,7 +8243,6 @@ fn live_discovery_host_contract_is_opaque_fixed_purpose_and_owned_child_only() {
             &hooks,
             &engine,
             &main,
-            &run,
         )
         .is_err(),
         "DISCOVERY must keep its own retained fixed-purpose drain owner"
@@ -8264,7 +8262,6 @@ fn live_discovery_host_contract_is_opaque_fixed_purpose_and_owned_child_only() {
             &hooks,
             &engine,
             &main,
-            &run,
         )
         .is_err(),
         "CGROUP_FILTER value-width drift must fail the exact metadata contract"
@@ -8284,7 +8281,6 @@ fn live_discovery_host_contract_is_opaque_fixed_purpose_and_owned_child_only() {
             &hooks,
             &engine,
             &main,
-            &run,
         )
         .is_err(),
         "policy-map metadata must be validated before publication"
@@ -8321,7 +8317,6 @@ fn live_discovery_host_contract_is_opaque_fixed_purpose_and_owned_child_only() {
             &hooks,
             &second_start_route,
             &main,
-            &run,
         )
         .unwrap_err(),
         "Engine must own one shared Session::start route and one owned-child capability caller"
@@ -8344,7 +8339,6 @@ fn live_discovery_host_contract_is_opaque_fixed_purpose_and_owned_child_only() {
             &hooks,
             &engine,
             &escaped_counter_route,
-            &run,
         )
         .unwrap_err(),
         "Engine must own one shared Session::start route and one owned-child capability caller"
@@ -33555,35 +33549,38 @@ fn the_capture_loop_consumer_map_is_frozen() {
     let profile = split_sources::item_inner("src/run.rs", "fn capture_profile");
     let trace = split_sources::item_inner("src/run.rs", "fn capture_trace");
     check_evidence_callers(profile, trace).unwrap();
-    let run = split_sources::read_ordered("src/run.rs");
     // Module labels: capture-lifetime facts only. The old active-topology
     // label is gone, and every heading goes through the one policy.
-    assert!(
-        !run.contains("fn module_label("),
-        "the active-topology heading must not survive"
+    split_sources::assert_absent_in_run(
+        "fn module_label(",
+        "the active-topology heading must not survive",
     );
     // Three headings exist at all: the profile loop's live frame, its
     // terminal frame and the owned-handoff profile seal's frame. The trace
     // loop prints no heading, and its terminal evidence line is rendered
     // from the same `Evidence` the JSON uses.
-    assert_eq!(
-        run.matches(".heading()").count(),
+    split_sources::assert_count_in_run(
+        ".heading()",
         3,
-        "every live and terminal heading must come from capture facts"
+        "every live and terminal heading must come from capture facts",
     );
     let handoff_seal = split_sources::item_inner("src/run.rs", "fn seal_owned_handoff_profile");
     check_handoff_seal(handoff_seal).unwrap();
 
     // Semantic attachment decisions still read the active topology.
-    for marker in [
-        "semantics::State::for_capture(engine.plan(), policy, domain.clone())",
-        "consumers.state.sync_plan(plan);",
-        "trace::Tracer::new(engine.plan())",
-        "tracer.sync_plan(plan);",
+    for (marker, expected) in [
+        (
+            "semantics::State::for_capture(engine.plan(), policy, domain.clone())",
+            2,
+        ),
+        ("consumers.state.sync_plan(plan);", 1),
+        ("trace::Tracer::new(engine.plan())", 1),
+        ("tracer.sync_plan(plan);", 2),
     ] {
-        assert!(
-            run.contains(marker),
-            "semantic attachment must keep active topology: {marker:?}"
+        split_sources::assert_count_in_run(
+            marker,
+            expected,
+            "semantic attachment must keep active topology",
         );
     }
 }

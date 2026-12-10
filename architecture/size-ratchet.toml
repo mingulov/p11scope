@@ -762,7 +762,7 @@ max_lines = 2350
 
 [[file]]
 path = "src/test_support/split_sources.rs"
-max_lines = 2169
+max_lines = 2190
 
 [[file]]
 path = "src/test_support/split_sources/spans.rs"

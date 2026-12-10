@@ -3865,8 +3865,10 @@ mod tests {
             body_of(production, "save_serialized_report").contains("to_writer_pretty"),
             "serialized saves stream through the bounded serializer"
         );
-        let run = crate::test_support::split_sources::production("src/run.rs");
-        let recover = body_of(run, "recover_failed_streamed_write");
+        let recover = crate::test_support::split_sources::item_body(
+            "src/run.rs",
+            "fn recover_failed_streamed_write",
+        );
         assert!(
             recover.contains("save_serialized_report"),
             "the streamed routine saves through the bounded serializer"

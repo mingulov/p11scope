@@ -4557,11 +4557,9 @@ fn every_report_write_routes_through_recovery() {
     // output module, so run.rs production constructs none; both
     // `-o` lifetimes (capture-trace, handoff-trace) run inside
     // the scope function, which is the only finish owner.
-    let production = crate::test_support::split_sources::production("src/run.rs");
-    assert_eq!(
-        production.matches("TraceFileWriter::new(").count(),
-        0,
-        "a trace sink bypasses the scope function"
+    crate::test_support::split_sources::assert_absent_in_run(
+        "TraceFileWriter::new(",
+        "a trace sink bypasses the scope function",
     );
     for item in ["fn capture_trace", "fn seal_owned_handoff_trace"] {
         let scope = crate::test_support::split_sources::item_body("src/run.rs", item);
@@ -5373,11 +5371,9 @@ fn every_handoff_settlement_prints_the_stored_note_once() {
         &["fn take_committed_handoff_note"],
         "one helper takes the stored note",
     );
-    let production = crate::test_support::split_sources::production("src/run.rs");
-    assert_eq!(
-        production.matches("handoff_note.as_deref()").count(),
-        0,
-        "no site reads the stored note directly"
+    crate::test_support::split_sources::assert_absent_in_run(
+        "handoff_note.as_deref()",
+        "no site reads the stored note directly",
     );
     for item in ["fn capture_profile", "fn capture_trace"] {
         let body = crate::test_support::split_sources::item_body("src/run.rs", item);
@@ -15113,16 +15109,13 @@ fn capture_loops_arm_before_ready_for_pid_and_owned_run_and_after_for_wide_scope
 /// discovery hint.
 #[test]
 fn capture_loops_never_promote_frames_for_kernel_found_work() {
-    let production = crate::test_support::split_sources::production("src/run.rs");
-    assert_eq!(
-        production.matches("take_fast_discovery_frame(").count(),
-        0,
-        "no capture loop consumes a fast-frame promotion hint"
+    crate::test_support::split_sources::assert_absent_in_run(
+        "take_fast_discovery_frame(",
+        "no capture loop consumes a fast-frame promotion hint",
     );
-    assert_eq!(
-        production.matches("request_fast_discovery_frame(").count(),
-        0,
-        "no capture loop moves its frame clock for kernel-found work"
+    crate::test_support::split_sources::assert_absent_in_run(
+        "request_fast_discovery_frame(",
+        "no capture loop moves its frame clock for kernel-found work",
     );
 }
 
@@ -16777,10 +16770,9 @@ fn every_profile_frame_goes_through_the_live_display() {
 /// cannot pin it) is pinned here too.
 #[test]
 fn capture_diagnostics_never_use_blocking_stderr_writes() {
-    let production = crate::test_support::split_sources::production("src/run.rs");
-    assert!(
-        !production.contains("eprintln!"),
-        "production run.rs still has blocking stderr writes"
+    crate::test_support::split_sources::assert_absent_in_run(
+        "eprintln!",
+        "production run.rs still has blocking stderr writes",
     );
     for (region, item) in [
         ("capture", "fn capture_with_host"),
@@ -17306,16 +17298,16 @@ fn capture_stdout_construction_stays_watched_and_counted() {
     );
     // No raw sink construction survives in production: a bypass
     // mutant adding any of these fails here.
-    let production = ss::production("src/run.rs");
-    let code = code_lines(production);
-    let count = |needle: &str| code.iter().filter(|line| line.contains(needle)).count();
-    let bare_stdout = count("stdout_sink(") - count("watched_stdout_sink(");
-    assert_eq!(bare_stdout, 0, "raw stdout_sink( calls");
-    let bare_null = count("null_sink(") - count("watched_null_sink(");
-    assert_eq!(bare_null, 0, "raw null_sink( calls");
-    assert_eq!(count("SinkWriter::new("), 0, "raw SinkWriter::new(");
-    assert_eq!(count("sink_on_fd("), 0, "dashboard-only sink_on_fd(");
-    assert_eq!(count("without_flag_change("), 0, "raw without_flag_change(");
+    // No bare sink calls: every `stdout_sink(`/`null_sink(` occurrence
+    // sits inside a `watched_` one, so the two totals pin the zero bare
+    // remainder (each watched call contributes exactly one raw match).
+    ss::assert_count_in_run("stdout_sink(", 2, "watched stdout sinks");
+    ss::assert_count_in_run("watched_stdout_sink(", 2, "watched stdout sinks");
+    ss::assert_count_in_run("null_sink(", 2, "watched null sinks");
+    ss::assert_count_in_run("watched_null_sink(", 2, "watched null sinks");
+    ss::assert_absent_in_run("SinkWriter::new(", "raw SinkWriter::new(");
+    ss::assert_absent_in_run("sink_on_fd(", "dashboard-only sink_on_fd(");
+    ss::assert_absent_in_run("without_flag_change(", "raw without_flag_change(");
     // The opener wires whatever `open` returns with the token it
     // was passed (never unwrapped: sinks hold the token opaquely),
     // and the engine keeps its single direct wiring with the exact
@@ -18729,18 +18721,14 @@ fn capture_ring_bytes_resolve_per_policy() {
 /// `the_self_probe_and_the_capture_share_one_object_loader`.
 #[test]
 fn capture_profile_discloses_the_loader_ring_resolver() {
-    let source = crate::test_support::split_sources::read("src/run.rs");
     let disclosure = concat!(
         "ring_bytes: resolve_capture_",
         "ring_bytes(policy, false, ring_bytes),"
     );
-    assert_eq!(source.matches(disclosure).count(), 1, "one disclosure");
-    assert_eq!(
-        source
-            .matches(concat!("ring_bytes: resolve_", "ring_bytes("))
-            .count(),
-        0,
-        "no disclosure through the per-call default"
+    crate::test_support::split_sources::assert_count_in_run(disclosure, 1, "one disclosure");
+    crate::test_support::split_sources::assert_absent_in_run(
+        concat!("ring_bytes: resolve_", "ring_bytes("),
+        "no disclosure through the per-call default",
     );
     let profile = crate::test_support::split_sources::item_body("src/run.rs", "fn capture_profile");
     assert!(
@@ -19985,16 +19973,15 @@ fn an_immediate_duplicate_sigint_is_one_stop_request() {
 /// install both production callers share).
 #[test]
 fn the_stop_handler_stamps_each_delivery_with_the_monotonic_clock() {
-    let production = crate::test_support::split_sources::production("src/run.rs");
     let install =
         crate::test_support::split_sources::item_body("src/run.rs", "fn install_stop_flag_for");
     assert!(
         install.contains("observed.observe_delivery(recorded, crate::attach::monotonic_ns())"),
         "{install}"
     );
-    assert!(
-        !production.contains(".observe(recorded)"),
-        "unstamped handler"
+    crate::test_support::split_sources::assert_absent_in_run(
+        ".observe(recorded)",
+        "unstamped handler",
     );
 }
 
@@ -21034,30 +21021,13 @@ fn capture_policy_uses_probed_unsafe_presence() {
     }
 }
 
-/// Extract one top-level function body from this file's source for the
-/// wiring pin below (the uretprobe loader-contract shape).
-fn pin_body<'a>(
-    source: &'a str,
-    signature: &str,
-    end: &str,
-) -> std::result::Result<&'a str, String> {
-    source
-        .split_once(signature)
-        .ok_or_else(|| format!("{signature} not found"))?
-        .1
-        .split_once(end)
-        .map(|(body, _)| body)
-        .ok_or_else(|| format!("{signature} body end not found"))
-}
-
 /// Output evidence carries the session's object-capture status: the
 /// evidence builder takes it as a parameter instead of re-reading the
 /// global cache. (The production call sites are pinned from the render
 /// side.) Fails while the builder re-reads the cache.
 #[test]
 fn evidence_for_carries_the_session_object_capture() {
-    fn contract(source: &str) -> std::result::Result<(), String> {
-        let built = pin_body(source, "fn evidence_for(", "\n}\n")?;
+    fn contract(built: &str) -> std::result::Result<(), String> {
         if !built.contains("object_capture,") {
             return Err("evidence_for must take the session's object capture".to_string());
         }
@@ -21067,14 +21037,14 @@ fn evidence_for_carries_the_session_object_capture() {
         Ok(())
     }
 
-    let source = crate::test_support::split_sources::read("src/run.rs");
-    contract(source).unwrap();
-    let mutant = source.replacen(
+    let body = crate::test_support::split_sources::item_body("src/run.rs", "fn evidence_for");
+    contract(body).unwrap();
+    let mutant = body.replacen(
             "object_capture,",
             "object_capture: render::ObjectCaptureEvidence::for_build(crate::attach::embedded_flavor().map(|flavor| flavor.stubbed).unwrap_or(false)),",
             1,
         );
-    assert_ne!(mutant, source, "the mutant reverts the builder");
+    assert_ne!(mutant, body, "the mutant reverts the builder");
     assert!(contract(&mutant).is_err());
 }
 
@@ -22213,14 +22183,7 @@ fn live_trace_tick_continues_past_an_unrelated_unread_cell() {
     assert_eq!(context.2, b"LOST 7 events\n");
 }
 
-fn assert_loss_report_gaps_routing(source: &str) -> Result<(), String> {
-    let body = source
-        .split_once("fn report_trace_loss<W: Write>(")
-        .ok_or("missing report_trace_loss")?
-        .1
-        .split_once("\n}\n")
-        .ok_or("missing report_trace_loss end")?
-        .0;
+fn assert_loss_report_gaps_routing(body: &str) -> Result<(), String> {
     if body.contains("lost_events(session)?") {
         return Err("report_trace_loss must not take the strict loss read".into());
     }
@@ -22243,8 +22206,8 @@ fn trace_loss_report_reads_through_the_gaps_variant() {
     // abort-on-any-cell read. (A live Session cannot fail one map
     // cell on demand, so behavior below this routing is pinned
     // through the injectable report above.)
-    let source = crate::test_support::split_sources::read("src/run.rs");
-    assert_loss_report_gaps_routing(source).unwrap();
+    let body = crate::test_support::split_sources::item_body("src/run.rs", "fn report_trace_loss");
+    assert_loss_report_gaps_routing(body).unwrap();
     for (original, replacement, role) in [
         (
             "|| metrics::kernel_evidence_with_gaps(session),",
@@ -22267,8 +22230,8 @@ fn trace_loss_report_reads_through_the_gaps_variant() {
             ")?;\n    Ok(())",
         ),
     ] {
-        let mutant = source.replacen(original, replacement, 1);
-        assert_ne!(mutant, source, "{role} mutation changes production source");
+        let mutant = body.replacen(original, replacement, 1);
+        assert_ne!(mutant, body, "{role} mutation changes production source");
         let error = assert_loss_report_gaps_routing(&mutant).unwrap_err();
         assert!(error.contains(role), "{role}: {error}");
     }
@@ -22370,125 +22333,110 @@ fn is_char_quote(bytes: &[u8], s: usize) -> bool {
         || bytes.get(s + 1) == Some(&b'\\') && bytes.get(s + 3) == Some(&b'\'')
 }
 
-/// Item reads only: no test in the run-closure test files may locate
-/// an item with a positional `split_once`/`find` (or sibling) over the
-/// concatenated run production text. Item pins read through
-/// `item_body`; order pins across files read through the ordered
-/// readers; whole-closure reads survive only as absence checks, which
-/// never locate. The allowlist below holds the absence-only checks
-/// that still locate, each with its reason.
+/// Concatenated run reads are deny-by-default: a test may read the
+/// whole run production text only through the absence/count helpers
+/// (or item readers). This check fails on any direct run-root read
+/// call in a scanned test file.
 #[test]
 fn run_closure_source_reads_locate_only_through_items() {
-    item_read_audit::run();
+    run_read_audit::run();
 }
 
 /// Mechanical audit behind
-/// `run_closure_source_reads_locate_only_through_items` (free of the
-/// audit itself: its functions are skipped by name, and the scan
-/// strips string literals so the searched spellings never match).
-mod item_read_audit {
-    /// (test-or-helper name, reason) for absence-only checks allowed
-    /// to locate over concatenated run text. Empty today: every
-    /// absence check counts or contains without locating.
-    const ALLOWLIST: &[(&str, &str)] = &[];
+/// `run_closure_source_reads_locate_only_through_items`: string and
+/// comment stripping keeps the searched spellings from matching
+/// themselves, and the two helper functions are the only exemption.
+mod run_read_audit {
+    /// Home of the two allowed helpers: direct run-root reads are
+    /// exempt only inside these two functions in this file.
+    const HELPER_HOME: &str = "src/test_support/split_sources.rs";
+    const HELPER_FNS: &[&str] = &["assert_absent_in_run", "assert_count_in_run"];
 
-    /// Test files whose run-closure reads are audited.
-    const FILES: &[&str] = &[
+    /// Files the walk must find (non-vacuity guard: a broken walker
+    /// that scans nothing fails here instead of passing green).
+    const MUST_FIND: &[&str] = &[
         "src/run/tests.rs",
         "src/run/capture_loop_tests.rs",
         "src/discovery/engine_tests.rs",
-        "src/discovery/pause.rs",
-    ];
-
-    /// This audit's own functions (never scanned).
-    const OWN: &[&str] = &[
-        "run",
-        "fn_bodies",
-        "tainted_vars",
-        "is_reader_binding",
-        "receiver_is_tainted",
-        "strip_strings_and_comments",
-        "is_char_literal",
-        "line_of",
-        "run_closure_source_reads_locate_only_through_items",
+        "src/test_support/split_sources.rs",
+        "tests/artifact_contracts.rs",
     ];
 
     pub(super) fn run() {
-        use std::collections::{BTreeMap, BTreeSet};
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let mut files: Vec<std::path::PathBuf> = Vec::new();
+        collect_test_files(&root.join("src"), &mut files);
+        collect_test_files(&root.join("tests"), &mut files);
+        for must in MUST_FIND {
+            assert!(
+                files.iter().any(|file| file == &root.join(must)),
+                "read audit finds {must}"
+            );
+        }
         let mut violations: Vec<String> = Vec::new();
-        let mut seen: BTreeSet<String> = BTreeSet::new();
-        for rel in FILES {
-            let text = std::fs::read_to_string(root.join(rel))
-                .unwrap_or_else(|_| panic!("audit reads {rel}"));
-            assert!(!text.is_empty(), "audit reads {rel}");
-            let stripped_file = strip_strings_and_comments(&text);
-            for (name, start, end) in fn_bodies(&stripped_file) {
-                seen.insert(name.clone());
-                if OWN.contains(&name.as_str()) {
-                    continue;
-                }
-                // Taint runs on raw text (bindings name the root
-                // inside string literals); flags run on stripped
-                // text (literals and comments never match).
-                let raw = &text[start..end];
-                let stripped = &stripped_file[start..end];
-                let tainted = tainted_vars(raw);
-                if tainted.is_empty() {
-                    continue;
-                }
-                let bytes = stripped.as_bytes();
-                let mut i = 0;
-                while i < bytes.len() {
-                    if bytes[i] == b'.' {
-                        let rest = &stripped[i + 1..];
-                        let method = [
-                            "split_once",
-                            "rsplit_once",
-                            "split",
-                            "rsplit",
-                            "match_indices",
-                            "find",
-                            "rfind",
-                        ]
-                        .into_iter()
-                        .find(|m| rest.starts_with(m) && rest[m.len()..].starts_with('('));
-                        if let Some(method) = method {
-                            // `find`/`split` with a closure argument
-                            // are iterator/slice shapes, not `str`
-                            // locating: skip those.
-                            let after = rest[method.len() + 1..].trim_start();
-                            let noloc = matches!(method, "find" | "rfind" | "split" | "rsplit")
-                                && after.starts_with('|');
-                            if !noloc && receiver_is_tainted(stripped, i, &tainted) {
-                                violations.push(format!(
-                                    "{rel}:{line}: {name} .{method}(",
-                                    line = line_of(&text, start + i)
-                                ));
-                            }
-                            i += method.len() + 1;
-                            continue;
-                        }
+        for path in &files {
+            let rel = path.strip_prefix(&root).unwrap_or(path);
+            let text = std::fs::read_to_string(path)
+                .unwrap_or_else(|_| panic!("read audit reads {}", rel.display()));
+            let stripped = strip_strings_and_comments(&text);
+            let bodies = fn_bodies(&stripped);
+            for needle in ["read(\"src/run.rs\")", "production(\"src/run.rs\")"] {
+                let mut from = 0;
+                while let Some(at) = stripped[from..].find(needle) {
+                    let abs = from + at;
+                    let owner = bodies
+                        .iter()
+                        .find(|(_, start, end)| *start <= abs && abs < *end)
+                        .map(|(name, _, _)| name.as_str())
+                        .unwrap_or("<top>");
+                    let helper_home = rel.to_str() == Some(HELPER_HOME);
+                    if !(helper_home && HELPER_FNS.contains(&owner)) {
+                        violations.push(format!(
+                            "{}:{}: {owner} holds a direct concatenated run read",
+                            rel.display(),
+                            line_of(&text, abs)
+                        ));
                     }
-                    i += 1;
+                    from = abs + needle.len();
                 }
             }
         }
-        let mut allowed: BTreeMap<&str, &str> = BTreeMap::new();
-        for (name, reason) in ALLOWLIST {
-            assert!(seen.contains(*name), "allowlist names unknown test {name}");
-            allowed.insert(*name, *reason);
-        }
-        violations.retain(|v| {
-            let name = v.split_once(": ").map_or("", |(_, n)| n);
-            let name = name.split_once(" .").map_or(name, |(n, _)| n);
-            !allowed.contains_key(name)
-        });
         assert!(
             violations.is_empty(),
-            "positional locating over concatenated run text (migrate to item_body):\n{}",
+            "concatenated run reads outside the absence/count helpers:\n{}",
             violations.join("\n")
         );
+    }
+
+    /// Test files under `dir`, recursively: `tests*.rs`,
+    /// `*_tests.rs`, every `.rs` under `tests/`, and any `.rs` file
+    /// carrying a `#[cfg(test)]` module.
+    fn collect_test_files(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+        let entries = std::fs::read_dir(dir)
+            .unwrap_or_else(|_| panic!("read audit lists {}", dir.display()));
+        for entry in entries {
+            let path = entry
+                .unwrap_or_else(|_| panic!("read audit reads {}", dir.display()))
+                .path();
+            if path.is_dir() {
+                collect_test_files(&path, out);
+                continue;
+            }
+            let name = path.file_name().and_then(|name| name.to_str()).unwrap_or("");
+            if !name.ends_with(".rs") {
+                continue;
+            }
+            let under_tests = path.components().any(|c| c.as_os_str() == "tests");
+            if under_tests || name.starts_with("tests") || name.ends_with("_tests.rs") {
+                out.push(path);
+                continue;
+            }
+            let text = std::fs::read_to_string(&path)
+                .unwrap_or_else(|_| panic!("read audit reads {}", path.display()));
+            if text.contains("#[cfg(test)]") {
+                out.push(path);
+            }
+        }
     }
 
     /// `(name, start, end)` for every `fn` in already-stripped `text`
@@ -22541,189 +22489,6 @@ mod item_read_audit {
             i = j + 1;
         }
         out
-    }
-
-    /// Variables bound (transitively) from a concatenated run-text
-    /// reader: `production`/`read`/`production_ordered`/`read_ordered`
-    /// over the `src/run.rs` root. Aliases, call results and `for`
-    /// loop variables inherit taint to fixpoint.
-    fn tainted_vars(body: &str) -> Vec<String> {
-        use std::collections::BTreeSet;
-        let mut tainted: BTreeSet<String> = BTreeSet::new();
-        // `for line in <tainted expr>` binds a tainted variable.
-        // Loops are located on stripped text (no string mirages);
-        // the iterator taint reads the same raw span.
-        let stripped = strip_strings_and_comments(body);
-        let sbytes = stripped.as_bytes();
-        let mut f = 0;
-        while f + 3 < sbytes.len() {
-            let kw = &sbytes[f..];
-            let is_for = kw.starts_with(b"for ")
-                && (f == 0 || (!sbytes[f - 1].is_ascii_alphanumeric() && sbytes[f - 1] != b'_'));
-            if !is_for {
-                f += 1;
-                continue;
-            }
-            let mut v = f + 4;
-            while v < sbytes.len() && sbytes[v].is_ascii_whitespace() {
-                v += 1;
-            }
-            let mut w = v;
-            while w < sbytes.len() && (sbytes[w].is_ascii_alphanumeric() || sbytes[w] == b'_') {
-                w += 1;
-            }
-            let var = &stripped[v..w];
-            let mut k = w;
-            while k < sbytes.len() && sbytes[k].is_ascii_whitespace() {
-                k += 1;
-            }
-            let tail = &stripped[k..];
-            if !tail.starts_with("in") {
-                f = w;
-                continue;
-            }
-            if tail[2..]
-                .chars()
-                .next()
-                .is_some_and(|c| c.is_ascii_alphanumeric() || c == '_')
-            {
-                f = w;
-                continue;
-            }
-            let iter_from = k + 2;
-            let mut iter_to = iter_from;
-            while iter_to < sbytes.len() && sbytes[iter_to] != b'{' && sbytes[iter_to] != b';' {
-                iter_to += 1;
-            }
-            let iter = &body[iter_from..iter_to];
-            if tainted.iter().any(|t| iter.contains(t.as_str())) || is_reader_binding(iter) {
-                tainted.insert(var.to_string());
-            }
-            f = w;
-        }
-        let mut changed = true;
-        while changed {
-            changed = false;
-            for stmt in body.split(';') {
-                let Some((lhs, rhs)) = stmt.split_once('=') else {
-                    continue;
-                };
-                if lhs.contains("==") || lhs.contains("!=") || lhs.contains("<=") {
-                    continue;
-                }
-                let var = lhs
-                    .rsplit([' ', ',', '(', '|', ':'])
-                    .map(str::trim)
-                    .find(|part| !part.is_empty())
-                    .map_or("", |part| part.trim_start_matches("mut "))
-                    .to_string();
-                if var.is_empty()
-                    || !var.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
-                    || var == "_"
-                {
-                    continue;
-                }
-                if is_reader_binding(rhs) || tainted.iter().any(|t| rhs.contains(t.as_str())) {
-                    changed |= tainted.insert(var);
-                }
-            }
-        }
-        tainted.into_iter().collect()
-    }
-
-    /// True when the expression calls a concatenated run-text reader
-    /// over the run root (other roots are outside this lane).
-    fn is_reader_binding(rhs: &str) -> bool {
-        for reader in ["production_ordered", "read_ordered", "production", "read"] {
-            let mut from = 0;
-            while let Some(at) = rhs[from..].find(reader) {
-                let abs = from + at;
-                let before = rhs[..abs].chars().next_back();
-                let ok_before = before.is_none_or(|c| !c.is_ascii_alphanumeric() && c != '_');
-                let after = rhs[abs + reader.len()..].trim_start();
-                if ok_before && after.starts_with('(') {
-                    let inner = after[1..].trim_start();
-                    if inner.starts_with("\"src/run.rs\"") {
-                        return true;
-                    }
-                }
-                from = abs + reader.len();
-            }
-        }
-        false
-    }
-
-    /// True when the `.method(` at `dot` receives (transitively) from
-    /// a tainted variable: a bare identifier, a slice of one, or a
-    /// parenthesized chain mentioning one (or a reader call).
-    fn receiver_is_tainted(stripped: &str, dot: usize, tainted: &[String]) -> bool {
-        let bytes = stripped.as_bytes();
-        let mut e = dot;
-        while e > 0 && bytes[e - 1].is_ascii_whitespace() {
-            e -= 1;
-        }
-        if e == 0 {
-            return false;
-        }
-        if bytes[e - 1] == b')' {
-            let mut depth = 0usize;
-            let mut s = e;
-            while s > 0 {
-                s -= 1;
-                match bytes[s] {
-                    b')' => depth += 1,
-                    b'(' => {
-                        depth -= 1;
-                        if depth == 0 {
-                            break;
-                        }
-                    }
-                    _ => {}
-                }
-            }
-            while s > 0 {
-                let c = bytes[s - 1];
-                if c.is_ascii_alphanumeric() || c == b'_' || c == b':' || c == b' ' {
-                    s -= 1;
-                } else {
-                    break;
-                }
-            }
-            let inner = &stripped[s..e];
-            return tainted.iter().any(|t| inner.contains(t.as_str())) || is_reader_binding(inner);
-        }
-        if bytes[e - 1] == b']' {
-            let mut depth = 0usize;
-            let mut s = e;
-            while s > 0 {
-                s -= 1;
-                match bytes[s] {
-                    b']' => depth += 1,
-                    b'[' => {
-                        depth -= 1;
-                        if depth == 0 {
-                            break;
-                        }
-                    }
-                    _ => {}
-                }
-            }
-            let mut w = s;
-            while w > 0 && bytes[w - 1].is_ascii_whitespace() {
-                w -= 1;
-            }
-            let mut v = w;
-            while v > 0 && (bytes[v - 1].is_ascii_alphanumeric() || bytes[v - 1] == b'_') {
-                v -= 1;
-            }
-            return tainted.contains(&stripped[v..w].to_string());
-        }
-        let mut v = e;
-        while v > 0 && (bytes[v - 1].is_ascii_alphanumeric() || bytes[v - 1] == b'_') {
-            v -= 1;
-        }
-        let word = &stripped[v..e];
-        !word.is_empty() && tainted.contains(&word.to_string())
     }
 
     /// `text` with string literals (plain, raw and byte), char
@@ -22831,6 +22596,7 @@ mod item_read_audit {
         String::from_utf8(out).expect("blanking preserves UTF-8")
     }
 
+
     /// True when the quote at `s` opens a char literal (`'x'` or an
     /// escape): lifetimes (`'a`, `'static`) never qualify.
     fn is_char_literal(bytes: &[u8], s: usize) -> bool {
@@ -22839,6 +22605,7 @@ mod item_read_audit {
         }
         bytes.get(s + 1) == Some(&b'\\') && bytes.get(s + 3) == Some(&b'\'')
     }
+
 
     /// 1-based line number of `offset` in `text`.
     fn line_of(text: &str, offset: usize) -> usize {

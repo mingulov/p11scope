@@ -1023,6 +1023,27 @@ pub(crate) fn production(path: &str) -> &'static str {
     leaked
 }
 
+/// Absence anywhere in the run production closure: the only
+/// whole-closure read a test may keep, so the item-read audit
+/// allows it. Panics naming the needle when present.
+pub(crate) fn assert_absent_in_run(needle: &str, what: &str) {
+    assert!(
+        !production("src/run.rs").contains(needle),
+        "{what}: stray `{needle}` in run production text"
+    );
+}
+
+/// Exact whole-closure count in the run production closure: the
+/// only whole-closure count a test may keep. Panics naming the
+/// needle and both counts on mismatch.
+pub(crate) fn assert_count_in_run(needle: &str, expected: usize, what: &str) {
+    let found = production("src/run.rs").matches(needle).count();
+    assert_eq!(
+        found, expected,
+        "{what}: `{needle}` {found} times in run production text"
+    );
+}
+
 #[cfg(test)]
 pub(crate) fn item_inner_at(root: &std::path::Path, path: &str, item: &str) -> String {
     let parsed = spans::parse_item_path(item);

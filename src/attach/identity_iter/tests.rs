@@ -5143,9 +5143,10 @@ fn kernel_deny_gate_matrix() {
 
 #[test]
 fn kernel_deny_never_consults_uname() {
-    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    // Closure-wide: the deny path lives in the loader/probe
+    // children, not the facade.
     let source =
-        std::fs::read_to_string(root.join("src/attach/identity_iter.rs")).expect("read own source");
+        crate::test_support::split_sources::production("src/attach/identity_iter.rs");
     // Split spellings: the token list itself must not contain the
     // tokens it forbids.
     let tokens = [

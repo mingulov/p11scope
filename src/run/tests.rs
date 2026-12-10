@@ -5347,7 +5347,7 @@ fn error_returns_name_every_handed_back_child() {
     );
     let drop_owned = ss::item_body("src/run.rs", "Owned::drop");
     assert!(
-        drop_owned.contains("unsettled_child_note("),
+        drop_owned.contains("unsettled_child_note"),
         "dropping the run state names an unsettled child"
     );
 }

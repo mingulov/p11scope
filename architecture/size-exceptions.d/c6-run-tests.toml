@@ -8,7 +8,7 @@
 # name their single item unless legacy-not-split.
 schema = "p11scope-size-exception/2"
 path = "src/run/tests.rs"
-max_lines = 22261
+max_lines = 22781
 reason = "NOT a single item: transitional tests-out file holding the whole moved test module; the phase-T lane splits it into topic children before v0.8.0."
 planned_fix = "Lane v080-m1-6-t (plan r1 T9 phase T) cuts this file under 1,000 lines per child; then this row is deleted."
 single_item = "NOT a single item: transitional tests-out file; split by v080-m1-6-t (plan r1 T9 phase T) before v0.8.0"

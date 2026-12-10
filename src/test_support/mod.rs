@@ -12,6 +12,8 @@ pub(crate) mod fn_prefix;
 #[cfg(test)]
 pub(crate) mod isolation;
 #[cfg(test)]
+pub(crate) mod item_pins;
+#[cfg(test)]
 pub(crate) mod split_sources;
 #[cfg(test)]
 pub(crate) mod test_paths;

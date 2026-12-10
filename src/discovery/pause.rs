@@ -10832,32 +10832,35 @@ mod tests {
         );
     }
 
-    /// The `fn` item enclosing `offset`: the nearest preceding item start,
-    /// plus whether a test attribute sits directly above it.
-    fn enclosing_item(source: &str, offset: usize) -> (String, bool) {
-        let lines: Vec<&str> = source[..offset].split('\n').collect();
-        let mut index = lines.len();
-        loop {
-            assert!(index > 0, "no enclosing item for offset {offset}");
-            index -= 1;
-            if let Some(name) = item_name(lines[index]) {
-                let test = (index.saturating_sub(6)..index)
-                    .any(|above| matches!(lines[above].trim(), "#[test]" | "#[cfg(test)]"));
-                return (name, test);
+    /// Names of the production items calling `needle` (definition
+    /// lines excluded): the audited set. Test-attributed callers are
+    /// skipped when `test_ok`, else fail loudly.
+    fn callers_of(needle: &str, test_ok: bool) -> std::collections::BTreeSet<String> {
+        use crate::test_support::split_sources as ss;
+        let bare = needle.trim_end_matches('(');
+        let mut out = std::collections::BTreeSet::new();
+        // Definition lines are signatures, never body text, so a
+        // body containing the needle holds a call (neither audited
+        // helper recurses: the expected sets below prove it).
+        for item in ss::production_items_in("src/run.rs") {
+            if item.kind == "impl" || !item.body.contains(needle) {
+                continue;
             }
-        }
-    }
-
-    fn item_name(line: &str) -> Option<String> {
-        crate::test_support::fn_prefix::fn_def_name(line)
-    }
-
-    fn offsets_of(haystack: &str, needle: &str) -> Vec<usize> {
-        let mut out = Vec::new();
-        let mut from = 0;
-        while let Some(found) = haystack[from..].find(needle) {
-            out.push(from + found);
-            from += found + needle.len();
+            let key = match (item.kind.as_str(), item.ty.as_deref()) {
+                ("fn", Some(ty)) => format!("{ty}::{name}", name = item.name),
+                (kind, _) => format!("{kind} {name}", name = item.name),
+            };
+            let full = ss::item_body("src/run.rs", &key);
+            let marker = format!("fn {name}(", name = item.name);
+            let test = full
+                .lines()
+                .take_while(|line| !line.contains(&marker))
+                .any(|line| matches!(line.trim(), "#[test]" | "#[cfg(test)]"));
+            if test {
+                assert!(test_ok, "production {bare} call sits in a test item");
+                continue;
+            }
+            out.insert(item.name.clone());
         }
         out
     }
@@ -10891,9 +10894,10 @@ mod tests {
     /// - `OwnedChild::drop` reaps only what that funnel left behind.
     #[test]
     fn owned_reap_follows_pause_cleanup_before_settlement() {
-        let production = crate::test_support::split_sources::production("src/run.rs");
+        use crate::test_support::item_pins::absent_elsewhere;
+        use crate::test_support::split_sources as ss;
         // The core ordering: cleanup before settlement in the one finish.
-        let finish = crate::test_support::split_sources::item_body("src/run.rs", "Owned::finish");
+        let finish = ss::item_body("src/run.rs", "Owned::finish");
         let cleanup = finish
             .find("self.coordinator.cleanup(")
             .expect("finish cleans up");
@@ -10914,39 +10918,60 @@ mod tests {
         // The single funnel: settlement is defined once and called from
         // finish only (test calls live past the tests-mod anchor).
         assert_eq!(
-            offsets_of(production, "settle_owned_child(").len(),
-            2,
+            finish.matches("settle_owned_child(").count(),
+            1,
             "settle_owned_child must keep its definition plus the one finish call"
+        );
+        absent_elsewhere(
+            "settle_owned_child(",
+            &["Owned::finish"],
+            "settle_owned_child must keep its definition plus the one finish call",
         );
         // The observer-side settlement is defined once and called from
         // settle_owned_child only, so its reaps stay in the funnel.
+        let settle_body = ss::item_body("src/run.rs", "fn settle_owned_child");
         assert_eq!(
-            offsets_of(production, "settle_observer_end_without_kill(").len(),
-            2,
+            settle_body
+                .matches("settle_observer_end_without_kill(")
+                .count(),
+            1,
             "settle_observer_end_without_kill must keep its definition plus the one settle call"
+        );
+        absent_elsewhere(
+            "settle_observer_end_without_kill(",
+            &["fn settle_owned_child"],
+            "settle_observer_end_without_kill must keep its definition plus the one settle call",
         );
         // The staged observer-side commit is defined once and called from
         // the observer-side settlement only, so its race reap stays in
         // the funnel.
+        let observer = ss::item_body("src/run.rs", "fn settle_observer_end_without_kill");
         assert_eq!(
-            offsets_of(production, "commit_staged_observer_handoff(").len(),
-            2,
+            observer.matches("commit_staged_observer_handoff(").count(),
+            1,
             "commit_staged_observer_handoff must keep its definition plus the one settle call"
+        );
+        absent_elsewhere(
+            "commit_staged_observer_handoff(",
+            &["fn settle_observer_end_without_kill"],
+            "commit_staged_observer_handoff must keep its definition plus the one settle call",
         );
         // The staged duration commit reaps a child that exited after the
         // report sealed. It runs once, after the run loop's finish (pause
         // cleanup and settlement), from the owned run only.
+        let owned_run = ss::item_body("src/run.rs", "fn run_owned_inner_with_host");
         assert_eq!(
-            offsets_of(production, "commit_staged_duration_handoff(").len(),
-            2,
+            owned_run.matches("commit_staged_duration_handoff(").count(),
+            1,
             "commit_staged_duration_handoff must keep its definition plus the one owned-run call"
+        );
+        absent_elsewhere(
+            "commit_staged_duration_handoff(",
+            &["fn run_owned_inner_with_host"],
+            "commit_staged_duration_handoff must keep its definition plus the one owned-run call",
         );
         // Order, not just count: the one call sits in the owned run after
         // `run_loop` returns (cleanup and settlement already ran there).
-        let owned_run = crate::test_support::split_sources::item_body(
-            "src/run.rs",
-            "fn run_owned_inner_with_host",
-        );
         let loop_call = owned_run
             .find("let evidence = run_loop(")
             .expect("owned run calls run_loop");
@@ -10959,25 +10984,7 @@ mod tests {
         );
         // No new direct reaps: every production terminate_and_reap call
         // stays in its audited function.
-        let mut reapers = std::collections::BTreeSet::new();
-        let mut preflight_reap = None;
-        for offset in offsets_of(production, "terminate_and_reap(") {
-            let line_start = production[..offset].rfind('\n').map_or(0, |at| at + 1);
-            let line_end = production[offset..]
-                .find('\n')
-                .map_or(production.len(), |at| offset + at);
-            if production[line_start..line_end].contains("fn terminate_and_reap") {
-                continue;
-            }
-            let (item, test) = enclosing_item(production, offset);
-            if test {
-                continue;
-            }
-            if item == "run_owned_inner_with_host" {
-                preflight_reap = Some(offset);
-            }
-            reapers.insert(item);
-        }
+        let reapers = callers_of("terminate_and_reap(", true);
         assert_eq!(
             reapers,
             std::collections::BTreeSet::from([
@@ -10995,27 +11002,17 @@ mod tests {
         // The wait_for kill arm stays dead: every production call passes
         // false, and production calls come only from the post-cleanup
         // settle paths.
-        for line in production.split('\n') {
-            if line.contains("wait_for(") && !line.contains("fn wait_for(") {
-                assert!(
-                    line.contains(", false)"),
-                    "wait_for must never take the kill arm: {line:?}"
-                );
+        for item in ss::production_items_in("src/run.rs") {
+            for line in item.body.lines() {
+                if line.contains("wait_for(") && !line.contains("fn wait_for(") {
+                    assert!(
+                        line.contains(", false)"),
+                        "wait_for must never take the kill arm: {line:?}"
+                    );
+                }
             }
         }
-        let mut waiters = std::collections::BTreeSet::new();
-        for offset in offsets_of(production, "wait_for(") {
-            let line_start = production[..offset].rfind('\n').map_or(0, |at| at + 1);
-            let line_end = production[offset..]
-                .find('\n')
-                .map_or(production.len(), |at| offset + at);
-            if production[line_start..line_end].contains("fn wait_for(") {
-                continue;
-            }
-            let (item, test) = enclosing_item(production, offset);
-            assert!(!test, "production wait_for call sits in a test item");
-            waiters.insert(item);
-        }
+        let waiters = callers_of("wait_for(", false);
         assert_eq!(
             waiters,
             std::collections::BTreeSet::from([
@@ -11029,17 +11026,30 @@ mod tests {
         );
         // Pre-arm reaps: setup failures and the preflight closure run
         // before Owned (and its coordinator) exists, so no entry is armed.
-        let owned = production
+        // All these sites live in the owned run, so the order pins
+        // within the one item.
+        let owned = owned_run
             .find("let mut owned = Owned {")
             .expect("Owned construction");
-        for offset in offsets_of(production, "combine_setup_failure(") {
+        let mut combines = 0;
+        for (offset, _) in owned_run.match_indices("combine_setup_failure(") {
+            combines += 1;
             assert!(
                 offset < owned,
                 "setup failure must precede the owned coordinator"
             );
         }
+        assert_eq!(combines, 6, "the six setup-failure sites precede Owned");
+        absent_elsewhere(
+            "combine_setup_failure(",
+            &["fn run_owned_inner_with_host"],
+            "setup failure must precede the owned coordinator",
+        );
+        let preflight_reap = owned_run
+            .find("terminate_and_reap(")
+            .expect("the preflight reap");
         assert!(
-            preflight_reap.is_some_and(|offset| offset < owned),
+            preflight_reap < owned,
             "the preflight reap must precede the owned coordinator"
         );
     }

@@ -2664,26 +2664,22 @@ pub(crate) mod tests {
             };
             assert_eq!(document["evidence"]["object_capture"], expected);
         }
-        let source = crate::test_support::split_sources::read("src/run.rs");
+        use crate::test_support::split_sources as ss;
+        let profile = ss::item_body("src/run.rs", "fn capture_profile");
+        let trace = ss::item_body("src/run.rs", "fn capture_trace");
+        let document = ss::item_body("src/run/root_fence_runtime.rs", "fn document");
         assert!(
-            source.contains("session.object_capture_evidence()"),
+            profile.contains("session.object_capture_evidence()")
+                && profile.contains("context.1.object_capture_evidence()")
+                && trace.contains("context.1.object_capture_evidence()")
+                && document.contains("session.object_capture_evidence()"),
             "evidence_for must wire the session status"
         );
+        let source = ss::read("src/run.rs");
+        let fence = ss::read("src/run/root_fence_runtime.rs");
         assert!(
-            source.contains("context.1.object_capture_evidence()"),
-            "evidence_for must wire the session status"
-        );
-        assert!(
-            !source.contains("Session::object_capture_evidence()"),
-            "output evidence never re-reads the global cache"
-        );
-        let fence = crate::test_support::split_sources::read("src/run/root_fence_runtime.rs");
-        assert!(
-            fence.contains("session.object_capture_evidence()"),
-            "evidence_for must wire the session status"
-        );
-        assert!(
-            !fence.contains("Session::object_capture_evidence()"),
+            !source.contains("Session::object_capture_evidence()")
+                && !fence.contains("Session::object_capture_evidence()"),
             "output evidence never re-reads the global cache"
         );
     }

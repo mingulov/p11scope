@@ -111616,15 +111616,13 @@ fn teardown_cancel_guard_needles() {
     // (b)+(c) Production side: the pre-set skip and both loop breaks.
     // Anchored on the cancel condition itself: the budget-zero branch
     // above returns the same proof text, so matching the return alone
-    // would pin the wrong early return.
-    let engine = crate::test_support::split_sources::read("src/discovery/engine.rs");
-    let wait = engine
-        .split_once("fn teardown_wait_and_reprove(")
-        .expect("wait fn")
-        .1
-        .split_once("fn scan_and_pin_with_proof(")
-        .expect("next fn")
-        .0;
+    // would pin the wrong early return. Item-pinned: the split moved
+    // the next fn to another child, so a positional cut no longer
+    // isolates this body.
+    let wait = crate::test_support::split_sources::item_body(
+        "src/discovery/engine.rs",
+        "fn teardown_wait_and_reprove",
+    );
     let skip_if = wait
         .find("if cancel.is_some_and(|flag| flag.load(std::sync::atomic::Ordering::Relaxed))")
         .expect("pre-set skip condition");

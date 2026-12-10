@@ -919,8 +919,14 @@ if "--object-pilot" in args:
                                   omit_completion=False):
         """Keep the actual gate, waits and checker; fake only external commands."""
         for name in ("check-capture-evidence.py", "_canary_emit.py",
-                     "lane-attach-e2e-oracle.py"):
+                     "json_schema.py", "lane-attach-e2e-oracle.py"):
             shutil.copy2(ROOT / "scripts" / name, self.repo / "scripts" / name)
+        # The staged checker enforces the product schema above its
+        # own directory; stage it like the guard sweep does.
+        schemadir = self.repo / "docs" / "schema"
+        schemadir.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(ROOT / "docs" / "schema" / "observed-profile-v3.schema.json",
+                     schemadir / "observed-profile-v3.schema.json")
         (self.repo / "spike").mkdir()
         shutil.copy2(ROOT / "spike/expected.txt", self.repo / "spike/expected.txt")
         checker = runpy.run_path(str(ROOT / "scripts/check-capture-evidence.py"))

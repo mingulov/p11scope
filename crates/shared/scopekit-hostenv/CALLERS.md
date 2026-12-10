@@ -78,8 +78,8 @@ code in nine serving shapes only, each pinned by a differential test:
 | `src/fd_budget.rs:154` `src/fd_budget.rs:160` `src/fd_budget.rs:162` `src/fd_budget.rs:166` `src/fd_budget.rs:176` `raise_nofile_soft_to_hard` | the startup raise: getrlimit, injected compose, setrlimit | PORTED (`fd::raise_nofile_soft_to_hard`) |
 | `src/process.rs:2271` `src/process.rs:2277` `src/process.rs:2286` `raise_nofile` | best-effort raise, `usize` budget, no max guard, ia32 clamp | PORTED (`fd::raise_nofile`, own entry point: the insane-case branch differs) |
 | `src/fd_budget.rs:186` `nofile_startup_line` | the `-v` line over the outcome | STAYS (message text; takes the crate outcome at switch-over) |
-| `src/run.rs:3826` startup raise | `raise_nofile_soft_to_hard()` before the scan | SERVED (path swap) |
-| `src/run.rs:3828` `nofile_startup_line` | the `-v` line over the outcome | STAYS (message text) |
+| `src/run/launch_run.rs:128` startup raise | `raise_nofile_soft_to_hard()` before the scan | SERVED (path swap) |
+| `src/run/launch_run.rs:130` `nofile_startup_line` | the `-v` line over the outcome | STAYS (message text) |
 | `src/process.rs:120` `Tracker::for_producer` | `let _ = raise_nofile()` before links burn fds | SERVED (path swap to `fd::raise_nofile`) |
 | `src/attach/session.rs:1159` `Session::start` | `let _ = raise_nofile()` before the first link | SERVED (same) |
 | `src/attach/selected_detailed.rs:1089` | `let _ = raise_nofile()` in selected prep | SERVED (same) |
@@ -165,12 +165,12 @@ code in nine serving shapes only, each pinned by a differential test:
 | `src/discovery/proof_stats.rs:29` `src/discovery/proof_stats.rs:42` `src/discovery/proof_stats.rs:46` `src/discovery/proof_stats.rs:47` `src/discovery/proof_stats.rs:63` `src/discovery/proof_stats.rs:87` `src/discovery/proof_stats.rs:108` `src/discovery/proof_stats.rs:111` `src/discovery/proof_stats.rs:118` `src/discovery/proof_stats.rs:122` `src/discovery/proof_stats.rs:126` `src/discovery/proof_stats.rs:129` `src/discovery/proof_stats.rs:140` `src/discovery/proof_stats.rs:182` `src/discovery/proof_stats.rs:183` `src/discovery/proof_stats.rs:184` `src/discovery/proof_stats.rs:186` `src/discovery/proof_stats.rs:208` `ProofStatPool`, `RangeStat`, `StatResult`, `stat_batch` | worker pool for parallel stat batches | OUT (generic worker pool shared by lease-gated stat and inspect; not fd mechanism, no lane owns it yet) |
 | `src/discovery/sweep_attribution.rs:2182` `src/discovery/sweep_attribution.rs:2353` | `RangeStat` impl for `HeldMapFiles`; lease-gated `stat_batch` call | STAYS (lease-gated stat path) |
 | `src/discovery/inventory_workload.rs:424` `src/discovery/inventory_workload.rs:425` `src/discovery/inventory_workload.rs:455` `src/discovery/inventory_workload.rs:456` `src/discovery/inventory_workload.rs:517` `src/discovery/inventory_workload.rs:521` `src/discovery/inventory_workload.rs:527` `src/discovery/inventory_workload.rs:537` `src/discovery/inventory_workload.rs:555` `count_fds`, `count_owned_pidfds`, opendir census | harness leak deltas | STAYS (test-support census, production-compiled; leak-delta shape differs from the reserve count) |
-| `src/run.rs:1588` `src/run.rs:1664` `close_inherited_descriptors`, close_range sweep in `close` | owned-child fd closing with close_range fast path | STAYS (signal-safe child close path) |
-| `src/run.rs:1674` `src/run.rs:1676` `src/run.rs:1679` | enum/range/sweep call sites in the child closer | STAYS (same path) |
-| `src/run.rs:1692` `src/run.rs:1694` `src/run.rs:1702` `src/run.rs:1711` `src/run.rs:1713` `open_own_fd_enumeration` | child-side fd enum, sacrificial close on dense EMFILE, prlimit64 | STAYS (signal-safe child close path; deliberate EMFILE-only check, see §4) |
-| `src/run.rs:1754` `close_enumerated_range` | getdents close range | STAYS (same path) |
-| `src/run.rs:1849` `src/run.rs:1856` `src/run.rs:1858` `close_sweep_range` | prlimit64-bounded close sweep | STAYS (same path) |
-| `src/run.rs:2347` `src/run.rs:2360` | closer + harden call sites | STAYS (same path) |
+| `src/run/launch_env.rs:675` `src/run/launch_env.rs:751` `close_inherited_descriptors`, close_range sweep in `close` | owned-child fd closing with close_range fast path | STAYS (signal-safe child close path) |
+| `src/run/launch_env.rs:761` `src/run/launch_env.rs:763` `src/run/launch_env.rs:766` | enum/range/sweep call sites in the child closer | STAYS (same path) |
+| `src/run/launch_env.rs:779` `src/run/launch_env.rs:781` `src/run/launch_env.rs:789` `src/run/launch_env.rs:798` `src/run/launch_env.rs:800` `open_own_fd_enumeration` | child-side fd enum, sacrificial close on dense EMFILE, prlimit64 | STAYS (signal-safe child close path; deliberate EMFILE-only check, see §4) |
+| `src/run/launch_env.rs:841` `close_enumerated_range` | getdents close range | STAYS (same path) |
+| `src/run/launch_env.rs:936` `src/run/launch_env.rs:943` `src/run/launch_env.rs:945` `close_sweep_range` | prlimit64-bounded close sweep | STAYS (same path) |
+| `src/run/child.rs:237` `src/run/child.rs:250` | closer + harden call sites | STAYS (same path) |
 | `src/output.rs:1696` | trace `-o` help text names `/proc/self/fd` linking | STAYS (message text) |
 | `src/capacity.rs:2729` `src/capacity.rs:2746` `src/capacity.rs:2750` `src/capacity.rs:2752` `src/capacity.rs:2757` `src/capacity.rs:2758` `T7_ENVELOPE_RESERVE_FDS`, `t7_boundary_preflight` | boundary-cell envelope preflight | STAYS (test-cell policy; takes served values) |
 | `src/capacity.rs:466` history label text | mentions `RLIMIT_NOFILE` in a registry-limit label | STAYS (message text; not a limit read) |
@@ -209,7 +209,7 @@ code in nine serving shapes only, each pinned by a differential test:
 | `src/attach/inventory/capture.rs:2207` `src/attach/inventory/capture.rs:2763` `src/attach/inventory/capture.rs:2828` | `is_fd_exhaustion` deferral arms | SERVED (through the staying attach classifier) |
 | `src/attach/inventory/capture.rs:825` `src/attach/inventory/capture.rs:2831` `src/attach/inventory/capture.rs:3265` `fd_exhausted` | capture flag plumbing | STAYS (capture policy flag) |
 | `src/inventory/capture.rs:939` `src/inventory/capture.rs:975` `src/inventory/capture.rs:1019` `src/inventory/capture.rs:1094` `src/inventory/capture.rs:1174` `src/inventory/capture.rs:1262` `src/inventory/capture.rs:1389` `src/inventory/capture.rs:1411` `src/inventory/capture.rs:1470` `tick_fd_exhausted` | tick flag plumbing | STAYS (capture policy flag) |
-| `src/run.rs:1702` `last_errno() != EMFILE` | child enum fails unless EMFILE-shaped | STAYS (deliberate EMFILE-only check in the signal-safe child path; the crate's EMFILE-or-ENFILE classifier would change it) |
+| `src/run/launch_env.rs:789` `last_errno() != EMFILE` | child enum fails unless EMFILE-shaped | STAYS (deliberate EMFILE-only check in the signal-safe child path; the crate's EMFILE-or-ENFILE classifier would change it) |
 | `src/capacity.rs:2773` `src/capacity.rs:2776` `src/capacity.rs:2777` `t7_is_envelope_exhaustion` | message-text matcher | STAYS (test-cell text matcher) |
 | `src/discovery/loader_outcome.rs:140` `src/discovery/loader_outcome.rs:251` `OBSERVER_RESOURCE_MARKERS` | `(os error 23/24)` + text markers | STAYS (helper-protocol fatal markers) |
 | `src/fanotify.rs:7416` group-read errno table | EMFILE/ENFILE → `Failed` | TEST (row in a test table) |
@@ -243,8 +243,8 @@ code in nine serving shapes only, each pinned by a differential test:
 | `src/doctor.rs:759` `src/doctor.rs:760` `src/doctor.rs:966` `src/doctor.rs:980` `src/doctor.rs:1127` `src/doctor.rs:1154` `decode_caps` + admin-cover bit tests | mask → names; DaemonSet-cover masks | STAYS (diagnosis vocabulary) |
 | `src/uretprobe_hazard.rs:610` `src/uretprobe_hazard.rs:618` `src/uretprobe_hazard.rs:619` `src/uretprobe_hazard.rs:634` `PrivilegeFacts::current` | status + ns-link + paranoid composition | STAYS (assessment policy; CapEff parse via procfs at switch-over) |
 | `src/uretprobe_hazard.rs:133` `src/uretprobe_hazard.rs:142` `AssessmentContext::current` | thread-self status + ns-link composition | STAYS (rekey context policy; CapEff parse via procfs at switch-over) |
-| `src/run.rs:1876` `src/run.rs:1881` `src/run.rs:1882` `src/run.rs:1920` `src/run.rs:1924` `src/run.rs:1929` `src/run.rs:1933` `src/run.rs:1934` `src/run.rs:1945` `src/run.rs:1966` `harden_owned_child` | signal-safe child: no-new-privs, id drop, capset-zero, capget/getresuid verify | STAYS (verified child zeroing is not the keep-set shed; errno returns, no allocation) |
-| `src/run.rs:1557` `src/run.rs:1564` `CapHeader`, `CapData` | second copy of the v3 layout | STAYS (acknowledged: FFI layout local to the signal-safe child path; unifying it buys no logic dedup) |
+| `src/run/launch_env.rs:963` `src/run/launch_env.rs:968` `src/run/launch_env.rs:969` `src/run/launch_env.rs:1007` `src/run/launch_env.rs:1011` `src/run/launch_env.rs:1016` `src/run/launch_env.rs:1020` `src/run/launch_env.rs:1021` `src/run/launch_env.rs:1032` `src/run/launch_env.rs:1053` `harden_owned_child` | signal-safe child: no-new-privs, id drop, capset-zero, capget/getresuid verify | STAYS (verified child zeroing is not the keep-set shed; errno returns, no allocation) |
+| `src/run/launch_env.rs:644` `src/run/launch_env.rs:651` `CapHeader`, `CapData` | second copy of the v3 layout | STAYS (acknowledged: FFI layout local to the signal-safe child path; unifying it buys no logic dedup) |
 | `src/attach/post_setup_shed_tests.rs:20` `src/uretprobe_hazard.rs:2515` `src/uretprobe_hazard.rs:2537` `src/uretprobe_hazard.rs:2598` `src/uretprobe_hazard.rs:2623` `src/caps.rs:1110` `src/caps.rs:1116` `src/caps.rs:1180` `src/caps.rs:1187` `src/caps.rs:1196` `src/caps.rs:1206` `src/caps.rs:1326` `src/inventory/mod.rs:14708` `src/inventory/mod.rs:14709` | shed/rekey tests + the source-text guard pinning `drop_to_keep` | TEST (stays; the guard must learn the crate path at switch-over) |
 
 ## 6. Capability profiles and refusal text (all stay)
@@ -364,7 +364,7 @@ code in nine serving shapes only, each pinned by a differential test:
 | `src/allocator.rs:133` `src/allocator.rs:134` `apply_allocator_tuning` | real-env entry | PORTED (`allocator::apply_allocator_tuning`) |
 | `src/main.rs:23` | `apply_allocator_tuning()` first in `main` | SERVED (path swap) |
 | `src/inventory/mod.rs:1473` `src/inventory/mod.rs:1476` `src/inventory/mod.rs:1481` `src/inventory/mod.rs:1486` `reclaim_pass_heap`, `trim_pass_heap` | per-pass `malloc_trim` (glibc only) | STAYS (pass-boundary heap release is not the startup arena cap; single site, nothing to dedup) |
-| `src/inventory/mod.rs:2605` `src/inventory/mod.rs:10872` `src/inventory/mod.rs:10915` `src/run.rs:10472` | reclaim/trim call sites | STAYS (same) |
+| `src/inventory/mod.rs:2605` `src/inventory/mod.rs:10872` `src/inventory/mod.rs:10915` `src/run/capture_profile.rs:606` | reclaim/trim call sites | STAYS (same) |
 
 ## 11. Test files (blanket)
 
@@ -382,7 +382,7 @@ by area; each bare path is a TEST blanket row for the checker's layer 5.
 | `src/attach/inventory/activation/privileged_tests.rs` | privileged cells read limits directly | TEST (blanket) |
 | `src/discovery/engine_tests.rs` `src/discovery/identity.rs` | reserve twins, `opened_for_test` uses, handle-cap twins, rlimit children | TEST (blanket + inline spans; `opened_for_test` is served by `opened()`, S4) |
 | `src/attach/inventory/capture/tests.rs` `src/attach/inventory/capture/privileged_tests.rs` | exhaustion receipt matrices | TEST (blanket) |
-| `src/run.rs` | rlimit children, EMFILE probes, cap assertions in tests | TEST (inline spans) |
+| `src/run.rs` `src/run/tests.rs` | rlimit children, EMFILE probes, cap assertions in tests | TEST (inline spans) |
 | `src/doctor.rs` `src/uretprobe_hazard.rs` | setcap/profile twins, rekey twins, refusal matrices | TEST (inline spans) |
 | `src/discovery/sweep_attribution_tests.rs` `src/discovery/inventory_workload_tests.rs` `src/discovery/confirm_shards_tests.rs` `src/discovery/kernel_identity_tests.rs` `src/discovery/retained_member_tests.rs` `src/discovery/pressure_native_tests.rs` `src/discovery/inventory_claims_tests.rs` `src/discovery/inventory_owner_tests.rs` `src/discovery/inventory_diagnostics_tests.rs` `src/discovery/cgroup_native_owner_tests.rs` `src/discovery/d4_ext4_cells.rs` `src/discovery/d4_overlay_cells.rs` `src/discovery/d4_population_cells.rs` `src/discovery/d4_zombie_cells.rs` `src/discovery/trace_system_seed_tests.rs` `src/discovery/carried_fix3_tests.rs` `src/discovery/native_binding_tests.rs` `src/discovery/publication_tests.rs` | discovery test cells touching fd/cap vocabulary | TEST (blanket) |
 | `src/attach/instance_tests.rs` `src/attach/lifecycle_tests.rs` `src/attach/native_retirement_tests.rs` `src/attach/native_completion_tests.rs` `src/attach/joint_cells_native_tests.rs` `src/attach/cleanup_worker_concurrency_tests.rs` `src/attach/inventory/activation/tests.rs` `src/attach/inventory/activation/retirement_concurrency_tests.rs` `src/attach/inventory/privileged_tests.rs` `src/attach/selected_detailed/baseline_tests.rs` | attach test cells touching fd/cap vocabulary | TEST (blanket) |

@@ -8452,12 +8452,25 @@ fn live_discovery_bpf_classification_is_exact_and_output_only() {
 
     assert!(source.contains("while pointer_index < 104"));
 
-    for path in ["src/render.rs", "src/trace.rs", "src/output.rs"] {
+    for path in ["src/trace.rs", "src/output.rs"] {
         assert!(
             !read(path).contains("send_signal_rc"),
             "private helper result escaped into {path}"
         );
     }
+    // Split-aware: the renderer implementation moved to src/render/*.rs
+    // (M1.12), so the root alone no longer covers it. MID_FLIGHT_REASON
+    // lives only in the children; if the read ever regresses to the
+    // root file, the routing assertion fails closed.
+    let render = split_sources::read("src/render.rs");
+    assert!(
+        render.contains("MID_FLIGHT_REASON"),
+        "split-aware render read must see child-only implementation text"
+    );
+    assert!(
+        !render.contains("send_signal_rc"),
+        "private helper result escaped into src/render.rs"
+    );
 }
 
 #[test]

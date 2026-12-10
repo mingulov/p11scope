@@ -12,91 +12,91 @@ crate = "records"
 
 # plan: the refusal kind, its classifiers, count readers and notes.
 [[mirrors]]
-old_file = "src/plan.rs"
+old_file = "src/plan/refusal_kinds.rs"
 item = "RefusalKind"
 live = true
 state = "mirrored"
 
 [[mirrors]]
-old_file = "src/plan.rs"
+old_file = "src/plan/refusal_kinds.rs"
 item = "is_growth_omission"
 live = true
 state = "mirrored"
 
 [[mirrors]]
-old_file = "src/plan.rs"
+old_file = "src/plan/refusal_kinds.rs"
 item = "is_closure_array_refusal"
 live = true
 state = "mirrored"
 
 [[mirrors]]
-old_file = "src/plan.rs"
+old_file = "src/plan/refusal_kinds.rs"
 item = "is_closure_awaiting_publication"
 live = true
 state = "mirrored"
 
 [[mirrors]]
-old_file = "src/plan.rs"
+old_file = "src/plan/refusal_kinds.rs"
 item = "skip_is_found_provider"
 live = true
 state = "mirrored"
 
 [[mirrors]]
-old_file = "src/plan.rs"
+old_file = "src/plan/refusal_kinds.rs"
 item = "is_capacity_lowering"
 live = true
 state = "mirrored"
 
 [[mirrors]]
-old_file = "src/plan.rs"
+old_file = "src/plan/refusal_kinds.rs"
 item = "is_closure_array_prefix"
 live = true
 state = "mirrored"
 
 [[mirrors]]
-old_file = "src/plan.rs"
+old_file = "src/plan/refusal_kinds.rs"
 item = "is_provider_prefix"
 live = true
 state = "mirrored"
 
 [[mirrors]]
-old_file = "src/plan.rs"
+old_file = "src/plan/refusal_kinds.rs"
 item = "is_provider_partial"
 live = true
 state = "mirrored"
 
 [[mirrors]]
-old_file = "src/plan.rs"
+old_file = "src/plan/refusal_kinds.rs"
 item = "is_partial_coverage"
 live = true
 state = "mirrored"
 
 [[mirrors]]
-old_file = "src/plan.rs"
+old_file = "src/plan/refusal_kinds.rs"
 item = "growth_omitted_count"
 live = true
 state = "mirrored"
 
 [[mirrors]]
-old_file = "src/plan.rs"
+old_file = "src/plan/refusal_kinds.rs"
 item = "whole_refusal_needed_count"
 live = true
 state = "mirrored"
 
 [[mirrors]]
-old_file = "src/plan.rs"
+old_file = "src/plan/refusal_kinds.rs"
 item = "capacity_lowered_count"
 live = true
 state = "mirrored"
 
 [[mirrors]]
-old_file = "src/plan.rs"
+old_file = "src/plan/refusal_kinds.rs"
 item = "CLOSURE_ARRAY_NOTE_DETAILED"
 live = true
 state = "mirrored"
 
 [[mirrors]]
-old_file = "src/plan.rs"
+old_file = "src/plan/refusal_kinds.rs"
 item = "CLOSURE_ARRAY_NOTE_WHOLE"
 live = true
 state = "mirrored"
@@ -111,181 +111,181 @@ live = true
 state = "mirrored"
 
 [[mirrors]]
-old_file = "src/discovery/scan.rs"
+old_file = "src/discovery/scan/decode.rs"
 item = "REPLACED_PROVIDER_REASON"
 live = true
 state = "mirrored"
 
 [[mirrors]]
-old_file = "src/discovery/scan.rs"
+old_file = "src/discovery/scan/acquire.rs"
 item = "MAPS_CEILING_REASON"
 live = true
 state = "mirrored"
 
 [[mirrors]]
-old_file = "src/discovery/scan.rs"
+old_file = "src/discovery/scan/acquire.rs"
 item = "MAPS_ENTRY_CEILING_REASON"
 live = true
 state = "mirrored"
 
 [[mirrors]]
-old_file = "src/discovery/scan.rs"
+old_file = "src/discovery/scan/acquire.rs"
 item = "MOUNTINFO_CEILING_REASON"
 live = true
 state = "mirrored"
 
 [[mirrors]]
-old_file = "src/discovery/scan.rs"
+old_file = "src/discovery/scan/acquire.rs"
 item = "MOUNTINFO_ENTRY_CEILING_REASON"
 live = true
 state = "mirrored"
 
 [[mirrors]]
-old_file = "src/discovery/scan.rs"
+old_file = "src/discovery/scan/acquire.rs"
 item = "MOUNTINFO_RESUME_REASON"
 live = true
 state = "mirrored"
 
 [[mirrors]]
-old_file = "src/discovery/scan.rs"
+old_file = "src/discovery/scan/acquire.rs"
 item = "MOUNTINFO_PARK_REFUSED_REASON"
 live = true
 state = "mirrored"
 
 [[mirrors]]
-old_file = "src/discovery/scan.rs"
+old_file = "src/discovery/scan/acquire.rs"
 item = "MOUNTINFO_GENERATION_CHANGED_REASON"
 live = true
 state = "mirrored"
 
 [[mirrors]]
-old_file = "src/discovery/scan.rs"
+old_file = "src/discovery/scan/budget.rs"
 item = "IO_CEILING_REASON"
 live = true
 state = "mirrored"
 
 [[mirrors]]
-old_file = "src/discovery/scan.rs"
+old_file = "src/discovery/scan/budget.rs"
 item = "PER_OBJECT_ALLOWANCE_REASON"
 live = true
 state = "mirrored"
 
 [[mirrors]]
-old_file = "src/discovery/scan.rs"
+old_file = "src/discovery/scan/budget.rs"
 item = "WORK_CEILING_REASON"
 live = true
 state = "mirrored"
 
 [[mirrors]]
-old_file = "src/discovery/scan.rs"
+old_file = "src/discovery/scan/budget.rs"
 item = "SCAN_DEADLINE_REASON"
 live = true
 state = "mirrored"
 
 [[mirrors]]
-old_file = "src/discovery/scan.rs"
+old_file = "src/discovery/scan/budget.rs"
 item = "SCAN_CLOCK_REASON"
 live = true
 state = "mirrored"
 
 [[mirrors]]
-old_file = "src/discovery/scan.rs"
+old_file = "src/discovery/scan/budget.rs"
 item = "TABLE_WINDOW_CEILING_REASON"
 live = true
 state = "mirrored"
 
 [[mirrors]]
-old_file = "src/discovery/scan.rs"
+old_file = "src/discovery/scan/budget.rs"
 item = "INTERFACE_WINDOW_CEILING_REASON"
 live = true
 state = "mirrored"
 
 [[mirrors]]
-old_file = "src/discovery/scan.rs"
+old_file = "src/discovery/scan/budget.rs"
 item = "COLLECTION_STOP_REASON"
 live = true
 state = "mirrored"
 
 [[mirrors]]
-old_file = "src/discovery/scan.rs"
+old_file = "src/discovery/scan/decode.rs"
 item = "NO_TABLE_FOUND_MARKER"
 live = true
 state = "mirrored"
 
 [[mirrors]]
-old_file = "src/discovery/scan.rs"
+old_file = "src/discovery/scan/decode.rs"
 item = "HINT_NOT_MAPPED_REASON"
 live = true
 state = "mirrored"
 
 [[mirrors]]
-old_file = "src/discovery/scan.rs"
+old_file = "src/discovery/scan/decode.rs"
 item = "NO_ABSOLUTE_PATHNAME_REASON"
 live = true
 state = "mirrored"
 
 [[mirrors]]
-old_file = "src/discovery/scan.rs"
+old_file = "src/discovery/scan/bracket.rs"
 item = "INITIAL_MAPS_UNAVAILABLE_REASON"
 live = true
 state = "mirrored"
 
 [[mirrors]]
-old_file = "src/discovery/scan.rs"
+old_file = "src/discovery/scan/bracket.rs"
 item = "FINAL_MAPS_UNAVAILABLE_REASON"
 live = true
 state = "mirrored"
 
 [[mirrors]]
-old_file = "src/discovery/scan.rs"
+old_file = "src/discovery/scan/bracket.rs"
 item = "SCAN_GENERATION_CHANGED_REASON"
 live = true
 state = "mirrored"
 
 [[mirrors]]
-old_file = "src/discovery/scan.rs"
+old_file = "src/discovery/scan/bracket.rs"
 item = "ScanStopKind"
 live = true
 state = "mirrored"
 
 [[mirrors]]
-old_file = "src/discovery/scan.rs"
+old_file = "src/discovery/scan/bracket.rs"
 item = "scan_stop_kind"
 live = true
 state = "mirrored"
 
 [[mirrors]]
-old_file = "src/discovery/scan.rs"
+old_file = "src/discovery/scan/bracket.rs"
 item = "is_work_ceiling_stop"
 live = true
 state = "mirrored"
 
 [[mirrors]]
-old_file = "src/discovery/scan.rs"
+old_file = "src/discovery/scan/budget.rs"
 item = "is_capture_budget_stop_reason"
 live = true
 state = "mirrored"
 
 [[mirrors]]
-old_file = "src/discovery/scan.rs"
+old_file = "src/discovery/scan/budget.rs"
 item = "names_capture_budget_stop"
 live = true
 state = "mirrored"
 
 [[mirrors]]
-old_file = "src/discovery/scan.rs"
+old_file = "src/discovery/scan/decode.rs"
 item = "no_table_found_reason"
 live = true
 state = "mirrored"
 
 [[mirrors]]
-old_file = "src/discovery/scan.rs"
+old_file = "src/discovery/scan/bracket.rs"
 item = "mount_table_read_reason"
 live = true
 state = "mirrored"
 
 [[mirrors]]
-old_file = "src/discovery/scan.rs"
+old_file = "src/discovery/scan/bracket.rs"
 item = "parse_mount_table_read_reason"
 live = true
 state = "mirrored"
@@ -293,175 +293,175 @@ state = "mirrored"
 # render: the capture projection, its subject/reason vocabulary, the
 # verdict gate vocabulary source and the verdict labels.
 [[mirrors]]
-old_file = "src/render.rs"
+old_file = "src/render/verdict.rs"
 item = "capture_skipped_out"
 live = true
 state = "mirrored"
 
 [[mirrors]]
-old_file = "src/render.rs"
+old_file = "src/render/verdict.rs"
 item = "NULL_POINTER_REASON"
 live = true
 state = "mirrored"
 
 [[mirrors]]
-old_file = "src/render.rs"
+old_file = "src/render/discovery.rs"
 item = "COVERAGE_RETIRED_SUBJECT"
 live = true
 state = "mirrored"
 
 [[mirrors]]
-old_file = "src/render.rs"
+old_file = "src/render/discovery.rs"
 item = "COVERAGE_RETIRED_REASON"
 live = true
 state = "mirrored"
 
 [[mirrors]]
-old_file = "src/render.rs"
+old_file = "src/render/verdict.rs"
 item = "RUN_TREE_SUBJECT"
 live = true
 state = "mirrored"
 
 [[mirrors]]
-old_file = "src/render.rs"
+old_file = "src/render/verdict.rs"
 item = "RUN_TREE_SURVIVORS"
 live = true
 state = "mirrored"
 
 [[mirrors]]
-old_file = "src/render.rs"
+old_file = "src/render/verdict.rs"
 item = "RUN_TREE_DEGRADED"
 live = true
 state = "mirrored"
 
 [[mirrors]]
-old_file = "src/render.rs"
+old_file = "src/render/verdict.rs"
 item = "RUN_TREE_MEMBERSHIP_UNKNOWN"
 live = true
 state = "mirrored"
 
 [[mirrors]]
-old_file = "src/render.rs"
+old_file = "src/render/verdict.rs"
 item = "PAUSE_SKIP_SUBJECT"
 live = true
 state = "mirrored"
 
 [[mirrors]]
-old_file = "src/render.rs"
+old_file = "src/render/verdict.rs"
 item = "PAUSE_ARM_FAILED_REASON"
 live = true
 state = "mirrored"
 
 [[mirrors]]
-old_file = "src/render.rs"
+old_file = "src/render/verdict.rs"
 item = "PAUSE_RELEASE_UNPROVEN_REASON"
 live = true
 state = "mirrored"
 
 [[mirrors]]
-old_file = "src/render.rs"
+old_file = "src/render/verdict.rs"
 item = "MEMBER_STOP_SKIP_SUBJECT"
 live = true
 state = "mirrored"
 
 [[mirrors]]
-old_file = "src/render.rs"
+old_file = "src/render/verdict.rs"
 item = "MEMBER_STOP_UNAVAILABLE_REASON"
 live = true
 state = "mirrored"
 
 [[mirrors]]
-old_file = "src/render.rs"
+old_file = "src/render/verdict.rs"
 item = "LEARNED_SKIP_SUBJECT"
 live = true
 state = "mirrored"
 
 [[mirrors]]
-old_file = "src/render.rs"
+old_file = "src/render/verdict.rs"
 item = "LEARNED_FIRST_RUN_REASON"
 live = true
 state = "mirrored"
 
 [[mirrors]]
-old_file = "src/render.rs"
+old_file = "src/render/verdict.rs"
 item = "LEARNED_OVERFLOW_REASON"
 live = true
 state = "mirrored"
 
 [[mirrors]]
-old_file = "src/render.rs"
+old_file = "src/render/verdict.rs"
 item = "LEARNED_CAP_REASON"
 live = true
 state = "mirrored"
 
 [[mirrors]]
-old_file = "src/render.rs"
+old_file = "src/render/verdict.rs"
 item = "LEARNED_TABLE_CAP_REASON"
 live = true
 state = "mirrored"
 
 [[mirrors]]
-old_file = "src/render.rs"
+old_file = "src/render/verdict.rs"
 item = "LEARNED_TABLE_UNBOUND_REASON"
 live = true
 state = "mirrored"
 
 [[mirrors]]
-old_file = "src/render.rs"
+old_file = "src/render/verdict.rs"
 item = "LEARNED_UNAVAILABLE_REASON"
 live = true
 state = "mirrored"
 
 [[mirrors]]
-old_file = "src/render.rs"
+old_file = "src/render/verdict.rs"
 item = "LEARNED_REPLACED_DELETED_REASON"
 live = true
 state = "mirrored"
 
 [[mirrors]]
-old_file = "src/render.rs"
+old_file = "src/render/verdict.rs"
 item = "LEARNED_DISABLED_REASON"
 live = true
 state = "mirrored"
 
 [[mirrors]]
-old_file = "src/render.rs"
+old_file = "src/render/verdict.rs"
 item = "LEARNED_MOUNT_NAMESPACE_REASON"
 live = true
 state = "mirrored"
 
 [[mirrors]]
-old_file = "src/render.rs"
+old_file = "src/render/verdict.rs"
 item = "LEARNED_UNMARKED_REASON"
 live = true
 state = "mirrored"
 
 [[mirrors]]
-old_file = "src/render.rs"
+old_file = "src/render/verdict.rs"
 item = "LEARNED_UNJOINED_REASON"
 live = true
 state = "mirrored"
 
 [[mirrors]]
-old_file = "src/render.rs"
+old_file = "src/render/verdict.rs"
 item = "LEARNED_NOTE_AMBIGUOUS_REASON"
 live = true
 state = "mirrored"
 
 [[mirrors]]
-old_file = "src/render.rs"
+old_file = "src/render/verdict.rs"
 item = "LEARNED_NOTE_UNPINNED_REASON"
 live = true
 state = "mirrored"
 
 [[mirrors]]
-old_file = "src/render.rs"
+old_file = "src/render/verdict.rs"
 item = "METRICS_SHORT_LIVED_SUBJECT"
 live = true
 state = "mirrored"
 
 [[mirrors]]
-old_file = "src/render.rs"
+old_file = "src/render/verdict.rs"
 item = "METRICS_SHORT_LIVED_REASON"
 live = true
 state = "mirrored"
@@ -473,25 +473,25 @@ live = true
 state = "mirrored"
 
 [[mirrors]]
-old_file = "src/render.rs"
+old_file = "src/render/verdict.rs"
 item = "VERDICT_CLEAN_PROVEN"
 live = true
 state = "mirrored"
 
 [[mirrors]]
-old_file = "src/render.rs"
+old_file = "src/render/verdict.rs"
 item = "VERDICT_CLEAN_BUT_UNPROVEN"
 live = true
 state = "mirrored"
 
 [[mirrors]]
-old_file = "src/render.rs"
+old_file = "src/render/verdict.rs"
 item = "VERDICT_ATTRIBUTION_ONLY"
 live = true
 state = "mirrored"
 
 [[mirrors]]
-old_file = "src/render.rs"
+old_file = "src/render/verdict.rs"
 item = "VERDICT_CONCRETE_GAP"
 live = true
 state = "mirrored"
@@ -524,19 +524,19 @@ state = "mirrored"
 
 # identity: the prearm refusal family and its stage classifier.
 [[mirrors]]
-old_file = "src/discovery/identity.rs"
+old_file = "src/discovery/identity/prearm_pin.rs"
 item = "PREARM_UNAVAILABLE_PREFIX"
 live = true
 state = "mirrored"
 
 [[mirrors]]
-old_file = "src/discovery/identity.rs"
+old_file = "src/discovery/identity/prearm_pin.rs"
 item = "is_prearm_unavailable_reason"
 live = true
 state = "mirrored"
 
 [[mirrors]]
-old_file = "src/discovery/identity.rs"
+old_file = "src/discovery/identity/prearm_pin.rs"
 item = "learned_pin_stage"
 live = true
 state = "mirrored"

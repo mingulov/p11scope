@@ -2,7 +2,7 @@
 # SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
 schema = "p11scope-size-exception/2"
 path = "src/discovery/scan/tests.rs"
-max_lines = 25018
+max_lines = 25064
 single_item = "NOT a single item: transitional tests-out file; split by v080-m1-9-t (plan r1 T9 phase T) before v0.8.0"
 reason = "NOT a single item: transitional tests-out file holding the whole moved test module; no test renamed. The phase-T lane splits it into topic children before v0.8.0."
 planned_fix = "Lane v080-m1-9-t (plan r1 T9 phase T) cuts this file under 1,000 lines per child; then this row is deleted."

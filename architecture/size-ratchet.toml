@@ -54,7 +54,7 @@ max_lines = 3080
 
 [[file]]
 path = "src/attach/counter_banks.rs"
-max_lines = 13538
+max_lines = 355
 
 [[file]]
 path = "src/attach/detailed_identity.rs"
@@ -66,11 +66,11 @@ max_lines = 1314
 
 [[file]]
 path = "src/attach/identity_iter.rs"
-max_lines = 2997
+max_lines = 167
 
 [[file]]
 path = "src/attach/identity_iter/tests.rs"
-max_lines = 6041
+max_lines = 6042
 
 [[file]]
 path = "src/attach/image_bank_proof.rs"
@@ -234,7 +234,7 @@ max_lines = 1096
 
 [[file]]
 path = "src/discovery/engine_tests.rs"
-max_lines = 129628
+max_lines = 129600
 
 [[file]]
 path = "src/discovery/export_linkage_tests.rs"
@@ -250,7 +250,7 @@ max_lines = 1012
 
 [[file]]
 path = "src/discovery/identity.rs"
-max_lines = 36385
+max_lines = 23159
 
 [[file]]
 path = "src/discovery/instances.rs"
@@ -274,7 +274,7 @@ max_lines = 2095
 
 [[file]]
 path = "src/discovery/inventory_coordinator.rs"
-max_lines = 62083
+max_lines = 48968
 
 [[file]]
 path = "src/discovery/inventory_coordinator/semantics.rs"
@@ -338,7 +338,7 @@ max_lines = 1882
 
 [[file]]
 path = "src/discovery/pause.rs"
-max_lines = 11803
+max_lines = 11808
 
 [[file]]
 path = "src/discovery/pressure_native_tests.rs"
@@ -406,7 +406,7 @@ max_lines = 2261
 
 [[file]]
 path = "src/inspect_system.rs"
-max_lines = 14026
+max_lines = 8268
 
 [[file]]
 path = "src/inspect_system/inventory_cgroup.rs"
@@ -490,7 +490,7 @@ max_lines = 7182
 
 [[file]]
 path = "src/inventory/mod.rs"
-max_lines = 42711
+max_lines = 1594
 
 [[file]]
 path = "src/inventory/nullable_pairs_tests.rs"
@@ -498,7 +498,7 @@ max_lines = 1037
 
 [[file]]
 path = "src/inventory/present.rs"
-max_lines = 6243
+max_lines = 82
 
 [[file]]
 path = "src/inventory/present_key_ops_tests.rs"
@@ -590,7 +590,7 @@ max_lines = 7919
 
 [[file]]
 path = "src/output.rs"
-max_lines = 7833
+max_lines = 7835
 
 [[file]]
 path = "src/pidns.rs"
@@ -598,7 +598,7 @@ max_lines = 1248
 
 [[file]]
 path = "src/plan.rs"
-max_lines = 28170
+max_lines = 354
 
 [[file]]
 path = "src/prearm_module.rs"
@@ -622,15 +622,11 @@ max_lines = 1607
 
 [[file]]
 path = "src/records/mod.rs"
-max_lines = 2599
-
-[[file]]
-path = "src/records/parse_facts.rs"
-max_lines = 4258
+max_lines = 1571
 
 [[file]]
 path = "src/records/skip.rs"
-max_lines = 2626
+max_lines = 2625
 
 [[file]]
 path = "src/regress071_privileged_tests.rs"
@@ -638,15 +634,15 @@ max_lines = 2152
 
 [[file]]
 path = "src/render.rs"
-max_lines = 24240
+max_lines = 17770
 
 [[file]]
 path = "src/run.rs"
-max_lines = 39756
+max_lines = 146
 
 [[file]]
 path = "src/run/capture_loop_tests.rs"
-max_lines = 4608
+max_lines = 4530
 
 [[file]]
 path = "src/run_learned_tables_privileged_tests.rs"
@@ -726,7 +722,7 @@ max_lines = 5317
 
 [[file]]
 path = "src/semantics_objects/journal.rs"
-max_lines = 40766
+max_lines = 365
 
 [[file]]
 path = "src/semantics_objects/journal/joint_audit.rs"

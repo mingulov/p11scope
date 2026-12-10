@@ -538,7 +538,7 @@ def assert_safe_trace(text):
                   "CAPTURE ", "COUNT_EVIDENCE ", "EVIDENCE ", "LOST "
               ))]
     assert events, "safe trace has no rendered call"
-    assert "C_DigestInit 0x250" in text, "registered mechanism missing from trace"
+    assert "C_DigestInit CKM_SHA256" in text, "registered mechanism missing from trace"
     for value in set(ALIASES.values()) - {UNKNOWN}:
         assert str(value) not in text and f"0x{value:x}" not in text, value
     if TARGET_BITS == 32:
@@ -2593,13 +2593,13 @@ def main(argv=None):
         initialize(64)
 
         initialize(64)
-        safe_trace = "CAPTURE privacy=allowlisted\nC_DigestInit 0x250\n" + count_line() + \
+        safe_trace = "CAPTURE privacy=allowlisted\nC_DigestInit CKM_SHA256\n" + count_line() + \
             "EVIDENCE " + json.dumps(
             terminal("allowlisted", 3, 2)
         )
         assert_safe_trace(safe_trace)
         reject("safe trace alias", lambda: assert_safe_trace(
-            safe_trace.replace("C_DigestInit 0x250", f"C_DigestInit 0x250 0x{UNKNOWN:x}")
+            safe_trace.replace("C_DigestInit CKM_SHA256", f"C_DigestInit CKM_SHA256 0x{UNKNOWN:x}")
         ))
         reject("safe trace needs rendered call", lambda: assert_safe_trace(
             "CAPTURE privacy=allowlisted\n" + count_line() +
@@ -2610,7 +2610,7 @@ def main(argv=None):
         ))
         reject("safe trace count evidence ordering", lambda: assert_safe_trace(
             safe_trace.replace(count_line(), "").replace(
-                "C_DigestInit 0x250\n", count_line() + "C_DigestInit 0x250\n"
+                "C_DigestInit CKM_SHA256\n", count_line() + "C_DigestInit CKM_SHA256\n"
             )
         ))
         reject("safe trace count evidence shape", lambda: assert_safe_trace(
@@ -2620,15 +2620,15 @@ def main(argv=None):
         # 32-bit targets render the narrow unknown ids only as mechanism
         # tokens (` C_<name> 0x... -> `); parameter values stay absent.
         initialize(32)
-        trace32 = ("CAPTURE privacy=allowlisted\nC_DigestInit 0x250\n"
+        trace32 = ("CAPTURE privacy=allowlisted\nC_DigestInit CKM_SHA256\n"
                    f"op C_EncryptInit 0x{UNKNOWN:x} -> CKR_OK 1ns\n"
                    f"op C_DecryptInit 0x{MAXIMUM:x} -> CKR_OK 1ns\n"
                    + count_line() + "EVIDENCE " + json.dumps(
                        terminal("allowlisted", 3, 2)))
         assert_safe_trace(trace32)
         reject("safe trace 32-bit parameter value", lambda: assert_safe_trace(
-            trace32.replace("C_DigestInit 0x250",
-                            f"C_DigestInit 0x250 0x{ALIASES['pss_hash']:x}")
+            trace32.replace("C_DigestInit CKM_SHA256",
+                            f"C_DigestInit CKM_SHA256 0x{ALIASES['pss_hash']:x}")
         ))
         reject("safe trace 32-bit misplaced mechanism value",
                lambda: assert_safe_trace(trace32.replace(

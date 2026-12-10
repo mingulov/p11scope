@@ -11045,13 +11045,15 @@ mod tests {
             &["fn run_owned_inner_with_host"],
             "setup failure must precede the owned coordinator",
         );
-        let preflight_reap = owned_run
-            .find("terminate_and_reap(")
-            .expect("the preflight reap");
-        assert!(
-            preflight_reap < owned,
-            "the preflight reap must precede the owned coordinator"
-        );
+        let mut reaps = 0;
+        for (offset, _) in owned_run.match_indices("terminate_and_reap(") {
+            reaps += 1;
+            assert!(
+                offset < owned,
+                "the preflight reap must precede the owned coordinator"
+            );
+        }
+        assert_eq!(reaps, 1, "one preflight reap precedes Owned");
     }
 
     /// SoftHSM2 provider layouts across hosts (Debian multiarch, the

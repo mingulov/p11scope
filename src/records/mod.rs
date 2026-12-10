@@ -173,25 +173,47 @@ mod tests {
             .expect("read counts");
         assert_eq!(got, want, "caller counts drifted; regenerate and review");
         // Positive twin: the production reason.code()/detail()
-        // pair is listed (anchored by exact source text, so moves
-        // never re-pin it; an edit to the twin site fails loud).
+        // pair is listed (anchored by exact source text under
+        // src/inventory/**, so moves never re-pin it; an edit to
+        // the twin site fails loud).
         let anchor = "Some(reason.code()), reason.detail())";
-        let mod_rs = std::fs::read_to_string(format!("{root}/src/inventory/mod.rs"))
-            .expect("read twin file");
-        let twin_lines: Vec<usize> = mod_rs
-            .lines()
-            .enumerate()
-            .filter(|(_, line)| line.contains(anchor))
-            .map(|(index, _)| index + 1)
-            .collect();
+        fn inventory_rs_files(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+            let entries = std::fs::read_dir(dir).expect("read inventory dir");
+            for entry in entries {
+                let path = entry.expect("dir entry").path();
+                if path.is_dir() {
+                    inventory_rs_files(&path, out);
+                } else if path.extension().is_some_and(|ext| ext == "rs") {
+                    out.push(path);
+                }
+            }
+        }
+        let inventory_dir = std::path::Path::new(root).join("src/inventory");
+        let mut twin_files = Vec::new();
+        inventory_rs_files(&inventory_dir, &mut twin_files);
+        twin_files.sort();
+        let mut twin_hits: Vec<(String, usize)> = Vec::new();
+        for path in &twin_files {
+            let text = std::fs::read_to_string(path).expect("read twin file");
+            for (index, line) in text.lines().enumerate() {
+                if line.contains(anchor) {
+                    let rel = path
+                        .strip_prefix(root)
+                        .expect("twin path under root")
+                        .to_string_lossy()
+                        .into_owned();
+                    twin_hits.push((rel, index + 1));
+                }
+            }
+        }
         assert_eq!(
-            twin_lines.len(),
+            twin_hits.len(),
             1,
-            "twin anchor must be unique: {twin_lines:?}"
+            "twin anchor must be unique: {twin_hits:?}"
         );
         let sites_text = std::fs::read_to_string(&sites).expect("read sites");
         for method in ["UnknownReason::code", "UnknownReason::detail"] {
-            let row = format!("src/inventory/mod.rs:{}:U:{method}\n", twin_lines[0]);
+            let row = format!("{}:{}:U:{method}\n", twin_hits[0].0, twin_hits[0].1);
             assert!(sites_text.contains(&row), "missing positive twin {row:?}");
         }
         // Negative twins: foreign ours.state() calls stay unlisted

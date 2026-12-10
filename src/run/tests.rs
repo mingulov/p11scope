@@ -22582,10 +22582,10 @@ mod run_read_audit {
                 while s < bytes.len() && (bytes[s].is_ascii_alphanumeric() || bytes[s] == b'_') {
                     s += 1;
                 }
-                if matches!(&text[start..s], "const" | "static" | "let") {
-                    if let Some(ident) = binding_target(text, s) {
-                        out.push(ident);
-                    }
+                if matches!(&text[start..s], "const" | "static" | "let")
+                    && let Some(ident) = binding_target(text, s)
+                {
+                    out.push(ident);
                 }
                 continue;
             }
@@ -22752,13 +22752,13 @@ mod run_read_audit {
             while s < bytes.len() && bytes[s].is_ascii_whitespace() {
                 s += 1;
             }
-            if s < bytes.len() && bytes[s] == b'/' {
-                if let Some(next) = skip_trivia(bytes, s) {
-                    if next > s {
-                        s = next;
-                        continue;
-                    }
-                }
+            if s < bytes.len()
+                && bytes[s] == b'/'
+                && let Some(next) = skip_trivia(bytes, s)
+                && next > s
+            {
+                s = next;
+                continue;
             }
             return s;
         }

@@ -5323,7 +5323,8 @@ fn an_unsettled_started_child_is_named() {
 /// off is named when the run's state is dropped on an error return.
 #[test]
 fn error_returns_name_every_handed_back_child() {
-    let owned = crate::test_support::split_sources::item_body("src/run.rs", "fn run_owned");
+    use crate::test_support::split_sources as ss;
+    let owned = ss::item_body("src/run.rs", "fn run_owned_inner_with_host");
     let after_loop = owned
         .split_once("let evidence = run_loop(")
         .expect("run_owned's capture loop")
@@ -5338,14 +5339,13 @@ fn error_returns_name_every_handed_back_child() {
         2,
         "both error closures abort through the naming helper"
     );
-    let _ = crate::test_support::split_sources::item_body("src/run.rs", "fn abort_pending_handoff");
-    let exit =
-        crate::test_support::split_sources::item_body("src/run.rs", "OwnedRunOutcome::exit_code");
+    let _ = ss::item_body("src/run.rs", "fn abort_pending_handoff");
+    let exit = ss::item_body("src/run.rs", "OwnedRunOutcome::exit_code");
     assert!(
         exit.contains("self.error_handoff"),
         "a handed-back child after a capture error exits 1"
     );
-    let drop_owned = crate::test_support::split_sources::item_body("src/run.rs", "Owned::drop");
+    let drop_owned = ss::item_body("src/run.rs", "Owned::drop");
     assert!(
         drop_owned.contains("unsettled_child_note("),
         "dropping the run state names an unsettled child"

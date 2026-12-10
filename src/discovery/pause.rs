@@ -11039,7 +11039,7 @@ mod tests {
                 "setup failure must precede the owned coordinator"
             );
         }
-        assert_eq!(combines, 6, "the six setup-failure sites precede Owned");
+        assert_eq!(combines, 7, "the seven setup-failure sites precede Owned");
         absent_elsewhere(
             "combine_setup_failure(",
             &["fn run_owned_inner_with_host"],

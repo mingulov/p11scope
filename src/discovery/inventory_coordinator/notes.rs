@@ -1561,9 +1561,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             let cursor = self.engine.budget.pass_owner().cursor_mut();
             outcomes
                 .iter()
-                .filter(|(task, outcome, _)| {
-                    outcome.clears_demotion() && cursor.is_demoted(task)
-                })
+                .filter(|(task, outcome, _)| outcome.clears_demotion() && cursor.is_demoted(task))
                 .map(|(task, _, _)| task.0)
                 .collect()
         };

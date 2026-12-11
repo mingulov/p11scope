@@ -13,11 +13,14 @@
 #   /home/user/src/m/p11scope-ws/muse/bin/p11-lock mise exec -- \
 #       ./scripts/cargo.sh +1.99.1 test -p p11scope --lib hostenv_parity_record
 # is what this script runs internally; invoke this script itself via:
-#   sh crates/shared/scopekit-hostenv/scripts/record-parity.sh [--twice]
+#   sh crates/shared/scopekit-hostenv/scripts/record-parity.sh [--lane-base] [--twice]
 # (run that through p11-lock; the script refuses a dirty tree).
-# `record-parity.sh --check-sources` runs only the cleanliness and
-# base-blob guards, then exits 0: the positive twin for the tamper
-# controls (see tests/recorder_guard.rs).
+# `record-parity.sh --check-sources` runs only the source guards,
+# then exits 0: the positive twin for the tamper controls (see
+# tests/recorder_guard.rs). The exact-base-blob pins below run only
+# with --lane-base (the lane era, when the recorded code had to be
+# the base blobs); default mode records from the current tree after
+# the cleanliness gate, so integrated trees stay recordable.
 #
 # Determinism: fixed-seed xorshift corpora; re-recording on the same
 # host must produce byte-identical files (the script re-records twice
@@ -30,6 +33,17 @@ LANE=crates/shared/scopekit-hostenv
 DATA=$LANE/tests/data
 HARNESS=src/hostenv_parity_record.rs
 BASE=34b649a47
+LANE_BASE=0
+CHECK_SOURCES=0
+TWICE=0
+for arg in "$@"; do
+    case "$arg" in
+        --lane-base) LANE_BASE=1 ;;
+        --check-sources) CHECK_SOURCES=1 ;;
+        --twice) TWICE=1 ;;
+        *) echo "FATAL: unknown argument $arg" >&2; exit 2 ;;
+    esac
+done
 
 # --- preconditions -------------------------------------------------------
 if ! git merge-base --is-ancestor "$BASE" HEAD >/dev/null 2>&1; then
@@ -44,11 +58,15 @@ if [ -n "$(git status --porcelain -- src crates tests | grep -v " $LANE/" || tru
     git status --porcelain -- src crates tests | grep -v " $LANE/" | head -n 10 >&2
     exit 2
 fi
-# The recorded-from sources must be the exact base blobs (re-recorded on
-# the integrated 0.8 line): a drifted source fails loudly instead of
-# silently recording the wrong implementation. render.rs split in M1.12,
-# so the pin covers the root plus every production child (verdict holds
-# the harness-called escape_controls); recorder_guard.rs tampers each.
+# Lane mode only: the recorded-from sources must be the exact base
+# blobs. A drifted source fails loudly instead of silently recording
+# the wrong implementation. Default mode skips this: integrated
+# trees legitimately differ from the lane base, and the recorder
+# records their current code (after the cleanliness gate above).
+# render.rs split in M1.12, so the pin covers the root plus every
+# production child (verdict holds the harness-called
+# escape_controls); recorder_guard.rs tampers each.
+if [ "$LANE_BASE" = 1 ]; then
 for spec in \
     "ea01958c4fef89acc432a6fa6cedb9f965af2e5b src/fd_budget.rs" \
     "ef96710ff6a17d14ec20dd6986e48adcba7fffa7 src/caps.rs" \
@@ -70,13 +88,18 @@ for spec in \
         exit 2
     fi
 done
-# Bounded provenance probe: exit right after the cleanliness/hash
-# guards, before any harness or cargo. The positive twin
+fi
+# Bounded provenance probe: exit right after the source guards,
+# before any harness or cargo. The positive twin
 # (tests/recorder_guard.rs) asserts this succeeds on a pristine tree,
 # so a wrong pinned hash fails loudly instead of passing the
 # tamper-only controls.
-if [ "${1:-}" = "--check-sources" ]; then
-    echo "sources: base blobs verified"
+if [ "$CHECK_SOURCES" = 1 ]; then
+    if [ "$LANE_BASE" = 1 ]; then
+        echo "sources: base blobs verified"
+    else
+        echo "sources: current tree clean"
+    fi
     exit 0
 fi
 if [ -e "$HARNESS" ]; then
@@ -1207,12 +1230,16 @@ echo "recorded:"
 sha256sum "$DATA"/fd-pure.txt "$DATA"/fd-raise.txt "$DATA"/fd-tick.txt "$DATA"/caps-bits.txt "$DATA"/label.txt "$DATA"/lease.txt "$DATA"/caps-live.txt "$DATA"/userns.txt
 wc -l "$DATA"/fd-pure.txt "$DATA"/fd-raise.txt "$DATA"/fd-tick.txt "$DATA"/caps-bits.txt "$DATA"/label.txt "$DATA"/lease.txt "$DATA"/caps-live.txt "$DATA"/userns.txt | tail -n 1
 
-if [ "${1:-}" = "--twice" ]; then
+if [ "$TWICE" = 1 ]; then
     echo "re-recording for determinism check..."
     tmpdir=$(mktemp -d)
     cp "$DATA"/*.txt "$tmpdir"/
-    # second pass (re-exec without --twice)
-    sh "$SCRIPT"
+    # second pass (re-exec without --twice, same lane mode)
+    if [ "$LANE_BASE" = 1 ]; then
+        sh "$SCRIPT" --lane-base
+    else
+        sh "$SCRIPT"
+    fi
     for f in fd-pure.txt fd-raise.txt fd-tick.txt caps-bits.txt label.txt lease.txt caps-live.txt userns.txt; do
         cmp -s "$tmpdir/$f" "$DATA/$f" || { echo "FATAL: non-deterministic $f" >&2; exit 2; }
     done

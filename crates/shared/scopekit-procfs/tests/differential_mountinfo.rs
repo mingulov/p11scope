@@ -221,7 +221,10 @@ mod oracle_pure {
     }
 
     // scan.rs:7277
-    pub fn lower_candidates_from_mountinfo(mountinfo: &str, merged: &std::path::Path,) -> Vec<std::path::PathBuf> {
+    pub fn lower_candidates_from_mountinfo(
+        mountinfo: &str,
+        merged: &std::path::Path,
+    ) -> Vec<std::path::PathBuf> {
         lower_rooted_candidates_from_mountinfo(mountinfo, merged)
             .into_iter()
             .map(|(_, candidate)| candidate)

@@ -14,9 +14,9 @@ use scopekit_procfs::maps_read as reads;
 
 mod oracle {
     use scopekit_procfs::maps::{Device, MapEntry, MappedPath, ObjectKey};
-    use std::path::PathBuf;
     use std::collections::BTreeSet;
     use std::io::Read;
+    use std::path::PathBuf;
 
     // crates/manifest/src/maps.rs:82
     pub fn parse_maps(bytes: &[u8]) -> Result<Vec<MapEntry>, String> {

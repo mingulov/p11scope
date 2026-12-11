@@ -287,18 +287,6 @@ def ref_shape(ref):
     return None
 
 
-def ref_base(ref):
-    """The spec base a ref grounds in: row id, '7' or 'oracle'."""
-    shape = ref_shape(ref)
-    if shape == "119":
-        return "1.19"
-    if shape == "numeric":
-        return REF_NUMERIC.match(ref).group(1)
-    if shape in ("7", "oracle"):
-        return shape
-    return None
-
-
 def parse_text_item(item):
     """Parse `Enclosing::"needle"` into (triple, needle); else None."""
     quote = item.find('"')
@@ -445,29 +433,65 @@ def evaluate_rows(index, root, rows):
     return failures
 
 
-def interim_grounding(rows, spec):
-    """d1 coverage: every ref base names a row id, §7 or the oracle kit.
+def resolve_expected(index, spec):
+    """Expected rows with bullet names resolved to triples.
 
-    Exact set membership (no substring prefixes). The coverage commit
-    replaces this with full table/spec set equality.
+    Returns (entries, problems): entries are (ref, kind, file, item,
+    note-or-None) with note set only for verbatim pairs; problems are
+    spec failure strings.
     """
+    entries, problems = [], []
+    for ref, kind, file, item in spec.expected:
+        if kind != "bullet":
+            if kind == "verbatim":
+                _left, _sep, right = item.partition("==")
+                left = _left.strip()
+                _left_file, _s, left_spec = left.partition("::")
+                entries.append((ref, kind, file, left_spec.strip(), right.strip()))
+            else:
+                entries.append((ref, kind, file, item, None))
+            continue
+        try:
+            triple = resolve_bullet_name(index, file, item)
+        except SpecError as error:
+            problems.append(str(error))
+            continue
+        entries.append((ref, "def", file, triple, None))
+    return entries, problems
+
+
+def check_coverage(rows, expected):
+    """Table/spec set equality: unknown refs, missing rows, duplicate
+    refs and row/site mismatches all fail. Returns {ref: reason}."""
+    table = {}
+    for _lineno, kind, ref, file, item, note in rows:
+        table.setdefault(ref, []).append((kind, file, item, note if kind == "verbatim" else None))
+    want = {}
+    for ref, kind, file, item, note in expected:
+        want.setdefault(ref, []).append((kind, file, item, note))
     failures = {}
-    for _lineno, _kind, ref, _file, _item, _note in rows:
-        base = ref_base(ref)
-        if base is None or (base not in spec.row_ids and base not in ("7", "oracle")):
-            failures[ref] = "unknown-base"
+    for ref, copies in table.items():
+        if ref not in want:
+            failures[ref] = "unknown-ref"
+        elif len(copies) > 1:
+            failures[ref] = "dup-ref"
+        elif copies[0] != want[ref][0]:
+            failures[ref] = "row-mismatch"
+    for ref in want:
+        if ref not in table:
+            failures[ref] = "missing-row"
     return failures
 
 
 def run_check(root, table_path):
     """Full --check: spec parses, bullets validate, rows hold. Returns
-    (holds, total, failures) with failures a {ref: reason} dict."""
+    (holds, total, failures): total is the spec size (the denominator
+    must not change), holds the expected refs with exactly one
+    holding row, failures a {ref: reason} dict."""
     try:
         rows = load_table(table_path)
     except SpecError as error:
         return (0, 0, {"table": f"bad-table {error}"})
-    if not rows:
-        return (0, 0, {"table": "empty-table"})
     callers_path, oracle_path = crate_paths(root)
     try:
         with open(callers_path, encoding="utf-8") as handle:
@@ -476,17 +500,30 @@ def run_check(root, table_path):
             oracle_text = handle.read()
         spec = parse_spec(callers_text, oracle_text)
     except (OSError, SpecError) as error:
-        return (0, len(rows), {"spec": f"bad-spec {error}"})
+        return (0, 0, {"spec": f"bad-spec {error}"})
+    if not rows:
+        return (0, len(spec.expected), {"table": "empty-table"})
     index = ItemIndex(root)
     failures = {}
     for message in validate_bullet_lines(index, spec):
         failures.setdefault("spec", message)
         break
+    expected, problems = resolve_expected(index, spec)
+    for message in problems:
+        failures.setdefault("spec", message)
+        break
     failures.update(evaluate_rows(index, root, rows))
-    for ref, reason in interim_grounding(rows, spec).items():
+    for ref, reason in check_coverage(rows, expected).items():
         failures.setdefault(ref, reason)
-    holds = len(rows) - sum(1 for row in rows if row[2] in failures)
-    return (holds, len(rows), failures)
+    by_ref = {}
+    for _lineno, _kind, ref, _file, _item, _note in rows:
+        by_ref.setdefault(ref, []).append(ref)
+    holds = sum(
+        1
+        for ref, _kind, _file, _item, _note in expected
+        if ref not in failures and len(by_ref.get(ref, [])) == 1
+    )
+    return (holds, len(expected), failures)
 
 
 def cmd_check(root, table_path):
@@ -762,6 +799,81 @@ def check_batch(index, root, spec, mutated, planted, label):
     return not missing and not extra
 
 
+def plant_coverage(index, rows, expected):
+    """Structural mutants in one table: drop/invent/dup/twin-file-swap.
+
+    Returns (mutated rows, expected {ref: reason}). The twin-file swap
+    plants a twin def at its twin file, where identity holds and only
+    coverage can catch it. Raises SpecError when a pinned ref is gone
+    (the batch pins its mutants explicitly).
+    """
+    by_ref = {}
+    for pos, row in enumerate(rows):
+        by_ref.setdefault(row[2], []).append(pos)
+    drop_refs = ["1.1", "1.19-6-e", "oracle-capture-a"]
+    ordered = sorted(by_ref)
+    drop_refs.extend([ordered[len(ordered) // 2], ordered[-1]])
+    for ref in drop_refs:
+        if ref not in by_ref:
+            raise SpecError(f"coverage batch: pinned row {ref} is gone")
+    twin_ref, twin_file = "1.19-1-a", "src/discovery/engine/retire.rs"
+    dup_ref = "2.3"
+    for ref in (twin_ref, dup_ref):
+        if ref not in by_ref:
+            raise SpecError(f"coverage batch: pinned row {ref} is gone")
+        if ref in set(drop_refs):
+            raise SpecError(f"coverage batch: pinned row {ref} collides with a drop")
+    triple = parse_triple(rows[by_ref[twin_ref][0]][4])
+    try:
+        twin_hits = match_entries(index.entries(twin_file), triple)
+    except AnchorQueryError as error:
+        raise SpecError(f"coverage batch: cannot read {twin_file}: {error}")
+    if len(twin_hits) != 1:
+        raise SpecError("coverage batch: 1.19-1-a twin plant is ill-formed")
+    keep = [row for row in rows if row[2] not in set(drop_refs)]
+    mutated = []
+    for row in keep:
+        lineno, kind, ref, file, item, note = row
+        if ref == twin_ref:
+            mutated.append((lineno, kind, ref, twin_file, item, note))
+        else:
+            mutated.append(row)
+    _lineno, kind, _ref, file, item, _note = rows[by_ref["1.1"][0]]
+    mutated.append((0, kind, "1.1-bogus", file, item, "invented"))
+    mutated.append((0, kind, "9.99", file, item, "invented"))
+    lineno, kind, _ref, file, item, note = rows[by_ref[dup_ref][0]]
+    mutated.append((lineno, kind, dup_ref, file, item, note))
+    want = {ref: "missing-row" for ref in drop_refs}
+    want.update({"1.1-bogus": "unknown-ref", "9.99": "unknown-ref"})
+    want[dup_ref] = "dup-ref"
+    want[twin_ref] = "row-mismatch"
+    return mutated, want
+
+
+def check_coverage_batch(index, root, rows, expected):
+    """One structural-mutant run: exact refs and exact reasons."""
+    try:
+        mutated, want = plant_coverage(index, rows, expected)
+    except SpecError as error:
+        print(f"self-test: {error}")
+        return False
+    failures = evaluate_rows(index, root, mutated)
+    for ref, reason in check_coverage(mutated, expected).items():
+        failures.setdefault(ref, reason)
+    missing = sorted(set(want) - set(failures))
+    extra = sorted(set(failures) - set(want))
+    wrong = sorted(ref for ref in want if ref in failures and failures[ref] != want[ref])
+    print(f"self-test: batch coverage: {len(want)} plants, "
+          f"{len(want) - len(missing) - len(wrong)} caught with reason")
+    for ref in missing:
+        print(f"self-test: MISSED {ref} (coverage)")
+    for ref in extra:
+        print(f"self-test: EXTRA {ref}: {failures[ref]} (coverage)")
+    for ref in wrong:
+        print(f"self-test: WRONG REASON {ref}: {failures[ref]} want {want[ref]} (coverage)")
+    return not missing and not extra and not wrong
+
+
 def check_twin_batch(index, root, spec, mutated, companion_refs, twin_refs):
     """Twin swaps: every companion must fail; twin defs may hold."""
     failures = evaluate_rows(index, root, mutated)
@@ -819,10 +931,19 @@ def cmd_self_test(root, table_path):
     if problems:
         print(f"self-test: bad bullets: {problems[0]}")
         return 1
+    expected, problems = resolve_expected(index, spec)
+    if problems:
+        print(f"self-test: bad spec: {problems[0]}")
+        return 1
     clean = evaluate_rows(index, root, rows)
     if clean:
         first = sorted(clean)[0]
         print(f"self-test: clean table is red: {first}: {clean[first]}")
+        return 1
+    coverage_clean = check_coverage(rows, expected)
+    if coverage_clean:
+        first = sorted(coverage_clean)[0]
+        print(f"self-test: clean table breaks coverage: {first}: {coverage_clean[first]}")
         return 1
     green = True
     mutated, planted, twin_skips = plant_swaps(rows)
@@ -849,6 +970,7 @@ def cmd_self_test(root, table_path):
     mutated, planted = plant_verbatim(rows)
     print_plants(rows, mutated)
     green &= check_batch(index, root, spec, mutated, planted, "verbatim")
+    green &= check_coverage_batch(index, root, rows, expected)
     total = sum(1 for _ in rows)
     print(f"self-test: {'clean' if green else 'FAILED'} ({total} rows)")
     return 0 if green else 1

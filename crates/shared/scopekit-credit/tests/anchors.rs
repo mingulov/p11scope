@@ -50,7 +50,12 @@ fn fixture_root() -> PathBuf {
 }
 
 fn run_fixture(table: &str) -> Output {
+    run_fixture_root("killing", table)
+}
+
+fn run_fixture_root(root_name: &str, table: &str) -> Output {
     let root = fixture_root();
+    let root = root.parent().expect("anchor-roots dir").join(root_name);
     let tsv = root
         .join("crates")
         .join("shared")
@@ -75,12 +80,46 @@ fn fail_lines(output: &Output) -> Vec<String> {
         .collect()
 }
 
+fn tally_line(output: &Output) -> String {
+    String::from_utf8_lossy(&output.stdout)
+        .lines()
+        .find(|line| line.starts_with("anchors: "))
+        .unwrap_or_default()
+        .to_owned()
+}
+
 #[test]
 fn caller_anchors_name_files_holding_their_items() {
     let stdout = run_checker("--check");
-    assert!(
-        stdout.lines().any(|line| line.starts_with("anchors: ")),
-        "checker reports its tally:\n{stdout}"
+    let tally = stdout
+        .lines()
+        .find(|line| line.starts_with("anchors: "))
+        .unwrap_or_else(|| panic!("checker reports its tally:\n{stdout}"));
+    let (holds, total) = tally
+        .strip_prefix("anchors: ")
+        .and_then(|tally| tally.strip_suffix(" hold"))
+        .and_then(|tally| tally.split_once('/'))
+        .map(|(holds, total)| {
+            (
+                holds.parse::<usize>().expect("holds is a number"),
+                total.parse::<usize>().expect("total is a number"),
+            )
+        })
+        .unwrap_or_else(|| panic!("tally has holds/total shape:\n{stdout}"));
+    assert_eq!(holds, total, "every expected row holds:\n{stdout}");
+    let table =
+        std::fs::read_to_string(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("anchors.tsv"))
+            .expect("anchors.tsv is readable");
+    let rows = table
+        .lines()
+        .filter(|line| {
+            let line = line.trim();
+            !line.is_empty() && !line.starts_with('#') && !line.starts_with("kind\t")
+        })
+        .count();
+    assert_eq!(
+        total, rows,
+        "the tally denominator is the table size (no vacuous green):\n{stdout}"
     );
 }
 
@@ -106,10 +145,7 @@ fn fixture_clean_table_is_green() {
 #[test]
 fn fixture_same_name_swap_is_red() {
     let output = run_fixture("anchors-swap.tsv");
-    assert!(
-        !output.status.success(),
-        "planted same-name swap must fail"
-    );
+    assert!(!output.status.success(), "planted same-name swap must fail");
     assert_eq!(
         fail_lines(&output),
         vec!["fail\t1.1\tdef-missing".to_owned()],
@@ -130,5 +166,97 @@ fn fixture_superstring_match_is_red() {
         vec!["fail\t1.2\tneedle-absent".to_owned()],
         "only the superstring row fails, on the needle:\n{}",
         String::from_utf8_lossy(&output.stdout)
+    );
+}
+
+#[test]
+fn fixture_row_delete_is_red() {
+    let output = run_fixture("anchors-delete.tsv");
+    assert!(!output.status.success(), "a deleted row must fail");
+    assert_eq!(
+        fail_lines(&output),
+        vec!["fail\t7-a\tmissing-row".to_owned()],
+        "only the deleted row fails, on coverage:\n{}",
+        String::from_utf8_lossy(&output.stdout)
+    );
+    assert_eq!(
+        tally_line(&output),
+        "anchors: 4/5 hold",
+        "the tally denominator stays the spec size:\n{}",
+        String::from_utf8_lossy(&output.stdout)
+    );
+}
+
+#[test]
+fn fixture_invented_row_is_red() {
+    let output = run_fixture("anchors-invent.tsv");
+    assert!(!output.status.success(), "an invented row must fail");
+    assert_eq!(
+        fail_lines(&output),
+        vec!["fail\t7-z\tunknown-ref".to_owned()],
+        "only the invented row fails, on coverage:\n{}",
+        String::from_utf8_lossy(&output.stdout)
+    );
+    assert_eq!(
+        tally_line(&output),
+        "anchors: 5/5 hold",
+        "the tally counts expected refs, not table rows:\n{}",
+        String::from_utf8_lossy(&output.stdout)
+    );
+}
+
+#[test]
+fn fixture_empty_table_is_red() {
+    let output = run_fixture("anchors-empty.tsv");
+    assert!(!output.status.success(), "an empty table must fail");
+    assert_eq!(
+        fail_lines(&output),
+        vec!["fail\ttable\tempty-table".to_owned()],
+        "the empty table fails on vacuity, not silently:\n{}",
+        String::from_utf8_lossy(&output.stdout)
+    );
+    assert_eq!(
+        tally_line(&output),
+        "anchors: 0/5 hold",
+        "the empty tally still names the spec size:\n{}",
+        String::from_utf8_lossy(&output.stdout)
+    );
+}
+
+#[test]
+fn fixture_drifted_tree_is_red() {
+    let output = run_fixture_root("killing-drift", "anchors.tsv");
+    assert!(
+        !output.status.success(),
+        "a tree drifted under frozen pins must fail"
+    );
+    assert_eq!(
+        fail_lines(&output),
+        vec!["fail\t1.2\tneedle-absent".to_owned()],
+        "only the drifted row fails, on the needle:\n{}",
+        String::from_utf8_lossy(&output.stdout)
+    );
+    assert_eq!(
+        tally_line(&output),
+        "anchors: 4/5 hold",
+        "the tally denominator stays the spec size:\n{}",
+        String::from_utf8_lossy(&output.stdout)
+    );
+}
+
+#[test]
+fn real_table_keeps_the_reclaim_row() {
+    let table =
+        std::fs::read_to_string(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("anchors.tsv"))
+            .expect("anchors.tsv is readable");
+    let found = table.lines().any(|line| {
+        let mut columns = line.split('\t');
+        let file = columns.nth(2).unwrap_or_default();
+        let item = columns.next().unwrap_or_default();
+        file.ends_with("scanned_rebind/rebind_reclaim.rs") && item == "ScannedRebindCursor::reclaim"
+    });
+    assert!(
+        found,
+        "the table pins ScannedRebindCursor::reclaim in rebind_reclaim.rs"
     );
 }

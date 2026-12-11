@@ -84,12 +84,18 @@ pub(crate) struct Watchdog {
 impl Drop for Watchdog {
     /// A handle neither finished nor abandoned (an error return while the
     /// hooks start, an unwind) is an orderly end: the observer is alive,
-    /// so the watchdog must not sweep, and it is reaped.
+    /// so the watchdog must not sweep, and it is reaped (bounded).
     fn drop(&mut self) {
         if let Some(mut alive) = self.alive.take() {
             let _ = alive.write_all(&[DONE]);
             drop(alive);
-            self.reap_or_kill();
+            // Bounded (B2): reap, kill, reap. A SIGKILL-surviving watchdog
+            // (D-state) stays alive past this; the handle then drops and
+            // its zombie reaps at process exit. Drop cannot
+            // background-reap without an owned handle, and this path runs
+            // only on error/unwind while hooks start — never a hang, at
+            // most a brief zombie in that corner.
+            let _ = self.reap_or_kill_bounded();
         }
     }
 }
@@ -163,7 +169,11 @@ impl Watchdog {
             }
             Err(error) => {
                 let _ = child.kill();
-                let _ = child.wait();
+                // Bounded (B2): a D-state child that survives the kill is
+                // reaped in the background — startup never hangs on it.
+                if !reap_child(&mut child) {
+                    spawn_background_reap(Self { child, alive: None });
+                }
                 return Err(error);
             }
         }
@@ -182,12 +192,16 @@ impl Watchdog {
     }
 
     /// Orderly end: the observer resumed every member itself. Writes
-    /// [`DONE`], closes the pipe and reaps the watchdog (bounded).
+    /// [`DONE`], closes the pipe and reaps the watchdog (bounded); a
+    /// SIGKILL-surviving watchdog (D-state) is reaped in the background
+    /// like [`Self::abandon`], so finish never hangs (B2).
     pub(crate) fn finish(mut self) {
         if let Some(mut alive) = self.alive.take() {
             let _ = alive.write_all(&[DONE]);
         }
-        self.reap_or_kill();
+        if !self.reap_or_kill_bounded() {
+            spawn_background_reap(self);
+        }
     }
 
     /// Closes the pipe without [`DONE`]: the watchdog sweeps as it would
@@ -218,25 +232,44 @@ impl Watchdog {
     /// Waits (bounded) for the watchdog to exit and reaps it. True when
     /// it was reaped.
     fn reap(&mut self) -> bool {
-        let end = std::time::Instant::now() + EXIT_WAIT;
-        while std::time::Instant::now() < end {
-            if !matches!(self.child.try_wait(), Ok(None)) {
-                return true;
-            }
-            std::thread::sleep(Duration::from_millis(5));
-        }
-        false
+        reap_child(&mut self.child)
     }
 
-    /// After an orderly end: the watchdog has nothing left to do, so one
-    /// that does not exit in time is killed, and always reaped (no zombie
-    /// outlives the handle).
-    fn reap_or_kill(&mut self) {
-        if !self.reap() {
-            let _ = self.child.kill();
-            let _ = self.child.wait();
+    /// After an orderly end: reap bounded; a watchdog that does not exit
+    /// in time is killed and reaped bounded again. True when reaped. A
+    /// SIGKILL-surviving watchdog (D-state) stays alive past this — the
+    /// owned paths background-reap it instead of hanging (B2).
+    fn reap_or_kill_bounded(&mut self) -> bool {
+        if self.reap() {
+            return true;
         }
+        let _ = self.child.kill();
+        self.reap()
     }
+}
+
+/// Waits (bounded by [`EXIT_WAIT`]) for the child to exit and reaps it.
+/// True when reaped.
+fn reap_child(child: &mut std::process::Child) -> bool {
+    let end = std::time::Instant::now() + EXIT_WAIT;
+    while std::time::Instant::now() < end {
+        if !matches!(child.try_wait(), Ok(None)) {
+            return true;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    false
+}
+
+/// Background-reaps an owned watchdog that outlived its bounded waits
+/// (SIGKILL-surviving D-state): the run never waits for it, and no zombie
+/// outlives the observer once it exits. Spawning never blocks; if the spawn
+/// itself fails, the handle drops (a zombie until process exit, never a hang).
+fn spawn_background_reap(watchdog: Watchdog) {
+    let _ = std::thread::spawn(move || {
+        let mut this = watchdog;
+        let _ = this.child.wait();
+    });
 }
 
 /// Reads the child's stdout until the ready line, within [`READY_TIMEOUT`]
@@ -892,5 +925,53 @@ mod tests {
         );
         let _ = child.kill();
         let _ = child.wait();
+    }
+
+    /// B2: the bounded child wait gives up after `EXIT_WAIT` instead of
+    /// waiting out a live child (it would hang 30 s without the bound).
+    /// The elapsed pins the bound from both sides.
+    #[test]
+    fn reap_child_gives_up_after_its_bound_on_a_live_child() {
+        let mut child = std::process::Command::new("sleep")
+            .arg("30")
+            .die_with_parent()
+            .spawn()
+            .unwrap();
+        let start = std::time::Instant::now();
+        let reaped = reap_child(&mut child);
+        let elapsed = start.elapsed();
+        assert!(!reaped, "a live child is not reaped");
+        assert!(
+            elapsed >= EXIT_WAIT,
+            "the wait honors the bound ({elapsed:?})"
+        );
+        assert!(
+            elapsed < Duration::from_secs(10),
+            "the wait stays bounded ({elapsed:?})"
+        );
+        let _ = child.kill();
+        let _ = child.wait();
+    }
+
+    /// B2: background-reaping never blocks the caller: it returns while
+    /// the child is still alive (a blocking wait could only return after
+    /// the exit). The kill then lets the background thread reap.
+    #[test]
+    fn spawn_background_reap_returns_while_the_child_still_runs() {
+        let child = std::process::Command::new("sleep")
+            .arg("30")
+            .die_with_parent()
+            .spawn()
+            .unwrap();
+        let pid = child.id();
+        spawn_background_reap(Watchdog { child, alive: None });
+        // SAFETY: signals our own child with the null signal (a liveness
+        // probe, no delivery).
+        let alive = unsafe { libc::kill(pid as libc::c_int, 0) } == 0;
+        assert!(alive, "the helper returned without waiting out the child");
+        // SAFETY: signals our own child; the background thread reaps it.
+        unsafe {
+            libc::kill(pid as libc::c_int, libc::SIGKILL);
+        }
     }
 }

@@ -2820,13 +2820,16 @@ fn privileged_inventory_worker_scan_preserves_watched_instance() -> Result<()> {
             .with_retained_mapped_identities(RetainedMappedIdentities::from_targets([&retained]));
         // The same production scan/pinning path used by Inventory's collector,
         // on its real worker. No target command runs during this collection.
+        // Owned inputs: the worker is an owned thread, so the provider path
+        // crosses by clone (`pid`/`policy` copy, `budget` is per-iteration).
+        let worker_provider = provider.clone();
         let (worker, catalog) = crate::inventory_capture::collect_off_thread(
-            || {
+            move || {
                 (
                     std::thread::current().id(),
                     crate::inspect_system::collect_pid_with_budget(
                         pid,
-                        std::slice::from_ref(&provider),
+                        std::slice::from_ref(&worker_provider),
                         &HookRegistry::default(),
                         policy,
                         budget,

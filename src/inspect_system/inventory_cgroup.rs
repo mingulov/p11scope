@@ -1434,12 +1434,19 @@ mod tests {
                 .unwrap()
                 .success()
         );
-        let mut collection = crate::inventory_capture::collect_cgroup_off_thread(
+        let mut collection = match crate::inventory_capture::collect_cgroup_off_thread(
             Box::new(move || collect(request, &[], &HookRegistry::default(), policy())),
             std::time::Duration::from_millis(2),
             &mut || {},
-        )
-        .unwrap();
+            None,
+            &|| false,
+            std::time::Duration::from_secs(1),
+        ) {
+            crate::inventory_capture::CollectionOutcome::Completed(result) => result.unwrap(),
+            crate::inventory_capture::CollectionOutcome::Abandoned(_) => {
+                panic!("a healthy collection completes without a stop or deadline")
+            }
+        };
         if stage == "final_pre_read" {
             let before = collection.work.budget.lock().unwrap().used.membership_bytes;
             collection.sample_end(&BTreeSet::from([pid]));
@@ -2222,6 +2229,52 @@ mod tests {
             timings: Default::default(),
             observer: None,
         }
+    }
+
+    /// B1/B121 cgroup twin: a pipe-blocked scoped job past an operator stop
+    /// abandons (detached, never joined) instead of hanging the wait. After
+    /// the release the worker exits on a scripted collection, so no thread
+    /// leaks; the abandonment itself carries no collection. The timeout
+    /// thread fails a regression to an unbounded wait instead of hanging
+    /// the suite.
+    #[test]
+    fn cgroup_wedged_worker_abandons_after_an_operator_stop() {
+        use std::os::fd::FromRawFd as _;
+        let mut fds = [0 as libc::c_int; 2];
+        assert_eq!(unsafe { libc::pipe(fds.as_mut_ptr()) }, 0, "pipe works");
+        let read_fd = fds[0];
+        // SAFETY: `pipe` returned two owned FDs; the write end moves into the File.
+        let write = unsafe { std::fs::File::from_raw_fd(fds[1]) };
+        let (done_tx, done_rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let outcome = crate::inventory_capture::collect_cgroup_off_thread(
+                Box::new(move || {
+                    let mut byte = [0u8; 1];
+                    let _ =
+                        unsafe { libc::read(read_fd, byte.as_mut_ptr() as *mut libc::c_void, 1) };
+                    scripted_collection(CgroupWalkLimits::default().work_units)
+                }),
+                std::time::Duration::from_millis(1),
+                &mut || {},
+                None,
+                &|| true,
+                std::time::Duration::from_millis(50),
+            );
+            let _ = done_tx.send(outcome);
+        });
+        let outcome = done_rx
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .expect("the wait stays bounded");
+        drop(write);
+        assert!(
+            matches!(
+                outcome,
+                crate::inventory_capture::CollectionOutcome::Abandoned(
+                    crate::inventory_capture::CollectionAbandonCause::OperatorStop
+                )
+            ),
+            "a wedged scoped worker abandons after a stop"
+        );
     }
 
     /// The scripted facts both budget shapes must lower identically: the

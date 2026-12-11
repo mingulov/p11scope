@@ -2835,66 +2835,177 @@ impl CollectedPass {
     }
 }
 
+/// How long past an operator stop or the run deadline the collection wait
+/// keeps servicing before it abandons a still-running worker (B1/B121).
+/// Healthy collections finish inside the grace and keep today's path; a
+/// wedged worker (FUSE/NFS read, `/proc/<pid>/mem` on a wedged fault) is
+/// detached instead of joined, and the run publishes prior passes with the
+/// named [`ABANDONED_COLLECTION_SUBJECT`] gap.
+pub(crate) const COLLECTION_ABANDON_GRACE: Duration = Duration::from_secs(1);
+
+/// Why a collection wait abandoned its worker: an operator stop arrived or
+/// the run deadline passed, and the worker was still running after
+/// [`COLLECTION_ABANDON_GRACE`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum CollectionAbandonCause {
+    Deadline,
+    OperatorStop,
+}
+
+/// What a collection wait concluded: the worker's value, or an abandonment.
+/// An abandoned worker was detached (never joined while wedged) and keeps
+/// running; its late send fails silently once the wait is gone.
+pub(crate) enum CollectionOutcome<T> {
+    Completed(T),
+    Abandoned(CollectionAbandonCause),
+}
+
+/// The subject of the scope gap a run stages when it abandons a wedged
+/// pass collection: the pass never applied, prior passes published.
+pub(crate) const ABANDONED_COLLECTION_SUBJECT: &str = "collection abandoned (wedged worker)";
+
+/// The abandonment gap reason: the trigger, the pass index, and the grace.
+/// Deterministic (no wall times) so twins pin it exactly.
+fn abandoned_collection_reason(cause: CollectionAbandonCause, pass: u64) -> String {
+    let event = match cause {
+        CollectionAbandonCause::OperatorStop => "operator stop",
+        CollectionAbandonCause::Deadline => "deadline exceeded",
+    };
+    format!(
+        "{event} during pass {pass} collection; the worker was still running \
+         after the {}s abandon grace, so this pass was abandoned",
+        COLLECTION_ABANDON_GRACE.as_secs()
+    )
+}
+
+/// The abandonment trigger active now, if any: an operator stop wins over a
+/// passed deadline (both end the run; the stop is the salient cause).
+fn abandon_trigger(
+    deadline: Option<Instant>,
+    stop: &dyn Fn() -> bool,
+) -> Option<CollectionAbandonCause> {
+    if stop() {
+        Some(CollectionAbandonCause::OperatorStop)
+    } else if deadline.is_some_and(|end| Instant::now() >= end) {
+        Some(CollectionAbandonCause::Deadline)
+    } else {
+        None
+    }
+}
+
+/// The stderr line for an abandoned collection: grep-able, deterministic,
+/// and worded as what the run does next (prior passes publish with the gap).
+fn abandon_collection_line(cause: CollectionAbandonCause, grace: Duration) -> String {
+    let after = match cause {
+        CollectionAbandonCause::OperatorStop => "the operator stop",
+        CollectionAbandonCause::Deadline => "the run deadline passed",
+    };
+    format!(
+        "p11scope: abandoning this pass's collection (the worker was still running {grace:?} after {after}); \
+         the report publishes prior passes with a named gap"
+    )
+}
+
 fn collect_job_off_thread(
     job: CollectJob,
     tick: Duration,
     service: &mut dyn FnMut(),
     deadline: Option<Instant>,
-) -> CollectedPass {
+    stop: &dyn Fn() -> bool,
+    grace: Duration,
+) -> CollectionOutcome<CollectedPass> {
     match job {
-        CollectJob::Legacy(job) => CollectedPass::Legacy(
-            collect_off_thread_with_deadline(job, tick, service, deadline).map(Box::new),
-        ),
+        CollectJob::Legacy(job) => {
+            match collect_off_thread_with_deadline(job, tick, service, deadline, stop, grace) {
+                CollectionOutcome::Completed(collected) => {
+                    CollectionOutcome::Completed(CollectedPass::Legacy(collected.map(Box::new)))
+                }
+                CollectionOutcome::Abandoned(cause) => CollectionOutcome::Abandoned(cause),
+            }
+        }
         CollectJob::Cgroup { control, task } => match task {
             Ok(job) => {
                 let _ = control.check();
-                CollectedPass::Cgroup(collect_cgroup_off_thread(job, tick, service).map(Box::new))
+                match collect_cgroup_off_thread(job, tick, service, deadline, stop, grace) {
+                    CollectionOutcome::Completed(collected) => {
+                        CollectionOutcome::Completed(CollectedPass::Cgroup(collected.map(Box::new)))
+                    }
+                    CollectionOutcome::Abandoned(cause) => CollectionOutcome::Abandoned(cause),
+                }
             }
-            Err(failure) => CollectedPass::Cgroup(Err(failure)),
+            Err(failure) => CollectionOutcome::Completed(CollectedPass::Cgroup(Err(failure))),
         },
     }
 }
 
-/// Scoped jobs never run inline. Join the owned worker on every outcome;
-/// a returning filesystem operation still determines the next checkpoint.
+/// Scoped jobs never run inline. The worker is owned (never scoped): past an
+/// operator stop or the run deadline plus `grace` still running, it detaches
+/// instead of joining, and the wait reports the abandonment so the run
+/// publishes prior passes with a named gap. A returning filesystem operation
+/// still determines the next checkpoint.
 pub(crate) fn collect_cgroup_off_thread(
     job: CgroupCollectJob,
     tick: Duration,
     service: &mut dyn FnMut(),
-) -> Result<CgroupCollection, CgroupJobFailure> {
+    deadline: Option<Instant>,
+    stop: &dyn Fn() -> bool,
+    grace: Duration,
+) -> CollectionOutcome<Result<CgroupCollection, CgroupJobFailure>> {
     use std::sync::mpsc::{self, RecvTimeoutError};
-    std::thread::scope(|scope| {
-        let (sender, results) = mpsc::sync_channel(1);
-        let worker = if worker_spawn_test_failure() {
-            Err(std::io::Error::other("injected collection spawn failure"))
-        } else {
-            std::thread::Builder::new()
-                .name("p11scope-cgroup-collect".into())
-                .spawn_scoped(scope, move || {
-                    let _ = sender.send(job());
-                })
-        }
-        .map_err(|_| CgroupJobFailure::Spawn)?;
-        let mut schedule = TickSchedule::starting(Instant::now(), tick);
-        loop {
-            match results.recv_timeout(schedule.wait(Instant::now())) {
-                Ok(value) => {
-                    value.observe_worker_returned();
-                    worker.join().map_err(|_| CgroupJobFailure::Panic)?;
-                    value.observe_worker_joined();
-                    return Ok(value);
-                }
-                Err(RecvTimeoutError::Timeout) => {
-                    service();
-                    schedule.advance(Instant::now());
-                }
-                Err(RecvTimeoutError::Disconnected) => {
-                    let _ = worker.join();
-                    return Err(CgroupJobFailure::Panic);
+    let (sender, results) = mpsc::sync_channel(1);
+    let worker = if worker_spawn_test_failure() {
+        Err(std::io::Error::other("injected collection spawn failure"))
+    } else {
+        std::thread::Builder::new()
+            .name("p11scope-cgroup-collect".into())
+            .spawn(move || {
+                let _ = sender.send(job());
+            })
+    };
+    let worker = match worker {
+        Ok(worker) => worker,
+        Err(_) => return CollectionOutcome::Completed(Err(CgroupJobFailure::Spawn)),
+    };
+    let mut schedule = TickSchedule::starting(Instant::now(), tick);
+    let mut grace_start: Option<Instant> = None;
+    loop {
+        match results.recv_timeout(schedule.wait(Instant::now())) {
+            Ok(value) => {
+                value.observe_worker_returned();
+                // The worker sent, so it is exiting; the join reaps it (a
+                // panic after the send is impossible — the send is last).
+                match worker.join() {
+                    Ok(()) => {
+                        value.observe_worker_joined();
+                        return CollectionOutcome::Completed(Ok(value));
+                    }
+                    Err(_) => return CollectionOutcome::Completed(Err(CgroupJobFailure::Panic)),
                 }
             }
+            Err(RecvTimeoutError::Timeout) => {
+                service();
+                schedule.advance(Instant::now());
+                if let Some(cause) = abandon_trigger(deadline, stop) {
+                    let start = *grace_start.get_or_insert_with(Instant::now);
+                    if Instant::now().duration_since(start) >= grace {
+                        // Detach: dropping the handle frees the wait; the
+                        // wedged worker keeps running and its late send
+                        // fails silently once this receiver is gone.
+                        drop(worker);
+                        let _ =
+                            crate::sink::try_stderr_line(&abandon_collection_line(cause, grace));
+                        return CollectionOutcome::Abandoned(cause);
+                    }
+                } else {
+                    grace_start = None;
+                }
+            }
+            Err(RecvTimeoutError::Disconnected) => {
+                let _ = worker.join();
+                return CollectionOutcome::Completed(Err(CgroupJobFailure::Panic));
+            }
         }
-    })
+    }
 }
 
 /// Whether the same owned publication reached its actual boundary.
@@ -3026,19 +3137,22 @@ pub(crate) trait PassDriver<Pin> {
     fn on_lane_stopped(&mut self) {}
 }
 
-/// The collection wait below with a run-deadline check: when the
-/// deadline passes while the worker still runs, the wait names the
-/// overrun once (stderr in production, recorded for tests) and keeps
-/// servicing until the worker's value crosses back. A worker thread
-/// cannot be cancelled, so the check discloses the wedge; it never
-/// drops the pass.
-pub(crate) fn collect_off_thread_with_deadline<T: Send>(
-    job: impl FnOnce() -> T + Send,
+/// The collection wait below with a run-deadline check: when the deadline
+/// passes while the worker still runs, the wait names the overrun once
+/// (stderr in production, recorded for tests) and keeps servicing until the
+/// worker's value crosses back — or, past `grace` still running, abandons
+/// the detached worker so the run publishes prior passes with a named gap
+/// instead of hanging. An operator stop abandons the same way, so Ctrl-C
+/// ends the run with output.
+pub(crate) fn collect_off_thread_with_deadline<T: Send + 'static>(
+    job: impl FnOnce() -> T + Send + 'static,
     tick: Duration,
     service: &mut dyn FnMut(),
     deadline: Option<Instant>,
-) -> T {
-    collect_off_thread_inner(job, tick, service, deadline)
+    stop: &dyn Fn() -> bool,
+    grace: Duration,
+) -> CollectionOutcome<T> {
+    collect_off_thread_inner(job, tick, service, deadline, stop, grace)
 }
 
 /// Whether the last wait named a passed deadline (tests drain it).
@@ -3061,86 +3175,125 @@ pub(crate) mod collection_deadline_test {
     }
 }
 
-/// Runs `job` on a scoped worker thread and calls `service` every `tick`
+/// Runs `job` on an owned worker thread and calls `service` every `tick`
 /// until its result arrives (C5.7, ruling D8): the lifecycle ring is
 /// serviced while the scope is collected, not only between passes. The
 /// result crosses back over a channel; the worker owns everything it reads.
 /// A worker that cannot be spawned runs `job` here instead (the ring then
-/// waits for the pass, as before); a worker panic resumes here.
+/// waits for the pass, as before); a worker panic resumes here. With no
+/// stop or deadline there is nothing to abandon for, so the value always
+/// crosses back.
 #[cfg_attr(not(test), allow(dead_code))] // Production waits check the deadline; tests use the plain wait.
-pub(crate) fn collect_off_thread<T: Send>(
-    job: impl FnOnce() -> T + Send,
+pub(crate) fn collect_off_thread<T: Send + 'static>(
+    job: impl FnOnce() -> T + Send + 'static,
     tick: Duration,
     service: &mut dyn FnMut(),
 ) -> T {
-    collect_off_thread_inner(job, tick, service, None)
+    match collect_off_thread_inner(job, tick, service, None, &|| false, Duration::MAX) {
+        CollectionOutcome::Completed(value) => value,
+        CollectionOutcome::Abandoned(_) => {
+            unreachable!("no stop or deadline can trigger abandonment")
+        }
+    }
 }
 
-fn collect_off_thread_inner<T: Send>(
-    job: impl FnOnce() -> T + Send,
+fn collect_off_thread_inner<T: Send + 'static>(
+    job: impl FnOnce() -> T + Send + 'static,
     tick: Duration,
     service: &mut dyn FnMut(),
     deadline: Option<Instant>,
-) -> T {
+    stop: &dyn Fn() -> bool,
+    grace: Duration,
+) -> CollectionOutcome<T> {
     use std::sync::mpsc::{self, RecvTimeoutError};
-    let slot = std::sync::Mutex::new(Some(job));
-    let take = |slot: &std::sync::Mutex<Option<_>>| {
-        slot.lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .take()
-    };
-    std::thread::scope(|scope| {
-        let (sender, results) = mpsc::sync_channel(1);
-        let slot = &slot;
-        let spawned = if worker_spawn_test_failure() {
-            Err(std::io::Error::other("injected collection spawn failure"))
-        } else {
-            std::thread::Builder::new()
-                .name("p11scope-collect".into())
-                .spawn_scoped(scope, move || {
-                    if let Some(job) = take(slot) {
-                        let _ = sender.send(job());
-                    }
-                })
-        };
-        let worker = match spawned {
-            Ok(worker) => worker,
-            Err(error) => {
-                let _ = crate::sink::try_stderr_line(&format!(
-                    "p11scope: collecting this pass on the main thread (no worker thread: \
-                     {error}); the lifecycle ring waits for it"
-                ));
-                let job = take(slot).expect("an unspawned worker never took the job");
-                return job();
-            }
-        };
-        let mut schedule = TickSchedule::starting(Instant::now(), tick);
-        let mut deadline_noted = false;
-        loop {
-            match results.recv_timeout(schedule.wait(Instant::now())) {
-                Ok(value) => return value,
-                Err(RecvTimeoutError::Timeout) => {
-                    service();
-                    schedule.advance(Instant::now());
-                    // Name a passed run deadline once while the worker
-                    // still runs; the wait keeps servicing until the
-                    // value crosses back, never dropping the pass.
-                    if !deadline_noted && deadline.is_some_and(|end| Instant::now() >= end) {
-                        deadline_noted = true;
-                        let _ = crate::sink::try_stderr_line(
-                            "p11scope: the run deadline passed while this pass was still collecting; waiting for the collection to finish so the report keeps its evidence",
-                        );
-                        #[cfg(test)]
-                        collection_deadline_test::note();
-                    }
+    // The job waits here until the worker takes it, so a spawn failure can
+    // still run it inline. Shared (not scoped): the worker is owned, and on
+    // abandonment its handle drops and the wedged thread detaches.
+    let slot = std::sync::Arc::new(std::sync::Mutex::new(Some(job)));
+    let (sender, results) = mpsc::sync_channel(1);
+    let worker = if worker_spawn_test_failure() {
+        Err(std::io::Error::other("injected collection spawn failure"))
+    } else {
+        let slot = std::sync::Arc::clone(&slot);
+        std::thread::Builder::new()
+            .name("p11scope-collect".into())
+            .spawn(move || {
+                let job = slot
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .take();
+                if let Some(job) = job {
+                    let _ = sender.send(job());
                 }
-                Err(RecvTimeoutError::Disconnected) => match worker.join() {
-                    Err(panic) => std::panic::resume_unwind(panic),
-                    Ok(()) => unreachable!("the worker sends its result before it ends"),
-                },
+            })
+    };
+    let worker = match worker {
+        Ok(worker) => worker,
+        Err(error) => {
+            if let Some(cause) = abandon_trigger(deadline, stop) {
+                // A stop or deadline already pends and no worker exists to
+                // detach: abandon at once instead of running a possibly
+                // wedged read inline on the loop thread.
+                let _ = crate::sink::try_stderr_line(&abandon_collection_line(cause, grace));
+                return CollectionOutcome::Abandoned(cause);
             }
+            let _ = crate::sink::try_stderr_line(&format!(
+                "p11scope: collecting this pass on the main thread (no worker thread: \
+                 {error}); the lifecycle ring waits for it"
+            ));
+            let job = slot
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .take()
+                .expect("an unspawned worker never took the job");
+            return CollectionOutcome::Completed(job());
         }
-    })
+    };
+    let mut schedule = TickSchedule::starting(Instant::now(), tick);
+    let mut deadline_noted = false;
+    let mut grace_start: Option<Instant> = None;
+    loop {
+        match results.recv_timeout(schedule.wait(Instant::now())) {
+            Ok(value) => {
+                // The worker sent, so it is exiting; the join reaps it.
+                let _ = worker.join();
+                return CollectionOutcome::Completed(value);
+            }
+            Err(RecvTimeoutError::Timeout) => {
+                service();
+                schedule.advance(Instant::now());
+                // Name a passed run deadline once while the worker still
+                // runs; the wait keeps servicing through the grace, then
+                // abandons instead of hanging past it.
+                if !deadline_noted && deadline.is_some_and(|end| Instant::now() >= end) {
+                    deadline_noted = true;
+                    let _ = crate::sink::try_stderr_line(
+                        "p11scope: the run deadline passed while this pass was still collecting; waiting for the collection to finish so the report keeps its evidence",
+                    );
+                    #[cfg(test)]
+                    collection_deadline_test::note();
+                }
+                if let Some(cause) = abandon_trigger(deadline, stop) {
+                    let start = *grace_start.get_or_insert_with(Instant::now);
+                    if Instant::now().duration_since(start) >= grace {
+                        // Detach: dropping the handle frees the wait; the
+                        // wedged worker keeps running and its late send
+                        // fails silently once this receiver is gone.
+                        drop(worker);
+                        let _ =
+                            crate::sink::try_stderr_line(&abandon_collection_line(cause, grace));
+                        return CollectionOutcome::Abandoned(cause);
+                    }
+                } else {
+                    grace_start = None;
+                }
+            }
+            Err(RecvTimeoutError::Disconnected) => match worker.join() {
+                Err(panic) => std::panic::resume_unwind(panic),
+                Ok(()) => unreachable!("the worker sends its result before it ends"),
+            },
+        }
+    }
 }
 
 fn worker_spawn_test_failure() -> bool {
@@ -4261,6 +4414,10 @@ where
     // A PID/System stop latched in-loop (F9): the post-loop host gate is
     // then skipped, so the host still stops exactly once per run.
     let mut stop_latched = false;
+    // A pass collection abandoned mid-loop (B1/B121): the terminal path
+    // publishes its named gap instead of the zero-pass diagnostic (whose
+    // generic text would contradict the abandonment's own record).
+    let mut abandoned_collection = false;
     // The zero-pass diagnostic's inputs, hoisted out of the loop body:
     // completed passes, the first latch's cause, completed collections
     // discarded past the stop, and the loop's start time.
@@ -4365,7 +4522,7 @@ where
                 };
                 // The ring first, then the display (C5.3): on a fixed-rate schedule,
                 // so the draw never delays the next ring service.
-                let collected = collect_job_off_thread(
+                let outcome = collect_job_off_thread(
                     job,
                     clock.collection_tick,
                     &mut || {
@@ -4399,7 +4556,34 @@ where
                         }
                     },
                     clock.deadline,
+                    clock.stop,
+                    COLLECTION_ABANDON_GRACE,
                 );
+                let collected = match outcome {
+                    CollectionOutcome::Completed(collected) => collected,
+                    CollectionOutcome::Abandoned(cause) => {
+                        // B1/B121: the worker wedged past a stop or the
+                        // deadline plus the grace. It is detached already;
+                        // publish prior passes with a named gap and end the
+                        // run (never hang, never lose completed data).
+                        abandoned_collection = true;
+                        stop_cause.get_or_insert(match cause {
+                            CollectionAbandonCause::OperatorStop => ZeroPassCause::OperatorStop,
+                            CollectionAbandonCause::Deadline => ZeroPassCause::Deadline,
+                        });
+                        driver.host().note_scope_gap(
+                            ABANDONED_COLLECTION_SUBJECT.into(),
+                            abandoned_collection_reason(cause, passes),
+                        );
+                        if let Some(control) = &control {
+                            latch_collection_stop(control, clock);
+                        } else {
+                            driver.host().stop_coordinator();
+                            stop_latched = true;
+                        }
+                        break;
+                    }
+                };
                 if let Some(control) = &control {
                     latch_collection_stop(control, clock);
                 }
@@ -4864,10 +5048,13 @@ where
     // here plus one stderr line from the outcome at the finalizer — both
     // informational, exit 0 and schemas unchanged. Error runs keep only
     // their failure gap, and a trailing discard after published passes
-    // stays silent. Covers the scan-only return below and both
+    // stays silent. An abandoned collection owns its zero-pass story
+    // through its own named gap instead (the generic "before pass 0
+    // started / no collection ran" text would contradict the abandonment
+    // mid-collection). Covers the scan-only return below and both
     // cancelled-startup branches (scoped reads the control's sticky
     // latch; the stop callback itself is never re-queried).
-    let zero_pass = if error.is_none() && passes == 0 {
+    let zero_pass = if error.is_none() && passes == 0 && !abandoned_collection {
         let elapsed = loop_start.elapsed();
         if stop_latched {
             stop_cause.map(|cause| ZeroPassStop {
@@ -4910,14 +5097,14 @@ where
         // final view would silently drop the hold it discloses.
         let settle_owed = driver.publication_pending();
         driver.settle_joint_finish();
-        // Publish the failure gap (or the zero-pass diagnostic gap)
-        // without repeating the failed scan/pass. A failed publication
-        // commit must not turn the informational diagnostic into a run
-        // failure: exit 0 is preserved.
-        if error.is_some() || zero_pass.is_some() || settle_owed {
+        // Publish the failure gap (or the zero-pass diagnostic gap, or the
+        // abandonment gap) without repeating the failed scan/pass. A failed
+        // publication commit must not turn the informational diagnostic
+        // into a run failure: exit 0 is preserved.
+        if error.is_some() || zero_pass.is_some() || settle_owed || abandoned_collection {
             let _ = driver.commit(false);
         }
-        if zero_pass.is_some() {
+        if zero_pass.is_some() || abandoned_collection {
             // Terminal accounting for the diagnostic gap: it streams
             // under this final marker (zero scan counts, `final: true`),
             // so `new_gaps` still sums to every streamed gap without
@@ -6280,7 +6467,7 @@ mod stop_latch_tests {
         // one tick so the wait actually waits (an instant job never
         // ticks, so there is no overrun to name).
         take_collection_deadline_noted_for_test();
-        let value = collect_off_thread_with_deadline(
+        let CollectionOutcome::Completed(value) = collect_off_thread_with_deadline(
             || {
                 std::thread::sleep(std::time::Duration::from_millis(15));
                 7
@@ -6288,13 +6475,17 @@ mod stop_latch_tests {
             std::time::Duration::from_millis(1),
             &mut || {},
             Some(std::time::Instant::now() - std::time::Duration::from_secs(1)),
-        );
+            &|| false,
+            COLLECTION_ABANDON_GRACE,
+        ) else {
+            panic!("a healthy worker completes inside the grace");
+        };
         assert_eq!(value, 7, "the worker's value still crosses back");
         assert!(
             take_collection_deadline_noted_for_test(),
             "a passed deadline is named once"
         );
-        let silent = collect_off_thread_with_deadline(
+        let CollectionOutcome::Completed(silent) = collect_off_thread_with_deadline(
             || {
                 std::thread::sleep(std::time::Duration::from_millis(15));
                 7
@@ -6302,7 +6493,11 @@ mod stop_latch_tests {
             std::time::Duration::from_millis(1),
             &mut || {},
             None,
-        );
+            &|| false,
+            COLLECTION_ABANDON_GRACE,
+        ) else {
+            panic!("a healthy worker completes without a trigger");
+        };
         assert_eq!(silent, 7);
         assert!(
             !take_collection_deadline_noted_for_test(),
@@ -6797,11 +6992,25 @@ mod wedged_collection_tests {
         let _ = unsafe { libc::read(read_fd, byte.as_mut_ptr() as *mut libc::c_void, 1) };
     }
 
+    /// Runs a collection wait in a thread bounded by `timeout`: a regression
+    /// to an unbounded wait fails here instead of hanging the suite.
+    fn collect_with_timeout<T: Send + 'static>(
+        timeout: Duration,
+        run: impl FnOnce() -> T + Send + 'static,
+    ) -> Option<T> {
+        let (done_tx, done_rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = done_tx.send(run());
+        });
+        done_rx.recv_timeout(timeout).ok()
+    }
+
     struct WedgeOutcome {
         error: Option<String>,
         gaps: Vec<(String, String)>,
         collects: usize,
         applies: usize,
+        commits: usize,
         stops: usize,
         pass_markers: u64,
         stop_markers: u64,
@@ -6873,6 +7082,7 @@ mod wedged_collection_tests {
                     gaps: driver.host.gaps.clone(),
                     collects: driver.collects,
                     applies: driver.applies,
+                    commits: driver.commits,
                     stops: driver.host.stops,
                     pass_markers: pass_markers.load(Ordering::SeqCst),
                     stop_markers: stop_markers.load(Ordering::SeqCst),
@@ -6897,7 +7107,9 @@ mod wedged_collection_tests {
             done.load(Ordering::SeqCst),
             "releasing the wedge did not free the run (test bug)"
         );
-        worker.join().expect("the run thread joins after the release");
+        worker
+            .join()
+            .expect("the run thread joins after the release");
         let outcome = record.lock().unwrap().take().expect("the run recorded");
         (in_time, outcome)
     }
@@ -6922,8 +7134,15 @@ mod wedged_collection_tests {
         assert!(outcome.error.is_none(), "{:?}", outcome.error);
         assert_eq!(outcome.collects, 1);
         assert_eq!(outcome.applies, 0, "the abandoned pass never applies");
+        assert_eq!(
+            outcome.commits, 1,
+            "the terminal commit publishes the abandonment gap"
+        );
         assert_eq!(outcome.pass_markers, 0);
-        assert_eq!(outcome.stop_markers, 1, "the terminal marker streams the gap");
+        assert_eq!(
+            outcome.stop_markers, 1,
+            "the terminal marker streams the gap"
+        );
         assert_eq!(outcome.stops, 1, "the host stops exactly once");
         assert_eq!(
             outcome.gaps,
@@ -6960,8 +7179,15 @@ mod wedged_collection_tests {
         assert!(outcome.error.is_none(), "{:?}", outcome.error);
         assert_eq!(outcome.collects, 1);
         assert_eq!(outcome.applies, 0, "the abandoned pass never applies");
+        assert_eq!(
+            outcome.commits, 1,
+            "the terminal commit publishes the abandonment gap"
+        );
         assert_eq!(outcome.pass_markers, 0);
-        assert_eq!(outcome.stop_markers, 1, "the terminal marker streams the gap");
+        assert_eq!(
+            outcome.stop_markers, 1,
+            "the terminal marker streams the gap"
+        );
         assert_eq!(outcome.stops, 1, "the host stops exactly once");
         assert_eq!(
             outcome.gaps,
@@ -6995,8 +7221,13 @@ mod wedged_collection_tests {
         // A far-future deadline: without one the loop ends after the single
         // snapshot pass and pass 1 never starts.
         let deadline = Instant::now() + Duration::from_secs(600);
-        let (in_time, outcome) =
-            run_wedged(script, Some(deadline), stop_flag, write, Duration::from_secs(3));
+        let (in_time, outcome) = run_wedged(
+            script,
+            Some(deadline),
+            stop_flag,
+            write,
+            Duration::from_secs(3),
+        );
         assert!(
             in_time,
             "RED: the run hung on a wedged pass-1 collection past an operator stop"
@@ -7004,8 +7235,15 @@ mod wedged_collection_tests {
         assert!(outcome.error.is_none(), "{:?}", outcome.error);
         assert_eq!(outcome.collects, 2, "both collections started");
         assert_eq!(outcome.applies, 1, "only the prior pass applies");
+        assert_eq!(
+            outcome.commits, 2,
+            "the prior pass commits, then the terminal commit publishes the gap"
+        );
         assert_eq!(outcome.pass_markers, 1, "the prior pass publishes");
-        assert_eq!(outcome.stop_markers, 1, "the terminal marker streams the gap");
+        assert_eq!(
+            outcome.stop_markers, 1,
+            "the terminal marker streams the gap"
+        );
         assert_eq!(outcome.stops, 1, "the host stops exactly once");
         assert_eq!(
             outcome.gaps,
@@ -7015,6 +7253,161 @@ mod wedged_collection_tests {
                  after the 1s abandon grace, so this pass was abandoned"
                     .to_string()
             )],
+        );
+    }
+
+    #[test]
+    fn direct_wedged_worker_abandons_after_an_operator_stop() {
+        // Direct seam with a short grace: the pipe-blocked job never
+        // returns, the stop is set, so the wait abandons (it would hang
+        // forever without the bound). The elapsed pins the grace from both
+        // sides: at least the grace waited, far below any hang.
+        let (read_fd, write) = blocking_pipe();
+        let grace = Duration::from_millis(100);
+        let start = Instant::now();
+        let outcome = collect_with_timeout(Duration::from_secs(5), move || {
+            collect_off_thread_with_deadline(
+                move || {
+                    block_on_pipe(read_fd);
+                    7
+                },
+                Duration::from_millis(1),
+                &mut || {},
+                None,
+                &|| true,
+                grace,
+            )
+        })
+        .expect("the wait stays bounded");
+        let elapsed = start.elapsed();
+        drop(write);
+        assert!(
+            matches!(
+                outcome,
+                CollectionOutcome::Abandoned(CollectionAbandonCause::OperatorStop)
+            ),
+            "a wedged worker abandons after a stop"
+        );
+        assert!(
+            elapsed >= grace,
+            "the wait honors the grace before abandoning ({elapsed:?})"
+        );
+        assert!(
+            elapsed < Duration::from_secs(10),
+            "the wait stays bounded ({elapsed:?})"
+        );
+    }
+
+    #[test]
+    fn direct_wedged_worker_abandons_after_the_deadline() {
+        let (read_fd, write) = blocking_pipe();
+        // The deadline note is thread-local, so it is taken inside the
+        // timeout thread and handed back with the outcome.
+        let (outcome, noted) = collect_with_timeout(Duration::from_secs(5), move || {
+            take_collection_deadline_noted_for_test();
+            let outcome = collect_off_thread_with_deadline(
+                move || {
+                    block_on_pipe(read_fd);
+                    7
+                },
+                Duration::from_millis(1),
+                &mut || {},
+                Some(Instant::now() - Duration::from_secs(1)),
+                &|| false,
+                Duration::from_millis(50),
+            );
+            (outcome, take_collection_deadline_noted_for_test())
+        })
+        .expect("the wait stays bounded");
+        drop(write);
+        assert!(
+            matches!(
+                outcome,
+                CollectionOutcome::Abandoned(CollectionAbandonCause::Deadline)
+            ),
+            "a wedged worker abandons past the deadline"
+        );
+        assert!(
+            noted,
+            "the deadline is still named once before the abandonment"
+        );
+    }
+
+    #[test]
+    fn direct_stop_wins_over_a_passed_deadline() {
+        let (read_fd, write) = blocking_pipe();
+        let outcome = collect_with_timeout(Duration::from_secs(5), move || {
+            collect_off_thread_with_deadline(
+                move || {
+                    block_on_pipe(read_fd);
+                    7
+                },
+                Duration::from_millis(1),
+                &mut || {},
+                Some(Instant::now() - Duration::from_secs(1)),
+                &|| true,
+                Duration::from_millis(50),
+            )
+        })
+        .expect("the wait stays bounded");
+        drop(write);
+        assert!(
+            matches!(
+                outcome,
+                CollectionOutcome::Abandoned(CollectionAbandonCause::OperatorStop)
+            ),
+            "an operator stop is the salient cause when both end the run"
+        );
+    }
+
+    #[test]
+    fn direct_spawn_failure_abandons_at_once_when_a_stop_pends() {
+        // No worker exists to detach: a pending stop abandons without
+        // running the (possibly wedged) job inline on the loop thread.
+        let ran = Arc::new(AtomicBool::new(false));
+        let outcome = worker_spawn_test::fail_next({
+            let ran = Arc::clone(&ran);
+            move || {
+                collect_off_thread_with_deadline(
+                    move || {
+                        ran.store(true, Ordering::SeqCst);
+                        7
+                    },
+                    Duration::from_millis(1),
+                    &mut || {},
+                    None,
+                    &|| true,
+                    Duration::from_millis(50),
+                )
+            }
+        });
+        assert!(
+            matches!(
+                outcome,
+                CollectionOutcome::Abandoned(CollectionAbandonCause::OperatorStop)
+            ),
+            "spawn failure with a pending stop abandons at once"
+        );
+        assert!(!ran.load(Ordering::SeqCst), "the job never ran inline");
+    }
+
+    #[test]
+    fn direct_spawn_failure_still_runs_inline_without_a_trigger() {
+        // The preserved fallback: with no stop or deadline, a spawn
+        // failure runs the job here, exactly as before.
+        let outcome = worker_spawn_test::fail_next(|| {
+            collect_off_thread_with_deadline(
+                || 7,
+                Duration::from_millis(1),
+                &mut || {},
+                None,
+                &|| false,
+                Duration::from_millis(50),
+            )
+        });
+        assert!(
+            matches!(outcome, CollectionOutcome::Completed(7)),
+            "spawn failure without a trigger runs inline"
         );
     }
 }

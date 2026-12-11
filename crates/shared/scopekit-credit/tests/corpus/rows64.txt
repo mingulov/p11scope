@@ -1,0 +1,32 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+# case: rows64
+# input => recorded outcome (from the transcription)
+budget=0 rows=0 => done=1 rows=0 adm=0 left=0
+budget=0 rows=1 => done=1 rows=1 adm=0 left=0
+budget=0 rows=63 => done=1 rows=63 adm=0 left=0
+budget=0 rows=64 => done=0 rows=64 adm=0 left=0
+budget=0 rows=65 => done=0 rows=64 adm=0 left=0
+budget=1 rows=63 => done=1 rows=63 adm=0 left=1
+budget=1 rows=64 => done=1 rows=64 adm=1 left=0
+budget=1 rows=65 => done=1 rows=65 adm=1 left=0
+budget=1 rows=128 => done=0 rows=128 adm=1 left=0
+budget=2 rows=128 => done=1 rows=128 adm=2 left=0
+budget=2 rows=129 => done=1 rows=129 adm=2 left=0
+budget=3 rows=1000 => done=0 rows=256 adm=3 left=0
+budget=5 rows=2 => done=1 rows=2 adm=0 left=5
+budget=10 rows=3 => done=1 rows=3 adm=0 left=10
+budget=2 rows=275 => done=0 rows=192 adm=2 left=0
+budget=0 rows=689 => done=0 rows=64 adm=0 left=0
+budget=9 rows=514 => done=1 rows=514 adm=8 left=1
+budget=2 rows=64 => done=1 rows=64 adm=1 left=1
+budget=0 rows=355 => done=0 rows=64 adm=0 left=0
+budget=9 rows=385 => done=1 rows=385 adm=6 left=3
+budget=3 rows=55 => done=1 rows=55 adm=0 left=3
+budget=4 rows=154 => done=1 rows=154 adm=2 left=2
+budget=7 rows=460 => done=1 rows=460 adm=7 left=0
+budget=5 rows=441 => done=0 rows=384 adm=5 left=0
+budget=8 rows=63 => done=1 rows=63 adm=0 left=8
+budget=0 rows=0 => done=1 rows=0 adm=0 left=0
+budget=6 rows=621 => done=0 rows=448 adm=6 left=0
+budget=7 rows=523 => done=0 rows=512 adm=7 left=0

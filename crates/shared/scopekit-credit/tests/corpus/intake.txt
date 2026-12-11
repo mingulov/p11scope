@@ -1,0 +1,27 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+# case: intake
+# input => recorded outcome (from the transcription)
+pending=0 d=100 adv=1 => staged=0 n=0
+pending=1 d=100 adv=1 => staged=1 n=1
+pending=63 d=100 adv=1 => staged=63 n=63
+pending=64 d=100 adv=1 => staged=64 n=64
+pending=65 d=100 adv=1 => staged=64 n=64
+pending=200 d=100 adv=1 => staged=64 n=64
+pending=200 d=100 adv=0 => staged=64 n=64
+pending=200 d=1 adv=1 => staged=0 n=1
+pending=200 d=0 adv=1 => staged=0 n=1
+pending=200 d=-5 adv=1 => staged=0 n=1
+pending=200 d=10 adv=5 => staged=1 n=2
+pending=112 d=24 adv=4 => staged=5 n=6
+pending=204 d=74 adv=4 => staged=18 n=19
+pending=128 d=81 adv=5 => staged=16 n=17
+pending=211 d=107 adv=0 => staged=64 n=64
+pending=213 d=32 adv=3 => staged=10 n=11
+pending=234 d=43 adv=2 => staged=21 n=22
+pending=3 d=42 adv=5 => staged=3 n=3
+pending=211 d=98 adv=3 => staged=32 n=33
+pending=255 d=86 adv=2 => staged=42 n=43
+pending=78 d=56 adv=3 => staged=18 n=19
+pending=98 d=45 adv=2 => staged=22 n=23
+pending=151 d=77 adv=5 => staged=15 n=16

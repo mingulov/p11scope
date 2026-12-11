@@ -1,0 +1,41 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+# case: holder
+# input => recorded outcome (from the transcription)
+ops=C65536 => v=1 spent=65536 def=0 rh=0 over=0
+ops=C65536,C1 => v=10 spent=65536 def=1 rh=0 over=65537
+ops=C65537 => v=0 spent=0 def=1 rh=0 over=65537
+ops=C0 => v=1 spent=0 def=0 rh=0 over=0
+ops=C1000 => v=1 spent=1000 def=0 rh=0 over=0
+ops=C1100,C64436 => v=11 spent=65536 def=0 rh=0 over=0
+ops=C64436,C1100 => v=11 spent=65536 def=0 rh=0 over=0
+ops=C60000,C6000 => v=10 spent=60000 def=1 rh=0 over=66000
+ops=C1000,C60000 => v=11 spent=61000 def=0 rh=0 over=0
+ops=R1000,C64536 => v=11 spent=64536 def=0 rh=0 over=0
+ops=R1000,C64537 => v=10 spent=0 def=0 rh=1 over=0
+ops=R1000,F64537 => v=11 spent=64537 def=0 rh=0 over=0
+ops=R65536,C1 => v=10 spent=0 def=0 rh=1 over=0
+ops=R65536,F1 => v=11 spent=1 def=0 rh=0 over=0
+ops=R70000,C1 => v=10 spent=0 def=0 rh=1 over=0
+ops=C18446744073709551615 => v=0 spent=0 def=1 rh=0 over=18446744073709551615
+ops=C4294967296 => v=0 spent=0 def=1 rh=0 over=4294967296
+ops=C59231,C24606,C8596 => v=100 spent=59231 def=2 rh=0 over=83837
+ops=C48765,F49610 => v=10 spent=48765 def=1 rh=0 over=98375
+ops=R1615,C28670,C9750,C34861,C41806 => v=11100 spent=38420 def=2 rh=0 over=80226
+ops=F39508,C37112,C0,C21828,F1279 => v=10111 spent=62615 def=1 rh=0 over=76620
+ops=C183 => v=1 spent=183 def=0 rh=0 over=0
+ops=R2243,C12841,F54633,R3,C43448,C0 => v=110111 spent=56289 def=1 rh=0 over=67474
+ops=C58884,R3150,R42039,F59646,R3 => v=11101 spent=58884 def=1 rh=0 over=118530
+ops=C9616,F63166 => v=10 spent=9616 def=1 rh=0 over=72782
+ops=F63,C128,C33084,F15856,R43816 => v=11111 spent=49131 def=0 rh=0 over=0
+ops=F1,R52692,C64,R2 => v=1111 spent=65 def=0 rh=0 over=0
+ops=R60576 => v=1 spent=0 def=0 rh=0 over=0
+ops=C68746,C32720,C30498,F15102,C17217,F46361 => v=011000 spent=63218 def=4 rh=0 over=109579
+ops=C55,C2,C63 => v=111 spent=120 def=0 rh=0 over=0
+ops=C12712,R51585,R51475,C63,C33732,C66858 => v=111100 spent=12775 def=1 rh=1 over=79633
+ops=R63545,C0,F69356,F3 => v=1101 spent=3 def=1 rh=0 over=69356
+ops=C27483,C29071,C29084 => v=110 spent=56554 def=1 rh=0 over=85638
+ops=C55983,C52734,C2,R58827,C64 => v=10110 spent=55985 def=1 rh=1 over=108717
+ops=C59922 => v=1 spent=59922 def=0 rh=0 over=0
+ops=C1,C65,R15647,C68124,C63 => v=11101 spent=129 def=1 rh=0 over=68190
+ops=C53318,F33218,F13993,F7652 => v=1001 spent=60970 def=2 rh=0 over=86536

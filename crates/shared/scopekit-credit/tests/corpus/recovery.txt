@@ -1,0 +1,40 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+# case: recovery
+# input => recorded outcome (from the transcription)
+ops=V => v=1 vis=1 q=0 lim=128 r=127
+ops=Q,Q,Q,Q,Q => v=11110 vis=0 q=4 lim=128 r=128
+ops=S128 => v=1 vis=128 q=0 lim=128 r=0
+ops=S129 => v=0 vis=0 q=0 lim=128 r=128
+ops=S0 => v=1 vis=0 q=0 lim=128 r=128
+ops=S10,L5,S0 => v=110 vis=10 q=0 lim=5 r=0
+ops=S10,L5,V => v=110 vis=10 q=0 lim=5 r=0
+ops=L16,V,V,S14,L128 => v=11111 vis=16 q=0 lim=128 r=112
+ops=S100,L116,S16,S1 => v=1110 vis=116 q=0 lim=116 r=0
+ops=L0,V,Q => v=101 vis=0 q=1 lim=0 r=0
+ops=L1,V,V => v=110 vis=1 q=0 lim=1 r=0
+ops=L127,S127,S1 => v=110 vis=127 q=0 lim=127 r=0
+ops=L200,S128,S1 => v=110 vis=128 q=0 lim=128 r=0
+ops=L999999999999,S128 => v=11 vis=128 q=0 lim=128 r=0
+ops=S2,S2,S3 => v=111 vis=7 q=0 lim=128 r=121
+ops=S64,S64,S1 => v=110 vis=128 q=0 lim=128 r=0
+ops=Q,Q,L110,V => v=1111 vis=1 q=2 lim=110 r=109
+ops=Q,Q,S80,S66,S1,L43,Q,S50 => v=11101110 vis=81 q=3 lim=43 r=0
+ops=V,S128,Q,Q,V,V,L2,Q,S65 => v=101111110 vis=3 q=3 lim=2 r=0
+ops=L110,L103,V,S81,Q,V,L133,S10 => v=11111111 vis=93 q=1 lim=128 r=35
+ops=L52,S79,L53,L63,S1,Q,V,S115,V => v=101111101 vis=3 q=1 lim=63 r=60
+ops=L64,V,S55,Q => v=1111 vis=56 q=1 lim=64 r=8
+ops=Q,S64,V,Q,V,V => v=111111 vis=67 q=2 lim=128 r=61
+ops=Q,L24,S137,Q,Q,Q,L1 => v=1101111 vis=0 q=4 lim=1 r=1
+ops=L77,V,Q,L2,V,S57 => v=111110 vis=2 q=1 lim=2 r=0
+ops=V,S3,L110,S17,S123,S120,Q,Q,V => v=111100111 vis=22 q=2 lim=110 r=88
+ops=V,L86,S129,S118,Q,L0,Q => v=1100111 vis=1 q=2 lim=0 r=0
+ops=Q,L109,Q,L130,L76,Q,V => v=1111111 vis=1 q=3 lim=76 r=75
+ops=V,L0,S32,S3,L58,V,Q,L44 => v=11001111 vis=2 q=1 lim=44 r=42
+ops=L136,Q,V,L65,V => v=11111 vis=2 q=1 lim=65 r=63
+ops=V,L89,V,V,Q,L1 => v=111111 vis=3 q=1 lim=1 r=0
+ops=L91,S64,V,V,S81,Q,V,S63,S124 => v=111101100 vis=67 q=1 lim=91 r=24
+ops=V,Q,L44,Q,Q,Q,V => v=1111111 vis=2 q=4 lim=44 r=42
+ops=S133,V,L66,L35,V,S63,L144,L108 => v=01111011 vis=2 q=0 lim=108 r=106
+ops=L42,L18,S63,L94,L131,S2,V,S1 => v=11011111 vis=4 q=0 lim=128 r=124
+ops=L124,V,S140,S9,V,L6,V => v=1101110 vis=11 q=0 lim=6 r=0

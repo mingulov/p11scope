@@ -1,0 +1,32 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+# case: cgroup
+# input => recorded outcome (from the transcription)
+limit=0 used0=0 amounts=0 => v=1 used=0
+limit=0 used0=0 amounts=1 => v=0 used=0
+limit=1 used0=0 amounts=1,1 => v=10 used=1
+limit=1 used0=1 amounts=0 => v=1 used=1
+limit=1 used0=1 amounts=1 => v=0 used=1
+limit=1 used0=2 amounts=0 => v=1 used=2
+limit=1 used0=2 amounts=1 => v=0 used=2
+limit=64 used0=0 amounts=64 => v=1 used=64
+limit=64 used0=0 amounts=65 => v=0 used=0
+limit=64 used0=63 amounts=1,1 => v=10 used=64
+limit=1048576 used0=0 amounts=1048576,1 => v=10 used=1048576
+limit=1048576 used0=1048576 amounts=0 => v=1 used=1048576
+limit=580 used0=406 amounts=580,555,65,41 => v=0011 used=512
+limit=940 used0=293 amounts=552 => v=1 used=845
+limit=1096 used0=128 amounts=52,65,281,595 => v=1110 used=526
+limit=55 used0=20 amounts=27,32,14,34 => v=1000 used=47
+limit=0 used0=1 amounts=3,3 => v=00 used=1
+limit=3 used0=1 amounts=0 => v=1 used=1
+limit=65 used0=0 amounts=63,18,17,15 => v=1000 used=63
+limit=60 used0=63 amounts=63 => v=0 used=63
+limit=64 used0=30 amounts=13,10 => v=11 used=53
+limit=449 used0=204 amounts=0,377,1 => v=101 used=205
+limit=331 used0=218 amounts=91,289,310 => v=100 used=309
+limit=64 used0=35 amounts=60,17,62 => v=010 used=52
+limit=840 used0=674 amounts=268,3,62,246,742 => v=01100 used=739
+limit=55 used0=46 amounts=20,44,22,52 => v=0000 used=46
+limit=132 used0=123 amounts=115,65,79 => v=000 used=123
+limit=2 used0=1 amounts=2,2,2 => v=000 used=1

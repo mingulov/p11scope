@@ -1,0 +1,33 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+# case: work
+# input => recorded outcome (from the transcription)
+ops=R0 => o=Y
+ops=R1 => o=1
+ops=R64 => o=64
+ops=Q0,64 => o=0
+ops=Q1,64 => o=1
+ops=Q63,64 => o=63
+ops=Q64,64 => o=64
+ops=Q65,64 => o=64
+ops=Q1024,256 => o=256
+ops=A256,256 => o=1
+ops=A257,256 => o=0
+ops=A255,256 => o=1
+ops=R64;Q1024,64;A1024,256 => o=64,64,0
+ops=A727,16;A338,16;Q128,16 => o=0,0,16
+ops=R995;Q0,16 => o=995,0
+ops=R663;A692,16;Q861,16;Q1079,256 => o=663,0,16,256
+ops=R931 => o=931
+ops=Q110,16 => o=16
+ops=R307;Q183,16 => o=307,16
+ops=Q150,16 => o=16
+ops=Q55,16;R223;R3 => o=16,223,3
+ops=R714 => o=714
+ops=A627,256;R0;Q64,16;Q710,16 => o=0,Y,16,16
+ops=A125,256;A18,1024;A63,16;A215,16;A55,16 => o=1,1,0,0,0
+ops=R877 => o=877
+ops=A423,16;A531,16;A204,256;R128 => o=0,0,1,128
+ops=Q748,256;R1037 => o=256,1037
+ops=R1;A1056,16;Q0,256;Q259,16;Q53,64 => o=1,0,0,16,53
+ops=R91;R521 => o=91,521

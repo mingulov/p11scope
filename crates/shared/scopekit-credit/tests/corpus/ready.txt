@@ -1,0 +1,45 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+# case: ready
+# input => recorded outcome (from the transcription)
+max=16384 wall=50 taken=0 elapsed=0 => exh=0
+max=16384 wall=50 taken=0 elapsed=1 => exh=0
+max=16384 wall=50 taken=0 elapsed=49 => exh=0
+max=16384 wall=50 taken=0 elapsed=50 => exh=1
+max=16384 wall=50 taken=0 elapsed=51 => exh=1
+max=16384 wall=50 taken=1 elapsed=0 => exh=0
+max=16384 wall=50 taken=1 elapsed=1 => exh=0
+max=16384 wall=50 taken=1 elapsed=49 => exh=0
+max=16384 wall=50 taken=1 elapsed=50 => exh=1
+max=16384 wall=50 taken=1 elapsed=51 => exh=1
+max=16384 wall=50 taken=16383 elapsed=0 => exh=0
+max=16384 wall=50 taken=16383 elapsed=1 => exh=0
+max=16384 wall=50 taken=16383 elapsed=49 => exh=0
+max=16384 wall=50 taken=16383 elapsed=50 => exh=1
+max=16384 wall=50 taken=16383 elapsed=51 => exh=1
+max=16384 wall=50 taken=16384 elapsed=0 => exh=1
+max=16384 wall=50 taken=16384 elapsed=1 => exh=1
+max=16384 wall=50 taken=16384 elapsed=49 => exh=1
+max=16384 wall=50 taken=16384 elapsed=50 => exh=1
+max=16384 wall=50 taken=16384 elapsed=51 => exh=1
+max=16384 wall=50 taken=16385 elapsed=0 => exh=1
+max=16384 wall=50 taken=16385 elapsed=1 => exh=1
+max=16384 wall=50 taken=16385 elapsed=49 => exh=1
+max=16384 wall=50 taken=16385 elapsed=50 => exh=1
+max=16384 wall=50 taken=16385 elapsed=51 => exh=1
+max=16384 wall=50 taken=18446744073709551615 elapsed=0 => exh=1
+max=0 wall=50 taken=0 elapsed=0 => exh=1
+max=1 wall=0 taken=0 elapsed=0 => exh=1
+max=1 wall=1 taken=1 elapsed=0 => exh=1
+max=6640 wall=65 taken=2 elapsed=63 => exh=0
+max=12008 wall=83 taken=9916 elapsed=94 => exh=1
+max=128 wall=1 taken=15373 elapsed=99 => exh=1
+max=12358 wall=61 taken=10523 elapsed=68 => exh=1
+max=11959 wall=20 taken=3 elapsed=8 => exh=0
+max=16153 wall=22 taken=128 elapsed=63 => exh=1
+max=7728 wall=2 taken=17339 elapsed=53 => exh=1
+max=2 wall=81 taken=4757 elapsed=7 => exh=1
+max=7252 wall=92 taken=11233 elapsed=44 => exh=1
+max=1 wall=97 taken=13171 elapsed=64 => exh=1
+max=55 wall=74 taken=13478 elapsed=64 => exh=1
+max=393 wall=63 taken=19086 elapsed=6 => exh=1

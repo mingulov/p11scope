@@ -1,0 +1,38 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+# case: leaf
+# input => recorded outcome (from the transcription)
+b=0 ops=U => v=0 r=0 s=0
+b=0 ops=N0 => v=1 r=0 s=0
+b=0 ops=N1 => v=0 r=0 s=0
+b=1 ops=U => v=1 r=0 s=1
+b=1 ops=U,U => v=10 r=0 s=1
+b=1 ops=N1 => v=1 r=0 s=1
+b=1 ops=N2 => v=0 r=1 s=0
+b=2 ops=N2,U => v=10 r=0 s=2
+b=2 ops=U,N2 => v=10 r=1 s=1
+b=3 ops=U,U,U,U => v=1110 r=0 s=3
+b=3 ops=N2,N2 => v=10 r=1 s=2
+b=7 ops=N2,N2,N2,N2 => v=1110 r=1 s=6
+b=64 ops=N64 => v=1 r=0 s=64
+b=64 ops=N55,N55 => v=10 r=9 s=55
+b=64 ops=N2,N2 => v=11 r=60 s=4
+b=65 ops=N64,U,U => v=110 r=0 s=65
+b=128 ops=N128 => v=1 r=0 s=128
+b=128 ops=N129 => v=0 r=128 s=0
+b=191 ops=N29,U,N55 => v=111 r=106 s=85
+b=128 ops=U,U,U,N40,N63,U => v=111111 r=21 s=107
+b=65 ops=N45,N7,U,N46,U,N6 => v=111011 r=5 s=60
+b=114 ops=N55,N2,N59,U,N49,U => v=110111 r=6 s=108
+b=0 ops=N2,U,N69,U,N23,N55,N37,N6 => v=00000000 r=0 s=0
+b=172 ops=N64,N12,U => v=111 r=95 s=77
+b=80 ops=U,N10,U,N65 => v=1111 r=3 s=77
+b=97 ops=U,U => v=11 r=95 s=2
+b=90 ops=N24 => v=1 r=66 s=24
+b=62 ops=N29 => v=1 r=33 s=29
+b=110 ops=U,U,N6,N52,N38,N64 => v=111110 r=12 s=98
+b=122 ops=U,U,N38,N8,U,N55,U,N14 => v=11111111 r=3 s=119
+b=63 ops=N51,U,U,U,U,N25 => v=111110 r=8 s=55
+b=63 ops=U,U,N16,U,U,U,N38 => v=1111111 r=4 s=59
+b=62 ops=U,N54,U => v=111 r=6 s=56
+b=167 ops=U,U,U,N64,N19,N21,N21 => v=1111111 r=39 s=128

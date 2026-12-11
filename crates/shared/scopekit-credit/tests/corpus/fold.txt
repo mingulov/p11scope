@@ -1,0 +1,32 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+# case: fold
+# input => recorded outcome (from the transcription)
+bound=0 queue=0 takes= => more=0 charged=0 visits=0
+bound=0 queue=5 takes=10,10 => more=1 charged=0 visits=0
+bound=64 queue=0 takes= => more=0 charged=0 visits=0
+bound=64 queue=1 takes=64,64 => more=1 charged=64 visits=64
+bound=64 queue=1 takes=65,65 => more=1 charged=64 visits=64
+bound=64 queue=1 takes=63,63 => more=1 charged=64 visits=64
+bound=64 queue=1 takes=0,0 => more=0 charged=2 visits=0
+bound=64 queue=4096 takes=0,0,0,0 => more=1 charged=64 visits=0
+bound=1 queue=1 takes=1 => more=1 charged=1 visits=1
+bound=2 queue=1 takes=1,1 => more=1 charged=2 visits=2
+bound=3 queue=2 takes=1,1,1,1 => more=1 charged=3 visits=3
+bound=128 queue=3 takes=64,64,64,64,64,64 => more=1 charged=128 visits=128
+bound=7 queue=5 takes= => more=1 charged=7 visits=0
+bound=8 queue=3 takes=101 => more=1 charged=8 visits=8
+bound=101 queue=4 takes= => more=0 charged=8 visits=0
+bound=47 queue=0 takes=10,0,85,59,0 => more=0 charged=0 visits=0
+bound=132 queue=1 takes=76,3,111,39 => more=0 charged=79 visits=79
+bound=126 queue=4 takes=79,3,64,8,55 => more=1 charged=126 visits=126
+bound=63 queue=2 takes=64,5,63,65,16,10 => more=1 charged=63 visits=63
+bound=10 queue=1 takes=99,64,35,128,35 => more=1 charged=10 visits=10
+bound=1 queue=4 takes=128,29,6,76 => more=1 charged=1 visits=1
+bound=2 queue=0 takes=1,65,55,49,61 => more=0 charged=0 visits=0
+bound=4 queue=3 takes=2,127,66 => more=1 charged=4 visits=4
+bound=1 queue=2 takes=8,82,124,49 => more=1 charged=1 visits=1
+bound=92 queue=5 takes=81 => more=0 charged=90 visits=81
+bound=140 queue=5 takes=120,128 => more=1 charged=140 visits=140
+bound=63 queue=2 takes=2,0,96,36,65,118 => more=1 charged=63 visits=62
+bound=128 queue=5 takes=129,125,93,13,84,63,1 => more=1 charged=128 visits=128

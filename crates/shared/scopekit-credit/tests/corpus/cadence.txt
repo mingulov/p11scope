@@ -1,0 +1,27 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+# case: cadence
+# input => recorded outcome (from the transcription)
+budget=0 costs=0 => v=1 b=0
+budget=0 costs=1 => v=0 b=0
+budget=1 costs=1,1 => v=10 b=0
+budget=512 costs=512 => v=1 b=0
+budget=512 costs=513 => v=0 b=512
+budget=512 costs=64,64,64,64,64,64,64,64,1 => v=111111110 b=0
+budget=1000 costs=512,512 => v=10 b=488
+budget=420 costs=561,71,239,65,537 => v=01110 b=45
+budget=519 costs=585,368,558,128,496 => v=01010 b=23
+budget=65 costs=146,112 => v=00 b=65
+budget=55 costs=0 => v=1 b=55
+budget=49 costs=303,375,575,310 => v=0000 b=49
+budget=411 costs=0 => v=1 b=411
+budget=3 costs=55,585,516,1 => v=0001 b=2
+budget=111 costs=68,69,42,63,392 => v=10100 b=1
+budget=702 costs=33,66 => v=11 b=603
+budget=270 costs=578,25,160 => v=011 b=85
+budget=412 costs=65,487,438,328,433 => v=10010 b=19
+budget=852 costs=575,437,380,380,72 => v=10001 b=205
+budget=802 costs=97,2 => v=11 b=703
+budget=162 costs=2,491 => v=10 b=160
+budget=639 costs=594,55,420,317,1 => v=10001 b=44
+budget=1084 costs=531,535,430,292,214,189 => v=110000 b=18

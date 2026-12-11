@@ -1,0 +1,38 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+# case: retry
+# input => recorded outcome (from the transcription)
+d=10 ops=P => v=1 r=64 s=0 n=1
+d=10 ops=V => v=1 r=63 s=1 n=1
+d=10 ops=W => v=1 r=64 s=0 n=1
+d=10 ops=P,C => v=11 r=63 s=1 n=1
+d=0 ops=P => v=0 r=64 s=0 n=1
+d=0 ops=V => v=0 r=64 s=0 n=1
+d=-3 ops=P,V,W => v=000 r=64 s=0 n=3
+d=10 ops=T10,P => v=10 r=64 s=0 n=1
+d=10 ops=T9,P => v=11 r=64 s=0 n=1
+d=10 ops=T11,V => v=10 r=64 s=0 n=1
+d=10 ops=P,C,T11,P,C => v=11100 r=63 s=1 n=2
+d=100 ops=V,V,V,V,V,V,V,V,V,V,V,V,V,V,V,V,V,V,V,V,V,V,V,V,V,V,V,V,V,V,V,V,V,V,V,V,V,V,V,V,V,V,V,V,V,V,V,V,V,V,V,V,V,V,V,V,V,V,V,V,V,V,V,V,V,V => v=111111111111111111111111111111111111111111111111111111111111111100 r=0 s=64 n=64
+d=100 ops=V,V,V,V,V,V,V,V,V,V,V,V,V,V,V,V,V,V,V,V,V,V,V,V,V,V,V,V,V,V,V,V,V,V,V,V,V,V,V,V,V,V,V,V,V,V,V,V,V,V,V,V,V,V,V,V,V,V,V,V,V,V,V,V,P,P => v=111111111111111111111111111111111111111111111111111111111111111100 r=0 s=64 n=66
+d=100 ops=V,V,V,V,V,V,V,V,V,V,V,V,V,V,V,V,V,V,V,V,V,V,V,V,V,V,V,V,V,V,V,V,V,V,V,V,V,V,V,V,V,V,V,V,V,V,V,V,V,V,V,V,V,V,V,V,V,V,V,V,V,V,V,V,W => v=11111111111111111111111111111111111111111111111111111111111111111 r=0 s=64 n=65
+d=18 ops=T8,V,W,V,P,C => v=111111 r=61 s=3 n=4
+d=-2 ops=V,P,C => v=000 r=64 s=0 n=2
+d=13 ops=V,T5,T-2 => v=111 r=63 s=1 n=1
+d=20 ops=P,P => v=11 r=64 s=0 n=2
+d=5 ops=W,P,C,V,W,T8,W => v=1111110 r=62 s=2 n=5
+d=10 ops=T8,W,T23,P,P,T24,T23,V,V,P,P,C => v=111001100000 r=64 s=0 n=7
+d=13 ops=T18,V,P,C,V,T22,W,P,C,V,P,C,P => v=1000010000000 r=64 s=0 n=8
+d=7 ops=W,P,C,P,W,P,W => v=1111111 r=63 s=1 n=6
+d=22 ops=T-1,P,C,V,T15,T17,V => v=1111111 r=61 s=3 n=3
+d=17 ops=T13,W,V,P,C,P,P,C,V,P,C => v=11111111111 r=59 s=5 n=7
+d=5 ops=P,C,P,T16,P,V,P,C => v=11110000 r=63 s=1 n=5
+d=7 ops=T6,V,V,P,V,P,C => v=1111111 r=60 s=4 n=5
+d=-2 ops=W,P,C,V,P,P,C,P,C,W,T16,V,W => v=0000000000100 r=64 s=0 n=9
+d=22 ops=P,P,V,P,P,C,P,P,T20 => v=111111111 r=62 s=2 n=7
+d=5 ops=W,W,P => v=111 r=64 s=0 n=3
+d=23 ops=W,P,W,W,W,W,T6,W,T19,T15 => v=1111111111 r=64 s=0 n=7
+d=5 ops=V,W,P,C,W,W,W,P,C,P,P => v=11111111111 r=61 s=3 n=9
+d=11 ops=P,W,T5,W,V,T22,W,T16,P,P => v=1111110100 r=63 s=1 n=7
+d=-1 ops=W,V,T-1,T6,P,T20 => v=001101 r=64 s=0 n=3
+d=5 ops=V,V,T-5 => v=111 r=62 s=2 n=2

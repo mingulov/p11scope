@@ -11219,7 +11219,11 @@ fn manifest_cross_owner_generations_stay_apart_in_the_fold() {
     let identity = test_identity(69, "sha-backend");
     let manifest_a = forwarding_manifest("/opt/provider-a.so", 42, "pa");
     let mut plan = build_from_test_sources(&[], std::slice::from_ref(&manifest_a));
-    assert_eq!(plan.slots.len(), 68, "provider A publishes the backend target");
+    assert_eq!(
+        plan.slots.len(),
+        68,
+        "provider A publishes the backend target"
+    );
     assert!(
         plan.slots.iter().all(|slot| {
             slot.object == target
@@ -11232,7 +11236,10 @@ fn manifest_cross_owner_generations_stay_apart_in_the_fold() {
     );
     let owner_a = plan.slots[0].module_ids[0];
     assert_eq!(
-        plan.modules.iter().find(|module| module.id == owner_a).map(|module| module.object),
+        plan.modules
+            .iter()
+            .find(|module| module.id == owner_a)
+            .map(|module| module.object),
         Some(PinnedObjectId(42))
     );
     plan.object_identities.insert(target, identity.clone());
@@ -11269,12 +11276,14 @@ fn manifest_cross_owner_generations_stay_apart_in_the_fold() {
         plan.admission_scope,
         false,
     );
-    rebuilt.object_identities.extend(
-        identities
-            .iter()
-            .map(|(id, facts)| (*id, facts.clone())),
+    rebuilt
+        .object_identities
+        .extend(identities.iter().map(|(id, facts)| (*id, facts.clone())));
+    assert_eq!(
+        rebuilt.reclaimed.len(),
+        68,
+        "the return is reclaim-eligible"
     );
-    assert_eq!(rebuilt.reclaimed.len(), 68, "the return is reclaim-eligible");
     let owner_b = ModuleId(owner_a.0 + 7);
     for module in &mut rebuilt.modules {
         module.id = owner_b;

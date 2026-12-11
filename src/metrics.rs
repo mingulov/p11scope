@@ -1771,26 +1771,38 @@ mod tests {
     #[test]
     fn merge_slot_reports_keeps_sole_and_unattributed_rows_apart() {
         let sole = merge_fixture("C_DigestUpdate", 0x1234, 4242, 10, 0, buckets_with(1, 0));
-        let mut ambiguous = merge_fixture("C_DigestUpdate", 0x1234, 4242, 20, 0, buckets_with(0, 1));
+        let mut ambiguous =
+            merge_fixture("C_DigestUpdate", 0x1234, 4242, 20, 0, buckets_with(0, 1));
         ambiguous.module = None;
         ambiguous.module_ambiguous = true;
         let merged = merge_slot_reports(vec![sole.clone(), ambiguous]);
-        assert_eq!(merged.len(), 2, "a sole row and an ambiguous row stay apart");
-        let mut unresolved = merge_fixture("C_DigestUpdate", 0x1234, 4242, 20, 0, buckets_with(0, 1));
+        assert_eq!(
+            merged.len(),
+            2,
+            "a sole row and an ambiguous row stay apart"
+        );
+        let mut unresolved =
+            merge_fixture("C_DigestUpdate", 0x1234, 4242, 20, 0, buckets_with(0, 1));
         unresolved.module = None;
         unresolved.module_unresolved = true;
         let merged = merge_slot_reports(vec![sole, unresolved]);
-        assert_eq!(merged.len(), 2, "a sole row and an unresolved row stay apart");
+        assert_eq!(
+            merged.len(),
+            2,
+            "a sole row and an unresolved row stay apart"
+        );
     }
 
     /// The two unattributed reasons never fold together: an ambiguous
     /// row and an unresolved row disclose different ownership states.
     #[test]
     fn merge_slot_reports_keeps_ambiguous_and_unresolved_rows_apart() {
-        let mut ambiguous = merge_fixture("C_DigestUpdate", 0x1234, 4242, 10, 0, buckets_with(1, 0));
+        let mut ambiguous =
+            merge_fixture("C_DigestUpdate", 0x1234, 4242, 10, 0, buckets_with(1, 0));
         ambiguous.module = None;
         ambiguous.module_ambiguous = true;
-        let mut unresolved = merge_fixture("C_DigestUpdate", 0x1234, 4242, 20, 0, buckets_with(0, 1));
+        let mut unresolved =
+            merge_fixture("C_DigestUpdate", 0x1234, 4242, 20, 0, buckets_with(0, 1));
         unresolved.module = None;
         unresolved.module_unresolved = true;
         let merged = merge_slot_reports(vec![ambiguous, unresolved]);

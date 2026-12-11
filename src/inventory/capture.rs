@@ -3013,6 +3013,16 @@ impl<'a> StallWatch<'a> {
     }
 }
 
+/// The stderr line for a refused collection: grep-able and worded as what
+/// the run does next (prior passes publish with the gap). It carries the OS
+/// spawn error for the operator; the gap reason stays static so twins pin it.
+fn spawn_failed_line(error: &std::io::Error) -> String {
+    format!(
+        "p11scope: skipping this pass's collection (its worker thread could not be \
+         spawned: {error}); the report publishes prior passes with a named gap"
+    )
+}
+
 /// The stderr line for an abandoned collection: grep-able, deterministic,
 /// and worded as what the run does next (prior passes publish with the gap).
 /// Each cause names the bound that fired: the stop grace (progress ignored)
@@ -3317,6 +3327,9 @@ pub(crate) trait PassDriver<Pin> {
 /// publishes prior passes with a named gap instead of hanging, only after
 /// `stall_window` without movement. An operator stop abandons after the
 /// short `grace` regardless of progress, so Ctrl-C ends the run with output.
+/// When the worker cannot be spawned, the wait refuses with `SpawnFailed`
+/// instead of running the job inline (a trigger could land mid-run); only
+/// the statically-unarmed wait below keeps the inline fallback.
 #[allow(clippy::too_many_arguments)] // One bounded wait over the job, tick, triggers, bounds and sink.
 pub(crate) fn collect_off_thread_with_deadline<T: Send + 'static>(
     job: impl FnOnce() -> T + Send + 'static,
@@ -3337,6 +3350,7 @@ pub(crate) fn collect_off_thread_with_deadline<T: Send + 'static>(
         grace,
         stall_window,
         progress,
+        false,
     )
 }
 
@@ -3364,10 +3378,10 @@ pub(crate) mod collection_deadline_test {
 /// until its result arrives (C5.7, ruling D8): the lifecycle ring is
 /// serviced while the scope is collected, not only between passes. The
 /// result crosses back over a channel; the worker owns everything it reads.
-/// A worker that cannot be spawned runs `job` here instead (the ring then
-/// waits for the pass, as before); a worker panic resumes here. With no
-/// stop or deadline there is nothing to abandon for, so the value always
-/// crosses back.
+/// The statically-unarmed wait: no deadline and a never-true stop, so no
+/// trigger can ever arrive. A worker that cannot be spawned runs `job` here
+/// instead (exactly a direct call); a worker panic resumes here; the value
+/// always crosses back.
 #[cfg_attr(not(test), allow(dead_code))] // Production waits check the deadline; tests use the plain wait.
 pub(crate) fn collect_off_thread<T: Send + 'static>(
     job: impl FnOnce() -> T + Send + 'static,
@@ -3384,6 +3398,7 @@ pub(crate) fn collect_off_thread<T: Send + 'static>(
         Duration::MAX,
         Duration::MAX,
         &progress,
+        true,
     ) {
         CollectionOutcome::Completed(value) => value,
         CollectionOutcome::Abandoned(_) => {
@@ -3405,11 +3420,16 @@ fn collect_off_thread_inner<T: Send + 'static>(
     grace: Duration,
     stall_window: Duration,
     progress: &CollectionProgress,
+    // True only for the statically-unarmed wait (no deadline, never-true
+    // stop): no trigger can ever arrive there, so running inline on spawn
+    // failure is exactly a direct call. Armed waits always refuse instead.
+    inline_on_spawn_failure: bool,
 ) -> CollectionOutcome<T> {
     use std::sync::mpsc::{self, RecvTimeoutError};
-    // The job waits here until the worker takes it, so a spawn failure can
-    // still run it inline. Shared (not scoped): the worker is owned, and on
-    // abandonment its handle drops and the wedged thread detaches.
+    // The job waits here until the worker takes it, so the unarmed wait can
+    // still run it inline on spawn failure (armed waits refuse instead).
+    // Shared (not scoped): the worker is owned, and on abandonment its
+    // handle drops and the wedged thread detaches.
     let slot = std::sync::Arc::new(std::sync::Mutex::new(Some(job)));
     let (sender, results) = mpsc::sync_channel(1);
     let worker = if worker_spawn_test_failure() {
@@ -3438,10 +3458,16 @@ fn collect_off_thread_inner<T: Send + 'static>(
                 let _ = crate::sink::try_stderr_line(&abandon_collection_line(cause, grace));
                 return CollectionOutcome::Abandoned(cause);
             }
-            let _ = crate::sink::try_stderr_line(&format!(
-                "p11scope: collecting this pass on the main thread (no worker thread: \
-                 {error}); the lifecycle ring waits for it"
-            ));
+            if !inline_on_spawn_failure {
+                // No trigger pends, but one could land mid-run: refuse
+                // instead of running a possibly wedged job inline on the
+                // loop thread. The run loop publishes prior passes with
+                // the named spawn gap.
+                let _ = crate::sink::try_stderr_line(&spawn_failed_line(&error));
+                return CollectionOutcome::SpawnFailed;
+            }
+            // The statically-unarmed wait only (see the parameter): no
+            // trigger can ever arrive, so this is exactly a direct call.
             let job = slot
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -7285,6 +7311,7 @@ mod wedged_collection_tests {
     /// values cross into it), bounded by `timeout`. The wedge releases after
     /// the timeout so a hung (RED) run still joins. Returns whether the run
     /// finished in time plus its recorded outcome.
+    #[allow(clippy::too_many_arguments)] // One scripted run: script, triggers, window, bound and spawn fault.
     fn run_wedged(
         script: Arc<dyn Fn() + Send + Sync>,
         deadline: Option<Instant>,
@@ -7801,28 +7828,6 @@ mod wedged_collection_tests {
             "spawn failure with a pending stop abandons at once"
         );
         assert!(!ran.load(Ordering::SeqCst), "the job never ran inline");
-    }
-
-    #[test]
-    fn direct_spawn_failure_still_runs_inline_without_a_trigger() {
-        // The preserved fallback: with no stop or deadline, a spawn
-        // failure runs the job here, exactly as before.
-        let outcome = worker_spawn_test::fail_next(|| {
-            collect_off_thread_with_deadline(
-                || 7,
-                Duration::from_millis(1),
-                &mut || {},
-                None,
-                &|| false,
-                Duration::from_millis(50),
-                Duration::from_millis(50),
-                &CollectionProgress::new(),
-            )
-        });
-        assert!(
-            matches!(outcome, CollectionOutcome::Completed(7)),
-            "spawn failure without a trigger runs inline"
-        );
     }
 
     #[test]

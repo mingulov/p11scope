@@ -249,14 +249,18 @@ fn nested_build_consults_cargo_even_when_binary_is_fresh() {
         .output()
         .expect("run check-callers.py");
     let combined = combined_of(&out);
+    // The stub "build" leaves the fake binary in place, so the run
+    // proceeds to execute it and refuses with the typed OSError line.
+    // The killing signal is the stub log: on a fast-path checker cargo
+    // is never consulted and the log does not exist.
     assert_eq!(
         out.status.code(),
         Some(1),
-        "stub cargo builds nothing, must refuse, got:\n{combined}"
+        "fake binary cannot execute, must refuse, got:\n{combined}"
     );
     assert!(
-        combined.contains("build succeeded but"),
-        "post-build exe check must fire, got:\n{combined}"
+        combined.contains("cannot run"),
+        "typed OSError refusal must print, got:\n{combined}"
     );
     assert!(
         combined.contains("FAIL"),

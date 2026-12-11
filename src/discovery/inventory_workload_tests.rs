@@ -3712,6 +3712,53 @@ mod c1b {
             "an unadmitted member has no caller endpoint: {named}"
         );
     }
+
+    /// A loss-carrier the sweep already gapped keeps exactly its sweep
+    /// gap: the unadmitted arm must not file a second per-pid row for
+    /// the same member (twin of the filing test above).
+    #[test]
+    fn an_already_gapped_carrier_keeps_exactly_its_sweep_gap() {
+        const REFUSED: u32 = REP + 1;
+        let mut harness = spawned();
+        let mut pass = catalog(&[], &[]);
+        for process in &mut pass.processes {
+            if process.pid == REFUSED {
+                process.status = MemberStatus::NotSelected {
+                    loss: Some("overlay_kernel_unavailable: test refusal".into()),
+                };
+                process.objects.clear();
+                process.generation = None;
+                process.hints_examined = false;
+            }
+        }
+        for object in &mut pass.objects {
+            object.mappings.retain(|(pid, _)| *pid != REFUSED);
+            object
+                .observations
+                .retain(|observation| observation.pid != REFUSED);
+        }
+        pass.skipped.push(PidGap {
+            pid: Some(REFUSED),
+            subject: "maps attribution".into(),
+            reason: "maps 1 shared object no deep scan examined this pass".into(),
+            generic: false,
+        });
+        harness.apply_catalog(pass);
+        let document = harness.render();
+        let gaps = document["gaps"].as_array().unwrap();
+        let named: Vec<_> = gaps
+            .iter()
+            .filter(|gap| {
+                gap["pid"].as_u64() == Some(u64::from(REFUSED))
+                    && gap["subject"] == "maps attribution"
+            })
+            .collect();
+        assert_eq!(
+            named.len(),
+            1,
+            "one gap per refused pid, never a duplicate: {gaps:?}"
+        );
+    }
 }
 
 #[test]

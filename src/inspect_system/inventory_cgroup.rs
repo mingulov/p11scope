@@ -305,6 +305,10 @@ pub(crate) struct CgroupCollectRequest {
     /// finding 3), charged against the shared manifest+pre-arm budget when
     /// count manifests pin.
     pub(crate) prearm_prior: (usize, u64),
+    /// Stall-detection sink: installed on the walk budget so charged
+    /// work units bump it and a past-deadline wait can tell a
+    /// progressing walk from a wedged one.
+    pub(crate) progress: crate::scope::inventory_cgroup::CollectionProgress,
     /// Test seam: one gap per reason, appended to every scanned
     /// member, so call-site tests can drive the transaction fold
     /// through the real collect path. Always empty in production.
@@ -988,6 +992,10 @@ pub(crate) fn collect_with(
     let started = monotonic_ns();
     let observer = request.observer.as_ref().map(|observer| observer.launch());
     let work = SharedCollectionWork::new(request.limits.clone(), request.control, request.fence);
+    work.budget
+        .lock()
+        .unwrap()
+        .set_progress(request.progress);
     let quota = CandidateQuota {
         candidates: PROCESS_PIN_LIMIT,
         work_units: request.limits.work_units.min(1 << 16),
@@ -1441,6 +1449,7 @@ mod tests {
             None,
             &|| false,
             std::time::Duration::from_secs(1),
+            &crate::scope::inventory_cgroup::CollectionProgress::new(),
         ) {
             crate::inventory_capture::CollectionOutcome::Completed(result) => result.unwrap(),
             crate::inventory_capture::CollectionOutcome::Abandoned(_) => {
@@ -1793,6 +1802,7 @@ mod tests {
             observer: None,
             count_manifests: Vec::new(),
             prearm_prior: (0, 0),
+            progress: crate::scope::inventory_cgroup::CollectionProgress::new(),
             scripted_member_gaps: Vec::new(),
             scripted_member_gaps_only: None,
         }
@@ -2259,6 +2269,7 @@ mod tests {
                 None,
                 &|| true,
                 std::time::Duration::from_millis(50),
+                &crate::scope::inventory_cgroup::CollectionProgress::new(),
             );
             let _ = done_tx.send(outcome);
         });

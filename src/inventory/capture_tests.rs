@@ -1556,16 +1556,21 @@ impl PassDriver<Pin> for Scene {
         self.scans += 1;
         let catalog = self.catalog();
         let gate = self.collect_gate.take();
-        CollectJob::Legacy(Box::new(move || {
-            if let Some((serviced, wanted)) = gate {
-                for _ in 0..wanted {
-                    serviced
-                        .recv_timeout(GATE_TIMEOUT)
-                        .map_err(|_| anyhow!("the ring was not serviced during the collection"))?;
+        CollectJob::Legacy {
+            job: Box::new(move || {
+                if let Some((serviced, wanted)) = gate {
+                    for _ in 0..wanted {
+                        serviced
+                            .recv_timeout(GATE_TIMEOUT)
+                            .map_err(|_| {
+                                anyhow!("the ring was not serviced during the collection")
+                            })?;
+                    }
                 }
-            }
-            Ok(catalog)
-        }))
+                Ok(catalog)
+            }),
+            progress: crate::scope::inventory_cgroup::CollectionProgress::new(),
+        }
     }
 
     fn apply(
@@ -7906,7 +7911,7 @@ fn d1_stop_stages_held_info_before_the_terminal_cut() {
     // so the binding still settles only in the terminal witness.
     let job = scene.collector();
     let catalog = match job {
-        CollectJob::Legacy(run) => run().expect("fixture catalog collects"),
+        CollectJob::Legacy { job: run, .. } => run().expect("fixture catalog collects"),
         _ => unreachable!("the scene collects legacy"),
     };
     let collected = CollectedPass::Legacy(Ok(Box::new(catalog)));
@@ -9213,7 +9218,10 @@ mod publication_progress_tests {
             }
             let catalog = self.scene.catalog();
             self.collected_ptr = catalog.processes.as_ptr() as usize;
-            CollectJob::Legacy(Box::new(move || Ok(catalog)))
+            CollectJob::Legacy {
+                job: Box::new(move || Ok(catalog)),
+                progress: crate::scope::inventory_cgroup::CollectionProgress::new(),
+            }
         }
         fn collection_control(&self) -> Option<CollectionControl> {
             self.control.clone()

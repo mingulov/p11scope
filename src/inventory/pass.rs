@@ -362,6 +362,7 @@ impl PassDriver<PidPin> for ClassicDriver<'_> {
     }
 
     fn collector(&mut self) -> crate::inventory_capture::CollectJob {
+        use crate::scope::inventory_cgroup::CollectionProgress;
         if let Some(cgroup) = &mut self.cgroup {
             // Owner rule 2026-11-09: pass 0 completes like a sync
             // collection even past the run deadline, so a short timed
@@ -375,6 +376,7 @@ impl PassDriver<PidPin> for ClassicDriver<'_> {
             } else {
                 cgroup.control.clone()
             };
+            let progress = CollectionProgress::new();
             let task = cgroup
                 .continuation
                 .take()
@@ -387,6 +389,7 @@ impl PassDriver<PidPin> for ClassicDriver<'_> {
                             control.clone(),
                             self.max_scan_pids,
                             cgroup.observer.clone(),
+                            progress.clone(),
                         )
                         .map(|job| {
                             if !forked {
@@ -408,10 +411,15 @@ impl PassDriver<PidPin> for ClassicDriver<'_> {
                         })
                         .map_err(|_| CgroupJobFailure::Preparation)
                 });
-            return CollectJob::Cgroup { control, task };
+            return CollectJob::Cgroup {
+                control,
+                task,
+                progress,
+            };
         }
         match self.inventory_scope {
             Some(scope) => {
+                let progress = CollectionProgress::new();
                 let job = match (&scope, self.identity.clone()) {
                     // D3d: `--system` collections share the capture-owned
                     // identity state; `--pid` stays on the plain path.
@@ -421,16 +429,21 @@ impl PassDriver<PidPin> for ClassicDriver<'_> {
                             self.max_scan_pids,
                             shared,
                             self.semantic.as_ref().is_some_and(|lane| lane.is_live()),
+                            progress.clone(),
                         )) as crate::inventory_capture::LegacyCollectJob
                     }
-                    _ => Box::new(self.coordinator.collector(scope, self.max_scan_pids))
-                        as crate::inventory_capture::LegacyCollectJob,
+                    _ => Box::new(self.coordinator.collector(
+                        scope,
+                        self.max_scan_pids,
+                        progress.clone(),
+                    )) as crate::inventory_capture::LegacyCollectJob,
                 };
-                CollectJob::Legacy(job)
+                CollectJob::Legacy { job, progress }
             }
             None => CollectJob::Cgroup {
                 control: crate::scope::inventory_cgroup::CollectionControl::new(self.deadline),
                 task: Err(CgroupJobFailure::Preparation),
+                progress: CollectionProgress::new(),
             },
         }
     }

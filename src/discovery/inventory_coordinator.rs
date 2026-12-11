@@ -3607,7 +3607,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         deadline_ns: u64,
         now_ns: u64,
     ) -> Result<PassReport> {
-        let catalog = self.collector(*scope, max_scan_pids)()?;
+        let catalog = self.collector(*scope, max_scan_pids, crate::scope::inventory_cgroup::CollectionProgress::new())()?;
         Ok(self.apply_catalog(catalog, guard, identity, deadline_ns, now_ns))
     }
 
@@ -7695,7 +7695,7 @@ pub(crate) mod tests {
         coordinator.set_manifests(vec![fixture.manifest.clone()]);
         let now = crate::discovery::caller_registry::now_ns();
         let catalog =
-            coordinator.collector(InventoryScope::Pid(fixture.child.0.id()), None)().unwrap();
+            coordinator.collector(InventoryScope::Pid(fixture.child.0.id()), None, crate::scope::inventory_cgroup::CollectionProgress::new())().unwrap();
         let plan = &catalog.lowering.as_ref().unwrap().plan;
         assert_eq!(
             plan.slots.len(),
@@ -7735,6 +7735,7 @@ pub(crate) mod tests {
                     CgroupWalkLimits::default(),
                     CollectionControl::new(None),
                     None,
+                    crate::scope::inventory_cgroup::CollectionProgress::new(),
                 )
                 .unwrap()();
             collection.sample_end(&BTreeSet::from([pid]));
@@ -7947,7 +7948,7 @@ pub(crate) mod tests {
         let empty = crate::inventory::ReclaimCounts::default();
         let mut applied = coordinator();
         let pid = std::process::id();
-        let mut catalog = applied.collector(InventoryScope::Pid(pid), None)().unwrap();
+        let mut catalog = applied.collector(InventoryScope::Pid(pid), None, crate::scope::inventory_cgroup::CollectionProgress::new())().unwrap();
         catalog.lowering = None;
         assert_eq!(applied.pass_reclaim.counts(), empty);
         applied.apply_catalog(
@@ -8122,7 +8123,7 @@ pub(crate) mod tests {
         use std::time::Duration;
         let mut coordinator = coordinator();
         let pid = std::process::id();
-        let catalog = coordinator.collector(InventoryScope::Pid(pid), None)().unwrap();
+        let catalog = coordinator.collector(InventoryScope::Pid(pid), None, crate::scope::inventory_cgroup::CollectionProgress::new())().unwrap();
         coordinator.engine.teardown_deferral =
             super::super::TeardownDeferralBudget::with_remaining(Duration::ZERO);
         let report = coordinator.apply_catalog(
@@ -12674,7 +12675,7 @@ pub(crate) mod tests {
         now_ns: u64,
     ) -> CgroupCompletion {
         let collection = coordinator
-            .cgroup_collector(state, limits, CollectionControl::new(None), None)
+            .cgroup_collector(state, limits, CollectionControl::new(None), None, crate::scope::inventory_cgroup::CollectionProgress::new())
             .unwrap()();
         coordinator
             .apply_cgroup_collection(collection, now_ns)
@@ -13199,6 +13200,7 @@ pub(crate) mod tests {
                     limits,
                     CollectionControl::new(None),
                     None,
+                    crate::scope::inventory_cgroup::CollectionProgress::new(),
                 )
                 .unwrap()();
             let pass = CgroupTablePass {
@@ -13301,6 +13303,7 @@ pub(crate) mod tests {
             observer: None,
             count_manifests,
             prearm_prior,
+            progress: crate::scope::inventory_cgroup::CollectionProgress::new(),
             scripted_member_gaps: Vec::new(),
             scripted_member_gaps_only: None,
         };
@@ -13762,7 +13765,7 @@ pub(crate) mod tests {
         let taken = std::mem::take(state);
         let collection = scene
             .coordinator
-            .cgroup_collector(taken, limits, CollectionControl::new(None), None)
+            .cgroup_collector(taken, limits, CollectionControl::new(None), None, crate::scope::inventory_cgroup::CollectionProgress::new())
             .unwrap()();
         let pass = CgroupTablePass {
             gaps: collection.member_gaps_for_test(),
@@ -13943,6 +13946,7 @@ pub(crate) mod tests {
                 CgroupWalkLimits::default(),
                 CollectionControl::new(None),
                 None,
+                crate::scope::inventory_cgroup::CollectionProgress::new(),
             )
             .unwrap();
         assert!(
@@ -14309,6 +14313,7 @@ pub(crate) mod tests {
                 CgroupWalkLimits::default(),
                 CollectionControl::new(None),
                 None,
+                crate::scope::inventory_cgroup::CollectionProgress::new(),
             )
             .unwrap()();
         coordinator
@@ -14344,6 +14349,7 @@ pub(crate) mod tests {
                     limits,
                     CollectionControl::new(None),
                     Some(1),
+                    crate::scope::inventory_cgroup::CollectionProgress::new(),
                 )
                 .unwrap()();
             coordinator
@@ -14415,6 +14421,7 @@ pub(crate) mod tests {
                 CgroupWalkLimits::default(),
                 CollectionControl::new(None),
                 None,
+                crate::scope::inventory_cgroup::CollectionProgress::new(),
             )
             .unwrap()();
         coordinator
@@ -15198,6 +15205,7 @@ exit 0
                 CgroupWalkLimits::default(),
                 control,
                 None,
+                crate::scope::inventory_cgroup::CollectionProgress::new(),
             )
             .unwrap()();
         assert!(
@@ -15288,6 +15296,7 @@ exit 0
                 CgroupWalkLimits::default(),
                 control,
                 None,
+                crate::scope::inventory_cgroup::CollectionProgress::new(),
             )
             .unwrap()();
         assert!(
@@ -15357,6 +15366,7 @@ exit 0
                 CgroupWalkLimits::default(),
                 CollectionControl::new(None),
                 None,
+                crate::scope::inventory_cgroup::CollectionProgress::new(),
             )
             .unwrap()();
         assert!(
@@ -15396,6 +15406,7 @@ exit 0
                 CgroupWalkLimits::default(),
                 CollectionControl::new(None),
                 None,
+                crate::scope::inventory_cgroup::CollectionProgress::new(),
             )
             .unwrap()();
         assert!(
@@ -15448,6 +15459,7 @@ exit 0
                 CgroupWalkLimits::default(),
                 CollectionControl::new(None),
                 None,
+                crate::scope::inventory_cgroup::CollectionProgress::new(),
             )
             .unwrap()();
         assert!(
@@ -15510,6 +15522,7 @@ exit 0
                 CgroupWalkLimits::default(),
                 control.clone(),
                 None,
+                crate::scope::inventory_cgroup::CollectionProgress::new(),
             )
             .unwrap()();
         assert!(
@@ -15568,6 +15581,7 @@ exit 0
                 CgroupWalkLimits::default(),
                 control.clone(),
                 None,
+                crate::scope::inventory_cgroup::CollectionProgress::new(),
             )
             .unwrap()();
         assert!(
@@ -15654,6 +15668,7 @@ exit 0
             observer: None,
             count_manifests: coordinator.count_manifests.clone(),
             prearm_prior: coordinator.prearm_prior,
+            progress: crate::scope::inventory_cgroup::CollectionProgress::new(),
             scripted_member_gaps: Vec::new(),
             scripted_member_gaps_only: None,
         };
@@ -15725,6 +15740,7 @@ exit 0
                 CgroupWalkLimits::default(),
                 control.clone(),
                 None,
+                crate::scope::inventory_cgroup::CollectionProgress::new(),
             )
             .unwrap()();
         assert_eq!(
@@ -15780,6 +15796,7 @@ exit 0
                 limits,
                 CollectionControl::new(None),
                 None,
+                crate::scope::inventory_cgroup::CollectionProgress::new(),
             )
             .unwrap()();
         assert!(collection.preparation(child.id()).is_some());
@@ -15818,6 +15835,7 @@ exit 0
                 CgroupWalkLimits::default(),
                 CollectionControl::new(None),
                 None,
+                crate::scope::inventory_cgroup::CollectionProgress::new(),
             )
             .unwrap()();
         assert!(old.preparation(child.id()).is_some());
@@ -15847,6 +15865,7 @@ exit 0
                 CgroupWalkLimits::default(),
                 CollectionControl::new(None),
                 None,
+                crate::scope::inventory_cgroup::CollectionProgress::new(),
             )
             .unwrap()();
         assert_eq!(fresh.member_pids().count(), 0);
@@ -15919,6 +15938,7 @@ exit 0
                 CgroupWalkLimits::default(),
                 CollectionControl::new(None),
                 None,
+                crate::scope::inventory_cgroup::CollectionProgress::new(),
             )
             .unwrap()();
         coordinator.apply_cgroup_collection(first, 1_000).unwrap();
@@ -15965,6 +15985,7 @@ exit 0
                 CgroupWalkLimits::default(),
                 CollectionControl::new(None),
                 None,
+                crate::scope::inventory_cgroup::CollectionProgress::new(),
             )
             .unwrap()();
         coordinator.apply_cgroup_collection(second, 2_000).unwrap();
@@ -16023,6 +16044,7 @@ exit 0
                 CgroupWalkLimits::default(),
                 CollectionControl::new(None),
                 None,
+                crate::scope::inventory_cgroup::CollectionProgress::new(),
             )
             .unwrap()();
         let original = collection
@@ -16068,6 +16090,7 @@ exit 0
                 CgroupWalkLimits::default(),
                 CollectionControl::new(None),
                 None,
+                crate::scope::inventory_cgroup::CollectionProgress::new(),
             )
             .unwrap()();
         assert_eq!(
@@ -16101,6 +16124,7 @@ exit 0
                 CgroupWalkLimits::default(),
                 control.clone(),
                 None,
+                crate::scope::inventory_cgroup::CollectionProgress::new(),
             )
             .unwrap()();
         let original = collection.original_weak(child.id()).unwrap();
@@ -16143,6 +16167,7 @@ exit 0
                 CgroupWalkLimits::default(),
                 CollectionControl::new(None),
                 None,
+                crate::scope::inventory_cgroup::CollectionProgress::new(),
             )
             .unwrap()();
         assert_eq!(
@@ -16178,6 +16203,7 @@ exit 0
                     CgroupWalkLimits::default(),
                     CollectionControl::new(None),
                     None,
+                    crate::scope::inventory_cgroup::CollectionProgress::new(),
                 )
                 .unwrap()();
             coordinator
@@ -16219,7 +16245,7 @@ exit 0
                 ..CgroupWalkLimits::default()
             };
             let collection = coordinator
-                .cgroup_collector(state, limits, CollectionControl::new(None), Some(1))
+                .cgroup_collector(state, limits, CollectionControl::new(None), Some(1), crate::scope::inventory_cgroup::CollectionProgress::new())
                 .unwrap()();
             coordinator
                 .apply_cgroup_collection(collection, 1_000 + pass)
@@ -16247,7 +16273,7 @@ exit 0
     #[test]
     fn cgroup_wrong_root_and_legacy_catalog_jobs_cannot_supply_authority() {
         let (_fixture, _child, mut coordinator) = cgroup_os_scene();
-        assert!(coordinator.collector(InventoryScope::System, None)().is_err());
+        assert!(coordinator.collector(InventoryScope::System, None, crate::scope::inventory_cgroup::CollectionProgress::new())().is_err());
         let (_other_fixture, _, mut other) = cgroup_os_scene();
         let collection = other
             .cgroup_collector(
@@ -16255,6 +16281,7 @@ exit 0
                 CgroupWalkLimits::default(),
                 CollectionControl::new(None),
                 None,
+                crate::scope::inventory_cgroup::CollectionProgress::new(),
             )
             .unwrap()();
         assert!(
@@ -16326,6 +16353,7 @@ exit 0
                 CgroupWalkLimits::default(),
                 CollectionControl::new(None),
                 None,
+                crate::scope::inventory_cgroup::CollectionProgress::new(),
             )
             .unwrap()();
         assert!(
@@ -16418,6 +16446,7 @@ exit 0
                 CgroupWalkLimits::default(),
                 CollectionControl::new(None),
                 None,
+                crate::scope::inventory_cgroup::CollectionProgress::new(),
             )
             .unwrap()();
         assert!(
@@ -16479,6 +16508,7 @@ exit 0
                 CgroupWalkLimits::default(),
                 CollectionControl::new(None),
                 None,
+                crate::scope::inventory_cgroup::CollectionProgress::new(),
             )
             .unwrap()();
         native
@@ -17983,6 +18013,7 @@ exit 0
                 CgroupWalkLimits::default(),
                 CollectionControl::new(None),
                 None,
+                crate::scope::inventory_cgroup::CollectionProgress::new(),
             )
             .unwrap()();
         assert!(
@@ -24401,6 +24432,7 @@ exit 0
                 CgroupWalkLimits::default(),
                 CollectionControl::new(None),
                 None,
+                crate::scope::inventory_cgroup::CollectionProgress::new(),
             )
             .unwrap()();
         coordinator
@@ -31110,6 +31142,7 @@ exit 0
                 CgroupWalkLimits::default(),
                 CollectionControl::new(None),
                 None,
+                crate::scope::inventory_cgroup::CollectionProgress::new(),
             )
             .unwrap()();
         // The pre-sample preparation: the walk shows the live member and
@@ -31269,6 +31302,7 @@ exit 0
                         CgroupWalkLimits::default(),
                         control.clone(),
                         None,
+                        crate::scope::inventory_cgroup::CollectionProgress::new(),
                     )
                     .unwrap()()
             };
@@ -31616,6 +31650,7 @@ exit 0
                     CgroupWalkLimits::default(),
                     CollectionControl::new(None),
                     None,
+                    crate::scope::inventory_cgroup::CollectionProgress::new(),
                 )
                 .unwrap();
             drop(other);
@@ -31673,6 +31708,7 @@ exit 0
                     CgroupWalkLimits::default(),
                     CollectionControl::new(None),
                     None,
+                    crate::scope::inventory_cgroup::CollectionProgress::new(),
                 )
                 .unwrap()();
             native.scene.coordinator.stop();
@@ -31725,6 +31761,7 @@ exit 0
                     CgroupWalkLimits::default(),
                     control.clone(),
                     None,
+                    crate::scope::inventory_cgroup::CollectionProgress::new(),
                 )
                 .unwrap()();
             native
@@ -31885,6 +31922,7 @@ exit 0
                     CgroupWalkLimits::default(),
                     CollectionControl::new(None),
                     None,
+                    crate::scope::inventory_cgroup::CollectionProgress::new(),
                 )
                 .unwrap()();
             coordinator
@@ -31943,6 +31981,7 @@ exit 0
                     CgroupWalkLimits::default(),
                     CollectionControl::new(None),
                     None,
+                    crate::scope::inventory_cgroup::CollectionProgress::new(),
                 )
                 .unwrap()();
             mint_os_handoff(&mut coordinator, caller, pid, "stale");
@@ -45793,6 +45832,7 @@ int main(void) {
                 CgroupWalkLimits::default(),
                 CollectionControl::new(None),
                 None,
+                crate::scope::inventory_cgroup::CollectionProgress::new(),
             )
             .unwrap();
         assert!(
@@ -45885,6 +45925,7 @@ int main(void) {
                 CgroupWalkLimits::default(),
                 CollectionControl::new(None),
                 None,
+                crate::scope::inventory_cgroup::CollectionProgress::new(),
             )
             .unwrap()();
         if incomplete {
@@ -46051,6 +46092,7 @@ int main(void) {
                 CgroupWalkLimits::default(),
                 CollectionControl::new(None),
                 None,
+                crate::scope::inventory_cgroup::CollectionProgress::new(),
             )
             .unwrap()();
         assert_eq!(collection.outcome(), ScopedCollectionOutcome::Complete);
@@ -46099,6 +46141,7 @@ int main(void) {
                 CgroupWalkLimits::default(),
                 CollectionControl::new(None),
                 None,
+                crate::scope::inventory_cgroup::CollectionProgress::new(),
             )
             .unwrap()();
         collection.preparation_incomplete();
@@ -46156,6 +46199,7 @@ int main(void) {
                 CgroupWalkLimits::default(),
                 CollectionControl::new(None),
                 None,
+                crate::scope::inventory_cgroup::CollectionProgress::new(),
             )
             .unwrap()();
         assert_eq!(collection.outcome(), ScopedCollectionOutcome::Complete);
@@ -46231,6 +46275,7 @@ int main(void) {
                 CgroupWalkLimits::default(),
                 CollectionControl::new(None),
                 None,
+                crate::scope::inventory_cgroup::CollectionProgress::new(),
             )
             .unwrap()();
         collection.preparation_incomplete();
@@ -46344,6 +46389,7 @@ int main(void) {
                 CgroupWalkLimits::default(),
                 CollectionControl::new(None),
                 None,
+                crate::scope::inventory_cgroup::CollectionProgress::new(),
             )
             .unwrap()();
         if incomplete {
@@ -46590,6 +46636,7 @@ int main(void) {
                 CgroupWalkLimits::default(),
                 control.clone(),
                 None,
+                crate::scope::inventory_cgroup::CollectionProgress::new(),
             )
             .unwrap()();
         control.cancel();
@@ -46709,6 +46756,7 @@ int main(void) {
                 limits,
                 CollectionControl::new(None),
                 None,
+                crate::scope::inventory_cgroup::CollectionProgress::new(),
             )
             .unwrap()();
         coordinator
@@ -46761,6 +46809,7 @@ int main(void) {
                     CgroupWalkLimits::default(),
                     CollectionControl::new(None),
                     None,
+                    crate::scope::inventory_cgroup::CollectionProgress::new(),
                 )
                 .unwrap()();
             coordinator
@@ -46900,6 +46949,7 @@ int main(void) {
                 CgroupWalkLimits::default(),
                 CollectionControl::new(None),
                 None,
+                crate::scope::inventory_cgroup::CollectionProgress::new(),
             )
             .unwrap();
         expect(refused(&coordinator), "custody");
@@ -46916,6 +46966,7 @@ int main(void) {
                 CgroupWalkLimits::default(),
                 CollectionControl::new(None),
                 None,
+                crate::scope::inventory_cgroup::CollectionProgress::new(),
             )
             .unwrap()();
         coordinator
@@ -46989,6 +47040,7 @@ int main(void) {
                 CgroupWalkLimits::default(),
                 CollectionControl::new(None),
                 None,
+                crate::scope::inventory_cgroup::CollectionProgress::new(),
             )
             .unwrap()();
         coordinator
@@ -47035,7 +47087,7 @@ int main(void) {
                 ..CgroupWalkLimits::default()
             };
             let collection = coordinator
-                .cgroup_collector(taken, limits, CollectionControl::new(None), None)
+                .cgroup_collector(taken, limits, CollectionControl::new(None), None, crate::scope::inventory_cgroup::CollectionProgress::new())
                 .unwrap()();
             coordinator
                 .apply_cgroup_collection(collection, crate::discovery::caller_registry::now_ns())
@@ -47102,7 +47154,7 @@ int main(void) {
                 ..CgroupWalkLimits::default()
             };
             let collection = coordinator
-                .cgroup_collector(taken, limits, CollectionControl::new(None), None)
+                .cgroup_collector(taken, limits, CollectionControl::new(None), None, crate::scope::inventory_cgroup::CollectionProgress::new())
                 .unwrap()();
             coordinator
                 .apply_cgroup_collection(collection, crate::discovery::caller_registry::now_ns())

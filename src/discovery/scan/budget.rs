@@ -161,6 +161,33 @@ impl CaptureWorkBudget {
             getter_objects: Vec::new(),
             explicit_userspace: false,
             scan_view_held: false,
+            progress: None,
+        }
+    }
+
+    /// Installs the stall-detection sink (inventory collector
+    /// constructors only): completed bounded steps then bump it so a
+    /// past-deadline wait can tell a progressing worker from a wedged one.
+    pub(crate) fn set_progress(
+        &mut self,
+        progress: crate::scope::inventory_cgroup::CollectionProgress,
+    ) {
+        self.progress = Some(progress);
+    }
+
+    /// A clone of the installed sink, if any, for shard-work closures
+    /// that cannot borrow this budget.
+    pub(crate) fn progress_handle(
+        &self,
+    ) -> Option<crate::scope::inventory_cgroup::CollectionProgress> {
+        self.progress.clone()
+    }
+
+    /// Records one completed bounded step with the installed sink, if any.
+    /// Call sites hold `&self` only: bumping never needs the budget mutably.
+    pub(crate) fn progress_bump(&self) {
+        if let Some(progress) = &self.progress {
+            progress.bump();
         }
     }
 

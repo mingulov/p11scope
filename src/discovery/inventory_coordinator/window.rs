@@ -425,6 +425,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         &self,
         scope: InventoryScope,
         max_scan_pids: Option<usize>,
+        progress: crate::scope::inventory_cgroup::CollectionProgress,
     ) -> impl FnOnce() -> Result<crate::inspect_system::Catalog> + Send + 'static {
         // The catalog lowers its admission under the Inventory policy and
         // budget the attach set enforces, never the Detailed slot ceiling
@@ -435,8 +436,9 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         let hooks = self.engine.hooks.clone();
         let manifests = self.count_manifests.clone();
         let (prior_objects, prior_bytes) = self.prearm_prior;
-        let budget =
+        let mut budget =
             self.collector_budget(crate::discovery::scan::CaptureWorkBudget::default(), false);
+        budget.set_progress(progress);
         let tiers = self.tiers_for_selection();
         let priors = self.priors_for_collection();
         move || {
@@ -483,6 +485,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         max_scan_pids: Option<usize>,
         shared: crate::inspect_system::IdentityShared,
         semantic_capture_live: bool,
+        progress: crate::scope::inventory_cgroup::CollectionProgress,
     ) -> impl FnOnce() -> Result<crate::inspect_system::Catalog> + Send + 'static {
         let cgroup_requires_transaction = matches!(self.engine.scope, Scope::Cgroup { .. });
         let policy = crate::plan::AdmissionPolicy::Inventory(self.attach_set.budget());
@@ -490,10 +493,11 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         let hooks = self.engine.hooks.clone();
         let manifests = self.count_manifests.clone();
         let (prior_objects, prior_bytes) = self.prearm_prior;
-        let budget = self.collector_budget(
+        let mut budget = self.collector_budget(
             crate::discovery::scan::CaptureWorkBudget::default(),
             semantic_capture_live,
         );
+        budget.set_progress(progress);
         let tiers = self.tiers_for_selection();
         let priors = self.priors_for_collection();
         move || {
@@ -539,8 +543,9 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         limits: CgroupWalkLimits,
         control: CollectionControl,
         max_scan_pids: Option<usize>,
+        progress: crate::scope::inventory_cgroup::CollectionProgress,
     ) -> Result<impl FnOnce() -> CgroupCollection + Send + 'static> {
-        self.cgroup_collector_observed(state, limits, control, max_scan_pids, None)
+        self.cgroup_collector_observed(state, limits, control, max_scan_pids, None, progress)
     }
 
     /// Stash the last valid progress summary before the bundle leaves
@@ -648,6 +653,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         control: CollectionControl,
         max_scan_pids: Option<usize>,
         observer: Option<crate::cgroup_stop_acceptance::Observer>,
+        progress: crate::scope::inventory_cgroup::CollectionProgress,
     ) -> Result<impl FnOnce() -> CgroupCollection + Send + 'static> {
         let Scope::Cgroup { dir, .. } = &self.engine.scope else {
             bail!("scoped cgroup collection requires a retained cgroup root");
@@ -679,6 +685,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             observer,
             count_manifests: self.count_manifests.clone(),
             prearm_prior: self.prearm_prior,
+            progress,
             #[cfg(test)]
             scripted_member_gaps: Vec::new(),
             #[cfg(test)]

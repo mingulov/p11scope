@@ -158,6 +158,7 @@ impl ScopedNativeScene {
                 CgroupWalkLimits::default(),
                 CollectionControl::new(None),
                 None,
+                crate::scope::inventory_cgroup::CollectionProgress::new(),
             )
             .unwrap()();
         assert!(collection.preparation(child.id()).unwrap().check());
@@ -549,6 +550,7 @@ impl ScopedNativeScene {
                 CgroupWalkLimits::default(),
                 CollectionControl::new(None),
                 None,
+                crate::scope::inventory_cgroup::CollectionProgress::new(),
             )
             .unwrap()();
         let preparation = collection.preparation(pid).unwrap();
@@ -1380,6 +1382,7 @@ impl ScopedNativeScene {
                 CgroupWalkLimits::default(),
                 CollectionControl::new(None),
                 None,
+                crate::scope::inventory_cgroup::CollectionProgress::new(),
             )
             .unwrap()();
         let preparation = collection.preparation(pid).unwrap();
@@ -1532,6 +1535,7 @@ impl ScopedNativeScene {
                 CgroupWalkLimits::default(),
                 control,
                 None,
+                crate::scope::inventory_cgroup::CollectionProgress::new(),
             )
             .unwrap()();
         let preparation = collection.preparation(pid).unwrap();
@@ -1576,6 +1580,7 @@ impl ScopedNativeScene {
                 CgroupWalkLimits::default(),
                 CollectionControl::new(None),
                 None,
+                crate::scope::inventory_cgroup::CollectionProgress::new(),
             )
             .unwrap()();
         self.coordinator
@@ -2887,6 +2892,7 @@ impl ScopedNativeScene {
                 CgroupWalkLimits::default(),
                 CollectionControl::new(None),
                 None,
+                crate::scope::inventory_cgroup::CollectionProgress::new(),
             )
             .unwrap()();
         collection.sample_end(&BTreeSet::from([pid]));

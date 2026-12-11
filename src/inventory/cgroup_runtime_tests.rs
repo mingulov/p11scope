@@ -112,11 +112,13 @@ impl PassDriver<PidPin> for ObservedDriver<'_> {
                 CollectJob::Cgroup {
                     control,
                     task: Ok(task),
+                    progress,
                 },
                 Some(wrapper),
             ) => CollectJob::Cgroup {
                 control,
                 task: Ok(wrapper(task)),
+                progress,
             },
             (job, _) => job,
         }
@@ -2636,6 +2638,7 @@ fn cgroup_runtime_precommit_exec_witness_invalidates_original_job_and_retires_ol
             CgroupWalkLimits::default(),
             CollectionControl::new(None),
             None,
+            crate::scope::inventory_cgroup::CollectionProgress::new(),
         )
         .unwrap()();
     coordinator

@@ -4963,6 +4963,7 @@ impl CgroupScene {
                 limits,
                 CollectionControl::new(None),
                 None,
+                crate::scope::inventory_cgroup::CollectionProgress::new(),
             )
             .unwrap()();
         coordinator
@@ -10635,6 +10636,7 @@ fn automatic_exec_recovery_budget_failure_and_stop_are_finite() {
                 CgroupWalkLimits::default(),
                 CollectionControl::new(None),
                 None,
+                crate::scope::inventory_cgroup::CollectionProgress::new(),
             )
             .unwrap()();
         let refused = scene.coordinator.apply_cgroup_collection(collection, 7_000);
@@ -10871,9 +10873,12 @@ fn automatic_exec_recovery_budget_failure_and_stop_are_finite() {
             }
             fn collector(&mut self) -> CollectJob {
                 self.collects += 1;
-                CollectJob::Legacy(Box::new(|| {
-                    Err(anyhow::anyhow!("no collection in the wiring probe"))
-                }))
+                CollectJob::Legacy {
+                    job: Box::new(|| {
+                        Err(anyhow::anyhow!("no collection in the wiring probe"))
+                    }),
+                    progress: crate::scope::inventory_cgroup::CollectionProgress::new(),
+                }
             }
             fn apply(
                 &mut self,

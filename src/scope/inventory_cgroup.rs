@@ -13,7 +13,7 @@ use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU8, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, AtomicUsize, Ordering};
 use std::time::Instant;
 
 const CHUNK: usize = 4096;
@@ -23,6 +23,33 @@ const DIRECTORY_FLAGS: u64 = (libc::O_RDONLY | libc::O_DIRECTORY | libc::O_CLOEX
 pub(crate) enum CollectionStop {
     OperatorStop,
     Deadline,
+}
+
+/// Units of collection work completed, published by the worker for stall
+/// detection: past the run deadline the collection wait continues while
+/// this advances and abandons only after a no-progress window. Bump after
+/// each completed bounded step (a returned read, a scanned member, a
+/// charged work unit) — never before the step, so a wedged step publishes
+/// nothing and a slow-but-progressing worker keeps its evidence.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct CollectionProgress {
+    completed: Arc<AtomicU64>,
+}
+
+impl CollectionProgress {
+    pub(crate) fn new() -> Self {
+        Self::default()
+    }
+
+    /// Records one more completed bounded step.
+    pub(crate) fn bump(&self) {
+        self.completed.fetch_add(1, Ordering::Release);
+    }
+
+    /// Units completed so far (monotonic per collection).
+    pub(crate) fn get(&self) -> u64 {
+        self.completed.load(Ordering::Acquire)
+    }
 }
 
 /// Cloneable per-collection control, also usable by later scan/commit stages.
@@ -178,6 +205,10 @@ pub(crate) struct CgroupWalkBudget {
     candidate_pids: BTreeSet<u32>,
     retained_fds: usize,
     slice_end: Option<usize>,
+    /// Stall-detection sink, installed by the cgroup collector only:
+    /// every charged work unit then bumps it, so a past-deadline wait
+    /// can tell a progressing walk from a wedged one.
+    progress: Option<CollectionProgress>,
 }
 impl CgroupWalkBudget {
     pub(crate) fn new(limits: CgroupWalkLimits) -> Self {
@@ -188,7 +219,12 @@ impl CgroupWalkBudget {
             candidate_pids: BTreeSet::new(),
             retained_fds: 0,
             slice_end: None,
+            progress: None,
         }
+    }
+    /// Installs the stall-detection sink (cgroup collector only).
+    pub(crate) fn set_progress(&mut self, progress: CollectionProgress) {
+        self.progress = Some(progress);
     }
     pub(crate) fn charge_work(
         &mut self,

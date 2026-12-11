@@ -22,12 +22,13 @@ generated from the table so future pins are covered), D2F/D2G
 stay green, so a future caller that makes them matter goes red),
 S2 gains top-level B2.5/position probes plus the shared-sibling
 visibility probe, E (--emit-records fails closed on broken facts).
+(Batch A and the SIG batch retired with the exemption tables.)
 Checker batches replay one dumped facts run (`--dump-facts` at
 baseline); src batches extract fresh in their worktree (mutants
 touch product sources). Run:
 `python3 -I scripts/mutation-sweep.py` (full);
 `python3 -I scripts/mutation-sweep.py --delta-only` (fix-5+fix-6
-deltas: baseline+dump, D, D1F, A, D2F, D2G, Q, M, S2, E, C);
+deltas: baseline+dump, D, D1F, D2F, D2G, Q, M, S2, E, C);
 `--skip-src` skips batch S on a dirty tree. Exit 0 iff every mutant
 is red.
 """
@@ -800,18 +801,9 @@ Q = [
      '    "libc.syscall.SYS_LANDLOCK_RESTRICT_SELF": frozenset({1}),\n'),
 ]
 
-# SIG: the LIBC_SIG self-check's killing mutants (one run; distinct
-# old-strings): a dirty role on an exempt entry, and a dropped record.
-SIG = [
-    ("SIG1", CHECKER,
-     '    "libc.getppid": frozenset(),\n',
-     '    "libc.getppid": frozenset({"fd"}),\n',
-     ["records dirty signature", "libc.getppid"]),
-    ("SIG2", CHECKER,
-     '    "libc.geteuid": frozenset(),\n',
-     "",
-     ["lacks a LIBC_SIG record", "libc.geteuid"]),
-]
+# No exemption class anymore: every resolved libc/nix call rows.
+# (Batch A and the SIG batch retired with LIBC_NONFS_ALLOW/LIBC_SIG;
+# rowed-table drops live in D1F.)
 
 
 def batch_equiv(cwd):
@@ -1320,58 +1312,6 @@ def batch_cargo(root):
                 assert fh.read() == text, f"restore failed for {p}"
 
 
-def allowlist_mutants(cwd):
-    # One drop mutant per LIBC_NONFS_ALLOW entry, generated from the
-    # table itself so a future pin without a mutant is impossible.
-    # Each drop must surface an `unlisted libc call` failure naming
-    # the entry (the MISSING generic record follows along).
-    import importlib.util
-    spec = importlib.util.spec_from_file_location(
-        "cc_allow", os.path.join(cwd, CHECKER))
-    cc = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(cc)
-    assert cc.LIBC_NONFS_ALLOW, "allowlist empty: nothing to sweep"
-    # Every entry must have a live call site in the dumped facts: a
-    # siteless (preventive) pin can never be killed by its drop mutant,
-    # so it would pass the sweep silently. A future site fails closed
-    # by design, which is when it gets judged. Test lines are
-    # over-approximated here (counted as live); a test-only entry
-    # still fails loudly below via its absent marker.
-    assert FACTS and os.path.isfile(FACTS), \
-        "delta dump missing: run the green check first"
-    with open(FACTS, encoding="utf-8") as fh:
-        doc = json.load(fh)
-    live = set()
-    for f in doc.get("files", []):
-        for c in f.get("calls", []):
-            if c.get("form") == "method":
-                continue
-            res = c.get("resolved") or []
-            if res[:1] != ["libc"]:
-                continue
-            if res == ["libc", "syscall"]:
-                args = c.get("args", [])
-                if args:
-                    key = cc.syscall_number_key(args[0].get("text", ""))
-                    if key is not None:
-                        live.add(key)
-                continue
-            live.add(".".join(res))
-    for key in cc.LIBC_NONFS_ALLOW:
-        assert key in live, (
-            f"allowlist entry {key} has no live call site in the "
-            f"dumped facts: remove it (a future site fails closed)")
-    out = []
-    for i, key in enumerate(sorted(cc.LIBC_NONFS_ALLOW)):
-        reason = cc.LIBC_NONFS_ALLOW[key]
-        assert "\n" not in reason and '"' not in reason, \
-            f"reason shape changed for {key}"
-        out.append((f"A{i:02d}", CHECKER, f'    "{key}": "{reason}",\n',
-                    "", [f"unlisted libc call {key} at"]))
-    print(f"batch A: {len(out)} allowlist entries", flush=True)
-    return out
-
-
 EMIT_GUARD_OLD = (
     "        # Fail closed like the verdict below: a broken extraction is a\n"
     "        # refusal, never a silently partial universe with exit 0.\n"
@@ -1447,9 +1387,8 @@ def main():
         code, _out = run_checker(cwd, dump=FACTS)
         assert code == 0, "tree must be green before the sweep (restore leftovers?)"
         for name, mutants in (("D1", D1), ("D1F", D1F),
-                              ("A", allowlist_mutants(cwd)),
                               ("D2", D2), ("D2F", D2F), ("D2G", D2G),
-                              ("M", M), ("SIG", SIG)):
+                              ("M", M)):
             batch(name, mutants, cwd)
         batch_equiv(cwd)
         batch_src2(cwd)

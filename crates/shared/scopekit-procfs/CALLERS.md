@@ -16,10 +16,10 @@ the syn extractor `crates/devtools/call-extract`, never by spelling:
 resolved `std::fs::{read, read_to_string, read_dir, read_link,
 metadata, symlink_metadata, canonicalize}`, `File::open`,
 `OpenOptions::open` (plus any `.open(` receiver), every resolved
-`libc::*` call fail-closed (filesystem functions row, raw
-`libc::syscall` dispatches on its `SYS_*` argv0, pinned
-non-filesystem functions carry a reason each, anything else is an
-`unlisted libc call` red),
+`libc::*`/`nix::*` call (no exemptions: each rows SERVED/IN when
+the crate owns it, STAYS/OUT with a reviewed reason otherwise;
+raw `libc::syscall` dispatches on its `SYS_*` argv0, anything
+unlisted is an `unlisted` red naming the site),
 `Path::canonicalize`/`symlink_metadata`/`exists`/`try_exists`/
 `is_file`/`is_dir`/`read_link`/`read_dir` (receiver selects; the
 probe finals over-approximate `FileType`/`Metadata` pure predicates
@@ -1413,6 +1413,201 @@ owning lane with a reason.
 | `src/process.rs:2373` | `pidfd_send_signal` | `call:libc-syscall-pidfd_send_signal:unknown` | product pidfd signal send | - | OUT |  |
 | `crates/discover/src/isolation.rs:790` | `apply_landlock` | `call:libc-syscall-landlock_add_rule:unknown` | identity path-beneath rule add over held ruleset fd (LANDLOCK_RULE_PATH_BENEATH); identity lane | - | OUT |  |
 | `crates/discover/src/isolation.rs:807` | `apply_landlock` | `call:libc-syscall-landlock_restrict_self:unknown` | identity self-restriction over held ruleset fd; identity lane | - | OUT |  |
+| `crates/bpf-multi/src/lib.rs:706` | `probe_pid_filter_with` | `call:libc-fork:unknown` | ebpf process spawn, no file contact | - | OUT |  |
+| `crates/bpf-multi/src/lib.rs:717` | `probe_pid_filter_with` | `call:libc-_exit:unknown` | ebpf process termination, no file contact | - | OUT |  |
+| `crates/bpf-multi/src/lib.rs:725` | `probe_pid_filter_with` | `call:libc-waitpid:unknown` | ebpf child reap by pid, no file contact | - | OUT |  |
+| `crates/bpf-multi/src/lib.rs:742` | `probe_pid_filter_with` | `call:libc-WEXITSTATUS:unknown` | ebpf wait-status decode, no syscall | - | OUT |  |
+| `crates/bpf-multi/src/lib.rs:742` | `probe_pid_filter_with` | `call:libc-WIFEXITED:unknown` | ebpf wait-status decode, no syscall | - | OUT |  |
+| `crates/bpf-multi/src/lib.rs:759` | `cloexec_pipe` | `call:libc-pipe2:unknown` | ebpf pipe fd plumbing, no path operand | - | OUT |  |
+| `crates/discover/src/isolation.rs:720` | `landlock_abi` | `call:libc-syscall-landlock_create_ruleset:unknown` | identity sandbox ruleset fd creation, no path operand; identity lane | - | OUT |  |
+| `crates/discover/src/isolation.rs:778` | `apply_landlock` | `call:libc-syscall-landlock_create_ruleset:unknown` | identity sandbox ruleset fd creation, no path operand; identity lane | - | OUT |  |
+| `crates/discover/src/isolation.rs:871` | `read_fence_context` | `call:libc-geteuid:unknown` | identity euid identity query, no file contact; identity lane | - | OUT |  |
+| `crates/discover/src/main.rs:56` | `current_ids` | `call:libc-getresuid:unknown` | identity ruid identity query, no file contact; identity lane | - | OUT |  |
+| `crates/discover/src/main.rs:57` | `current_ids` | `call:libc-getresgid:unknown` | identity rgid identity query, no file contact; identity lane | - | OUT |  |
+| `crates/discover/src/main.rs:126` | `clear_capabilities` | `call:libc-syscall-capset:unknown` | identity capability set, no file contact; identity lane | - | OUT |  |
+| `crates/discover/src/main.rs:188` | `collect_proc_fd_snapshot` | `call:libc-__errno_location:unknown` | identity errno cell address, no file contact; identity lane | - | OUT |  |
+| `crates/discover/src/main.rs:346` | `drop_privileges_and_open_self_memory` | `call:libc-setgroups:unknown` | identity groups identity set, no file contact; identity lane | - | OUT |  |
+| `crates/discover/src/main.rs:352` | `drop_privileges_and_open_self_memory` | `call:libc-setresgid:unknown` | identity rgid identity set, no file contact; identity lane | - | OUT |  |
+| `crates/discover/src/main.rs:358` | `drop_privileges_and_open_self_memory` | `call:libc-setresuid:unknown` | identity ruid identity set, no file contact; identity lane | - | OUT |  |
+| `crates/discover/src/main.rs:377` | `drop_privileges_and_open_self_memory` | `call:libc-setfsuid:unknown` | identity fsuid identity set, no file contact; identity lane | - | OUT |  |
+| `crates/discover/src/main.rs:378` | `drop_privileges_and_open_self_memory` | `call:libc-setfsgid:unknown` | identity fsgid identity set, no file contact; identity lane | - | OUT |  |
+| `crates/discover/src/main.rs:391` | `drop_privileges_and_open_self_memory` | `call:libc-getgroups:unknown` | identity groups identity query, no file contact; identity lane | - | OUT |  |
+| `crates/discover/src/main.rs:404` | `drop_privileges_and_open_self_memory` | `call:libc-getgroups:unknown` | identity groups identity query, no file contact; identity lane | - | OUT |  |
+| `crates/discover/src/main.rs:527` | `write_private_atomically_with` | `call:libc-getrandom:unknown` | identity randomness, no file contact; identity lane | - | OUT |  |
+| `crates/manifest/src/identity.rs:581` | `kernel_maps_key_for` | `call:libc-sysconf:unknown` | identity system configuration query, no file contact; identity lane | - | OUT |  |
+| `crates/manifest/src/identity.rs:616` | `drop` | `call:libc-munmap:unknown` | identity memory unmapping, no file contact; identity lane | - | OUT |  |
+| `crates/shared/scopekit-procfs/src/metered.rs:461` | `pread_once` | `call:libc-off_t-try_from:unknown` | `metered::pread_once` | - | IN | the port's own offset conversion (SELF) |
+| `crates/shared/scopekit-procfs/src/metered.rs:617` | `pid_absent` | `call:libc-pid_t-try_from:unknown` | `metered::pid_absent` | - | IN | the port's own pid conversion (SELF) |
+| `crates/shared/scopekit-procfs/src/metered.rs:627` | `pid_absent` | `call:libc-kill:unknown` | `metered::pid_absent` | - | IN | the port's own liveness probe (SELF) |
+| `src/allocator.rs:91` | `set_arena_max` | `call:libc-mallopt:unknown` | product allocator control, no file contact | - | OUT |  |
+| `src/attach.rs:5488` | `monotonic_ns` | `call:libc-clock_gettime:unknown` | product clock read, no file contact | - | OUT |  |
+| `src/attach/counter_banks.rs:1108` | `read_fd_snapshot` | `call:libc-getrlimit:unknown` | product resource limit query, no file contact | - | OUT |  |
+| `src/attach/identity_iter.rs:976` | `encode_tid_selector` | `call:libc-syscall-tgkill:unknown` | product thread signal delivery, no file contact | - | OUT |  |
+| `src/attach/identity_iter.rs:978` | `encode_tid_selector` | `call:libc-c_long-from:unknown` | product integer conversion, no syscall | - | OUT |  |
+| `src/attach/identity_iter.rs:979` | `encode_tid_selector` | `call:libc-c_long-from:unknown` | product integer conversion, no syscall | - | OUT |  |
+| `src/attach/identity_iter.rs:1859` | `drop` | `call:libc-munmap:unknown` | product memory unmapping, no file contact | - | OUT |  |
+| `src/attach/identity_iter.rs:1933` | `write_probe_fixture` | `call:libc-geteuid:unknown` | product euid identity query, no file contact | - | OUT |  |
+| `src/attach/identity_iter.rs:2050` | `reap` | `call:libc-kill:unknown` | product signal delivery to pid, no file contact | - | OUT |  |
+| `src/attach/identity_iter.rs:2053` | `reap` | `call:libc-waitpid:unknown` | product child reap by pid, no file contact | - | OUT |  |
+| `src/attach/identity_iter.rs:2097` | `spawn_exec_mapping_child` | `call:libc-pipe:unknown` | product pipe fd plumbing, no path operand | - | OUT |  |
+| `src/attach/identity_iter.rs:2107` | `spawn_exec_mapping_child` | `call:libc-fork:unknown` | product process spawn, no file contact | - | OUT |  |
+| `src/attach/identity_iter.rs:2132` | `spawn_exec_mapping_child` | `call:libc-_exit:unknown` | product process termination, no file contact | - | OUT |  |
+| `src/attach/identity_iter.rs:2144` | `spawn_exec_mapping_child` | `call:libc-_exit:unknown` | product process termination, no file contact | - | OUT |  |
+| `src/attach/identity_iter.rs:2153` | `spawn_exec_mapping_child` | `call:libc-_exit:unknown` | product process termination, no file contact | - | OUT |  |
+| `src/attach/identity_iter.rs:2160` | `spawn_exec_mapping_child` | `call:libc-pause:unknown` | product signal wait, no file contact | - | OUT |  |
+| `src/attach/identity_iter.rs:2182` | `spawn_exec_mapping_child` | `call:libc-waitpid:unknown` | product child reap by pid, no file contact | - | OUT |  |
+| `src/attach/identity_iter.rs:2195` | `spawn_exec_mapping_child` | `call:libc-kill:unknown` | product signal delivery to pid, no file contact | - | OUT |  |
+| `src/attach/identity_iter.rs:2197` | `spawn_exec_mapping_child` | `call:libc-waitpid:unknown` | product child reap by pid, no file contact | - | OUT |  |
+| `src/attach/identity_iter.rs:2250` | `spawn_pause_children` | `call:libc-fork:unknown` | product process spawn, no file contact | - | OUT |  |
+| `src/attach/identity_iter.rs:2277` | `spawn_pause_children` | `call:libc-pause:unknown` | product signal wait, no file contact | - | OUT |  |
+| `src/attach/identity_iter.rs:2610` | `open_pidfd` | `call:libc-syscall-pidfd_open:unknown` | product pid-to-fd lookup, no path operand | - | OUT |  |
+| `src/attach/image_bank_proof.rs:1194` | `monotonic_ns` | `call:libc-clock_gettime:unknown` | product clock read, no file contact | - | OUT |  |
+| `src/attach/image_query.rs:869` | `drop` | `call:libc-munmap:unknown` | product memory unmapping, no file contact | - | OUT |  |
+| `src/attach/instance.rs:1320` | `calibrate` | `call:libc-syscall-gettid:unknown` | product tid identity query, no file contact | - | OUT |  |
+| `src/attach/instance.rs:1357` | `calibrate` | `call:libc-munmap:unknown` | product memory unmapping, no file contact | - | OUT |  |
+| `src/attach/instance.rs:2295` | `raise_mmapped_fault` | `call:libc-munmap:unknown` | product memory unmapping, no file contact | - | OUT |  |
+| `src/attach/instance.rs:2401` | `fetch_add_mmapped_attach` | `call:libc-munmap:unknown` | product memory unmapping, no file contact | - | OUT |  |
+| `src/attach/member_stop.rs:224` | `rcu_grace_period` | `call:libc-sysconf:unknown` | product system configuration query, no file contact | - | OUT |  |
+| `src/attach/member_stop.rs:228` | `rcu_grace_period` | `call:libc-syscall-membarrier:unknown` | product memory ordering barrier (command-multiplexed), no file contact | - | OUT |  |
+| `src/attach/member_stop/watchdog.rs:142` | `start` | `call:libc-setsid:unknown` | product session control, no file contact | - | OUT |  |
+| `src/attach/member_stop/watchdog.rs:395` | `watchdog_main` | `call:libc-signal:unknown` | product signal disposition install, no file contact | - | OUT |  |
+| `src/attach/native_retirement_fixture.rs:1057` | `exported_owner_case` | `call:libc-major:unknown` | product dev_t number math, no syscall | - | OUT |  |
+| `src/attach/native_retirement_fixture.rs:1058` | `exported_owner_case` | `call:libc-minor:unknown` | product dev_t number math, no syscall | - | OUT |  |
+| `src/attach/prearm_witness.rs:850` | `start_with` | `call:libc-syscall-gettid:unknown` | product tid identity query, no file contact | - | OUT |  |
+| `src/attach/prearm_witness.rs:886` | `start_with` | `call:libc-munmap:unknown` | product memory unmapping, no file contact | - | OUT |  |
+| `src/attach/prearm_witness.rs:1597` | `start` | `call:libc-syscall-pidfd_open:unknown` | product pid-to-fd lookup, no path operand | - | OUT |  |
+| `src/attach/selected_detailed.rs:381` | `with_cell` | `call:libc-sysconf:unknown` | product system configuration query, no file contact | - | OUT |  |
+| `src/attach/selected_detailed.rs:402` | `drop` | `call:libc-munmap:unknown` | product memory unmapping, no file contact | - | OUT |  |
+| `src/attach/stop_gate.rs:72` | `from_map_fd` | `call:libc-sysconf:unknown` | product system configuration query, no file contact | - | OUT |  |
+| `src/attach/stop_gate.rs:91` | `from_map_fd` | `call:libc-munmap:unknown` | product memory unmapping, no file contact | - | OUT |  |
+| `src/attach/stop_gate.rs:166` | `drop` | `call:libc-munmap:unknown` | product memory unmapping, no file contact | - | OUT |  |
+| `src/caps.rs:290` | `read_sets_via_capget` | `call:libc-syscall-capget:unknown` | product capability query, no file contact | - | OUT |  |
+| `src/caps.rs:404` | `drop_to_keep` | `call:libc-syscall-capget:unknown` | product capability query, no file contact | - | OUT |  |
+| `src/caps.rs:420` | `drop_to_keep` | `call:libc-syscall-capset:unknown` | product capability set, no file contact | - | OUT |  |
+| `src/caps.rs:500` | `keep_mask_for_command` | `call:libc-geteuid:unknown` | product euid identity query, no file contact | - | OUT |  |
+| `src/caps.rs:511` | `keep_mask_for_command` | `call:libc-geteuid:unknown` | product euid identity query, no file contact | - | OUT |  |
+| `src/cgroup_stop_acceptance.rs:244` | `from_environment` | `call:libc-getppid:unknown` | product ppid identity query, no file contact | - | OUT |  |
+| `src/cgroup_stop_acceptance.rs:245` | `from_environment` | `call:libc-geteuid:unknown` | product euid identity query, no file contact | - | OUT |  |
+| `src/discovery/elf_needed.rs:171` | `cache_key_of_metadata` | `call:libc-major:unknown` | elf dev_t number math, no syscall; elf lane | - | OUT |  |
+| `src/discovery/elf_needed.rs:172` | `cache_key_of_metadata` | `call:libc-minor:unknown` | elf dev_t number math, no syscall; elf lane | - | OUT |  |
+| `src/discovery/elf_needed.rs:265` | `identity_of` | `call:libc-major:unknown` | elf dev_t number math, no syscall; elf lane | - | OUT |  |
+| `src/discovery/elf_needed.rs:266` | `identity_of` | `call:libc-minor:unknown` | elf dev_t number math, no syscall; elf lane | - | OUT |  |
+| `src/discovery/identity.rs:1250` | `stat_dev_pair` | `call:libc-major:unknown` | identity dev_t number math, no syscall; identity lane | - | OUT |  |
+| `src/discovery/identity.rs:1251` | `stat_dev_pair` | `call:libc-minor:unknown` | identity dev_t number math, no syscall; identity lane | - | OUT |  |
+| `src/discovery/identity.rs:1603` | `key_is_identity` | `call:libc-makedev:unknown` | identity dev_t number math, no syscall; identity lane | - | OUT |  |
+| `src/discovery/identity.rs:1753` | `self_mapped_file` | `call:libc-sysconf:unknown` | identity system configuration query, no file contact; identity lane | - | OUT |  |
+| `src/discovery/identity.rs:1837` | `drop` | `call:libc-munmap:unknown` | identity memory unmapping, no file contact; identity lane | - | OUT |  |
+| `src/discovery/identity.rs:10370` | `learned_retry_maps_key` | `call:libc-major:unknown` | identity dev_t number math, no syscall; identity lane | - | OUT |  |
+| `src/discovery/identity.rs:10371` | `learned_retry_maps_key` | `call:libc-minor:unknown` | identity dev_t number math, no syscall; identity lane | - | OUT |  |
+| `src/discovery/identity.rs:13872` | `pin_map_files_fallback` | `call:libc-major:bound` | identity dev_t number math, no syscall; identity lane | - | OUT |  |
+| `src/discovery/identity.rs:13873` | `pin_map_files_fallback` | `call:libc-minor:bound` | identity dev_t number math, no syscall; identity lane | - | OUT |  |
+| `src/discovery/inventory_workload.rs:438` | `rss_bytes` | `call:libc-sysconf:unknown` | product system configuration query, no file contact | - | OUT |  |
+| `src/discovery/inventory_workload.rs:536` | `fd_resources_attempt` | `call:libc-__errno_location:unknown` | product errno cell address, no file contact | - | OUT |  |
+| `src/discovery/member_stop.rs:375` | `signal_by_number` | `call:libc-kill:unknown` | product signal delivery to pid, no file contact | - | OUT |  |
+| `src/discovery/pause.rs:3540` | `clock_tick_ns` | `call:libc-sysconf:unknown` | product system configuration query, no file contact | - | OUT |  |
+| `src/discovery/pause.rs:3553` | `boot_ns` | `call:libc-clock_gettime:unknown` | product clock read, no file contact | - | OUT |  |
+| `src/discovery/retained_member.rs:475` | `thread_alive_in_group` | `call:libc-syscall-tgkill:unknown` | product thread signal delivery, no file contact | - | OUT |  |
+| `src/discovery/retained_member.rs:477` | `thread_alive_in_group` | `call:libc-c_long-from:unknown` | product integer conversion, no syscall | - | OUT |  |
+| `src/discovery/retained_member.rs:478` | `thread_alive_in_group` | `call:libc-c_long-from:unknown` | product integer conversion, no syscall | - | OUT |  |
+| `src/discovery/scan.rs:6986` | `opened_file_identity_guard` | `call:libc-major:unknown` | product dev_t number math, no syscall | - | OUT |  |
+| `src/discovery/scan.rs:6987` | `opened_file_identity_guard` | `call:libc-minor:unknown` | product dev_t number math, no syscall | - | OUT |  |
+| `src/discovery/scan.rs:9093` | `restated_fd_key` | `call:libc-major:unknown` | product dev_t number math, no syscall | - | OUT |  |
+| `src/discovery/scan.rs:9094` | `restated_fd_key` | `call:libc-minor:unknown` | product dev_t number math, no syscall | - | OUT |  |
+| `src/discovery/sweep_attribution.rs:1286` | `try_snapshot` | `call:libc-getrlimit:unknown` | product resource limit query, no file contact | - | OUT |  |
+| `src/discovery/sweep_attribution.rs:1343` | `allowance` | `call:libc-getrlimit:unknown` | product resource limit query, no file contact | - | OUT |  |
+| `src/discovery/unbound_exe.rs:175` | `maps_identity_of_open_file` | `call:libc-munmap:unknown` | product memory unmapping, no file contact | - | OUT |  |
+| `src/doctor.rs:2189` | `process_is_privileged` | `call:libc-geteuid:unknown` | product euid identity query, no file contact | - | OUT |  |
+| `src/fanotify.rs:1034` | `open_learn_group` | `call:libc-fanotify_init:unknown` | product fanotify group fd setup, no path operand | - | OUT |  |
+| `src/fanotify.rs:1037` | `open_learn_group` | `call:libc-fanotify_init:unknown` | product fanotify group fd setup, no path operand | - | OUT |  |
+| `src/fanotify.rs:1654` | `mount_identity_of_fd` | `call:libc-major:unknown` | product dev_t number math, no syscall | - | OUT |  |
+| `src/fanotify.rs:1655` | `mount_identity_of_fd` | `call:libc-minor:unknown` | product dev_t number math, no syscall | - | OUT |  |
+| `src/fd_budget.rs:160` | `raise_nofile_soft_to_hard` | `call:libc-getrlimit:unknown` | product resource limit query, no file contact | - | OUT |  |
+| `src/fd_budget.rs:176` | `raise_nofile_soft_to_hard` | `call:libc-setrlimit:unknown` | product resource limit set, no file contact | - | OUT |  |
+| `src/fd_budget.rs:261` | `sample_in` | `call:libc-getrlimit:unknown` | product resource limit query, no file contact | - | OUT |  |
+| `src/fixture_guard.rs:88` | `die_with_parent` | `call:libc-getppid:unknown` | product ppid identity query, no file contact | - | OUT |  |
+| `src/fixture_guard.rs:89` | `die_with_parent` | `call:libc-_exit:unknown` | product process termination, no file contact | - | OUT |  |
+| `src/fixture_guard.rs:111` | `reap_known_descendant` | `call:libc-waitpid:unknown` | product child reap by pid, no file contact | - | OUT |  |
+| `src/fixture_guard.rs:148` | `cleanup_descendants` | `call:libc-kill:unknown` | product signal delivery to pid, no file contact | - | OUT |  |
+| `src/fixture_guard.rs:158` | `cleanup_descendants` | `call:libc-waitpid:unknown` | product child reap by pid, no file contact | - | OUT |  |
+| `src/inspect_system.rs:4906` | `supports_exec_map` | `call:libc-munmap:unknown` | product memory unmapping, no file contact | - | OUT |  |
+| `src/inspect_system.rs:4969` | `create_at` | `call:libc-geteuid:unknown` | product euid identity query, no file contact | - | OUT |  |
+| `src/inventory/dashboard.rs:2459` | `install_for` | `call:libc-_exit:unknown` | product process termination, no file contact | - | OUT |  |
+| `src/inventory/dashboard.rs:2632` | `begin` | `call:libc-pipe2:unknown` | product pipe fd plumbing, no path operand | - | OUT |  |
+| `src/inventory/events.rs:1115` | `remove_retained_file` | `call:libc-geteuid:unknown` | product euid identity query, no file contact | - | OUT |  |
+| `src/inventory/mod.rs:1486` | `trim_pass_heap` | `call:libc-malloc_trim:unknown` | product allocator control, no file contact | - | OUT |  |
+| `src/metrics/k0_live_cells.rs:93` | `monotonic_ns` | `call:libc-clock_gettime:unknown` | product clock read, no file contact | - | OUT |  |
+| `src/metrics/k0_live_cells.rs:935` | `k0_owned_run` | `call:libc-kill:unknown` | product signal delivery to pid, no file contact | - | OUT |  |
+| `src/metrics/k0_live_cells.rs:939` | `k0_owned_run` | `call:libc-waitpid:unknown` | product child reap by pid, no file contact | - | OUT |  |
+| `src/output.rs:225` | `create` | `call:libc-geteuid:unknown` | product euid identity query, no file contact | - | OUT |  |
+| `src/output.rs:358` | `fail_write_with_recovery` | `call:libc-geteuid:unknown` | product euid identity query, no file contact | - | OUT |  |
+| `src/output.rs:491` | `commit_with_outcome` | `call:libc-geteuid:unknown` | product euid identity query, no file contact | - | OUT |  |
+| `src/output.rs:702` | `commit_failure_for_recovery_save` | `call:libc-geteuid:unknown` | product euid identity query, no file contact | - | OUT |  |
+| `src/output.rs:940` | `drop` | `call:libc-geteuid:unknown` | product euid identity query, no file contact | - | OUT |  |
+| `src/output.rs:1083` | `check_stream_file` | `call:libc-geteuid:unknown` | product euid identity query, no file contact | - | OUT |  |
+| `src/output.rs:1266` | `validate_trusted_directory` | `call:libc-geteuid:unknown` | product euid identity query, no file contact | - | OUT |  |
+| `src/output.rs:1278` | `sudo_uid` | `call:libc-geteuid:unknown` | product euid identity query, no file contact | - | OUT |  |
+| `src/output.rs:1374` | `output_owner_root_refusal` | `call:libc-geteuid:unknown` | product euid identity query, no file contact | - | OUT |  |
+| `src/output.rs:1493` | `handover_target_for` | `call:libc-geteuid:unknown` | product euid identity query, no file contact | - | OUT |  |
+| `src/output.rs:1893` | `recovered_base_dir` | `call:libc-geteuid:unknown` | product euid identity query, no file contact | - | OUT |  |
+| `src/output.rs:1922` | `recovery_base_chain_with_tmpdir` | `call:libc-geteuid:unknown` | product euid identity query, no file contact | - | OUT |  |
+| `src/output.rs:2194` | `verify_recovered_dir` | `call:libc-geteuid:unknown` | product euid identity query, no file contact | - | OUT |  |
+| `src/output.rs:2228` | `create_fallback_recovered_dir` | `call:libc-getrandom:unknown` | product randomness, no file contact | - | OUT |  |
+| `src/process.rs:2225` | `raise_nofile` | `call:libc-getrlimit:unknown` | product resource limit query, no file contact | - | OUT |  |
+| `src/process.rs:2234` | `raise_nofile` | `call:libc-setrlimit:unknown` | product resource limit set, no file contact | - | OUT |  |
+| `src/process.rs:2254` | `pidfd_open` | `call:libc-syscall-pidfd_open:unknown` | product pid-to-fd lookup, no path operand | - | OUT |  |
+| `src/process.rs:2409` | `process_proven_exited` | `call:libc-pid_t-try_from:unknown` | product integer conversion, no syscall | - | OUT |  |
+| `src/process.rs:2415` | `process_proven_exited` | `call:libc-kill:unknown` | product signal delivery to pid, no file contact | - | OUT |  |
+| `src/process/metered_io.rs:456` | `pread_once` | `call:libc-off_t-try_from:unknown` | product integer conversion, no syscall | - | OUT |  |
+| `src/process/metered_io.rs:614` | `pid_absent` | `call:libc-pid_t-try_from:unknown` | product integer conversion, no syscall | - | OUT |  |
+| `src/process/metered_io.rs:624` | `pid_absent` | `call:libc-kill:unknown` | product signal delivery to pid, no file contact | - | OUT |  |
+| `src/run.rs:992` | `for_run_selection` | `call:libc-getresuid:unknown` | product ruid identity query, no file contact | - | OUT |  |
+| `src/run.rs:993` | `for_run_selection` | `call:libc-getresgid:unknown` | product rgid identity query, no file contact | - | OUT |  |
+| `src/run.rs:1572` | `last_errno` | `call:libc-__errno_location:unknown` | product errno cell address, no file contact | - | OUT |  |
+| `src/run.rs:1710` | `open_own_fd_enumeration` | `call:libc-syscall-prlimit64:unknown` | product resource limit query/set, no file contact | - | OUT |  |
+| `src/run.rs:1855` | `close_sweep_range` | `call:libc-syscall-prlimit64:unknown` | product resource limit query/set, no file contact | - | OUT |  |
+| `src/run.rs:1895` | `harden_owned_child` | `call:libc-syscall-setgroups:unknown` | product groups identity set, no file contact | - | OUT |  |
+| `src/run.rs:1902` | `harden_owned_child` | `call:libc-syscall-setresgid:unknown` | product rgid identity set, no file contact | - | OUT |  |
+| `src/run.rs:1910` | `harden_owned_child` | `call:libc-syscall-setresuid:unknown` | product ruid identity set, no file contact | - | OUT |  |
+| `src/run.rs:1929` | `harden_owned_child` | `call:libc-syscall-capset:unknown` | product capability set, no file contact | - | OUT |  |
+| `src/run.rs:1951` | `harden_owned_child` | `call:libc-syscall-getresuid:unknown` | product ruid identity query, no file contact | - | OUT |  |
+| `src/run.rs:1959` | `harden_owned_child` | `call:libc-syscall-getresgid:unknown` | product rgid identity query, no file contact | - | OUT |  |
+| `src/run.rs:1966` | `harden_owned_child` | `call:libc-syscall-capget:unknown` | product capability query, no file contact | - | OUT |  |
+| `src/run.rs:1998` | `child_groups_match` | `call:libc-syscall-getgroups:unknown` | product groups identity query, no file contact | - | OUT |  |
+| `src/run.rs:2006` | `child_groups_match` | `call:libc-syscall-getgroups:unknown` | product groups identity query, no file contact | - | OUT |  |
+| `src/run.rs:2299` | `spawn_prepared` | `call:libc-fork:unknown` | product process spawn, no file contact | - | OUT |  |
+| `src/run.rs:2333` | `spawn_prepared` | `call:libc-sigaction:unknown` | product signal disposition install, no file contact | - | OUT |  |
+| `src/run.rs:2337` | `spawn_prepared` | `call:libc-sigaction:unknown` | product signal disposition install, no file contact | - | OUT |  |
+| `src/run.rs:2357` | `spawn_prepared` | `call:libc-setsid:unknown` | product session control, no file contact | - | OUT |  |
+| `src/run.rs:2380` | `spawn_prepared` | `call:libc-_exit:unknown` | product process termination, no file contact | - | OUT |  |
+| `src/run.rs:2896` | `try_reap` | `call:libc-waitid:unknown` | product child reap via idtype/id (pidfd-capable), no file contact | - | OUT |  |
+| `src/run.rs:2989` | `pipe_pair` | `call:libc-pipe2:unknown` | product pipe fd plumbing, no path operand | - | OUT |  |
+| `src/run.rs:3020` | `child_exec_failure_errno` | `call:libc-__errno_location:unknown` | product errno cell address, no file contact | - | OUT |  |
+| `src/run.rs:3025` | `child_exec_failure_errno` | `call:libc-_exit:unknown` | product process termination, no file contact | - | OUT |  |
+| `src/run.rs:3033` | `kill_and_reap_fork_child` | `call:libc-kill:unknown` | product signal delivery to pid, no file contact | - | OUT |  |
+| `src/run.rs:3042` | `reap_fork_child` | `call:libc-waitpid:unknown` | product child reap by pid, no file contact | - | OUT |  |
+| `src/run.rs:3065` | `signal_group` | `call:libc-kill:unknown` | product signal delivery to pid, no file contact | - | OUT |  |
+| `src/run.rs:3520` | `current_disposition` | `call:libc-sigaction:unknown` | product signal disposition install, no file contact | - | OUT |  |
+| `src/scope.rs:218` | `run_cgroup_name` | `call:libc-getrandom:unknown` | product randomness, no file contact | - | OUT |  |
+| `src/semantic_capture.rs:2178` | `current_uptime_ticks` | `call:libc-sysconf:unknown` | product system configuration query, no file contact | - | OUT |  |
+| `src/timing.rs:537` | `read_resource_sample` | `call:libc-sysconf:unknown` | product system configuration query, no file contact | - | OUT |  |
+| `src/timing.rs:543` | `read_resource_sample` | `call:libc-sysconf:unknown` | product system configuration query, no file contact | - | OUT |  |
+| `src/uretprobe_hazard.rs:138` | `current` | `call:libc-geteuid:unknown` | product euid identity query, no file contact | - | OUT |  |
+| `src/uretprobe_hazard.rs:140` | `current` | `call:libc-getegid:unknown` | product egid identity query, no file contact | - | OUT |  |
+| `src/uretprobe_hazard.rs:459` | `classify_probe_child` | `call:libc-WIFSIGNALED:unknown` | product wait-status decode, no syscall | - | OUT |  |
+| `src/uretprobe_hazard.rs:460` | `classify_probe_child` | `call:libc-WTERMSIG:unknown` | product wait-status decode, no syscall | - | OUT |  |
+| `src/uretprobe_hazard.rs:471` | `classify_probe_child` | `call:libc-WIFEXITED:unknown` | product wait-status decode, no syscall | - | OUT |  |
+| `src/uretprobe_hazard.rs:472` | `classify_probe_child` | `call:libc-WEXITSTATUS:unknown` | product wait-status decode, no syscall | - | OUT |  |
+| `src/uretprobe_hazard.rs:612` | `current` | `call:libc-geteuid:unknown` | product euid identity query, no file contact | - | OUT |  |
+| `src/uretprobe_hazard.rs:805` | `probe_kernel_inner` | `call:libc-fork:unknown` | product process spawn, no file contact | - | OUT |  |
+| `src/uretprobe_hazard.rs:817` | `probe_kernel_inner` | `call:libc-_exit:unknown` | product process termination, no file contact | - | OUT |  |
+| `src/uretprobe_hazard.rs:821` | `probe_kernel_inner` | `call:libc-_exit:unknown` | product process termination, no file contact | - | OUT |  |
+| `src/uretprobe_hazard.rs:832` | `probe_kernel_inner` | `call:libc-_exit:unknown` | product process termination, no file contact | - | OUT |  |
+| `src/uretprobe_hazard.rs:839` | `probe_kernel_inner` | `call:libc-_exit:unknown` | product process termination, no file contact | - | OUT |  |
+| `src/uretprobe_hazard.rs:850` | `probe_kernel_inner` | `call:libc-kill:unknown` | product signal delivery to pid, no file contact | - | OUT |  |
+| `src/uretprobe_hazard.rs:913` | `pipe_pair` | `call:libc-pipe2:unknown` | product pipe fd plumbing, no path operand | - | OUT |  |
+| `src/uretprobe_hazard.rs:933` | `reap` | `call:libc-waitpid:unknown` | product child reap by pid, no file contact | - | OUT |  |
+| `src/uretprobe_hazard.rs:945` | `reap` | `call:libc-kill:unknown` | product signal delivery to pid, no file contact | - | OUT |  |
+| `src/uretprobe_hazard.rs:948` | `reap` | `call:libc-waitpid:unknown` | product child reap by pid, no file contact | - | OUT |  |
 
 ## 10. What the crate API covers (for the switch-over)
 

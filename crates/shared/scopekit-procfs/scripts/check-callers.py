@@ -16,10 +16,10 @@ file): calls resolve by path (use-aliases and full paths included).
 Resolved `std::fs::{read, read_to_string, read_dir, read_link, metadata,
 symlink_metadata, canonicalize}`, `File::open`, `OpenOptions::open`
 (plus any `.open(` receiver), every resolved `libc::*` call
-fail-closed (filesystem functions row in RESOLVED_API, raw
-`libc::syscall` dispatches on its `SYS_*` argv0, pinned non-filesystem
-functions sit in LIBC_NONFS_ALLOW with a reason each, and anything
-else rows `call:libc-unknown` plus an `unlisted libc call` failure),
+fail-closed (every resolved `libc::*`/`nix::*` call rows in
+RESOLVED_API, raw `libc::syscall` dispatches on its `SYS_*` argv0,
+and anything else rows `call:libc-unknown`/`call:nix-unknown` plus
+an `unlisted` failure naming the site),
 `Path::` `canonicalize`/`symlink_metadata`/`exists`/`try_exists`/
 `is_file`/`is_dir`/`read_link`/`read_dir` (receiver selects; the
 probe finals over-approximate `FileType`/`Metadata` pure predicates
@@ -319,6 +319,62 @@ RESOLVED_API = {
     "libc.syscall.SYS_pidfd_send_signal": "call:libc-syscall-pidfd_send_signal",
     "libc.syscall.SYS_LANDLOCK_ADD_RULE": "call:libc-syscall-landlock_add_rule",
     "libc.syscall.SYS_LANDLOCK_RESTRICT_SELF": "call:libc-syscall-landlock_restrict_self",
+    "libc.WEXITSTATUS": "call:libc-WEXITSTATUS",
+    "libc.WIFEXITED": "call:libc-WIFEXITED",
+    "libc.WIFSIGNALED": "call:libc-WIFSIGNALED",
+    "libc.WTERMSIG": "call:libc-WTERMSIG",
+    "libc.__errno_location": "call:libc-__errno_location",
+    "libc._exit": "call:libc-_exit",
+    "libc.c_long.from": "call:libc-c_long-from",
+    "libc.off_t.try_from": "call:libc-off_t-try_from",
+    "libc.pid_t.try_from": "call:libc-pid_t-try_from",
+    "libc.clock_gettime": "call:libc-clock_gettime",
+    "libc.pipe": "call:libc-pipe",
+    "libc.pipe2": "call:libc-pipe2",
+    "libc.munmap": "call:libc-munmap",
+    "libc.fork": "call:libc-fork",
+    "libc.pause": "call:libc-pause",
+    "libc.kill": "call:libc-kill",
+    "libc.signal": "call:libc-signal",
+    "libc.sigaction": "call:libc-sigaction",
+    "libc.waitpid": "call:libc-waitpid",
+    "libc.waitid": "call:libc-waitid",
+    "libc.setsid": "call:libc-setsid",
+    "libc.getppid": "call:libc-getppid",
+    "libc.geteuid": "call:libc-geteuid",
+    "libc.getegid": "call:libc-getegid",
+    "libc.getresuid": "call:libc-getresuid",
+    "libc.getresgid": "call:libc-getresgid",
+    "libc.getgroups": "call:libc-getgroups",
+    "libc.setgroups": "call:libc-setgroups",
+    "libc.setresuid": "call:libc-setresuid",
+    "libc.setresgid": "call:libc-setresgid",
+    "libc.setfsgid": "call:libc-setfsgid",
+    "libc.setfsuid": "call:libc-setfsuid",
+    "libc.getrlimit": "call:libc-getrlimit",
+    "libc.setrlimit": "call:libc-setrlimit",
+    "libc.getrandom": "call:libc-getrandom",
+    "libc.sysconf": "call:libc-sysconf",
+    "libc.malloc_trim": "call:libc-malloc_trim",
+    "libc.mallopt": "call:libc-mallopt",
+    "libc.major": "call:libc-major",
+    "libc.minor": "call:libc-minor",
+    "libc.makedev": "call:libc-makedev",
+    "libc.fanotify_init": "call:libc-fanotify_init",
+    "libc.syscall.SYS_capget": "call:libc-syscall-capget",
+    "libc.syscall.SYS_capset": "call:libc-syscall-capset",
+    "libc.syscall.SYS_getgroups": "call:libc-syscall-getgroups",
+    "libc.syscall.SYS_getresgid": "call:libc-syscall-getresgid",
+    "libc.syscall.SYS_getresuid": "call:libc-syscall-getresuid",
+    "libc.syscall.SYS_gettid": "call:libc-syscall-gettid",
+    "libc.syscall.SYS_membarrier": "call:libc-syscall-membarrier",
+    "libc.syscall.SYS_pidfd_open": "call:libc-syscall-pidfd_open",
+    "libc.syscall.SYS_tgkill": "call:libc-syscall-tgkill",
+    "libc.syscall.SYS_prlimit64": "call:libc-syscall-prlimit64",
+    "libc.syscall.SYS_setgroups": "call:libc-syscall-setgroups",
+    "libc.syscall.SYS_setresgid": "call:libc-syscall-setresgid",
+    "libc.syscall.SYS_setresuid": "call:libc-syscall-setresuid",
+    "libc.syscall.SYS_LANDLOCK_CREATE_RULESET": "call:libc-syscall-landlock_create_ruleset",
 }
 UFCS_ARGV1 = frozenset({"std.fs.OpenOptions.open"})
 # #: `*at` APIs select two ways: argv0 holds the directory fd (which
@@ -382,104 +438,6 @@ API_SELECTING = {
     "libc.syscall.SYS_pidfd_send_signal": frozenset(),
     "libc.syscall.SYS_LANDLOCK_ADD_RULE": frozenset(),
     "libc.syscall.SYS_LANDLOCK_RESTRICT_SELF": frozenset(),
-}
-
-# #: Pinned held/memory shapes: resolved API-final paths rooted at
-# std that select no file target (`ptr::read` reads memory;
-# `Read::read`/`read_to_string` read held readers, never a path).
-# `libc::read` rows in RESOLVED_API (signature rule: it takes an
-# fd). Any other std/core/alloc/libc-rooted API final is red (judge
-# and extend, or row).
-STD_HELD_API = frozenset({
-    "std.io.Read.read",
-    "std.io.Read.read_to_string",
-    "std.ptr.read",
-})
-
-# #: Pinned libc calls with no filesystem split consequence (dotted
-# resolved path -> reason; the table name is historical). Every
-# resolved `libc::*` call outside RESOLVED_API, STD_HELD_API and this
-# table is fail-closed red: a `call:libc-unknown` record (hence a
-# MISSING row) plus an `unlisted libc call` failure naming the site.
-# `libc::syscall` dispatches on its argv0 `SYS_*` number
-# (`libc.syscall.SYS_*` keys); a syscall whose number is not a `SYS_*`
-# ident is red the same way. Exemption is by SIGNATURE (LIBC_SIG):
-# a call pins here only when it takes no file descriptor, no
-# path/name pointer, and no command selector; the §3a self-check
-# refuses any exempt entry whose recorded roles disagree. Anything
-# else rows in RESOLVED_API with CALLERS rows, reads and mutations
-# alike (fd-taking, path-taking, multiplexed, and userdb calls).
-LIBC_NONFS_ALLOW = {
-    "libc.WEXITSTATUS": "pure wait-status decode, no syscall",
-    "libc.WIFEXITED": "pure wait-status decode, no syscall",
-    "libc.WIFSIGNALED": "pure wait-status decode, no syscall",
-    "libc.WTERMSIG": "pure wait-status decode, no syscall",
-    "libc.__errno_location": "errno cell address, no fs state",
-    "libc._exit": "process termination, no fd or path",
-    "libc.c_long.from": "integer conversion, no syscall",
-    "libc.off_t.try_from": "integer conversion, no syscall",
-    "libc.pid_t.try_from": "integer conversion, no syscall",
-    "libc.clock_gettime": "clock read, no fd or path",
-    "libc.pipe": "fd plumbing, no path operand",
-    "libc.pipe2": "fd plumbing, no path operand",
-    "libc.munmap": "memory unmapping, no fd or path",
-    "libc.fork": "process spawn, no fd or path",
-    "libc.pause": "signal wait, no fd or path",
-    "libc.kill": "signal delivery, no fd or path",
-    "libc.signal": "signal disposition, no fd or path",
-    "libc.sigaction": "signal disposition, no fd or path",
-    "libc.waitpid": "child wait, no fd or path",
-    "libc.waitid": "child wait, no fd or path",
-    "libc.setsid": "session control, no fd or path",
-    "libc.getppid": "identity, no fd or path",
-    "libc.geteuid": "identity, no fd or path",
-    "libc.getegid": "identity, no fd or path",
-    "libc.getresuid": "identity, no fd or path",
-    "libc.getresgid": "identity, no fd or path",
-    "libc.getgroups": "identity, no fd or path",
-    "libc.setgroups": "identity, no fd or path",
-    "libc.setresuid": "identity, no fd or path",
-    "libc.setresgid": "identity, no fd or path",
-    "libc.setfsgid": "identity, no fd or path",
-    "libc.setfsuid": "identity, no fd or path",
-    "libc.getrlimit": "resource limits, no fd or path",
-    "libc.setrlimit": "resource limits, no fd or path",
-    "libc.getrandom": "randomness, no fd or path",
-    "libc.sysconf": "system configuration, no fd or path",
-    "libc.malloc_trim": "allocator control, no fd or path",
-    "libc.mallopt": "allocator control, no fd or path",
-    "libc.major": "pure dev_t math, no syscall",
-    "libc.minor": "pure dev_t math, no syscall",
-    "libc.makedev": "pure dev_t math, no syscall",
-    "libc.fanotify_init": "monitoring-fd setup; marks select, not this call",
-    "libc.syscall.SYS_capget": "capabilities, no paths",
-    "libc.syscall.SYS_capset": "capabilities, no paths",
-    "libc.syscall.SYS_getgroups": "identity, no paths",
-    "libc.syscall.SYS_getresgid": "identity, no paths",
-    "libc.syscall.SYS_getresuid": "identity, no paths",
-    "libc.syscall.SYS_gettid": "identity, no paths",
-    "libc.syscall.SYS_membarrier": "memory ordering, no paths",
-    "libc.syscall.SYS_pidfd_open": "pid to fd, no path operand",
-    "libc.syscall.SYS_tgkill": "signal delivery, no paths",
-    "libc.syscall.SYS_prlimit64": "resource limits, no paths",
-    "libc.syscall.SYS_setgroups": "identity, no paths",
-    "libc.syscall.SYS_setresgid": "identity, no paths",
-    "libc.syscall.SYS_setresuid": "identity, no paths",
-    "libc.syscall.SYS_LANDLOCK_CREATE_RULESET": "sandbox ruleset fd, no paths",
-}
-
-# #: Per-entry C-signature roles for every examined libc/syscall pin
-# (dotted path -> roles present). "fd": an fd-number IN parameter
-# (fd, dirfd, pidfd, socket fd, fd array, fd range). "path": a
-# path/name string parameter. "selector": a command/option/op argument
-# that reinterprets companion arguments (varargs or op-dependent
-# payload). "fd-out"/"fd-ret": fds only created, never taken (clean:
-# no caller-selected fd passes in). Enum/flag/int/scalar and
-# data-pointer parameters are clean and record nothing. Entries that
-# moved to RESOLVED_API keep their record as the audit trail; the §3a
-# self-check below refuses an EXEMPT entry with a dirty role and any
-# exempt entry without a record.
-LIBC_SIG = {
     "libc.WEXITSTATUS": frozenset(),
     "libc.WIFEXITED": frozenset(),
     "libc.WIFSIGNALED": frozenset(),
@@ -490,16 +448,8 @@ LIBC_SIG = {
     "libc.off_t.try_from": frozenset(),
     "libc.pid_t.try_from": frozenset(),
     "libc.clock_gettime": frozenset(),
-    "libc.close": frozenset({"fd"}),
-    "libc.dup2": frozenset({"fd"}),
-    "libc.poll": frozenset({"fd"}),
-    "libc.pipe": frozenset({"fd-out"}),
-    "libc.pipe2": frozenset({"fd-out"}),
-    "libc.isatty": frozenset({"fd"}),
-    "libc.tcgetattr": frozenset({"fd"}),
-    "libc.tcsetattr": frozenset({"fd"}),
-    "libc.send": frozenset({"fd"}),
-    "libc.getsockopt": frozenset({"fd"}),
+    "libc.pipe": frozenset(),
+    "libc.pipe2": frozenset(),
     "libc.munmap": frozenset(),
     "libc.fork": frozenset(),
     "libc.pause": frozenset(),
@@ -509,7 +459,6 @@ LIBC_SIG = {
     "libc.waitpid": frozenset(),
     "libc.waitid": frozenset(),
     "libc.setsid": frozenset(),
-    "libc.prctl": frozenset({"selector"}),
     "libc.getppid": frozenset(),
     "libc.geteuid": frozenset(),
     "libc.getegid": frozenset(),
@@ -530,29 +479,45 @@ LIBC_SIG = {
     "libc.major": frozenset(),
     "libc.minor": frozenset(),
     "libc.makedev": frozenset(),
-    "libc.fanotify_init": frozenset({"fd-ret"}),
+    "libc.fanotify_init": frozenset(),
     "libc.syscall.SYS_capget": frozenset(),
     "libc.syscall.SYS_capset": frozenset(),
-    "libc.syscall.SYS_close_range": frozenset({"fd"}),
     "libc.syscall.SYS_getgroups": frozenset(),
     "libc.syscall.SYS_getresgid": frozenset(),
     "libc.syscall.SYS_getresuid": frozenset(),
     "libc.syscall.SYS_gettid": frozenset(),
     "libc.syscall.SYS_membarrier": frozenset(),
-    "libc.syscall.SYS_pidfd_open": frozenset({"fd-ret"}),
-    "libc.syscall.SYS_pidfd_send_signal": frozenset({"fd"}),
+    "libc.syscall.SYS_pidfd_open": frozenset(),
     "libc.syscall.SYS_tgkill": frozenset(),
-    "libc.syscall.SYS_prctl": frozenset({"selector"}),
     "libc.syscall.SYS_prlimit64": frozenset(),
-    "libc.syscall.SYS_seccomp": frozenset({"selector"}),
     "libc.syscall.SYS_setgroups": frozenset(),
     "libc.syscall.SYS_setresgid": frozenset(),
     "libc.syscall.SYS_setresuid": frozenset(),
-    "libc.syscall.SYS_LANDLOCK_CREATE_RULESET": frozenset({"fd-ret"}),
-    "libc.syscall.SYS_LANDLOCK_ADD_RULE": frozenset({"fd"}),
-    "libc.syscall.SYS_LANDLOCK_RESTRICT_SELF": frozenset({"fd"}),
-    "libc.read": frozenset({"fd"}),
+    "libc.syscall.SYS_LANDLOCK_CREATE_RULESET": frozenset(),
 }
+
+# #: Pinned held/memory shapes: resolved API-final paths rooted at
+# std that select no file target (`ptr::read` reads memory;
+# `Read::read`/`read_to_string` read held readers, never a path).
+# Any other std/core/alloc-rooted API final is red (judge and
+# extend, or row); libc/nix-rooted calls always row (no exemptions).
+STD_HELD_API = frozenset({
+    "std.io.Read.read",
+    "std.io.Read.read_to_string",
+    "std.ptr.read",
+})
+
+# #: No exemption class: every resolved `libc::*` and `nix::*`
+# call in product code rows in RESOLVED_API with a CALLERS.md row
+# (SERVED/IN when the crate owns it, STAYS/OUT with a reviewed
+# reason otherwise; harmless calls row cheaply). A resolved call
+# outside RESOLVED_API (and STD_HELD_API) is fail-closed red: a
+# `call:libc-unknown` / `call:nix-unknown` record (hence a MISSING
+# row) plus an `unlisted` failure naming the site. `libc::syscall`
+# dispatches on its argv0 `SYS_*` number (`libc.syscall.SYS_*`
+# keys); a syscall whose number is not a `SYS_*` ident is red the
+# same way.
+
 
 # #: Project-owned wrappers of the read APIs, found in the extractor
 # defs (name -> every defining file verified non-test) and closed under
@@ -939,13 +904,16 @@ SELF_ROWS = {
     ("crates/shared/scopekit-procfs/src/metered.rs", 254): "metered::MeteredFile::read",
     ("crates/shared/scopekit-procfs/src/metered.rs", 266): "metered::MeteredFile",
     ("crates/shared/scopekit-procfs/src/metered.rs", 424): "metered::poll_ready_once",
+    ("crates/shared/scopekit-procfs/src/metered.rs", 461): "metered::pread_once",
+    ("crates/shared/scopekit-procfs/src/metered.rs", 617): "metered::pid_absent",
+    ("crates/shared/scopekit-procfs/src/metered.rs", 627): "metered::pid_absent",
 }
 
 KNOWN_CALL_TAGS = frozenset(
     list(RESOLVED_API.values()) + [t for t, _ in WRAPPERS.values()]
     + [t for t, _ in METHOD_API.values()]
     + ["call:opaque", "call:unresolved", "call:ambiguous",
-       "call:libc-unknown"])
+       "call:libc-unknown", "call:nix-unknown"])
 
 # #: DEVTOOLS_READS: every read-API call in crates/devtools/ prod code,
 # keyed (path, enclosing-symbol, kind-tag) -> (expected count, reason).
@@ -3303,10 +3271,10 @@ def main():
         # (tag, role) or None (not an inventory-class call). Resolved
         # non-API paths are PROVEN non-members (the precision win over
         # text matching); unproven tabled-name calls row fail-closed.
-        # Resolved `libc::*` calls are fail-closed: rowed in
-        # RESOLVED_API, pinned in LIBC_NONFS_ALLOW/STD_HELD_API, or a
-        # `call:libc-unknown` record (§6c names the site; the row can
-        # never go green until the call is judged).
+        # Resolved `libc::*`/`nix::*` calls are fail-closed: rowed
+        # in RESOLVED_API (or pinned in STD_HELD_API), or a
+        # `call:libc-unknown`/`call:nix-unknown` record (§6c names
+        # the site; the row can never go green until judged).
         segs = call.get("segments") or []
         final = segs[-1] if segs else ""
         if call.get("form") == "method":
@@ -3330,12 +3298,12 @@ def main():
                     syskey = syscall_key(call)
                     if syskey is not None and syskey in RESOLVED_API:
                         return (RESOLVED_API[syskey], "call")
-                    if syskey is not None and syskey in LIBC_NONFS_ALLOW:
-                        return None
                     return ("call:libc-unknown", "call")
-                if dotted in LIBC_NONFS_ALLOW or dotted in STD_HELD_API:
+                if dotted in STD_HELD_API:
                     return None
                 return ("call:libc-unknown", "call")
+            if res[0] == "nix":
+                return ("call:nix-unknown", "call")
             if res[-1] in WRAPPERS:
                 wtag, wrole = WRAPPERS[res[-1]]
                 if wrole == "path0" and res[-1] in has_self:
@@ -3680,13 +3648,6 @@ def main():
     for (sp, sl) in SELF_ROWS:
         if not any(r[0] == sp and r[1] == sl for r in records):
             fail(f"SELF_ROWS site {sp}:{sl} has no record (stale line?)")
-    for _sig in sorted(set(LIBC_NONFS_ALLOW) - set(LIBC_SIG)):
-        fail(f"exempt libc entry {_sig} lacks a LIBC_SIG record")
-    for _sig in sorted(LIBC_NONFS_ALLOW):
-        _dirty = set(LIBC_SIG.get(_sig, ())) & {"fd", "path", "selector"}
-        if _dirty:
-            fail(f"exempt libc entry {_sig} records dirty signature "
-                 f"roles {sorted(_dirty)} (row it in RESOLVED_API)")
 
     # --- 3b. test linkage (R1: parser targets) --------------------------------
     # --- 3c. R3 allowlist (non-parser targets) --------------------------------
@@ -4411,28 +4372,32 @@ def main():
                     continue
                 if res[0] == "libc":
                     dotted = ".".join(res)
-                    if dotted in RESOLVED_API or dotted in STD_HELD_API \
-                            or dotted in LIBC_NONFS_ALLOW:
+                    if dotted in RESOLVED_API or dotted in STD_HELD_API:
                         continue
                     if res == ["libc", "syscall"]:
                         syskey = syscall_key(c)
-                        if syskey is not None and (
-                                syskey in RESOLVED_API
-                                or syskey in LIBC_NONFS_ALLOW):
+                        if syskey is not None and syskey in RESOLVED_API:
                             continue
                         show = syskey if syskey is not None else \
                             "libc.syscall(unresolved-number)"
                         if is_test_file(_path) or c.get("test_context") is True:
                             continue
                         fail(f"unlisted libc call {show} at "
-                             f"{_path}:{c['line']} (judge: pin in "
-                             f"LIBC_NONFS_ALLOW, or RESOLVED_API + row)")
+                             f"{_path}:{c['line']} (judge: RESOLVED_API + row)")
                         continue
                     if is_test_file(_path) or c.get("test_context") is True:
                         continue
                     fail(f"unlisted libc call {dotted} at "
-                         f"{_path}:{c['line']} (judge: pin in "
-                         f"LIBC_NONFS_ALLOW, or RESOLVED_API + row)")
+                         f"{_path}:{c['line']} (judge: RESOLVED_API + row)")
+                    continue
+                if res[0] == "nix":
+                    dotted = ".".join(res)
+                    if dotted in RESOLVED_API:
+                        continue
+                    if is_test_file(_path) or c.get("test_context") is True:
+                        continue
+                    fail(f"unlisted nix call {dotted} at "
+                         f"{_path}:{c['line']} (judge: RESOLVED_API + row)")
                     continue
                 final = res[-1]
                 if final not in API_FINALS and final not in WRAPPERS:

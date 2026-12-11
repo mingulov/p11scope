@@ -7455,6 +7455,77 @@ mod maps_skip_tests {
         );
     }
 
+    /// A capped member collection over live `/proc` publishes its
+    /// completed members and sweep reads through the installed sink.
+    #[test]
+    fn member_collection_publishes_completed_members() {
+        use super::{CaptureWorkBudget, HookRegistry, StageTimings, collect_members_identity};
+        let progress = crate::scope::inventory_cgroup::CollectionProgress::new();
+        let mut budget = CaptureWorkBudget::default();
+        budget.set_progress(progress.clone());
+        let scanned = crate::discovery::scan_pass::MemberTiers::default();
+        let mut timings = StageTimings::new();
+        let mut table = crate::discovery::handle_table::HandleTable::new(1000);
+        let collection = collect_members_identity(
+            &[],
+            &HookRegistry::builtin(),
+            Some(1),
+            &mut timings,
+            false,
+            budget,
+            false,
+            &scanned,
+            &ScanPriors::empty(),
+            &mut table,
+            false,
+        )
+        .0;
+        assert!(
+            !collection.selected.is_empty(),
+            "the run must select a member"
+        );
+        assert!(
+            progress.get() > 0,
+            "scanned members and sweep reads must publish progress"
+        );
+    }
+
+    /// A capped system collection publishes its phases (sweep, member,
+    /// confirm, bind) through the installed sink.
+    #[test]
+    fn system_collection_publishes_collection_phases() {
+        use super::{CaptureWorkBudget, HookRegistry, collect_with_count_manifests};
+        let progress = crate::scope::inventory_cgroup::CollectionProgress::new();
+        let mut budget = CaptureWorkBudget::default();
+        budget.set_progress(progress.clone());
+        let policy = super::AdmissionPolicy::Inventory(
+            crate::capacity::inventory_endpoint_budget(None).unwrap(),
+        );
+        let tiers = crate::discovery::scan_pass::MemberTiers::default();
+        let catalog = collect_with_count_manifests(
+            &[],
+            &HookRegistry::builtin(),
+            Some(1),
+            policy,
+            budget,
+            &tiers,
+            &[],
+            0,
+            0,
+            &ScanPriors::empty(),
+            false,
+        )
+        .unwrap();
+        assert!(
+            !catalog.processes.is_empty(),
+            "the run must inventory a member"
+        );
+        assert!(
+            progress.get() > 0,
+            "collection phases must publish progress"
+        );
+    }
+
     /// Wiring at the real seam: two consecutive member collections over
     /// live `/proc`; the second reuses the first pass's digests as priors.
     /// Every recomputed-unchanged pid must leave the deep-scan selection

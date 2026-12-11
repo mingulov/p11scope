@@ -761,6 +761,9 @@ pub(super) fn collect_members_identity(
             one_shot,
             allowance_baseline,
         ));
+        // A scanned member is a completed bounded step for stall detection
+        // (no-op unless an inventory collector installed the sink).
+        budget.progress_bump();
     }
     if let Some(summary) = deep_scan_progress_summary(selected.len()) {
         progress!("{summary}");

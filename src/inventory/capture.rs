@@ -2839,17 +2839,73 @@ impl CollectedPass {
     }
 }
 
-/// How long past an operator stop or the run deadline the collection wait
-/// keeps servicing before it abandons a still-running worker (B1/B121).
-/// Healthy collections finish inside the grace and keep today's path; a
-/// wedged worker (FUSE/NFS read, `/proc/<pid>/mem` on a wedged fault) is
-/// detached instead of joined, and the run publishes prior passes with the
-/// named [`ABANDONED_COLLECTION_SUBJECT`] gap.
+/// How long past an operator stop the collection wait keeps servicing
+/// before it abandons a still-running worker (B1/B121): the operator wants
+/// out, so the stop path ignores progress. Healthy collections finish
+/// inside the grace and keep today's path; the abandoned worker is detached
+/// instead of joined, and the run publishes prior passes with the named
+/// [`ABANDONED_COLLECTION_SUBJECT`] gap.
 pub(crate) const COLLECTION_ABANDON_GRACE: Duration = Duration::from_secs(1);
 
-/// Why a collection wait abandoned its worker: an operator stop arrived or
-/// the run deadline passed, and the worker was still running after
-/// [`COLLECTION_ABANDON_GRACE`].
+/// How long past the run deadline the collection wait tolerates a worker
+/// that publishes no progress before it abandons it (stall detection). The
+/// deadline path — unlike the stop path — must not drop a slow-but
+/// progressing pass, so the wait continues while the worker's progress
+/// counter advances and abandons only after this window without movement.
+/// Sized from the existing per-pass preparation budget
+/// (`SELECTED_PREPARATION_WINDOW`, 30 s): generous over healthy inter-bump
+/// gaps (millisecond reads, seconds-long setup phases), finite against a
+/// wedge. No other constant is raised for this.
+pub(crate) const COLLECTION_NO_PROGRESS_WINDOW: Duration = Duration::from_secs(30);
+
+/// The no-progress window the run loop passes to collection waits:
+/// the named constant, unless a test overrode it on this thread.
+fn stall_window_or_default(default: Duration) -> Duration {
+    #[cfg(test)]
+    {
+        collection_stall_window_test::window_or(default)
+    }
+    #[cfg(not(test))]
+    {
+        default
+    }
+}
+
+/// Test hook: overrides the no-progress window the run loop passes to
+/// collection waits (cfg(test) like `worker_spawn_test`; production
+/// always reads the named constant). Scoped, so a set window cannot
+/// leak into another test on a reused thread.
+#[cfg(test)]
+pub(crate) mod collection_stall_window_test {
+    use std::cell::Cell;
+    use std::time::Duration;
+
+    thread_local! {
+        static WINDOW: Cell<Option<Duration>> = const { Cell::new(None) };
+    }
+
+    struct Restore(Option<Duration>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            WINDOW.with(|window| window.set(self.0));
+        }
+    }
+
+    pub(crate) fn with_window<R>(window: Duration, run: impl FnOnce() -> R) -> R {
+        let old = WINDOW.with(|w| w.replace(Some(window)));
+        let _restore = Restore(old);
+        run()
+    }
+
+    pub(crate) fn window_or(default: Duration) -> Duration {
+        WINDOW.with(|window| window.get().unwrap_or(default))
+    }
+}
+
+/// Why a collection wait abandoned its worker: an operator stop arrived
+/// (the worker was still running after [`COLLECTION_ABANDON_GRACE`]) or
+/// the run deadline passed (no progress for
+/// [`COLLECTION_NO_PROGRESS_WINDOW`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum CollectionAbandonCause {
     Deadline,
@@ -2868,22 +2924,31 @@ pub(crate) enum CollectionOutcome<T> {
 /// pass collection: the pass never applied, prior passes published.
 pub(crate) const ABANDONED_COLLECTION_SUBJECT: &str = "collection abandoned (wedged worker)";
 
-/// The abandonment gap reason: the trigger, the pass index, and the grace.
-/// Deterministic (no wall times) so twins pin it exactly.
-fn abandoned_collection_reason(cause: CollectionAbandonCause, pass: u64) -> String {
-    let event = match cause {
-        CollectionAbandonCause::OperatorStop => "operator stop",
-        CollectionAbandonCause::Deadline => "deadline exceeded",
-    };
-    format!(
-        "{event} during pass {pass} collection; the worker was still running \
-         after the {}s abandon grace, so this pass was abandoned",
-        COLLECTION_ABANDON_GRACE.as_secs()
-    )
+/// The abandonment gap reason: the trigger, the pass index, and the bound
+/// that fired (the stop grace, or the no-progress window the deadline path
+/// waited out). Deterministic (no wall times) so twins pin it exactly.
+fn abandoned_collection_reason(
+    cause: CollectionAbandonCause,
+    pass: u64,
+    bound: Duration,
+) -> String {
+    match cause {
+        CollectionAbandonCause::OperatorStop => format!(
+            "operator stop during pass {pass} collection; the worker was still running \
+             after the {}s abandon grace, so this pass was abandoned",
+            bound.as_secs()
+        ),
+        CollectionAbandonCause::Deadline => format!(
+            "deadline exceeded during pass {pass} collection; the worker published no \
+             progress for {bound:?}, so this pass was abandoned"
+        ),
+    }
 }
 
 /// The abandonment trigger active now, if any: an operator stop wins over a
 /// passed deadline (both end the run; the stop is the salient cause).
+/// Used where no worker exists to watch (spawn failure): with a worker, the
+/// stop and deadline paths apply their own rules below instead.
 fn abandon_trigger(
     deadline: Option<Instant>,
     stop: &dyn Fn() -> bool,
@@ -2897,15 +2962,53 @@ fn abandon_trigger(
     }
 }
 
+/// Deadline-path stall state: the last progress observed and when it moved.
+/// The wait feeds it every tick; past the deadline it abandons only after
+/// the window without movement, so a slow-but-progressing pass completes.
+/// Initialized at wait start, so a worker that wedged before the deadline
+/// abandons promptly once the deadline passes (its stall already elapsed).
+struct StallWatch<'a> {
+    progress: &'a CollectionProgress,
+    last: u64,
+    advanced: Instant,
+}
+
+impl<'a> StallWatch<'a> {
+    fn start(progress: &'a CollectionProgress) -> Self {
+        Self {
+            progress,
+            last: progress.get(),
+            advanced: Instant::now(),
+        }
+    }
+
+    /// Records this tick's observation; true when stalled for `window`.
+    /// Feed every tick (even pre-deadline); act on it past the deadline.
+    fn stalled(&mut self, now: Instant, window: Duration) -> bool {
+        let seen = self.progress.get();
+        if seen != self.last {
+            self.last = seen;
+            self.advanced = now;
+        }
+        now.duration_since(self.advanced) >= window
+    }
+}
+
 /// The stderr line for an abandoned collection: grep-able, deterministic,
 /// and worded as what the run does next (prior passes publish with the gap).
-fn abandon_collection_line(cause: CollectionAbandonCause, grace: Duration) -> String {
-    let after = match cause {
-        CollectionAbandonCause::OperatorStop => "the operator stop",
-        CollectionAbandonCause::Deadline => "the run deadline passed",
+/// Each cause names the bound that fired: the stop grace (progress ignored)
+/// or the no-progress window the deadline path waited out.
+fn abandon_collection_line(cause: CollectionAbandonCause, bound: Duration) -> String {
+    let why = match cause {
+        CollectionAbandonCause::OperatorStop => {
+            format!("the worker was still running {bound:?} after the operator stop")
+        }
+        CollectionAbandonCause::Deadline => {
+            format!("no progress for {bound:?} after the run deadline passed")
+        }
     };
     format!(
-        "p11scope: abandoning this pass's collection (the worker was still running {grace:?} after {after}); \
+        "p11scope: abandoning this pass's collection ({why}); \
          the report publishes prior passes with a named gap"
     )
 }
@@ -2917,11 +3020,19 @@ fn collect_job_off_thread(
     deadline: Option<Instant>,
     stop: &dyn Fn() -> bool,
     grace: Duration,
+    stall_window: Duration,
 ) -> CollectionOutcome<CollectedPass> {
     match job {
         CollectJob::Legacy { job, progress } => {
             match collect_off_thread_with_deadline(
-                job, tick, service, deadline, stop, grace, &progress,
+                job,
+                tick,
+                service,
+                deadline,
+                stop,
+                grace,
+                stall_window,
+                &progress,
             ) {
                 CollectionOutcome::Completed(collected) => {
                     CollectionOutcome::Completed(CollectedPass::Legacy(collected.map(Box::new)))
@@ -2937,7 +3048,14 @@ fn collect_job_off_thread(
             Ok(job) => {
                 let _ = control.check();
                 match collect_cgroup_off_thread(
-                    job, tick, service, deadline, stop, grace, &progress,
+                    job,
+                    tick,
+                    service,
+                    deadline,
+                    stop,
+                    grace,
+                    stall_window,
+                    &progress,
                 ) {
                     CollectionOutcome::Completed(collected) => {
                         CollectionOutcome::Completed(CollectedPass::Cgroup(collected.map(Box::new)))
@@ -2955,6 +3073,7 @@ fn collect_job_off_thread(
 /// instead of joining, and the wait reports the abandonment so the run
 /// publishes prior passes with a named gap. A returning filesystem operation
 /// still determines the next checkpoint.
+#[allow(clippy::too_many_arguments)] // One bounded wait over the job, tick, triggers, bounds and sink.
 pub(crate) fn collect_cgroup_off_thread(
     job: CgroupCollectJob,
     tick: Duration,
@@ -2962,12 +3081,10 @@ pub(crate) fn collect_cgroup_off_thread(
     deadline: Option<Instant>,
     stop: &dyn Fn() -> bool,
     grace: Duration,
+    stall_window: Duration,
     progress: &CollectionProgress,
 ) -> CollectionOutcome<Result<CgroupCollection, CgroupJobFailure>> {
     use std::sync::mpsc::{self, RecvTimeoutError};
-    // RED: the stall rule reads `progress` in the wait commit; until then
-    // the handle is plumbed but the deadline path keeps the grace rule.
-    let _ = progress;
     let (sender, results) = mpsc::sync_channel(1);
     let worker = if worker_spawn_test_failure() {
         Err(std::io::Error::other("injected collection spawn failure"))
@@ -2983,7 +3100,8 @@ pub(crate) fn collect_cgroup_off_thread(
         Err(_) => return CollectionOutcome::Completed(Err(CgroupJobFailure::Spawn)),
     };
     let mut schedule = TickSchedule::starting(Instant::now(), tick);
-    let mut grace_start: Option<Instant> = None;
+    let mut stop_grace_start: Option<Instant> = None;
+    let mut stall = StallWatch::start(progress);
     loop {
         match results.recv_timeout(schedule.wait(Instant::now())) {
             Ok(value) => {
@@ -3001,19 +3119,35 @@ pub(crate) fn collect_cgroup_off_thread(
             Err(RecvTimeoutError::Timeout) => {
                 service();
                 schedule.advance(Instant::now());
-                if let Some(cause) = abandon_trigger(deadline, stop) {
-                    let start = *grace_start.get_or_insert_with(Instant::now);
-                    if Instant::now().duration_since(start) >= grace {
+                // An operator stop abandons after the short grace (progress
+                // ignored — the operator wants out). A passed deadline
+                // abandons only after the no-progress window, so a
+                // slow-but-progressing pass completes and publishes.
+                let now = Instant::now();
+                let stalled = stall.stalled(now, stall_window);
+                if stop() {
+                    let start = *stop_grace_start.get_or_insert(now);
+                    if now.duration_since(start) >= grace {
                         // Detach: dropping the handle frees the wait; the
                         // wedged worker keeps running and its late send
                         // fails silently once this receiver is gone.
                         drop(worker);
-                        let _ =
-                            crate::sink::try_stderr_line(&abandon_collection_line(cause, grace));
-                        return CollectionOutcome::Abandoned(cause);
+                        let _ = crate::sink::try_stderr_line(&abandon_collection_line(
+                            CollectionAbandonCause::OperatorStop,
+                            grace,
+                        ));
+                        return CollectionOutcome::Abandoned(CollectionAbandonCause::OperatorStop);
                     }
                 } else {
-                    grace_start = None;
+                    stop_grace_start = None;
+                    if deadline.is_some_and(|end| now >= end) && stalled {
+                        drop(worker);
+                        let _ = crate::sink::try_stderr_line(&abandon_collection_line(
+                            CollectionAbandonCause::Deadline,
+                            stall_window,
+                        ));
+                        return CollectionOutcome::Abandoned(CollectionAbandonCause::Deadline);
+                    }
                 }
             }
             Err(RecvTimeoutError::Disconnected) => {
@@ -3155,11 +3289,12 @@ pub(crate) trait PassDriver<Pin> {
 
 /// The collection wait below with a run-deadline check: when the deadline
 /// passes while the worker still runs, the wait names the overrun once
-/// (stderr in production, recorded for tests) and keeps servicing until the
-/// worker's value crosses back — or, past `grace` still running, abandons
-/// the detached worker so the run publishes prior passes with a named gap
-/// instead of hanging. An operator stop abandons the same way, so Ctrl-C
-/// ends the run with output.
+/// (stderr in production, recorded for tests) and keeps servicing while the
+/// worker publishes progress — abandoning the detached worker, so the run
+/// publishes prior passes with a named gap instead of hanging, only after
+/// `stall_window` without movement. An operator stop abandons after the
+/// short `grace` regardless of progress, so Ctrl-C ends the run with output.
+#[allow(clippy::too_many_arguments)] // One bounded wait over the job, tick, triggers, bounds and sink.
 pub(crate) fn collect_off_thread_with_deadline<T: Send + 'static>(
     job: impl FnOnce() -> T + Send + 'static,
     tick: Duration,
@@ -3167,9 +3302,19 @@ pub(crate) fn collect_off_thread_with_deadline<T: Send + 'static>(
     deadline: Option<Instant>,
     stop: &dyn Fn() -> bool,
     grace: Duration,
+    stall_window: Duration,
     progress: &CollectionProgress,
 ) -> CollectionOutcome<T> {
-    collect_off_thread_inner(job, tick, service, deadline, stop, grace, progress)
+    collect_off_thread_inner(
+        job,
+        tick,
+        service,
+        deadline,
+        stop,
+        grace,
+        stall_window,
+        progress,
+    )
 }
 
 /// Whether the last wait named a passed deadline (tests drain it).
@@ -3207,8 +3352,16 @@ pub(crate) fn collect_off_thread<T: Send + 'static>(
     service: &mut dyn FnMut(),
 ) -> T {
     let progress = CollectionProgress::new();
-    match collect_off_thread_inner(job, tick, service, None, &|| false, Duration::MAX, &progress)
-    {
+    match collect_off_thread_inner(
+        job,
+        tick,
+        service,
+        None,
+        &|| false,
+        Duration::MAX,
+        Duration::MAX,
+        &progress,
+    ) {
         CollectionOutcome::Completed(value) => value,
         CollectionOutcome::Abandoned(_) => {
             unreachable!("no stop or deadline can trigger abandonment")
@@ -3216,6 +3369,7 @@ pub(crate) fn collect_off_thread<T: Send + 'static>(
     }
 }
 
+#[allow(clippy::too_many_arguments)] // One bounded wait over the job, tick, triggers, bounds and sink.
 fn collect_off_thread_inner<T: Send + 'static>(
     job: impl FnOnce() -> T + Send + 'static,
     tick: Duration,
@@ -3223,12 +3377,10 @@ fn collect_off_thread_inner<T: Send + 'static>(
     deadline: Option<Instant>,
     stop: &dyn Fn() -> bool,
     grace: Duration,
+    stall_window: Duration,
     progress: &CollectionProgress,
 ) -> CollectionOutcome<T> {
     use std::sync::mpsc::{self, RecvTimeoutError};
-    // RED: the stall rule reads `progress` in the wait commit; until then
-    // the handle is plumbed but the deadline path keeps the grace rule.
-    let _ = progress;
     // The job waits here until the worker takes it, so a spawn failure can
     // still run it inline. Shared (not scoped): the worker is owned, and on
     // abandonment its handle drops and the wedged thread detaches.
@@ -3274,7 +3426,8 @@ fn collect_off_thread_inner<T: Send + 'static>(
     };
     let mut schedule = TickSchedule::starting(Instant::now(), tick);
     let mut deadline_noted = false;
-    let mut grace_start: Option<Instant> = None;
+    let mut stop_grace_start: Option<Instant> = None;
+    let mut stall = StallWatch::start(progress);
     loop {
         match results.recv_timeout(schedule.wait(Instant::now())) {
             Ok(value) => {
@@ -3286,29 +3439,48 @@ fn collect_off_thread_inner<T: Send + 'static>(
                 service();
                 schedule.advance(Instant::now());
                 // Name a passed run deadline once while the worker still
-                // runs; the wait keeps servicing through the grace, then
-                // abandons instead of hanging past it.
+                // runs, with the rule that now governs the wait: it holds
+                // while the worker publishes progress and abandons only
+                // after the no-progress window — the evidence is kept for
+                // a progressing pass, not unconditionally.
                 if !deadline_noted && deadline.is_some_and(|end| Instant::now() >= end) {
                     deadline_noted = true;
-                    let _ = crate::sink::try_stderr_line(
-                        "p11scope: the run deadline passed while this pass was still collecting; waiting for the collection to finish so the report keeps its evidence",
-                    );
+                    let _ = crate::sink::try_stderr_line(&format!(
+                        "p11scope: the run deadline passed while this pass was still collecting; \
+                         waiting while it progresses, abandoning after {stall_window:?} without progress"
+                    ));
                     #[cfg(test)]
                     collection_deadline_test::note();
                 }
-                if let Some(cause) = abandon_trigger(deadline, stop) {
-                    let start = *grace_start.get_or_insert_with(Instant::now);
-                    if Instant::now().duration_since(start) >= grace {
+                // An operator stop abandons after the short grace (progress
+                // ignored — the operator wants out). A passed deadline
+                // abandons only after the no-progress window, so a
+                // slow-but-progressing pass completes and publishes.
+                let now = Instant::now();
+                let stalled = stall.stalled(now, stall_window);
+                if stop() {
+                    let start = *stop_grace_start.get_or_insert(now);
+                    if now.duration_since(start) >= grace {
                         // Detach: dropping the handle frees the wait; the
                         // wedged worker keeps running and its late send
                         // fails silently once this receiver is gone.
                         drop(worker);
-                        let _ =
-                            crate::sink::try_stderr_line(&abandon_collection_line(cause, grace));
-                        return CollectionOutcome::Abandoned(cause);
+                        let _ = crate::sink::try_stderr_line(&abandon_collection_line(
+                            CollectionAbandonCause::OperatorStop,
+                            grace,
+                        ));
+                        return CollectionOutcome::Abandoned(CollectionAbandonCause::OperatorStop);
                     }
                 } else {
-                    grace_start = None;
+                    stop_grace_start = None;
+                    if deadline.is_some_and(|end| now >= end) && stalled {
+                        drop(worker);
+                        let _ = crate::sink::try_stderr_line(&abandon_collection_line(
+                            CollectionAbandonCause::Deadline,
+                            stall_window,
+                        ));
+                        return CollectionOutcome::Abandoned(CollectionAbandonCause::Deadline);
+                    }
                 }
             }
             Err(RecvTimeoutError::Disconnected) => match worker.join() {
@@ -4545,6 +4717,9 @@ where
                 };
                 // The ring first, then the display (C5.3): on a fixed-rate schedule,
                 // so the draw never delays the next ring service.
+                // The no-progress window for the deadline path (tests
+                // override it; production uses the named constant).
+                let stall_window = stall_window_or_default(COLLECTION_NO_PROGRESS_WINDOW);
                 let outcome = collect_job_off_thread(
                     job,
                     clock.collection_tick,
@@ -4581,22 +4756,28 @@ where
                     clock.deadline,
                     clock.stop,
                     COLLECTION_ABANDON_GRACE,
+                    stall_window,
                 );
                 let collected = match outcome {
                     CollectionOutcome::Completed(collected) => collected,
                     CollectionOutcome::Abandoned(cause) => {
-                        // B1/B121: the worker wedged past a stop or the
-                        // deadline plus the grace. It is detached already;
-                        // publish prior passes with a named gap and end the
-                        // run (never hang, never lose completed data).
+                        // B1/B121: the worker wedged past a stop plus the
+                        // grace, or past the deadline without progress for
+                        // the stall window. It is detached already; publish
+                        // prior passes with a named gap and end the run
+                        // (never hang, never lose completed data).
                         abandoned_collection = true;
                         stop_cause.get_or_insert(match cause {
                             CollectionAbandonCause::OperatorStop => ZeroPassCause::OperatorStop,
                             CollectionAbandonCause::Deadline => ZeroPassCause::Deadline,
                         });
+                        let bound = match cause {
+                            CollectionAbandonCause::OperatorStop => COLLECTION_ABANDON_GRACE,
+                            CollectionAbandonCause::Deadline => stall_window,
+                        };
                         driver.host().note_scope_gap(
                             ABANDONED_COLLECTION_SUBJECT.into(),
-                            abandoned_collection_reason(cause, passes),
+                            abandoned_collection_reason(cause, passes, bound),
                         );
                         if let Some(control) = &control {
                             latch_collection_stop(control, clock);
@@ -6503,6 +6684,7 @@ mod stop_latch_tests {
             Some(std::time::Instant::now() - std::time::Duration::from_secs(1)),
             &|| false,
             COLLECTION_ABANDON_GRACE,
+            COLLECTION_ABANDON_GRACE,
             &CollectionProgress::new(),
         ) else {
             panic!("a healthy worker completes inside the grace");
@@ -6521,6 +6703,7 @@ mod stop_latch_tests {
             &mut || {},
             None,
             &|| false,
+            COLLECTION_ABANDON_GRACE,
             COLLECTION_ABANDON_GRACE,
             &CollectionProgress::new(),
         ) else {
@@ -7059,6 +7242,7 @@ mod wedged_collection_tests {
         stop_flag: Arc<AtomicBool>,
         write: std::fs::File,
         progress: CollectionProgress,
+        stall_window: Duration,
         timeout: Duration,
     ) -> (bool, WedgeOutcome) {
         let done = Arc::new(AtomicBool::new(false));
@@ -7093,24 +7277,28 @@ mod wedged_collection_tests {
                     tick: Duration::from_millis(1),
                     collection_tick: Duration::from_millis(1),
                 };
-                let outcome = run_classic_finalizing(
-                    &mut driver,
-                    None::<NativeLane<WedgeLane>>,
-                    &clock,
-                    None,
-                    &mut |_, point| {
-                        match point {
-                            Publish::Pass { .. } => {
-                                pass_markers.fetch_add(1, Ordering::SeqCst);
+                // The stall-window override must be set on this thread: the
+                // no-progress window is thread-local and the run lives here.
+                let outcome = collection_stall_window_test::with_window(stall_window, || {
+                    run_classic_finalizing(
+                        &mut driver,
+                        None::<NativeLane<WedgeLane>>,
+                        &clock,
+                        None,
+                        &mut |_, point| {
+                            match point {
+                                Publish::Pass { .. } => {
+                                    pass_markers.fetch_add(1, Ordering::SeqCst);
+                                }
+                                Publish::Stop { .. } => {
+                                    stop_markers.fetch_add(1, Ordering::SeqCst);
+                                }
+                                Publish::Retiring { .. } => {}
                             }
-                            Publish::Stop { .. } => {
-                                stop_markers.fetch_add(1, Ordering::SeqCst);
-                            }
-                            Publish::Retiring { .. } => {}
-                        }
-                        Ok(())
-                    },
-                );
+                            Ok(())
+                        },
+                    )
+                });
                 *record.lock().unwrap() = Some(WedgeOutcome {
                     error: outcome.error.as_ref().map(|error| format!("{error:#}")),
                     gaps: driver.host.gaps.clone(),
@@ -7166,6 +7354,7 @@ mod wedged_collection_tests {
             stop_flag,
             write,
             CollectionProgress::new(),
+            Duration::from_millis(100),
             Duration::from_secs(3),
         );
         assert!(
@@ -7212,6 +7401,7 @@ mod wedged_collection_tests {
             stop_flag,
             write,
             CollectionProgress::new(),
+            Duration::from_millis(100),
             Duration::from_secs(3),
         );
         assert!(
@@ -7235,8 +7425,8 @@ mod wedged_collection_tests {
             outcome.gaps,
             vec![(
                 "collection abandoned (wedged worker)".to_string(),
-                "deadline exceeded during pass 0 collection; the worker was still running \
-                 after the 1s abandon grace, so this pass was abandoned"
+                "deadline exceeded during pass 0 collection; the worker published no \
+                 progress for 100ms, so this pass was abandoned"
                     .to_string()
             )],
         );
@@ -7269,6 +7459,7 @@ mod wedged_collection_tests {
             stop_flag,
             write,
             CollectionProgress::new(),
+            Duration::from_millis(100),
             Duration::from_secs(3),
         );
         assert!(
@@ -7301,10 +7492,9 @@ mod wedged_collection_tests {
 
     #[test]
     fn slow_progressing_pass_past_deadline_completes_and_publishes() {
-        // Item 1 RED: a worker that keeps publishing progress past the run
-        // deadline is slow, not wedged: its pass completes and publishes
-        // with no abandonment gap. (The wait ignores progress until the
-        // stall-rule commit, so this abandons after the grace and fails.)
+        // A worker that keeps publishing progress past the run deadline
+        // is slow, not wedged: its pass completes and publishes with no
+        // abandonment gap.
         let (_read_fd, write) = blocking_pipe();
         let stop_flag = Arc::new(AtomicBool::new(false));
         let progress = CollectionProgress::new();
@@ -7326,6 +7516,9 @@ mod wedged_collection_tests {
             stop_flag,
             write,
             progress,
+            // Generous over the 100 ms bump interval: progress must hold
+            // the wait open, never race the window.
+            Duration::from_secs(5),
             Duration::from_secs(5),
         );
         assert!(in_time, "the progressing run finishes");
@@ -7374,6 +7567,8 @@ mod wedged_collection_tests {
             stop_flag,
             write,
             progress,
+            // Unread on the stop path (the short grace rules instead).
+            Duration::from_millis(100),
             Duration::from_secs(5),
         );
         assert!(in_time, "the stop abandons the progressing worker");
@@ -7421,6 +7616,7 @@ mod wedged_collection_tests {
                 None,
                 &|| true,
                 grace,
+                grace,
                 &CollectionProgress::new(),
             )
         })
@@ -7461,6 +7657,7 @@ mod wedged_collection_tests {
                 Some(Instant::now() - Duration::from_secs(1)),
                 &|| false,
                 Duration::from_millis(50),
+                Duration::from_millis(50),
                 &CollectionProgress::new(),
             );
             (outcome, take_collection_deadline_noted_for_test())
@@ -7494,6 +7691,7 @@ mod wedged_collection_tests {
                 Some(Instant::now() - Duration::from_secs(1)),
                 &|| true,
                 Duration::from_millis(50),
+                Duration::from_millis(50),
                 &CollectionProgress::new(),
             )
         })
@@ -7526,6 +7724,7 @@ mod wedged_collection_tests {
                     None,
                     &|| true,
                     Duration::from_millis(50),
+                    Duration::from_millis(50),
                     &CollectionProgress::new(),
                 )
             }
@@ -7551,6 +7750,7 @@ mod wedged_collection_tests {
                 &mut || {},
                 None,
                 &|| false,
+                Duration::from_millis(50),
                 Duration::from_millis(50),
                 &CollectionProgress::new(),
             )

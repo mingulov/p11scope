@@ -68,6 +68,11 @@ pub(super) fn collect_identity(
     let bind_start = monotonic_ns();
     let mut bound = bind_collection(&mut collection);
     timings.span(StageKind::Bind, "assemble", bind_start, monotonic_ns());
+    // Stall-detection heartbeat at the phase boundary (no-op unless an
+    // inventory collector installed the sink): the read/member bumps
+    // cover the I/O phases; this bounds the pure-compute gap so only a
+    // true stall waits out the window.
+    collection.budget.progress_bump();
     // The confirmation reads run here: after the deep scans, while the
     // aggregate pins (and their fds) are held, before the pure assembly.
     let confirm_start = monotonic_ns();
@@ -136,6 +141,8 @@ pub(super) fn collect_identity(
     let attributed =
         with_confirmation_pools(shards, segment_policy, proof_stat_threads(), attribute);
     timings.span(StageKind::Scan, "confirm", confirm_start, monotonic_ns());
+    // Stall-detection heartbeat at the phase boundary (see above).
+    collection.budget.progress_bump();
     prepare_count_manifests(
         &mut collection,
         &mut bound,
@@ -977,6 +984,8 @@ pub(crate) fn collect_system_with_identity(
     let bind_start = monotonic_ns();
     let mut bound = bind_collection(&mut collection);
     timings.span(StageKind::Bind, "assemble", bind_start, monotonic_ns());
+    // Stall-detection heartbeat at the phase boundary (see above).
+    collection.budget.progress_bump();
     let confirm_start = monotonic_ns();
     // Per-pass kernel decision under the capture lock: userspace never
     // loads; auto without proof never loads; otherwise cheap checks
@@ -1002,6 +1011,9 @@ pub(crate) fn collect_system_with_identity(
         PassAttempt::Kernel { .. } => take_session_for_pass(&shared),
         PassAttempt::Userspace => None,
     };
+    // The session takeout returned (it may have built the BPF session):
+    // heartbeat so a slow-but-completing setup never looks stalled.
+    collection.budget.progress_bump();
     let shards = shard_count(collection.sweep.len(), shard_threads());
     let held = custody.as_mut().expect("identity scan owns custody");
     let ready = !held.failed()
@@ -1104,6 +1116,8 @@ pub(crate) fn collect_system_with_identity(
         shared.advance_witness_rotation(spent, refused);
     }
     timings.span(StageKind::Scan, "confirm", confirm_start, monotonic_ns());
+    // Stall-detection heartbeat at the phase boundary (see above).
+    collection.budget.progress_bump();
     prepare_count_manifests(
         &mut collection,
         &mut bound,

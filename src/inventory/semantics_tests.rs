@@ -10874,9 +10874,7 @@ fn automatic_exec_recovery_budget_failure_and_stop_are_finite() {
             fn collector(&mut self) -> CollectJob {
                 self.collects += 1;
                 CollectJob::Legacy {
-                    job: Box::new(|| {
-                        Err(anyhow::anyhow!("no collection in the wiring probe"))
-                    }),
+                    job: Box::new(|| Err(anyhow::anyhow!("no collection in the wiring probe"))),
                     progress: crate::scope::inventory_cgroup::CollectionProgress::new(),
                 }
             }

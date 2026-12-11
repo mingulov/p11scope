@@ -992,10 +992,7 @@ pub(crate) fn collect_with(
     let started = monotonic_ns();
     let observer = request.observer.as_ref().map(|observer| observer.launch());
     let work = SharedCollectionWork::new(request.limits.clone(), request.control, request.fence);
-    work.budget
-        .lock()
-        .unwrap()
-        .set_progress(request.progress);
+    work.budget.lock().unwrap().set_progress(request.progress);
     let quota = CandidateQuota {
         candidates: PROCESS_PIN_LIMIT,
         work_units: request.limits.work_units.min(1 << 16),
@@ -1449,6 +1446,7 @@ mod tests {
             None,
             &|| false,
             std::time::Duration::from_secs(1),
+            std::time::Duration::from_secs(1),
             &crate::scope::inventory_cgroup::CollectionProgress::new(),
         ) {
             crate::inventory_capture::CollectionOutcome::Completed(result) => result.unwrap(),
@@ -1820,6 +1818,23 @@ mod tests {
     }
     fn sampled(collection: &mut CgroupCollection, pid: u32) {
         collection.sample_end(&BTreeSet::from([pid]));
+    }
+
+    #[test]
+    fn cgroup_collect_publishes_charged_work() {
+        let child =
+            crate::inspect_system::demotion_retirement_producer_tests::OwnedStoppedChild::new();
+        let pid = child.id();
+        let (_fixture, root) = fixture(pid);
+        let progress = crate::scope::inventory_cgroup::CollectionProgress::new();
+        let mut req = request(root);
+        req.progress = progress.clone();
+        let collection = collect(req, &[], &HookRegistry::default(), policy());
+        assert_eq!(collection.member_pids().collect::<Vec<_>>(), vec![pid]);
+        assert!(
+            progress.get() > 0,
+            "a real cgroup collect must publish progress"
+        );
     }
 
     #[test]
@@ -2268,6 +2283,7 @@ mod tests {
                 &mut || {},
                 None,
                 &|| true,
+                std::time::Duration::from_millis(50),
                 std::time::Duration::from_millis(50),
                 &crate::scope::inventory_cgroup::CollectionProgress::new(),
             );

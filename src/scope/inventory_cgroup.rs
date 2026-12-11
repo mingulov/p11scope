@@ -13,7 +13,7 @@ use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, AtomicUsize, Ordering};
 use std::time::Instant;
 
 const CHUNK: usize = 4096;
@@ -242,6 +242,12 @@ impl CgroupWalkBudget {
             return Err(incomplete(CgroupIncomplete::DiscoverySlice));
         }
         self.used.units += units;
+        // A charged unit is a completed bounded step for stall detection
+        // (no-op unless the cgroup collector installed the sink). Only
+        // successful charges bump: refused work never ran.
+        if let Some(progress) = &self.progress {
+            progress.bump();
+        }
         Ok(())
     }
     /// Units still chargeable under the work allowance and the
@@ -1216,6 +1222,18 @@ mod tests {
         fs::create_dir_all(dir.join(name)).unwrap();
         fs::write(dir.join(name).join("cgroup.procs"), pids).unwrap();
     }
+    #[test]
+    fn charged_work_advances_progress_sink() {
+        let progress = CollectionProgress::new();
+        let mut budget = CgroupWalkBudget::new(CgroupWalkLimits::default());
+        let control = CollectionControl::new(None);
+        budget.charge_work(&control, 1).unwrap();
+        assert_eq!(progress.get(), 0, "no sink installed: nothing published");
+        budget.set_progress(progress.clone());
+        budget.charge_work(&control, 1).unwrap();
+        assert_eq!(progress.get(), 1, "each charged unit publishes progress");
+    }
+
     fn run(
         root: &Arc<File>,
         state: &mut CgroupWalkState,

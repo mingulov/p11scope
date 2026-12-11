@@ -1560,11 +1560,9 @@ impl PassDriver<Pin> for Scene {
             job: Box::new(move || {
                 if let Some((serviced, wanted)) = gate {
                     for _ in 0..wanted {
-                        serviced
-                            .recv_timeout(GATE_TIMEOUT)
-                            .map_err(|_| {
-                                anyhow!("the ring was not serviced during the collection")
-                            })?;
+                        serviced.recv_timeout(GATE_TIMEOUT).map_err(|_| {
+                            anyhow!("the ring was not serviced during the collection")
+                        })?;
                     }
                 }
                 Ok(catalog)

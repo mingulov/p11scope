@@ -645,3 +645,49 @@ fn sharded_sweep_equals_serial_at_a_legacy_io_ceiling_with_a_deadline() {
         }
     }
 }
+
+/// A sharded sweep publishes one heartbeat per finished shard, and the
+/// sink changes nothing about the sweep itself.
+#[test]
+fn sharded_sweep_publishes_shard_completions_without_changing_results() {
+    use crate::scope::inventory_cgroup::CollectionProgress;
+    let world = world(&pids(30));
+    let plain = run(
+        &world,
+        4,
+        MapsReadLimits::LIVE,
+        &HashSet::new(),
+        &legacy(1 << 30),
+    );
+    let progress = CollectionProgress::new();
+    let make = || {
+        let mut budget = legacy(1 << 30)();
+        budget.set_progress(progress.clone());
+        budget
+    };
+    let sunk = run(&world, 4, MapsReadLimits::LIVE, &HashSet::new(), &make);
+    assert_eq!(
+        sunk.results, plain.results,
+        "the sink must not change results"
+    );
+    assert_eq!(sunk.state, plain.state, "the sink must not change charges");
+    assert!(progress.get() > 0, "finished shards must publish progress");
+}
+
+/// The serial sweep publishes through the budget's own read records.
+#[test]
+fn serial_sweep_publishes_reads_through_the_budget_sink() {
+    use crate::scope::inventory_cgroup::CollectionProgress;
+    let world = world(&pids(10));
+    let progress = CollectionProgress::new();
+    let make = || {
+        let mut budget = legacy(1 << 30)();
+        budget.set_progress(progress.clone());
+        budget
+    };
+    run(&world, 1, MapsReadLimits::LIVE, &HashSet::new(), &make);
+    assert!(
+        progress.get() > 0,
+        "serial sweep reads must publish progress"
+    );
+}

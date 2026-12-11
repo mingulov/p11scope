@@ -364,6 +364,19 @@ fn cold_initial_and_reconcile_expiry_preserve_unknown_without_metadata_io() {
 }
 
 #[test]
+fn live_maps_sweep_publishes_completed_reads() {
+    use crate::scope::inventory_cgroup::CollectionProgress;
+    let progress = CollectionProgress::new();
+    let mut budget = CaptureWorkBudget::default();
+    budget.set_progress(progress.clone());
+    let sweep = sweep_process_maps(&[std::process::id()], &mut budget);
+    let (snapshots, unavailable, _) = sweep.into_selection_with_unavailable();
+    assert!(unavailable.is_empty());
+    assert_eq!(snapshots.len(), 1, "our own maps must read");
+    assert!(progress.get() > 0, "a real maps read must publish progress");
+}
+
+#[test]
 fn generic_maps_sweep_record_preserves_successful_empty_without_cold_classification() {
     let mut sweep = MapsSweep::default();
     sweep.record(7, Ok(Vec::new()));

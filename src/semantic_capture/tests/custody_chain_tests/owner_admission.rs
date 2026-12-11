@@ -546,8 +546,11 @@ impl AdmissionScene {
             // SYSTEM apply consumes a real controlled one-child catalog. This
             // tests its admission path without enumerating unrelated host PIDs.
             CollectedPass::Legacy(
-                self.coordinator
-                    .collector(InventoryScope::Pid(self.child.id()), None, crate::scope::inventory_cgroup::CollectionProgress::new())()
+                self.coordinator.collector(
+                    InventoryScope::Pid(self.child.id()),
+                    None,
+                    crate::scope::inventory_cgroup::CollectionProgress::new(),
+                )()
                 .map(Box::new),
             )
         }
@@ -817,7 +820,12 @@ fn owner_admission_system_late_attested_caller_survives_unrelated_provider_catal
         .map(OwnedStoppedChild::id)
         .chain([scene.child.id()])
     {
-        let catalog = scene.coordinator.collector(InventoryScope::Pid(pid), None, crate::scope::inventory_cgroup::CollectionProgress::new())().unwrap();
+        let catalog = scene.coordinator.collector(
+            InventoryScope::Pid(pid),
+            None,
+            crate::scope::inventory_cgroup::CollectionProgress::new(),
+        )()
+        .unwrap();
         scene.coordinator.apply_catalog(
             catalog,
             &mut crate::discovery::engine::inventory::UnavailableImageGuard,

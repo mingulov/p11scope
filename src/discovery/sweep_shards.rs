@@ -191,7 +191,15 @@ pub(crate) fn sweep_maps<R, O, C>(
         return;
     }
     let shadow = budget.maps_shadow();
-    let reads = read_shards(pids, &ranges, shadow, limits, open, now);
+    let reads = read_shards(
+        pids,
+        &ranges,
+        shadow,
+        limits,
+        open,
+        now,
+        budget.progress_handle(),
+    );
     replay(reads, budget, limits, now, record);
 }
 
@@ -229,6 +237,7 @@ fn read_shards<R, O, C>(
     limits: MapsReadLimits,
     open: &O,
     now: &C,
+    progress: Option<crate::scope::inventory_cgroup::CollectionProgress>,
 ) -> Vec<Vec<ShardRead>>
 where
     R: Read,
@@ -236,7 +245,14 @@ where
     C: Fn() -> Option<u64> + Sync,
 {
     run_shards(ranges, &|range: &Range<usize>| {
-        read_shard(&pids[range.clone()], shadow, limits, open, now)
+        let out = read_shard(&pids[range.clone()], shadow, limits, open, now);
+        // A finished shard is a completed bounded step for stall
+        // detection (shard reads run against shadow budgets without a
+        // sink, so the completion itself is the heartbeat).
+        if let Some(progress) = &progress {
+            progress.bump();
+        }
+        out
     })
 }
 

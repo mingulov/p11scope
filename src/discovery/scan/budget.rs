@@ -441,6 +441,10 @@ impl CaptureWorkBudget {
     }
 
     pub(crate) fn record_io(&mut self, bytes: usize) {
+        // A returned read is a completed bounded step: publish it for
+        // stall detection (a wedged read never returns, so it never
+        // bumps). No-op unless an inventory collector installed the sink.
+        self.progress_bump();
         self.pass.record_io(bytes)
     }
 
@@ -454,6 +458,9 @@ impl CaptureWorkBudget {
     /// polls the collection stop (0 units) so an operator stop or
     /// deadline reaches the read without charging it.
     pub(crate) fn record_window_io(&mut self, bytes: usize) {
+        // A returned file-content read is likewise a completed bounded
+        // step for stall detection (see `record_io`).
+        self.progress_bump();
         self.pass.record_window_io(bytes)
     }
 
@@ -1456,6 +1463,7 @@ impl CaptureWorkBudget {
     pub(crate) fn shard_shadow(&self) -> Self {
         Self {
             pass: self.pass.clone(),
+            progress: self.progress.clone(),
             ..Self::new(self.limits())
         }
     }
@@ -1509,5 +1517,60 @@ impl ConfirmMark {
             && self.io_bytes <= real.io_bytes
             && self.work_units <= real.work_units
             && (!self.stopped || real.stopped)
+    }
+}
+
+#[cfg(test)]
+mod collection_progress_tests {
+    use super::*;
+    use crate::discovery::scan::ScanLimits;
+    use crate::scope::inventory_cgroup::CollectionProgress;
+
+    fn fresh_budget() -> CaptureWorkBudget {
+        CaptureWorkBudget::new(ScanLimits {
+            per_object_bytes: 1 << 20,
+            total_bytes: 1 << 20,
+        })
+    }
+
+    #[test]
+    fn recorded_io_advances_progress_sink() {
+        let progress = CollectionProgress::new();
+        let before = progress.get();
+        let mut budget = fresh_budget();
+        budget.set_progress(CollectionProgress::new());
+        // A budget with a detached sink must not move the observed counter.
+        budget.record_io(7);
+        assert_eq!(progress.get(), before);
+        budget.set_progress(progress.clone());
+        budget.record_io(7);
+        budget.record_window_io(9);
+        assert_eq!(
+            progress.get(),
+            before + 2,
+            "each completed read publishes progress"
+        );
+        budget.set_progress(CollectionProgress::new());
+        budget.record_io(7);
+        assert_eq!(
+            progress.get(),
+            before + 2,
+            "detaching the sink stops publication"
+        );
+    }
+
+    #[test]
+    fn child_budgets_publish_to_parent_sink() {
+        let progress = CollectionProgress::new();
+        let before = progress.get();
+        let mut budget = fresh_budget();
+        budget.set_progress(progress.clone());
+        let mut child = budget.shard_shadow();
+        child.record_io(3);
+        assert_eq!(
+            progress.get(),
+            before + 1,
+            "shard shadows publish through the parent sink"
+        );
     }
 }

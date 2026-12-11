@@ -3607,7 +3607,11 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         deadline_ns: u64,
         now_ns: u64,
     ) -> Result<PassReport> {
-        let catalog = self.collector(*scope, max_scan_pids, crate::scope::inventory_cgroup::CollectionProgress::new())()?;
+        let catalog = self.collector(
+            *scope,
+            max_scan_pids,
+            crate::scope::inventory_cgroup::CollectionProgress::new(),
+        )()?;
         Ok(self.apply_catalog(catalog, guard, identity, deadline_ns, now_ns))
     }
 
@@ -7694,8 +7698,12 @@ pub(crate) mod tests {
         let mut coordinator = fixture.coordinator(Scope::Pid(fixture.child.0.id()));
         coordinator.set_manifests(vec![fixture.manifest.clone()]);
         let now = crate::discovery::caller_registry::now_ns();
-        let catalog =
-            coordinator.collector(InventoryScope::Pid(fixture.child.0.id()), None, crate::scope::inventory_cgroup::CollectionProgress::new())().unwrap();
+        let catalog = coordinator.collector(
+            InventoryScope::Pid(fixture.child.0.id()),
+            None,
+            crate::scope::inventory_cgroup::CollectionProgress::new(),
+        )()
+        .unwrap();
         let plan = &catalog.lowering.as_ref().unwrap().plan;
         assert_eq!(
             plan.slots.len(),
@@ -7948,7 +7956,12 @@ pub(crate) mod tests {
         let empty = crate::inventory::ReclaimCounts::default();
         let mut applied = coordinator();
         let pid = std::process::id();
-        let mut catalog = applied.collector(InventoryScope::Pid(pid), None, crate::scope::inventory_cgroup::CollectionProgress::new())().unwrap();
+        let mut catalog = applied.collector(
+            InventoryScope::Pid(pid),
+            None,
+            crate::scope::inventory_cgroup::CollectionProgress::new(),
+        )()
+        .unwrap();
         catalog.lowering = None;
         assert_eq!(applied.pass_reclaim.counts(), empty);
         applied.apply_catalog(
@@ -8123,7 +8136,12 @@ pub(crate) mod tests {
         use std::time::Duration;
         let mut coordinator = coordinator();
         let pid = std::process::id();
-        let catalog = coordinator.collector(InventoryScope::Pid(pid), None, crate::scope::inventory_cgroup::CollectionProgress::new())().unwrap();
+        let catalog = coordinator.collector(
+            InventoryScope::Pid(pid),
+            None,
+            crate::scope::inventory_cgroup::CollectionProgress::new(),
+        )()
+        .unwrap();
         coordinator.engine.teardown_deferral =
             super::super::TeardownDeferralBudget::with_remaining(Duration::ZERO);
         let report = coordinator.apply_catalog(
@@ -8138,6 +8156,53 @@ pub(crate) mod tests {
             coordinator.engine.teardown_deferral.remaining(),
             super::super::TeardownDeferralBudget::new().remaining(),
             "the owner scan sees a fresh budget, not the spent one"
+        );
+    }
+
+    /// The legacy pass job publishes its worker's completed steps: the
+    /// sink the job carries must reach the worker's budget, or a
+    /// past-deadline wait cannot tell progress from a wedge.
+    #[test]
+    fn pid_collection_job_publishes_worker_progress() {
+        let coordinator = coordinator();
+        let pid = std::process::id();
+        let progress = crate::scope::inventory_cgroup::CollectionProgress::new();
+        let catalog =
+            coordinator.collector(InventoryScope::Pid(pid), None, progress.clone())().unwrap();
+        assert!(!catalog.processes.is_empty());
+        assert!(
+            progress.get() > 0,
+            "the job must publish its worker's completed steps"
+        );
+    }
+
+    /// The identity-system pass job publishes through the same sink:
+    /// installing it in `collector_with_identity` is what the wait reads.
+    #[test]
+    fn identity_system_collection_job_publishes_worker_progress() {
+        let coordinator = coordinator();
+        let checks = crate::inspect_system::ScriptedIdentityChecks::refuse(
+            crate::inspect_system::IdentityUnavailable::NumberingMismatch,
+        );
+        let shared = std::sync::Arc::new(std::sync::Mutex::new(
+            crate::inspect_system::IdentityRunShared::new(
+                crate::cli::IdentityBackendSelection::Auto,
+                Box::new(checks),
+            ),
+        ));
+        let progress = crate::scope::inventory_cgroup::CollectionProgress::new();
+        let catalog = coordinator.collector_with_identity(
+            InventoryScope::System,
+            Some(1),
+            shared,
+            false,
+            progress.clone(),
+        )()
+        .unwrap();
+        assert!(!catalog.processes.is_empty());
+        assert!(
+            progress.get() > 0,
+            "the identity job must publish its worker's completed steps"
         );
     }
 
@@ -12675,7 +12740,13 @@ pub(crate) mod tests {
         now_ns: u64,
     ) -> CgroupCompletion {
         let collection = coordinator
-            .cgroup_collector(state, limits, CollectionControl::new(None), None, crate::scope::inventory_cgroup::CollectionProgress::new())
+            .cgroup_collector(
+                state,
+                limits,
+                CollectionControl::new(None),
+                None,
+                crate::scope::inventory_cgroup::CollectionProgress::new(),
+            )
             .unwrap()();
         coordinator
             .apply_cgroup_collection(collection, now_ns)
@@ -13765,7 +13836,13 @@ pub(crate) mod tests {
         let taken = std::mem::take(state);
         let collection = scene
             .coordinator
-            .cgroup_collector(taken, limits, CollectionControl::new(None), None, crate::scope::inventory_cgroup::CollectionProgress::new())
+            .cgroup_collector(
+                taken,
+                limits,
+                CollectionControl::new(None),
+                None,
+                crate::scope::inventory_cgroup::CollectionProgress::new(),
+            )
             .unwrap()();
         let pass = CgroupTablePass {
             gaps: collection.member_gaps_for_test(),
@@ -16245,7 +16322,13 @@ exit 0
                 ..CgroupWalkLimits::default()
             };
             let collection = coordinator
-                .cgroup_collector(state, limits, CollectionControl::new(None), Some(1), crate::scope::inventory_cgroup::CollectionProgress::new())
+                .cgroup_collector(
+                    state,
+                    limits,
+                    CollectionControl::new(None),
+                    Some(1),
+                    crate::scope::inventory_cgroup::CollectionProgress::new(),
+                )
                 .unwrap()();
             coordinator
                 .apply_cgroup_collection(collection, 1_000 + pass)
@@ -16273,7 +16356,14 @@ exit 0
     #[test]
     fn cgroup_wrong_root_and_legacy_catalog_jobs_cannot_supply_authority() {
         let (_fixture, _child, mut coordinator) = cgroup_os_scene();
-        assert!(coordinator.collector(InventoryScope::System, None, crate::scope::inventory_cgroup::CollectionProgress::new())().is_err());
+        assert!(
+            coordinator.collector(
+                InventoryScope::System,
+                None,
+                crate::scope::inventory_cgroup::CollectionProgress::new()
+            )()
+            .is_err()
+        );
         let (_other_fixture, _, mut other) = cgroup_os_scene();
         let collection = other
             .cgroup_collector(
@@ -47087,7 +47177,13 @@ int main(void) {
                 ..CgroupWalkLimits::default()
             };
             let collection = coordinator
-                .cgroup_collector(taken, limits, CollectionControl::new(None), None, crate::scope::inventory_cgroup::CollectionProgress::new())
+                .cgroup_collector(
+                    taken,
+                    limits,
+                    CollectionControl::new(None),
+                    None,
+                    crate::scope::inventory_cgroup::CollectionProgress::new(),
+                )
                 .unwrap()();
             coordinator
                 .apply_cgroup_collection(collection, crate::discovery::caller_registry::now_ns())
@@ -47154,7 +47250,13 @@ int main(void) {
                 ..CgroupWalkLimits::default()
             };
             let collection = coordinator
-                .cgroup_collector(taken, limits, CollectionControl::new(None), None, crate::scope::inventory_cgroup::CollectionProgress::new())
+                .cgroup_collector(
+                    taken,
+                    limits,
+                    CollectionControl::new(None),
+                    None,
+                    crate::scope::inventory_cgroup::CollectionProgress::new(),
+                )
                 .unwrap()();
             coordinator
                 .apply_cgroup_collection(collection, crate::discovery::caller_registry::now_ns())

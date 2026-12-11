@@ -465,7 +465,6 @@ the switch-over lane rules on each):
 | `src/discovery/identity.rs:1361` | `filesystem_without_unique_inodes_metered` | `exact:mount_super_options` | `mountinfo::mount_super_options` | `pure_lookups_match_the_oracle:oracle_pure::mount_super_options:procfs::mount_super_options` | IN | mount_super_options \| mountinfo::mount_super_options |
 | `src/discovery/identity.rs:1388` | `filesystem_without_unique_inodes_metered` | `exact:mount_super_options_for_tmpfs_device` | `mountinfo::mount_super_options_for_tmpfs_device` | `pure_lookups_match_the_oracle:oracle_pure::mount_super_options_for_tmpfs_device:procfs::mount_super_options_for_tmpfs_device` | IN | mount_super_options_for_tmpfs_device \| mountinfo::mount_super_options_for_tmpfs_device |
 | `src/discovery/identity.rs:14028` | `pin_scanned_object_inner` | `exact:lower_candidates_from_mountinfo` | `mountinfo::lower_candidates_from_mountinfo` | `pure_lookups_match_the_oracle:oracle_pure::lower_candidates_from_mountinfo:procfs::lower_candidates_from_mountinfo` | IN | lower_candidates_from_mountinfo \| mountinfo::lower_candidates_from_mountinfo |
-| `src/discovery/identity.rs:334` | `read_mountinfo_for_prearm` | `exact:read_mountinfo` | `mountinfo::read_mountinfo` | - | IN | read_mountinfo \| mountinfo::read_mountinfo |
 | `src/discovery/identity.rs:336` | `read_mountinfo_for_prearm` | `exact:read_mountinfo` | `mountinfo::read_mountinfo` | - | IN | read_mountinfo \| mountinfo::read_mountinfo |
 | `src/discovery/identity.rs:9932` | `identity_of` | `exact:read_mountinfo` | `mountinfo::read_mountinfo` | - | IN | read_mountinfo \| mountinfo::read_mountinfo |
 | `src/discovery/scan.rs:1026` | `read_mountinfo_pass` | `exact:MountinfoStep-variant` | `mountinfo::MountinfoStep` | - | IN | superseded with the in-tree pass |
@@ -568,7 +567,6 @@ the switch-over lane rules on each):
 | `src/process.rs:1381` | `metered_pid_generation` | `exact:pid_absent` | `metered::pid_absent` | - | IN | pid_absent \| metered::pid_absent |
 | `src/process.rs:2067` | `metered_generation` | `exact:poll_ready_once` | `metered::poll_ready_once` | - | IN | poll_ready_once \| metered::poll_ready_once |
 | `src/process/metered_io.rs:144` | `native` | `exact:metered-native` | product dispatch dissolved into per-primitive errno handling; recording moves to cfg(test) hooks — no single replacement item | - | OUT | metered-native \| errno core inlined per primitive; recording via metered::syscall_test::issue |
-| `src/process/metered_io.rs:147` | `native` | `exact:NativeOp-variant` | product Close check inside dissolved native(); inlines per primitive at switch-over | - | OUT |  |
 | `src/process/metered_io.rs:162` | `c_path` | `exact:c_path-def` | product private helper mirrored by the crate's private copy; not a switch-over site | - | OUT | c_path-def \| metered::c_path (private) |
 | `src/process/metered_io.rs:163` | `c_path` | `exact:Unproven-ctor` | `metered::Unproven` | - | IN | Unproven::invalid construction (part of the port) |
 | `src/process/metered_io.rs:188` | `open` | `exact:NativeOp-variant` | `metered::NativeOp` | - | IN | NativeOp-variant \| metered::NativeOp (part of the port) |
@@ -885,7 +883,6 @@ owning lane with a reason.
 | `src/discovery/identity.rs:1713` | `map_files_entry_identity` | `call:metadata:unknown` | identity map_files entry identity metadata | - | OUT |  |
 | `src/discovery/identity.rs:1723` | `map_files_entry_file` | `call:map_files_entry_identity:unknown` | identity map_files entry identity via staying wrapper | - | OUT |  |
 | `src/discovery/identity.rs:1781` | `self_mapped_file` | `call:read_to_string:literal` | identity probe-policy maps read; identity lane | - | OUT |  |
-| `src/discovery/identity.rs:9793` | `file_share_release_requires_actual_live_alias` | `call:File-open:unknown` | product alias check reopen | - | OUT |  |
 | `src/discovery/identity.rs:9930` | `identity_of` | `call:File-open:literal` | product mountinfo open stays; callers served | - | OUT |  |
 | `src/discovery/inventory_workload.rs:517` | `drop` | `call:libc-closedir:unknown` | product fd-census dir handle close (held DIR*) | - | OUT |  |
 | `src/discovery/inventory_workload.rs:527` | `fd_resources_attempt` | `call:libc-dirfd:bound` | product fd-census dirfd (held DIR*) | - | OUT |  |
@@ -1173,7 +1170,6 @@ owning lane with a reason.
 | `src/process/view_filesystem.rs:894` | `open_maps` | `call:File-open:unknown` | product owned-path opens (view policy) | - | OUT |  |
 | `src/process/view_filesystem.rs:898` | `open_memory` | `call:File-open:unknown` | product owned-path opens (view policy) | - | OUT |  |
 | `src/process/view_filesystem.rs:902` | `open_executable` | `call:File-open:unknown` | product owned-path opens (view policy) | - | OUT |  |
-| `src/process/view_filesystem.rs:908` | `open_mountinfo` | `call:File-open:unknown` | product owned-path opens (view policy) | - | OUT |  |
 | `src/process/view_filesystem.rs:910` | `open_mountinfo` | `call:File-open:unknown` | product owned-path mountinfo open stays (entry name) | - | OUT |  |
 | `src/process/view_filesystem.rs:923` | `mapped_file_metadata` | `call:metadata:unknown` | identity map_files metadata for identity | - | OUT |  |
 | `src/process/view_filesystem.rs:928` | `mapped_file_metadata` | `call:task_at:wrapper` | product task/status reads via staying wrappers | - | OUT |  |
@@ -1297,8 +1293,6 @@ owning lane with a reason.
 | `src/attach/image_query.rs:1013` | `read_fd_access_mode` | `call:libc-fcntl:unknown` | product access-mode read on held fd (F_GETFL) | - | OUT |  |
 | `src/cgroup_stop_acceptance.rs:224` | `from_environment` | `call:libc-fcntl:unknown` | product descriptor-flags read on env fd (F_GETFD) | - | OUT |  |
 | `src/cgroup_stop_acceptance.rs:228` | `from_environment` | `call:libc-fcntl:unknown` | product cloexec set on env fd (F_SETFD) | - | OUT |  |
-| `src/discovery/identity.rs:9827` | `file_share_release_requires_actual_live_alias` | `call:libc-fcntl:unknown` | product descriptor-flags read on held fd (F_GETFD) | - | OUT |  |
-| `src/discovery/identity.rs:9833` | `file_share_release_requires_actual_live_alias` | `call:libc-fcntl:unknown` | product descriptor-flags re-read on held fd (F_GETFD) | - | OUT |  |
 | `src/fanotify.rs:283` | `prove_with_loader` | `call:libc-fcntl:unknown` | product access-mode read on held file (F_GETFL) | - | OUT |  |
 | `src/fanotify.rs:286` | `prove_with_loader` | `call:libc-fcntl:unknown` | product nonblocking set on held file (F_SETFL) | - | OUT |  |
 | `src/fanotify.rs:851` | `set_cloexec` | `call:libc-fcntl:unknown` | product cloexec set on held fd (F_SETFD) | - | OUT |  |
@@ -1316,7 +1310,6 @@ owning lane with a reason.
 | `src/inventory/dashboard.rs:336` | `from_fd` | `call:libc-ioctl:unknown` | product terminal-size query on held fd (TIOCGWINSZ) | - | OUT |  |
 | `crates/bpf-multi/src/lib.rs:716` | `probe_pid_filter_with` | `call:libc-write:unknown` | product probe report write to held fd | - | OUT |  |
 | `src/attach/identity_iter.rs:2151` | `spawn_exec_mapping_child` | `call:libc-write:unknown` | product child-pipe write (spawn handshake) | - | OUT |  |
-| `src/attach/identity_iter.rs:2270` | `spawn_pause_children` | `call:libc-write:unknown` | product readiness-pipe write (spawn handshake) | - | OUT |  |
 | `src/run.rs:2529` | `release_until_with_pending` | `call:libc-write:unknown` | product release-signal byte write to held fd | - | OUT |  |
 | `src/run.rs:3015` | `child_exec_failure_errno` | `call:libc-write:unknown` | product exec-failure errno write to held fd | - | OUT |  |
 | `src/sink.rs:762` | `write_borrowed_diagnostic` | `call:libc-write:unknown` | product diagnostic write to borrowed fd | - | OUT |  |

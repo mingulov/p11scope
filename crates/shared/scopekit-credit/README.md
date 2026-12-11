@@ -10,7 +10,9 @@ Layout: `src/credit.rs` (`Credit`, `IoPermit`, `Exhausted`),
 `src/clock.rs` (`Clock`, `Monotonic`, `ManualClock`), `src/sites.rs`
 (`PostDebitSite`, `UnpacedReason`, `DebtSite`), `src/stride.rs`
 (`STRIDE`, `Stride`), `src/metered.rs` (`Metered`, `Table`, `Step`,
-`Walk`, `Cursor`, `IndexCursor`, `MemoryOnly`), `src/test_hook.rs`
+`Walk`, `Cursor`, `IndexCursor`, `MemoryOnly`), `src/probe.rs`
+(`ProbeBudget`, `UnboundedProbeBudget`, the reconcile seed),
+`src/test_hook.rs`
 (the `test-hook` feature's visit hook). `tests/differential.rs` with
 `tests/support/` holds the differential tests and their
 transcriptions; `tests/corpus/` holds the recorded vectors (backed by

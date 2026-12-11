@@ -32,6 +32,7 @@
 mod clock;
 mod credit;
 mod metered;
+pub mod probe;
 mod sites;
 mod stride;
 

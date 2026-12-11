@@ -1070,6 +1070,11 @@ fn unescape_shapes_match_including_the_overflow_edge() {
         "/plain".to_string(),
         "\\134040".to_string(),
         "\\040\\040".to_string(),
+        // Finding F2: triplets at/above \400 overflow the u8
+        // accumulator (debug panic / release wrap) on both sides.
+        "\\400".to_string(),
+        "\\777".to_string(),
+        "\\888".to_string(),
     ];
     let mut rng = Rng(0x2468_1357_9bdf_acea);
     for _ in 0..3000 {

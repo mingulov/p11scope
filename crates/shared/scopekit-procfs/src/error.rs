@@ -167,6 +167,14 @@ mod tests {
     use super::*;
 
     #[test]
+    fn is_missing_distinguishes_absence_from_malformation() {
+        assert!(ParseError::missing("NSpid").is_missing());
+        assert!(!ParseError::invalid("NSpid").is_missing());
+        assert!(!ParseError::not_utf8("status text").is_missing());
+        assert!(!ParseError::invalid_line("/proc maps", 3).is_missing());
+    }
+
+    #[test]
     fn messages_name_the_item() {
         assert_eq!(ParseError::missing("NSpid").to_string(), "missing NSpid");
         assert_eq!(

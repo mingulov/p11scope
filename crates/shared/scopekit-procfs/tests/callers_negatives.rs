@@ -30,10 +30,36 @@ fn combined_of(out: &std::process::Output) -> String {
     )
 }
 
+/// Scratch dir removed on drop, on every exit path.
+struct TempDir {
+    path: PathBuf,
+}
+
+impl TempDir {
+    fn create(tag: &str) -> Self {
+        let path = std::env::temp_dir().join(format!(
+            "p11-negatives-{}-{}",
+            std::process::id(),
+            tag
+        ));
+        let _ = std::fs::remove_dir_all(&path);
+        std::fs::create_dir_all(&path).expect("scratch dir");
+        Self { path }
+    }
+}
+
+impl Drop for TempDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.path);
+    }
+}
+
 #[test]
 fn emit_records_refuses_broken_facts() {
     let (script, root) = script_and_root();
-    let out = Command::new("python3")
+    let out = Command::new("timeout")
+        .arg("900")
+        .arg("python3")
         .arg("-I")
         .arg(&script)
         .arg("--emit-records")
@@ -43,10 +69,14 @@ fn emit_records_refuses_broken_facts() {
         .output()
         .expect("run check-callers.py");
     let combined = combined_of(&out);
-    assert_ne!(
+    assert_eq!(
         out.status.code(),
-        Some(0),
-        "broken facts must refuse, got:\n{combined}"
+        Some(1),
+        "broken facts must refuse with exit 1, got:\n{combined}"
+    );
+    assert!(
+        combined.contains("--facts unreadable"),
+        "typed facts refusal must print, got:\n{combined}"
     );
     assert!(
         combined.contains("FAIL"),
@@ -61,38 +91,76 @@ fn emit_records_refuses_broken_facts() {
 #[test]
 fn bogus_p11_call_extract_refuses() {
     let (script, root) = script_and_root();
-    let out = Command::new("python3")
-        .arg("-I")
-        .arg(&script)
-        .arg("--emit-records")
-        .arg(&root)
-        .env("P11_CALL_EXTRACT", "/nonexistent-call-extract-zz")
-        .output()
-        .expect("run check-callers.py");
-    let combined = combined_of(&out);
-    assert_ne!(
-        out.status.code(),
-        Some(0),
-        "bogus P11_CALL_EXTRACT must refuse, got:\n{combined}"
-    );
-    assert!(
-        combined.contains("call-extract refused"),
-        "typed refusal must print, got:\n{combined}"
-    );
-    assert!(
-        !combined.contains("Traceback"),
-        "typed refusal, not a traceback, got:\n{combined}"
-    );
+    // Three preflight shapes, each killing one conjunct: a missing path
+    // (isfile false), a directory (isfile false while X_OK is true),
+    // and a non-executable regular file (isfile true, X_OK false).
+    let scratch = TempDir::create("preflight");
+    let dir_case = scratch.path.join("sub");
+    std::fs::create_dir(&dir_case).expect("case dir");
+    let file_case = scratch.path.join("plain");
+    std::fs::write(&file_case, "not executable\n").expect("case file");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mut perm = std::fs::metadata(&file_case)
+            .expect("case stat")
+            .permissions();
+        perm.set_mode(0o644);
+        std::fs::set_permissions(&file_case, perm).expect("chmod case");
+    }
+    for (tag, path) in [
+        ("nonexistent", PathBuf::from("/nonexistent-call-extract-zz")),
+        ("directory", dir_case),
+        ("non-executable", file_case),
+    ] {
+        let out = Command::new("timeout")
+            .arg("900")
+            .arg("python3")
+            .arg("-I")
+            .arg(&script)
+            .arg("--emit-records")
+            .arg(&root)
+            .env("P11_CALL_EXTRACT", &path)
+            .output()
+            .expect("run check-callers.py");
+        let combined = combined_of(&out);
+        assert_eq!(
+            out.status.code(),
+            Some(1),
+            "{tag}: bogus P11_CALL_EXTRACT must refuse with exit 1, got:\n{combined}"
+        );
+        assert!(
+            combined.contains("is not an executable file"),
+            "{tag}: typed preflight refusal must print, got:\n{combined}"
+        );
+        assert!(
+            combined.contains("call-extract refused"),
+            "{tag}: refusal must carry the typed prefix, got:\n{combined}"
+        );
+        assert!(
+            !combined.contains("cannot run"),
+            "{tag}: must fail at preflight, not at exec, got:\n{combined}"
+        );
+        assert!(
+            !combined.contains("call-extract failed"),
+            "{tag}: must fail at preflight, not at extract, got:\n{combined}"
+        );
+        assert!(
+            combined.contains("FAIL"),
+            "{tag}: refusal lines must print, got:\n{combined}"
+        );
+        assert!(
+            !combined.contains("Traceback"),
+            "{tag}: typed refusal, not a traceback, got:\n{combined}"
+        );
+    }
 }
 
 #[test]
 fn extractor_run_timeout_refuses() {
     let (script, root) = script_and_root();
-    let stub = std::env::temp_dir().join(format!(
-        "p11-sweep-hang-{}-{}.sh",
-        std::process::id(),
-        "call-extract"
-    ));
+    let scratch = TempDir::create("hang");
+    let stub = scratch.path.join("hang.sh");
     std::fs::write(&stub, "#!/bin/sh\nexec sleep 300\n").expect("write stub");
     #[cfg(unix)]
     {
@@ -101,7 +169,9 @@ fn extractor_run_timeout_refuses() {
         perm.set_mode(0o755);
         std::fs::set_permissions(&stub, perm).expect("chmod stub");
     }
-    let out = Command::new("python3")
+    let out = Command::new("timeout")
+        .arg("900")
+        .arg("python3")
         .arg("-I")
         .arg(&script)
         .arg("--emit-records")
@@ -110,16 +180,27 @@ fn extractor_run_timeout_refuses() {
         .env("P11_CALL_EXTRACT_TIMEOUT", "5")
         .output()
         .expect("run check-callers.py");
-    let _ = std::fs::remove_file(&stub);
     let combined = combined_of(&out);
-    assert_ne!(
+    assert_eq!(
         out.status.code(),
-        Some(0),
-        "timed-out extractor must refuse, got:\n{combined}"
+        Some(1),
+        "timed-out extractor must refuse with exit 1, got:\n{combined}"
     );
     assert!(
-        combined.contains("timed out"),
-        "timeout refusal must print, got:\n{combined}"
+        combined.contains("extractor run timed out"),
+        "typed timeout refusal must print, got:\n{combined}"
+    );
+    assert!(
+        combined.contains("call-extract refused"),
+        "refusal must carry the typed prefix, got:\n{combined}"
+    );
+    assert!(
+        combined.contains("FAIL"),
+        "refusal lines must print, got:\n{combined}"
+    );
+    assert!(
+        !combined.contains("Traceback"),
+        "typed refusal, not a traceback, got:\n{combined}"
     );
 }
 
@@ -239,7 +320,9 @@ fn nested_build_consults_cargo_even_when_binary_is_fresh() {
     let (script, _root) = script_and_root();
     let fake = FakeRoot::create("fresh");
     let stub = StubCargo::create("fresh");
-    let out = Command::new("python3")
+    let out = Command::new("timeout")
+        .arg("900")
+        .arg("python3")
         .arg("-I")
         .arg(&script)
         .arg("--emit-records")
@@ -274,5 +357,49 @@ fn nested_build_consults_cargo_even_when_binary_is_fresh() {
     assert!(
         log.contains("invoked"),
         "cargo must be invoked even for a fresh binary"
+    );
+}
+
+#[test]
+fn empty_p11_call_extract_refuses_without_building() {
+    let (script, _root) = script_and_root();
+    let fake = FakeRoot::create("empty");
+    let stub = StubCargo::create("empty");
+    let out = Command::new("timeout")
+        .arg("900")
+        .arg("python3")
+        .arg("-I")
+        .arg(&script)
+        .arg("--emit-records")
+        .arg(&fake.root)
+        .env("PATH", stub.path_with_stub())
+        .env("P11_CALL_EXTRACT", "")
+        .output()
+        .expect("run check-callers.py");
+    let combined = combined_of(&out);
+    assert_eq!(
+        out.status.code(),
+        Some(1),
+        "empty P11_CALL_EXTRACT must refuse with exit 1, got:\n{combined}"
+    );
+    assert!(
+        combined.contains("is not an executable file"),
+        "typed preflight refusal must print, got:\n{combined}"
+    );
+    assert!(
+        combined.contains("call-extract refused"),
+        "refusal must carry the typed prefix, got:\n{combined}"
+    );
+    assert!(
+        combined.contains("FAIL"),
+        "refusal lines must print, got:\n{combined}"
+    );
+    assert!(
+        !combined.contains("Traceback"),
+        "typed refusal, not a traceback, got:\n{combined}"
+    );
+    assert!(
+        !stub.log.exists(),
+        "an explicitly empty prebuilt path must not trigger a nested build"
     );
 }

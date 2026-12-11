@@ -156,7 +156,7 @@ def parse_consts(text, names, where):
     lines = text.splitlines()
     index = 0
     while index < len(lines):
-        match = re.match(r"\s*(?:pub(?:\(crate\))?\s+)?const\s+([A-Za-z_][A-Za-z0-9_]*)\s*:\s*&\s*str\s*=\s*(.*)$", lines[index])
+        match = re.match(r"\s*(?:pub(?:\((?:crate|super)\))?\s+)?const\s+([A-Za-z_][A-Za-z0-9_]*)\s*:\s*&\s*str\s*=\s*(.*)$", lines[index])
         if match and match.group(1) in names:
             rest = match.group(2).strip()
             while not rest.rstrip().endswith(";"):

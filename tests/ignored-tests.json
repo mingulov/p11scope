@@ -2327,13 +2327,13 @@
       "cell": "privileged"
     },
     {
-      "file": "src/run.rs",
+      "file": "src/run/tests.rs",
       "path": "run::tests::privileged_spawned_child_home_matches_the_target_passwd_row",
       "reason": "privileged: drops a child to a non-root account; run as root with --ignored --test-threads=1",
       "cell": "privileged"
     },
     {
-      "file": "src/run.rs",
+      "file": "src/run/tests.rs",
       "path": "run::tests::startup_stop_in_host_window_refuses_and_leaves_no_temp",
       "reason": "privileged: startup stop through real capture startup (needs BPF probe admission); run as root with --ignored --test-threads=1",
       "cell": "privileged"

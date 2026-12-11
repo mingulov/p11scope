@@ -106,6 +106,8 @@ resumable, so no pass hides a whole-tail shift. Drops require
 | point ops forward free | `point_operations_are_free…`, `deque_point_operations…` |
 | tokens construct/compare/debug | `tokens_are_plain_provenance_values` |
 | transcription fidelity (every transcribed check) | oracle-backed corpus replay: any drift fails the D-test (mechanism proven by M21) |
+| caller rows name files holding their items | `anchors::caller_anchors_name_files_holding_their_items` (via `check_anchors.py --check`); mis-anchor red proof in `anchors::caller_anchor_misanchors_are_caught` (`--self-test`) |
+| probe seed stays verbatim vs the manifest | `anchors::caller_anchors_name_files_holding_their_items` (verbatim kind; any seed edit fails the token compare) |
 | hash tables grow no `retain` | `api_guards::hash_tables_have_no_retain` |
 | `Credit`/`Metered` `Debug` stays manual | `api_guards::debug_is_manual_and_bounded` + bounded unit test |
 

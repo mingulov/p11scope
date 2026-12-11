@@ -1,0 +1,279 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+# Caller anchors: every CALLERS.md site row pins the file holding its item.
+# kind: def = `fn|struct|enum|const|static|trait|type|mod` ITEM is defined
+#   in file; text = literal ITEM occurs in file (code, not comments);
+#   verbatim = crate file's ITEM span token-equals upstream's (modulo the
+#   documented cfg-attribute delta). ref grounds in CALLERS.md (prefix
+#   before '-'); every non-crate file must be cited in CALLERS.md.
+# Checked by scripts/check_anchors.py (run from tests/anchors.rs).
+kind	ref	file	item	note
+def	1.1	src/semantics_objects/journal/reservations.rs	LeafBudget	pre-debit gate
+def	1.2	src/semantics_objects/credit.rs	Credit	recovery-slice credit
+def	1.3-a	src/semantics_objects/journal/taint.rs	drain_taint_overflow_slice	recovery slice drain
+def	1.3-b	src/semantics_objects/journal/settle.rs	recover_scoped_slice	scoped recovery
+def	1.3-c	src/semantics_objects/journal/ingest.rs	SCOPED_RECOVERY_SLICE	64-unit slice cap
+def	1.4	src/discovery/caller_registry/instance_input/staged_disposal.rs	poll_staged_disposal	by-value budget gate
+def	1.5-a	src/semantics_edge.rs	poll_invalidation_step	pass-down gate
+def	1.5-b	src/semantics_edge.rs	poll_retire_step	pass-down gate
+def	1.5-c	src/semantics_edge.rs	poll_pending_admission_step	pass-down gate
+def	1.5-d	src/semantics_edge.rs	EdgeInvalidationCursor	resume cursor
+def	1.5-e	src/semantics_edge.rs	EdgeRetireCursor	resume cursor
+def	1.5-f	src/semantics_edge.rs	PendingAdmissionCursor	resume cursor
+def	1.6-a	src/semantics_objects/journal/ledger.rs	COMMIT_LINK_LEAVES	atomic-region reserve
+text	1.6-b	src/semantics_key_use.rs	HEAD_OBSERVE_RESERVE	atomic-region reserve
+def	1.7	src/attach/inventory/capture.rs	InfoRetryBudget	injected-clock gate
+def	1.8	src/attach/inventory/activation.rs	ScrubBudget	scrub poll gate
+def	1.9	src/process/leader_exit.rs	LeaderExitReadBudget	above-64 allowances
+def	1.10	src/discovery/inventory_count_eligibility.rs	RecoveryWorkBudget	lowerable visit cap
+def	1.11	src/inventory/provider_info.rs	fold_step	bounded fold slices
+text	1.12	src/semantic_capture.rs	*budget -= 1	cadence refresh debits
+def	1.13	src/inventory/semantics.rs	service_take_refresh_sweep	debit-before-work sweep
+def	1.14	src/inventory/diff/input.rs	ParseBudget	one-shot parse cap
+def	1.15	src/discovery/scan_pass.rs	ScanPassOwner	multi-limit policy owner
+def	1.16	src/scope/inventory_cgroup.rs	CgroupWalkBudget	multi-limit walk policy
+def	1.17	src/inspect_system/inventory_cgroup.rs	SharedCollectionWork	shared metered charging
+def	1.18	src/discovery/inventory_coordinator.rs	HolderScanBudget	interior-mutable pool
+def	1.19-attach	src/attach/retire.rs	prepare_collected_static_retirement	collected retirement
+def	1.19-native	src/attach/native_retirement.rs	prepare_collected_with	collected retirement
+def	1.19-fixture	src/attach/native_retirement_fixture.rs	collected_prepare	fixture mirror
+def	1.19-engine	src/discovery/engine/retire.rs	prepare_collected_static_retirement	session pass-through
+def	1.19-graph	src/discovery/engine/graph.rs	service_collected_finish_records_with	finish records
+def	1.19-scripted	src/discovery/engine.rs	prepare_collected_static_retirement	scripted-leaf mirror
+def	1.19-ident-a	src/discovery/identity/conservative_copy/cursor_reclaim.rs	reclaim	graph reclaim
+def	1.19-ident-b	src/discovery/identity/conservative_copy/scanned_rebind/rebind_reclaim.rs	reclaim_installed	installed reclaim
+def	1.19-ident-c	src/discovery/identity/conservative_copy/scanned_rebind/rebind_drains.rs	poll_scanned_rebind	rebind poll
+def	1.19-ident-d	src/discovery/identity/conservative_copy/retire.rs	poll_conservative_copy	conservative poll
+def	1.19-coord-a	src/discovery/inventory_coordinator.rs	service_collected_finish_discovery	collect-at-Q
+def	1.19-coord-b	src/discovery/inventory_coordinator.rs	service_collected_finish_session	finish session
+text	1.19-joint	src/discovery/inventory_coordinator/semantics/joint.rs	remaining: &mut usize	joint pass-down
+def	1.19-input	src/discovery/caller_registry/instance_input.rs	deliver_joint_seal	seal delivery
+def	1.19-delivery	src/discovery/caller_registry/instance_input/joint_delivery.rs	deliver_joint_failure	failure delivery
+def	1.19-machine	src/inventory/semantics/joint/machine.rs	collect_raw	trait surface
+text	1.19-session	src/inventory/semantics/joint/machine.rs	impl JointMachineIo for SessionMachineIo	Session impl
+def	1.19-plan-a	src/plan/plan_conservative.rs	poll_conservative_rebuild	conservative rebuild
+def	1.19-plan-b	src/plan/conservative_drain.rs	reclaim	plan reclaim
+def	1.19-proc	src/process.rs	retire_exits_due	budget pass-down
+def	1.19-hist	src/history.rs	retire_exits_due	exit retirement
+def	1.19-cap-a	src/semantic_capture.rs	service_live_discovery_until	work+deadline pair
+def	1.19-cap-b	src/semantic_capture.rs	service_live_discovery_until_with	work+deadline pair
+def	1.19-park	src/inventory/semantics/joint/machine.rs	park_for_test	test-only park
+def	1.20-joint	src/inventory/semantics/joint/machine.rs	JointWorkBudget	pass-down owner
+text	1.20-loop	src/discovery/inventory_coordinator/semantics/joint.rs	while *remaining != 0	joint commit loop
+def	1.20-seal	src/semantics_key_use.rs	apply_seal_batch	seal batch
+def	2.1	src/inventory/semantics/joint/machine.rs	JointWorkBudget	post-debit budget
+text	2.1-spend	src/inventory/semantics/joint/machine.rs	budget.spend(	post-debit spends
+text	2.1-quantum	src/inventory/semantics/joint/machine.rs	remaining_actions - 1).min	quanta + reservation
+text	2.1-progress	src/inventory/semantics/joint/machine.rs	pose_no_progress_poll	no-progress forced spend
+text	2.1-allow	src/inventory/driver.rs	remaining_actions: 1024	finish allowances
+def	2.1-hook	src/inventory/setup.rs	RUNNING_HOOK_ACTIONS	hook allowance
+def	2.2	src/inventory/capture.rs	poll_retained_classic	retained loop
+text	2.2-prod	src/inventory/terminal.rs	RetainedWorkBudget {	retained production budget
+text	2.3	src/inventory/terminal.rs	service_linked_live_discovery(work, budget.deadline)	linked pump
+def	2.4-a	src/run/account_tick.rs	ReadyBudget	drain-tick budget
+def	2.4-b	src/run/account_tick.rs	poll_ready	ready poll
+def	2.4-c	src/run/account_display.rs	DRAIN_TICK_MAX_RECORDS	record cap
+def	2.5	src/attach/inventory/capture.rs	InfoRetryBudget	post-gate charge
+def	3.1	src/discovery/engine.rs	GRAPH_STRIDE	the 64-unit step
+text	3.1-slices	src/discovery/engine/tick.rs	saturating_add(GRAPH_STRIDE)	cursor slices
+text	3.1-take	src/discovery/engine/tick.rs	take(GRAPH_STRIDE)	bounded takes
+text	3.1-while	src/discovery/engine/tick.rs	while leaves < GRAPH_STRIDE	stride loops
+text	3.1-reclaim	src/discovery/engine/tick.rs	reclaim(GRAPH_STRIDE)	stride reclaim
+text	3.1-close	src/discovery/engine/tick.rs	0..GRAPH_STRIDE	close strides
+def	3.2-a	src/discovery/inventory_coordinator.rs	FoldStride	stride cursor
+def	3.2-b	src/discovery/inventory_coordinator.rs	FOLD_PLAN_STRIDE	stride value
+def	3.2-c	src/discovery/inventory_coordinator/window.rs	drain_close_queue	bounded counting
+def	3.2-d	src/discovery/inventory_coordinator/fold.rs	retire_inner	stop polling
+def	3.3	src/inventory/dashboard_run.rs	cert_unit	streaming stride twin
+def	3.4-a	src/discovery/scan/acquire.rs	MOUNTINFO_STRIDE	line stride
+def	3.4-b	src/discovery/scan/acquire.rs	MOUNTINFO_BYTE_STRIDE	byte stride
+text	3.4-c	src/discovery/identity/file_proofs_mounts.rs	0..MOUNTINFO_STRIDE	identity line stride
+def	3.5	src/attach/inventory/activation.rs	INFO_SCRUB_BATCH	scrub row batch
+def	3.6	src/inventory/provider_info.rs	INFO_FOLD_ROWS_PER_CALL	fold slice bound
+def	3.7-a	src/discovery/member_stop.rs	MEMBER_STOP_INTAKE_PER_PASS	bounded intake
+def	3.7-b	src/discovery/member_stop.rs	MEMBER_STOP_PASS_BUDGET	pass window
+text	3.7-c	src/discovery/member_stop.rs	pending.into_iter().take(cap)	oldest-first intake
+def	3.7-d	crates/ebpf-common/src/lib.rs	MEMBER_STOP_ENTRIES	stop-table sizing
+def	3.8	src/semantic_capture.rs	REFRESH_STRIDE	stride alias
+def	3.9	src/attach/inventory/capture.rs	INFO_RETURN_RETRY_PER_EXTEND	per-extend allowance
+def	3.10	src/semantics_objects/journal/ingest.rs	SCOPED_RECOVERY_SLICE	recovery slice cap
+def	3.11	src/discovery/scan_pass.rs	HASH_RESUME_CAP	hash carry cap
+def	3.12	src/discovery/native_binding.rs	HOLDER_SCAN_UNITS_PER_VISIT	pool sizing factor
+text	3.13	src/process/metered_io.rs	rows.is_multiple_of(64)	row admits
+def	3.14-a	src/discovery/inventory_coordinator.rs	test_visit_hook	visit hook module
+text	3.14-b	src/discovery/inventory_coordinator.rs	test_visit_hook::fire(self.used)	stride hook fire
+text	3.14-c	src/inventory/dashboard_run.rs	test_visit_hook::fire(*units)	cert hook fire
+text	3.14-d	src/inventory/edge_stream_tests.rs	test_visit_hook::hold	hook twin
+def	4.1	src/process/metered_io.rs	MeteredFile	metered primitives
+def	4.1-guard	src/discovery/scan/tests.rs	resume_io_sites_admit_every_syscall	admit-every-syscall guard
+text	4.2-a	src/discovery/identity/file_proofs_identity.rs	metered_io::fstatfs	identity admit builders
+text	4.2-b	src/discovery/inventory_coordinator/exec_stash.rs	metered_pid_generation	holder-charged admit
+text	4.2-c	src/discovery/scan/cache.rs	metered_io::fstat	scan admit builders
+text	4.2-d	src/discovery/scan/acquire.rs	metered_io::pread_once	scan admit builders
+text	4.2-e	src/discovery/scan/acquire.rs	metered_io::readlink_once	scan admit builders
+text	4.2-f	src/fanotify.rs	MeteredFile::open	fanotify admit builder
+text	4.2-g	src/process.rs	metered_io::stat_path	process admit builders
+def	4.2-h	src/process.rs	metered_pid_generation	generation proof
+def	4.3	src/discovery/scan_pass.rs	admit_resume_syscall	stop-latched admission
+def	4.4	src/semantics_objects/credit.rs	Paid	sealed pay token
+def	4.5-a	crates/manifest/src/identity.rs	ProbeBudget	probe accounting trait
+def	4.5-b	crates/manifest/src/identity.rs	UnboundedProbeBudget	unbounded probe budget
+def	4.5-c	src/discovery/identity/file_proofs_identity.rs	BudgetAdapter	capture-budget adapter
+verbatim	4.5	crates/shared/scopekit-credit/src/probe.rs	trait ProbeBudget	crates/manifest/src/identity.rs::trait ProbeBudget
+verbatim	4.5	crates/shared/scopekit-credit/src/probe.rs	struct UnboundedProbeBudget	crates/manifest/src/identity.rs::struct UnboundedProbeBudget
+verbatim	4.5	crates/shared/scopekit-credit/src/probe.rs	impl ProbeBudget for UnboundedProbeBudget	crates/manifest/src/identity.rs::impl ProbeBudget for UnboundedProbeBudget
+def	5.1-a	src/discovery/caller_registry.rs	CallerRegistry	registry tables
+def	5.1-b	src/discovery/caller_registry/instance_input/instance_state.rs	StagedDisposalCursor	disposal cursor
+text	5.1-c	src/discovery/caller_registry.rs	joint_keyuse	key-use reducer
+def	5.3	src/discovery/engine/views.rs	allocate_view_id_inner	free-list allocator
+def	5.4	src/semantics_objects/journal/ledger.rs	StagingLedger	staging ledger
+def	5.5	src/inventory/provider_info.rs	InfoJoin	info join tables
+def	5.6	src/discovery/scan.rs	CaptureWorkBudget	file-fact maps
+text	5.7	src/scope/inventory_cgroup.rs	file_reads	cgroup walk tables
+text	5.8-a	src/inventory/semantics/joint/machine.rs	pending_h0	H0 staging
+def	5.8-b	src/semantic_capture.rs	HeldRefresh	cadence stages
+def	5.9-a	src/semantics_key_use.rs	PreservedAbsorbCursor	preserved reducer
+def	5.9-b	src/semantics_edge.rs	EdgeRetireCursor	edge retire cursor
+def	5.10	src/discovery/exit_rescan.rs	ExitRescanLedger	exit-rescan tables
+def	6.1	src/events.rs	LIVE_POLL_QUANTUM	hot-path quanta
+def	6.2-a	src/discovery/engine.rs	LIVE_DISCOVERY_DRAIN_QUANTUM	fixed slice sizes
+def	6.2-b	src/discovery/engine/tick.rs	LIVE_DISCOVERY_FRAME_QUANTA	frame quanta
+def	6.2-c	src/discovery/engine.rs	DISCOVERY_HELD_CAP	held cap
+def	6.2-d	src/inventory/semantics.rs	TERMINAL_DRAIN_QUANTUM	terminal quantum
+def	6.2-e	src/semantic_capture.rs	LIVE_DISCOVERY_QUANTUM	discovery quantum
+def	6.2-f	src/discovery/identity/conservative_copy/selection.rs	TEXT_QUANTUM	text quantum
+def	6.3-a	src/attach/identity_iter/records.rs	ANCHOR_STRIDE	address stride
+def	6.4-a	src/discovery/scan.rs	ScanLimits	byte allowances
+def	6.4-b	src/discovery/scan.rs	InventoryWindowLimits	window byte limits
+def	6.4-c	src/discovery/scan/budget.rs	PROOF_PER_OPERATION_IO_BYTES	proof byte allowance
+def	6.4-d	src/discovery/scan/cache.rs	CAPTURE_INSPECTION_CACHE_ENTRIES	cache ceilings
+def	6.4-e	src/discovery/scan/decode.rs	MAX_DECODED_TABLE_ENTRIES	decode ceiling
+def	6.4-f	src/inventory/event_identity.rs	EncodedBudget	encoded budget
+def	6.5-a	src/discovery/scan_pass.rs	admit_table_decode	decode admission
+def	6.5-b	src/discovery/scan_pass.rs	DecodeCursor	decode cursors
+def	6.6	src/capacity.rs	CounterBudget	capacity planning
+def	6.7	src/caller_metadata/runtime.rs	MemoryBudget	atomic reservation
+def	6.8	crates/discover/src/discover.rs	IdentifyBudget	helper byte allowance
+def	6.9	src/discovery/engine.rs	TeardownDeferralBudget	pure time allowance
+def	6.10	src/inventory/semantics.rs	JOINT_FINISH_NO_PROGRESS_LIMIT	wedge bound
+def	6.11	src/discovery/scan/budget.rs	CollectionWork	shared stop hook
+def	6.12-a	src/discovery/scan/acquire.rs	MapsReadBudget	sharded-sweep shadow
+def	6.12-b	src/discovery/scan/budget.rs	ConfirmMark	confirm mark
+def	6.12-c	src/discovery/scan.rs	MapsSweepBudgetState	sweep budget state
+def	6.12-d	src/discovery/confirm_shards.rs	BudgetJournal	budget journal
+def	6.13-a	src/attach/counter_banks/budgets.rs	CounterBudgets	counter views
+def	6.13-b	src/key_operation_projection.rs	ObsBudgets	observation budgets
+def	6.13-c	src/inventory/present/snapshot.rs	BudgetView	budget view
+def	6.13-d	src/inventory/dashboard_run.rs	CertificationReport	certification report
+def	6.13-e	src/history.rs	ExitCallTally	exit call tallies
+def	6.14-a	src/inventory/dashboard.rs	BlockBudget	render row budgets
+text	6.14-b	src/inventory/present/render_index.rs	remaining: usize,	render slicing
+def	6.15-a	src/events.rs	OwnedRootTail	drain progress
+def	6.15-b	src/run/handoff_seal.rs	OriginalRootDrain	root drain outcome
+def	6.16	src/plan/refusal_admission.rs	GroupBudget	one-shot validation
+def	6.17-a	src/discovery/identity.rs	RecordingProbeBudget	test probe double
+def	6.17-b	crates/manifest/src/identity.rs	CountingBudget	test counting double
+def	6.17-c	src/output.rs	WriteBudgetGuard	test write guard
+text	6.17-d	src/discovery/engine.rs	stamp_stride_for_test	stride test override
+def	6.18-a	src/fanotify.rs	LEARNED_FILES_PER_CAPTURE_CAP	learned-files cap
+def	6.18-b	src/discovery/instances.rs	MAX_PENDING	H0 bound
+def	6.19-a	src/discovery/scan_pass.rs	ChargeOutcome	typed charge outcome
+def	6.19-b	src/scope/inventory_cgroup.rs	CgroupIncomplete	typed cgroup outcome
+def	6.19-c	src/discovery/identity/conservative_copy/selection.rs	GraphStep	graph steps
+def	6.19-d	src/discovery/identity/conservative_copy/selection.rs	GraphRefusal	graph refusals
+def	6.19-e	src/semantics_objects/journal/reservations.rs	FreePopOutcome	free-pop outcome
+def	6.19-f	src/attach/inventory/activation.rs	InfoScrubOutcome	scrub outcome
+text	7-a	src/discovery/engine/retire.rs	_work: usize	ignored allowances
+def	7-b	src/inventory/semantics.rs	service_take_refresh_sweep	sweep default
+text	7-c	src/inventory/semantics/joint/machine.rs	_work: usize	IO defaults
+text	7-d	src/discovery/engine/views.rs	rposition(|id| !self.held_view_ids.contains(id))	free-list scan
+text	7-e	src/discovery/member_stop.rs	sort_by_key	preprocessing sort
+def	7-f	src/discovery/member_stop.rs	resolve_member_holds	held-member scan
+def	7-g	src/discovery/engine/learn.rs	service_learned_files_inner	bounded walk
+def	7-h	src/discovery/inventory_coordinator/window.rs	drain_deferred_hooks	charged drain
+def	9-7	src/discovery/scan/budget.rs	shard_shadow	preview duplication
+def	1.19-attach-b	src/attach/retire.rs	begin_collected_static_retirement	collected retirement
+def	1.19-attach-c	src/attach/retire.rs	poll_collected_static_retirement	collected retirement
+def	1.19-attach-d	src/attach/retire.rs	cancel_collected_static_retirement	collected retirement
+def	1.19-attach-e	src/attach/retire.rs	defer_collected_partial_groups	collected retirement
+def	1.19-native-b	src/attach/native_retirement.rs	cancel_collected_with	collected retirement
+def	1.19-native-c	src/attach/native_retirement.rs	begin_collected_with	collected retirement
+def	1.19-native-d	src/attach/native_retirement.rs	poll_collected_with	collected retirement
+def	1.19-native-e	src/attach/native_retirement.rs	defer_collected_with	collected retirement
+def	1.19-fixture-b	src/attach/native_retirement_fixture.rs	collected_defer	fixture mirror
+def	1.19-fixture-c	src/attach/native_retirement_fixture.rs	collected_begin	fixture mirror
+def	1.19-fixture-d	src/attach/native_retirement_fixture.rs	collected_poll	fixture mirror
+def	1.19-fixture-e	src/attach/native_retirement_fixture.rs	collected_cancel	fixture mirror
+def	1.19-fixture-f	src/attach/native_retirement_fixture.rs	defer	fixture mirror
+def	1.19-fixture-g	src/attach/native_retirement_fixture.rs	prepare	fixture mirror
+def	1.19-fixture-h	src/attach/native_retirement_fixture.rs	begin	fixture mirror
+def	1.19-fixture-i	src/attach/native_retirement_fixture.rs	poll	fixture mirror
+def	1.19-fixture-j	src/attach/native_retirement_fixture.rs	cancel	fixture mirror
+def	1.19-engine-b	src/discovery/engine/retire.rs	begin_collected_static_retirement	session pass-through
+def	1.19-engine-c	src/discovery/engine/retire.rs	poll_collected_static_retirement	session pass-through
+def	1.19-engine-d	src/discovery/engine/retire.rs	cancel_collected_static_retirement	session pass-through
+def	1.19-engine-e	src/discovery/engine/retire.rs	defer_collected_partial_groups	session pass-through
+def	1.19-graph-b	src/discovery/engine/graph.rs	service_collected_finish_records	finish records test entry
+def	1.19-scripted-b	src/discovery/engine.rs	begin_collected_static_retirement	scripted-leaf mirror
+def	1.19-scripted-c	src/discovery/engine.rs	poll_collected_static_retirement	scripted-leaf mirror
+def	1.19-scripted-d	src/discovery/engine.rs	cancel_collected_static_retirement	scripted-leaf mirror
+def	1.19-scripted-e	src/discovery/engine.rs	defer_collected_partial_groups	scripted-leaf mirror
+def	1.19-ident-e	src/discovery/identity/conservative_copy/cursor_reclaim.rs	reclaim_installed	canonical reclaim
+def	1.19-machine-b	src/inventory/semantics/joint/machine.rs	continue_raw	trait surface
+def	1.20-failure	src/semantics_key_use.rs	apply_failure_batch	failure batch
+text	1.11-callers	src/inventory/provider_info.rs	fold_step(INFO_FOLD_ROWS_PER_CALL)	fold callers
+def	1.9-coord	src/discovery/inventory_coordinator/notes.rs	note_leader_exits	leader-exit batch
+text	1.9-engine-a	src/discovery/engine/retire.rs	for_final_exit_proof	final-exit proofs
+text	1.9-engine-b	src/discovery/engine/views.rs	for_final_exit_proof	final-exit proof
+def	1.18-pool	src/discovery/native_binding.rs	RESIGHT_VISITS_PER_PASS	pool sizing
+def	1.18-user-a	src/discovery/inventory_coordinator.rs	try_exit_witnessed_caller	holder user
+def	1.18-user-b	src/discovery/inventory_coordinator/notes.rs	note_leader_exit_witness	holder user
+text	1.6-c	src/semantics_key_use.rs	HEAD_WORST	atomic-region bound
+def	2.2-struct	src/inventory/capture.rs	RetainedWorkBudget	retained budget
+def	2.4-d	src/run/account_display.rs	DRAIN_TICK_WALL	tick wall
+text	3.14-e	src/discovery/inventory_coordinator.rs	test_visit_hook::hold	hook twins
+def	3.5-b	src/attach/inventory/activation.rs	INFO_SCRUB_OPS_PER_POLL	scrub op allowance
+def	3.8-b	src/semantic_capture.rs	REFRESH_ACCEPT_CREDITS	accept credits
+def	3.12-b	src/discovery/native_binding.rs	RESIGHT_VISITS_PER_PASS	pool sizing
+text	4.2-a2	src/discovery/identity/file_proofs_identity.rs	metered_io::fstat	identity admit builders
+text	4.2-a3	src/discovery/identity/file_proofs_identity.rs	metered_io::find_line	identity admit builders
+text	4.2-g2	src/process.rs	metered_io::read_record	process admit builders
+text	4.2-g3	src/process.rs	metered_io::poll_ready_once	process admit builders
+def	5.2-a	src/inventory/provider_info.rs	InfoJoin	info join tables
+def	5.2-b	src/discovery/inventory_coordinator/window.rs	drain_close_queue	close queue
+def	5.2-c	src/discovery/inventory_coordinator.rs	HolderScanBudget	holder pool
+def	5.4-b	src/semantics_objects/journal/reservations.rs	ReservationTable	reservation slots
+def	5.6-b	src/discovery/scan/cache.rs	CAPTURE_INSPECTION_CACHE_ENTRIES	cache ceilings
+def	6.3-b	src/discovery/scan/acquire.rs	MOUNTINFO_BYTE_STRIDE	byte stride
+def	6.4-g	src/discovery/scan/cache.rs	CAPTURE_EXPORT_CACHE_ENTRIES	cache ceilings
+def	6.4-h	src/discovery/scan/cache.rs	CAPTURE_RETAINED_CACHE_BYTES	cache ceilings
+def	6.4-i	src/discovery/scan/acquire.rs	MAX_MOUNTINFO_BYTES	mountinfo byte ceiling
+def	6.4-j	src/discovery/scan/acquire.rs	MAX_MOUNTINFO_ENTRIES	mountinfo entry ceiling
+def	6.4-k	src/discovery/scan/acquire.rs	MAX_MAPS_BYTES	maps byte ceiling
+def	6.4-l	src/discovery/scan/acquire.rs	MAX_MAP_ENTRIES	map entry ceiling
+def	6.4-m	src/discovery/scan_pass.rs	MAX_DECODE_CURSORS	decode cursor ceiling
+text	6.4-n	src/inventory/capture.rs	ReadWindow::new	byte-window uses
+text	6.4-o	src/inventory/diff/input.rs	fn string	byte-limited string
+def	6.5-c	src/discovery/scan_pass.rs	admit_interface_decode	interface admission
+def	6.5-d	src/discovery/scan_pass.rs	DecodeCursorStore	decode cursor store
+def	6.5-e	src/discovery/scan/decode.rs	MAX_INTERFACE_RECORDS	interface record ceiling
+text	6.9-b	src/discovery/engine.rs	TEARDOWN_DEFERRAL_BUDGET	deferral window
+def	6.10-b	src/inventory/semantics/joint/machine.rs	JOINT_FINISH_NO_PROGRESS_TIMEOUT	wedge timeout
+def	6.10-c	src/inventory/semantics/joint/machine.rs	JOINT_FINISH_SETTLE_TIMEOUT	settle timeout
+def	6.11-b	src/discovery/scan_pass.rs	collection_checkpoint	collection checkpoint
+def	6.12-e	src/discovery/scan/acquire.rs	MapsShadowBudget	maps shadow
+def	6.13-f	src/discovery/scan/budget.rs	BudgetConsumption	budget consumption
+def	6.13-g	src/discovery/scan.rs	BudgetRetainedCounts	retained counts
+def	6.13-h	src/discovery/caller_registry/gaps_retirement.rs	BudgetRefusal	budget refusal
+def	6.13-i	src/inventory/semantics/joint/machine.rs	CollectedBudgets	collected budgets
+def	6.13-j	src/semantic_capture.rs	TakeRefreshCounts	refresh counts
+def	6.13-k	src/attach/cleanup_worker.rs	CleanupProgress	cleanup progress
+def	6.17-e	crates/manifest/src/identity.rs	RefusingBudget	test refusing double
+text	6.17-f	src/semantic_capture.rs	REFRESH_STRIDE	stride alias
+def	6.17-g	src/inventory/semantics/joint/machine.rs	park_for_test	test-only park
+def	6.18-c	src/discovery/instances.rs	MAX_INSTANCES	instance bound
+def	6.18-d	src/history.rs	EXIT_TAP_QUEUE_LIMIT	exit tap bound
+def	6.18-e	src/discovery/exit_rescan.rs	EXIT_RESCAN_LIMIT	rescan record bound
+def	6.18-f	src/discovery/exit_rescan.rs	LOADER_WITNESS_LIMIT	witness bound
+def	6.18-g	src/discovery/exit_rescan.rs	EXIT_TALLY_LIMIT	tally bound
+def	6.18-h	src/history.rs	UNADMITTED_CALL_PIDS_LIMIT	unadmitted pid bound
